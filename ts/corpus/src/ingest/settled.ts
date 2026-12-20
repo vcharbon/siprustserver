@@ -1,6 +1,6 @@
 /**
  * Which capture names are SETTLED: a name a ticket cites a case or a run of,
- * or one a real-clock lane replayed. A settled name's bytes never change under
+ * or one any lane but a declared paused-clock one replayed. A settled name's bytes never change under
  * it — a byte change mints the next generation — while any other name is
  * extracted again in place: a paused-clock run is remade in seconds and pins
  * nothing.
@@ -17,15 +17,15 @@ export interface Ran {
 }
 
 /**
- * The names runs and citations pin: the captures a pinning lane (one of
- * `pinning`, the real-clock lanes) ran, and the capture of every cited id.
+ * The names runs and citations pin: the captures a lane outside `paused`
+ * ran, and the capture of every cited id.
  */
 export const names = (
   ran: ReadonlyArray<Ran>,
   cited: ReadonlyArray<Pick<CitedReport.Line, "capture">>,
-  pinning: ReadonlySet<string>
+  paused: ReadonlySet<string>
 ): ReadonlySet<string> => {
-  const held = new Set(ran.filter((r) => pinning.has(r.lane)).flatMap((r) => r.captures))
+  const held = new Set(ran.filter((r) => !paused.has(r.lane)).flatMap((r) => r.captures))
   for (const line of cited) {
     if (line.capture !== null) held.add(line.capture)
   }
@@ -37,11 +37,11 @@ export const captures = Effect.fn("Settled.captures")(function*() {
   const runs = yield* Runs.Service
   const citations = yield* Citations.Service
   const hosting = yield* LaneHosting.Service
-  const pinning = new Set(yield* LaneHosting.realClock(hosting))
+  const paused = new Set(yield* LaneHosting.pausedClock(hosting))
   const ran: Array<Ran> = []
   for (const { lane } of yield* runs.lanes) {
-    if (pinning.has(lane)) ran.push({ lane, captures: yield* runs.ranOn(lane) })
+    if (!paused.has(lane)) ran.push({ lane, captures: yield* runs.ranOn(lane) })
   }
   const cited = yield* CitedReport.report(yield* citations.all)
-  return names(ran, cited, pinning)
+  return names(ran, cited, paused)
 })

@@ -109,7 +109,7 @@ export const pass = Effect.fn("Cleanup.pass")(function*(request: Request) {
   const plan = yield* Retention.plan({
     sessions: request.paths.sessions,
     livePreps: live === null ? null : live.preps,
-    realLanes: yield* LaneHosting.realClock(hosting),
+    pausedLanes: yield* LaneHosting.pausedClock(hosting),
     graceHours: request.keepHours,
     forgetUnrecorded: request.forgetUnrecorded
   })

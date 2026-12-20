@@ -77,10 +77,14 @@ export const NEUTRAL_LANE: Lane = { clock: "paused", exclusive: false }
 export class LaneUnstated extends Schema.TaggedError<LaneUnstated>()("Corpus.LaneUnstated", {
   lane: Schema.String,
   /** The lanes the deployment does state, where one is composed. */
-  known: Schema.optional(Schema.Array(Schema.String))
+  known: Schema.optional(Schema.Array(Schema.String)),
+  /** Why the deployment leaves the lane out, where a file states it and does not read. */
+  leftOut: Schema.optional(Schema.String)
 }) {
   override get message(): string {
-    return this.known === undefined
+    return this.leftOut !== undefined
+      ? `the lane '${this.lane}' is left out: ${this.leftOut}`
+      : this.known === undefined
       ? `no lane hosting is composed — substitute LaneHosting.layerWith to say what lane '${this.lane}' is`
       : `there is no lane '${this.lane}': the lanes are ${this.known.join(", ")}`
   }
@@ -142,10 +146,10 @@ export const replayLacks = (hosting: Interface, lane: Lane): ReadonlyArray<strin
   return (hosting.replayNeeds ?? []).filter((need) => !has.has(need))
 }
 
-/** The lanes the deployment declares whose clock is real. */
-export const realClock = (hosting: Interface): Effect.Effect<ReadonlyArray<string>, LaneUnstated> =>
+/** The lanes the deployment declares whose clock is paused: the ones whose runs a replay remakes in seconds. */
+export const pausedClock = (hosting: Interface): Effect.Effect<ReadonlyArray<string>, LaneUnstated> =>
   Effect.map(Effect.forEach(hosting.lanes, (lane) => hosting.lane(lane)), (states) =>
-    hosting.lanes.filter((_, at) => states[at]!.clock === "real"))
+    hosting.lanes.filter((_, at) => states[at]!.clock === "paused"))
 
 /** The default: no lane declared, so every lane a replay names is refused by name. */
 export const layer = Layer.succeed(

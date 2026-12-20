@@ -19,7 +19,7 @@ import type * as KeptAudio from "@sip/campaign-runner/kept-audio"
 import type { LaneHosting } from "@sip/campaign-runner/replay"
 import { LaneHosting as Orchestrated } from "@sip/corpus"
 import { laneOf } from "@sip/lab-host/lane-hosting"
-import { type LaneCatalog, LaneView } from "@sip/rig"
+import { LaneCatalog, LaneView } from "@sip/rig"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
@@ -187,7 +187,7 @@ export const deploymentOf = (catalog: LaneCatalog.Catalog, binaries: Binaries): 
   const ids = catalog.lanes.map((lane) => lane.id)
   const stated = (lane: string) => {
     const found = catalog.lanes.find((one) => one.id === lane)
-    return found === undefined ? Effect.fail(new Orchestrated.LaneUnstated({ lane, known: ids })) : Effect.succeed(found)
+    return found === undefined ? Effect.fail(new Orchestrated.LaneUnstated({ lane, known: ids, leftOut: LaneCatalog.unloadedRefusal(catalog, lane) })) : Effect.succeed(found)
   }
   const unready = (lane: string) => (cause: unknown) =>
     new Orchestrated.LaneUnready({ lane, detail: cause instanceof Error ? cause.message : String(cause) })

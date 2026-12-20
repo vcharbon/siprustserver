@@ -67,8 +67,9 @@ job     collect and close the job collectors, join, judge
   are refused at load; set `always`, it runs unasked too. No pre-check is `on-failure`. A job
   asking for a pre-check that a lane excludes, the lane having every part it needs, is refused
   before any pre-check runs.
-- A `required` pre-check, of either scope, that a real-clock lane of the job names no part of
-  refuses the job before any pre-check runs, as a missing `required` claim does (item 4).
+- A `required` pre-check, of either scope, that a managed lane of the job names no part of
+  refuses the job before any pre-check runs, as a missing `required` claim does (item 4); on a
+  standing lane it reads `not-checked` (§11).
 - Provisioning is one phase the pack fills (`pack.toml`, `[provision]`), once per job.
 - A retry is decided when the batch's verifications have answered. Job-scope verifications
   apply to the attempt kept for each cell and start no retry.
