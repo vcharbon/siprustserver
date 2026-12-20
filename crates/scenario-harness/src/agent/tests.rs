@@ -191,7 +191,13 @@ mod auth_seam {
         // NOTIFY(s) then the BYE — the nondeterministic-count release pattern
         // (the ct_refer shape). The primitive 200s the NOTIFY, returns on the
         // BYE, and hands the absorbed NOTIFY back for assertion.
-        let mut notify = dialog.send_request(InDialogMethod::Notify).try_send().await.unwrap();
+        let mut notify = dialog
+            .send_request(InDialogMethod::Notify)
+            .with_header("Event", "dialog")
+            .with_header("Subscription-State", "active;expires=60")
+            .try_send()
+            .await
+            .unwrap();
         let mut bye = dialog.bye().await;
 
         let (mut bye_txn, absorbed) =

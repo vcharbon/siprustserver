@@ -213,7 +213,11 @@ async fn a_tagged_request_of_any_method_naming_no_dialog_leaves_no_transaction()
         ("UPDATE", &["Contact: <sip:alice@192.0.2.10>"]),
         (
             "NOTIFY",
-            &["Contact: <sip:alice@192.0.2.10>", "Event: refer", "Subscription-State: active"],
+            &[
+                "Contact: <sip:alice@192.0.2.10>",
+                "Event: dialog",
+                "Subscription-State: active;expires=60",
+            ],
         ),
         ("MESSAGE", &[]),
         ("REFER", &["Contact: <sip:alice@192.0.2.10>", "Refer-To: <sip:carol@192.0.2.30>"]),

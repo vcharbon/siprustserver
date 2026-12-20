@@ -22,9 +22,11 @@ pub struct RuleId(&'static str);
 pub struct Rule {
     pub id: RuleId,
     pub relayable: bool,
-    /// The rule's occasion is one message, judged on that message's own
-    /// bytes: it reads no other message of the view, so a view that lacks a
-    /// message of the dialog or transaction still decides it.
+    /// The rule's occasion is one message, decided on that message's own
+    /// bytes: its decision reads no other message of the view, so a view that
+    /// lacks a message of the dialog or transaction still decides it. Only
+    /// its relay mark ([`Finding::relayed`](crate::Finding::relayed)) may
+    /// read the rest of the view.
     pub one_message: bool,
     pub body: &'static dyn Obligation,
 }
@@ -207,7 +209,8 @@ impl<'de> Deserialize<'de> for RuleId {
 /// The `one_message` contract, checked where a family's tests judge their
 /// fixtures: every finding of a `one_message` rule over the whole view is the
 /// one it states judging the message alone. Findings compare with their
-/// message index taken out, and a repeat is judged by no rule of the flag.
+/// message index and their relay mark taken out, and a repeat is judged by no
+/// rule of the flag.
 #[cfg(test)]
 pub(crate) fn judged_alone(
     body: &dyn Obligation,
@@ -222,7 +225,7 @@ pub(crate) fn judged_alone(
         findings
             .iter()
             .map(|f| {
-                format!("{:?}", crate::Finding { anchor: 0, ..f.clone() })
+                format!("{:?}", crate::Finding { anchor: 0, relayed: false, ..f.clone() })
                     .replace(&format!("_msg: {at},"), "_msg: #,")
                     .replace(&format!("_msg: {at} "), "_msg: # ")
             })

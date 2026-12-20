@@ -94,8 +94,8 @@ async fn local_202_to_refer_states_the_stack_contact() {
     let _ = h.finish().await;
 }
 
-/// A REFER the B2BUA refuses locally (no readable Refer-To) is answered 400:
-/// a non-2xx creates no subscription and carries no Contact.
+/// A REFER the B2BUA refuses locally (its one Refer-To value unreadable) is
+/// answered 400: a non-2xx creates no subscription and carries no Contact.
 #[tokio::test(start_paused = true)]
 async fn local_400_to_refer_states_no_contact() {
     let h = Harness::new("local-400-refer-no-contact");
@@ -113,7 +113,11 @@ async fn local_400_to_refer_states_no_contact() {
     bob.receive("ACK").await;
     let mut bob_dialog = bob_uas.dialog();
 
-    let mut refer = bob_dialog.send_request(InDialogMethod::Refer).send().await;
+    let mut refer = bob_dialog
+        .send_request(InDialogMethod::Refer)
+        .with_header("Refer-To", "<sip:charlie@example.com")
+        .send()
+        .await;
     let refused = refer.expect(400).await;
     assert_no_contact(&refused);
 

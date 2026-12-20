@@ -81,9 +81,14 @@ mod tests {
                 "no-100rel-require-on-non-invite",
                 "no-contact-on-bye",
                 "no-record-route-from-ua",
+                "notify-event-and-state",
+                "refer-notify-sipfrag",
+                "refer-one-refer-to",
+                "refer-terminated-reason",
                 "register-no-route-set",
                 "reliable-1xx-headers",
                 "sdp-body-parseable",
+                "subscription-state-expires",
                 "to-tag-presence",
             ]
         );

@@ -23,6 +23,7 @@ mod register;
 mod reinvite;
 mod relayed_plan;
 mod retransmit;
+mod subscription;
 mod via;
 mod wellformed;
 

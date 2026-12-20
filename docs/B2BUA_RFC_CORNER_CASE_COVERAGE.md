@@ -241,8 +241,8 @@ Severity = operational risk if the behaviour is wrong.
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
 | REFER-ACCEPT-1 | 3515 §2.4.2 | In-dialog REFER on bridged B-leg | 202 + immediate NOTIFY | high | ✅ | refer_allow `refer_allow_happy` |
-| REFER-ACCEPT-2 | 3515 §3 | Zero or ≥2 Refer-To | 400 Bad Request | high | ❌ | add `refer_zero_or_two_refer_to_400` |
-| REFER-ACCEPT-3 | 3515 §2 | REFER missing Contact | 400 | med | 🟡 | parser-level only; add end-to-end |
+| REFER-ACCEPT-2 | 3515 §2.4.1 | Zero or ≥2 Refer-To | 400 Bad Request | high | 🟡 | rfc-audit `refer-one-refer-to` charges the REFER's sender; refer_reject `refer_unreadable_refer_to_rejected_400` (none → 400); the audit does not judge the 400 (no response-semantics rule); add `refer_two_refer_to_400` |
+| REFER-ACCEPT-3 | 3515 §2 | REFER missing Contact | 400 | med | 🟡 | rfc-audit `contact-presence` charges the sender of a REFER outside a dialog; the 400 is parser-level only; add end-to-end |
 | REFER-SCOPE-1 | 5589 §6 | Out-of-dialog REFER | 481 (don't create call) | high | ✅ | refer_reject `refer_out_of_dialog` |
 | REFER-SCOPE-2 | 3515 §2.4.1 | REFER on A-leg | 501 | med | ✅ | refer_reject (a-leg reject) |
 | REFER-SCOPE-3 | 3515 §2 | REFER on early/unconfirmed B-leg | Don't arm transfer; reject | med | ❌ | add `refer_on_early_b_leg_rejected` |
@@ -253,6 +253,7 @@ Severity = operational risk if the behaviour is wrong.
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
 | REFER-NOTIFY-1 | 3515 §2.4.4 | Immediate NOTIFY after 202 | active;expires, sipfrag 100 Trying | high | ✅ | refer_allow, refer_reject, `refer_subscription_state::the_first_notify_states_the_armed_subscription_duration` |
+| REFER-NOTIFY-2 | 3515 §2.4.5, §2.4.7; 6665 §4.2.2 | Every NOTIFY sent or relayed | Event and Subscription-State stated, `expires` on active/pending, a `reason` on a terminated refer subscription, a refer sipfrag led by a Status-Line closed by CRLF; a relayed copy charges its writer | high | ✅ | rfc-audit `notify-event-and-state`, `subscription-state-expires`, `refer-terminated-reason`, `refer-notify-sipfrag` |
 | REFER-NOTIFY-3 | 3515 §2.4.4 | C-leg 1xx → NOTIFY, dedupe repeats | active + 1xx sipfrag, dedupe | med | ✅ | refer_allow `c_multiple_18x` |
 | REFER-NOTIFY-4 | 3515 §2.4.7 | Transfer success | terminated;reason=noresource, 200 sipfrag | high | ✅ | refer_full_transfer |
 | REFER-NOTIFY-5 | 3515 §2.4.7 | Transfer target fails or never answers | terminated;reason=noresource + real failure sipfrag (408 on no answer) | high | ✅ | refer_allow `refer_allow_c486`, `refer_allow_c603`, `refer_subscription_state::a_target_that_never_answers_ends_the_subscription_noresource` |

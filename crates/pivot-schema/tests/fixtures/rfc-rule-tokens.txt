@@ -55,6 +55,7 @@ no-require-on-cancel-or-ack
 no-target-404
 no-to-tag-on-initial-request
 non-contiguous-rseq
+notify-event-and-state
 options-response-echoes
 payload-type-mapping-stable
 peer-uri-stable
@@ -65,6 +66,9 @@ proxy-100-within-grace
 rack-without-known-invite
 re-offer-m-line-count-monotonic
 record-route-placement
+refer-notify-sipfrag
+refer-one-refer-to
+refer-terminated-reason
 register-no-route-set
 rejected-stream-minimal-answer
 relayed-session-plan-agrees
@@ -84,6 +88,7 @@ serial-register
 single-final-per-server-txn
 strict-route-rewrite-handled
 strict-route-shuffle-on-send
+subscription-state-expires
 tag-consistency
 taken-final-ends-invite-txn
 to-tag-presence

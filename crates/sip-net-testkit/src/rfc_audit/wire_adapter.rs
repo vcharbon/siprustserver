@@ -53,6 +53,7 @@ mod register;
 mod reinvite;
 mod retransmit;
 mod scoped;
+mod subscription;
 mod vantage;
 mod via;
 mod view;
@@ -325,6 +326,7 @@ const FAMILIES: &[&[Live]] = &[
     register::LIVE,
     reinvite::LIVE,
     retransmit::LIVE,
+    subscription::LIVE,
     via::LIVE,
     wellformed::LIVE,
 ];
