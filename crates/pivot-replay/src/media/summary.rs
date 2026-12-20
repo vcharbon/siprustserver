@@ -1,10 +1,12 @@
 //! A cell's media summed up on its deciding `media` line, on a pass as on a
-//! failure: over the streams a leg of their call has an endpoint to hear,
-//! the ones the line decides on, the most missed at a start, the worst
+//! failure: over the streams a leg of their call has an endpoint to hear
+//! and is to hear, the ones the line decides on, the most missed at a start, the worst
 //! loss after it, the worse of their bands, how many there are and how
 //! many their listener heard none of. Pure.
 
 use serde::{Deserialize, Serialize};
+
+use pivot_schema::media::Hears;
 
 use super::figures::{Band, Figures, StreamFigures};
 
@@ -35,7 +37,8 @@ impl MediaSummary {
 /// The summary of `figures`; `None` where no stream of them has a leg of
 /// its call to hear it.
 pub fn summary(figures: &Figures) -> Option<MediaSummary> {
-    let listened: Vec<&StreamFigures> = figures.streams.iter().filter(|s| s.listened).collect();
+    let listened: Vec<&StreamFigures> =
+        figures.streams.iter().filter(|s| s.listened && s.expected == Hears::All).collect();
     let worst = |of: fn(&StreamFigures) -> u64| listened.iter().copied().map(of).max();
     Some(MediaSummary {
         worst_start_ms: worst(StreamFigures::start_ms)?,

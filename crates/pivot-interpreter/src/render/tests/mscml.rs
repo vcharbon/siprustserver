@@ -73,6 +73,7 @@ fn emitted_answering(
         mode: Some(pivot_schema::body::BodyMode::Frozen),
         content_type: Some(MSCML.into()),
         compare: None,
+        socket: None,
     });
     let mut echo = Echo::new(requests, &counterparts);
     let (bytes, ct) =

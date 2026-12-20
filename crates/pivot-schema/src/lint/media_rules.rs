@@ -1,6 +1,7 @@
 //! `media` (§12): every stream names a declared leg, its start a step of
-//! that leg, on a captured case its `observed` a call group the case was
-//! cut from, and its talkspurts and payload types lie within its span.
+//! that leg (any step, where no capture placed it), on a captured case its
+//! `observed` a call group the case was cut from, and its talkspurts and
+//! payload types lie within its span.
 
 use crate::lint::{Index, Report};
 use crate::media::MediaStream;
@@ -24,7 +25,7 @@ pub(super) fn check(index: &Index<'_>, report: &mut Report) {
                 format!("`start.step` names {:?}, which is no step", stream.start.step),
                 "time the stream from a step of its leg",
             ),
-            Some((_, step)) if step.leg != stream.leg => report.error(
+            Some((_, step)) if step.leg != stream.leg && stream.observed.is_some() => report.error(
                 "media/start-step-other-leg",
                 &path,
                 format!("`start.step` {:?} is a step of leg {:?}", step.id, step.leg),

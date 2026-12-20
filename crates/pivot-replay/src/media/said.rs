@@ -1,6 +1,9 @@
 //! A cell's media figures in words, for its lines: counts, milliseconds,
 //! bands, stream indices and leg ids, nothing a capture holds.
 
+use pivot_schema::media::Hears;
+
+use super::expected::heard_ms;
 use super::figures::{Band, Figures, LegFigures, StreamFigures};
 use super::fold::NOT_NEGOTIATED;
 use super::report::{KindCount, MediaReport};
@@ -67,11 +70,26 @@ pub(super) fn stream(s: &StreamFigures) -> String {
             s.stream, s.from_leg, s.sent, s.counted
         );
     }
+    let on = s.on_socket.as_ref().map(|on| format!(" on {on:?}")).unwrap_or_default();
     let route = match &s.to_leg {
-        Some(to) => format!("leg {} to leg {to}", s.from_leg),
+        Some(to) => format!("leg {} to leg {to}{on}", s.from_leg),
         None if s.listened => format!("leg {}, heard by no endpoint", s.from_leg),
         None => format!("leg {}, no leg of its call has an endpoint in this case", s.from_leg),
     };
+    if s.expected != Hears::All {
+        let held = match s.expected {
+            Hears::Nothing => "to be heard by no one",
+            Hears::All | Hears::Any => "shown, not judged",
+        };
+        return format!(
+            "stream {}, {route}, {held}: {} sent, {} counted, {} heard, {} ms",
+            s.stream,
+            s.sent,
+            s.counted,
+            s.heard,
+            heard_ms(s)
+        );
+    }
     let payload = if s.opaque { " (opaque G.729 frames)" } else { "" };
     let parts = if s.played {
         format!(
@@ -160,8 +178,9 @@ pub(super) fn passed(figures: &Figures) -> String {
     let mut said = if streams.is_empty() {
         "no stream judged".to_string()
     } else {
-        let worst_start = streams.iter().map(StreamFigures::start_ms).max().unwrap_or(0);
-        let worst_loss = streams.iter().map(|s| s.lost_ms).max().unwrap_or(0);
+        let owed = || streams.iter().filter(|s| s.expected == Hears::All);
+        let worst_start = owed().map(StreamFigures::start_ms).max().unwrap_or(0);
+        let worst_loss = owed().map(|s| s.lost_ms).max().unwrap_or(0);
         format!(
             "{} stream(s) judged; the most missed at a start {worst_start} ms, the worst loss \
              after it {worst_loss} ms",

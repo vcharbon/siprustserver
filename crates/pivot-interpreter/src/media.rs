@@ -36,6 +36,8 @@ enum Plane {
 struct Ports {
     next: u16,
     held: BTreeMap<(String, usize), u16>,
+    /// The RTP port of each further socket of a leg, by name.
+    sockets: BTreeMap<(String, String), u16>,
     /// The book hands out no port past those held: every port is one the
     /// lane bound.
     closed: bool,
@@ -49,7 +51,12 @@ impl Booking {
             plane: Plane::Rebooked {
                 addr: addr.into(),
                 by_leg: BTreeMap::new(),
-                ports: Mutex::new(Ports { next: base, held: BTreeMap::new(), closed: false }),
+                ports: Mutex::new(Ports {
+                    next: base,
+                    held: BTreeMap::new(),
+                    sockets: BTreeMap::new(),
+                    closed: false,
+                }),
             },
         }
     }
@@ -78,6 +85,25 @@ impl Booking {
             ports.held.insert((leg.to_string(), index), port);
         }
         self
+    }
+
+    /// This booking with `leg`'s further socket `name` at `port`, an RTP
+    /// port the lane holds already. A verbatim booking stays verbatim.
+    #[must_use]
+    pub fn with_socket(mut self, leg: &str, name: &str, port: u16) -> Self {
+        if let Plane::Rebooked { ports, .. } = &mut self.plane {
+            let ports = ports.get_mut().expect("the media booking is never poisoned");
+            ports.sockets.insert((leg.to_string(), name.to_string()), port);
+        }
+        self
+    }
+
+    /// The RTP port of `leg`'s further socket `name`, where the lane holds
+    /// one; a description naming another states the leg's own.
+    pub fn socket_port(&self, leg: &str, name: &str) -> Option<u16> {
+        let Plane::Rebooked { ports, .. } = &self.plane else { return None };
+        let ports = ports.lock().expect("the media booking is never poisoned");
+        ports.sockets.get(&(leg.to_string(), name.to_string())).copied()
     }
 
     /// This booking handing out no port it does not hold: an `m=` line of a
@@ -205,6 +231,23 @@ mod tests {
         let booking = Booking::new("127.0.0.1", 40000);
         assert_eq!(booking.port("A", 0, 2), Some(40000));
         assert_eq!(booking.port("A", 1, 1), Some(40004), "the /2 stream held 40000 and 40002");
+    }
+
+    /// A further socket of a leg has the port the lane bound for it, and a
+    /// socket it bound none for has none.
+    #[test]
+    fn a_further_socket_of_a_leg_has_its_own_port() {
+        let booking = Booking::new("127.0.0.1", 40000)
+            .with_leg("A", "127.0.0.2", 40010)
+            .with_socket("A", "moved", 40012);
+        assert_eq!(booking.socket_port("A", "moved"), Some(40012));
+        assert_eq!(booking.socket_port("A", "other"), None);
+        assert_eq!(booking.socket_port("B", "moved"), None);
+        assert_eq!(booking.port("A", 0, 1), Some(40010), "the leg's own stays");
+        assert_eq!(
+            Booking::verbatim().with_socket("A", "moved", 40012).socket_port("A", "moved"),
+            None
+        );
     }
 
     /// A booking holding only the ports the lane bound hands each stream the

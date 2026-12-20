@@ -81,6 +81,8 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
         plays,
         unplayed: Vec::new(),
         reference: Default::default(),
+        sockets: Vec::new(),
+        clean_numbering: false,
     };
     let stated = |rtp: &str| vec![Stated { rtp: addr(rtp), rtcp: None, at_ms: 0 }];
     vec![
@@ -100,6 +102,8 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             ended_ms: 10_000,
             tape: Default::default(),
             heard_events: Vec::new(),
+            further: Vec::new(),
+            begun: Default::default(),
         },
         LegRun {
             plan: plan("B", Vec::new()),
@@ -110,6 +114,8 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             ended_ms: bob_ended_ms,
             tape: Default::default(),
             heard_events: Vec::new(),
+            further: Vec::new(),
+            begun: Default::default(),
         },
     ]
 }
@@ -391,7 +397,7 @@ pub(crate) fn with_an_event(lost: &[u16]) -> MediaTrace {
 pub(crate) fn runs_with_an_event() -> Vec<LegRun> {
     let mut runs = runs(10_000);
     runs[0].plan.plays[0].stream.telephone_events =
-        vec![pivot_schema::media::StreamEvent { at_us: 200_000, packets: 8 }];
+        vec![pivot_schema::media::StreamEvent { at_us: 200_000, packets: 8, digit: None }];
     runs
 }
 
@@ -519,7 +525,7 @@ fn each_event_sent_answers_one_heard_the_others_heard_with_its_code_say_so() {
 /// finals, then 0xB sends 5 PCMU packets, an event of 8 packets and 2 more.
 /// Bob hears every packet, and the event of each source.
 fn cut_mid_event() -> (MediaTrace, Vec<LegRun>) {
-    let event = |at_us| pivot_schema::media::StreamEvent { at_us, packets: 8 };
+    let event = |at_us| pivot_schema::media::StreamEvent { at_us, packets: 8, digit: None };
     let mut runs = runs(10_000);
     runs[0].plan.plays[0].stream.telephone_events = vec![event(200_000)];
     let mut second = runs[0].plan.plays[0].clone();

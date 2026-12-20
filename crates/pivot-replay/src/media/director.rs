@@ -1,9 +1,9 @@
 //! The endpoints of shape mode and what drives them. Before the run, one
-//! player per leg that carries media, bound through the cell's media plane
+//! player per socket of a leg, the leg's own first, bound through the cell's media plane
 //! (`super::plane`) on the IP of the endpoint the leg's actor rides, at an RTP
 //! port pair from the lane's book (a pair the host refuses passed over),
 //! and the pairs of each further stream the leg's descriptions state held
-//! after it: the booking writes that IP and those ports into the leg's
+//! after it, all the players of a cell counting from one instant: the booking writes that IP and those ports into the leg's
 //! descriptions, and no port the director does not hold. During
 //! the run, the recording's tap ([`LegTap`]) feeds each leg's
 //! [`LegFold`], and the director does what the fold answers: it plays,
@@ -26,23 +26,24 @@ use std::time::Duration;
 
 use media_harness::player::{HeardEvent, Player, PlayerConfig, Script, Sent, Tape, Verb};
 use pivot_interpreter::{Booking, Dir, LegTap};
+use pivot_schema::media::Continues;
 use sip_clock::Clock;
 use sip_net::UdpEndpoint;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
+use super::bind::{bound, config, reserved};
+use super::book::{Book, Found};
 use super::fold::{Act, LegFold, Start, Stated};
-use super::plan::LegPlan;
+use super::plan::{LegPlan, Played};
 use super::plane::MediaPlane;
-use super::script::{script, EVENT_PAYLOAD_TYPE};
+use super::script::script;
+use super::sockets::{Begun, SocketRun};
 use super::voice::{self, Voice};
 use crate::Failure;
 
-/// How many port pairs past the book's next one a leg's endpoint tries
-/// before the cell is refused.
-const PAIRS_TRIED: u16 = 64;
-
-/// The shortest report interval (RFC 3550 §6.2).
-const MIN_REPORT_INTERVAL: Duration = Duration::from_secs(5);
+/// The microseconds of one tick of the 8 kHz media clock.
+const US_PER_TICK: i64 = 125;
 
 /// What one leg's endpoint did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,22 +67,54 @@ pub struct LegRun {
     /// first heard; the figures hold each to the events sent and keep no
     /// code (`events::heard_events`).
     pub heard_events: Vec<HeardEvent>,
+    /// The sockets its party holds beside `local`.
+    pub further: Vec<SocketRun>,
+    /// Where each stream that played began, by index.
+    pub begun: BTreeMap<usize, Begun>,
+}
+
+/// One socket of a leg's endpoint and the player on it.
+struct Socket {
+    /// `None` for the leg's own.
+    name: Option<String>,
+    stranger: bool,
+    local: SocketAddr,
+    player: Option<Player>,
 }
 
 /// A leg's endpoint while the run goes on.
 struct Leg {
+    /// Its place in the document's order.
+    at: usize,
+    /// The leg's own first.
+    sockets: Mutex<Vec<Socket>>,
     local: SocketAddr,
     /// The RTP port of each further stream the leg's descriptions state, by
     /// its index among them.
     streams: Vec<(usize, u16)>,
     /// The sockets holding those ports, never read, gone with the leg.
     _spares: Vec<Box<dyn UdpEndpoint>>,
-    player: Mutex<Option<Player>>,
-    said: Vec<i16>,
     voice: Voice,
     fold: Mutex<LegFold>,
+    book: Mutex<Book>,
+    begun: Mutex<BTreeMap<usize, Begun>>,
     /// Each play started, by stream: what it sent once it is over.
     plays: Mutex<Vec<(usize, JoinHandle<Sent>)>>,
+}
+
+impl Socket {
+    /// Its player gone, and what it heard, its tape where `taping`.
+    fn taken(&mut self, taping: bool) -> SocketRun {
+        let player = self.player.take();
+        let heard = player.as_ref();
+        SocketRun {
+            name: self.name.clone().unwrap_or_default(),
+            stranger: self.stranger,
+            local: self.local,
+            tape: heard.filter(|_| taping).map(Player::take_tape).unwrap_or_default(),
+            heard_events: heard.map(Player::heard_events).unwrap_or_default(),
+        }
+    }
 }
 
 impl Leg {
@@ -89,47 +122,98 @@ impl Leg {
         self.fold.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn player(&self) -> MutexGuard<'_, Option<Player>> {
-        self.player.lock().unwrap_or_else(PoisonError::into_inner)
+    fn sockets(&self) -> MutexGuard<'_, Vec<Socket>> {
+        self.sockets.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What the fold answered, done on the leg's player; each play's source
-    /// told back to the fold. Once a BYE crossed the leg, the player sends
+    /// What the fold answered, done on the leg's players; each play's source
+    /// told back to the fold. Once a BYE crossed the leg, they send
     /// nothing more, RTP or RTCP (RFC 3261 §15.1.1, §15.1.2), and still
-    /// listens; while a refusal of the initial INVITE stands, it sends
+    /// listen; while a refusal of the initial INVITE stands, they send
     /// nothing either.
-    fn act(&self, fold: &mut LegFold, acts: Vec<Act>) {
-        let player = self.player();
-        let Some(player) = player.as_ref() else { return };
+    fn act(&self, fold: &mut LegFold, acts: Vec<Act>, now_ms: u64) {
+        let sockets = self.sockets();
+        let players = || sockets.iter().filter_map(|s| Some((s, s.player.as_ref()?)));
         for act in acts {
             match act {
                 Act::Play { index, to, restart } => {
-                    let Some(played) = fold.plan().plays.iter().find(|p| p.index == index) else {
-                        continue;
-                    };
-                    let shape = script(&played.stream, played.ptime_ms, &self.said);
-                    let shape = if restart {
-                        shape
-                            .verbs()
-                            .iter()
-                            .cloned()
-                            .fold(Script::new().then(Verb::Restart), Script::then)
-                    } else {
-                        shape
-                    };
-                    let play = player.play(shape, to);
-                    fold.played(index, player.ssrc());
-                    self.plays.lock().unwrap_or_else(PoisonError::into_inner).push((index, play));
+                    self.play(fold, &sockets, (index, to, restart), now_ms);
                 }
-                Act::Retarget(to) => player.retarget(to),
-                Act::Silence(to) => drop(player.play(Script::new(), to)),
-                Act::Release => player.release(),
-                Act::Withhold(withheld) => player.withhold(withheld),
+                Act::Quiet { socket, to } => players()
+                    .filter(|(on, _)| on.name == socket)
+                    .for_each(|(_, player)| drop(player.play(Script::new(), to))),
+                Act::Retarget(to) => players().for_each(|(_, player)| player.retarget(to)),
+                Act::Silence(to) => {
+                    players().for_each(|(_, player)| drop(player.play(Script::new(), to)));
+                }
+                Act::Release => players().for_each(|(_, player)| player.release()),
+                Act::Withhold(withheld) => players()
+                    .filter(|(on, _)| !on.stranger)
+                    .for_each(|(_, player)| player.withhold(withheld)),
             }
         }
         if fold.ended_ms().is_some() {
-            player.end();
+            players().for_each(|(_, player)| player.end());
         }
+    }
+
+    /// Stream `index` played to `to` from its socket, under a new numbering
+    /// where `restart`, or on in the one it continues.
+    fn play(
+        &self,
+        fold: &mut LegFold,
+        sockets: &[Socket],
+        (index, to, restart): (usize, SocketAddr, bool),
+        now_ms: u64,
+    ) {
+        let Some(played) = fold.plan().plays.iter().find(|p| p.index == index) else { return };
+        let of = |s: &Socket| s.name.as_deref() == played.socket();
+        let Some(at) = sockets.iter().position(of) else { return };
+        let Some(player) = sockets.get(at).and_then(|socket| socket.player.as_ref()) else {
+            return;
+        };
+        let said = voice::says(self.at, fold.plan(), played);
+        let shape = script(&played.stream, played.ptime_ms, &said);
+        let opening = self.opening(sockets, at, played, restart);
+        let whole = shape.verbs().iter().cloned().fold(opening, Script::then);
+        let play = if played.stream.play.is_some() {
+            player.play_on(whole, to)
+        } else {
+            player.play(whole, to)
+        };
+        let begun = Begun { at_ms: now_ms, seq: player.numbering().next_seq().get() };
+        fold.played(index, player.ssrc());
+        self.begun.lock().unwrap_or_else(PoisonError::into_inner).insert(index, begun);
+        self.plays.lock().unwrap_or_else(PoisonError::into_inner).push((index, play));
+    }
+
+    /// The numbering and the marker `played` opens with, on the socket `at`
+    /// of `sockets`.
+    fn opening(&self, sockets: &[Socket], at: usize, played: &Played, restart: bool) -> Script {
+        let ssrc = played.stream.ssrc;
+        let numbering = |at: usize| {
+            sockets.get(at).and_then(|socket| socket.player.as_ref()).map(Player::numbering)
+        };
+        let play = played.stream.play.clone().unwrap_or_default();
+        let mut book = self.book.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut opening = Script::new();
+        if let Some(Continues { timestamp_leap_us, sequence_leap }) = play.continues {
+            let found = match book.find(ssrc, at) {
+                Found::Here => None,
+                Found::At(other) => numbering(other),
+                Found::Left(numbering) => Some(numbering),
+                Found::Nowhere => None,
+            };
+            opening = found.into_iter().map(Verb::Number).fold(opening, Script::then);
+            let ticks = timestamp_leap_us / US_PER_TICK;
+            opening = opening.then(Verb::Leap { ticks, numbers: sequence_leap });
+        } else if restart {
+            opening = opening.then(Verb::Restart);
+        }
+        if let Some(now) = numbering(at) {
+            book.turn(at, ssrc, now);
+        }
+        play.marker.into_iter().map(Verb::Marker).fold(opening, Script::then)
     }
 }
 
@@ -155,7 +239,8 @@ pub struct Director {
 
 impl Director {
     /// One endpoint per leg of `plans`, bound through `plane` on the IP
-    /// `ip_of` names for the leg, at a pair from `rtp_base`; the pairs above
+    /// `ip_of` names for the leg, at a pair from `rtp_base`, and one per
+    /// further socket of the leg at a pair after it; the pairs above
     /// it its first stream states beyond one, and the pairs of each further
     /// stream, as `booked` states them for the leg (the port-pair count of
     /// each, `pivot_interpreter::booked_streams`), held unread;
@@ -174,11 +259,13 @@ impl Director {
     ) -> Result<Director, Failure> {
         let mut legs = BTreeMap::new();
         let mut next_port = rtp_base;
+        let origin = Some(Instant::now());
         for (at, plan) in plans.into_iter().enumerate() {
             let ip = *ip_of.get(&plan.leg).ok_or_else(|| {
                 Failure::Refused(format!("leg {} carries media on no bound endpoint", plan.leg))
             })?;
-            let (player, local) = bound(plane, &plan, ip, next_port, taping).await?;
+            let configured = |local| PlayerConfig { origin, ..config(&plan, local, taping) };
+            let (player, local) = bound(plane, &plan, ip, next_port, configured).await?;
             next_port = local.port().saturating_add(2);
             let further = booked.get(&plan.leg).map(Vec::as_slice).unwrap_or_default();
             let mut streams = Vec::new();
@@ -201,15 +288,30 @@ impl Director {
                 streams.push((index, port));
                 spares.extend(held);
             }
+            let own = Socket { name: None, stranger: false, local, player: Some(player) };
+            let mut sockets = vec![own];
+            for socket in &plan.sockets {
+                let configured = |local| {
+                    let mut config = config(&plan, local, taping);
+                    config.stream.reports = None;
+                    PlayerConfig { origin, ..config }
+                };
+                let (player, local) = bound(plane, &plan, ip, next_port, configured).await?;
+                next_port = local.port().saturating_add(2);
+                let (name, stranger) = (Some(socket.name.clone()), socket.stranger);
+                sockets.push(Socket { name, stranger, local, player: Some(player) });
+            }
             let name = plan.leg.clone();
-            let (said, voice) = voice::of_leg(at);
+            let (_, voice) = voice::of_leg(at);
             let leg = Leg {
-                said,
+                at,
                 voice,
                 local,
+                sockets: Mutex::new(sockets),
+                book: Mutex::default(),
+                begun: Mutex::default(),
                 streams,
                 _spares: spares,
-                player: Mutex::new(Some(player)),
                 fold: Mutex::new(LegFold::new(plan)),
                 plays: Mutex::default(),
             };
@@ -226,9 +328,16 @@ impl Director {
         let booking = Booking::new(addr, self.next_port);
         let booking = self.inner.legs.iter().fold(booking, |booking, (name, leg)| {
             let booking = booking.with_leg(name, leg.local.ip().to_string(), leg.local.port());
-            leg.streams
+            let booking = leg
+                .streams
                 .iter()
-                .fold(booking, |booking, (index, port)| booking.with_stream(name, *index, *port))
+                .fold(booking, |booking, (index, port)| booking.with_stream(name, *index, *port));
+            let sockets = leg.sockets();
+            let parties = sockets.iter().filter(|socket| !socket.stranger);
+            parties.fold(booking, |booking, socket| match &socket.name {
+                Some(named) => booking.with_socket(name, named, socket.local.port()),
+                None => booking,
+            })
         });
         booking.holding_only()
     }
@@ -245,13 +354,11 @@ impl Director {
         let now = self.inner.now_ms();
         let mut runs = Vec::new();
         for leg in self.inner.legs.values() {
-            let player = leg.player().take();
-            let tape = match &player {
-                Some(player) if self.inner.taping => player.take_tape(),
-                Some(_) | None => Tape::default(),
-            };
-            let heard_events = player.as_ref().map(Player::heard_events).unwrap_or_default();
-            drop(player);
+            let mut runs_on =
+                leg.sockets().iter_mut().map(|s| s.taken(self.inner.taping)).collect::<Vec<_>>();
+            let own = (!runs_on.is_empty()).then(|| runs_on.remove(0));
+            let (tape, heard_events) =
+                own.map(|own| (own.tape, own.heard_events)).unwrap_or_default();
             let plays =
                 std::mem::take(&mut *leg.plays.lock().unwrap_or_else(PoisonError::into_inner));
             let mut withheld: BTreeMap<usize, u64> = BTreeMap::new();
@@ -277,88 +384,13 @@ impl Director {
                 ended_ms,
                 tape,
                 heard_events,
+                further: runs_on,
+                begun: std::mem::take(
+                    &mut *leg.begun.lock().unwrap_or_else(PoisonError::into_inner),
+                ),
             });
         }
         runs
-    }
-}
-
-/// A player for `plan` on `ip`, at the first pair from `from` that binds,
-/// and its RTP address.
-async fn bound(
-    plane: &dyn MediaPlane,
-    plan: &LegPlan,
-    ip: IpAddr,
-    from: u16,
-    taping: bool,
-) -> Result<(Player, SocketAddr), Failure> {
-    for pair in 0..PAIRS_TRIED {
-        let Some(port) = from.checked_add(pair.saturating_mul(2)) else { break };
-        let Some(above) = port.checked_add(1) else { break };
-        let Ok(rtp) = plane.media_bind(SocketAddr::new(ip, port)).await else { continue };
-        let Ok(rtcp) = plane.media_bind(SocketAddr::new(ip, above)).await else { continue };
-        let local = SocketAddr::new(ip, port);
-        let player = Player::with_rtcp(rtp, rtcp, config(plan, local, taping))
-            .map_err(|e| Failure::Environment(format!("leg {}'s player: {e}", plan.leg)))?;
-        return Ok((player, local));
-    }
-    Err(Failure::Environment(format!(
-        "leg {}: no RTP port pair from {from} binds on {ip} ({PAIRS_TRIED} tried)",
-        plan.leg
-    )))
-}
-
-/// The sockets holding `pairs` RTP port pairs on `ip`, contiguous, at the
-/// first port from `from` where every one of them binds, and that port.
-async fn reserved(
-    plane: &dyn MediaPlane,
-    leg: &str,
-    ip: IpAddr,
-    from: u16,
-    pairs: u16,
-) -> Result<(Vec<Box<dyn UdpEndpoint>>, u16), Failure> {
-    let span = pairs.max(1).saturating_mul(2);
-    for pair in 0..PAIRS_TRIED {
-        let Some(port) = from.checked_add(pair.saturating_mul(2)) else { break };
-        let mut held = Vec::new();
-        for offset in 0..span {
-            let Some(at) = port.checked_add(offset) else { break };
-            match plane.media_bind(SocketAddr::new(ip, at)).await {
-                Ok(socket) => held.push(socket),
-                Err(_) => break,
-            }
-        }
-        if held.len() == usize::from(span) {
-            return Ok((held, port));
-        }
-    }
-    Err(Failure::Environment(format!(
-        "leg {leg}: no {pairs} RTP port pair(s) from {from} bind on {ip} ({PAIRS_TRIED} tried)"
-    )))
-}
-
-/// The player of `plan` bound at `local`: the codec and packet time of its
-/// first played stream; where a played stream had RTCP, the first such
-/// one's reports, as many as its capture shows at most (none where it
-/// shows none), each its span over that count apart and never under
-/// [`MIN_REPORT_INTERVAL`]; its listener taping what it hears where
-/// `taping`.
-fn config(plan: &LegPlan, local: SocketAddr, taping: bool) -> PlayerConfig {
-    let mut config = PlayerConfig::for_address(local);
-    config.listen.tape = taping;
-    config.stream.codec = plan.codec();
-    config.stream.ptime_ms = plan.ptime_ms();
-    config.stream.event_payload_number = EVENT_PAYLOAD_TYPE;
-    let reported =
-        plan.plays.iter().find_map(|played| played.stream.rtcp.map(|rtcp| (played, rtcp)));
-    match reported {
-        Some((played, rtcp)) if rtcp.packets > 0 => {
-            let count = rtcp.packets;
-            let interval =
-                Duration::from_micros(played.stream.span_us / count).max(MIN_REPORT_INTERVAL);
-            config.with_reports(interval, format!("{}@{local}", plan.leg)).with_report_limit(count)
-        }
-        Some(_) | None => config,
     }
 }
 
@@ -369,15 +401,20 @@ impl LegTap for Tap {
     fn datagram(&self, leg: &str, dir: Dir, wire: &[u8]) {
         let Some(leg) = self.0.legs.get(leg) else { return };
         let mut fold = leg.fold();
-        let acts = fold.datagram(dir, wire, self.0.now_ms());
-        leg.act(&mut fold, acts);
+        let now_ms = self.0.now_ms();
+        let acts = fold.datagram(dir, wire, now_ms);
+        leg.act(&mut fold, acts, now_ms);
     }
 
-    fn step(&self, leg: &str, step: &str) {
-        let Some(leg) = self.0.legs.get(leg) else { return };
-        let due = leg.fold().step(step, self.0.now_ms());
-        for (index, due_ms) in due {
-            tokio::spawn(fall_due(self.0.clone(), leg.clone(), index, due_ms));
+    /// Every leg is told of every step: an authored stream may start from
+    /// a step of any.
+    fn step(&self, _leg: &str, step: &str) {
+        let now_ms = self.0.now_ms();
+        for leg in self.0.legs.values() {
+            let due = leg.fold().step(step, now_ms);
+            for (index, due_ms) in due {
+                tokio::spawn(fall_due(self.0.clone(), leg.clone(), index, due_ms));
+            }
         }
     }
 }
@@ -387,8 +424,9 @@ async fn fall_due(inner: Arc<Inner>, leg: Arc<Leg>, index: usize, due_ms: u64) {
     let wait = due_ms.saturating_sub(inner.now_ms());
     tokio::time::sleep(Duration::from_millis(wait)).await;
     let mut fold = leg.fold();
-    let acts = fold.due(index, due_ms, inner.now_ms());
-    leg.act(&mut fold, acts);
+    let now_ms = inner.now_ms();
+    let acts = fold.due(index, due_ms, now_ms);
+    leg.act(&mut fold, acts, now_ms);
 }
 
 #[cfg(test)]

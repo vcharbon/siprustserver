@@ -54,8 +54,9 @@ pub(crate) struct Heard<'a> {
     pub(crate) depth: Duration,
 }
 
-/// Each leg's playout by the payload type it decodes, made once.
-type Listenings = BTreeMap<(String, u8), Result<Listening, String>>;
+/// Each leg's playout, of one socket where a stream names it, by the
+/// payload type it decodes, made once.
+type Listenings = BTreeMap<(String, Option<String>, u8), Result<Listening, String>>;
 
 /// `figures`, the packet model's, with each stream played in G.711 judged
 /// by its audio among its leg's `peers`, banded under `quality`, and the
@@ -147,10 +148,11 @@ fn judged_stream(
     let mut best: Option<(usize, &LegRun, Vec<Option<Duration>>)> = None;
     for other in &candidates {
         let payload_type = decoded_by(other, run.plan.codec());
-        let key = (other.plan.leg.clone(), payload_type);
+        let on = s.on_socket.as_deref();
+        let key = (other.plan.leg.clone(), s.on_socket.clone(), payload_type);
         let played = listenings
             .entry(key)
-            .or_insert_with(|| listening(other, payload_type, heard.depth, heard.trace));
+            .or_insert_with(|| listening(other, on, payload_type, heard.depth, heard.trace));
         let played = match played {
             Ok(played) => played,
             Err(why) => return unverified(s, why.clone()),
@@ -225,7 +227,7 @@ fn paired_in_order(figures: &mut Figures, runs: &[LegRun]) {
     let mut toward: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for stream in &mut figures.streams {
         let Some(to) = stream.to_leg.clone() else { continue };
-        let heard = reported(&to).map_or(0, |run| run.heard_events.len());
+        let heard = reported(&to).map_or(0, |run| run.events_heard().len());
         let rank = ranks.entry(to.clone()).or_default();
         for event in &mut stream.events {
             event.heard_packets = if *rank < heard { event.packets } else { 0 };
@@ -236,7 +238,7 @@ fn paired_in_order(figures: &mut Figures, runs: &[LegRun]) {
     for leg in &mut figures.legs {
         let Some(run) = reported(&leg.leg) else { continue };
         let sent = toward.get(&leg.leg).map(Vec::as_slice).unwrap_or_default();
-        leg.heard_events = events::heard_in_order(&run.heard_events, sent);
+        leg.heard_events = events::heard_in_order(&run.events_heard(), sent);
     }
 }
 
@@ -260,7 +262,8 @@ pub(crate) fn kept(
         return Some((stream.first_sent_ms.unwrap_or(0), vec![0; len]));
     };
     let payload_type = decoded_by(listener, run.plan.codec());
-    let played = listening(listener, payload_type, depth, trace).ok()?;
+    let played =
+        listening(listener, stream.on_socket.as_deref(), payload_type, depth, trace).ok()?;
     let starts_after_due_ms = first_heard_ms.saturating_sub(stream.cut_ms);
     let start = Duration::from_millis(due_ms.saturating_add(starts_after_due_ms));
     Some((starts_after_due_ms, window(&played, start, len)))

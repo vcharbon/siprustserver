@@ -412,7 +412,8 @@ fn load_body(
             }
             let text = String::from_utf8_lossy(&bytes).into_owned();
             let mut stream = 0usize;
-            let payload = rewrite_sdp(&text, rewrite, media, leg, &mut stream).into_bytes();
+            let from = (leg, r.socket.as_deref());
+            let payload = rewrite_sdp_at(&text, rewrite, media, from, &mut stream).into_bytes();
             Ok((payload, Some(content_type)))
         }
     }
@@ -440,12 +441,25 @@ fn rewrite_sdp(
     leg: &str,
     stream: &mut usize,
 ) -> String {
+    rewrite_sdp_at(sdp, rewrite, media, (leg, None), stream)
+}
+
+/// [`rewrite_sdp`], the body's first active stream at the further socket of
+/// the leg where one is named.
+fn rewrite_sdp_at(
+    sdp: &str,
+    rewrite: Rewrite,
+    media: &Booking,
+    (leg, socket): (&str, Option<&str>),
+    stream: &mut usize,
+) -> String {
     let addr = if rewrite.addr { media.addr(leg) } else { None };
     sip_message::rewrite_connection_and_ports(sdp, addr, |pairs| {
         if !rewrite.port {
             return None;
         }
-        let port = media.port(leg, *stream, pairs);
+        let named = socket.filter(|_| *stream == 0).and_then(|name| media.socket_port(leg, name));
+        let port = named.or_else(|| media.port(leg, *stream, pairs));
         *stream += 1;
         port
     })

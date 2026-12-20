@@ -64,6 +64,8 @@ pub(crate) fn fold(after_ms: i64) -> LegFold {
         plays: vec![played],
         unplayed: Vec::new(),
         reference: Default::default(),
+        sockets: Vec::new(),
+        clean_numbering: false,
     })
 }
 

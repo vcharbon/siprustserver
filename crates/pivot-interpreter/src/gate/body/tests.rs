@@ -37,6 +37,7 @@ fn resource(content_type: Option<&str>) -> Body {
         mode: Some(BodyMode::Frozen),
         content_type: content_type.map(str::to_string),
         compare: None,
+        socket: None,
     })
 }
 

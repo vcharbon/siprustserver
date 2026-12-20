@@ -14,8 +14,8 @@ use crate::draws::Draws;
 const SSRC_DRAWS: usize = 4;
 
 /// One numbering of a stream, as its owner hands it from one stream to
-/// another ([`crate::Verb::Number`]): nothing of it is read outside but its
-/// SSRC.
+/// another ([`crate::Verb::Number`]): its SSRC and its next sequence number
+/// are all that is read of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Numbering {
     ssrc: Ssrc,
@@ -49,6 +49,11 @@ impl Numbering {
 
     pub const fn ssrc(&self) -> Ssrc {
         self.ssrc
+    }
+
+    /// The sequence number of the next packet.
+    pub const fn next_seq(&self) -> Seq {
+        self.next_seq
     }
 
     /// This numbering moved by `ticks` of the media clock and `numbers`

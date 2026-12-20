@@ -7,6 +7,9 @@ use media_harness::{reference_clip, ClipName};
 use serde::{Deserialize, Serialize};
 
 use super::director::LegRun;
+use super::plan::{LegPlan, Played};
+use super::script::script;
+use media_harness::player::Verb;
 
 /// The clips the legs say, in the document's leg order, round.
 const CLIPS: [ClipName; 3] = [ClipName::Alice, ClipName::Bob, ClipName::Charlie];
@@ -38,3 +41,37 @@ pub fn of_leg(at: usize) -> (Vec<i16>, Voice) {
     let clip = CLIPS.get(at % CLIPS.len()).copied().unwrap_or(ClipName::Alice);
     (reference_clip(clip), Voice::Synthetic)
 }
+
+/// What the leg at `at`, following `plan`, says in `played`. Where the
+/// case authors the leg's plays, each says on from where those before it
+/// stopped, and one beside them another voice, so that no two say the same
+/// within the clip's length; else each says the clip from its start.
+pub(super) fn says(at: usize, plan: &LegPlan, played: &Played) -> Vec<i16> {
+    let (clip, _) = of_leg(at);
+    if plan.plays.iter().all(|p| p.stream.play.is_none()) {
+        return clip;
+    }
+    let beside = plan.is_beside(played);
+    let mut clip = if beside { beside_voice(&clip) } else { clip };
+    let before = plan.plays.iter().take_while(|p| p.index != played.index);
+    let said: usize = before
+        .filter(|p| plan.is_beside(p) == beside)
+        .flat_map(|p| script(&p.stream, p.ptime_ms, &clip).verbs().to_vec())
+        .map(|verb| if let Verb::Say(samples) = verb { samples.len() } else { 0 })
+        .sum();
+    let from = said.checked_rem(clip.len()).unwrap_or(0);
+    clip.rotate_left(from);
+    clip
+}
+
+/// The voice beside `clip`'s: the clip read 4 samples for 5, a higher
+/// voice, over the clip's length.
+fn beside_voice(clip: &[i16]) -> Vec<i16> {
+    (0..clip.len())
+        .filter_map(|n| clip.get((n * 5 / 4).checked_rem(clip.len())?).copied())
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "voice_tests.rs"]
+mod tests;

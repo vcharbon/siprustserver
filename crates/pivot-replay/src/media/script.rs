@@ -2,8 +2,8 @@
 //! talkspurt said with synthetic audio for as long as it lasted, each gap
 //! silent, each telephone event sent at its instant. A talkspurt lasts from
 //! its first packet to one packet time past its last. A record keeps no
-//! event's digit or duration: an event is digit [`EVENT_DIGIT`] at volume
-//! [`EVENT_VOLUME`], lasting its packets but the three finals of its end
+//! event's digit or duration: an event is the digit the case states, else
+//! [`EVENT_DIGIT`], at volume [`EVENT_VOLUME`], lasting its packets but the three finals of its end
 //! (RFC 4733 §2.5.1.4), one packet time at least.
 
 use std::time::Duration;
@@ -11,7 +11,7 @@ use std::time::Duration;
 use media_harness::player::{Script, ToneEvent, Verb};
 use pivot_schema::media::{MediaStream, StreamEvent};
 
-/// The digit every event of a shape plays (RFC 4733 §3.2).
+/// The digit an event plays where its case states none (RFC 4733 §3.2).
 pub const EVENT_DIGIT: u8 = 1;
 
 /// The payload type every endpoint sends its events on, whatever the
@@ -55,7 +55,7 @@ pub fn digits(stream: &MediaStream, ptime_ms: u16) -> Vec<u8> {
         .iter()
         .filter_map(|verb| match verb {
             Verb::Event(tone) => Some(tone.event()),
-            Verb::Say(_) | Verb::Silence(_) | Verb::Hold | Verb::Restart => None,
+            _ => None,
         })
         .collect()
 }
@@ -129,7 +129,7 @@ impl Writer<'_> {
     fn event(&mut self, event: &StreamEvent) {
         let packets = event.packets.saturating_sub(EVENT_FINALS).max(1);
         let lasts = Duration::from_micros(packets.saturating_mul(self.ptime_us));
-        if let Ok(tone) = ToneEvent::new(EVENT_DIGIT, lasts, EVENT_VOLUME) {
+        if let Ok(tone) = ToneEvent::new(event.digit.unwrap_or(EVENT_DIGIT), lasts, EVENT_VOLUME) {
             self.push(Verb::Event(tone));
             self.at_us = self.at_us.saturating_add(u64::try_from(lasts.as_micros()).unwrap_or(0));
         }

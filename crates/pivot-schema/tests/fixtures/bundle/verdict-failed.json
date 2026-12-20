@@ -292,6 +292,35 @@
       "from_leg": "B",
       "outcomes": 0,
       "stream": 1
+    },
+    {
+      "fails_past_ms": 500,
+      "failure": "media-heard",
+      "from_leg": "A",
+      "heard_ms": 2000,
+      "stream": 2,
+      "to_leg": "B"
+    },
+    {
+      "failure": "media-diverted",
+      "leg": "A",
+      "packets": 100,
+      "socket": "stranger"
+    },
+    {
+      "count": 1,
+      "failure": "media-leapt",
+      "field": "timestamp",
+      "first": "timestamp step 480160 over 20 ms at 8000 Hz, 160 expected",
+      "leg": "B"
+    },
+    {
+      "digit": 5,
+      "event": 0,
+      "failure": "media-event-lost",
+      "from_leg": "A",
+      "heard": 1,
+      "stream": 0
     }
   ],
   "lane": "upstream-fake",

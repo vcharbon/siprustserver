@@ -59,6 +59,10 @@ pub struct ResourceBody {
     /// (`body/compare-on-send`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compare: Option<BodyCompare>,
+    /// The socket of the sending leg (§12.2) the rewritten address and port
+    /// of the description's first stream name; absent, the leg's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub socket: Option<String>,
 }
 
 /// How a received body is compared with the resource an expect states.

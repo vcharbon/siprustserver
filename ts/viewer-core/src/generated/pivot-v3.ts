@@ -86,6 +86,13 @@ export type BodyMode = "frozen"
  */
 export type Ref = PositionalRef | FrozenRef
 /**
+ * How much of a stream is to be heard, each side of it banded alike.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "Hears".
+ */
+export type Hears = "all" | "nothing" | "any"
+/**
  * What the run must have billed, or why nothing can be said about it.
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
@@ -1293,6 +1300,11 @@ export interface ResourceBody {
    * line, `m=port` the non-zero port of an `m=` line, its `/count` kept.
    */
   rewrite?: string[]
+  /**
+   * The socket of the sending leg (§12.2) the rewritten address and port
+   * of the description's first stream name; absent, the leg's own.
+   */
+  socket?: string | null
 }
 /**
  * A declared shape, checked rather than emitted.
@@ -1647,11 +1659,53 @@ export interface Media {
  */
 export interface CaseMedia {
   /**
+   * What an authored case states of a leg beyond its streams, an entry
+   * per leg it states something of.
+   */
+  legs?: LegMedia[]
+  /**
    * One per RTP stream (one sender, one destination, one SSRC) the
    * capture showed on a leg of the document, ordered by its first
    * packet.
    */
   streams: MediaStream[]
+}
+/**
+ * What an authored case states of one leg's media.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "LegMedia".
+ */
+export interface LegMedia {
+  /**
+   * What the system sends the leg never leaps under one SSRC: its
+   * timestamp follows the time and its sequence number counts the
+   * packets (RFC 3550 §5.1).
+   */
+  clean_numbering?: boolean
+  leg: string
+  /**
+   * The sockets its party holds beside its own.
+   */
+  sockets?: LegSocket[]
+}
+/**
+ * A further RTP socket of a leg's party, its RTCP on the port above, on the
+ * address of the leg's own and another port.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "LegSocket".
+ */
+export interface LegSocket {
+  /**
+   * Unique on its leg.
+   */
+  name: string
+  /**
+   * It is no party of the call: no description states it, what it sends
+   * ignores what the leg negotiated, and it must be sent nothing.
+   */
+  stranger?: boolean
 }
 /**
  * One RTP stream on one leg.
@@ -1688,6 +1742,10 @@ export interface MediaStream {
    * its first and last packet, not its runs.
    */
   payload_types: StreamPayload[]
+  /**
+   * How an authored stream is played, and what of it must be heard.
+   */
+  play?: StreamPlay | null
   /**
    * The SSRC of the stream it took over from: of the streams from its
    * source to its destination, all stopped before its first packet,
@@ -1757,6 +1815,65 @@ export interface StreamPayload {
   until_us: number
 }
 /**
+ * How an authored stream is played, and what of it its listener must hear.
+ * Absent, or empty: from the leg's own socket, in place of what the leg
+ * plays, under a numbering of its own, all of it heard.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "StreamPlay".
+ */
+export interface StreamPlay {
+  /**
+   * It plays beside what the leg's other sockets play, where it would
+   * replace it.
+   */
+  beside?: boolean
+  /**
+   * It goes on in the numbering of the leg's latest earlier stream of
+   * the same `ssrc`, its timestamp following the time since (RFC 3550
+   * §5.1), but for the leaps stated. Absent, a numbering of its own.
+   */
+  continues?: Continues | null
+  /**
+   * What of it its listener must hear; absent, all of it, on any socket.
+   */
+  expect?: Expect | null
+  /**
+   * The marker of its first packet; absent, the one its talkspurt asks
+   * (RFC 3551 §4.1).
+   */
+  marker?: boolean | null
+  /**
+   * The socket of its leg it leaves from, by name; absent, the leg's own.
+   */
+  socket?: string | null
+}
+/**
+ * How far a stream's numbering leaps from where the time puts it, either
+ * way, under the same SSRC.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "Continues".
+ */
+export interface Continues {
+  sequence_leap?: number
+  timestamp_leap_us?: number
+}
+/**
+ * What a stream's listener must hear of it.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "Expect".
+ */
+export interface Expect {
+  heard: Hears
+  /**
+   * The socket of its listener's leg it must arrive on, by name; absent,
+   * any the leg's descriptions may state.
+   */
+  on?: string | null
+}
+/**
  * A stream's RTCP.
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
@@ -1797,13 +1914,18 @@ export interface Talkspurt {
 /**
  * One RFC 4733 event as a record shows it: when its first packet was
  * sent and how many it took. Its code, duration and end bit ride the
- * payload, which a record does not keep.
+ * payload, which a record does not keep; an authored case states its code.
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
  * via the `definition` "StreamEvent".
  */
 export interface StreamEvent {
   at_us: number
+  /**
+   * The event's code (RFC 4733 §3.2, `0` to `15` the DTMF digits), sent
+   * and to be heard by the stream's listener.
+   */
+  digit?: number | null
   packets: number
 }
 /**
@@ -2373,6 +2495,11 @@ export interface ResourceBody1 {
    * line, `m=port` the non-zero port of an `m=` line, its `/count` kept.
    */
   rewrite?: string[]
+  /**
+   * The socket of the sending leg (§12.2) the rewritten address and port
+   * of the description's first stream name; absent, the leg's own.
+   */
+  socket?: string | null
 }
 /**
  * A body asserted by SHAPE rather than content.

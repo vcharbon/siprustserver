@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use media_harness::player::Codec;
-use pivot_schema::media::MediaStream;
+use pivot_schema::media::{LegSocket, MediaStream};
 use pivot_schema::placement::Side;
 use pivot_schema::PivotV3;
 
@@ -60,6 +60,10 @@ pub struct LegPlan {
     pub plays: Vec<Played>,
     pub unplayed: Vec<Unplayed>,
     pub reference: Reference,
+    /// The sockets the leg's party holds beside its own.
+    pub sockets: Vec<LegSocket>,
+    /// Whether what the system sends the leg must never leap under one SSRC.
+    pub clean_numbering: bool,
 }
 
 impl LegPlan {
@@ -83,6 +87,12 @@ pub fn legs(document: &PivotV3) -> Vec<LegPlan> {
     let streams = document.media.as_ref().map(|m| m.streams.as_slice()).unwrap_or_default();
     let mut by_leg: BTreeMap<&str, LegPlan> =
         document.legs.iter().map(|leg| (leg.id.as_str(), empty(&leg.id))).collect();
+    for stated in document.media.iter().flat_map(|m| &m.legs) {
+        if let Some(plan) = by_leg.get_mut(stated.leg.as_str()) {
+            plan.sockets = stated.sockets.clone();
+            plan.clean_numbering = stated.clean_numbering;
+        }
+    }
     for (index, stream) in streams.iter().enumerate() {
         let Some(plan) = by_leg.get_mut(stream.leg.as_str()) else { continue };
         match stream.sender {
@@ -107,6 +117,8 @@ fn empty(leg: &str) -> LegPlan {
         plays: Vec::new(),
         unplayed: Vec::new(),
         reference: Reference::default(),
+        sockets: Vec::new(),
+        clean_numbering: false,
     }
 }
 

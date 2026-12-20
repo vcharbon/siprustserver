@@ -26,9 +26,10 @@ fn shaped(talkspurts: &[(u64, u64)], events: &[(u64, u64)]) -> MediaStream {
         markers_us: Vec::new(),
         telephone_events: events
             .iter()
-            .map(|e| StreamEvent { at_us: ms(e.0), packets: e.1 })
+            .map(|e| StreamEvent { at_us: ms(e.0), packets: e.1, digit: None })
             .collect(),
         rtcp: None,
+        play: None,
     }
 }
 
@@ -44,6 +45,7 @@ fn words(script: &Script) -> Vec<String> {
             Verb::Event(tone) => format!("event {} for {}", tone.event(), tone.ticks()),
             Verb::Hold => "hold".into(),
             Verb::Restart => "restart".into(),
+            Verb::Number(_) | Verb::Leap { .. } | Verb::Marker(_) => format!("{verb:?}"),
         })
         .collect()
 }
