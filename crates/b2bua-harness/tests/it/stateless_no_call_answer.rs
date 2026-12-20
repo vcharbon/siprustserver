@@ -275,7 +275,7 @@ async fn an_untagged_request_naming_no_call_leaves_no_transaction() {
         "a BYE naming no dialog is the deviation under test (RFC 3261 §15.1.2)",
     );
 
-    for (method, code) in [("BYE", 481), ("MESSAGE", 405)] {
+    for (method, code) in [("BYE", 481), ("PUBLISH", 405)] {
         let call = format!("no-call-untagged-{}", method.to_ascii_lowercase());
         let stray = Stray::new(method, s.b2bua.addr, &call);
         let first = send(&s.h, &s.alice, s.b2bua.addr, &stray).await;

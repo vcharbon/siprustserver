@@ -17,7 +17,7 @@ use scenario_harness::Agent;
 use sip_net::{PreIngressAction, PreIngressHook};
 
 /// The method of a backlog request: outside every worker's `Allow`.
-pub const BACKLOG_METHOD: &str = "MESSAGE";
+pub const BACKLOG_METHOD: &str = "PUBLISH";
 
 /// Requests sent at one instant: half a SUT bind's inbound queue.
 const BATCH: usize = 128;

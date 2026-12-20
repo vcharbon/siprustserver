@@ -7,34 +7,54 @@
 //! OPTIONAL: `None` carries no line, which §20.5 reads as "nothing stated",
 //! and is distinct from a present-but-empty half, which renders a value-less
 //! line and states the empty set. A face that carries a peer's advertisement
-//! across a back-to-back UA states exactly what the peer stated
-//! ([`CapabilitySet::relayed`]); [`CapabilitySet::default`] is the stack's own
+//! across a back-to-back UA states what the peer stated
+//! ([`CapabilitySet::relayed`]) less what the stack does not serve
+//! ([`CapabilitySet::served`]); [`CapabilitySet::default`] is the stack's own
 //! set, for the messages the stack answers on its own behalf.
 //!
 //! The token sets are the grammar barrier: an entry that is not an RFC 3261
 //! §25.1 `token` never enters one, so a set built from caller-supplied strings
 //! cannot render a second value or inject a header line.
 
+pub use super::relay::WITHHELD_OPTION_TAGS;
 use crate::draft::Entry;
-use crate::header::{AcceptRange, Allow, HeaderName, HeaderValue, Supported, TokenSet};
+use crate::header::kind::TokenKind;
+use crate::header::{
+    AcceptRange, Allow, HeaderName, HeaderValue, Supported, TokenListHeader, TokenSet,
+};
 use crate::parser::custom::structured_headers::top_level_comma_entries;
 use crate::sip_str::SipStr;
 use crate::types::SipHeader;
 
 /// RFC 3261 §13.2.1 / §20.5 — the methods the stack accepts, on a message it
-/// answers on its own behalf.
+/// answers on its own behalf: every method it relays or answers in a dialog
+/// ([`super::InDialogMethod`]), plus ACK and CANCEL. Every other method is
+/// refused, so a relayed `Allow` names none of them ([`serves_method`]).
 pub const B2BUA_ALLOW: &str =
-    "INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, REFER, NOTIFY, PRACK";
+    "INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, REFER, NOTIFY, PRACK, MESSAGE";
 /// RFC 3261 §20.37 — the option tags the stack understands, on a message it
 /// answers on its own behalf, and the tags a request may require of it, bar
 /// `100rel` on a re-INVITE ([`crate::option_tags`]). An option tag obliges
 /// whoever advertises it, so
 /// a tag no part of this stack exercises is not a member: RFC 4028's `timer`
-/// would promise a session refresh nothing here performs.
-pub const B2BUA_SUPPORTED: &str = "100rel, replaces";
+/// would promise a session refresh nothing here performs, and a withheld
+/// extension ([`WITHHELD_OPTION_TAGS`]) one the relay drops.
+pub const B2BUA_SUPPORTED: &str = "100rel";
 /// RFC 3261 §20.1 — the body types the stack takes, on a message it answers
 /// on its own behalf.
 pub const B2BUA_ACCEPT: &str = "application/sdp";
+
+/// True iff the stack serves `method`: [`B2BUA_ALLOW`] lists it. Methods
+/// compare case-sensitively (RFC 3261 §7.1).
+pub fn serves_method(method: &str) -> bool {
+    B2BUA_ALLOW.split(',').map(crate::whitespace::trim).any(|served| served == method)
+}
+
+/// True iff the stack withholds the extension option tag `tag` names
+/// ([`WITHHELD_OPTION_TAGS`]), case-insensitively (§7.3.1).
+pub fn withholds_option_tag(tag: &str) -> bool {
+    WITHHELD_OPTION_TAGS.iter().any(|withheld| withheld.eq_ignore_ascii_case(tag))
+}
 
 /// One face's advertised capabilities. Immutable; narrow with
 /// [`without_option_tag`](Self::without_option_tag).
@@ -97,17 +117,42 @@ impl CapabilitySet {
         }
     }
 
-    /// The set a face states when it carries the peer's own advertisement
-    /// through (RFC 3261 §16.6): per half, exactly what `received` states —
-    /// the received lines read as one set (§7.3.1) — and NO line where the
-    /// peer carried none. An advertisement is a claim about the party that
-    /// makes it, so a relay never widens, narrows or invents one.
+    /// The advertisement `received` states: per half, exactly what its lines
+    /// state, read as one set (§7.3.1), and NO line where it carries none. A
+    /// back-to-back UA states it [`served`](Self::served).
     pub fn relayed(received: &[SipHeader]) -> Self {
         Self {
             allow: line_value::<Allow>(received),
             supported: line_value::<Supported>(received),
             accept: accept_value(received),
         }
+    }
+
+    /// This set as a back-to-back UA may state it, being the generating UA
+    /// of what it relays (RFC 3261 §20.5, §20.37): `Allow` less the methods
+    /// the stack refuses ([`serves_method`]), `Supported` less the tags it
+    /// withholds ([`withholds_option_tag`]), each in the order stated. A half
+    /// that named something and is left naming nothing carries no line; an
+    /// unstated or empty half and `Accept` stay as they are.
+    pub fn served(&self) -> Self {
+        Self {
+            allow: self.allow.as_ref().and_then(|a| narrowed(a, |m| serves_method(m))),
+            supported: self
+                .supported
+                .as_ref()
+                .and_then(|s| narrowed(s, |t| !withholds_option_tag(t))),
+            accept: self.accept.clone(),
+        }
+    }
+
+    /// What this set states that the stack does not serve, in order: the
+    /// methods of its `Allow` the stack refuses, then the tags of its
+    /// `Supported` the stack withholds. A set declared as the stack's own
+    /// advertisement must state none ([`served`](Self::served)).
+    pub fn unserved(&self) -> Vec<String> {
+        let methods = self.allow.iter().flat_map(|a| a.iter()).filter(|m| !serves_method(m));
+        let tags = self.supported.iter().flat_map(|s| s.iter()).filter(|t| withholds_option_tag(t));
+        methods.chain(tags).map(str::to_string).collect()
     }
 
     /// The header lines this set states, `Allow` then `Supported` then
@@ -175,6 +220,19 @@ fn line_value<V: TokenSet>(received: &[SipHeader]) -> Option<V> {
         .filter_map(|h| V::parse(&h.value).ok())
         .collect();
     V::union(lines)
+}
+
+/// `set` less the tokens `keeps` refuses, in order: `set` itself where it
+/// keeps them all, `None` where it named some and keeps none.
+pub(super) fn narrowed<K: TokenKind>(
+    set: &TokenListHeader<K>,
+    keeps: impl Fn(&str) -> bool,
+) -> Option<TokenListHeader<K>> {
+    if set.iter().all(&keeps) {
+        return Some(set.clone());
+    }
+    let kept: Vec<&str> = set.iter().filter(|token| keeps(token)).collect();
+    (!kept.is_empty()).then(|| TokenListHeader::of(kept))
 }
 
 /// The media ranges `received` states across its `Accept` lines, in order,
@@ -260,8 +318,12 @@ mod tests {
 
     #[test]
     fn narrowing_drops_the_option_tag_case_insensitively_and_keeps_allow() {
+        let caps = CapabilitySet::new(Allow::of(["INVITE"]), Supported::of(["100rel", "timer"]))
+            .without_option_tag("100REL");
+        assert_eq!(caps.supported_text().as_deref(), Some("timer"));
+        assert_eq!(caps.allow_text().as_deref(), Some("INVITE"));
         let caps = CapabilitySet::default().without_option_tag("100REL");
-        assert_eq!(caps.supported_text().as_deref(), Some("replaces"));
+        assert_eq!(caps.supported_text().as_deref(), Some(""));
         assert_eq!(caps.allow_text().as_deref(), Some(B2BUA_ALLOW));
         assert_eq!(CapabilitySet::silent().without_option_tag("100rel"), CapabilitySet::silent());
     }
@@ -355,6 +417,66 @@ mod tests {
         );
         let empty = CapabilitySet::relayed(&received(&[("Accept", "")]));
         assert_eq!(empty.accept_text().as_deref(), Some(""));
+    }
+
+    /// `B2BUA_ALLOW` lists exactly the methods the stack relays or answers in a
+    /// dialog, plus ACK and CANCEL, and no other.
+    #[test]
+    fn the_stack_allows_exactly_the_methods_it_serves() {
+        let listed: Vec<&str> = B2BUA_ALLOW.split(',').map(crate::whitespace::trim).collect();
+        for token in crate::method::Method::NATIVE_TOKENS {
+            let method: crate::method::Method = token.parse().expect("a native token parses");
+            let served = super::super::InDialogMethod::try_from(&method).is_ok()
+                || matches!(method, crate::method::Method::Ack | crate::method::Method::Cancel);
+            assert_eq!(listed.contains(&token), served, "{token}");
+            assert_eq!(serves_method(token), served, "{token}");
+        }
+        assert!(listed.iter().all(|m| crate::method::Method::NATIVE_TOKENS.contains(m)));
+        assert!(!serves_method("message"), "methods compare case-sensitively (RFC 3261 §7.1)");
+    }
+
+    /// Served, a set keeps the peer's order and spelling of what it keeps:
+    /// `Allow` loses the methods the stack refuses, `Supported` the withheld
+    /// tags, `Accept` nothing.
+    #[test]
+    fn a_served_set_drops_unserved_methods_and_withheld_tags_in_order() {
+        let caps = CapabilitySet::relayed(&received(&[
+            ("Allow", "SUBSCRIBE, INVITE, ACK, PUBLISH, BYE, MESSAGE"),
+            ("Supported", "Replaces, timer, 100rel"),
+            ("Accept", "application/sdp"),
+        ]))
+        .served();
+        assert_eq!(caps.allow_text().as_deref(), Some("INVITE, ACK, BYE, MESSAGE"));
+        assert_eq!(caps.supported_text().as_deref(), Some("timer, 100rel"));
+        assert_eq!(caps.accept_text().as_deref(), Some("application/sdp"));
+    }
+
+    /// A half the narrowing empties carries no line; a half the peer stated
+    /// empty, or never stated, stays as it was.
+    #[test]
+    fn a_served_half_left_naming_nothing_carries_no_line() {
+        let emptied =
+            CapabilitySet::relayed(&received(&[("Allow", "SUBSCRIBE"), ("k", "replaces")]))
+                .served();
+        assert_eq!(emptied, CapabilitySet::silent());
+        let stated_empty =
+            CapabilitySet::relayed(&received(&[("Allow", ""), ("Supported", "")])).served();
+        assert_eq!(stated_empty.allow_text().as_deref(), Some(""));
+        assert_eq!(stated_empty.supported_text().as_deref(), Some(""));
+        assert_eq!(CapabilitySet::silent().served(), CapabilitySet::silent());
+    }
+
+    /// A set names what the stack does not serve in the order it states it,
+    /// methods first; the stack's own set names nothing.
+    #[test]
+    fn the_unserved_entries_of_a_set_are_named_in_order() {
+        let caps = CapabilitySet::new(
+            Allow::of(["INVITE", "SUBSCRIBE", "BYE", "PUBLISH"]),
+            Supported::of(["timer", "Replaces"]),
+        );
+        assert_eq!(caps.unserved(), ["SUBSCRIBE", "PUBLISH", "Replaces"]);
+        assert!(CapabilitySet::default().unserved().is_empty());
+        assert!(CapabilitySet::silent().unserved().is_empty());
     }
 
     #[test]

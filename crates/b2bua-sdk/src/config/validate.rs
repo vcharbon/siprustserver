@@ -33,6 +33,24 @@ impl B2buaConfig {
         }
     }
 
+    /// A set this worker states as its own advertisement naming a method the
+    /// stack refuses or an option tag it withholds (RFC 3261 §20.5, §20.37).
+    fn check_own_advertisements(&self, out: &mut Vec<String>) {
+        for (field, set) in [
+            ("node_capabilities", &self.node_capabilities),
+            ("minted_final_advertisement", &self.minted_final_advertisement),
+        ] {
+            let unserved = set.unserved();
+            if !unserved.is_empty() {
+                out.push(format!(
+                    "{field} names {}: an advertisement names only the methods this stack \
+                     serves and no option tag it withholds",
+                    unserved.join(", ")
+                ));
+            }
+        }
+    }
+
     fn check(&self, out: &mut Vec<String>) {
         if let Some((host, port)) = self.front.outbound_proxy() {
             if host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_err() {
@@ -51,6 +69,7 @@ impl B2buaConfig {
             }
         }
         self.check_leg_origin(out);
+        self.check_own_advertisements(out);
         self.check_homes(out);
         if !(1..=100).contains(&self.new_call_permit_share_percent) {
             out.push(format!(

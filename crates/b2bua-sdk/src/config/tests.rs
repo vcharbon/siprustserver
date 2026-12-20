@@ -5,6 +5,33 @@ fn default_config_validates() {
     assert!(B2buaConfig::default().validate().is_ok());
 }
 
+/// A worker's own advertisement naming a method the stack refuses or a tag it
+/// withholds is refused, naming each; one naming only what it serves passes.
+#[test]
+fn an_own_advertisement_naming_what_the_stack_does_not_serve_is_refused() {
+    use sip_message::generators::CapabilitySet;
+    use sip_message::header::{Allow, Supported};
+    let node = |allow: &[&str], supported: &[&str]| B2buaConfig {
+        node_capabilities: CapabilitySet::new(
+            Allow::of(allow.iter().copied()),
+            Supported::of(supported.iter().copied()),
+        ),
+        ..Default::default()
+    };
+    assert!(node(&["INVITE", "ACK", "BYE", "MESSAGE"], &["100rel"]).validate().is_ok());
+    let e = node(&["INVITE", "SUBSCRIBE"], &["replaces"]).validate().expect_err("unserved");
+    assert!(e.contains("node_capabilities names SUBSCRIBE, replaces"), "{e}");
+    let minted = B2buaConfig {
+        minted_final_advertisement: CapabilitySet::new(
+            Allow::of(["PUBLISH"]),
+            Supported::of(["100rel"]),
+        ),
+        ..Default::default()
+    };
+    let e = minted.validate().expect_err("unserved");
+    assert!(e.contains("minted_final_advertisement names PUBLISH"), "{e}");
+}
+
 /// An owned origin's username is one or more visible ASCII characters, no
 /// space (RFC 4566 §5.2): `-` and a token pass; an empty one, one with a
 /// space and one with a control character are refused.

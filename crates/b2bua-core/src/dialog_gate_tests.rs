@@ -398,7 +398,9 @@ fn a_request_requiring_a_tag_not_understood_draws_420_naming_only_that_tag() {
     ];
     for leg in ["a", "b-1"] {
         for method in carried.clone() {
-            let req = requiring(caller_request(method.clone(), 2), "replaces, x-nonexistent");
+            let understood = if method == Method::Invite { "timer" } else { "100rel" };
+            let required = format!("{understood}, x-nonexistent");
+            let req = requiring(caller_request(method.clone(), 2), &required);
             let verdict = request_verdict(&call, leg, &req);
             assert_eq!(verdict.status(), Some(420), "{leg}: {method}");
             assert_eq!(refusal(&verdict).as_deref(), Some("x-nonexistent"), "{leg}: {method}");

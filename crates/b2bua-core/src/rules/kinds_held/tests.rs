@@ -236,6 +236,43 @@ fn an_advertisement_naming_no_message_it_is_read_on_is_left_out() {
     assert!(reports[0].starts_with("advertisement: 11 entries"), "{reports:?}");
 }
 
+/// A face's declared set or a kind's naming a method the stack refuses or an
+/// option tag it withholds is left out, before the bound, and reported once;
+/// a set naming only what the stack serves stays.
+#[test]
+fn declared_capabilities_naming_what_the_stack_does_not_serve_are_left_out() {
+    let set = |allow: &[&str], supported: &[&str]| AdvertisedCapabilities {
+        allow: Some(allow.iter().map(|m| m.to_string()).collect()),
+        supported: Some(supported.iter().map(|t| t.to_string()).collect()),
+        accept: None,
+    };
+    let served = set(&["INVITE", "ACK", "BYE", "MESSAGE"], &["timer"]);
+    let refusing = set(&["INVITE", "SUBSCRIBE"], &["timer"]);
+    let withholding = set(&["INVITE"], &["Replaces"]);
+    let kind = |set: AdvertisedCapabilities| KindAdvertisement {
+        kind: invite_answers(Statuses::Class(2)),
+        toward: Face::Originator,
+        set,
+    };
+    let mut features = crate::decision::default_platform_features();
+    features.advertise_capabilities = Some(AdvertiseCapabilitiesFeature {
+        toward_originator: Some(refusing.clone()),
+        toward_originated: Some(served.clone()),
+        by_kind: vec![kind(withholding), kind(served.clone()), kind(refusing)],
+    });
+    let reports = details(&hold(&mut features));
+    assert_eq!(
+        features.advertise_capabilities,
+        Some(AdvertiseCapabilitiesFeature {
+            toward_originator: None,
+            toward_originated: Some(served.clone()),
+            by_kind: vec![kind(served)],
+        })
+    );
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].starts_with("advertisement: 3 entries naming a method"), "{reports:?}");
+}
+
 #[test]
 fn features_holding_only_what_applies_report_nothing() {
     let mut features = crate::decision::default_platform_features();

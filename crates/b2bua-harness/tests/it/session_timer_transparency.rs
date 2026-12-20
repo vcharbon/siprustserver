@@ -465,7 +465,7 @@ async fn promote_pem_withholds_the_session_timer_from_the_callee() {
     assert_takes_no_part(uas.request(), "the leg whose 2xx the strategy absorbs");
     uas.respond(183, "Session Progress")
         .with_header("P-Early-Media", "sendrecv")
-        .with_header("Supported", "100rel, timer, replaces")
+        .with_header("Supported", "100rel, timer, path")
         .with_sdp(ANSWER)
         .await;
     let promoted = call.expect(200).await;
@@ -477,7 +477,7 @@ async fn promote_pem_withholds_the_session_timer_from_the_callee() {
         !advertised.contains("timer"),
         "the synthetic 200 states no interval, so it claims no timer (RFC 4028 §7.2)"
     );
-    assert!(advertised.contains("replaces"), "the callee's other tags ride");
+    assert!(advertised.contains("path"), "the callee's other tags ride");
     let mut dialog = call.ack().await;
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     s.bob.receive("ACK").await;
@@ -554,7 +554,7 @@ async fn a_declared_supported_without_timer_withdraws_the_session_timer() {
                         toward_originator: None,
                         toward_originated: Some(AdvertisedCapabilities {
                             allow: None,
-                            supported: Some(vec!["replaces".into()]),
+                            supported: Some(vec!["path".into()]),
                             accept: None,
                         }),
                         by_kind: Vec::new(),

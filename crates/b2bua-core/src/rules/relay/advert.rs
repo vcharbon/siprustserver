@@ -341,13 +341,14 @@ Content-Length: 0\r\n\r\n";
     }
 
     /// With no declaration the transparent relay stands: the peer's
-    /// `Supported` still rides end to end (RFC 3262 negotiation), and the
-    /// `Allow` the peer never sent is not invented on the relayed re-INVITE.
+    /// `Supported` still rides end to end (RFC 3262 negotiation), less the
+    /// withheld `replaces`, and the `Allow` the peer never sent is not
+    /// invented on the relayed re-INVITE.
     #[test]
     fn an_undeclared_face_relays_the_peers_value_on_a_reinvite_and_invents_none() {
         let (allow, supported) = relayed_reinvite_advert(&CapabilitySet::silent(), &[]);
         assert_eq!(allow, None, "the peer stated no Allow, so none is stated onward");
-        assert_eq!(supported.as_deref(), Some("100rel, timer, replaces"));
+        assert_eq!(supported.as_deref(), Some("100rel, timer"));
     }
 
     /// The originator's own advertisement travels onto the leg the B2BUA

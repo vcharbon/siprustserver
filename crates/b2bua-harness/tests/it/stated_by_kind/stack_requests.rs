@@ -97,14 +97,14 @@ mod reoffering_service {
     }
 }
 
-/// The originated face declares `Supported: replaces`, the re-INVITE toward
+/// The originated face declares `Supported: path`, the re-INVITE toward
 /// it `Supported: norefersub`.
 fn declaring_for_the_reinvite(route: &mut RouteDecision) {
     route.features.advertise_capabilities = Some(AdvertiseCapabilitiesFeature {
         toward_originator: None,
         toward_originated: Some(AdvertisedCapabilities {
             allow: None,
-            supported: tokens(&["replaces"]),
+            supported: tokens(&["path"]),
             accept: None,
         }),
         by_kind: vec![KindAdvertisement {

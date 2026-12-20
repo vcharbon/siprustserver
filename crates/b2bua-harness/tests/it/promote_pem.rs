@@ -56,7 +56,7 @@ async fn promote_pem_happy_no_resync() {
     uas.respond(183, "Session Progress")
         .with_header("P-Early-Media", "sendrecv")
         .with_header("Allow", "INVITE, ACK, BYE, CANCEL")
-        .with_header("Supported", "100rel, timer, replaces")
+        .with_header("Supported", "100rel, timer, path")
         .with_sdp(EARLY)
         .await;
 
@@ -72,7 +72,7 @@ async fn promote_pem_happy_no_resync() {
     assert_eq!(allow.to_wire(), "INVITE, ACK, BYE, CANCEL", "bob's Allow relayed verbatim");
     assert!(!has_token(ok.token_set::<Supported>(), "100rel"), "no 100rel");
     assert!(!has_token(ok.token_set::<Supported>(), "timer"), "no timer");
-    assert!(has_token(ok.token_set::<Supported>(), "replaces"), "bob's other tag relayed");
+    assert!(has_token(ok.token_set::<Supported>(), "path"), "bob's other tag relayed");
 
     // Alice ACKs — absorbed locally; bob receives nothing yet.
     let mut dialog = call.ack().await;

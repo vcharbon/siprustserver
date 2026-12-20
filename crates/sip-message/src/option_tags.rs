@@ -172,20 +172,30 @@ CSeq: 2 {method}\r\n\
     #[test]
     fn every_advertised_tag_is_understood_on_any_request_but_a_reinvite() {
         for method in ["INFO", "BYE", "MESSAGE", "NOTIFY", "REFER", "PRACK", "UPDATE"] {
-            assert_eq!(refused(method, "100rel, replaces"), None, "{method}");
+            assert_eq!(refused(method, "100rel"), None, "{method}");
         }
-        let initial = out_of_dialog("INVITE", "100rel, replaces");
+        let initial = out_of_dialog("INVITE", "100rel");
         assert!(not_understood(&initial).is_none(), "an initial INVITE");
     }
 
     #[test]
+    fn a_stack_withheld_extension_is_not_understood_on_any_request() {
+        for method in ["INFO", "BYE", "NOTIFY", "REFER", "UPDATE", "INVITE"] {
+            assert_eq!(refused(method, "Replaces").as_deref(), Some("Replaces"), "{method}");
+        }
+        let initial = out_of_dialog("INVITE", "100rel, replaces");
+        assert_eq!(not_understood(&initial).map(|u| u.to_wire()).as_deref(), Some("replaces"));
+    }
+
+    #[test]
     fn a_reinvite_requiring_100rel_is_refused_it() {
-        assert_eq!(refused("INVITE", "replaces, 100rel").as_deref(), Some("100rel"));
+        assert_eq!(refused("INVITE", "x-a, 100rel").as_deref(), Some("x-a, 100rel"));
+        assert_eq!(refused("INVITE", "100rel").as_deref(), Some("100rel"));
     }
 
     #[test]
     fn a_withheld_tag_is_unserved_beside_the_tags_not_understood_in_request_order() {
-        let req = request("UPDATE", "Require: x-b, TIMER, replaces\r\n");
+        let req = request("UPDATE", "Require: x-b, TIMER, 100rel\r\n");
         let unserved = unserved(&req, &["timer".to_string()]).map(|u| u.to_wire());
         assert_eq!(unserved.as_deref(), Some("x-b, TIMER"));
         assert!(super::unserved(&request("INFO", ""), &["timer".to_string()]).is_none());

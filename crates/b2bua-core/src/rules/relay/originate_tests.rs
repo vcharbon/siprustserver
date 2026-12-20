@@ -546,11 +546,8 @@ mod withhold_tests {
     /// withhold narrows, it never rewrites.
     #[test]
     fn a_set_without_the_withheld_tag_is_left_byte_identical() {
-        let a = a_leg_invite_carrying(&[("Supported", "timer, replaces")]);
-        assert_eq!(
-            b_leg_values(&a, &withheld_100rel(), HeaderName::Supported),
-            ["timer, replaces"],
-        );
+        let a = a_leg_invite_carrying(&[("Supported", "timer, path")]);
+        assert_eq!(b_leg_values(&a, &withheld_100rel(), HeaderName::Supported), ["timer, path"],);
     }
 
     /// An offered tag rides the originated INVITE whatever the originator

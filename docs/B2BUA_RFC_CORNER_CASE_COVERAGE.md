@@ -148,7 +148,7 @@ Severity = operational risk if the behaviour is wrong.
 | RDR-2 | 8.1.3.4 | 3xx loop | Bounded redirect recursion | med | ❌ | add `redirect_recursion_bounded` |
 | OOD-2 | 8.2.1 | Unknown method on a leg | 405 + Allow | med | ✅ | rfc-audit `unsupported-method-405-allow` |
 | HDR-1 | 8.2.2 | Unsupported Require/Proxy-Require | 420 + Unsupported, don't forward | high | ✅ | rfc-audit `unsupported-extension-420` |
-| HDR-3 | 20.2 | Allow/Supported reflect B2BUA | Advertise own caps, not peer's | med | ❌ | add `capabilities_reflect_b2bua_not_peer` |
+| HDR-3 | 20.5, 20.37 | Allow/Supported reflect B2BUA | Advertise own caps, not peer's | med | 🟡 | relayed lines lose unserved methods and withheld tags: `served_advertisement::a_relayed_invite_and_its_2xx_name_only_what_the_stack_serves`, `served_advertisement::a_relayed_in_dialog_request_and_its_final_name_only_what_the_stack_serves`; a tag neither withheld nor understood still rides (ADR-0083) |
 | AUTH-1 | 22.1 | B-leg 401/407 to the initial INVITE | Answer locally with creds or map; don't leak nonce | high | ⛔ | non-goal: auth challenge / relay |
 | AUTH-5 | 21.4.2/21.4.8/21.4.4 | Peer 401/407 to an in-dialog request | The challenge stays behind; the final relayed without it leaves as 403 | med | ✅ | `in_dialog_challenge_relay::*`, rfc-audit `challenge-carries-authenticate` |
 | AUTH-2 | 22.2 | B2BUA challenges A-leg | Validate credentialed retry before B-leg | med | ⛔ | non-goal: auth challenge / relay |

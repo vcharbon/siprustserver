@@ -59,7 +59,10 @@ pub use ack::{
 };
 pub use bye::generate_bye_for_2xx_from_invite;
 pub use cancel::generate_cancel;
-pub use capabilities::{admitted_on, CapabilitySet, B2BUA_ACCEPT, B2BUA_ALLOW, B2BUA_SUPPORTED};
+pub use capabilities::{
+    admitted_on, serves_method, withholds_option_tag, CapabilitySet, B2BUA_ACCEPT, B2BUA_ALLOW,
+    B2BUA_SUPPORTED, WITHHELD_OPTION_TAGS,
+};
 pub use carried_lines::body_and_advertisement_lines;
 pub use contact_policy::{
     request_states_contact, response_names_retry_targets, response_states_contact,

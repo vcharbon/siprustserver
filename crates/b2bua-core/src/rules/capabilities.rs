@@ -14,9 +14,11 @@
 //! from: its `Accept` is the declared one; else, on a leg it dialled, it
 //! restates the one the dialling INVITE stated as it left, edits applied
 //! ([`for_reinvite`]), and toward the originator it states none. An
-//! advertisement is a claim about the party that makes it: a
-//! back-to-back UA relays the peer's verbatim and never widens, narrows or
-//! invents one, and what a peer left unsaid stays unsaid. The one claim the
+//! advertisement is a claim about the UA that generates the message, here the
+//! back-to-back UA (RFC 3261 §20.5, §20.37): it relays the peer's less the
+//! methods this stack does not serve and the option tags it withholds
+//! (`CapabilitySet::served`), and never widens or invents one; what a peer
+//! left unsaid stays unsaid (ADR-0083). The one claim the
 //! stack states on its own behalf is an extension it exercises itself: an
 //! INVITE it originates under the `fake-prack` strategy offers `100rel`,
 //! because the stack — not the originator — acknowledges the reliable
@@ -36,7 +38,9 @@
 //! A declared set is stated on the INVITEs the stack mints or relays (the
 //! dialled INVITE, a re-INVITE) and on the 2xx to an INVITE; a kind naming
 //! any other message is left out where the call's features are folded
-//! ([`can_advertise`], [`crate::rules::kinds_held`]).
+//! ([`can_advertise`], [`crate::rules::kinds_held`]), and so is a declared set
+//! naming a method the stack refuses or an option tag it withholds
+//! ([`unserved_in`]).
 //!
 //! The halves resolve independently — an undeclared `Allow` is relayed while
 //! a declared `Supported` narrows the option tags, a kind's `Supported` stands
@@ -131,6 +135,14 @@ pub fn can_advertise(kind: &KindAdvertisement) -> bool {
     states && read && kind.kind.can_be_sent(Some(kind.toward))
 }
 
+/// What `declared` states that the stack does not serve: the methods it
+/// refuses and the option tags it withholds
+/// ([`CapabilitySet::unserved`]). A declaration naming any is left out where
+/// the call's features are folded ([`crate::rules::kinds_held`]).
+pub fn unserved_in(declared: &AdvertisedCapabilities) -> Vec<String> {
+    typed(declared).unserved()
+}
+
 /// The set the call DECLARED for `sent` on `face`, or `None` when it declared
 /// none.
 pub fn declared(call: &Call, face: Face, sent: SentMessage<'_>) -> Option<CapabilitySet> {
@@ -168,7 +180,7 @@ pub fn for_reinvite(
 ) -> CapabilitySet {
     let own = for_leg(call, leg_id, REINVITE);
     let own = if offers { own } else { own.without_option_tag("100rel") };
-    let carried = creating.map(|invite| CapabilitySet::relayed(invite.headers()));
+    let carried = creating.map(|invite| CapabilitySet::relayed(invite.headers()).served());
     let allow = own.allow().cloned().or_else(|| carried.as_ref()?.allow().cloned());
     let accept = own.accept().map(<[_]>::to_vec).or_else(|| match Face::of_leg(leg_id) {
         Face::Originator => None,
@@ -180,8 +192,9 @@ pub fn for_reinvite(
 /// The set advertised on `face` for `sent`, a message that carries the peer's
 /// own advertisement across the back-to-back UA, `received` being that peer's
 /// header lines. Per half: a DECLARED half is the more specific statement and
-/// stands; an undeclared half states exactly what the peer advertised
-/// ([`CapabilitySet::relayed`]), and no line where the peer advertised none.
+/// stands; an undeclared half states what the peer advertised less what this
+/// stack does not serve ([`CapabilitySet::served`]), and no line where the
+/// peer advertised none or nothing served.
 pub fn relaying_in(
     features: Option<&FeatureActivations>,
     face: Face,
@@ -189,7 +202,7 @@ pub fn relaying_in(
     received: &[SipHeader],
 ) -> CapabilitySet {
     let declared_set = declared_in(features, face, sent).unwrap_or_else(CapabilitySet::silent);
-    let relayed = CapabilitySet::relayed(received);
+    let relayed = CapabilitySet::relayed(received).served();
     CapabilitySet::stating(
         declared_set.allow().or(relayed.allow()).cloned(),
         declared_set.supported().or(relayed.supported()).cloned(),

@@ -3,9 +3,11 @@
 //! rebuilding a response for the peer leg from snapshotted fields (RFC 3261
 //! §16.6 / §12.1.1).
 
+use super::capabilities::{narrowed, serves_method, withholds_option_tag};
 use super::emit;
 use super::relay_policy::{RelayPolicy, RelaySituation};
 use crate::draft::{Entry, ResponseDraft};
+use crate::header::kind::TokenKind;
 use crate::header::{self, HeaderClass, HeaderName, HeaderValue, MediaType};
 use crate::option_tags::{negotiates_session, END_TO_END_OPTION_TAGS};
 use crate::sip_str::SipStr;
@@ -202,6 +204,12 @@ const WITHHELD: &[HeaderName] = &[
     HeaderName::Replaces,
 ];
 
+/// The option tag of each extension whose header [`WITHHELD`] keeps from the
+/// peer. The stack cannot serve such an extension, so it never advertises the
+/// tag, nor relays a peer's advertisement of it, and a request requiring it
+/// draws 420 (RFC 3261 §20.37, §8.2.2.3).
+pub const WITHHELD_OPTION_TAGS: &[&str] = &["replaces"];
+
 /// A challenge and its outcome (RFC 3261 §22.2 / §22.3, RFC 2617 §3.2.3), not
 /// the peer's to receive either: each belongs to an authentication exchange
 /// this stack takes no part in. A final to an in-dialog request that loses its
@@ -277,6 +285,36 @@ fn end_to_end_requirement(hdr: &SipHeader) -> Option<SipHeader> {
         return Some(hdr.clone());
     }
     Some(SipHeader { name: hdr.name.clone(), value: header::Require::of(kept).to_wire().into() })
+}
+
+/// `hdr` as the relay carries it: an `Allow` or `Supported` line less what
+/// the stack does not serve, as [`CapabilitySet::served`] narrows a set —
+/// verbatim where it drops nothing, restated under the same name where it
+/// drops some, `None` where it named some and keeps none. A line that does not
+/// read, and every other header, rides verbatim.
+///
+/// [`CapabilitySet::served`]: super::CapabilitySet::served
+fn served_advertisement(hdr: &SipHeader) -> Option<SipHeader> {
+    if HeaderName::Allow.matches(&hdr.name) {
+        served_line::<header::kind::Allow>(hdr, serves_method)
+    } else if HeaderName::Supported.matches(&hdr.name) {
+        served_line::<header::kind::Supported>(hdr, |tag| !withholds_option_tag(tag))
+    } else {
+        Some(hdr.clone())
+    }
+}
+
+/// [`served_advertisement`] of one token-list line, `keeps` naming the tokens
+/// the stack serves.
+fn served_line<K: TokenKind>(hdr: &SipHeader, keeps: impl Fn(&str) -> bool) -> Option<SipHeader> {
+    let Ok(set) = header::TokenListHeader::<K>::parse(&hdr.value) else {
+        return Some(hdr.clone());
+    };
+    let kept = narrowed(&set, keeps)?;
+    if kept.len() == set.len() {
+        return Some(hdr.clone());
+    }
+    Some(SipHeader { name: hdr.name.clone(), value: SipStr::owned(&kept.to_wire()) })
 }
 
 /// States what the body is FOR and how a recipient that cannot process it must
@@ -430,9 +468,10 @@ pub fn relayable_from(name: &str, headers: &[SipHeader], scope: RelayScope<'_>) 
 /// The received headers that ride onto the minted message, in wire order and
 /// with every repeat kept — callers pass the result through `extra_headers`, so
 /// each reaches the peer with its name spelling and value bytes unchanged.
-/// The one exception is `Timestamp`, a reading of its sender's clock: where
-/// the source states one, the minted message states the scope's own
-/// ([`RelayScope::stamped`]), once, or none.
+/// The exceptions: `Timestamp`, a reading of its sender's clock, where the
+/// source states one, the minted message states the scope's own
+/// ([`RelayScope::stamped`]), once, or none; and an `Allow` or `Supported`
+/// line names only what this stack serves ([`served_advertisement`]).
 ///
 /// RFC 3325 §7 / RFC 3323 §5.3: where the scope makes this element the
 /// privacy service ([`IdentityPrivacy::Conceal`]), a message asking for privacy
@@ -465,7 +504,7 @@ fn relayed(headers: &[SipHeader], scope: RelayScope<'_>, narrowed_require: bool)
                     .take()
                     .map(|value| SipHeader { name: hdr.name.clone(), value: SipStr::owned(value) })
             } else if relayable(&hdr.name, scope) {
-                Some(hdr.clone())
+                served_advertisement(hdr)
             } else if narrowed_require && HeaderName::Require.matches(&hdr.name) {
                 end_to_end_requirement(hdr)
             } else {
@@ -534,6 +573,8 @@ pub fn generate_relayed_response(
     emit::response(emit::framed(draft, opts.body.clone(), opts.content_type.clone()))
 }
 
+#[cfg(test)]
+mod advertisement_tests;
 #[cfg(test)]
 mod challenge_tests;
 #[cfg(test)]
