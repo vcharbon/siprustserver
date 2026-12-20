@@ -208,6 +208,7 @@ fn admitted(
                     m == machine
                 }
                 RuleAction::ScheduleTimer { key, .. }
+                | RuleAction::ScheduleGlareWait { key, .. }
                 | RuleAction::SnoozeTimer { key, .. }
                 | RuleAction::CancelTimer { key } => {
                     matches!(&key.timer_type, TimerType::Service { service_id, .. } if service_id == machine)

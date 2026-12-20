@@ -7,6 +7,7 @@ use call::{Call, CdrEvent};
 
 use crate::core_slot::is_core_slot;
 use crate::effects::{CriticalStateEffect, HandlerEffects};
+use b2bua_sdk::glare_wait::glare_wait_ms;
 use b2bua_sdk::model::RuleAction;
 
 use super::ActionExecutor;
@@ -35,6 +36,15 @@ impl ActionExecutor<'_> {
                     return;
                 }
                 self.schedule(call, fx, key.clone(), delay.as_millis());
+            }
+            RuleAction::ScheduleGlareWait { key, band } => {
+                if key.timer_type.is_framework_only() {
+                    let detail = format!("a rule armed {key:?}; the arm is dropped");
+                    self.turn.notes.defect(crate::turn_notes::FRAMEWORK_TIMER, detail, call);
+                    return;
+                }
+                let wait_ms = glare_wait_ms(*band, self.turn.ids.draw());
+                self.schedule(call, fx, key.clone(), wait_ms);
             }
             RuleAction::SnoozeTimer { key, delay } => {
                 if key.timer_type.is_framework_only() {

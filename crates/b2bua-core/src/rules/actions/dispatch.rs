@@ -176,6 +176,7 @@ impl ActionExecutor<'_> {
             RuleAction::Merge { .. }
             | RuleAction::Split { .. }
             | RuleAction::ScheduleTimer { .. }
+            | RuleAction::ScheduleGlareWait { .. }
             | RuleAction::SnoozeTimer { .. }
             | RuleAction::CancelTimer { .. }
             | RuleAction::CancelAllTimers

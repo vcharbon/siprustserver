@@ -19,6 +19,7 @@
 //! going away is the request's answer; a leg or call going away during the
 //! wait drops the retry, and nothing reads the refusal.
 
+use b2bua_sdk::glare_wait::{glare_wait_ms, GlareBand, WAIT_STEP_MS};
 use call::helpers::{
     bump_our_cseq, leg_is_going_away, open_sent_invite, refusal_unacknowledged, update_dialog,
     Resolved,
@@ -41,16 +42,6 @@ pub(crate) const RETRIES: u8 = 3;
 
 /// The longest `Retry-After` waited for; one past it is the request's answer.
 const MAX_RETRY_AFTER_SEC: u32 = 10;
-
-/// §14.1's wait on a leg whose Call-ID this stack chose, in ms.
-const OWNER_WAIT_MS: (i64, i64) = (2_100, 4_000);
-
-/// §14.1's wait on the caller's leg, in ms, from one step.
-const NON_OWNER_WAIT_MS: (i64, i64) = (WAIT_STEP_MS, 2_000);
-
-/// The resolution §14.1's wait is drawn at (its "units of 10 ms"), and the
-/// shortest wait.
-const WAIT_STEP_MS: i64 = 10;
 
 /// The snooze, in ms, of a retry, or of a deferred first send, due while a
 /// refusal of the peer's INVITE on its dialog awaits the peer's ACK (§14.1
@@ -185,11 +176,9 @@ impl ActionExecutor<'_> {
             let asked = (i64::from(sec) * 1_000).max(WAIT_STEP_MS);
             return (sec <= MAX_RETRY_AFTER_SEC).then_some(asked);
         }
-        let (low, high) =
-            if leg_id == call.a_leg.leg_id { NON_OWNER_WAIT_MS } else { OWNER_WAIT_MS };
-        let steps = u64::try_from((high - low) / WAIT_STEP_MS + 1).unwrap_or(1);
-        let step = i64::try_from(self.turn.ids.draw() % steps).unwrap_or(0);
-        Some(low + step * WAIT_STEP_MS)
+        let band =
+            if leg_id == call.a_leg.leg_id { GlareBand::NotOwner } else { GlareBand::CallIdOwner };
+        Some(glare_wait_ms(band, self.turn.ids.draw()))
     }
 }
 

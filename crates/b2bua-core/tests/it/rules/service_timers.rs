@@ -108,6 +108,39 @@ fn service_fires_are_invisible_to_core_and_foreign_services() {
     assert!(wildcard.accepts_columns(&ctx), "per-service wildcard accepts a sibling key");
 }
 
+/// A service timer armed at RFC 3261 §14.1's wait fires a drawn time after the
+/// arm: on the 10 ms grid inside its band, 2.1–4 s where this stack chose the
+/// Call-ID and up to 2 s where the peer did, and not the same time each turn.
+#[test]
+fn a_glare_wait_is_drawn_in_its_band_as_it_is_armed() {
+    use b2bua_sdk::glare_wait::GlareBand;
+    let config = B2buaConfig::default();
+    let call = test_call();
+    let event = info_like_event(&call);
+    let key = TimerKey::call(TimerType::service(SVC, "retry"));
+    for (band, low, high) in
+        [(GlareBand::CallIdOwner, 2_100, 4_000), (GlareBand::NotOwner, 10, 2_000)]
+    {
+        let waits: Vec<i64> = (1..=20u64)
+            .map(|turn| {
+                let mut id_gen = scope(turn);
+                let mut exec = executor(&config, &mut id_gen);
+                exec.now_ms = 1_000;
+                let ctx = ctx_at(&call, &event, &config);
+                let armed =
+                    exec.execute(&[RuleAction::arm_glare_wait(key.clone(), band)], &call, &ctx);
+                let entry = armed.call.timers.iter().find(|t| t.key == key).expect("armed");
+                entry.fire_at - 1_000
+            })
+            .collect();
+        assert!(
+            waits.iter().all(|w| (low..=high).contains(w) && w % 10 == 0),
+            "{band:?}: {waits:?}"
+        );
+        assert!(waits.iter().any(|w| *w != waits[0]), "{band:?}: drawn, not fixed: {waits:?}");
+    }
+}
+
 fn info_like_event(call: &call::Call) -> CallEvent {
     CallEvent::Timer {
         key: TimerKey::call(TimerType::service(SVC, "fast")),

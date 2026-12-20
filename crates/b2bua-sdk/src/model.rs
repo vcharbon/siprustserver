@@ -12,6 +12,7 @@ use sip_message::header::HeaderName;
 pub use crate::body::{Body, BodyAuthor};
 pub use crate::effect::{Effect, EffectKind};
 pub use crate::glare::GlareRefusal;
+pub use crate::glare_wait::GlareBand;
 pub use crate::leg_end::LegEnd;
 pub use crate::lifecycle::{AttemptOpening, LifecycleEvent, RouteAnswer};
 pub use crate::matcher::{Match, MatchKind, StatusMatch};
@@ -244,6 +245,14 @@ pub enum RuleAction {
     ScheduleTimer {
         key: TimerKey,
         delay: TimerDelay,
+    },
+    /// Arm `key` after RFC 3261 §14.1's wait in `band`, which the executor
+    /// draws as it arms it ([`glare_wait_ms`](crate::glare_wait::glare_wait_ms)),
+    /// for a service that sends a re-INVITE again after its peer's 491; armed
+    /// and dropped as [`Self::ScheduleTimer`] is.
+    ScheduleGlareWait {
+        key: TimerKey,
+        band: GlareBand,
     },
     /// Snooze the timer `key` (CONTEXT.md "Snooze"), meant for the one whose
     /// fire the rule handles: arm it again `delay` out, as
@@ -628,6 +637,11 @@ impl RuleAction {
     /// Arm `key` after `delay` ([`RuleAction::ScheduleTimer`]).
     pub fn arm(key: TimerKey, delay: TimerDelay) -> Self {
         RuleAction::ScheduleTimer { key, delay }
+    }
+    /// Arm `key` after §14.1's wait in `band`
+    /// ([`RuleAction::ScheduleGlareWait`]).
+    pub fn arm_glare_wait(key: TimerKey, band: GlareBand) -> Self {
+        RuleAction::ScheduleGlareWait { key, band }
     }
     /// Snooze `key` for `delay` ([`RuleAction::SnoozeTimer`]).
     pub fn snooze(key: TimerKey, delay: TimerDelay) -> Self {

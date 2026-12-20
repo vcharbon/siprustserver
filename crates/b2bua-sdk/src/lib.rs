@@ -51,6 +51,7 @@ pub mod event;
 pub mod failure_image;
 pub mod fold_payload;
 pub mod glare;
+pub mod glare_wait;
 pub mod header_update;
 pub mod in_dialog_relay;
 pub mod leg_end;

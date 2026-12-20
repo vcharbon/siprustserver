@@ -356,6 +356,7 @@ pub(super) fn check_declared_effects(
         } else {
             match action {
                 RuleAction::ScheduleTimer { key, .. }
+                | RuleAction::ScheduleGlareWait { key, .. }
                 | RuleAction::SnoozeTimer { key, .. }
                 | RuleAction::CancelTimer { key }
                     if !declares_timer(rule, key) =>
