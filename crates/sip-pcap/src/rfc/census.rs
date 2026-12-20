@@ -20,10 +20,10 @@ use rfc_rules::verdict::{
     AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
     AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
     CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid,
-    HeldAndRejectedStreams, NoAck, NotifyAfterEnd, NotifyUnsubscribed, OfferLeftUnanswered,
-    OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat,
-    SdpOriginDiverged, SecondAnswerDiverged, UnackedReject, UnknownDialogRequest,
-    UnnotifiedSubscription,
+    HeldAndRejectedStreams, InfoPackageUnlisted, NoAck, NotifyAfterEnd, NotifyUnsubscribed,
+    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
+    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
+    UnknownDialogRequest, UnnotifiedSubscription,
 };
 
 /// What one rule found across the whole sweep.
@@ -514,6 +514,9 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         }
         Evidence::NotifyUnsubscribed(NotifyUnsubscribed { .. }) => {
             "notify naming no subscription accepted"
+        }
+        Evidence::InfoPackageUnlisted(InfoPackageUnlisted { .. }) => {
+            "info for an unlisted package accepted"
         }
     }
 }

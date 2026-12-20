@@ -70,6 +70,7 @@ mod tests {
         assert_eq!(
             flagged,
             [
+                "bad-info-package-recv-info",
                 "branch-prefix",
                 "c0-port-non-zero",
                 "cancel-cseq-method",
@@ -77,6 +78,7 @@ mod tests {
                 "content-length",
                 "content-type",
                 "from-tag-presence",
+                "info-inside-dialog",
                 "max-forwards",
                 "no-100rel-require-on-non-invite",
                 "no-contact-on-bye",

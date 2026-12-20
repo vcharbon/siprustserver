@@ -7,6 +7,7 @@ answer-m-line-count-matches-offer
 answer-media-type-matches-offer
 answer-stream-matches-offer
 answer-t-line-equals-offer
+bad-info-package-recv-info
 branch-prefix
 c0-port-non-zero
 cancel-after-1xx
@@ -29,6 +30,7 @@ final-2xx-answers-the-offer
 from-tag-presence
 in-dialog-from-tag
 in-dialog-to-tag
+info-inside-dialog
 max-forwards
 mid-dialog-remote-target
 mid-dialog-route
@@ -98,6 +100,7 @@ to-tag-presence
 unacked-2xx-not-cleared
 unacked-invite-non-2xx-final
 unacked-reliable-provisional
+undeclared-info-package-469
 unknown-dialog-481
 unmatched-prack-proxied
 unsupported-415-accepts

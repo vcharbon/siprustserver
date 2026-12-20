@@ -1208,11 +1208,15 @@ pub enum Evidence {
     NotifyAfterEnd(NotifyAfterEnd),
     /// A NOTIFY naming no standing subscription of its taker, and its final.
     NotifyUnsubscribed(NotifyUnsubscribed),
+    /// An INFO naming a package its taker's stated set does not list, and
+    /// its final.
+    InfoPackageUnlisted(InfoPackageUnlisted),
 }
 
 mod ack;
 mod anchor;
 mod cancel;
+mod info;
 mod offer_answer;
 mod prack;
 mod remote_target;
@@ -1222,6 +1226,7 @@ mod unknown_dialog;
 
 pub use ack::{AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged, NoAck, UnackedReject};
 pub use cancel::{CancelBranchUnmatched, CancelUriDiverged};
+pub use info::InfoPackageUnlisted;
 pub use offer_answer::{
     AckBodyOnClosedRound, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
     AnswerTLineDiffers, DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams,

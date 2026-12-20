@@ -22,6 +22,7 @@ bugs are *one leg's identity/numbering/SDP leaking onto the other leg*.
 | 3891 | Replaces | Attended transfer dialog match |
 | 6665 / 3265 | Events / SUBSCRIBE-NOTIFY | REFER implicit subscription |
 | 3326 | Reason header | Cross-leg teardown cause propagation |
+| 6086 | INFO & Info Packages | In-dialog INFO relay, Recv-Info sets, 469 |
 | 4028 | Session Timers | Session-Expires/Min-SE/refresh keepalive |
 | 4566 | SDP | Body parsing/validation for bridging |
 | 3550/3551/5761/5009/4733 | RTP/RTCP/mux/early-media/DTMF | Media bridging (signalling-only today) |
@@ -119,6 +120,14 @@ Severity = operational risk if the behaviour is wrong.
 | BYE-6c | 12.1.2, 12.2.1.1 | Forked callee's early requests toward the caller | Each rides its own fork's caller-facing dialog (tag and CSeq); the answered one keeps its sequence | high | ✅ | b2bua-harness `caller_facing_early_dialogs::a_forked_callee_request_rides_its_own_caller_facing_dialog`; the caller's late final in a retired dialog reaches its own fork (`a_late_answer_in_a_retired_dialog_reaches_its_own_originator`) |
 | BYE-7 | 15.1.1 | BYE mid B-leg re-INVITE | Abort in-flight re-INVITE, BYE | med | 🟡 | refer a-bye-during-realign analogue; add `bye_during_reinvite_aborts_reinvite` |
 | BYE-8 | 16.6, 20.11 | A/B BYE carries a body | The minted BYE carries the body verbatim with its Content-Type and descriptors (Content-Disposition, MIME-Version, Content-Transfer-Encoding); a minted CANCEL carries no body and no descriptor | med | ✅ | teardown_header_relay `a_releasing_*_body_rides_*`, `a_minted_cancel_carries_no_body_descriptor` |
+
+### INFO (RFC 6086)
+
+| ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
+|----|---|----------|--------------------------|-----|--------|------------------------|
+| INFO-1 | 6086 §4.2.1 | INFO with no To tag | Sent only inside an invite dialog usage; a tagless one draws 481, never relayed | med | ✅ | rfc-audit `info-inside-dialog`; tagless_request_on_a_live_call |
+| INFO-2 | 6086 §4.2.2 | 469 to an INFO | Carries a Recv-Info, empty for no package; a relayed 469 charges its writer | med | ✅ | rfc-audit `bad-info-package-recv-info` |
+| INFO-3 | 6086 §4.2.2, §5.2 | INFO naming a package the taker's latest settled Recv-Info does not list | 469, never a 2xx; a relay that passed the far answer back is not charged | med | ✅ | rfc-audit `undeclared-info-package-469` |
 
 ### Per-leg identity / Via / Max-Forwards (the load-bearing B2BUA invariants)
 
@@ -265,6 +274,7 @@ Severity = operational risk if the behaviour is wrong.
 | REFER-NOTIFY-11 | 6665 §4.2.2, §4.1.3 | NOTIFY after a terminated NOTIFY or an ending final | No further NOTIFY on that subscription; a relayed copy charges its writer | high | ✅ | rfc-audit `no-notify-after-terminated` |
 | REFER-NOTIFY-12 | 6665 §4.1.3 | NOTIFY naming no subscription held (none opened, never formed, ended) | 481, or another 4xx/5xx; a relay that passed the far answer back is not charged | high | ✅ | rfc-audit `notify-without-subscription-481` |
 | REFER-ID-2 | 3515 §2.4.6 | NOTIFY `id` across a transparent REFER relay | The relayed NOTIFY names the transferor's REFER by its own CSeq | high | ✅ | refer_transparent_relay `a_relayed_notify_names_the_refer_its_receiver_sent` |
+| REFER-ID-3 | 3515 §2.4.6 | NOTIFY naming no `id` relayed after the transferor's first REFER was answered locally | The relayed NOTIFY names the transferor's REFER by `id`; where that REFER is its dialog's first, it leaves as it came | high | ✅ | refer_id_after_a_local_answer `*` |
 
 ### Refer-To, Replaces (attended), Refer-Sub
 

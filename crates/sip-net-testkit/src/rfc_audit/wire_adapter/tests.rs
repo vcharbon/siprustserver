@@ -15,6 +15,7 @@ mod correlation;
 mod cseq;
 mod dialog;
 mod final_response;
+mod info;
 mod offer_answer;
 mod pass;
 mod prack;

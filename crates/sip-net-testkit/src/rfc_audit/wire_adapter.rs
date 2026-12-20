@@ -44,6 +44,7 @@ mod correlation;
 mod cseq;
 mod dialog;
 mod final_response;
+mod info;
 mod offer_answer;
 mod party_view;
 mod pass;
@@ -320,6 +321,7 @@ const FAMILIES: &[&[Live]] = &[
     cseq::LIVE,
     dialog::LIVE,
     final_response::LIVE,
+    info::LIVE,
     offer_answer::LIVE,
     prack::LIVE,
     proxy::LIVE,

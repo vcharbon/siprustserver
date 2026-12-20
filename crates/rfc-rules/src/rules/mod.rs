@@ -15,6 +15,7 @@ pub mod correlation;
 pub mod cseq;
 pub mod dialog;
 pub mod final_response;
+pub mod info;
 pub mod offer_answer;
 pub mod prack;
 pub mod proxy;
@@ -58,6 +59,7 @@ pub(crate) const FAMILIES: &[&[Rule]] = &[
     cseq::RULES,
     dialog::RULES,
     final_response::RULES,
+    info::RULES,
     offer_answer::RULES,
     prack::RULES,
     proxy::RULES,

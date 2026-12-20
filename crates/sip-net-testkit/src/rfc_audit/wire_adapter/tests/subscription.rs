@@ -44,7 +44,7 @@ fn a_notify_relayed_across_legs_charges_its_writer_only() {
 /// B2BUA calls bob on `cid-b`, each leg's caller tagged `ct`, its callee `ce`.
 /// `start` is the start line, `caller_side` whether the message travels from
 /// the leg's caller, `branch` names its transaction, `rows` the rest.
-fn leg(
+pub(super) fn leg(
     start: &str,
     call: &str,
     cseq: &str,
@@ -70,7 +70,7 @@ fn leg(
 
 /// The events of `from` sending `raw` to `to`, recorded at whichever of the
 /// two `recorded` holds, from `seq` on.
-fn hop(
+pub(super) fn hop(
     (from, to): (&str, &str),
     raw: Vec<u8>,
     recorded: &[&str],

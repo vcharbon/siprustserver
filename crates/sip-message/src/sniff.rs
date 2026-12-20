@@ -9,6 +9,7 @@
 mod description;
 mod except;
 mod identity;
+mod info_package;
 mod refusal;
 mod reliability;
 mod same_message;
@@ -20,6 +21,7 @@ mod via_stamp;
 pub use description::session_description;
 pub use except::{equal_except, header_row_spans, line_at, Except};
 pub use identity::{identity, Identity};
+pub use info_package::{info_package, recv_info};
 pub use refusal::{refusal, response_to};
 pub use reliability::{rack_cseq, rack_rseq, require_has_100rel, rseq_of};
 pub use same_message::{aligned_rows, same_message};

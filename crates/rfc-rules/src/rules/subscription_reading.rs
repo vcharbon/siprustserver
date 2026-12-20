@@ -1,6 +1,8 @@
 //! Which subscriptions a view's dialogs carry (RFC 6665, RFC 3515): who
 //! opened each, which NOTIFY names which, and where each ended; the walk the
-//! rules read that need to know a subscription exists.
+//! rules read that need to know a subscription exists. Its reading of the
+//! view's requests (their copies, their finals, which one a taker passed on,
+//! which dialogs the view saw formed) serves the INFO family too.
 //!
 //! **A subscription is open from its request**, a REFER (RFC 3515 §2.4.4) or a
 //! SUBSCRIBE, sent or taken: its NOTIFY may arrive before the request's 2xx.
@@ -453,15 +455,18 @@ impl<'m> SubscriptionReading<'m> {
 
     /// The request its taker passed on for the fresh request at `at`, where
     /// it relayed it and passed the far answer back: a fresh request of the
-    /// same method and Event row that the taker's user agent sent after
-    /// taking it, on another Call-ID or toward a party other than its sender,
-    /// whose final the taker took before sending its own final of the same
-    /// class to the request at `at`.
+    /// same method, Event and Info-Package rows that the taker's user agent
+    /// sent after taking it, on another Call-ID or toward a party other than
+    /// its sender, whose final the taker took before sending its own final of
+    /// the same class to the request at `at`.
     pub(crate) fn passed_on(&self, at: usize) -> Option<usize> {
         let taken = &self.msgs[at];
         let answered = self.final_to(at)?;
         let class = |final_: usize| self.msgs[final_].status().map(|s| s / 100);
-        let event = |m: &Msg| m.head.as_deref().map(|h| sniff::header_values(h, "Event"));
+        let event = |m: &Msg| {
+            let rows = |h: &[u8]| ["Event", "Info-Package"].map(|n| sniff::header_values(h, n));
+            m.head.as_deref().map(rows)
+        };
         let held = self.parties.held_on(&taken.call_id, &taken.dst);
         let method = taken.cseq_method.as_str();
         (at + 1..answered).find(|&o| {

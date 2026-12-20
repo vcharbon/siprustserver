@@ -5,9 +5,10 @@ use crate::verdict::{
     AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
     AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
     CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid,
-    HeldAndRejectedStreams, NoAck, NotifyAfterEnd, NotifyUnsubscribed, OfferLeftUnanswered,
-    OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat,
-    SdpOriginDiverged, SecondAnswerDiverged, UnackedReject, UnnotifiedSubscription,
+    HeldAndRejectedStreams, InfoPackageUnlisted, NoAck, NotifyAfterEnd, NotifyUnsubscribed,
+    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
+    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
+    UnnotifiedSubscription,
 };
 
 impl Evidence {
@@ -141,6 +142,9 @@ impl Evidence {
             Evidence::NotifyAfterEnd(NotifyAfterEnd { after_end_msg, .. }) => *after_end_msg,
             Evidence::NotifyUnsubscribed(NotifyUnsubscribed { unsubscribed_msg, .. }) => {
                 *unsubscribed_msg
+            }
+            Evidence::InfoPackageUnlisted(InfoPackageUnlisted { unlisted_msg, .. }) => {
+                *unlisted_msg
             }
         }
     }

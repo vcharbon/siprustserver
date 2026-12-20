@@ -602,3 +602,22 @@ r: <sip:e@h\r\n\r\n";
     );
     assert!(list_values(b"REFER sip:b@h SIP/2.0\r\n\r\n", "Refer-To").is_empty());
 }
+
+/// An INFO names one package by its name; a legacy INFO names none.
+#[test]
+fn an_info_names_its_package_by_name() {
+    let raw = b"INFO sip:b@h SIP/2.0\r\nInfo-Package: Foo;p=1\r\n\r\n";
+    assert_eq!(info_package(raw).as_deref(), Some("foo"));
+    assert_eq!(info_package(b"INFO sip:b@h SIP/2.0\r\n\r\n"), None);
+    assert_eq!(info_package(b"INFO sip:b@h SIP/2.0\r\nInfo-Package: \r\n\r\n"), None);
+}
+
+/// Recv-Info states a set over every row; an empty row states the empty set,
+/// which differs from no Recv-Info at all (RFC 6086 §5.2.2).
+#[test]
+fn recv_info_tells_an_empty_set_from_none_stated() {
+    let raw = b"INVITE sip:b@h SIP/2.0\r\nRecv-Info: foo, Bar;x=1\r\nRecv-Info: baz\r\n\r\n";
+    assert_eq!(recv_info(raw), Some(vec!["foo".into(), "bar".into(), "baz".into()]));
+    assert_eq!(recv_info(b"SIP/2.0 469 Bad Info Package\r\nRecv-Info:\r\n\r\n"), Some(vec![]));
+    assert_eq!(recv_info(b"SIP/2.0 469 Bad Info Package\r\n\r\n"), None);
+}
