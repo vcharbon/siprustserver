@@ -28,7 +28,9 @@
 //! before the dialog's CSeq order (§12.2.2): a request of a method this stack
 //! carries in a dialog that requires an option tag this stack does not
 //! understand draws 420, naming those tags in `Unsupported` (§8.2.2.3,
-//! [`Verdict::BadExtension`]), whatever its CSeq. Then a request of such a
+//! [`Verdict::BadExtension`]), whatever its CSeq; a REFER stating zero or
+//! several Refer-To values draws 400 (RFC 3515 §2.4.2,
+//! [`Verdict::BadRequest`]), and is relayed nowhere. Then a request of such a
 //! method below its dialog's last CSeq draws 500 (§12.2.2). A refusal changes
 //! no state (§8.2): nothing reaches the rules or the peer, and the dialog, its
 //! last CSeq and its session stay as they were. A request of such a method
@@ -88,6 +90,9 @@ pub enum Verdict {
     /// its `Unsupported` listing exactly those (§8.2.2.3). It changes no state
     /// of its dialog (§8.2).
     BadExtension(Unsupported),
+    /// A REFER stating zero or several Refer-To values: 400 (RFC 3515
+    /// §2.4.2). It changes no state of its dialog (§8.2).
+    BadRequest,
     /// An ACK naming no dialog that takes it: dropped unanswered (§17.1.1.3).
     Drop,
     /// An ACK of an INVITE the record holds no final sent for, on a call no
@@ -116,6 +121,7 @@ impl Verdict {
             Verdict::Absorbed(_) => Some(200),
             Verdict::Terminated(_) => Some(487),
             Verdict::BadExtension(_) => Some(420),
+            Verdict::BadRequest => Some(400),
             Verdict::Pass(_)
             | Verdict::Drop
             | Verdict::UnexplainedAck
@@ -134,6 +140,7 @@ impl Verdict {
             | Verdict::NoDialog
             | Verdict::OutOfOrder
             | Verdict::BadExtension(_)
+            | Verdict::BadRequest
             | Verdict::Drop
             | Verdict::UnexplainedAck
             | Verdict::Stray
@@ -203,6 +210,9 @@ pub fn request_verdict(call: &Call, leg_id: &str, req: &SipRequest) -> Verdict {
     let Some(dialog) = dialog else { return Verdict::NoDialog };
     if let Some(unsupported) = bad_extension(req) {
         return Verdict::BadExtension(unsupported);
+    }
+    if *method == Method::Refer && sip_message::refer_to::refer_to_values(req) != 1 {
+        return Verdict::BadRequest;
     }
     let cseq = i64::from(req.cseq().seq());
     if carried_in_dialog(method) && dialog.peer_cseq.is_some_and(|last| cseq < last) {

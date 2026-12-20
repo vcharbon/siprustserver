@@ -45,6 +45,12 @@ pub(super) fn build_200_advertising(
     generate_response(req, 200, "OK", &opts)
 }
 
+/// `400 Bad Request` to `req`, a REFER stating zero or several Refer-To
+/// values (RFC 3515 §2.4.2).
+pub(super) fn build_400(req: &SipRequest) -> Result<SipResponse, GenerateError> {
+    generate_response(req, 400, "Bad Request", &GenerateResponseOpts::default())
+}
+
 /// `487 Request Terminated` to `req`, a request in a dialog this stack is
 /// ending by a BYE or a CANCEL (RFC 3261 §21.4.25).
 pub(super) fn build_487(req: &SipRequest) -> Result<SipResponse, GenerateError> {

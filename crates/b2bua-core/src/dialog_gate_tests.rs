@@ -145,15 +145,20 @@ fn call_with_caller_dialog(shown: bool) -> Call {
     call
 }
 
-/// The caller's request of `method` and CSeq `cseq` naming the dialog `ours`.
+/// The caller's request of `method` and CSeq `cseq` naming the dialog `ours`;
+/// a REFER names one Refer-To (RFC 3515 §2.4.1).
 fn caller_request(method: Method, cseq: u32) -> SipRequest {
     let inv = invite("gate");
-    inv.thaw()
+    let draft = inv
+        .thaw()
         .with_method(method.clone())
         .set(inv.to().clone().with_tag("ours"))
-        .set(sip_message::header::CSeq::new(cseq, method))
-        .freeze()
-        .expect("an in-dialog request of the same dialog is complete")
+        .set(sip_message::header::CSeq::new(cseq, method.clone()));
+    let draft = match method {
+        Method::Refer => draft.push_raw(HeaderName::ReferTo, "<sip:5550102@192.0.2.30>"),
+        _ => draft,
+    };
+    draft.freeze().expect("an in-dialog request of the same dialog is complete")
 }
 
 /// A caller dialog never shown names nothing; an ACK naming the caller's
@@ -525,6 +530,29 @@ fn a_request_on_a_leg_the_record_lacks_names_no_dialog() {
     let call = call_with_caller_dialog(true);
     assert_eq!(request_verdict(&call, "b-9", &caller_request(Method::Bye, 2)), Verdict::NoDialog);
     assert_eq!(request_verdict(&call, "b-9", &caller_request(Method::Ack, 1)), Verdict::Drop);
+}
+
+/// The caller's REFER of CSeq 2 naming the dialog `ours`, its Refer-To rows
+/// replaced by `rows`.
+fn caller_refer_stating(rows: &[&str]) -> SipRequest {
+    let refer = caller_request(Method::Refer, 2).thaw().remove(&HeaderName::ReferTo);
+    let refer = rows.iter().fold(refer, |r, row| r.push_raw(HeaderName::ReferTo, *row));
+    refer.freeze().expect("a REFER with one Refer-To row is complete")
+}
+
+/// A REFER stating zero or several Refer-To values draws 400 (RFC 3515
+/// §2.4.2) and sets no CSeq of its dialog; one stating one passes.
+#[test]
+fn a_refer_without_exactly_one_refer_to_value_draws_400() {
+    let call = call_with_caller_dialog(true);
+    let verdict = |rows: &[&str]| request_verdict(&call, "a", &caller_refer_stating(rows));
+    assert_eq!(
+        verdict(&["<sip:5550102@192.0.2.30>, <sip:5550103@192.0.2.40>"]).status(),
+        Some(400)
+    );
+    assert_eq!(verdict(&[]), Verdict::BadRequest);
+    assert!(matches!(verdict(&["<sip:5550102@192.0.2.30>"]), Verdict::Pass(_)));
+    assert_eq!(Verdict::BadRequest.in_order(), None, "a refusal is taken on no dialog");
 }
 
 /// `req` requiring `require` of its UAS.
