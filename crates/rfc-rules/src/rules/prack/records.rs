@@ -127,6 +127,9 @@ pub(super) struct Trying<'a> {
 pub(super) struct Invite {
     /// It named `100rel` in `Require` or in `Supported`.
     pub(super) offers_100rel: bool,
+    /// It carried no To tag: the INVITE whose provisionals create early
+    /// dialogs (RFC 3261 §12.1), not a re-INVITE inside one.
+    pub(super) dialog_creating: bool,
 }
 
 /// One reliable provisional as this view carried it.

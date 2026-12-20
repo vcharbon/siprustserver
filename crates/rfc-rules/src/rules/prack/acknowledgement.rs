@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use crate::verdict::{Decision, Evidence, Finding, RuleId, Unacked};
 use crate::wire::WireView;
 
-use crate::rules::Obligation;
+use crate::rules::{Obligation, SAME_INSTANT_US};
 
 use super::reading::Reading;
 use super::records::{ObligationKey, Reliable};
@@ -35,7 +35,7 @@ pub const PRACK_WINDOW_US: u64 = 1_000_000;
 /// provisional taken while the INVITE awaits its final; a CANCEL ends nothing
 /// (§4: every reliable provisional of a pending transaction is PRACKed). Only
 /// a final reaching the UAC BEFORE the provisional leaves no occasion; a final
-/// after it, however soon, decides the absence, while a PRACK crossing that
+/// after it decides the absence (but for a failure, below), while a PRACK crossing that
 /// final in flight still discharges it. What differs is the END of an
 /// observation with no final: a CLOSED one (the harness drained, nothing in
 /// flight) decides the absence at once, an OPEN one only after
@@ -43,6 +43,15 @@ pub const PRACK_WINDOW_US: u64 = 1_000_000;
 /// states the UAC's own CANCEL where it left before the provisional arrived,
 /// and the INVITE's final: a consumer weighs a provisional that met a
 /// cancelled INVITE (RFC 3261 §9.1) on them.
+///
+/// **A failure of the dialog-creating INVITE.** A 3xx–6xx final to an INVITE
+/// that carried no To tag ends the early dialogs it created (RFC 3261 §12.3,
+/// §13.2.2.3), and two absences there are undecidable rather than charged: a
+/// failure that reached the UAC within [`SAME_INSTANT_US`] of the provisional
+/// overtook the PRACK, and a B2BUA that passed the provisional on to a caller
+/// who had not PRACKed it when the failure came was waiting on her PRACK to
+/// relay ([`Reading::relayed_unpracked`]). A 2xx, and a re-INVITE's final,
+/// keep every absence chargeable: the dialog lives on.
 ///
 /// A provisional out of its dialog's `RSeq` order is owed nothing: §4 forbids
 /// PRACKing it. Nor is one whose early dialog its responder then ended with a
@@ -106,10 +115,17 @@ impl Obligation for UnackedReliableProvisional {
                 .propagated
                 .get(&(uac, call, cseq, dialog, rseq))
                 .is_some_and(|last| p.ts_us < *last);
+            let failed_at = final_us.filter(|_| seen.failed_dialog_creating((uac, call, cseq)));
+            let took_at = wire.msgs[p.msg].dst.as_str();
             let undecidable = if !opened_it {
                 Some("the charged endpoint did not open the INVITE (a hop is not a UAC)")
             } else if forwarded_it {
                 Some("the endpoint passed the provisional on (a hop is not a UAC)")
+            } else if failed_at.is_some_and(|at| at - p.ts_us < SAME_INSTANT_US) {
+                Some("the failure reached the UAC within one tick of the provisional (the final overtook the PRACK)")
+            } else if failed_at.is_some_and(|at| seen.relayed_unpracked(key, took_at, p.ts_us, at))
+            {
+                Some("the endpoint relayed the provisional to a caller who had not PRACKed it at the failure (a B2BUA's PRACK waits on its caller's)")
             } else if !seen.invite.get(&(uac, call, cseq)).is_some_and(|i| i.offers_100rel) {
                 Some("the INVITE did not offer 100rel — the negotiation was never witnessed")
             } else if seen.unreadable_prack.contains(&(uac, call)) {

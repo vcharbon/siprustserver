@@ -214,8 +214,8 @@ fn another_calls_invite_and_final_say_nothing_of_this_ones_prack() {
     assert!(f[0].violated(), "this call's UAC never PRACKed: {:?}", f[0].decision);
 }
 
-/// The final, here a `487`.
-fn final_status(at_us: u64, status: u16, cseq: u32, to_tag: &str) -> Msg {
+/// The INVITE final `status` the UAS sends on early dialog `to_tag`.
+pub(super) fn final_status(at_us: u64, status: u16, cseq: u32, to_tag: &str) -> Msg {
     let head = format!(
         "SIP/2.0 {status} X\r\nContact: <sip:fixture@192.0.2.98>\r\nFrom: <sip:a@h>;tag=fa\r\nTo: <sip:b@h>;tag={to_tag}\r\n\
              CSeq: {cseq} INVITE\r\nContent-Length: 0\r\n\r\n"

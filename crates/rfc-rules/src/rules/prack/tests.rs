@@ -20,6 +20,7 @@ mod acknowledgement;
 mod agent;
 mod answering;
 mod calls;
+mod failure;
 mod negotiation;
 mod offer;
 mod sequence;

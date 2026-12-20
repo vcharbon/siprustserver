@@ -42,6 +42,11 @@ pub(crate) const T4_US: u64 = 5_000_000;
 /// Timers B, F, H and J, and the 2xx retransmission envelope (§13.3.1.4).
 pub const T1_64_US: u64 = 64 * T1_US;
 
+/// One tick of the harness clock, microseconds: two messages reaching one
+/// endpoint less than this apart may be one instant to it, the later queued
+/// behind the earlier before it could act on that one.
+pub const SAME_INSTANT_US: u64 = 10_000;
+
 /// One RFC obligation, decided off the wire. `eval` returns EVERY occasion —
 /// violated, compliant and undecidable alike — so the population contract
 /// `hits ⊆ decided ⊆ occasions` is the caller's to fold, never to reconstruct.

@@ -41,6 +41,10 @@ pub(super) struct Reading<'a> {
     /// keeps the two directions of one dialog apart: each side numbers its own
     /// CSeq space (RFC 3261 §12.2.1.1).
     pub(super) invite_first_us: BTreeMap<(&'a str, &'a str, u32), u64>,
+    /// (socket, Call-ID) → when a dialog-creating INVITE first reached that
+    /// socket on that call: what a B2BUA took before dialling a leg of its
+    /// own ([`Reading::relayed_unpracked`]).
+    invite_taken: BTreeMap<(&'a str, &'a str), u64>,
     /// The reliable provisionals taken, one entry per obligation.
     pub(super) owed: BTreeMap<ObligationKey<'a>, Reliable<'a>>,
     /// (user agent, Call-ID, To tag) → the reliable provisionals that agent
@@ -175,9 +179,14 @@ impl<'a> Reading<'a> {
             let first = self.invite_first_us.entry((call, from_tag, msg.cseq)).or_insert(msg.at_us);
             *first = (*first).min(msg.at_us);
             self.opened.entry((sender, call, msg.cseq)).or_insert(msg.at_us);
-            self.invite
-                .entry((sender, call, msg.cseq))
-                .or_insert(Invite { offers_100rel: head.is_some_and(offers_100rel) });
+            let dialog_creating = msg.to_tag.is_none();
+            self.invite.entry((sender, call, msg.cseq)).or_insert(Invite {
+                offers_100rel: head.is_some_and(offers_100rel),
+                dialog_creating,
+            });
+            if dialog_creating {
+                self.invite_taken.entry((msg.dst.as_str(), call)).or_insert(msg.at_us);
+            }
         } else if msg.is_request("BYE") {
             let dialog = msg.from_tag.as_deref().unwrap_or_default();
             let at = self.byed_at.entry((taker, msg.call_id.as_str(), dialog)).or_insert(msg.at_us);
@@ -397,6 +406,60 @@ impl<'a> Reading<'a> {
             self.final_at.insert(key, ts_us);
             self.final_status.insert(key, status);
         }
+    }
+
+    /// Whether the INVITE `invite` names, `(UAC's user agent, Call-ID, CSeq
+    /// number)`, created early dialogs and its first final at the UAC was a
+    /// 3xx–6xx: that final ended every one of them (RFC 3261 §12.3,
+    /// §13.2.2.3).
+    pub(super) fn failed_dialog_creating(&self, invite: (&'a str, &'a str, u32)) -> bool {
+        self.invite.get(&invite).is_some_and(|i| i.dialog_creating)
+            && self.final_status.get(&invite).is_some_and(|status| *status >= 300)
+    }
+
+    /// Whether the UAC of the obligation `key`, a B2BUA there, passed the
+    /// provisional it took at `took_at` at `taken_us` on to a caller who had
+    /// not PRACKed it before `final_us`. The caller's call is the one whose
+    /// dialog-creating INVITE that UAC took LAST before it opened the
+    /// obligation's INVITE; the provisional passed on is the first reliable
+    /// one it sent there from `taken_us` on. The stack mints its own `RSeq` on
+    /// each face, so the pairing is by order, never by number. The UAC is
+    /// every socket its transactions tie to it on `key`'s call, and on the
+    /// caller's call every socket tied there to one of those ([`Parties`]).
+    pub(super) fn relayed_unpracked(
+        &self,
+        key: &ObligationKey<'a>,
+        took_at: &'a str,
+        taken_us: u64,
+        final_us: u64,
+    ) -> bool {
+        let ObligationKey { uac, call, cseq, .. } = *key;
+        let Some(dialled_us) = self.opened.get(&(uac, call, cseq)).copied() else {
+            return false;
+        };
+        let held: BTreeSet<&str> =
+            [uac, took_at].into_iter().flat_map(|ep| self.parties.held_on(call, ep)).collect();
+        let upstream = self
+            .invite_taken
+            .iter()
+            .filter(|((dst, c), at)| {
+                *c != call
+                    && **at < dialled_us
+                    && held.iter().any(|ep| self.parties.same(c, dst, ep))
+            })
+            .max_by_key(|(_, at)| **at)
+            .map(|(k, _)| *k);
+        let Some((b2bua_at, up)) = upstream else { return false };
+        let shown = self
+            .emitted
+            .iter()
+            .filter(|((sender, c, _), _)| *c == up && self.parties.same(up, sender, b2bua_at))
+            .flat_map(|((_, _, dialog), sent)| sent.iter().map(move |r| (*dialog, r)))
+            .filter(|(_, r)| r.ts_us >= taken_us)
+            .min_by_key(|(_, r)| r.ts_us);
+        let Some((dialog, r)) = shown else { return false };
+        let b2bua = self.parties.agent(up, b2bua_at);
+        self.pracked_to.get(&(b2bua, up, dialog, r.cseq, r.rseq)).is_none_or(|at| *at >= final_us)
     }
 
     /// The INVITE CSeq numbers the user agent `agent` opened on `call`.
