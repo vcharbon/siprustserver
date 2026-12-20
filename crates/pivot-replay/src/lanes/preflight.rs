@@ -1,11 +1,10 @@
 //! The loopback datagram preflight a hosted lane runs before it spawns
 //! anything, a warning that stops no run: whether every address of this host
-//! the run puts SIP on
-//! carries a full-size datagram. A path that fragments without reassembling
-//! drops the b-leg INVITE with no error on either side, which reads downstream
-//! as a SUT that never dialled. A self-probe answers only for paths from this
-//! host: with a SUT on another host, no path between the two hosts is proven,
-//! in either direction.
+//! the run puts SIP on carries a full-size datagram. A path that fragments
+//! without reassembling drops the b-leg INVITE with no error on either side,
+//! which reads downstream as a SUT that never dialled. A self-probe answers
+//! only for paths from this host: with a SUT on another host, no path between
+//! the two hosts is proven, in either direction.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
