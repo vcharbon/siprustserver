@@ -20,9 +20,11 @@
 //! A dialog this side is ending still exists until its BYE or its INVITE
 //! takes a final (§15.1.2): what it makes of a request is the method table's
 //! ([`crate::rules::method_table`]) — a BYE crossing ours and a PRACK pass to
-//! their rules; an INFO, MESSAGE, NOTIFY or OPTIONS is answered 200 and goes
-//! no further; any other request, an INVITE, UPDATE, REFER or SUBSCRIBE among
-//! them, is answered 487 (§21.4.25). Past the 481s, the §8.2 checks come
+//! their rules; an INFO, MESSAGE or OPTIONS is answered 200 and goes no
+//! further, and so is a NOTIFY reporting a subscription this stack is the
+//! subscriber of there, any other NOTIFY drawing 481 (RFC 6665 §4.1.3); any
+//! other request, an INVITE, UPDATE, REFER or SUBSCRIBE among them, is
+//! answered 487 (§21.4.25). Past the 481s, the §8.2 checks come
 //! before the dialog's CSeq order (§12.2.2): a request of a method this stack
 //! carries in a dialog that requires an option tag this stack does not
 //! understand draws 420, naming those tags in `Unsupported` (§8.2.2.3,
@@ -57,22 +59,24 @@
 
 use b2bua_sdk::event::CallEvent;
 use call::helpers::{response_origin, Resolved, ResponseFacts, ResponseOrigin};
-use call::{Call, Dialog, DialogEnd, DialogState};
+use call::{Call, Dialog, DialogEnd, DialogState, DialogUsage};
 use sip_message::generators::InDialogMethod;
-use sip_message::header::Unsupported;
+use sip_message::header::{SubscriptionState, Unsupported};
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
 
 use crate::config::B2buaConfig;
 use crate::rules::actions::possibly_confirmed;
 use crate::rules::evidence::acks_unanswered_invite;
-use crate::rules::method_table::OnEnding;
+use crate::rules::method_table::{usage_of, OnEnding};
 
 /// The gate's reading of a message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verdict {
     /// The message reaches the rules, naming this dialog.
     Pass(Resolved),
-    /// Its dialog takes no such request: 481 (RFC 3261 §12.2.2).
+    /// Its dialog takes no such request: 481 (RFC 3261 §12.2.2); on a dialog
+    /// this side is ending, a NOTIFY of no subscription this stack holds
+    /// there (RFC 6665 §4.1.3).
     NoDialog,
     /// Below its dialog's last CSeq: 500 (§12.2.2).
     OutOfOrder,
@@ -182,6 +186,9 @@ pub fn request_verdict(call: &Call, leg_id: &str, req: &SipRequest) -> Verdict {
             return Verdict::NoDialog
         }
         Admission::Pass => Verdict::Pass,
+        Admission::Absorb if *method == Method::Notify && !reports_subscribed(dialog, req) => {
+            return Verdict::NoDialog
+        }
         Admission::Absorb => Verdict::Absorbed,
         Admission::Terminate => Verdict::Terminated,
         Admission::Refuse
@@ -239,6 +246,14 @@ fn tagless_verdict(method: &Method) -> Verdict {
     }
 }
 
+/// Whether the NOTIFY `notify` reports a subscription this stack is the
+/// subscriber of on `dialog` and that has not ended
+/// ([`Dialog::holds_subscribed`]).
+fn reports_subscribed(dialog: Option<&Dialog>, notify: &SipRequest) -> bool {
+    let DialogUsage::Subscription { event, id } = usage_of(notify) else { return false };
+    dialog.is_some_and(|d| d.holds_subscribed(&event, id.as_deref()))
+}
+
 /// Whether `method` is a PRACK on a retired, unreleased dialog of a leg this
 /// stack dialled: a losing fork, shown no provisional of this stack's, whose
 /// tag it shares with its siblings, so the PRACK names nothing (481).
@@ -248,8 +263,10 @@ fn names_losing_fork(dialog: Option<&Dialog>, method: &Method) -> bool {
 
 /// Note the request the gate passed or answered in order on the dialog it
 /// names: its CSeq becomes that dialog's remote sequence number (RFC 3261
-/// §12.2.2). An ACK numbers nothing (§13.2.2.4), nor does a method this stack
-/// carries in no dialog, which it only ever refuses (§8.2.1).
+/// §12.2.2), and a NOTIFY stating `terminated` ends the subscription it
+/// reports that this stack is the subscriber of (RFC 6665 §4.1.3). An ACK
+/// numbers nothing (§13.2.2.4), nor does a method this stack carries in no
+/// dialog, which it only ever refuses (§8.2.1).
 pub fn note_in_order(call: &mut Call, leg_id: &str, resolved: &Resolved, event: &CallEvent) {
     let CallEvent::Sip { message, .. } = event else { return };
     let (SipMessage::Request(req), Some(dialog)) = (message.as_ref(), &resolved.dialog) else {
@@ -259,6 +276,19 @@ pub fn note_in_order(call: &mut Call, leg_id: &str, resolved: &Resolved, event: 
         return;
     }
     call::helpers::advance_peer_cseq(call, leg_id, dialog, i64::from(req.cseq().seq()));
+    if !states_terminated(req) {
+        return;
+    }
+    if let DialogUsage::Subscription { event, id } = usage_of(req) {
+        call::helpers::end_subscribed(call, leg_id, dialog, &event, id.as_deref());
+    }
+}
+
+/// Whether `req` is a NOTIFY whose `Subscription-State` is `terminated`
+/// (RFC 6665 §8.2.3).
+fn states_terminated(req: &SipRequest) -> bool {
+    *req.method() == Method::Notify
+        && matches!(req.header::<SubscriptionState>(), Some(Ok(state)) if state.is("terminated"))
 }
 
 /// What a dialog makes of a request.

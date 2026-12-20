@@ -129,6 +129,6 @@ pub use services::{
     RerouteState, TransferPhase, TransferState,
 };
 pub use sm::{MachineId, StateLabel};
-pub use subscription::{NotifyInFlight, Subscription, SubscriptionState};
+pub use subscription::{NotifyInFlight, Subscribed, Subscription, SubscriptionState};
 pub use termination::{Termination, TerminationCause, TimeoutKind};
 pub use timer::{Snoozed, TimerEntry, TimerKey, TimerScope, TimerScopeKind, TimerType};

@@ -22,7 +22,9 @@ use crate::config::B2buaConfig;
 use crate::effects::{HandlerEffects, HandlerResult, QuietTurn};
 use crate::obligations::ObligationSet;
 use crate::owners::Owners;
-use crate::rules::actions::{possibly_confirmed, target_refresh, Owed, Settle, Taken};
+use crate::rules::actions::{
+    possibly_confirmed, refer_settled, target_refresh, Owed, Settle, Taken,
+};
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
 use crate::rules::relay::CountedCopy;
 use crate::rules::{execute_turn, ActionExecutor, RuleCall, RuleContext, RuleDefinition};
@@ -223,6 +225,7 @@ fn chain_turn(
                 if resp.status() >= 200 {
                     let status = Some(resp.status());
                     exec.notify_settled(&mut call, fx, leg, holder, record, status);
+                    refer_settled(&mut call, leg, holder, record, Some(resp));
                 }
             }
         }
@@ -231,10 +234,12 @@ fn chain_turn(
     // rules read the event, which they read on `resolved` (ADR-0055 §2).
     exec.settle_before_rules(&mut call, event, source_leg_id, &mut resolved);
     // This stack's NOTIFY that timed out ends its subscription (RFC 6665
-    // §4.2.2) and no longer holds the requests behind it.
+    // §4.2.2) and no longer holds the requests behind it; a REFER that timed
+    // out opened none (RFC 3515 §2.4.4).
     if let (CallEvent::Timeout { .. }, Some((holder, record))) = (event, resolved.record.as_deref())
     {
         exec.notify_settled(&mut call, &mut ladder_fx, source_leg_id, holder, record, None);
+        refer_settled(&mut call, source_leg_id, holder, record, None);
     }
     // The transaction layer answered an out-of-dialog CANCEL itself — 200 to
     // the CANCEL, 487 to the initial INVITE (RFC 3261 §9.2): the record

@@ -1,5 +1,5 @@
-//! The subscriptions this stack notifies on a dialog and its requests queued
-//! there, for the round-trip property.
+//! The subscriptions this stack notifies or holds on a dialog and its
+//! requests queued there, for the round-trip property.
 
 use call::model::*;
 use proptest::prelude::*;
@@ -51,4 +51,9 @@ pub(super) fn arb_subscription() -> impl Strategy<Value = Subscription> {
     );
     (arb_tag(), proptest::option::of(arb_tag()), state, notify)
         .prop_map(|(event, id, state, notify)| Subscription { event, id, state, notify })
+}
+
+/// Any subscription this stack is the subscriber of, ended or not.
+pub(super) fn arb_subscribed() -> impl Strategy<Value = Subscribed> {
+    (any::<i64>(), any::<bool>()).prop_map(|(refer_cseq, ended)| Subscribed { refer_cseq, ended })
 }

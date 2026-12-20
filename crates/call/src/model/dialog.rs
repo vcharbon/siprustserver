@@ -13,7 +13,7 @@ use super::pending_target::PendingTarget;
 use super::queued_request::{Behind, Queued, QueuedRequest};
 use super::request_record::RequestRecord;
 use super::sdp_session::DialogSdpSession;
-use super::subscription::Subscription;
+use super::subscription::{Subscribed, Subscription};
 
 /// Direction of an original relayed request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +183,10 @@ pub struct Dialog {
     /// 5057 §3), each opened by its first NOTIFY and kept once terminated.
     #[serde(default)]
     pub subscriptions: Vec<Subscription>,
+    /// The subscriptions this stack is the subscriber of on the dialog, in
+    /// the order their REFERs left, kept once ended.
+    #[serde(default)]
+    pub subscribed: Vec<Subscribed>,
     /// This stack's requests on the dialog not yet sent, oldest first, each
     /// with what it waits behind: the NOTIFYs and BYE asked for while one of
     /// its NOTIFYs there awaits its final leave in turn once nothing ahead of
@@ -241,6 +245,7 @@ impl Dialog {
             sdp_session: None,
             owed_answer: None,
             subscriptions: Vec::new(),
+            subscribed: Vec::new(),
             queued: Vec::new(),
             retry_waits: None,
             pending_targets: Vec::new(),
@@ -251,6 +256,33 @@ impl Dialog {
     /// The subscription of the dialog `event` and `id` name.
     pub fn subscription(&self, event: &str, id: Option<&str>) -> Option<&Subscription> {
         self.subscriptions.iter().find(|s| s.is_named(event, id))
+    }
+
+    /// The subscription this stack is the subscriber of on the dialog that a
+    /// NOTIFY naming `event` and `id` (RFC 6665 §4.5) reports, ended or not:
+    /// a `refer` one, the REFER whose CSeq number `id` states, or the
+    /// dialog's first REFER where `id` states none (RFC 3515 §2.4.6).
+    pub fn subscribed_named(&mut self, event: &str, id: Option<&str>) -> Option<&mut Subscribed> {
+        let at = self.subscribed_at(event, id)?;
+        self.subscribed.get_mut(at)
+    }
+
+    /// Whether a NOTIFY naming `event` and `id` reports a subscription this
+    /// stack is the subscriber of on the dialog and that has not ended
+    /// ([`Self::subscribed_named`]).
+    pub fn holds_subscribed(&self, event: &str, id: Option<&str>) -> bool {
+        let at = self.subscribed_at(event, id);
+        at.and_then(|at| self.subscribed.get(at)).is_some_and(|s| !s.ended)
+    }
+
+    fn subscribed_at(&self, event: &str, id: Option<&str>) -> Option<usize> {
+        if event != "refer" {
+            return None;
+        }
+        match id {
+            None => (!self.subscribed.is_empty()).then_some(0),
+            Some(id) => self.subscribed.iter().position(|s| s.refer_cseq.to_string() == id),
+        }
     }
 
     /// The requests queued on the dialog behind `behind`, oldest first.

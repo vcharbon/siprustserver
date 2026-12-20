@@ -59,6 +59,19 @@ impl Subscription {
     }
 }
 
+/// A subscription this stack is the subscriber of on a dialog: the implicit
+/// one a REFER it sent there opened (RFC 3515 §2.4.4), relayed or its own,
+/// named by that REFER's CSeq number on the dialog (§2.4.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subscribed {
+    /// The CSeq number the REFER left with.
+    pub refer_cseq: i64,
+    /// A NOTIFY stating `terminated` reached this stack on it, or the REFER
+    /// took a final other than a 2xx opening it (RFC 3515 §2.4.4, RFC 4488
+    /// §4), or no final at all.
+    pub ended: bool,
+}
+
 /// The NOTIFY of a subscription that awaits its final: what this stack asks
 /// for next on the dialog waits for that final, at most
 /// [`NotifyInFlight::ANSWER_CAP_MS`] after the NOTIFY left. A request with a

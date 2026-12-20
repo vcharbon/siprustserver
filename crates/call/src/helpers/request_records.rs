@@ -4,14 +4,40 @@
 //! records of their own ([`super::invite_records`]); a final finds a relayed
 //! INVITE here as it finds any relay.
 
-use crate::model::{Call, Dialog, DialogId, Leg, RequestRecord};
+use crate::model::{Call, Dialog, DialogId, Leg, RequestRecord, Subscribed};
 
 use super::leg::find_leg;
 use super::lens::update_dialog;
 
-/// Add `record` to `leg_id`'s dialog `id`.
+/// Add `record` to `leg_id`'s dialog `id`. A REFER this stack sends there,
+/// relayed or its own, makes it the subscriber of the implicit subscription
+/// that REFER opens (RFC 3515 §2.4.4): a NOTIFY may report it before the
+/// REFER's final.
 pub fn add_record(call: &mut Call, leg_id: &str, id: &DialogId, record: RequestRecord) {
-    update_dialog(call, leg_id, id, |d| d.requests.push(record))
+    let opens = (record.method == "REFER" && !record.is_held())
+        .then_some(Subscribed { refer_cseq: record.outbound_cseq, ended: false });
+    update_dialog(call, leg_id, id, |d| {
+        d.subscribed.extend(opens);
+        d.requests.push(record);
+    })
+}
+
+/// The subscription `event` and `id` name that this stack is the subscriber
+/// of on `leg_id`'s dialog `id` ([`Dialog::subscribed_named`]) ended, or its
+/// REFER opened none: a NOTIFY on it draws 481 where this stack answers it
+/// (RFC 6665 §4.1.3).
+pub fn end_subscribed(
+    call: &mut Call,
+    leg_id: &str,
+    id: &DialogId,
+    event: &str,
+    sub_id: Option<&str>,
+) {
+    update_dialog(call, leg_id, id, |d| {
+        if let Some(s) = d.subscribed_named(event, sub_id) {
+            s.ended = true;
+        }
+    })
 }
 
 /// The dialog a request record is kept on, and whether it retired.

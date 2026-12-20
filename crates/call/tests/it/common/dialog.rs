@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use super::provisional::arb_owed_answer;
 use super::request_record::{arb_invite_record, arb_pending_request};
 use super::sdp_session::arb_sdp_session;
-use super::subscription::{arb_queued, arb_subscription};
+use super::subscription::{arb_queued, arb_subscribed, arb_subscription};
 use super::{arb_bytes, arb_tag, arb_uri};
 
 /// Boxed, as `arb_leg` is: a debug build otherwise holds the whole value tree
@@ -36,6 +36,7 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
             proptest::option::of(arb_sdp_session()),
             proptest::option::of(arb_owed_answer()),
             proptest::collection::vec(arb_subscription(), 0..2),
+            proptest::collection::vec(arb_subscribed(), 0..2),
             proptest::collection::vec(arb_queued(), 0..3),
         ),
         (
@@ -61,7 +62,7 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
                     sent_invite,
                     answered_invite,
                     cached_sdp,
-                    (sdp_session, owed_answer, subscriptions, queued),
+                    (sdp_session, owed_answer, subscriptions, subscribed, queued),
                     (
                         shown,
                         shows_media,
@@ -92,6 +93,7 @@ pub(super) fn arb_dialog() -> BoxedStrategy<Dialog> {
                 sdp_session,
                 owed_answer,
                 subscriptions,
+                subscribed,
                 queued,
                 retry_waits,
                 pending_targets,

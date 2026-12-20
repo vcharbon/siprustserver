@@ -198,6 +198,7 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         sdp_session,
         owed_answer,
         subscriptions,
+        subscribed,
         queued,
         retry_waits,
         pending_targets,
@@ -226,6 +227,7 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         && *sdp_session == b.sdp_session
         && *owed_answer == b.owed_answer
         && *subscriptions == b.subscriptions
+        && *subscribed == b.subscribed
         && *queued == b.queued
         && same_option(retry_waits, &b.retry_waits, |x, y| same_record(x, y))
         && *pending_targets == b.pending_targets

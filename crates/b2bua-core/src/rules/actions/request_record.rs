@@ -29,14 +29,14 @@
 
 use call::helpers::{
     add_record, close_held, close_record, disarm_timer, end_invite_at_timer_b, find_leg,
-    held_record, next_held_deadline, record_with_branch, take_overdue_held, Resolved,
+    held_record, next_held_deadline, record_with_branch, take_overdue_held, RecordHolder, Resolved,
 };
 use call::{
     Call, DialogId, HostPort, RequestOrigin, RequestRecord, SentRequest, TimerKey, TimerType,
     TxnTimeoutKind,
 };
 use sip_message::generators::{self, GenerateError};
-use sip_message::header::{HeaderName, MediaType};
+use sip_message::header::{HeaderName, MediaType, ReferSub};
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
 
 use crate::effects::{
@@ -240,6 +240,33 @@ impl ActionExecutor<'_> {
         answer_received(call, fx, leg_id, &record, status, reason, body.to_vec(), content_type);
         arm_held_answer(call, fx, self.now_ms);
     }
+}
+
+/// The REFER `record` this stack sent, relayed or its own, held on `leg_id`
+/// by `holder`, took the final `resp`, or timed out (`None`): a final other
+/// than a 2xx, a 2xx declining the subscription (`Refer-Sub: false`, RFC 4488
+/// §4) or no final at all opened no implicit subscription (RFC 3515 §2.4.4),
+/// so this stack is the subscriber of none for it.
+pub(crate) fn refer_settled(
+    call: &mut Call,
+    leg_id: &str,
+    holder: &RecordHolder,
+    record: &RequestRecord,
+    resp: Option<&SipResponse>,
+) {
+    if record.method != "REFER" || record.is_held() {
+        return;
+    }
+    if resp.is_some_and(|r| (200..300).contains(&r.status()) && !declines_subscription(r)) {
+        return;
+    }
+    let refer = record.outbound_cseq.to_string();
+    call::helpers::end_subscribed(call, leg_id, holder.id(), "refer", Some(&refer));
+}
+
+/// Whether the REFER 2xx `resp` states `Refer-Sub: false` (RFC 4488 §4).
+fn declines_subscription(resp: &SipResponse) -> bool {
+    matches!(resp.header::<ReferSub>(), Some(Ok(refer_sub)) if refer_sub.is("false"))
 }
 
 /// The [`TimerType::HeldAnswer`] stands at the earliest deadline of a held

@@ -261,6 +261,128 @@ fn an_ending_dialog_answers_in_its_own_dialog_and_judges_the_order_first() {
     assert!(matches!(subscribe, Verdict::Terminated(_)), "held to no order: {subscribe:?}");
 }
 
+/// The caller's NOTIFY of CSeq `cseq` on `ours`, naming `event` and stating
+/// `state`.
+fn caller_notify(cseq: u32, event: &str, state: &str) -> SipRequest {
+    caller_request(Method::Notify, cseq)
+        .thaw()
+        .push_raw(HeaderName::Event, event)
+        .push_raw(HeaderName::SubscriptionState, state)
+        .freeze()
+        .expect("a NOTIFY with its two headers is complete")
+}
+
+/// The identity of the caller-facing dialog `ours`.
+fn ours() -> call::DialogId {
+    call::DialogId { our_tag: "ours".into(), peer_tag: CALLER_TAG.into() }
+}
+
+/// A call whose caller-facing dialog `ours` carried the REFERs this stack
+/// relayed there numbered 3 and then 5: it is the subscriber of both.
+fn call_with_refers_relayed() -> Call {
+    let mut call = call_with_caller_dialog(true);
+    for cseq in [3, 5] {
+        let refer = call::RequestRecord::relayed("REFER", cseq, 7);
+        call::helpers::add_record(&mut call, "a", &ours(), refer);
+    }
+    call
+}
+
+/// `call` with its caller-facing dialog `ours` ending: this stack's BYE is
+/// in flight.
+fn ending(mut call: Call) -> Call {
+    call.a_leg.dialogs.by_tags_mut("ours", CALLER_TAG).expect("the dialog").state =
+        DialogState::Ending(EndingBy::Bye);
+    call
+}
+
+/// The events whose NOTIFYs an ending `call` answers 200 (`true`) or 481.
+fn absorbed(call: &Call, events: &[&str]) -> Vec<(String, bool)> {
+    let verdict = |event: &str| match request_verdict(
+        call,
+        "a",
+        &caller_notify(9, event, "active;expires=60"),
+    ) {
+        Verdict::Absorbed(_) => true,
+        Verdict::NoDialog => false,
+        other => panic!("{event}: answered 200 or 481, not {other:?}"),
+    };
+    events.iter().map(|event| (event.to_string(), verdict(event))).collect()
+}
+
+/// A NOTIFY crossing this stack's BYE is answered 200 in the ending dialog
+/// only when it reports a subscription this stack is the subscriber of there:
+/// a REFER's, by that REFER's CSeq number or, with no `id`, the first REFER's
+/// (RFC 3515 §2.4.6). Any other draws 481 (RFC 6665 §4.1.3).
+#[test]
+fn an_ending_dialog_answers_a_notify_200_only_on_a_subscription_it_holds() {
+    let events = ["refer", "refer;id=3", "refer;id=5", "refer;id=4", "dialog", "presence;id=3"];
+    let held = absorbed(&ending(call_with_refers_relayed()), &events);
+    let expected = [true, true, true, false, false, false];
+    assert_eq!(held, events.iter().map(|e| e.to_string()).zip(expected).collect::<Vec<_>>());
+    let none = absorbed(&ending(call_with_caller_dialog(true)), &["refer", "dialog"]);
+    assert_eq!(none, [("refer".to_string(), false), ("dialog".to_string(), false)]);
+}
+
+/// A NOTIFY stating `terminated` the gate passes ends the subscription it
+/// reports; one stating `active` ends none.
+#[test]
+fn a_notify_stating_terminated_ends_the_subscription_it_reports() {
+    let mut call = call_with_refers_relayed();
+    for (cseq, state) in [(2, "active;expires=60"), (3, "terminated;reason=noresource")] {
+        let req = caller_notify(cseq, "refer;id=5", state);
+        let Verdict::Pass(resolved) = request_verdict(&call, "a", &req) else {
+            panic!("a confirmed dialog passes the NOTIFY");
+        };
+        let event = CallEvent::sip(SipMessage::Request(req), src());
+        note_in_order(&mut call, "a", &resolved, &event);
+    }
+    let after = absorbed(&ending(call), &["refer;id=5", "refer;id=3", "refer"]);
+    let expected = [("refer;id=5", false), ("refer;id=3", true), ("refer", true)];
+    assert_eq!(after, expected.map(|(e, held)| (e.to_string(), held)));
+}
+
+/// The final `status` to the REFER numbered 5 on `ours`, stating `refer_sub`
+/// in a `Refer-Sub` if any.
+fn refer_final(status: u16, refer_sub: Option<&str>) -> sip_message::SipResponse {
+    let refer_sub = refer_sub.map(|v| format!("Refer-Sub: {v}\r\n")).unwrap_or_default();
+    let raw = format!(
+        "SIP/2.0 {status} Final\r\n\
+         Via: SIP/2.0/UDP 192.0.2.2:5060;branch=z9hG4bK-refer\r\n\
+         From: <sip:5550100@192.0.2.2>;tag=ours\r\n\
+         To: <sip:5550101@192.0.2.20>;tag={CALLER_TAG}\r\n\
+         Call-ID: a-call-id\r\n\
+         CSeq: 5 REFER\r\n\
+         Contact: <sip:5550101@192.0.2.20:5060>\r\n\
+         {refer_sub}Content-Length: 0\r\n\r\n"
+    );
+    let SipMessage::Response(resp) = CustomParser::new().parse(raw.as_bytes()).expect("readable")
+    else {
+        panic!("a response");
+    };
+    resp
+}
+
+/// A REFER that took a 2xx opened its subscription; one refused, one whose
+/// 2xx declines it (`Refer-Sub: false`, RFC 4488 §4) or one that timed out
+/// opened none (RFC 3515 §2.4.4), so a NOTIFY naming it crossing this
+/// stack's BYE draws 481.
+#[test]
+fn a_refer_refused_declined_or_timed_out_opens_no_subscription() {
+    let settled = |resp: Option<sip_message::SipResponse>| {
+        let mut call = call_with_refers_relayed();
+        let refer = call::RequestRecord::relayed("REFER", 5, 7);
+        let holder = call::helpers::RecordHolder::Dialog(ours());
+        crate::rules::actions::refer_settled(&mut call, "a", &holder, &refer, resp.as_ref());
+        absorbed(&ending(call), &["refer;id=5"])[0].1
+    };
+    assert!(settled(Some(refer_final(202, None))), "accepted");
+    assert!(settled(Some(refer_final(202, Some("true")))), "accepted, subscribed");
+    assert!(!settled(Some(refer_final(603, None))), "refused");
+    assert!(!settled(Some(refer_final(202, Some("false")))), "declined");
+    assert!(!settled(None), "timed out");
+}
+
 /// A PRACK on a retired dialog reaches its rule on the caller face, where a
 /// sibling fork's answer left her provisionals owed (RFC 3262 §3), and draws
 /// 481 on a dialled leg, whose losing forks share this stack's tag and were

@@ -91,9 +91,11 @@ pub use model::{DialogUsage, RequestOrigin, RequestRecord, SentRequest, KEEPALIV
 // The retained emission every dialog-level retransmission repeats (ADR-0032 X3)
 // and the obligation that discharges its ladder (X4).
 pub use model::{AnsweredRequest, Obligation, OffTurnRequest, Repeat, Repeated, RetainedEmission};
-// The subscriptions this stack notifies on a dialog (RFC 6665) and its
-// requests waiting there.
-pub use model::{Behind, NotifyInFlight, Queued, QueuedRequest, Subscription, SubscriptionState};
+// The subscriptions this stack notifies or holds on a dialog (RFC 6665) and
+// its requests waiting there.
+pub use model::{
+    Behind, NotifyInFlight, Queued, QueuedRequest, Subscribed, Subscription, SubscriptionState,
+};
 // Timers, CDR events, the message ring, the decision log and the termination
 // record on the replicated body.
 pub use model::{millis_i64, millis_u64, Deadline};

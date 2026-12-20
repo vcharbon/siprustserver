@@ -96,6 +96,7 @@ use b2bua_sdk::timer_delay::MAX_DELAY_MS;
 pub use ladder::ladder_bound;
 pub use prack::{Owed, Settle};
 pub use provisional_arrival::{invite_open, Taken};
+pub(crate) use request_record::refer_settled;
 pub(crate) use settle::{settle, Cause, Legs};
 pub(crate) use subscription::holds_requests;
 
