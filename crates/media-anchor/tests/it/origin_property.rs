@@ -538,28 +538,57 @@ fn seeds() -> Vec<u64> {
     one.map_or_else(|| (0..cases).collect(), |seed| vec![seed])
 }
 
-#[tokio::test(start_paused = true)]
-async fn by_default_each_dialog_carries_one_session_whatever_its_author_writes() {
-    for seed in seeds() {
-        run_case(seed, Mode::Authored).await;
-    }
+/// Run `run` on a paused runtime of its own, on a thread whose stack holds
+/// a drawn case's nested steps as an unoptimised build lays them out.
+fn paused<F: std::future::Future>(run: impl FnOnce() -> F + Send) -> F::Output
+where
+    F::Output: Send,
+{
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn_scoped(scope, || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .start_paused(true)
+                    .build()
+                    .expect("a paused runtime")
+                    .block_on(Box::pin(run()))
+            })
+            .expect("a case thread")
+            .join()
+            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    })
+}
+
+#[test]
+fn by_default_each_dialog_carries_one_session_whatever_its_author_writes() {
+    paused(|| async {
+        for seed in seeds() {
+            run_case(seed, Mode::Authored).await;
+        }
+    });
 }
 
 /// The owned origin's drawn calls: the default run judges both kinds of
 /// step, a changed description (the version one up) and an unchanged one
 /// (the version kept), so neither half of the version's rule goes unjudged.
-#[tokio::test(start_paused = true)]
-async fn under_an_owned_origin_each_dialog_states_one_origin_of_the_stacks_own() {
-    let seeds = seeds();
-    let (mut changed, mut repeated) = (0, 0);
-    for &seed in &seeds {
-        let (c, r) = run_case(seed, Mode::Owned(OriginAddress::Media)).await;
-        (changed, repeated) = (changed + c, repeated + r);
-    }
-    eprintln!("origin property owned: {changed} changed, {repeated} unchanged descriptions judged");
-    if seeds.len() > 1 {
-        assert!(changed > 0 && repeated > 0, "{changed} changed, {repeated} unchanged");
-    }
+#[test]
+fn under_an_owned_origin_each_dialog_states_one_origin_of_the_stacks_own() {
+    paused(|| async {
+        let seeds = seeds();
+        let (mut changed, mut repeated) = (0, 0);
+        for &seed in &seeds {
+            let (c, r) = run_case(seed, Mode::Owned(OriginAddress::Media)).await;
+            (changed, repeated) = (changed + c, repeated + r);
+        }
+        eprintln!(
+            "origin property owned: {changed} changed, {repeated} unchanged descriptions judged"
+        );
+        if seeds.len() > 1 {
+            assert!(changed > 0 && repeated > 0, "{changed} changed, {repeated} unchanged");
+        }
+    });
 }
 
 /// The shape of RFC 3264 §8 a party breaks most often: its re-offer keeps
