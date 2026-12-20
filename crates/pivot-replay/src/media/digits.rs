@@ -7,20 +7,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pivot_schema::bundle::Failure;
-use pivot_schema::media::{Hears, MediaStream};
+use pivot_schema::media::{Hears, MediaStream, StreamEvent};
 use pivot_schema::PivotV3;
 
 use super::director::LegRun;
 use super::figures::{Figures, Peers, StreamFigures};
 use super::fold::Start;
 use super::path::LegPath;
-use super::plan::Played;
 use super::script;
 
 /// A digit a stream states, pressed at the recording's instant `at_ms`.
 #[derive(Debug, Clone, Copy)]
 struct Pressed<'r> {
-    stream: &'r StreamFigures,
+    stream: usize,
+    from_leg: &'r str,
     event: usize,
     digit: u8,
     at_ms: u64,
@@ -29,8 +29,8 @@ struct Pressed<'r> {
 impl Pressed<'_> {
     fn lost(&self, heard: Option<u8>) -> Failure {
         Failure::MediaEventLost {
-            stream: self.stream.stream,
-            from_leg: self.stream.from_leg.clone(),
+            stream: self.stream,
+            from_leg: self.from_leg.to_string(),
             event: self.event,
             digit: self.digit,
             heard,
@@ -52,13 +52,19 @@ pub(super) fn misheard(
     let told = streams.iter().flat_map(|s| &s.telephone_events).all(|event| event.digit.is_some());
     let mut owed: BTreeMap<(String, Option<&str>), Vec<Pressed<'_>>> = BTreeMap::new();
     let mut lost = Vec::new();
-    for s in figures.streams.iter().filter(|s| s.expected == Hears::All) {
-        let only_peer = || peers.get(&s.from_leg).and_then(|legs| legs.first().cloned());
-        let Some(to) = s.to_leg.clone().or_else(only_peer) else { continue };
-        for (pressed, sent) in pressed(s, runs, streams) {
+    for (index, stream) in streams.iter().enumerate() {
+        let expect = stream.play.as_ref().and_then(|play| play.expect.as_ref());
+        if expect.is_some_and(|expect| expect.heard != Hears::All) {
+            continue;
+        }
+        let came_out = figures.streams.iter().find(|s| s.stream == index);
+        let heard_by = came_out.and_then(|s| s.to_leg.clone());
+        let only_peer = || peers.get(&stream.leg).and_then(|legs| legs.first().cloned());
+        let Some(to) = heard_by.or_else(only_peer) else { continue };
+        let on = expect.and_then(|expect| expect.on.as_deref());
+        for (pressed, sent) in pressed(index, stream, came_out, runs) {
             match sent {
                 Sent::Crossed => {
-                    let on = s.on_socket.as_deref();
                     for on in BTreeSet::from([None, on]) {
                         owed.entry((to.clone(), on)).or_default().push(pressed);
                     }
@@ -81,7 +87,7 @@ pub(super) fn misheard(
         let (wrong, beyond) = aligned(&digits, &heard);
         for (at, heard) in wrong {
             let Some(pressed) = pressed.get(at) else { continue };
-            let key = (pressed.stream.stream, pressed.event);
+            let key = (pressed.stream, pressed.event);
             missed.entry(key).or_insert_with(|| pressed.lost(heard));
         }
         if on.is_none() && authored && told {
@@ -119,50 +125,48 @@ enum Sent {
     Never,
 }
 
-/// The digits stream `s` states, each with what became of it.
+/// The digits `stream`, the document's `index`-th, states, each with what
+/// became of it; `came_out` its figures, where it fell due.
 fn pressed<'r>(
-    s: &'r StreamFigures,
+    index: usize,
+    stream: &'r MediaStream,
+    came_out: Option<&StreamFigures>,
     runs: &[LegRun],
-    streams: &[MediaStream],
 ) -> Vec<(Pressed<'r>, Sent)> {
-    let Some(run) = runs.iter().find(|run| run.plan.leg == s.from_leg) else { return Vec::new() };
-    let Some(played) = run.plan.plays.iter().find(|p| p.index == s.stream) else {
-        return Vec::new();
-    };
-    let stated = streams.get(s.stream).map(|m| m.telephone_events.as_slice()).unwrap_or_default();
+    let Some(run) = runs.iter().find(|run| run.plan.leg == stream.leg) else { return Vec::new() };
+    let played = run.plan.plays.iter().find(|p| p.index == index);
+    let planned = played.map(|p| script::events(&p.stream, p.ptime_ms, p.codec));
     let began_ms = run.starts.iter().find_map(|start| match start {
-        Start::Played { index, due_ms, waited_ms, .. } if *index == s.stream => {
+        Start::Played { index: played, due_ms, waited_ms, .. } if *played == index => {
             Some(due_ms.saturating_add(*waited_ms))
         }
         _ => None,
     });
-    script::events(&played.stream, played.ptime_ms)
-        .iter()
-        .enumerate()
-        .filter_map(|(event, planned)| {
-            let digit = stated.get(event)?.digit?;
-            let at_ms = began_ms.map(|began_ms| began_ms.saturating_add(planned.after_ms()));
-            let left = s.events.iter().any(|sent| sent.nth == Some(event));
-            let sent = match at_ms {
-                _ if left => Sent::Crossed,
-                Some(at_ms) if !never_sent(s, run, played, at_ms) => Sent::LostOnItsPath,
-                Some(_) | None => Sent::Never,
-            };
-            let at_ms = at_ms.unwrap_or(0);
-            Some((Pressed { stream: s, event, digit, at_ms }, sent))
-        })
-        .collect()
+    let of = |(event, stated): (usize, &StreamEvent)| {
+        let digit = stated.digit?;
+        let after_ms = planned.as_ref().and_then(|p| p.get(event)).map(|p| p.after_ms());
+        let at_ms = began_ms.zip(after_ms).map(|(began, after)| began.saturating_add(after));
+        let left = came_out.is_some_and(|s| s.events.iter().any(|sent| sent.nth == Some(event)));
+        let sent = match (came_out, at_ms) {
+            _ if left => Sent::Crossed,
+            (Some(s), Some(at_ms)) if !never_sent(s, run, at_ms) => Sent::LostOnItsPath,
+            _ => Sent::Never,
+        };
+        let at_ms = at_ms.unwrap_or(0);
+        Some((Pressed { stream: index, from_leg: &stream.leg, event, digit, at_ms }, sent))
+    };
+    stream.telephone_events.iter().enumerate().filter_map(of).collect()
 }
 
-/// Whether the digit of `played` due at `at_ms`, no packet of which left the
+/// Whether the digit of `s` due at `at_ms`, no packet of which left the
 /// path, was never sent: past the end of its play, withheld on the system's
 /// word, or on a path that loses nothing with nothing withheld.
-fn never_sent(s: &StreamFigures, run: &LegRun, played: &Played, at_ms: u64) -> bool {
+fn never_sent(s: &StreamFigures, run: &LegRun, at_ms: u64) -> bool {
     let shut = run
         .shut
         .iter()
         .any(|(from_ms, until_ms)| at_ms >= *from_ms && until_ms.is_none_or(|until| at_ms < until));
-    at_ms >= run.play_ended_ms(played.index)
+    at_ms >= run.play_ended_ms(s.stream)
         || (shut && s.withheld > 0)
         || (run.plan.path == LegPath::default() && s.withheld == 0)
 }

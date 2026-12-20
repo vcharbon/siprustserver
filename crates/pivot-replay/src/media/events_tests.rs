@@ -70,6 +70,7 @@ fn a_heard_event_states_a_digit_only_where_an_event_its_source_sent_with_it_answ
         event: code,
         volume: 10,
         at: std::time::Duration::ZERO,
+        start: rtp_wire::Timestamp::new(0),
         duration: 800,
         ended,
     };
@@ -110,6 +111,7 @@ fn in_order_on_the_leg_a_heard_event_takes_a_digit_sent_toward_it_whatever_its_s
         event: code,
         volume: 10,
         at: std::time::Duration::ZERO,
+        start: rtp_wire::Timestamp::new(0),
         duration: 800,
         ended: true,
     };

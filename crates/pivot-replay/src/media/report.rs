@@ -168,6 +168,7 @@ pub fn judge(
         .chain(against)
         .chain(expected::diverted(trace, runs, quality))
         .chain(expected::unplayed(&figures, runs, &peers, document, quality))
+        .chain(expected::silent(&figures, runs, &peers, document, quality))
         .chain(leaps::leapt(trace, runs, &formats, quality))
         .chain(digits::misheard(&figures, runs, &peers, document))
         .collect();
@@ -370,6 +371,7 @@ pub fn is_media(failure: &Finding) -> bool {
             | Finding::MediaLeapt { .. }
             | Finding::MediaEventLost { .. }
             | Finding::MediaEventExtra { .. }
+            | Finding::MediaSilent { .. }
     )
 }
 

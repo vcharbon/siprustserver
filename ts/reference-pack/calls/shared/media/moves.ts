@@ -16,6 +16,9 @@ const SETTLES_MS = 200
 /** A name for the port a party moves to. */
 const MOVED = "moved"
 
+/** The name a case gives the port a party starts on. */
+const OWN = "own"
+
 /** The call of case `n` and where its re-INVITE leaves from. */
 const opened = (system: System, n: number): { call: MediaCall; answered: string; acked: string; again: Placed } => {
   const call = new MediaCall(system, numberOf(n))
@@ -88,7 +91,7 @@ const moveRefused = (system: System, n: number): CompiledCell.CompiledCell => {
   const { call, answered, acked, again } = opened(system, n)
   const refused = call.refused(again, { socket: MOVED })
   call.says("A", answered).talk({ ms: BEFORE_MS + AFTER_MS })
-  call.says("B", acked).talk({ ms: BEFORE_MS + AFTER_MS })
+  call.says("B", acked).talk({ ms: BEFORE_MS + AFTER_MS, on: OWN })
   call.hangUp(refused, AFTER_MS + 200)
   return call.cell({
     title: "a move refused",

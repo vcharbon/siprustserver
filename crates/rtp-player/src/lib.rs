@@ -44,7 +44,7 @@ pub use config::{Far, PlayerConfig, PlayerError};
 pub use pace::Sent;
 pub use player::Player;
 pub use rtp_player_core::{
-    Codec, Heard, HeardEvent, HeardRtcp, HeardStream, Limits, ListenConfig, Numbering,
+    Began, Codec, Heard, HeardEvent, HeardRtcp, HeardStream, Limits, ListenConfig, Numbering,
     ReportConfig, Script, ScriptError, StreamConfig, Tape, TapedPacket, ToneEvent, Verb,
     EVENT_PAYLOAD_NUMBER, FRAME_SAMPLES, MAX_PTIME_MS, PTIME,
 };

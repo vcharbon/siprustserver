@@ -75,7 +75,7 @@ async fn director_of(
         crossing: Arc::new(Crossing::new(&LegPath::default())),
         sockets: Mutex::new(vec![own]),
         book: Mutex::default(),
-        begun: Mutex::default(),
+        begun_ms: Mutex::default(),
         local,
         streams: Vec::new(),
         _spares: Vec::new(),

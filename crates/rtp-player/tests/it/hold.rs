@@ -64,6 +64,7 @@ async fn a_stop_in_an_event_ends_it_with_its_finals_paced_then_says_goodbye() {
         event: 5,
         volume: 10,
         at: heard.events[0].at,
+        start: heard.events[0].start,
         duration: 880,
         ended: true,
     };

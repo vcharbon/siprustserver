@@ -19,7 +19,7 @@ use crate::placement::Side;
 
 mod authored;
 
-pub use authored::{Continues, Expect, Hears, LegMedia, LegSocket, StreamPlay};
+pub use authored::{Continues, Expect, Hears, LegMedia, LegSocket, StreamPlay, OWN_SOCKET};
 
 /// The media of a case: its streams.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

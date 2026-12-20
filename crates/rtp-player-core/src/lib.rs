@@ -77,5 +77,5 @@ pub use playout::{
 };
 pub use reports::ntp_at;
 pub use script::{Script, ScriptError, ToneEvent, Verb};
-pub use stream::{Packet, PlayId, RtcpStep, RtpStep, Stream};
+pub use stream::{Began, Packet, PlayId, RtcpStep, RtpStep, Stream};
 pub use tape::{Tape, TapedPacket};

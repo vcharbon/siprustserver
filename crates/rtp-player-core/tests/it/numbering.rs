@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use rtp_player_core::{Script, Stream, StreamConfig, Verb};
+use rtp_player_core::{RtpStep, Script, Stream, StreamConfig, ToneEvent, Verb};
 
 use crate::wire::{markers, ms, played, run, stream, Rtp};
 
@@ -36,14 +36,27 @@ fn a_leap_moves_the_timestamp_and_the_sequence_under_the_same_ssrc() {
 }
 
 #[test]
-fn the_next_timestamp_is_the_one_the_script_s_first_packet_carries() {
+fn a_play_begins_past_the_finals_of_the_event_it_cuts_and_past_its_opening() {
     let mut s = stream();
-    on(&mut s, Script::new().then(frames(2)), Duration::ZERO);
-    let leap = Verb::Leap { ticks: 480_000, numbers: 0 };
-    let play = s.play_on(Script::new().then(leap).then(frames(1)), ms(47));
-    let next = s.next_timestamp().get();
-    let packets: Vec<Rtp> = run(&mut s, play, ms(47)).iter().map(Rtp::of).collect();
-    assert_eq!(packets[0].timestamp, next);
+    let tone = ToneEvent::new(5, ms(200), 10).unwrap();
+    let cut = s.play(Script::new().then(Verb::Event(tone)), Duration::ZERO);
+    let mut now = Duration::ZERO;
+    while now < ms(50) {
+        if let RtpStep::Wait(until) = s.next_rtp(now, cut) {
+            now = until;
+        }
+    }
+    let opening = Script::new().then(Verb::Restart).then(Verb::Silence(ms(40)));
+    let play = s.play(opening.then(frames(2)), ms(50));
+    assert_eq!(s.began(play), None, "the finals go first");
+    let packets: Vec<Rtp> = run(&mut s, play, ms(50)).iter().map(Rtp::of).collect();
+    let began = s.began(play).unwrap();
+    let first = &packets[packets.len() - 2];
+    let stands = (began.ssrc.get(), began.seq.get(), began.timestamp.get());
+    assert_eq!(stands, (first.ssrc, first.seq, first.timestamp));
+    assert_ne!(first.ssrc, packets[0].ssrc);
+    assert_eq!(began.after, ms(3 * 20 + 40), "the finals, and its silence");
+    assert_eq!(s.began(cut), None);
 }
 
 #[test]

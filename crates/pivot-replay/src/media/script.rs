@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use media_harness::player::{Script, ToneEvent, Verb};
+use media_harness::player::{Codec, Script, ToneEvent, Verb};
 use pivot_schema::media::{MediaStream, StreamEvent};
 use rtp_player_core::{RtpStep, Stream, StreamConfig};
 use rtp_trace::Seen;
@@ -64,10 +64,10 @@ impl Planned {
     }
 }
 
-/// Each event the script of `stream` at `ptime_ms` plays, in the order it
+/// Each event the script of `stream` at `ptime_ms` in `codec` plays, in the order it
 /// plays them, as a player of its own plays them: what the rig generated,
 /// never read off a packet.
-pub fn events(stream: &MediaStream, ptime_ms: u16) -> Vec<Planned> {
+pub fn events(stream: &MediaStream, ptime_ms: u16, codec: Codec) -> Vec<Planned> {
     let script = script(stream, ptime_ms, &[0]);
     let digits: Vec<u8> = script
         .verbs()
@@ -77,14 +77,13 @@ pub fn events(stream: &MediaStream, ptime_ms: u16) -> Vec<Planned> {
             _ => None,
         })
         .collect();
-    let config = StreamConfig { ptime_ms, ..StreamConfig::default() };
+    let config = StreamConfig { ptime_ms, codec, ..StreamConfig::default() };
     let Some(mut player) =
         (!digits.is_empty()).then(|| Stream::new(config, 0, Duration::ZERO).ok()).flatten()
     else {
         return Vec::new();
     };
     let play = player.play(script, Duration::ZERO);
-    let first = player.next_timestamp();
     let mut now = Duration::ZERO;
     let mut starts = Vec::new();
     loop {
@@ -95,7 +94,8 @@ pub fn events(stream: &MediaStream, ptime_ms: u16) -> Vec<Planned> {
             RtpStep::Held | RtpStep::Done => break,
         }
     }
-    let after = starts.into_iter().map(|start| start.wrapping_sub(first.get()));
+    let Some(first) = player.began(play) else { return Vec::new() };
+    let after = starts.into_iter().map(|start| start.wrapping_sub(first.timestamp.get()));
     after.zip(digits).map(|(after, digit)| Planned { after, digit }).collect()
 }
 

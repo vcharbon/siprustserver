@@ -87,6 +87,9 @@ struct Offer {
     method: Option<String>,
     local: Option<StatedStream>,
     remote: Option<StatedStream>,
+    /// Whether a description answered it, early in its call (RFC 6337 §2.1)
+    /// or in its final.
+    answered: bool,
 }
 
 impl Offer {
@@ -174,7 +177,10 @@ impl LegFold {
                     method: sniff::cseq_method_token(wire),
                     local: self.local.clone(),
                     remote: self.remote.clone(),
+                    answered: false,
                 });
+            } else if let Some(offer) = self.offer.as_mut().filter(|offer| offer.dir != dir) {
+                offer.answered = true;
             }
             match dir {
                 Dir::In => {
@@ -317,9 +323,12 @@ impl LegFold {
         self.party_sends() && self.system_receives()
     }
 
-    /// Whether the system's description alone closes the direction.
+    /// Whether the system's description alone closes the direction. Not
+    /// while an offer is unanswered: the two in force then answer different
+    /// ones.
     fn shut_by_system(&self) -> bool {
-        self.party_sends() && !self.system_receives()
+        let settled = self.offer.as_ref().is_none_or(|offer| offer.answered);
+        settled && self.party_sends() && !self.system_receives()
     }
 
     fn party_sends(&self) -> bool {

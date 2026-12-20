@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::body::Body;
 use crate::lint::{at, Index, Report};
-use crate::media::{CaseMedia, MediaStream, StreamPlay};
+use crate::media::{CaseMedia, MediaStream, StreamPlay, OWN_SOCKET};
 use crate::placement::Side;
 
 /// Each leg's declared sockets, by name, and whether each is a stranger's.
@@ -66,12 +66,13 @@ fn legs<'a>(index: &Index<'_>, media: &'a CaseMedia, report: &mut Report) -> Soc
         }
         let named = sockets.entry(leg.leg.as_str()).or_default();
         for socket in &leg.sockets {
-            if named.insert(socket.name.as_str(), socket.stranger).is_some() {
+            let taken = named.insert(socket.name.as_str(), socket.stranger).is_some();
+            if taken || socket.name == OWN_SOCKET {
                 report.error(
                     "media/socket-twice",
                     &path,
-                    format!("leg {:?} has two sockets named {:?}", leg.leg, socket.name),
-                    "give each socket of a leg its own name",
+                    format!("leg {:?} has another socket named {:?}", leg.leg, socket.name),
+                    "give each socket of a leg its own name, `own` being the leg's own socket's",
                 );
             }
         }
@@ -131,7 +132,7 @@ fn streamed(
     if let Some(on) = play.expect.as_ref().and_then(|expect| expect.on.as_deref()) {
         let heard_there =
             sockets.iter().any(|(leg, named)| *leg != stream.leg && named.contains_key(on));
-        if !heard_there {
+        if !heard_there && on != OWN_SOCKET {
             report.error(
                 "media/socket-unknown",
                 path,

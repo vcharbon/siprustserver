@@ -45,6 +45,7 @@ async fn two_players_hear_each_others_clip_event_reports_and_goodbye() {
         event: 5,
         volume: 10,
         at: bob.heard_events()[0].at,
+        start: bob.heard_events()[0].start,
         duration: 800,
         ended: true,
     };

@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use rtp_wire::rtcp::SenderInfo;
-use rtp_wire::Ssrc;
+use rtp_wire::{Ssrc, Timestamp};
 
 use crate::config::EVENT_PAYLOAD_NUMBER;
 use crate::tape::Tape;
@@ -131,7 +131,8 @@ pub struct HeardStream {
 }
 
 /// One telephone event heard (RFC 4733 §2.5.2): its source, code and
-/// volume, the listener's instant its first packet arrived, its duration in
+/// volume, the listener's instant its first packet arrived, the timestamp
+/// it started at, its duration in
 /// ticks across its segments, and whether a packet with the E bit arrived. Its `Debug` leaves the code out: a code keyed may
 /// be sensitive, a PIN or a card number (RFC 4733 §7).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -140,6 +141,8 @@ pub struct HeardEvent {
     pub event: u8,
     pub volume: u8,
     pub at: Duration,
+    /// The RTP timestamp it started at (RFC 4733 §2.2.1).
+    pub start: Timestamp,
     pub duration: u32,
     pub ended: bool,
 }
@@ -150,6 +153,7 @@ impl std::fmt::Debug for HeardEvent {
             .field("ssrc", &self.ssrc)
             .field("volume", &self.volume)
             .field("at", &self.at)
+            .field("start", &self.start)
             .field("duration", &self.duration)
             .field("ended", &self.ended)
             .finish_non_exhaustive()

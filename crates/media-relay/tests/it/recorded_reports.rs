@@ -71,6 +71,7 @@ async fn a_players_reports_and_event_cross_the_relay_as_records_and_one_stream_e
         event: 5,
         volume: 10,
         at: bob_heard.events[0].at,
+        start: bob_heard.events[0].start,
         duration: 800,
         ended: true,
     };

@@ -211,6 +211,10 @@ pub enum Failure {
         lost_ms: u64,
         fails_past_ms: u64,
     },
+    /// The listener of leg `from_leg`'s party missed most of each of
+    /// `streams`, talks said one after another and each too short to fail
+    /// alone: `missed_ms` in all, past `fails_past_ms`.
+    MediaSilent { from_leg: String, streams: Vec<usize>, missed_ms: u64, fails_past_ms: u64 },
     /// A stream an endpoint was to play came out of the run with `outcomes`
     /// outcomes, where it has one: judged, not played for a stated reason,
     /// or ended before it was due. `stream` indexes the document's
@@ -402,6 +406,15 @@ impl std::fmt::Display for Failure {
                     f,
                     "stream {stream} from leg {from_leg} to {to}: {lost_ms} ms {lost}, past the \
                      {fails_past_ms} ms a listener's loss fails at"
+                )
+            }
+            Failure::MediaSilent { from_leg, streams, missed_ms, fails_past_ms } => {
+                let streams: Vec<String> = streams.iter().map(usize::to_string).collect();
+                write!(
+                    f,
+                    "streams {} from leg {from_leg}, one after another: {missed_ms} ms missed, \
+                     most of each, past the {fails_past_ms} ms a listener's loss fails at",
+                    streams.join(", ")
                 )
             }
             Failure::MediaUnaccounted { stream, from_leg, outcomes } => write!(

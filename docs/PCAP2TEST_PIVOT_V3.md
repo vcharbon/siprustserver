@@ -836,7 +836,7 @@ heard are stated apart.
 | `beside` | it plays beside what the leg's other sockets play, where it would replace it |
 | `continues` | it goes on in the numbering of the leg's latest stream of the same `ssrc`, the timestamp following the time, less `timestamp_leap_us` and `sequence_leap`; a numbering of its own where absent |
 | `marker` | its first packet's marker bit, whatever its talkspurt asks |
-| `expect` | `heard`: `all` (the default), `nothing`, or `any` (shown, never judged); `on`: the socket of its listener it must arrive on |
+| `expect` | `heard`: `all` (the default), `nothing`, or `any` (shown, never judged); `on`: the socket of its listener it must arrive on, `own` the leg's own |
 
 `media.legs[]` states what belongs to a leg: `sockets`, each with a name and, for a `stranger`, no
 place in the call (no description states it, it ignores what the leg negotiated, and it must be
@@ -850,6 +850,7 @@ Each of these is judged whatever the model and fails the cell on its `media` lin
 | failure | when |
 |---|---|
 | `media-lost` | a stream to be heard was not, in the bands of §12.1; what arrived on another socket than `on` is lost, and so is what the system's description alone kept from being sent, and a stream never played |
+| `media-silent` | talks said one after another, most of each missed and none failing alone, were missed for more than 500 ms together |
 | `media-heard` | a stream to be heard by no one was, for more than 500 ms |
 | `media-diverted` | the system sent a stranger's socket more than 200 ms of audio |
 | `media-leapt` | under `clean_numbering`, a timestamp stands more than 1 s off the time, or a sequence number more than 500 ms of packets off it, under one SSRC, whatever addresses it came from and went to |

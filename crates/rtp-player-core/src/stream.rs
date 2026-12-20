@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use rtp_wire::rtcp::ReportBlock;
-use rtp_wire::{PayloadType, RtpHeader, Ssrc, Timestamp, WriteError, FIXED_HEADER_LEN};
+use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp, WriteError, FIXED_HEADER_LEN};
 
 use crate::clock::{instant_of, ticks_ceil, ticks_floor};
 use crate::config::{ConfigError, Settings, StreamConfig};
@@ -104,6 +104,20 @@ pub struct Stream {
     withheld: bool,
     /// The marker stated for the next audio packet sent.
     marker: Option<bool>,
+    /// Where the latest play's first packet stands, once it is known.
+    began: Option<Began>,
+    /// The instant the latest play started at.
+    started: Duration,
+}
+
+/// The numbering the first packet of a play's script carries, sent or
+/// withheld, and how long after the play was started it is due.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Began {
+    pub ssrc: Ssrc,
+    pub seq: Seq,
+    pub timestamp: Timestamp,
+    pub after: Duration,
 }
 
 impl Stream {
@@ -133,6 +147,8 @@ impl Stream {
             stopped: false,
             withheld: false,
             marker: None,
+            began: None,
+            started: start,
         })
     }
 
@@ -152,9 +168,11 @@ impl Stream {
         &self.numbering
     }
 
-    /// The timestamp of the next packet due, in its current numbering.
-    pub fn next_timestamp(&self) -> Timestamp {
-        self.numbering.timestamp_at(self.next_tick)
+    /// Where the first packet of `play`'s script stands, once the play got to
+    /// it: past the finals of an event it cut short, and past what its script
+    /// opens with; `None` before, and for any play but the latest.
+    pub fn began(&self, play: PlayId) -> Option<Began> {
+        self.began.filter(|_| play == self.play)
     }
 
     /// [`play`](Self::play), but where `now` passed the end of the last
@@ -176,6 +194,8 @@ impl Stream {
     pub fn play(&mut self, script: Script, now: Duration) -> PlayId {
         self.play = PlayId(self.play.0.wrapping_add(1));
         self.verbs = script.into_verbs().into();
+        self.began = None;
+        self.started = now;
         self.next_tick = self.frame_end.max(ticks_ceil(now));
         self.ends_at = ticks_floor(now);
         let ending_event = match &mut self.active {
@@ -387,6 +407,7 @@ impl Stream {
             match verb {
                 Verb::Say(samples) if samples.is_empty() => {}
                 Verb::Say(samples) => {
+                    self.begin();
                     self.active = Active::Say { samples, at: 0 };
                     return;
                 }
@@ -395,6 +416,7 @@ impl Stream {
                     self.ends_at = self.next_tick;
                 }
                 Verb::Event(tone) => {
+                    self.begin();
                     let out = EventOut::start(tone, self.next_tick, self.settings.frame_ticks);
                     self.active = Active::Event(out);
                     return;
@@ -413,6 +435,14 @@ impl Stream {
                 Verb::Marker(marker) => self.marker = Some(marker),
             }
         }
+    }
+
+    /// The next packet due is the play's first, unless one was before it.
+    fn begin(&mut self) {
+        let timestamp = self.numbering.timestamp_at(self.next_tick);
+        let (ssrc, seq) = (self.numbering.ssrc(), self.numbering.next_seq());
+        let after = instant_of(self.next_tick).saturating_sub(self.started);
+        self.began.get_or_insert(Began { ssrc, seq, timestamp, after });
     }
 
     /// The stream goes on in `numbering`: under another SSRC its audio

@@ -99,3 +99,32 @@ fn the_voice_goes_on_where_the_last_talkspurt_left_it() {
     assert_eq!(says[0].first(), Some(&0));
     assert_eq!(says[1].first(), Some(&320), "the second takes the voice up at its 320th sample");
 }
+
+/// An event's plan follows its stream's own codec: G.729 says whole 10 ms
+/// frames, so one at 205 ms starts where the frame before it ends.
+#[test]
+fn the_plan_places_each_event_where_the_stream_s_own_player_starts_it() {
+    let stream = shaped(&[(0, 980)], &[(205, 8), (600, 8)]);
+    for codec in [Codec::Pcmu, Codec::G729Opaque] {
+        let script = script(&stream, 20, &[0]);
+        let config = StreamConfig { codec, ..StreamConfig::default() };
+        let mut player = Stream::new(config, 7, Duration::ZERO).unwrap();
+        let play = player.play(script, Duration::ZERO);
+        let first = player.began(play).unwrap().timestamp;
+        let mut now = Duration::ZERO;
+        let mut starts = Vec::new();
+        loop {
+            match player.next_rtp(now, play) {
+                RtpStep::Wait(until) => now = until,
+                RtpStep::Send(packet) => starts.extend(event_start(&packet.bytes)),
+                _ => break,
+            }
+        }
+        let after: Vec<u32> = starts.iter().map(|start| start.wrapping_sub(first.get())).collect();
+        let planned: Vec<u32> = events(&stream, 20, codec).iter().map(|p| p.after).collect();
+        assert_eq!(planned, after, "{codec:?}");
+        assert_eq!(planned.len(), 2);
+    }
+    let of = |codec| events(&stream, 20, codec)[0].after;
+    assert_ne!(of(Codec::Pcmu), of(Codec::G729Opaque));
+}

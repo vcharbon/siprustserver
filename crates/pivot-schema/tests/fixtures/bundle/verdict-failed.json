@@ -326,6 +326,16 @@
       "digit": 5,
       "failure": "media-event-extra",
       "leg": "B"
+    },
+    {
+      "fails_past_ms": 500,
+      "failure": "media-silent",
+      "from_leg": "A",
+      "missed_ms": 800,
+      "streams": [
+        0,
+        1
+      ]
     }
   ],
   "lane": "upstream-fake",

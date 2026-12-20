@@ -27,7 +27,7 @@ use super::director::LegRun;
 use super::events::{self, HeardEventFigures, SentDigits, SentEvent, SentPacket};
 use super::fold::Start;
 use super::keep::StreamAudio;
-use super::plan::Reference;
+use super::plan::{Played, Reference};
 use super::script::{self, Planned, EVENT_PAYLOAD_TYPE};
 pub(crate) use super::sent_records::sent_records;
 
@@ -354,7 +354,8 @@ fn sent_streams<'r>(trace: &MediaTrace, run: &'r LegRun) -> Vec<Sent<'r>> {
         let played = run.plan.plays.iter().find(|p| p.index == index);
         let ptime_ms = played.map_or(super::plan::DEFAULT_PTIME_MS, |p| p.ptime_ms);
         let opaque = played.is_some_and(|p| p.codec == Codec::G729Opaque);
-        let planned = played.map(|p| script::events(&p.stream, p.ptime_ms)).unwrap_or_default();
+        let planned =
+            played.map(|p| script::events(&p.stream, p.ptime_ms, p.codec)).unwrap_or_default();
         let first = run.begun.get(&index).map(|begun| begun.timestamp);
         Sent { run, stream: index, ptime_ms, opaque, start, packets, planned, first }
     };
@@ -510,6 +511,8 @@ fn judged(
 /// sending while its stream `index` played, from `began_ms`, in ms.
 fn shut_ms(run: &LegRun, index: usize, began_ms: u64) -> u64 {
     let ended_ms = run.play_ended_ms(index);
+    let lasts_ms = run.plan.plays.iter().find(|p| p.index == index).map_or(0, Played::lasts_ms);
+    let ended_ms = ended_ms.min(began_ms.saturating_add(lasts_ms));
     let overlap = |(from_ms, until_ms): &(u64, Option<u64>)| {
         let until_ms = until_ms.unwrap_or(ended_ms).min(ended_ms);
         until_ms.saturating_sub((*from_ms).max(began_ms))

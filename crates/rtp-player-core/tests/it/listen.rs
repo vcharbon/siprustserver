@@ -72,9 +72,12 @@ fn what_a_stream_sends_a_listener_hears() {
         event: 5,
         volume: 10,
         at: ms(100),
+        start: heard.events[0].start,
         duration: 400,
         ended: true,
     };
+    let after = s.began(play).unwrap().timestamp.distance(five.start);
+    assert_eq!(after, 4 * 160, "it started where the levels ended");
     assert_eq!(heard.events, [five], "one event, its final packet heard three times");
     assert_eq!((heard.packets, heard.sources.clone()), (4 + 5 + 4, vec![far()]));
     let [stream] = &heard.streams[..] else { panic!("one source: {:?}", heard.streams) };
@@ -93,15 +96,17 @@ fn a_long_event_is_heard_as_one_event_across_its_segments() {
     for packet in run(&mut s, play, Duration::ZERO) {
         listener.on_datagram(packet.at, Flow::Rtp, far(), &packet.bytes);
     }
+    let heard = listener.heard();
     let one = HeardEvent {
         ssrc: s.ssrc(),
         event: 1,
         volume: 20,
         at: ms(20),
+        start: heard.events[0].start,
         duration: 80_000,
         ended: true,
     };
-    assert_eq!(listener.heard().events, [one]);
+    assert_eq!(heard.events, [one]);
 }
 
 #[test]
@@ -232,8 +237,16 @@ fn a_late_final_of_an_ended_event_is_not_heard_as_a_new_event() {
     assert_eq!(code_of(&packets[first_b - 1]), (1, true), "the last of the event before's finals");
     packets.swap(first_b - 1, first_b);
     let heard = heard_from(&packets).heard();
-    let one = HeardEvent { ssrc, event: 1, volume: 10, at: ms(20), duration: 320, ended: true };
-    let two = HeardEvent { event: 2, at: ms(120), ..one };
+    let one = HeardEvent {
+        ssrc,
+        event: 1,
+        volume: 10,
+        at: ms(20),
+        start: heard.events[0].start,
+        duration: 320,
+        ended: true,
+    };
+    let two = HeardEvent { event: 2, at: ms(120), start: heard.events[1].start, ..one };
     assert_eq!(heard.events, [one, two], "two events, one final of the first heard late");
     assert_eq!(heard.stale_event_reports, 1, "the late final, ignored");
 }
@@ -247,8 +260,17 @@ fn a_late_update_of_an_earlier_event_not_ended_updates_it() {
     let first_b = kept.iter().position(|p| code_of(p).0 == 2).unwrap();
     kept.swap(first_b - 1, first_b);
     let heard = heard_from(&kept).heard();
-    let one = HeardEvent { ssrc, event: 1, volume: 10, at: ms(20), duration: 320, ended: false };
-    let two = HeardEvent { event: 2, at: ms(140), ended: true, ..one };
+    let one = HeardEvent {
+        ssrc,
+        event: 1,
+        volume: 10,
+        at: ms(20),
+        start: heard.events[0].start,
+        duration: 320,
+        ended: false,
+    };
+    let two =
+        HeardEvent { event: 2, at: ms(140), start: heard.events[1].start, ended: true, ..one };
     assert_eq!(heard.events, [one, two], "the first's finals lost, its last update late");
     assert_eq!(heard.stale_event_reports, 0);
 }
@@ -290,6 +312,7 @@ fn a_heard_event_s_debug_states_all_but_its_code() {
         event: 233,
         volume: 10,
         at: ms(0),
+        start: Timestamp::new(0),
         duration: 800,
         ended: true,
     };

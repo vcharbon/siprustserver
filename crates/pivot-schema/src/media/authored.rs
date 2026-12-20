@@ -51,13 +51,17 @@ fn is_unmoved(leap: &i16) -> bool {
     *leap == 0
 }
 
+/// The name [`Expect::on`] gives a leg's own socket, which no other takes.
+pub const OWN_SOCKET: &str = "own";
+
 /// What a stream's listener must hear of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Expect {
     pub heard: Hears,
-    /// The socket of its listener's leg it must arrive on, by name; absent,
-    /// any the leg's descriptions may state.
+    /// The socket of its listener's leg it must arrive on, by name,
+    /// [`OWN_SOCKET`] the leg's own; absent, any the leg's descriptions may
+    /// state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<String>,
 }
@@ -95,7 +99,7 @@ pub struct LegMedia {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LegSocket {
-    /// Unique on its leg.
+    /// Unique on its leg, and not [`OWN_SOCKET`].
     pub name: String,
     /// It is no party of the call: no description states it, what it sends
     /// ignores what the leg negotiated, and it must be sent nothing.

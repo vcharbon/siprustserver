@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use media_harness::player::{HeardEvent, Tape};
+use pivot_schema::media::OWN_SOCKET;
 use rtp_trace::{MediaRecord, MediaTrace};
 
 use super::director::LegRun;
@@ -27,8 +28,8 @@ pub struct SocketRun {
     pub rebound: Vec<Rebound>,
 }
 
-/// Where a play began: the recording's instant, and the sequence number and
-/// the timestamp its player was to send next.
+/// Where a play began: the recording's instant its script's first packet was
+/// due at, sent or not, its sequence number and its timestamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Begun {
     pub at_ms: u64,
@@ -94,12 +95,18 @@ impl LegRun {
         }))
     }
 
-    /// Each address its party hears at, with the name of its socket; only
+    /// Each address its party hears at, with the name of its socket
+    /// ([`OWN_SOCKET`] the leg's own); only
     /// those of the socket named `on` where one is.
     pub(crate) fn hears_at(&self, on: Option<&str>) -> Vec<(Option<&str>, SocketAddr)> {
         self.places()
-            .filter(|place| !place.stranger && (on.is_none() || place.name == on))
-            .flat_map(|place| place.addresses().map(|at| (place.name, at)).collect::<Vec<_>>())
+            .filter(|place| {
+                !place.stranger && on.is_none_or(|on| place.name.unwrap_or(OWN_SOCKET) == on)
+            })
+            .flat_map(|place| {
+                let known_as = place.name.unwrap_or(OWN_SOCKET);
+                place.addresses().map(|at| (Some(known_as), at)).collect::<Vec<_>>()
+            })
             .collect()
     }
 
@@ -165,7 +172,7 @@ impl LegRun {
     /// names for `on`, in the order it was read: one tape, every player of
     /// a cell counting from one instant.
     pub(crate) fn tape_on(&self, on: Option<&str>) -> Tape {
-        let own = on.is_none().then_some(&self.tape);
+        let own = on.is_none_or(|on| on == OWN_SOCKET).then_some(&self.tape);
         let further = self.parties().filter(|s| on.is_none_or(|on| s.name == on)).map(|s| &s.tape);
         let mut merged = own.into_iter().chain(further).fold(Tape::default(), |mut all, tape| {
             all.packets.extend(tape.packets.iter().cloned());
@@ -179,13 +186,29 @@ impl LegRun {
 
     /// The telephone events its party heard on the sockets
     /// [`hears_at`](Self::hears_at) names for `on`, in the order they came:
-    /// every player of a cell counts from one instant.
+    /// every player of a cell counts from one instant. One whose packets
+    /// reached several, its party moving meanwhile, is one event.
     pub(crate) fn events_heard(&self, on: Option<&str>) -> Vec<HeardEvent> {
-        let own = on.is_none().then_some(&self.heard_events).into_iter().flatten();
+        let own = on.is_none_or(|on| on == OWN_SOCKET).then_some(&self.heard_events);
         let parties = self.parties().filter(|s| on.is_none_or(|on| s.name == on));
-        let further = parties.flat_map(|socket| &socket.heard_events);
-        let mut heard: Vec<HeardEvent> = own.chain(further).copied().collect();
-        heard.sort_by_key(|event| event.at);
-        heard
+        let sockets = own.into_iter().chain(parties.map(|socket| &socket.heard_events));
+        let each = sockets.enumerate().flat_map(|(at, heard)| heard.iter().map(move |e| (at, *e)));
+        let mut each: Vec<(usize, HeardEvent)> = each.collect();
+        each.sort_by_key(|(_, event)| event.at);
+        let mut heard: Vec<(usize, HeardEvent)> = Vec::new();
+        for (at, event) in each {
+            let same = |(on, one): &&mut (usize, HeardEvent)| {
+                *on != at
+                    && (one.ssrc, one.start, one.event) == (event.ssrc, event.start, event.event)
+            };
+            match heard.iter_mut().find(same) {
+                Some((_, one)) => {
+                    one.duration = one.duration.max(event.duration);
+                    one.ended |= event.ended;
+                }
+                None => heard.push((at, event)),
+            }
+        }
+        heard.into_iter().map(|(_, event)| event).collect()
     }
 }

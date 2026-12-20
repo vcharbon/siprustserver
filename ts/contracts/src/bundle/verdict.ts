@@ -334,6 +334,14 @@ export const MediaEventExtra = failure("media-event-extra", {
   digit: Schema.Int
 })
 
+/** The listener of `from_leg`'s party missed most of each of `streams`, talks said one after another: `missed_ms` in all. */
+export const MediaSilent = failure("media-silent", {
+  from_leg: Schema.String,
+  streams: Schema.Array(Schema.Int),
+  missed_ms: Schema.Int,
+  fails_past_ms: Schema.Int
+})
+
 /** One thing that went wrong: the site and the evidence, under its own tag. */
 export const Failure = Schema.Union([
   PlanRefused,
@@ -376,7 +384,8 @@ export const Failure = Schema.Union([
   MediaDiverted,
   MediaLeapt,
   MediaEventLost,
-  MediaEventExtra
+  MediaEventExtra,
+  MediaSilent
 ])
 export type Failure = typeof Failure.Type
 

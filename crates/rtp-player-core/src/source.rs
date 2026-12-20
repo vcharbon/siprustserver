@@ -239,6 +239,7 @@ impl Source {
             event: block.event,
             volume: block.volume,
             at,
+            start,
             duration: u32::from(block.duration),
             ended: block.end,
         });

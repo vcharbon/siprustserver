@@ -129,13 +129,6 @@ impl Player {
         self.shared.stream().numbering().clone()
     }
 
-    /// The timestamp of the next packet due, in the numbering its packets
-    /// carry now: after a [`play`](Self::play), that of the first packet its
-    /// script sends.
-    pub fn next_timestamp(&self) -> u32 {
-        self.shared.stream().next_timestamp().get()
-    }
-
     /// The SSRC its packets carry now: that of the play started last, once
     /// the restarts its script opens with are taken.
     pub fn ssrc(&self) -> u32 {

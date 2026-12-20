@@ -24,7 +24,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use media_harness::player::{HeardEvent, Player, PlayerConfig, Script, Sent, Tape, Verb};
+use media_harness::player::{Began, HeardEvent, Player, PlayerConfig, Script, Sent, Tape, Verb};
 use pivot_interpreter::{Booking, Dir, LegTap};
 use pivot_schema::media::Continues;
 use sip_clock::Clock;
@@ -108,7 +108,8 @@ struct Leg {
     voice: Voice,
     fold: Mutex<LegFold>,
     book: Mutex<Book>,
-    begun: Mutex<BTreeMap<usize, Begun>>,
+    /// The recording's instant each play started at, by stream.
+    begun_ms: Mutex<BTreeMap<usize, u64>>,
     /// Each play started, by stream: what it sent once it is over.
     plays: Mutex<Vec<(usize, JoinHandle<Sent>)>>,
 }
@@ -199,13 +200,8 @@ impl Leg {
         } else {
             player.play(whole, to)
         };
-        let begun = Begun {
-            at_ms: now_ms,
-            seq: player.numbering().next_seq().get(),
-            timestamp: player.next_timestamp(),
-        };
         fold.played(index, player.ssrc());
-        self.begun.lock().unwrap_or_else(PoisonError::into_inner).insert(index, begun);
+        self.begun_ms.lock().unwrap_or_else(PoisonError::into_inner).insert(index, now_ms);
         self.plays.lock().unwrap_or_else(PoisonError::into_inner).push((index, play));
     }
 
@@ -339,7 +335,7 @@ impl Director {
                 crossing,
                 sockets: Mutex::new(sockets),
                 book: Mutex::default(),
-                begun: Mutex::default(),
+                begun_ms: Mutex::default(),
                 streams,
                 _spares: spares,
                 fold: Mutex::new(LegFold::new(plan)),
@@ -378,8 +374,8 @@ impl Director {
     }
 
     /// Every leg's media ended now, its endpoint gone, and what each did,
-    /// each play's withheld packets counted once it is over, what it taped
-    /// and the events it heard taken as it went.
+    /// each play's withheld packets counted and its first packet known once
+    /// it is over, what it taped and the events it heard taken as it went.
     pub async fn finish(self) -> Vec<LegRun> {
         let now = self.inner.now_ms();
         let mut runs = Vec::new();
@@ -394,18 +390,29 @@ impl Director {
                 own.map(|own| (own.tape, own.heard_events, own.rebound)).unwrap_or_default();
             let plays =
                 std::mem::take(&mut *leg.plays.lock().unwrap_or_else(PoisonError::into_inner));
-            let mut withheld: BTreeMap<usize, u64> = BTreeMap::new();
+            let begun_ms =
+                std::mem::take(&mut *leg.begun_ms.lock().unwrap_or_else(PoisonError::into_inner));
+            let mut sent: BTreeMap<usize, Sent> = BTreeMap::new();
             for (index, play) in plays {
-                let sent = play.await.unwrap_or_default();
-                let counted = withheld.entry(index).or_default();
-                *counted = counted.saturating_add(sent.withheld);
+                sent.insert(index, play.await.unwrap_or_default());
             }
+            let first = |index: &usize| sent.get(index).and_then(|sent| sent.began);
+            let begun = begun_ms
+                .iter()
+                .filter_map(|(index, at_ms)| {
+                    let Began { seq, timestamp, after, .. } = first(index)?;
+                    let after_ms = u64::try_from(after.as_millis()).unwrap_or(u64::MAX);
+                    let at_ms = at_ms.saturating_add(after_ms);
+                    Some((*index, Begun { at_ms, seq: seq.get(), timestamp: timestamp.get() }))
+                })
+                .collect();
             let mut fold = leg.fold();
             let ended_ms = fold.finish(now);
             let mut starts = fold.starts().to_vec();
             for start in &mut starts {
-                if let Start::Played { index, withheld: counted, .. } = start {
-                    *counted = withheld.get(index).copied().unwrap_or(0);
+                if let Start::Played { index, withheld, ssrc, .. } = start {
+                    *withheld = sent.get(index).map_or(0, |sent| sent.withheld);
+                    *ssrc = first(index).map(|first| first.ssrc.get()).or(*ssrc);
                 }
             }
             runs.push(LegRun {
@@ -420,9 +427,7 @@ impl Director {
                 heard_events,
                 further: runs_on,
                 rebound,
-                begun: std::mem::take(
-                    &mut *leg.begun.lock().unwrap_or_else(PoisonError::into_inner),
-                ),
+                begun,
             });
         }
         runs

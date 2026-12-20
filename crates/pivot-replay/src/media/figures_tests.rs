@@ -464,6 +464,7 @@ pub(crate) fn heard_code(ssrc: u32, event: u8, ended: bool) -> HeardEvent {
         event,
         volume: 10,
         at: Duration::ZERO,
+        start: Timestamp::new(0),
         duration: 800,
         ended,
     }

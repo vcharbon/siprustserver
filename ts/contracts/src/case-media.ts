@@ -68,7 +68,7 @@ export interface Continues extends Schema.Schema.Type<typeof Continues> {}
 export const Hears = Schema.Literals(["all", "nothing", "any"])
 export type Hears = typeof Hears.Type
 
-/** What a stream's listener must hear of it, and the socket of its leg it must arrive on, any where absent. */
+/** What a stream's listener must hear of it, and the socket of its leg it must arrive on, `own` the leg's own, any where absent. */
 export const Expect = Schema.Struct({
   heard: Hears,
   on: Schema.optionalKey(Schema.String)

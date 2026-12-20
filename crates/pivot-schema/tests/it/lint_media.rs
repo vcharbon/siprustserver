@@ -132,6 +132,8 @@ fn an_authored_stream_plays_from_a_declared_socket_in_an_earlier_numbering() {
     assert_fires("media/socket-unknown", authored("s2", json!({ "socket": "new" })));
     let own = json!({ "expect": { "heard": "all", "on": "moved" } });
     assert_fires("media/socket-unknown", authored("s2", own));
+    let legs_own = json!({ "expect": { "heard": "all", "on": "own" } });
+    assert_clean("media/socket-unknown", authored("s2", legs_own));
     assert_fires("media/continues-nothing", |d| {
         authored("s2", json!({ "continues": {} }))(d);
         d["media"]["streams"][1]["ssrc"] = json!(8);
@@ -147,6 +149,10 @@ fn a_legs_media_is_stated_once_with_each_socket_named_once() {
     assert_fires("media/socket-twice", |d| {
         authored("s2", json!({}))(d);
         d["media"]["legs"][1]["sockets"][1]["name"] = json!("moved");
+    });
+    assert_fires("media/socket-twice", |d| {
+        authored("s2", json!({}))(d);
+        d["media"]["legs"][1]["sockets"][1]["name"] = json!("own");
     });
 }
 
