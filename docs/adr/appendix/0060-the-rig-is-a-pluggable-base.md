@@ -498,15 +498,36 @@ a `required` collector, or a name the path does not define, a level setting a pr
 
 ## 11. The lane file
 
+A lane says where the system is, where the callers are and where the called parties are. The
+shortest one:
+
+```toml
+system = "192.0.2.10:5060"     # or { caller_side = "…", called_side = "…" }
+caller = "192.0.2.20"          # the callers' host; the system's own where it is on loopback
+called = "192.0.2.21:5060"     # a list: the n-th called party at the n-th; a host alone: any port
+# managed = true               # the rig starts and stops the system; false where absent
+```
+
+It stands for the `[sip]` and `[target]` below, with media through the system judged by audio
+(§ `[media]`). A key a lane on the real clock leaves unsaid takes the default `@sip/rig`
+`lane-defaults.ts` gives it, in either form; a stated one is never overridden. A file the base
+cannot read holds its own lane out, and no other.
+
+The rig stops a lane only where no call could be placed or judged: a file that does not read, a
+bind that is refused. What merely looks wrong is a warning and the calls are placed: nothing
+bound at an address of this host the system is stated at (said with `[sip] up`), a loopback that
+tears a 4096-byte datagram. A check of a standing lane whose collector needs a part the lane does
+not name reads `not-checked`, with that reason.
+
+Every key:
+
 ```toml
 schema = "lane.v1"
 clock  = "real"                # real | simulated
 order  = 10
 [sip]                          # a real lane only
 lifecycle = "standing"         # managed | standing
-exclusive = false
-up = "…"                       # how a standing system is brought up, said when its ingress is silent
-probe = true                   # a standing lane only: whether its system is probed before any call
+up = "…"                       # how the system is brought up, said when nothing is bound at it
 [[target.chain]]               # the target's elements in order, the caller's side first
 name = "b2bua"
 caller_side = "192.0.2.10:5060"  # where it takes SIP from each side: a real lane only
@@ -582,7 +603,7 @@ element states an address per side. A simulated lane's element runs in process: 
 none, its endpoints binding at their document's addresses, or it lays out each cell's simulated
 fabric with every address a real lane states, held to the same rules but one: each cell runs on
 a fabric of its own, so fixed called addresses hold no cell back, and a `[correlation]` is
-refused there. The replay places an endpoint stated at port 0 on its fabric. A simulated lane
+read and unused there. The replay places an endpoint stated at port 0 on its fabric. A simulated lane
 stating no `[target]` is one element in process that carries no media. A declared simulated
 lane whose target carries media plays a media cell in shape mode on its fabric, under the paused
 clock: the endpoints bind on the media plane its system offers (`SimulatedRun::media`, the
@@ -590,10 +611,9 @@ harness of its fabric), and the cell's media is judged, kept and its `[media]` t
 hosted lane; a system offering none refuses such a cell. The
 called endpoints of a case are those its calls dial and that place no call, in the order
 dialled; every other endpoint is at the caller end. Fixed called addresses let a target whose
-configuration names its peers be given them before it starts; a lane stating them is driven by
-one invocation at a time (`[sip] exclusive = false` refused), and runs one cell at a time
-(`[pacing.campaign] concurrency = 1`, refused otherwise) unless it states a `[correlation]`
-(below). A fixed address naming port 0, the unspecified host or
+configuration names its peers be given them before it starts; a lane stating them runs one
+cell at a time (`[pacing.campaign] concurrency` over 1 refused) unless it states a
+`[correlation]` (below). A fixed address naming port 0, the unspecified host or
 a side of one of the chain's elements is refused at load, as is any socket address of the file
 whose port is over 65535. On such a lane a case dialling more endpoints than it fixes addresses
 is not runnable, and so is a case dialling an endpoint that also places a call, which binds at
@@ -606,50 +626,16 @@ each side at an address of its own. The lane block of its cells states `called_s
 go to the called side, the caller end's to the ingress, and each request the system sends a party
 and the run records, whichever leg, policy or none takes it, must come from that party's side,
 address and port, or the cell fails at `per-side source`: a system sending from its side's IP on
-another source port fails it. A datagram the run never took (one arriving after its settle
+another source port fails it. A system that routes each call itself (below) is not held to it. A datagram the run never took (one arriving after its settle
 window) is not judged. On such a lane a case dialling
 an endpoint that also places a call is not runnable. The base's hosted lane hands its B2BUA
 runner the caller side alone (`B2BUA_LISTEN`), so a two-sided runner binds its called side from
-its own configuration. Once the runner is ready, the base refuses the batch where nothing is
-bound at the called side, stopping the runner it stood; the
-probe tells a socket is there, not that the runner holds it, and a called side the host cannot
-bind at refuses the batch as not probed. A standing lane's called side is probed as its ingress
-is (below). A two-sided element is refused on an unspecified side and with a
-`sip-capture` part (a capture of one socket). The base does not check which side a response
-leaves from, the address a Request-URI names outside a dialog (the ingress), nor the called side
-of a runner it stands again after a death. A file
-stating `ingress` or `endpoint_host` in `[sip]`, the form before the chain, is refused naming
-where they go.
+its own configuration. A two-sided element is refused on an unspecified side and with a
+`sip-capture` part (a capture of one socket).
 
-A lane stating a `[correlation]` runs its cells side by side on its fixed called addresses. The
-smallest such file:
+A lane stating a `[correlation]` runs its cells side by side on its fixed called addresses.
 
-```toml
-schema = "lane.v1"
-clock = "real"
-[sip]
-lifecycle = "standing"
-[[target.chain]]
-name = "b2bua"
-caller_side = "192.0.2.10:5060"
-called_side = "192.0.2.10:5060"
-media = false
-call_id = "replaced"
-[target.caller]
-host = "192.0.2.1"
-[target.called]
-addresses = ["192.0.2.2:5062"]
-[backend]
-mode = "none"
-[backend.http_budget]
-new_call_ms = 2000
-follow_up_ms = 2000
-transit_ms = 1
-[correlation]
-strategy = "ruri-user"
-```
-
-- **What it gets.** The table is refused on a lane with no fixed called addresses, and a part its
+- **What it gets.** The table is read on fixed called addresses alone, and a part its
   strategy does not read is refused naming the field. The strategies are the load generator's
   (`sip-mux`): `header` reads the header `name` (its value shaped by `template` around
   `${token}`, the key the first capture group of `extract` where stated), `to-user`,
@@ -712,52 +698,15 @@ strategy = "ruri-user"
   exchanges; one receiver per address per call, the interpreter's claim picking the leg; behind a
   system that keeps the Call-ID, callers and called parties bind on separate sockets.
 
-A standing lane (`lifecycle = "standing"`) runs against a system the rig neither starts nor
-stops, at the addresses its `[target]` states. What it requires, skips and still runs on the
-base's hosted lane:
-
-- **Requires** its `[target]` and `[backend] mode = "none"`, nothing of a runner. It names a
-  `b2bua-runner` part only where its system publishes the gauges of the batch's cleanup gate
-  (`b2bua_active_calls`, `b2bua_store_calls`, `b2bua_store_sip_index`); the parts naming a file
-  a runner the base stands writes (`runner-log`, `runner-pid`, `sip-capture`, `cdr-file`) are
-  refused.
-- **Skips** what its system does not give. Naming no `b2bua-runner` part, the batch-spec states
-  no `metrics`: the batch's end waits for no gauge and states no gate, and no cell has a
-  `cleanup` line (§8, not requested); the case view marks its cleanup check `not requested`
-  there, never passed. Where it binds its called endpoints at fixed addresses
-  (`[target.called] addresses`) and names no `b2bua-runner` part, its system routes each call
-  there by its own configuration: the cell's lane block states `routes_itself`, and no dial
-  carries `X-Api-Call`. With ports the OS places, every dial carries it, the one routing datum
-  such a system can read; so does every dial of a lane naming the `b2bua-runner` part, the
-  base's runner started by hand, which routes on the header. The lane's `[not_checked]` names
-  only a check a collector, a judge or an in-process gate of the pack's rig answers (§8); a
-  name nothing of it answers refuses the lane at load (`not_checked.<name>: no collector,
-  judge or in-process gate of the rig answers <name>`). So on a pack that defines a
-  `call-records` collector, a system whose call records the rig does not read is stated there:
-  `call-records = "<reason>"`. Each cell's `call-records` line then reads `not-checked` with
-  that reason and decides nothing, and a pack marking the collector `required` does not refuse
-  the lane's batch for it; a standing lane that leaves a `required` collector unwired and states
-  nothing is refused as a managed one is. On a pack that defines no `call-records` collector,
-  and on a lane naming no `b2bua-runner` part for `cleanup`, the lane states nothing: its cells
-  carry no line of the check, the claim is not judged, and no line says so. That is the limit
-  of such a lane.
-- **Probes** its system before any call: where its ingress, or its called side where apart, is
-  an address of this host and nothing is bound there, the batch is refused naming the address
-  and the lane's `up`. An address is this host's as the loopback preflight decides it: a
-  loopback or unspecified one, or one the route lookup answers from itself (a UDP socket
-  connected to it states it as its local address, the two compared as parsed addresses in
-  whatever spelling); a bind is no answer, since under
-  `ip_nonlocal_bind` a socket binds any address. An address of another host is not probed: a
-  system down there shows as its cells' calls timing out. `[sip] probe = false`, a key of a
-  standing lane alone (refused on a managed one), turns the probe off: nothing is probed, and a
-  system that is down shows as its cells' calls failing, the first cell's first. It exists for
-  a system reached through address translation alone (a container published with no userland
-  proxy), which holds no socket on this host at the address the lane states, so the probe
-  would refuse it healthy. The probe of the corpus lab's lanes (`lab-host` `lane-checks.ts`,
-  a lane serving a backend) is its own and reads no such key.
-- **Still runs** each cell's steps, the RFC audit of the endpoints' wire, the media plane where
-  its chain carries media, and every collector the pack or the workspace wires on it by its
-  parts, as on any lane: the hooks for a standing system's logs or records are the pack's.
+A standing lane (`lifecycle = "standing"`, the default) runs against a system the rig neither
+starts nor stops. Every step, the RFC audit, the media and every collector its parts feed run as
+on a managed lane. It names a `b2bua-runner` part only where its system publishes the gauges of
+the batch's cleanup gate (`b2bua_active_calls`, `b2bua_store_calls`, `b2bua_store_sip_index`);
+with none, no cell has a `cleanup` line and no gauge is waited for. Where it names none and fixes
+its called addresses, its system routes each call itself: the cell's lane block states
+`routes_itself`, and no dial carries `X-Api-Call`. With ports the OS places, every dial carries
+it, the one routing datum such a system can read. The probe of the corpus lab's lanes
+(`lab-host` `lane-checks.ts`, a lane serving a backend) is its own.
 
 `[differences]` states what a lane's system does otherwise than the reference a case was cut
 from, so that a cell shows it apart from a failure (§8). Only a header check that did not hold
@@ -809,8 +758,8 @@ the audio each listener played out to the audio each stream sent, so a system th
 or transcodes RTP is followed (`PCAP2TEST_PIVOT_V3.md` §12.1). `playout_depth_ms`, read under
 `audio` alone, is the listener's playout buffer, the receiver's own where it is not stated. The
 lane block of a cell played in shape mode then states `media_judged_by = "audio"` and the depth
-where stated. The table is refused on the simulated lane and on a lane whose target carries no
-media, and `playout_depth_ms` without `judged_by = "audio"`. A lane stating no `[media]` emits
+where stated. The table says nothing on a lane whose target carries no media, and
+`playout_depth_ms` without `judged_by = "audio"`. A lane stating no `[media]` emits
 its block as before.
 
 ```toml

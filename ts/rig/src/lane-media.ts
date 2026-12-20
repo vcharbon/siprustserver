@@ -9,9 +9,7 @@
  * - `playout_depth_ms`: the depth of each listener's playout buffer under
  *   `audio`; the receiver's own depth where it is not stated.
  *
- * The table is refused on a lane whose target carries no media (a simulated
- * lane stating no target among them), and `playout_depth_ms` where the media
- * is not judged by audio.
+ * A lane whose target carries no media reads nothing of the table.
  */
 import * as Schema from "effect/Schema"
 
@@ -30,15 +28,6 @@ export type Table = Schema.Schema.Type<typeof Table>
 export interface ByAudio {
   readonly judged_by: "audio"
   readonly playout_depth_ms?: number
-}
-
-/** Why `table`, stated on a lane that plays media through its target where `media` holds, does not hold, or `undefined`. */
-export const meaningOf = (table: Table, media: boolean): string | undefined => {
-  if (!media) return "media: the lane plays no media through a target, so none is judged: a lane whose target carries media states it"
-  if (table.judged_by !== "audio" && table.playout_depth_ms !== undefined) {
-    return "media.playout_depth_ms: a playout buffer is the audio model's: state judged_by = \"audio\""
-  }
-  return undefined
 }
 
 /** What `table` states where it judges by audio; `undefined` under packets or where none is stated. */

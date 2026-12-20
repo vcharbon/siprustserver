@@ -6,8 +6,8 @@
  * replay reads them (`base-preparations.ts` `replayCatalogOf`), its first
  * lane the default, the campaigns its manifest declares
  * (`base-campaigns.ts`); with no pack named, the title "siprig", no lane and no campaign, its
- * rig path the workspace's. A refused lane catalog or preparer leaves it no
- * lane, the refusal said in one line; a refused manifest or rig path fails it.
+ * rig path the workspace's. A lane whose files do not read is left out, a refused lane
+ * catalog or preparer leaves it no lane, each said in one line; a refused manifest or rig path fails it.
  */
 import { LaneCatalog, RigPath } from "@sip/rig"
 import * as Effect from "effect/Effect"
@@ -36,6 +36,7 @@ export const sitePackOf = (env: NodeJS.ProcessEnv) =>
     const lanes = yield* Effect.mapError(catalogOf(pack, manifest, workspace), (refusal) => new Error(refusal.message)).pipe(
       Effect.flatMap((stated) => BasePreparations.replayCatalogOf(stated, { pack, workspace })),
       Effect.map((replayed) => replayed.catalog),
+      Effect.tap(({ unloaded }) => Effect.forEach(unloaded, (lane) => Effect.logWarning(`the site leaves out the lane ${lane.id}: ${lane.refusal.message}`))),
       Effect.catch((refused) =>
         Effect.andThen(Effect.logWarning(`the site lists no lane: ${refused.message}`), noLanesOf(pack, workspace))
       )

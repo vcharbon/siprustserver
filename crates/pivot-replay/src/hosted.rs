@@ -177,6 +177,12 @@ pub trait HostedRun {
         None
     }
 
+    /// Whether each request of a two-sided system must come from its side's
+    /// own address and port (`lanes::sources`).
+    fn sends_from_its_sides(&self) -> bool {
+        true
+    }
+
     /// How the run reads its parties' recording, stated to every agent in
     /// `actors` as well.
     fn reader(
@@ -346,7 +352,8 @@ fn body(
             media_lane.judge(&binder, &runs, case, &mut outcome.verdict);
         }
     }
-    if let (Some(sides), Ok(Ok(outcome))) = (&sides, &mut ran) {
+    let judged = sides.as_ref().filter(|_| run.sends_from_its_sides());
+    if let (Some(sides), Ok(Ok(outcome))) = (judged, &mut ran) {
         let ladders = outcome.recording.legs();
         let recorded = sources::arrivals(&ladders);
         sources::record(sides, &addrs, &binder.recorded_entries(), &recorded, &mut outcome.verdict);
