@@ -30,12 +30,16 @@ use super::super::{Obligation, T1_US};
 /// - an INVITE: the sender's own ACK of that final, sent before the copy (as
 ///   [`NoCancelAfterFinal`](crate::rules::cancel::NoCancelAfterFinal) reads
 ///   it). Any copy before that ACK is compliant;
-/// - any other request, which no ACK closes: a fresh request of the sender's
-///   own on the Call-ID, on another branch and not an ACK, sent between the
-///   final and the copy; or T1 elapsed between the final reaching the sender
-///   and the copy leaving. A copy inside T1 with no such request is
+/// - any other request, which no ACK closes, and only on a stream recorded at
+///   the sender's own socket
+///   ([`Observation::recorded_at`](crate::wire::Observation::recorded_at)),
+///   the one vantage that witnesses the final reaching it: a fresh request of
+///   the sender's own on the Call-ID, on another branch and not an ACK, sent
+///   between the final and the copy; or T1 elapsed between the final reaching
+///   the sender and the copy leaving. A copy inside T1 with no such request is
 ///   undecidable: it may have crossed the final in flight or in the sender's
-///   receive queue.
+///   receive queue. Elsewhere (a capture's tap, the peer's socket) the final
+///   seen may never have reached the sender, and the copy is undecidable.
 ///
 /// A copy the sender took from another hop before passing it on is
 /// undecidable: a hop is not a UAC.
@@ -198,6 +202,10 @@ impl<'a> Reading<'a> {
                 Some((_, ack)) => ("its ACK of the final", Some(ack.msg)),
                 None => return Decision::Compliant,
             }
+        } else if !wire.obs.recorded_at(txn.uac) {
+            return Decision::Undecidable(
+                "the vantage is not the sender's own socket: receipt of the final not witnessed",
+            );
         } else if let Some(later) = self.later_request(txn, final_mi, copy) {
             ("a later request of its own", Some(later))
         } else if at.saturating_sub(fin.at_us) >= T1_US {
