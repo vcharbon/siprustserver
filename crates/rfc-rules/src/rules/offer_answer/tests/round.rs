@@ -442,13 +442,34 @@ fn a_second_offer_over_an_unanswered_one_is_flagged() {
     assert_eq!((*pending_offer_msg, *pending_offer_cseq), (0, 1));
 }
 
-/// §5 charges an agent for overtaking ITS OWN offer; a round it merely took
-/// is the peer's to answer and is the peer's occasion.
+/// An offer the agent took and has not answered blocks its own (RFC 3311
+/// §5.1: it "has generated answers for any offers it received"); once it
+/// refused that offer, nothing does.
 #[test]
-fn an_offer_the_agent_only_took_never_blocks_its_own() {
+fn an_offer_sent_over_one_taken_unanswered_is_flagged_until_refused() {
+    let crossing = vec![
+        req(1, BOB, ALICE, "INVITE", 7, Some("bt"), Some(AUDIO_OFFER)),
+        req(2, ALICE, BOB, "INVITE", 1, Some("bt"), Some(OFFER_1AUDIO)),
+    ];
+    let f = violations(&NoNewOfferWhileOfferPending, &crossing);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!((f[0].anchor, f[0].emitter.as_str()), (1, ALICE));
+    let refused = vec![
+        req(1, BOB, ALICE, "INVITE", 7, Some("bt"), Some(AUDIO_OFFER)),
+        resp(2, ALICE, BOB, 491, 7, "INVITE", None),
+        req(3, ALICE, BOB, "INVITE", 1, Some("bt"), Some(OFFER_1AUDIO)),
+    ];
+    assert!(violations(&NoNewOfferWhileOfferPending, &refused).is_empty());
+}
+
+/// A hop passing on the offer it took sends that request, under its CSeq: no
+/// offer of its own over the taken one.
+#[test]
+fn an_offer_a_hop_passes_on_is_not_one_over_the_taken_one() {
+    const HOP: &str = "10.0.0.9:5060";
     let msgs = vec![
-        req(1, BOB, ALICE, "INVITE", 7, None, Some(AUDIO_OFFER)),
-        req(2, ALICE, BOB, "INVITE", 1, None, Some(OFFER_1AUDIO)),
+        req(1, ALICE, HOP, "INVITE", 1, None, Some(OFFER_1AUDIO)),
+        req(2, HOP, BOB, "INVITE", 1, None, Some(OFFER_1AUDIO)),
     ];
     assert!(violations(&NoNewOfferWhileOfferPending, &msgs).is_empty());
 }

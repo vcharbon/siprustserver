@@ -21,7 +21,7 @@
 //! ```
 
 use b2bua_harness::{settle_until, B2buaSut};
-use scenario_harness::{Harness, Party};
+use scenario_harness::{Harness, Party, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 
@@ -38,6 +38,13 @@ const ALICE_REANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN
 #[tokio::test(start_paused = true)]
 async fn a_callee_offer_before_the_callers_prack_draws_500_and_is_not_relayed() {
     let h = Harness::new("b2bua-early-update-offer-before-prack");
+    h.waive(
+        WaiverScope::rule(
+            "early-update-offer-after-reliable-answer",
+            "bob deliberately offers in an early UPDATE before the PRACK of his reliable answer",
+        )
+        .on_party("bob"),
+    );
     let alice = h.agent("alice", "127.0.0.1:7395").await;
     let bob = h.agent("bob", "127.0.0.1:7396").await;
     let b2bua =

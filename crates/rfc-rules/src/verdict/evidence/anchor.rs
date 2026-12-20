@@ -26,8 +26,8 @@ impl Evidence {
             Evidence::Uncleared { final_msg, .. } => *final_msg,
             Evidence::MultipleFinals { second_msg, .. } => *second_msg,
             Evidence::CancelRouteDiverged { cancel_msg, .. }
-            | Evidence::EagerCancel { cancel_msg, .. }
-            | Evidence::LateCancel { cancel_msg, .. } => *cancel_msg,
+            | Evidence::EagerCancel { cancel_msg, .. } => *cancel_msg,
+            Evidence::LateCancel(late) => late.cancel_msg,
             Evidence::CseqReused { reuse_msg, .. } => *reuse_msg,
             Evidence::CseqNotContiguous { skip_msg, .. } => *skip_msg,
             Evidence::ResponseCseqUnmatched { mismatch_msg, .. } => *mismatch_msg,
@@ -74,6 +74,10 @@ impl Evidence {
             Evidence::PrackedTrying { trying_prack_msg, .. } => *trying_prack_msg,
             Evidence::PrackWithoutAnswer { bodiless_prack_msg, .. } => *bodiless_prack_msg,
             Evidence::PrackAfterFailure(p) => p.late_prack_msg,
+            Evidence::EarlyOfferUnready(e) => e.early_offer_msg,
+            Evidence::UpdateRefusalOwed(u) => u.update_final_msg,
+            Evidence::PendinglessRefusal(p) => p.pendingless_491_msg,
+            Evidence::RetryInsideBackoff(r) => r.early_retry_msg,
             Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound { ack_body_msg, .. }) => {
                 *ack_body_msg
             }

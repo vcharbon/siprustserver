@@ -167,38 +167,7 @@ pub enum Evidence {
     },
     /// The CANCEL sent for a transaction the emitter had already taken — and
     /// ACKed — a final response on.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `since_final_us`, and it carries none of the required keys of any other
-    /// variant (`since_invite_us`, `invite_cseqs`, `to_tag` and `status`
-    /// included).
-    LateCancel {
-        /// Index into the view's `msgs` of the CANCEL the emitter sent.
-        cancel_msg: usize,
-        cancel_hop: usize,
-        cancel_ts_us: u64,
-        /// Index into the view's `msgs` of the INVITE the CANCEL names — the
-        /// emitter's LAST one ahead of it, since a serial hunt reuses the CSeq
-        /// number for each fresh attempt.
-        invite_msg: usize,
-        invite_hop: usize,
-        invite_ts_us: u64,
-        /// Index into the view's `msgs` of the first final the emitter TOOK for
-        /// that INVITE — where the transaction stopped being cancellable.
-        final_msg: usize,
-        final_hop: usize,
-        final_ts_us: u64,
-        final_status: u16,
-        /// Index into the view's `msgs` of the emitter's own ACK for that final
-        /// (§17.1.1.3) — the proof it had processed the final rather than
-        /// crossed it in flight.
-        ack_msg: usize,
-        ack_hop: usize,
-        ack_ts_us: u64,
-        /// Observation-time distance from that final to the CANCEL,
-        /// microseconds.
-        since_final_us: u64,
-    },
+    LateCancel(LateCancel),
     /// The in-dialog request carrying a CSeq an earlier transaction on the same
     /// dialog had already spent.
     ///
@@ -893,6 +862,15 @@ pub enum Evidence {
     },
     /// The PRACK a UAC sent after it ACKed the 3xx–6xx final that ended its early dialog.
     PrackAfterFailure(PrackAfterFailure),
+    /// The early UPDATE offer sent before the initial INVITE's offer/answer completed through a
+    /// reliable provisional.
+    EarlyOfferUnready(EarlyOfferUnready),
+    /// The final to an UPDATE offer where RFC 3311 §5.2 demands another 491 or 500.
+    UpdateRefusalOwed(UpdateRefusalOwed),
+    /// The 491 to a bodyless UPDATE with no request of the UAS's pending on the dialog.
+    PendinglessRefusal(PendinglessRefusal),
+    /// The owner's retry sent inside the back-off a 491 starts.
+    RetryInsideBackoff(RetryInsideBackoff),
     /// The ACK that carried a session description onto an offer/answer round
     /// already holding both halves.
     AckBodyOnClosedRound(AckBodyOnClosedRound),
@@ -1223,9 +1201,10 @@ mod remote_target;
 mod streams;
 mod subscription;
 mod unknown_dialog;
+mod update;
 
 pub use ack::{AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged, NoAck, UnackedReject};
-pub use cancel::{CancelBranchUnmatched, CancelUriDiverged};
+pub use cancel::{CancelBranchUnmatched, CancelUriDiverged, LateCancel};
 pub use info::InfoPackageUnlisted;
 pub use offer_answer::{
     AckBodyOnClosedRound, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
@@ -1238,3 +1217,4 @@ pub use remote_target::RemoteTargetDiverged;
 pub use streams::{RelayedPlan, StreamsRevived};
 pub use subscription::{NotifyAfterEnd, NotifyUnsubscribed, UnnotifiedSubscription};
 pub use unknown_dialog::UnknownDialogRequest;
+pub use update::{EarlyOfferUnready, PendinglessRefusal, RetryInsideBackoff, UpdateRefusalOwed};

@@ -110,6 +110,13 @@ async fn early_not_pracked_a_to_b(
             .on_party("alice")
             .conditional(),
         );
+        h.waive(
+            WaiverScope::rule(
+                "early-update-offer-after-reliable-answer",
+                "alice deliberately offers in an early UPDATE after an unreliable 180 (RFC 3311 §5.1)",
+            )
+            .on_party("alice"),
+        );
     }
     let alice = h.agent("alice", alice_port).await;
     let bob = h.agent("bob", &format!("127.0.0.1:{bob_port_n}")).await;
@@ -197,6 +204,13 @@ async fn early_not_pracked_update_offer_b_to_a_is_refused_491() {
         )
         .on_party("bob")
         .conditional(),
+    );
+    h.waive(
+        WaiverScope::rule(
+            "early-update-offer-after-reliable-answer",
+            "bob deliberately offers in an early UPDATE after answering only unreliably",
+        )
+        .on_party("bob"),
     );
     let alice = h.agent("alice", "127.0.0.1:5063").await;
     let bob = h.agent("bob", "127.0.0.1:5073").await;
@@ -523,6 +537,13 @@ async fn fake_prack_early_update_with_offer_is_refused_500() {
         )
         .on_party("alice")
         .conditional(),
+    );
+    h.waive(
+        WaiverScope::rule(
+            "early-update-offer-after-reliable-answer",
+            "alice deliberately offers in an early UPDATE before any reliable answer",
+        )
+        .on_party("alice"),
     );
     let alice = h.agent("alice", "127.0.0.1:5761").await;
     let bob = h.agent("bob", "127.0.0.1:5771").await;

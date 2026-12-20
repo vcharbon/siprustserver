@@ -361,7 +361,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
             }
         }
         // What the emitter had already done with the transaction it cancelled.
-        Evidence::LateCancel { since_final_us, .. } => match since_final_us {
+        Evidence::LateCancel(late) => match late.since_final_us {
             0..=99_999 => "cancel <100ms after the final",
             100_000..=999_999 => "cancel <1s after the final",
             _ => "cancel >=1s after the final",
@@ -437,6 +437,16 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::Reliable1xxAfterFinal { .. } => "new reliable provisional after the final",
         Evidence::PrackedTrying { .. } => "prack of a 100 trying",
         Evidence::PrackWithoutAnswer { .. } => "prack of an offer carries no answer",
+        Evidence::EarlyOfferUnready(e) => match e.role.as_str() {
+            "caller" => "caller's early update offer before the reliable answer",
+            _ => "callee's early update offer before its prack",
+        },
+        Evidence::UpdateRefusalOwed(u) => match u.owed_status {
+            491 => "update offer over own unanswered offer not refused 491",
+            _ => "update offer over a pending one not refused 500",
+        },
+        Evidence::PendinglessRefusal(_) => "491 to a bodyless update with nothing pending",
+        Evidence::RetryInsideBackoff(_) => "owner's retry inside the 491 back-off",
         Evidence::PrackAfterFailure(p) => match p.since_ack_us {
             0..=99_999 => "prack <100ms after acking the failure",
             _ => "prack >=100ms after acking the failure",

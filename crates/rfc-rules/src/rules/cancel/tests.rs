@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
+use crate::verdict::{Decision, Evidence, Finding, LateCancel, RuleId};
 use crate::wire::{Kind, Msg, Observation, WireView};
 
 use super::super::Obligation;
@@ -139,8 +139,12 @@ fn a_cancel_after_the_uac_acked_its_own_final_is_violated() {
     assert_eq!(f.len(), 1, "one occasion, the CANCEL: {f:?}");
     assert_eq!(f[0].emitter, UAC, "the UAC that cancelled is charged");
     assert_eq!(f[0].taker, UAS);
-    let Decision::Violated(Evidence::LateCancel { since_final_us, final_status, ack_msg, .. }) =
-        &f[0].decision
+    let Decision::Violated(Evidence::LateCancel(LateCancel {
+        since_final_us,
+        final_status,
+        ack_msg,
+        ..
+    })) = &f[0].decision
     else {
         panic!("late-cancel evidence: {:?}", f[0].decision)
     };
@@ -312,7 +316,8 @@ fn a_cancel_after_the_uac_acked_a_2xx_on_its_own_branch_is_violated() {
         vec![req(1_000, "INVITE"), rsp(3_000, 180), rsp(4_000, 200), ack, req(5_000, "CANCEL")];
     let f = NoCancelAfterFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
     assert_eq!(f.len(), 1, "one occasion, the CANCEL: {f:?}");
-    let Decision::Violated(Evidence::LateCancel { final_status, ack_msg, .. }) = &f[0].decision
+    let Decision::Violated(Evidence::LateCancel(LateCancel { final_status, ack_msg, .. })) =
+        &f[0].decision
     else {
         panic!("late-cancel evidence: {:?}", f[0].decision)
     };

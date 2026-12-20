@@ -26,6 +26,12 @@ pub(super) const LIVE: &[Live] = &[
     Live::either_end(RuleId::NoNewOfferWhileOfferPending, no_new_offer_while_offer_pending)
         .advisory()
         .skip(Skip::RelayLanes),
+    // Gates: a B2BUA relays a callee's early offer only once its caller's face meets §5.1, so
+    // no relay exemption hides its own breach.
+    Live::emitter(RuleId::EarlyUpdateOfferAfterReliableAnswer, early_update_offer)
+        .skip(Skip::RelayLanes),
+    Live::emitter(RuleId::UpdateOfferRefusedWhileOfferPending, update_offer_refused)
+        .skip(Skip::RelayLanes),
     Live::either_end(RuleId::AnswerMLineCountMatchesOffer, answer_m_line_count_matches_offer)
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::AnswerTLineEqualsOffer, answer_t_line_equals_offer)
@@ -313,10 +319,37 @@ fn no_new_offer_while_offer_pending(f: &rfc_rules::Finding, cid: &str) -> String
         return String::new();
     };
     format!(
-        "Sent an SDP offer (callId {cid}, CSeq {cseq}) while its own offer on CSeq \
-         {pending_offer_cseq} was still unanswered — an offer is answered before the \
-         next one goes out (RFC 3264 §5 / RFC3264-MUST-002)",
+        "Sent an SDP offer (callId {cid}, CSeq {cseq}) while the offer on CSeq \
+         {pending_offer_cseq}, its own or one it took, was still unanswered — an offer is \
+         answered before the next one goes out (RFC 3264 §5 / RFC3264-MUST-002, RFC 3311 §5.1)",
         cseq = f.cseq,
+    )
+}
+
+fn early_update_offer(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::EarlyOfferUnready(early)) = &f.decision else {
+        return String::new();
+    };
+    format!(
+        "Sent an UPDATE offer (callId {cid}, CSeq {cseq}) in an early dialog as the {role} \
+         before {missing} — an early UPDATE offer waits for the INVITE's offer/answer to \
+         complete through a reliable provisional (RFC 3311 §5.1)",
+        cseq = f.cseq,
+        role = early.role,
+        missing = early.missing,
+    )
+}
+
+fn update_offer_refused(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::UpdateRefusalOwed(owed)) = &f.decision else {
+        return String::new();
+    };
+    format!(
+        "Answered {status} to an UPDATE offer (callId {cid}, CSeq {cseq}) taken while an \
+         UPDATE or an offer was pending — RFC 3311 §5.2 demands {owed} there",
+        status = owed.answered_status,
+        cseq = f.cseq,
+        owed = owed.owed_status,
     )
 }
 

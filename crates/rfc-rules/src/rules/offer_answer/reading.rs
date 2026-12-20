@@ -14,6 +14,7 @@ use super::records::{
     OfferStep, OriginStep, ReAnswer, ReliableOffer, Round, RoundKey,
 };
 use super::stream::{dialog_of, steps_the_session, SessionStream};
+use super::update_faces::{EarlyOffer, UpdateFinal, UpdateTake};
 
 /// Whether the description a response carries BINDS as the round's answer on
 /// its dialog: a final does (§13.2.1), and so does a reliable provisional — one
@@ -22,7 +23,7 @@ use super::stream::{dialog_of, steps_the_session, SessionStream};
 /// description is early media the peer may re-latch on and states no answer; a
 /// vantage that carried no header bytes cannot tell, and the conservative
 /// reading is that it binds nothing.
-fn binds(status: u16, msg: &Msg) -> bool {
+pub(super) fn binds(status: u16, msg: &Msg) -> bool {
     if status >= 200 {
         return true;
     }
@@ -104,6 +105,15 @@ pub(super) struct Reading<'a> {
     /// ([`Round::refused`]): the session stays as it was (RFC 3264 §8). Read by
     /// [`ReOfferMLineCountMonotonic`](super::ReOfferMLineCountMonotonic).
     pub(super) refused_offers: BTreeSet<usize>,
+    /// Every UPDATE offer an agent sent in an early dialog, with how far RFC
+    /// 3311 §5.1 had gone there. Read by
+    /// [`EarlyUpdateOfferAfterReliableAnswer`](super::EarlyUpdateOfferAfterReliableAnswer).
+    pub(super) early_offers: Vec<EarlyOffer<'a>>,
+    /// Every UPDATE an agent took, with what was pending at it then.
+    pub(super) update_takes: Vec<UpdateTake>,
+    /// Every final an agent sent to an UPDATE offer it took. Read by
+    /// [`UpdateOfferRefusedWhileOfferPending`](super::UpdateOfferRefusedWhileOfferPending).
+    pub(super) update_finals: Vec<UpdateFinal<'a>>,
 }
 
 impl<'a> Reading<'a> {
@@ -165,9 +175,16 @@ impl<'a> Reading<'a> {
     }
 
     /// The agent's own most recent offer still awaiting an answer, as of the
-    /// point the walk has reached — `None` where none is outstanding.
-    fn pending_offer<'s>(state: &'s AgentState<'a>) -> Option<&'s Round<'a>> {
-        state.rounds.iter().rev().find(|r| r.offer_sent && r.answered.is_empty() && !r.rejected)
+    /// point the walk has reached, else the most recent session offer it took
+    /// and has neither answered nor refused — `None` where none is
+    /// outstanding. A taken offer of the CSeq `cseq` the new one rides is that
+    /// request, passed on by a hop: no offer of the hop's to answer.
+    fn pending_offer<'s>(state: &'s AgentState<'a>, cseq: u32) -> Option<&'s Round<'a>> {
+        let open = |r: &&Round<'a>| r.answered.is_empty() && !r.rejected;
+        let mut rounds = state.rounds.iter().rev();
+        rounds.clone().filter(|r| r.offer_sent).find(open).or_else(|| {
+            rounds.find(|r| !r.offer_sent && r.session && r.offer_cseq != cseq && open(r))
+        })
     }
 
     /// Whether the message at `mi` declared a description the reading cannot
@@ -191,7 +208,7 @@ impl<'a> Reading<'a> {
         if !sent {
             return;
         }
-        let pending = Reading::pending_offer(state);
+        let pending = Reading::pending_offer(state, msg.cseq);
         self.offer_steps.push(OfferStep {
             msg: mi,
             src: msg.src.as_str(),
@@ -231,6 +248,7 @@ impl<'a> Reading<'a> {
         if sent && has_doc && steps_the_session(msg) {
             state.streams.push(msg, mi);
         }
+        self.watch_update(state, mi, msg, sent, dialog, has_doc);
 
         match &msg.kind {
             Kind::Request { method } if method.eq_ignore_ascii_case("ACK") => {
@@ -264,15 +282,19 @@ impl<'a> Reading<'a> {
                     offer_cseq: msg.cseq,
                     offer_sent: sent,
                     offer_dialog: dialog,
+                    session: offer_answer_method(method) || method.eq_ignore_ascii_case("PRACK"),
                     answered: BTreeMap::new(),
                     bound: BTreeMap::new(),
                     rejected: false,
                 });
             }
             Kind::Response { status } => {
-                if *status >= 300 && !sent {
+                // A failure final rejects the offer its request carried: the
+                // agent's own where it took the final, a taken one where it
+                // sent it.
+                if *status >= 300 {
                     if let Some(ri) =
-                        RoundKey::lookup(&state.round_at, msg.cseq, &msg.cseq_method, true, dialog)
+                        RoundKey::lookup(&state.round_at, msg.cseq, &msg.cseq_method, !sent, dialog)
                     {
                         state.rounds[ri].rejected = true;
                     }
@@ -383,6 +405,7 @@ impl<'a> Reading<'a> {
                             offer_cseq: msg.cseq,
                             offer_sent: sent,
                             offer_dialog: dialog,
+                            session: true,
                             answered: BTreeMap::new(),
                             bound: BTreeMap::new(),
                             rejected: false,
@@ -514,6 +537,7 @@ impl<'a> Reading<'a> {
                 match state.delayed_at.remove(&(msg.cseq, sent, dialog)) {
                     Some(ri) => {
                         state.rounds[ri].answered.insert(dialog, mi);
+                        state.rounds[ri].bound.insert(dialog, mi);
                         if sent {
                             let offer = state.rounds[ri].offer;
                             let offer_cseq = state.rounds[ri].offer_cseq;

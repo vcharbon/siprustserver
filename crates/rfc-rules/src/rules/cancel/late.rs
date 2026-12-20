@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
+use crate::verdict::{Decision, Evidence, Finding, LateCancel, RuleId};
 use crate::wire::{Kind, Msg, WireView};
 
 use super::super::branch::BranchName;
@@ -100,7 +100,7 @@ fn completed(
     } else {
         txn.acks.iter().find(in_window)?
     };
-    Some(Evidence::LateCancel {
+    Some(Evidence::LateCancel(LateCancel {
         cancel_msg: cancel.msg,
         cancel_hop: cancel.hop,
         cancel_ts_us: cancel.ts_us,
@@ -115,7 +115,7 @@ fn completed(
         ack_hop: ack.hop,
         ack_ts_us: ack.ts_us,
         since_final_us: cancel.ts_us.saturating_sub(fin.ts_us),
-    })
+    }))
 }
 
 /// What one endpoint did on one branch as UAC, in view order: the INVITEs it

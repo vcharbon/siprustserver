@@ -222,6 +222,7 @@ export type RfcRule =
   | "delayed-offer-answered-in-ack"
   | "dialog-call-id-stable"
   | "direction-pair-valid"
+  | "early-update-offer-after-reliable-answer"
   | "failed-reinvite-tears-down-dialog"
   | "final-2xx-answers-the-offer"
   | "from-tag-presence"
@@ -306,6 +307,7 @@ export type RfcRule =
   | "unsupported-415-accepts"
   | "unsupported-extension-420"
   | "unsupported-extension-421"
+  | "update-offer-refused-while-offer-pending"
   | "zero-port-propagation"
 /**
  * What an endpoint IS relative to the system under test.
@@ -1922,6 +1924,7 @@ export interface RfcViolation {
     | "delayed-offer-answered-in-ack"
     | "dialog-call-id-stable"
     | "direction-pair-valid"
+    | "early-update-offer-after-reliable-answer"
     | "failed-reinvite-tears-down-dialog"
     | "final-2xx-answers-the-offer"
     | "from-tag-presence"
@@ -2006,6 +2009,7 @@ export interface RfcViolation {
     | "unsupported-415-accepts"
     | "unsupported-extension-420"
     | "unsupported-extension-421"
+    | "update-offer-refused-while-offer-pending"
     | "zero-port-propagation"
   /**
    * The flow step whose message breaks it — the anchor, so a reader lands on

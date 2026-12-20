@@ -302,9 +302,11 @@ fn repeats_an_early_exchange(seen: &Reading<'_>, msgs: &[Msg], r: &ReAnswer<'_>)
 /// prior offer is its answer — the first non-failure response on that
 /// transaction carrying a description, or (delayed offer, §13.2.1) the ACK;
 /// a failure final to it rejects it, and it awaits nothing.
-/// A round the agent merely TOOK is the peer's to answer and never blocks: the
-/// peer's own overtaking offer is the peer's occasion, on the peer's slot.
-/// An offer this vantage carried no body for opens no round and is no occasion;
+/// An offer the agent TOOK and has neither answered nor refused blocks its own
+/// next offer too (RFC 3311 §5.1: it "has generated answers for any offers it
+/// received"); the peer's overtaking offer is the peer's occasion, on the
+/// peer's slot. A reliable provisional's offer is no round, and it is judged
+/// by the PRACK and early UPDATE rules instead. An offer this vantage carried no body for opens no round and is no occasion;
 /// where the pending offer or the new one is a description the reading cannot
 /// parse, the occasion is undecided.
 pub struct NoNewOfferWhileOfferPending;

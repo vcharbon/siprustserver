@@ -309,6 +309,41 @@ fn sdp_round(offer: &str, answer: &str) -> Vec<Stamped<SignalingNetworkEvent>> {
     ]
 }
 
+/// A caller's UPDATE offer after an unreliable 183 is hers to answer for, on
+/// her own bind (RFC 3311 §5.1).
+#[test]
+fn an_early_update_offer_before_a_reliable_answer_is_named_at_its_sender() {
+    let evs = vec![
+        sent(ALICE, req_sdp("INVITE", "z9hG4bK-i1", 1, None, Some(AUDIO_OFFER)), BOB, 0),
+        recv(ALICE, resp_sdp(183, 1, "INVITE", "z9hG4bK-i1", Some(AUDIO_ANSWER)), BOB, 1),
+        sent(ALICE, req_sdp("UPDATE", "z9hG4bK-u2", 2, Some("bt"), Some(AUDIO_OFFER)), BOB, 2),
+    ];
+    let out = live(RuleId::EarlyUpdateOfferAfterReliableAnswer).check_positioned(&evs);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, ALICE);
+    assert!(out[0].1.contains("RFC 3311 §5.1"), "{}", out[0].1);
+    assert_eq!(out[0].2, Some(3), "offending points at the UPDATE");
+}
+
+/// An UPDATE taken before the final to the previous one draws 500; a 2xx is
+/// the UAS's breach, named on its bind (RFC 3311 §5.2).
+#[test]
+fn a_2xx_to_an_update_over_a_pending_one_is_named_at_the_uas() {
+    let evs = vec![
+        recv(BOB, req_sdp("INVITE", "z9hG4bK-i1", 1, None, Some(AUDIO_OFFER)), ALICE, 0),
+        sent(BOB, resp_sdp(200, 1, "INVITE", "z9hG4bK-i1", Some(AUDIO_ANSWER)), ALICE, 1),
+        recv(BOB, req_sdp("ACK", "z9hG4bK-a1", 1, Some("bt"), None), ALICE, 2),
+        recv(BOB, req_sdp("UPDATE", "z9hG4bK-u2", 2, Some("bt"), Some(AUDIO_OFFER)), ALICE, 3),
+        recv(BOB, req_sdp("UPDATE", "z9hG4bK-u3", 3, Some("bt"), Some(AUDIO_OFFER)), ALICE, 4),
+        sent(BOB, resp_sdp(200, 3, "UPDATE", "z9hG4bK-u3", Some(AUDIO_ANSWER)), ALICE, 5),
+    ];
+    let out = live(RuleId::UpdateOfferRefusedWhileOfferPending).check_positioned(&evs);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, BOB);
+    assert!(out[0].1.contains("demands 500"), "{}", out[0].1);
+    assert_eq!(out[0].2, Some(6), "offending points at the 2xx");
+}
+
 #[test]
 fn a_second_offer_over_an_unanswered_one_is_advisory_at_either_end() {
     assert!(live(RuleId::NoNewOfferWhileOfferPending).force_advisory());

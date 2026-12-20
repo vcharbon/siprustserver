@@ -220,13 +220,13 @@ Severity = operational risk if the behaviour is wrong.
 
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
-| UPDATE-EARLY-1 | 3311 §5.1 | UPDATE in early dialog to change media | Process O/A, propagate to other leg | high | ✅ | prack_update_forking |
+| UPDATE-EARLY-1 | 3311 §5.1 | UPDATE in early dialog to change media | Process O/A, propagate to other leg; an offerless one relayed both ways after any tagged 1xx; a callee's offer before the caller PRACKed the reliable answer shown to her: 500 with `Retry-After`, never relayed | high | ✅ | prack_update_forking; b2bua-harness `early_offerless_update_relay::an_offerless_early_update_is_relayed_both_ways_after_an_unreliable_180`, `early_update_offer_before_the_callers_prack::a_callee_offer_before_the_callers_prack_draws_500_and_is_not_relayed`; rfc-audit `early-update-offer-after-reliable-answer` |
 | UPDATE-ALLOWED-1 | 3311 §5 | UPDATE without peer `Allow: UPDATE` | Must not send; fall back to re-INVITE | high | ❌ | add `no_update_without_allow` |
 | UPDATE-REJECT-1 | 3311 §5.2 | UPDATE offer can't be honoured | 488, session unchanged | high | ✅ | fake_prack `update_codec_mismatch` |
 | UPDATE-OA-1 | 3311/3264 §8 | UPDATE O/A on established dialog | Full §8 rules, re-anchor | high | 🟡 | fake_prack `update_happy` (early); add established-dialog UPDATE |
-| UPDATE-PENDING-1 | 3311/3264 §4 | UPDATE while O/A outstanding | 491 Request Pending | high | ❌ | add `update_491_when_oa_pending` |
+| UPDATE-PENDING-1 | 3311 §5.2/3264 §4 | UPDATE offer while O/A outstanding | 491 over the stack's own unanswered offer, 500 over one it took and has not answered; never relayed | high | ✅ | b2bua-harness `offer_across_an_unanswered_offer::an_update_offer_crossing_an_own_update_offer_draws_491`, `update_offer_pending::an_update_offer_while_the_offer_in_a_reliable_183_is_unanswered_is_refused_491`; rfc-audit `update-offer-refused-while-offer-pending`, `no-new-offer-while-offer-pending` |
 | GLARE-UPDATE-1 | 3311/3261 §14.2 | Both ends UPDATE/re-INVITE | Loser 491 + backoff, no deadlock | high | 🟡 | reinvite glare covers re-INVITE; add UPDATE-glare |
-| GLARE-UPDATE-2 | 3311 §5.2 | UPDATE while the sender's previous UPDATE awaits its final (any body), or an offer while the sender's INVITE offer (re-INVITE or initial) has no final and no reliable provisional carried its answer | 500 with a 0–10 s `Retry-After`, never relayed; an offer after the sender CANCELled that INVITE, its relayed copy still open: 491; an offerless INVITE: relayed | med | ✅ | update_offer_pending, update_matrix, promote_pem |
+| GLARE-UPDATE-2 | 3311 §5.2 | UPDATE while the sender's previous UPDATE awaits its final (any body), or an offer while the sender's INVITE offer (re-INVITE or initial) has no final and no reliable provisional carried its answer | 500 with a 0–10 s `Retry-After`, never relayed; an offer after the sender CANCELled that INVITE, its relayed copy still open: 491; an offerless INVITE: relayed | med | ✅ | update_offer_pending, update_matrix, promote_pem; rfc-audit `update-offer-refused-while-offer-pending` |
 
 ### SDP bridging (RFC 3264 §6/§8, RFC 4566)
 

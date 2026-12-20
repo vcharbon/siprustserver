@@ -60,6 +60,8 @@ mod records;
 mod revision;
 mod round;
 mod stream;
+mod update;
+mod update_faces;
 
 pub use answer::{
     AnswerMLineCountMatchesOffer, AnswerMediaTypeMatchesOffer, AnswerStreamMatchesOffer,
@@ -73,6 +75,7 @@ pub use round::{
     NoNewOfferWhileOfferPending, SecondAnswerRepeatsTheFirst,
 };
 pub(crate) use stream::rides_a_session_step;
+pub use update::{EarlyUpdateOfferAfterReliableAnswer, UpdateOfferRefusedWhileOfferPending};
 
 crate::registry::rules! {
     /// RFC 3261 §13.2.2.4: an ACK closing a completed offer/answer exchange carries no body — the
@@ -98,9 +101,17 @@ crate::registry::rules! {
     /// the `o=` identity and moves `sess-version` by exactly what changed. Charges the
     /// description's sender.
     SdpOriginContinuity = "sdp-origin-continuity";
-    /// RFC 3264 §5: an agent holds one offer of its own outstanding at a time on a call — the next
-    /// waits for the answer to the last. Charges the offer's sender.
+    /// RFC 3264 §5 / RFC 3311 §5.1: an agent holds one offer of its own outstanding at a time on a
+    /// call — the next waits for the answer to the last — and answers an offer it took before it
+    /// makes one. Charges the offer's sender.
     NoNewOfferWhileOfferPending = "no-new-offer-while-offer-pending";
+    /// RFC 3311 §5.1: an UPDATE offer in an early dialog waits for the INVITE's offer/answer to
+    /// complete through a reliable provisional — at the callee, until it took the PRACK of its
+    /// reliable answer. Charges the UPDATE's sender.
+    EarlyUpdateOfferAfterReliableAnswer = "early-update-offer-after-reliable-answer";
+    /// RFC 3311 §5.2: an UPDATE offer taken over a pending UPDATE or a taken unanswered offer draws
+    /// 500, and over the UAS's own unanswered offer 491, never a 2xx. Charges the UAS.
+    UpdateOfferRefusedWhileOfferPending = "update-offer-refused-while-offer-pending";
     /// RFC 3264 §6: an answer holds exactly one `m=` line per offered stream — a rejected stream
     /// keeps its slot at port 0, it never disappears. Charges the answerer.
     AnswerMLineCountMatchesOffer = "answer-m-line-count-matches-offer";

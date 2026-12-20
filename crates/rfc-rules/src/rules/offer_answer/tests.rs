@@ -12,6 +12,7 @@ mod revision;
 mod round;
 mod second_answer;
 mod stream;
+mod update;
 
 const ALICE: &str = "10.0.0.1:5060";
 const BOB: &str = "10.0.0.2:5070";
