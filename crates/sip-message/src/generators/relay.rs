@@ -204,7 +204,7 @@ const WITHHELD: &[HeaderName] = &[
     HeaderName::Replaces,
 ];
 
-/// The option tag of each extension whose header [`WITHHELD`] keeps from the
+/// The option tag of each extension whose header `WITHHELD` keeps from the
 /// peer. The stack cannot serve such an extension, so it never advertises the
 /// tag, nor relays a peer's advertisement of it, and a request requiring it
 /// draws 420 (RFC 3261 §20.37, §8.2.2.3).
@@ -471,7 +471,7 @@ pub fn relayable_from(name: &str, headers: &[SipHeader], scope: RelayScope<'_>) 
 /// The exceptions: `Timestamp`, a reading of its sender's clock, where the
 /// source states one, the minted message states the scope's own
 /// ([`RelayScope::stamped`]), once, or none; and an `Allow` or `Supported`
-/// line names only what this stack serves ([`served_advertisement`]).
+/// line names only what this stack serves (`served_advertisement`).
 ///
 /// RFC 3325 §7 / RFC 3323 §5.3: where the scope makes this element the
 /// privacy service ([`IdentityPrivacy::Conceal`]), a message asking for privacy

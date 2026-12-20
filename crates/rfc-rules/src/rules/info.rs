@@ -8,13 +8,13 @@
 //!
 //! **The occasion is one FRESH message the endpoint emitted.** A
 //! retransmission is the same act again and opens nothing. A 469 relayed
-//! onward is marked relayed ([`Relayed469`]): where its emitter took, no
+//! onward is marked relayed (`Relayed469`): where its emitter took, no
 //! later, a 469 to an INFO stating the same set (or none) that it had not yet
 //! passed on, the offence is its sender's. An INFO carries no mark: a B2BUA
 //! answers a tagless INFO itself.
 //!
 //! ONE more reads the set the INFO's taker stated on the dialog
-//! ([`recv_info`]): the 469 it owes an INFO naming a package outside that set
+//! (`recv_info`): the 469 it owes an INFO naming a package outside that set
 //! ([`UndeclaredInfoPackage469`]).
 
 use sip_message::sniff;
@@ -161,7 +161,7 @@ impl<'m> Relayed469<'m> {
 /// 469 (Bad Info Package) response".
 ///
 /// The occasion is one fresh INFO naming a package that the set its taker
-/// last stated on the dialog ([`recv_info`]) does not list; charged to the
+/// last stated on the dialog (`recv_info`) does not list; charged to the
 /// taker of the copy that drew the first final (a proxy's copies are one
 /// INFO), owed to its sender. A 469 complies, a 2xx breaks it. `Undecidable`
 /// where the view did not witness the dialog's creation, the taker stated no

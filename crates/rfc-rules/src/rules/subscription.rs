@@ -20,13 +20,13 @@
 //! carried no header block settles nothing, and a refer NOTIFY's body read at
 //! a vantage that carried none is `Undecidable`.
 //!
-//! **A NOTIFY relayed onward is marked relayed** ([`onward`]): where the
+//! **A NOTIFY relayed onward is marked relayed** (`onward`): where the
 //! emitter took, no later, a NOTIFY of the same content it had not yet passed
 //! on, the offence is its sender's and the finding on the copy is `relayed`.
 //! The mark reads other messages; the verdict reads the NOTIFY alone. A REFER
 //! carries no mark: a relayed REFER's Refer-To count charges the relay too.
 //!
-//! THREE more read which subscriptions the dialog carries ([`held`]): the
+//! THREE more read which subscriptions the dialog carries (`held`): the
 //! NOTIFY an accepted REFER owes ([`ReferImmediateNotify`]), the silence a
 //! notifier owes once a subscription ended ([`NoNotifyAfterTerminated`]), and
 //! the 481 a subscriber owes a NOTIFY naming none
