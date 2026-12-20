@@ -210,6 +210,24 @@ fn a_final_with_nothing_pending_is_compliant_and_a_relayed_one_is_undecided() {
     assert!(matches!(f[0].decision, Decision::Undecidable(_)), "{:?}", f[0].decision);
 }
 
+/// bob's 200 answers alice's UPDATE once he sent it, though it never reached
+/// her: a copy of that UPDATE arriving after it, as a takeover relay re-sends
+/// it, opens nothing, his re-sent 200 is a repeat, and his 200 to her next
+/// UPDATE answers it against a quiet dialog.
+#[test]
+fn an_update_copy_after_the_uass_final_opens_nothing() {
+    let mut msgs = confirmed();
+    msgs.push(update(4, ALICE, BOB, 2, Some(ALICE_REOFFER)));
+    msgs.push(resp(5, BOB, ALICE, 200, 2, "UPDATE", Some(AUDIO_ANSWER)));
+    msgs.push(update(6, ALICE, BOB, 2, Some(ALICE_REOFFER)));
+    msgs.push(Msg { repeat: true, ..resp(7, BOB, ALICE, 200, 2, "UPDATE", Some(AUDIO_ANSWER)) });
+    msgs.push(update(8, ALICE, BOB, 3, Some(ALICE_REOFFER)));
+    msgs.push(resp(9, BOB, ALICE, 200, 3, "UPDATE", Some(AUDIO_ANSWER)));
+    let f = refusals(&msgs);
+    assert_eq!(f.iter().map(|f| f.anchor).collect::<Vec<_>>(), [4, 8], "{f:?}");
+    assert!(f.iter().all(|f| matches!(f.decision, Decision::Compliant)), "{f:?}");
+}
+
 /// bob's own offer was refused before he answered alice's crossing one: his
 /// 2xx answers it against a quiet dialog, and no two offers cross.
 #[test]
