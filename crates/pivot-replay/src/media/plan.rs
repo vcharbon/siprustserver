@@ -34,8 +34,12 @@ pub struct Played {
 impl Played {
     /// How long it lasts, in ms: its span and one packet time.
     pub fn lasts_ms(&self) -> u64 {
-        (self.stream.span_us / 1000).saturating_add(u64::from(self.ptime_ms))
+        lasts_ms(&self.stream, self.ptime_ms)
     }
+}
+
+fn lasts_ms(stream: &MediaStream, ptime_ms: u16) -> u64 {
+    (stream.span_us / 1000).saturating_add(u64::from(ptime_ms))
 }
 
 /// A stream of the leg's actor the endpoint does not play.
@@ -43,6 +47,8 @@ impl Played {
 pub struct Unplayed {
     /// Its index in the document's `media.streams`.
     pub index: usize,
+    /// How long it lasts, in ms, as [`Played::lasts_ms`] counts it.
+    pub lasts_ms: u64,
     pub why: String,
 }
 
@@ -71,6 +77,12 @@ pub struct LegPlan {
 }
 
 impl LegPlan {
+    /// How long its stream `index` lasts, in ms, played or not.
+    pub fn lasts_ms(&self, index: usize) -> Option<u64> {
+        let played = self.plays.iter().find(|p| p.index == index).map(Played::lasts_ms);
+        played.or_else(|| self.unplayed.iter().find(|u| u.index == index).map(|u| u.lasts_ms))
+    }
+
     /// The codec the leg's endpoint plays: its first played stream's, PCMU
     /// for an endpoint that only listens.
     pub fn codec(&self) -> Codec {
@@ -113,7 +125,10 @@ pub fn legs(document: &PivotV3) -> Vec<LegPlan> {
                 Ok((codec, ptime_ms)) => {
                     plan.plays.push(Played { index, stream: stream.clone(), codec, ptime_ms })
                 }
-                Err(why) => plan.unplayed.push(Unplayed { index, why }),
+                Err(why) => {
+                    let lasts_ms = lasts_ms(stream, ptime_ms(stream));
+                    plan.unplayed.push(Unplayed { index, lasts_ms, why });
+                }
             },
         }
     }
@@ -174,6 +189,7 @@ fn one_format(mut plan: LegPlan) -> LegPlan {
     for played in apart {
         plan.unplayed.push(Unplayed {
             index: played.index,
+            lasts_ms: played.lasts_ms(),
             why: format!(
                 "the leg's endpoint plays its first stream's payload type {} at {} ms, and this \
                  one is payload type {} at {} ms",

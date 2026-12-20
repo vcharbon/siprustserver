@@ -22,7 +22,7 @@ use crate::shape_media::media;
 /// The case at `alice-calls-bob-with-media` carrying `media`, and the
 /// `paths` beside it where `media` states them, alice's offer
 /// naming her socket `stated` where one is, the call lasting `call_ms`.
-fn case(run: &str, media: &Value, stated: Option<&str>, call_ms: u64) -> PathBuf {
+pub(crate) fn case(run: &str, media: &Value, stated: Option<&str>, call_ms: u64) -> PathBuf {
     let from = fixture("alice-calls-bob-with-media");
     let dir = scratch(&format!("timeline-case-{run}"));
     std::fs::create_dir_all(dir.join("resources")).expect("the resources directory");
@@ -48,13 +48,13 @@ fn case(run: &str, media: &Value, stated: Option<&str>, call_ms: u64) -> PathBuf
 
 /// `case` played, judged by `judge`: the failures of its verdict, and its
 /// `media.json`.
-fn played(run: &str, case: &Path, judge: &str) -> (Vec<Value>, Value) {
+pub(crate) fn played(run: &str, case: &Path, judge: &str) -> (Vec<Value>, Value) {
     played_from(40_000, run, case, judge)
 }
 
 /// `case`, its resource `sdp` ending with the line `line`, the one naming
 /// `without` left out where one is.
-fn restating(case: &Path, sdp: &str, line: &str, without: Option<&str>) {
+pub(crate) fn restating(case: &Path, sdp: &str, line: &str, without: Option<&str>) {
     let at = case.join("resources").join(sdp);
     let text = std::fs::read_to_string(&at).expect("a description");
     let kept = text.lines().filter(|line| without.is_none_or(|w| !line.contains(w)));
@@ -92,7 +92,12 @@ fn played_from(rtp_base: u16, run: &str, case: &Path, judge: &str) -> (Vec<Value
 }
 
 /// Each model's failures and figures of `media` in a call of `call_ms`.
-fn both(run: &str, media: &Value, stated: Option<&str>, call_ms: u64) -> Vec<(Vec<Value>, Value)> {
+pub(crate) fn both(
+    run: &str,
+    media: &Value,
+    stated: Option<&str>,
+    call_ms: u64,
+) -> Vec<(Vec<Value>, Value)> {
     ["packets", "audio"]
         .into_iter()
         .map(|judge| {
@@ -104,7 +109,13 @@ fn both(run: &str, media: &Value, stated: Option<&str>, call_ms: u64) -> Vec<(Ve
 
 /// `ms` of audio of `leg`'s party, its first packet `after_ms` past `step`,
 /// under the document's `ssrc`, played as `play` states.
-fn talk(leg: &str, (step, after_ms): (&str, u64), ms: u64, ssrc: u32, play: Value) -> Value {
+pub(crate) fn talk(
+    leg: &str,
+    (step, after_ms): (&str, u64),
+    ms: u64,
+    ssrc: u32,
+    play: Value,
+) -> Value {
     let (until_us, packets) = ((ms - 20) * 1000, ms / 20);
     json!({
         "leg": leg, "sender": "peer", "ssrc": ssrc,
@@ -118,7 +129,7 @@ fn talk(leg: &str, (step, after_ms): (&str, u64), ms: u64, ssrc: u32, play: Valu
 }
 
 /// The tag of each of `failures`.
-fn tags(failures: &[Value]) -> Vec<&str> {
+pub(crate) fn tags(failures: &[Value]) -> Vec<&str> {
     failures.iter().filter_map(|f| f["failure"].as_str()).collect()
 }
 
@@ -499,7 +510,7 @@ fn digits_are_held_to_the_order_pressed_and_to_the_socket_stated() {
 }
 
 /// The answer of `case` without the payload type its parties say.
-fn leaving_out_the_payload_type(case: &Path) {
+pub(crate) fn leaving_out_the_payload_type(case: &Path) {
     let answer = case.join("resources/answer.sdp");
     let text = std::fs::read_to_string(&answer).expect("the answer");
     let left = |line: &str| match line.split_once(" RTP/AVP ") {
@@ -508,148 +519,6 @@ fn leaving_out_the_payload_type(case: &Path) {
     };
     let left: Vec<String> = text.lines().map(left).collect();
     std::fs::write(&answer, left.join("\r\n") + "\r\n").expect("the answer written");
-}
-
-/// Talks each too short to fail alone are heard by one listener: gone one
-/// after another, they are as long a silence as one talk.
-#[test]
-fn short_talks_one_after_another_gone_whole_are_a_long_silence() {
-    let five = |expect: &Value| {
-        let talks = (0..5u32).map(|nth| {
-            let after_ms = 20 + 400 * u64::from(nth);
-            talk("A", ("s7", after_ms), 400, nth + 1, json!({ "expect": expect }))
-        });
-        json!({
-            "streams": talks.collect::<Vec<_>>(),
-            "legs": [{ "leg": "B", "sockets": [{ "name": "spare" }] }]
-        })
-    };
-    let silenced = |run: &str, media: &Value, shut: &dyn Fn(&Path)| {
-        for judge in ["packets", "audio"] {
-            let dir = case(&format!("{run}-{judge}"), media, None, 2300);
-            shut(&dir);
-            let (failures, _) = played(run, &dir, judge);
-            assert_eq!(tags(&failures), ["media-silent"], "{run}: {failures:#?}");
-            assert_eq!(failures[0]["from_leg"], json!("A"), "{run}");
-            assert_eq!(failures[0]["missed_ms"], json!(2000), "{run}");
-        }
-    };
-    let all = five(&json!({ "heard": "all" }));
-    silenced("short-shut", &all, &|dir| restating(dir, "answer.sdp", "a=inactive", None));
-    silenced("short-left-out", &all, &leaving_out_the_payload_type);
-    silenced("short-unheard", &five(&json!({ "heard": "all", "on": "spare" })), &|_| ());
-}
-
-/// What a talk was to say is what it is held to: not the rest of one cut
-/// short by the next, nor its own pauses.
-#[test]
-fn talks_cut_short_or_paused_gone_whole_are_a_long_silence() {
-    let unheard = json!({ "expect": { "heard": "all", "on": "spare" } });
-    let cut = (0..5u32).map(|nth| {
-        let lasts_ms = if nth == 4 { 400 } else { 1000 };
-        talk("A", ("s7", 20 + 400 * u64::from(nth)), lasts_ms, nth + 1, unheard.clone())
-    });
-    let paused = (0..5u32).map(|nth| {
-        let mut talk =
-            talk("A", ("s7", 20 + 1000 * u64::from(nth)), 1000, nth + 1, unheard.clone());
-        talk["packets"] = json!(24);
-        talk["talkspurts"] = json!([
-            { "from_us": 0, "until_us": 220_000 },
-            { "from_us": 760_000, "until_us": 980_000 }
-        ]);
-        talk
-    });
-    let shapes: [(&str, Vec<Value>, u64, u64); 2] =
-        [("cut", cut.collect(), 2300, 2000), ("paused", paused.collect(), 5300, 2400)];
-    for (run, streams, call_ms, missed_ms) in shapes {
-        let legs = json!([{ "leg": "B", "sockets": [{ "name": "spare" }] }]);
-        let media = json!({ "streams": streams, "legs": legs });
-        for (failures, _) in both(run, &media, None, call_ms) {
-            assert_eq!(tags(&failures), ["media-silent"], "{run}: {failures:#?}");
-            assert_eq!(failures[0]["missed_ms"], json!(missed_ms), "{run}");
-        }
-    }
-}
-
-/// What a party says beside its talks is a line of its own: heard, it hides
-/// nothing of theirs.
-#[test]
-fn a_line_of_talk_gone_whole_is_silent_though_another_beside_it_is_heard() {
-    let five = |play: Value, from: u32| {
-        (0..5u32).map(move |nth| {
-            let after_ms = 20 + 400 * u64::from(nth);
-            talk("A", ("s7", after_ms), 400, from + nth, play.clone())
-        })
-    };
-    let own = five(json!({ "expect": { "heard": "all", "on": "spare" } }), 1);
-    let beside = five(json!({ "socket": "new", "beside": true }), 11);
-    let media = json!({
-        "streams": own.chain(beside).collect::<Vec<_>>(),
-        "legs": [
-            { "leg": "B", "sockets": [{ "name": "spare" }] },
-            { "leg": "A", "sockets": [{ "name": "new" }] }
-        ]
-    });
-    let dir = case("beside-heard", &media, None, 2300);
-    let (failures, _) = played("beside-heard", &dir, "packets");
-    assert_eq!(tags(&failures), ["media-silent"], "{failures:#?}");
-    assert_eq!(failures[0]["streams"], json!([0, 1, 2, 3, 4]));
-}
-
-/// Talks follow one another as they fell due, not as the case lists them;
-/// one of which nothing was owed, or that the rig cannot play, parts none.
-#[test]
-fn talks_gone_whole_follow_one_another_as_they_fell_due() {
-    let unheard = json!({ "expect": { "heard": "all", "on": "spare" } });
-    let lost = |after_ms, ssrc| talk("A", ("s7", after_ms), 400, ssrc, unheard.clone());
-    let heard = talk("A", ("s7", 420), 400, 9, json!({}));
-    let gone = |ssrc| {
-        let mut gone = lost(20, ssrc);
-        gone["payload_types"][0]["pt"] = json!(9);
-        gone
-    };
-    let outage = json!([{ "legs": ["A"], "hops": [{
-        "kind": "outage", "start": { "step": "s7", "after_us": 410_000 }, "lasts_us": 400_000
-    }] }]);
-    let silent = Some(800);
-    let shapes = [
-        ("heard-between", vec![lost(820, 1), lost(20, 2), heard.clone()], json!([]), None),
-        ("owed-nothing", vec![lost(20, 1), heard, lost(820, 2)], outage, silent),
-        ("never-due", vec![gone(1), gone(2)], json!([]), Some(760)),
-    ];
-    for (run, streams, paths, missed_ms) in shapes {
-        let legs = json!([{ "leg": "B", "sockets": [{ "name": "spare" }] }]);
-        let mut media = json!({ "streams": streams, "legs": legs });
-        if paths != json!([]) {
-            media["paths"] = paths;
-        }
-        let dir = case(run, &media, None, 1500);
-        let (failures, _) = played(run, &dir, "packets");
-        let missed: Vec<u64> = failures.iter().filter_map(|f| f["missed_ms"].as_u64()).collect();
-        assert_eq!(missed, Vec::from_iter(missed_ms), "{run}: {failures:#?}");
-        assert_eq!(failures.len(), missed.len(), "{run}: {failures:#?}");
-    }
-}
-
-/// Two talks said at once and both missed are one silence, as long as one.
-#[test]
-fn talks_said_at_once_and_both_missed_are_one_silence() {
-    let unheard = json!({ "heard": "all", "on": "spare" });
-    let beside = json!({ "expect": unheard, "socket": "new", "beside": true });
-    let media = json!({
-        "streams": [
-            talk("A", ("s7", 20), 400, 1, json!({ "expect": unheard })),
-            talk("A", ("s7", 20), 400, 2, beside),
-            talk("A", ("s7", 1020), 1000, 3, json!({})),
-        ],
-        "legs": [
-            { "leg": "B", "sockets": [{ "name": "spare" }] },
-            { "leg": "A", "sockets": [{ "name": "new" }] }
-        ]
-    });
-    for (failures, _) in both("at-once", &media, None, 2300) {
-        assert_eq!(tags(&failures), [""; 0], "{failures:#?}");
-    }
 }
 
 /// The INVITE offers nothing, so the 200 does and the ACK answers it
@@ -707,6 +576,31 @@ fn a_stream_is_held_to_the_listener_s_own_socket() {
     }
     for (failures, _) in cell(Some("new")) {
         assert_eq!(tags(&failures), ["media-lost"], "{failures:#?}");
+    }
+}
+
+/// Two talks in one numbering, the second's sequence ahead by `leap`,
+/// behind a path that delays both: what left after the second began is its
+/// own, though the leap puts the first's schedule nearer.
+#[test]
+fn a_sequence_leap_behind_a_slow_path_gives_no_talk_another_s_packets() {
+    let hops = json!([{ "kind": "delay", "by_us": 60_000, "jitter_us": 0 }]);
+    for leap in [0, 1, 3, 5, 8, -3] {
+        let play = json!({
+            "continues": { "sequence_leap": leap }, "expect": { "heard": "all", "on": "spare" }
+        });
+        let media = json!({
+            "streams": [
+                talk("A", ("s7", 20), 600, 1, json!({})),
+                talk("A", ("s7", 620), 600, 1, play),
+            ],
+            "legs": [{ "leg": "B", "sockets": [{ "name": "spare" }] }],
+            "paths": [{ "legs": ["A"], "hops": hops }]
+        });
+        for (failures, _) in both("leap-delayed", &media, None, 1500) {
+            assert_eq!(tags(&failures), ["media-lost"], "{leap}: {failures:#?}");
+            assert_eq!(failures[0]["stream"], json!(1), "{leap}");
+        }
     }
 }
 
