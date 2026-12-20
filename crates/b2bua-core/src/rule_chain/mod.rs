@@ -234,8 +234,7 @@ fn chain_turn(
     // rules read the event, which they read on `resolved` (ADR-0055 §2).
     exec.settle_before_rules(&mut call, event, source_leg_id, &mut resolved);
     // This stack's NOTIFY that timed out ends its subscription (RFC 6665
-    // §4.2.2) and no longer holds the requests behind it; a REFER that timed
-    // out opened none (RFC 3515 §2.4.4).
+    // §4.2.2) and no longer holds the requests behind it.
     if let (CallEvent::Timeout { .. }, Some((holder, record))) = (event, resolved.record.as_deref())
     {
         exec.notify_settled(&mut call, &mut ladder_fx, source_leg_id, holder, record, None);
