@@ -4,8 +4,8 @@
 //!
 //!   - [`AllowSupportedOnInvite`] (§13.2.1 / §20.37): a re-INVITE and an INVITE
 //!     2xx advertise what their sender accepts.
-//!   - [`UnsupportedMethod405Allow`] (§8.2.1): an unrecognised METHOD is
-//!     answered 405 with `Allow`.
+//!   - [`UnknownMethodRefused`] (§8.2.1 / §21.5.2): an unrecognised METHOD
+//!     is answered 501, or 405 with an `Allow` that omits it.
 //!   - [`UnsupportedExtension420`] (§8.2.2): an unsupported `Require` tag is
 //!     answered 420 with `Unsupported`.
 //!   - [`Unsupported415Accepts`] (§8.2.3): a 415 names the formats its sender
@@ -49,9 +49,9 @@ crate::registry::rules! {
     /// RFC 3261 §13.2.1 / §20.37: a re-INVITE and a 2xx to an INVITE advertise Allow and Supported.
     /// Charges the endpoint that sent the message.
     AllowSupportedOnInvite = "allow-supported-on-invite";
-    /// RFC 3261 §8.2.1: a UAS that does not recognise a request's method answers 405 carrying an
-    /// `Allow` header. Charges that UAS.
-    UnsupportedMethod405Allow = "unsupported-method-405-allow";
+    /// RFC 3261 §8.2.1 / §21.5.2: a UAS handed a method no modern UA recognises refuses it, 501,
+    /// or 405 with an `Allow` that does not list it. Charges that UAS.
+    UnknownMethodRefused = "unknown-method-refused";
     /// RFC 3261 §8.2.2: a UAS handed a `Require` option tag it does not support answers 420
     /// carrying `Unsupported`. Charges that UAS.
     UnsupportedExtension420 = "unsupported-extension-420";
@@ -218,33 +218,47 @@ impl Obligation for AllowSupportedOnInvite {
     }
 }
 
-/// **§8.2.1 — an unrecognised request method is answered 405 with `Allow`.** A
-/// UAS handed a verb it does not implement tells the sender so, and names the
-/// verbs it does implement, so the UAC can pick another rather than retry into
-/// silence. A real UAS rejects the unknown method; the test UA answers whatever
-/// it is handed, which is what makes this worth checking on the recording.
+/// **§8.2.1 / §21.5.2 — an unrecognised request method is refused.** A UAS
+/// handed a verb it does not implement tells the sender so, rather than leave
+/// it to retry into silence. A real UAS rejects the unknown method; the test UA
+/// answers whatever it is handed, which is what makes this worth checking on
+/// the recording.
 ///
-/// The occasion is ONE unrecognised request the endpoint TOOK, keyed by its
-/// transaction. Charges that endpoint. The answer that discharges it is a 405
-/// carrying at least one `Allow` row, or a 481 to a request that reached its
-/// taker after a BYE on its dialog (§12.2.2: the dialog is matched first) —
-/// any other final, or none at all, is the miss. A 481 to a request that may
-/// have crossed its taker's own BYE is `Undecidable`. A request the vantage
-/// carried no branch for names no transaction and is no occasion; an answer
-/// whose header block the vantage lost is `Undecidable`.
-pub struct UnsupportedMethod405Allow;
+/// Which methods a UAS recognises is its own state, so no wire fact tells a
+/// method it does not recognise (501, §21.5.2) from one it recognises and does
+/// not serve (405 with `Allow`, §8.2.1). Either discharges the occasion, the
+/// 405 only when its `Allow` does not list the method. The cost: a 405 to a
+/// method nobody recognises passes, so a UAS that owes 501 is held to it by
+/// its own tests alone.
+///
+/// The occasion is ONE request the endpoint TOOK whose method is none of the
+/// recognised ones, compared case-sensitively (§7.1), keyed by its
+/// transaction. Charges that endpoint. A 481 to a request that reached its
+/// taker after a BYE on its dialog (§12.2.2: the dialog is matched first) also
+/// discharges it — any other final, or none at all, is the miss. A 481 to a
+/// request that may have crossed its taker's own BYE is `Undecidable`. A
+/// request the vantage carried no branch for names no transaction and is no
+/// occasion; an answer whose header block the vantage lost is `Undecidable`.
+pub struct UnknownMethodRefused;
 
-impl Obligation for UnsupportedMethod405Allow {
+impl Obligation for UnknownMethodRefused {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let taken = |msg: &Msg| match &msg.kind {
-            Kind::Request { method } => {
-                !RECOGNISED_METHODS.iter().any(|m| m.eq_ignore_ascii_case(method))
-            }
+            Kind::Request { method } => !RECOGNISED_METHODS.contains(&method.as_str()),
             Kind::Response { .. } => false,
         };
-        rejections(wire, RuleId::UnsupportedMethod405Allow, taken, "Allow", |occasion, answer| {
-            let discharged =
-                answer.is_some_and(|a| a.status == 405 && a.listed_rows.unwrap_or(0) > 0);
+        let allows = |answer: &Answer, method: &str| {
+            wire.msgs
+                .get(answer.msg)
+                .and_then(|m| m.head.as_deref())
+                .is_some_and(|head| sniff::option_tags(head, "Allow").iter().any(|m| m == method))
+        };
+        rejections(wire, RuleId::UnknownMethodRefused, taken, "Allow", |occasion, answer| {
+            let discharged = answer.is_some_and(|a| match a.status {
+                501 => true,
+                405 => a.listed_rows.unwrap_or(0) > 0 && !allows(&a, occasion.method),
+                _ => false,
+            });
             (
                 discharged,
                 Evidence::RejectionNotIssued {

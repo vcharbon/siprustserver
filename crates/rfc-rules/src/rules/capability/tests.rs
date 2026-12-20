@@ -9,8 +9,8 @@ use crate::wire::{Kind, Msg, Observation, WireView};
 
 use super::super::Obligation;
 use super::{
-    AllowSupportedOnInvite, NoRequireOnCancelOrAck, OptionsResponseEchoes, Unsupported415Accepts,
-    UnsupportedExtension420, UnsupportedExtension421, UnsupportedMethod405Allow,
+    AllowSupportedOnInvite, NoRequireOnCancelOrAck, OptionsResponseEchoes, UnknownMethodRefused,
+    Unsupported415Accepts, UnsupportedExtension420, UnsupportedExtension421,
 };
 
 mod answers;
@@ -285,7 +285,7 @@ fn a_405_with_allow_discharges_the_unrecognised_method() {
         taken(1_000, "FROBNICATE", "z9hG4bK-x", 1, ""),
         answered(2_000, 405, "FROBNICATE", "z9hG4bK-x", 1, "Allow: INVITE, BYE\r\n"),
     ];
-    let all = run(&UnsupportedMethod405Allow, &msgs);
+    let all = run(&UnknownMethodRefused, &msgs);
     assert_eq!(all.len(), 1, "one occasion: {all:?}");
     assert!(matches!(all[0].decision, Decision::Compliant), "{:?}", all[0].decision);
     assert_eq!(all[0].emitter, BOB, "the endpoint that took the verb owes the 405");
@@ -300,7 +300,7 @@ fn serving_an_unrecognised_method_is_violated() {
         taken(1_000, "FROBNICATE", "z9hG4bK-x", 1, ""),
         answered(2_000, 200, "FROBNICATE", "z9hG4bK-x", 1, ""),
     ];
-    let f = violations(&UnsupportedMethod405Allow, &msgs);
+    let f = violations(&UnknownMethodRefused, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     let Decision::Violated(Evidence::RejectionNotIssued {
         method,
@@ -324,10 +324,45 @@ fn a_405_from_a_second_uas_socket_discharges_the_unrecognised_method() {
     let mut reply = answered(2_000, 405, "FROBNICATE", "z9hG4bK-x", 1, "Allow: INVITE, BYE\r\n");
     reply.src = BOB_SENDS.to_string();
     let msgs = [taken(1_000, "FROBNICATE", "z9hG4bK-x", 1, ""), reply];
-    let all = run(&UnsupportedMethod405Allow, &msgs);
+    let all = run(&UnknownMethodRefused, &msgs);
     assert_eq!(all.len(), 1, "one occasion: {all:?}");
     assert!(matches!(all[0].decision, Decision::Compliant), "{:?}", all[0].decision);
     assert_eq!(all[0].emitter, BOB, "the socket that took the verb owes the 405");
+}
+
+/// A 501 says the UAS does not recognise the method (§21.5.2): it needs no
+/// `Allow`.
+#[test]
+fn a_501_discharges_the_unrecognised_method() {
+    let msgs = [
+        taken(1_000, "FROBNICATE", "z9hG4bK-x", 1, ""),
+        answered(2_000, 501, "FROBNICATE", "z9hG4bK-x", 1, ""),
+    ];
+    let all = run(&UnknownMethodRefused, &msgs);
+    assert_eq!(all.len(), 1, "one occasion: {all:?}");
+    assert!(matches!(all[0].decision, Decision::Compliant), "{:?}", all[0].decision);
+}
+
+/// A 405 whose `Allow` lists the very method it refuses contradicts itself:
+/// the miss.
+#[test]
+fn a_405_allowing_the_refused_method_is_violated() {
+    let msgs = [
+        taken(1_000, "FROBNICATE", "z9hG4bK-x", 1, ""),
+        answered(2_000, 405, "FROBNICATE", "z9hG4bK-x", 1, "Allow: INVITE, FROBNICATE\r\n"),
+    ];
+    assert_eq!(violations(&UnknownMethodRefused, &msgs).len(), 1);
+}
+
+/// Method names are case-sensitive (RFC 3261 §7.1): `invite` is no INVITE,
+/// and a 200 serving it is the miss.
+#[test]
+fn a_lower_case_spelling_of_a_known_method_is_unrecognised() {
+    let msgs = [
+        taken(1_000, "invite", "z9hG4bK-l", 1, ""),
+        answered(2_000, 200, "invite", "z9hG4bK-l", 1, ""),
+    ];
+    assert_eq!(violations(&UnknownMethodRefused, &msgs).len(), 1);
 }
 
 /// A 405 carrying no Allow states no alternative — still the miss.
@@ -337,7 +372,7 @@ fn a_405_without_allow_is_violated() {
         taken(1_000, "FROBNICATE", "z9hG4bK-x", 1, ""),
         answered(2_000, 405, "FROBNICATE", "z9hG4bK-x", 1, ""),
     ];
-    assert_eq!(violations(&UnsupportedMethod405Allow, &msgs).len(), 1);
+    assert_eq!(violations(&UnknownMethodRefused, &msgs).len(), 1);
 }
 
 /// A 100 Trying answers nothing about the rejection: the FIRST FINAL is the
@@ -349,7 +384,7 @@ fn a_provisional_is_not_the_answer() {
         answered(2_000, 100, "FROBNICATE", "z9hG4bK-x", 1, ""),
         answered(3_000, 405, "FROBNICATE", "z9hG4bK-x", 1, "Allow: INVITE\r\n"),
     ];
-    assert!(violations(&UnsupportedMethod405Allow, &msgs).is_empty());
+    assert!(violations(&UnknownMethodRefused, &msgs).is_empty());
 }
 
 /// A §17.2.3 retransmission of the request is the same occasion, and the
@@ -361,7 +396,7 @@ fn a_retransmitted_request_is_one_occasion() {
         taken(2_000, "FROBNICATE", "z9hG4bK-x", 1, ""),
         answered(3_000, 200, "FROBNICATE", "z9hG4bK-x", 1, ""),
     ];
-    assert_eq!(run(&UnsupportedMethod405Allow, &msgs).len(), 1);
+    assert_eq!(run(&UnknownMethodRefused, &msgs).len(), 1);
 }
 
 /// A recognised method opens no occasion at all.
@@ -371,7 +406,7 @@ fn a_recognised_method_is_not_an_occasion() {
         taken(1_000, "INVITE", "z9hG4bK-i", 1, ""),
         answered(2_000, 200, "INVITE", "z9hG4bK-i", 1, ""),
     ];
-    assert!(run(&UnsupportedMethod405Allow, &msgs).is_empty());
+    assert!(run(&UnknownMethodRefused, &msgs).is_empty());
 }
 
 /// An unanswered request inside an OPEN observation's window is truncation,
@@ -380,11 +415,11 @@ fn a_recognised_method_is_not_an_occasion() {
 fn an_open_observation_inside_the_window_settles_nothing() {
     let msgs = [taken(1_000, "FROBNICATE", "z9hG4bK-x", 1, "")];
     let open = Observation { last_us: 1_500, closed: false, ..Observation::default() };
-    let all = UnsupportedMethod405Allow.eval(&WireView { msgs: &msgs, obs: &open });
+    let all = UnknownMethodRefused.eval(&WireView { msgs: &msgs, obs: &open });
     assert_eq!(all.len(), 1, "{all:?}");
     assert!(!all[0].decided(), "{:?}", all[0].decision);
     // The same stream CLOSED decides immediately: nothing was in flight.
-    assert_eq!(violations(&UnsupportedMethod405Allow, &msgs).len(), 1);
+    assert_eq!(violations(&UnknownMethodRefused, &msgs).len(), 1);
 }
 
 /// A 420 naming the tags it refused meets §8.2.2.
@@ -460,7 +495,7 @@ fn a_refused_request_owes_no_405() {
     let mut refused = taken(1_000, "FROBNICATE", "z9hG4bK-x", 1, "");
     refused.refused = true;
     let msgs = [refused, answered(2_000, 400, "FROBNICATE", "z9hG4bK-x", 1, "")];
-    assert!(run(&UnsupportedMethod405Allow, &msgs).is_empty());
+    assert!(run(&UnknownMethodRefused, &msgs).is_empty());
 }
 
 /// A request the strict reading refuses owes its 400, whatever it requires:

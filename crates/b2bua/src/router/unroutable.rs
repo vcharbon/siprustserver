@@ -272,8 +272,8 @@ fn wave_label(method: &Method) -> &str {
 ///   INVITE's final, so none is chosen here.
 /// - Any other untagged request, under a To-tag minted here (§8.2.6.2): 481
 ///   for a method in the node's `Allow` (a BYE, §15.1.2), else 405 with
-///   `Allow` (§8.2.1, extension methods included, as the stack's
-///   `unsupported-method-405-allow` rule holds). Methods compare
+///   `Allow` (§8.2.1, extension methods included, which the stack's
+///   `unknown-method-refused` rule admits). Methods compare
 ///   case-sensitively (§7.1).
 ///
 /// A request whose lines no response can echo draws none, as an ACK. `mint`

@@ -300,11 +300,11 @@ export type RfcRule =
   | "unacked-reliable-provisional"
   | "undeclared-info-package-469"
   | "unknown-dialog-481"
+  | "unknown-method-refused"
   | "unmatched-prack-proxied"
   | "unsupported-415-accepts"
   | "unsupported-extension-420"
   | "unsupported-extension-421"
-  | "unsupported-method-405-allow"
   | "zero-port-propagation"
 /**
  * What an endpoint IS relative to the system under test.
@@ -1999,11 +1999,11 @@ export interface RfcViolation {
     | "unacked-reliable-provisional"
     | "undeclared-info-package-469"
     | "unknown-dialog-481"
+    | "unknown-method-refused"
     | "unmatched-prack-proxied"
     | "unsupported-415-accepts"
     | "unsupported-extension-420"
     | "unsupported-extension-421"
-    | "unsupported-method-405-allow"
     | "zero-port-propagation"
   /**
    * The flow step whose message breaks it — the anchor, so a reader lands on

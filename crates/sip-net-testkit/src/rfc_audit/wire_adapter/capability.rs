@@ -7,11 +7,7 @@ pub(super) const LIVE: &[Live] = &[
     Live::taker(RuleId::AllowSupportedOnInvite, allow_supported_on_invite)
         .advisory()
         .skip(Skip::RelayLanes),
-    Live::emitter_unless(
-        RuleId::UnsupportedMethod405Allow,
-        rejection_405_lost,
-        unsupported_method_405_allow,
-    ),
+    Live::emitter_unless(RuleId::UnknownMethodRefused, refusal_lost, unknown_method_refused),
     Live::emitter_unless(
         RuleId::UnsupportedExtension420,
         rejection_420_lost,
@@ -48,13 +44,14 @@ fn allow_supported_on_invite(f: &rfc_rules::Finding, _cid: &str) -> String {
         .join("; ")
 }
 
-/// A 405 with `Allow` the loss facts explain ([`rejection_explained`]).
-fn rejection_405_lost(
-    facts: &LossFacts,
-    view: &view::BindView,
-    f: &rfc_rules::Finding,
-) -> Explanation {
-    rejection_explained(facts, view, f, (405, rfc_rules::loss::Owed::Allow))
+/// A refusal of an unrecognised method the loss facts explain, a 501 or a
+/// 405 with `Allow` ([`rejection_explained`]).
+fn refusal_lost(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
+    let explained = |owed| rejection_explained(facts, view, f, owed);
+    match explained((501, rfc_rules::loss::Owed::Nothing)) {
+        Explanation::NotExplained => explained((405, rfc_rules::loss::Owed::Allow)),
+        told => told,
+    }
 }
 
 /// A 420 with `Unsupported` the loss facts explain ([`rejection_explained`]).
@@ -135,7 +132,7 @@ fn dialog(m: &Msg) -> (&str, [Option<&str>; 2]) {
     (m.call_id.as_str(), tags)
 }
 
-fn unsupported_method_405_allow(f: &rfc_rules::Finding, cid: &str) -> String {
+fn unknown_method_refused(f: &rfc_rules::Finding, cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::RejectionNotIssued {
         method,
         branch,
@@ -148,8 +145,8 @@ fn unsupported_method_405_allow(f: &rfc_rules::Finding, cid: &str) -> String {
     };
     format!(
         "Received unrecognised method {method} (Call-ID {cid}, branch {branch}) — \
-         {{Uas}} must respond 405 with Allow header (RFC 3261 §8.2.1 / \
-         RFC3261-MUST-030); got {answered_status} / Allow={listed_rows}",
+         {{Uas}} must refuse it, 501 or 405 with an Allow header omitting it (RFC 3261 \
+         §8.2.1 / §21.5.2 / RFC3261-MUST-030); got {answered_status} / Allow={listed_rows}",
     )
 }
 

@@ -6,11 +6,12 @@ use super::facts::{Datagram, Ident, LossFacts};
 use super::Explanation;
 
 /// The header row a rejection owes: `Allow` on a 405 (RFC 3261 §8.2.1),
-/// `Unsupported` on a 420 (§8.2.2.3).
+/// `Unsupported` on a 420 (§8.2.2.3), none on a 501 (§21.5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owed {
     Allow,
     Unsupported,
+    Nothing,
 }
 
 impl Owed {
@@ -18,6 +19,7 @@ impl Owed {
         match self {
             Owed::Allow => d.marks.allow,
             Owed::Unsupported => d.marks.unsupported,
+            Owed::Nothing => true,
         }
     }
 }

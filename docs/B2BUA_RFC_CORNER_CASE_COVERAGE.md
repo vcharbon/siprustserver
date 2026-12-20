@@ -155,7 +155,7 @@ Severity = operational risk if the behaviour is wrong.
 | MERGE-1 | 8.2.2.2 | Forked dup A-INVITE | 482 Loop Detected on 2nd copy | med | ✅ | `retry_on_an_ending_identity::a_merged_copy_of_a_ringing_calls_invite_is_answered_482` (a new CSeq is a new request: `a_retry_inside_the_challenged_calls_last_turn_is_routed_as_a_new_call`) |
 | RDR-1 | 8.1.3.4 | B-leg returns 3xx | Follow redirect or map; don't leak B Contacts to A | high | 🟡 | numbering_plan B2BUA-emitted 302 only; add `bleg_3xx_followed_not_leaked_to_aleg` |
 | RDR-2 | 8.1.3.4 | 3xx loop | Bounded redirect recursion | med | ❌ | add `redirect_recursion_bounded` |
-| OOD-2 | 8.2.1 | Unknown method on a leg | 405 + Allow | med | ✅ | rfc-audit `unsupported-method-405-allow` |
+| OOD-2 | 8.2.1 | Unknown method on a leg | 405 + Allow | med | ✅ | rfc-audit `unknown-method-refused` |
 | HDR-1 | 8.2.2 | Unsupported Require/Proxy-Require | 420 + Unsupported, don't forward | high | ✅ | rfc-audit `unsupported-extension-420` |
 | HDR-3 | 20.5, 20.37 | Allow/Supported reflect B2BUA | Advertise own caps, not peer's | med | 🟡 | relayed lines lose unserved methods and withheld tags: `served_advertisement::a_relayed_invite_and_its_2xx_name_only_what_the_stack_serves`, `served_advertisement::a_relayed_in_dialog_request_and_its_final_name_only_what_the_stack_serves`; a tag neither withheld nor understood still rides (ADR-0083) |
 | AUTH-1 | 22.1 | B-leg 401/407 to the initial INVITE | Answer locally with creds or map; don't leak nonce | high | ⛔ | non-goal: auth challenge / relay |

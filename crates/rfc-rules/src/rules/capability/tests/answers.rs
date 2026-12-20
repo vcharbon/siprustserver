@@ -36,7 +36,7 @@ fn a_481_to_a_request_on_a_dialog_a_bye_ended_discharges_the_require() {
 /// So for an unrecognised method: the 481 is the answer its ended dialog
 /// owes, before §8.2.1 is reached.
 #[test]
-fn a_481_to_an_unknown_method_on_a_dialog_a_bye_ended_discharges_the_405() {
+fn a_481_to_an_unknown_method_on_a_dialog_a_bye_ended_discharges_the_refusal() {
     let [bye, ok] = bye_ended(2_000);
     let msgs = [
         bye,
@@ -44,7 +44,7 @@ fn a_481_to_an_unknown_method_on_a_dialog_a_bye_ended_discharges_the_405() {
         taken_in_dialog(3_000, "FROBNICATE", "z9hG4bK-x", 3, ""),
         answered(4_000, 481, "FROBNICATE", "z9hG4bK-x", 3, ""),
     ];
-    assert!(violations(&UnsupportedMethod405Allow, &msgs).is_empty());
+    assert!(violations(&UnknownMethodRefused, &msgs).is_empty());
 }
 
 /// Bob's BYE of the dialog `at`/`bt` at `at_us`, and alice's 200 to it at
