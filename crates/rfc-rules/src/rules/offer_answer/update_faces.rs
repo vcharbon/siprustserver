@@ -40,6 +40,10 @@ pub(super) struct UpdateFaces<'a> {
     /// The UPDATEs this agent took and has sent no final to, by dialog and
     /// CSeq: the index of their [`UpdateTake`] in [`Reading::update_takes`].
     pub(super) open_takes: BTreeMap<(Dialog<'a>, u32), usize>,
+    /// The UPDATEs this agent sent a final to, by dialog and CSeq: sending it
+    /// answered the request, delivered or not, and a copy arriving later is
+    /// that request again, no new take.
+    pub(super) answered_takes: BTreeSet<(Dialog<'a>, u32)>,
 }
 
 /// Where an early UPDATE offer stood against RFC 3311 §5.1 when it left.
@@ -175,6 +179,7 @@ impl<'a> Reading<'a> {
         if !sent || status < 200 || !msg.cseq_method.eq_ignore_ascii_case("UPDATE") {
             return;
         }
+        faces.answered_takes.insert((dialog, msg.cseq));
         let Some(take) = faces.open_takes.remove(&(dialog, msg.cseq)) else { return };
         if !self.update_takes[take].offer {
             return;
@@ -229,6 +234,8 @@ impl<'a> Reading<'a> {
         });
     }
 
+    /// Record an UPDATE the agent took, unless it already sent its final to
+    /// that request.
     fn note_update_take(
         &mut self,
         state: &mut AgentState<'a>,
@@ -237,6 +244,9 @@ impl<'a> Reading<'a> {
         dialog: Dialog<'a>,
         offer: bool,
     ) {
+        if state.update.answered_takes.contains(&(dialog, cseq)) {
+            return;
+        }
         let prior = state.update.open_takes.iter().find(|((d, c), _)| *d == dialog && *c != cseq);
         let prior_update = prior.map(|(_, &t)| self.update_takes[t].msg);
         let take = UpdateTake {

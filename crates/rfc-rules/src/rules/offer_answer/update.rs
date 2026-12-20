@@ -68,8 +68,9 @@ impl Obligation for EarlyUpdateOfferAfterReliableAnswer {
 /// Charges the UAS, on each final it sends to an UPDATE offer it took, by what
 /// was pending both when the UPDATE arrived and when the final left: a UAS
 /// that settled the pending exchange first answers against a quiet dialog, and
-/// no two offers cross. Only a
-/// 2xx, or the one of 491 and 500 §5.2 does not demand there, breaches it:
+/// no two offers cross. A final answers its UPDATE when the UAS sends it,
+/// delivered or not: a copy of that UPDATE taken later is pending nothing.
+/// Only a 2xx, or the one of 491 and 500 §5.2 does not demand there, breaches it:
 /// any other status refuses the offer too, and a final where nothing was
 /// pending is compliant. `Retry-After` is not judged. A final of the same
 /// status the UAS took on another call before is a relayed one, undecided.
