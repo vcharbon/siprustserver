@@ -80,6 +80,54 @@ fn an_offer_of_events_alone_is_no_occasion() {
     assert!(disjoint(&one_round(&offer, &answer)).is_none());
 }
 
+/// A format no table names matches by its token: an identical answer of a
+/// T.38 stream, or of a dynamic format with no `rtpmap`, agrees.
+#[test]
+fn a_format_no_table_names_matches_by_its_token() {
+    let t38 = |who| {
+        format!(
+            "v=0\r\no={who} 1 1 IN IP4 10.0.0.1\r\ns=-\r\nc=IN IP4 10.0.0.1\r\nt=0 0\r\n\
+             m=image 49170 udptl t38\r\n"
+        )
+    };
+    assert!(disjoint(&one_round(&t38("alice"), &t38("bob"))).is_none());
+    let bare = audio("alice", 49170, "97", "");
+    assert!(disjoint(&one_round(&bare, &audio("bob", 50000, "97", ""))).is_none());
+    assert!(disjoint(&one_round(&bare, &audio("bob", 50000, "98", ""))).is_some());
+}
+
+/// An offer in a reliable provisional answered in the PRACK (RFC 3262 §5)
+/// is judged at the PRACK, its sender charged.
+#[test]
+fn a_prack_answering_a_reliable_offer_is_judged() {
+    let offer = audio("bob", 50000, "8", "");
+    let answer = audio("alice", 49170, "0", "");
+    let headed = |m: Msg, extra: &str, body: &str| {
+        let head = String::from_utf8_lossy(m.head.as_ref().unwrap()).to_string();
+        let start = head.lines().next().unwrap().to_string();
+        Msg { head: Some(super::head(&start, extra, Some(body))), ..m }
+    };
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, None),
+        headed(
+            resp(2, BOB, ALICE, 183, 1, "INVITE", Some(&offer)),
+            "Require: 100rel\r\nRSeq: 1\r\n",
+            &offer,
+        ),
+        headed(
+            req(3, ALICE, BOB, "PRACK", 2, Some("bt"), Some(&answer)),
+            "RAck: 1 1 INVITE\r\n",
+            &answer,
+        ),
+        resp(4, BOB, ALICE, 200, 2, "PRACK", None),
+        resp(5, BOB, ALICE, 200, 1, "INVITE", None),
+        req(6, ALICE, BOB, "ACK", 1, Some("bt"), None),
+    ];
+    assert!(disjoint(&msgs).is_some());
+    let all = violations(&AnswerSharesAFormat, &msgs);
+    assert_eq!((all[0].emitter.as_str(), all[0].anchor), (ALICE, 2));
+}
+
 /// A delayed offer in the 2xx answered in the ACK (RFC 3261 §13.2.1) is
 /// judged too, the ACK's sender charged.
 #[test]
