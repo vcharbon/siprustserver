@@ -63,7 +63,7 @@ impl OriginBreak {
 
 /// `text`'s `o=` `sess-version`, where it reads, and the text other than its
 /// `o=` line.
-pub(super) fn split_origin(text: &str) -> (Option<u64>, String) {
+pub(crate) fn split_origin(text: &str) -> (Option<u64>, String) {
     let mut version = None;
     let mut rest = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {

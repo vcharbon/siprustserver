@@ -84,6 +84,17 @@ impl ServerTxn {
         &self.request
     }
 
+    /// This UA's answer to the offer the request carries, out of `own`, its
+    /// own description ([`Agent::answer_on`](crate::Agent::answer_on)): what
+    /// [`Respond::answering`] sends, for a test that states it in another
+    /// body or asserts what the far end received of it. Panics where the
+    /// request carries no offer or `own` lacks an offered codec.
+    #[track_caller]
+    pub fn answer_from(&self, own: &str) -> String {
+        let offer = self.request.sdp().unwrap_or_default();
+        self.agent.answer_on(self.request.call_id().as_str(), own, offer)
+    }
+
     /// The transaction the received request opened, as a cut waiver names
     /// it ([`WaiverScope::cut_until_answered`](crate::WaiverScope::cut_until_answered)).
     pub fn transaction(&self) -> crate::Transaction {

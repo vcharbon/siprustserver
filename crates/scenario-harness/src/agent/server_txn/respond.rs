@@ -82,16 +82,44 @@ impl<'a> Respond<'a> {
     }
 
     /// Answer the offer the request carries out of `own`, the party's own
-    /// description ([`Agent::answer_on`](crate::Agent::answer_on)): the
-    /// formats it shares with the offer, under the offer's numbers, continuing
-    /// the party's latest description on the call. Panics where the request
-    /// carries no offer or `own` lacks an offered codec.
+    /// description ([`ServerTxn::answer_from`]): the formats it shares with
+    /// the offer, under the offer's numbers, continuing the party's latest
+    /// description on the call. Panics where the request carries no offer or
+    /// `own` lacks an offered codec.
     #[track_caller]
     pub fn answering(self, own: &str) -> Self {
-        let request = &self.txn.request;
-        let offer = request.sdp().unwrap_or_default().to_vec();
-        let answer = self.txn.agent.answer_on(request.call_id().as_str(), own, &offer);
+        let answer = self.txn.answer_from(own);
         self.with_sdp(&answer)
+    }
+
+    /// Offer `own`, the party's own description, in this response to a
+    /// request that carries no offer (RFC 3264 §4: a 2xx or reliable 1xx to an
+    /// offerless INVITE), continuing the party's latest description on the
+    /// call ([`Agent::offer_on`](crate::Agent::offer_on)). Panics where the
+    /// request carries an offer: the response owes an answer
+    /// ([`answering`](Self::answering)).
+    #[track_caller]
+    pub fn offering(self, own: &str) -> Self {
+        let request = &self.txn.request;
+        assert!(
+            request.sdp().is_none(),
+            "offering in a response to a request that carries an offer: it owes an answer"
+        );
+        let offer = self.txn.agent.offer_on(request.call_id().as_str(), own);
+        self.with_sdp(&offer)
+    }
+
+    /// State the party's session out of `own`, its own description: the
+    /// answer to the offer the request carries ([`answering`](Self::answering)),
+    /// or `own` as the offer where it carries none
+    /// ([`offering`](Self::offering)). For a scene that drives one step both
+    /// with and without an offer.
+    #[track_caller]
+    pub fn describing(self, own: &str) -> Self {
+        match self.txn.request.sdp() {
+            Some(_) => self.answering(own),
+            None => self.offering(own),
+        }
     }
 
     /// Attach a body of any media type, byte-exact — a `multipart/mixed`

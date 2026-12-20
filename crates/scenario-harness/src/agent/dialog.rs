@@ -441,6 +441,14 @@ impl<'a> InDialogRequest<'a> {
         self
     }
 
+    /// Offer `own`, the party's own description (RFC 3264 §4, §8), under the
+    /// `o=` that continues its latest description on the call
+    /// ([`Agent::offer_on`]).
+    pub fn offering(self, own: &str) -> Self {
+        let offer = self.agent.offer_on(&self.dialog.call_id, own);
+        self.with_sdp(&offer)
+    }
+
     /// Attach an arbitrary-MIME body — mirror of [`with_sdp`](Self::with_sdp)
     /// for any `Content-Type` and raw (binary-safe) bytes. Drives an in-dialog
     /// `INFO`/other with a real payload: an `application/example-binary` SUP body,

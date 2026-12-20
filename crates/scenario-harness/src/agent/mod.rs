@@ -59,6 +59,9 @@
 //!   every agent mode reads.
 //! - `weak_agent` — [`Agent`] without a hold on its socket, what the harness
 //!   keeps to sight what a UA left unread.
+//! - `answering` + `sent_sessions` — a scripted party's answers and offers
+//!   ([`Agent::answer_on`], [`Agent::offer_on`]), each continuing the latest
+//!   description it sent on the call.
 //! - `invite` / `client_invite` / `out_of_dialog` / `dialog` —
 //!   client-side builders and transactions (initial INVITE, any out-of-dialog
 //!   method, in-dialog).

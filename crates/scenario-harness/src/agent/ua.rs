@@ -489,20 +489,6 @@ impl Agent {
         }
     }
 
-    /// This UA's answer on `call_id` to `offer`, out of `own`, its own
-    /// description, continuing the latest description it sent on that call
-    /// ([`answer_to`](super::answering::answer_to)): what a compliant party
-    /// answers, to state in any message that carries it. Panics where `offer`
-    /// is no description, or where the answer would reject a stream offered
-    /// live: `own` lacks the offered codec.
-    #[track_caller]
-    pub fn answer_on(&self, call_id: &str, own: &str, offer: &[u8]) -> String {
-        let previous = self.sessions.as_ref().and_then(|s| s.latest(call_id));
-        let answer = super::answering::answer_to(own, offer, previous.as_deref());
-        super::answering::assert_answers_every_live_stream(own, offer, &answer);
-        answer
-    }
-
     /// When `pkt` arrived, on the runtime's clock: read off its arrival stamp
     /// where this UA knows the timeline, else now.
     fn arrived(&self, pkt: &UdpPacket) -> tokio::time::Instant {
