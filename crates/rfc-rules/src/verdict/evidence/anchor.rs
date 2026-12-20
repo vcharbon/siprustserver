@@ -156,6 +156,7 @@ impl Evidence {
                 *unlisted_msg
             }
             Evidence::TwoXxRungMissed(m) => m.unrepeated_2xx_msg,
+            Evidence::RequestCopiedAfterFinal(c) => c.request_copy_msg,
         }
     }
 }

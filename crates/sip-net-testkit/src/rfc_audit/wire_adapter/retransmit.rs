@@ -12,7 +12,33 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes)
         .advisory()
         .gating_the_sut(),
+    // Judged at the UAC's own lane alone, where its receipt of the final is witnessed; with the
+    // copies its transaction layer re-sent below the recording.
+    Live::emitter_only(RuleId::RequestCopyAfterFinal, request_copy_after_final)
+        .with_resent_requests()
+        .skip(Skip::RelayLanes),
 ];
+
+fn request_copy_after_final(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::RequestCopiedAfterFinal(c)) = &f.decision else {
+        return String::new();
+    };
+    let clause = if c.copied_method == "INVITE" {
+        "RFC 3261 §17.1.1.2 and RFC 6026 §7.2 end an INVITE's retransmissions at its final"
+    } else {
+        "RFC 3261 §17.1.2.2 ends a request's retransmissions at its final"
+    };
+    format!(
+        "Sent a copy of its {method} (callId {cid}, CSeq {cseq}) {since} ms after the \
+         {status} to it reached it, once it had processed that final ({processed}) — \
+         {clause}",
+        method = c.copied_method,
+        cseq = f.cseq,
+        since = c.copied_since_final_us / 1_000,
+        status = c.taken_final_status,
+        processed = c.processed_by,
+    )
+}
 
 fn uas_2xx_retransmitted_until_ack(f: &rfc_rules::Finding, cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::TwoXxRungMissed(m)) = &f.decision else {

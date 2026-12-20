@@ -533,6 +533,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
             "info for an unlisted package accepted"
         }
         Evidence::TwoXxRungMissed(_) => "2xx not re-sent before its ack",
+        Evidence::RequestCopiedAfterFinal(_) => "request copied after its final",
     }
 }
 

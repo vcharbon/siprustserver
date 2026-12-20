@@ -15,7 +15,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut};
-use scenario_harness::Harness;
+use scenario_harness::{Harness, WaiverScope};
 
 use crate::common::unrun::one_permit_one_deep_with;
 
@@ -27,6 +27,19 @@ const WINDOW_MS: u64 = 64 * 500;
 /// The caller's pace: past T1, so each copy would be owed an answer were it
 /// owed one at all.
 const EVERY_MS: u64 = 2_000;
+
+/// The caller copies her INVITE after ACKing its 2xx: the stated
+/// non-compliance whose handling is the subject.
+fn caller_copies_her_answered_invite(h: &Harness) {
+    h.waive(
+        WaiverScope::rule(
+            "request-copy-after-final",
+            "alice re-sends her INVITE after ACKing its 2xx — how this stack absorbs the copies \
+             is the subject",
+        )
+        .on_party("alice"),
+    );
+}
 
 /// The caller's initial INVITE on the recorded wire.
 fn first_invite(h: &Harness, from: SocketAddr, to: SocketAddr) -> Vec<u8> {
@@ -53,6 +66,7 @@ fn invite_answers(h: &Harness, b2bua: SocketAddr, to: SocketAddr, from: usize) -
 #[tokio::test(start_paused = true)]
 async fn the_callers_invite_re_sent_past_64_t1_after_its_2xx_draws_nothing() {
     let h = Harness::with_transit_delay("b2bua-late-invite-copies", 1);
+    caller_copies_her_answered_invite(&h);
     let alice = h.agent_auto("alice").await;
     let bob = h.agent_auto("bob").await;
     let at = h.next_addr().to_string();
@@ -97,6 +111,7 @@ async fn the_callers_invite_re_sent_past_64_t1_after_its_2xx_draws_nothing() {
 #[tokio::test(start_paused = true)]
 async fn one_copy_of_the_answered_invite_after_its_transaction_and_record_ended_draws_nothing() {
     let h = Harness::with_transit_delay("b2bua-lone-late-invite-copy", 1);
+    caller_copies_her_answered_invite(&h);
     let alice = h.agent_auto("alice").await;
     let bob = h.agent_auto("bob").await;
     let at = h.next_addr().to_string();
@@ -144,6 +159,7 @@ async fn a_lone_late_copy_behind_a_held_permit_draws_no_trying() {
         c.call_control_timeout_ms = 10_000;
     })
     .await;
+    caller_copies_her_answered_invite(&s.h);
     let carol = s.h.agent("carol", "127.0.0.1:5062").await;
     let mut dialog = s.establish().await;
     let invite = first_invite(&s.h, s.alice.addr(), s.b2bua.addr);

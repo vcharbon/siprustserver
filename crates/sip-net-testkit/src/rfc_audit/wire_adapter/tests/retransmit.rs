@@ -195,6 +195,46 @@ fn a_rung_lost_on_send_is_still_on_time() {
     assert!(live(RuleId::Uas2xxRetransmittedUntilAck).check_positioned(&evs).is_empty());
 }
 
+/// RFC 3261 §17.1.2.2 at the UAC's own lane: a BYE its transaction layer
+/// re-sent below the recording T1 after the 200 reached it is charged there,
+/// and gates; one re-sent inside T1 may have crossed the final.
+#[test]
+fn a_request_re_sent_below_the_recording_after_its_final_is_charged_at_its_sender() {
+    let row = live(RuleId::RequestCopyAfterFinal);
+    assert!(!row.force_advisory(), "a copy after the final gates");
+    let bye = || req("BYE", "z9hG4bK-b", 2, Some("bt"));
+    let evs = vec![
+        sent(SUT, bye(), ALICE, 0),
+        recv(SUT, resp(200, 2, "BYE", "bt", "z9hG4bK-b"), ALICE, 100),
+        re_emit(SUT, bye(), ALICE, 600),
+    ];
+    let out = row.check_positioned(&evs);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!((out[0].0.as_str(), out[0].3.as_deref()), (SUT, Some(SUT)));
+    assert!(out[0].1.contains("§17.1.2.2") && out[0].1.contains("500 ms"), "{}", out[0].1);
+    assert_eq!(out[0].2, None, "a copy below the recording holds no wire position");
+
+    let crossing = vec![
+        sent(SUT, bye(), ALICE, 0),
+        recv(SUT, resp(200, 2, "BYE", "bt", "z9hG4bK-b"), ALICE, 100),
+        re_emit(SUT, bye(), ALICE, 599),
+    ];
+    assert!(row.check_positioned(&crossing).is_empty());
+}
+
+/// No taker fallback: the UAS's lane cannot order the copy's departure after
+/// the final's arrival, so an unrecorded UAC is not judged there.
+#[test]
+fn an_unrecorded_uac_copying_its_request_is_not_judged_at_the_uas() {
+    let bye = || req("BYE", "z9hG4bK-b", 2, Some("bt"));
+    let evs = vec![
+        recv(SUT, bye(), ALICE, 0),
+        sent(SUT, resp(200, 2, "BYE", "bt", "z9hG4bK-b"), ALICE, 1),
+        recv(SUT, bye(), ALICE, 2000),
+    ];
+    assert!(live(RuleId::RequestCopyAfterFinal).check_positioned(&evs).is_empty());
+}
+
 /// No taker fallback: the caller's lane times the copies at arrival, so an
 /// unrecorded UAS is not judged there.
 #[test]

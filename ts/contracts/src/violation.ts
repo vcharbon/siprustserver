@@ -107,6 +107,7 @@ export const RFC_RULES = [
   "relayed-session-plan-agrees",
   "reliable-1xx-headers",
   "reliable-needs-client-opt-in",
+  "request-copy-after-final",
   "require-reliable-1xx-on-require",
   "response-correlation",
   "response-cseq-matches-transaction",

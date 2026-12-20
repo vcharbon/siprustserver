@@ -32,9 +32,10 @@ use super::branch::BranchReading;
 use super::sides::Sides;
 use super::Obligation;
 
-mod keys;
+pub(crate) mod keys;
 mod late;
 mod relayed_answer;
+pub(crate) mod uac;
 use keys::TxnKey;
 pub use late::NoCancelAfterFinal;
 

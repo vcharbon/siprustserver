@@ -1,14 +1,15 @@
 //! The audit waivers an endpoint's own deviations need, derived from what its
 //! spec declares: each stray it sends during the call or once its dialog
-//! ended, its INVITE re-attempted on its Call-ID, its broken `o=` continuity
-//! and its establishing ACK withheld, no other. Each waiver names the endpoint's agent, the party the
+//! ended, its INVITE re-attempted on its Call-ID, its answered INVITE copied
+//! late, its broken `o=` continuity and its establishing ACK withheld, no
+//! other. Each waiver names the endpoint's agent, the party the
 //! audit charges, never its role; a deviation the call may end before sending
 //! is waived conditionally.
 
 use rfc_rules::RuleId;
 use sip_message::DelayedAutomatic;
 
-use super::{ActorCall, ActorSpec, GoalStep, Reattempt, Stray};
+use super::{ActorCall, ActorSpec, GoalStep, LateCopy, Reattempt, Stray};
 use crate::WaiverScope;
 
 impl ActorSpec {
@@ -28,6 +29,11 @@ impl ActorSpec {
             for rule in Reattempt::BROKEN_RULES {
                 out.push(waiver(*rule, &why, &party).on_method("INVITE").conditional());
             }
+        }
+        if self.side_acts.late_copy == Some(LateCopy::Invite) {
+            let why = format!("{party} copies its answered INVITE late (RFC 6026 §7.2)");
+            let copy = waiver(RuleId::RequestCopyAfterFinal, &why, &party);
+            out.push(copy.on_method("INVITE").conditional());
         }
         if self.media.origin_break().is_some() {
             let why = format!("{party} breaks its own o= continuity (RFC 3264 §8)");

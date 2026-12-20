@@ -31,3 +31,30 @@ pub struct TwoXxRungMissed {
     /// When the ACK or BYE that ended the ladder came, where one did.
     pub ended_ts_us: Option<u64>,
 }
+
+/// A copy of a request its UAC sent after it had processed a final to that
+/// request (RFC 3261 §17.1.1.2, §17.1.2.2; RFC 6026 §7.2).
+///
+/// Untagged and unambiguous both ways: it is the only payload carrying
+/// `request_copy_msg`, and every key it carries is its own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RequestCopiedAfterFinal {
+    /// Index into the view's `msgs` of the copy.
+    pub request_copy_msg: usize,
+    pub request_copy_hop: usize,
+    pub request_copy_ts_us: u64,
+    /// The request's method and when its first copy left.
+    pub copied_method: String,
+    pub copied_first_ts_us: u64,
+    /// The final the UAC took for the request.
+    pub taken_final_msg: usize,
+    pub taken_final_ts_us: u64,
+    pub taken_final_status: u16,
+    /// What shows the UAC had processed the final before the copy left: its
+    /// ACK of an INVITE's final, a later request of its own, or T1 elapsed.
+    pub processed_by: String,
+    /// The ACK or later request that shows it, where one does.
+    pub processed_msg: Option<usize>,
+    /// How long after the final reached the UAC the copy left.
+    pub copied_since_final_us: u64,
+}

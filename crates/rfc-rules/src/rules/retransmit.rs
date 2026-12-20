@@ -91,8 +91,10 @@ use crate::wire::{Kind, Msg, WireView};
 
 use super::Obligation;
 
+mod after_final;
 mod divergence;
 mod ladder;
+pub use after_final::RequestCopyAfterFinal;
 use divergence::Divergence;
 pub use ladder::Uas2xxRetransmittedUntilAck;
 
@@ -103,6 +105,9 @@ crate::registry::rules! {
     /// RFC 3261 §13.3.1.4: a UAS re-sends its 2xx to an INVITE at T1 doubling to T2 until the ACK,
     /// a BYE on the dialog, or 64·T1. Charges the UAS.
     Uas2xxRetransmittedUntilAck = "uas-2xx-retransmitted-until-ack";
+    /// RFC 3261 §17.1.1.2, §17.1.2.2, RFC 6026 §7.2: a UAC sends no copy of a request once it
+    /// has processed a final to it. Charges the UAC.
+    RequestCopyAfterFinal = "request-copy-after-final";
 }
 
 /// 64·T1, RFC 3261 §17: the envelope inside which a copy is a rung of the same

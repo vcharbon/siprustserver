@@ -1184,6 +1184,8 @@ pub enum Evidence {
     /// The 2xx a UAS stopped re-sending before an ACK or a BYE ended its
     /// ladder.
     TwoXxRungMissed(TwoXxRungMissed),
+    /// A request copy its UAC sent after it had processed the request's final.
+    RequestCopiedAfterFinal(RequestCopiedAfterFinal),
 }
 
 mod ack;
@@ -1213,7 +1215,7 @@ pub use offer_answer::{
 };
 pub use prack::{PrackAfterFailure, Unacked};
 pub use remote_target::RemoteTargetDiverged;
-pub use retransmit::TwoXxRungMissed;
+pub use retransmit::{RequestCopiedAfterFinal, TwoXxRungMissed};
 pub use streams::{RelayedPlan, StreamsRevived};
 pub use subscription::{NotifyAfterEnd, NotifyUnsubscribed, UnnotifiedSubscription};
 pub use unknown_dialog::UnknownDialogRequest;

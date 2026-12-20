@@ -1,15 +1,12 @@
 //! RFC 3261 §9.1 — a CANCEL after its INVITE client transaction completed,
 //! read as the UAC drove the transaction.
 
-use std::collections::BTreeMap;
-
 use crate::verdict::{Decision, Evidence, Finding, LateCancel, RuleId};
-use crate::wire::{Kind, Msg, WireView};
+use crate::wire::WireView;
 
-use super::super::branch::BranchName;
-use super::super::sides::Sides;
 use super::super::Obligation;
 use super::keys::UacKey;
+use super::uac::{Emitted, UacReading};
 
 /// **RFC 3261 §9.1 — no CANCEL once the final has landed.**
 ///
@@ -60,7 +57,7 @@ impl Obligation for NoCancelAfterFinal {
                     anchor: cancel.msg,
                     decision,
                 };
-                out.push(finding(match completed(&seen, key, txn, invite, cancel) {
+                out.push(finding(match completed(&seen, key, invite, cancel) {
                     None => Decision::Compliant,
                     Some(evidence) => Decision::Violated(evidence),
                 }));
@@ -78,28 +75,10 @@ impl Obligation for NoCancelAfterFinal {
 fn completed(
     seen: &UacReading<'_>,
     key: &UacKey<'_>,
-    txn: &UacTxn<'_>,
     invite: &Emitted<'_>,
     cancel: &Emitted<'_>,
 ) -> Option<Evidence> {
-    let fin = txn.finals.iter().find(|f| f.msg > invite.msg && f.msg < cancel.msg)?;
-    let in_window = |a: &&Emitted<'_>| a.msg > fin.msg && a.msg < cancel.msg;
-    let ack = if (200..300).contains(&fin.status) {
-        let dialog = AckDialog {
-            emitter: key.emitter,
-            call_id: key.call_id,
-            cseq: fin.cseq,
-            to_tag: fin.to_tag,
-        };
-        seen.acks_2xx
-            .get(&dialog)?
-            .iter()
-            .filter(|sent| !seen.sent_invite_on(key.emitter, key.call_id, sent.branch))
-            .map(|sent| &sent.ack)
-            .find(in_window)?
-    } else {
-        txn.acks.iter().find(in_window)?
-    };
+    let (fin, ack) = seen.acked_final(key, invite.msg, cancel.msg)?;
     Some(Evidence::LateCancel(LateCancel {
         cancel_msg: cancel.msg,
         cancel_hop: cancel.hop,
@@ -116,123 +95,4 @@ fn completed(
         ack_ts_us: ack.ts_us,
         since_final_us: cancel.ts_us.saturating_sub(fin.ts_us),
     }))
-}
-
-/// What one endpoint did on one branch as UAC, in view order: the INVITEs it
-/// sent, the finals it took, and the ACKs and CANCELs it sent there.
-#[derive(Debug, Default)]
-struct UacTxn<'a> {
-    invites: Vec<Emitted<'a>>,
-    finals: Vec<Final<'a>>,
-    acks: Vec<Emitted<'a>>,
-    cancels: Vec<Emitted<'a>>,
-}
-
-/// One request an endpoint sent on the transaction, and where it went.
-#[derive(Debug, Clone, Copy)]
-struct Emitted<'a> {
-    msg: usize,
-    hop: usize,
-    ts_us: u64,
-    taker: &'a str,
-}
-
-/// The first final an endpoint took for its own INVITE.
-#[derive(Debug)]
-struct Final<'a> {
-    msg: usize,
-    hop: usize,
-    ts_us: u64,
-    status: u16,
-    /// The CSeq number and To tag a 2xx's ACK carries (§13.2.2.4).
-    cseq: u32,
-    to_tag: &'a str,
-}
-
-/// What one view's messages say about the transactions each endpoint drove as
-/// UAC. Repeats are skipped: retransmitting until answered is required
-/// behaviour, never a second act. A request's act is read off its request
-/// line, never its CSeq method, which a CANCEL may mis-spell
-/// (`cancel-cseq-method`).
-#[derive(Debug, Default)]
-struct UacReading<'a> {
-    txns: BTreeMap<UacKey<'a>, UacTxn<'a>>,
-    /// (emitter, call, CSeq number, To tag) → every ACK the emitter sent in that
-    /// dialog, with its branch, in view order: a 2xx's ACK rides a branch of
-    /// its own, so the dialog is what ties it to the final.
-    acks_2xx: BTreeMap<AckDialog<'a>, Vec<SentAck<'a>>>,
-}
-
-/// The dialog a 2xx's ACK names (§13.2.2.4): its sender, the call, the
-/// INVITE's CSeq number and the 2xx's To tag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct AckDialog<'a> {
-    emitter: &'a str,
-    call_id: &'a str,
-    cseq: u32,
-    to_tag: &'a str,
-}
-
-/// An ACK an endpoint sent, and the top-Via branch it rode.
-#[derive(Debug)]
-struct SentAck<'a> {
-    ack: Emitted<'a>,
-    branch: &'a str,
-}
-
-impl<'a> UacReading<'a> {
-    fn sent_invite_on(&self, emitter: &str, call_id: &str, branch: &str) -> bool {
-        self.txns
-            .get(&UacKey { emitter, call_id, branch: BranchName(branch) })
-            .is_some_and(|txn| !txn.invites.is_empty())
-    }
-
-    fn of(msgs: &'a [Msg]) -> Self {
-        let sides = Sides::of(msgs);
-        let mut seen = UacReading::default();
-        for (mi, msg) in msgs.iter().enumerate() {
-            seen.absorb(&sides, mi, msg);
-        }
-        seen
-    }
-
-    fn absorb(&mut self, sides: &Sides<'a>, mi: usize, msg: &'a Msg) {
-        if msg.repeat {
-            return;
-        }
-        let Some(branch) = msg.via_branch.as_deref().filter(|b| !b.is_empty()) else { return };
-        if let Some(status) = msg.status() {
-            if status < 200 || !msg.cseq_method.eq_ignore_ascii_case("INVITE") {
-                return;
-            }
-            self.txns.entry(UacKey::taken_by(sides, msg, branch)).or_default().finals.push(Final {
-                msg: mi,
-                hop: msg.hop,
-                ts_us: msg.at_us,
-                status,
-                cseq: msg.cseq,
-                to_tag: msg.to_tag.as_deref().unwrap_or_default(),
-            });
-            return;
-        }
-        let Kind::Request { method } = &msg.kind else { return };
-        let emitted = Emitted { msg: mi, hop: msg.hop, ts_us: msg.at_us, taker: msg.dst.as_str() };
-        let method = method.to_ascii_uppercase();
-        if method == "ACK" {
-            let dialog = AckDialog {
-                emitter: msg.src.as_str(),
-                call_id: msg.call_id.as_str(),
-                cseq: msg.cseq,
-                to_tag: msg.to_tag.as_deref().unwrap_or_default(),
-            };
-            self.acks_2xx.entry(dialog).or_default().push(SentAck { ack: emitted, branch });
-        }
-        let txn = self.txns.entry(UacKey::sent_by(msg, branch)).or_default();
-        match method.as_str() {
-            "INVITE" => txn.invites.push(emitted),
-            "ACK" => txn.acks.push(emitted),
-            "CANCEL" => txn.cancels.push(emitted),
-            _ => {}
-        }
-    }
 }

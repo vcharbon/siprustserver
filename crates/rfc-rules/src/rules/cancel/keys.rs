@@ -43,11 +43,11 @@ impl<'a> TxnKey<'a> {
 /// top-Via branch that names it, and which endpoint is its UAC side. The mirror
 /// of [`TxnKey`], which names the same transaction by its UAS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct UacKey<'a> {
+pub(crate) struct UacKey<'a> {
     /// The endpoint judged: the UAC that SENT the INVITE and its CANCEL.
-    pub(super) emitter: &'a str,
-    pub(super) call_id: &'a str,
-    pub(super) branch: BranchName<'a>,
+    pub(crate) emitter: &'a str,
+    pub(crate) call_id: &'a str,
+    pub(crate) branch: BranchName<'a>,
 }
 
 impl<'a> UacKey<'a> {
