@@ -7,9 +7,7 @@ use call::{CdrEventType, Direction, LegState, TransferPhase};
 use sip_message::Method;
 
 use super::{state, Phase, TRANSFER_MACHINE};
-use crate::rules::refer_transfer::notify::{
-    notify, SUB_STATE_TERMINATED_NORESOURCE, SUB_STATE_TERMINATED_TIMEOUT,
-};
+use crate::rules::refer_transfer::notify::{notify, SUB_STATE_TERMINATED_NORESOURCE};
 use crate::rules::refer_transfer::ok;
 use crate::rules::Terminal;
 use b2bua_sdk::model::{Effect, Match, RuleAction, RuleContext, RuleDefinition, TimerDelay};
@@ -174,7 +172,7 @@ pub(super) fn c_no_answer() -> RuleDefinition {
         active: [ Phase::CRinging ],
         transitions: [ Phase::CRinging => Terminal ],
         effects: [
-            Effect::Originate { method: Method::Notify, label: "NOTIFY terminated;timeout → referrer" },
+            Effect::Originate { method: Method::Notify, label: "NOTIFY terminated;noresource → referrer" },
             Effect::Originate { method: Method::Bye, label: "BYE → C (no answer)" },
             Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
             Effect::GuardTimer { timer: call::TimerType::ReferOverallSafety, scope: call::TimerScopeKind::Call, label: "cancel overall" },
@@ -190,7 +188,7 @@ pub(super) fn c_no_answer() -> RuleDefinition {
             let st = state(ctx)?.clone();
             let c_leg_id = st.c_leg_id.clone()?;
             let mut actions = Vec::new();
-            actions.push(notify(&st, SUB_STATE_TERMINATED_TIMEOUT, 408, "Request Timeout"));
+            actions.push(notify(&st, SUB_STATE_TERMINATED_NORESOURCE, 408, "Request Timeout"));
             actions.extend([
                 RuleAction::AddCdrEvent {
                     event_type: CdrEventType::Timeout,

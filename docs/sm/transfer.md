@@ -35,7 +35,7 @@ stateDiagram-v2
     CRinging --> CRinging : REFER (B) ⇒ 491 → B (second REFER pending)
     CRinging --> CRinging : timer ReferOverallSafety ⇒ cancel subscription-expiry · cancel both re-INVITE watchdogs · terminate (overall-safety watchdog rollback)
     CRinging --> [*] : INVITE (B) [leg Trying/Early] [guard] ⇒ NOTIFY terminated (C failed) → referrer · BYE → C (terminate failed leg) · cancel subscription-expiry · cancel overall
-    CRinging --> [*] : timer NoAnswer [guard] ⇒ NOTIFY terminated,timeout → referrer · BYE → C (no answer) · cancel subscription-expiry · cancel overall
+    CRinging --> [*] : timer NoAnswer [guard] ⇒ NOTIFY terminated,noresource → referrer · BYE → C (no answer) · cancel subscription-expiry · cancel overall
     ReferAuthorizing --> CRinging : refer-http-result/allow ⇒ INVITE → C (transfer target) · NOTIFY terminated → referrer (unreadable target) · cancel subscription-expiry · cancel overall-safety
     ReferAuthorizing --> ReferAuthorizing : REFER (B) ⇒ 491 → B (second REFER pending)
     ReferAuthorizing --> ReferAuthorizing : timer ReferOverallSafety ⇒ cancel subscription-expiry · cancel both re-INVITE watchdogs · terminate (overall-safety watchdog rollback)

@@ -1,5 +1,9 @@
 //! ReferAuthorizing phase: resolution of the `/call/refer` consult — denial,
 //! authorization (dial C on held SDP), and the consult-hung timeout.
+//!
+//! The consult-hung timeout fires on the subscription's own expiry, so its
+//! final NOTIFY states `reason=timeout` (RFC 6665 §4.1.3), not RFC 3515
+//! §2.4.7's `noresource`.
 
 use b2bua_sdk::lifecycle::{AttemptOpening, RouteAnswer};
 use b2bua_sdk::sm_rule;
