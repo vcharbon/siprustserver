@@ -618,6 +618,34 @@ fn timer_is_understood_on_a_session_request_only() {
     assert_eq!(refusal(&request_verdict(&call, "a", &info)).as_deref(), Some("timer"));
 }
 
+/// `req` stating `lines`, each a header name and its value.
+fn stating(req: SipRequest, lines: &[(&str, &str)]) -> SipRequest {
+    let mut thawed = req.thaw();
+    for (name, value) in lines {
+        thawed = thawed.push_raw(HeaderName::from(*name), *value);
+    }
+    thawed.freeze().expect("a request with more headers is complete")
+}
+
+/// A session refresh supporting the timer below its floor draws 422 stating
+/// the floor (RFC 4028 §8.1); one without `timer`, and a request that
+/// refreshes no session, pass.
+#[test]
+fn a_sub_floor_refresh_with_timer_draws_422_stating_the_floor() {
+    let call = call_with_caller_dialog(true);
+    let low = [("Supported", "timer"), ("Session-Expires", "60"), ("Min-SE", "120")];
+    for method in [Method::Update, Method::Invite] {
+        let req = stating(caller_request(method.clone(), 2), &low);
+        assert_eq!(request_verdict(&call, "a", &req), Verdict::IntervalTooSmall(120), "{method}");
+        let plain = stating(caller_request(method.clone(), 2), &[("Session-Expires", "60")]);
+        assert!(matches!(request_verdict(&call, "a", &plain), Verdict::Pass(_)), "{method}");
+    }
+    let info = stating(caller_request(Method::Info, 2), &low);
+    assert!(matches!(request_verdict(&call, "a", &info), Verdict::Pass(_)));
+    assert_eq!(Verdict::IntervalTooSmall(90).status(), Some(422));
+    assert_eq!(Verdict::IntervalTooSmall(90).in_order(), None, "a refusal sets no CSeq");
+}
+
 /// A re-INVITE requiring `100rel` draws 420 naming it (RFC 3262 §3): the stack
 /// relays the peer's provisionals to it as they come.
 #[test]

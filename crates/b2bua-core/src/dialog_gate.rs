@@ -31,7 +31,10 @@
 //! [`Verdict::BadExtension`]), whatever its CSeq; a REFER stating zero or
 //! several Refer-To values draws 400 (RFC 3515 §2.4.2,
 //! [`Verdict::BadRequest`]), and is relayed nowhere. Then a request of such a
-//! method below its dialog's last CSeq draws 500 (§12.2.2). A refusal changes
+//! method below its dialog's last CSeq draws 500 (§12.2.2). A re-INVITE or
+//! UPDATE its dialog passes that supports the session timer and asks an
+//! interval below its floor draws 422 stating it (RFC 4028 §8.1,
+//! [`Verdict::IntervalTooSmall`]). A refusal changes
 //! no state (§8.2): nothing reaches the rules or the peer, and the dialog, its
 //! last CSeq and its session stay as they were. A request of such a method
 //! the gate passes, or answers 200 or 487, sets that last CSeq
@@ -62,7 +65,7 @@
 use b2bua_sdk::event::CallEvent;
 use call::helpers::{response_origin, Resolved, ResponseFacts, ResponseOrigin};
 use call::{Call, Dialog, DialogEnd, DialogState, DialogUsage};
-use sip_message::generators::InDialogMethod;
+use sip_message::generators::{self, InDialogMethod};
 use sip_message::header::{SubscriptionState, Unsupported};
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
 
@@ -93,6 +96,10 @@ pub enum Verdict {
     /// A REFER stating zero or several Refer-To values: 400 (RFC 3515
     /// §2.4.2). It changes no state of its dialog (§8.2).
     BadRequest,
+    /// A session refresh that supports the timer and asks an interval below
+    /// this floor: 422 stating it in `Min-SE` (RFC 4028 §8.1). It changes no
+    /// state of its dialog (§8.2).
+    IntervalTooSmall(u32),
     /// An ACK naming no dialog that takes it: dropped unanswered (§17.1.1.3).
     Drop,
     /// An ACK of an INVITE the record holds no final sent for, on a call no
@@ -122,6 +129,7 @@ impl Verdict {
             Verdict::Terminated(_) => Some(487),
             Verdict::BadExtension(_) => Some(420),
             Verdict::BadRequest => Some(400),
+            Verdict::IntervalTooSmall(_) => Some(422),
             Verdict::Pass(_)
             | Verdict::Drop
             | Verdict::UnexplainedAck
@@ -141,6 +149,7 @@ impl Verdict {
             | Verdict::OutOfOrder
             | Verdict::BadExtension(_)
             | Verdict::BadRequest
+            | Verdict::IntervalTooSmall(_)
             | Verdict::Drop
             | Verdict::UnexplainedAck
             | Verdict::Stray
@@ -188,7 +197,9 @@ pub fn request_verdict(call: &Call, leg_id: &str, req: &SipRequest) -> Verdict {
         .dialogs
         .of_request(Some(to), req.from().tag())
         .filter(|d| dialled || d.shown || d.was_established());
-    let taken: fn(Resolved) -> Verdict = match admission(dialog, method) {
+    let admitted = admission(dialog, method);
+    let passes = matches!(admitted, Admission::Pass);
+    let taken: fn(Resolved) -> Verdict = match admitted {
         Admission::Pass if dialled && names_losing_fork(dialog, method) => {
             return Verdict::NoDialog
         }
@@ -218,6 +229,9 @@ pub fn request_verdict(call: &Call, leg_id: &str, req: &SipRequest) -> Verdict {
     if carried_in_dialog(method) && dialog.peer_cseq.is_some_and(|last| cseq < last) {
         return Verdict::OutOfOrder;
     }
+    if let Some(floor) = interval_too_small(req).filter(|_| passes) {
+        return Verdict::IntervalTooSmall(floor);
+    }
     let acked_refusal =
         *method == Method::Ack && dialog.refused_invite.is_some_and(|r| r.cseq == cseq);
     let reports_subscribed = *method == Method::Notify && reports_subscribed(Some(dialog), req);
@@ -240,6 +254,16 @@ fn bad_extension(req: &SipRequest) -> Option<Unsupported> {
         return None;
     }
     sip_message::option_tags::not_understood(req)
+}
+
+/// The floor a session refresh (a re-INVITE or an UPDATE) that supports the
+/// timer asks an interval below (RFC 4028 §8.1,
+/// [`sip_message::generators::interval_too_small`]).
+fn interval_too_small(req: &SipRequest) -> Option<u32> {
+    if !matches!(req.method(), Method::Invite | Method::Update) {
+        return None;
+    }
+    generators::interval_too_small(req.headers())
 }
 
 /// What the gate makes of a request with no To-tag, which names no dialog

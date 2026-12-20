@@ -4,7 +4,8 @@
 //! nor enforces its expiry. It is transparent to the timer instead, by
 //! relaying both the headers that negotiate it and the re-INVITE / UPDATE
 //! refreshes that keep it alive, so the two endpoints negotiate and refresh
-//! end to end as if nothing stood between them.
+//! end to end as if nothing stood between them. The floor under the
+//! interval is `session_timer_floor`'s.
 
 use std::sync::Arc;
 

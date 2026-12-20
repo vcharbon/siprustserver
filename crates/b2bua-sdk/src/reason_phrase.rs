@@ -1,5 +1,5 @@
 //! The reason phrase a final the stack sends wears when whoever decided it
-//! states none: the RFC 3261 §21 phrase of its code; a code §21 does not name
+//! states none: the RFC 3261 §21 phrase of its code (RFC 4028 §6 names 422); a code §21 does not name
 //! wears the phrase of its class's `x00`, the code a UA treats it as (§8.1.3.2).
 
 /// The RFC 3261 §21 phrase of `status`, else its class's `x00` phrase.
@@ -32,6 +32,7 @@ pub fn default_reason(status: u16) -> &'static str {
         416 => "Unsupported URI Scheme",
         420 => "Bad Extension",
         421 => "Extension Required",
+        422 => "Session Interval Too Small",
         423 => "Interval Too Brief",
         480 => "Temporarily Unavailable",
         481 => "Call/Transaction Does Not Exist",

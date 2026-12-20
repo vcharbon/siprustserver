@@ -318,7 +318,7 @@ Severity = operational risk if the behaviour is wrong.
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
 | SESSTIMER-1 | §7.2/9 | One leg supports ST, other doesn't | Bridge: originate refresh on supporting leg | high | ⛔ | non-goal: a session timer of our own |
-| SESSTIMER-2 | §4/10 | Session-Expires below Min-SE | 422 + Min-SE | high | ⛔ | non-goal: a session timer of our own |
+| SESSTIMER-2 | §5/8.1 | Session-Expires below Min-SE or 90 s | With `timer`: 422 + Min-SE, the callee not dialled, a refresh not relayed; without: relayed raised to the floor | high | ✅ | b2bua-harness `session_timer_floor`; rfc-audit `session-expires-at-least-min-se` |
 | SESSTIMER-3 | §6 | B-leg returns 422 | Transparent: the 422 and its Min-SE reach A, which retries | high | ✅ | `session_timer_transparency::a_refused_interval_reaches_the_caller_with_the_callee_floor` |
 | SESSTIMER-4 | §7.4 | refresher=uac/uas assignment | Track refresher duty per leg | high | ⛔ | non-goal: a session timer of our own |
 | SESSTIMER-5 | §10 | Missed refresh | Teardown timer → BYE both legs | high | ⛔ | non-goal: a session timer of our own |
@@ -329,7 +329,10 @@ Severity = operational risk if the behaviour is wrong.
 > Note: the B2BUA relays `Session-Expires`, `Min-SE`, the `timer` tag of a
 > session request's `Require`, and the re-INVITE / UPDATE refreshes, so two
 > endpoints that both support the timer negotiate and refresh it end to end
-> (`session_timer_transparency`). Running a timer of its own stays a
+> (`session_timer_transparency`). It holds the 90 s floor of §5 as a proxy
+> does (§8.1): a session request supporting the timer below its floor draws
+> 422 stating it, one that does not support it is relayed raised to the floor
+> (`session_timer_floor`). Running a timer of its own stays a
 > **deliberate non-goal for now** (see Deliberate non-goals section): where one
 > endpoint does not support it, nobody refreshes. A leg whose answers never
 > reach the caller (a media leg, a leg dialled after the caller's INVITE
@@ -375,4 +378,4 @@ reconsidered.
 |------|-----|-------------------|----------|
 | **Attended transfer / Replaces** | 3515 + 3891 | REFER carrying `Replaces=` is rejected **501**; no dialog-replacement flow | Not supported on purpose. Blind transfer only. |
 | **Auth challenge / relay** | 3261 §22 | No challenge of its own, no Digest challenge-response, no credentialed B-leg retry. A peer's `WWW-Authenticate` / `Proxy-Authenticate` is never relayed; its in-dialog 401/407 reaches the requester as 403 (AUTH-5) | Not supported on purpose for now. |
-| **Session timers (Session-Expires / Min-SE)** | 4028 | Transparent: the negotiation and the refreshes are relayed end to end; no timer of our own, no 422 of our own, no refresh of our own. Liveness handled by the B2BUA's own OPTIONS keepalive | Own timer out of scope for now; keepalive is the liveness mechanism. Revisit if a strict-ST peer facing a non-ST peer is required. |
+| **Session timers (Session-Expires / Min-SE)** | 4028 | Transparent: the negotiation and the refreshes are relayed end to end, held to the 90 s floor (422 or a raise, as a proxy, §8.1); no timer of our own, no refresh of our own. Liveness handled by the B2BUA's own OPTIONS keepalive | Own timer out of scope for now; keepalive is the liveness mechanism. Revisit if a strict-ST peer facing a non-ST peer is required. |

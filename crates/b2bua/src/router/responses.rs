@@ -74,6 +74,17 @@ pub(super) fn build_420(
     generate_response(req, 420, "Bad Extension", &opts)
 }
 
+/// `422 Session Interval Too Small` to `req`, a session refresh supporting
+/// the timer that asks an interval below `floor`: its `Min-SE` states that
+/// floor (RFC 4028 §6, §8.1). `req`'s To is tagged, and echoed as it came.
+pub(super) fn build_422(req: &SipRequest, floor: u32) -> Result<SipResponse, GenerateError> {
+    let opts = GenerateResponseOpts {
+        extra_headers: vec![hdr(HeaderName::MinSe.as_wire_str(), floor.to_string())],
+        ..Default::default()
+    };
+    generate_response(req, 422, "Session Interval Too Small", &opts)
+}
+
 /// `481 Call/Transaction Does Not Exist` to `req`: an in-dialog request naming
 /// no dialog this node holds (RFC 3261 §12.2.2), or a CANCEL matching no INVITE
 /// transaction here (§9.2). `to_tag` is the tag this node's final to the

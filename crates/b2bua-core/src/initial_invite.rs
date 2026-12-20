@@ -13,7 +13,7 @@ use call::{
 };
 use sip_ids::TurnIds;
 use sip_message::emergency::is_emergency_request;
-use sip_message::generators::CapabilitySet;
+use sip_message::generators::{self, CapabilitySet};
 use sip_message::header::{HeaderName, HeaderValue, Minted, Unsupported};
 use sip_message::write_check::WriteRefusal;
 use sip_message::{SipHeader, SipMessage, SipRequest, SipStr};
@@ -335,6 +335,10 @@ pub enum OnSight {
     /// It requires option tags this stack does not understand: 420 naming
     /// them ([`refuse_extension`]).
     BadExtension(Unsupported),
+    /// It supports the session timer and asks an interval below the floor
+    /// it states, or below 90 seconds: 422 stating that floor in `Min-SE`
+    /// (RFC 4028 §8.1, [`refuse_interval`]).
+    IntervalTooSmall(u32),
 }
 
 impl OnSight {
@@ -344,7 +348,10 @@ impl OnSight {
         if call.a_leg_invite.from_tag.is_empty() {
             return Some(Self::NoFromTag);
         }
-        sip_message::option_tags::not_understood(a_invite).map(Self::BadExtension)
+        if let Some(unsupported) = sip_message::option_tags::not_understood(a_invite) {
+            return Some(Self::BadExtension(unsupported));
+        }
+        generators::interval_too_small(a_invite.headers()).map(Self::IntervalTooSmall)
     }
 
     /// `call` refused for this reason. Nobody is dialled; the call is born and
@@ -365,6 +372,9 @@ impl OnSight {
             }
             Self::BadExtension(unsupported) => {
                 refuse_extension(call, a_invite, &unsupported, advertisement, now_ms)
+            }
+            Self::IntervalTooSmall(floor) => {
+                refuse_interval(call, a_invite, floor, advertisement, now_ms)
             }
         }
     }
@@ -397,6 +407,23 @@ pub fn refuse_extension(
         [(name, HeaderUpdate::line(unsupported.to_wire()))].into_iter().collect();
     let cause = TerminationCause::Admission;
     reject_call(call, a_invite, 420, None, Some(&stated), &[], advertisement, now_ms, cause)
+}
+
+/// `call` refused 422 Session Interval Too Small, its `Min-SE` stating
+/// `floor`, the smallest interval the caller's INVITE `a_invite` may ask
+/// (RFC 4028 §6, §8.1); the call ends with cause `Admission`.
+pub fn refuse_interval(
+    call: Call,
+    a_invite: &SipRequest,
+    floor: u32,
+    advertisement: &CapabilitySet,
+    now_ms: i64,
+) -> HandlerResult {
+    let name = HeaderName::MinSe.as_wire_str().to_string();
+    let stated: SipHeaderUpdates =
+        [(name, HeaderUpdate::line(floor.to_string()))].into_iter().collect();
+    let cause = TerminationCause::Admission;
+    reject_call(call, a_invite, 422, None, Some(&stated), &[], advertisement, now_ms, cause)
 }
 
 /// The headers a rejecting final carries: what the decision stated, the

@@ -2,8 +2,9 @@
 //! ([`b2bua_core::dialog_gate`]); here a refused request is answered — 481,
 //! 500, 200 (an OPTIONS stating what this stack supports, §11.2), 487, 420
 //! (an option tag required that this stack does not understand, §8.2.2.3) or
-//! 400 (a REFER without exactly one Refer-To value, RFC 3515 §2.4.2),
-//! each under the call's stated headers — and whether another owner served
+//! 400 (a REFER without exactly one Refer-To value, RFC 3515 §2.4.2) or 422
+//! (a session interval below its floor, RFC 4028 §8.1), each under the call's
+//! stated headers — and whether another owner served
 //! the call is read off this node's topology for the ACK the verdict asks it
 //! of. An ACK that proves nothing on a call no other owner served is counted,
 //! and so is a 2xx to an INVITE whose round ended; a 1xx to a leg's dialling
@@ -16,7 +17,8 @@ use sip_message::{Method, SipMessage, SipResponse};
 
 use super::resolve::Resolution;
 use super::responses::{
-    build_200, build_200_advertising, build_400, build_420, build_481, build_487, build_bare_500,
+    build_200, build_200_advertising, build_400, build_420, build_422, build_481, build_487,
+    build_bare_500,
 };
 use super::RouterCtx;
 use b2bua_core::dialog_gate::{verdict, Verdict};
@@ -79,6 +81,7 @@ pub(super) fn admit(
         Verdict::Terminated(_) => build_487(req),
         Verdict::BadExtension(unsupported) => build_420(req, &unsupported, None),
         Verdict::BadRequest => build_400(req),
+        Verdict::IntervalTooSmall(floor) => build_422(req, floor),
         Verdict::OutOfOrder => build_bare_500(req),
         Verdict::NoDialog
         | Verdict::Pass(_)

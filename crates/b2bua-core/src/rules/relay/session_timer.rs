@@ -1,7 +1,8 @@
 //! Whether a request this stack mints toward a leg carries the session-timer
 //! negotiation of the request it copies (RFC 4028). The stack runs no timer
 //! of its own: it is transparent to the endpoints' timer, and so only a leg
-//! whose answers reach the source's sender may carry that negotiation.
+//! whose answers reach the source's sender may carry that negotiation, and
+//! it carries it at or above the 90-second floor (RFC 4028 §5, §8.1).
 
 use sip_message::generators;
 use sip_message::SipHeader as MsgHeader;
@@ -20,6 +21,9 @@ pub(crate) const TIMER: &str = "timer";
 /// Otherwise `leg_offers` states whether the leg's own `Supported` names
 /// `timer`; a leg that lost the tag the source offered loses the interval,
 /// floor and demand with it (RFC 4028 §7.1: a UAC using the timer lists it).
+/// A negotiation the request carries on states no interval and no `Min-SE`
+/// below 90 seconds, nor an interval below its `Min-SE` (RFC 4028 §8.1): a
+/// source naming `timer` below its floor is refused 422 before it is copied.
 pub(crate) fn settle_session_timer(
     minted: &mut Vec<MsgHeader>,
     source: &[MsgHeader],
@@ -31,5 +35,7 @@ pub(crate) fn settle_session_timer(
         generators::withdraw_session_timer(minted);
     } else if !leg_offers && generators::offers_session_timer(source) {
         generators::withdraw_session_timer(minted);
+    } else {
+        generators::raise_to_interval_floor(minted);
     }
 }
