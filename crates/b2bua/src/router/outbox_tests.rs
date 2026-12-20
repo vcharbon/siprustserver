@@ -59,6 +59,17 @@ impl Bench {
         })
     }
 
+    /// Effects that take `busy` to run before they record `name`.
+    fn slow_effects(&self, name: &'static str, busy: Duration) -> Effects {
+        let sent = self.sent.clone();
+        Box::new(move |released| {
+            Box::pin(async move {
+                tokio::time::sleep(busy).await;
+                sent.lock().unwrap().push((name, released))
+            })
+        })
+    }
+
     async fn push(&self, call_ref: &str, wait: Option<HoldTarget>, name: &'static str) {
         self.outboxes.push(call_ref, wait, self.effects(name)).await;
     }
@@ -308,6 +319,130 @@ async fn a_released_calls_entries_are_counted_call_released() {
     b.push("c1", Some(wait), "bye").await;
     b.outboxes.release("c1", Released::CallReleased).await;
     assert_eq!(released(&b.metrics), only(Released::CallReleased, 2));
+}
+
+/// The waits observed for `PEER`: `(count, sum in seconds)`.
+fn round_trips(metrics: &B2buaMetrics) -> (u64, f64) {
+    metrics.repl_round_trips(PEER).map_or((0, 0.0), |h| (h.count, h.sum))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_held_entry_observes_its_wait_for_the_backups_report() {
+    let b = at(SyncLevel::Applied);
+    let wait = b.write("c1");
+    b.push("c1", Some(wait), "200").await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    b.apply(1);
+    settle().await;
+    assert_eq!(b.sent(), vec![("200", Released::Applied)]);
+    assert_eq!(round_trips(&b.metrics), (1, 0.03));
+    let text = b.metrics.prometheus_text();
+    assert!(text.contains("b2bua_repl_round_trip_seconds_bucket{peer=\"w2\",le=\"0.025\"} 0"));
+    assert!(text.contains("b2bua_repl_round_trip_seconds_bucket{peer=\"w2\",le=\"0.05\"} 1"));
+    assert_eq!(crate::metrics::catalogue::capacity::REPL_ROUND_TRIP.check(&text), Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entry_whose_write_was_applied_before_it_was_queued_observes_nothing() {
+    let b = at(SyncLevel::Applied);
+    let wait = b.write("c1");
+    b.apply(1);
+    b.push("c1", Some(wait), "200").await;
+    assert_eq!(b.sent(), vec![("200", Released::Applied)]);
+    assert_eq!(b.metrics.repl_round_trips(PEER), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_applied_entry_queued_behind_a_waiting_one_observes_nothing() {
+    let b = at(SyncLevel::Applied);
+    let first = b.write("c1");
+    b.push("c1", Some(first), "ack").await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let second = b.write("c1");
+    b.apply(2);
+    b.push("c1", Some(second), "bye").await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    settle().await;
+    assert_eq!(b.sent(), vec![("ack", Released::Applied), ("bye", Released::Applied)]);
+    assert_eq!(
+        round_trips(&b.metrics),
+        (1, 0.01),
+        "the ACK waited 10 ms; the BYE waited for no report"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entry_released_as_its_report_arrives_observes_nothing() {
+    let b = at(SyncLevel::Applied);
+    let wait = b.write("c1");
+    b.push("c1", Some(wait), "200").await;
+    settle().await;
+    b.apply(1);
+    b.outboxes.release("c1", Released::CallReleased).await;
+    settle().await;
+    assert_eq!(released(&b.metrics), only(Released::CallReleased, 1));
+    assert_eq!(b.metrics.repl_round_trips(PEER), None);
+}
+
+/// The second entry's write is applied while the first one's effects run
+/// for 150 ms: it reaches the head past its cap and records the cap.
+#[tokio::test(start_paused = true)]
+async fn an_entry_applied_behind_a_slow_one_never_records_past_the_cap() {
+    let b = at(SyncLevel::Applied);
+    let first = b.write("c1");
+    let busy = Duration::from_millis(150);
+    b.outboxes.push("c1", Some(first), b.slow_effects("ack", busy)).await;
+    let second = b.write("c1");
+    b.push("c1", Some(second), "bye").await;
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    b.apply(2);
+    tokio::time::sleep(busy + Duration::from_millis(10)).await;
+    settle().await;
+    assert_eq!(b.sent(), vec![("ack", Released::Applied), ("bye", Released::Applied)]);
+    let seen = b.metrics.repl_round_trips(PEER).expect("both observed");
+    let at_cap = seen.buckets.iter().find(|(le, _)| *le == CAP.as_secs_f64()).map(|(_, n)| *n);
+    assert_eq!(at_cap, Some(seen.count), "no observation past the cap: {seen:?}");
+    assert_eq!((seen.count, seen.sum), (2, 0.101), "the ACK's 1 ms, then the cap");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_entry_released_with_no_report_and_no_cap_observes_nothing() {
+    let Bench { log, outboxes, metrics, sent, serving } = at(SyncLevel::Applied);
+    let at = log.bump_put(PEER, "c1", Partition::Bak);
+    let lost = HoldTarget { peer: PEER.to_string(), partition: Partition::Bak, at };
+    let effects = |sent: &Sent| -> Effects {
+        let sent = sent.clone();
+        Box::new(move |released| {
+            Box::pin(async move { sent.lock().unwrap().push(("200", released)) })
+        })
+    };
+    outboxes.push("c1", Some(lost.clone()), effects(&sent)).await;
+    outboxes.push("c2", Some(lost), effects(&sent)).await;
+    outboxes.release("c2", Released::CallReleased).await;
+    drop(serving);
+    settle().await;
+    let reasons: Vec<Released> = sent.lock().unwrap().iter().map(|(_, r)| *r).collect();
+    assert_eq!(reasons, vec![Released::CallReleased, Released::BackupLost]);
+    assert_eq!(metrics.repl_round_trips(PEER), None);
+}
+
+/// The second entry reaches the head 150 ms after its enqueue, past its cap,
+/// while the first one's effects run: it records the cap, not its time in
+/// the queue.
+#[tokio::test(start_paused = true)]
+async fn an_entry_capped_behind_a_slow_one_records_the_cap() {
+    let b = at(SyncLevel::Applied);
+    let first = b.write("c1");
+    let never = b.write("c2");
+    let busy = Duration::from_millis(150);
+    b.outboxes.push("c1", Some(first), b.slow_effects("ack", busy)).await;
+    b.push("c1", Some(never), "bye").await;
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    b.apply(1);
+    tokio::time::sleep(busy + Duration::from_millis(10)).await;
+    settle().await;
+    assert_eq!(b.sent(), vec![("ack", Released::Applied), ("bye", Released::Capped)]);
+    assert_eq!(round_trips(&b.metrics), (2, 0.101), "the ACK's 1 ms, then the cap");
 }
 
 #[tokio::test(start_paused = true)]

@@ -152,5 +152,6 @@ async fn a_taken_over_calls_first_request_and_an_emergency_invite_pass_the_new_c
     let cdrs = w_b1.cdr_records().len() + w_b2.cdr_records().len();
     assert_eq!(cdrs, 4, "one CDR per established call, none for the refused INVITE");
     fh.assert_full_rfc_clean("new-call-queue-headroom");
+    fh.tear_down().await;
     drop(proxy);
 }

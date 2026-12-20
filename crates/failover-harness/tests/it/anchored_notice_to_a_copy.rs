@@ -60,6 +60,7 @@ async fn a_notice_to_a_node_holding_a_copy_is_dropped_and_the_call_lives_on_at_i
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(relay.sessions().await, 0, "the call's end releases its session");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     relay.close().await;
     drop(proxy);
 }

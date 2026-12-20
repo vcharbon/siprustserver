@@ -407,7 +407,7 @@ async fn partition_delivers_nothing_across_the_cut() {
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
-    drop((w_b1, w_b2, proxy));
+    fh.tear_down().await;
 }
 
 /// **A delay lands a frame no earlier than the delay.** With the primary's
@@ -507,7 +507,7 @@ async fn delay_lands_a_frame_no_earlier_than_the_delay() {
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
-    drop((w_b1, w_b2, proxy));
+    fh.tear_down().await;
 }
 
 /// **A delay reaches a stream opened after the fault.** The delay is applied,
@@ -597,7 +597,7 @@ async fn delay_reaches_a_stream_opened_after_the_fault() {
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
-    drop((w_b1, w_b2, proxy));
+    fh.tear_down().await;
 }
 
 /// **A signalling cut delivers no datagram to or from the node.** The cut
@@ -692,7 +692,7 @@ async fn cut_signalling_delivers_no_datagram_to_or_from_the_node() {
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
-    drop((w_b1, w_b2, proxy));
+    fh.tear_down().await;
 }
 
 /// **A partition holds a replacement incarnation.** A replacement of the
@@ -797,5 +797,5 @@ async fn partition_holds_a_replacement_incarnation() {
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&replacement, survivor], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
-    drop((w_b1, w_b2, replacement, proxy));
+    fh.tear_down().await;
 }

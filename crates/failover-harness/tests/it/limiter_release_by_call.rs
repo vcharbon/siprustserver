@@ -6,9 +6,9 @@
 //! one frees nothing: a neighbour's hold on the same id is never taken. A deferred terminal of a
 //! primary that departs is released once, by the backup's departure sweep.
 //!
-//! A counted call whose set lapsed while its primary was down (the lease is shorter than a silent
-//! takeover window) is counted again by the first refresh of the node that materialises it: the
-//! refresh re-registers the set. A call that sent an admit request releases its key on every end
+//! A counted call whose set lapsed while its primary was down and read gone by nobody is counted
+//! again by the first refresh of the node that materialises it: the refresh re-registers the set.
+//! A call that sent an admit request releases its key on every end
 //! path, a late-landed initial admit included; a fold set whose admit no surviving copy of the call
 //! knows of lapses with its lease and is counted there.
 //!
@@ -39,15 +39,14 @@ use failover_harness::{
     ReplicatedB2buaSut, WorkerHealth, LEASE_OUTLIVING_THE_REPLICA_TTL,
 };
 use http_net::{HttpServerHandle, HttpTransport};
-use sip_clock::Clock;
 use sip_message::generators::InDialogMethod;
 
-const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
-const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
-const ALICE: &str = "127.0.0.1:5060";
-const BOB: &str = "127.0.0.1:5070";
+pub(crate) const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
+pub(crate) const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
+pub(crate) const ALICE: &str = "127.0.0.1:5060";
+pub(crate) const BOB: &str = "127.0.0.1:5070";
 /// The target a release's new route dials.
-const MEDIA: &str = "127.0.0.1:5090";
+pub(crate) const MEDIA: &str = "127.0.0.1:5090";
 const PROXY: &str = "127.0.0.1:5080";
 const B1: &str = "127.0.0.1:5091";
 const B2: &str = "127.0.0.1:5092";
@@ -71,11 +70,11 @@ fn refresh_period_ms() -> i64 {
     b2bua::B2buaConfig::default().limiter_refresh_sec * 1000
 }
 
-fn laddr() -> SocketAddr {
+pub(crate) fn laddr() -> SocketAddr {
     LIMITER_ADDR.parse().unwrap()
 }
 
-fn ha_harness(name: &str) -> FailoverHarness {
+pub(crate) fn ha_harness(name: &str) -> FailoverHarness {
     FailoverHarness::new(name, &["b1", "b2"])
 }
 
@@ -86,7 +85,7 @@ fn limiter_client(http: &http_net_testkit::SimulatedHttpNetwork) -> Arc<dyn Call
 /// The shared limiter on its own simulated HTTP fabric (it survives crashes),
 /// with one witness hold per id in [`IDS`].
 pub(crate) struct LimiterRig {
-    http: http_net_testkit::SimulatedHttpNetwork,
+    pub(crate) http: http_net_testkit::SimulatedHttpNetwork,
     pub(crate) store: Arc<CallStore>,
     _server: Box<dyn HttpServerHandle>,
 }
@@ -94,13 +93,14 @@ pub(crate) struct LimiterRig {
 impl LimiterRig {
     /// The rig under a lease outliving the replica TTL: the release a cell
     /// names is what frees the call.
-    pub(crate) async fn serve() -> Self {
-        Self::serve_with(LEASE_OUTLIVING_THE_REPLICA_TTL).await
+    pub(crate) async fn serve(fh: &FailoverHarness) -> Self {
+        Self::serve_with(fh, LEASE_OUTLIVING_THE_REPLICA_TTL).await
     }
 
-    async fn serve_with(cfg: LimiterConfig) -> Self {
+    /// The rig under `cfg`, its store watched by `fh`'s teardown.
+    pub(crate) async fn serve_with(fh: &FailoverHarness, cfg: LimiterConfig) -> Self {
         let http = http_net_testkit::SimulatedHttpNetwork::new();
-        let store = Arc::new(CallStore::new(cfg, Clock::test_at(0)));
+        let store = fh.limiter_store(cfg);
         for id in IDS {
             let witness = store.admit(
                 &format!("witness-{id}"),
@@ -121,6 +121,16 @@ impl LimiterRig {
         IDS.map(|id| self.store.held(id) - 1)
     }
 
+    /// Hold every request to the limiter unanswered until [`resume`](Self::resume).
+    pub(crate) fn stall(&self) {
+        self.http.apply_fault(http_net_testkit::Fault::Stall { dst: laddr() });
+    }
+
+    /// Answer requests to the limiter again.
+    pub(crate) fn resume(&self) {
+        self.http.apply_fault(http_net_testkit::Fault::Resume { dst: laddr() });
+    }
+
     /// Release the witnesses, so the universal post-conditions read the store
     /// empty.
     pub(crate) fn release_witnesses(&self) {
@@ -130,7 +140,7 @@ impl LimiterRig {
     }
 
     /// Extend every witness's lease.
-    fn refresh_witnesses(&self) {
+    pub(crate) fn refresh_witnesses(&self) {
         for id in IDS {
             assert_eq!(
                 self.store
@@ -208,7 +218,7 @@ pub(crate) async fn spawn_workers(
 /// The route toward bob holding `ids`, whose duration cap raises the
 /// subscribed release consult; the new route dials the new target with
 /// `retarget`.
-fn release_retarget_decision(
+pub(crate) fn release_retarget_decision(
     ids: &'static [&'static str],
     retarget: &'static [&'static str],
 ) -> Arc<dyn CallDecisionEngine> {
@@ -249,7 +259,7 @@ async fn a_crash_between_a_retarget_fold_and_its_flush_releases_the_call_once() 
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let media = fh.agent("media", MEDIA).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, release_retarget_decision(&["x", "y"], &["y", "z"])).await;
 
@@ -304,6 +314,7 @@ async fn a_crash_between_a_retarget_fold_and_its_flush_releases_the_call_once() 
     assert_eq!(rig.holds(), [0, 0, 0], "and its release freed nothing more");
     rig.release_witnesses();
     assert_call_lost_no_cdr(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.tear_down().await;
 }
 
 /// The initial admit lands on the limiter and its answer is lost (each hop to
@@ -318,7 +329,7 @@ async fn a_late_landed_initial_admit_is_released_by_the_takeover_s_end() {
     let mut fh = ha_harness("limiter-release-by-call-late-initial-admit");
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "y"])).await;
 
@@ -356,6 +367,7 @@ async fn a_late_landed_initial_admit_is_released_by_the_takeover_s_end() {
     assert_eq!(rig.store.stats().lease_expired_calls, 0, "released, not lapsed");
     rig.release_witnesses();
     assert_call_lost_no_cdr(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.tear_down().await;
 }
 
 /// The route toward bob holding `ids`.
@@ -372,8 +384,8 @@ pub(crate) fn limited_decision(ids: &'static [&'static str]) -> Arc<dyn CallDeci
     )
 }
 
-/// The primary crashes and the call is silent for longer than the lease: its
-/// set lapses. The caller's re-INVITE then fails over to the backup, which
+/// The primary crashes unannounced (nobody reads it gone) and the call is silent past the lease:
+/// its set lapses. Once the proxy reads it dead, the re-INVITE fails over to the backup, which
 /// materialises the call and re-arms its timers; the refresh re-registers the
 /// set within one refresh period of the takeover. The caller's BYE ends the
 /// call on the backup, whose takeover copy defers the CDR to the dead primary
@@ -385,7 +397,7 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     let mut fh = ha_harness("limiter-release-by-call-lapsed-then-takeover");
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve_with(LimiterConfig::default()).await;
+    let rig = LimiterRig::serve_with(&fh, LimiterConfig::default()).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "y"])).await;
 
@@ -406,7 +418,6 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
 
     // ── the primary crashes; the call is silent past the lease ───────────
     primary.crash();
-    proxy.set_health(&primary_ord, WorkerHealth::Dead);
     for _ in 0..15 {
         fh.advance(Duration::from_secs(10)).await;
         rig.refresh_witnesses();
@@ -416,6 +427,8 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     assert_eq!(rig.store.stats().lease_expired_calls, 1);
 
     // ── a re-INVITE fails over to the backup, whose refresh re-registers ──
+    proxy.set_health(&primary_ord, WorkerHealth::Dead);
+    fh.advance(CONFIRMED_WITHIN).await;
     let reinvite_at = fh.now_ms();
     let mut reinv = dialog.request(InDialogMethod::Invite, None).await;
     let mut bob_uas = bob.receive("INVITE").await;
@@ -473,6 +486,8 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     );
     rig.release_witnesses();
     assert_call_lost_no_cdr(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.lease_frees_a_set_no_copy_owes();
+    fh.tear_down().await;
 }
 
 /// The primary crashes; the caller's re-INVITE fails over to the backup,
@@ -488,7 +503,7 @@ async fn a_terminal_deferred_after_the_backup_served_a_request_is_released_at_it
     let mut fh = ha_harness("limiter-release-by-call-served-then-reaped");
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "x", "y"])).await;
 
@@ -553,6 +568,7 @@ async fn a_terminal_deferred_after_the_backup_served_a_request_is_released_at_it
     );
     rig.release_witnesses();
     assert_call_lost_no_cdr(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.tear_down().await;
 }
 
 /// The primary crashes; the caller's re-INVITE and then her BYE fail over to
@@ -568,7 +584,7 @@ async fn a_primary_back_inside_the_ttl_discharges_the_served_terminal_and_the_re
     let mut fh = ha_harness("limiter-release-by-call-served-then-reclaimed");
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve().await;
+    let rig = LimiterRig::serve(&fh).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "x", "y"])).await;
 
@@ -653,10 +669,11 @@ async fn a_primary_back_inside_the_ttl_discharges_the_served_terminal_and_the_re
     );
     rig.release_witnesses();
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.tear_down().await;
 }
 
-/// The reboot variant: the primary crashes, the call is silent past the
-/// lease, and the primary reboots inside the replica TTL. Its reclaim
+/// The reboot variant: the primary crashes unannounced, the call is silent past
+/// the lease, and the primary reboots inside the replica TTL. Its reclaim
 /// re-arms the call's timers; the refresh re-registers the set within one
 /// refresh period of the node being ready. The caller's BYE lands on the
 /// reborn primary, which releases the call once: the re-registered set is
@@ -666,7 +683,7 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     let mut fh = ha_harness("limiter-release-by-call-lapsed-then-reclaim");
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve_with(LimiterConfig::default()).await;
+    let rig = LimiterRig::serve_with(&fh, LimiterConfig::default()).await;
     let (proxy, mut w_b1, mut w_b2) =
         spawn_workers(&mut fh, &rig, limited_decision(&["x", "x", "y"])).await;
 
@@ -687,8 +704,6 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
 
     // ── the primary crashes; the call is silent past the lease ───────────
     primary.crash();
-    proxy.set_health(&primary_ord, WorkerHealth::Dead);
-    backup.simulate_peer_removed(&primary_ord);
     for _ in 0..15 {
         fh.advance(Duration::from_secs(10)).await;
         rig.refresh_witnesses();
@@ -697,6 +712,7 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     assert_eq!(rig.holds(), [0, 0, 0], "the set lapsed: nobody refreshed it");
 
     // ── the primary reboots and reclaims; its refresh re-registers ───────
+    backup.simulate_peer_removed(&primary_ord);
     let new_addr = primary.reboot().await;
     proxy.set_address(&primary_ord, new_addr);
     fh.note_worker_rebound(&primary_ord, new_addr);
@@ -745,125 +761,6 @@ async fn a_call_whose_set_lapsed_while_its_primary_was_down_is_counted_again_on_
     assert_eq!(rig.store.stats().releases_total, 1, "the BYE's release freed the set");
     rig.release_witnesses();
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
-}
-
-/// A fold admitted for a call that sent no admit before, then a crash before
-/// the fold's flush. The initial route states no limiter, so the call is
-/// uncounted and owes nothing; the duration cap retargets it to `[y, z]`, which
-/// the fold admits; the primary crashes with the flush unlanded. The backup's
-/// copy owes nothing, so the takeover never refreshes or releases: the set
-/// lapses with its lease and is counted there (ADR-0040 decision 5).
-#[tokio::test(start_paused = true)]
-async fn a_fold_set_of_an_uncounted_call_lost_with_the_primary_lapses_with_its_lease() {
-    let mut fh = ha_harness("limiter-release-by-call-uncounted-fold-flush-lost");
-    let alice = fh.agent("alice", ALICE).await;
-    let bob = fh.agent("bob", BOB).await;
-    let media = fh.agent("media", MEDIA).await;
-    let rig = LimiterRig::serve_with(LimiterConfig::default()).await;
-    let (proxy, mut w_b1, mut w_b2) =
-        spawn_workers(&mut fh, &rig, release_retarget_decision(&[], &["y", "z"])).await;
-
-    let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
-    let mut uas = bob.receive("INVITE").await;
-    let primary_ord = cookie_field(uas.request(), "w_pri").unwrap_or_default();
-    uas.respond(200, "OK").with_sdp(ANSWER).await;
-    call.expect(200).await;
-    let mut dialog = call.ack().await;
-    bob.receive("ACK").await;
-    fh.advance(Duration::from_millis(500)).await;
-    assert_eq!(rig.holds(), [0, 0, 0], "the uncounted call holds nothing");
-    let backup_ord = if primary_ord == "b1" { "b2" } else { "b1" };
-    let backup_sut = if primary_ord == "b1" { &w_b2 } else { &w_b1 };
-    let call_ref = replicated_call_ref(&fh, backup_sut, &primary_ord).await;
-
-    // ── the fold's flush will never land: cut the replication fabric ─────
-    fh.partition(&primary_ord, backup_ord);
-
-    // ── the duration cap retargets the uncounted call: the fold admits [y, z]
-    let mut waited = 0;
-    while media.try_receive_tolerating("INVITE", &[]).await.is_none() {
-        assert!(waited < 61, "the new route dials the new target");
-        fh.advance(Duration::from_secs(1)).await;
-        rig.refresh_witnesses();
-        waited += 1;
-    }
-    assert_eq!(rig.holds(), [0, 1, 1], "the fold's set is on the limiter");
-
-    // ── the primary crashes with the fold's flush unlanded ───────────────
-    let (primary, backup): (&mut ReplicatedB2buaSut, &mut ReplicatedB2buaSut) =
-        if primary_ord == "b1" { (&mut w_b1, &mut w_b2) } else { (&mut w_b2, &mut w_b1) };
-    primary.crash();
-    proxy.set_health(&primary_ord, WorkerHealth::Dead);
-    fh.advance(Duration::from_millis(300)).await;
-
-    // ── the BYE fails over to a copy that says uncounted ─────────────────
-    let creations_before = backup.metrics().creations_total();
-    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
-    let lapsed = fh
-        .settle_lossy_cleanup(async || {
-            rig.refresh_witnesses();
-            rig.holds() == [0, 0, 0] && !backup.holds_any_trace(&call_ref).await
-        })
-        .await;
-    assert!(backup.metrics().creations_total() > creations_before, "backup served the BYE");
-    assert!(lapsed, "the fold's set lapsed with its lease; holds {:?}", rig.holds());
-    assert_eq!(rig.store.stats().lease_expired_calls, 1, "counted as a lapsed lease");
-    assert_eq!(rig.store.stats().releases_total, 0, "no copy of the call owed a release");
-    rig.release_witnesses();
-    assert_call_lost_no_cdr(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
-}
-
-/// The primary crashes while the release of a call it ended waits in its
-/// release queue. The call holds `[x, y]` under a short lease; the limiter
-/// stalls, the caller hangs up on the primary, which writes the CDR, removes
-/// the call and replicates the removal, its release queued. The primary
-/// crashes with the queue: the backup holds no copy to release, and the lease
-/// frees the call. The witnesses are intact. The outcome is accepted (ADR-0040 decision 5).
-#[tokio::test(start_paused = true)]
-async fn a_release_queued_on_a_crashed_primary_is_freed_by_the_lease() {
-    const LEASE_SEC: i64 = 60;
-    let mut fh = ha_harness("limiter-release-by-call-queued-release-crash");
-    let alice = fh.agent("alice", ALICE).await;
-    let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve_with(LimiterConfig { lease_sec: LEASE_SEC }).await;
-    let (proxy, mut w_b1, mut w_b2) =
-        spawn_workers(&mut fh, &rig, limited_decision(&["x", "y"])).await;
-
-    // ── establish A↔B on the primary; replicate ──────────────────────────
-    let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
-    let mut uas = bob.receive("INVITE").await;
-    let primary_ord = cookie_field(uas.request(), "w_pri").unwrap_or_default();
-    uas.respond(200, "OK").with_sdp(ANSWER).await;
-    call.expect(200).await;
-    let mut dialog = call.ack().await;
-    bob.receive("ACK").await;
-    fh.advance(Duration::from_millis(500)).await;
-    assert_eq!(rig.holds(), [1, 1, 0], "the established call holds x and y");
-    let backup_sut = if primary_ord == "b1" { &w_b2 } else { &w_b1 };
-    let call_ref = replicated_call_ref(&fh, backup_sut, &primary_ord).await;
-
-    // ── the limiter stalls; the call ends on the primary ─────────────────
-    rig.http.apply_fault(http_net_testkit::Fault::Stall { dst: laddr() });
-    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
-    fh.advance(Duration::from_millis(500)).await;
-    let (primary, backup): (&mut ReplicatedB2buaSut, &mut ReplicatedB2buaSut) =
-        if primary_ord == "b1" { (&mut w_b1, &mut w_b2) } else { (&mut w_b2, &mut w_b1) };
-    assert!(!primary.serves(&call_ref), "the primary removed the call");
-    assert!(!backup.holds_any_trace(&call_ref).await, "the removal reached the backup");
-    assert_eq!(primary.metrics().limiter().release_queue_depth(), 1, "its release waits");
-    assert_eq!(rig.holds(), [1, 1, 0], "the stalled limiter applied nothing");
-
-    // ── the primary crashes with its release queue ───────────────────────
-    primary.crash();
-    proxy.set_health(&primary_ord, WorkerHealth::Dead);
-    rig.http.apply_fault(http_net_testkit::Fault::Resume { dst: laddr() });
-    for _ in 0..LEASE_SEC + 5 {
-        fh.advance(Duration::from_secs(1)).await;
-        rig.refresh_witnesses();
-    }
-    assert_eq!(rig.store.stats().lease_expired_calls, 1, "the lease freed the call");
-    assert_eq!(rig.store.stats().releases_total, 0, "no node released it");
-    assert_eq!(rig.holds(), [0, 0, 0], "the witnesses are intact");
-    rig.release_witnesses();
-    assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.lease_frees_a_set_no_copy_owes();
+    fh.tear_down().await;
 }

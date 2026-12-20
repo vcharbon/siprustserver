@@ -1,9 +1,7 @@
-//! The persistence/replication seam. The
-//! method signatures already carry every HA parameter (partition `role`/
-//! `primary`, propagate `peer`/`direction`, `call_gen`, index keys, `ttl`), so a
-//! replicating implementation drops in later with **no changes** to the call
-//! store, the dispatcher, or the rule engine. The shipped [`InMemoryCallStore`]
-//! ignores the HA params.
+//! The persistence/replication seam. The method signatures carry every HA
+//! parameter (partition `role`/`primary`, propagate `peer`/`direction`,
+//! `call_gen`, index keys, `ttl`). The replicating store implements it over
+//! its backing map, [`InMemoryCallStore`], which ignores the HA params.
 //!
 //! [`InMemoryCallStore`]: super::memory::InMemoryCallStore
 
@@ -115,13 +113,6 @@ pub trait CallStore: Send + Sync {
 
     /// Resolve a SIP routing index key (a [`call::index_key`] key) to a `callRef`.
     async fn get_index(&self, index_key: &str) -> Result<Option<String>, StoreError>;
-
-    /// All call bodies this worker owns in `(role, primary)` (crash recovery).
-    async fn scan_calls(
-        &self,
-        role: PartitionRole,
-        primary: &str,
-    ) -> Result<Vec<Vec<u8>>, StoreError>;
 }
 
 /// Pick the partition for a `callRef`: this worker is the primary if the ref's

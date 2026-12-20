@@ -40,6 +40,7 @@ pub mod combine;
 pub mod cookie;
 mod harness;
 pub mod incident;
+pub mod keepalive_shift;
 pub mod oracle;
 pub mod rfc_acceptance;
 pub mod roles;
@@ -56,8 +57,8 @@ pub use combine::{combine_doc, WorkerAxis};
 pub use cookie::{cookie_field, worker_ordinals};
 pub use harness::proxy_pair::{Instance, ProxyPair};
 pub use harness::{
-    FailoverHarness, Fired, PendingDrain, ProxySut, ReplicatedB2buaSut, WorkerGenerations,
-    RULE_CSEQ_IN_DIALOG_ORDER, RULE_NO_CANCEL_AFTER_FINAL,
+    FailoverHarness, Fired, OwnedLapses, PendingDrain, ProxySut, ReplicatedB2buaSut,
+    WorkerGenerations, RULE_CSEQ_IN_DIALOG_ORDER, RULE_NO_CANCEL_AFTER_FINAL,
 };
 pub use incident::Incident;
 pub use roles::{Cause, Placement, Role};
@@ -77,7 +78,7 @@ pub async fn assert_cell_transparent(cell: Cell) {
     base_sweep.assert_clean(&format!("{name}/baseline"));
     let (variant, var_sweep) = run_cell(cell, true).await;
     var_sweep.assert_clean(&format!("{name}/variant"));
-    oracle::assert_transparent(&name, &baseline, &variant);
+    oracle::assert_transparent(&name, &baseline, &variant, cell.recovery.keepalive_shift());
 }
 
 /// **High-level cluster invariant**: across `nodes`, **exactly one** serves
@@ -112,12 +113,22 @@ pub fn cdrs_for(nodes: &[&ReplicatedB2buaSut], call_ref: &str) -> Vec<b2bua::cdr
         .collect()
 }
 
+/// The terminated calls behind [`cdrs_for`], in the same order.
+pub fn terminated_calls_for(nodes: &[&ReplicatedB2buaSut], call_ref: &str) -> Vec<call::Call> {
+    nodes
+        .iter()
+        .flat_map(|n| n.terminated_calls().into_iter().filter(|c| c.call_ref == call_ref))
+        .collect()
+}
+
 /// A limiter lease outliving the replica TTL (`reboot_budget_sec`, 600 s): a
 /// set a crashed primary never releases is freed by the backup's reap or the
 /// reborn primary's reclaim, never by the lease, so a cell proves the release
 /// it names. Production runs the opposite relation (lease 120 s, refresh 40 s,
-/// see ADR-0040): there the lease frees such a set first and the reap's
-/// release is a no-op.
+/// see ADR-0040): there a quiet call keeps its set past the lease only while
+/// its backup reads the primary departed or dead and refreshes it (decision
+/// 7), to the reap whose release frees it; otherwise the lease frees the set
+/// first and the reap's release is a no-op.
 pub const LEASE_OUTLIVING_THE_REPLICA_TTL: call_limiter::LimiterConfig =
     call_limiter::LimiterConfig { lease_sec: 3600 };
 
@@ -210,10 +221,30 @@ pub async fn assert_call_ended(
     assert_eq!(got, cdrs, "{call_ref}: expected {cdrs} CDR(s) ({why}); got {got}");
 }
 
-/// **High-level cluster invariant**: a terminated call left **no trace anywhere** —
-/// no node serves it and no node holds a replica body for it, so a later reboot
-/// cannot resurrect it and no per-call memory leaked. Reads
-/// [`ReplicatedB2buaSut::holds_any_trace`] + [`ReplicatedB2buaSut::memory_clean`].
+/// The longest a finished SIP transaction lingers before it ends: Timer D, H,
+/// J or L at 64·T1 (RFC 3261 §17, RFC 6026), T1 500 ms, and a step more.
+pub const TRANSACTION_LINGER: std::time::Duration = std::time::Duration::from_secs(33);
+
+/// Move the paused clock on, a step at a time and [`TRANSACTION_LINGER`] at
+/// most, until no node of `nodes` holds a SIP transaction: the transactions
+/// of a call that is over end by their own timers.
+pub async fn wait_out_transactions(nodes: &[&ReplicatedB2buaSut]) {
+    let step = std::time::Duration::from_millis(200);
+    let mut waited = std::time::Duration::ZERO;
+    while waited < TRANSACTION_LINGER && nodes.iter().any(|n| n.transactions() > 0) {
+        sip_clock::testkit::pump(step).await;
+        waited += step;
+    }
+}
+
+/// **High-level cluster invariant (R3)**: a terminated call left **nothing
+/// anywhere** — no node serves it or holds a replica body of it, so a later
+/// reboot cannot resurrect it; every node's per-call memory is clean and no
+/// call timer is armed. A copy counts as left until its lifetime ends it, so
+/// a test whose backup keeps a copy settles past that lifetime first. Reads
+/// [`ReplicatedB2buaSut::holds_any_trace`],
+/// [`memory_clean`](ReplicatedB2buaSut::memory_clean) and
+/// [`call_timers`](ReplicatedB2buaSut::call_timers).
 pub async fn assert_call_fully_released(nodes: &[&ReplicatedB2buaSut], call_ref: &str) {
     for n in nodes {
         assert!(
@@ -228,6 +259,7 @@ pub async fn assert_call_fully_released(nodes: &[&ReplicatedB2buaSut], call_ref:
             n.active_calls(),
             n.lock_count(),
         );
+        assert_eq!(n.call_timers(), 0, "node {} still holds call timers armed", n.ordinal());
     }
 }
 

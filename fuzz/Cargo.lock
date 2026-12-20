@@ -690,6 +690,8 @@ name = "media-harness"
 version = "0.1.0"
 dependencies = [
  "rtp-player",
+ "rtp-player-core",
+ "rtp-wire",
  "rustfft",
 ]
 

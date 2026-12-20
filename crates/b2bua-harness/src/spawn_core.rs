@@ -18,7 +18,6 @@ use b2bua::config::B2buaConfig;
 use b2bua::metrics::B2buaMetrics;
 use b2bua::overload::OverloadSignal;
 use b2bua::rules::ServiceDef;
-use b2bua::store::{CallStore, FaultInjectingCallStore, InMemoryCallStore, StoreFaults};
 use b2bua::{B2buaCore, B2buaDeps};
 use sip_net::UdpEndpoint;
 use sip_txn::IdGen;
@@ -30,11 +29,8 @@ use crate::spawn_params::{cluster_key, B2buaSpawnParams};
 /// already-bound `endpoint`. The single home for the spawn wiring that
 /// `B2buaSut` and `failover-harness`'s `ReplicatedB2buaSut` share.
 ///
-/// The `store` slot defaults to a fresh [`InMemoryCallStore`]; on the
-/// replicating path the replication store is the drain target and the slot is
-/// unused. A `store_faults` handle wraps whichever store is in play in the
-/// fault decorator and rides into the core as the live-path probe (ADR-0023).
-/// An empty `services` vec registers no callflow service: the engine runs
+/// A `store_faults` handle rides into the core as the live-path probe
+/// (ADR-0023). An empty `services` vec registers no callflow service: the engine runs
 /// the built-in rules `compose` selects.
 ///
 /// Every harness B2BUA checks the model invariants after each turn and shares
@@ -145,7 +141,6 @@ pub(crate) fn spawn_core(
         overload,
         adaptation_http,
         compose,
-        store,
         store_faults,
         wire_faults,
         turn_probe,
@@ -166,14 +161,6 @@ pub(crate) fn spawn_core(
         ..Default::default()
     };
     tune(&mut config);
-    let base_store: Arc<dyn CallStore> =
-        store.unwrap_or_else(|| Arc::new(InMemoryCallStore::new()));
-    let (store, store_faults) = match store_faults {
-        Some(f) => {
-            (Arc::new(FaultInjectingCallStore::new(base_store, f.clone())) as Arc<dyn CallStore>, f)
-        }
-        None => (base_store, StoreFaults::default()),
-    };
     let refusals = b2bua::admission::Refusals::new(
         config.retry_after_base_sec,
         config.retry_after_jitter_sec,
@@ -186,8 +173,7 @@ pub(crate) fn spawn_core(
         decision,
         limiter,
         cdr,
-        store,
-        store_faults,
+        store_faults: store_faults.unwrap_or_default(),
         wire_faults: wire_faults.unwrap_or_default(),
         turn_probe: turn_probe.unwrap_or_default(),
         clock,

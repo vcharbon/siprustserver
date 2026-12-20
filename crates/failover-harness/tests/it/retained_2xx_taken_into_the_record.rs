@@ -118,4 +118,5 @@ async fn a_reinvite_retransmitted_to_the_primary_draws_the_2xx_its_copy_retained
     let acks = re_ack_copies(&est.fh, &est.alice, &mut est.dialog, &est.bob, round_cseq).await;
     assert_eq!(acks, 1, "the callee draws exactly one ACK for its 2xx");
     caller_hangs_up(&mut est).await;
+    est.fh.tear_down().await;
 }

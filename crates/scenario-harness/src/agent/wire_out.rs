@@ -98,6 +98,24 @@ impl Agent {
         awaiting
     }
 
+    /// Send again every request due for want of its answer, as the client
+    /// transaction does until its answer or 64·T1 (RFC 3261 §17.1.1.2,
+    /// §17.1.2.2) whatever its scenario still does; whether one still awaits
+    /// its answer.
+    pub async fn repeat_unanswered_requests(&self) -> bool {
+        let (due, awaiting) = self.txn.take_due_requests(tokio::time::Instant::now());
+        for (wire, dst) in due {
+            let _ = self.send_bytes(&wire, dst).await;
+        }
+        awaiting
+    }
+
+    /// What this UA gave up at 64·T1: a request no final answered, a final to
+    /// an INVITE no ACK acknowledged (RFC 3261 Timers B, F and H).
+    pub fn given_up(&self) -> Vec<crate::absorption::GivenUp> {
+        self.txn.given_up()
+    }
+
     /// This UA plays a peer that never retransmits: an actor driving it
     /// sends no request again for want of its answer and no final for want
     /// of its ACK.

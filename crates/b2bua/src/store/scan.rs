@@ -1,49 +1,23 @@
 //! The reads of one partition of the replicating store as they are stored: its
-//! call bodies decoded, its `callRef`s alone, one Element's body undecoded.
+//! `callRef`s alone, one Element's body undecoded.
 
 use std::sync::Arc;
 
-use super::envelope::{self, Enveloped};
-use super::{partition_of, CallState, CallStore, PartitionRole};
+use super::{partition_of, CallState, PartitionRole};
 
 impl CallState {
-    /// Decode every call body `(role, primary)` holds in the replicating store
-    /// — this node's own `pri:{self}` for the bulk reclaim (ADR-0011 X11).
-    /// The router materialises what it serves through the per-call read. Empty
-    /// when no replicating store is wired. Each entry pairs the decoded call with
-    /// its persisted clock-skew offset (`0` when the record carries none) — the
-    /// router moves the call's instants into this node's frame by it before
-    /// reading them (ADR-0055 §9). `beat` runs once
-    /// per body read, so a caller's loop pulse shows a long scan making
-    /// progress.
-    pub async fn scan_partition(
-        &self,
-        role: PartitionRole,
-        primary: &str,
-        beat: &(dyn Fn() + Sync),
-    ) -> Vec<(Enveloped, i64)> {
-        let Some(repl) = self.repl_store() else {
-            return Vec::new();
-        };
-        let bodies = repl.scan_calls(role, primary).await.unwrap_or_default();
-        bodies
-            .iter()
-            .filter_map(|b| {
-                beat();
-                envelope::decode(&self.codec, b).ok()
-            })
-            .map(|c| {
-                let skew = repl.skew_offset_ms(&c.call.call_ref).unwrap_or(0);
-                (c, skew)
-            })
-            .collect()
-    }
-
-    /// The `callRef` of every call body `(role, primary)` holds, nothing decoded
-    /// — a departed peer's `bak:{peer}` for the departure sweep (ADR-0047),
-    /// which reads each body in turn. Empty when no replicating store is wired.
+    /// The `callRef` of every live call body `(role, primary)` holds, nothing
+    /// decoded: this node's own `pri:{self}` for the bulk reclaim (ADR-0011
+    /// X11), a departed peer's `bak:{peer}` for the departure sweep (ADR-0047).
+    /// Each reads the bodies in turn. Empty when no replicating store is wired.
     pub fn partition_refs(&self, role: PartitionRole, primary: &str) -> Vec<String> {
         self.repl_store().map(|repl| repl.scan_call_refs(role, primary)).unwrap_or_default()
+    }
+
+    /// The primary of every `role` partition holding a live call body, each
+    /// once. Empty when no replicating store is wired.
+    pub fn partition_primaries(&self, role: PartitionRole) -> Vec<String> {
+        self.repl_store().map(|repl| repl.scan_primaries(role)).unwrap_or_default()
     }
 
     /// Whether this node authored the version it holds of the `bak:{primary}`
@@ -69,6 +43,27 @@ impl CallState {
     /// call's author ended it. `false` without a replicating store.
     pub fn buries(&self, call_ref: &str, incarnation: &str) -> bool {
         self.repl_store().is_some_and(|repl| repl.buries(call_ref, Some(incarnation)))
+    }
+
+    /// The incarnation of every call of `primary` a delete removed here within
+    /// the last `within`, and before `before_ms` when given, each once
+    /// ([`ReplicatingCallStore::deleted_within`](crate::repl::ReplicatingCallStore::deleted_within)).
+    /// Empty without a replicating store.
+    pub fn deleted_within(
+        &self,
+        primary: &str,
+        within: std::time::Duration,
+        before_ms: Option<i64>,
+    ) -> Vec<String> {
+        self.repl_store()
+            .map(|repl| repl.deleted_within(primary, within, before_ms))
+            .unwrap_or_default()
+    }
+
+    /// Whether a delete removed a call of `primary` here within the last
+    /// `within`; `false` without a replicating store.
+    pub fn buries_deleted_within(&self, primary: &str, within: std::time::Duration) -> bool {
+        self.repl_store().is_some_and(|repl| repl.buries_deleted_within(primary, within))
     }
 
     /// The body of the `bak:{primary}` Element of `call_ref` as its primary

@@ -60,6 +60,7 @@ async fn a_call_lands_on_the_primary_it_is_placed_on() {
         Cluster::assert_placed(&placement, uas.request());
         let (mut dialog, _) = answer(&mut call, &mut uas, &bob).await;
         hang_up(&cluster, &mut dialog, &bob, &alice).await;
+        cluster.fh.tear_down().await;
     }
 }
 
@@ -79,6 +80,7 @@ async fn a_turn_held_where_its_write_is_logged_has_sent_nothing() {
     let mut uas = bob.receive("INVITE").await;
     let (mut dialog, _) = answer(&mut call, &mut uas, &bob).await;
     hang_up(&cluster, &mut dialog, &bob, &alice).await;
+    cluster.fh.tear_down().await;
 }
 
 /// The applied sub-point of a turn is reached at the backup, once it holds
@@ -104,6 +106,7 @@ async fn a_turns_applied_sub_point_is_the_backup_holding_its_write() {
     assert_eq!(turn.released, Some(Released::Applied), "it left on the backup's report");
     let (mut dialog, _) = answer(&mut call, &mut uas, &bob).await;
     hang_up(&cluster, &mut dialog, &bob, &alice).await;
+    cluster.fh.tear_down().await;
 }
 
 /// Held at its applied sub-point past the cap, the turn's effects leave at the
@@ -124,6 +127,7 @@ async fn a_cap_release_behind_the_harnesss_applied_hold_is_flagged_as_its_own() 
     held.release();
     let (mut dialog, _) = answer(&mut call, &mut uas, &bob).await;
     hang_up(&cluster, &mut dialog, &bob, &alice).await;
+    cluster.fh.tear_down().await;
 }
 
 /// Steered to the backup by the primary's health, the caller's next request
@@ -155,6 +159,7 @@ async fn a_request_steered_by_health_is_relayed_to_the_primary_its_backup_hears(
     cluster.restore(&placement, Role::Primary);
     cluster.fh.advance(Duration::from_millis(500)).await;
     hang_up(&cluster, &mut dialog, &bob, &alice).await;
+    cluster.fh.tear_down().await;
 }
 
 /// A turn that ends the call hands the call's delete to replication before
@@ -194,4 +199,5 @@ async fn a_terminal_turn_logs_its_delete_before_its_effects_leave() {
     assert!(drained, "the cluster forgets the call");
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
+    cluster.fh.tear_down().await;
 }

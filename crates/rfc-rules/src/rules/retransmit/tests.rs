@@ -768,3 +768,30 @@ fn a_relays_source_stamps_may_differ_between_rungs_and_nothing_else_of_the_via()
     assert_eq!(f.len(), 1, "{f:?}");
     violated(&f[0]);
 }
+
+/// The request a spiral carries back through a second hop: the Via below
+/// that hop's own was stamped by an earlier relay with the source of the copy
+/// it received (§18.2.1, RFC 3581 §4). A sender upstream of both that sent its
+/// copy again from another address leaves other stamps there, and the copy is
+/// still one message; any other byte of that Via is still compared.
+#[test]
+fn an_earlier_relays_stamps_on_a_deeper_via_may_differ_between_rungs() {
+    let spiralled = |stamps: &str, branch: &str| {
+        forwarded_invite(&[OWN_OUTBOUND]).replace(
+            "Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-1;received=10.0.0.1;rport=5060",
+            &format!(
+                "Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-1;received=10.0.0.1;rport=5060\r\n\
+                 Via: SIP/2.0/UDP 10.0.0.2:5091;branch={branch}{stamps}"
+            ),
+        )
+    };
+    let first = spiralled(";rport=5091;received=10.0.0.2", "z9hG4bK-w");
+    let moved = spiralled(";rport=5092;received=10.0.0.2", "z9hG4bK-w");
+    let f = eval(&[forwarded(1_000, &first), forwarded(501_000, &moved)]);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(matches!(f[0].decision, Decision::Compliant), "{f:?}");
+    let renamed = spiralled(";rport=5092;received=10.0.0.2", "z9hG4bK-x");
+    let f = eval(&[forwarded(1_000, &first), forwarded(501_000, &renamed)]);
+    assert_eq!(f.len(), 1, "{f:?}");
+    violated(&f[0]);
+}

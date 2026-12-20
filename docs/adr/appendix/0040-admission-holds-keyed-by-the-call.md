@@ -103,7 +103,10 @@ no request (no limiter configured, a local guard refusing to send, an
 open breaker, decision 10) owes nothing by itself; an admit sent off the
 call's turn (a failure or release consult's, a service's) is owed from the
 turn that dispatches it, whatever becomes of it (decision 8), and a
-release of a key the server holds nothing for is a no-op. Refresh stays reserved to a set the
+release of a key the server holds nothing for is a no-op. A copy of a call
+that applied no routing decision, materialised on any node, owes the release
+from its materialisation: its creator may have sent the initial admit after
+the creation write and died before a write recorded it. Refresh stays reserved to a set the
 server confirmed: a failed **initial** admit leaves the call uncounted (no
 refresh), so a set its late admit created lives until the call's release
 or its lease, whichever comes first. A counted call whose later admit (a
@@ -131,6 +134,45 @@ keepalive interval plus one refresh period. A Terminating call stops
 refreshing: a teardown may outlast the lease (a release consult, then the
 sliding 32 s backstop), in which case the set lapses early and the
 terminal release is a no-op.
+
+**The survivor refreshes a gone primary's calls.** While a call's primary
+reads departed or dead on the node that backs it (the conditions under which
+a takeover copy there releases the key at the call's end, ADR-0047 D8), no
+turn of the call may run before the lease lapses: a quiet call is never taken
+over, and a takeover copy is shed with its timers once its transactions clear
+(ADR-0014). So that node walks the primary's backup partition once per
+refresh period, the walk's marks spread over a quarter of the period, and
+marks due the key of every counted Active body with no copy resident there,
+read from the body as it stands. The mark carries no set: the refresh extends
+a set the limiter holds and never re-creates one it released or let lapse
+(re-registration stays the refresh of a call's own turns, decision 4), and its
+answer is handed to no call. Nor does it replace the set a call's own refresh
+left due in the batch: a mark with no set changes nothing while the batch
+holds the key, waiting or in flight, with a set. A body that ended, or left
+the store, is not marked, so no set is refreshed after an end this node's
+store holds. Each walk starts one period after the previous one started, the
+first within one period of the verdict, so the set's next refresh comes at
+most two periods and a quarter, two ticks and the verdict's delay (the
+probe's, then the stream's confirmation) after the primary's last one: about
+99 s at the defaults, inside the lease of three periods. A takeover copy shed
+with its refresh timer is marked by the next walk, at most a period and a
+quarter later. The walk's period is never shorter than the configured refresh
+tick, whatever lease is learnt, and a walk reads no replica metadata while no
+peer reads departed and no dead verdict stands.
+
+The stale body: a call its primary ended, whose end never reached the backup
+(a primary read dead behind a cut, a write lost before the kill), reads Active
+there. When the primary's release reached the limiter, the walk's refresh
+finds no set and re-creates none: nothing is counted after the release.
+Residual: when the release was lost with the primary too, the limiter still
+holds the set, and the walk extends it until the body leaves at its replica
+TTL (600 s) instead of the lease (120 s): the reap discharges the ghost of a
+departed or not-ready primary, which releases the key, and evicts a ready
+primary's silently, after which the lease frees the set. Which of a live
+quiet call and such an ended one a body is, no surviving node can know; the
+bound is the reap. A limiter that restarts while a primary is gone loses the
+sets of its quiet calls with no resident copy: the walk re-creates none, and
+the refresh of a copy that materialises does (decision 4).
 
 ### Decision 8
 
@@ -209,8 +251,20 @@ key and its lease expiry, nothing of the call: about 200 bytes with an
 entry that has waited one lease is given up, since the limiter has let
 the call's set lapse; at the queue's cap the oldest entry is given up;
 both are counted. A given-up entry may still land if a send carrying it
-was in flight. The queue is not replicated: a worker that dies loses it
-and the lease frees what it held. A planned exit flushes it before the
+was in flight. The queue is not replicated: a worker that dies loses it.
+The worker's backup buries each call the worker removed under its
+incarnation, the limiter key, for the resurrection window (5 min). Once it
+reads the worker dead or departed, or its Backup flow, resumed from a
+position of the worker's last incarnation, hears the next one, it releases
+the key of every call the worker removed within the last lease; on a
+restart, only those removed before the next incarnation was heard, since
+that incarnation releases its own. That is every key the lost queue can
+have held while the lease is at most the resurrection window; a longer
+lease leaves the keys of calls removed earlier to the lease. Each release
+frees what the limiter still holds for its call, or nothing, and fences
+the key for one lease: a call whose release had left, or that sent no
+admit, costs one key in the request and one fence. An unbacked worker's
+lost queue is freed by the lease. A planned exit flushes it before the
 process leaves: every waiting key leaves at once whatever the backoff,
 and the exit waits for the queue to empty within its own bound, and is
 taken only with the queue empty. A queue held by an open breaker, at the
@@ -344,13 +398,18 @@ no call releases the key once more.
 The lease (120 s) is refreshed every 40 s within a 1 s tick: one refresh may
 be missed. The replica TTL (`reboot_budget_sec`, 600 s) is longer than the lease, and a
 takeover is reactive (a call moves to its backup only when an in-dialog
-request reaches it). So a call whose primary crashed and that nobody has taken
-over stops refreshing and loses its set one lease after its last refresh, and
-the reap of a deferred terminal at the replica TTL releases a set the lease
-already dropped. Decision 4 is what closes this: the node that materialises
-the call re-arms its timers; the restored past-due refresh, or the refresh the
-materialising turn arms, re-registers the set within one
-refresh period of the takeover or the reclaim. A takeover copy that reaches
+request reaches it). A call whose primary crashed keeps its set once the
+node that backs it reads the primary departed or dead: that node refreshes it
+from the body (decision 7). Before then, or with no such verdict, a call that
+nobody has taken over stops refreshing and loses its set one lease after its
+last refresh, and the reap of a deferred terminal at the replica TTL releases
+a set the lease already dropped. A verdict that comes after the lapse
+restores nothing, the survivor's refresh only extending: the call stays
+uncounted until a copy of it materialises, or until its BYE or its reap, as
+with no verdict at all. Decision 4 closes this: the node that
+materialises the call re-arms its timers; the restored past-due refresh, or the
+refresh the materialising turn arms, re-registers the set within one refresh
+period of the takeover or the reclaim. A takeover copy that reaches
 its end defers the release to the primary, unless a dead verdict on the primary
 acted on the backup and nothing was heard from the primary since: that copy
 releases the key at its end, and the verdict's
@@ -460,8 +519,27 @@ cells that prove re-registration run the deployed relation.
 - No call waits on its release: a stalled or unreachable limiter delays
   no CDR and no removal, those of calls whose admit failed open included.
   What waits is the release queue, at most one lease of ending calls per
-  worker and never more than its cap. A release lost with its worker or
-  given up by the queue is freed by the lease, so the limiter's counts read
+  worker and never more than its cap. A release lost with a backed worker
+  leaves from its backup at the dead verdict, the departure or the
+  worker's next incarnation, up to one lease of the worker's ended calls
+  re-released at once, and again at each of those that follows. It does
+  not leave, and the lease frees the hold, when:
+  - the backup restarted too after it applied the delete (a double
+    fault): the tombstones live in its memory only;
+  - the worker's changelog compacted the delete under the write of a
+    re-attempt on the same ref before the backup pulled it: the backup
+    buries the ended call as replaced, not deleted;
+  - the backup handled the verdict or the departure before it applied the
+    last deletes it had received from the worker; a restart is heard
+    behind them;
+  - a lease longer than the resurrection window: the calls removed before
+    the window;
+  - a restart heard by a Backup flow that holds no position of the
+    worker's last incarnation (a flow reset to bootstrap since): nothing
+    tells it the incarnation changed.
+
+  A release lost with an unbacked worker, or
+  given up by the queue, is freed by the lease, so the limiter's counts read
   high by those calls for up to one lease, and each such hold is counted on
   `limiter_lease_expired_holds_total`.
 - `LimiterRefresh` entries are not cohort-smoothed on a bulk reclaim: the

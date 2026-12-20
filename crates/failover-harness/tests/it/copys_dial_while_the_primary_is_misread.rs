@@ -217,6 +217,7 @@ async fn hang_up_and_settle(mut m: Misread, name: &str) {
     let peers = [&m.alice, &m.bob, &m.charlie];
     settle_to_one_cdr(&m.fh, &peers, &[&m.w_b1, &m.w_b2], &m.call_ref).await;
     m.fh.assert_sip_rfc_clean(name);
+    m.fh.tear_down().await;
     drop(m.proxy);
 }
 

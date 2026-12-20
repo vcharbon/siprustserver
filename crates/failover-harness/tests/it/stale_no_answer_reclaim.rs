@@ -11,8 +11,8 @@
 //! entry via a probe service on a live call), this test drives the REAL
 //! hydration path: the stale entry is implanted into the surviving backup's
 //! replica body, the primary reboots empty, bootstrap re-hydrates `pri:{self}`
-//! from the peer and the bulk reclaim (`router::reclaim::park_all`, then
-//! `arm_parked`) materialises the call + re-arms its timers
+//! from the peer and the bulk reclaim (`router::bulk_reclaim`: its park pass,
+//! then its arming pass) materialises the call + re-arms its timers
 //! (`sanitize_restored_timers` + `TimerService::restore`).
 //! The fire then reaches the `no-answer` rule exactly as it did on the cluster.
 //!
@@ -254,5 +254,6 @@ async fn stale_no_answer_restored_by_reclaim_is_absorbed_and_scrubbed() {
         );
     }
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }

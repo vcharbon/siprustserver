@@ -134,8 +134,11 @@ it, the call it would have met being released, and a stored one waits for a
 later message, the next flush or the reap. A flush that finds no call releases
 the queue only with nothing queued behind it, so an item that makes the call
 live keeps the queue for the offers that follow. The bulk reclaim's passes,
-run as a restarted node returns, before a proxy reads it alive, still take
-each call's lock on the loop.
+run as a restarted node returns, a batch per loop turn, take on the loop
+only a call's lock that is free and leave a call whose lock a turn holds to
+a turn of its own queue; the node reads NotReady until its first park pass
+ends, so no proxy routes it anything meanwhile, and the loop answers the
+probes between two batches.
 
 ## Alternatives considered
 

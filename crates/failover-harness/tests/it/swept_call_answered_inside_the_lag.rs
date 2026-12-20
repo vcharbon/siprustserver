@@ -52,20 +52,29 @@ async fn answer_the_end(party: &Agent) -> usize {
     byes
 }
 
-/// The departed node returns 5.5 s before the copy's ring deadline, its
-/// writes reaching the backup 1.8 s late — under the pullers' 2 s idle bound,
-/// so the lagging stream is kept. Its two flows' pulls reach the backup as
-/// late, one after the other, so it reads ready about 4 s later, and the
-/// callee answers at it about 1.2 s before the deadline. Past the deadline:
-/// the copy CANCELled the callee and refused the caller. Then the returned
-/// node ends the answered call, each party taking a BYE, and the call
-/// settles to one CDR.
+/// How long before the copy's ring deadline the departed node returns.
+const RETURN_BEFORE_DEADLINE_MS: i64 = 1_000;
+
+/// The rate of each replication stream from the returned node to the backup:
+/// a call's write (3.9 to 5.6 KB framed) takes 1.2 to 1.7 s to leave, so the
+/// node's first write lands past the deadline and each later one inside the
+/// pullers' 2 s idle bound.
+const LAGGING_LINK_BYTES_PER_SEC: u64 = 3_300;
+
+/// The departed node returns 1 s before the copy's ring deadline, its streams
+/// to the backup at 3.3 KB/s. Its pulls are small and its peer's answers
+/// unhindered, so it reads ready within about 0.5 s and the callee answers at
+/// it about 0.3 s before the deadline, while its reclaim write is still
+/// leaving: that write lands past the deadline, and the lagging stream is
+/// kept, never re-pulled. Past the deadline: the copy CANCELled the
+/// callee and refused the caller. Then the returned node ends the answered
+/// call, each party taking a BYE, and the call settles to one CDR.
 async fn answered_inside_the_lag_then_ended(mut p: Placed, stall_after_deadline: bool) {
     let deadline = depart(&mut p).await;
-    let wait = deadline - p.fh.now_ms() - 5_500;
+    let wait = deadline - p.fh.now_ms() - RETURN_BEFORE_DEADLINE_MS;
     p.fh.advance(Duration::from_millis(wait.max(0) as u64)).await;
+    p.fh.rate("b1", "b2", LAGGING_LINK_BYTES_PER_SEC);
     reboot(&mut p).await;
-    p.fh.delay("b1", "b2", 1_800);
     p.w_b2.simulate_peer_added("b1");
     ready(&mut p).await;
     let _answered = answer(&mut p).await;

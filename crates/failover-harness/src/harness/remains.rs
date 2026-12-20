@@ -1,0 +1,196 @@
+//! The end of a run, R3: once its calls are over, the limiter holds none of
+//! their sets, each released at its call's end rather than freed by its
+//! lease, and within the copy lifetime no worker holds a call, copy, SIP
+//! transaction or call timer. [`FailoverHarness::tear_down`] asserts it;
+//! the harness's drop fails a run whose workers never met it.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use b2bua::node::holdings::{Holdings, HoldingsProbe};
+use call_limiter::{CallStore, LimiterConfig};
+use sip_clock::Clock;
+
+use super::lapses::Lapses;
+use super::FailoverHarness;
+use crate::TRANSACTION_LINGER;
+
+/// Every worker incarnation of a run and every limiter it watches, read at
+/// its teardown.
+#[derive(Default)]
+pub(crate) struct Remains {
+    incarnations: Mutex<Vec<Watched>>,
+    limiters: Mutex<Vec<Arc<CallStore>>>,
+    pub(super) lapses: Lapses,
+    torn_down: AtomicBool,
+    /// The RFC audit of the run's trace as its calls ended, which the drop
+    /// gates on.
+    audit: Mutex<Option<Vec<(String, String)>>>,
+}
+
+impl Remains {
+    /// The RFC audit the teardown took, once.
+    pub(super) fn take_audit(&self) -> Option<Vec<(String, String)>> {
+        self.audit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    }
+}
+
+/// One worker incarnation: read while its process lives.
+struct Watched {
+    key: String,
+    alive: Arc<AtomicBool>,
+    holdings: HoldingsProbe,
+    copy_lifetime: Duration,
+}
+
+impl Remains {
+    /// Watch the incarnation `key` while `alive` holds.
+    pub(crate) fn watch(
+        &self,
+        key: String,
+        alive: Arc<AtomicBool>,
+        holdings: HoldingsProbe,
+        copy_lifetime: Duration,
+    ) {
+        let watched = Watched { key, alive, holdings, copy_lifetime };
+        self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(watched);
+    }
+
+    /// Whether a teardown is owed: some worker ran, and no teardown ran.
+    pub(crate) fn owed(&self) -> bool {
+        !self.torn_down.load(Ordering::SeqCst)
+            && !self
+                .incarnations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+    }
+
+    /// What each living incarnation holds, by its key. Panics on a living
+    /// incarnation that cannot be read: its worker was dropped before the
+    /// teardown, which then would check nothing of it.
+    fn held(&self) -> Vec<(String, Holdings)> {
+        let incarnations =
+            self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        incarnations
+            .iter()
+            .filter(|w| w.alive.load(Ordering::SeqCst))
+            .map(|w| {
+                let holdings = (w.holdings)().unwrap_or_else(|| {
+                    panic!("R3: worker {} was dropped before its teardown read it", w.key)
+                });
+                (w.key.clone(), holdings)
+            })
+            .collect()
+    }
+
+    /// The longest copy lifetime of a living incarnation.
+    fn copy_lifetime(&self) -> Duration {
+        let incarnations =
+            self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        incarnations
+            .iter()
+            .filter(|w| w.alive.load(Ordering::SeqCst))
+            .map(|w| w.copy_lifetime)
+            .max()
+            .unwrap_or_default()
+    }
+
+    /// The sets the watched limiters hold.
+    fn limited(&self) -> i64 {
+        let limiters = self.limiters.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        limiters.iter().map(|l| l.stats().current_total).sum()
+    }
+
+    /// The calls whose sets the watched limiters' leases freed.
+    fn lapsed(&self) -> u64 {
+        let limiters = self.limiters.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        limiters.iter().map(|l| l.stats().lease_expired_calls).sum()
+    }
+
+    /// The living incarnations that hold a call, by key.
+    fn calling(&self) -> Vec<String> {
+        self.held().into_iter().filter(|(_, h)| h.holds_a_call()).map(|(key, _)| key).collect()
+    }
+}
+
+impl FailoverHarness {
+    /// Count the sets `limiter` holds in the run's teardown.
+    pub fn watch_limiter(&self, limiter: Arc<CallStore>) {
+        let remains = &self.harness.remains;
+        remains.limiters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(limiter);
+    }
+
+    /// A limiter store under `config` on the test clock, watched by the
+    /// run's teardown: the one way a run builds the store its limiter
+    /// server serves, so no run skips R3's limiter clause.
+    pub fn limiter_store(&self, config: LimiterConfig) -> Arc<CallStore> {
+        let store = Arc::new(CallStore::new(config, Clock::test_at(0)));
+        self.watch_limiter(store.clone());
+        store
+    }
+
+    /// **R3 at the end of a run**, called once its calls are over. Within
+    /// [`TRANSACTION_LINGER`] no living worker holds a call and every
+    /// watched limiter is back at zero, no set freed by its lease unless the
+    /// run [lost a call no copy knows ended](Self::lost_a_call_no_copy_knows_ended) or
+    /// [declared a known defect's lapses](Self::lapses_owned_by); then,
+    /// past the longest copy lifetime
+    /// (reboot budget and one replica reap), no living worker holds anything
+    /// of any call: no call, copy, SIP transaction or call timer. Panics on
+    /// the first clause broken, naming the worker and what it holds. The
+    /// run's report, when still owed, and its RFC audit are taken once its
+    /// calls are over: they cover the calls, not the quiet lifetime after.
+    pub async fn tear_down(&self) {
+        let remains = &self.harness.remains;
+        remains.torn_down.store(true, Ordering::SeqCst);
+        let step = Duration::from_millis(200);
+        let mut waited = Duration::ZERO;
+        while waited < TRANSACTION_LINGER
+            && (remains.limited() > 0 || !remains.calling().is_empty())
+        {
+            sip_clock::testkit::advance_settled(step).await;
+            waited += step;
+        }
+        let calling = remains.calling();
+        assert!(
+            calling.is_empty(),
+            "[{}] R3: the run ended with a call on {}: a test ends its calls",
+            self.name,
+            calling.join(", "),
+        );
+        let limited = remains.limited();
+        assert_eq!(limited, 0, "[{}] R3: the limiter holds {limited} set(s) at the end", self.name);
+        if let Some(why) = remains.lapses.breach(remains.lapsed()) {
+            panic!("[{}] {why}", self.name);
+        }
+        if self.report_on_drop.get() {
+            let write = std::panic::AssertUnwindSafe(|| self.write_report_on_drop());
+            let _ = std::panic::catch_unwind(write);
+            self.disarm_report_on_drop();
+        }
+        let audit = self.rfc_audit_findings();
+        *remains.audit.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(audit);
+        let lifetime = remains.copy_lifetime();
+        sip_clock::testkit::advance_settled(lifetime).await;
+        let left: Vec<_> = remains
+            .held()
+            .into_iter()
+            .filter(|(_, h)| !h.is_empty())
+            .map(|(key, h)| format!("{key} {h:?}"))
+            .collect();
+        assert!(
+            left.is_empty(),
+            "[{}] R3: {lifetime:?} after its calls ended, a worker still holds: {}",
+            self.name,
+            left.join("; "),
+        );
+    }
+
+    /// What each living worker incarnation holds now, by its key: what the
+    /// teardown reads.
+    pub fn holdings(&self) -> Vec<(String, Holdings)> {
+        self.harness.remains.held()
+    }
+}

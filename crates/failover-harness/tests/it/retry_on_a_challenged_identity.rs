@@ -250,6 +250,7 @@ async fn a_retry_on_a_challenged_identity(name: &str, retry: Retry) {
     );
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 

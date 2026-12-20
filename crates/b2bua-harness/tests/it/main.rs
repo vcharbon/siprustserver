@@ -368,7 +368,6 @@ mod unroutable;
 mod unrung_answer_dialog_identity;
 mod untyped_options_body;
 mod unusable_record_route;
-mod unwired_store;
 mod update_across_a_2xx_offer;
 mod update_matrix;
 mod update_offer_pending;

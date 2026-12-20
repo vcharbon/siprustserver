@@ -67,6 +67,7 @@ async fn a_backed_primary_past_the_record_size_cap_answers_500_and_byes_both_leg
     assert_eq!(primary.metrics().reaper_discharged_total(), 0, "the verdict's teardown ran");
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -98,5 +99,6 @@ async fn a_takeover_copy_past_the_record_size_cap_answers_500_and_byes_both_legs
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

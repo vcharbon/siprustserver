@@ -4,19 +4,20 @@
 //! the primary lives, and the backup's stream from the primary carries
 //! nothing, so the stream confirms the primary dead and the copy relays the
 //! round; its write does not reach the primary before the primary serves the
-//! callee's INFO on its own. Each copy made a compared write the
-//! other never read, so they diverged (ADR-0055 §7), and the call ends
-//! cleanly from the union of both once a node meets the other's copy: the
-//! copy, holding the round's client transaction, answers the round as its
-//! own teardown does (RFC 3261 §15.1.2), and every dialog is BYEd.
+//! callee's INFO on its own. Once a node meets the other's copy (ADR-0055
+//! §7), the call ends cleanly: from the union of both where each made a write
+//! the other never read, or as the primary's own ending where that ending
+//! contains the copy, which is then no divergence. The copy, holding the
+//! round's client transaction, answers the round as its teardown does (RFC
+//! 3261 §15.1.2), and every dialog is BYEd.
 //!
 //! The axis is how the copy's write is held from the primary: a cut of both
 //! directions, healed after the primary's INFO; or a stall of the copy's
 //! writes alone, the primary's INFO reaching the copy first. Each cell
 //! settles to one CDR.
 //!
-//! Beyond the failover sweep: rounds on diverged copies, with traffic on both sides of a cut or a
-//! stall.
+//! Beyond the failover sweep: rounds a copy opens while its primary serves the call, with traffic
+//! on both sides of a cut or a stall.
 
 use std::time::Duration;
 
@@ -68,6 +69,37 @@ async fn a_round_opened_across_a_cut_ends_with_the_call_once_healed() {
     accept_the_clean_end(&mut est);
     est.fh.heal(&est.primary_ord, &est.bak_ord);
     the_round_ends_with_the_call(&mut est, round, at_bob).await;
+    est.fh.tear_down().await;
+}
+
+/// The cut heals as in the cell above, but the callee answers the primary's
+/// BYE, with no provisional sent to the round: the primary's ending
+/// completes, its terminated write and delete reaching the copy while the
+/// copy's client transaction of the round is still open. The callee then
+/// refuses the pending re-INVITE 487 (RFC 3261 §15.1.2); the caller's
+/// re-INVITE is answered 487 and the call settles. The primary's ending
+/// contains the copy, so the copy's meeting is no divergence.
+#[tokio::test(start_paused = true)]
+async fn a_round_opened_across_a_cut_ends_when_the_callee_answers_the_bye_first() {
+    let mut est = establish("round-opened-across-a-cut-bye-first").await;
+    est.fh.partition(&est.primary_ord, &est.bak_ord);
+    let (mut round, mut at_bob) = open_the_round_at_the_copy(&mut est).await;
+    est.proxy.set_health(&est.primary_ord, WorkerHealth::Alive);
+    info_through_the_primary(&est.alice, &mut est.bob_dialog).await;
+    accept_the_clean_end(&mut est);
+    est.fh.heal(&est.primary_ord, &est.bak_ord);
+    est.bob.receive("BYE").await.respond(200, "OK").await;
+    est.fh.advance(Duration::from_millis(300)).await;
+    at_bob.respond(487, "Request Terminated").await;
+    round.expect_tolerating(487, &["BYE"]).await;
+    answer_the_clean_end(&mut est).await;
+    let copy = if est.primary_ord == "b1" { &est.w_b2 } else { &est.w_b1 };
+    assert_eq!(
+        copy.metrics().repl_copies_diverged_total(),
+        0,
+        "the copy's meeting is no divergence"
+    );
+    est.fh.tear_down().await;
 }
 
 /// Each node's writes are held from the other while the copy takes the round
@@ -87,6 +119,7 @@ async fn a_round_held_one_way_behind_the_primarys_write_ends_with_the_call() {
     info_crossing_the_end(&est.alice, &mut est.bob_dialog).await;
     est.fh.resume(&b_ord, &p_ord);
     the_round_ends_with_the_call(&mut est, round, at_bob).await;
+    est.fh.tear_down().await;
 }
 
 /// The replication is held both ways and the copy serves the caller's whole
@@ -116,6 +149,7 @@ async fn a_round_served_at_the_copy_across_the_primarys_own_round_ends_the_call(
     est.fh.resume(&p_ord, &b_ord);
     let (caller, callee) = answer_the_clean_end(&mut est).await;
     assert!(caller.byes > 0 && callee.byes > 0, "a BYE ends each dialog");
+    est.fh.tear_down().await;
 }
 
 /// The replication is cut both ways and the copy serves the whole round —
@@ -141,4 +175,5 @@ async fn a_round_served_whole_at_the_copy_ends_the_call_past_its_sequence() {
     let (_, callee) = answer_the_clean_end(&mut est).await;
     let first = callee.first_bye_cseq.expect("a BYE ends the callee's dialog");
     assert!(first > round_cseq, "the callee's BYE follows the round's CSeq {round_cseq}");
+    est.fh.tear_down().await;
 }

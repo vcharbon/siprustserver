@@ -96,4 +96,5 @@ async fn matrix_crash_mid_invite() {
     failover_harness::assert_call_fully_released(&[survivor], &fresh[0].call_ref).await;
     drop((w_b1, w_b2, proxy));
     let _ = fh.repl_report();
+    fh.tear_down().await;
 }

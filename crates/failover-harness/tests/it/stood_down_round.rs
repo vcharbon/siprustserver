@@ -93,4 +93,5 @@ async fn a_copy_stood_down_mid_round_has_its_round_answered_through_the_primary(
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
     fh.assert_sip_rfc_clean("copy-stood-down-mid-round");
+    fh.tear_down().await;
 }

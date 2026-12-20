@@ -11,7 +11,7 @@
 //! ```text
 //!   Backup flow (b2 backs b1's calls up)
 //!   b2 restarts in place     b1 answers X and Y, each w_bak=b2
-//!   b2 reboots               b1 → b2 delayed 500 ms a frame: pass 1 lands X
+//!   b2 reboots               b1 → b2 at 6 KB/s: pass 1 lands X
 //!   b2 holds X, no Noop      b1 ✂ b2: pass 1 dropped, b2's watermark cold
 //!   alice ─BYE(X)─▶ b1       X ends on b1, its CDR there, its record deleted
 //!   heal                     pass 2: the scan carries Y, the tail starts past
@@ -23,7 +23,7 @@
 //!   Reclaim flow (b2 recovers its own calls from b1's copies)
 //!   b2 answers X and Y, each w_bak=b1
 //!   b2 restarts in place     │ b2 departs, b1 not told it is back
-//!   b2 reboots               b1 → b2 delayed 500 ms a frame: pass 1 lands X
+//!   b2 reboots               b1 → b2 at 6 KB/s: pass 1 lands X
 //!   b2 holds X, no Noop      b1 ✂ b2
 //!   alice ─BYE(X)─▶ b1       b1's copy takes X over and ends it, keeping X's
 //!                            ended record for b2's reclaim
@@ -34,9 +34,9 @@
 //!   b2 serves Y alone, holds no trace of X
 //! ```
 //!
-//! Timing axes: each bootstrap frame lands one 500 ms delay after the one
-//! before it, so pass 1 is cut within 100 ms of X landing, at least 400 ms
-//! before its next frame. X ends while the cut holds, 500 ms before the heal
+//! Timing axes: the link from the holder runs at 6 KB/s during pass 1, so
+//! each bootstrap body lands 450 ms or more after the one before it, and pass
+//! 1 is cut within 100 ms of X landing, at least 350 ms before its next frame. X ends while the cut holds, 500 ms before the heal
 //! and well inside the puller's 10 s hard timer; pass 2 starts at the heal and
 //! catches up on its own `Noop` within a few hundred ms. In the cell whose
 //! backup's view loses the primary, the primary leaves that view right after
@@ -62,9 +62,11 @@ use crate::away_backup_support::{
     BOB,
 };
 
-/// How late each frame from b1 reaches b2 during its first pass: one
-/// bootstrap body per delay, under the puller's 2 s idle bound.
-pub(crate) const FRAME_DELAY_MS: u64 = 500;
+/// The rate of the link from the holder to the bootstrapping node during its
+/// first pass: a call's body (2.7 to 4.8 KB framed) takes 450 to 800 ms to
+/// leave, so the bodies of one pass, sent together, land that far apart, each
+/// under the puller's 2 s idle bound.
+pub(crate) const SLOW_LINK_BYTES_PER_SEC: u64 = 6_000;
 
 /// Past the replica's TTL (`reboot_budget`, 600 s), the reap that follows it
 /// (every 30 s) and one keepalive interval (300 s): whatever a copy left
@@ -209,7 +211,7 @@ async fn two_passes(
 ) -> (Passed, SocketAddr) {
     let (h, r) = (c.holder.ordinal().to_string(), c.restarted.ordinal().to_string());
     let earlier = cold_pulls(&c.fh, &r, flow).len();
-    c.fh.delay(&h, &r, FRAME_DELAY_MS);
+    c.fh.rate(&h, &r, SLOW_LINK_BYTES_PER_SEC);
     c.fh.mark(&r, None, "reboot", "a fresh incarnation at a new address");
     let addr = c.restarted.reboot().await;
     c.fh.note_worker_rebound(&r, addr);
@@ -355,6 +357,7 @@ async fn holds_the_live_set(name: &str, in_the_cut: InTheCut) {
         assert_eq!(total_cdrs_for(&[&c.holder, &c.restarted], r), 1, "one CDR for {r}");
     }
     c.fh.assert_sip_rfc_clean(name);
+    c.fh.tear_down().await;
 }
 
 /// The second pass runs on the puller the first one ran on.
@@ -399,6 +402,7 @@ async fn a_takeover_after_two_bootstrap_passes_never_ends_the_call_ended_between
     );
     assert_eq!(total_cdrs_for(&nodes, &x.call_ref), 1, "X keeps its one CDR, b1's");
     c.fh.assert_sip_rfc_clean(name);
+    c.fh.tear_down().await;
 }
 
 /// The reclaiming node serves Y alone and holds no trace of X; both calls end
@@ -417,6 +421,7 @@ async fn reclaims_y_alone(name: &str, back: Return) {
         assert_eq!(total_cdrs_for(&[&c.holder, &c.restarted], r), 1, "one CDR for {r}");
     }
     c.fh.assert_sip_rfc_clean(name);
+    c.fh.tear_down().await;
 }
 
 /// Restarted in place: the backup's copy that ended X keeps X's record, so

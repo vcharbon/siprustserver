@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,9 +52,12 @@ use crate::turn_points::TurnPoints;
 use crate::views::ViewLedger;
 
 mod acceptance;
+mod clocks;
 mod exits;
 mod flows;
 mod handle;
+mod held;
+mod lapses;
 mod lifecycle;
 mod live;
 mod media;
@@ -66,17 +69,20 @@ mod proxy_spawn;
 mod proxy_sut;
 mod proxy_tasks;
 mod release_all;
+mod remains;
 mod repl_faults;
 mod repl_wiring;
 mod replacement;
 mod replica_surgery;
 mod rfc_audit;
+mod run_end;
 mod settle;
 mod signalling;
 mod strike;
 mod worker_options;
 pub use exits::PendingDrain;
 pub use handle::HarnessHandle;
+pub use lapses::OwnedLapses;
 pub use proxy_sut::ProxySut;
 pub(crate) use repl_wiring::sync_level_from_env;
 use repl_wiring::ReplWiring;
@@ -334,7 +340,7 @@ impl ReplicatedB2buaSut {
         call_ref: &str,
         fire_at_ms: i64,
     ) -> String {
-        self.harness.tampered.store(true, Ordering::Relaxed);
+        self.harness.tampering.rewrite();
         let body = self
             .store
             .get_call(role, primary, call_ref)
@@ -380,35 +386,6 @@ impl ReplicatedB2buaSut {
                 .ok()
                 .flatten()
                 .is_some(),
-            None => false,
-        }
-    }
-
-    /// Has this node **cleaned up all per-call memory** — no live calls and no
-    /// per-call serialization locks left behind? The high-level "no leak" check
-    /// (replaces poking `active_calls()`/`lock_count()` directly). `true` while
-    /// crashed (an empty node holds nothing).
-    pub fn memory_clean(&self) -> bool {
-        self.active_calls() == 0 && self.lock_count() == 0
-    }
-
-    /// Does this node hold **any trace** of `call_ref` — live (serving) or as a
-    /// replica body in either partition, an expired body included until the
-    /// reap evicts it? Used to assert a terminated call left nothing behind
-    /// anywhere (so a later reboot cannot resurrect it). A pure read.
-    pub async fn holds_any_trace(&self, call_ref: &str) -> bool {
-        if self.serves(call_ref) {
-            return true;
-        }
-        match call::parse_call_ref(call_ref) {
-            Some(p) => {
-                for role in [PartitionRole::Primary, PartitionRole::Backup] {
-                    if self.store.peek_body_raw(role, &p.primary, call_ref).await.is_some() {
-                        return true;
-                    }
-                }
-                false
-            }
             None => false,
         }
     }
@@ -713,38 +690,6 @@ impl FailoverHarness {
     /// first recorded event.
     pub(crate) fn recorded_seq_high_water(&self) -> u64 {
         self.harness.recording().channel().snapshot().iter().map(|s| s.seq).max().unwrap_or(0)
-    }
-
-    /// Set a worker's **wall-clock anchor offset** (ms) for a clock-skew test —
-    /// see `worker_clock_offsets`. Call BEFORE
-    /// [`spawn_worker`](Self::spawn_worker) for `ordinal` (the offset is read at
-    /// spawn and carried across reboots). A positive offset anchors the node AHEAD
-    /// of true time (skew-ahead), negative BEHIND. Returns `self` for chaining.
-    pub fn with_worker_clock_offset(mut self, ordinal: &str, offset_ms: i64) -> Self {
-        self.worker_clock_offsets.insert(ordinal.to_string(), offset_ms);
-        self
-    }
-
-    /// This node's `Clock` — the shared monotonic timeline with the node's own
-    /// wall anchor applied (0 offset ⇒ the harness base clock). Under a paused
-    /// runtime with no advance yet at spawn, every node's `anchor_instant` is the
-    /// same tokio `Instant`, so `Clock::test_at(offset)` yields `now_ms() = offset
-    /// + shared_elapsed` — deterministic inter-node skew on one monotonic clock.
-    fn worker_clock(&self, ordinal: &str) -> Clock {
-        match self.worker_clock_offsets.get(ordinal).copied() {
-            Some(offset) if offset != 0 => Clock::test_at(offset),
-            _ => self.clock.clone(),
-        }
-    }
-
-    /// The shared clock (one timeline for both planes + assertions).
-    pub fn clock(&self) -> &Clock {
-        &self.clock
-    }
-
-    /// `now_ms()` off the shared clock.
-    pub fn now_ms(&self) -> i64 {
-        self.clock.now_ms()
     }
 
     /// Bind a named UA at `addr` on the SIP fabric (alice/bob).
@@ -1255,74 +1200,5 @@ impl FailoverHarness {
     /// paths. Consumes the harness.
     pub async fn write_report(self, dir: &Path) -> std::io::Result<Vec<PathBuf>> {
         self.write_unified_report(dir, "failover", "S10b goal-2 simulated failover", true)
-    }
-}
-
-impl Drop for FailoverHarness {
-    /// **Write-on-Drop report fallback** (when still armed): a test that never
-    /// called an explicit report path still drops the unified
-    /// `report.{html,global.txt,replication.mmd}` (the callflow — including on
-    /// panic/failure) under `target/seq-reports/<name>/`. Disarmed paths skip.
-    /// Infallible + panic-free: errors are swallowed and a render panic is caught
-    /// under `catch_unwind` so Drop never double-panics.
-    ///
-    /// RFC 3261 audit enforcement is a MANDATORY HARD GATE here: after the
-    /// best-effort artifact write (so a failing test still drops its callflow under
-    /// `target/seq-reports/<name>/`), the recorded trace's RFC CSeq findings are
-    /// computed and — if any exist and the test is not already unwinding — Drop
-    /// `panic!`s, failing the test. This is automatic (no per-test opt-in), so
-    /// EVERY FailoverHarness-based test whose trace violates the in-dialog CSeq
-    /// rule fails. The `!std::thread::panicking()` guard prevents a double-panic
-    /// when the test is already failing (e.g. an explicit `assert_sip_rfc_clean`
-    /// fired first, or any other assertion). Skips entirely if the inner harness
-    /// was consumed (nothing to read).
-    fn drop(&mut self) {
-        // Best-effort artifact write FIRST, so even a failing cell leaves its
-        // callflow under target/seq-reports/<name>/. Disarmed paths skip. The
-        // write itself sets passed=false + lists the RFC findings when the trace
-        // violates the rule (see write_report_on_drop / unified_doc).
-        if self.report_on_drop.get() {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                self.write_report_on_drop()
-            }));
-        }
-
-        // A turn of any worker that broke a model invariant fails the test.
-        b2bua_harness::model_gate::gate_on_drop(self.since);
-
-        // If the harness was consumed there is nothing to audit — skip (mirrors
-        // the write-on-Drop guard).
-        if self.harness.inner.lock().map(|g| g.is_none()).unwrap_or(true) {
-            return;
-        }
-
-        // Hard gate: a CSeq violation on the recorded trace MUST fail the test.
-        // Never double-panic while already unwinding.
-        if std::thread::panicking() {
-            return;
-        }
-        // A request a simulated UA's dialog table refused fails the test too.
-        let dialog = self.harness.inner.lock().ok().and_then(|g| g.as_ref()?.dialog_gate_failure());
-        if let Some(why) = dialog {
-            panic!("{why}");
-        }
-        let findings = self.rfc_audit_findings();
-        if !findings.is_empty() {
-            panic!(
-                "[{}] SIP RFC 3261 audit violation(s) on the recorded trace — a real \
-                 UA would have rejected these, so this test MUST fail (RFC check is a \
-                 mandatory hard gate):\n{}",
-                self.name,
-                findings
-                    .iter()
-                    .map(|(lane, detail)| format!("  • [{lane}] {detail}"))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
-        }
-        // The media rules, then a window row fired where the measured tier keeps it closed.
-        if let Some(why) = self.media_gate_failure().or_else(|| self.tier_gate_failure()) {
-            panic!("{why}");
-        }
     }
 }

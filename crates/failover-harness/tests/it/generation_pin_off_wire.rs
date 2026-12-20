@@ -152,4 +152,5 @@ async fn the_clean_end_of_diverged_copies_states_the_pinned_generations_reason()
     assert_eq!(first.0, stated, "the caller's first BYE states generation 1's reason");
     assert_eq!(first.1, stated, "the callee's first BYE states generation 1's reason");
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }

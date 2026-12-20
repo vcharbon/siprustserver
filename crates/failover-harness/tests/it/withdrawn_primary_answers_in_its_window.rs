@@ -637,6 +637,7 @@ async fn run(name: &str, title: &str, removal: Removal) {
     // changes worker binds mid-dialog.
     fh.assert_sip_rfc_clean(name);
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, replacement, proxy));
 }
 

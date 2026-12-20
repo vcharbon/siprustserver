@@ -24,7 +24,8 @@ use sip_message::SipMessage;
 use crate::departure_support::{call_id_placed_on, B1, B2};
 use crate::inflight_resend::settle_to_one_cdr;
 use crate::ringing_call_taken_over_on_departure::{
-    depart, final_at, place, place_ringing_for, ring_until, Callee, Placed, ANSWER, OFFER,
+    depart, final_at, place, place_ringing_for, ring_until, ring_until_answering_keepalives,
+    Callee, Placed, ANSWER, OFFER,
 };
 
 /// A ring deadline that outlives a peer log's dead-peer TTL and the sweep that
@@ -122,6 +123,7 @@ pub(crate) async fn hang_up_quiet_and_settle(mut p: Placed, ended: &[String]) {
     for call_ref in [&p.ringing_ref, &p.quiet_ref].into_iter().chain(ended) {
         settle_to_one_cdr(&p.fh, &[&p.alice, &p.bob], &[&p.w_b1, &p.w_b2], call_ref).await;
     }
+    p.fh.tear_down().await;
     drop(p.proxy);
 }
 
@@ -143,7 +145,7 @@ async fn a_ringing_call_whose_node_returns_before_its_deadline_is_ended_by_its_p
     let deadline = depart(&mut p).await;
     return_before_deadline(&mut p).await;
 
-    ring_until(&p, deadline).await;
+    ring_until_answering_keepalives(&p, deadline).await;
     p.fh.advance(Duration::from_millis(600)).await;
     p.bob.receive("CANCEL").await.respond(200, "OK").await;
     p.at_bob.respond(487, "Request Terminated").await;
@@ -199,19 +201,22 @@ async fn a_swept_call_answered_while_its_node_is_down_gets_no_final_but_its_200(
 /// The departed node has re-entered the membership but is not yet routable
 /// when the callee answers: the front proxy still reads it dead, so the 200
 /// fails over to the backup's takeover copy, which relays it and the ACK. The
-/// node then becomes ready: the caller gets the 200 alone. On the paused
-/// runtime the node reclaims the ringing call before the backup's answer
-/// reaches it, and meets that answer in the backup's reverse flush; the answer
-/// landing first is the node-down cell above.
+/// node then becomes ready: the caller gets the 200 alone. The node's writes
+/// to the backup are held from its return until the ACK is relayed: the node
+/// reclaims the ringing call before the backup's answer reaches it, and meets
+/// that answer in the backup's reverse flush; the answer landing first is the
+/// node-down cell above.
 #[tokio::test(start_paused = true)]
 async fn a_swept_call_answered_before_its_returning_node_is_routable_gets_no_final_but_its_200() {
     let mut p = place("swept-call-answered-node-rejoining", Callee::Ringing).await;
     let deadline = depart(&mut p).await;
+    p.fh.hold_writes("b1", "b2");
     rejoin(&mut p).await;
     assert!(!p.w_b1.is_ready(), "the returning node is not ready yet");
 
     let answered = answer(&mut p).await;
     assert_eq!(sent(&p, p.bob.addr(), b"ACK").last(), Some(&port(B2)), "the backup relays the ACK");
+    p.fh.resume("b1", "b2");
     ready(&mut p).await;
 
     answered_alone_past(&p, deadline).await;

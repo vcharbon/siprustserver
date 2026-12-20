@@ -3,6 +3,7 @@
 //! owner task. Every mutation runs on the single writer: a command round-trips
 //! over an mpsc + oneshot, a forget is one-way. The owner itself lives in `layer::owner`.
 
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -234,15 +235,17 @@ impl TransactionLayer {
         Ok(self.request_from(msg, dest, txn_type, home).await?)
     }
 
-    async fn request_from(
+    /// The request's roundtrip, `msg` boxed before the future is built: the
+    /// future holds a pointer, never the message.
+    fn request_from(
         &self,
         msg: SipRequest,
         dest: SocketAddr,
         txn_type: TxnKind,
         home: HomeId,
-    ) -> Result<ClientTransactionHandle, TransactionLayerClosed> {
+    ) -> impl Future<Output = Result<ClientTransactionHandle, TransactionLayerClosed>> + '_ {
         let msg = Box::new(msg);
-        self.roundtrip(|reply| Command::SendRequest { msg, dest, home, txn_type, reply }).await
+        self.roundtrip(move |reply| Command::SendRequest { msg, dest, home, txn_type, reply })
     }
 
     /// Send an outbound SIP response through its server transaction and
@@ -300,15 +303,16 @@ impl TransactionLayer {
         Ok(self.response_from(msg, dest, home, false).await?)
     }
 
-    async fn response_from(
+    /// The response's roundtrip, `msg` boxed before the future is built.
+    fn response_from(
         &self,
         msg: SipResponse,
         dest: SocketAddr,
         home: HomeId,
         awaits_ack: bool,
-    ) -> Result<Bytes, TransactionLayerClosed> {
+    ) -> impl Future<Output = Result<Bytes, TransactionLayerClosed>> + '_ {
         let msg = Box::new(msg);
-        self.roundtrip(|reply| Command::SendResponse { msg, dest, home, awaits_ack, reply }).await
+        self.roundtrip(move |reply| Command::SendResponse { msg, dest, home, awaits_ack, reply })
     }
 
     /// Send `msg`, the final to a request the consumer found no call for, as
@@ -344,14 +348,16 @@ impl TransactionLayer {
         Ok(self.stateless_response_from(msg, dest, home).await?)
     }
 
-    async fn stateless_response_from(
+    /// The stateless response's roundtrip, `msg` boxed before the future is
+    /// built.
+    fn stateless_response_from(
         &self,
         msg: SipResponse,
         dest: SocketAddr,
         home: HomeId,
-    ) -> Result<Bytes, TransactionLayerClosed> {
+    ) -> impl Future<Output = Result<Bytes, TransactionLayerClosed>> + '_ {
         let msg = Box::new(msg);
-        self.roundtrip(|reply| Command::SendStatelessResponse { msg, dest, home, reply }).await
+        self.roundtrip(move |reply| Command::SendStatelessResponse { msg, dest, home, reply })
     }
 
     /// Send a raw buffer directly from the first home, bypassing transaction
@@ -437,14 +443,15 @@ impl TransactionLayer {
         Ok(self.reoffer_from(message, src, home).await?)
     }
 
-    async fn reoffer_from(
+    /// The reoffer's roundtrip, `message` boxed before the future is built.
+    fn reoffer_from(
         &self,
         message: SipMessage,
         src: SocketAddr,
         home: HomeId,
-    ) -> Result<Reoffer, TransactionLayerClosed> {
+    ) -> impl Future<Output = Result<Reoffer, TransactionLayerClosed>> + '_ {
         let message = Box::new(message);
-        self.roundtrip(|reply| Command::Reoffer { message, src, home, reply }).await
+        self.roundtrip(move |reply| Command::Reoffer { message, src, home, reply })
     }
 
     /// Release every client transaction of `call_ref`, Accepted ones included:

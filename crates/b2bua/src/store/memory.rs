@@ -1,8 +1,7 @@
-//! In-memory [`CallStore`] — the non-HA implementation. Bodies are keyed
-//! `{role}:{primary}:call:{callRef}`; indexes `idx:{key}` → callRef. The
+//! In-memory [`CallStore`] — the replicating store's backing map. Bodies are
+//! keyed `{role}:{primary}:call:{callRef}`; indexes `idx:{key}` → callRef. The
 //! replication params (`peer`/`direction`/`call_gen`/`ttl`) are accepted and
-//! ignored — that is the whole point of the seam (ADR-0010 X3). When the HA
-//! transport lands, a replicating impl honours them with no caller changes.
+//! ignored: the replicating store honours them around it (ADR-0010 X3).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -32,8 +31,8 @@ struct Inner {
     idx_by_ref: HashMap<String, Vec<String>>,
 }
 
-/// A process-local [`CallStore`]. Cheap to construct; clone the `Arc<dyn>` to
-/// share.
+/// A process-local [`CallStore`]: the map a replicating store keeps its bodies
+/// and index keys in.
 #[derive(Default)]
 pub struct InMemoryCallStore {
     inner: Mutex<Inner>,
@@ -195,26 +194,6 @@ impl CallStore for InMemoryCallStore {
         let inner = self.locked();
         Ok(inner.indexes.get(&format!("idx:{index_key}")).cloned())
     }
-
-    async fn scan_calls(
-        &self,
-        role: PartitionRole,
-        primary: &str,
-    ) -> Result<Vec<Vec<u8>>, StoreError> {
-        let prefix = format!("{}:{}:call:", role.as_str(), primary);
-        // The bodies are immutable: the lock covers one refcount each, and
-        // the copies are made after it.
-        let bodies: Vec<Arc<[u8]>> = {
-            let inner = self.locked();
-            inner
-                .bodies
-                .iter()
-                .filter(|(k, _)| k.starts_with(&prefix))
-                .map(|(_, v)| v.clone())
-                .collect()
-        };
-        Ok(bodies.iter().map(|v| v.to_vec()).collect())
-    }
 }
 
 #[cfg(test)]
@@ -316,28 +295,5 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(s.lens(), (0, 0), "1000 create→delete cycles leave no residue");
-    }
-
-    /// A scan returns the latest body of every call stored under its role
-    /// and primary, and none of another role's or primary's.
-    #[tokio::test]
-    async fn a_scan_returns_the_bodies_of_its_role_and_primary() {
-        let s = InMemoryCallStore::new();
-        let put = |role, primary: &'static str, call_ref: &'static str, body: &'static [u8]| {
-            s.store_body(role, primary, call_ref, Arc::from(body), &[]);
-        };
-        put(PartitionRole::Primary, "w0", "w0|a|t", b"a1");
-        put(PartitionRole::Primary, "w0", "w0|a|t", b"a2");
-        put(PartitionRole::Primary, "w0", "w0|b|t", b"b1");
-        put(PartitionRole::Backup, "w0", "w0|c|t", b"c1");
-        put(PartitionRole::Primary, "w01", "w01|d|t", b"d1");
-        put(PartitionRole::Primary, "w1", "w1|e|t", b"e1");
-
-        let mut scanned = s.scan_calls(PartitionRole::Primary, "w0").await.unwrap();
-        scanned.sort();
-        assert_eq!(scanned, [b"a2".to_vec(), b"b1".to_vec()]);
-        let backup = s.scan_calls(PartitionRole::Backup, "w0").await.unwrap();
-        assert_eq!(backup, [b"c1".to_vec()]);
-        assert!(s.scan_calls(PartitionRole::Backup, "w1").await.unwrap().is_empty());
     }
 }

@@ -50,4 +50,5 @@ async fn a_rejection_lost_with_its_node_after_the_ended_write_applied_reaches_th
     assert!(drained, "the cluster forgets the call");
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }

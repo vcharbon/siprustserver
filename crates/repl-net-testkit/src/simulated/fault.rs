@@ -6,7 +6,7 @@ use std::time::Duration;
 
 #[cfg(doc)]
 use super::super::{AcceptError, ConnectError, SendError};
-use super::{Pair, SimulatedReplicationNetwork};
+use super::{LinkRate, Pair, SimulatedReplicationNetwork};
 
 /// A directed connection fault, keyed by `(src, dst)` direction or by endpoint.
 ///
@@ -33,6 +33,20 @@ pub enum Fault {
         dst: SocketAddr,
         /// New transit delay in milliseconds.
         ms: u64,
+    },
+    /// Carry `src → dst` at `rate`, as a slow link does (see the module docs'
+    /// Link rate): a frame's bytes leave behind every byte queued before them
+    /// and the frame lands its transit delay after its last byte left, so
+    /// frames sent together arrive spread by their sizes. Between declared
+    /// endpoints each stream in that direction runs at the rate, on its own
+    /// link. Governs the frames sent after it; lifted by a [`Fault::Heal`].
+    Rate {
+        /// Source endpoint.
+        src: SocketAddr,
+        /// Destination endpoint.
+        dst: SocketAddr,
+        /// The direction's byte rate and the sender's buffer.
+        rate: LinkRate,
     },
     /// Pause delivery on `src → dst`: the staging queue grows, nothing is
     /// delivered, until a matching [`Fault::Resume`].
@@ -180,6 +194,12 @@ impl SimulatedReplicationNetwork {
             }
             Fault::Delay { src, dst, ms } => {
                 sh.dir(src, dst).delay_ms.store(ms.max(1), Ordering::SeqCst);
+            }
+            Fault::Rate { src, dst, rate } if node_pair(src, dst) => {
+                sh.edit_node_fault(src, dst, |n| n.rate = Some(rate));
+            }
+            Fault::Rate { src, dst, rate } => {
+                *sh.dir(src, dst).rate.lock().unwrap() = Some(rate);
             }
             Fault::Stall { src, dst } if node_pair(src, dst) => {
                 sh.edit_node_fault(src, dst, |n| n.stalled = true);

@@ -86,6 +86,7 @@ async fn deviation_after_the_strike_is_accepted_and_named_by_its_row() {
     assert!(detail.contains("CSeq"), "the accepted deviation is the CSeq reuse: {detail}");
     assert_eq!(*row, "W-split-cseq", "a split's CSeq re-use is the W-split-cseq row's");
     assert_eq!(fh.tier(), Some(Tier::Degraded), "a split is never Guaranteed");
+    fh.tear_down().await;
 }
 
 /// The SAME deviation emitted BEFORE the strike still gates: establishment
@@ -109,6 +110,7 @@ async fn deviation_before_the_strike_still_gates() {
         fh.accepted_rfc_deviations().is_empty(),
         "a strike after the offending message accepts nothing",
     );
+    fh.tear_down().await;
 }
 
 /// A kill at level `applied` with no turn unbacked and no cap hit — here no
@@ -128,6 +130,7 @@ async fn a_row_that_fires_in_the_guaranteed_tier_fails_the_run() {
     commit_cseq_reuse(&mut dialog, &alice, &bob).await;
     hangup(&mut dialog, &bob).await;
     fh.advance(Duration::from_secs(1)).await;
+    fh.tear_down().await;
 }
 
 /// The same kill at sync level `off` stands in the Off tier, where the row
@@ -146,4 +149,5 @@ async fn the_same_row_is_open_at_level_off() {
     assert_eq!(fh.tier(), Some(Tier::Off));
     let rows: Vec<_> = fh.fired_rows().iter().map(|f| f.row.id).collect();
     assert_eq!(rows, ["W-kill-cseq"], "the kill's once-per-dialog CSeq re-use");
+    fh.tear_down().await;
 }

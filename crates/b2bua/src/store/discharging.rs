@@ -30,7 +30,7 @@ mod tests {
 
     use crate::metrics::B2buaMetrics;
     use crate::repl::ReplicatingCallStore;
-    use crate::store::{CallState, CallStore, CallTopology, PartitionRole};
+    use crate::store::{CallState, CallTopology, PartitionRole};
 
     /// A resident call `cid` of `w0`, backed up on `w1`; its `callRef`.
     fn resident(state: &CallState, cid: &str) -> String {
@@ -59,8 +59,7 @@ mod tests {
     #[tokio::test]
     async fn only_the_delete_of_a_call_being_discharged_states_it() {
         let repl = Arc::new(ReplicatingCallStore::new(1, Clock::test_at(0)));
-        let store = repl.clone() as Arc<dyn CallStore>;
-        let state = CallState::new(store, "w0", B2buaMetrics::new()).with_replication(repl.clone());
+        let state = CallState::new("w0", B2buaMetrics::new()).with_replication(repl.clone());
         let ended = resident(&state, "ended");
         let discharged = resident(&state, "discharged");
         state.mark_discharging(&discharged);

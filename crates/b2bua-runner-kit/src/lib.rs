@@ -31,7 +31,7 @@
 //!   the bind, then the spawn, refuse of it, nothing bound, for an embedder
 //!   that hosts the worker on a network of its own;
 //! - [`RunnerBase::deps`] — production-shaped defaults for every dependency
-//!   (store / buffered CDR / limiter-from-env / metrics / clock / id-gen),
+//!   (buffered CDR / limiter-from-env / metrics / clock / id-gen),
 //!   each overridable field-by-field on the returned [`B2buaDeps`];
 //! - [`RunnerBase::cdr_sink_from_env`] — the CDR sink the env selects, passed
 //!   to [`RunnerBase::deps`]: the JSON-lines file `B2BUA_CDR_FILE` names
@@ -124,7 +124,6 @@ use b2bua::decision::CallDecisionEngine;
 use b2bua::ingress_brake::{build_ingress_brake_hook, IngressBrakeConfig, IngressBrakeCounters};
 use b2bua::limiter::CallLimiter;
 use b2bua::metrics::B2buaMetrics;
-use b2bua::store::InMemoryCallStore;
 use b2bua::{B2buaCore, B2buaDeps, ReplicationSetup};
 use http_net::{RealHttpNetwork, SystemResolver};
 use sip_clock::wall::millis_u64;
@@ -269,9 +268,6 @@ impl RunnerEnv {
         // The worker's identifier generator, keyed from the OS RNG once: the
         // core's, and the To-tag secret of its refusals.
         let id_gen = Arc::new(entropy::keyed_id_gen()?);
-        // The worker's one answer and memo for refused new INVITEs, shared by
-        // the brake of each home's socket and, through `deps`, the core's
-        // transaction layer: sized for every socket's queue.
         let refusals = Refusals::new(
             self.retry_after_base_sec,
             self.retry_after_jitter_sec,
@@ -375,9 +371,6 @@ impl RunnerEnv {
             udp_metrics,
             id_gen,
             refusals,
-            // The shared registry, built BEFORE any deps so components a runner
-            // constructs pre-spawn (notably CDR writers) record into the SAME
-            // registry the core exports at `/metrics`.
             metrics: B2buaMetrics::new(),
             clock,
             metrics_sa,
@@ -510,7 +503,7 @@ impl RunnerBase {
     }
 
     /// Production-shaped [`B2buaDeps`] defaults around the injected decision
-    /// engine: in-memory store, limiter-from-env, `cdr_sink` (default
+    /// engine: limiter-from-env, `cdr_sink` (default
     /// [`NullCdrWriter`]) behind the bounded `BufferedCdrWriter`
     /// (drop-on-overload at `cdr_queue` depth, drained on the CDR thread,
     /// [`buffered_cdr_writer`]), the shared metrics registry,
@@ -528,7 +521,6 @@ impl RunnerBase {
             decision,
             limiter: self.limiter_from_env().await,
             cdr: Arc::new(buffered_cdr_writer(sink, self.env.cdr_queue, self.metrics.clone())),
-            store: Arc::new(InMemoryCallStore::new()),
             // No injected fault and no turn probe in production (ADR-0023).
             store_faults: Default::default(),
             wire_faults: Default::default(),

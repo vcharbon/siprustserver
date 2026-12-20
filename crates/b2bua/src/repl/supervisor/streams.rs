@@ -205,6 +205,12 @@ impl ReplicationSupervisor {
         }
     }
 
+    /// Whether `peer` left the membership set and its departure was
+    /// confirmed here: its flows are parked.
+    pub fn is_departed(&self, peer: &str) -> bool {
+        self.inner.peers().get(peer).is_some_and(|e| e.parked())
+    }
+
     /// The run of the Backup puller this node last spawned from `peer`
     /// (`0`: none yet): another once the flow is spawned again, the peer back
     /// in the set after a park, its binding moved, or its puller respawned;

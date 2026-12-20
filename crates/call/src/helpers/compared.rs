@@ -286,6 +286,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
     let InviteExchange {
         ack_branch,
         emitted_ack,
+        emitted_ack_at_ms,
         earlier_acks,
         copies_received: _,
         re_acked_copy: _,
@@ -307,6 +308,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
     };
     *ack_branch == b.ack_branch
         && *emitted_ack == b.emitted_ack
+        && *emitted_ack_at_ms == b.emitted_ack_at_ms
         && earlier_acks.len() == b.earlier_acks.len()
         && earlier_acks.iter().zip(&b.earlier_acks).all(|(x, y)| same_earlier_ack(x, y))
         && *awaited_ack_cseq == b.awaited_ack_cseq

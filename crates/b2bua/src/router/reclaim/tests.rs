@@ -7,6 +7,7 @@
 
 use call::{Call, CallModelState, LegState, MsgpackCodec, TerminationCause};
 
+use super::parked_probe_tests::backups_probe;
 use super::{meet_refused_flush, reconcile_reverse_flush, FlushDirection};
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
@@ -470,10 +471,37 @@ async fn a_contained_copy_that_plays_on_takes_the_primarys_copy_with_its_own_rec
     meet(&n, &copy, &primary, FlushDirection::Forward, MaterialiseOrigin::Takeover).await;
 
     let after = n.core.router_ctx().state.peek(&copy.call.call_ref).expect("the copy plays on");
+    assert_eq!(after.state, CallModelState::Active, "a primary's live copy ends nothing");
     assert_eq!(after.callback_context, primary.call.callback_context, "the primary's copy, whole");
     let d = after.a_leg.dialogs.confirmed().expect("the caller's dialog");
     assert!(d.requests.iter().any(|r| r.relayed_by == by), "the copy's own relay is kept");
     assert_eq!(live_versions(&n, &copy.call.call_ref), ((6, 2), (6, 2)), "the primary's version");
+}
+
+/// **A copy plays on from its primary's ending over a request of its own.**
+/// The primary's ending contains the takeover copy, whose keepalive probe
+/// awaits its final, an exempt record the ending lacks: no teardown answers
+/// the copy's own request, so the copy plays on from the primary's ending
+/// taken whole, its probe carried, and ends nothing itself.
+#[tokio::test(start_paused = true)]
+async fn a_copy_plays_on_from_its_primarys_ending_over_its_own_probe() {
+    let n = node("w1").await;
+    let by = n.core.router_ctx().relay_owner.clone();
+    let mut copy = answered(4, 2, CallModelState::Active);
+    let d = copy.call.a_leg.dialogs.confirmed_mut().expect("the caller's dialog");
+    d.our_cseq += 1;
+    let probe = call::RequestRecord { relayed_by: by, ..backups_probe(d.our_cseq, 32_000) };
+    d.requests.push(probe.clone());
+    let primary = answered(6, 2, CallModelState::Terminating);
+    meet(&n, &copy, &primary, FlushDirection::Forward, MaterialiseOrigin::Takeover).await;
+
+    let after = n.core.router_ctx().state.peek(&copy.call.call_ref).expect("the copy plays on");
+    assert_eq!(after.state, CallModelState::Terminating, "the primary's ending, whole");
+    let carried = after.a_leg.dialogs.iter().any(|d| d.requests.contains(&probe));
+    assert!(carried, "the copy's probe is carried");
+    let reasons: Vec<_> = after.cdr_events.iter().filter_map(|e| e.reason.as_deref()).collect();
+    assert!(!reasons.contains(&"diverged"), "no teardown here: {reasons:?}");
+    assert_eq!(n.metrics.repl_copies_diverged_total(), 0, "no divergence");
 }
 
 /// **Copies that contain each other play on from the primary's.** The two

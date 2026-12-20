@@ -11,14 +11,14 @@
 use std::sync::Arc;
 
 use call::{Call, CallModelState, TimerType};
-use sip_message::{Method, SipMessage};
+use sip_message::SipMessage;
 
 use super::admit::UnbornCall;
 use super::commit::{behind_the_write, commit_turn, Rider};
 use super::incarnation_gate::of_another_incarnation;
 
 use super::materialise::{
-    materialise, materialise_after, reoffer_trigger, Materialised, Offered, Origin, Reason,
+    materialise, materialise_after, reoffer_trigger, Materialised, Offered, Origin, Reason, Trigger,
 };
 use super::peer_metrics::{probe_timed_out, record_keepalive_failure_peer};
 use super::pinned::{Missing, TurnConfig};
@@ -174,7 +174,7 @@ pub(super) async fn process(
             release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
             return false;
         }
-        let Some(call) = resident_or_materialised(ctx, &call_ref, answered(event)).await else {
+        let Some(call) = resident_or_materialised(ctx, &call_ref, Trigger::of(event)).await else {
             if !left_for_the_reclaim(ctx, &call_ref, event).await {
                 answer_no_call(ctx, event, &mut turn.ids).await;
             }
@@ -272,8 +272,6 @@ pub(super) async fn process(
             Err(Missing) if call.state == CallModelState::Active => {
                 Handled::Missing(Box::new(call))
             }
-            // The limiter-refresh timer marks the call due on the worker's refresh
-            // batch outside the rule chain; the call never waits on the limiter.
             _ if fired(event, &TimerType::LimiterRefresh) => {
                 let before = call.clone();
                 let limiter = &ctx.limiter;
@@ -448,9 +446,9 @@ async fn holds_a_record(ctx: &RouterCtx, call_ref: &str) -> bool {
 async fn resident_or_materialised(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
-    answered: bool,
+    trigger: Trigger,
 ) -> Option<Call> {
-    let first = materialise_after(ctx, call_ref, Origin::Takeover, answered).await;
+    let first = materialise_after(ctx, call_ref, Origin::Takeover, trigger).await;
     let disposition = match first {
         Materialised::Refused(Reason::NotBackupRole) => {
             let reclaimed = materialise(ctx, call_ref, Origin::Reclaim).await;
@@ -467,18 +465,6 @@ async fn resident_or_materialised(
         | Materialised::Parked(call) => Some(call),
         Materialised::Refused(_) => None,
     }
-}
-
-/// Whether `event` is an ACK or a BYE request. An ACK reaching the router
-/// proves its sender holds a final: a 2xx, or a refusal no transaction here
-/// holds, since the transaction layer absorbs the ACK of a non-2xx on the
-/// INVITE's own transaction (RFC 3261 §17.2.1). A BYE ends the dialog it names,
-/// early or confirmed (§15). After either, a provisional to the INVITE tells
-/// its sender nothing.
-fn answered(event: &CallEvent) -> bool {
-    matches!(event, CallEvent::Sip { message, .. }
-        if matches!(message.as_ref(), SipMessage::Request(r)
-            if matches!(r.method(), Method::Ack | Method::Bye)))
 }
 
 /// A request the router answered on a live call's behalf is still a message

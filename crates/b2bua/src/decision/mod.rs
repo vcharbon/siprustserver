@@ -21,6 +21,10 @@ use async_trait::async_trait;
 
 use crate::setup_budget::SetupBudget;
 
+/// An engine round trip as the port's `async_trait` methods return it, boxed.
+type Consult<'a, T> =
+    std::pin::Pin<Box<dyn Future<Output = Result<T, CallDecisionError>> + Send + 'a>>;
+
 /// The one bound on a decision round trip (ADR-0022 X1): the core wraps
 /// whatever engine the host injects (`B2buaCore::spawn_with_overload`), so the
 /// bound holds however an adapter is written,
@@ -77,42 +81,44 @@ impl DeadlineDecisionEngine {
     /// `caller`, under what is left of `budget`
     /// ([`CallDecisionEngine::call_failure_under`]; with none,
     /// [`CallDecisionEngine::call_failure`]).
-    pub async fn call_failure_within(
+    pub fn call_failure_within(
         &self,
         caller: Option<FailureCaller>,
         req: CallFailureRequest,
         budget: SetupBudget,
-    ) -> Result<CallFailureResponse, CallDecisionError> {
+    ) -> impl Future<Output = Result<CallFailureResponse, CallDecisionError>> + Send + '_ {
         let ask = self.failure_of(caller, req);
-        self.bounded("/call/failure", self.within(budget), ask).await
+        self.bounded("/call/failure", self.within(budget), ask)
     }
 
     /// The failure consult of the call whose caller is `caller`, off the
     /// call's turn, under the whole deadline
     /// ([`CallDecisionEngine::call_failure_under`]; with none,
     /// [`CallDecisionEngine::call_failure`]).
-    pub async fn call_failure_of(
+    pub fn call_failure_of(
         &self,
         caller: Option<FailureCaller>,
         req: CallFailureRequest,
-    ) -> Result<CallFailureResponse, CallDecisionError> {
-        self.bounded("/call/failure", self.deadline, self.failure_of(caller, req)).await
+    ) -> impl Future<Output = Result<CallFailureResponse, CallDecisionError>> + Send + '_ {
+        self.bounded("/call/failure", self.deadline, self.failure_of(caller, req))
     }
 
     /// The engine's failure consult handed the call's `caller`
     /// ([`CallDecisionEngine::call_failure_under`]); with none, a record
     /// whose caller's INVITE does not rebuild, the consult of the request
-    /// alone ([`CallDecisionEngine::call_failure`]).
-    async fn failure_of(
+    /// alone ([`CallDecisionEngine::call_failure`]). The consult's future is
+    /// built here, boxed by the port: the future the caller holds is a
+    /// pointer, never the INVITE or the request.
+    fn failure_of(
         &self,
         caller: Option<FailureCaller>,
         req: CallFailureRequest,
-    ) -> Result<CallFailureResponse, CallDecisionError> {
+    ) -> Consult<'_, CallFailureResponse> {
         match caller {
             Some(FailureCaller { origin, invite }) => {
-                self.inner.call_failure_under(origin, invite, req).await
+                self.inner.call_failure_under(origin, invite, req)
             }
-            None => self.inner.call_failure(req).await,
+            None => self.inner.call_failure(req),
         }
     }
 

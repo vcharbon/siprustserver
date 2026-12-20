@@ -7,7 +7,7 @@ use b2bua::cdr::CdrWriter;
 use b2bua::config::Front;
 use b2bua::decision::CallDecisionEngine;
 use b2bua::limiter::CallLimiter;
-use b2bua::store::{CallStore, StoreFaults};
+use b2bua::store::StoreFaults;
 use b2bua::wire_faults::WireFaults;
 use b2bua::ReplicationSetup;
 use sip_clock::Clock;
@@ -55,14 +55,7 @@ pub struct B2buaSpawnParams {
     /// owns REFER via its own transfer machine passes
     /// `ComposeOptions::default().without_core_refer_transfer()`.
     pub compose: b2bua::rules::ComposeOptions,
-    /// [`CallStore`] override (ADR-0023). `None` → a fresh
-    /// [`InMemoryCallStore`](b2bua::store::InMemoryCallStore). On the replicating path the replication store is
-    /// the drain target and this slot is unused.
-    pub store: Option<Arc<dyn CallStore>>,
-    /// Store fault-injection handle (ADR-0023). `None` → no faults. `Some` does
-    /// two things with the SAME handle: wraps the (default or overridden)
-    /// store in a [`FaultInjectingCallStore`](b2bua::store::FaultInjectingCallStore) and threads the handle as the
-    /// router's live-path probe, so one control drives both halves of the seam.
+    /// The router's live-path store-fault probe (ADR-0023). `None` → no faults.
     pub store_faults: Option<StoreFaults>,
     /// Wire-fault handle (`b2bua::wire_faults`). `None` → compliant emission.
     pub wire_faults: Option<WireFaults>,

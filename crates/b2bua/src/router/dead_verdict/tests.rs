@@ -90,3 +90,33 @@ async fn a_verdict_is_kept_while_its_notices_repeat_and_forgotten_past_the_hold(
     assert_eq!(book.standing(&notice("w0", 9, 2), Instant::now(), HELD), Standing::New);
     assert!(locked(&book.taken, DEAD_VERDICTS).is_empty(), "forgotten");
 }
+
+/// Up to [`HELD_MAX`] routed messages wait on one worker's confirmation; one
+/// past it is not held, and the router leaves it to the worker or drops it
+/// as a foreign copy at once.
+#[test]
+fn a_confirmation_holds_at_most_held_max_routed_messages() {
+    let book = VerdictBook::default();
+    let routed = |refuted| Routed {
+        event: CallEvent::Cancelled {
+            call_id: "c".into(),
+            from_tag: "f".into(),
+            invite_cseq: None,
+            in_dialog: false,
+            headers: Vec::new(),
+            to_tag: None,
+            at_ms: 0,
+            home: 0,
+        },
+        refuted,
+    };
+    assert_eq!(book.start_pending("w0", Told::Routed, Some(routed(Refuted::Left))), (true, true));
+    for _ in 1..HELD_MAX {
+        let (started, held) = book.start_pending("w0", Told::Routed, Some(routed(Refuted::Left)));
+        assert!(!started && held, "one wait, the message held");
+    }
+    let foreign = Refuted::DroppedAsForeign { received: Instant::now() };
+    let past = book.start_pending("w0", Told::Routed, Some(routed(foreign)));
+    assert_eq!(past, (false, false), "one past the cap is not held");
+    assert_eq!(book.end_pending("w0").held.len(), HELD_MAX);
+}

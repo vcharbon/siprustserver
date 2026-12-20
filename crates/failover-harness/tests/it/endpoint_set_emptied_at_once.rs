@@ -106,6 +106,7 @@ async fn an_endpoint_set_emptied_at_once_withdraws_no_worker() {
         );
     }
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }
 
@@ -168,5 +169,6 @@ async fn an_endpoint_set_emptied_while_the_callee_rings_takes_nothing_over() {
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }

@@ -178,6 +178,7 @@ async fn the_reclaimed_call_stands_and_probes_again() {
 
     caller_hangs_up(name, &mut fh, (&alice, &bob, &mut dialog), (&w_b1, &w_b2), &call_ref, &store)
         .await;
+    fh.tear_down().await;
 }
 
 /// Past the probe's Timer F the caller's INFO reaches the backup, which takes
@@ -214,4 +215,5 @@ async fn the_taken_over_call_stands() {
 
     caller_hangs_up(name, &mut fh, (&alice, &bob, &mut dialog), (&w_b1, &w_b2), &call_ref, &store)
         .await;
+    fh.tear_down().await;
 }

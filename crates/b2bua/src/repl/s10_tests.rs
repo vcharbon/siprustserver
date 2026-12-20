@@ -90,13 +90,8 @@ async fn replicating_callstate_flush_lands_on_peer() {
     w1_sup.start(one_peer("w0", &clock));
     tick(50).await;
 
-    // The b2bua call path: a CallState writing w0's store, so the changelog
-    // bumps on the flush (exactly how B2buaCore wires it). `w0.store` is bare and
-    // clone-cheap (shares inner state); wrap once so the CallState and the
-    // replication handle share one Arc over that same state.
     let store: Arc<ReplicatingCallStore> = Arc::new(w0.store.clone());
-    let state = CallState::new(store.clone() as Arc<dyn CallStore>, "w0", B2buaMetrics::new())
-        .with_replication(store.clone());
+    let state = CallState::new("w0", B2buaMetrics::new()).with_replication(store.clone());
 
     // Build a call from an INVITE carrying the w_pri=w0;w_bak=w1 cookie. The
     // callRef encodes primary w0, so the write-side policy routes it Forward → w1.
@@ -164,11 +159,7 @@ fn placed(invite: &sip_message::SipRequest) -> Option<crate::store::CallTopology
 // ---------------------------------------------------------------------------
 #[tokio::test(start_paused = true)]
 async fn update_bumps_call_gen() {
-    let state = CallState::new(
-        Arc::new(crate::store::InMemoryCallStore::new()) as Arc<dyn CallStore>,
-        "w0",
-        B2buaMetrics::new(),
-    );
+    let state = CallState::new("w0", B2buaMetrics::new());
 
     let invite = invite_with_cookie("w0", "w1");
     let call: Call =

@@ -15,7 +15,7 @@
 //! ```text
 //!   b1 answers X and Y, each w_bak=b2
 //!   b1 ✂ b2 for 100 s     b1's log toward b2 drops: b2's resume is reset
-//!   heal, b1 → b2 500 ms  pass 1 (cold) lands X; b1 ✂ b2
+//!   heal, b1 → b2 slow    pass 1 (cold) lands X; b1 ✂ b2
 //!   proxy: b1 dead        alice ─re-INVITE(X)─▶ b2 ─▶ bob, unanswered
 //!   proxy: b1 alive       bob ─BYE(X)─▶ b1 ─▶ alice: X ends on b1, one CDR
 //!   bob ─487─▶ b2 ─▶ alice  the round ends; the copy stays live
@@ -24,8 +24,8 @@
 //!   b1 dies               alice ─BYE(Y)─▶ b2; past the replica TTL
 //! ```
 //!
-//! Timing axes: the cut of pass 1 lands within 100 ms of X, at least 400 ms
-//! before its next frame. The re-INVITE reaches b2 200 ms after the proxy
+//! Timing axes: the link from b1 runs at 6 KB/s during pass 1, so the cut of
+//! pass 1 lands within 100 ms of X, at least 350 ms before its next frame. The re-INVITE reaches b2 200 ms after the proxy
 //! reads b1 dead, the callee's BYE b1 200 ms after it reads b1 alive, and the
 //! callee's 487 follows the BYE 500 ms later. The heal comes 500 ms after
 //! the 487, well inside the puller's 10 s hard timer, with the copy not yet
@@ -49,7 +49,7 @@ use crate::away_backup_support::{
     OFFER,
 };
 use crate::call_ended_between_two_bootstrap_passes::{
-    cold_pulls, noops_on, FRAME_DELAY_MS, PAST_THE_REPLICA_TTL,
+    cold_pulls, noops_on, PAST_THE_REPLICA_TTL, SLOW_LINK_BYTES_PER_SEC,
 };
 use crate::departure_support::call_id_placed_on;
 
@@ -119,7 +119,7 @@ async fn a_takeover_copy_live_across_two_bootstrap_passes_stands_down_on_the_end
     fh.advance(PAST_DEAD_PEER).await;
     let earlier = cold_pulls(&fh, "b2", Partition::Bak).len();
     fh.heal("b1", "b2");
-    fh.delay("b1", "b2", FRAME_DELAY_MS);
+    fh.rate("b1", "b2", SLOW_LINK_BYTES_PER_SEC);
     let landed = fh
         .pump_until(Duration::from_millis(100), Duration::from_secs(10), async || {
             let pulls = cold_pulls(&fh, "b2", Partition::Bak);
@@ -183,4 +183,5 @@ async fn a_takeover_copy_live_across_two_bootstrap_passes_stands_down_on_the_end
     assert_eq!(byes_of(&fh, b2.sip_addr(), &calls[x]), 0, "b2 sends no BYE inside X's dialogs");
     assert_eq!(total_cdrs_for(&nodes, &x_ref), 1, "X keeps its one CDR, b1's");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

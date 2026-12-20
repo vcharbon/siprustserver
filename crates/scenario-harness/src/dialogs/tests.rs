@@ -186,6 +186,21 @@ fn a_sent_bye_ends_the_dialog_at_its_final() {
     );
 }
 
+/// RFC 5407 §2: the UA is in the Mortal state from the BYE it sent to that
+/// BYE's final, and only on that BYE's dialog.
+#[test]
+fn the_mortal_state_runs_from_a_sent_bye_to_its_final() {
+    let mut t = ringing_uas(BackwardsCseq::Verdict);
+    t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
+    let crossing = request("INFO", 3, "A1", Some("B1"));
+    assert!(!t.mortal(&crossing), "before the BYE");
+    t.note_sent_request(&uas_bye());
+    assert!(t.mortal(&crossing), "the BYE sent");
+    assert!(!t.mortal(&request("INFO", 3, "A1", Some("B2"))), "another dialog");
+    t.note_received_response(&uas_bye_ok(), 0);
+    assert!(!t.mortal(&crossing), "the BYE's final taken");
+}
+
 /// The UAS's own BYE (CSeq 1): From its tag B1, To the caller's A1.
 fn uas_bye() -> SipRequest {
     let text = format!(

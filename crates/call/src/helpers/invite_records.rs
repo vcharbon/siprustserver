@@ -135,12 +135,22 @@ pub fn retain_ack_branch(call: &mut Call, leg_id: &str, branch: &str, cseq: i64)
 /// dialog, so a re-ACK of a retransmitted 2xx re-passes THE ACK to the
 /// transport (§13.2.2.4) instead of composing an equivalent: on a delayed
 /// offer the retained bytes carry the answer a fresh composition would drop
-/// (RFC 3264 §4). The first write stands; a dialog holding no INVITE of its
-/// own takes a record numbered `cseq`, the ACK's.
-pub fn retain_emitted_ack(call: &mut Call, leg_id: &str, ack: RetainedEmission, cseq: i64) {
+/// (RFC 3264 §4). `at_ms` is the turn's clock, dating it. The first write
+/// stands; a dialog holding no INVITE of its own takes a record numbered
+/// `cseq`, the ACK's.
+pub fn retain_emitted_ack(
+    call: &mut Call,
+    leg_id: &str,
+    ack: RetainedEmission,
+    cseq: i64,
+    at_ms: i64,
+) {
     update_leg(call, leg_id, |leg| {
         if let Some(x) = leg.dialogs.established_mut().map(|d| ensure_sent(d, cseq)) {
-            x.emitted_ack.get_or_insert(ack);
+            if x.emitted_ack.is_none() {
+                x.emitted_ack = Some(ack);
+                x.emitted_ack_at_ms = Some(at_ms);
+            }
         }
     })
 }

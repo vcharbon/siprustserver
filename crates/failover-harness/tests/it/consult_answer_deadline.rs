@@ -45,7 +45,6 @@ use failover_harness::{
 use http_net::{HttpServerHandle, HttpTransport};
 use http_net_testkit::SimulatedHttpNetwork;
 use scenario_harness::{Agent, Dialog};
-use sip_clock::Clock;
 use sip_message::generators::InDialogMethod;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -152,12 +151,6 @@ async fn cluster_telling(
     tells: bool,
     consult_budget: Duration,
 ) -> Cluster {
-    let http = SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(LEASE_OUTLIVING_THE_REPLICA_TTL, Clock::test_at(0)));
-    let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
-    let _limiter: Box<dyn HttpServerHandle> = http.serve(limiter_addr(), server).await.unwrap();
-    let limiter: Arc<dyn CallLimiter> =
-        Arc::new(HttpCallLimiter::new(Arc::new(http.clone()), limiter_addr(), ADMIT_BUDGET));
     let asked = Arc::new(AtomicUsize::new(0));
     let engine: Arc<dyn CallDecisionEngine> =
         Arc::new(Unanswering { max_duration_sec, asked: asked.clone() });
@@ -166,6 +159,12 @@ async fn cluster_telling(
         c.call_control_timeout_ms = consult_ms;
         c.refer_subscription_expiry_sec = REFER_EXPIRY_SEC;
     });
+    let http = SimulatedHttpNetwork::new();
+    let store = fh.limiter_store(LEASE_OUTLIVING_THE_REPLICA_TTL);
+    let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
+    let _limiter: Box<dyn HttpServerHandle> = http.serve(limiter_addr(), server).await.unwrap();
+    let limiter: Arc<dyn CallLimiter> =
+        Arc::new(HttpCallLimiter::new(Arc::new(http.clone()), limiter_addr(), ADMIT_BUDGET));
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let mut proxy =
@@ -388,6 +387,7 @@ async fn failure_cell(name: &str, recovery: Recovery) {
         copy_lets_go_then_reboot(&mut c, &primary, &call_ref).await;
     }
     assert_eq!(fully_over(&mut c, &call_ref).await, TerminationCause::Admission);
+    c.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -448,6 +448,7 @@ async fn release_cell(name: &str, recovery: Recovery) {
         copy_lets_go_then_reboot(&mut c, &primary, &call.call_ref).await;
     }
     assert_eq!(fully_over(&mut c, &call.call_ref).await, TerminationCause::MaxDuration);
+    c.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -494,6 +495,7 @@ async fn a_refer_consult_lost_with_its_node_is_sent_again_and_ends_at_the_subscr
     assert_eq!(c.asked.load(Ordering::SeqCst), 2, "the authorization is sent again once");
     scenario_harness::callflow::hangup(&mut call.dialog, &c.bob).await;
     assert_eq!(fully_over(&mut c, &call.call_ref).await, TerminationCause::RemoteBye);
+    c.fh.tear_down().await;
 }
 
 /// How long the proxy's probe takes to read a node killed unannounced dead
@@ -557,4 +559,5 @@ async fn a_refer_consult_lost_with_a_node_killed_unannounced_is_sent_again_at_th
     c.fh.mark(&primary, None, "depart", "the evicted pod is force-deleted");
     worker(&mut c, backup).simulate_peer_removed(&primary);
     assert_eq!(fully_over(&mut c, &call.call_ref).await, TerminationCause::RemoteBye);
+    c.fh.tear_down().await;
 }

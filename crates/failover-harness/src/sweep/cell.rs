@@ -3,30 +3,45 @@
 //! holds nothing of it, and judged by the rows of the window table its
 //! measured tier opens (ADR-0055 §11). Every check panics: the RFC audit, the
 //! model invariants and the tier gate when the harness drops; here, the
-//! parties' verdict, no node holding anything of the call, no limiter set
-//! left, its CDR count and the shape's check of every CDR. A Guaranteed cell
-//! fires no row, and the evidence rule ends none of its calls.
+//! parties' verdict, every party's request answered, no node holding
+//! anything of the call (no copy, call timer or SIP transaction:
+//! [`crate::assert_call_fully_released`]), no limiter set left, none freed
+//! by its lease while a copy that knows the call ended survived
+//! ([`end_known`]), nothing of any call on any
+//! worker past the copy lifetime
+//! ([`crate::FailoverHarness::tear_down`]), its CDR count
+//! and the shape's check of every CDR. A Guaranteed cell
+//! fires no row, and the evidence rule ends none of its calls. A call whose
+//! caller had heard nothing at the strike may fail, with no CDR, only as a
+//! new call fails fast ([`new_call`]).
 
+use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use b2bua::cdr::CdrRecord;
 use b2bua::repl::SyncLevel;
+use scenario_harness::absorption::GivenUp;
 use scenario_harness::actor::{
     run_actor_scenario_observed, ObservedState, ScenarioVerdict, StateInner,
 };
 use scenario_harness::realcall::CallCtx;
-use sip_net_testkit::CaptureIndex;
+use sip_message::Method;
+use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
 
 use super::aftermath::Aftermath;
-use super::parties::Parties;
+use super::end_known::{self, Survival};
+use super::parties::{self, Parties, ALICE};
+use super::uncut::Observed;
 use super::window::{self, Windows};
 use super::SweepShape;
-use crate::cluster::Cluster;
+use super::{new_call, service_deadline};
+use crate::cluster::{Cluster, ClusterRecipe};
 use crate::incident::Incident;
 use crate::roles::Placement;
 use crate::turn_points::{HeldTurn, Released, Turn, TurnAt, TurnPoint};
 use crate::windows::{self, CutFacts, Kind, Row, Strike, Tier};
+use crate::OwnedLapses;
 
 /// The worker every cell places its call on; the other is its backup.
 pub const PRIMARY: &str = "b1";
@@ -60,6 +75,32 @@ pub struct CellReport {
     /// The nodes whose transaction layer sent held messages at their bound
     /// in the run, before the strike or after it, once each.
     pub bound_passed_on: Vec<String>,
+    /// What the parties observed and the CDRs the call left.
+    pub observed: Observed,
+    /// The caller had heard no response when the incident struck: its call
+    /// was never accepted, and a new call fails fast (`new_call`).
+    pub unaccepted: bool,
+    /// How an unaccepted call broke the new-call rule; `None` when it held,
+    /// or the call was accepted.
+    pub new_call_departure: Option<String>,
+    /// Every SIP datagram of the run, kept only for a cell run with its
+    /// report.
+    pub entries: Vec<RecordedSipEntry>,
+    /// When a service deadline of the shape expired between an unannounced
+    /// kill and the takeover (`service_deadline`): the cell is compared
+    /// with the uncut run only before that instant, and its parties' clean
+    /// goal drop is owed. The strike's instant is the last datagram sent
+    /// before it.
+    pub deadline_in_the_takeover: Option<u64>,
+    /// The calls whose set the limiter's lease freed in the run, and those
+    /// of them it freed before the parties ended: an ended call's set
+    /// unreleased, or a live call's uncounted.
+    pub lease_freed: u64,
+    pub lease_freed_while_up: u64,
+    /// The primary died with what may end the call unknown to the survivor:
+    /// its last write, whatever turn wrote it, never reached the backup, or
+    /// a BYE sent to it was never delivered.
+    pub end_lost: bool,
 }
 
 impl CellReport {
@@ -71,28 +112,38 @@ impl CellReport {
 }
 
 /// Run one cell named `name` at the sync `level`; `None` runs the shape uncut.
-/// `report` keeps the cell's unified report under `target/seq-reports/`.
+/// `report` keeps the cell's unified report under `target/seq-reports/`, and
+/// its capture in what it measured. `owned` holds the cell's lease to a
+/// known defect's lapses ([`crate::FailoverHarness::lapses_owned_by`]).
 /// What it measured lands in `measured` before any check. Returns the turns
-/// the call took at its primary. Panics on any finding.
+/// the call took at its primary. Panics on any finding. The run ends once
+/// the cluster stays clear for a whole step: what a party sent as the
+/// cluster forgot the call (a hop ACK, a stray's answer) has landed, no
+/// party's final awaits its ACK and no party's request its answer.
 pub async fn run_cell(
     shape: &dyn SweepShape,
     name: &str,
     cut: Option<Cut>,
     level: SyncLevel,
     report: bool,
+    owned: Option<OwnedLapses>,
     measured: &Mutex<CellReport>,
 ) -> Vec<Turn> {
-    let mut recipe = shape.recipe();
-    if cut.is_some_and(|c| c.incident == Incident::UnbackedKilled) {
-        // Every backup refuses every replica: each call has no backup.
-        recipe.replica.backup.calls = Some(0);
-    }
-    let mut cluster = Cluster::start_at(name, &recipe, level).await;
+    let mut cluster = start_cluster(shape, name, cut, level).await;
     if !report {
         cluster.fh.disarm_report_on_drop();
     }
+    if let Some(owned) = owned {
+        cluster.fh.lapses_owned_by(owned);
+    }
     let parties = Parties::bind(&cluster.fh, &shape.shared_callees()).await;
     let placement = cluster.place_next_call(&parties.alice, PRIMARY);
+    let primary_addr = cluster.node(&placement.primary).sip_addr();
+    let delay = shape.replication_delay_ms();
+    if delay > 0 {
+        cluster.fh.delay(&placement.primary, &placement.backup, delay);
+        cluster.fh.delay(&placement.backup, &placement.primary, delay);
+    }
     let turn_points = cluster.fh.turn_points().clone();
     let mut reached = cut.map(|c| turn_points.arm(c.at));
 
@@ -105,10 +156,13 @@ pub async fn run_cell(
 
     let mut verdict = None;
     let mut struck = None;
+    let mut unaccepted = false;
+    let mut struck_ms = 0;
     let mut aftermath = Aftermath::default();
     let mut call_ref: Option<String> = None;
     let mut settled = Duration::ZERO;
     let mut was_clear = false;
+    let mut lease_freed_while_up = 0;
     loop {
         tokio::select! {
             biased;
@@ -116,6 +170,11 @@ pub async fn run_cell(
                 reached = None;
                 let held = held.expect("the turn points keep the arm");
                 let cut = cut.expect("armed");
+                let alice = ALICE.parse().expect("alice's address");
+                let entries = cluster.fh.sip_entries();
+                struck_ms = entries.iter().map(|e| e.sent_ms).max().unwrap_or(0);
+                unaccepted =
+                    !cut.incident.loses_no_worker() && !new_call::accepted(entries, alice);
                 let strike = strike(&mut cluster, &placement, cut, held);
                 if goal_drop_row(strike, level).is_some() {
                     ctx.accept_clean_ends();
@@ -131,19 +190,23 @@ pub async fn run_cell(
             }
             v = &mut run, if verdict.is_none() => {
                 verdict = Some(v);
+                lease_freed_while_up = cluster.limiter.stats().lease_expired_calls;
             }
             () = tokio::time::sleep(SETTLE_STEP), if verdict.is_some() => {
                 let answered = parties.answer_strays().await;
                 let awaiting_ack = parties.repeat_unacked_finals().await;
+                let awaiting_answer = parties.repeat_unanswered_requests().await;
                 settled += SETTLE_STEP;
                 let call = call_ref.get_or_insert_with(|| first_call(&cluster, name));
                 let clear = cluster.is_clear_of(call).await;
                 let pending = aftermath.pending();
-                // A cluster clear for a whole step: what a party sent as the
-                // cluster forgot the call (a hop ACK, a stray's answer) has
-                // landed, and no party's final awaits its ACK.
-                let quiet = clear && reached.is_none() && !pending && !answered && !awaiting_ack;
-                if (quiet && was_clear) || settled >= SETTLE_BUDGET {
+                let quiet = clear
+                    && reached.is_none()
+                    && !pending
+                    && !answered
+                    && !awaiting_ack
+                    && !awaiting_answer;
+                if quiet && was_clear || settled >= SETTLE_BUDGET {
                     break;
                 }
                 was_clear = quiet;
@@ -158,14 +221,36 @@ pub async fn run_cell(
     let (verdict, obs) = verdict.expect("the parties finished");
     eprintln!("[{name}] the parties ended: {verdict:?}");
     let turns = turn_points.turns(&call_ref);
-    let cdrs: Vec<_> = cluster
-        .nodes()
-        .iter()
-        .flat_map(|n| n.cdr_records())
-        .filter(|r| r.call_ref == call_ref)
-        .collect();
+    let cdrs = cdrs_of(&cluster, &call_ref);
 
-    let mut cell = CellReport { tier: cluster.fh.tier(), ..CellReport::default() };
+    let observed = Observed::of(
+        cluster.fh.sip_entries(),
+        &parties::addresses(),
+        &shape.shared_callees(),
+        &cdrs,
+    );
+    let mut cell = CellReport {
+        tier: cluster.fh.tier(),
+        observed,
+        unaccepted,
+        lease_freed: cluster.limiter.stats().lease_expired_calls,
+        lease_freed_while_up,
+        ..CellReport::default()
+    };
+    if unaccepted {
+        let workers: Vec<_> = cluster.workers.iter().map(|w| w.sip_addr()).collect();
+        let silence =
+            !new_call::reached_another_worker(cluster.fh.sip_entries(), &workers, primary_addr);
+        cell.new_call_departure = new_call::difference(&cell.observed, "alice", silence);
+    }
+    let unserved = cut.is_some_and(|c| service_deadline::may_expire_in(c.incident));
+    cell.deadline_in_the_takeover = (unserved && struck.is_some())
+        .then(|| service_deadline::first_expired(shape, &cluster, primary_addr, struck_ms))
+        .flatten();
+    let fails_fast = unaccepted && cell.new_call_departure.is_none();
+    if report {
+        cell.entries = cluster.fh.sip_entries();
+    }
     for pass in turn_points.all_bound_passes() {
         if !cell.bound_passed_on.contains(&pass.node) {
             cell.bound_passed_on.push(pass.node);
@@ -180,14 +265,28 @@ pub async fn run_cell(
     for fired in cluster.fh.fired_rows() {
         cell.fire(fired.row);
     }
-    let mut failures = Vec::new();
+    let mut failures: Vec<String> =
+        unanswered(&parties.given_up(), fails_fast).into_iter().collect();
     match (cut, struck) {
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);
+            cell.end_lost = cut.incident.kills_the_primary()
+                && (end_known::last_write_unapplied(dead)
+                    || a_bye_died_with(&cluster, primary_addr, struck_ms));
             let facts = cut_facts(&cluster, &placement, cut, &turns, dead);
+            let (lapsed, struck_at) = (lease_freed_while_up > 0, (primary_addr, struck_ms));
+            let unknown = no_copy_knows_the_end(&cluster, cut, cell.tier, dead, struck_at, lapsed);
+            if unknown {
+                cluster.fh.lost_a_call_no_copy_knows_ended();
+            }
             if !verdict.is_success() {
                 match outcome_row(strike, level, &facts, &verdict, &obs) {
                     Some(row) => cell.fire(row),
+                    None if fails_fast => {}
+                    None if unaccepted => failures.push(format!(
+                        "the parties failed: {}",
+                        cell.new_call_departure.as_deref().unwrap_or_default()
+                    )),
                     None => {
                         failures.push(format!("the parties failed: {verdict:?} {:?}", ctx.notes()))
                     }
@@ -201,6 +300,7 @@ pub async fn run_cell(
             match cdr_row(strike, level, cdrs.len()) {
                 Ok(Some(row)) => cell.fire(row),
                 Ok(None) => {}
+                Err(()) if fails_fast && cdrs.is_empty() => {}
                 Err(()) => failures.push(format!("the call left {} CDRs", cdrs.len())),
             }
         }
@@ -224,16 +324,71 @@ pub async fn run_cell(
     crate::assert_call_fully_released(&cluster.nodes(), &call_ref).await;
     let held = cluster.limiter.stats().current_total;
     assert_eq!(held, 0, "[{name}] the limiter still holds {held} set(s) of the call");
-    for cdr in &cdrs {
+    check_every_cdr(name, shape, &cdrs);
+    hold_the_guaranteed_tier(name, &cell, struck, level);
+    cluster.fh.tear_down().await;
+    turns
+}
+
+/// The cluster of a cell named `name` at the sync `level`, as `cut` needs it:
+/// with no backup for an unbacked kill, behind two proxies for proxies that
+/// disagree, every party's flow but the caller's through the second.
+async fn start_cluster(
+    shape: &dyn SweepShape,
+    name: &str,
+    cut: Option<Cut>,
+    level: SyncLevel,
+) -> Cluster {
+    let recipe = shape.recipe();
+    match cut.map(|c| c.incident) {
+        Some(Incident::UnbackedKilled) => Cluster::start_at(name, &unbacked(recipe), level).await,
+        Some(Incident::ProxiesDisagree) => {
+            Cluster::start_behind_two_proxies(name, &recipe, level, &parties::callee_side()).await
+        }
+        _ => Cluster::start_at(name, &recipe, level).await,
+    }
+}
+
+/// `recipe` with every backup refusing every replica: each call has no backup.
+fn unbacked(mut recipe: ClusterRecipe) -> ClusterRecipe {
+    recipe.replica.backup.calls = Some(0);
+    recipe
+}
+
+/// The shape's check of each CDR the call left. Panics on the first wrong.
+fn check_every_cdr(name: &str, shape: &dyn SweepShape, cdrs: &[CdrRecord]) {
+    for cdr in cdrs {
         if let Err(why) = shape.check_cdr(cdr) {
             panic!("[{name}] a CDR is wrong: {why}");
         }
     }
-    if cell.tier == Some(Tier::Guaranteed) && (!cell.fired.is_empty() || cell.evidence) {
-        let evidence = if cell.evidence { "; the evidence rule ended a call" } else { "" };
-        panic!("[{name}] guaranteed tier: rows fired: {}{evidence}", cell.fired.join(", "));
+}
+
+/// A Guaranteed cell fires no row but the goal drop a service deadline in
+/// the takeover owes, and the evidence rule ends none of its calls. Panics
+/// on either. A call never accepted at the strike that failed fast
+/// ([`new_call`]) is judged by that rule alone: the rows its fast failure
+/// fires are not failures.
+fn hold_the_guaranteed_tier(
+    name: &str,
+    cell: &CellReport,
+    struck: Option<Strike>,
+    level: SyncLevel,
+) {
+    if cell.tier != Some(Tier::Guaranteed) {
+        return;
     }
-    turns
+    let failed_fast = cell.unaccepted && cell.new_call_departure.is_none();
+    let owed_end = struck
+        .filter(|_| cell.deadline_in_the_takeover.is_some())
+        .and_then(|strike| goal_drop_row(strike, level))
+        .map(|row| row.id);
+    let owed = |id: &&str| failed_fast || Some(*id) == owed_end;
+    let fired: Vec<_> = cell.fired.iter().copied().filter(|id| !owed(id)).collect();
+    if !fired.is_empty() || cell.evidence {
+        let evidence = if cell.evidence { "; the evidence rule ended a call" } else { "" };
+        panic!("[{name}] guaranteed tier: rows fired: {}{evidence}", fired.join(", "));
+    }
 }
 
 /// What the cell measured of its cut turn, read by the outcome rows. `dead`
@@ -279,6 +434,84 @@ fn cut_facts(
     }
 }
 
+/// The CDRs every node wrote for `call_ref`.
+fn cdrs_of(cluster: &Cluster, call_ref: &str) -> Vec<CdrRecord> {
+    cluster
+        .nodes()
+        .iter()
+        .flat_map(|n| n.cdr_records())
+        .filter(|r| r.call_ref == call_ref)
+        .collect()
+}
+
+/// Whether no surviving copy knows the call `cut` struck ended
+/// ([`end_known::no_copy_knows_the_end`]), its dead primary's turns `dead`, the
+/// primary at `struck.0` struck after the datagram sent at `struck.1`.
+fn no_copy_knows_the_end(
+    cluster: &Cluster,
+    cut: Cut,
+    tier: Option<Tier>,
+    dead: &[Turn],
+    struck: (SocketAddr, u64),
+    lapsed_while_up: bool,
+) -> bool {
+    end_known::no_copy_knows_the_end(&Survival {
+        incident: cut.incident,
+        tier,
+        dead,
+        a_survivor_saw_the_end: a_survivor_saw_the_end(cluster, struck.0, struck.1),
+        lapsed_while_up,
+    })
+}
+
+/// Whether a worker other than the primary at `primary_addr`, a rebooted
+/// primary at its new address included, sent a message that ends the call
+/// after the strike, the last datagram before it sent at `struck_ms`: a BYE
+/// or a CANCEL, a 2xx to one, or a final of 300 or more to an INVITE but a
+/// 481. Such a survivor knows the call ended; one that answers the call's
+/// end 481 does not.
+fn a_survivor_saw_the_end(cluster: &Cluster, primary_addr: SocketAddr, struck_ms: u64) -> bool {
+    let living: Vec<_> =
+        cluster.workers.iter().map(|w| w.sip_addr()).filter(|a| *a != primary_addr).collect();
+    let capture = CaptureIndex::new(cluster.fh.sip_entries());
+    let saw = capture.iter().any(|(_, e, m)| {
+        let ending = matches!(m.cseq_method, Method::Bye | Method::Cancel);
+        let ends = match m.status() {
+            None => ending,
+            Some(status) if ending => (200..300).contains(&status),
+            Some(status) => m.cseq_method == Method::Invite && status >= 300 && status != 481,
+        };
+        e.sent_ms > struck_ms && living.contains(&e.from) && ends
+    });
+    saw
+}
+
+/// Whether a BYE sent to the primary at `primary_addr` from the strike on,
+/// the last datagram before it sent at `struck_ms` (one in flight at the
+/// strike included), was never delivered: the BYE died with the primary,
+/// unread by any survivor.
+fn a_bye_died_with(cluster: &Cluster, primary_addr: SocketAddr, struck_ms: u64) -> bool {
+    let capture = CaptureIndex::new(cluster.fh.sip_entries());
+    let died = capture.iter().any(|(_, e, m)| {
+        let bye = m.status().is_none() && m.cseq_method == Method::Bye;
+        bye && e.to == primary_addr && e.sent_ms >= struck_ms && !e.delivered
+    });
+    died
+}
+
+/// What a party gave up at 64·T1 (R3: every request reaching a live worker
+/// draws its final, every final it owes an ACK draws one), `None` when
+/// nothing. A new call that `fails_fast` may meet silence (R6): its caller's
+/// out-of-dialog INVITE may go unanswered.
+fn unanswered(given_up: &[(String, GivenUp)], fails_fast: bool) -> Option<String> {
+    let excused = |g: &GivenUp| {
+        fails_fast
+            && matches!(g, GivenUp::Request { method, out_of_dialog: true } if method == "INVITE")
+    };
+    let (party, given_up) = given_up.iter().find(|(_, g)| !excused(g))?;
+    Some(format!("R3: {party} gave up: {given_up}"))
+}
+
 /// The call the cell placed: the first that took a turn.
 fn first_call(cluster: &Cluster, name: &str) -> String {
     cluster
@@ -318,6 +551,14 @@ fn strike(cluster: &mut Cluster, placement: &Placement, cut: Cut, held: HeldTurn
         }
         Incident::Split | Incident::SplitHealed => {
             cluster.split(placement);
+            None
+        }
+        Incident::ReplicationCut | Incident::ReplicationCutHealed => {
+            cluster.fh.partition(&placement.primary, &placement.backup);
+            None
+        }
+        Incident::ProxiesDisagree => {
+            cluster.misread(&placement.primary);
             None
         }
     };
@@ -397,6 +638,33 @@ mod tests {
         assert_eq!(cdrs(Incident::SplitHealed, 1), Ok(None));
         assert_eq!(cdrs(Incident::SplitHealed, 2), Ok(Some("W-cdr-two")));
         assert_eq!(cdrs(Incident::Split, 0), Ok(Some("W-cdr-split")));
+    }
+
+    /// A request or final a party gave up fails the cell; a new call that
+    /// fails fast may leave its caller's INVITE unanswered (R6), never a
+    /// request in its dialog.
+    #[test]
+    fn a_given_up_exchange_fails_the_cell_unless_a_new_call_fails_fast() {
+        let request = |method: &str, out_of_dialog| {
+            ("alice".to_string(), GivenUp::Request { method: method.to_string(), out_of_dialog })
+        };
+        let invite = [request("INVITE", true)];
+        assert_eq!(unanswered(&invite, true), None);
+        assert_eq!(
+            unanswered(&invite, false).as_deref(),
+            Some("R3: alice gave up: an out-of-dialog INVITE drew no final")
+        );
+        let bye = [request("INVITE", true), request("BYE", false)];
+        assert_eq!(
+            unanswered(&bye, true).as_deref(),
+            Some("R3: alice gave up: a BYE drew no final")
+        );
+        let ack = [("bob".to_string(), GivenUp::Final { status: 200 })];
+        assert_eq!(
+            unanswered(&ack, true).as_deref(),
+            Some("R3: bob gave up: a 200 to an INVITE drew no ACK")
+        );
+        assert_eq!(unanswered(&[], false), None);
     }
 
     /// A killed primary may leave two CDRs without a row (ADR-0055 §5); a

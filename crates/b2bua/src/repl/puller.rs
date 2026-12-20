@@ -48,13 +48,16 @@
 //! Connecting → (send PullRequest) → Streaming{bootstrapped} → Backoff → Connecting
 //! ```
 //! - connect ok → send one `PullRequest{ partition, since = retained W }`.
+//! - Backup flow, warm: the stream's first `Data` or `Noop` of a later
+//!   incarnation than `since`'s tells the router the peer restarted
+//!   ([`PeerRestarted`](crate::router::ReplCommand::PeerRestarted)).
 //! - `Data{at}` → apply under `(p,b)`; if `bootstrapped`, `W = at` (+ Reclaim
 //!   straggler [`ReclaimCall`](crate::router::ReplCommand::ReclaimCall)).
 //! - `Noop{at}` → the first one first drops the copies an earlier cold pass
-//!   carried and this one did not ([`carried`]); then `current = true` (sticky),
-//!   and the first one marks bootstrap-complete, flips `bootstrapped` and
-//!   (Reclaim flow) fires the bulk
-//!   [`ReclaimAll`](crate::router::ReplCommand::ReclaimAll); advance `W` if greater.
+//!   carried and this one did not ([`carried`]) and (Reclaim flow) fires the
+//!   bulk [`ReclaimAll`](crate::router::ReplCommand::ReclaimAll); then
+//!   `current = true` (sticky) and `W` advances if greater; then the first one
+//!   marks bootstrap-complete and flips `bootstrapped`.
 //! - `ResetToBootstrap` → discard `W`, clear bootstrap-complete, bump
 //!   `reset_gen`, disconnect (reconnect re-bootstraps from `(0,0)`).
 //! - after a post-bootstrap `Data` and on every `Noop` → `Position{at}` back to
@@ -472,6 +475,7 @@ impl Puller {
         // is left, whatever the phase.
         let idle = Duration::from_millis(self.config.idle_timeout_ms);
         let mut quiet_from = tokio::time::Instant::now();
+        let mut incarnation_read = false;
 
         let outcome = loop {
             // While bootstrap is outstanding, race the first frame against the
@@ -495,16 +499,16 @@ impl Puller {
                         // arrived (Reclaim flow), then KEEP streaming on the same
                         // socket — the real Noop will complete it for real. No
                         // apply-gate collision exists to force a disconnect.
-                        self.bootstrap_timer_fired(
-                            Some(applied_in_bootstrap),
-                            "hard timeout awaiting the first catch-up Noop",
-                        );
-                        *deadline = None;
                         if self.is_reclaim() {
                             self.metrics.set_repl_bootstrap_last_applied(applied_in_bootstrap);
                             self.carried.reclaimed_early();
                             self.signal_reclaim_all();
                         }
+                        self.bootstrap_timer_fired(
+                            Some(applied_in_bootstrap),
+                            "hard timeout awaiting the first catch-up Noop",
+                        );
+                        *deadline = None;
                         continue;
                     }
                     () = self.asked_past(opened) => break self.reopened(),
@@ -526,6 +530,7 @@ impl Puller {
             if let Some(frame) = &frame {
                 quiet_from = tokio::time::Instant::now();
                 self.status_tx.send_modify(|s| s.heard(frame));
+                incarnation_read = incarnation_read || self.read_incarnation(since, frame);
             }
             match frame {
                 Some(Frame::Data {
@@ -599,6 +604,11 @@ impl Puller {
                     let first = !bootstrapped;
                     if first {
                         self.sweep_uncarried(pass, at).await;
+                        if self.is_reclaim() {
+                            self.metrics.bump_repl_bootstrap_seeded();
+                            self.metrics.set_repl_bootstrap_last_applied(applied_in_bootstrap);
+                            self.signal_reclaim_all();
+                        }
                     }
                     self.status_tx.send_modify(|s| {
                         s.current = true;
@@ -613,13 +623,6 @@ impl Puller {
                         self.scan_applied.store(0, std::sync::atomic::Ordering::Relaxed);
                         self.mark_bootstrap_complete(applied_in_bootstrap, "first catch-up Noop");
                         *deadline = None;
-                        // Reclaim flow: bulk-materialise everything the bootstrap
-                        // scan imported into the live serving map (smoothed).
-                        if self.is_reclaim() {
-                            self.metrics.bump_repl_bootstrap_seeded();
-                            self.metrics.set_repl_bootstrap_last_applied(applied_in_bootstrap);
-                            self.signal_reclaim_all();
-                        }
                     }
                     self.release_meetings();
                     if let Some(asked) = opened.filter(|_| !answered) {

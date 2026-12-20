@@ -15,6 +15,9 @@
 //! - A node that pulls no stream from the worker, the worker departed
 //!   included, has nothing to confirm with and serves the message.
 //!
+//! Another worker's initial INVITE that copies no record here is judged by
+//! the same hearing of that worker ([`super::foreign_copy`]).
+//!
 //! A message left to the worker is relayed to it unchanged ([`crate::relay`]),
 //! or dropped where it cannot be (no cluster key, no SIP address known for the
 //! worker, an envelope past the largest datagram), counted either way. The
@@ -26,7 +29,7 @@ use std::sync::Arc;
 use b2bua_sdk::event::CallEvent;
 use sip_message::{Method, SipMessage};
 
-use super::dead_verdict::{confirm_routed, confirming, primary_read_dead};
+use super::dead_verdict::{confirm_routed, confirming, peer_read_dead, Refuted, Routed};
 use super::RouterCtx;
 use crate::relay::envelope;
 use crate::repl::Hearing;
@@ -54,16 +57,29 @@ pub(super) fn owner_of(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) 
         return Owner::Here;
     }
     let Some(primary) = call::call_ref_primary(call_ref) else { return Owner::Here };
-    if primary == ctx.config.self_ordinal || primary_read_dead(ctx, call_ref) {
+    owner_by_hearing(ctx, primary, event, Refuted::Left)
+}
+
+/// Who serves `event`, a message of a call `primary` created and no copy here
+/// serves, by how this node hears `primary` (module doc): [`Owner::Here`]
+/// once `primary` reads dead here or no Backup flow from it runs. Holds it
+/// while the Backup flow is asked to confirm `primary` dead; a refutation
+/// then does with it what `refuted` says.
+pub(super) fn owner_by_hearing(
+    ctx: &Arc<RouterCtx>,
+    primary: &str,
+    event: &CallEvent,
+    refuted: Refuted,
+) -> Owner {
+    if primary == ctx.config.self_ordinal || peer_read_dead(ctx, primary) {
         return Owner::Here;
     }
     let Some(streams) = &ctx.peer_streams else { return Owner::Here };
+    let held = || confirm_routed(ctx, primary, Routed { event: event.clone(), refuted });
     match streams.hearing(primary) {
         Hearing::NoFlow => Owner::Here,
         Hearing::Heard if !confirming(ctx, primary) => Owner::Primary(primary.to_string()),
-        Hearing::Heard | Hearing::Unheard if confirm_routed(ctx, primary, event.clone()) => {
-            Owner::Held
-        }
+        Hearing::Heard | Hearing::Unheard if held() => Owner::Held,
         Hearing::Heard | Hearing::Unheard => Owner::Primary(primary.to_string()),
     }
 }

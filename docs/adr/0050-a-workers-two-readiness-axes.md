@@ -45,7 +45,8 @@ Detail: [appendix, context](appendix/0050-a-workers-two-readiness-axes.md#contex
 5. **No answer without a target.** An in-dialog request with no `Alive` owner, or before the
    first worker view, is dropped and counted, never answered `503`. A worker receiving a copy of
    a replicated call's initial INVITE takes the call over; a foreign INVITE with no record gets
-   no final. [Detail](appendix/0050-a-workers-two-readiness-axes.md#5-no-answer-without-a-target).
+   no final while its primary lives, and the bare `503` once it reads dead or departed there
+   and the primary's start bound for the call has passed. [Detail](appendix/0050-a-workers-two-readiness-axes.md#5-no-answer-without-a-target).
 6. **New calls.** A new dialog goes to an `Alive` accepting worker, else to an `Alive` refusing
    one, which answers its own refusal and writes its call record. The proxy refuses a new call
    only from its own overload gates, never from a worker's state. [Detail](appendix/0050-a-workers-two-readiness-axes.md#6-new-calls).

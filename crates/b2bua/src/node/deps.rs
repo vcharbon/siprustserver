@@ -17,13 +17,13 @@ use crate::generation_source::ConfigGenerationSource;
 use crate::limiter::CallLimiter;
 use crate::metrics::B2buaMetrics;
 use crate::repl::ReplicatingCallStore;
-use crate::store::{CallStore, StoreFaults};
+use crate::store::StoreFaults;
 use crate::turn_probe::TurnProbes;
 use crate::wire_faults::WireFaults;
 
 /// Optional replication wiring for [`B2buaDeps`]. Supplying `Some(..)` turns a
 /// `B2buaCore` into a replicating worker; `None` is a non-replicating worker
-/// (in-memory store, `always_ready()` OPTIONS, `PutOpts::default()` flush).
+/// (no store, `always_ready()` OPTIONS).
 ///
 /// ## Host-supplied seams
 /// - **`incarnation_gen`** — the per-boot incarnation seed for the
@@ -40,8 +40,9 @@ pub struct ReplicationSetup {
     pub network: Arc<dyn ReplicationNetwork>,
     /// Cluster membership (who to replicate to/from).
     pub membership: Arc<dyn Membership>,
-    /// The replicating call store (built with `incarnation_gen`). Used as the
-    /// `CallState` store AND served to pulling peers.
+    /// The replicating call store (built with `incarnation_gen`): the one
+    /// store the `CallState` reads and writes, and the one served to pulling
+    /// peers.
     pub store: Arc<ReplicatingCallStore>,
     /// The listener this node serves its changelog on, bound by the host before
     /// the core spawns so that a bind failure refuses the boot, on the
@@ -107,7 +108,6 @@ pub struct B2buaDeps {
     pub decision: Arc<dyn CallDecisionEngine>,
     pub limiter: Arc<dyn CallLimiter>,
     pub cdr: Arc<dyn CdrWriter>,
-    pub store: Arc<dyn CallStore>,
     /// Live-path store-fault probe (ADR-0023). Default = **no faults**: the
     /// router's live lookup sites (initial-INVITE dialog-existence check,
     /// in-dialog request fetch, keepalive/audit read) consult it before their

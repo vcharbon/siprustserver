@@ -84,6 +84,7 @@ async fn a_cancel_held_at_the_kill_is_sent_by_the_survivor_on_the_callees_100() 
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
 }
 
 /// Reboot the crashed primary empty at a higher gen + new pod IP and let its

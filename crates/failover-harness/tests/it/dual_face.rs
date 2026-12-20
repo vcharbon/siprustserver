@@ -245,6 +245,7 @@ async fn dual_face_establish_double_rr_and_caller_bye() {
     assert_reaped(&fh, &b1).await;
     assert_plane_discipline(&fh);
     fh.assert_full_rfc_clean("dual-face-establish");
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -275,6 +276,7 @@ async fn dual_face_callee_initiated_bye_traverses_both_faces() {
     assert_reaped(&fh, &b1).await;
     assert_plane_discipline(&fh);
     fh.assert_full_rfc_clean("dual-face-callee-bye");
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -314,6 +316,7 @@ async fn dual_face_reinvite_mid_dialog() {
     assert_reaped(&fh, &b1).await;
     assert_plane_discipline(&fh);
     fh.assert_full_rfc_clean("dual-face-reinvite");
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -357,6 +360,7 @@ async fn dual_face_cancel_correlates_across_faces() {
     assert_reaped(&fh, &b1).await;
     assert_plane_discipline(&fh);
     fh.assert_full_rfc_clean("dual-face-cancel");
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -415,6 +419,7 @@ async fn dual_face_486_retarget_ack_correlation() {
     assert_reaped(&fh, &b1).await;
     assert_plane_discipline(&fh);
     fh.assert_full_rfc_clean("dual-face-486-retarget");
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -461,6 +466,7 @@ async fn dual_face_takeover_moves_both_faces_together() {
     assert_reaped(&fh, &b1).await;
     assert_plane_discipline(&fh);
     fh.assert_full_rfc_clean("dual-face-takeover");
+    fh.tear_down().await;
     drop(proxy_b);
 }
 
@@ -497,6 +503,7 @@ async fn a_callers_record_route_at_the_proxy_keeps_the_workers_requests_to_her()
     bye.expect(200).await;
 
     assert_reaped(&fh, &b1).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -561,6 +568,7 @@ async fn a_route_naming_the_proxy(reroutes: usize) {
     let looped = entries.iter().filter(|e| e.opens_with("INVITE") && e.from == ext && e.to == int);
     assert_eq!(looped.count(), reroutes + 1, "one pass back through the proxy per attempt");
     fh.assert_full_rfc_clean("dual-face-route-names-the-proxy");
+    fh.tear_down().await;
     drop(proxy);
 }
 

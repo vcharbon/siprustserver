@@ -119,12 +119,11 @@ and `B2buaConfig` carry no HA field.
   crate depends only on blind crates.
 - A word net refuses `takeover`, `reclaim`, `tombstone`, `materialise`, `stand-down` and
   `replica` in the blind crates, with no allowlist.
-- A failover sweep cuts every catalogue shape at every turn point, by every incident, at both
-  sync levels. A cell's tier is Guaranteed (`applied`, backed, no cap hit, a kill: no
-  deviation), Degraded or Off. Each accepted deviation is a row of the window table.
-- A ratchet lists the failing cells and each test's Guaranteed count. The list only shrinks.
-
-No tier guarantees an unreliable provisional across a crash.
+- The guarantee is R1-R6 of `docs/guide/ha.md`; R1 needs round trips within 90 % of the cap.
+- A failover sweep cuts each shape at each turn point by each incident at both levels. A
+  Guaranteed cell, and any cell losing no worker, equals the uncut run but for R1's exceptions
+  (appendix §11). Any other deviation is a window table row.
+- A ratchet lists failing cells and Guaranteed counts. It only shrinks.
 
 ### 12. A request the worker originates names its leg
 

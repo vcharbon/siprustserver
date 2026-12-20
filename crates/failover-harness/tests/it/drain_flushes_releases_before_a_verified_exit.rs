@@ -38,7 +38,6 @@ use failover_harness::{
 };
 use http_net::{HttpServerHandle, HttpTransport};
 use http_net_testkit::SimulatedHttpNetwork;
-use sip_clock::Clock;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
@@ -94,7 +93,7 @@ async fn a_withdrawn_workers_exit_waits_for_its_release_flush_and_a_current_back
             .with_worker_tune(|c| c.limiter_refresh_sec = 1);
 
     let http = SimulatedHttpNetwork::new();
-    let store = Arc::new(CallStore::new(LimiterConfig::default(), Clock::test_at(0)));
+    let store = fh.limiter_store(LimiterConfig::default());
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let _server: Box<dyn HttpServerHandle> = http.serve(laddr(), server).await.unwrap();
     // The limiter client, except that a release waits while `releases` is closed.
@@ -254,5 +253,6 @@ async fn a_withdrawn_workers_exit_waits_for_its_release_flush_and_a_current_back
     assert_call_fully_released(&nodes[..], &call_ref).await;
     assert_eq!(held(&store), [0, 0, 0], "every limiter hold is released");
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, replacement, proxy));
 }

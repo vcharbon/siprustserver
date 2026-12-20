@@ -66,6 +66,7 @@ async fn an_undecided_call_whose_primary_outlives_its_removal_is_asked_and_diall
     assert_eq!(rejections_to(&fh, &alice), 0, "the caller is not refused");
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -121,5 +122,6 @@ async fn a_primary_removed_while_its_address_resolves_to_none_is_heard_at_its_ke
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.restore_lookups(&pri_ord);
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

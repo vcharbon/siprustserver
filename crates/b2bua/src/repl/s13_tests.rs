@@ -420,8 +420,7 @@ async fn a_release_with_no_resident_copy_leaves_the_retry_in_the_store() {
     use crate::store::CallState;
 
     let store = Arc::new(ReplicatingCallStore::new(1, Clock::test_at(0)));
-    let state = CallState::new(store.clone() as Arc<dyn CallStore>, "A", B2buaMetrics::new())
-        .with_replication(store.clone());
+    let state = CallState::new("A", B2buaMetrics::new()).with_replication(store.clone());
     let retry = nth("s13-release", 2, CallModelState::Active);
     let call_ref = retry.call_ref.clone();
     primary_put(&store, &retry, 1).await;

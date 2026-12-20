@@ -109,6 +109,7 @@ async fn retransmission_to_the_backup_of_a_live_primary(name: &str, told: bool) 
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_ended(&[&w_b1, &w_b2], &call_ref, 1, "the live primary alone ends the call").await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -180,6 +181,7 @@ async fn cancel_after_a_misread_retransmission(name: &str, told: bool) {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_ended(&[&w_b1, &w_b2], &call_ref, 1, "the live primary alone ends the call").await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -231,6 +233,7 @@ async fn a_retransmission_placed_afresh_on_the_backup_draws_the_replicated_2xx()
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -293,6 +296,7 @@ async fn a_cancel_follows_its_reinvite_to_the_backup_which_relays_both_to_the_pr
     fh.advance(Duration::from_secs(1)).await;
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -339,6 +343,7 @@ async fn an_initial_invite_retransmitted_after_an_unannounced_kill_draws_the_rep
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -439,6 +444,7 @@ async fn a_told_misread_while_the_primary_awaits_an_outside_answer_asks_nothing_
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_ended(&[&w_b1, &w_b2], &call_ref, 1, "the live primary alone ends the call").await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -498,5 +504,6 @@ async fn a_told_misread_while_the_primary_relays_an_in_dialog_request_relays_it_
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_ended(&[&w_b1, &w_b2], &call_ref, 1, "the live primary alone ends the call").await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

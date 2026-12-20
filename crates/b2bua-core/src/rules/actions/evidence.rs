@@ -178,7 +178,7 @@ impl ActionExecutor<'_> {
                 ack.destination.clone(),
                 Repeated::request("ACK"),
             );
-            call::helpers::retain_emitted_ack(call, leg_id, kept, cseq);
+            call::helpers::retain_emitted_ack(call, leg_id, kept, cseq, self.now_ms);
         }
         fx.outbound.push(ack);
     }

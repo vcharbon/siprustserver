@@ -74,6 +74,7 @@ async fn the_copys_ending_ends_the_call_the_primary_holds_a_round_in() {
     est.fh.resume(&p_ord, &b_ord);
     est.fh.advance(SETTLE).await;
     settle(&est).await;
+    est.fh.tear_down().await;
 }
 
 /// The primary relays the caller's re-INVITE and the copy reads it; the
@@ -107,6 +108,7 @@ async fn the_copys_ending_of_a_round_it_read_draws_one_final() {
     est.proxy.set_health(&p_ord, WorkerHealth::Alive);
     est.fh.advance(SETTLE).await;
     settle(&est).await;
+    est.fh.tear_down().await;
 }
 
 /// Each node's writes are held from the other and the proxy reads the
@@ -141,6 +143,7 @@ async fn the_copy_keeps_its_round_through_the_primarys_ending() {
     bye_at_bob.respond(200, "OK").await;
     bye.expect(200).await;
     settle(&est).await;
+    est.fh.tear_down().await;
 }
 
 /// The same, but the callee answers the BYE first: the primary ends the call
@@ -169,4 +172,5 @@ async fn the_copy_keeps_its_round_through_the_primarys_delete() {
     at_alice.respond(487, "Request Terminated").await;
     round.expect(487).await;
     settle(&est).await;
+    est.fh.tear_down().await;
 }

@@ -92,5 +92,6 @@ async fn a_request_routed_to_the_backup_of_a_leaving_primary_is_relayed_at_once(
     primary.crash();
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

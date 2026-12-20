@@ -12,11 +12,12 @@
 //! Each direction has a dedicated **delivery actor** (a spawned task). `send`
 //! encodes the frame and pushes the bytes onto an in-order staging queue
 //! (`unbounded` mpsc → never blocks the sender for ordering reasons); the
-//! actor pops items **one at a time, in order**, `sleep`s the per-pair transit
-//! delay (`>= 1 ms`, see below), then forwards the bytes into the bounded
-//! inbound channel the peer's `recv` drains. Because a single actor drains its
-//! staging queue sequentially, equal-delay sends can never reorder — strict
-//! FIFO. The `sleep` is a `tokio::time::sleep`, so under
+//! actor delivers each frame the per-pair transit delay (`>= 1 ms`, see below)
+//! after the frame left, into the bounded inbound channel the peer's `recv`
+//! drains. The wire is **pipelined**: frames that leave together arrive
+//! together, each after its own delay, as on a link with room for them; a
+//! frame never arrives before the frame ahead of it — strict FIFO (see
+//! [`arrival`]). The `sleep` is a `tokio::time::sleep`, so under
 //! `#[tokio::test(start_paused = true)]` the actor parks until `advance` moves
 //! the clock past the delay — fully deterministic, cooperative delivery.
 //!
@@ -41,7 +42,8 @@
 //! leave behind every byte queued before them, a `send` blocks while more
 //! than the sender's buffer is queued ahead of its frame, and the frame is
 //! delivered its transit delay after its last byte left. A fabric without one
-//! moves any number of bytes at once.
+//! moves any number of bytes at once. A [`Fault::Rate`] gives one direction
+//! a rate of its own, on a live fabric.
 //!
 //! ## Fault switchboard
 //! Keyed by directed pair `(src, dst)`. `delay/stall/resume` mutate the live
@@ -146,14 +148,18 @@ struct DirState {
     /// Woken when any of the above flip (or a window slot frees), so a
     /// stalled/parked actor — or a `block`ed writer — re-checks.
     wake: Notify,
-    /// The direction's byte rate, on a fabric that has one.
-    link: Option<Link>,
+    /// The direction's link: when its bytes leave, at the rate it has.
+    link: Link,
+    /// The direction's byte rate, from the fabric or a [`Fault::Rate`] on
+    /// this wire.
+    rate: Mutex<Option<LinkRate>>,
 }
 
 impl DirState {
     fn new(delay_ms: u64, drop_on_overflow: bool, cap: usize, rate: Option<LinkRate>) -> Self {
         Self {
-            link: rate.map(Link::new),
+            link: Link::new(),
+            rate: Mutex::new(rate),
             delay_ms: AtomicU64::new(delay_ms.max(1)),
             stalled: AtomicBool::new(false),
             cut: AtomicBool::new(false),
@@ -186,6 +192,8 @@ struct NodeFault {
     served_stalled: bool,
     /// Every wire in the direction dies; a reopened one dies once attributed.
     cut: bool,
+    /// Each wire in the direction carries its bytes at this rate.
+    rate: Option<LinkRate>,
 }
 
 struct ListenerHandle {
@@ -570,6 +578,12 @@ impl WireView {
         self.shared.node_fault_on(self.owners())
     }
 
+    /// The byte rate a frame on this wire leaves at: the owner pair's
+    /// ([`Fault::Rate`] between declared endpoints) over the wire's own.
+    fn rate(&self, dir: &DirState) -> Option<LinkRate> {
+        self.node_fault().rate.or_else(|| *dir.rate.lock().unwrap())
+    }
+
     fn partitioned(&self) -> bool {
         self.shared.partitioned_on(self.wire, self.owners())
     }
@@ -593,6 +607,15 @@ struct Wire {
 
 /// Spawn the per-direction delivery actor for `src → dst` and return its
 /// staging sender + inbound receiver + shared fault state.
+///
+/// Each staged item is assigned an **absolute** delivery deadline
+/// ([`arrival`]: its departure plus the delay, never before the item ahead of
+/// it) so FIFO is preserved AND a single coarse `tokio::time::advance` past
+/// several deadlines lets the actor drain every now-ready item in one wake —
+/// cooperative with the 100 ms-chunk paused-clock harness, unlike a
+/// one-sleep-per-wake loop. (A test that never `recv`s must still yield once
+/// after the advance so the woken actor is scheduled; `recv` itself provides
+/// that yield.)
 fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire {
     let dir = shared.dir(src, dst);
     let view = Arc::new(WireView::new(shared.clone(), src, dst));
@@ -603,16 +626,6 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
     let view_actor = view.clone();
     let shared_actor = shared.clone();
     tokio::spawn(async move {
-        // One delivery actor per direction. Each staged item is assigned a
-        // monotonically-increasing **absolute** delivery deadline
-        // (`max(last_deadline, now) + delay`; `delay >= 1 ms`, so consecutive
-        // deadlines strictly increase) so FIFO is preserved AND a single coarse
-        // `tokio::time::advance` past several deadlines lets the actor drain
-        // every now-ready item in one wake — cooperative with the 100 ms-chunk
-        // paused-clock harness, unlike a one-sleep-per-wake loop. (A test that
-        // never `recv`s must still yield once after the advance so the woken
-        // actor is scheduled; `recv` itself provides that yield.)
-        //
         // Items carry their deadline, stamped at the poll that takes them off
         // the staging queue; a `Delay` fault governs the items stamped after
         // it. The delay, the hold and the death are each read at their site —
@@ -649,9 +662,7 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
             loop {
                 match staging_rx.try_recv() {
                     Ok((left_at, bytes)) => {
-                        let now = tokio::time::Instant::now();
-                        let base = last_deadline.max(now).max(left_at);
-                        let deadline = base + delay_now();
+                        let deadline = arrival(left_at, delay_now(), last_deadline);
                         last_deadline = deadline;
                         pending.push_back((deadline, bytes));
                         shared_actor.in_flight.fetch_add(1, Ordering::Relaxed);
@@ -674,8 +685,7 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
                     _ = dir_actor.wake.notified() => continue,
                     next = staging_rx.recv() => match next {
                         Some((left_at, bytes)) => {
-                            let now = tokio::time::Instant::now();
-                            let deadline = last_deadline.max(now).max(left_at) + delay_now();
+                            let deadline = arrival(left_at, delay_now(), last_deadline);
                             last_deadline = deadline;
                             pending.push_back((deadline, bytes));
                             shared_actor.in_flight.fetch_add(1, Ordering::Relaxed);
@@ -764,6 +774,19 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
     });
 
     Wire { staging_tx, inbound_rx, dir, view }
+}
+
+/// When a frame that left at `left_at` arrives on a pipelined wire whose
+/// transit delay is `delay`: its own delay after it left, never before the
+/// frame ahead of it, which arrives at `ahead`. Frames that leave together
+/// arrive together; a frame held on the wire (a stall, a partition) past its
+/// arrival is delivered as soon as the hold lifts.
+fn arrival(
+    left_at: tokio::time::Instant,
+    delay: Duration,
+    ahead: tokio::time::Instant,
+) -> tokio::time::Instant {
+    (left_at + delay).max(ahead)
 }
 
 #[cfg(test)]

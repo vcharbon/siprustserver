@@ -97,6 +97,7 @@ async fn the_backup_dials_the_callee_of_a_primary_the_proxy_reads_dead() {
     survivor.simulate_peer_removed(&pri_ord);
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -163,5 +164,6 @@ async fn a_silent_primary_is_confirmed_dead_at_the_idle_bound_and_taken_over() {
     survivor.simulate_peer_removed(&pri_ord);
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

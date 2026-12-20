@@ -23,12 +23,8 @@ use b2bua::repl::SyncLevel;
 mod sets;
 use sets::{NO_SPLIT, PRIMARY_KILLS, SPLITS, STALE_COPY, STALE_OR_TWO_COPIES, TWO_COPIES};
 /// The rows that accept only what follows a request a node sent again.
-pub(super) const RESEND_ROWS: &[&str] = &[
-    "W-stale-resend",
-    "W-stale-resend-cseq",
-    "W-stale-resend-cseq-reuse",
-    "W-stale-resend-reinvite",
-];
+pub(super) const RESEND_ROWS: &[&str] =
+    &["W-stale-resend-cseq", "W-stale-resend-cseq-reuse", "W-stale-resend-reinvite"];
 /// The rows that accept only what follows a routing decision a node asked
 /// again.
 pub(super) const REASK_ROWS: &[&str] = &["W-off-stale-reask"];
@@ -36,6 +32,9 @@ pub(super) const REASK_ROWS: &[&str] = &["W-off-stale-reask"];
 pub(super) const TWO_SERVER_ROWS: &[&str] = &["W-off-reboot-two-servers"];
 /// The re-INVITE rule of RFC 3261 §14.1: no re-INVITE while one is in progress.
 const RULE_REINVITE_IN_PROGRESS: &str = "no-re-invite-while-invite-in-progress";
+/// The in-dialog requests a party sends that may cross a BYE: never a BYE,
+/// nor a NOTIFY, whose terminating one the clean end's rows cover.
+const CROSSING_REQUESTS: &[&str] = &["INFO", "INVITE", "UPDATE", "REFER"];
 
 /// The cell `shape`/`level`/`incident`/t`turn`-`point`.
 const fn witness(
@@ -59,7 +58,7 @@ pub static TABLE: &[Row] = &[
                  481 it draws",
         kind: Kind::Dialog { rule: DIALOG_ENDED, methods: &[], once_per_dialog: false },
         closes_when_over: false,
-        witness: witness("basic", SyncLevel::Applied, SplitHealed, 5, TurnPoint::Logged),
+        witness: witness("reinvite", SyncLevel::Applied, Split, 4, TurnPoint::Logged),
     },
     Row {
         id: "W-split-cancel-answered",
@@ -103,7 +102,7 @@ pub static TABLE: &[Row] = &[
             }),
         },
         closes_when_over: false,
-        witness: witness("prack", SyncLevel::Applied, SplitHealed, 2, TurnPoint::Logged),
+        witness: witness("basic", SyncLevel::Applied, StalledKilled, 3, TurnPoint::Logged),
     },
     Row {
         id: "W-split-early-bye",
@@ -125,7 +124,7 @@ pub static TABLE: &[Row] = &[
             admits: Some(|i, capture, _| second_bye_at_one_cseq(i, capture)),
         },
         closes_when_over: false,
-        witness: witness("keepalive", SyncLevel::Applied, SplitHealed, 4, TurnPoint::Logged),
+        witness: witness("reinvite", SyncLevel::Applied, Split, 4, TurnPoint::Logged),
     },
     Row {
         id: "W-split-cseq",
@@ -138,7 +137,7 @@ pub static TABLE: &[Row] = &[
             admits: None,
         },
         closes_when_over: false,
-        witness: witness("keepalive", SyncLevel::Applied, SplitHealed, 14, TurnPoint::Logged),
+        witness: witness("reinvite", SyncLevel::Applied, Split, 4, TurnPoint::Logged),
     },
     Row {
         id: "W-split-outcome",
@@ -147,7 +146,7 @@ pub static TABLE: &[Row] = &[
         covers: "any party verdict: a split is judged on leaks, cleanup and the CDR count alone",
         kind: Kind::Outcome(outcome::any),
         closes_when_over: false,
-        witness: witness("media-leg", SyncLevel::Applied, SplitHealed, 1, TurnPoint::Logged),
+        witness: witness("reinvite", SyncLevel::Applied, Split, 5, TurnPoint::Logged),
     },
     Row {
         id: "W-cdr-split",
@@ -267,7 +266,22 @@ pub static TABLE: &[Row] = &[
             once_per_dialog: true,
         },
         closes_when_over: false,
-        witness: witness("refer", SyncLevel::Off, PrimaryKilled, 13, TurnPoint::Left),
+        witness: witness("basic", SyncLevel::Off, PrimaryKilled, 5, TurnPoint::Left),
+    },
+    Row {
+        id: "W-off-crossing-relayed",
+        tier: Tier::Off,
+        opens: Opens::any(PRIMARY_KILLS),
+        covers: "a copy that never learnt the end the dead primary sent relays a request crossing \
+                 the BYE into the dialog that BYE ended, closed by the 481 it draws, once per \
+                 dialog",
+        kind: Kind::Dialog {
+            rule: DIALOG_ENDED,
+            methods: CROSSING_REQUESTS,
+            once_per_dialog: true,
+        },
+        closes_when_over: false,
+        witness: witness("info-x-bye", SyncLevel::Off, PrimaryKilled, 5, TurnPoint::Left),
     },
     Row {
         id: "W-kill-teardown-lost",
@@ -326,17 +340,6 @@ pub static TABLE: &[Row] = &[
         },
         closes_when_over: false,
         witness: witness("prack", SyncLevel::Applied, UnbackedKilled, 3, TurnPoint::Left),
-    },
-    Row {
-        id: "W-stale-resend",
-        tier: Tier::Degraded,
-        opens: Opens::any(STALE_COPY),
-        covers: "a copy whose record is behind the wire sends again an awaited request the dead \
-                 primary had acted on, and acts on its answer: its requests into a dialog the \
-                 dead primary ended, each closed by the 481 it draws",
-        kind: Kind::Dialog { rule: DIALOG_ENDED, methods: &[], once_per_dialog: false },
-        closes_when_over: false,
-        witness: witness("refer-x-bye", SyncLevel::Off, PrimaryKilled, 5, TurnPoint::Applied),
     },
     Row {
         id: "W-off-stale-reask",
@@ -402,7 +405,7 @@ pub static TABLE: &[Row] = &[
             admits: Some(|i, capture, _| from_another_node(i, capture)),
         },
         closes_when_over: false,
-        witness: witness("prack", SyncLevel::Applied, SplitHealed, 2, TurnPoint::Logged),
+        witness: witness("prack", SyncLevel::Off, PrimaryKilled, 2, TurnPoint::Left),
     },
     Row {
         id: "W-kill-non-2xx-after-2xx",

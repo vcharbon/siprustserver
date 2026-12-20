@@ -3,7 +3,8 @@
 //! routes that worker's traffic here, so this node takes over the calls it
 //! backs for it that have work in flight, as the departure sweep does, and
 //! releases the limiter keys its ended calls owe, writing none of their CDRs
-//! ([`super::departure`]).
+//! ([`super::departure`]), and those of the calls it removed within the last
+//! lease ([`super::buried_release`]).
 //!
 //! A notice is taken only when it verifies under the cluster key and its
 //! number stands above every one taken from the same proxy incarnation on the
@@ -41,8 +42,9 @@
 //! the one wait per worker, and acts as a notice does once confirmed. The
 //! message waits with it, held off its call's queue, up to [`HELD_MAX`] per
 //! worker: once confirmed it is taken in again, and the worker read dead
-//! serves it here; refuted, it is left to the worker
-//! ([`super::one_owner::leave`]).
+//! serves it here; refuted, it gets what it was held with ([`Refuted`]): it is
+//! left to the worker ([`super::one_owner::leave`]), or dropped as another
+//! worker's initial INVITE copy ([`super::foreign_copy`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -52,11 +54,11 @@ use tokio::time::Instant;
 
 use sip_ids::SigningKey;
 use sip_message::dead_notice::{dead_notice, DeadNotice, ReceivedNotice};
-use sip_message::SipRequest;
+use sip_message::{SipMessage, SipRequest};
 
 use b2bua_sdk::event::CallEvent;
 
-use super::departure::{backs_calls_of, take_over_read_dead};
+use super::departure::{keeps_calls_of, take_over_read_dead};
 use super::RouterCtx;
 use crate::poison::{locked, DEAD_VERDICTS};
 use crate::repl::ReplicationSupervisor;
@@ -91,6 +93,10 @@ pub(crate) struct VerdictBook {
     pending: Mutex<HashMap<String, Pending>>,
     /// The workers whose verdict acted, each with its latest.
     acted: Mutex<HashMap<String, Acted>>,
+    /// The foreign INVITE copies taken in again ([`take_in_again`]), by
+    /// Call-ID and top Via branch, each with when it was first received here,
+    /// until the router takes it in ([`reentered_receipt`]).
+    receipts: Mutex<HashMap<(String, String), Instant>>,
 }
 
 /// A verdict that acted: the instant it did, the incarnation it named, and the
@@ -123,7 +129,7 @@ impl VerdictBook {
     /// Mark a confirmation pending for `ordinal`, told as `told`, holding
     /// `routed`, the message that told it, while fewer than [`HELD_MAX`] are;
     /// whether none was pending, and whether `routed` is held.
-    fn start_pending(&self, ordinal: &str, told: Told, routed: Option<CallEvent>) -> (bool, bool) {
+    fn start_pending(&self, ordinal: &str, told: Told, routed: Option<Routed>) -> (bool, bool) {
         let mut pending = locked(&self.pending, DEAD_VERDICTS);
         let started = !pending.contains_key(ordinal);
         let entry = pending.entry(ordinal.to_string()).or_default();
@@ -146,6 +152,14 @@ impl VerdictBook {
     /// The confirmation pending for `ordinal` ended: what it stood for.
     fn end_pending(&self, ordinal: &str) -> Pending {
         locked(&self.pending, DEAD_VERDICTS).remove(ordinal).unwrap_or_default()
+    }
+
+    /// Keep `received`, when the foreign INVITE copy `event` was first
+    /// received here, while it is taken in again.
+    fn note_receipt(&self, event: &CallEvent, received: Instant) {
+        if let Some(key) = receipt_key(event) {
+            locked(&self.receipts, DEAD_VERDICTS).insert(key, received);
+        }
     }
 
     /// Take `notice`, heard at `now`; whether it stood above every one taken
@@ -174,6 +188,12 @@ impl VerdictBook {
         locked(&self.acted, DEAD_VERDICTS).get(ordinal).copied()
     }
 
+    /// Whether a verdict on some worker acted and is not forgotten yet: no
+    /// worker reads dead here otherwise ([`peer_read_dead`]).
+    pub(super) fn any_acted(&self) -> bool {
+        !locked(&self.acted, DEAD_VERDICTS).is_empty()
+    }
+
     /// Forget `verdict` on `ordinal`; a later one stays.
     fn forget(&self, ordinal: &str, verdict: Acted) {
         let mut acted = locked(&self.acted, DEAD_VERDICTS);
@@ -193,7 +213,48 @@ struct Pending {
     /// A notice is among the verdicts it stands for.
     noticed: bool,
     /// The routed messages that wait on it, in arrival order.
-    held: Vec<CallEvent>,
+    held: Vec<Routed>,
+}
+
+/// A message a proxy routed here for a worker this node does not hear, held
+/// while that worker's death is confirmed.
+pub(super) struct Routed {
+    pub(super) event: CallEvent,
+    pub(super) refuted: Refuted,
+}
+
+/// What a held message gets once its worker's death is refuted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Refuted {
+    /// Left to the worker ([`super::one_owner::leave`]).
+    Left,
+    /// Dropped: another worker's initial INVITE copy, first received here at
+    /// `received` ([`super::foreign_copy::drop_copy`]). Taken in again once
+    /// confirmed, it is judged from `received` ([`reentered_receipt`]).
+    DroppedAsForeign { received: Instant },
+}
+
+/// Send the foreign INVITE copy `event`, first received here at `received`,
+/// back to the router, which takes it in again judged from `received`.
+pub(super) fn take_in_again(ctx: &RouterCtx, event: CallEvent, received: Instant) {
+    ctx.dead_verdicts.note_receipt(&event, received);
+    let _ = ctx.reentry_tx.send(event);
+}
+
+/// When the foreign INVITE copy `event`, taken in again once its worker's
+/// death was confirmed or its start bound passed, was first received here;
+/// forgotten once read.
+pub(super) fn reentered_receipt(ctx: &RouterCtx, event: &CallEvent) -> Option<Instant> {
+    let key = receipt_key(event)?;
+    locked(&ctx.dead_verdicts.receipts, DEAD_VERDICTS).remove(&key)
+}
+
+/// The Call-ID and top Via branch of the request `event` carries.
+fn receipt_key(event: &CallEvent) -> Option<(String, String)> {
+    let CallEvent::Sip { message, .. } = event else { return None };
+    let SipMessage::Request(req) = message.as_ref() else { return None };
+    let branch = req.top_via().branch()?.to_string();
+    Some((req.call_id().as_str().to_string(), branch))
 }
 
 /// Whether `call_ref`'s primary is another worker a verdict here acted on,
@@ -205,7 +266,12 @@ struct Pending {
 /// or its endpoint is bound anew, and the new run has read nothing of the
 /// process that now holds the ordinal.
 pub(super) fn primary_read_dead(ctx: &RouterCtx, call_ref: &str) -> bool {
-    let Some(primary) = call::call_ref_primary(call_ref) else { return false };
+    call::call_ref_primary(call_ref).is_some_and(|primary| peer_read_dead(ctx, primary))
+}
+
+/// Whether the worker `primary` reads dead here, as [`primary_read_dead`]
+/// reads a call's primary.
+pub(super) fn peer_read_dead(ctx: &RouterCtx, primary: &str) -> bool {
     if primary == ctx.config.self_ordinal {
         return false;
     }
@@ -268,7 +334,7 @@ fn take(ctx: &Arc<RouterCtx>, received: &ReceivedNotice) {
         tracing::info!(node = observe::node(), "a proxy reads this node dead");
         return;
     }
-    if !ctx.dead_verdicts.take(notice, now) || !backs_calls_of(ctx, &notice.ordinal) {
+    if !ctx.dead_verdicts.take(notice, now) || !keeps_calls_of(ctx, &notice.ordinal) {
         return;
     }
     ctx.metrics.bump_dead_verdict_taken();
@@ -324,7 +390,7 @@ fn act(ctx: &Arc<RouterCtx>, ordinal: &str, told: Told, generation: Option<u64>,
 /// calls while this node does not hear it, held until the confirmation ends;
 /// the wait pending for it, if any, stands for this one. Whether `routed` is
 /// held: `false` past [`HELD_MAX`], or on a node that pulls no stream.
-pub(super) fn confirm_routed(ctx: &Arc<RouterCtx>, ordinal: &str, routed: CallEvent) -> bool {
+pub(super) fn confirm_routed(ctx: &Arc<RouterCtx>, ordinal: &str, routed: Routed) -> bool {
     let Some(streams) = &ctx.peer_streams else { return false };
     let (started, held) = ctx.dead_verdicts.start_pending(ordinal, Told::Routed, Some(routed));
     if started {
@@ -359,13 +425,25 @@ fn confirm(ctx: &Arc<RouterCtx>, streams: ReplicationSupervisor, ordinal: String
             let Pending { noticed, held } = task_ctx.dead_verdicts.end_pending(&ordinal);
             if confirmed {
                 act(&task_ctx, &ordinal, told, generation, run);
-                for event in held {
-                    let _ = task_ctx.reentry_tx.send(event);
+                for Routed { event, refuted } in held {
+                    match refuted {
+                        Refuted::DroppedAsForeign { received } => {
+                            take_in_again(&task_ctx, event, received);
+                        }
+                        Refuted::Left => {
+                            let _ = task_ctx.reentry_tx.send(event);
+                        }
+                    }
                 }
                 return;
             }
-            for event in &held {
-                super::one_owner::leave(&task_ctx, event, &ordinal).await;
+            for Routed { event, refuted } in &held {
+                match refuted {
+                    Refuted::Left => super::one_owner::leave(&task_ctx, event, &ordinal).await,
+                    Refuted::DroppedAsForeign { .. } => {
+                        super::foreign_copy::drop_copy(&task_ctx, event).await;
+                    }
+                }
             }
             if !noticed {
                 tracing::debug!(

@@ -7,12 +7,15 @@ is enforced and how to read a failure against it.
 
 ## What an incident may cost
 
-ADR-0055 §11 states, per incident, what a call may be left with: the CDR count,
-what the parties may be left waiting for, and the **declared windows**, the
-only RFC deviations an incident may cause. Nothing else is accepted. The
-incidents are a primary killed (announced to the peers, unannounced, or
-rebooted to reclaim its calls), a backup killed, a split (healed or not), a
-replication stall then a kill, and a call with no backup then a kill.
+The guarantee is the six rules R1 to R6 of
+[guide/ha.md](../guide/ha.md#the-guarantee). ADR-0055 §11 states, per
+incident, what a call may be left with: the CDR count, what the parties may be
+left waiting for, and the **declared windows**, the only RFC deviations an
+incident may cause outside R1. Nothing else is accepted. The incidents are a
+primary killed (announced to the peers, unannounced, or rebooted to reclaim
+its calls), a backup killed, a split (healed or not), a replication stall then
+a kill, a call with no backup then a kill, a replication cut (healed or not),
+and proxies that disagree on a live primary.
 
 Read a failure in this order:
 
@@ -31,22 +34,34 @@ Read a failure in this order:
    the outcome: no leak, full cleanup, the CDR count. The table is
    `failover-harness`'s `windows` module, one row per §11 bullet (`W-…`); a
    test strikes its incident (`FailoverHarness::strike`) and is given its
-   rows. Its tier is measured: a kill of a call backed at every turn with no
-   cap hit, and no held message the killed node sent at its bound before the
-   kill, at `applied`, is Guaranteed and opens no row; any other cell at
-   `applied` is Degraded, and every cell at `off` is Off. `just sweep-report`
-   counts the rows and tiers of the last sweep, the cells cut in a narrow
-   window apart: a cut point between two sends of one turn's effects, less
-   than 1 ms apart with no turn starting between them, where a crash has
-   practically no chance to land. A caller's extra 100 Trying a change of
-   serving node explains is no row but a promise of §11, kept in every tier:
-   the report lists it as `EXPLAINED by ADR-0055 §11 (a change of serving
-   node)`, never gating.
-3. **Anything else is a SUT defect.** A call that ends cleanly once the incident
-   struck is a pass (ADR-0055 §1, §4); a request left without its final, a
-   dialog left open outside a lost call, a leak, or a CDR count outside §5 is
-   not. A deviation no window covers is never given a new window without an
-   amendment of ADR-0055 §11.
+   rows. Its tier is measured: a kill, or proxies that disagree, striking a
+   call backed at every turn with no cap hit, no held message the killed
+   node sent at its bound before the kill, and no replication delay past
+   90 % of the cap's round trip, at `applied`, is Guaranteed and opens no
+   row; any other cell at `applied` is Degraded, and every cell at `off` is
+   Off. The sweep cuts no point in a narrow window: between two sends of one
+   turn's effects, less than 1 ms apart with no turn starting between them,
+   which leave together. `just sweep-report` counts the rows and tiers of the
+   last sweep.
+3. **Does the cell equal the uncut run?** A Guaranteed cell, and every cell
+   of an incident that loses no worker (a replication cut, proxies that
+   disagree), is compared with the same shape run with no incident
+   (`sweep::uncut`): each party's transcript and the CDR disposition, with
+   R1's nine exceptions folded, each bounded, and only after a lost primary
+   for those that need one. The B2BUA's keepalive shift (exception 6) is read
+   alike by the uncut comparison and the transparency oracle
+   (`failover_harness::keepalive_shift`). A call whose caller heard no 100
+   Trying at the kill is held to R6 instead (`sweep::new_call`).
+4. **Is anything left behind?** Every failover run ends with the R3 teardown
+   (`FailoverHarness::tear_down`): the limiter at zero once the calls are
+   over, no set freed by its lease while a surviving copy knew the call
+   ended, then, past the copy lifetime, nothing of any call on any worker.
+5. **Anything else is a SUT defect.** A call that ends cleanly once the incident
+   struck is a pass outside the Guaranteed tier (ADR-0055 §1, §4); a request
+   left without its final, a dialog left open outside a lost call, a leak, or
+   a CDR count outside §5 is not. A deviation no window covers is never given
+   a new window, nor a departure from the uncut run a new exception, without
+   an amendment of ADR-0055 §11.
 
 On a real cluster the HA tooling attributes every impact to the incident
 window it fell in and judges it against that window's budget (`tooling/hakit`,
@@ -90,7 +105,7 @@ is the endurance twin). It cannot reproduce a host clock stepping mid-run.
   write of its primary that contains it (`router::stand_down`), never on a
   clock.
 - **Keepalive smoothing lives in the bulk reclaim**
-  (`router::reclaim::bulk::arm_parked` passes `Smoothing` to
+  (`router::reclaim::bulk::Arming` passes `Smoothing` to
   `sanitize_restored_timers`), never in the timer driver (ADR-0014, "Keepalive
   smoothing under the two-stream model"). Performance only: no correctness
   role, no timing assumption.

@@ -5,6 +5,9 @@ use std::time::Duration;
 
 use sip_clock::testkit::advance_settled;
 
+mod pipelined;
+mod rate;
+
 fn addr(port: u16) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], port))
 }

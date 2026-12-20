@@ -174,32 +174,16 @@ impl ReplicatedB2buaSut {
             clock: self.clock.clone(),
             id_gen: Arc::new(IdGen::seeded(self.id_seed())),
             cdr: Arc::new(self.cdr.incarnation_sink()),
-            // DETERMINISTIC overload signal (ELU pinned to 0). The default `None`
-            // rides `OverloadSignal::live`, whose `LiveLoadSampler` reads the REAL
-            // tokio `worker_total_busy_duration` over REAL wall-clock — a signal
-            // that has no meaning under a `start_paused` deterministic harness and
-            // runs HOT during busy cold-start (spawning both workers + proxy +
-            // limiter + health-probe, replication bootstrap). It nondeterministically
-            // crossed the 0.75 panic-ELU threshold and shed the establish INVITE with
-            // a panic-ELU rung `panic_elu` 503 (the ~1/5 "cold-start-503" flake; worse under
-            // parallel/CI load). Inject a `simulated()` sampler left at ELU 0 so the
-            // panic-ELU backstop never trips on runtime busyness; a test that WANTS to
-            // exercise it drives a known ELU through the control instead.
             overload: Some(b2bua::overload::OverloadSignal::new(Arc::new(
                 load_shed::simulated().0,
             ))),
             adaptation_http: self.adaptation_http.clone(),
             compose: self.compose.clone(),
-            // Default store + no injected store faults (ADR-0023): the HA
-            // stack's behaviour is identical to the pre-seam wiring.
-            store: None,
             store_faults: None,
             wire_faults: None,
             turn_probe: Some(self.turn_probe.clone()),
             capacity: Some(b2bua::capacity::CapacityGate::new(Arc::new(self.system.probe()))),
             deferred_ceilings: None,
-            // Each incarnation names itself by its ledger key in the failure
-            // dump's log lines and per-call trace facts.
             node: Some(self.incarnation_key()),
             generations: self.given.generations.clone(),
             rewrite_notes: self.given.rewrite_notes.clone(),

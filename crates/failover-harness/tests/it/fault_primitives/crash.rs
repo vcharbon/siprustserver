@@ -94,6 +94,7 @@ async fn crash_stops_every_frame_and_datagram_from_the_node() {
     fh.advance(Duration::from_secs(10)).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }
 
@@ -162,5 +163,6 @@ async fn a_crash_delivers_none_of_the_frames_its_node_left_in_transit() {
     fh.advance(Duration::from_secs(10)).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }

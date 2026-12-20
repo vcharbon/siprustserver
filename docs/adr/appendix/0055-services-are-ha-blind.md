@@ -170,12 +170,28 @@ final its record keeps, sent on Timer G from the seed until her ACK
 the latest provisional its record keeps, which a copy of her INVITE draws
 again (§13.3.1.1); a reliable one is left to its own ladder (RFC 3262 §3). A
 reclaim re-sends none: its record may be behind what the takeover copy sent
-her (§8). The final of a received non-INVITE request is kept on the record
-while its server transaction is Completed, Timer J from the final
-(§17.2.2), and seeded Completed on it, the final sent once at the seed: the
-record may hold it before the wire saw it, and a copy of the request that
-reaches the node serving the call draws it again, so the rules never read the
-copy as a new request (a second relay, a REFER read as glare). A CANCEL the
+her (§8). On a takeover each confirmed dialog's ACK of the 2xx its last
+INVITE took leaves ahead of every seed: the answerer may await it still, its
+2xx copies lost with the dead node until the proxy reads it dead, and a later
+request would reach it first (§13.2.2.4). It leaves only within 64·T1 of the
+turn that composed it, which the record dates, and never on the takeover a
+copy of that 2xx draws: the rules re-ACK that copy. The ACK of a 2xx may be
+sent again by a worker that takes the call over, within 64·T1 of the turn
+that composed it; the callee absorbs it (RFC 3261 §13.3.1.4). Two residuals
+stay, both bounded by the answerer's 2xx ladder and its end at 64·T1: a
+reclaim sends none, so a request that reaches it before any 2xx copy is
+relayed ahead of the ACK; and an ACK and a BYE composed in one turn, applied
+and unsent at the kill, leave the dialog ending, which owes none: the BYE
+leaves first, and the callee's 2xx copies are re-ACKed by the rule. At sync
+level off the record may be stale, so the seed ACK may follow a BYE the dead
+primary already sent; the answerer absorbs it in the dialog that BYE ended
+(R2). The final of a received non-INVITE request is
+kept on the record while its server transaction is Completed, Timer J from
+the final (§17.2.2), and seeded Completed on it, the final sent once at the
+seed: the record may hold it before the wire saw it, and a copy of the
+request that reaches the node serving the call draws it again, so the rules
+never read the copy as a new request (a second relay, a REFER read as
+glare). A CANCEL the
 record holds as sent for a dialled INVITE rides that INVITE's seed, held
 until a provisional: the seed sends the INVITE once, which the callee answers
 with its latest provisional, releasing the CANCEL, or with its final, which
@@ -283,7 +299,11 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   backup lost, no live backup, call released), so a stalled backup shows as
   releases with no live backup rather than a quiet cap count; a gauge counts
   the queued entries, and another the flows the node serves by state (live,
-  stale, down: `b2bua_repl_serving_flows`). No wait is bounded on a stale
+  stale, down: `b2bua_repl_serving_flows`). A histogram per backup times the
+  wait of each entry queued before its write was applied and sent after the
+  report or the cap, from its enqueue, in the running time the cap counts,
+  never past the cap (`b2bua_repl_round_trip_seconds{peer}`), so a backup
+  slowing toward the cap shows before the cap counter moves. No wait is bounded on a stale
   flow: a backup with no position report for the claim TTL is waited on for
   nothing. `no_live_backup` also counts the calls left unbacked by design
   (§3), so an alert on a stalled backup reads the `stale` gauge. No per-call state outlives the call (ADR-0037), and the
@@ -506,7 +526,8 @@ primary restarted in its pod is ADR-0047's residual. A takeover copy that sheds 
 cleared leaves the call to that reap the same way; a copy that holds the end
 of a call whose primary departed (the call ending, or a 2xx awaiting its ACK)
 never sheds, as no other node runs those deadlines, and it writes the CDR once
-the call ends.
+the call ends. Nor does one whose primary reads dead: it releases the call's
+limiter key once the call ends and leaves the CDR to the primary's departure.
 
 ### 6. One author per ordinal: identity, compared for equality
 
@@ -633,7 +654,13 @@ and parks it: no timer armed, no transaction seeded, nothing sent. A call with
 an INVITE to serve, or one the backup wrote, is written once (ADR-0047 D7), so
 the backup's takeover copy stands down on that write when it covers the copy
 (an INVITE the copy dialled awaiting its final or not), and the burst of those
-writes drains, before the proxy routes anything to the worker. A copy the
+writes drains, before the proxy routes anything to the worker: the worker
+answers the proxy's probes NotReady until that park pass ends (ADR-0050 §2),
+though its loop answers them between the pass's batches. A worker ready on
+its bootstrap hard timer reclaims its own calls from a backup it reaches only
+later, while it reads ready: a request for such a call reclaims it on demand,
+and the copy stands down on that write
+(`late_park_pass_of_a_worker_ready_on_its_hard_timer.rs`). A copy the
 write does not cover, one that wrote after the worker's pull, or holds a
 non-INVITE request of its own open, plays on until a later write of the
 worker covers it. A message the proxy routes to the backup
@@ -728,7 +755,13 @@ the re-anchor deadband of each other.
     contradicts what the stalled primary released at the cap as a split's
     other copy would;
   - a backlog over the high-water mark, or a backup at its memory ceiling, then
-    a kill: a call with no backup is lost as on a non-HA B2BUA.
+    a kill: a call with no backup is lost as on a non-HA B2BUA;
+  - a replication cut between the two owners, healed one second later or
+    never, while the proxy reads both alive, and proxies that disagree on a
+    live primary (one reads it dead, the other alive, the backup's stream
+    still hearing it): no worker is lost, so the no-HA outcome is the uncut
+    run, and R2 holds every cell to it, in every tier. An unhealed cut's
+    teardown runs past the stale copy's lifetime.
 
   The parties' verdict is checked in every cell (user ruling). The parties
   are RFC 3261 transactions over UDP: every request but ACK goes again on
@@ -750,17 +783,24 @@ the re-anchor deadband of each other.
     its bound, before the strike, no ACK or CANCEL's answers it held for a
     turn of a call it still held (the probe reports it, by node and call; a
     surviving node's loses nothing); the test
-    tampered with no replication stream or replica; the incident is a kill. The cell is perfect: no row of any kind opens,
-    every party goal is met, the evidence rule (§4) ends no call, and the CDR
-    count is §5's. A re-INVITE a proxy refuses after the kill can still end
+    tampered with no replication stream or replica, and delayed none past
+    90 % of the cap's round trip (R1's precondition); the incident is a kill,
+    or proxies that disagree on a live primary. The cell is perfect: no row
+    of any kind opens, every party goal is met, the evidence rule (§4) ends no
+    call, the CDR count is §5's, and each party's transcript and the CDR
+    disposition equal the uncut run's (`sweep::uncut`) but for R1's closed
+    exceptions below. A call whose caller heard no 100 Trying at the kill is
+    no accepted call: it is held to R6, a bare 5xx or a timeout no longer
+    than the detection window (`sweep::new_call`). A re-INVITE a proxy refuses after the kill can still end
     the call through the copy, §4's trigger 3 and no shape of the sweep
     (`on_the_copy_a_refused_reinvites_ack_ends_the_call_cleanly`).
   - **Degraded**: level `applied`, any other case: every row below opens.
   - **Off**: level `off`: Degraded's rows, and the off-only rows a user
     ruling adds.
 
-  **What the guarantee promises, and what it does not** (user ruling). In
-  every tier:
+  **The guarantee** is the rules R1-R6 of `docs/guide/ha.md` (user ruling).
+  R1's closed list of exceptions, each folded by the uncut comparison within
+  its bound, and those that need a lost primary only after one:
   - a caller may take one 100 Trying more per change of the node serving her
     INVITE: a node that took her undecided call over, or back, sends one as
     it asks the routing decision again (ADR-0070), unable to tell whether
@@ -784,7 +824,22 @@ the re-anchor deadband of each other.
   - an outside service sees a request once or twice across a failover: the
     node serving the call next sends again a request whose answer died with
     the other (ADR-0039 decision 5), and nothing on the request tells the
-    repeat apart. Seen once is not promised.
+    repeat apart. Seen once is not promised. The same holds for a SIP peer:
+    a request whose answer died with the worker is sent again, once; a
+    third copy differs;
+  - one CDR, or two of one `incarnation` (§5); a CDR the dead worker had not
+    published is lost;
+  - the B2BUA's own keepalive may shift when the call changes serving node:
+    after a takeover it goes out only with the call's messages until the
+    reclaim, and the reclaim restores the schedule, its first probe possibly
+    brought earlier (`failover_harness::keepalive_shift`);
+  - a CANCEL crossing the answer (RFC 3261 §9.1), seen from either side,
+    widened by the detection time of an unannounced kill;
+  - a request crossing a BYE may be answered 481 by either side; when the
+    BYE was lost with the primary, the request may also be carried out
+    before the call ends, and the BYE's retransmission may then draw 481;
+  - during an unannounced kill, a service deadline shorter than the takeover
+    time may expire; the call ends or continues cleanly.
 
   **The window table** (`failover-harness`, `windows`). Every deviation an
   incident may cause is one row: an RFC-rule window, a dialog-verdict waiver,
@@ -859,6 +914,10 @@ the re-anchor deadband of each other.
     ended, closed by its 481, once per dialog. A kill at an applied sub-point
     past which the primary wrote nothing opens no such window; a healed
     split's is `W-split-ended-dialog`;
+  - `W-off-crossing-relayed`, off only, a kill of the primary once a BYE's
+    turn left it: the request crossing that BYE reaches the copy, which never
+    learnt the end, and is relayed into the dialog the BYE ended, closed by
+    the 481 it draws, once per dialog;
   - `W-kill-teardown-lost`, a kill of the primary before the backup holds the
     turn's write with its effects left, a logged or left sub-point under
     `off` or past the cap, a logged or applied one under `applied` (user
@@ -898,15 +957,14 @@ the re-anchor deadband of each other.
     the node answering a response no node holds (§4) re-uses a CSeq the same
     way. A kill at an applied sub-point is inside the window only when the
     primary already wrote a later turn;
-  - `W-stale-resend`, `W-stale-resend-cseq`, `W-stale-resend-cseq-reuse` and
+  - `W-stale-resend-cseq`, `W-stale-resend-cseq-reuse` and
     `W-stale-resend-reinvite`, a
     kill of the primary or a stall past the cap then a kill, where the copy's
     record is behind the wire, under `off`, or past the cap (user ruling),
     in a run where a node sent a request again (a turn mark says so): the
     copy sends again a request the call awaited an answer to (ADR-0039
     decision 5) though the dead primary had already acted on that answer, and
-    acts on its own: its requests into a dialog the dead primary ended, each
-    closed by the 481 it draws; a request at a CSeq below one the dead
+    acts on its own: a request at a CSeq below one the dead
     primary sent on the dialog, or at ones it already sent;
     a re-INVITE while one the dead primary sent on the dialog awaits its ACK
     (a second transfer over the first);

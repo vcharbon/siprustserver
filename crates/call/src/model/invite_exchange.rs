@@ -118,6 +118,12 @@ pub struct InviteExchange {
     /// the ACK of its non-2xx too, which no transaction here re-sends
     /// (ADR-0047).
     pub emitted_ack: Option<RetainedEmission>,
+    /// Sent: when the turn that composed [`Self::emitted_ack`] ran, in ms on
+    /// the turn clock, written with it: that ACK is sent again only within
+    /// 64·T1 of it (RFC 3261 §13.3.1.4), but for a copy of its 2xx. `None` on
+    /// an ACK an earlier INVITE restored, which only such a copy draws again.
+    #[serde(default)]
+    pub emitted_ack_at_ms: Option<i64>,
     /// Sent: the ACKs the 2xx to the INVITEs the dialog sent before this one
     /// drew, newest first, at most [`EARLIER_ACKS_PER_DIALOG`]; a copy of one
     /// of those 2xx is re-ACKed with its own (ADR-0057 §10). A node re-sending

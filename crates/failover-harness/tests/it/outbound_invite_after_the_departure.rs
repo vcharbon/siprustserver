@@ -424,6 +424,7 @@ async fn run(name: &str, title: &str, replacement: Replacement) {
     assert_call_fully_released(&nodes, &call_ref).await;
     assert_eq!(cdrs, 1, "exactly one CDR across the cluster");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }
 
 /// **Rolling update.** The departed ordinal comes back at a new address after

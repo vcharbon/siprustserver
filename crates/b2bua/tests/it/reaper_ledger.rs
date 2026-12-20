@@ -4,13 +4,12 @@
 //! at reclaim (never `created_at`).
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::config::B2buaConfig;
 use b2bua::initial_invite::build_initial_call;
 use b2bua::metrics::B2buaMetrics;
-use b2bua::store::{CallState, Enveloped, InMemoryCallStore, MaterialiseOrigin};
+use b2bua::store::{CallState, Enveloped, MaterialiseOrigin};
 use sip_clock::Clock;
 use sip_message::generators::{
     generate_out_of_dialog_request, GenerateOutOfDialogRequestOpts, OutOfDialogMethod,
@@ -48,8 +47,7 @@ fn invite(call_id: &str) -> SipRequest {
 }
 
 fn state(clock: Clock) -> CallState {
-    let store = Arc::new(InMemoryCallStore::new());
-    CallState::new(store, "w0", B2buaMetrics::new()).with_clock(clock)
+    CallState::new("w0", B2buaMetrics::new()).with_clock(clock)
 }
 
 fn call(call_id: &str, created_at: i64) -> call::Call {

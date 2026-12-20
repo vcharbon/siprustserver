@@ -397,6 +397,7 @@ impl Scene {
             assert_call_fully_released(&[&self.b2.sut], call_ref).await;
         }
         self.fh.assert_sip_rfc_clean(name);
+        self.fh.tear_down().await;
     }
 }
 

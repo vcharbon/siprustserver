@@ -101,5 +101,6 @@ async fn a_taken_over_call_whose_first_hop_was_dead_is_released_when_it_ends() {
         fh.sip_entries().iter().any(|e| e.to == bob_addr && e.raw.starts_with(b"CANCEL "));
     assert!(!cancelled, "no CANCEL to a hop that answered nothing (RFC 3261 §9.1)");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

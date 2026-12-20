@@ -119,5 +119,6 @@ async fn a_verdict_confirmed_across_a_freeze_shared_with_the_primary_takes_nothi
     let backup = survivor_of(&pri_ord, &w_b1, &w_b2);
     assert_eq!(backup.metrics().repl_takeover_hydrated_total(), hydrated, "nothing taken over");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

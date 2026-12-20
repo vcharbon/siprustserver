@@ -56,7 +56,7 @@ fails, whatever crate unified it in.
   Division by an input value is checked by hand. Detail: [appendix §2](appendix/0051-production-crates-never-panic-on-input.md#2-the-panic-set).
 - `#[expect(clippy::…, reason = "…")]` only where an access is provably safe (a constant table),
   on the statement or item of that one site.
-- `#[no_panic]` is not used: allocation defeats it and its guard needs `unsafe`.
+
 
 ### 3. Mechanics
 
@@ -123,8 +123,7 @@ in its own workspace as discovery only; each crash becomes a committed regressio
 
 ## Consequences
 
-- The B2BUA's decision core is a pure crate split from its effectful shell; the seam has its own
-  ADR (ADR-0052).
+
 - Test-support code compiled into production crates lives in crates of its own, or behind
   a `testkit` feature of its crate when that crate's own unit tests use it; the closure check
   refuses the feature in every production binary.

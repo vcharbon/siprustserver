@@ -2,7 +2,6 @@ use super::*;
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::router::test_support;
-use crate::store::InMemoryCallStore;
 use sip_ids::TurnIds;
 
 /// The outcomes of the verdicts sent so far.
@@ -23,7 +22,7 @@ async fn an_overflowing_call_is_condemned_once_and_swept_until_gone() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let metrics = B2buaMetrics::new();
     let reaper = Reaper::new(true, 1, 3_600_000, tx, metrics.clone());
-    let state = CallState::new(Arc::new(InMemoryCallStore::new()), "w0", metrics.clone());
+    let state = CallState::new("w0", metrics.clone());
     let src = "10.0.0.9:5060".parse().unwrap();
     let invite = test_support::invite("w0", "w1", "flood");
     let call_ref = state.create_placed(build_initial_call(
@@ -80,7 +79,7 @@ fn condemned_rig(
     let (tx, rx) = mpsc::unbounded_channel();
     let metrics = B2buaMetrics::new();
     let reaper = Reaper::new(true, 1, 60_000, tx, metrics.clone());
-    let state = CallState::new(Arc::new(InMemoryCallStore::new()), "w0", metrics);
+    let state = CallState::new("w0", metrics);
     let src = "10.0.0.9:5060".parse().unwrap();
     let refs = (0..calls)
         .map(|n| {

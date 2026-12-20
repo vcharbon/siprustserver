@@ -105,5 +105,6 @@ async fn a_request_routed_to_the_backup_while_its_stream_hears_the_primary_is_re
         "nothing was ever taken over"
     );
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((proxy_a, proxy_b));
 }

@@ -1,9 +1,9 @@
 //! What an incident still does to the call's owners after its strike, each
-//! step at its instant: a split heals, a stalled primary dies, the proxy's
-//! probe reads an unannounced kill dead, its endpoint reads not ready and is
-//! later force-deleted, and a killed primary restarts and is published again
-//! once ready. Every step is a harness verb acting through a real cause
-//! (ADR-0055 §13).
+//! step at its instant: a split or a replication cut heals, a stalled
+//! primary dies, the proxy's probe reads an unannounced kill dead, its
+//! endpoint reads not ready and is later force-deleted, and a killed primary
+//! restarts and is published again once ready. Every step is a harness verb
+//! acting through a real cause (ADR-0055 §13).
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -18,7 +18,8 @@ use crate::roles::Placement;
 use crate::turn_points::Turn;
 use crate::WorkerHealth;
 
-/// How long a split lasts before it heals ([`Incident::SplitHealed`]).
+/// How long a split or a replication cut lasts before it heals
+/// ([`Incident::SplitHealed`], [`Incident::ReplicationCutHealed`]).
 const HEAL_AFTER: Duration = Duration::from_secs(1);
 /// How long the replication stalls before the primary dies
 /// ([`Incident::StalledKilled`]): past the hold's cap, and the §17.2.1 bound.
@@ -47,6 +48,7 @@ const READY_WITHIN: Duration = Duration::from_secs(30);
 #[derive(Clone, Copy, Debug)]
 enum Step {
     Heal,
+    HealReplication,
     KillAfterTheStall,
     ProbeReadsDead,
     NotReady,
@@ -80,6 +82,7 @@ impl Aftermath {
         let now = Instant::now();
         let steps: Vec<(Duration, Step)> = match incident {
             Incident::SplitHealed => vec![(HEAL_AFTER, Step::Heal)],
+            Incident::ReplicationCutHealed => vec![(HEAL_AFTER, Step::HealReplication)],
             Incident::StalledKilled => vec![(STALL_FOR, Step::KillAfterTheStall)],
             Incident::PrimaryKilledUnannounced => {
                 vec![
@@ -92,7 +95,9 @@ impl Aftermath {
             Incident::PrimaryKilled
             | Incident::BackupKilled
             | Incident::Split
-            | Incident::UnbackedKilled => vec![],
+            | Incident::UnbackedKilled
+            | Incident::ReplicationCut
+            | Incident::ProxiesDisagree => vec![],
         };
         Self {
             steps: steps.into_iter().map(|(after, s)| (now + after, s)).collect(),
@@ -135,6 +140,7 @@ impl Aftermath {
             self.steps.pop_front();
             match step {
                 Step::Heal => cluster.heal(placement),
+                Step::HealReplication => cluster.fh.heal(primary, &placement.backup),
                 Step::KillAfterTheStall => {
                     cluster.fh.strike(Incident::PrimaryKilled);
                     cluster.kill(primary, &placement.backup);

@@ -31,6 +31,7 @@ use sip_message::generators::InDialogMethod;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{Method, SipMessage, SipParser};
 
+use crate::ack_sent_again_within_64t1::drain_tu_past_acks_sent_again;
 use crate::answer_lost::kill_serving_node_answer_lost;
 use crate::departure_support::bring_up_reactive;
 use crate::inflight_resend::{
@@ -54,10 +55,14 @@ const RESEND_AT: Duration = Duration::from_millis(3 * 500);
 /// first copy `first` received: the same transaction, its branch (RFC 3261
 /// §17.2.3), which the callee's transaction layer absorbs, repeating the
 /// final it answered the dead node with (§17.2.2). Nothing new reaches the
-/// callee's transaction user.
+/// callee's transaction user but the takeover's ACK sent again within 64·T1.
 pub(crate) async fn callee_repeats_its_final(fh: &FailoverHarness, uas: &Agent, first: &ServerTxn) {
     fh.advance(T1 + Duration::from_millis(100)).await;
-    assert_eq!(uas.drain_tu().await, 0, "the callee's transaction layer absorbs the copy");
+    assert_eq!(
+        drain_tu_past_acks_sent_again(fh, uas).await,
+        0,
+        "the callee's transaction layer absorbs the copy; its ACK sent again aside"
+    );
     let method = first.request().method().clone();
     let branch = first.request().top_via().branch().map(str::to_string);
     let parser = CustomParser::new();
@@ -136,6 +141,7 @@ async fn a_replicated_update_resent_to_the_takeover_resumes_its_relay() {
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -188,5 +194,6 @@ async fn a_replicated_info_resent_to_the_takeover_draws_one_final() {
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

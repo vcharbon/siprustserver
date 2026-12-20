@@ -100,6 +100,7 @@ async fn cancel_lost_with_its_node(name: &str, point: TurnPoint) {
     );
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }
 
 /// The re-INVITE sibling: alice's re-INVITE is relayed to bob, who answers it
@@ -158,4 +159,5 @@ async fn a_relayed_reinvite_cancel_whose_write_the_backup_applied_still_cancels_
     assert_eq!(total_cdrs_for(&cluster.nodes(), &call_ref), 1, "one CDR");
     cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     cluster.fh.assert_sip_rfc_clean(name);
+    cluster.fh.tear_down().await;
 }

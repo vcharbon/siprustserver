@@ -135,9 +135,21 @@ impl LimiterWorker {
         self.0.refreshes.mark(key, call_ref, held);
     }
 
+    /// The limiter's lease as last learnt: how long a queued release is worth
+    /// sending ([`crate::limiter::release_queue`]).
+    pub(crate) fn lease(&self) -> Duration {
+        self.0.lease.current()
+    }
+
     /// The refresh period the learnt lease sets.
     pub(crate) fn refresh_period(&self) -> Duration {
         self.0.lease.refresh_period()
+    }
+
+    /// How often the survivor walks a gone primary's calls
+    /// ([`LimiterLease::walk_period`]).
+    pub(crate) fn walk_period(&self) -> Duration {
+        self.0.lease.walk_period()
     }
 
     /// The limiter's admit budget.

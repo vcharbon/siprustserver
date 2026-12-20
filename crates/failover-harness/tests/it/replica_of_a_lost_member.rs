@@ -28,12 +28,14 @@
 use std::time::Duration;
 
 use b2bua::metrics::ReapedReplica;
+use call_limiter::LimiterConfig;
 use failover_harness::{
     assert_call_fully_over, assert_call_fully_released, cookie_field, total_cdrs_for,
     FailoverHarness, PeerLink, ProxySut, ReplicatedB2buaSut, WorkerHealth,
+    LEASE_OUTLIVING_THE_REPLICA_TTL,
 };
 
-use scenario_harness::Agent;
+use scenario_harness::{Agent, Dialog};
 
 use crate::discharged_call_dropped_by_its_primary::{establish, hang_up_and_settle, Established};
 use crate::limiter_release_by_call::{
@@ -60,6 +62,12 @@ const HEARD_AT: Duration = Duration::from_secs(100);
 /// When the lost primary's pod is replaced, from its loss: a minute and more
 /// before the backup's reap meets the quiet call's replica past its TTL.
 const REPLACED_AT: Duration = Duration::from_secs(540);
+/// How long a released set is watched: the key's fence of one lease (120 s)
+/// and two refresh periods (40 s each) more, with a margin.
+const RELEASED_WATCHED: Duration = Duration::from_secs(220);
+/// How long a quiet call's set is watched counted: three leases (120 s each),
+/// short of the replica TTL (600 s).
+const COUNTED_WATCHED: Duration = Duration::from_secs(360);
 
 /// The latest verdict of the default probe.
 fn probe_reads_dead_after() -> Duration {
@@ -144,17 +152,20 @@ fn read_dead_reaps(backup: &ReplicatedB2buaSut) -> (u64, u64) {
     )
 }
 
-/// Pump `fh` a second at a time, up to the replica TTL and a margin, until
-/// `backup` holds no trace of `call_ref`: the instant of the last look that
-/// still found one and of the first that found none; `None` when one stays.
+/// Pump `fh` a second at a time, up to the replica TTL and a margin, the
+/// `rig`'s witnesses refreshed at each look, until `backup` holds no trace of
+/// `call_ref`: the instant of the last look that still found one and of the
+/// first that found none; `None` when one stays.
 async fn reap_window(
     fh: &FailoverHarness,
+    rig: &LimiterRig,
     backup: &ReplicatedB2buaSut,
     call_ref: &str,
 ) -> Option<(i64, i64)> {
     let held_at = std::cell::Cell::new(None);
     let gone = fh
         .pump_until(Duration::from_secs(1), Duration::from_secs(720), async || {
+            rig.refresh_witnesses();
             let gone = backup.memory_clean() && !backup.holds_any_trace(call_ref).await;
             if !gone {
                 held_at.set(Some(fh.now_ms()));
@@ -165,24 +176,65 @@ async fn reap_window(
     gone.then_some((held_at.get()?, fh.now_ms()))
 }
 
+/// A call established through the proxy, holding `[x, x, y]` on the limiter
+/// rig, its replica applied at the backup.
+struct Counted {
+    fh: FailoverHarness,
+    alice: Agent,
+    bob: Agent,
+    rig: LimiterRig,
+    proxy: ProxySut,
+    w_b1: ReplicatedB2buaSut,
+    w_b2: ReplicatedB2buaSut,
+    pri_ord: String,
+    call_ref: String,
+    dialog: Dialog,
+}
+
+/// Establish a [`Counted`] call in a harness named `name`, on a limiter rig
+/// of lease `cfg`.
+async fn establish_counted(name: &str, cfg: LimiterConfig) -> Counted {
+    let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
+    let alice = fh.agent("alice", ALICE).await;
+    let bob = fh.agent("bob", BOB).await;
+    let rig = LimiterRig::serve_with(&fh, cfg).await;
+    let (proxy, w_b1, w_b2) =
+        spawn_workers(&mut fh, &rig, limited_decision(&["x", "x", "y"])).await;
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    let pri_ord = cookie_field(uas.request(), "w_pri").unwrap_or_default();
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let dialog = call.ack().await;
+    bob.receive("ACK").await;
+    fh.advance(Duration::from_millis(500)).await;
+    assert_eq!(rig.holds(), [2, 1, 0], "the call holds x twice and y");
+    let backup = if pri_ord == "b1" { &w_b2 } else { &w_b1 };
+    let call_ref = replicated_call_ref(&fh, backup, &pri_ord).await;
+    Counted { fh, alice, bob, rig, proxy, w_b1, w_b2, pri_ord, call_ref, dialog }
+}
+
 /// A quiet call of the lost primary: no party speaks, no node takes it over.
 /// At its replica's TTL the backup's reap ends it off the wire with its CDR,
 /// the call's only one, ending at the reap's instant: no node knows when the
-/// call really ended. The parties' own hangups then meet no dialog (RFC 3261
-/// §12.2.2).
+/// call really ended. Under the production lease (120 s) its limiter set
+/// stays counted to the reap, the backup refreshing it (ADR-0040 decision 7),
+/// and the reap's end releases it: no set lapses. The parties' own hangups
+/// then meet no dialog (RFC 3261 §12.2.2).
 #[tokio::test(start_paused = true)]
 async fn a_quiet_call_of_a_lost_member_is_reaped_with_its_cdr() {
-    let Established {
+    let Counted {
         mut fh,
         alice,
         bob,
+        rig,
         proxy,
         mut w_b1,
         mut w_b2,
         pri_ord,
         call_ref,
         mut dialog,
-    } = establish("quiet-call-of-a-lost-member").await;
+    } = establish_counted("quiet-call-of-a-lost-member", LimiterConfig::default()).await;
     let (primary, backup) =
         if pri_ord == "b1" { (&mut w_b1, &mut w_b2) } else { (&mut w_b2, &mut w_b1) };
     lose_the_node(&mut fh, &proxy, primary, &pri_ord).await;
@@ -190,8 +242,21 @@ async fn a_quiet_call_of_a_lost_member_is_reaped_with_its_cdr() {
     assert!(!backup.serves(&call_ref), "the quiet call stays reactive");
     read_dead_and_kept(backup, &pri_ord, &call_ref).await;
 
-    let (held_at, gone_at) =
-        reap_window(&fh, backup, &call_ref).await.expect("the reap ends the call past its TTL");
+    let lapsed = fh
+        .pump_until(Duration::from_secs(10), COUNTED_WATCHED, async || {
+            rig.refresh_witnesses();
+            rig.holds() != [2, 1, 0]
+        })
+        .await;
+    assert!(!lapsed, "the quiet call stays counted past the lease: {:?}", rig.holds());
+    assert_eq!(rig.store.stats().lease_expired_calls, 0, "no set lapsed");
+
+    let (held_at, gone_at) = reap_window(&fh, &rig, backup, &call_ref)
+        .await
+        .expect("the reap ends the call past its TTL");
+    fh.advance(Duration::from_secs(1)).await;
+    assert_eq!(rig.holds(), [0, 0, 0], "the reap's end releases the call's set");
+    assert_eq!(rig.store.stats().lease_expired_calls, 0, "released, not lapsed");
     assert!(alice.take_queued().await.is_none(), "nothing reaches the caller");
     assert!(bob.take_queued().await.is_none(), "nothing reaches the callee");
     assert_eq!(total_cdrs_for(&[backup], &call_ref), 1, "the reap writes the call's one CDR");
@@ -205,7 +270,9 @@ async fn a_quiet_call_of_a_lost_member_is_reaped_with_its_cdr() {
     let mut bye = dialog.bye().await;
     bye.expect(481).await;
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
-    assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    rig.release_witnesses();
+    assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -217,25 +284,19 @@ async fn a_quiet_call_of_a_lost_member_is_reaped_with_its_cdr() {
 /// lost; the witnesses on `x` and `y` stay intact.
 #[tokio::test(start_paused = true)]
 async fn a_call_ended_during_a_members_loss_is_discharged_with_its_cdr_at_the_ttl() {
-    let mut fh = FailoverHarness::new("call-ended-during-a-members-loss", &["b1", "b2"]);
-    let alice = fh.agent("alice", ALICE).await;
-    let bob = fh.agent("bob", BOB).await;
-    let rig = LimiterRig::serve().await;
-    let (proxy, mut w_b1, mut w_b2) =
-        spawn_workers(&mut fh, &rig, limited_decision(&["x", "x", "y"])).await;
-
-    let mut call = alice.invite(&bob).with_sdp(OFFER).through(proxy.addr()).send().await;
-    let mut uas = bob.receive("INVITE").await;
-    let pri_ord = cookie_field(uas.request(), "w_pri").unwrap_or_default();
-    uas.respond(200, "OK").with_sdp(ANSWER).await;
-    call.expect(200).await;
-    let mut dialog = call.ack().await;
-    bob.receive("ACK").await;
-    fh.advance(Duration::from_millis(500)).await;
-    assert_eq!(rig.holds(), [2, 1, 0], "the call holds x twice and y");
-    let backup_sut = if pri_ord == "b1" { &w_b2 } else { &w_b1 };
-    let call_ref = replicated_call_ref(&fh, backup_sut, &pri_ord).await;
-
+    let Counted {
+        mut fh,
+        alice,
+        bob,
+        rig,
+        proxy,
+        mut w_b1,
+        mut w_b2,
+        pri_ord,
+        call_ref,
+        mut dialog,
+    } = establish_counted("call-ended-during-a-members-loss", LEASE_OUTLIVING_THE_REPLICA_TTL)
+        .await;
     let lost_at = fh.now_ms();
     let (primary, backup) =
         if pri_ord == "b1" { (&mut w_b1, &mut w_b2) } else { (&mut w_b2, &mut w_b1) };
@@ -265,6 +326,7 @@ async fn a_call_ended_during_a_members_loss_is_discharged_with_its_cdr_at_the_tt
     assert_eq!(rig.holds(), [0, 0, 0], "and frees nothing more: the witnesses are intact");
     rig.release_witnesses();
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.tear_down().await;
 }
 
 /// A primary read dead that still reads ready: the replication link from it
@@ -314,6 +376,59 @@ async fn a_primary_read_dead_that_reads_ready_keeps_its_call_past_the_ttl() {
     assert!(drained, "the primary ends the call");
     assert_eq!(cdrs, 1, "with the call's one CDR");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
+    drop(proxy);
+}
+
+/// A primary read dead that still serves its call ends it: the replication
+/// link to its backup is cut, the proxy misreads the primary dead for a
+/// moment, and the backup's stream confirms the verdict. The caller's BYE
+/// reaches the primary, which ends the call with its one CDR and releases its
+/// limiter key; the end never crosses the cut, so the backup's replica reads
+/// the call live. Its refresh of the read-dead primary's calls never re-creates
+/// the released set, past the key's fence ([`RELEASED_WATCHED`]).
+#[tokio::test(start_paused = true)]
+async fn a_call_its_primary_ended_behind_a_cut_stays_released() {
+    let Counted { mut fh, alice, bob, rig, proxy, w_b1, w_b2, pri_ord, call_ref, mut dialog } =
+        establish_counted("call-ended-behind-a-cut", LimiterConfig::default()).await;
+    let backup = if pri_ord == "b1" { &w_b2 } else { &w_b1 };
+    fh.partition(&pri_ord, backup_of(&pri_ord));
+    fh.advance(probe_reads_dead_after()).await;
+    fh.mark(&pri_ord, None, "health", "the proxy misreads it dead");
+    proxy.set_health(&pri_ord, WorkerHealth::Dead);
+    fh.advance(CONFIRMED_WITHIN).await;
+    assert_eq!(backup.metrics().dead_verdicts_taken_total(), 1, "the backup reads it dead");
+    fh.mark(&pri_ord, None, "health", "the proxy reads it alive again");
+    proxy.set_health(&pri_ord, WorkerHealth::Alive);
+
+    rig.refresh_witnesses();
+    scenario_harness::callflow::hangup(&mut dialog, &bob).await;
+    fh.advance(Duration::from_secs(1)).await;
+    assert_eq!(rig.holds(), [0, 0, 0], "the primary releases the call at its end");
+    assert!(backup.holds_any_trace(&call_ref).await, "the backup's replica reads the call live");
+    let recreated = fh
+        .pump_until(Duration::from_secs(10), RELEASED_WATCHED, async || {
+            rig.refresh_witnesses();
+            rig.holds() != [0, 0, 0]
+        })
+        .await;
+    assert!(!recreated, "the released set is never re-created: {:?}", rig.holds());
+    assert_eq!(rig.store.stats().reregistered_calls, 0, "no set re-registered");
+
+    fh.heal(&pri_ord, backup_of(&pri_ord));
+    let cleared = fh
+        .pump_until(Duration::from_secs(10), Duration::from_secs(720), async || {
+            rig.refresh_witnesses();
+            backup.memory_clean() && !backup.holds_any_trace(&call_ref).await
+        })
+        .await;
+    assert!(cleared, "the backup's replica leaves by its TTL");
+    assert_eq!(rig.holds(), [0, 0, 0], "and the set stays released");
+    assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "the call's one CDR");
+    fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
+    rig.release_witnesses();
+    assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &rig.store).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -365,6 +480,7 @@ async fn a_primary_heard_after_its_verdict_is_not_reaped_as_lost() {
     bye.expect(481).await;
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -449,5 +565,6 @@ async fn a_lost_primary_replaced_before_the_ttl_keeps_its_reclaimed_call() {
     assert!(drained, "the replacement ends the call");
     assert_eq!(cdrs, 1, "with the call's one CDR");
     assert_call_fully_released(&nodes, &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

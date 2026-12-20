@@ -478,6 +478,7 @@ async fn run(name: &str, title: &str, pending: Pending, heal_at: HealAt) {
         fh.write_unified_report(&report_dir(name), "report", title, passed)
             .expect("report written");
         fh.assert_sip_rfc_clean(name);
+        fh.tear_down().await;
         drop((w_b1, w_b2, proxy));
         return;
     }
@@ -663,6 +664,7 @@ async fn run(name: &str, title: &str, pending: Pending, heal_at: HealAt) {
     }
 
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }
 

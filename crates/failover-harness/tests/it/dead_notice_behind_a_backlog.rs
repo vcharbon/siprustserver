@@ -100,4 +100,5 @@ async fn a_dead_verdict_behind_a_backlog_is_taken_once_in_the_order_told() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_over(&[&w_b1, &w_b2], &call_ref, &store).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

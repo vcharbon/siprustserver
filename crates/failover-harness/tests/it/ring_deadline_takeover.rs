@@ -214,6 +214,7 @@ async fn a_ring_deadline_armed_before_the_kill_fires_on_the_survivor_at_its_inst
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -268,6 +269,7 @@ async fn a_first_18x_reaching_the_survivor_arms_the_ring_there() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
 }
 
 /// The callee's 180 dies with the primary: the primary is down before the
@@ -365,6 +367,7 @@ async fn a_first_18x_lost_with_the_primary_is_repeated_to_the_re_sent_invite() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
 }
 
 /// Same lost 180, and the INVITE the copy re-sends is lost too: the survivor
@@ -408,4 +411,5 @@ async fn a_later_18x_on_the_survivor_replaces_the_presumed_ring() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
 }

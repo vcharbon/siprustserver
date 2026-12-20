@@ -35,12 +35,19 @@ and a lost release cannot be retried.
    re-creates the set the refresh carries, with no cap check. A fenced call stays refused.
    [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-4).
 5. **A set whose lease lapses is dropped and counted.** The lease is the backstop for every
-   release the server never received.
+   release the server never received. A crashed primary's backup releases the keys its ended
+   copies owe at the dead verdict or the departure, and those its tombstones name then and at
+   the primary's next incarnation ([detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-9)).
 6. **A call that sent an admit request releases its key at its end**, whatever the answer. An
-   admit that sent no request owes nothing by itself. Refresh is reserved to a set the server
+   admit that sent no request owes nothing by itself; a copy of an undecided call owes it.
+   Refresh is reserved to a set the server
    confirmed. [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-6).
 7. **Only a counted Active call refreshes**, never waiting on the limiter in its turn. Every
    turn re-arms a missing or past-due `LimiterRefresh`. A Terminating call stops refreshing.
+   While a call's primary reads departed or dead, the node that backs it marks the key due
+   once per refresh period from the call's body when no copy of the call is resident there.
+   The mark carries no set: that refresh extends a set the limiter holds and never re-creates
+   one.
    [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#decision-7).
 8. **The call state is `{key, release_owed, held, held_change, target, target_change, change,
    runs_on}`**, one replicated field. Every change is computed from `held`. The call is
@@ -74,8 +81,11 @@ and a lost release cannot be retried.
 
 The lease (120 s) is refreshed every 40 s within a 1 s tick, so one refresh may be missed. The
 replica TTL (600 s) is longer than the lease and takeover is reactive. A call whose primary
-crashed and that nobody took over loses its set one lease after its last refresh. The node that
-materialises the call re-registers it within one refresh period (decision 4).
+crashed keeps its set once its backup reads the primary departed or dead (decision 7). One whose
+primary is not yet read so loses its set one lease after its last refresh, and a verdict that
+comes later restores nothing, the survivor's refresh only extending: the call stays uncounted
+until a node materialises it and re-registers the set within one refresh period (decision 4), or
+until its BYE or its reap.
 [Detail](appendix/0040-admission-holds-keyed-by-the-call.md#lease-refresh-and-the-replica-ttl).
 
 ## Consequences
@@ -85,8 +95,13 @@ materialises the call re-registers it within one refresh period (decision 4).
 - Re-registration knows no cap: a stale counted copy, or the sets re-registered after a limiter
   restart, can read above the cap on `limiter_admission_max`.
 - A refresh answered `released` is not always a fault (a partitioned backup's reap).
-- No call waits on its release. A release lost with its worker is freed by the lease, so the
-  counts read high for up to one lease.
+- A call whose end and release were both lost with its dead primary stays counted until its
+  backup's body leaves at the replica TTL (600 s), not the lease (decision 7).
+- No call waits on its release. A release lost with a backed worker leaves from its backup,
+  bar a double fault, a delete compacted under a same-ref re-attempt, a verdict or departure
+  handled before the last deletes applied, a lease past the 5 min tombstones, and a flow with no
+  position of the lost incarnation. One lost with an unbacked worker, or in such a residual, is
+  freed by the lease, so the counts read high for up to one lease.
 - A call holds one set under one key whatever legs it creates.
 - Replica bodies decode strictly: a body without the limiter key is dropped.
 

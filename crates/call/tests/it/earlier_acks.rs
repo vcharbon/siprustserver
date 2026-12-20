@@ -47,7 +47,7 @@ fn acked_round(call: &mut Call, cseq: i64) {
     let record =
         RequestRecord { origin: RequestOrigin::Own, ..RequestRecord::relayed("INVITE", cseq, 0) };
     open_sent_invite(call, "b-1", &b1(), record);
-    retain_emitted_ack(call, "b-1", ack(cseq), cseq);
+    retain_emitted_ack(call, "b-1", ack(cseq), cseq, 0);
     retain_ack_branch(call, "b-1", &format!("z9hG4bKack-{cseq}"), cseq);
 }
 

@@ -35,6 +35,7 @@ pub(crate) const PULLER_CARRIED_COPIES: &str = "puller_carried_copies";
 pub(crate) const PULLER_HELD_MEETINGS: &str = "puller_held_meetings";
 pub(crate) const READINESS_TRANSITIONS: &str = "readiness_transitions";
 pub(crate) const REAPER_LEDGERS: &str = "reaper_ledgers";
+pub(crate) const REPL_ROUND_TRIPS: &str = "repl_round_trips";
 pub(crate) const SUPERVISOR_PEERS: &str = "supervisor_peers";
 pub(crate) const SUPERVISOR_WIRING: &str = "supervisor_wiring";
 pub(crate) const TRACE_PROCESS: &str = "trace_process";
@@ -45,7 +46,7 @@ pub(crate) const UNHELD_ANSWERS: &str = "unheld_answers";
 const MEDIA_LOCKS: usize = if cfg!(feature = "media") { 2 } else { 0 };
 
 /// Every lock name, in counter order: the `lock` label's values.
-pub const LOCKS: [&str; 28 + MEDIA_LOCKS] = [
+pub const LOCKS: [&str; 29 + MEDIA_LOCKS] = [
     ADMIT_BY_CALL,
     #[cfg(feature = "media")]
     ANCHOR_COMMANDS,
@@ -73,6 +74,7 @@ pub const LOCKS: [&str; 28 + MEDIA_LOCKS] = [
     PULLER_HELD_MEETINGS,
     READINESS_TRANSITIONS,
     REAPER_LEDGERS,
+    REPL_ROUND_TRIPS,
     SUPERVISOR_PEERS,
     SUPERVISOR_WIRING,
     TRACE_PROCESS,

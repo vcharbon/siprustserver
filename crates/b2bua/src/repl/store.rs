@@ -21,8 +21,10 @@
 //! task, no `DelayQueue` aliasing (CLAUDE.md timer hazard).
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -235,6 +237,20 @@ impl ReplicatingCallStore {
             .collect()
     }
 
+    /// The primary of every `role` partition holding a live callRef, each
+    /// once, read as [`scan_call_refs`](Self::scan_call_refs) reads the refs.
+    pub fn scan_primaries(&self, role: PartitionRole) -> Vec<String> {
+        let now = self.clock.now_ms();
+        let meta = locked(&self.meta, REPLICA_METADATA);
+        let primaries: std::collections::BTreeSet<&str> = meta
+            .values()
+            .filter(|m| m.role == role)
+            .filter(|m| !matches!(m.expiry_at_ms, Some(e) if now >= e))
+            .map(|m| m.primary.as_str())
+            .collect();
+        primaries.into_iter().map(str::to_string).collect()
+    }
+
     /// Read a body whatever its TTL. [`get_call`](Self::get_call) reads an
     /// expired body as absent; the live reverse-flush reconcile reads through
     /// here ([`CallState::peek_reclaimable_raw`]) so it can still meet an
@@ -294,6 +310,42 @@ impl ReplicatingCallStore {
         locked(&self.tombstones, RESURRECTION_TOMBSTONES)
             .burial(call_ref, incarnation, now)
             .is_some()
+    }
+
+    /// The incarnation of every call of `primary` a delete removed here within
+    /// the last `within`, and before `before_ms` when given, from the
+    /// resurrection tombstones: the calls that ended inside the window, whether
+    /// their release left or not. The window never reaches past a tombstone's
+    /// [`RESURRECTION_TOMBSTONE_MS`](super::RESURRECTION_TOMBSTONE_MS), whatever
+    /// `within`.
+    pub fn deleted_within(
+        &self,
+        primary: &str,
+        within: Duration,
+        before_ms: Option<i64>,
+    ) -> Vec<String> {
+        let (span, now_ms) = self.removed_within(within, before_ms);
+        locked(&self.tombstones, RESURRECTION_TOMBSTONES).deleted_in(primary, span, now_ms)
+    }
+
+    /// Whether [`deleted_within`](Self::deleted_within) names any call, with
+    /// no `before_ms`.
+    pub fn buries_deleted_within(&self, primary: &str, within: Duration) -> bool {
+        let (span, now_ms) = self.removed_within(within, None);
+        locked(&self.tombstones, RESURRECTION_TOMBSTONES).buries_deleted_in(primary, span, now_ms)
+    }
+
+    /// The instants of a removal within the last `within` and before
+    /// `before_ms`, and now.
+    fn removed_within(&self, within: Duration, before_ms: Option<i64>) -> (Range<i64>, i64) {
+        let now_ms = self.clock.now_ms();
+        let within_ms = i64::try_from(within.as_millis()).unwrap_or(i64::MAX);
+        (now_ms.saturating_sub(within_ms)..before_ms.unwrap_or(i64::MAX), now_ms)
+    }
+
+    /// Now, on the clock the resurrection tombstones are stamped with.
+    pub fn now_ms(&self) -> i64 {
+        self.clock.now_ms()
     }
 
     /// Take the backup bodies of calls another call on their ref replaced
@@ -473,14 +525,6 @@ impl CallStore for ReplicatingCallStore {
     async fn get_index(&self, index_key: &str) -> Result<Option<String>, StoreError> {
         let call_ref = self.inner.get_index(index_key).await?;
         Ok(call_ref.filter(|call_ref| !self.is_expired(call_ref)))
-    }
-
-    async fn scan_calls(
-        &self,
-        role: PartitionRole,
-        primary: &str,
-    ) -> Result<Vec<Vec<u8>>, StoreError> {
-        self.inner.scan_calls(role, primary).await
     }
 }
 

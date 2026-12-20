@@ -101,7 +101,7 @@ fn it_carries_the_capability_set_declared_toward_the_leg() {
         }),
         by_kind: Vec::new(),
     });
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
     let event = CallEvent::sip(SipMessage::Request(invite()), "127.0.0.1:5060".parse().unwrap());
     let result = on_callee(&call, 2, &event, &[invite_to_callee()]);
     let [invite] = invites(&result).try_into().expect("one INVITE leaves");

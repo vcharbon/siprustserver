@@ -7,7 +7,8 @@
 //! lane first), `resolve` keys events to calls, `ingress` is
 //! the pre-dispatch pipeline, `admit` a new INVITE's router rungs of the
 //! admission ladder, `discharged` the refusal of the identity of a call a
-//! peer discharged, `process` the per-call handler body,
+//! peer discharged, `foreign_copy` another worker's initial INVITE re-placed
+//! here, `process` the per-call handler body,
 //! `session_gone_gate` the drop of a relay session gone that names no live
 //! call of its incarnation here,
 //! `commit` the tail of a turn, `record_cap` the record-size cap its write is
@@ -15,13 +16,16 @@
 //! seam, `callouts` the fire-and-forget
 //! async-HTTP folds, `materialise` the one path a stored replica takes to
 //! become the live copy this node serves (takeover or reclaim), `departure`
-//! the takeover of a departed peer's in-flight calls, `undecided` the end of
+//! the takeover of a departed peer's in-flight calls, `survivor_refresh` the
+//! limiter refresh of a gone primary's calls, `buried_release` the limiter
+//! release of the calls it removed just before it went, `undecided` the end of
 //! a call materialised before its routing decision, `quiesced` the
 //! self-release turn of a takeover copy, `stand_down` the turn that releases a
 //! takeover copy on its primary's write, `dropped_on_delete` the turn that
 //! drops a live copy of a call its backup discharged, `flush_turn` the turn a
 //! replicated flush takes on its call, `reclaim`
-//! the replication reclaim/discharge funnels, `readmission` the hold of those
+//! the replication reclaim/discharge funnels, `bulk_reclaim` the bulk
+//! reclaim's passes, a batch per turn, `readmission` the hold of those
 //! reclaims while the node's own endpoint does not read ready,
 //! `restore_hygiene` the replicated-timer restore seam, `release` the one
 //! per-call teardown executor, `responses` the locally-authored response
@@ -33,6 +37,8 @@
 mod admit;
 #[cfg(test)]
 mod answer_deadline_tests;
+mod bulk_reclaim;
+mod buried_release;
 mod callout_requests;
 mod callouts;
 #[cfg(test)]
@@ -54,6 +60,9 @@ mod ended_body;
 mod evidence_gate_tests;
 mod flush_turn;
 mod fold_payload;
+mod foreign_copy;
+#[cfg(test)]
+mod foreign_copy_tests;
 mod generation_missing;
 mod inbox;
 mod incarnation_gate;
@@ -109,6 +118,7 @@ mod stray_cancel;
 mod stuck;
 #[cfg(all(test, feature = "media"))]
 mod stuck_anchored_tests;
+mod survivor_refresh;
 pub(crate) mod takeover_window;
 #[cfg(all(test, feature = "media"))]
 pub(crate) mod test_relay;
@@ -135,11 +145,13 @@ mod unrecoverable_tests;
 mod unroutable;
 mod wrong_home;
 
+use bulk_reclaim::BulkReclaim;
 use deferred_parks::DeferredParks;
 pub(crate) use outbox::Outboxes;
 use readmission::ReadmissionGate;
 pub(crate) use reclaim::reap_expired_replicas;
 pub(crate) use stuck::discharge_stuck;
+pub(crate) use survivor_refresh::run as refresh_gone_primaries_calls;
 pub(crate) use undecided::is_undecided;
 // Consumed by the S7 readiness tests (`repl::s7_tests`) only.
 #[cfg(test)]
@@ -401,10 +413,11 @@ pub enum ReplCommand {
     /// **Bulk reclaim** — materialise every `pri:{self}` call into the
     /// live map + re-arm timers (a rebooted primary re-*serving* its partition,
     /// not just re-storing it). Fired once the supervisor reports
-    /// bootstrap-complete: the calls are parked at once, and armed while the
-    /// node's own endpoint reads ready (`readmission`, ADR-0055 §8).
+    /// bootstrap-complete: the calls are parked, and armed while the node's
+    /// own endpoint reads ready (`readmission`, ADR-0055 §8), each pass a
+    /// batch per loop turn (`bulk_reclaim`).
     /// Keepalive timers are *smoothed* (oldest-overdue first; see
-    /// `reclaim::arm_parked`) so a freshly-rehydrated node is not flooded by a
+    /// `reclaim::Arming`) so a freshly-rehydrated node is not flooded by a
     /// burst of past-due OPTIONS.
     ReclaimAll,
     /// **Reactive reclaim** of one call a backup just reverse-flushed to us — the
@@ -437,6 +450,12 @@ pub enum ReplCommand {
     /// real stop. Its calls this node backs up with an INVITE transaction to
     /// serve are taken over at once (`departure`, ADR-0047). Sent once per stop.
     PeerDeparted(String),
+    /// The Backup flow from `peer`, resumed from a position of one
+    /// incarnation, heard a later one at `heard_at_ms` on the store's clock,
+    /// before applying anything of it: the process it streamed from is gone,
+    /// and with it the releases that process queued (`buried_release`). Sent
+    /// at most once per stream.
+    PeerRestarted { peer: String, heard_at_ms: i64 },
     /// The first `Noop` of a Reclaim stream from `peer`, behind every command
     /// that stream sent before it: the stream answered the catch-up `asked`
     /// of the thaw fence ([`crate::repl::ThawFence`]).
@@ -464,6 +483,8 @@ enum Work {
     /// What `readmission` held: the arming of parked calls, then the reclaim
     /// commands in arrival order.
     Released(readmission::Released),
+    /// The next batch of the bulk reclaim's pass in progress.
+    BulkBatch,
     /// The thaw fence changed or a catch-up bound passed: the events it held
     /// may be free (`thaw_hold`).
     Thawed,
@@ -472,7 +493,8 @@ enum Work {
 /// Run the router loop over the txn-event + timer-fire channels until both close.
 /// `repl_rx` is the fail-back command receiver of a wired node; an unwired node
 /// passes `None` and the loop never polls for one. Its reclaim commands wait
-/// for the node's own endpoint to read ready (`readmission`). Each turn is
+/// for the node's own endpoint to read ready (`readmission`), and a bulk
+/// reclaim runs a batch per turn (`bulk_reclaim`). Each turn is
 /// stamped on `ctx.router_pulse` from the instant it takes work until it waits
 /// again. What it takes next, the keepalive lane's OPTIONS first, is
 /// `inbox`'s; an OPTIONS is answered on this loop as any event, in the
@@ -489,11 +511,12 @@ pub async fn run(
 ) {
     let mut readmission = ReadmissionGate::new(ctx.readiness.own_endpoint_ready());
     let mut parks = DeferredParks::default();
+    let mut bulk = BulkReclaim::default();
     let pulse = ctx.router_pulse.clone();
     let mut thaw = thaw_hold::ThawHold::default();
     let mut inbox = inbox::Inbox::new(txn_rx, timer_rx, reentry_rx, repl_rx);
     loop {
-        let work = match inbox.next(&ctx, &mut readmission, &thaw).await {
+        let work = match inbox.next(&ctx, &mut readmission, &thaw, bulk.due()).await {
             inbox::Taken::Keepalive(ev) => txn_event::work(ev, ctx.clock.now_ms()),
             inbox::Taken::Work(work) => work,
             inbox::Taken::Closed => break,
@@ -505,8 +528,10 @@ pub async fn run(
             fence.router_woke(idle + pulse.age());
         }
         for (ev, arrival) in thaw.released(&ctx) {
+            bulk.park_ahead(&ctx, &ev, &mut readmission, &mut parks).await;
             ingress::on_event(&ctx, ev, arrival, Some(&parks)).await;
         }
+        let mut cmds = Vec::new();
         match work {
             Work::Event(ev, arrival) => {
                 if let Some((call_ref, ended)) = reclaim::deferred::arming_ended_of(&ev) {
@@ -517,67 +542,44 @@ pub async fn run(
                             readmission.held_back(call_ref);
                         }
                     }
-                } else if let Some((ev, arrival)) = thaw.take(&ctx, ev, arrival) {
-                    ingress::on_event(&ctx, ev, arrival, Some(&parks)).await;
+                } else {
+                    bulk.park_ahead(&ctx, &ev, &mut readmission, &mut parks).await;
+                    if let Some((ev, arrival)) = thaw.take(&ctx, ev, arrival) {
+                        ingress::on_event(&ctx, ev, arrival, Some(&parks)).await;
+                    }
                 }
             }
             Work::Thawed => {}
             Work::BudgetTripped(trip) => message_budget::end_calls_holding(&ctx, &trip),
-            Work::Repl(cmd) => {
-                if let Some(cmd) = readmission.admit(cmd) {
-                    on_repl_command(&ctx, cmd, &mut readmission, &mut parks).await
-                }
-            }
+            Work::Repl(cmd) => cmds.extend(readmission.admit(cmd)),
             Work::Released(released) => {
                 if released.arm || !released.deferred.is_empty() {
-                    let arming =
-                        reclaim::arm_parked(&ctx, &released.deferred, parks.unarmed()).await;
-                    after_arming(&mut parks, arming);
-                }
-                for cmd in released.cmds {
-                    on_repl_command(&ctx, cmd, &mut readmission, &mut parks).await
+                    let (deferred, then) = (released.deferred, released.cmds);
+                    bulk.arm(&ctx, &mut readmission, &parks, deferred, then);
+                } else {
+                    cmds = released.cmds;
                 }
             }
+            Work::BulkBatch => cmds = bulk.step(&ctx, &mut readmission, &mut parks).await,
+        }
+        for cmd in cmds {
+            on_repl_command(&ctx, cmd, &mut readmission, &mut bulk).await
         }
         pulse.waiting();
     }
 }
 
-/// Note how an arming pass left each deferred call: its arming queued, or
-/// discarded by the call's released queue, the call ended and no longer
-/// deferred.
-fn after_arming(parks: &mut DeferredParks, arming: Vec<(String, bool)>) {
-    for (call_ref, queued) in arming {
-        if queued {
-            parks.arming(&call_ref);
-        } else {
-            parks.armed(&call_ref);
-        }
-    }
-}
-
 /// Interpret a replication-driven [`ReplCommand`] (ADR-0011 X11 / ADR-0014);
-/// the bulk reclaim's arming waits on `readmission`, and ingress serves the
-/// parks it deferred from `parks`.
+/// a `ReclaimAll` starts the bulk reclaim's park pass in `bulk`, which holds
+/// the gate `readmission` while it runs.
 async fn on_repl_command(
     ctx: &Arc<RouterCtx>,
     cmd: ReplCommand,
     readmission: &mut ReadmissionGate,
-    parks: &mut DeferredParks,
+    bulk: &mut BulkReclaim,
 ) {
     match cmd {
-        ReplCommand::ReclaimAll => {
-            for reclaim::Deferral { call_ref, scanned } in reclaim::park_all(ctx).await {
-                if let Some(call) = scanned {
-                    parks.defer(call);
-                }
-                readmission.defer([call_ref]);
-            }
-            if let Some(deferred) = readmission.arm_now() {
-                let arming = reclaim::arm_parked(ctx, &deferred, parks.unarmed()).await;
-                after_arming(parks, arming);
-            }
-        }
+        ReplCommand::ReclaimAll => bulk.reclaim_all(ctx, readmission),
         ReplCommand::ReclaimCall(call_ref) => flush_turn::offer_reconcile(ctx, call_ref).await,
         ReplCommand::ReverseFlushRefused { call_ref, body, origin_now_ms } => {
             let dir = reclaim::FlushDirection::Reverse;
@@ -594,6 +596,9 @@ async fn on_repl_command(
             dropped_on_delete::offer(ctx, call_ref, incarnation).await
         }
         ReplCommand::PeerDeparted(ordinal) => departure::take_over_departed(ctx, &ordinal),
+        ReplCommand::PeerRestarted { peer, heard_at_ms } => {
+            buried_release::start(ctx, &peer, heard_at_ms)
+        }
         ReplCommand::CaughtUp { peer, asked } => {
             if let Some(fence) = &ctx.thaw {
                 flush_turn::offer_caught_up(ctx, &peer).await;

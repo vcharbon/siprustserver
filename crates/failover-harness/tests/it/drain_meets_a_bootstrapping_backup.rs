@@ -9,7 +9,7 @@
 //!
 //! ```text
 //!   inside   x1..x3 on b2 backed by b3 · b3 restarts, returns behind a
-//!            slow link from b2 (2 s to bootstrap) · b2 drains ⇒ caught_up
+//!            slow link from b2 (400 ms a frame) · b2 drains ⇒ caught_up
 //!            once b3 holds the three, inside the grace · b2 exits ·
 //!            BYEs ─▶ b3 ─▶ 200
 //!   past     as inside, nothing from b2 reaches b3 · b2 drains to its grace
@@ -19,9 +19,10 @@
 //!   healed   as past, the link heals before b3 confirms the departure:
 //!            while b2 still runs, or the instant it exits · what the stalled
 //!            stream held reaches b3 · the BYEs ─▶ b3 ─▶ 481, one CDR each
-//!   reached  b3 receives the three calls, then nothing it sends reaches b2:
-//!            no report of them · b2 drains to its grace and ends the calls
-//!            off the wire, three CDRs · b2 exits, its endings on the slow
+//!   reached  b2 reads b3's Backup pull, then nothing b3 sends reaches b2 ·
+//!            b3 receives the three calls, and b2 no report of them · b2
+//!            drains to its grace and ends the calls off the wire, three
+//!            CDRs · b2 exits, its endings on the slow
 //!            link, delivered behind its exit · b3 reads the stream to its
 //!            end, then the link heals · the BYEs ─▶ b3 ─▶ 481, one CDR each
 //! ```
@@ -38,7 +39,9 @@
 
 use std::time::Duration;
 
-use failover_harness::{total_cdrs_for, DrainExit, FailoverHarness, PeerLink};
+use failover_harness::{total_cdrs_for, DrainExit, FailoverHarness, Partition, PeerLink};
+use repl_net::frame::{Frame, Watermark};
+use repl_net_testkit::Direction;
 
 use crate::away_backup_support::{
     answered_with, caller_hangs_up, drain, exits, settle, Answered, ALICE, BOB, GRACE,
@@ -48,13 +51,26 @@ use crate::three_worker_support::{
 };
 
 /// How late each of b2's frames reaches the returned b3, under the puller's
-/// idle bound. The fabric delivers a stream's frames one after the other, so
-/// b3's return takes five of them: the Reclaim flow's catch-up `Noop`, then
-/// the Backup flow's three calls and its `Noop`, 2 s in all.
+/// idle bound: the Reclaim flow catches up one delay into b3's return, and
+/// the Backup flow, pulled then, lands its three calls and its `Noop`
+/// together one delay later.
 const FLOW_DELAY_MS: u64 = 400;
 
 /// The least a drain started 200 ms into b3's return waits for its bootstrap.
 const BOOTSTRAP_WAIT: Duration = Duration::from_millis(1_500);
+
+/// Whether b2 has read the cold `PullRequest` of the Backup flow of b3's
+/// incarnation `gen`.
+fn b2_read_the_backup_pull(fh: &FailoverHarness, gen: u64) -> bool {
+    let b3 = format!("b3#g{gen}");
+    fh.repl_report().frames.iter().any(|f| {
+        f.dir == Direction::Received
+            && matches!(&f.frame, Frame::PullRequest { identity, partition, since, .. }
+                if identity.as_deref() == Some(b3.as_str())
+                    && *partition == Partition::Bak
+                    && *since == Watermark::new(0, 0))
+    })
+}
 
 /// Three calls on b2 backed by b3, then b3 restarts gracefully and returns
 /// listed not ready, its flows from b2 held back by `hold`.
@@ -120,6 +136,7 @@ async fn a_primarys_drain_waits_for_its_returned_backups_bootstrap() {
         assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -166,6 +183,7 @@ async fn calls_a_returned_backup_has_not_received_by_the_grace_are_ended_off_the
         assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}, the drain's");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -207,6 +225,7 @@ async fn ended_off_the_wire_then_healed(name: &str, before_exit: bool) {
         assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}, the drain's");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -225,13 +244,19 @@ async fn calls_ended_off_the_wire_whose_copies_reached_the_backup_stay_ended() {
     let name = "drain-grace-copies-reached-the-report-did-not";
     let (mut fh, alice, bob, proxy, [b1, mut b2, b3], mut calls) =
         b3_returns_behind(name, |fh| fh.delay("b2", "b3", FLOW_DELAY_MS)).await;
+    let asked = fh
+        .pump_until(Duration::from_millis(50), Duration::from_secs(5), async || {
+            b2_read_the_backup_pull(&fh, b3.gen())
+        })
+        .await;
+    assert!(asked, "b3's Backup flow asks b2 for its calls");
+    fh.stall("b3", "b2");
     let all_landed = fh
         .pump_until(Duration::from_millis(50), Duration::from_secs(5), async || {
             b3.scan_backed_up("b2").len() == calls.len()
         })
         .await;
     assert!(all_landed, "b3 receives the three calls");
-    fh.stall("b3", "b2");
 
     let out = drain(&mut fh, &b2).await;
     assert_eq!(out.exit, DrainExit::GracePeersBehind, "b3 never reported holding: {out:?}");
@@ -264,5 +289,6 @@ async fn calls_ended_off_the_wire_whose_copies_reached_the_backup_stay_ended() {
         assert_eq!(total_cdrs_for(&nodes, r), 1, "one CDR for {r}, the drain's");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

@@ -43,7 +43,8 @@ take a new call, and may an in-dialog request of a call it owns reach it.
   it joined, and, after a proxy restart, every dialog of every worker. The
   case it was built for (a worker routed before its first OPTIONS answer) is
   covered by `Unknown` health and by the worker's own Ready gate, which
-  latches only once its partition is bootstrapped and current.
+  latches only once its partition is bootstrapped and current and its bulk
+  reclaim's park pass ended.
 - A freshly started proxy answered `503` to everything, in-dialog requests
   included, until its first probe round, a full probe interval after boot.
 - Taking a worker or a whole site out of service cleanly needs a state that
@@ -59,7 +60,8 @@ A worker answers its peer proxy's OPTIONS `200`
 whenever it serves dialogs (Ready, Cordoned, Draining), always with its
 load payload (`X-Overload`), its `X-Readiness`, and its `X-Incarnation`
 (the process's boot generation, ADR-0011 X9). It answers `503` only while
-NotReady (not yet bootstrapped), with its `X-Incarnation` and no payload.
+NotReady (not yet bootstrapped, or its bulk reclaim's park pass not ended),
+with its `X-Incarnation` and no payload.
 
 ```
 X-Readiness: new=accept
@@ -148,16 +150,43 @@ primary still lives, the callee may get the dialled INVITE twice under one
 branch. A call whose routing decision the record does not hold is no
 copy's: the decision may be in flight at a primary the proxy misread dead;
 a confirmed verdict, the departure or a reclaim asks it again (ADR-0047 D4). An initial INVITE whose cookie
-names another primary and that copies no such record gets no final
+names another primary and that copies no such record gets no final while
+this worker hears that primary on its replication stream, or holds a record
+of the call the INVITE's identity and CSeq opened
 (`b2bua_foreign_invite_copies_dropped_total`; its transaction, which arms no
 100 before a consult (ADR-0070), is relinquished with nothing sent, however
-long the router lags): the primary still owns that transaction, and a final from this
-worker would end the caller's.
+long the router lags): the primary still owns that transaction, and a final
+from this worker would end the caller's. One whose primary reads dead here
+(a confirmed verdict, or a confirmed departure) gets the bare `503` and no
+call is born (`b2bua_new_calls_total{reason="primary_dead"}`): no living
+worker holds its transaction, and the previous hop reroutes the call. The
+`503` waits, the copy's transaction unanswered, until the start bound
+(ADR-0070) counted from this worker's first receipt of the copy has passed:
+the primary received the INVITE no later, so a stalled primary that thaws can
+no longer start the call; the copy is judged again then. While the stream
+does not hear the primary, the copy is held as a routed message is (ADR-0047
+D1): judged again once the stream confirms the death, dropped once it
+refutes it.
 Accepted residuals:
 - a copy of an undecided call whose primary really died is dropped: the
   confirmed dead verdict (§3) takes the call over and asks its decision again;
-- an INVITE that never replicated, from a primary that really died, gets
-  no final from the backup; the caller's transaction timers end it;
+- a copy reaching the backup while its stream still reads the dead primary
+  heard, up to 750 ms after the last frame, and no confirmation of the
+  primary's death is pending there, is dropped; the caller's next copy is
+  held and answered (a copy that finds a confirmation pending is held at
+  once);
+- a copy reaching a worker that runs no Backup flow from its primary (its
+  Backup gate not latched yet after a restart, or the primary not listed in
+  its membership yet) is dropped: a live primary misread dead may still
+  serve it, and a dead one leaves the caller to her Timer B; both
+  conditions are short and need the primary's death or misreading besides;
+- a primary whose whole process froze, its socket included, reads the
+  INVITE from its receive backlog at the thaw and stamps its receipt then:
+  the INVITE's age is unknowable to it, so its start bound does not cover
+  the time it spent frozen. A freeze longer than the backup's confirmation
+  plus the start bound (about 6 s at the defaults) can let it start a call
+  whose caller the backup already refused, and ring the callee; only the
+  INVITEs read from the backlog at the thaw are exposed;
 - a discovered pool whose watch never delivers a listing never has a first
   view, so every request is dropped: an initial INVITE ends on the caller's
   Timer B instead of a fast `503`; the drop counter and `/readyz` show it.
@@ -189,7 +218,8 @@ the cookie's `w_bak`, unchanged.
 The guard, its 20 s window and its promotion
 reason are removed. A worker joins `Unknown` (ADR-0012 D4) and is routed
 once a probe answers `200`, its endpoint ready or none ready (§11), which its
-Ready gate allows only after its partition is bootstrapped and current; a
+Ready gate allows only after its partition is bootstrapped and current and
+its bulk reclaim's park pass ended; a
 worker that answered while it read not ready is routed as soon as it reads
 ready. The calls its backup changed while
 it was away are folded by on-demand reclaim, stand-down (ADR-0047 D7) and
@@ -200,7 +230,8 @@ unchanged.
 
 ### 9. The worker's states
 
-- **NotReady**: not yet bootstrapped; OPTIONS `503`.
+- **NotReady**: not yet bootstrapped, or its bulk reclaim's first park pass
+  not ended (ADR-0055 §8); OPTIONS `503`.
 - **Ready**: accepting, unless a gating backend's breaker is open, which
   reports `new=refuse; cause=backend` and refuses new calls (ADR-0043 §10),
   or else the event-queue gate refuses, which reports `new=refuse;

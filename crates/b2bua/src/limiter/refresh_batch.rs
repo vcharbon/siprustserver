@@ -12,7 +12,9 @@
 //! applies it on its own turn.
 //!
 //! A key marked again while due keeps its place and its expiry, and takes the
-//! latest held set. A request with no usable answer puts its keys
+//! latest held set, unless that mark carries none: a set the batch holds for
+//! the key, waiting or in flight, is never replaced by an empty one. A
+//! request with no usable answer puts its keys
 //! back, and the next round waits the batch's backoff: a tick, or longer once
 //! the doubling from `BACKOFF_INITIAL` passes it, up to `BACKOFF_MAX`;
 //! an answered request ends it. The limiter is one endpoint, so the backoff
@@ -23,7 +25,10 @@
 //! waiting, and the release of a call forgets its entry, so an ended call's set is never
 //! refreshed after its release was queued; all three are counted. An entry is
 //! a key, its call and its held set. The batch is not replicated:
-//! a worker that dies loses it, and a call a peer materialises marks itself.
+//! a worker that dies loses it, a call a peer materialises marks itself, and
+//! the peer that reads the worker gone marks its other calls with no set
+//! (`router::survivor_refresh`): such a refresh only extends, and its answer
+//! is handed to no call.
 //!
 //! `RefreshBatch::hold` and `RefreshBatch::resume` are the seam the
 //! worker's circuit breaker drives: while held nothing is sent, entries are
@@ -193,6 +198,14 @@ impl Due {
         self.by_key.len() + self.in_flight.len()
     }
 
+    /// Whether `key` waits, or is in flight, with a non-empty set.
+    fn carries_a_set(&self, key: &str) -> bool {
+        [self.by_key.get(key), self.in_flight.get(key)]
+            .into_iter()
+            .flatten()
+            .any(|entry| !entry.held.entries.is_empty())
+    }
+
     /// Hold `entry` under `key` at its own place.
     fn insert(&mut self, key: String, entry: Entry) {
         self.order.insert(entry.place(), key.clone());
@@ -239,11 +252,16 @@ impl RefreshBatch {
     }
 
     /// Mark the refresh of `key`, the limiter key of `call_ref`, due with
-    /// the set `held` the call last learnt it holds, and return at once.
+    /// the set `held` the call last learnt it holds, and return at once. A
+    /// mark carrying no set changes nothing while the batch holds the key,
+    /// waiting or in flight, with a set.
     pub(crate) fn mark(&self, key: &str, call_ref: &str, held: &LimiterHeld) {
         let now = Instant::now();
         let mut due = self.lock();
         self.expire(&mut due, now);
+        if held.entries.is_empty() && due.carries_a_set(key) {
+            return;
+        }
         if let Some(entry) = due.by_key.get_mut(key) {
             entry.call_ref = call_ref.to_string();
             entry.held = held.clone();
@@ -425,7 +443,9 @@ impl RefreshBatch {
 
     /// Apply an answered request: every key leaves the batch, each answer is
     /// counted, and each one that is not `Extended`, or states another set
-    /// than the one the refresh carried, is handed to its call.
+    /// than the one the refresh carried, is handed to its call, unless the
+    /// refresh carried no set: a survivor's keep-alive of a call not resident
+    /// here.
     fn settle(&self, calls: &[RefreshCall], replies: Vec<RefreshReply>) {
         debug_assert_eq!(calls.len(), replies.len(), "one reply per call");
         let mut handed = Vec::new();
@@ -436,7 +456,9 @@ impl RefreshBatch {
             for (call, RefreshReply { outcome, held }) in calls.iter().zip(replies) {
                 let entry = due.in_flight.remove(&call.key);
                 self.metrics.limiter().count_refresh_answer(outcome);
-                if outcome == RefreshOutcome::Extended && held.as_ref() == Some(&call.held) {
+                if call.held.entries.is_empty()
+                    || (outcome == RefreshOutcome::Extended && held.as_ref() == Some(&call.held))
+                {
                     continue;
                 }
                 // A forgotten key's call ended: nothing to hand back.

@@ -111,6 +111,7 @@ pub async fn run_cell(cell: Cell, inject: bool) -> (Observation, TeardownSweep) 
     let store = Arc::new(CallStore::new(crate::LEASE_OUTLIVING_THE_REPLICA_TTL, Clock::test_at(0)));
     let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
     let _lh: Box<dyn HttpServerHandle> = http.serve(laddr(), server).await.unwrap();
+    fh.watch_limiter(store.clone());
 
     let proxy = fh
         .spawn_proxy_with_health_probe(
@@ -321,6 +322,7 @@ pub async fn run_cell(cell: Cell, inject: bool) -> (Observation, TeardownSweep) 
             break;
         }
     }
+    crate::wait_out_transactions(&[primary, backup]).await;
 
     let sweep = TeardownSweep {
         nodes: vec![
@@ -353,6 +355,7 @@ pub async fn run_cell(cell: Cell, inject: bool) -> (Observation, TeardownSweep) 
         eprintln!("[{name}/{run}] could not write unified seq-report: {e}");
     }
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
     let _ = fh.repl_report();
     (obs, sweep)
@@ -549,22 +552,26 @@ async fn keepalive_tick(
 
     // Answer both legs BEFORE advancing again — each cancels its leg's 5 s reap.
     let mut a = a_txn.expect("alice received the AS keepalive OPTIONS within an interval");
-    obs.req(Who::Alice, a.request());
+    obs.keepalive(Who::Alice, a.request());
     let mut b = b_txn.expect("bob received the AS keepalive OPTIONS within an interval");
-    obs.req(Who::Bob, b.request());
+    obs.keepalive(Who::Bob, b.request());
     a.respond(200, "OK").await;
     b.respond(200, "OK").await;
     fh.advance(Duration::from_millis(300)).await;
 }
 
 /// The always-terminate final BYE (caller-initiated) every non-terminating cell
-/// appends so the universal teardown sweep holds.
+/// appends so the universal teardown sweep holds. Each party first answers the
+/// keepalive OPTIONS queued for it (RFC 3261 §11): a reclaim may bring its
+/// first probe earlier than the clean run's.
 async fn terminating_bye(
     obs: &mut Observation,
-    _alice: &scenario_harness::Agent,
+    alice: &scenario_harness::Agent,
     bob: &scenario_harness::Agent,
     dialog: &mut scenario_harness::Dialog,
 ) {
+    answer_queued_keepalives(obs, Who::Alice, alice).await;
+    answer_queued_keepalives(obs, Who::Bob, bob).await;
     let mut bye = dialog.bye().await;
     // Tolerate stray keepalive OPTIONS retransmits still in the queues (the
     // Keepalive category advances a full interval in one step, which fires the
@@ -574,6 +581,31 @@ async fn terminating_bye(
     buas.respond(200, "OK").await;
     let r = bye.expect_tolerating(200, &["OPTIONS"]).await;
     obs.resp(Who::Alice, &r);
+}
+
+/// Answer 200 each keepalive OPTIONS queued for `party`, recording it apart.
+/// Anything else queued fails the cell.
+async fn answer_queued_keepalives(
+    obs: &mut Observation,
+    who: Who,
+    party: &scenario_harness::Agent,
+) {
+    while let Some(inbound) = party.take_queued_inbound().await {
+        match inbound {
+            scenario_harness::Inbound::Request(mut txn)
+                if txn.request().method().as_str() == "OPTIONS" =>
+            {
+                obs.keepalive(who, txn.request());
+                txn.respond(200, "OK").await;
+            }
+            scenario_harness::Inbound::Request(txn) => {
+                panic!("{who:?} holds a {} before the BYE", txn.request().method().as_str())
+            }
+            scenario_harness::Inbound::Response(r) => {
+                panic!("{who:?} holds a {} before the BYE", r.status())
+            }
+        }
+    }
 }
 
 fn method_name(m: InDialogMethod) -> &'static str {

@@ -9,10 +9,9 @@ and where the treatment is wired.
 ## Context
 
 The B2BUA decides how to treat a call through an external decision layer behind
-`CallDecisionEngine` (an HTTP adapter, or the in-process `ScriptedDecisionEngine` in tests). This
-is the substrate for numbering-plan services: an inbound INVITE is described to the layer
+`CallDecisionEngine` . An inbound INVITE is described to the layer
 (R-URI, From/To, all non-structural `X-*` headers, body), and the layer answers with an
-instruction the B2BUA executes. One instruction vocabulary carries how to treat the call:
+instruction the B2BUA executes. One vocabulary carries the treatment:
 
 1. **Route + rewrite.** Bridge the call, update identity fields (From number, To number, R-URI)
    and add arbitrary headers (PAI, PANI, any `X-*`).
@@ -58,9 +57,7 @@ or the core engine. For a normal service:
 | PAI, PANI, any `X-*` | decision layer (additive) | flat `update_headers` |
 | Bound (`Require`, credentials, `Replaces`, `Session-Expires`, entity headers) | core engine; decision layer on the final its status defines (401, 407, 420-422) | refused (`HeaderName::stated_at_mint`) |
 
-Structural rewrites (From/To URI) go through typed identity fields (`new_from`, `new_to`), never
-the flat map. The map only appends and removes headers neither structural nor bound. Tags are
-never HTTP-settable. An embedder's rewrite point (ADR-0078) edits after both, only headers a
+The flat map only appends and removes headers neither structural nor bound. An embedder's rewrite point (ADR-0078) edits after both, only headers a
 built message takes (`Restatement::Free`).
 
 A non-structural header neither party states has a third source, at the bottom of the precedence

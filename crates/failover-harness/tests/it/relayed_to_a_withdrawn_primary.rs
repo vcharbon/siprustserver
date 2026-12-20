@@ -51,5 +51,6 @@ async fn a_caller_bye_routed_to_the_backup_of_a_withdrawn_primary_is_served_by_t
     assert!(drained, "both nodes hold nothing of the call");
     assert_call_fully_released(&nodes, &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

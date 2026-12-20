@@ -23,21 +23,19 @@ has no bind. Its only statement of where media flows is its own signalling.
    when its source or its destination is an address a description of the capture states: the
    first audio stream's RTP address, or its RTCP address (the `a=rtcp`, the RTP address under
    `a=rtcp-mux`, else the port above; `sip_message::sdp_stream`). The address is media for the
-   whole capture, whenever it was stated. `rtp_trace::Seen::of` keeps what `rtp-wire` reads of
-   it, else its length and hash as an unreadable record. Every other datagram stays `non_sip`,
-   which still counts every datagram that is not SIP.
+   whole capture, whenever it was stated. It is kept as ADR-0081 §1 keeps a
+   media datagram. Every other datagram stays `non_sip`.
 2. **The record.** In flight. Its stamp is its position in the capture-time order of every
    datagram, so media and SIP order on one sequence; its instant is the capture time with the
    probes aligned onto one clock (`sip_pcap::align`) in milliseconds, its microseconds kept beside it
    (`CaptureMedia::at_us`). Never the payload: its length and hash only.
 3. **Capture copies.** Two identical datagrams (source, destination, bytes) less than the flow
    model's dedup window apart, by any probe once aligned, are one packet the capture saw twice,
-   as two SIP datagrams are. The copy is counted on its flow and not kept. A capture point that
-   sees a path twice writes its copies up to tens of milliseconds apart, SIP and media alike;
-   no timing tells such a copy from a sender's own repeat, which is read as a copy.
+   as two SIP datagrams are. The copy is counted on its flow and not kept. A sender's own repeat
+   inside the window is read as a copy too.
 4. **Attachment.** A flow (source, destination, SSRC) is attached to the statement of its
    destination in force at its first packet: the latest made at or before it, else the earliest
-   after it. A capture's port reused by a later call attaches to the later call. When no
+   after it. When no
    description states the destination, the flow is attached to the statement of its source. It
    carries which of its addresses were stated: the source's, the destination's or both. A
    statement names its leg, its hop and its author: the caller when its own tag is the From tag
@@ -54,15 +52,9 @@ has no bind. Its only statement of where media flows is its own signalling.
    - *The chain.* The hops of the call's legs where an initial INVITE was seen, in the order
      of its first one there (`media/chain.rs`); a step goes from a hop to the next.
    - *The signalling.* Each hop of the call is read into a session of its own, every message
-     seen there known at its capture instant (`media/sessions.rs`). An element that relays
-     the media may keep the Call-ID and the tags, so a session per Call-ID would merge its
-     two sides. An exchange a hop copies from the hop it was dialled from, the latest earlier
-     hop of the chain one of whose exchanges it copies (the same offer and outcome stating the
-     same addresses: a proxy, each branch of one that forks, or an element that re-originates
-     the call with its descriptions untouched), is that hop's exchange, read once, at the
-     earliest instant the capture saw each of its messages. Copy or relay is decided per
-     exchange; every other exchange stays in its hop's session. `media-signalling` holds the
-     reading of offers, answers and endings for the harness and the capture.
+     seen there known at its capture instant (`media/sessions.rs`). An exchange a hop copies
+     unchanged from the hop it was dialled from (a proxy, a fork's branch) is that hop's
+     exchange, read once at the earliest instant the capture saw each message.
    - *A start the capture misses.* A hop with no initial INVITE in the capture (it starts in
      mid-call, or lost the INVITE) is a session whose opening is unseen: no packet at an
      address only such sessions state is judged against the signalling before the first exchange the
@@ -75,9 +67,7 @@ has no bind. Its only statement of where media flows is its own signalling.
      between them relays, and the address it states as the callee of the near hop is paired
      with the one it states as the caller of the far hop, RTP with RTP and RTCP with RTCP
      when distinct (`media/pairs.rs`). The first pair holds from the earlier of the
-     element's two descriptions (a relay grants a session's two ports at once, and relays
-     before the capture shows its second description), a later one from the description
-     that changed it. A refused or unanswered offer pairs nothing. A stream is judged
+     element's two descriptions, a later one from the description that changed it. A refused or unanswered offer pairs nothing. A stream is judged
      pass-through when a pair in force while it lasts names its source or destination;
      otherwise its verdict says the rule was not applied.
    - *The verdict.* A finding counts on the stream whose flow it names, else on the stream
@@ -86,14 +76,10 @@ has no bind. Its only statement of where media flows is its own signalling.
 
 7. **The document.** A group of `sipflow --json` carries its call's media as `media`
    (`sip_pcap::doc::CallMediaJson`, built by `media/document.rs`): per stream its
-   attachment, addresses, SSRC, counts, instants, payload types, interval figures,
-   timestamp step, numbering (`rtp-wire`'s tracker: RFC 3550 A.1's restart, A.3's loss per
-   numbering, so a jump is no loss), markers, telephone events, gaps of more than 200 ms,
-   RTCP and verdict; per call how much of its negotiation was read, its streams by verdict
-   and every kind counted. Every
-   instant is in microseconds after the group's `t0_us`. A capture fact, not enrichment: a
+   attachment, addresses, counts, instants, numbering and verdict, per call its streams by
+   verdict and every kind counted, instants in microseconds after the group's `t0_us`. A capture fact, not enrichment: a
    transformed document keeps it. No event code, duration or end bit: a record keeps no
-   payload. A stream of the example takes under 800 bytes. A case's pivot reads its `media`
+   payload. A case's pivot reads its `media`
    off this section (`PCAP2TEST_PIVOT_V3.md` §12).
 8. **Anonymisation.** Every text field of the section is classified: a stream's addresses
    are rewritten by the anonymiser's text rewrite, the one the messages' bytes go through,
@@ -111,7 +97,6 @@ has no bind. Its only statement of where media flows is its own signalling.
 - The join of a call's legs is the flow model's correlation, unchanged. A B2BUA on one SIP
   address that derives the b-leg's Call-ID is joined by identity adjacency: the derived-Call-ID
   strategy asks for a shared hop, which only a loopback has.
-- A capture with no description keeps no media and reads as before.
 - An element that rewrites the SSRC, the numbering or the payload, or originates its own
   RTCP, is no element that does not touch RTP: where its descriptions show it relaying,
   its copies screen as invented. The verdict states what the rules found; it does not

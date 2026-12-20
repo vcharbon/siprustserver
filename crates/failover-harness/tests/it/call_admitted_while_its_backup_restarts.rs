@@ -76,6 +76,7 @@ async fn restart_in_place_then_drain(name: &str, who: HangsUp) {
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -119,6 +120,7 @@ async fn a_call_admitted_while_its_backups_pod_is_recreated_survives_the_primary
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -157,5 +159,6 @@ async fn a_call_admitted_before_its_returned_backup_reads_alive_names_it() {
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

@@ -15,7 +15,9 @@ use sip_net_testkit::SimulatedSignalingNetwork;
 
 use b2bua_sdk::event::CallEvent;
 
-use super::{sweep, take_over_departed, take_over_one, take_over_read_dead, Cause, Swept};
+use super::{
+    keeps_calls_of, sweep, take_over_departed, take_over_one, take_over_read_dead, Cause, Swept,
+};
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::repl::ReplicatingCallStore;
@@ -129,6 +131,27 @@ async fn a_dead_verdict_asks_an_undecided_calls_decision_again_and_leaves_an_end
     assert!(n.cdr.snapshot().is_empty(), "nothing discharged");
     assert_eq!(element(&n.store, &ended.call_ref).await.state, CallModelState::Terminated);
     assert!(!take_over_read_dead(ctx, "w9", None), "no call of w9 is backed here");
+}
+
+/// A dead verdict on a peer is acted on where the node backs one of its
+/// calls, or buries one the peer removed within the last lease: a node that
+/// does neither takes nothing.
+#[tokio::test(start_paused = true)]
+async fn a_verdict_is_acted_on_where_a_call_of_the_peer_is_backed_or_removed_within_the_lease() {
+    let n = node_on(&SimulatedSignalingNetwork::new(1), "w1", |_| {}, Vec::new()).await;
+    let ctx = n.core.router_ctx();
+    assert!(!keeps_calls_of(ctx, "w0"), "a node that backs and buries nothing takes nothing");
+
+    let removed = ended("removed");
+    let opts = PutOpts { incarnation: Some("removed#1".into()), ..PutOpts::default() };
+    n.store.write_delete(BAK, "w0", &removed.call_ref, &[], true, &opts).unwrap();
+    assert!(keeps_calls_of(ctx, "w0"), "a call of w0 removed within the lease");
+    assert!(!keeps_calls_of(ctx, "w9"), "no call of w9 removed here");
+
+    tokio::time::advance(ctx.limiter.lease() + Duration::from_millis(1)).await;
+    assert!(!keeps_calls_of(ctx, "w0"), "a removal older than the lease takes nothing");
+    put(&n.store, &quiet("backed")).await;
+    assert!(keeps_calls_of(ctx, "w0"), "a backed call of w0");
 }
 
 /// A call whose ending the departed peer finished with its last write lost:

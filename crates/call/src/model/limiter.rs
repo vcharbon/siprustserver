@@ -58,9 +58,10 @@ pub use admit::{AdmitOutcome, AdmitReport};
 /// from its creation, and from a resolution after a refused route.
 /// `release_owed` is set on the turn that sends an admit request for the key
 /// (and by its report), and on the turn that dispatches a consult whose
-/// answer may send one, whatever its answer, and is never cleared: the
-/// request may have landed, so the call releases its key once at its end
-/// ([`owed_release`](Self::owed_release)). `admit_sent` is set only where a
+/// answer may send one, whatever its answer, and on a copy whose record may
+/// lack an admit that left ([`owe_release`](Self::owe_release)); it is never
+/// cleared: the request may have landed, so the call releases its key once at
+/// its end ([`owed_release`](Self::owed_release)). `admit_sent` is set only where a
 /// request left (the sending turn, or its report); `consults_open` counts the
 /// consults dispatched whose route fold the call has not applied — each may
 /// have sent an admit its lost fold would have reported. The call is counted
@@ -195,7 +196,8 @@ impl CallLimiterState {
     }
 
     /// The key whose release the call owes at its end: an admit request left
-    /// for it. `None` for a call that sent none.
+    /// for it, or may have ([`owe_release`](Self::owe_release)). `None` for a
+    /// call that cannot have sent one.
     pub fn owed_release(&self) -> Option<&str> {
         self.release_owed.then_some(self.key.as_str())
     }
@@ -318,9 +320,11 @@ impl CallLimiterState {
         self.release_owed |= other.release_owed;
     }
 
-    /// The call owes the release of its key whatever it sent: a discarded
-    /// turn of it may have sent an admit (ADR-0057 §4). Releasing a key the
-    /// limiter holds nothing for frees nothing.
+    /// The call owes the release of its key whatever its record shows it sent:
+    /// a turn whose write the record lacks may have sent an admit (a discarded
+    /// turn, ADR-0057 §4; the initial consult of an undecided call whose
+    /// creator died). Releasing a key the limiter holds nothing for frees
+    /// nothing.
     pub fn owe_release(&mut self) {
         self.release_owed = true;
     }

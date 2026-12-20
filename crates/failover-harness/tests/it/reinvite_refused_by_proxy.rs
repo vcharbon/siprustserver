@@ -94,6 +94,7 @@ async fn a_reinvite_out_of_hops_leaves_the_call_up() {
     refused_round(&mut est, None, Some(0), 483).await;
     the_call_stays_up_then_hangs_up(&mut est).await;
     ignored(&est, 0);
+    est.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -102,6 +103,7 @@ async fn a_reinvite_requiring_an_unknown_extension_leaves_the_call_up() {
     refused_round(&mut est, Some(("Proxy-Require", "no-such-option")), None, 420).await;
     the_call_stays_up_then_hangs_up(&mut est).await;
     ignored(&est, 0);
+    est.fh.tear_down().await;
 }
 
 /// The parse refusal: the proxy's 400 keeps the dialog's tag as its 483 does.
@@ -111,6 +113,7 @@ async fn a_parse_refused_reinvite_leaves_the_call_up() {
     refused_round(&mut est, Some(("Expires", "soon")), None, 400).await;
     the_call_stays_up_then_hangs_up(&mut est).await;
     ignored(&est, 0);
+    est.fh.tear_down().await;
 }
 
 /// The callee's own re-INVITE takes the same path.
@@ -127,6 +130,7 @@ async fn the_callees_reinvite_out_of_hops_leaves_the_call_up() {
     round.expect(483).await;
     the_call_stays_up_then_hangs_up(&mut est).await;
     ignored(&est, 0);
+    est.fh.tear_down().await;
 }
 
 /// Control through the proxy: the re-INVITE reaches the worker, the callee
@@ -145,6 +149,7 @@ async fn a_refusal_from_the_callee_and_a_late_ack_copy_leave_the_call_up() {
     est.bob.take_queued().await;
     the_call_stays_up_then_hangs_up(&mut est).await;
     ignored(&est, 0);
+    est.fh.tear_down().await;
 }
 
 /// On the copy itself: the node holding the call as its backup's copy, which
@@ -161,6 +166,7 @@ async fn on_the_copy_a_refused_reinvites_ack_leaves_the_call_up() {
     refused_round(&mut est, None, Some(0), 483).await;
     the_call_stays_up_then_hangs_up(&mut est).await;
     ignored(&est, 0);
+    est.fh.tear_down().await;
 }
 
 /// On the returned primary, whose reclaimed record holds a write the copy made
@@ -184,4 +190,5 @@ async fn on_a_primary_holding_a_copys_write_a_refused_reinvites_ack_leaves_the_c
     refused_round(&mut est, None, Some(0), 483).await;
     the_call_stays_up_then_hangs_up(&mut est).await;
     ignored(&est, 0);
+    est.fh.tear_down().await;
 }

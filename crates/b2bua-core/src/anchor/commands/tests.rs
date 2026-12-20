@@ -270,7 +270,7 @@ fn a_named_side_is_told_unaddressed_once_whatever_its_direction() {
 fn routed_with(call: &mut Call, sources: Option<MediaSources>) {
     let mut features = crate::decision::default_platform_features();
     features.media_sources = sources;
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
 }
 
 /// [`far`], its side's source `source`.
@@ -364,7 +364,7 @@ fn a_call_of_stated_sources_carries_no_source_in_its_record() {
 fn withholding(call: &mut Call, policy: Option<MediaBeforeAnswer>) {
     let mut features = crate::decision::default_platform_features();
     features.media_before_answer = policy;
-    call.features = Some(features);
+    call.features = Some(Box::new(features));
 }
 
 /// A call ringing under `policy`, alice told at her offer and the early

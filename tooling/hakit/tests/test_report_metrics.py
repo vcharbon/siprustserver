@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from kit import T0, record
-from rundir import SCHEMAS, kill, run_dir
+from rundir import CONTENT, SCHEMAS, kill, run_dir
 
 from hakit import jsonval as jv
 from hakit.executor import FakeExecutor, HttpResult
@@ -26,6 +26,15 @@ GAUGE = ReportMetric("sut_stalled", "max")
 def test_a_counter_reads_its_increase_and_a_gauge_its_maximum_per_pod() -> None:
     assert query(COUNTER, 90) == "sum by (pod) (increase(sut_dropped_total[90s]))"
     assert query(GAUGE, 90) == "max by (pod) (max_over_time(sut_stalled[90s]))"
+
+
+def test_a_series_named_with_a_label_selector_reads_that_series_alone() -> None:
+    selected = 'sut_refused_total{reason="gone",class="normal"}'
+    assert query(ReportMetric(selected, "increase"), 90) == f"sum by (pod) (increase({selected}[90s]))"
+    profile = {**CONTENT.profiles["kill-worker-smoke"].raw, "report_metrics": [{"metric": selected, "read": "increase"}]}
+    assert SCHEMAS.errors("profile.v1", profile) == []
+    profile["report_metrics"] = [{"metric": "sut_refused_total{reason=~\"g.*\"}", "read": "increase"}]
+    assert SCHEMAS.errors("profile.v1", profile) != []
 
 
 def test_the_read_lands_in_the_verdict_and_the_summary_and_changes_no_status(tmp_path: Path) -> None:

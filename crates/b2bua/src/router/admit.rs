@@ -22,10 +22,12 @@ use call::Call;
 use sip_message::{SipRequest, SipResponse};
 use sip_txn::TransactionLayer;
 
+use super::responses::build_unborn_503;
 use super::RouterCtx;
 use crate::admission::{class_of, first_refusal, Refusals, Refused, RouterReadings};
 use crate::capacity::{CapacityReading, Occupancy};
 use crate::dispatch::DispatchClass;
+use crate::new_calls::Refusal;
 
 /// New calls admitted at ingress whose turn has not created their call yet,
 /// by `callRef` and INVITE CSeq number. Clone shares them.
@@ -265,6 +267,25 @@ pub(super) async fn answer(
 ) {
     let Ok(resp) = refusals.answer(req, refused) else { return };
     send(txn, resp, req, arrival).await;
+}
+
+/// Answer `req`, a new INVITE `arrival` names the sender and the home of,
+/// refused for `reason` before any decision and with no call born, the bare
+/// 503 through its server transaction, from that home, and count it as a
+/// refused new call. Its To-tag is derived from `req`, so every copy draws the
+/// same one; a request whose lines no response can echo is left to its
+/// transaction's lifetime.
+pub(super) async fn refuse_unborn(
+    ctx: &RouterCtx,
+    req: &SipRequest,
+    arrival: (SocketAddr, u8),
+    reason: Refusal,
+) {
+    ctx.metrics.new_calls().reject(reason, class_of(req));
+    let minted = ctx.stateless_tagger.for_request(req).0;
+    let advertised = &ctx.config.minted_final_advertisement;
+    let Ok(resp) = build_unborn_503(req, minted, advertised) else { return };
+    send(&ctx.txn, resp, req, arrival).await;
 }
 
 /// Send `resp`, the final refusing the new INVITE `req` from `src` on the

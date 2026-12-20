@@ -110,8 +110,8 @@ impl ReplicationConnection for SimConnection {
         }
         self.window().await?;
         let bytes = repl_net::transport::payload(&frame)?;
-        let left_at = match &self.out_dir.link {
-            Some(link) => link.queue(bytes.len()).await,
+        let left_at = match self.out_view.rate(&self.out_dir) {
+            Some(rate) => self.out_dir.link.queue(rate, bytes.len()).await,
             None => tokio::time::Instant::now(),
         };
         self.out_dir.inflight.fetch_add(1, Ordering::SeqCst);

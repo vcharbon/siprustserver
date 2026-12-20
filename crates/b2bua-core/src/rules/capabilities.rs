@@ -134,7 +134,7 @@ pub fn can_advertise(kind: &KindAdvertisement) -> bool {
 /// The set the call DECLARED for `sent` on `face`, or `None` when it declared
 /// none.
 pub fn declared(call: &Call, face: Face, sent: SentMessage<'_>) -> Option<CapabilitySet> {
-    declared_in(call.features.as_ref(), face, sent)
+    declared_in(call.features.as_deref(), face, sent)
 }
 
 /// The set the B2BUA states of its own on `sent` on `face`, beside whatever
@@ -204,7 +204,7 @@ pub fn relaying(
     sent: SentMessage<'_>,
     received: &[SipHeader],
 ) -> CapabilitySet {
-    relaying_in(call.features.as_ref(), face, sent, received)
+    relaying_in(call.features.as_deref(), face, sent, received)
 }
 
 /// [`relaying`] on whichever face `leg_id` sits on.
@@ -249,7 +249,7 @@ pub fn offered_option_tags_in(
 /// [`offered_option_tags_in`] for the strategy `call` arms, as `call`'s
 /// originator INVITE stands now.
 pub fn offered_option_tags(call: &Call, kind: Option<LegKind>) -> Vec<String> {
-    offered_option_tags_in(call.features.as_ref(), kind, call.a_leg.invite_final_sent().is_none())
+    offered_option_tags_in(call.features.as_deref(), kind, call.a_leg.invite_final_sent().is_none())
 }
 
 /// The option tags the armed strategy WITHHOLDS from an INVITE the stack
@@ -309,7 +309,7 @@ pub fn withheld_by_strategy_in(
 /// alike. One set: what `build_b_leg` narrows the assembled
 /// `Supported`/`Require` lines by.
 pub fn withheld_option_tags(call: &Call, kind: Option<LegKind>, offers_sdp: bool) -> Vec<String> {
-    let mut withheld = withheld_option_tags_in(call.features.as_ref(), kind, offers_sdp);
+    let mut withheld = withheld_option_tags_in(call.features.as_deref(), kind, offers_sdp);
     let answered = call.a_leg.invite_final_sent().is_some();
     if !offers_sdp && answered && !withheld.iter().any(|t| t.eq_ignore_ascii_case("100rel")) {
         withheld.push("100rel".to_string());

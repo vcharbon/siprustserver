@@ -15,6 +15,7 @@ use failover_harness::{
 use scenario_harness::callflow::ANSWER_SDP;
 use sip_message::generators::InDialogMethod;
 
+use crate::ack_sent_again_within_64t1::forward_an_ack_sent_again;
 use crate::call_terminate_on_backup::{establish, OFFER};
 
 /// How long the replication between the two nodes takes to settle.
@@ -70,6 +71,7 @@ async fn a_487_failed_over_to_the_node_that_released_the_call_is_acked() {
     assert!(drained, "the call drains cleanly");
     est.fh.linger_peers(&[&est.alice, &est.bob], Duration::from_secs(3)).await;
     assert_call_fully_over(&[w_b1, w_b2], call_ref, store).await;
+    est.fh.tear_down().await;
 }
 
 const ALICE: &str = "127.0.0.1:5060";
@@ -130,6 +132,7 @@ async fn a_487_failed_over_is_acked_at_the_hop_its_invite_took() {
     let mut bye = bob_dialog.bye().await;
     hop.forward_request(addr(LB)).await;
     alice.receive("BYE").await.respond(200, "OK").await;
+    forward_an_ack_sent_again(&fh, &hop, addr(BOB)).await;
     hop.forward_response(addr(BOB)).await;
     bye.expect(200).await;
     round.expect(487).await;
@@ -160,6 +163,7 @@ async fn a_487_failed_over_is_acked_at_the_hop_its_invite_took() {
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "the call has its one CDR");
+    fh.tear_down().await;
 }
 
 /// The hop's sequence on a pair of proxy instances: the INVITE crosses A, its final
@@ -212,6 +216,7 @@ async fn acked_at_the_hop_across_instances(name: &str, final_via: Instance, ack_
     let mut bye = bob_dialog.bye().await;
     hop.forward_request(addr(LB)).await;
     alice.receive("BYE").await.respond(200, "OK").await;
+    forward_an_ack_sent_again(&fh, &hop, addr(BOB)).await;
     hop.forward_response(addr(BOB)).await;
     bye.expect(200).await;
     round.expect(487).await;
@@ -245,6 +250,7 @@ async fn acked_at_the_hop_across_instances(name: &str, final_via: Instance, ack_
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
     assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], &call_ref), 1, "the call has its one CDR");
+    fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]

@@ -384,7 +384,7 @@ impl CallSnapshot {
                 .iter()
                 .map(|(m, s)| (m.as_str().to_string(), s.as_str().to_string()))
                 .collect(),
-            features: call.features.clone(),
+            features: call.features.as_deref().cloned(),
             limiter_ids: call.limiter.held_ids(),
             generation: crate::config_generation::pinned(call),
         }

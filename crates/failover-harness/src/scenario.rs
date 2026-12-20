@@ -136,6 +136,17 @@ pub enum Recovery {
 }
 
 impl Recovery {
+    /// How the recovery moves the call between serving nodes, as the
+    /// keepalive reads it: a primary that stays dead leaves the call taken
+    /// over, one that reboots reclaims it.
+    pub fn keepalive_shift(self) -> crate::keepalive_shift::Shift {
+        use crate::keepalive_shift::Shift;
+        match self {
+            Recovery::StayDead => Shift::TakenOver,
+            Recovery::RebootNoTraffic | Recovery::RebootAfterTakeover => Shift::Reclaimed,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Recovery::StayDead => "stay_dead",

@@ -74,6 +74,7 @@ async fn a_call_whose_backup_is_still_away_at_the_grace_is_ended_off_the_wire() 
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR, the drain's");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -119,6 +120,7 @@ async fn a_backup_returning_inside_the_grace_holds_the_call() {
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -185,5 +187,6 @@ async fn a_call_whose_backup_pod_was_recreated_since_it_applied_it_is_ended_at_t
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR, the drain's");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

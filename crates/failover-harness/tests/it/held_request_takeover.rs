@@ -25,6 +25,7 @@ use sip_message::parser::custom::CustomParser;
 use sip_message::Method;
 use sip_message::{SipMessage, SipParser};
 
+use crate::ack_sent_again_within_64t1::drain_tu_past_acks_sent_again;
 use crate::departure_support::bring_up_reactive;
 use crate::inflight_resend::{
     assert_not_taken_over, assert_taken_over_once, establish, kill_serving_node, last_request_sent,
@@ -135,13 +136,18 @@ async fn a_held_request_is_answered_by_the_takeover_copy() {
     assert_eq!(held, 1, "the copy holds the INFO once: its retransmission is absorbed");
 
     info.expect(202).await;
-    assert_eq!(bob.drain_tu().await, 0, "nothing reaches the callee");
+    assert_eq!(
+        drain_tu_past_acks_sent_again(&fh, &bob).await,
+        0,
+        "nothing reaches the callee but its ACK sent again within 64·T1"
+    );
 
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     fh.advance(Duration::from_secs(60)).await;
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -197,5 +203,6 @@ async fn a_copy_of_a_held_request_the_takeover_answered_draws_its_final_again() 
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

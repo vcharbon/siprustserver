@@ -59,6 +59,7 @@ async fn an_offer_in_a_2xx_after_the_copy_released_is_answered_in_the_dialogs_se
 
     est.proxy.set_health(&est.primary_ord, WorkerHealth::Alive);
     settle(&est).await;
+    est.fh.tear_down().await;
 }
 
 /// Nothing of the call is left anywhere, one CDR.

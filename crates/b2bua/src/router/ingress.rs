@@ -3,10 +3,9 @@
 //! resolution (a copy of the INVITE of a call whose park a bulk reclaim
 //! deferred included, [`DeferredParks`]; an event resolving to no call goes
 //! to [`super::unroutable`]; another primary's copy of an initial INVITE is
-//! dropped, or answered the bare 503 on the identity of a call a peer
-//! discharged, [`super::discharged`]; a request or an unmatched response on
-//! another home than its dialog's leg is refused, its call untouched,
-//! [`super::wrong_home`]), a
+//! dropped, held or answered the bare 503, [`super::foreign_copy`]; a request
+//! or an unmatched response on another home than its dialog's leg is refused,
+//! its call untouched, [`super::wrong_home`]), a
 //! new INVITE's router rungs of the admission ladder ([`super::admit`]), then
 //! the offer of the event's [`Turn`] to its call's queue under its dispatch
 //! class ([`crate::dispatch::class`]). The router acts on the offer: an
@@ -131,11 +130,10 @@ pub(super) async fn on_event(
             res.copy_of(hit, &event);
         }
         InitialInvite::Deferred => res.deferred_copy = true,
-        InitialInvite::Foreign => {
-            if !super::discharged::answers_copy(ctx, &event).await {
-                ctx.metrics.bump_foreign_invite_copy_dropped();
-                relinquish_arrival(ctx, &event).await;
-            }
+        InitialInvite::Foreign { primary } => {
+            let reentered = || super::dead_verdict::reentered_receipt(ctx, &event);
+            let received = opened_at.or_else(reentered).unwrap_or_else(Instant::now);
+            super::foreign_copy::take(ctx, &event, &primary, received).await;
             return;
         }
     }
@@ -310,7 +308,7 @@ async fn answer_keepalive(ctx: &Arc<RouterCtx>, req: &SipRequest, (src, home): (
 
 /// Relinquish the server transaction the layer opened for the initial INVITE
 /// `event` carries, sending nothing: another transaction answers it.
-async fn relinquish_arrival(ctx: &RouterCtx, event: &CallEvent) {
+pub(super) async fn relinquish_arrival(ctx: &RouterCtx, event: &CallEvent) {
     let CallEvent::Sip { message, .. } = event else { return };
     let SipMessage::Request(req) = message.as_ref() else { return };
     if let Some(key) = sip_txn::ServerTxnKey::of(req) {

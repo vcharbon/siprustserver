@@ -190,8 +190,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             });
             return false;
         };
-        // A response goes back where the request came from (§18.2.2); a request
-        // goes to the leg's route target.
         let mut fallback: Option<String> = None;
         let dst = match self.stacks.get(&step.leg) {
             None => self.lane.route_target_of(&step.leg),

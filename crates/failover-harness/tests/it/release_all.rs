@@ -70,6 +70,7 @@ async fn a_released_call_is_gone_from_its_backup_and_a_later_bye_draws_481_on_ei
     assert_eq!(c.takeovers(), takeovers, "the backup took nothing over");
     assert_eq!(total_cdrs_for(&c.nodes(), &call_ref), 1, "one record for the call");
     assert_call_fully_released(&c.nodes(), &call_ref).await;
+    fh.tear_down().await;
 }
 
 /// A release reaches a call only while the worker serves it: the turn of a
@@ -107,4 +108,5 @@ async fn a_release_for_a_call_the_worker_does_not_serve_takes_nothing_over() {
     drain_call(&fh, &c, &call_ref).await;
     assert_eq!(total_cdrs_for(&c.nodes(), &call_ref), 1, "one record, its BYE's");
     assert_call_fully_released(&c.nodes(), &call_ref).await;
+    fh.tear_down().await;
 }

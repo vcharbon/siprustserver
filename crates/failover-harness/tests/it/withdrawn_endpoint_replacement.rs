@@ -189,5 +189,6 @@ async fn withdrawn_endpoint_replaced_while_its_process_still_runs() {
     assert!(html.contains(&format!("{pri_ord}#g2 (")), "the replacement has its own lane");
     eprintln!("report: {}", written[0].display());
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, replacement, proxy));
 }

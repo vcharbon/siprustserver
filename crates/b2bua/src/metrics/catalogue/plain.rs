@@ -151,9 +151,6 @@ plain_counters! {
         "b2bua_going_away_absorbed_total",
         "asynchronous triggers (timer fire / transaction timeout / internal-event fold) absorbed on a Terminating or Terminated call because the rule they matched is not a teardown rule; the race between a call's own clocks and its teardown, not a fault",
     ) => going_away_absorbed, bump_going_away_absorbed, going_away_absorbed_total;
-    // An anchored call's early dialogs past the table's cap a leg: the
-    // oldest one that was not attached left the table, so the relay can no
-    // longer be told its far address before the answer.
     EARLY_DIALOGS_UNTRACKED = (
         "b2bua_early_dialogs_untracked_total",
         "early dialogs of a dialled leg an anchored call stopped tracking or never tracked past the cap of early dialogs a leg: one that stated no description first, else, for a new one that states a description, the oldest one not attached, else the new one; a callee forking past the cap",
@@ -170,18 +167,10 @@ plain_counters! {
         "b2bua_late_prack_answered_total",
         "PRACKs that reached this node after their call's release and named a reliable provisional it showed, answered 200 (RFC 3262 §3), each PRACK transaction once, its copies not counted; the caller's PRACK crossing the final",
     ) => late_prack_answered, bump_late_prack_answered, late_prack_answered_total;
-    // An initial INVITE the front proxy placed here as another primary's
-    // backup (its cookie names that primary) that is no copy of a replica
-    // this node holds: the primary owns its transaction, so it is dropped
-    // with no final rather than placed as a second call.
     FOREIGN_INVITE_COPY_DROPPED = (
         "b2bua_foreign_invite_copies_dropped_total",
-        "initial INVITEs whose stickiness cookie names another worker as primary and that copy no replica this node holds, dropped with no final, their transaction relinquished with nothing sent: the primary owns the transaction, so placing them would dial a second call",
+        "initial INVITEs whose stickiness cookie names another worker as primary and that copy no replica this node holds, dropped with no final, their transaction relinquished with nothing sent, placing them would dial a second call: while that worker is heard on its replication stream, up to 750 ms after its last frame included, with no confirmation of its death pending; once held while the stream confirms its death and the stream refutes it; past the most held for one worker while unheard; while no stream from it runs and it reads neither dead nor departed; while a record of the call the INVITE's identity and CSeq opened is here, which its takeover serves; or when the store cannot tell. One whose primary reads dead or departed here is answered the bare 503 once the start bound from its receipt has passed, and counted in b2bua_new_calls_total{reason=\"primary_dead\"}",
     ) => foreign_invite_copy_dropped, bump_foreign_invite_copy_dropped, foreign_invite_copies_dropped_total;
-    // A CANCEL a call's record holds as sent whose image does not read: the
-    // copy seeding its INVITE's client transaction rebuilds it from the
-    // INVITE, stating nothing more. Expected 0: a stored image is the stack's
-    // own bytes.
     HELD_CANCEL_REBUILT = (
         "b2bua_held_cancels_rebuilt_total",
         "CANCELs a call's record holds as sent whose image did not read, rebuilt from their INVITE where a node seeded the INVITE's client transaction from the record (RFC 3261 §9.1); a stored image is the stack's own bytes — expected 0",

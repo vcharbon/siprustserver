@@ -25,8 +25,6 @@ pub fn render_global_txt(doc: &SeqDoc) -> String {
     out.push_str(&format!("  Unified sequence: {}\n", doc.title));
     out.push_str(&format!("  Status: {}\n", if doc.passed { "PASS" } else { "FAIL" }));
     out.push_str(&format!("  Lanes: {}\n", lane_line(doc)));
-    // The HTTP and media counts and legend entries appear only where the doc
-    // has the plane, so a SIP-only timeline renders as before.
     let http = count(doc, |k| matches!(k, RowKind::Http { .. }));
     let media = count(doc, |k| matches!(k, RowKind::Media { .. }));
     out.push_str(&format!(
@@ -194,10 +192,6 @@ fn render_row(out: &mut String, row: &SeqRow, base: i64, doc: &SeqDoc) {
             };
             let from = lane_label(doc, &row.from);
             let to = row.to.as_deref().map(|t| lane_label(doc, t)).unwrap_or_else(|| "?".into());
-            // The socket tag disambiguates which connection a repl frame rode —
-            // so a frame "lost to b2" is legible as a different (defunct) socket
-            // than the live one collapsed on the same lane. A media row's label
-            // names its stream already.
             let conn = row
                 .conn
                 .as_deref()

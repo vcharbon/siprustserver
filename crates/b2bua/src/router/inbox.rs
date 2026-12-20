@@ -7,7 +7,10 @@
 //! turn. Among themselves the other sources keep `select!`'s fairness: the
 //! transaction event queue, the timer fires, the re-entry channel, the
 //! fail-back commands, what readmission releases and the thaw hold falling
-//! due. The unattributed lane,
+//! due. A bulk reclaim's next batch, while a pass runs, comes right after the
+//! keepalive lane, but after a batch turn every other source that is ready
+//! comes first for one turn: the pass takes every other turn at most under
+//! load, and work waits for one batch at most. The unattributed lane,
 //! when the layer runs one, comes last: a request that names no call is taken
 //! only while every other source has nothing ready, so a flood of them delays
 //! no work of a call (ADR-0050 §13). A source whose senders are all gone
@@ -75,6 +78,8 @@ pub(super) struct Inbox {
     repl_rx: Option<mpsc::UnboundedReceiver<ReplCommand>>,
     /// Whether the last turn taken was an OPTIONS from the lane.
     after_keepalive: bool,
+    /// Whether the last turn taken was a bulk reclaim batch.
+    after_batch: bool,
     /// When a refusing gate is due another reading, kept across turns.
     gate_due: Option<Instant>,
 }
@@ -98,16 +103,19 @@ impl Inbox {
             reentry_open: true,
             repl_rx,
             after_keepalive: false,
+            after_batch: false,
             gate_due: None,
         }
     }
 
-    /// The next thing the loop takes.
+    /// The next thing the loop takes; a bulk reclaim batch among them while
+    /// `batch_due`.
     pub(super) async fn next(
         &mut self,
         ctx: &RouterCtx,
         readmission: &mut ReadmissionGate,
         thaw: &ThawHold,
+        batch_due: bool,
     ) -> Taken {
         let mut tick_due = Instant::now() + ROUTER_TICK;
         loop {
@@ -121,6 +129,7 @@ impl Inbox {
                 reentry_open,
                 repl_rx,
                 after_keepalive,
+                after_batch,
                 gate_due,
             } = self;
             let refusing = ctx.readiness.queue_gate().is_some_and(|gate| gate.refusing_now());
@@ -135,11 +144,22 @@ impl Inbox {
                 thaw,
             );
             let tick = tokio::time::sleep_until(tick_due);
+            let batch = batch_when(batch_due);
             let next = if *after_keepalive {
                 tokio::select! {
                     biased;
                     next = others => next,
                     ev = next_on_lane(keepalive) => Next::Keepalive(ev),
+                    () = batch => Next::Work(Work::BulkBatch),
+                    ev = next_on_lane(unattributed) => Next::Unattributed(ev),
+                    () = tick => Next::Tick,
+                }
+            } else if *after_batch {
+                tokio::select! {
+                    biased;
+                    ev = next_on_lane(keepalive) => Next::Keepalive(ev),
+                    next = others => next,
+                    () = batch => Next::Work(Work::BulkBatch),
                     ev = next_on_lane(unattributed) => Next::Unattributed(ev),
                     () = tick => Next::Tick,
                 }
@@ -147,6 +167,7 @@ impl Inbox {
                 tokio::select! {
                     biased;
                     ev = next_on_lane(keepalive) => Next::Keepalive(ev),
+                    () = batch => Next::Work(Work::BulkBatch),
                     next = others => next,
                     ev = next_on_lane(unattributed) => Next::Unattributed(ev),
                     () = tick => Next::Tick,
@@ -154,17 +175,18 @@ impl Inbox {
             };
             match next {
                 Next::Keepalive(Some(ev)) => {
-                    self.after_keepalive = true;
+                    (self.after_keepalive, self.after_batch) = (true, false);
                     return Taken::Keepalive(ev);
                 }
                 Next::Keepalive(None) => self.keepalive = None,
                 Next::Unattributed(Some(ev)) => {
-                    self.after_keepalive = false;
+                    (self.after_keepalive, self.after_batch) = (false, false);
                     return Taken::Work(txn_event::work(ev, ctx.clock.now_ms()));
                 }
                 Next::Unattributed(None) => self.unattributed = None,
                 Next::Work(work) => {
                     self.after_keepalive = false;
+                    self.after_batch = matches!(work, Work::BulkBatch);
                     return Taken::Work(work);
                 }
                 Next::TxnClosed => return Taken::Closed,
@@ -243,6 +265,13 @@ async fn next_on_lane(
     match lane {
         Some(lane) => lane.recv().await,
         None => std::future::pending().await,
+    }
+}
+
+/// Ready at once while `due`; pending forever otherwise.
+async fn batch_when(due: bool) {
+    if !due {
+        std::future::pending::<()>().await;
     }
 }
 

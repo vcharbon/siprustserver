@@ -24,9 +24,17 @@
 //! byte — a takeover node re-composing a 2xx instead of re-sending it — is a
 //! token of its own and fails the cell. The fold is the oracle asserting X3, not
 //! tolerating retransmission.
+//!
+//! **The keepalive fold.** The B2BUA's own keepalive OPTIONS a UA answers are
+//! recorded apart ([`Observation::keepalive`]) and read as the sweep's uncut
+//! comparison reads them ([`crate::keepalive_shift`]): their number bounded,
+//! their timing free, their CSeqs not counted in the requests after them.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use sip_message::{SipRequest, SipResponse};
 
+use crate::keepalive_shift::{count_difference, net_cseq, Shift};
 use crate::ReplicatedB2buaSut;
 
 /// What one UA logically observed during a scenario, in order. Tokens embed the
@@ -43,6 +51,13 @@ pub struct Observation {
     /// Per UA, the datagram its last token was read from — what a rung is
     /// byte-identical to.
     last_datagram: [Option<Vec<u8>>; 2],
+    /// Per UA, the CSeqs of the B2BUA's keepalive OPTIONS it answered, by the
+    /// From tag of their dialog.
+    keepalives: [BTreeMap<String, BTreeSet<u32>>; 2],
+    /// Per UA, the From and To tags of each keepalive it answered.
+    keepalive_dialogs: [BTreeSet<(String, String)>; 2],
+    /// Per UA, the From and To tags of each other datagram it observed.
+    dialogs: [BTreeSet<(String, String)>; 2],
 }
 
 impl Observation {
@@ -54,23 +69,54 @@ impl Observation {
     /// it into the previous token when it is that datagram again (a rung).
     /// Returns whether a token was appended.
     pub fn resp(&mut self, who: Who, r: &SipResponse) -> bool {
-        let tok = format!("RESP {} cseq={}", r.status(), r.cseq().seq());
+        let tags = (r.from().tag().unwrap_or_default(), r.to().tag().unwrap_or_default());
+        self.dialogs[who as usize].insert((tags.0.to_string(), tags.1.to_string()));
+        let tok = response_token(r.status(), r.cseq().seq());
         self.observe(who, r.image(), tok)
     }
 
     /// Record a request a UA observed with its dialog identifiers, as
-    /// `REQ <method> cseq=<n> from=<tag> to=<tag>` — or fold it into the
-    /// previous token when it is that datagram again (a rung). Returns whether
-    /// a token was appended.
+    /// `REQ <method> cseq=<n> from=<tag> to=<tag>`, the CSeq net of the
+    /// keepalives its dialog carried before it — or fold it into the previous
+    /// token when it is that datagram again (a rung). Returns whether a token
+    /// was appended.
     pub fn req(&mut self, who: Who, r: &SipRequest) -> bool {
-        let tok = format!(
-            "REQ {} cseq={} from={} to={}",
+        let from = r.from().tag().unwrap_or_default();
+        let to = r.to().tag().unwrap_or_default();
+        self.dialogs[who as usize].insert((from.to_string(), to.to_string()));
+        let none = BTreeSet::new();
+        let keepalives = self.keepalives[who as usize].get(from).unwrap_or(&none);
+        let tok = request_token(
             r.method().as_str(),
-            r.cseq().seq(),
-            r.from().tag().unwrap_or_default(),
+            net_cseq(r.cseq().seq(), 0, keepalives),
+            from,
             r.to().tag().unwrap_or_default(),
         );
         self.observe(who, r.image(), tok)
+    }
+
+    /// Record the B2BUA's keepalive OPTIONS `r` a UA answered: no token, its
+    /// CSeq kept apart, a repeat of it counted once.
+    pub fn keepalive(&mut self, who: Who, r: &SipRequest) {
+        let from = r.from().tag().unwrap_or_default().to_string();
+        let to = r.to().tag().unwrap_or_default().to_string();
+        self.keepalives[who as usize].entry(from.clone()).or_default().insert(r.cseq().seq());
+        self.keepalive_dialogs[who as usize].insert((from, to));
+    }
+
+    /// A keepalive `who` answered whose tags name no dialog its other
+    /// datagrams carried, either way round: a re-minted tag.
+    fn stray_keepalive(&self, who: Who) -> Option<&(String, String)> {
+        let dialogs = &self.dialogs[who as usize];
+        self.keepalive_dialogs[who as usize].iter().find(|(from, to)| {
+            let reversed = (to.clone(), from.clone());
+            !dialogs.contains(&(from.clone(), to.clone())) && !dialogs.contains(&reversed)
+        })
+    }
+
+    /// How many keepalives `who` answered.
+    fn keepalive_count(&self, who: Who) -> usize {
+        self.keepalives[who as usize].values().map(BTreeSet::len).sum()
     }
 
     /// The fold: a datagram byte-identical to the one `who` observed last is a
@@ -91,6 +137,17 @@ impl Observation {
     }
 }
 
+/// The token of a response a UA observed: `RESP <status> cseq=<n>`.
+pub fn response_token(status: u16, cseq: u32) -> String {
+    format!("RESP {status} cseq={cseq}")
+}
+
+/// The token of a request a UA observed, with its dialog identifiers:
+/// `REQ <method> cseq=<n> from=<tag> to=<tag>`.
+pub fn request_token(method: &str, cseq: u32, from_tag: &str, to_tag: &str) -> String {
+    format!("REQ {method} cseq={cseq} from={from_tag} to={to_tag}")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
     Alice,
@@ -99,9 +156,21 @@ pub enum Who {
 
 /// Strict differential assertion: the variant (failover) observation must equal
 /// the baseline (clean) observation, token-for-token, including the embedded
-/// From/To tags and CSeq, and the final CDR disposition. Panics with a precise
-/// diff on mismatch.
-pub fn assert_transparent(cell: &str, baseline: &Observation, variant: &Observation) {
+/// From/To tags and CSeq, and the final CDR disposition; each UA's keepalives
+/// as many as `shift` allows. Panics with a precise diff on mismatch.
+pub fn assert_transparent(cell: &str, baseline: &Observation, variant: &Observation, shift: Shift) {
+    for who in [Who::Alice, Who::Bob] {
+        let (uncut, cut) = (baseline.keepalive_count(who), variant.keepalive_count(who));
+        if let Some(why) = count_difference(uncut, cut, shift) {
+            panic!("[{cell}] TRANSPARENCY VIOLATION in {who:?}'s keepalives: {why}");
+        }
+        if let Some((from, to)) = variant.stray_keepalive(who) {
+            panic!(
+                "[{cell}] TRANSPARENCY VIOLATION in {who:?}'s keepalives: from={from} to={to} \
+                 names no dialog of its other datagrams"
+            );
+        }
+    }
     assert_eq!(
         baseline.alice, variant.alice,
         "[{cell}] TRANSPARENCY VIOLATION on the caller (alice) leg: the failover \
@@ -130,6 +199,10 @@ pub struct NodeEndState {
     pub alive: bool,
     pub active_calls: usize,
     pub lock_count: usize,
+    /// The call timers the node holds armed.
+    pub call_timers: u64,
+    /// The SIP transactions the node holds, their RFC lingering waited out.
+    pub transactions: usize,
     pub residual_pri: Vec<String>,
     pub residual_bak: Vec<String>,
     /// The store entries the node's reaper sweep corrected.
@@ -146,6 +219,8 @@ impl NodeEndState {
             alive,
             active_calls: node.active_calls(),
             lock_count: node.lock_count(),
+            call_timers: node.call_timers(),
+            transactions: node.transactions(),
             residual_pri: node.scan_primary(primary_ord),
             residual_bak: node.scan_backed_up(primary_ord),
             store_reconciled: node.metrics().store_reconciled_total(),
@@ -165,9 +240,10 @@ pub struct TeardownSweep {
 }
 
 impl TeardownSweep {
-    /// Assert everything cleared: no held context on any alive node, the limiter
-    /// drained to zero, exactly one CDR written for the call, and no store
-    /// correction, poisoned lock or task restart met on the way.
+    /// Assert everything cleared: no held context, call timer or SIP
+    /// transaction on any alive node, the limiter drained to zero, exactly
+    /// one CDR written for the call, and no store correction, poisoned lock
+    /// or task restart met on the way.
     pub fn assert_clean(&self, cell: &str) {
         for n in &self.nodes {
             if !n.alive {
@@ -182,6 +258,16 @@ impl TeardownSweep {
                 n.lock_count, 0,
                 "[{cell}] node {} leaked {} per-call lock(s) after teardown (orphan-reject leak)",
                 n.ordinal, n.lock_count,
+            );
+            assert_eq!(
+                n.call_timers, 0,
+                "[{cell}] node {} still holds {} call timer(s) armed after teardown",
+                n.ordinal, n.call_timers,
+            );
+            assert_eq!(
+                n.transactions, 0,
+                "[{cell}] node {} still holds {} SIP transaction(s) after teardown",
+                n.ordinal, n.transactions,
             );
             assert!(
                 n.residual_pri.is_empty(),
@@ -275,7 +361,7 @@ mod tests {
             assert!(!variant.resp(Who::Alice, &response(OK_200)), "a rung appends no token");
         }
         assert_eq!(variant.alice, sample().alice);
-        assert_transparent("self", &sample(), &variant); // does not panic
+        assert_transparent("self", &sample(), &variant, Shift::Unmoved); // does not panic
     }
 
     /// A repeat that is not the datagram — a re-composed 2xx — is a token of
@@ -290,7 +376,7 @@ mod tests {
             "a differing datagram is a token"
         );
         assert_eq!(variant.alice, vec!["RESP 200 cseq=1", "RESP 200 cseq=1"]);
-        assert_transparent("self", &sample(), &variant);
+        assert_transparent("self", &sample(), &variant, Shift::Unmoved);
     }
 
     /// The fold reads one emitter's stream: the same datagram again after
@@ -306,7 +392,7 @@ mod tests {
 
     #[test]
     fn identical_observations_are_transparent() {
-        assert_transparent("self", &sample(), &sample()); // does not panic
+        assert_transparent("self", &sample(), &sample(), Shift::Unmoved); // does not panic
     }
 
     #[test]
@@ -316,7 +402,53 @@ mod tests {
         let mut variant = sample();
         // Simulate a takeover that re-minted the b-leg To-tag on the ACK.
         variant.bob[1] = "REQ ACK cseq=1 from=ftag to=DIFFERENT".into();
-        assert_transparent("self", &base, &variant);
+        assert_transparent("self", &base, &variant, Shift::Unmoved);
+    }
+
+    /// An in-dialog request of the B2BUA toward bob, `method` at `cseq`.
+    fn toward_bob(method: &str, cseq: u32) -> SipRequest {
+        request(&format!(
+            "{method} sip:bob@127.0.0.1:5070 SIP/2.0\r\nMax-Forwards: 70\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK{cseq}\r\nFrom: <sip:alice@127.0.0.1>;tag=ftag\r\nTo: <sip:bob@127.0.0.1>;tag=btag\r\nCall-ID: c1\r\nCSeq: {cseq} {method}\r\nContent-Length: 0\r\n\r\n"
+        ))
+    }
+
+    /// The clean run's BYE at CSeq 2, and the failover run's at CSeq 3 behind
+    /// a keepalive at 2.
+    fn bye_behind_a_keepalive() -> (Observation, Observation) {
+        let mut base = sample();
+        base.req(Who::Bob, &toward_bob("BYE", 2));
+        let mut variant = sample();
+        variant.keepalive(Who::Bob, &toward_bob("OPTIONS", 2));
+        variant.req(Who::Bob, &toward_bob("BYE", 3));
+        (base, variant)
+    }
+
+    /// A keepalive the reclaim brought earlier is no token, and the BYE after
+    /// it compares net of its CSeq.
+    #[test]
+    fn a_keepalive_brought_earlier_by_the_reclaim_folds() {
+        let (base, variant) = bye_behind_a_keepalive();
+        assert_eq!(base.bob, variant.bob, "the BYE's CSeq is net of the keepalive");
+        assert_transparent("self", &base, &variant, Shift::Reclaimed);
+    }
+
+    /// A keepalive whose To tag the failover re-minted fails.
+    #[test]
+    #[should_panic(expected = "names no dialog of its other datagrams")]
+    fn a_keepalive_with_a_reminted_tag_fails_the_oracle() {
+        let (base, mut variant) = bye_behind_a_keepalive();
+        let reminted = toward_bob("OPTIONS", 2).image().to_vec();
+        let reminted = String::from_utf8(reminted).unwrap().replace("tag=btag", "tag=other");
+        variant.keepalive(Who::Bob, &request(&reminted));
+        assert_transparent("self", &base, &variant, Shift::Reclaimed);
+    }
+
+    /// With no reclaim, a keepalive more than the clean run's fails.
+    #[test]
+    #[should_panic(expected = "TRANSPARENCY VIOLATION in Bob's keepalives")]
+    fn a_keepalive_more_with_no_reclaim_fails_the_oracle() {
+        let (base, variant) = bye_behind_a_keepalive();
+        assert_transparent("self", &base, &variant, Shift::TakenOver);
     }
 
     #[test]
@@ -325,7 +457,7 @@ mod tests {
         let base = sample();
         let mut variant = sample();
         variant.disposition = "no-cdr".into();
-        assert_transparent("self", &base, &variant);
+        assert_transparent("self", &base, &variant, Shift::Unmoved);
     }
 
     #[test]
@@ -344,24 +476,44 @@ mod tests {
         sweep.assert_clean("self");
     }
 
-    #[test]
-    #[should_panic(expected = "still holds")]
-    fn a_leaked_active_call_fails_the_sweep() {
-        let sweep = TeardownSweep {
-            nodes: vec![NodeEndState {
-                ordinal: "b1".into(),
-                alive: true,
-                active_calls: 1,
-                lock_count: 0,
-                residual_pri: vec![],
-                residual_bak: vec![],
-                store_reconciled: 0,
-            }],
-            cdr_count: 1,
-            limiter_total: 0,
-            shell_faults: 0,
+    /// A sweep of one alive node holding what `node` sets, one CDR written.
+    fn one_node(node: impl FnOnce(&mut NodeEndState)) -> TeardownSweep {
+        let mut end = NodeEndState {
+            ordinal: "b1".into(),
+            alive: true,
+            active_calls: 0,
+            lock_count: 0,
+            call_timers: 0,
+            transactions: 0,
+            residual_pri: vec![],
+            residual_bak: vec![],
+            store_reconciled: 0,
         };
-        sweep.assert_clean("self");
+        node(&mut end);
+        TeardownSweep { nodes: vec![end], cdr_count: 1, limiter_total: 0, shell_faults: 0 }
+    }
+
+    #[test]
+    fn a_node_holding_nothing_passes_the_sweep() {
+        one_node(|_| {}).assert_clean("self");
+    }
+
+    #[test]
+    #[should_panic(expected = "still holds 1 active call")]
+    fn a_leaked_active_call_fails_the_sweep() {
+        one_node(|n| n.active_calls = 1).assert_clean("self");
+    }
+
+    #[test]
+    #[should_panic(expected = "call timer(s) armed")]
+    fn a_leaked_call_timer_fails_the_sweep() {
+        one_node(|n| n.call_timers = 1).assert_clean("self");
+    }
+
+    #[test]
+    #[should_panic(expected = "SIP transaction(s)")]
+    fn a_transaction_left_fails_the_sweep() {
+        one_node(|n| n.transactions = 1).assert_clean("self");
     }
 
     #[test]

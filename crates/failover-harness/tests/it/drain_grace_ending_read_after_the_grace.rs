@@ -97,5 +97,6 @@ async fn a_drain_that_ran_to_its_grace_exits_once_its_backup_read_the_endings() 
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR, b2's");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

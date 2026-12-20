@@ -72,4 +72,5 @@ async fn a_wedged_routers_age_reaches_its_backup_over_a_stream_that_keeps_talkin
     assert_eq!(total_cdrs_for(&c.nodes(), &call_ref), 1, "one CDR");
     assert_call_fully_released(&c.nodes(), &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

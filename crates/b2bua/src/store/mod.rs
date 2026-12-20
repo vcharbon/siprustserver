@@ -1,5 +1,5 @@
-//! `CallState` — the in-memory call map + per-call serialization, over the
-//! [`CallStore`] persistence/replication seam (ADR-0010).
+//! `CallState` — the in-memory call map + per-call serialization, holding the
+//! replicating [`CallStore`] when replication is wired (ADR-0010).
 //!
 //! Live calls are held *typed* in `calls`; the store path encodes via
 //! [`MsgpackCodec`] only for flush/replication. Routing uses the in-memory
@@ -49,10 +49,10 @@ pub use call_store::{
     partition_of, role_of, CallStore, PartitionRole, PropagateDirection, PutOpts, StoreError,
 };
 pub use envelope::{CallTopology, Enveloped};
-pub use faults::{FaultInjectingCallStore, StoreFaultPoint, StoreFaults};
+pub use faults::{StoreFaultPoint, StoreFaults};
 pub(crate) use index::resolve_in;
 pub use measured::Measured;
-pub use memory::InMemoryCallStore;
+pub(crate) use memory::InMemoryCallStore;
 pub(crate) use poison::*;
 pub use poison::{LOCKS, LOCK_RECOVERIES};
 pub use reconcile::Reconciled;
@@ -202,7 +202,6 @@ impl Inner {
 #[derive(Clone)]
 pub struct CallState {
     inner: Arc<Mutex<Inner>>,
-    store: Arc<dyn CallStore>,
     /// The replicating store, present only on a wired node. It is the one switch
     /// on the store write path: `None` and
     /// [`flush`](CallState::flush)/[`remove`](CallState::remove) touch the store
@@ -238,24 +237,11 @@ pub struct CallState {
 }
 
 impl CallState {
-    /// Decode every call this worker owns as primary from the store (crash
-    /// recovery read-path), bounded by what the store holds for the primary
-    /// partition.
-    pub async fn load_owned(&self) -> Result<Vec<Enveloped>, StoreError> {
-        let bodies = self.store.scan_calls(PartitionRole::Primary, &self.self_ordinal).await?;
-        Ok(bodies.iter().filter_map(|b| envelope::decode(&self.codec, b).ok()).collect())
-    }
-
-    /// An unwired call state over `store`: the store is read (`load_owned`)
-    /// and never written until [`with_replication`](Self::with_replication).
-    pub fn new(
-        store: Arc<dyn CallStore>,
-        self_ordinal: impl Into<String>,
-        metrics: B2buaMetrics,
-    ) -> Self {
+    /// An unwired call state: it writes no store until
+    /// [`with_replication`](Self::with_replication) wires one.
+    pub fn new(self_ordinal: impl Into<String>, metrics: B2buaMetrics) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner::default())),
-            store,
             repl: None,
             codec: MsgpackCodec::new(),
             self_ordinal: self_ordinal.into(),

@@ -17,7 +17,6 @@
 use std::sync::atomic::Ordering;
 
 use super::Puller;
-use crate::router::ReplCommand;
 
 impl Puller {
     /// Mark this puller **bootstrap-complete** (sticky). Called on the first
@@ -87,12 +86,15 @@ impl Puller {
     /// each into the live serving map, parked, then re-arm its timers with the
     /// keepalive backlog smoothed (ADR-0014 §4). Fired by the **Reclaim** flow on
     /// its first `Noop` and on the hard timer running out while a stream is
-    /// open; the router parks at once and arms while the node's own endpoint
-    /// reads ready (ADR-0055 §8). Idempotent (`materialize_if_absent`), so a
-    /// partial pass plus a later one self-heal.
+    /// open; the router parks the partition a batch per turn and arms it
+    /// while the node's own endpoint reads ready (ADR-0055 §8). Idempotent
+    /// (`materialize_if_absent`), so a partial pass plus a later one
+    /// self-heal. Signalled before the catch-up's `current` and the bootstrap
+    /// completion it follows are published, so the node never reads ready on
+    /// either before the reclaim counts as owed (`BulkReclaims`).
     pub(super) fn signal_reclaim_all(&self) {
         if let Some(sink) = &self.repl_tx {
-            sink.send(ReplCommand::ReclaimAll);
+            sink.reclaim_all();
         }
     }
 }

@@ -120,5 +120,6 @@ async fn a_live_primary_read_dead_while_its_invite_rings_keeps_the_call_its_180_
     fh.advance(Duration::from_secs(40)).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

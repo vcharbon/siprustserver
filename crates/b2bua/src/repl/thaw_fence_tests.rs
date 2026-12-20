@@ -6,14 +6,13 @@ use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::metrics::B2buaMetrics;
 use crate::router::test_support;
-use crate::store::InMemoryCallStore;
 
 const MS: Duration = Duration::from_millis(1);
 
 /// A fence on `w0` holding one call `w0` serves and `w1` backs up, and one
 /// `w1` serves and `w0` backs up; the pulse stamped now.
 fn fence_with_calls() -> (ThawFence, Arc<sip_txn::LoopPulse>, String, String) {
-    let state = CallState::new(Arc::new(InMemoryCallStore::new()), "w0", B2buaMetrics::new());
+    let state = CallState::new("w0", B2buaMetrics::new());
     let src = "10.0.0.9:5060".parse().unwrap();
     let place = |pri: &str, bak: &str, tag: &str| {
         let invite = test_support::invite(pri, bak, tag);

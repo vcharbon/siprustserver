@@ -65,6 +65,7 @@ async fn a_cancel_on_the_backup_releases_the_session_a_node_stopping_inside_its_
     assert_eq!(relay.asked().len(), 1, "no node asks the relay again");
     assert_eq!(relay.held(), Vec::<String>::new(), "the cancelled call's end released the session");
     assert_call_fully_released(&[survivor_of(&pri_ord, &w_b1, &w_b2)], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -106,5 +107,6 @@ async fn a_backup_refusing_the_call_unasked_releases_the_session_its_creation_wr
     assert_eq!(relay.asked().len(), 1, "the backup asks the relay nothing");
     assert_eq!(relay.held(), Vec::<String>::new(), "the refused call's end released the session");
     assert_call_fully_released(&[survivor], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

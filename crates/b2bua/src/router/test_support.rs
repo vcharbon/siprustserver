@@ -22,7 +22,6 @@ use crate::decision::{CallDecisionEngine, ScriptedDecisionEngine};
 use crate::limiter::NoopLimiter;
 use crate::metrics::B2buaMetrics;
 use crate::repl::{AddrResolver, FnPeerResolver, PullerConfig, ReplicatingCallStore, ServeConfig};
-use crate::store::InMemoryCallStore;
 use crate::{B2buaCore, B2buaDeps, ReplicationSetup};
 
 /// A running core for `ordinal` with its replicating store, CDR sink, counters
@@ -208,7 +207,6 @@ async fn node_given(
         decision,
         limiter,
         cdr: Arc::new(cdr.clone()),
-        store: Arc::new(InMemoryCallStore::new()),
         store_faults: Default::default(),
         wire_faults: Default::default(),
         turn_probe,

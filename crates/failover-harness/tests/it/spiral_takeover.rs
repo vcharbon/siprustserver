@@ -272,6 +272,7 @@ impl Spiral {
             assert_call_fully_released(&[w_b1, w_b2], c).await;
         }
         self.fh.assert_sip_rfc_clean("spiral-takeover");
+        self.fh.tear_down().await;
         [w_b1, w_b2]
             .iter()
             .flat_map(|n| n.cdr_records())

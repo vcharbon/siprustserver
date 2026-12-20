@@ -10,7 +10,9 @@ use sip_message::SipHeader;
 
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
+use crate::router::materialise::rejected_dialled_seeds;
 
+mod held_cancel;
 mod stored_image;
 
 const A_BRANCH: &str = "z9hG4bK-alice";
@@ -394,6 +396,38 @@ fn a_self_originated_reinvite_in_flight_seeds_its_client_invite() {
     assert!(seeds_for(&ended, 0).is_empty(), "Timer B ended the client transaction");
 }
 
+/// A forked b-leg one fork answered: the early dialog another fork left holds
+/// a copy of the dialling INVITE, which seeds nothing once the leg holds its
+/// final (a later 2xx of that fork is a straggler, RFC 3261 §13.2.2.4). A
+/// re-INVITE on the confirmed dialog is a round of its own and still seeds.
+#[test]
+fn an_unanswered_fork_of_an_answered_leg_seeds_nothing() {
+    let mut leg = b_leg(LegState::Confirmed, Some(b_handle(B_BRANCH, 1)));
+    let mut fork = Dialog::new("svc", "fk1", DialogState::Early, 1);
+    fork.remote_target = "sip:bob@10.0.0.2:5070".into();
+    fork.sent_invite = Some(RequestRecord::dialled_on_dialog(1));
+    leg.dialogs.insert(fork);
+    let answered = call_with(LegState::Confirmed, leg.clone());
+    assert!(seeds_for(&answered, 0).is_empty(), "the leg's 2xx leaves no copy to send");
+
+    confirmed(&mut leg).sent_invite = Some(own_reinvite(2, b_handle(REINVITE_BRANCH, 2)));
+    let seeds = seeds_for(&call_with(LegState::Confirmed, leg), 0);
+    assert_eq!(client_branches(&seeds), vec![REINVITE_BRANCH.to_string()]);
+}
+
+/// A b-leg that rang, then took a 486: the early dialog holds a copy of the
+/// dialling INVITE, which seeds nothing (the non-2xx ended it, RFC 3261
+/// §13.2.2.3); the dialling INVITE's only client seed is the Completed one
+/// that ACKs the callee's repeated 486 (§17.1.1.2).
+#[test]
+fn a_rejected_leg_that_rang_seeds_only_its_completed_invite() {
+    let mut call = call_with(LegState::Early, b_leg(LegState::Early, Some(b_handle(B_BRANCH, 1))));
+    call::helpers::record_dialled_invite_final(&mut call, "b-1", 1, 486, 0);
+    assert!(client_branches(&seeds_for(&call, 0)).is_empty(), "the early dialog's copy is done");
+    let dialled = rejected_dialled_seeds(&call, 0);
+    assert!(matches!(dialled.as_slice(), [TxnSeed::ClientRejected { .. }]), "{dialled:?}");
+}
+
 /// A re-INVITE opened on a dialog whose 2xx before it drew an ACK carries
 /// that ACK: its seed sends it ahead of the re-sent INVITE (RFC 3261 §14.1).
 #[test]
@@ -406,7 +440,7 @@ fn a_reinvite_seed_carries_the_ack_of_the_2xx_before_it() {
         ("10.0.0.9".to_string(), 5060),
         call::Repeated::request("ACK"),
     );
-    call::helpers::retain_emitted_ack(&mut call, "b-1", retained, 1);
+    call::helpers::retain_emitted_ack(&mut call, "b-1", retained, 1, 0);
     call::helpers::retain_ack_branch(&mut call, "b-1", "z9hG4bKack-1", 1);
     let id = call.b_legs[0].dialogs.confirmed().expect("the confirmed dialog").id();
     let reinvite = own_reinvite(2, b_handle(REINVITE_BRANCH, 2));
@@ -550,103 +584,6 @@ fn a_retained_reinvite_2xx_seeds_an_accepted_server_invite() {
     assert_eq!(leg_id, Some("b-1"), "the originator's leg holds the dialog");
     assert!(names_server_branch(&call, RELAYED_BRANCH), "a copy of its INVITE is re-offered");
     assert!(super::super::has_invite_to_serve(&call), "its 2xx awaits the ACK");
-}
-
-/// The b-leg client seed's `provisional` flag and the `Reason` lines of the
-/// CANCEL it carries (`None`: no CANCEL).
-fn client_cancel(seeds: &[TxnSeed]) -> (bool, Option<Vec<String>>) {
-    seeds
-        .iter()
-        .find_map(|s| match s {
-            TxnSeed::ClientInvite { provisional, cancel, .. } => Some((
-                *provisional,
-                cancel.as_ref().map(|c| {
-                    assert_eq!(c.method(), "CANCEL");
-                    c.raw(header::HeaderName::Reason).map(str::to_string).collect()
-                }),
-            )),
-            _ => None,
-        })
-        .expect("a client seed")
-}
-
-/// A b-leg INVITE with no dialog on record drew no provisional the record
-/// knows of: its seed opens `Trying`, so a CANCEL on it waits (RFC 3261 §9.1).
-#[test]
-fn a_b_leg_with_no_dialog_seeds_its_invite_with_no_provisional() {
-    let call = call_with(LegState::Trying, b_leg(LegState::Trying, Some(b_handle(B_BRANCH, 1))));
-    assert_eq!(client_cancel(&seeds_for(&call, 0)), (false, None));
-}
-
-/// An early dialog is the record of a provisional.
-#[test]
-fn an_early_b_leg_seeds_its_invite_with_a_provisional() {
-    let call = call_with(LegState::Early, b_leg(LegState::Early, Some(b_handle(B_BRANCH, 1))));
-    assert_eq!(client_cancel(&seeds_for(&call, 0)), (true, None));
-}
-
-/// The CANCEL of `handle`'s INVITE stating `Reason: Q.850;cause=16`, as it
-/// left.
-fn cancel_image(handle: &call::SentRequest) -> Vec<u8> {
-    let invite = parse_request(&handle.image, &ImageReads::default()).expect("the INVITE reads");
-    let reason = SipHeader { name: "Reason".to_string().into(), value: "Q.850;cause=16".into() };
-    let handle = InviteClientTransactionHandle { original_invite: invite };
-    generate_cancel(&handle, &[reason]).expect("the CANCEL builds").image().to_vec()
-}
-
-/// A CANCEL the record says was sent rides the seed as it left, the `Reason`
-/// it stated included, held until a provisional: with one on record the seed
-/// opens as an INVITE that drew none, so the INVITE re-sent at the seed draws
-/// the callee's latest provisional, which releases the CANCEL, or its final.
-/// A record holding no image of it rebuilds it, stating nothing more.
-#[test]
-fn a_cancelled_b_leg_seeds_its_held_cancel_as_it_left() {
-    let handle = b_handle(B_BRANCH, 1);
-    let sent = cancel_image(&handle);
-    let mut call = call_with(LegState::Trying, b_leg(LegState::Trying, Some(handle.clone())));
-    call::helpers::record_cancel_sent(&mut call, "b-1", Some(sent.clone()));
-    assert_eq!(
-        client_cancel(&seeds_for(&call, 0)),
-        (false, Some(vec!["Q.850;cause=16".to_string()]))
-    );
-
-    let mut call = call_with(LegState::Early, b_leg(LegState::Early, Some(handle.clone())));
-    call::helpers::record_cancel_sent(&mut call, "b-1", Some(sent));
-    assert_eq!(
-        client_cancel(&seeds_for(&call, 0)),
-        (false, Some(vec!["Q.850;cause=16".to_string()]))
-    );
-
-    let mut call = call_with(LegState::Trying, b_leg(LegState::Trying, Some(handle)));
-    call::helpers::record_cancel_sent(&mut call, "b-1", None);
-    assert_eq!(client_cancel(&seeds_for(&call, 0)), (false, Some(Vec::new())));
-}
-
-/// A held CANCEL whose image does not read is rebuilt from the INVITE,
-/// stating nothing more, and counted: the INVITE's seed stands, and the
-/// record serves a copy of the call.
-#[test]
-fn an_unreadable_held_cancel_is_rebuilt() {
-    let handle = b_handle(B_BRANCH, 1);
-    let mut call = call_with(LegState::Trying, b_leg(LegState::Trying, Some(handle)));
-    call::helpers::record_cancel_sent(&mut call, "b-1", Some(b"not a CANCEL".to_vec()));
-    let reads = ImageReads::default();
-    assert_eq!(client_cancel(&seeds_reading(&call, 0, &reads)), (false, Some(Vec::new())));
-    assert_eq!(reads.cancels_rebuilt(), 1, "the rebuilt CANCEL is counted");
-    assert_eq!(super::super::seed_images::unreadable_seed_image(&call, 0), None);
-}
-
-/// A held CANCEL whose image reads as another request is no CANCEL: it is
-/// rebuilt from the INVITE and counted, as one that does not read.
-#[test]
-fn a_held_cancel_image_of_another_request_is_rebuilt() {
-    let handle = b_handle(B_BRANCH, 1);
-    let invite = handle.image.clone();
-    let mut call = call_with(LegState::Trying, b_leg(LegState::Trying, Some(handle)));
-    call::helpers::record_cancel_sent(&mut call, "b-1", Some(invite));
-    let reads = ImageReads::default();
-    assert_eq!(client_cancel(&seeds_reading(&call, 0, &reads)), (false, Some(Vec::new())));
-    assert_eq!(reads.cancels_rebuilt(), 1, "the rebuilt CANCEL is counted");
 }
 
 /// This stack's own INFO on the b-leg's confirmed dialog, sent with the

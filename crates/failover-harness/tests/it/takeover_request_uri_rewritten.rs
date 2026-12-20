@@ -38,6 +38,8 @@ use sip_message::generators::InDialogMethod;
 use sip_message::header::Uri;
 use sip_message::{SipRequest, SipStr};
 
+use crate::ack_sent_again_within_64t1::forward_an_ack_sent_again;
+
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 const ALICE: &str = "127.0.0.1:5060";
@@ -237,6 +239,7 @@ async fn a_callee_bye_without_our_request_uri_reaches_the_backup_on_the_outgoing
     let mut bye = c.bob_dialog.bye().await;
     c.rewriter.forward_request_altered(addr(LB), rewritten).await;
     c.alice.receive("BYE").await.respond(200, "OK").await;
+    forward_an_ack_sent_again(&c.fh, &c.rewriter, addr(BOB)).await;
     c.rewriter.forward_response(addr(BOB)).await;
     bye.expect(200).await;
 
@@ -250,14 +253,16 @@ async fn a_callee_bye_without_our_request_uri_reaches_the_backup_on_the_outgoing
     assert_eq!(bye.leg_id, cdr.b_legs[0].leg_id, "the callee's BYE is the outgoing leg's");
     let termination = cdr.termination.as_ref().expect("the record names who ended the call");
     assert_eq!(termination.by_leg.as_deref(), Some(cdr.b_legs[0].leg_id.as_str()));
+    c.fh.tear_down().await;
 }
 
-/// bob sends an INFO, rewritten, and the reply flows back through the
-/// rewriter.
+/// bob sends an INFO, rewritten, which takes the call over, and the reply
+/// flows back through the rewriter behind the takeover's ACK.
 async fn info_through_the_rewriter(c: &mut Crashed) {
     let mut info = c.bob_dialog.request(InDialogMethod::Info, None).await;
     c.rewriter.forward_request_altered(addr(LB), rewritten).await;
     c.alice.receive_tolerating("INFO", &["OPTIONS"]).await.respond(200, "OK").await;
+    forward_an_ack_sent_again(&c.fh, &c.rewriter, addr(BOB)).await;
     c.rewriter.forward_response(addr(BOB)).await;
     info.expect(200).await;
 }
@@ -313,6 +318,7 @@ async fn a_callee_info_behind_the_self_release_notice_holds_the_takeover_copy() 
     bye.expect(200).await;
     let cdr = primary_returns(&mut c).await;
     assert_eq!(cdr.b_legs.len(), 1, "{cdr:?}");
+    c.fh.tear_down().await;
 }
 
 /// bob's re-INVITE takes the call over on the backup through the replica's
@@ -328,6 +334,7 @@ async fn a_callee_reinvite_without_our_request_uri_whose_handler_died_is_answere
     let mut reinvite = c.bob_dialog.reinvite(Some(ANSWER)).await;
     let forwarded = c.rewriter.forward_request_altered(addr(LB), rewritten).await;
     c.alice.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
+    forward_an_ack_sent_again(&c.fh, &c.rewriter, addr(BOB)).await;
     c.rewriter.forward_request(addr(BOB)).await;
     c.bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
     c.rewriter.forward_response(addr(LB)).await;
@@ -349,4 +356,5 @@ async fn a_callee_reinvite_without_our_request_uri_whose_handler_died_is_answere
 
     let cdr = primary_returns(&mut c).await;
     assert_eq!(cdr.b_legs.len(), 1, "{cdr:?}");
+    c.fh.tear_down().await;
 }

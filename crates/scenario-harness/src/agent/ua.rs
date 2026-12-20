@@ -187,6 +187,12 @@ impl Agent {
         self.dialogs.prack_names_a_sent_provisional(prack)
     }
 
+    /// Whether `request` rides a dialog this UA sent a BYE on that has not
+    /// ended yet (RFC 5407 §2, the Mortal state).
+    pub fn in_mortal_state(&self, request: &SipRequest) -> bool {
+        self.dialogs.mortal(request)
+    }
+
     /// The verdict this UA's dialog table passed on `request` when it was
     /// sighted (RFC 3261 §12.2.2), whoever answers for it.
     pub fn dialog_verdict(&self, request: &SipRequest) -> Option<DialogVerdict> {

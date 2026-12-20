@@ -20,7 +20,6 @@ use b2bua::limiter::{
 };
 use b2bua::metrics::B2buaMetrics;
 use b2bua::repl::{FnPeerResolver, PullerConfig, ReplicatingCallStore, ServeConfig};
-use b2bua::store::InMemoryCallStore;
 use b2bua::turn_probe::{Hold, TurnMark, TurnProbe};
 use b2bua::{B2buaDeps, ReplicationSetup, TurnProbes};
 use call::Call;
@@ -286,7 +285,6 @@ async fn worker_on(
         )),
         limiter,
         cdr: cdr(&metrics),
-        store: Arc::new(InMemoryCallStore::new()),
         store_faults: Default::default(),
         wire_faults: Default::default(),
         turn_probe,

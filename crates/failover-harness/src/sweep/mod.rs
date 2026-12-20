@@ -1,13 +1,17 @@
 //! The failover sweep (ADR-0055 §11): every shape of a catalogue is cut at
 //! every turn point of its call — each turn's write handed to replication,
-//! its effects left, its write applied at the backup — by each [`Incident`],
+//! its effects left, its write applied at the backup — but those in a narrow
+//! window ([`window`]): one turn's sends leave together, so no crash falls
+//! between them. Each cut point is struck by each [`Incident`],
 //! at each replication sync level. Every cell must end with nothing left on
 //! any node or in the limiter, an RFC-clean, fully terminated call the
 //! parties judge as their play declares, and one CDR, or two when the primary
 //! dies (§5). What an incident may cause beyond that is the window table's
 //! ([`crate::windows`]): the cell strikes its incident on the harness, is
 //! given the incident's rows, and its measured tier decides which of the
-//! rows that fired it accepts — none in the Guaranteed tier.
+//! rows that fired it accepts — none in the Guaranteed tier, where what the
+//! parties observed and the CDRs also equal the uncut run's but for what
+//! losing one worker may add ([`uncut`]).
 //!
 //! A cell is named `<shape>/<level>/<incident>/t<k>-<point>`. The cells that
 //! fail before their correction lands are listed in a [`Ratchet`] with the
@@ -22,16 +26,19 @@
 //! one test per shape, incident and level against the consumer's own
 //! ratchet. Each test writes what its cells measured to
 //! `target/sweep-report/` ([`report`]), each cell with its cut point's
-//! window ([`window`]): a cell cut between two sends of one turn's effects
-//! is judged like any other and counted apart.
+//! window.
 
 mod aftermath;
 mod answered;
 pub mod catalogue;
 mod cell;
+mod end_known;
+mod new_call;
 mod parties;
 mod ratchet;
 pub mod report;
+mod service_deadline;
+pub mod uncut;
 pub mod window;
 mod witness;
 
@@ -41,15 +48,19 @@ use b2bua::cdr::CdrRecord;
 pub use b2bua::repl::SyncLevel;
 use scenario_harness::actor::ActorScenario;
 use scenario_harness::realcall::CallEnv;
+use sip_net_testkit::RecordedSipEntry;
 
 pub use cell::{run_cell, CellReport, Cut, PRIMARY};
 pub use parties::{Parties, ALICE, BOB, BOB2, CHARLIE, MEDIA, MEDIA_ROLE};
 pub use ratchet::Ratchet;
+pub use service_deadline::{Gives, ServiceDeadline};
+pub use uncut::Observed;
 
 use crate::cluster::ClusterRecipe;
 pub use crate::incident::Incident;
 use crate::turn_points::{TurnAt, TurnPoint};
 use crate::windows::Tier;
+use crate::OwnedLapses;
 
 /// A call shape the sweep cuts.
 pub trait SweepShape: Send + Sync {
@@ -77,6 +88,20 @@ pub trait SweepShape: Send + Sync {
 
     /// Adjust the call's environment (its dwells) before the parties play.
     fn call_env(&self, _env: &mut CallEnv<'_>) {}
+
+    /// The delay in ms of each replication stream between the call's two
+    /// owners, each way, from the call's placement on: none by default.
+    fn replication_delay_ms(&self) -> u64 {
+        0
+    }
+
+    /// The deadlines the call's services arm at the requests the B2BUA sends:
+    /// none by default. One that fired between an unannounced kill and the
+    /// takeover lifts the uncut comparison of its cell, and lets the call end
+    /// cleanly (`service_deadline`).
+    fn service_deadlines(&self) -> Vec<ServiceDeadline> {
+        Vec::new()
+    }
 
     /// Whether the shape is cut by a split that never heals
     /// ([`Incident::Split`]): a representative few are, to check that the
@@ -115,6 +140,8 @@ pub fn test_prefix(shape: &str, level: SyncLevel, incident: Incident) -> String 
 pub struct Baseline {
     pub turns: Vec<crate::turn_points::Turn>,
     pub windows: window::Windows,
+    /// What the parties observed and the CDRs the call left.
+    pub observed: Observed,
 }
 
 /// Run `shape` with no incident at `level`: the call must pass every check
@@ -122,11 +149,64 @@ pub struct Baseline {
 pub fn baseline(shape: &dyn SweepShape, level: SyncLevel) -> Baseline {
     let name = format!("{}/{}/baseline", shape.id(), level_label(level));
     let sink: Mutex<CellReport> = Mutex::default();
-    let turns = in_cell(&name, || run_cell(shape, &name, None, level, false, &sink))
+    let turns = in_cell(&name, || run_cell(shape, &name, None, level, false, None, &sink))
         .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
     assert!(!turns.is_empty(), "[{name}] the call took no turn at its primary");
-    let windows = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner).windows;
-    Baseline { turns, windows }
+    let report = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    Baseline { turns, windows: report.windows, observed: report.observed }
+}
+
+/// Whether a cell in `tier`, struck by `incident`, is held to the uncut run:
+/// one in the Guaranteed tier, or, in every tier, one of an incident that
+/// loses no worker ([`Incident::loses_no_worker`]) or only the backup (R5).
+fn held_to_the_uncut_run(tier: Option<Tier>, incident: Incident) -> bool {
+    tier == Some(Tier::Guaranteed)
+        || incident.loses_no_worker()
+        || incident == Incident::BackupKilled
+}
+
+/// The finding of a cell that passed every other check and is held to the
+/// uncut run ([`held_to_the_uncut_run`]), whose parties or CDRs depart from
+/// the uncut run's beyond what losing one worker may add ([`uncut`]). A call
+/// never accepted at a kill and never served that departs is held to failing
+/// fast instead ([`new_call`]); one served is held to the uncut run. A cell
+/// whose service deadline fired in the takeover ([`service_deadline`]) is
+/// held to it up to that instant, what follows the deadline's own.
+fn uncut_finding(
+    name: &str,
+    incident: Incident,
+    uncut: &Observed,
+    measured: &CellReport,
+) -> Option<String> {
+    let guaranteed = measured.tier == Some(Tier::Guaranteed);
+    if !held_to_the_uncut_run(measured.tier, incident) {
+        return None;
+    }
+    let (observed, end_lost) = (&measured.observed, measured.end_lost);
+    let mut found = match measured.deadline_in_the_takeover {
+        Some(fired) => {
+            let before = service_deadline::before_it_fired(fired);
+            uncut::differences_before(uncut, observed, incident, end_lost, before)
+        }
+        None => uncut::differences(uncut, observed, incident, end_lost),
+    };
+    let refused = measured.unaccepted && !new_call::served(&measured.observed, "alice");
+    if refused && !incident.loses_no_worker() && !found.is_empty() {
+        found = measured.new_call_departure.iter().cloned().collect();
+    }
+    let heads: Vec<&str> = found.iter().filter_map(|f| f.lines().next()).collect();
+    let held = match (guaranteed, incident) {
+        (true, _) => "guaranteed tier",
+        (false, Incident::BackupKilled) => "backup lost",
+        (false, _) => "no worker lost",
+    };
+    (!found.is_empty()).then(|| {
+        format!(
+            "[{name}] {held}: differs from the uncut run: {}\n{}",
+            heads.join("; "),
+            found.join("\n")
+        )
+    })
 }
 
 /// One cell the sweep ran: its name, what it measured, its cut point's
@@ -139,24 +219,18 @@ pub struct Ran {
     pub failure: Option<String>,
 }
 
-impl Ran {
-    /// Whether the cell's cut point lies in a narrow window.
-    pub fn narrow(&self) -> bool {
-        self.window.narrow()
-    }
-}
-
-/// Cut `shape` at every turn point of its baseline by `incident` at `level`,
-/// write what the cells measured to the sweep report, check the witness
-/// cells of the rows, and hold the failing cells and the Guaranteed count to
-/// `ratchet`.
+/// Cut `shape` at every turn point of its baseline outside a narrow window
+/// by `incident` at `level`, write what the cells measured to the sweep
+/// report, check the witness cells of the rows, and hold the failing cells
+/// and the Guaranteed count to `ratchet`.
 pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratchet: &Ratchet) {
     let prefix = test_prefix(shape.id(), level, incident);
     let mut ran: Vec<Ran> = Vec::new();
+    let mut narrow = 0;
     if incident == Incident::Split && !shape.splits_unhealed() {
         eprintln!("{prefix}: no cell, the shape is not cut by a split that never heals");
     } else {
-        let Baseline { turns, windows } = baseline(shape, level);
+        let Baseline { turns, windows, observed: uncut } = baseline(shape, level);
         for (i, turn) in turns.iter().enumerate() {
             let points = turn
                 .points()
@@ -164,25 +238,34 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
                 .filter(|p| incident.cuts_applied() || **p != TurnPoint::Applied);
             for &point in points {
                 let at = TurnAt { turn: i + 1, point };
+                let window = windows.get(&at).copied().unwrap_or_default();
+                if window.narrow() {
+                    narrow += 1;
+                    continue;
+                }
                 let name = cell_name(shape.id(), level, incident, at);
                 let cut = Some(Cut { at, incident });
                 let sink = Mutex::default();
-                let outcome = in_cell(&name, || run_cell(shape, &name, cut, level, false, &sink));
-                let failure = outcome.err().map(|payload| panic_text(payload.as_ref()));
+                let outcome =
+                    in_cell(&name, || run_cell(shape, &name, cut, level, false, None, &sink));
                 let measured = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let window = windows.get(&at).copied().unwrap_or_default();
+                let failure = match outcome {
+                    Err(payload) => Some(panic_text(payload.as_ref())),
+                    Ok(_) => uncut_finding(&name, incident, &uncut, &measured)
+                        .inspect(|finding| eprintln!("{finding}")),
+                };
                 ran.push(Ran { name, at, measured, window, failure });
             }
         }
     }
     let guaranteed = ran.iter().filter(|r| r.measured.tier == Some(Tier::Guaranteed)).count();
     let failing = ran.iter().filter(|r| r.failure.is_some()).count();
-    let narrow = ran.iter().filter(|r| r.narrow()).count();
     eprintln!(
-        "{prefix}: {} cells, {failing} failing, {guaranteed} guaranteed, {narrow} in a narrow window",
+        "{prefix}: {} cells, {failing} failing, {guaranteed} guaranteed; \
+         {narrow} cut points in a narrow window not cut",
         ran.len()
     );
-    report::write(&prefix, &ran);
+    report::write(&prefix, &ran, narrow);
     let dead = witness::dead_windows(shape.id(), incident, level, &ran);
     ratchet.hold(&prefix, &ran, guaranteed, &dead);
 }
@@ -191,11 +274,30 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
 /// unified report kept under `target/seq-reports/`: the reproduction of a
 /// failing cell. Panics on any finding.
 pub fn replay(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, at: TurnAt) {
+    replay_capture(shape, incident, level, at, None);
+}
+
+/// [`replay`], returning every SIP datagram of the cell's run; `owned` holds
+/// the cell's lease to a known defect's lapses, as the ratchet holds a listed
+/// cell.
+pub fn replay_capture(
+    shape: &dyn SweepShape,
+    incident: Incident,
+    level: SyncLevel,
+    at: TurnAt,
+    owned: Option<OwnedLapses>,
+) -> Vec<RecordedSipEntry> {
+    let uncut = baseline(shape, level).observed;
     let name = cell_name(shape.id(), level, incident, at);
     let sink = Mutex::default();
     let cut = Some(Cut { at, incident });
-    in_cell(&name, || run_cell(shape, &name, cut, level, true, &sink))
+    in_cell(&name, || run_cell(shape, &name, cut, level, true, owned, &sink))
         .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
+    let measured: CellReport = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(finding) = uncut_finding(&name, incident, &uncut, &measured) {
+        panic!("{finding}");
+    }
+    measured.entries
 }
 
 /// The stack a cell runs on: a whole cluster's futures nest deep.
@@ -327,6 +429,46 @@ macro_rules! failover_sweep {
             fn unbacked_killed() {
                 run(Incident::UnbackedKilled);
             }
+
+            #[test]
+            fn replication_cut() {
+                run(Incident::ReplicationCut);
+            }
+
+            #[test]
+            fn replication_cut_healed() {
+                run(Incident::ReplicationCutHealed);
+            }
+
+            #[test]
+            fn proxies_disagree() {
+                run(Incident::ProxiesDisagree);
+            }
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kill_holds_only_the_guaranteed_tier_to_the_uncut_run_no_loss_or_backup_loss_every_tier() {
+        let degraded = [Some(Tier::Degraded), Some(Tier::Off), None];
+        assert!(held_to_the_uncut_run(Some(Tier::Guaranteed), Incident::PrimaryKilled));
+        let no_loss = [
+            Incident::ReplicationCut,
+            Incident::ReplicationCutHealed,
+            Incident::ProxiesDisagree,
+            Incident::BackupKilled,
+        ];
+        for tier in degraded {
+            assert!(!held_to_the_uncut_run(tier, Incident::PrimaryKilled), "{tier:?}");
+            for spared in no_loss {
+                assert!(held_to_the_uncut_run(tier, spared), "{spared:?} in {tier:?}");
+            }
+        }
+        let spared: Vec<_> = Incident::ALL.into_iter().filter(|i| i.spares_the_call()).collect();
+        assert!(spared.iter().all(|i| !i.kills() && !i.loses_the_call() && i.cdrs() == (1..=1)));
+    }
 }

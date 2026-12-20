@@ -149,5 +149,6 @@ async fn a_replica_refused_above_the_rss_ceiling_leaves_its_call_without_a_backu
         assert_eq!(total_cdrs_for(&[&w_b1, &w_b2], r), 1, "exactly one CDR for {r}");
         assert_call_fully_released(&[&w_b1, &w_b2], r).await;
     }
+    fh.tear_down().await;
     drop(proxy);
 }

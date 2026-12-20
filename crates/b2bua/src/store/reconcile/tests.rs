@@ -1,5 +1,4 @@
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use call::Call;
 use sip_message::parser::custom::CustomParser;
@@ -9,7 +8,7 @@ use super::*;
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::metrics::B2buaMetrics;
-use crate::store::{CallStore, InMemoryCallStore, LOCK_RECOVERIES};
+use crate::store::LOCK_RECOVERIES;
 
 fn call(call_ref: &str, call_id: &str) -> Call {
     let raw = format!(
@@ -34,8 +33,7 @@ fn call(call_ref: &str, call_id: &str) -> Call {
 }
 
 fn state() -> CallState {
-    let store: Arc<dyn CallStore> = Arc::new(InMemoryCallStore::new());
-    CallState::new(store, "w0", B2buaMetrics::new())
+    CallState::new("w0", B2buaMetrics::new())
 }
 
 #[test]

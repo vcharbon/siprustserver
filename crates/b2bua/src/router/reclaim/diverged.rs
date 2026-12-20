@@ -35,10 +35,10 @@ const DIVERGED: &str = "diverged";
 
 /// End the call cleanly from the union of the `live` copy and the other
 /// owner's `incoming` one, which diverged; `direction` says whose `incoming`
-/// is. A live copy already ending is left to its teardown. The union becomes
-/// the live copy, its ledger followed by the timer service, and the
-/// teardown runs on it as a turn of its own: every confirmed dialog BYEd,
-/// a ringing leg CANCELled, an unanswered caller answered.
+/// is. A live copy already ending is left to its teardown. The divergence is
+/// counted, the union becomes the live copy, its ledger followed by the timer
+/// service, and the teardown runs on it as a turn of its own: every confirmed
+/// dialog BYEd, a ringing leg CANCELled, an unanswered caller answered.
 pub(super) async fn end_diverged(
     ctx: &Arc<RouterCtx>,
     direction: FlushDirection,
@@ -50,6 +50,7 @@ pub(super) async fn end_diverged(
     if live.call.state != CallModelState::Active {
         return;
     }
+    ctx.metrics.bump_repl_copies_diverged();
     let incoming_is_primary = matches!(direction, FlushDirection::Forward);
     let incoming_ranks = lifecycle_behind(&live.call, &incoming.call)
         || (!lifecycle_behind(&incoming.call, &live.call) && incoming_is_primary);
@@ -62,8 +63,9 @@ pub(super) async fn end_diverged(
     end_from(ctx, call_ref, &live.call, union, now_ms).await;
 }
 
-/// The other owner's ending copy `ending`, ranked higher than the `live`
-/// copy it diverged from, ends the call over the union of both: when a
+/// The other owner's ending copy `ending`, which diverged from the `live`
+/// copy and ranks higher, or is the primary's and contains the takeover copy
+/// `live`, ends the call over the union of both: when a
 /// callee dialog only this node holds is still up — one `ending` lacks, or
 /// holds less far along — or a request only this node relays or holds is
 /// still open, this node's teardown ends it and the call discharges once it
@@ -86,7 +88,7 @@ pub(super) async fn end_over_an_ending(
     true
 }
 
-/// Install `union` as the live copy and end the call from it, counted.
+/// Install `union` as the live copy and end the call from it.
 async fn end_from(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -94,7 +96,6 @@ async fn end_from(
     mut union: Enveloped,
     now_ms: i64,
 ) {
-    ctx.metrics.bump_repl_copies_diverged();
     resync_timers(ctx, call_ref, live, &mut union.call, now_ms).await;
     ctx.state.update_enveloped(union.clone());
     let owners = ctx.owners_of(&union);

@@ -158,6 +158,7 @@ b2bua-runner b2bua_repl_meta_backup gauge fixed {}
 b2bua-runner b2bua_repl_calls_unbacked gauge fixed {}
 b2bua-runner b2bua_repl_outbox_depth gauge fixed {}
 b2bua-runner b2bua_repl_outbox_released_total counter fixed {reason}
+b2bua-runner b2bua_repl_round_trip_seconds histogram semi_open {peer}
 b2bua-runner b2bua_repl_serving_flows gauge fixed {state}
 b2bua-runner b2bua_repl_changelog_entries gauge fixed {}
 b2bua-runner b2bua_repl_changelog_peers gauge fixed {}

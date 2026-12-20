@@ -172,6 +172,7 @@ async fn a_misread_takes_nothing_over(name: &str, down: Down) {
     assert_eq!(backup.metrics().repl_takeover_hydrated_total(), hydrated, "nothing taken over");
     fh.assert_sip_rfc_clean(name);
     drop(standby);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -262,5 +263,6 @@ async fn a_host_answering_no_connect_is_confirmed_at_the_connect_bound_and_taken
     survivor.simulate_peer_removed(&pri_ord);
     settle_to_cdrs(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref, 2..=2).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

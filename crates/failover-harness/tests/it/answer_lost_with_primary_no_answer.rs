@@ -385,6 +385,7 @@ async fn an_answer_the_primary_never_replicated_draws_no_second_final_from_no_an
     bye.expect_tolerating(200, &["OPTIONS"]).await;
     settle_released(&fh, &alice, &bob, &[&*b1, &*b2], &call_ref).await;
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }
 
@@ -470,6 +471,7 @@ async fn an_answer_served_by_the_takeover_copy_draws_no_second_final_from_no_ans
     bye.expect_tolerating(200, &["OPTIONS"]).await;
     settle_released(&fh, &alice, &bob, &[&*b1, &*b2], &call_ref).await;
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }
 
@@ -567,6 +569,7 @@ async fn an_answer_routed_to_the_survivor_after_the_reclaim_draws_no_second_fina
     bye.expect_tolerating(200, &["OPTIONS"]).await;
     settle_released(&fh, &alice, &bob, &[&*b1, &*b2], &call_ref).await;
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }
 
@@ -671,5 +674,6 @@ async fn an_answer_the_reclaimed_copy_saw_the_ack_of_first_draws_no_second_final
     bye.expect_tolerating(200, &["OPTIONS"]).await;
     settle_released(&fh, &alice, &bob, &[&*b1, &*b2], &call_ref).await;
 
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
 }

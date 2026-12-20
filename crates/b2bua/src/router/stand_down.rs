@@ -8,8 +8,9 @@
 //! primary deleted the call and the copy holds no request whose final only it
 //! sees ([`finishes_nothing_alone`]) or is still undecided: the caller's
 //! INVITE it seeded was the reclaimed primary's to answer, and the primary
-//! ended the call. Otherwise it plays on and is shed at quiescence
-//! (ADR-0014).
+//! ended the call. A primary's ending that leaves the copy a request only it
+//! can answer ends the call there too, the copy's teardown answering it.
+//! Otherwise it plays on and is shed at quiescence (ADR-0014).
 //!
 //! The notice is a turn of the call's own queue, so a message queued for the
 //! copy before it is served by the copy first (ADR-0010 X2), and the rule

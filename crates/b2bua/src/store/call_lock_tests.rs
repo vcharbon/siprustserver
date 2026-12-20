@@ -9,14 +9,14 @@ use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use super::{CallState, InMemoryCallStore};
+use super::CallState;
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::metrics::B2buaMetrics;
 use crate::test_call::{invite, src};
 
 fn state() -> CallState {
-    CallState::new(Arc::new(InMemoryCallStore::new()), "w0", B2buaMetrics::new())
+    CallState::new("w0", B2buaMetrics::new())
 }
 
 /// A call of `w0`'s own, resident in `state`.

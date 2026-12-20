@@ -184,6 +184,7 @@ async fn a_primary_thawed_after_its_takeover_sends_nothing_its_backup_did_not() 
     scenario_harness::callflow::hangup(&mut t.dialog, &t.bob).await;
     settle_to_one_cdr(&t.fh, &[&t.alice, &t.bob], &[&t.w_b1, &t.w_b2], &t.call_ref).await;
     t.fh.assert_sip_rfc_clean(name);
+    t.fh.tear_down().await;
 }
 
 /// How long after the thaw the primary's endpoint reads ready again: its
@@ -212,6 +213,7 @@ async fn a_primary_thawed_not_ready_after_its_takeover_sends_nothing_its_backup_
     scenario_harness::callflow::hangup(&mut t.dialog, &t.bob).await;
     settle_to_one_cdr(&t.fh, &[&t.alice, &t.bob], &[&t.w_b1, &t.w_b2], &t.call_ref).await;
     t.fh.assert_sip_rfc_clean(name);
+    t.fh.tear_down().await;
 }
 
 /// The backup's stream is still down at the thaw and comes back inside the
@@ -235,6 +237,7 @@ async fn a_primary_thawed_with_its_backups_stream_down_waits_for_the_stream() {
     scenario_harness::callflow::hangup(&mut t.dialog, &t.bob).await;
     settle_to_one_cdr(&t.fh, &[&t.alice, &t.bob], &[&t.w_b1, &t.w_b2], &t.call_ref).await;
     t.fh.assert_sip_rfc_clean(name);
+    t.fh.tear_down().await;
 }
 
 /// How long after the thaw a heal past the catch-up bound comes.
@@ -288,6 +291,7 @@ async fn a_primary_thawed_past_the_catch_up_bound_ends_the_call_as_a_healed_spli
     assert!(callee.first_bye_cseq.is_some(), "the callee's dialog is ended");
     settle_to_one_cdr(&t.fh, &[&t.alice, &t.bob], &[&t.w_b1, &t.w_b2], &t.call_ref).await;
     t.fh.assert_sip_rfc_clean(name);
+    t.fh.tear_down().await;
 }
 
 /// The To tags of the 200 responses to an INVITE delivered to `to`.
@@ -397,6 +401,7 @@ async fn an_answer_queued_on_the_outbox_at_the_freeze_answers_the_caller_once() 
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }
 
 /// How long the routing decision takes to answer.
@@ -480,4 +485,5 @@ async fn a_decision_answered_while_the_primary_was_frozen_dials_the_callee_once(
     scenario_harness::callflow::hangup(&mut dialog, &bob).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

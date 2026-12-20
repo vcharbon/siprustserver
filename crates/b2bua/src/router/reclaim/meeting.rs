@@ -41,7 +41,11 @@ use crate::store::Enveloped;
 ///   the layer ([`answered_invite_seeds`]).
 /// - A **forward** copy is the primary's, reaching a takeover copy. A primary
 ///   that contains the copy and holds every request record it keeps open
-///   stands it down ([`covers`]). Otherwise a copy the primary's contains,
+///   stands it down ([`covers`]). A copy never plays on from an ending over
+///   what only it can end: an ending primary's copy that leaves this copy a
+///   request it relays or holds open, or a callee dialog further along, ends
+///   the call over both, this copy's teardown answering its own
+///   ([`end_over_an_ending`]). Otherwise a copy the primary's contains,
 ///   each containing the other included, plays on from the primary's copy
 ///   taken whole, its own open request records, leg-id space and exempt
 ///   ledger entries carried into it — a vector is never taken without the
@@ -90,6 +94,7 @@ pub(in crate::router) async fn meet_live(
             let diverged =
                 matches!(met, Met::Diverged) && live.call.state == CallModelState::Active;
             if diverged && end_over_an_ending(ctx, call_ref, live, &incoming, now_ms).await {
+                ctx.metrics.bump_repl_copies_diverged();
                 return;
             }
             if incoming.call.state == CallModelState::Terminated {
@@ -114,18 +119,34 @@ pub(in crate::router) async fn meet_live(
                 release_call(ctx, call_ref, ReleaseKind::StandDown).await;
             }
             FlushDirection::Forward => {
-                let Enveloped { call: taken, topology } = taken;
-                let taken = own_records(taken, &live.call, by);
-                let mut taken = with_own_running(taken, &live.call);
-                resync_timers(ctx, call_ref, &live.call, &mut taken, now_ms).await;
-                retire_met_dials(ctx, &live.call, &taken).await;
-                ctx.state.update_enveloped(Enveloped::new(taken, topology));
+                if ending && end_over_an_ending(ctx, call_ref, live, &incoming, now_ms).await {
+                    return;
+                }
+                play_on(ctx, call_ref, live, taken, now_ms).await;
             }
         },
         Met::Diverged => {
             end_diverged(ctx, direction, call_ref, live, incoming, now_ms).await;
         }
     }
+}
+
+/// The takeover copy `live` plays on from `taken`, its primary's copy whole,
+/// with its own open request records, leg-id space and exempt ledger entries
+/// carried in.
+async fn play_on(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    live: &Enveloped,
+    taken: Enveloped,
+    now_ms: i64,
+) {
+    let Enveloped { call: taken, topology } = taken;
+    let taken = own_records(taken, &live.call, &ctx.relay_owner);
+    let mut taken = with_own_running(taken, &live.call);
+    resync_timers(ctx, call_ref, &live.call, &mut taken, now_ms).await;
+    retire_met_dials(ctx, &live.call, &taken).await;
+    ctx.state.update_enveloped(Enveloped::new(taken, topology));
 }
 
 /// The live copy stands, `kept` being it with the other copy's exempt fields

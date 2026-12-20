@@ -57,5 +57,6 @@ async fn a_quiet_call_of_a_departed_primary_is_reaped_with_its_cdr() {
     bye.expect(481).await;
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_call_fully_released(&[backup], &call_ref).await;
+    fh.tear_down().await;
     drop(proxy);
 }

@@ -37,6 +37,7 @@
 
 mod abandoned;
 mod answered;
+mod given_up;
 mod hop_ack;
 mod invited;
 mod kept;
@@ -59,6 +60,7 @@ use std::net::SocketAddr;
 
 use sip_message::{CustomParser, SipMessage, SipParseError, SipParser, SipRequest, SipResponse};
 
+pub use given_up::GivenUp;
 pub use kept::{Answer, Image, KeptView};
 pub use two_xx_ack::{ack_key_of_ack, ack_key_of_final, AckKey};
 pub(crate) use two_xx_ack::{Owed, TwoXxAcks};
@@ -146,6 +148,8 @@ pub struct Absorption {
     unanswered: unanswered::Unanswered,
     /// The reliable provisionals awaiting their PRACK (RFC 3262 §3).
     unpracked: unpracked::Unpracked,
+    /// The requests and finals the ladders above gave up at 64·T1.
+    given_up: given_up::GivenUps,
     /// Whether the ladders above are driven: off for an endpoint that plays a
     /// peer which never retransmits.
     retransmits: AtomicBool,
@@ -197,6 +201,7 @@ impl Absorption {
             unacked_finals: Default::default(),
             unanswered: Default::default(),
             unpracked: Default::default(),
+            given_up: Default::default(),
             retransmits: AtomicBool::new(true),
             repeats: Default::default(),
             abandoned: abandoned::AbandonedInvites::default(),
@@ -223,6 +228,7 @@ impl Absorption {
             unacked_finals: Default::default(),
             unanswered: Default::default(),
             unpracked: Default::default(),
+            given_up: Default::default(),
             retransmits: AtomicBool::new(true),
             repeats: Default::default(),
             abandoned: abandoned::AbandonedInvites::default(),
@@ -350,8 +356,8 @@ impl Absorption {
         if !self.retransmits.load(Ordering::Relaxed) {
             return Vec::new();
         }
-        let mut due = self.unacked_finals.take_due(now);
-        due.extend(self.unanswered.take_due(now));
+        let mut due = self.unacked_finals.take_due(now, &self.given_up);
+        due.extend(self.unanswered.take_due(now, &self.given_up));
         due.extend(self.unpracked.take_due(now));
         due
     }
@@ -362,7 +368,28 @@ impl Absorption {
         if !self.retransmits.load(Ordering::Relaxed) {
             return (Vec::new(), false);
         }
-        (self.unacked_finals.take_due(now), self.unacked_finals.awaits_an_ack(now))
+        let due = self.unacked_finals.take_due(now, &self.given_up);
+        (due, self.unacked_finals.awaits_an_ack(now))
+    }
+
+    /// The requests due again at `now` for want of their answer, each with
+    /// its destination, and whether one still awaits its answer.
+    pub fn take_due_requests(
+        &self,
+        now: tokio::time::Instant,
+    ) -> (Vec<(Vec<u8>, SocketAddr)>, bool) {
+        if !self.retransmits.load(Ordering::Relaxed) {
+            return (Vec::new(), false);
+        }
+        let due = self.unanswered.take_due(now, &self.given_up);
+        (due, self.unanswered.awaits_an_answer(now))
+    }
+
+    /// The requests this endpoint gave up for want of their final, and its
+    /// finals to an INVITE given up for want of their ACK, at 64·T1 (RFC
+    /// 3261 Timers B, F and H), in the order given up.
+    pub fn given_up(&self) -> Vec<GivenUp> {
+        self.given_up.all()
     }
 
     /// The finals the [`Owner::TxnCompleted`] sightings since the last call

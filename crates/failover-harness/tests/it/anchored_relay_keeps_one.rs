@@ -63,6 +63,7 @@ async fn one_packet_the_relay_keeps_in_the_middle_fails_the_run() {
         fh.advance(Duration::from_millis(500)).await;
         fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
         assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+        fh.tear_down().await;
         relay.close().await;
         drop(proxy);
     })
@@ -98,6 +99,7 @@ async fn one_packet_the_relay_keeps_fails_the_listener_under_the_suites_quality(
         fh.advance(Duration::from_millis(500)).await;
         fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
         assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+        fh.tear_down().await;
         relay.close().await;
         drop(proxy);
     })

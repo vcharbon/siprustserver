@@ -141,6 +141,7 @@ async fn ends(c: Cluster, mut dialog: Dialog, call_ref: &str) {
     c.fh.linger_peers(&[&c.alice, &c.bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&c.w_b1, &c.w_b2], call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&c.w_b1, &c.w_b2], call_ref).await;
+    c.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -253,6 +254,7 @@ async fn a_held_ack_leaves_before_the_bye_behind_it() {
     let cdrs: Vec<_> = primary_node.cdr_records();
     assert_eq!(cdrs.len(), 1, "exactly one CDR");
     assert_call_fully_released(&[&c.w_b1, &c.w_b2], &cdrs[0].call_ref).await;
+    c.fh.tear_down().await;
 }
 
 /// The last 2xx to an INVITE `from` put on the wire, and where it went.
@@ -369,6 +371,7 @@ async fn the_gates_in_order_200_trails_the_replication_of_the_cseq_it_takes() {
     c.fh.linger_peers(&[&c.alice, &c.bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&c.w_b1, &c.w_b2], &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&c.w_b1, &c.w_b2], &call_ref).await;
+    c.fh.tear_down().await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -410,4 +413,5 @@ async fn the_terminal_turns_final_trails_the_replication_of_the_delete() {
     c.fh.linger_peers(&[&c.alice, &c.bob], Duration::from_secs(3)).await;
     assert_eq!(total_cdrs_for(&[&c.w_b1, &c.w_b2], &call_ref), 1, "exactly one CDR");
     assert_call_fully_released(&[&c.w_b1, &c.w_b2], &call_ref).await;
+    c.fh.tear_down().await;
 }

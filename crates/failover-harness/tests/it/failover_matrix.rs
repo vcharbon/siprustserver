@@ -130,6 +130,7 @@ async fn matrix_backup_crash_between_timer_a_copies_of_one_invite() {
     assert_call_ended(&[&w_b1, &w_b2], &cdrs[0].call_ref, 1, "the primary was never touched").await;
     drop((w_b1, w_b2, proxy));
     let _ = fh.repl_report();
+    fh.tear_down().await;
 }
 
 /// Matrix: crash during re-hydration — crash B1 AGAIN while it is bootstrapping
@@ -178,6 +179,7 @@ async fn matrix_crash_during_rehydration() {
     assert!(w_b1.gen() >= 3, "two reboots bumped the gen at least to 3, got {}", w_b1.gen());
     drop((w_b1, w_b2, proxy));
     let _ = fh.repl_report();
+    fh.tear_down().await;
 }
 
 /// Matrix: partition during failover — cut the repl link between B1 and B2 at the
@@ -249,6 +251,7 @@ async fn matrix_partition_during_failover() {
     assert_call_ended(&[&*b1, &*b2], &call_ref, 1, "the reclaim discharges the deferred end").await;
     drop((w_b1, w_b2, proxy));
     let _ = fh.repl_report();
+    fh.tear_down().await;
 }
 
 /// Matrix: double-fault — crash B1, then before recovery the BYE arrives on B2
@@ -308,4 +311,5 @@ async fn matrix_double_fault() {
     assert_call_ended(&[&*b1, &*b2], &call_ref, 1, "the reclaim discharges the deferred end").await;
     drop((w_b1, w_b2, proxy));
     let _ = fh.repl_report();
+    fh.tear_down().await;
 }

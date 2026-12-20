@@ -41,6 +41,7 @@ async fn a_relay_the_primary_never_read_and_the_primarys_own_end_the_call() {
     info_crossing_the_end(&est.alice, &mut est.bob_dialog).await;
     est.fh.resume(&b_ord, &p_ord);
     answer_the_clean_end(&mut est).await;
+    est.fh.tear_down().await;
 }
 
 /// The same, the callee holding the caller's INFO through the clean end. The
@@ -69,6 +70,7 @@ async fn a_relay_the_copy_holds_through_the_end_draws_its_final() {
     info_at_bob.respond(487, "Request Terminated").await;
     est.fh.resume(&b_ord, &p_ord);
     answer_the_clean_end(&mut est).await;
+    est.fh.tear_down().await;
 }
 
 /// The primary relays the caller's UPDATE, which both nodes read, so the
@@ -97,6 +99,7 @@ async fn a_relay_the_primary_made_and_closed_is_no_record_of_the_copys() {
     update.expect_tolerating(200, &["BYE"]).await;
     est.fh.resume(&b_ord, &p_ord);
     answer_the_clean_end(&mut est).await;
+    est.fh.tear_down().await;
 }
 
 /// **A copy the primary's ending contains never hands the primary an active
@@ -106,10 +109,10 @@ async fn a_relay_the_primary_made_and_closed_is_no_record_of_the_copys() {
 /// diverged, and the primary ends the call, the callee holding its answer to
 /// the BYE. The copy's stream then reconnects past the idle bound and reads
 /// the primary's ending alone, which contains the copy but lacks the copy's
-/// relay: the copy plays on from the primary's ending, its relay carried, so
-/// when the caller refuses the INFO and the copy closes the relay, the write
-/// that reaches the primary is still the ending (ADR-0055 §7: a vector is
-/// never taken without the body it counts).
+/// relay: the copy ends the call over that ending, its teardown keeping the
+/// relay open, a meeting no divergence. When the caller refuses the INFO and
+/// the copy relays her final, the write that reaches the primary is still the
+/// ending (ADR-0055 §7: a vector is never taken without the body it counts).
 #[tokio::test(start_paused = true)]
 async fn a_copy_the_primarys_ending_contains_never_hands_back_an_active_call() {
     let mut est = establish("relay-across-the-primarys-ending").await;
@@ -140,4 +143,11 @@ async fn a_copy_the_primarys_ending_contains_never_hands_back_an_active_call() {
     assert_ne!(state, Some(call::CallModelState::Active), "the primary's ending stands");
     bye_at_bob.respond(200, "OK").await;
     answer_the_clean_end(&mut est).await;
+    let copy = if p_ord == "b1" { &est.w_b2 } else { &est.w_b1 };
+    assert_eq!(
+        copy.metrics().repl_copies_diverged_total(),
+        0,
+        "the copy's meeting is no divergence"
+    );
+    est.fh.tear_down().await;
 }

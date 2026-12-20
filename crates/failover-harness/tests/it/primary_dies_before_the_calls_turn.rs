@@ -3,17 +3,20 @@
 //! creation write reached the backup, and the caller holds no 100 (ADR-0070).
 //! The primary dies; the proxy reads it dead and sends each of the caller's
 //! retransmissions to the cookie's backup, as its retransmission memo places
-//! them. The backup holds no record of the call: each copy is another
-//! primary's INVITE, dropped unanswered with its transaction relinquished,
-//! never a second call. Its router lags past the §17.2.1 bound as the first
-//! copy arrives, and still no 100 leaves. The caller hears nothing until its
-//! Timer B fires, and the previous hop's own timers fail the call over.
+//! them. The backup holds no record of the call: the copy is another
+//! primary's INVITE, never placed as a second call. Its router lags past the
+//! §17.2.1 bound as the first copy arrives, and still no 100 leaves. Once it
+//! turns, it confirms the primary dead on its replication stream and answers
+//! the copy the bare 503: the caller's transaction ends on that final, and the
+//! previous hop reroutes the call.
 //!
 //! Beyond the failover sweep: HA axis 1 of the 100's departure, with a lagging
 //! backup router.
 
 use std::time::Duration;
 
+use b2bua::admission::Class;
+use b2bua::new_calls::Refusal;
 use b2bua_harness::Pace;
 use failover_harness::{FailoverHarness, WorkerHealth};
 use scenario_harness::callflow::OFFER_SDP;
@@ -28,19 +31,20 @@ const BOB: &str = "127.0.0.1:5070";
 const PRIMARY: &str = "b1";
 const BACKUP: &str = "b2";
 /// RFC 3261 T1: the caller's first INVITE retransmission is due this long
-/// after the INVITE, each later one twice the previous gap (Timer A).
+/// after the INVITE.
 const T1: Duration = Duration::from_millis(500);
-/// RFC 3261 Timer B (64·T1): the caller's INVITE transaction times out.
-const TIMER_B: Duration = Duration::from_millis(32_000);
 /// When the primary dies, after the INVITE's send: before the first
 /// retransmission.
 const DIES_AT: Duration = Duration::from_millis(300);
 /// How long the backup's router lags after the first copy reached it: past
 /// the §17.2.1 bound.
 const BACKUP_LAG: Duration = Duration::from_millis(400);
+/// How long the backup takes, once its router turns, to answer the copy: its
+/// replication stream's confirmation of the primary's death.
+const CONFIRMED_WITHIN: Duration = Duration::from_secs(1);
 
 #[tokio::test(start_paused = true)]
-async fn the_copies_of_a_call_its_primary_never_started_reach_the_backup_and_draw_nothing() {
+async fn the_copy_of_a_call_its_primary_never_started_draws_the_bare_503_from_the_backup() {
     let name = "primary-dies-before-the-calls-turn";
     let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
     let alice = fh.agent("alice", ALICE).await;
@@ -51,7 +55,7 @@ async fn the_copies_of_a_call_its_primary_never_started_reach_the_backup_and_dra
     fh.mark(PRIMARY, None, "stall", "both routers take no turn");
     pace.set(PRIMARY, Pace::Frozen);
     pace.set(BACKUP, Pace::Frozen);
-    let call = alice
+    let mut call = alice
         .invite(&bob)
         .with_sdp(OFFER_SDP)
         .with_call_id(call_id_placed_on(PRIMARY, "dies-before-the-turn"))
@@ -72,37 +76,20 @@ async fn the_copies_of_a_call_its_primary_never_started_reach_the_backup_and_dra
     assert_eq!(heard_by(&fh, &alice), 0, "no 100 from a backup whose router lags");
     pace.set(BACKUP, Pace::Free);
 
-    let copies = retransmit_up_to_timer_b(&call, T1 + BACKUP_LAG).await;
-    assert_eq!(copies, 6, "Timer A: copies at 0.5, 1.5, 3.5, 7.5, 15.5 and 31.5 s");
-    assert_eq!(copies_to(&fh, &w_b2), copies, "every copy goes to the backup");
-    assert_eq!(
-        w_b2.metrics().foreign_invite_copies_dropped_total(),
-        copies as u64,
-        "each copy dropped as another primary's INVITE"
-    );
-    assert_eq!(heard_by(&fh, &alice), 0, "the caller hears nothing up to Timer B");
+    sip_clock::testkit::advance_settled(CONFIRMED_WITHIN).await;
+    let resp = call.expect(503).await;
+    assert!(!resp.has(&sip_message::header::HeaderName::RetryAfter), "a bare 503");
+    let refused = w_b2.metrics().new_calls().rejected(Refusal::PrimaryDead, Class::Normal);
+    assert_eq!(refused, 1, "refused once as a dead primary's copy");
+    assert_eq!(w_b2.metrics().foreign_invite_copies_dropped_total(), 0, "never dropped");
     assert!(!fh.sip_entries().iter().any(|e| e.to == bob.addr()), "no callee dialled");
 
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert!(w_b2.memory_clean(), "the backup holds nothing of the call");
     assert!(w_b2.cdr_records().is_empty(), "no call, no CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop((w_b1, w_b2, proxy));
-}
-
-/// The caller, `now` after its INVITE and having sent its first copy at T1,
-/// sends every later copy Timer A owes, until Timer B fires: the copies sent,
-/// the first included.
-async fn retransmit_up_to_timer_b(call: &scenario_harness::ClientInvite, now: Duration) -> usize {
-    let (mut now, mut last, mut gap, mut copies) = (now, T1, T1 * 2, 1);
-    while last + gap < TIMER_B {
-        last += gap;
-        sip_clock::testkit::advance_settled(last - now).await;
-        call.retransmit().await;
-        (now, gap, copies) = (last, gap * 2, copies + 1);
-    }
-    sip_clock::testkit::advance_settled(TIMER_B - now).await;
-    copies
 }
 
 /// The responses `agent` received, from the recording.

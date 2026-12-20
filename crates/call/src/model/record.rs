@@ -121,8 +121,9 @@ pub struct Call {
     pub worker_index: Option<i64>,
     /// True if this call carries an emergency Resource-Priority.
     pub emergency: Option<bool>,
-    /// Feature activations decoded from the decision-engine response.
-    pub features: Option<crate::features::FeatureActivations>,
+    /// Feature activations decoded from the decision-engine response. Boxed:
+    /// every turn holds its call by value, a pointer in place of the set.
+    pub features: Option<Box<crate::features::FeatureActivations>>,
     /// Header overrides derived from active features (`None` value = drop).
     pub policy_update_headers: Option<BTreeMap<String, Option<String>>>,
     /// Body override derived from active features (see [`PolicyUpdateBody`]).

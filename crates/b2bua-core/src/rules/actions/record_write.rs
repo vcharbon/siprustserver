@@ -181,9 +181,9 @@ impl ActionExecutor<'_> {
                 // union into the incoming declaration (`apply_route` parity).
                 let mut features = features.clone();
                 crate::decision::route_fold::hold_max_duration(&mut features.platform);
-                features.latch_call_lifetime(call.features.as_ref());
+                features.latch_call_lifetime(call.features.as_deref());
                 fx.buffered.extend(crate::rules::kinds_held::hold(&mut features));
-                call.features = Some(features);
+                call.features = Some(Box::new(features));
             }
             RuleAction::SetStatedHeaders { headers } => {
                 if let Some(features) = call.features.as_mut() {

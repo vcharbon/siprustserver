@@ -154,4 +154,5 @@ async fn a_backed_up_worker_stays_alive_takes_no_new_call_and_keeps_its_dialogs(
         assert_call_fully_released(&c.nodes(), call_ref).await;
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
 }

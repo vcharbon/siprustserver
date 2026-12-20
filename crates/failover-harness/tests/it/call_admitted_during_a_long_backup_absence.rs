@@ -83,6 +83,7 @@ async fn every_call_of_a_minute_long_backup_absence_survives_the_primarys_drain(
         assert_eq!(total_cdrs_for(&[&a, &b], r), 1, "one CDR for {r}");
     }
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -117,6 +118,7 @@ async fn a_call_admitted_past_the_dead_peer_ttl_survives_the_primarys_drain() {
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }
 
@@ -168,5 +170,6 @@ async fn a_call_its_backup_bootstrapped_after_the_dead_peer_ttl_is_left_to_it_at
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;
     assert_eq!(total_cdrs_for(&[&a, &b], &call.call_ref), 1, "one CDR");
     fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
     drop(proxy);
 }

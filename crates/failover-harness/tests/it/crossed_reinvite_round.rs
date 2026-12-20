@@ -122,6 +122,7 @@ async fn a_crossed_answered_round_with_an_info_the_primary_holds_ends_the_call()
     info_at_alice.respond(200, "OK").await;
     info.expect(200).await;
     heal_and_end(&mut est).await;
+    est.fh.tear_down().await;
 }
 
 /// The primary relays a whole INFO from the callee while the copy relays the
@@ -134,6 +135,7 @@ async fn a_crossed_answered_round_ends_the_call_past_the_sequence_the_primary_ad
     at_bob.respond(200, "OK").with_sdp(ANSWER).await;
     round.expect(200).await;
     heal_and_end(&mut est).await;
+    est.fh.tear_down().await;
 }
 
 /// The primary relays a whole INFO while the copy relays the callee's 488 to
@@ -145,6 +147,7 @@ async fn a_crossed_refused_round_ends_the_call() {
     at_bob.respond(488, "Not Acceptable Here").await;
     round.expect(488).await;
     heal_and_end(&mut est).await;
+    est.fh.tear_down().await;
 }
 
 /// The primary relays a whole INFO while the copy serves the round to its
@@ -169,6 +172,7 @@ async fn a_round_ended_at_the_copy_with_the_next_round_open_ends_the_call() {
     est.bob.receive("ACK").await;
     est.proxy.set_health(&est.primary_ord, WorkerHealth::Alive);
     heal_and_end(&mut est).await;
+    est.fh.tear_down().await;
 }
 
 /// The copy relays the round's 2xx and, the replication healed, the primary
@@ -207,4 +211,5 @@ async fn an_answered_round_acked_at_the_copy_across_the_primarys_info_ends_the_c
     est.bob.receive("ACK").await;
     est.proxy.set_health(&p_ord, WorkerHealth::Alive);
     heal_and_end(&mut est).await;
+    est.fh.tear_down().await;
 }

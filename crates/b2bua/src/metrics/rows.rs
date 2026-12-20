@@ -35,8 +35,6 @@ pub(super) struct Rows {
     // Outbound messages that could not leave (`router::cannot_leave`), by
     // reason and kind.
     pub(super) outbound_unsent: FixedCounts,
-    // Legs not dialled for a first-ingress bound their INVITE would pass, by
-    // reason.
     pub(super) legs_not_dialled: FixedCounts,
     // Messages and events that resolved to no call (`router::unroutable`),
     // in three classes that never overlap: wire messages that drew no

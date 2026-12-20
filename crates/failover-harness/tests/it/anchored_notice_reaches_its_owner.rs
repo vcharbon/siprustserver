@@ -53,6 +53,7 @@ async fn the_notice_of_a_session_gone_reaches_the_worker_serving_the_call_alone(
     fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
     assert_eq!(relay.sessions().await, 0, "the relay holds nothing");
     assert_call_fully_released(&[&w_b1, &w_b2], &call_ref).await;
+    fh.tear_down().await;
     relay.close().await;
     drop(proxy);
 }

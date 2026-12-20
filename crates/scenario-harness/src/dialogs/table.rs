@@ -38,6 +38,7 @@ use crate::agent::top_via_branch;
 
 mod explained;
 mod held;
+mod mortal;
 mod stamps;
 
 use stamps::Stamps;

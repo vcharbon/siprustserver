@@ -5,7 +5,7 @@
 //! goes to the call's other owner, which reads it as evidence of a lost write and
 //! ends the call (§4). With no worker ready the proxy routes on the workers'
 //! answers (ADR-0050 §11), and the gate holds all the same: the node cannot tell
-//! the two apart. The bulk reclaim parks its calls at once, nothing armed; the gate
+//! the two apart. The bulk reclaim parks its calls, nothing armed; the gate
 //! holds their arming, the straggler reclaims and the refused reverse flushes
 //! that meet what they reclaim until the endpoint reads ready, then releases
 //! the arming first and the commands in arrival order; every other command
@@ -17,6 +17,11 @@
 //! The calls a bulk reclaim parked on turns of their own (`reclaim::deferred`)
 //! are armed with the rest, each by a turn queued behind its park: the gate
 //! keeps them with the arming, across every bulk pass until it is released.
+//!
+//! A bulk pass runs over many turns of the router loop (`bulk_reclaim`).
+//! While one runs, the gate holds the reclaim commands whatever the endpoint
+//! reads, and releases nothing: the commands it held run behind the arming,
+//! as they run behind a pass that takes one turn.
 
 use std::collections::BTreeSet;
 
@@ -35,6 +40,8 @@ pub(super) struct ReadmissionGate {
     /// The calls whose park a bulk reclaim deferred, to arm with the rest.
     deferred: BTreeSet<String>,
     held: Vec<ReplCommand>,
+    /// Whether a bulk pass runs.
+    passing: bool,
 }
 
 /// What the gate releases once the endpoint reads ready.
@@ -51,7 +58,17 @@ impl ReadmissionGate {
     /// A gate over `ready`, the node's own endpoint as its membership shows
     /// it; `None` opens it for good.
     pub(super) fn new(ready: Option<watch::Receiver<bool>>) -> Self {
-        Self { ready, arming: false, deferred: BTreeSet::new(), held: Vec::new() }
+        Self { ready, arming: false, deferred: BTreeSet::new(), held: Vec::new(), passing: false }
+    }
+
+    /// A bulk pass starts: the gate holds every reclaim command until it ends.
+    pub(super) fn pass_starts(&mut self) {
+        self.passing = true;
+    }
+
+    /// The bulk pass ended.
+    pub(super) fn pass_ends(&mut self) {
+        self.passing = false;
     }
 
     /// A bulk reclaim parked `call_refs` on turns of their own: each is armed
@@ -67,12 +84,23 @@ impl ReadmissionGate {
         self.arming = true;
     }
 
-    /// `cmd` when it runs now: it reclaims nothing, or the gate is open and
-    /// holds nothing older. Otherwise `cmd` is held.
+    /// The arming pass stopped, the endpoint no longer reading ready: the
+    /// calls it left parked, its `deferred` parks not armed yet and the
+    /// commands `then` released behind it are held again, ahead of every
+    /// command held since.
+    pub(super) fn arming_stopped(&mut self, deferred: Vec<String>, then: Vec<ReplCommand>) {
+        self.passing = false;
+        self.arming = true;
+        self.deferred.extend(deferred);
+        self.held.splice(0..0, then);
+    }
+
+    /// `cmd` when it runs now: it reclaims nothing, or no bulk pass runs and
+    /// the gate is open and holds nothing older. Otherwise `cmd` is held.
     pub(super) fn admit(&mut self, cmd: ReplCommand) -> Option<ReplCommand> {
         let reclaims =
             matches!(cmd, ReplCommand::ReclaimCall(_) | ReplCommand::ReverseFlushRefused { .. });
-        if !reclaims || (self.holds_nothing() && self.is_open()) {
+        if !reclaims || (!self.passing && self.holds_nothing() && self.is_open()) {
             return Some(cmd);
         }
         self.held.push(cmd);
@@ -91,9 +119,9 @@ impl ReadmissionGate {
     }
 
     /// What the gate held, once the endpoint reads ready; pending while the
-    /// gate holds nothing or stays closed.
+    /// gate holds nothing, a bulk pass runs, or the gate stays closed.
     pub(super) async fn released(&mut self) -> Released {
-        if self.holds_nothing() {
+        if self.holds_nothing() || self.passing {
             return std::future::pending().await;
         }
         while !self.is_open() {

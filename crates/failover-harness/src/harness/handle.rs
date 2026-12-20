@@ -2,7 +2,6 @@
 //! and party of a failover run binds on the one fabric.
 
 use std::net::SocketAddr;
-use std::sync::atomic::AtomicBool;
 
 use scenario_harness::{Agent, Harness};
 
@@ -14,14 +13,20 @@ use scenario_harness::{Agent, Harness};
 /// it is never contended.
 pub struct HarnessHandle {
     pub(super) inner: std::sync::Mutex<Option<Harness>>,
-    /// The test rewrote what replication carries, through the harness or a
-    /// worker: the run is never Guaranteed.
-    pub(super) tampered: AtomicBool,
+    /// What the test did to replication, through the harness or a worker,
+    /// that bears on the run's tier.
+    pub(super) tampering: crate::windows::tier::Tampering,
+    /// What the run's teardown reads: every worker incarnation and limiter.
+    pub(super) remains: super::remains::Remains,
 }
 
 impl HarnessHandle {
     pub(super) fn new(harness: Harness) -> Self {
-        Self { inner: std::sync::Mutex::new(Some(harness)), tampered: AtomicBool::new(false) }
+        Self {
+            inner: std::sync::Mutex::new(Some(harness)),
+            tampering: Default::default(),
+            remains: Default::default(),
+        }
     }
 
     /// Bind a SUT endpoint on the shared fabric (under a brief lock). The future
