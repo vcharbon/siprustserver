@@ -32,9 +32,10 @@ use sip_net::UdpEndpoint;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::bind::{bound, config, reserved};
+use super::bind::{bound, config, reserved, Bound};
 use super::book::{Book, Found};
 use super::fold::{Act, LegFold, Start, Stated};
+use super::path::{self, Crossing, LegPath, Rebound};
 use super::plan::{LegPlan, Played};
 use super::plane::MediaPlane;
 use super::script::script;
@@ -71,6 +72,8 @@ pub struct LegRun {
     pub further: Vec<SocketRun>,
     /// Where each stream that played began, by index.
     pub begun: BTreeMap<usize, Begun>,
+    /// The public addresses its path moved `local` to.
+    pub rebound: Vec<Rebound>,
 }
 
 /// One socket of a leg's endpoint and the player on it.
@@ -79,6 +82,8 @@ struct Socket {
     name: Option<String>,
     stranger: bool,
     local: SocketAddr,
+    /// The public addresses its path's rebinds move it to, in order.
+    then: Vec<SocketAddr>,
     player: Option<Player>,
 }
 
@@ -89,6 +94,9 @@ struct Leg {
     /// The leg's own first.
     sockets: Mutex<Vec<Socket>>,
     local: SocketAddr,
+    /// The IP address its descriptions state.
+    stated_ip: IpAddr,
+    crossing: Arc<Crossing>,
     /// The RTP port of each further stream the leg's descriptions state, by
     /// its index among them.
     streams: Vec<(usize, u16)>,
@@ -103,8 +111,14 @@ struct Leg {
 }
 
 impl Socket {
-    /// Its player gone, and what it heard, its tape where `taping`.
-    fn taken(&mut self, taping: bool) -> SocketRun {
+    fn of(name: Option<String>, stranger: bool, bound: Bound) -> Self {
+        let Bound { player, local, then, .. } = bound;
+        Self { name, stranger, local, then, player: Some(player) }
+    }
+
+    /// Its player gone, and what it heard, its tape where `taping`, having
+    /// moved over `crossing`.
+    fn taken(&mut self, taping: bool, crossing: &Crossing) -> SocketRun {
         let player = self.player.take();
         let heard = player.as_ref();
         SocketRun {
@@ -113,6 +127,7 @@ impl Socket {
             local: self.local,
             tape: heard.filter(|_| taping).map(Player::take_tape).unwrap_or_default(),
             heard_events: heard.map(Player::heard_events).unwrap_or_default(),
+            rebound: crossing.moved(&self.then),
         }
     }
 }
@@ -239,7 +254,8 @@ pub struct Director {
 
 impl Director {
     /// One endpoint per leg of `plans`, bound through `plane` on the IP
-    /// `ip_of` names for the leg, at a pair from `rtp_base`, and one per
+    /// `ip_of` names for the leg, or for the leg its translator lends it the
+    /// address of, at a pair from `rtp_base`, and one per
     /// further socket of the leg at a pair after it; the pairs above
     /// it its first stream states beyond one, and the pairs of each further
     /// stream, as `booked` states them for the leg (the port-pair count of
@@ -261,12 +277,16 @@ impl Director {
         let mut next_port = rtp_base;
         let origin = Some(Instant::now());
         for (at, plan) in plans.into_iter().enumerate() {
-            let ip = *ip_of.get(&plan.leg).ok_or_else(|| {
+            let crossing = Arc::new(Crossing::new(&plan.path));
+            let direct = Crossing::new(&LegPath::default());
+            let public_of = plan.path.public_of().unwrap_or(&plan.leg);
+            let ip = *ip_of.get(public_of).ok_or_else(|| {
                 Failure::Refused(format!("leg {} carries media on no bound endpoint", plan.leg))
             })?;
             let configured = |local| PlayerConfig { origin, ..config(&plan, local, taping) };
-            let (player, local) = bound(plane, &plan, ip, next_port, configured).await?;
-            next_port = local.port().saturating_add(2);
+            let own = bound(plane, &plan, &crossing, (ip, next_port), configured).await?;
+            let local = own.local;
+            next_port = own.next_port;
             let further = booked.get(&plan.leg).map(Vec::as_slice).unwrap_or_default();
             let mut streams = Vec::new();
             let mut spares = Vec::new();
@@ -288,18 +308,17 @@ impl Director {
                 streams.push((index, port));
                 spares.extend(held);
             }
-            let own = Socket { name: None, stranger: false, local, player: Some(player) };
-            let mut sockets = vec![own];
+            let mut sockets = vec![Socket::of(None, false, own)];
             for socket in &plan.sockets {
                 let configured = |local| {
                     let mut config = config(&plan, local, taping);
                     config.stream.reports = None;
                     PlayerConfig { origin, ..config }
                 };
-                let (player, local) = bound(plane, &plan, ip, next_port, configured).await?;
-                next_port = local.port().saturating_add(2);
-                let (name, stranger) = (Some(socket.name.clone()), socket.stranger);
-                sockets.push(Socket { name, stranger, local, player: Some(player) });
+                let crossed = if socket.stranger { &direct } else { &*crossing };
+                let further = bound(plane, &plan, crossed, (ip, next_port), configured).await?;
+                next_port = further.next_port;
+                sockets.push(Socket::of(Some(socket.name.clone()), socket.stranger, further));
             }
             let name = plan.leg.clone();
             let (_, voice) = voice::of_leg(at);
@@ -307,6 +326,8 @@ impl Director {
                 at,
                 voice,
                 local,
+                stated_ip: plan.path.private().unwrap_or(ip),
+                crossing,
                 sockets: Mutex::new(sockets),
                 book: Mutex::default(),
                 begun: Mutex::default(),
@@ -321,13 +342,13 @@ impl Director {
     }
 
     /// The booking at `addr` with each leg's descriptions at its endpoint's
-    /// IP, its first stream at its endpoint's port and each further one at
+    /// IP, or the private one its translator hides, its first stream at its endpoint's port and each further one at
     /// the port held for it; it hands out no port the director does not
     /// hold.
     pub fn booking(&self, addr: &str) -> Booking {
         let booking = Booking::new(addr, self.next_port);
         let booking = self.inner.legs.iter().fold(booking, |booking, (name, leg)| {
-            let booking = booking.with_leg(name, leg.local.ip().to_string(), leg.local.port());
+            let booking = booking.with_leg(name, leg.stated_ip.to_string(), leg.local.port());
             let booking = leg
                 .streams
                 .iter()
@@ -354,11 +375,14 @@ impl Director {
         let now = self.inner.now_ms();
         let mut runs = Vec::new();
         for leg in self.inner.legs.values() {
-            let mut runs_on =
-                leg.sockets().iter_mut().map(|s| s.taken(self.inner.taping)).collect::<Vec<_>>();
+            let mut runs_on = leg
+                .sockets()
+                .iter_mut()
+                .map(|s| s.taken(self.inner.taping, &leg.crossing))
+                .collect::<Vec<_>>();
             let own = (!runs_on.is_empty()).then(|| runs_on.remove(0));
-            let (tape, heard_events) =
-                own.map(|own| (own.tape, own.heard_events)).unwrap_or_default();
+            let (tape, heard_events, rebound) =
+                own.map(|own| (own.tape, own.heard_events, own.rebound)).unwrap_or_default();
             let plays =
                 std::mem::take(&mut *leg.plays.lock().unwrap_or_else(PoisonError::into_inner));
             let mut withheld: BTreeMap<usize, u64> = BTreeMap::new();
@@ -385,6 +409,7 @@ impl Director {
                 tape,
                 heard_events,
                 further: runs_on,
+                rebound,
                 begun: std::mem::take(
                     &mut *leg.begun.lock().unwrap_or_else(PoisonError::into_inner),
                 ),
@@ -411,6 +436,8 @@ impl LegTap for Tap {
     fn step(&self, _leg: &str, step: &str) {
         let now_ms = self.0.now_ms();
         for leg in self.0.legs.values() {
+            let inner = self.0.clone();
+            path::fall(&leg.crossing, step, move || inner.now_ms());
             let due = leg.fold().step(step, now_ms);
             for (index, due_ms) in due {
                 tokio::spawn(fall_due(self.0.clone(), leg.clone(), index, due_ms));

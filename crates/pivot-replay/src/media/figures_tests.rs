@@ -83,6 +83,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
         reference: Default::default(),
         sockets: Vec::new(),
         clean_numbering: false,
+        path: Default::default(),
     };
     let stated = |rtp: &str| vec![Stated { rtp: addr(rtp), rtcp: None, at_ms: 0 }];
     vec![
@@ -104,6 +105,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             heard_events: Vec::new(),
             further: Vec::new(),
             begun: Default::default(),
+            rebound: Vec::new(),
         },
         LegRun {
             plan: plan("B", Vec::new()),
@@ -116,6 +118,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             heard_events: Vec::new(),
             further: Vec::new(),
             begun: Default::default(),
+            rebound: Vec::new(),
         },
     ]
 }

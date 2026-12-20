@@ -93,6 +93,7 @@ fn folded(mut fold: LegFold, now_ms: u64) -> Vec<LegRun> {
         heard_events: Vec::new(),
         further: Vec::new(),
         begun: Default::default(),
+        rebound: Vec::new(),
     };
     let bob = runs(10_000).remove(1);
     vec![alice, bob]

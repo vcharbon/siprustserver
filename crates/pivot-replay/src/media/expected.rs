@@ -89,7 +89,7 @@ pub(super) fn leapt(trace: &MediaTrace, runs: &[LegRun], formats: &Formats) -> V
             Kind::SequenceJump => "sequence",
             _ => continue,
         };
-        let hears = |run: &&LegRun| run.hears_at(None).any(|(_, at)| at == finding.to);
+        let hears = |run: &&LegRun| run.hears_at(None).iter().any(|(_, at)| *at == finding.to);
         let Some(run) = runs.iter().filter(|run| run.plan.clean_numbering).find(hears) else {
             continue;
         };

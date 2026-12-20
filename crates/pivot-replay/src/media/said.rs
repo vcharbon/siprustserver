@@ -137,6 +137,12 @@ pub(super) fn leg(leg: &LegFigures) -> String {
         leg.reference_streams,
         leg.reference_packets
     );
+    if leg.kept_out > 0 {
+        said.push_str(&format!(
+            "; its address translator kept out {} datagram(s) the system sent it",
+            leg.kept_out
+        ));
+    }
     for (index, why) in &leg.unplayed {
         said.push_str(&format!("; stream {index} not played: {why}"));
     }

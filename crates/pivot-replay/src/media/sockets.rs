@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use media_harness::player::{HeardEvent, Tape};
 
 use super::director::LegRun;
+use super::path::Rebound;
 use super::plan::{LegPlan, Played};
 
 /// A further socket of a leg's party.
@@ -19,6 +20,8 @@ pub struct SocketRun {
     pub local: SocketAddr,
     pub tape: Tape,
     pub heard_events: Vec<HeardEvent>,
+    /// The public addresses its path moved it to.
+    pub rebound: Vec<Rebound>,
 }
 
 /// Where a play began: the recording's instant, and the sequence number its
@@ -59,16 +62,41 @@ impl Played {
     }
 }
 
+/// A socket of a leg's run: its name, `None` for the leg's own, whether it is
+/// a stranger's, and each public address it had.
+pub(crate) struct Place<'r> {
+    pub(crate) name: Option<&'r str>,
+    stranger: bool,
+    local: SocketAddr,
+    rebound: &'r [Rebound],
+}
+
+impl Place<'_> {
+    /// Each address it had, its first one first.
+    pub(crate) fn addresses(&self) -> impl Iterator<Item = SocketAddr> + '_ {
+        std::iter::once(self.local).chain(self.rebound.iter().map(|rebound| rebound.at))
+    }
+}
+
 impl LegRun {
-    /// Each socket its party hears on, with its name, the leg's own first;
-    /// only the one named `on` where one is.
-    pub(crate) fn hears_at<'r>(
-        &'r self,
-        on: Option<&'r str>,
-    ) -> impl Iterator<Item = (Option<&'r str>, SocketAddr)> + 'r {
-        std::iter::once((None, self.local))
-            .chain(self.parties().map(|s| (Some(s.name.as_str()), s.local)))
-            .filter(move |(name, _)| on.is_none() || *name == on)
+    /// The leg's sockets, its own first.
+    pub(crate) fn places(&self) -> impl Iterator<Item = Place<'_>> {
+        let own = Place { name: None, stranger: false, local: self.local, rebound: &self.rebound };
+        std::iter::once(own).chain(self.further.iter().map(|s| Place {
+            name: Some(&s.name),
+            stranger: s.stranger,
+            local: s.local,
+            rebound: &s.rebound,
+        }))
+    }
+
+    /// Each address its party hears at, with the name of its socket; only
+    /// those of the socket named `on` where one is.
+    pub(crate) fn hears_at(&self, on: Option<&str>) -> Vec<(Option<&str>, SocketAddr)> {
+        self.places()
+            .filter(|place| !place.stranger && (on.is_none() || place.name == on))
+            .flat_map(|place| place.addresses().map(|at| (place.name, at)).collect::<Vec<_>>())
+            .collect()
     }
 
     /// Its party's further sockets, no stranger's.
@@ -77,16 +105,23 @@ impl LegRun {
     }
 
     /// Every address bound for the leg, a stranger's included.
-    pub(crate) fn bound_at(&self) -> impl Iterator<Item = SocketAddr> + '_ {
-        std::iter::once(self.local).chain(self.further.iter().map(|socket| socket.local))
+    pub(crate) fn bound_at(&self) -> Vec<SocketAddr> {
+        self.places().flat_map(|place| place.addresses().collect::<Vec<_>>()).collect()
     }
 
-    /// The address stream `index` leaves from.
-    pub(crate) fn leaves_from(&self, index: usize) -> SocketAddr {
-        let socket =
-            self.plan.plays.iter().find(|played| played.index == index).and_then(Played::socket);
-        let named = self.further.iter().find(|further| Some(further.name.as_str()) == socket);
-        named.map_or(self.local, |further| further.local)
+    /// Each address of its party, and the recording's instant its
+    /// translator left it, where it did.
+    pub(crate) fn public(&self) -> Vec<(SocketAddr, Option<u64>)> {
+        let of = |place: Place<'_>| {
+            let left = place.rebound.iter().map(|rebound| Some(rebound.from_ms));
+            place.addresses().zip(left.chain(std::iter::once(None))).collect::<Vec<_>>()
+        };
+        self.places().filter(|place| !place.stranger).flat_map(of).collect()
+    }
+
+    /// The name of the socket stream `index` leaves from.
+    pub(crate) fn socket_of(&self, index: usize) -> Option<&str> {
+        self.plan.plays.iter().find(|played| played.index == index).and_then(Played::socket)
     }
 
     /// What its party heard on the sockets [`hears_at`](Self::hears_at)

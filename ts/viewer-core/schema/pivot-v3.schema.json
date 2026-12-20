@@ -600,6 +600,31 @@
       ],
       "type": "object"
     },
+    "CasePath": {
+      "additionalProperties": false,
+      "description": "What the RTP and RTCP of each party of `legs` cross. Its signalling\ncrosses none of it. Loss, outage, delay and repeats act on what the party\nsends; a stranger's socket stands on no path.",
+      "properties": {
+        "hops": {
+          "description": "The hops, from the party to the system.",
+          "items": {
+            "$ref": "#/$defs/PathHop"
+          },
+          "type": "array"
+        },
+        "legs": {
+          "description": "The legs whose parties share it, each on one path at most.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "legs",
+        "hops"
+      ],
+      "type": "object"
+    },
     "CatalogEntry": {
       "additionalProperties": false,
       "description": "The catalog's own classification of a provisioned number.",
@@ -1947,6 +1972,141 @@
       ],
       "type": "object"
     },
+    "PathHop": {
+      "description": "One hop of a path.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "An address translator, its ports preserved: a party's descriptions\nstate its private address, and its media leaves from one public\naddress, the same for every leg of the path.",
+          "properties": {
+            "filtered": {
+              "description": "It lets in only what comes from an address and port the party\nsent to (RFC 4787 §5).",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "nat",
+              "type": "string"
+            },
+            "private": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Each leg's private IP address.",
+              "type": "object"
+            },
+            "rebinds": {
+              "description": "The instants it moves every socket to a new public port, no\nsignalling telling of it.",
+              "items": {
+                "$ref": "#/$defs/StreamStart"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "private"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`percent` of the packets lost, in runs of `burst`.",
+          "properties": {
+            "burst": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "loss",
+              "type": "string"
+            },
+            "percent": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "percent"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Every packet lost for a while, wherever the hop stands.",
+          "properties": {
+            "kind": {
+              "const": "outage",
+              "type": "string"
+            },
+            "lasts_us": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "start": {
+              "$ref": "#/$defs/StreamStart"
+            }
+          },
+          "required": [
+            "kind",
+            "start",
+            "lasts_us"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Each packet held for `by_us` and up to `jitter_us` more, so one may\novertake another.",
+          "properties": {
+            "by_us": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "jitter_us": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "delay",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "by_us"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`percent` of the packets sent twice.",
+          "properties": {
+            "kind": {
+              "const": "duplicate",
+              "type": "string"
+            },
+            "percent": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "percent"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PositionalRef": {
       "additionalProperties": false,
       "description": "A tier-2 reference the numbering plan resolved.",
@@ -2805,6 +2965,13 @@
         }
       ],
       "description": "The shape of each RTP stream the capture showed on a leg (§12).\nOmitted where none was seen; nothing reads it yet."
+    },
+    "paths": {
+      "description": "What an authored case puts between its parties' media and the system\n(§12.3); a leg on none of them meets the system directly.",
+      "items": {
+        "$ref": "#/$defs/CasePath"
+      },
+      "type": "array"
     },
     "pivot_version": {
       "const": 3,

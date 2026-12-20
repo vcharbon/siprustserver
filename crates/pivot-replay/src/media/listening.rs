@@ -39,7 +39,7 @@ pub(crate) fn listening(
 ) -> Result<Listening, String> {
     let limits = Limits::default();
     let leg = &run.plan.leg;
-    let hearing: BTreeSet<SocketAddr> = run.hears_at(on).map(|(_, at)| at).collect();
+    let hearing: BTreeSet<SocketAddr> = run.hears_at(on).into_iter().map(|(_, at)| at).collect();
     let tape = run.tape_on(on);
     let sources = hearing.iter().map(|at| sources_taken(*at, trace)).max().unwrap_or(0);
     if sources > limits.sources {

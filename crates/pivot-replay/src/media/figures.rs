@@ -164,6 +164,10 @@ pub struct LegFigures {
     pub rtcp_sent: u64,
     #[serde(default)]
     pub rtcp_heard: u64,
+    /// The datagrams the system sent it that its path's translator kept out
+    /// (§12.3).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub kept_out: u64,
     /// Each address the system stated on the leg.
     pub stated: Vec<SocketAddr>,
     /// What the capture shows the system sending on the leg.
@@ -245,7 +249,9 @@ pub fn figures(
 ) -> Figures {
     let hearing: BTreeMap<SocketAddr, (&str, Option<&str>)> = runs
         .iter()
-        .flat_map(|run| run.hears_at(None).map(|(name, at)| (at, (run.plan.leg.as_str(), name))))
+        .flat_map(|run| {
+            run.hears_at(None).into_iter().map(|(name, at)| (at, (run.plan.leg.as_str(), name)))
+        })
         .collect();
     let mut heard = HeardBy::new();
     for record in trace.records() {
@@ -546,8 +552,8 @@ fn leg_figures(
     sent_ssrcs: &BTreeSet<u32>,
     sent_digits: &SentDigits,
 ) -> LegFigures {
-    let bound: BTreeSet<SocketAddr> = run.bound_at().collect();
-    let hearing: BTreeSet<SocketAddr> = run.hears_at(None).map(|(_, at)| at).collect();
+    let bound: BTreeSet<SocketAddr> = run.bound_at().into_iter().collect();
+    let hearing: BTreeSet<SocketAddr> = run.hears_at(None).into_iter().map(|(_, at)| at).collect();
     let sent = trace.records().iter().filter(|r| bound.contains(&r.from) && r.seen.rtp().is_some());
     let taken: Vec<Numbered> =
         trace.records().iter().filter(|r| hearing.contains(&r.to)).filter_map(numbered).collect();
@@ -565,6 +571,7 @@ fn leg_figures(
         heard_foreign: count(sources.difference(sent_ssrcs).count()),
         rtcp_sent: count(rtcp_sent),
         rtcp_heard: count(rtcp_heard),
+        kept_out: 0,
         stated: run.stated.iter().map(|s| s.rtp).collect(),
         reference_streams: streams,
         reference_packets: packets,

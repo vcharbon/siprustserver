@@ -93,6 +93,51 @@ export type Ref = PositionalRef | FrozenRef
  */
 export type Hears = "all" | "nothing" | "any"
 /**
+ * One hop of a path.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "PathHop".
+ */
+export type PathHop =
+  | {
+      /**
+       * It lets in only what comes from an address and port the party
+       * sent to (RFC 4787 §5).
+       */
+      filtered?: boolean
+      kind: "nat"
+      /**
+       * Each leg's private IP address.
+       */
+      private: {
+        [k: string]: string
+      }
+      /**
+       * The instants it moves every socket to a new public port, no
+       * signalling telling of it.
+       */
+      rebinds?: StreamStart1[]
+    }
+  | {
+      burst?: number
+      kind: "loss"
+      percent: number
+    }
+  | {
+      kind: "outage"
+      lasts_us: number
+      start: StreamStart1
+    }
+  | {
+      by_us: number
+      jitter_us?: number
+      kind: "delay"
+    }
+  | {
+      kind: "duplicate"
+      percent: number
+    }
+/**
  * What the run must have billed, or why nothing can be said about it.
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
@@ -365,6 +410,11 @@ export interface PivotV3 {
    * Omitted where none was seen; nothing reads it yet.
    */
   media?: CaseMedia | null
+  /**
+   * What an authored case puts between its parties' media and the system
+   * (§12.3); a leg on none of them meets the system directly.
+   */
+  paths?: CasePath[]
   /**
    * Always `3`. Exported as a `const`, so a mirror validating
    * against the schema refuses an earlier version rather than accepting a
@@ -1929,6 +1979,42 @@ export interface StreamEvent {
   packets: number
 }
 /**
+ * What the RTP and RTCP of each party of `legs` cross. Its signalling
+ * crosses none of it. Loss, outage, delay and repeats act on what the party
+ * sends; a stranger's socket stands on no path.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "CasePath".
+ */
+export interface CasePath {
+  /**
+   * The hops, from the party to the system.
+   */
+  hops: PathHop[]
+  /**
+   * The legs whose parties share it, each on one path at most.
+   */
+  legs: string[]
+}
+/**
+ * A stream's first packet against the signalling.
+ *
+ * This interface was referenced by `PivotV3`'s JSON-Schema
+ * via the `definition` "StreamStart".
+ */
+export interface StreamStart1 {
+  /**
+   * Its first packet after that step's observed instant; negative only
+   * before the leg's first step.
+   */
+  after_us: number
+  /**
+   * The latest step of its leg observed at or before its first packet,
+   * else the leg's first step.
+   */
+  step: string
+}
+/**
  * Assertions evaluated once, after settle, and claims answered after the call.
  *
  * This interface was referenced by `PivotV3`'s JSON-Schema
@@ -2512,24 +2598,6 @@ export interface ShapeBody1 {
    * Which shape the expectation asserts.
    */
   mode: "sdp-present" | "absent" | "multipart-present"
-}
-/**
- * A stream's first packet against the signalling.
- *
- * This interface was referenced by `PivotV3`'s JSON-Schema
- * via the `definition` "StreamStart".
- */
-export interface StreamStart1 {
-  /**
-   * Its first packet after that step's observed instant; negative only
-   * before the leg's first step.
-   */
-  after_us: number
-  /**
-   * The latest step of its leg observed at or before its first packet,
-   * else the leg's first step.
-   */
-  step: string
 }
 /**
  * Budgets stated once for the whole case.

@@ -12,6 +12,8 @@ use pivot_schema::media::{LegSocket, MediaStream};
 use pivot_schema::placement::Side;
 use pivot_schema::PivotV3;
 
+use super::path::LegPath;
+
 /// The packet time a stream plays at where its shape states none that
 /// reads, in milliseconds (RFC 3551 §4.5.14).
 pub const DEFAULT_PTIME_MS: u16 = 20;
@@ -64,6 +66,8 @@ pub struct LegPlan {
     pub sockets: Vec<LegSocket>,
     /// Whether what the system sends the leg must never leap under one SSRC.
     pub clean_numbering: bool,
+    /// The network between the leg's party and the system.
+    pub path: LegPath,
 }
 
 impl LegPlan {
@@ -93,6 +97,11 @@ pub fn legs(document: &PivotV3) -> Vec<LegPlan> {
             plan.clean_numbering = stated.clean_numbering;
         }
     }
+    for (path, leg) in document.paths.iter().flat_map(|p| p.legs.iter().map(move |leg| (p, leg))) {
+        if let Some(plan) = by_leg.get_mut(leg.as_str()) {
+            plan.path = LegPath::of(path, leg);
+        }
+    }
     for (index, stream) in streams.iter().enumerate() {
         let Some(plan) = by_leg.get_mut(stream.leg.as_str()) else { continue };
         match stream.sender {
@@ -119,6 +128,7 @@ fn empty(leg: &str) -> LegPlan {
         reference: Reference::default(),
         sockets: Vec::new(),
         clean_numbering: false,
+        path: LegPath::default(),
     }
 }
 

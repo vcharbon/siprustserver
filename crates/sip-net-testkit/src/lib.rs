@@ -16,7 +16,8 @@
 //!   - [`report`] — the wire-trace projection of a recording; [`repeat`] — the
 //!     RFC 3261 §17.2 repeat classification; [`RandomLoss`] — the fabric's
 //!     random-loss model; [`holdable`] — which datagrams a random fault
-//!     model may delay in the network; [`Flood`] — an endpoint whose inbound queue an
+//!     model may delay in the network; [`path`] — the network between one party
+//!     and the system: loss, delay, repeats, an address translator; [`Flood`] — an endpoint whose inbound queue an
 //!     overload holds non-empty.
 //!
 //! The crate declares no purity tier (ADR-0051 §1): a production binary that
@@ -32,6 +33,7 @@ pub mod loss;
 pub mod media;
 mod media_view;
 mod paranoid;
+pub mod path;
 pub mod repeat;
 pub mod report;
 pub mod rfc_audit;

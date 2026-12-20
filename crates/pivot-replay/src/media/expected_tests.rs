@@ -15,9 +15,14 @@ const STRAY: &str = "127.0.0.2:40010";
 /// [`runs`], a socket `stray` at [`STRAY`] beside Alice's.
 fn beside(stranger: bool) -> Vec<LegRun> {
     let mut runs = runs(10_000);
-    let (tape, heard_events) = (Tape::default(), Vec::new());
-    let further =
-        SocketRun { name: "stray".into(), stranger, local: addr(STRAY), tape, heard_events };
+    let further = SocketRun {
+        name: "stray".into(),
+        stranger,
+        local: addr(STRAY),
+        tape: Tape::default(),
+        heard_events: Vec::new(),
+        rebound: Vec::new(),
+    };
     runs[0].further = vec![further];
     runs
 }

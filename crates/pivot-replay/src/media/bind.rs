@@ -8,6 +8,7 @@ use std::time::Duration;
 use media_harness::player::{Player, PlayerConfig};
 use sip_net::UdpEndpoint;
 
+use super::path::Crossing;
 use super::plan::LegPlan;
 use super::plane::MediaPlane;
 use super::script::EVENT_PAYLOAD_TYPE;
@@ -20,24 +21,58 @@ const PAIRS_TRIED: u16 = 64;
 /// The shortest report interval (RFC 3550 §6.2).
 const MIN_REPORT_INTERVAL: Duration = Duration::from_secs(5);
 
-/// A player for `plan` on `ip`, at the first pair from `from` that binds,
-/// configured as `configured` says for its RTP address, and that address.
+/// A socket of a party, its player on it.
+pub(super) struct Bound {
+    pub(super) player: Player,
+    pub(super) local: SocketAddr,
+    /// The public addresses its path's rebinds move it to, in order.
+    pub(super) then: Vec<SocketAddr>,
+    /// The first port past every pair it holds.
+    pub(super) next_port: u16,
+}
+
+/// An RTP socket and the RTCP one on the port above.
+type Pair = (Box<dyn UdpEndpoint>, Box<dyn UdpEndpoint>, SocketAddr);
+
+/// A player for `plan` on `ip` before `crossing`, at the first pair from
+/// `from` that binds, configured as `configured` says for its RTP address.
 pub(super) async fn bound(
+    plane: &dyn MediaPlane,
+    plan: &LegPlan,
+    crossing: &Crossing,
+    (ip, from): (IpAddr, u16),
+    configured: impl Fn(SocketAddr) -> PlayerConfig,
+) -> Result<Bound, Failure> {
+    let (rtp, rtcp, local) = pair(plane, plan, ip, from).await?;
+    let mut next_port = local.port().saturating_add(2);
+    let (mut rtp_then, mut rtcp_then, mut then) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..plan.path.further_pairs() {
+        let (rtp, rtcp, at) = pair(plane, plan, ip, next_port).await?;
+        next_port = at.port().saturating_add(2);
+        rtp_then.push(rtp);
+        rtcp_then.push(rtcp);
+        then.push(at);
+    }
+    let seed = u64::from(local.port());
+    let rtp = crossing.before(rtp, rtp_then, seed);
+    let rtcp = crossing.before(rtcp, rtcp_then, seed.saturating_add(1));
+    let player = Player::with_rtcp(rtp, rtcp, configured(local))
+        .map_err(|e| Failure::Environment(format!("leg {}'s player: {e}", plan.leg)))?;
+    Ok(Bound { player, local, then, next_port })
+}
+
+async fn pair(
     plane: &dyn MediaPlane,
     plan: &LegPlan,
     ip: IpAddr,
     from: u16,
-    configured: impl Fn(SocketAddr) -> PlayerConfig,
-) -> Result<(Player, SocketAddr), Failure> {
+) -> Result<Pair, Failure> {
     for pair in 0..PAIRS_TRIED {
         let Some(port) = from.checked_add(pair.saturating_mul(2)) else { break };
         let Some(above) = port.checked_add(1) else { break };
         let Ok(rtp) = plane.media_bind(SocketAddr::new(ip, port)).await else { continue };
         let Ok(rtcp) = plane.media_bind(SocketAddr::new(ip, above)).await else { continue };
-        let local = SocketAddr::new(ip, port);
-        let player = Player::with_rtcp(rtp, rtcp, configured(local))
-            .map_err(|e| Failure::Environment(format!("leg {}'s player: {e}", plan.leg)))?;
-        return Ok((player, local));
+        return Ok((rtp, rtcp, SocketAddr::new(ip, port)));
     }
     Err(Failure::Environment(format!(
         "leg {}: no RTP port pair from {from} binds on {ip} ({PAIRS_TRIED} tried)",

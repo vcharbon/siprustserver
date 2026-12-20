@@ -66,6 +66,7 @@ pub(crate) fn fold(after_ms: i64) -> LegFold {
         reference: Default::default(),
         sockets: Vec::new(),
         clean_numbering: false,
+        path: Default::default(),
     })
 }
 

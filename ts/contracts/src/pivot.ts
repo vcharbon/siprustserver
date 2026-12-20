@@ -19,6 +19,7 @@ import { Call } from "./call.js"
 import { format } from "./canonical.js"
 import { Case } from "./case.js"
 import { CaseMedia } from "./case-media.js"
+import { CasePath } from "./case-path.js"
 import { Deviation } from "./deviation.js"
 import { FlowNode, flowNodeSteps, type Step } from "./flow.js"
 import { Identity } from "./identity.js"
@@ -53,6 +54,8 @@ export const PivotV3 = Schema.Struct({
   postconditions: Schema.optionalKey(Postconditions),
   /** The shape of each RTP stream the capture showed on a leg (§12). Nothing reads it yet. */
   media: Schema.optionalKey(CaseMedia),
+  /** What an authored case puts between its parties' media and the system (§12.3). */
+  paths: Schema.optionalKey(Schema.Array(CasePath)),
   timing: Timing
 })
 export interface PivotV3 extends Schema.Schema.Type<typeof PivotV3> {}

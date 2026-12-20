@@ -2,7 +2,8 @@
 //! by the socket it left from, the source it carried, and, where a stream
 //! goes on in an earlier one's numbering, the packet it began with. Pure.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
 
 use rtp_trace::{MediaRecord, MediaTrace};
 
@@ -12,23 +13,24 @@ use super::fold::Start;
 
 /// The RTP packets `run`'s endpoint sent for each of its starts, in the
 /// starts' order: for a play, the records of its socket and of the source its packets carry
-/// ([`play_sources`]), in send order; a source given to several plays is
+/// ([`play_sources`]), in the order sent; a source given to several plays is
 /// the first's, but from the packet each that goes on in it began with.
 /// None for any other start.
 pub(crate) fn sent_records<'t>(trace: &'t MediaTrace, run: &LegRun) -> Vec<Vec<&'t MediaRecord>> {
     let mut of_start: Vec<Vec<&MediaRecord>> = run.starts.iter().map(|_| Vec::new()).collect();
-    for local in run.bound_at() {
+    for place in run.places() {
+        let addresses: BTreeSet<SocketAddr> = place.addresses().collect();
         let here: Vec<usize> = run
             .starts
             .iter()
             .enumerate()
-            .filter(|(_, start)| run.leaves_from(start.index()) == local)
+            .filter(|(_, start)| run.socket_of(start.index()) == place.name)
             .map(|(nth, _)| nth)
             .collect();
         let sent: Vec<(&MediaRecord, u32)> = trace
             .records()
             .iter()
-            .filter(|r| r.from == local)
+            .filter(|r| addresses.contains(&r.from))
             .filter_map(|record| numbered(record).map(|n| (record, n.0)))
             .collect();
         let starts: Vec<&Start> = here.iter().filter_map(|nth| run.starts.get(*nth)).collect();
@@ -56,7 +58,25 @@ pub(crate) fn sent_records<'t>(trace: &'t MediaTrace, run: &LegRun) -> Vec<Vec<&
             }
         }
     }
-    of_start
+    of_start.into_iter().map(in_sequence).collect()
+}
+
+/// `sent`, one play's packets, in the order their sequence numbers count
+/// (RFC 3550 §A.1) and each once: a path may have sent one twice, or let one
+/// overtake another.
+fn in_sequence(sent: Vec<&MediaRecord>) -> Vec<&MediaRecord> {
+    let mut by_place: BTreeMap<i64, &MediaRecord> = BTreeMap::new();
+    let mut latest: Option<(i64, u16)> = None;
+    for record in sent {
+        let Some(rtp) = record.seen.rtp() else { continue };
+        let place = latest.map_or(0, |(place, seq)| {
+            let ahead = rtp.seq.get().wrapping_sub(seq).cast_signed();
+            place.saturating_add(i64::from(ahead))
+        });
+        latest = latest.max(Some((place, rtp.seq.get())));
+        by_place.entry(place).or_insert(record);
+    }
+    by_place.into_values().collect()
 }
 
 /// The packets of `held`, an earlier play's, that stream `index` of `run`

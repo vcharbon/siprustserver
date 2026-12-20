@@ -5,7 +5,9 @@
 //! and the other hears. Such a system keeps no stranger out and repairs no
 //! numbering: each shape is heard as it was played, and each expectation
 //! that only a system standing in the media path can meet fails here, under
-//! the failure that names it. Each cell is judged by packets and by audio.
+//! the failure that names it. A path (§12.3) stands between a party and the
+//! system, and what it loses the system never owes. Each cell is judged by
+//! packets and by audio.
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +19,8 @@ use serde_json::{json, Value};
 use crate::plain_batch::{fixture, scratch};
 use crate::shape_media::media;
 
-/// The case at `alice-calls-bob-with-media` carrying `media`, alice's offer
+/// The case at `alice-calls-bob-with-media` carrying `media`, and the
+/// `paths` beside it where `media` states them, alice's offer
 /// naming her socket `stated` where one is, the call lasting `call_ms`.
 fn case(run: &str, media: &Value, stated: Option<&str>, call_ms: u64) -> PathBuf {
     let from = fixture("alice-calls-bob-with-media");
@@ -29,6 +32,9 @@ fn case(run: &str, media: &Value, stated: Option<&str>, call_ms: u64) -> PathBuf
     let text = std::fs::read_to_string(from.join("scenario.json")).expect("the case");
     let mut document: Value = serde_json::from_str(&text).expect("the case reads");
     document["media"] = media.clone();
+    if let Some(paths) = document["media"].as_object_mut().and_then(|m| m.remove("paths")) {
+        document["paths"] = paths;
+    }
     for step in document["flow"].as_array_mut().expect("its steps") {
         match step["id"].as_str() {
             Some("s1") if stated.is_some() => step["msg"]["body"]["socket"] = json!(stated),
@@ -218,5 +224,78 @@ fn a_stated_digit_is_sent_and_heard_as_stated() {
         let digits: Vec<Value> =
             heard.unwrap_or_default().iter().map(|e| e["digit"].clone()).collect();
         assert_eq!(digits, [json!(5), json!(11)]);
+    }
+}
+
+/// A second of alice's audio and one of bob's, alice behind `hops`.
+fn behind(hops: &Value) -> Value {
+    json!({
+        "streams": [
+            talk("A", ("s7", 20), 1000, 1, json!({})),
+            talk("B", ("s9", 20), 1000, 2, json!({})),
+        ],
+        "paths": [{ "legs": ["A"], "hops": hops }]
+    })
+}
+
+/// What the path loses, holds back, shuffles or repeats is the path's: every
+/// packet that left it is owed and heard, in either model.
+#[test]
+fn a_path_s_own_losses_are_not_the_system_s() {
+    let outage = json!({
+        "kind": "outage", "start": { "step": "s7", "after_us": 300_000 }, "lasts_us": 400_000
+    });
+    for (hop, sent) in [
+        (json!({ "kind": "loss", "percent": 30, "burst": 3 }), 25..45),
+        (outage, 30..31),
+        (json!({ "kind": "delay", "by_us": 30_000, "jitter_us": 50_000 }), 50..51),
+        (json!({ "kind": "duplicate", "percent": 50 }), 50..51),
+    ] {
+        for (failures, media) in both("path", &behind(&json!([hop])), None, 1300) {
+            assert_eq!(tags(&failures), [""; 0], "{hop}: {failures:#?}");
+            let counts = counts(&media);
+            assert!(sent.contains(&counts[0].0), "{hop}: {counts:?}");
+            assert_eq!(counts[1], (50, 50), "what the system sends crosses no hop");
+        }
+    }
+}
+
+/// Behind a translator alice states an address of her own network. A system
+/// that sends to what a description states, and never to where the media
+/// came from, reaches no one there; she is still heard.
+#[test]
+fn a_party_behind_a_translator_is_not_reached_at_the_address_it_states() {
+    let nat = json!([{ "kind": "nat", "private": { "A": "10.0.0.10" }, "filtered": true }]);
+    for (failures, media) in both("nat", &behind(&nat), None, 1300) {
+        assert_eq!(tags(&failures), ["media-lost"], "{failures:#?}");
+        assert_eq!(failures[0]["from_leg"], json!("B"));
+        assert_eq!(counts(&media), [(50, 50), (50, 0)]);
+    }
+}
+
+/// Two phones behind one router state two private addresses and leave from
+/// one public one; a rebind moves what each sends to a new port of it, and
+/// both are heard across it.
+#[test]
+fn two_parties_behind_one_translator_leave_from_one_address_and_move_with_it() {
+    let nat = json!([{
+        "kind": "nat", "private": { "A": "10.0.0.10", "B": "10.0.0.11" },
+        "rebinds": [{ "step": "s7", "after_us": 500_000 }]
+    }]);
+    let mut cell = behind(&nat);
+    cell["paths"][0]["legs"] = json!(["A", "B"]);
+    for stream in cell["streams"].as_array_mut().expect("streams") {
+        stream["play"] = json!({ "expect": { "heard": "any" } });
+    }
+    for (failures, media) in both("two-behind", &cell, None, 1300) {
+        assert_eq!(tags(&failures), [""; 0], "{failures:#?}");
+        assert_eq!(counts(&media)[0].0, 50, "one stream before and after the rebind");
+        let legs = media["figures"]["legs"].as_array().expect("its legs").clone();
+        let ips: Vec<String> = legs
+            .iter()
+            .map(|leg| leg["local"].as_str().expect("its address"))
+            .map(|local| local.rsplit_once(':').expect("a port").0.to_string())
+            .collect();
+        assert_eq!(ips, ["192.0.2.61", "192.0.2.61"]);
     }
 }

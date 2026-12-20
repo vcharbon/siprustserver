@@ -19,6 +19,7 @@
 //!   longest run lost and the payload types sent; `events`: the telephone
 //!   events each stream sent and each leg heard; pure.
 //! - `expected`: what an authored case expects of them; pure.
+//! - `path`: the network between a party and the system, around its sockets.
 //! - `report`: the media rules over the trace, `media.json` in the bundle,
 //!   and the cell's media lines; `said` puts its figures in words, and
 //!   `summary` sums them up on the deciding line.
@@ -47,6 +48,7 @@ pub mod fold;
 pub mod keep;
 mod listening;
 mod outcome;
+pub mod path;
 pub mod plan;
 pub mod plane;
 pub mod report;
