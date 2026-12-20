@@ -26,7 +26,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rfc_rules::rules::correlation::EARLY_DIALOG_WINDOW_US;
-use sip_message::header;
 use sip_message::{SipRequest, SipResponse};
 
 use super::dialog_end::{DialogEnd, Ending};
@@ -40,6 +39,9 @@ mod explained;
 mod held;
 mod mortal;
 mod stamps;
+mod subscriptions;
+
+use subscriptions::{notify_terminates, opens_subscription};
 
 use stamps::Stamps;
 pub(super) use stamps::{StampedBye, StampedEnd, StampedFinal};
@@ -135,6 +137,9 @@ struct Dialog {
     /// §2.4.4, or a SUBSCRIBE) not yet terminated: a BYE ends the invite
     /// usage only, and their NOTIFYs stay legal (RFC 5057 §5.2).
     subscriptions: u32,
+    /// The `(CSeq, top-Via branch)` of every NOTIFY received on it while it
+    /// carried none of those subscriptions.
+    unsubscribed: BTreeSet<(u32, String)>,
     /// The `(CSeq, method, top-Via branch)` of every request received on it:
     /// a repeat of one is a retransmission of its transaction, judged once.
     received: BTreeSet<(u32, String, String)>,
@@ -211,25 +216,6 @@ pub struct DialogTable {
     /// load call; with none, or where it cannot tell, the UA's send order
     /// (`Dialog::sent_live`) tells.
     ahead_of_final: Option<AheadOfFinal>,
-}
-
-/// Whether a REFER or SUBSCRIBE opens a subscription: a REFER stating
-/// `Refer-Sub: false` asks for none (RFC 4488 §4).
-fn opens_subscription(request: &SipRequest) -> bool {
-    request.method().as_str() != "REFER"
-        || !request
-            .header::<header::ReferSub>()
-            .and_then(Result::ok)
-            .is_some_and(|refer_sub| refer_sub.is("false"))
-}
-
-/// Whether a NOTIFY ends its subscription (`Subscription-State: terminated`,
-/// RFC 6665 §4.1.3).
-fn notify_terminates(request: &SipRequest) -> bool {
-    request
-        .header::<header::SubscriptionState>()
-        .and_then(Result::ok)
-        .is_some_and(|state| state.is("terminated"))
 }
 
 fn tag_of(tag: Option<&str>) -> Option<String> {
@@ -520,6 +506,7 @@ impl DialogTable {
             end: matches!(state, DialogState::EndedByFinal(_)).then_some(final_end),
             stamps: None,
             subscriptions: 0,
+            unsubscribed: BTreeSet::new(),
             received: BTreeSet::new(),
             answered: BTreeSet::new(),
             sent_live: BTreeSet::new(),
@@ -681,6 +668,9 @@ impl DialogTable {
         }
         if subscribed && notify_terminates(request) {
             dialog.subscriptions -= 1;
+        }
+        if method == "NOTIFY" && !subscribed {
+            dialog.unsubscribed.insert((cseq, top_via_branch(request).unwrap_or_default()));
         }
         let crossing = match state {
             // A NOTIFY of a subscription the UA opened outlives the BYE that

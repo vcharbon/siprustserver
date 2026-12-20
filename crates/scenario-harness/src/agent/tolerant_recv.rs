@@ -1,5 +1,6 @@
-//! Method-filtered receive policies on [`Agent`]: *tolerate* (answer 200 OK
-//! and keep waiting), *absorb* (drop silently and keep waiting), the ACK of
+//! Method-filtered receive policies on [`Agent`]: *tolerate* (answer 200 OK,
+//! or 481 to a NOTIFY naming no subscription the UA holds, and keep
+//! waiting), *absorb* (drop silently and keep waiting), the ACK of
 //! one CSeq past the ACKs of others, and the two
 //! bounded drain windows — the strict transfer-lane
 //! [`drain_expecting`](Agent::drain_expecting) and the failed-call
@@ -99,7 +100,8 @@ impl Agent {
     /// SUCCESSFUL multi-leg call (e.g. the SUT's relayed BYE toward a callee
     /// leg landing just after the scenario's own drain closed): for up to
     /// `window`, answer each request whose method is in `answer_200` with a
-    /// proper `200 OK` (through [`ServerTxn`], so the response is the same
+    /// proper `200 OK`, or a 481 to a NOTIFY naming no subscription it holds
+    /// ([`Agent::absorbing_answer`]) (through [`ServerTxn`], so the response is the same
     /// compliant one a live UA sends), absorb ACKs (claiming any §17.1.1.3
     /// obligation), and **panic on anything else** — this UA is still a live
     /// dialog member, so unexpected traffic is a test failure, never something
@@ -137,8 +139,9 @@ impl Agent {
                 continue;
             }
             if answer_200.iter().any(|m| r.method() == *m) {
+                let (status, reason) = self.absorbing_answer(&r);
                 let mut txn = ServerTxn::from_request(self.clone(), r);
-                txn.respond(200, "OK").send().await;
+                txn.respond(status, reason).send().await;
                 answered += 1;
                 continue;
             }
@@ -260,7 +263,8 @@ impl Agent {
                 let is_offer_reinvite =
                     matches!(txn.request.method().as_str(), "INVITE" | "UPDATE")
                         && !txn.request.body().is_empty();
-                let respond = txn.respond(200, "OK");
+                let (status, reason) = self.absorbing_answer(&txn.request);
+                let respond = txn.respond(status, reason);
                 if is_offer_reinvite {
                     respond.with_sdp(crate::callflow::ANSWER_SDP).try_send().await?;
                 } else {

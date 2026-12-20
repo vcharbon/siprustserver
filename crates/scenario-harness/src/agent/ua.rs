@@ -193,6 +193,17 @@ impl Agent {
         self.dialogs.mortal(request)
     }
 
+    /// The final this UA answers an in-dialog request it absorbs with: a 481
+    /// to a NOTIFY naming no subscription it holds (RFC 6665 §4.1.3), a 200
+    /// to anything else.
+    pub fn absorbing_answer(&self, request: &SipRequest) -> (u16, &'static str) {
+        if self.dialogs.notify_unsubscribed(request) {
+            (481, "Subscription Does Not Exist")
+        } else {
+            (200, "OK")
+        }
+    }
+
     /// The verdict this UA's dialog table passed on `request` when it was
     /// sighted (RFC 3261 §12.2.2), whoever answers for it.
     pub fn dialog_verdict(&self, request: &SipRequest) -> Option<DialogVerdict> {

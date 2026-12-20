@@ -48,6 +48,7 @@ impl HeldBytes for Dialog {
             end: _,
             stamps,
             subscriptions: _,
+            unsubscribed,
             received,
             answered,
             sent_live,
@@ -55,6 +56,7 @@ impl HeldBytes for Dialog {
         } = self;
         invite.held_bytes()
             + stamps.held_bytes()
+            + unsubscribed.held_bytes()
             + received.held_bytes()
             + answered.held_bytes()
             + sent_live.held_bytes()

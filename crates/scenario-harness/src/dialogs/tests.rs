@@ -408,6 +408,37 @@ fn a_referrers_notifies_outlive_its_bye() {
     );
 }
 
+/// RFC 6665 §4.1.3: a NOTIFY the UA took while it held no subscription on
+/// its dialog names none, and its answer is a 481. The NOTIFY that terminates
+/// the subscription still named it; one after it, or before any REFER,
+/// names none.
+#[test]
+fn a_notify_naming_no_subscription_held_is_marked_unsubscribed() {
+    let mut t = ringing_uas(BackwardsCseq::Verdict);
+    t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
+    let stray = notify(2, "active;expires=60");
+    t.judge_received(&stray, 0, PEER);
+    assert!(t.notify_unsubscribed(&stray), "no REFER sent yet");
+    let SipMessage::Request(refer) = parse(format!(
+        "REFER sip:a@host SIP/2.0\r\nContact: <sip:fixture@192.0.2.99>\r\nVia: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-r1\r\n\
+         From: <sip:b@host>;tag=B1\r\nTo: <sip:a@host>;tag=A1\r\nCall-ID: {CALL}\r\n\
+         CSeq: 1 REFER\r\nRefer-To: <sip:c@host>\r\nMax-Forwards: 70\r\nContent-Length: 0\r\n\r\n"
+    )) else {
+        unreachable!()
+    };
+    t.note_sent_request(&refer);
+    let held = notify(3, "active;expires=60");
+    t.judge_received(&held, 0, PEER);
+    assert!(!t.notify_unsubscribed(&held), "the REFER's subscription stands");
+    let ending = notify(4, "terminated;reason=noresource");
+    t.judge_received(&ending, 0, PEER);
+    assert!(!t.notify_unsubscribed(&ending), "it names the subscription it ends");
+    let late = notify(5, "active;expires=60");
+    t.judge_received(&late, 0, PEER);
+    assert!(t.notify_unsubscribed(&late), "the subscription ended");
+    assert!(!t.notify_unsubscribed(&request("INFO", 6, "A1", Some("B1"))), "not a NOTIFY");
+}
+
 /// A UAC (local tag `A1`) whose INVITE (CSeq 1) rang on fork `B1`.
 fn ringing_uac() -> DialogTable {
     let mut t = DialogTable::new(BackwardsCseq::Verdict);

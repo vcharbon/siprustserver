@@ -196,6 +196,12 @@ impl DialogJudge {
         self.inner.lock().unwrap().table.mortal(request)
     }
 
+    /// Whether the received NOTIFY `request` named no subscription this UA
+    /// held when it arrived (RFC 6665 §4.1.3).
+    pub fn notify_unsubscribed(&self, request: &SipRequest) -> bool {
+        self.inner.lock().unwrap().table.notify_unsubscribed(request)
+    }
+
     /// Whether the judge is fed at all.
     pub fn is_on(&self) -> bool {
         self.inner.lock().unwrap().judging != DialogJudging::Off

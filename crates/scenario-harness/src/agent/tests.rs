@@ -188,13 +188,33 @@ mod auth_seam {
             ),
         }
 
+        // The server REFERs alice, who accepts: its implicit subscription is
+        // the one her NOTIFY names (RFC 3515 §2.4.4).
+        let mut refer = uas
+            .dialog()
+            .send_request(InDialogMethod::Refer)
+            .with_header("Refer-To", "<sip:carol@example.com>")
+            .try_send()
+            .await
+            .unwrap();
+        alice
+            .try_receive("REFER")
+            .await
+            .unwrap()
+            .respond(202, "Accepted")
+            .try_send()
+            .await
+            .unwrap();
+        refer.try_expect(202).await.unwrap();
+
         // NOTIFY(s) then the BYE — the nondeterministic-count release pattern
         // (the ct_refer shape). The primitive 200s the NOTIFY, returns on the
         // BYE, and hands the absorbed NOTIFY back for assertion.
         let mut notify = dialog
             .send_request(InDialogMethod::Notify)
-            .with_header("Event", "dialog")
+            .with_header("Event", "refer")
             .with_header("Subscription-State", "active;expires=60")
+            .with_body("message/sipfrag;version=2.0", b"SIP/2.0 100 Trying\r\n".to_vec())
             .try_send()
             .await
             .unwrap();
@@ -211,6 +231,75 @@ mod auth_seam {
 
         // Alice's side settles: the primitive's 200 (NOTIFY) and her BYE 200.
         notify.try_expect(200).await.unwrap();
+        bye.try_expect(200).await.unwrap();
+        let _ = h.finish().await;
+    }
+
+    /// RFC 6665 §4.1.3: an absorbed NOTIFY naming no subscription the UA
+    /// holds draws a 481, while one naming the subscription its REFER opened
+    /// draws a 200, up to the NOTIFY that terminates it.
+    #[tokio::test(start_paused = true)]
+    async fn an_absorbed_notify_naming_no_subscription_held_draws_a_481() {
+        let h = Harness::new("absorbed-notify-unsubscribed");
+        let alice = h.agent("alice", "127.0.0.1:5060").await;
+        let server = h.agent("server", "127.0.0.1:5070").await;
+        let mut call = alice.invite(&server).with_sdp(OFFER).send().await;
+        let mut uas = server.try_receive("INVITE").await.unwrap();
+        uas.respond(200, "OK").with_sdp(OFFER).try_send().await.unwrap();
+        call.try_expect(200).await.unwrap();
+        let mut dialog = call.ack().await;
+        server.try_receive("ACK").await.unwrap();
+
+        let mut stray = dialog
+            .send_request(InDialogMethod::Notify)
+            .with_header("Event", "dialog")
+            .with_header("Subscription-State", "active;expires=60")
+            .try_send()
+            .await
+            .unwrap();
+        assert_eq!(server.drain_expecting(std::time::Duration::from_secs(1), &["NOTIFY"]).await, 1);
+        stray.try_expect(481).await.unwrap();
+
+        let mut refer = uas
+            .dialog()
+            .send_request(InDialogMethod::Refer)
+            .with_header("Refer-To", "<sip:carol@example.com>")
+            .try_send()
+            .await
+            .unwrap();
+        alice
+            .try_receive("REFER")
+            .await
+            .unwrap()
+            .respond(202, "Accepted")
+            .try_send()
+            .await
+            .unwrap();
+        refer.try_expect(202).await.unwrap();
+
+        let mut notifies = Vec::new();
+        for (state, frag) in [
+            ("active;expires=60", "SIP/2.0 100 Trying\r\n"),
+            ("terminated;reason=noresource", "SIP/2.0 200 OK\r\n"),
+        ] {
+            let notify = dialog
+                .send_request(InDialogMethod::Notify)
+                .with_header("Event", "refer")
+                .with_header("Subscription-State", state)
+                .with_body("message/sipfrag;version=2.0", frag.as_bytes().to_vec())
+                .try_send()
+                .await
+                .unwrap();
+            notifies.push(notify);
+        }
+        let mut bye = dialog.bye().await;
+        let (mut bye_txn, absorbed) =
+            server.try_receive_tolerating_blocking("BYE", &["NOTIFY"]).await.unwrap();
+        assert_eq!(absorbed.len(), 2);
+        bye_txn.respond(200, "OK").try_send().await.unwrap();
+        for notify in &mut notifies {
+            notify.try_expect(200).await.unwrap();
+        }
         bye.try_expect(200).await.unwrap();
         let _ = h.finish().await;
     }

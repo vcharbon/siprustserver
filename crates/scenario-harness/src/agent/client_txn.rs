@@ -201,8 +201,8 @@ pub(super) async fn try_expect_response(
 /// wait for the response of transaction `awaited` with status `status`. It
 /// steps over a `100 Trying` (§8.1.3.2) and a repeated provisional of another
 /// status (§13.2.2.1), sorts responses to other transactions with
-/// [`step_over_or_set_aside`] (§17.1.3), and 200-OKs a request whose method is
-/// in `tolerate`. A non-2xx final it reads to an awaited INVITE is ACKed
+/// [`step_over_or_set_aside`] (§17.1.3), and answers a request whose method
+/// is in `tolerate` ([`Agent::absorbing_answer`]). A non-2xx final it reads to an awaited INVITE is ACKed
 /// (§17.1.1.3), matching or not.
 pub(super) async fn try_expect_response_tolerating(
     agent: &Agent,
@@ -271,8 +271,9 @@ async fn read_awaited(
                 return Ok(r);
             }
             SipMessage::Request(r) if tolerate.iter().any(|t| r.method() == *t) => {
+                let (status, reason) = agent.absorbing_answer(&r);
                 let mut txn = ServerTxn::from_request(agent.clone(), r);
-                txn.respond(200, "OK").try_send().await?;
+                txn.respond(status, reason).try_send().await?;
                 continue;
             }
             SipMessage::Request(r) => {

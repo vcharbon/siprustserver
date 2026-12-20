@@ -429,7 +429,8 @@ pub(super) async fn react_in_dialog_request(
         }
         "NOTIFY" | "OPTIONS" | "INFO" | "MESSAGE" => {
             let mark = super::probe::mark_of_request(uas.request());
-            let mut ok = uas.respond(200, "OK");
+            let (status, reason) = st.agent.absorbing_answer(uas.request());
+            let mut ok = uas.respond(status, reason);
             if let Some(mark) = mark {
                 ok = ok.with_header(super::probe::PROBE_HEADER, &mark);
             }
