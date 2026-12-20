@@ -9,7 +9,7 @@ use crate::verdict::{
 };
 use crate::wire::{Kind, Msg, Observation, WireView};
 
-use super::super::super::Obligation;
+use super::super::super::{Obligation, T1_64_US};
 use super::*;
 
 const ALICE: &str = "127.0.0.1:5060";
@@ -340,6 +340,34 @@ fn a_refer_relayed_onward_charges_the_far_party_that_never_notified() {
     );
 }
 
+/// Bob passed Alice's REFER on to Far, and Far's first NOTIFY reached him only
+/// after Bob's own 64·T1 had run out: Far is charged, and Bob, relaying it as
+/// it arrived, is undecided; Bob not relaying it is charged.
+#[test]
+fn a_late_far_notify_relayed_on_arrival_leaves_the_relay_undecided() {
+    let mut v = View::default();
+    v.call(BOB, "c1");
+    v.call(FAR, "c2");
+    let refer = v.request("REFER", &caller(ALICE, BOB, "c1", Some(CALLEE)), 2, "");
+    let onward = v.request("REFER", &caller(BOB, FAR, "c2", Some(CALLEE)), 2, "");
+    let far_ok = v.answer(onward, 202, CALLEE, "");
+    let ok = v.answer(refer, 202, CALLEE, "");
+    let far = v.request("NOTIFY", &callee(FAR, BOB, "c2"), 1, &refer_rows(PENDING, None));
+    v.msgs[far].at_us = v.msgs[ok].at_us + T1_64_US + 1_000_000;
+    let unrelayed = v.judged(&ReferImmediateNotify);
+    v.request("NOTIFY", &callee(BOB, ALICE, "c1"), 1, &refer_rows(PENDING, None));
+    let judged = v.judged(&ReferImmediateNotify);
+    assert!(
+        matches!(&judged[..], [(far, a, Decision::Violated(_)), (bob, b, Decision::Undecidable(_))]
+            if far == FAR && *a == far_ok && bob == BOB && *b == ok),
+        "{judged:?}"
+    );
+    assert!(
+        matches!(&unrelayed[..], [_, (bob, _, Decision::Violated(_))] if bob == BOB),
+        "the late far NOTIFY was Bob's to pass on: {unrelayed:?}"
+    );
+}
+
 // ── no-notify-after-terminated ──────────────────────────────────────────
 
 #[test]
@@ -580,6 +608,36 @@ fn a_stray_notify_relayed_onward_charges_the_far_answer() {
     let rows = "Event: dialog\r\nSubscription-State: active;expires=60\r\n";
     let taken = v.request("NOTIFY", &caller(ALICE, BOB, "c1", Some(CALLEE)), 2, rows);
     let onward = v.request("NOTIFY", &caller(BOB, FAR, "c2", Some(CALLEE)), 2, rows);
+    v.answer(onward, 200, CALLEE, "");
+    v.answer(taken, 200, CALLEE, "");
+    let judged = v.judged(&NotifyWithoutSubscription481);
+    assert!(
+        matches!(&judged[..], [(bob, _, Decision::Undecidable(_)), (far, _, Decision::Violated(_))]
+            if bob == BOB && far == FAR),
+        "{judged:?}"
+    );
+}
+
+/// The same relay of a stray `refer` NOTIFY, whose `id` Bob restates as the
+/// CSeq of a REFER on his own dialog with Far (RFC 3515 §2.4.6): it is still
+/// the NOTIFY he took, so Bob's occasion is undecided and Far's 200 is judged.
+#[test]
+fn a_stray_notify_relayed_under_another_id_charges_the_far_answer() {
+    let mut v = View::default();
+    v.call(BOB, "c1");
+    v.call(FAR, "c2");
+    let taken = v.request(
+        "NOTIFY",
+        &caller(ALICE, BOB, "c1", Some(CALLEE)),
+        2,
+        &refer_rows(TERMINATED, Some(2)),
+    );
+    let onward = v.request(
+        "NOTIFY",
+        &caller(BOB, FAR, "c2", Some(CALLEE)),
+        2,
+        &refer_rows(TERMINATED, Some(7)),
+    );
     v.answer(onward, 200, CALLEE, "");
     v.answer(taken, 200, CALLEE, "");
     let judged = v.judged(&NotifyWithoutSubscription481);
