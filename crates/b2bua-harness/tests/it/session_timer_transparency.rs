@@ -171,6 +171,7 @@ async fn a_refused_interval_reaches_the_caller_with_the_callee_floor() {
         .await;
     let mut uas = s.bob.receive("INVITE").await;
     assert_eq!(request_values(uas.request(), "Session-Expires"), ["120"]);
+    assert!(request_values(uas.request(), "Min-SE").is_empty(), "an interval above 90 gains none");
     uas.respond(422, "Session Interval Too Small").with_header("Min-SE", "1800").await;
     s.bob.receive("ACK").await;
     let refused = call.expect(422).await;

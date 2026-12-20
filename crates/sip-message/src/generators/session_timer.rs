@@ -201,10 +201,17 @@ mod tests {
             "a Min-SE under 90 states 90; an interval above the floor stays"
         );
 
-        let mut untouched = vec![hdr("Session-Expires", "1800;refresher=uas"), hdr("Min-SE", "90")];
-        let before = pairs(&untouched);
-        raise_to_interval_floor(&mut untouched);
-        assert_eq!(pairs(&untouched), before);
+        for rows in [
+            vec![hdr("Session-Expires", "1800;refresher=uas"), hdr("Min-SE", "90")],
+            vec![hdr("Session-Expires", "1800")],
+            vec![hdr("Supported", "timer")],
+            vec![],
+        ] {
+            let mut untouched = rows;
+            let before = pairs(&untouched);
+            raise_to_interval_floor(&mut untouched);
+            assert_eq!(pairs(&untouched), before, "at or above the floor, or no interval");
+        }
     }
 
     /// The interval and floor go, `Require` keeps every other tag, and lines
