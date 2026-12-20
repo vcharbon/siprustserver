@@ -1,7 +1,7 @@
 //! The PRACK this stack owes a callee of the south home (RFC 3262 §4): the
 //! caller of the north home never PRACKs the reliable provisional relayed to
-//! her, the callee rejects the INVITE, and the stack PRACKs his provisional
-//! itself, from the dialled leg's home, its answer to the provisional's offer
+//! her and CANCELs, and the stack PRACKs his provisional itself before its
+//! CANCEL, from the dialled leg's home, its answer to the provisional's offer
 //! (RFC 3262 §5) stating that home's address.
 
 use b2bua_harness::{stated, HomeRoutes};
@@ -22,7 +22,7 @@ async fn the_stacks_own_prack_leaves_from_the_dialled_legs_home_and_answers_on_i
         HomeRoutes::new(NORTH).route(NORTH, p.bob, SOUTH)
     })
     .await;
-    let why = "alice never PRACKs the provisional shown to her before the final: the PRACK \
+    let why = "alice CANCELs instead of PRACKing the provisional shown to her: the PRACK \
                this stack owes the callee in her place is the subject";
     run.h.waive(WaiverScope::rule("unacked-reliable-provisional", why).on_party("alice"));
     let (alice, bob) = (&run.alice, &run.bob);
@@ -37,8 +37,9 @@ async fn the_stacks_own_prack_leaves_from_the_dialled_legs_home_and_answers_on_i
         .await;
     call.expect(183).await;
 
-    uas.respond(486, "Busy Here").await;
-    bob.receive("ACK").await;
+    let mut cxl = call.cancel().await;
+    cxl.expect(200).await;
+    call.expect(487).await;
     let mut prack = bob.receive("PRACK").await;
     let request = prack.request().clone();
     assert_eq!(via_at(request.top_via()), HOME_SOUTH, "the stack's PRACK's Via");
@@ -52,6 +53,8 @@ async fn the_stacks_own_prack_leaves_from_the_dialled_legs_home_and_answers_on_i
     assert!(body.lines().any(|l| l.starts_with("m=audio 0 ")), "every stream rejected: {body}");
     assert_eq!(connections(request.body()), vec![ip_of(HOME_SOUTH)], "the answer's c=: {body}");
     prack.respond(200, "OK").await;
-    call.expect(486).await;
+    bob.receive("CANCEL").await.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    bob.receive("ACK").await;
     run.finish().await;
 }

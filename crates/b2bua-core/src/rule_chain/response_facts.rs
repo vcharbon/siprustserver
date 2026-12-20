@@ -17,9 +17,10 @@ use crate::rules::ActionExecutor;
 /// marks the callee rang; the first arms the leg's ring deadline
 /// (`ring_deadline`). A non-2xx INVITE final ends the transaction it answers (RFC 3261 §17.1.1.3,
 /// hop-ACKed below the TU), so the record stops naming that round as in
-/// flight; a final to the INVITE that dialled the leg ends every early dialog
-/// it created (§12.1), the PRACKs its responders are owed leaving first (RFC
-/// 3262 §4).
+/// flight. A final to the INVITE that dialled the leg ends every early dialog
+/// it created (§12.3, §13.2.2.3): the PRACKs its responders are owed are
+/// waived, never sent. A re-INVITE's final ends no dialog (§14.1): the PRACKs
+/// owed on it leave first (RFC 3262 §4).
 pub(super) fn record(
     exec: &mut ActionExecutor,
     call: &mut Call,
@@ -45,12 +46,10 @@ pub(super) fn record(
         return;
     }
     let cseq = i64::from(resp.cseq().seq());
-    exec.settle_owed_pracks(
-        call,
-        fx,
-        Owed::Invite { leg, cseq },
-        Settle::AtFinal { confirmed: None },
-    );
+    let dialling =
+        call::helpers::find_leg(call, leg).is_some_and(|l| l.dialled_cseq() == Some(cseq));
+    let why = if dialling { Settle::Rejected } else { Settle::AtFinal { confirmed: None } };
+    exec.settle_owed_pracks(call, fx, Owed::Invite { leg, cseq }, why);
     if let Some(branch) = resp.top_via().branch() {
         call::helpers::close_rejected_invite_round(call, leg, branch);
     }

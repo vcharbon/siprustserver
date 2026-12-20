@@ -395,7 +395,6 @@ async fn a_late_pracks_copy_draws_its_200_again_from_its_transaction() {
     let ringing = call.expect(180).await;
     uas.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
-    bob.receive("PRACK").await.respond(200, "OK").await;
     call.expect(486).await;
     h.advance(Duration::from_millis(70)).await;
 

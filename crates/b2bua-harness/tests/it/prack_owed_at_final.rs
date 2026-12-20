@@ -1,9 +1,10 @@
-//! **RFC 3262 §4 — the callee's final finds every relayed reliable provisional
+//! **RFC 3262 §4 — the callee's 2xx finds every relayed reliable provisional
 //! of that INVITE acknowledged.** The caller the provisionals were shown to may
-//! never PRACK them; the final then ends her chance to, so this stack, the
+//! never PRACK them; the 2xx then ends her chance to, so this stack, the
 //! callee leg's UAC and the only party that took them, PRACKs each one still
-//! unacknowledged on its own early dialog as the final arrives — a 2xx or a
-//! rejection alike — and then handles the final as usual.
+//! unacknowledged on its own early dialog as the 2xx arrives, and then handles
+//! it as usual. A rejection instead ends those early dialogs (RFC 3261
+//! §13.2.2.3): no PRACK rides them after it.
 //!
 //! **RFC 3262 §3 — a late PRACK naming a provisional this stack showed is
 //! answered 2xx here.** A caller's PRACK reaching this stack after the INVITE's
@@ -167,49 +168,10 @@ async fn a_caller_prack_after_the_stacks_own_is_answered_here() {
     );
 }
 
-/// The callee rejects the INVITE over a reliable ring the caller never
-/// PRACKed: the stack PRACKs the ring as the rejection arrives and relays the
-/// rejection as usual.
-#[tokio::test(start_paused = true)]
-async fn a_rejection_over_an_unpracked_ring_is_pracked_by_the_stack() {
-    let h = Harness::with_transit_delay("b2bua-prack-owed-at-final-reject", 0);
-    caller_withholds_prack(&h);
-    let alice = h.agent("alice", "127.0.0.1:7407").await;
-    let bob = h.agent("bob", "127.0.0.1:7408").await;
-    let b2bua =
-        B2buaSut::route_all_to("127.0.0.1", 7408).start(&h, "b2bua", "127.0.0.1:7409").await;
-
-    let mut call = alice
-        .invite(&bob)
-        .with_sdp(OFFER)
-        .with_header("Supported", "100rel")
-        .through(b2bua.addr)
-        .send()
-        .await;
-    let mut uas = bob.receive("INVITE").await;
-    let invite_cseq = uas.request().cseq().seq();
-    reliable_180(&mut uas).await;
-    call.expect(180).await;
-
-    uas.respond(486, "Busy Here").await;
-    bob.receive("ACK").await;
-    let mut prack = bob.receive("PRACK").await;
-    assert_eq!(
-        stated(prack.request(), "RAck").as_deref(),
-        Some(format!("{BOB_RSEQ} {invite_cseq} INVITE").as_str()),
-    );
-    prack.respond(200, "OK").await;
-    call.expect(486).await;
-
-    h.advance(Duration::from_secs(1)).await;
-    settle_until(|| b2bua.is_reaped()).await;
-    b2bua.assert_fully_reaped();
-    let _report = h.finish().await;
-}
-
 /// The caller's PRACK reaches this stack after it relayed the callee's
 /// rejection: it names a provisional this stack showed her, so it draws 200
-/// here, and the callee — PRACKed once already — receives nothing more.
+/// here, and the callee, whose early dialog the rejection ended, receives
+/// no PRACK.
 #[tokio::test(start_paused = true)]
 async fn a_late_caller_prack_after_the_rejection_is_answered_here() {
     let h = Harness::with_transit_delay("b2bua-prack-owed-at-final-reject-late", 0);
@@ -232,7 +194,6 @@ async fn a_late_caller_prack_after_the_rejection_is_answered_here() {
 
     uas.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
-    bob.receive("PRACK").await.respond(200, "OK").await;
     call.expect(486).await;
     h.advance(Duration::from_millis(70)).await;
     let mut late = call.try_prack(&ringing).await.expect("alice PRACKs the reliable 180");
@@ -248,10 +209,9 @@ async fn a_late_caller_prack_after_the_rejection_is_answered_here() {
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
     let report = h.finish().await;
-    assert_eq!(
-        pracks_to(&report.entries(), b2bua.addr, bob_addr).len(),
-        1,
-        "one PRACK per RSeq toward the callee"
+    assert!(
+        pracks_to(&report.entries(), b2bua.addr, bob_addr).is_empty(),
+        "no PRACK toward the callee after his rejection"
     );
 }
 
@@ -320,10 +280,10 @@ async fn each_forks_unpracked_ring_is_pracked_on_its_own_dialog_at_the_2xx() {
 }
 
 /// The first callee rings reliably, the caller does not PRACK, and the callee
-/// fails: the stack PRACKs the ring as the failure arrives, then reroutes; the
-/// second callee answers.
+/// fails: the failure ended the ring's early dialog, so the stack reroutes
+/// with no PRACK toward the first callee; the second callee answers.
 #[tokio::test(start_paused = true)]
-async fn a_failure_that_reroutes_is_pracked_before_the_reroute() {
+async fn a_failure_that_reroutes_draws_no_prack_before_the_reroute() {
     let h = Harness::with_transit_delay("b2bua-prack-owed-at-final-reroute", 0);
     caller_withholds_prack(&h);
     let alice = h.agent("alice", "127.0.0.1:7416").await;
@@ -349,20 +309,13 @@ async fn a_failure_that_reroutes_is_pracked_before_the_reroute() {
         .send()
         .await;
     let mut uas1 = bob1.receive("INVITE").await;
-    let invite_cseq = uas1.request().cseq().seq();
     reliable_180(&mut uas1).await;
     call.expect(180).await;
 
     uas1.respond(503, "Service Unavailable").await;
     bob1.receive("ACK").await;
-    let mut prack = bob1.receive("PRACK").await;
-    assert_eq!(
-        stated(prack.request(), "RAck").as_deref(),
-        Some(format!("{BOB_RSEQ} {invite_cseq} INVITE").as_str()),
-    );
-    prack.respond(200, "OK").await;
-
     let mut uas2 = bob2.receive("INVITE").await;
+    assert_eq!(bob1.drain_tu().await, 0, "no PRACK into the early dialog the 503 ended");
     uas2.respond(200, "OK").with_sdp(ANSWER).await;
     call.expect(200).await;
     let mut dialog = call.ack().await;
@@ -524,11 +477,11 @@ fn reliable_183_offer(uas: &mut ServerTxn) -> scenario_harness::Respond<'_> {
 }
 
 /// A delayed-offer INVITE: the callee's reliable 183 carries the offer, the
-/// caller never PRACKs it, and the callee rejects the INVITE. The PRACK the
-/// stack owes answers that offer (RFC 3262 §5), rejecting every stream
-/// (RFC 3264 §6) — the call it belonged to failed.
+/// caller never PRACKs it, and 50 ms later the callee rejects the INVITE. The
+/// rejection ended the early dialog with the offer in it: no PRACK, and so no
+/// answer, rides it, and the call ends clean.
 #[tokio::test(start_paused = true)]
-async fn a_rejected_delayed_offer_is_answered_rejecting_in_the_stacks_prack() {
+async fn a_rejected_delayed_offer_draws_no_prack() {
     let h = Harness::with_transit_delay("b2bua-prack-owed-at-final-delayed-reject", 0);
     caller_withholds_prack(&h);
     let alice = h.agent("alice", "127.0.0.1:7429").await;
@@ -542,19 +495,14 @@ async fn a_rejected_delayed_offer_is_answered_rejecting_in_the_stacks_prack() {
     assert!(uas.request().sdp().is_none(), "a delayed offer: the INVITE carries none");
     reliable_183_offer(&mut uas).await;
     call.expect(183).await;
+    h.advance(Duration::from_millis(50)).await;
 
     uas.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
-    let mut prack = bob.receive("PRACK").await;
-    let body = String::from_utf8_lossy(prack.request().body()).into_owned();
-    assert!(
-        body.lines().any(|l| l.starts_with("m=audio 0 ")),
-        "the PRACK answers the offer, rejecting its stream: {body:?}"
-    );
-    prack.respond(200, "OK").await;
     call.expect(486).await;
-
     h.advance(Duration::from_secs(1)).await;
+    assert_eq!(bob.drain_tu().await, 0, "no PRACK into the early dialog the 486 ended");
+
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
     let _report = h.finish().await;

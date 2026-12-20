@@ -2,10 +2,11 @@
 //! 3262 §4): one step settles every recorded provisional whose responder is
 //! still owed one, called by the engine after the rules and inside each
 //! primitive that ends a dialog or an INVITE — the CANCEL and BYE builders,
-//! the fork retirement of a 2xx, the final that rejects an INVITE — so the
-//! PRACK leaves ahead of what ends its dialog, and by the take step of a
-//! sibling fork's provisional past the answer, before its dialog retires.
-//! No rule PRACKs.
+//! the fork retirement of a 2xx, a re-INVITE's final — so the PRACK leaves
+//! ahead of what ends its dialog, and by the take step of a sibling fork's
+//! provisional past the answer, before its dialog retires. A 3xx–6xx final to
+//! the INVITE that dialled the leg has already ended the early dialogs (RFC
+//! 3261 §13.2.2.3): their owed PRACKs are waived, never sent. No rule PRACKs.
 
 use call::helpers::bump_our_cseq;
 use call::TxnKind;
@@ -44,6 +45,10 @@ pub enum Settle<'a> {
     /// leaves the offer that dialog's shown provisional carried to the ACK
     /// it awaits; every other owed PRACK leaves now.
     AtFinal { confirmed: Option<&'a str> },
+    /// A 3xx–6xx final to the INVITE that dialled the leg: it ended every
+    /// early dialog that INVITE created (RFC 3261 §12.3, §13.2.2.3), so no
+    /// owed PRACK leaves; each is waived and the offer it carried dropped.
+    Rejected,
     /// The dialog ends: every owed PRACK leaves now, the one waiting for the
     /// ACK included, an owed offer answered rejecting every stream.
     Ending,
@@ -57,7 +62,8 @@ impl ActionExecutor<'_> {
     /// Settle the owed PRACKs `scope` covers, as `why` says: each leaves on
     /// its own early dialog in recorded order — `RSeq` order within a dialog
     /// (RFC 3262 §4) — or, where that dialog no longer carries one, is waived
-    /// (RFC 3261 §15.1.2). A PRACK leaves at most once per provisional.
+    /// (RFC 3261 §15.1.2, §13.2.2.3). A PRACK leaves at most once per
+    /// provisional.
     pub fn settle_owed_pracks(
         &mut self,
         call: &mut Call,
@@ -79,7 +85,7 @@ impl ActionExecutor<'_> {
                 }
             }
             let Some(p) = call::helpers::provisional(call, &id).cloned() else { continue };
-            if responder_dialog(call, &p) == Some(false) {
+            if matches!(why, Settle::Rejected) || responder_dialog(call, &p) == Some(false) {
                 call::helpers::note_responder_ack(call, &id, ResponderAck::Waived);
                 clear_owed_offer(call, &id);
                 continue;
@@ -258,10 +264,11 @@ fn in_scope(p: &Provisional, scope: Owed<'_>) -> bool {
 /// leaves only as its dialog ends.
 fn due(call: &Call, p: &Provisional, why: Settle<'_>) -> bool {
     if p.responder == ResponderAck::DeferredToAck {
-        return matches!(why, Settle::Ending) || responder_dialog(call, p) != Some(true);
+        return matches!(why, Settle::Ending | Settle::Rejected)
+            || responder_dialog(call, p) != Some(true);
     }
     match why {
-        Settle::AtFinal { .. } | Settle::Ending => true,
+        Settle::AtFinal { .. } | Settle::Rejected | Settle::Ending => true,
         Settle::TurnEnd => {
             let leg_over = call::helpers::find_leg(call, &p.id.leg).is_none_or(|l| {
                 matches!(l.disposition(), LegDisposition::Cancelling)

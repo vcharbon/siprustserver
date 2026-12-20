@@ -69,8 +69,9 @@ pub enum ResponderAck {
     /// Its offer was left to the ACK a 2xx awaits; the PRACK carrying that
     /// ACK's answer leaves with it (RFC 3262 §5, RFC 3264).
     DeferredToAck,
-    /// The responder's dialog ended before a PRACK could ride it (RFC 3261
-    /// §15.1.2): nothing is owed on the wire.
+    /// The responder's dialog ended before a PRACK could ride it, by a BYE
+    /// (RFC 3261 §15.1.2) or by a 3xx–6xx final to the INVITE that created it
+    /// (§13.2.2.3): nothing is owed on the wire.
     Waived,
 }
 

@@ -329,12 +329,12 @@ async fn the_ladder_stops_at_64_t1_and_the_callee_rejects() {
     h.advance(Duration::from_millis(BOUND_MS + 2 * MARGIN_MS)).await;
     alice.drain().await;
 
-    // The callee's §3 reject of its own INVITE ends the setup; the PRACK this
-    // stack owes the callee leaves at that final (RFC 3262 §4).
+    // The callee's §3 reject of its own INVITE ends the setup and the early
+    // dialog: no PRACK rides it (RFC 3261 §13.2.2.3).
     uas.respond(500, "Server Internal Error").await;
     bob.receive("ACK").await;
-    bob.receive("PRACK").await.respond(200, "OK").await;
     call.expect(500).await;
+    assert_eq!(bob.drain_tu().await, 0, "no PRACK into the ended early dialog");
 
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
@@ -593,11 +593,10 @@ async fn the_ladder_dies_with_the_fork_that_raised_it() {
     alice.drain().await;
 
     // …then fails. The rejection is not relayed: the call reroutes to bob2.
-    // The failed fork's ring is PRACKed by the stack as its final arrives
-    // (RFC 3262 §4).
+    // The failure ended the fork's early dialog: no PRACK rides it (RFC 3261
+    // §13.2.2.3).
     uas1.respond(503, "Service Unavailable").await;
     bob1.receive("ACK").await;
-    bob1.receive("PRACK").await.respond(200, "OK").await;
     let mut uas2 = bob2.receive("INVITE").await;
 
     // Two rungs' worth of quiet is owed here — the leg that raised the ring is
@@ -689,11 +688,10 @@ async fn a_rerouted_ring_opens_its_own_caller_early_dialog() {
     h.advance(Duration::from_millis(700)).await;
     alice.drain().await;
 
-    // …then fails, and the call reroutes; its ring is PRACKed by the stack as
-    // its final arrives (RFC 3262 §4).
+    // …then fails, and the call reroutes; the failure ended the ring's early
+    // dialog, so no PRACK rides it (RFC 3261 §13.2.2.3).
     uas1.respond(503, "Service Unavailable").await;
     bob1.receive("ACK").await;
-    bob1.receive("PRACK").await.respond(200, "OK").await;
     let mut uas2 = bob2.receive("INVITE").await;
 
     // Attempt 2 rings reliably too. Under the primary tag this is §3's
