@@ -159,6 +159,7 @@ mod non_carrying_leg_timeout;
 mod numbering_plan;
 mod offer_across_an_unanswered_offer;
 mod offerless_reinvite_relay;
+mod offerless_update_without_relay_peer;
 mod one_count_per_refusal;
 mod one_parser;
 mod options_answer_under_backlog;
