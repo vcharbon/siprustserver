@@ -34,8 +34,8 @@ impl Tail {
         self.0.is_some()
     }
 
-    /// Write the call's record once its traffic is over when the call
-    /// awaited a final, else now; fold its messages into its ladder, of the
+    /// Write the call's record once its traffic is over when `awaited`, the
+    /// record reading what the release settles, else now; fold its messages into its ladder, of the
     /// outcome the write settled, once its traffic is over; `last` runs
     /// after both.
     pub(crate) fn finish(self, write: Write, fold: Fold, last: After, awaited: bool) {

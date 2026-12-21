@@ -8,9 +8,10 @@
 //! 2. **Hold or settle in place** ([`hold`]), from the call's end read once
 //!    at the handover: its instant, whether it failed, whether a client
 //!    transaction of its endpoints is open (the retransmission engine's
-//!    answer, what a hold waits on), and whether an in-dialog request other
-//!    than a BYE awaits its final (the wire facts' answer, read only with
-//!    outcome records: without them no record waits for a final). A call
+//!    answer, what a hold waits on), whether an in-dialog request other
+//!    than a BYE awaits its final, and whether a failed call was answered
+//!    (the wire facts' answers, read only with outcome records: without them
+//!    no record waits for its release). A call
 //!    that settles in place gives up its permit here, read-locks `tails`
 //!    instead until step 6, and waits for its client transactions to end.
 //! 3. **Audit**, then the attached case's **checks** ([`verdict`]).
@@ -26,7 +27,9 @@
 //! 5. **Record write, ladder fold, judge-bytes reading** ([`after`]), handed
 //!    to the hold's [`Tail`](hold::Tail): at once for a call not held, after
 //!    its release for a held one, whose record waits for the release only
-//!    when a final is awaited. The write settles the call's final outcome,
+//!    when a final is awaited or the failed call was answered: its record
+//!    states whether the teardown BYE released the dialog, so it reads that
+//!    BYE's final, retransmitted until answered (RFC 3261 §17.1.2). The write settles the call's final outcome,
 //!    which the fold reads, and leaves the message sample of a failed call
 //!    that ran unrecorded. The reading, last, frees the call's loss-fact
 //!    store: no reader of it runs after.
@@ -35,7 +38,7 @@
 //!    settled in place. A held call's release outlives it: it holds the
 //!    `tails` lock instead of a permit, and the call's network and
 //!    endpoints, so the taps keep feeding the wire facts and the loss-fact
-//!    store after the record write of a call that awaited no final; its
+//!    store after the record write of a call that awaited nothing; its
 //!    share of the call's facts goes when the release ends. Past these two
 //!    points the reporter keeps only a sample's rendered page and detail.
 
@@ -124,6 +127,7 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let e2e = ctx.elapsed();
     let failed = !matches!(result, Ok(ScenarioVerdict::Success { .. }));
     let awaits = wire.as_ref().is_some_and(CallWire::awaits);
+    let releases = failed && wire.as_ref().is_some_and(CallWire::answered);
     let end = hold::CallEnd { failed, open: net.awaits_peer(), recorded: binder.is_recording() };
     let agents = (&caller, &callees[..]);
     let quiesce = run.call.teardown_quiesce;
@@ -174,7 +178,7 @@ pub(crate) async fn settle(call: Finished, run: &Run) -> CallOutcome {
     let telling = after::Telling { reporter, id, recorded, e2e, deferred, settled };
     let write =
         after::outcome_write(sinks, telling, outcome.clone(), (ended_at_ms, produced), excused);
-    tail.finish(write, fold, Box::new(judged.reading(id)), awaits);
+    tail.finish(write, fold, Box::new(judged.reading(id)), awaits || releases);
     rtts.finish();
     drop(in_flight);
     drop(held);

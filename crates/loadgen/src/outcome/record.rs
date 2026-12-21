@@ -163,13 +163,14 @@ fn step_failure(at_ms: i64, kind: &str, detail: Option<String>, outcome: &CallOu
     v
 }
 
-/// The record of a placed call ended at `ended_at_ms` with `outcome`; `None`
-/// for a call never placed (refused before any datagram, or no INVITE sent).
+/// The record of a placed call loadgen stopped waiting on at `stopped_at_ms`
+/// with `outcome`; `None` for a call never placed (refused before any
+/// datagram, or no INVITE sent).
 pub fn build(
     meta: &RecordMeta<'_>,
     wire: &WireFacts,
     outcome: &CallOutcome,
-    ended_at_ms: i64,
+    stopped_at_ms: i64,
     produced: &Produced<'_>,
 ) -> Option<Value> {
     let (Some(call_id), Some(started)) = (wire.call_id.as_deref(), wire.started_at_ms) else {
@@ -179,6 +180,7 @@ pub fn build(
         return None;
     }
     let stop = stop_of(outcome);
+    let ended_at_ms = ended_at(wire, stop, stopped_at_ms);
     let mut failures = dialog_failures(wire, ended_at_ms);
     failures.extend(result_failures(outcome, ended_at_ms, stop));
     let mut setup_ended = wire.setup_ended_at_ms;
@@ -392,6 +394,17 @@ fn ending_before_answer(wire: &WireFacts, stop: Stop) -> (&'static str, String) 
         Stop::Transport => ("failed", "transport".into()),
         Stop::Protocol | Stop::Generator => ("failed", "protocol".into()),
         Stop::Ok | Stop::Timeout | Stop::WrongStatus => ("timeout", "timeout".into()),
+    }
+}
+
+/// When the call ended: at the first BYE its caller received when that BYE
+/// cut an answered call loadgen still waited on (the `cut` of
+/// [`ending_after_answer`]), so no failure is dated past the dialog's end;
+/// else when loadgen stopped waiting.
+fn ended_at(wire: &WireFacts, stop: Stop, stopped_at_ms: i64) -> i64 {
+    match (wire.answered_at_ms, wire.bye_received_at_ms, stop) {
+        (Some(_), Some(bye), Stop::Timeout | Stop::WrongStatus) => bye.min(stopped_at_ms),
+        _ => stopped_at_ms,
     }
 }
 
