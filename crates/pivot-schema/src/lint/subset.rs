@@ -196,6 +196,21 @@ const DERIVED_PROVISIONAL_FLAG: &str = "relayed-provisional-expect-derived";
 /// message it copies (§6.9).
 const FAR_SIDE_REINVITE_FLAG: &str = "far-side-reinvite-derived";
 
+/// The flag the owed-ACK pass is obliged to write beside the ACK it expects
+/// where the capture holds none: the SUT acknowledges a 2xx whose answerer's
+/// BYE came first (§6.3), and that step names no captured message.
+const OWED_ACK_FLAG: &str = "owed-ack-expected";
+
+/// Whether a step has the shape the owed-ACK exemption is bounded to: an
+/// in-dialog automatic ACK expectation.
+fn owed_ack_shape(step: &crate::flow::Step) -> bool {
+    matches!(step.op, crate::flow::Op::Expect)
+        && step.auto
+        && step.in_dialog
+        && step.msg.status.is_none()
+        && step.msg.method.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("ACK"))
+}
+
 /// Whether a step has the shape both provisional exemptions are bounded to: an
 /// `expect` of a provisional response. 100 is the stack's own and never
 /// relayed, so it is outside the rules exactly as it is outside their passes.
@@ -267,6 +282,7 @@ fn capture_evidence(index: &Index<'_>, report: &mut Report) {
     };
     let derived = flagged(DERIVED_PROVISIONAL_FLAG);
     let far_side = flagged(FAR_SIDE_REINVITE_FLAG);
+    let owed = flagged(OWED_ACK_FLAG);
     let mut seen: BTreeMap<(usize, usize), &crate::flow::Step> = BTreeMap::new();
     for (_, step) in index.all_steps() {
         if let Some(observed) = &step.observed {
@@ -291,7 +307,7 @@ fn capture_evidence(index: &Index<'_>, report: &mut Report) {
                 seen.insert(coordinate, step);
             }
         }
-        if step.observed.is_none() {
+        if step.observed.is_none() && !(owed && owed_ack_shape(step)) {
             report.error(
                 "capture/observed-missing",
                 at("flow", &step.id),

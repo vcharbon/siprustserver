@@ -903,7 +903,7 @@ the confrontation runs as its own pass over the recording.
 `background` beyond §5.1's exception, `alt`, `unordered`, `inject`, `optional` (save §6.9's
 flagged surplus), `after`, `awaits`, inline and postcondition `checks`, any run-time accessor
 (`${num:…}` is not one), and a `cseq-override` relative to a run-time value. Required: `case.source`,
-`timing.capture_span_ms`, `observed` on every step.
+`timing.capture_span_ms`, `observed` on every step but a flagged owed ACK (§13.2).
 
 Readings OF the capture are not inferences and pass: the identity registry, `case.origin_lane`, a
 check class and an `rfc_violations` entry.
@@ -914,7 +914,8 @@ A generated document states what the REPLAY will see where the difference betwee
 platform and this one is a rule, not a judgement. It adds no field: each adaptation rides an open
 `case.annotations.flags` kind, and each runs against the unchanged synthesis, so removing one
 restores the captured ladder. The ACK to a 2xx is no adaptation: both platforms relay it end to
-end (§6.3).
+end (§6.3). Where the answerer of a relayed 2xx BYEs before any ACK of it, the SUT ACKs that 2xx
+itself before answering the BYE, and the generator expects that ACK (`owed-ack-expected`).
 
 | flag | section |
 |---|---|
@@ -924,6 +925,7 @@ end (§6.3).
 | `relayed-provisional-expect-derived` | §6.9 |
 | `relay-placed-after-source` | §6.9 |
 | `far-side-reinvite-derived`, `far-side-reinvite-not-derived` | §6.9; the gate requires the first before a second step on one coordinate |
+| `owed-ack-expected` | §6.3; an auto `expect` ACK the capture holds no message for; the gate requires the flag before such a step without `observed` (`ts/pipeline/src/owed-ack.ts`) |
 
 **The detector roster.** Absence means "none" (§2.2), so a document without `relay18x` could not
 tell "decided transparent" from "never looked". A captured document names its deployment's

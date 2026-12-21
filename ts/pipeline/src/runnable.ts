@@ -105,7 +105,7 @@ const repeats = (step: Flow.Step): boolean => (step.retransmits ?? 0) > 0
  * Where no ingress INVITE precedes it, the SUT originated the exchange and
  * offered as any UAC does.
  */
-const offeredIngress = (
+export const offeredIngress = (
   steps: ReadonlyArray<Flow.Step>,
   at: number,
   leg: string
@@ -337,11 +337,11 @@ export const answererEndsDialogFirst = (
  * after this 2xx, nothing lands, the case replays as written, and the coverage
  * is kept.
  *
- * Two shapes leave the run no ACK to put there, so neither is charged:
+ * Two shapes are not charged:
  *
  * - the peer that sent the 2xx ends the dialog first ({@link
- *   answererEndsDialogFirst}): the dialog is gone before the give-up and before
- *   any teardown of the SUT's own, and no ACK exists to relay;
+ *   answererEndsDialogFirst}): the SUT ACKs the 2xx itself before it answers
+ *   that BYE, and the document expects that ACK (`owed-ack.ts`);
  * - the 2xx answers a re-INVITE still open when the SUT's own BYE reached the
  *   leg: the release CANCELs that re-INVITE (§9.1) and the 487 it draws
  *   completes the transaction before the 2xx the document scripts past the

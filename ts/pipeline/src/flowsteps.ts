@@ -50,6 +50,7 @@ import { stampDrawnAckCounts } from "./drawn-ack.js"
 import { deriveFarSideReinvites } from "./far-side-reinvite.js"
 import { stampEarlyDialogs } from "./fork.js"
 import { mirrorRelayedProvisionals } from "./mirrored-provisional.js"
+import { expectOwedAcks } from "./owed-ack.js"
 import { NO_RELAY_MARKS, relayImageOf, relayMarksOf, type RelayMarker } from "./relay-image.js"
 import { placeRelaysAfterSources } from "./relay-placement.js"
 import { stampTargetRefreshes } from "./target-refresh.js"
@@ -107,6 +108,12 @@ export interface StepSource {
    * against, and the message it names was captured on the other leg.
    */
   readonly mirrored?: true
+  /**
+   * The step is an ACK the system under test owes and the capture holds none
+   * of (`owed-ack.ts`): the coordinate names the 2xx it acknowledges, not a
+   * message it copies.
+   */
+  readonly owed?: true
   /**
    * The To-tag the step rides where it is not its coordinate's: an arrival
    * derived for another early dialog than the one it copies
@@ -322,6 +329,22 @@ export const synthesize = (
         `included: ` +
         derived
           .map((d) => `${d.step} (leg ${d.leg}, ${d.status}, relays ${d.relays}, copies ${d.copies})`)
+          .join("; ")
+    })
+  }
+
+  // Before the delays, so the derived arrival is classified like any other:
+  // the SUT minted it, measured from the BYE that draws it.
+  const owedAcks = expectOwedAcks({ steps, timings, sources })
+  if (owedAcks.length > 0) {
+    flags.push({
+      kind: "owed-ack-expected",
+      detail:
+        `${owedAcks.length} ACK(s) the system under test owes a 2xx its relayed INVITE took ` +
+        `expected after the answerer's BYE: that BYE ended the dialog before any ACK of the 2xx ` +
+        `reached it, and the stack ACKs the 2xx before it answers the BYE (RFC 3261 §13.2.2.4): ` +
+        owedAcks
+          .map((o) => `${o.step.id} (leg ${o.leg}, acknowledges ${o.final.id}, after ${o.bye.id})`)
           .join("; ")
     })
   }

@@ -11,6 +11,7 @@ mod lint;
 mod lint_claims;
 mod lint_events;
 mod lint_media;
+mod lint_owed_ack;
 mod lint_paths;
 mod lint_prack;
 mod lint_send;
