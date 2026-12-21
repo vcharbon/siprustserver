@@ -55,6 +55,26 @@ def test_net_delay_on_one_port_steers_only_that_ports_packets(tmp_path: Path) ->
     assert all("match ip protocol 6 0xff" in f and "6379 0xffff flowid 1:4" in f for f in filters)
 
 
+def test_net_delay_on_one_port_lands_whole_on_every_target_before_any_is_proven(tmp_path: Path) -> None:
+    """Each pod's prio tree, its filters and the netem go in one exec, the
+    netem last, so neither direction of the port is delayed before the
+    other; every target is armed before the first residue read, so no pod's
+    link is delayed while another's waits on proofs."""
+    sb = Sandbox(tmp_path, "net_delay", delay_ms="20", port="9092")
+    sb.env |= {"HAKIT_TARGET_SELECTOR": "app=b2bua-worker", "HAKIT_TARGET_PICK": "all"}
+    sb.rules(live("app=b2bua-worker", "w-0 u0 n1 True\nw-1 u1 n2 True\n"), Rule(r"nsenter -t 111 -n -- (sh -c|tc qdisc replace|tc filter add) "),
+             *pod_rules("w-0", "n1", "u0", qdisc=NETEM), *pod_rules("w-1", "n2", "u1", qdisc=NETEM))
+    facts(sb.run("inject"))
+    calls = sb.calls()
+    writes = [i for i, c in enumerate(calls) if " tc " in f" {c.line} " and "qdisc show" not in c.line]
+    assert [calls[i].argv[1] for i in writes] == ["exec", "exec"], [calls[i].line for i in writes]
+    assert [calls[i].argv[2] for i in writes] == ["n1", "n2"]
+    for i in writes:
+        line = calls[i].line
+        assert line.count("filter add") == 2 and line.rindex("filter add") < line.index("netem delay 20ms"), line
+    assert writes[-1] < sb.index("tc qdisc show")
+
+
 def test_net_loss_on_one_port_drops_with_its_correlation(tmp_path: Path) -> None:
     sb = Sandbox(tmp_path, "net_loss", loss_pct="2", correlation_pct="50", port="5672", protocol="any")
     sb.rules(LIMITER, Rule(r"tc qdisc replace"), Rule(r"tc filter add"), *pod_rules("l-0", "n1", "u0", qdisc=NETEM))
