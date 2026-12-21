@@ -192,7 +192,10 @@ fn relay_owns(name: &str) -> bool {
 }
 
 /// End-to-end by class, still not the peer's to receive. One entry per class,
-/// each naming the invariant it protects:
+/// each naming the invariant it protects. `Allow-Events` lists the event
+/// packages its sender processes SUBSCRIBE for (RFC 6665 §4.4.4): this stack
+/// refuses every SUBSCRIBE, so a relayed list names packages no one can be
+/// asked for through it.
 const WITHHELD: &[HeaderName] = &[
     // RFC 3261 §22: a credential is scoped to the realm that challenged for it,
     // so relaying one offers it for replay in a domain that never challenged.
@@ -202,9 +205,6 @@ const WITHHELD: &[HeaderName] = &[
     // back-to-back UA re-mints per leg: a relayed Replaces names a dialog the
     // peer never had (481).
     HeaderName::Replaces,
-    // RFC 6665 §4.4.4: Allow-Events lists the event packages its sender
-    // processes SUBSCRIBE for. This stack refuses every SUBSCRIBE, so a relayed
-    // list names packages no one can be asked for through it.
     HeaderName::AllowEvents,
 ];
 
