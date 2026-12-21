@@ -2,7 +2,7 @@
 //! layer, sheds new calls as one in the event queue does (ADR-0050 §9): once
 //! the queue's oldest datagram has waited the gate's refusal delay through its
 //! interval, 450 ms, the gate refuses and a new normal INVITE draws the
-//! new-call `503` with a `Retry-After`. With the ingress brake installed the
+//! bare new-call `503`. With the ingress brake installed the
 //! refusal is made as the INVITE arrives, ahead of the queue; without it, by
 //! the transaction layer when it takes the INVITE. An emergency INVITE and an
 //! in-dialog request are served, and the worker accepts again once the queue

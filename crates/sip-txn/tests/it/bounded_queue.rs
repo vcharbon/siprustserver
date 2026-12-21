@@ -11,7 +11,6 @@ use common::*;
 use std::sync::Arc;
 
 use sip_message::generators::{generate_response, GenerateError, GenerateResponseOpts};
-use sip_message::types::SipHeader;
 use sip_message::{SipMessage, SipRequest, SipResponse};
 use sip_txn::{
     DeferredBound, EventQueueClass, IdGen, InviteClass, InviteRefusals, TransactionConfig,
@@ -249,9 +248,9 @@ async fn an_invite_the_full_queue_could_not_take_is_deferred_not_dropped() {
 
 // ── The deferred backlog is bounded ─────────────────────────────────────────
 
-/// A stateless refusal as a consumer phrases one: 503 with a `Retry-After`
-/// and a To-tag derived from the request (RFC 3261 §8.2.7), so every copy of
-/// one INVITE draws the same answer.
+/// A stateless refusal as a consumer phrases one: the bare 503 with a To-tag
+/// derived from the request (RFC 3261 §8.2.7), so every copy of one INVITE
+/// draws the same answer.
 fn refuse_503(req: &SipRequest) -> Result<SipResponse, GenerateError> {
     generate_response(
         req,
@@ -259,10 +258,6 @@ fn refuse_503(req: &SipRequest) -> Result<SipResponse, GenerateError> {
         "Service Unavailable",
         &GenerateResponseOpts {
             to_tag: Some(format!("refused-{}", req.call_id().as_str().replace('@', "."))),
-            extra_headers: vec![SipHeader {
-                name: "Retry-After".to_string().into(),
-                value: "5".to_string().into(),
-            }],
             ..Default::default()
         },
     )
@@ -387,7 +382,7 @@ async fn a_stalled_consumer_under_an_invite_flood_holds_the_backlog_at_its_ceili
     assert_eq!(count_responses(&wire, 100), normal, "only admitted INVITEs draw a 100 Trying");
     let refused = responses_of(&wire, 503);
     assert_eq!(refused.len(), flood - normal, "every INVITE past the ceiling is refused");
-    assert!(refused.iter().all(|r| r.raw("Retry-After".into()).next() == Some("5")));
+    assert!(refused.iter().all(|r| r.raw("Retry-After".into()).next().is_none()), "the bare 503");
 
     // A refused INVITE's retransmission draws the same 503, still no
     // transaction, and is not counted as a second refusal.

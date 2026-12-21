@@ -43,7 +43,7 @@ impl Default for B2buaConfig {
             ack_timeout_sec: Self::DEFAULT_ACK_TIMEOUT_SEC,
             // CPS bucket and panic-ELU rungs. Defaults match the env knobs
             // (B2BUA_CPS_BUCKET_SIZE / B2BUA_CPS_BUCKET_RATE /
-            // B2BUA_OVERLOAD_PANIC_ELU_THRESHOLD).
+            // B2BUA_OVERLOAD_PANIC_ELU_THRESHOLD / B2BUA_RETRY_AFTER_BASE_SEC).
             cps_bucket_size: 1000,
             cps_bucket_rate: 500,
             overload_panic_elu_threshold: 0.75,

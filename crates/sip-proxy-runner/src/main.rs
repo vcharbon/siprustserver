@@ -130,8 +130,6 @@
 //!                    above the deployment's whole new-call rate: when one
 //!                    proxy of an active pair is lost, the other admits all
 //!                    of it
-//!                    base, seconds 0..3600; every copy of one request draws
-//!                    the same value                           (default 5)
 //!   PROXY_BRANCH_MEMO_MAX_BYTES / _MAX_ENTRIES  accounted bytes and entries of
 //!                    the CANCEL/ACK/retransmission memo, ≥ 1 (default 192 MiB
 //!                    and the 78 643 heaviest entries it holds); at

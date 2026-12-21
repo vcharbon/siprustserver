@@ -143,6 +143,8 @@ async fn an_identity_refused_on_the_other_home_passes_no_rewrite_point() {
     assert_eq!(finals.iter().map(SipResponse::status).collect::<Vec<_>>(), vec![500]);
     let handed = b2bua_harness::stated_by_response(&finals[0], "X-Handed");
     assert_eq!(handed, None, "the refusal passes no rewrite point");
+    let retry = b2bua_harness::stated_by_response(&finals[0], "Retry-After");
+    assert_eq!(retry, None, "the refusal is the bare 500");
     let ack = stated.ack_of(&target, &run.carol, &finals[0], "identity-bare-7");
     run.carol.try_send_datagram(&ack, south).await.expect("carol's ACK leaves");
     hang_up(&run, &mut dialog).await;

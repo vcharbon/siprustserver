@@ -282,10 +282,9 @@ made. A run profile joins the two.
 3. **Keys.** A `setup_failed` or `unexpected_ending` entry names `stream` (or
    `*`, each stream separately), `code`, `reason` (or `*`) and either
    `max_calls` or `max_seconds`. `max_seconds` is the allowance in seconds of
-   the stream's offered rate, so one budget holds at any cps. An entry may
-   add `retry_after` (true: only a final that carried a Retry-After; false:
-   only one that carried none), so a refusal asking the caller to retry later
-   is never charged to the allowance of a bare refusal of the same code, and
+   the stream's offered rate, so one budget holds at any cps. A final that
+   carried a Retry-After matches no entry: a new call's final never asks the
+   previous hop to stop sending (RFC 3261 §21.5.4). An entry may add
    `over_outage`, which counts `max_seconds` beyond the window's outage (its
    first `inject` to its last `recovered`), so one budget states a fault's
    residue whatever its hold; `setup_slow` takes `over_outage` the same way.
