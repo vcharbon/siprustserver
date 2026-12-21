@@ -927,7 +927,7 @@ every stream where it did; the generator expects it (`owed-ack-expected`).
 | `relayed-provisional-expect-derived` | §6.9 |
 | `relay-placed-after-source` | §6.9 |
 | `far-side-reinvite-derived`, `far-side-reinvite-not-derived` | §6.9; the gate requires the first before a second step on one coordinate |
-| `owed-ack-expected` | §6.3; an auto `expect` ACK the capture holds no message for; the gate requires the flag before such a step without `observed` (`ts/pipeline/src/owed-ack.ts`) |
+| `owed-ack-expected` | §6.3; an auto `expect` ACK the capture holds no message for; the gate requires the flag, its detail naming the step as `<id> (leg …`, before such a step without `observed` (`ts/pipeline/src/owed-ack.ts`) |
 
 **The detector roster.** Absence means "none" (§2.2), so a document without `relay18x` could not
 tell "decided transparent" from "never looked". A captured document names its deployment's
