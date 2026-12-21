@@ -22,6 +22,12 @@ m=audio 4000 RTP/AVP 0\r\n";
 /// its ACK awaited and composable by this stack alone: the re-INVITE carried
 /// the offer.
 fn bob_owed_a_bare_ack() -> call::Call {
+    bob_owed_an_ack(None)
+}
+
+/// [`bob_owed_a_bare_ack`], the dialog owing `owed` besides: an answer the
+/// ACK carries where the 2xx made an offer.
+fn bob_owed_an_ack(owed: Option<call::OwedAnswer>) -> call::Call {
     let mut call = test_call();
     confirm_a(&mut call);
     let mut b = b_leg_pending();
@@ -34,7 +40,9 @@ fn bob_owed_a_bare_ack() -> call::Call {
     if let Some(x) = reinvite.invite.as_mut() {
         x.awaited_ack_cseq = Some(2);
     }
-    with_dialog(&mut b, "bobtag").sent_invite = Some(reinvite);
+    let dialog = with_dialog(&mut b, "bobtag");
+    dialog.sent_invite = Some(reinvite);
+    dialog.owed_answer = owed;
     call::helpers::add_b_leg(&mut call, b);
     call
 }
@@ -43,24 +51,11 @@ fn bob_owed_a_bare_ack() -> call::Call {
 /// list — draws his ACK first.
 #[test]
 fn a_peers_bye_answered_by_ending_its_leg_draws_its_ack_first() {
-    let call = bob_owed_a_bare_ack();
-    let bye = in_dialog_request(sip_message::Method::Bye);
-    let event = CallEvent::sip(SipMessage::Request(bye), "10.0.0.2:5070".parse().unwrap());
     let actions = [
         RuleAction::Respond { status: 200, reason: "OK".into(), body: vec![], content_type: None },
         RuleAction::TerminateLeg { leg_id: "b-1".into(), end: LegEnd::PeerByeAnswered },
     ];
-    let result = execute_from_b1(&call, &event, &actions);
-    let wire: Vec<String> = result
-        .effects
-        .outbound
-        .iter()
-        .map(|e| match &e.body {
-            OutboundBody::Request(r) => r.method().as_str().to_string(),
-            OutboundBody::Response(r) => format!("{} {}", r.status(), r.cseq().method()),
-            other => format!("{other:?}"),
-        })
-        .collect();
+    let wire = wire_on_bobs_bye(&bob_owed_a_bare_ack(), &actions);
     assert_eq!(wire, ["ACK", "200 BYE"], "the ACK of bob's 2xx leaves before the 200 to his BYE");
 }
 
@@ -81,18 +76,45 @@ fn wire_on_bobs_bye(call: &call::Call, actions: &[RuleAction]) -> Vec<String> {
         .collect()
 }
 
-/// A rule that ACKs bob's 2xx itself before it answers his BYE by ending his
-/// leg sends that ACK alone: the 2xx is ACKed once.
+/// bob's 2xx made an offer, so its ACK owes the answer: his BYE answered by a
+/// rule ending his leg draws that ACK first, every stream rejected (RFC 3264
+/// §6).
 #[test]
-fn a_rule_acking_the_peers_2xx_itself_sends_the_one_ack() {
+fn a_peers_bye_draws_a_rejecting_ack_where_its_2xx_offered() {
     let actions = [
-        RuleAction::AckLeg { leg_id: "b-1".into(), body: None },
         RuleAction::Respond { status: 200, reason: "OK".into(), body: vec![], content_type: None },
         RuleAction::TerminateLeg { leg_id: "b-1".into(), end: LegEnd::PeerByeAnswered },
     ];
-    let wire = wire_on_bobs_bye(&bob_owed_a_bare_ack(), &actions);
+    let wire = wire_on_bobs_bye(&bob_owed_an_ack(Some(offered_2xx())), &actions);
+    assert_eq!(wire, ["ACK", "200 BYE"], "the ACK of bob's 2xx leaves before the 200 to his BYE");
+}
+
+/// A rule that ACKs bob's offering 2xx itself, with its own answer, before
+/// it answers his BYE by ending his leg sends that ACK alone: the 2xx is
+/// ACKed once.
+#[test]
+fn a_rule_acking_the_peers_2xx_itself_sends_the_one_ack() {
+    let answer = Body::own(REJECTING_ANSWER.as_bytes().to_vec(), None);
+    let actions = [
+        RuleAction::AckLeg { leg_id: "b-1".into(), body: Some(answer) },
+        RuleAction::Respond { status: 200, reason: "OK".into(), body: vec![], content_type: None },
+        RuleAction::TerminateLeg { leg_id: "b-1".into(), end: LegEnd::PeerByeAnswered },
+    ];
+    let wire = wire_on_bobs_bye(&bob_owed_an_ack(Some(offered_2xx())), &actions);
     assert_eq!(wire, ["ACK", "200 BYE"], "one ACK of bob's 2xx, then the 200 to his BYE");
 }
+
+/// bob's 2xx offer, which the ACK of his 2xx owes an answer to.
+fn offered_2xx() -> call::OwedAnswer {
+    let offer = b"v=0\r\no=bob 1 1 IN IP4 10.0.0.2\r\ns=-\r\nc=IN IP4 10.0.0.2\r\nt=0 0\r\n\
+m=audio 5000 RTP/AVP 0\r\n"
+        .to_vec();
+    call::OwedAnswer::InAck { ack_cseq: 2, offer }
+}
+
+/// An answer to [`offered_2xx`] rejecting its one stream.
+const REJECTING_ANSWER: &str =
+    "v=0\r\no=svc 1 2 IN IP4 10.0.0.9\r\ns=-\r\nc=IN IP4 10.0.0.9\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\n";
 
 /// A service destroying the caller's leg while her 2xx awaits its ACK: the
 /// BYE waits behind that ACK, the 2xx's ladder still running (RFC 3261 §15).
