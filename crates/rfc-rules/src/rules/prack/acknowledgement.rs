@@ -52,12 +52,13 @@ pub const PRACK_WINDOW_US: u64 = 1_000_000;
 /// provisional), overtook the PRACK, and a B2BUA that passed the provisional
 /// on to a caller who had not PRACKed it when the failure came was waiting on
 /// her PRACK to relay. That caller is read on another call of the view; a
-/// view not recorded at the UAC's own socket that holds no such call leaves
-/// the absence undecided, since the caller may sit beyond the vantage, unless
-/// the UAC CANCELled the INVITE before the failure: from its CANCEL on, a
-/// B2BUA's caller is gone and the PRACK is its own to send. After
-/// such a failure a PRACK discharges the provisional only if it left before
-/// the UAC's own ACK of the failure, the boundary
+/// view recorded at another endpoint's socket (the provisional's sender
+/// judging an unrecorded UAC) that holds no such call leaves the absence
+/// undecided, since the caller sits beyond the vantage, unless the UAC
+/// CANCELled the INVITE before the failure: from its CANCEL on, a B2BUA's
+/// caller is gone and the PRACK is its own to send. After such a failure a
+/// PRACK discharges the provisional only if it left before the UAC's own ACK
+/// of the failure, the boundary
 /// [`PrackAfterInviteFailure`](super::PrackAfterInviteFailure) draws. A 2xx,
 /// and a re-INVITE's final, keep every absence chargeable and any PRACK a
 /// discharge: the dialog lives on.
@@ -131,9 +132,10 @@ impl Obligation for UnackedReliableProvisional {
             let caller = failed_at.map(|at| seen.relayed_unpracked(key, took_at, p.ts_us, at));
             let cancelled_before =
                 |at: u64| seen.cancelled_at.get(&(uac, call, cseq)).is_some_and(|c| *c < at);
+            let at_another_socket = wire.obs.own_socket.as_deref().is_some_and(|s| s != took_at);
             let caller_unseen = caller == Some(None)
                 && !failed_at.is_some_and(cancelled_before)
-                && !wire.obs.recorded_at(took_at);
+                && at_another_socket;
             let undecidable = if !opened_it {
                 Some("the charged endpoint did not open the INVITE (a hop is not a UAC)")
             } else if forwarded_it {

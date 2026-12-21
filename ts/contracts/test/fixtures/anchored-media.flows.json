@@ -1327,7 +1327,7 @@
           "dst": "127.0.0.1:5080",
           "hop": 0,
           "retx": false,
-          "raw": "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK10347f277865cea5;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport;vx=Yi0x.c2lwOmJvYkAxMjcuMC4wLjE6NTA3MA..n.t_bJm5UhaUe2tyl_N8K1kw\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 4 BYE\r\nContact: <sip:bob@127.0.0.1:5070>\r\nContent-Length: 0\r\n\r\n",
+          "raw": "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK10347f277865cea5;cr=w0%7calice-1%40127.0.0.1%7calice-tag-2;lg=b-1;ci=1i6znzuk;rport;vx=Yi0x.c2lwOmJvYkAxMjcuMC4wLjE6NTA3MA..n.t_bJm5UhaUe2tyl_N8K1kw\r\nFrom: <sip:alice@127.0.0.1>;tag=5v5fsltp\r\nTo: <sip:bob@127.0.0.1>;tag=bob-tag-4\r\nCall-ID: 1-alice-1@127.0.0.1\r\nCSeq: 4 BYE\r\nContent-Length: 0\r\n\r\n",
           "summary": {
             "kind": "response",
             "status": 200,
