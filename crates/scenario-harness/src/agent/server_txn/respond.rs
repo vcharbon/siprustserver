@@ -41,9 +41,9 @@ pub struct Respond<'a> {
     remote_emits: Vec<(String, String)>,
     extra_headers: Vec<SipHeader>,
     to_tag: Option<String>,
-    /// The Contact URI this response states; `None` names the UA's socket.
-    /// Every response but a `100` states one: a 2xx and a tagged 1xx name the
-    /// dialog's remote target (RFC 3261 §12.1.1).
+    /// The Contact URI this response states, on any status above `100`.
+    /// `None` names the UA's socket, and only where the response carries a
+    /// Contact ([`states_contact`]).
     contact: Option<String>,
     /// Whether a 2xx to INVITE or OPTIONS gains the UA's own `Allow` /
     /// `Supported` / `Accept` where the fixture states none.
@@ -235,10 +235,14 @@ impl<'a> Respond<'a> {
                 _ => {}
             }
         }
-        let contact = match (&self.contact, self.status > 100) {
-            (_, false) => None,
-            (Some(uri), true) => Some(header::Contact::from_uri(uri_of(uri))),
-            (None, true) => Some(txn.agent.contact()),
+        let method = txn.request.cseq().method().as_str();
+        let contact = match &self.contact {
+            _ if self.status <= 100 => None,
+            Some(uri) => Some(header::Contact::from_uri(uri_of(uri))),
+            None if states_contact(method, self.status, to_tag.is_some()) => {
+                Some(txn.agent.contact())
+            }
+            None => None,
         };
         // A conformant UAS lists its methods/extensions on a 2xx INVITE (RFC 3261
         // §13.2.1 SHOULD Allow, §20.37 Supported) and its capabilities on a 2xx
@@ -246,7 +250,6 @@ impl<'a> Respond<'a> {
         // fixture did not supply — a frozen compact `k:` counts as Supported
         // (§7.3.3) — matching the live SIPp endpoints.
         let mut extra_headers = self.extra_headers.clone();
-        let method = txn.request.cseq().method().as_str();
         let advertises = self.advertises
             && (200..300).contains(&self.status)
             && matches!(method, "INVITE" | "OPTIONS");
@@ -315,6 +318,21 @@ impl<'a> Respond<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether a UAS states its own Contact on a `status` response to `method`
+/// where the test names none: a tagged 1xx and a 2xx to INVITE, which
+/// establish or confirm a dialog (RFC 3261 §12.1.1); a 2xx to the target
+/// refreshes UPDATE (RFC 3311 Table 1), SUBSCRIBE and NOTIFY (RFC 6665 §4),
+/// and to REFER (RFC 3515 Table 1); a 3xx and a 485, naming the alternatives
+/// (RFC 3261 Table 2). No other response, a BYE's or a CANCEL's included.
+fn states_contact(method: &str, status: u16, tagged: bool) -> bool {
+    match status {
+        101..=199 => tagged && method == "INVITE",
+        200..=299 => matches!(method, "INVITE" | "UPDATE" | "SUBSCRIBE" | "NOTIFY" | "REFER"),
+        300..=399 | 485 => true,
+        _ => false,
     }
 }
 
