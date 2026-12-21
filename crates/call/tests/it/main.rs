@@ -18,6 +18,7 @@ mod counted_body;
 mod decode_bounds;
 mod dialled_provisional;
 mod earlier_acks;
+mod ending_keeps;
 mod index_key;
 mod instants;
 mod invite_glare;
