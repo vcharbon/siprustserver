@@ -51,7 +51,7 @@ async fn cps_bucket_empty_503s_a_new_invite_before_any_call_state() {
 
     let resp = call.expect(503).await;
     assert!(resp.first::<Reason>().is_none(), "a new-call 503 carries no Reason");
-    assert!(resp.header::<RetryAfter>().is_some(), "overload 503 must carry a Retry-After hint");
+    assert!(resp.header::<RetryAfter>().is_none(), "an overload 503 carries no Retry-After");
     assert!(resp.to().tag().is_some(), "non-100 final carries a To-tag (RFC §8.2.6.2)");
 
     // No per-call state was created for the rejected INVITE: no live call, and the

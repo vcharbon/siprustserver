@@ -5,7 +5,7 @@
 //! admitted, it is routed as a call of its own, even while the challenged
 //! call's last turn is still finishing. Each attempt writes its own CDR. A
 //! copy reaching a call still here is answered 482, and a new request on the
-//! identity of a call still live is answered 500 with a Retry-After.
+//! identity of a call still live is answered a bare 500.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -146,10 +146,10 @@ const MERGED_COPY: &str =
 
 /// A new INVITE on an established call's Call-ID and From tag, with a new
 /// CSeq, is a new request the call's identity is still in use for: it is
-/// judged, answered 500 with a Retry-After (RFC 3261 §14.2) and counted as
-/// a rejected new call; the call lives on.
+/// judged, answered a bare 500 and counted as a rejected new call; the call
+/// lives on.
 #[tokio::test(start_paused = true)]
-async fn a_new_request_on_a_live_calls_identity_is_answered_retry_later() {
+async fn a_new_request_on_a_live_calls_identity_is_answered_a_bare_500() {
     let s = B2buaScene::new("new-request-on-live-identity").await;
     waive_second_invite_on_the_identity(
         &s,
@@ -181,8 +181,8 @@ async fn a_new_request_on_a_live_calls_identity_is_answered_retry_later() {
         .await;
     let refusal = second.try_expect(500).await.expect("the new request is answered 500");
     assert!(
-        stated_by_response(&refusal, "Retry-After").is_some(),
-        "the 500 states when to retry: {refusal:?}"
+        stated_by_response(&refusal, "Retry-After").is_none(),
+        "the identity-in-use 500 states no Retry-After: {refusal:?}"
     );
     let counts = s.b2bua.new_calls();
     assert_eq!(counts.rejected(Refusal::IdentityInUse, Class::Normal), 1);

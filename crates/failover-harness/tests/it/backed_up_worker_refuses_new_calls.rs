@@ -112,8 +112,8 @@ async fn a_backed_up_worker_stays_alive_takes_no_new_call_and_keeps_its_dialogs(
     assert_eq!(refused(), BACKLOG as u64, "every backlog request is refused 405");
     let resp = early.expect(503).await;
     assert!(
-        resp.header::<RetryAfter>().is_some(),
-        "the worker's new-call 503 carries a Retry-After"
+        resp.header::<RetryAfter>().is_none(),
+        "the worker's new-call 503 carries no Retry-After"
     );
     let ladder = c.node(&pri).metrics().new_calls();
     assert_eq!(ladder.rejected(Refusal::EventQueue, Class::Normal), 1, "refused by its ladder");

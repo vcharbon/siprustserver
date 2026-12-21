@@ -1,7 +1,6 @@
 //! The event-queue rung of the admission ladder (ADR-0037 item 11): while the
 //! event-queue gate refuses (ADR-0050 §9), a new normal INVITE is refused on
-//! arrival by the transaction layer with the new-call `503` and its
-//! `Retry-After`, ahead of the backlog it would wait behind, from the instant
+//! arrival by the transaction layer with the bare new-call `503`, ahead of the backlog it would wait behind, from the instant
 //! the gate trips and with no probe needed. A router held in one turn trips
 //! nothing, so the layer reads the queue's age itself and refuses from the
 //! gate's own bound, a gap under it refusing nothing. An INVITE admitted on
@@ -45,12 +44,12 @@ const TRYING_BOUND_PASSED: Duration = Duration::from_millis(400);
 /// The re-INVITE's offer.
 const REOFFER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\n";
 
-/// A new normal INVITE from alice, refused `503` with a `Retry-After` and no
-/// `Reason`.
+/// A new normal INVITE from alice, refused the bare `503`: no `Retry-After`,
+/// no `Reason`.
 async fn refused(s: &B2buaScene) {
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
     let resp = call.expect(503).await;
-    assert!(resp.header::<RetryAfter>().is_some(), "the new-call 503 carries a Retry-After");
+    assert!(resp.header::<RetryAfter>().is_none(), "the new-call 503 carries no Retry-After");
     assert!(
         resp.list::<Reason>().expect("readable Reason").is_empty(),
         "the new-call 503 carries no Reason"
@@ -172,7 +171,7 @@ async fn a_held_router_draws_the_refusal_past_the_queues_age_and_no_100() {
     s.h.advance(Duration::from_millis(10)).await;
     late.retransmit().await;
     let resp = late.expect(503).await;
-    assert!(resp.header::<RetryAfter>().is_some(), "the new-call 503 carries a Retry-After");
+    assert!(resp.header::<RetryAfter>().is_none(), "the new-call 503 carries no Retry-After");
     assert!(
         resp.list::<Reason>().expect("readable Reason").is_empty(),
         "the new-call 503 carries no Reason"
@@ -279,7 +278,7 @@ async fn an_invite_admitted_behind_a_held_turn_is_refused_at_its_take() {
 
     pace.set(NODE, Pace::Free);
     let resp = call.expect(503).await;
-    assert!(resp.header::<RetryAfter>().is_some(), "the new-call 503 carries a Retry-After");
+    assert!(resp.header::<RetryAfter>().is_none(), "the new-call 503 carries no Retry-After");
     assert_eq!(s.b2bua.new_calls().rejected(Refusal::EventQueue, Class::Normal), 1);
     assert_eq!(on_arrival(), [0; 3], "refused at its take, not on arrival");
 

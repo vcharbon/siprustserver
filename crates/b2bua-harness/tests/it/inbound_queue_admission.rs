@@ -94,12 +94,12 @@ async fn wait_at_the_trip(s: &B2buaScene) -> Duration {
     s.b2bua.txn_metrics().inbound_queue_delay()
 }
 
-/// A new normal INVITE from alice, refused `503` with a `Retry-After` and no
-/// `Reason`.
+/// A new normal INVITE from alice, refused the bare `503`: no `Retry-After`,
+/// no `Reason`.
 async fn refused(s: &B2buaScene) {
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
     let resp = call.expect(503).await;
-    assert!(resp.header::<RetryAfter>().is_some(), "the new-call 503 carries a Retry-After");
+    assert!(resp.header::<RetryAfter>().is_none(), "the new-call 503 carries no Retry-After");
     assert!(
         resp.list::<Reason>().expect("readable Reason").is_empty(),
         "the new-call 503 carries no Reason"
