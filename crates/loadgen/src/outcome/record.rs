@@ -214,6 +214,7 @@ pub fn build(
         (ending, None, if released { "released" } else { "answered" })
     };
     failures.extend(audit_failures(produced.beside, ended_at_ms, "audit of the failed call: "));
+    date_within(&mut failures, ended_at_ms);
     let verdict = match outcome {
         CallOutcome::Ok { branch } => format!("ok:{branch}"),
         CallOutcome::Degraded { branch, .. } => format!("degraded:{branch}"),
@@ -399,12 +400,21 @@ fn ending_before_answer(wire: &WireFacts, stop: Stop) -> (&'static str, String) 
 
 /// When the call ended: at the first BYE its caller received when that BYE
 /// cut an answered call loadgen still waited on (the `cut` of
-/// [`ending_after_answer`]), so no failure is dated past the dialog's end;
-/// else when loadgen stopped waiting.
+/// [`ending_after_answer`]); else when loadgen stopped waiting.
 fn ended_at(wire: &WireFacts, stop: Stop, stopped_at_ms: i64) -> i64 {
     match (wire.answered_at_ms, wire.bye_received_at_ms, stop) {
         (Some(_), Some(bye), Stop::Timeout | Stop::WrongStatus) => bye.min(stopped_at_ms),
         _ => stopped_at_ms,
+    }
+}
+
+/// Dates every failure past `ended_at_ms` at it: no failure outlives the
+/// record's end, a cut call's at the BYE that cut it.
+fn date_within(failures: &mut [Value], ended_at_ms: i64) {
+    for f in failures {
+        if f["at_ms"].as_i64().is_some_and(|at| at > ended_at_ms) {
+            f["at_ms"] = json!(ended_at_ms);
+        }
     }
 }
 
