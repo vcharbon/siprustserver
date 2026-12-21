@@ -10,11 +10,6 @@
  * An unknown field is a LOAD failure and not a shrug: it means the detector
  * moved ahead of this consumer, and a reader that ignored the difference would
  * decide off a shape it does not understand.
- *
- * A rule the report does not NAME is the opposite case and is stated, not
- * refused: the vocabulary grows, and a run taken before a rule existed measured
- * it nowhere. What that costs is the reader's to weigh — see
- * {@link measuredRules} — because only the reader knows which rules it acts on.
  */
 import * as Schema from "effect/Schema"
 import { STRICT } from "./strict.js"
@@ -264,14 +259,6 @@ export const CensusReport = Schema.Struct({
   )
 })
 export interface CensusReport extends Schema.Schema.Type<typeof CensusReport> {}
-
-/**
- * The rules this run measured. A rule absent from it was measured NOWHERE, which
- * on the hit list reads exactly like a corpus that carries none of it — so a
- * consumer that acts on a rule's zero asks this first.
- */
-export const measuredRules = (report: CensusReport): ReadonlySet<RfcRule> =>
-  new Set(RFC_RULES.filter((rule) => report.rules[rule] !== undefined))
 
 export const decodeCensusReport = Schema.decodeUnknownEffect(CensusReport, STRICT)
 export const decodeCensusReportSync = Schema.decodeUnknownSync(CensusReport, STRICT)
