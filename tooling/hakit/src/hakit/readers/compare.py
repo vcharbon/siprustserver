@@ -13,9 +13,9 @@ allowed of a class R1's exceptions cover (`R1_EXCEPTIONS`: a CDR lost
 unpublished or ended on a retransmission, a final answered on one) is no
 loss: the guarantee names it. A class where the HA run loses more than the
 baseline is a finding; a run with no window of the incident is unread. A
-stream kind, priority or not, that one side offered and the other did not is
-said under the table: a class only that kind of call takes cannot match. A
-reading for a person, never a run's verdict.
+stream kind, priority or not, and a stream shape, that one side offered and
+the other did not are said under the table: a class only those calls take
+cannot match. A reading for a person, never a run's verdict.
 """
 
 from __future__ import annotations
@@ -44,6 +44,8 @@ class Side:
     seconds: dict[str, float]
     # Whether its `run` streams hold priority streams, others, or both.
     priority_kinds: frozenset[bool] = frozenset()
+    # The shapes of its `run` streams.
+    shapes: frozenset[str] = frozenset()
 
 
 def priority_kinds(verdict: Json) -> frozenset[bool]:
@@ -72,21 +74,30 @@ def side(verdict: Json, incident: str, share: float = 1.0, ha: bool = False) -> 
         if events & set(jv.strings(i, "candidate_windows")):
             counts[jv.string(i, "class")] += 1
     per = {c: n / cps / len(windows) / share for c, n in counts.items()} if windows and cps > 0 else {}
-    return Side(jv.string(verdict, "run"), len(windows), cps, share, per, kinds)
+    shapes = frozenset(jv.string(s, "shape") for s in jv.objs(verdict, "streams") if s.get("start") == "run" and "shape" in s)
+    return Side(jv.string(verdict, "run"), len(windows), cps, share, per, kinds, shapes)
 
 
 def unmatched(ha: Side, baseline: Side) -> list[str]:
-    """One line per stream kind only one side offered: a class only that
-    kind of call takes cannot match against the other side's 0."""
+    """One line per stream kind (priority or not), then per side the shapes,
+    only one side offered: a class only those calls take cannot match
+    against the other side's 0."""
+    sides = ((baseline, ha, "baseline", "HA"), (ha, baseline, "HA", "the baseline"))
     out: list[str] = []
     for kind, name in ((True, "priority"), (False, "non-priority")):
-        for lacks, has, label in ((baseline, ha, "baseline"), (ha, baseline, "HA")):
-            other = "HA" if label == "baseline" else "the baseline"
+        for lacks, has, label, other in sides:
             if kind in has.priority_kinds and kind not in lacks.priority_kinds:
                 out.append(
                     f"unmatched: {label} `{lacks.run}` offered no {name} stream, {other} `{has.run}` did; "
                     f"a class only {name} calls take reads 0 on the {label}'s side"
                 )
+    for lacks, has, label, other in sides:
+        missing = ", ".join(f"`{s}`" for s in sorted(has.shapes - lacks.shapes))
+        if missing:
+            out.append(
+                f"unmatched: {label} `{lacks.run}` offered no stream of shape {missing}, {other} `{has.run}` did; "
+                f"a class only those calls take reads 0 on the {label}'s side"
+            )
     return out
 
 

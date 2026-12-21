@@ -103,6 +103,25 @@ def test_a_side_with_no_rate_of_a_stream_kind_the_other_has_is_said_unmatched() 
     assert not any(ln.startswith("unmatched") for ln in lines)
 
 
+def with_shapes(v: Json, *shapes: str) -> Json:
+    """`v` whose `run` streams, in order, have the shapes given."""
+    rows = [{"stream": s, "start": "run", "cps": 1, "shape": sh} for s, sh in zip(("a", "b"), shapes, strict=True)]
+    return {**v, "streams": rows}
+
+
+def test_a_shape_only_one_side_offered_is_said_unmatched() -> None:
+    ha, base = with_shapes(HA, "plain", "transfer"), with_shapes(BASE, "plain", "plain_priority")
+    lines, _ = compare(side(ha, "kill_worker", ha=True), side(base, "kill_worker"))
+    assert lines[-2:] == [
+        "unmatched: baseline `base` offered no stream of shape `transfer`, HA `ha` did; "
+        "a class only those calls take reads 0 on the baseline's side",
+        "unmatched: HA `ha` offered no stream of shape `plain_priority`, the baseline `base` did; "
+        "a class only those calls take reads 0 on the HA's side",
+    ]
+    lines, _ = compare(side(ha, "kill_worker", ha=True), side(with_shapes(BASE, "transfer", "plain"), "kill_worker"))
+    assert not any(ln.startswith("unmatched") for ln in lines)
+
+
 def test_a_run_without_a_window_of_the_incident_is_unread(tmp_path: Path) -> None:
     for name, v in (("ha", HA), ("base", BASE)):
         (tmp_path / name).mkdir()
