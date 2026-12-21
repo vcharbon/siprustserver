@@ -14,11 +14,12 @@
 //! - the system under test's offending message is the same request method, or
 //!   the same status to the same method, as the party's, and carries the
 //!   party's description line for line but for the origin line, which a
-//!   back-to-back user agent re-originates on its own leg (RFC 3264 §8), and
-//!   the order of a section's attributes;
-//! - the party sent it inside the system under test's exchange: after the
-//!   request the system under test's response answers, or after its previous
-//!   request of the method on its call; and before the copy.
+//!   back-to-back user agent re-originates on its own leg (RFC 3264 §8) into
+//!   one well-formed line, and the order of a section's attributes;
+//! - the party sent it inside the system under test's exchange, before the
+//!   copy: a response after the first copy of the request the system under
+//!   test's response answers; a request to the system under test, on another
+//!   call, that the system had not answered with a final by the copy.
 //!
 //! A description the system under test changed, composed or kept from an
 //! earlier exchange is its own, and its finding still gates.
@@ -107,7 +108,7 @@ fn carries(entries: &[RecordedSipEntry], copy: &Offence<'_>, party: &Offence<'_>
         && copy.words() == party.words()
         && same_kind(&sent.raw, &relayed.raw)
         && same_description(&sent.raw, &relayed.raw)
-        && window_start(entries, copy.at).is_some_and(|start| start <= party.at)
+        && in_exchange(entries, party.at, copy.at)
         && party.at < copy.at
 }
 
@@ -130,7 +131,8 @@ fn same_kind(a: &[u8], b: &[u8]) -> bool {
     }
 }
 
-/// Whether both carry a body, the same lines but for the origin line.
+/// Whether both carry a body, `b`'s the relay of `a`'s
+/// ([`same_lines_but_origin`]).
 fn same_description(a: &[u8], b: &[u8]) -> bool {
     match (sniff::body(a), sniff::body(b)) {
         (Some(x), Some(y)) => !x.is_empty() && same_lines_but_origin(x, y),
@@ -138,32 +140,50 @@ fn same_description(a: &[u8], b: &[u8]) -> bool {
     }
 }
 
-/// The first index of the exchange the entry at `at` rides at its sender:
-/// for a response, just after the request of its Call-ID and CSeq the sender
-/// took; for a request, just after the sender's previous request of the
-/// method on its Call-ID, else the run's start. `None` where a response's
-/// request is not in the run.
-fn window_start(entries: &[RecordedSipEntry], at: usize) -> Option<usize> {
-    let copy = entries.get(at)?;
-    let call = sniff::call_id(&copy.raw);
-    let earlier = entries[..at].iter().enumerate().rev();
-    let on_call = |e: &RecordedSipEntry| sniff::call_id(&e.raw) == call;
-    if sniff::is_response(&copy.raw) {
-        let (seq, method) = (sniff::cseq_number(&copy.raw), sniff::cseq_method_token(&copy.raw));
-        return earlier
-            .filter(|(_, e)| e.to == copy.from && on_call(e) && !sniff::is_response(&e.raw))
-            .find(|(_, e)| {
-                sniff::cseq_number(&e.raw) == seq && sniff::cseq_method_token(&e.raw) == method
-            })
-            .map(|(i, _)| i + 1);
+/// Whether the party's message at `sent` rides the exchange the system under
+/// test's copy at `copy` relays. A response copy answers a request the system
+/// under test took: the party sent its message after that request's first
+/// copy. A request copy relays a request the party sent the system under test
+/// on another call, which the system had answered no final by the copy.
+fn in_exchange(entries: &[RecordedSipEntry], sent: usize, copy: usize) -> bool {
+    let (Some(party), Some(relayed)) = (entries.get(sent), entries.get(copy)) else {
+        return false;
+    };
+    if sniff::is_response(&relayed.raw) {
+        return opened_at(entries, copy).is_some_and(|start| start <= sent);
     }
-    let method = sniff::req_method(&copy.raw);
-    Some(
-        earlier
-            .filter(|(_, e)| e.from == copy.from && on_call(e))
-            .find(|(_, e)| sniff::req_method(&e.raw) == method)
-            .map_or(0, |(i, _)| i + 1),
-    )
+    party.to == relayed.from
+        && sniff::call_id(&party.raw) != sniff::call_id(&relayed.raw)
+        && entries
+            .get(sent + 1..copy)
+            .is_some_and(|between| !between.iter().any(|e| answers_finally(e, party)))
+}
+
+/// Just after the first copy of the request of the response at `at`'s Call-ID
+/// and CSeq that its sender took; `None` where that request is not in the run.
+fn opened_at(entries: &[RecordedSipEntry], at: usize) -> Option<usize> {
+    let response = entries.get(at)?;
+    entries[..at]
+        .iter()
+        .position(|e| {
+            e.to == response.from && !sniff::is_response(&e.raw) && same_transaction(e, response)
+        })
+        .map(|i| i + 1)
+}
+
+/// Whether `e` is a final response to `request`, sent back to its sender.
+fn answers_finally(e: &RecordedSipEntry, request: &RecordedSipEntry) -> bool {
+    e.from == request.to
+        && e.to == request.from
+        && sniff::resp_status(&e.raw).is_some_and(|status| status >= 200)
+        && same_transaction(e, request)
+}
+
+/// The same Call-ID, CSeq number and CSeq method.
+fn same_transaction(a: &RecordedSipEntry, b: &RecordedSipEntry) -> bool {
+    sniff::call_id(&a.raw) == sniff::call_id(&b.raw)
+        && sniff::cseq_number(&a.raw) == sniff::cseq_number(&b.raw)
+        && sniff::cseq_method_token(&a.raw) == sniff::cseq_method_token(&b.raw)
 }
 
 /// `text` with the token after each `marker`, up to a space, a comma or a

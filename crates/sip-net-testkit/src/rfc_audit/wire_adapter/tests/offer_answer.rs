@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod counterpart;
 mod loss;
 
 const T38_OFFER: &str = "v=0\r\n\

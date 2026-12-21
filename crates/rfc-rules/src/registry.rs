@@ -31,9 +31,12 @@ pub struct Rule {
     /// read the rest of the view.
     pub one_message: bool,
     /// The rule judges the lines of the session descriptions (RFC 3264) a
-    /// dialog carries: a back-to-back user agent that relays one leg's
-    /// descriptions unchanged onto its other leg repeats the offence there,
-    /// in the same words.
+    /// dialog carries: the anchor's description alone, or the anchor's
+    /// against a counterpart (the offer it answers, or the sender's earlier
+    /// descriptions). A back-to-back user agent that relays a description
+    /// unchanged repeats the anchor's half on its other leg; the counterpart's
+    /// half is that leg's own, and the finding's words are what show it the
+    /// same, each such rule's detail naming its counterpart.
     pub description_borne: bool,
     pub body: &'static dyn Obligation,
 }

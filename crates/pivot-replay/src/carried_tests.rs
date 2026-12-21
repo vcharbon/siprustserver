@@ -59,12 +59,17 @@ fn relayed_reinvite() -> RecordedSipEntry {
 }
 
 fn callee_answer() -> RecordedSipEntry {
+    callee_answer_with(ANSWER)
+}
+
+/// The callee's 200 answering the relayed re-INVITE with `body`.
+fn callee_answer_with(body: &str) -> RecordedSipEntry {
     datagram(
         CALLEE,
         SUT,
         "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK-b7\r\n\
          Call-ID: b@example.invalid\r\nCSeq: 7 INVITE",
-        ANSWER,
+        body,
     )
 }
 
@@ -301,4 +306,173 @@ fn a_retransmitted_request_keeps_the_exchange_open_at_its_first_copy() {
         finding("direction-pair-valid", SUT, 5, "sendonly"),
     );
     assert!(!copy.gating, "{copy:#?}");
+}
+
+/// The callee's re-INVITE on `call`, to `to`, with a body of two sessions.
+fn callee_reinvite(to: &str, call: &str) -> RecordedSipEntry {
+    datagram(
+        CALLEE,
+        to,
+        &format!(
+            "INVITE sip:b2bua@127.0.0.1:5080 SIP/2.0\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-c2\r\n\
+             Call-ID: {call}@example.invalid\r\nCSeq: 2 INVITE"
+        ),
+        TWO_SESSIONS,
+    )
+}
+
+/// The system under test's INVITE to the caller with a body of two sessions.
+fn sut_invite() -> RecordedSipEntry {
+    datagram(
+        SUT,
+        CALLER,
+        "INVITE sip:alice@127.0.0.1:5060 SIP/2.0\r\n\
+         Via: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK-a9\r\n\
+         Call-ID: a@example.invalid\r\nCSeq: 1 INVITE",
+        TWO_SESSIONS,
+    )
+}
+
+/// The system under test's finding on its INVITE after the callee's at 1.
+fn relayed_request(entries: &[RecordedSipEntry]) -> RfcFinding {
+    let failure = "2 session descriptions (v= lines) — exactly one required";
+    copy_after(entries, unparseable(CALLEE, 1, failure, true), unparseable(SUT, 2, failure, true))
+}
+
+/// The callee's re-INVITE the system under test relays to the caller before
+/// answering it is the callee's on both legs.
+#[test]
+fn a_request_relayed_before_its_final_is_carried() {
+    let copy = relayed_request(&[callee_reinvite(SUT, "b"), sut_invite()]);
+    assert!(!copy.gating, "{copy:#?}");
+    assert_eq!(copy.caused_by.as_deref(), Some("uas1"));
+}
+
+/// A request on the copy's own call is no other leg's the system relays.
+#[test]
+fn a_request_on_the_copys_call_is_not_carried() {
+    assert!(relayed_request(&[callee_reinvite(SUT, "a"), sut_invite()]).gating);
+}
+
+/// A request the system under test never received is none it relays.
+#[test]
+fn a_request_sent_elsewhere_is_not_carried() {
+    assert!(relayed_request(&[callee_reinvite(CALLER, "b"), sut_invite()]).gating);
+}
+
+/// A 183 the system under test sends is no relay of the callee's 200.
+#[test]
+fn another_status_is_not_carried() {
+    let provisional = datagram(
+        SUT,
+        CALLER,
+        "SIP/2.0 183 Session Progress\r\nVia: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-a2\r\n\
+         Call-ID: a@example.invalid\r\nCSeq: 2 INVITE",
+        ANSWER,
+    );
+    let entries = vec![caller_reinvite(), relayed_reinvite(), callee_answer(), provisional];
+    let copy = copy_after(
+        &entries,
+        callee("direction-pair-valid", 3, true),
+        finding("direction-pair-valid", SUT, 4, "sendonly"),
+    );
+    assert!(copy.gating);
+}
+
+/// The system under test's answer sent before the callee's is not its relay.
+#[test]
+fn an_answer_sent_before_the_partys_is_not_carried() {
+    let entries = vec![caller_reinvite(), relayed_reinvite(), sut_answer(ANSWER), callee_answer()];
+    let copy = copy_after(
+        &entries,
+        callee("direction-pair-valid", 4, true),
+        finding("direction-pair-valid", SUT, 3, "sendonly"),
+    );
+    assert!(copy.gating);
+}
+
+/// A party finding the run already reads as caused by another is no
+/// statement of its own to carry.
+#[test]
+fn a_party_finding_caused_by_another_is_not_carried() {
+    let relayed =
+        RfcFinding { caused_by: Some("uac1".into()), ..callee("direction-pair-valid", 3, true) };
+    let copy =
+        copy_after(&hold(ANSWER), relayed, finding("direction-pair-valid", SUT, 4, "sendonly"));
+    assert!(copy.gating);
+}
+
+/// A section's attributes in another order are the callee's answer still.
+#[test]
+fn an_answer_with_its_attributes_reordered_is_carried() {
+    let ordered = format!("{ANSWER}a=rtpmap:0 PCMU/8000\r\n");
+    let reordered = ANSWER.replace("a=sendrecv\r\n", "a=rtpmap:0 PCMU/8000\r\na=sendrecv\r\n");
+    let entries = vec![
+        caller_reinvite(),
+        relayed_reinvite(),
+        callee_answer_with(&ordered),
+        sut_answer(&reordered),
+    ];
+    let copy = copy_after(
+        &entries,
+        callee("direction-pair-valid", 3, true),
+        finding("direction-pair-valid", SUT, 4, "sendonly"),
+    );
+    assert!(!copy.gating, "{copy:#?}");
+}
+
+/// `sdp-origin-continuity` as the audit words it, `charged` sending
+/// `origin` after `prior`.
+fn origin_jump(charged: &str, offending: usize, origin: &str, prior: &str) -> RfcFinding {
+    let party = charged == CALLEE;
+    RfcFinding {
+        detail: format!(
+            "{charged}: Sent \"{origin}\" after \"{prior}\" on the same dialog (callId x, CSeq \
+             {offending}) — the description changed but sess-version went 2 → 4 (expected \
+             exactly 3) — RFC 4566 §5.2 / RFC 3264 §8"
+        ),
+        gating: !party,
+        actor: party.then(|| "uas1".to_string()),
+        cancelled_by: party.then(|| STATED.to_string()),
+        ..finding("sdp-origin-continuity", charged, offending, "sendonly")
+    }
+}
+
+const BOB_2: &str = "o=bob 2808844564 2 IN IP4 192.0.2.20";
+const BOB_4: &str = "o=bob 2808844564 4 IN IP4 192.0.2.20";
+
+/// The callee skips a version and the system under test relays its origin
+/// as sent: the jump is the callee's on both legs.
+#[test]
+fn an_origin_jump_relayed_as_sent_is_carried() {
+    let jumped = ANSWER.replace(BOB_2, BOB_4);
+    let entries = vec![
+        caller_reinvite(),
+        relayed_reinvite(),
+        callee_answer_with(&jumped),
+        sut_answer(&jumped),
+    ];
+    let copy = copy_after(
+        &entries,
+        origin_jump(CALLEE, 3, BOB_4, BOB_2),
+        origin_jump(SUT, 4, BOB_4, BOB_2),
+    );
+    assert!(!copy.gating, "{copy:#?}");
+}
+
+/// The system under test writes its own origin and skips a version of it:
+/// the jump is its own, whatever the callee's.
+#[test]
+fn an_origin_jump_the_system_writes_gates() {
+    let jumped = ANSWER.replace(BOB_2, BOB_4);
+    let own = ANSWER.replace(BOB_2, "o=b2bua 7 4 IN IP4 192.0.2.1");
+    let entries =
+        vec![caller_reinvite(), relayed_reinvite(), callee_answer_with(&jumped), sut_answer(&own)];
+    let copy = copy_after(
+        &entries,
+        origin_jump(CALLEE, 3, BOB_4, BOB_2),
+        origin_jump(SUT, 4, "o=b2bua 7 4 IN IP4 192.0.2.1", "o=b2bua 7 2 IN IP4 192.0.2.1"),
+    );
+    assert!(copy.gating);
 }
