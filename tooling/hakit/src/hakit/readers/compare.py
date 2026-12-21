@@ -13,6 +13,8 @@ allowed of a class R1's exceptions cover (`R1_EXCEPTIONS`: a CDR lost
 unpublished or ended on a retransmission, a final answered on one) is no
 loss: the guarantee names it. A class where the HA run loses more than the
 baseline is a finding; a run with no window of the incident is unread. A
+stream kind, priority or not, that one side offered and the other did not is
+said under the table: a class only that kind of call takes cannot match. A
 reading for a person, never a run's verdict.
 """
 
@@ -39,12 +41,22 @@ class Side:
     cps: float
     share: float
     seconds: dict[str, float]
+    # Whether its `run` streams hold priority streams, others, or both.
+    priority_kinds: frozenset[bool] = frozenset()
+
+
+def priority_kinds(verdict: Json) -> frozenset[bool]:
+    """The kinds of the verdict's `run` streams: True for a priority stream,
+    False for any other (`unanswered.streams`)."""
+    rows = jv.objs(jv.obj(verdict, "unanswered"), "streams") if "unanswered" in verdict else []
+    return frozenset(bool(r.get("priority")) for r in rows if r.get("start") == "run")
 
 
 def side(verdict: Json, incident: str, share: float = 1.0, ha: bool = False) -> Side:
     """The verdict's per-window loss of `incident`, per class, in seconds of
     its offered rate over `share`, the struck worker's part of the traffic;
     `ha` leaves out the allowed rows of R1's exceptions."""
+    kinds = priority_kinds(verdict)
     cps = sum(jv.number(s, "cps") for s in jv.objs(verdict, "streams") if s.get("start") == "run")
     windows = [w for w in jv.objs(verdict, "windows") if incident in jv.strings(w, "incidents")]
     counts: dict[str, float] = defaultdict(float)
@@ -59,12 +71,28 @@ def side(verdict: Json, incident: str, share: float = 1.0, ha: bool = False) -> 
         if events & set(jv.strings(i, "candidate_windows")):
             counts[jv.string(i, "class")] += 1
     per = {c: n / cps / len(windows) / share for c, n in counts.items()} if windows and cps > 0 else {}
-    return Side(jv.string(verdict, "run"), len(windows), cps, share, per)
+    return Side(jv.string(verdict, "run"), len(windows), cps, share, per, kinds)
+
+
+def unmatched(ha: Side, baseline: Side) -> list[str]:
+    """One line per stream kind only one side offered: a class only that
+    kind of call takes cannot match against the other side's 0."""
+    out: list[str] = []
+    for kind, name in ((True, "priority"), (False, "non-priority")):
+        for lacks, has, label in ((baseline, ha, "baseline"), (ha, baseline, "HA")):
+            other = "HA" if label == "baseline" else "the baseline"
+            if kind in has.priority_kinds and kind not in lacks.priority_kinds:
+                out.append(
+                    f"unmatched: {label} `{lacks.run}` offered no {name} stream, {other} `{has.run}` did; "
+                    f"a class only {name} calls take reads 0 on the {label}'s side"
+                )
+    return out
 
 
 def compare(ha: Side, baseline: Side) -> tuple[list[str], int]:
     """A Markdown table of both sides and the number of classes where the HA
-    run lost more; -1 when a side has no window."""
+    run lost more, then a line per stream kind one side offered and the
+    other did not (`unmatched`); -1 when a side has no window."""
     out = [
         f"HA `{ha.run}`: {ha.windows} windows at {ha.cps:g} cps, struck share {ha.share:g}; baseline `{baseline.run}`: "
         f"{baseline.windows} windows at {baseline.cps:g} cps, struck share {baseline.share:g}. "
@@ -83,7 +111,8 @@ def compare(ha: Side, baseline: Side) -> tuple[list[str], int]:
         out.append(f"| {cls} | {a:.3f} | {b:.3f} | {'yes' if ok else 'no — FINDING'} |")
     if len(out) == 4:
         out.append("| (none) | 0 | 0 | yes |")
-    return out, worse
+    notes = unmatched(ha, baseline)
+    return [*out, *([""] + notes if notes else [])], worse
 
 
 def read_verdict(run_dir: Path) -> Json:
