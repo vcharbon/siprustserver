@@ -158,8 +158,9 @@ async fn a_teardown_bye_answered_on_its_retransmission_released_the_dialog() {
 
 /// The generator gives up on the INFO and every 200 to each party's teardown
 /// BYE is lost: the record waits until Timer F ends both BYEs, so it counts
-/// the 200 to every retransmission lost, and states the dialog `failed` and
-/// never released.
+/// the 200 to every copy lost (Timer E sends each BYE 11 times within Timer
+/// F's 32 s, RFC 3261 §17.1.2.2: at 0, 0.5, 1.5, 3.5, then every 4 s), and
+/// states the dialog `failed` and never released.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn a_teardown_bye_never_answered_is_read_at_its_timer_f() {
@@ -173,7 +174,5 @@ async fn a_teardown_bye_never_answered_is_read_at_its_timer_f() {
         (Some("failed"), vec!["step-timeout", "never-released"]),
         "{r}"
     );
-    // Timer E sends each BYE 11 times within Timer F's 32 s (RFC 3261
-    // §17.1.2.2: at 0, 0.5, 1.5, 3.5, then every 4 s); each copy draws a 200.
     assert_eq!(r["faults"]["lost"], 22, "every 200 of both BYEs, up to Timer F: {r}");
 }
