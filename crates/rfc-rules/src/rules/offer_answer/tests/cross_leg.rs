@@ -125,51 +125,6 @@ fn two_live_outbound_legs_decide_nothing() {
     assert!(all[0].anchor == 4);
 }
 
-const MEDIA: &str = "10.0.0.4:5090";
-
-/// Bob hangs up while the relay rings Carol and a media resource. Carol
-/// answers a plan Alice's leg does not hold, the media resource answers in
-/// the same instant and the relay releases it, then the relay re-offers
-/// Carol's plan to Alice. Alice hangs up.
-fn handed_over_to_a_new_leg() -> Vec<Msg> {
-    let mut msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_1AUDIO, ANSWER_1AUDIO);
-    msgs.truncate(6);
-    msgs.extend([
-        on(req(10, RELAY, CAROL, "INVITE", 1, None, Some(OFFER_1AUDIO)), "c", "rc", None),
-        on(req(20, BOB, RELAY, "BYE", 1, Some("rt"), None), "b", "bt", Some("rt")),
-        on(resp(21, RELAY, BOB, 200, 1, "BYE", None), "b", "bt", Some("rt")),
-        on(req(22, RELAY, MEDIA, "INVITE", 1, None, Some(OFFER_1AUDIO)), "m", "rm", None),
-        on(resp(30, CAROL, RELAY, 200, 1, "INVITE", Some(ANSWER_PCMU)), "c", "rc", Some("ct")),
-        on(resp(31, MEDIA, RELAY, 200, 1, "INVITE", Some(ANSWER_1AUDIO)), "m", "rm", Some("mt")),
-        on(req(32, RELAY, CAROL, "ACK", 1, Some("ct"), None), "c", "rc", Some("ct")),
-        on(req(33, RELAY, MEDIA, "ACK", 1, Some("mt"), None), "m", "rm", Some("mt")),
-        on(req(34, RELAY, MEDIA, "BYE", 2, Some("mt"), None), "m", "rm", Some("mt")),
-        on(
-            req(200_000, RELAY, ALICE, "INVITE", 1, Some("at"), Some(ANSWER_PCMU)),
-            "a",
-            "ra",
-            Some("at"),
-        ),
-        on(resp(200_100, ALICE, RELAY, 200, 1, "INVITE", Some(ANSWER_PCMU)), "a", "ra", Some("at")),
-        on(req(200_200, RELAY, ALICE, "ACK", 1, Some("at"), None), "a", "ra", Some("at")),
-        on(req(2_000_000, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
-        on(req(2_000_100, RELAY, CAROL, "BYE", 2, Some("ct"), None), "c", "rc", Some("ct")),
-    ]);
-    msgs
-}
-
-/// The rest Carol's answer begins ends as the media resource's leg, placed
-/// before she answered, confirms: a hand-over, not a settled rest, so it is
-/// not judged. The rest after the
-/// re-offer is, and agrees.
-#[test]
-fn a_rest_a_new_legs_confirmation_ends_is_not_judged() {
-    let msgs = handed_over_to_a_new_leg();
-    assert_eq!(differences(&msgs), Vec::<String>::new());
-    let all = run(&RelayedSessionPlanAgrees, &msgs);
-    assert!(all.iter().all(|f| matches!(f.decision, Decision::Compliant)), "{all:?}");
-}
-
 /// Bob hangs up beside Carol's leg. The relay's bodyless re-INVITE to Carol is
 /// refused, the relay ACKs the refusal and gives Carol up with its BYE
 /// `after_us` after it; Alice hangs up later.
@@ -791,3 +746,5 @@ fn a_live_line_past_the_offer_in_the_relays_answer_is_flagged() {
         ["the called leg's stream 3: live on the called leg, absent from the other"]
     );
 }
+
+mod hand_over;

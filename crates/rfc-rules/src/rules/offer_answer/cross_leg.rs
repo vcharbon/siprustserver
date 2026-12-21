@@ -28,11 +28,12 @@
 //! 3262 §5). The two legs are at rest when both rounds are closed and no
 //! request opening a round (a re-INVITE, with or without an offer, or an
 //! `UPDATE` carrying one) awaits its final on either; a rest is judged when it
-//! ends, unless the relay's own offer or opening request ends it, or the
-//! confirmation of an outbound leg it was already placing when the rest
-//! began: a relay updating one leg after the other, or handing the session
-//! over to a new leg, passes through a rest where the legs legitimately
-//! differ, whether its update closes a round or is refused.
+//! ends, unless the relay's own offer or opening request ends it, or, within
+//! T1 of the rest's start, the confirmation of an outbound leg it was already
+//! placing when the rest began: a relay updating one leg after the other, or
+//! handing the session over to a new leg, passes through a rest where the
+//! legs legitimately differ, whether its update closes a round or is refused.
+//! A rest that outlasts T1 while the new leg rings is settled, and judged.
 //!
 //! **What agrees:** a leg's plan is the streams its round's offer put up, in
 //! `m=` order, each as its answer states it. A slot offered at port 0 carries
@@ -272,17 +273,19 @@ impl Relay<'_> {
         events.sort_unstable();
         events.dedup();
         let mut judged: BTreeSet<(Round, Round)> = BTreeSet::new();
+        let mut rest_from: Option<((Round, Round), usize)> = None;
         let mut out = Vec::new();
         for t in events {
-            if !self.inbound.live_at(t) {
-                continue;
-            }
-            let live: Vec<&Leg> = self.outbound.iter().filter(|l| l.live_at(t)).collect();
-            let [other] = live.as_slice() else { continue };
-            let (Some(inr), Some(outr)) = (self.inbound.agreed_at(t), other.agreed_at(t)) else {
+            let Some((other, inr, outr)) = self.at_rest(t) else {
+                rest_from = None;
                 continue;
             };
-            if self.inbound.open_at(t) || other.open_at(t) || judged.contains(&(inr, outr)) {
+            let from = match rest_from {
+                Some((pair, from)) if pair == (inr, outr) => from,
+                _ => t,
+            };
+            rest_from = Some(((inr, outr), from));
+            if judged.contains(&(inr, outr)) {
                 continue;
             }
             let hung_up = self.outbound.iter().any(|l| l.ended == t && !l.relay_sent(&msgs[t]));
@@ -291,15 +294,16 @@ impl Relay<'_> {
             }
             let end = self.rest_end(t, other, msgs.len());
             let own_offer = msgs.get(end).is_some_and(|m| {
-                [&self.inbound, *other]
+                [&self.inbound, other]
                     .iter()
                     .any(|l| l.relay_sent(m) && l.openings.iter().any(|o| o.at == end))
                     || (self.offers(other).contains(&end) && parties.sent_by(m) == self.agent)
             });
             let handed_over = end < msgs.len()
-                && self.outbound.iter().any(|l| l.confirmed == end && l.invited < t);
+                && msgs[end].at_us < msgs[from].at_us + T1_US
+                && self.outbound.iter().any(|l| l.confirmed == end && l.invited < from);
             let given_up = msgs.get(end).is_some_and(|m| {
-                [&self.inbound, *other].iter().any(|l| l.ended == end && l.relay_sent(m))
+                [&self.inbound, other].iter().any(|l| l.ended == end && l.relay_sent(m))
                     && m.at_us <= msgs[t].at_us + T1_US
             });
             let refused = |r: Round, leg: &Leg, across: &Leg| {
@@ -319,6 +323,20 @@ impl Relay<'_> {
             out.push(self.verdict(msgs, seen, parties, (inr, outr), (t, end)));
         }
         out
+    }
+
+    /// The legs at rest at `t`: the one live outbound leg and the rounds each
+    /// leg last closed, with the inbound leg live and no round open on
+    /// either; `None` at any other event.
+    fn at_rest(&self, t: usize) -> Option<(&Leg, Round, Round)> {
+        if !self.inbound.live_at(t) {
+            return None;
+        }
+        let live: Vec<&Leg> = self.outbound.iter().filter(|l| l.live_at(t)).collect();
+        let [other] = live.as_slice() else { return None };
+        let (inr, outr) = (self.inbound.agreed_at(t)?, other.agreed_at(t)?);
+        let open = self.inbound.open_at(t) || other.open_at(t);
+        (!open).then_some((*other, inr, outr))
     }
 
     /// Every offer index closed on the inbound leg or on `other`.
