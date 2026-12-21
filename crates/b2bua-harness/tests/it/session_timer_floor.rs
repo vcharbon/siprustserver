@@ -134,6 +134,42 @@ async fn a_sub_floor_interval_without_timer_is_raised_to_the_floor() {
     let _report = s.finish().await;
 }
 
+/// RFC 4028 §5: a `Min-SE` is never below 90. An INVITE supporting the timer
+/// with an interval above the floor and `Min-SE: 60` is no 422's occasion;
+/// the INVITE this stack sends bob as his UAC states its own floor, `Min-SE:
+/// 90`, and the interval unchanged, and the call sets up.
+#[tokio::test(start_paused = true)]
+async fn a_sub_floor_min_se_with_timer_reaches_the_callee_at_the_floor() {
+    let s = B2buaScene::new("session-timer-floor-min-se").await;
+    waive_alice(&s);
+
+    let mut call = s
+        .alice
+        .invite(&s.bob)
+        .with_sdp(OFFER_SDP)
+        .with_header("Supported", "timer")
+        .with_header("Session-Expires", "1800")
+        .with_header("Min-SE", "60")
+        .through(s.b2bua.addr)
+        .send()
+        .await;
+    let mut uas = s.bob.receive("INVITE").await;
+    assert_eq!(request_values(uas.request(), "Session-Expires"), ["1800"]);
+    assert_eq!(request_values(uas.request(), "Min-SE"), ["90"]);
+    uas.respond(200, "OK")
+        .with_sdp(ANSWER_SDP)
+        .with_header("Require", "timer")
+        .with_header("Session-Expires", "1800;refresher=uac")
+        .await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut dialog).await;
+
+    settle_until(|| s.b2bua.cdr_records().len() == 1).await;
+    let _report = s.finish().await;
+}
+
 /// RFC 4028 §8.1 on a refresh: a re-INVITE supporting the timer and asking
 /// 60 seconds is refused 422 with `Min-SE: 90` and never reaches bob; the
 /// refresh at the floor does.

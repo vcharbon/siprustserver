@@ -7,6 +7,8 @@ fn default_config_validates() {
 
 /// A worker's own advertisement naming a method the stack refuses or a tag it
 /// withholds is refused, naming each; one naming only what it serves passes.
+/// An extension method is refused too, so no `405` the worker sends lists
+/// the method it refuses.
 #[test]
 fn an_own_advertisement_naming_what_the_stack_does_not_serve_is_refused() {
     use sip_message::generators::CapabilitySet;
@@ -21,6 +23,8 @@ fn an_own_advertisement_naming_what_the_stack_does_not_serve_is_refused() {
     assert!(node(&["INVITE", "ACK", "BYE", "MESSAGE"], &["100rel"]).validate().is_ok());
     let e = node(&["INVITE", "SUBSCRIBE"], &["replaces"]).validate().expect_err("unserved");
     assert!(e.contains("node_capabilities names SUBSCRIBE, replaces"), "{e}");
+    let e = node(&["INVITE", "FROB"], &[]).validate().expect_err("an extension method");
+    assert!(e.contains("node_capabilities names FROB"), "{e}");
     let minted = B2buaConfig {
         minted_final_advertisement: CapabilitySet::new(
             Allow::of(["PUBLISH"]),

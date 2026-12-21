@@ -9,7 +9,8 @@
 //! to carry it, a peer dialog its party was never shown, or no peer leg while
 //! the call lives draw 500 with `Retry-After` (§14.2, RFC 3311 §5.2: retry
 //! later, the dialog stays); a request from a leg a service owns that no rule
-//! takes draws 403. An UPDATE with no relayable peer keeps its 491.
+//! takes draws 403. An UPDATE with no relayable peer draws 491 when it offers
+//! or meets a request of this stack's pending, else 200 (RFC 3311 §5.2).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -329,6 +330,45 @@ async fn a_callee_fork_the_caller_was_never_shown_is_told_to_retry() {
     assert_retry_later(&info, "an INFO from a fork the caller was never shown");
     s.h.advance(Duration::from_millis(100)).await;
     assert!(s.alice.try_receive_tolerating("INFO", &[]).await.is_none(), "nothing crossed");
+
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    let mut bye = dialog.bye().await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    s.finish().await;
+}
+
+/// The same fork, the caller never shown its 180, sends a bodyless UPDATE: a
+/// target refresh crossing no offer, with nothing of this stack's pending on
+/// the fork's early dialog. It is answered 200 with this stack's Contact
+/// (RFC 3311 §5.2, RFC 3261 §21.4.27), nothing reaches the caller, and the
+/// fork's answer completes the call.
+#[tokio::test(start_paused = true)]
+async fn a_bodyless_update_from_a_fork_the_caller_was_never_shown_is_answered_200() {
+    let s = scene("dialog-gate-unshown-fork-update", |bob| {
+        B2buaSut::route_all_to_with_18x(
+            &bob.addr().ip().to_string(),
+            bob.addr().port(),
+            RelayFirst18xStrategy::DropSdp,
+        )
+    })
+    .await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").with_to_tag("bobfork1").await;
+    call.expect(180).await;
+    uas.respond(180, "Ringing").with_to_tag("bobfork2").await;
+
+    uas.adopt_to_tag("bobfork2");
+    let mut fork2 = uas.dialog();
+    let ok = fork2.send_request(InDialogMethod::Update).send().await.expect(200).await;
+    let contact = stated_by_response(&ok, "Contact").expect("the 200 states a Contact");
+    assert!(contact.contains(&s.b2bua.addr.to_string()), "this stack's Contact: {contact}");
+    s.h.advance(Duration::from_millis(100)).await;
+    assert!(s.alice.try_receive_tolerating("UPDATE", &[]).await.is_none(), "nothing crossed");
 
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     call.expect(200).await;

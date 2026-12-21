@@ -22,8 +22,9 @@ pub(crate) const TIMER: &str = "timer";
 /// `timer`; a leg that lost the tag the source offered loses the interval,
 /// floor and demand with it (RFC 4028 §7.1: a UAC using the timer lists it).
 /// A negotiation the request carries on states no interval and no `Min-SE`
-/// below 90 seconds, nor an interval below its `Min-SE` (RFC 4028 §8.1): a
-/// source naming `timer` below its floor is refused 422 before it is copied.
+/// below 90 seconds, nor an interval below its `Min-SE`: a source naming
+/// `timer` below its floor is refused 422 before it is copied (§8.1).
+/// The minted request is this stack's own as the leg's UAC, so its `Min-SE` meets §5's 90.
 pub(crate) fn settle_session_timer(
     minted: &mut Vec<MsgHeader>,
     source: &[MsgHeader],
