@@ -96,10 +96,13 @@ def test_a_call_pending_across_two_windows_names_the_first(tmp_path: Path) -> No
 
 
 def test_a_final_late_after_the_provisional_is_read_and_a_budget_may_allow_it(tmp_path: Path) -> None:
-    # kill-worker-smoke's basic stream has a 32 s setup deadline.
+    # kill-worker-smoke's basic stream has a 32 s setup deadline; the budget
+    # allows no late final.
     late = record("late", AT + 1_000, provisional=300, setup=120_000, answered=120_000, ended=150_000)
     on_time = record("on-time", AT + 1_000, provisional=300, setup=32_000, answered=32_000, ended=60_000)
-    v = compute(run_dir(tmp_path, [late, on_time], calls=2, events=kill(1, AT)), SCHEMAS)
+    strict: Json = {"schema": "budget.v1", "name": "strict", "description": "d"}
+    d = run_dir(tmp_path, [late, on_time], calls=2, events=kill(1, AT, budget="strict"), budgets=[strict])
+    v = compute(d, SCHEMAS)
     assert SCHEMAS.errors("verdict.v1", v) == []
     assert v["status"] == "fail"
     (row,) = rows_of(v, "final_late")
