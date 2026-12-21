@@ -23,8 +23,9 @@
 //! severity and detail line, the detail a fn named after the rule's token. A
 //! detail reads `<charged party>: <what it did>`, the same on whichever lane
 //! reports it.
-//! Every rule has a row: `every_merged_rule_has_a_live_adapter` names one
-//! without.
+//! Every active rule ([`RuleId::active`]) has a row and no deactivated one
+//! has: `every_active_rule_and_no_deactivated_one_has_a_live_row` names the
+//! offender.
 
 use std::collections::HashSet;
 
@@ -378,11 +379,10 @@ pub fn rfc_finding_inside_sut(
 }
 
 /// The merged-rule cross checks this adapter contributes to the default suite:
-/// the live rows of every rule of [`RuleId::ALL`].
+/// the live rows of every active rule ([`RuleId::active`]).
 pub fn cross_rules() -> Vec<std::sync::Arc<dyn CrossMessageAuditRule>> {
-    RuleId::ALL
-        .iter()
-        .flat_map(|&id| rows_of(id))
+    RuleId::active()
+        .flat_map(rows_of)
         .map(|live| std::sync::Arc::new(live) as std::sync::Arc<dyn CrossMessageAuditRule>)
         .collect()
 }

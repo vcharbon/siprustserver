@@ -33,10 +33,6 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::NoReliable1xxOnInDialog, no_reliable_1xx_on_in_dialog)
         .skip(Skip::RelayLanes),
-    Live::emitter(RuleId::UnmatchedPrackProxied, unmatched_prack_proxied)
-        .roles(&[UaRole::Proxy])
-        .advisory()
-        .skip(Skip::RelayLanes),
     Live::emitter_unless(RuleId::Prack2xxOr481, prack_held_behind_by_loss, prack_2xx_or_481)
         .skip(Skip::RelayLanes),
     Live::emitter(
@@ -216,29 +212,6 @@ fn no_reliable_1xx_on_in_dialog(f: &rfc_rules::Finding, cid: &str) -> String {
         "Sent reliable 1xx on a non-INVITE request (status {status}, callId {cid}, \
          branch {branch}, method {method}) — forbidden per RFC 3262 §3 / \
          RFC3262-MUST-005",
-    )
-}
-
-fn unmatched_prack_proxied(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::PrackAbsorbed {
-        rack_rseq,
-        rack_cseq,
-        rack_method,
-        known_rseqs,
-        ..
-    }) = &f.decision
-    else {
-        return String::new();
-    };
-    let known = match known_rseqs.as_slice() {
-        [] => "none".to_string(),
-        seqs => seqs.iter().map(u64::to_string).collect::<Vec<_>>().join(", "),
-    };
-    format!(
-        "Received PRACK with RAck={rack_rseq} {rack_cseq} {rack_method} on proxy bind \
-         (callId {cid}) — no matching reliable 1xx it took (RSeq taken: \
-         {known}) AND no outgoing PRACK observed (proxy must forward unmatched PRACKs, \
-         not absorb) — RFC 3262 §3 / RFC3262-MUST-006",
     )
 }
 

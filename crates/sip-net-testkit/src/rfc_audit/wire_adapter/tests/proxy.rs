@@ -23,53 +23,6 @@ fn an_extra_100_is_reported_once_at_the_taker() {
     assert_eq!(out[0].2, Some(3), "offending points at the first excess 100");
 }
 
-/// §16.3: advisory, `{Proxy}`-only, and a §16.6 forward on a FRESH branch
-/// is a resolved target, not a no-target outcome.
-#[test]
-fn no_target_404_is_advisory_proxy_scoped_and_survives_a_branch_rewrite() {
-    assert!(live(RuleId::NoTarget404).force_advisory());
-    assert_eq!(live(RuleId::NoTarget404).subject(), HashSet::from([UaRole::Proxy]));
-
-    let unforwarded = vec![
-        recv(SUT, req("INVITE", "z9hG4bK-in", 1, None), ALICE, 0),
-        sent(SUT, resp(500, 1, "INVITE", "bt", "z9hG4bK-in"), ALICE, 1),
-    ];
-    let out = live(RuleId::NoTarget404).check_positioned(&unforwarded);
-    assert_eq!(out.len(), 1, "{out:?}");
-    assert_eq!(out[0].0, SUT);
-    assert!(out[0].1.contains("expected 404"), "{}", out[0].1);
-
-    let answered_404 = vec![
-        recv(SUT, req("INVITE", "z9hG4bK-in", 1, None), ALICE, 0),
-        sent(SUT, resp(404, 1, "INVITE", "bt", "z9hG4bK-in"), ALICE, 1),
-    ];
-    assert!(live(RuleId::NoTarget404).check_positioned(&answered_404).is_empty());
-
-    // The downstream that answered is no recorded bind: a row scoped to
-    // proxies never falls back to judge it as one.
-    let forwarded = vec![
-        recv(SUT, req("INVITE", "z9hG4bK-in", 1, None), ALICE, 0),
-        sent(SUT, req("INVITE", "z9hG4bK-out", 1, None), BOB, 1),
-        recv(SUT, resp(486, 1, "INVITE", "bt", "z9hG4bK-out"), BOB, 2),
-        sent(SUT, resp(486, 1, "INVITE", "bt", "z9hG4bK-in"), ALICE, 3),
-    ];
-    assert!(
-        live(RuleId::NoTarget404).check_positioned(&forwarded).is_empty(),
-        "{:?}",
-        live(RuleId::NoTarget404).check_positioned(&forwarded)
-    );
-
-    let relayed = vec![
-        recv(SUT, req("INVITE", "z9hG4bK-in", 1, None), ALICE, 0),
-        recv(SUT, resp(486, 1, "INVITE", "bt", "z9hG4bK-other"), BOB, 1),
-        sent(SUT, resp(486, 1, "INVITE", "bt", "z9hG4bK-in"), ALICE, 2),
-    ];
-    assert!(
-        live(RuleId::NoTarget404).check_positioned(&relayed).is_empty(),
-        "a relayed downstream rejection resolved a target"
-    );
-}
-
 /// §16.4 is proxy behaviour: a `{Proxy}`-declared lane is judged, a UA lane
 /// is not — the subject, not the body, is what keeps a UA off this rule.
 #[test]

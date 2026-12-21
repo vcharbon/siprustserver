@@ -395,8 +395,7 @@ impl Harness {
     /// Declare and bind a named UA at `addr` (e.g. `"127.0.0.1:5060"`, port 0
     /// resolved to the OS's). The bind is role-tagged `{Uac, Uas}` — a test UA
     /// originates and answers but is never a proxy, so proxy-subject RFC rules
-    /// (no-target-404, 100-within-200ms, strict-route rewrite, PRACK forwarding)
-    /// do not judge its lane. Use [`agent_with_roles`](Self::agent_with_roles) to override.
+    /// (100-within-200ms, strict-route rewrite) do not judge its lane. Use [`agent_with_roles`](Self::agent_with_roles) to override.
     pub async fn agent(&self, name: impl Into<String>, addr: &str) -> Agent {
         let roles = HashSet::from([sip_net::UaRole::Uac, sip_net::UaRole::Uas]);
         self.agent_with_roles(name, addr, roles).await

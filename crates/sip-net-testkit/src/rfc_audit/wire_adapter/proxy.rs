@@ -5,8 +5,6 @@ use super::*;
 pub(super) const LIVE: &[Live] = &[
     Live::taker(RuleId::Proxy100TryingNotForwarded, proxy_100_trying_not_forwarded)
         .skip(Skip::RelayLanes),
-    // §16.3 is proxy behaviour: a UAS rejecting a call it took is no resolution failure.
-    Live::emitter(RuleId::NoTarget404, no_target_404).roles(&[UaRole::Proxy]).advisory(),
     // §16.4 is proxy behaviour.
     Live::emitter(RuleId::StrictRouteRewriteHandled, strict_route_rewrite_handled)
         .roles(&[UaRole::Proxy]),
@@ -35,19 +33,6 @@ fn proxy_100_trying_not_forwarded(f: &rfc_rules::Finding, cid: &str) -> String {
          step 5), or a UAS answering one received INVITE twice (§17.2.1)",
         cseq = f.cseq,
         sender = f.emitter,
-    )
-}
-
-fn no_target_404(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::NoTargetFinal { method, branch, status, .. }) =
-        &f.decision
-    else {
-        return String::new();
-    };
-    format!(
-        "{{Proxy}} received request {method} (callId {cid}, branch {branch}) and emitted \
-         final response {status} without forwarding — expected 404 (RFC 3261 §16.3 / \
-         RFC3261-MUST-105)"
     )
 }
 

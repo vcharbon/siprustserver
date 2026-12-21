@@ -368,26 +368,6 @@ fn a_reliable_1xx_answering_a_re_invite_is_clean() {
 }
 
 #[test]
-fn a_prack_absorbed_by_a_proxy_bind_is_advisory_on_that_bind() {
-    assert!(live(RuleId::UnmatchedPrackProxied).force_advisory());
-    assert_eq!(live(RuleId::UnmatchedPrackProxied).subject(), HashSet::from([UaRole::Proxy]));
-    let evs = vec![
-        recv(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), BOB, 0),
-        recv(SUT, prack_3262("z9hG4bK-p", "9 1 INVITE", false), ALICE, 1),
-    ];
-    let out = live(RuleId::UnmatchedPrackProxied).check(&evs);
-    assert_eq!(out.len(), 1, "{out:?}");
-    assert_eq!(out[0].0, SUT, "charged to the bind that took the PRACK");
-    assert!(out[0].1.contains("MUST-006"), "{}", out[0].1);
-
-    let matched = vec![
-        recv(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), BOB, 0),
-        recv(SUT, prack_3262("z9hG4bK-p", "1 1 INVITE", false), ALICE, 1),
-    ];
-    assert!(live(RuleId::UnmatchedPrackProxied).check(&matched).is_empty());
-}
-
-#[test]
 fn a_prack_draws_2xx_on_a_match_and_481_without_one() {
     let matched_but_rejected = vec![
         sent(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), ALICE, 0),

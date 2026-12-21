@@ -463,15 +463,6 @@
       "relayed": 0,
       "buckets": {}
     },
-    "tag-consistency": {
-      "hits": 0,
-      "documents": 0,
-      "occasions": 4,
-      "decided": 4,
-      "by_role": {},
-      "relayed": 0,
-      "buckets": {}
-    },
     "to-tag-presence": {
       "hits": 0,
       "documents": 0,
@@ -526,6 +517,11 @@
       "relayed": 0,
       "buckets": {}
     }
+  },
+  "deactivated": {
+    "no-target-404": "a proxy that finds no target answers 404 (RFC 3261 §16.3), but an element that rejects a request it did not forward may be a UAS or a B2BUA, which answer any final: the wire does not show that no target was found",
+    "tag-consistency": "a final under a To-tag none of the transaction's provisionals carried may be the final of another early dialog (RFC 3261 §12.1, §13.2.2.4) as well as that of a UAS that changed its tag: the wire does not tell them apart",
+    "unmatched-prack-proxied": "a proxy forwards a PRACK it holds no reliable provisional for (RFC 3262 §3), but an element that answers one itself may be a UAS or a B2BUA, which do: the wire does not show which it is"
   },
   "hits": [
     {

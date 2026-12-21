@@ -1,9 +1,8 @@
 /**
- * The RFC charges a SUT carries from one leg to the other without a peer
+ * The RFC charge a SUT carries from one leg to the other without a peer
  * finding of the same words: an unPRACKed reliable provisional where the
- * caller never PRACKed its relay, and a failure final whose To-tag mirrors the
- * callee's. Each is read off the recording alone, and each neighbour the SUT
- * composed stays charged.
+ * caller never PRACKed its relay. It is read off the recording alone, and each
+ * neighbour the SUT composed stays charged.
  */
 import type { Bundle } from "@sip/contracts"
 import { describe, expect, it } from "vitest"
@@ -111,54 +110,5 @@ describe("an unPRACKed reliable provisional the caller never PRACKed", () => {
 
   it("stays the SUT's where it relayed the provisional unreliably", () => {
     expect(RfcInherit.ruling([unacked], ringing({ relayed: [] })).charged).toEqual([unacked])
-  })
-})
-
-/** The SUT's charge on the caller leg: its failure final carries a tag none of its provisionals showed her. */
-const flipped = (status: number, tags: ReadonlyArray<string>, final: string) =>
-  charge(
-    "tag-consistency",
-    `UAS To-tag mismatch on ${status} (branch z9hG4bK-a-1): prior provisional(s) established tag(s) ` +
-      `[${tags.join(", ")}] but the final carries "${final}" — RFC 3261 §17.2.1 / §12.1.1`
-  )
-
-describe("a failure final under the tag that mirrors the callee's final", () => {
-
-  it("stays the SUT's where the callee kept its tag and the SUT's final minted a fresh one", () => {
-    const run = [
-      invite("out", 0, CALLER, 1),
-      invite("in", 10, CALLEE, 7),
-      answer("out", 100, "180 Ringing", CALLEE, 7, "f1"),
-      answer("in", 101, "180 Ringing", CALLER, 1, "a1"),
-      answer("out", 300, "486 Busy Here", CALLEE, 7, "f1"),
-      answer("in", 301, "486 Busy Here", CALLER, 1, "a2")
-    ]
-    const charged = flipped(486, ["a1"], "a2")
-    expect(RfcInherit.ruling([charged], run).charged).toEqual([charged])
-  })
-
-  it("stays the SUT's where no callee final explains its tag", () => {
-    const run = [
-      invite("out", 0, CALLER, 1),
-      invite("in", 10, CALLEE, 7),
-      answer("out", 100, "180 Ringing", CALLEE, 7, "f1"),
-      answer("in", 101, "180 Ringing", CALLER, 1, "a1"),
-      answer("in", 301, "480 Temporarily Unavailable", CALLER, 1, "a2")
-    ]
-    const charged = flipped(480, ["a1"], "a2")
-    expect(RfcInherit.ruling([charged], run).charged).toEqual([charged])
-  })
-
-  it("stays the SUT's on a 2xx, whatever the callee's tags", () => {
-    const run = [
-      invite("out", 0, CALLER, 1),
-      invite("in", 10, CALLEE, 7),
-      answer("out", 100, "180 Ringing", CALLEE, 7, "f1"),
-      answer("in", 101, "180 Ringing", CALLER, 1, "a1"),
-      answer("out", 300, "200 OK", CALLEE, 7, "f2"),
-      answer("in", 301, "200 OK", CALLER, 1, "a2")
-    ]
-    const charged = flipped(200, ["a1"], "a2")
-    expect(RfcInherit.ruling([charged], run).charged).toEqual([charged])
   })
 })

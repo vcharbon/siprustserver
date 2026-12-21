@@ -6,7 +6,7 @@ use scenario_harness::dialogs::{DIALOG_CSEQ_BACKWARDS, DIALOG_ENDED};
 use super::copies::{
     cancels_an_answered_invite, non_2xx_after_another_final, non_2xx_after_the_dead_owners_2xx,
     provisional_after_a_final, second_bye_at_one_cseq, RULE_EARLY_BYE, RULE_NO_200_AFTER_CANCEL,
-    RULE_TAG_CONSISTENCY, RULE_TAKEN_FINAL, RULE_UNACKED_NON_2XX,
+    RULE_TAKEN_FINAL, RULE_UNACKED_NON_2XX,
 };
 use super::stall_cseq::reuses_a_stall_cseq;
 use super::stall_repeat::{reason_only_cancel_repeat, RULE_RUNG_BYTE_IDENTICAL};
@@ -81,7 +81,7 @@ pub static TABLE: &[Row] = &[
         covers: "one copy's non-2xx after the final the other copy sent the caller, under \
                  whatever To-tag, which she discards, and its repeats",
         kind: Kind::Rfc {
-            rules: &[RULE_UNACKED_NON_2XX, RULE_TAG_CONSISTENCY, RULE_TAKEN_FINAL],
+            rules: &[RULE_UNACKED_NON_2XX, RULE_TAKEN_FINAL],
             once_per_dialog: false,
             admits: Some(|i, capture, _| non_2xx_after_another_final(i, capture)),
         },

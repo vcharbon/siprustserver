@@ -45,9 +45,8 @@ impl CrossMessageAuditRule for Scoped {
 /// [`cross_rules`] over a view the binds of `scoped_out` were taken out of.
 pub fn cross_rules_scoped(scoped_out: HashSet<LaneKey>) -> Vec<Arc<dyn CrossMessageAuditRule>> {
     let scoped_out = Arc::new(scoped_out);
-    RuleId::ALL
-        .iter()
-        .flat_map(|&id| rows_of(id))
+    RuleId::active()
+        .flat_map(rows_of)
         .map(|live| {
             let scoped = Scoped { live, scoped_out: scoped_out.clone() };
             Arc::new(scoped) as Arc<dyn CrossMessageAuditRule>

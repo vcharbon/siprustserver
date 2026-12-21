@@ -244,6 +244,8 @@ export const CensusReport = Schema.Struct({
   one_message_legs: Schema.optionalKey(Schema.Int),
   messages: Schema.Int,
   rules: Schema.Record(Schema.Literals(RFC_RULES), Schema.optionalKey(RuleTally)),
+  /** The rules the sweep does not run, each with why; none has a tally in `rules`. Absent when none. */
+  deactivated: Schema.optionalKey(Schema.Record(Schema.Literals(RFC_RULES), Schema.optionalKey(Schema.String))),
   /** The messages the documents' extraction refused, by refusal reason key. Absent when none. */
   parse_failed_by_reason: Schema.optionalKey(Schema.Record(Schema.String, SetAsideTally)),
   /** The messages read with a failed header reading, by its reason key. Absent when none. */

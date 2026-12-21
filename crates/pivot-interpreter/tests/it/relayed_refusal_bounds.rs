@@ -193,20 +193,6 @@ pub(super) async fn run(
         .expect("the run replays and leaves its bundle")
 }
 
-/// The harness, with the relay's caller-side tags of its own waived: they
-/// are the shape under test.
-fn relay_harness(name: &str) -> Harness {
-    let h = Harness::new(name);
-    h.waive(
-        WaiverScope::rule(
-            "tag-consistency",
-            "the relay forwards a final under a caller-side tag of its own, the shape under test",
-        )
-        .on_party("sys"),
-    );
-    h
-}
-
 /// The unmatched-datagram failures charged to `step` for a `status` arrival.
 fn refused(outcome: &Outcome, step: &str, status: u16) -> Vec<String> {
     outcome
@@ -231,7 +217,7 @@ fn refused(outcome: &Outcome, step: &str, status: u16) -> Vec<String> {
 /// No callee dialog explains `a9`, and the caller's final expect takes it.
 #[tokio::test(start_paused = true)]
 async fn a_final_under_a_fresh_tag_after_a_reroute_is_taken() {
-    let h = relay_harness("pivot-refusal-rerouted-past");
+    let h = Harness::new("pivot-refusal-rerouted-past");
     let alice = h.agent("alice", "127.0.0.1:6601").await;
     let bob = h.agent("bob", "127.0.0.1:6602").await;
     let carol = h.agent("carol", "127.0.0.1:6603").await;
@@ -280,7 +266,7 @@ async fn a_final_under_a_fresh_tag_after_a_reroute_is_taken() {
 /// under `a9`, and the caller's final expect takes it.
 #[tokio::test(start_paused = true)]
 async fn a_final_under_a_fresh_tag_while_a_parallel_fork_rings_is_taken() {
-    let h = relay_harness("pivot-refusal-parallel-ringing");
+    let h = Harness::new("pivot-refusal-parallel-ringing");
     let alice = h.agent("alice", "127.0.0.1:6611").await;
     let bob = h.agent("bob", "127.0.0.1:6612").await;
     let carol = h.agent("carol", "127.0.0.1:6613").await;
@@ -331,14 +317,7 @@ async fn a_final_under_a_fresh_tag_while_a_parallel_fork_rings_is_taken() {
 /// takes its own call's final.
 #[tokio::test(start_paused = true)]
 async fn a_final_under_a_fresh_tag_on_each_of_two_calls_is_taken() {
-    let h = relay_harness("pivot-refusal-other-call");
-    h.waive(
-        WaiverScope::rule(
-            "tag-consistency",
-            "the callee forks, and the branch behind f3 sends only its refusal (RFC 3261 §16.7)",
-        )
-        .on_party("bob"),
-    );
+    let h = Harness::new("pivot-refusal-other-call");
     let alice = h.agent("alice", "127.0.0.1:6621").await;
     let bob = h.agent("bob", "127.0.0.1:6622").await;
     let carl = h.agent("carl", "127.0.0.1:6623").await;
@@ -400,14 +379,7 @@ async fn a_final_under_a_fresh_tag_on_each_of_two_calls_is_taken() {
 /// transaction (RFC 3261 §17.1.3): the first is refused, the second taken.
 #[tokio::test(start_paused = true)]
 async fn a_refusal_relayed_on_a_foreign_cseq_answers_no_caller_invite() {
-    let h = relay_harness("pivot-refusal-foreign-cseq");
-    h.waive(
-        WaiverScope::rule(
-            "tag-consistency",
-            "the callee forks, and the branch behind f3 sends only its refusal (RFC 3261 §16.7)",
-        )
-        .on_party("bob"),
-    );
+    let h = Harness::new("pivot-refusal-foreign-cseq");
     for rule in ["response-correlation", "response-cseq-matches-transaction"] {
         h.waive(
             WaiverScope::rule(

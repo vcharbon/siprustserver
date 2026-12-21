@@ -284,17 +284,29 @@ fn proxy_declared_lane_is_out_of_subject() {
     assert!(fired(&proxy).is_empty(), "a {{Proxy}} bind is not the subject");
 }
 
-/// Every merged rule reaches the live suite. A rung that gives a rule a
+/// Every active rule reaches the live suite. A rung that gives a rule a
 /// body and forgets to surface it here would otherwise run nowhere and say
 /// nothing — the adapter is the ONLY live consumer, so the two registries
-/// are one fact stated twice.
+/// are one fact stated twice. A deactivated rule has no row: the registry
+/// states why it is off, and no row here turns it back on.
 ///
 /// One token may carry SEVERAL adapters: a live policy that waives part of
 /// an obligation states the waived arm and the gating arm separately, and
 /// they answer to the same rule. Two adapters agreeing on severity are a
 /// duplicate, not a split, and the rung says so.
 #[test]
-fn every_merged_rule_has_a_live_adapter() {
+fn every_active_rule_and_no_deactivated_one_has_a_live_row() {
+    let revived: Vec<&str> = rfc_rules::registry::DEACTIVATED
+        .iter()
+        .filter(|d| !rows_of(d.id).is_empty())
+        .map(|d| d.id.token())
+        .collect();
+    assert!(
+        revived.is_empty(),
+        "deactivated rules with a live row (rfc_rules::registry::DEACTIVATED states why they \
+         are off): {}",
+        revived.join(", ")
+    );
     let mut by_token: std::collections::BTreeMap<&str, Vec<bool>> =
         std::collections::BTreeMap::new();
     for rule in cross_rules() {
@@ -306,14 +318,11 @@ fn every_merged_rule_has_a_live_adapter() {
         severities.dedup();
         assert_eq!(arms, severities.len(), "{token} is surfaced twice at one severity");
     }
-    let missing: Vec<&str> = rfc_rules::RuleId::ALL
-        .iter()
-        .map(|r| r.token())
-        .filter(|t| !by_token.contains_key(t))
-        .collect();
+    let missing: Vec<&str> =
+        RuleId::active().map(|r| r.token()).filter(|t| !by_token.contains_key(t)).collect();
     assert!(
         missing.is_empty(),
-        "rules with no live row (add one to the LIVE table of wire_adapter/<family>.rs): {}",
+        "active rules with no live row (add one to the LIVE table of wire_adapter/<family>.rs): {}",
         missing.join(", ")
     );
 }

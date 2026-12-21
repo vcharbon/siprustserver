@@ -2,7 +2,8 @@
 //! `rules!` table row: its wire token, its RFC clause and one-line contract,
 //! and the body that decides it. [`RuleId`], [`RuleId::ALL`],
 //! [`RuleId::RELAYABLE`] and [`all_rules`](crate::all_rules) are read off
-//! those tables; nothing else lists the rules.
+//! those tables; nothing else lists the rules. [`DEACTIVATED`] is the one
+//! place a declared rule is switched off, with why.
 
 use std::fmt;
 use std::str::FromStr;
@@ -31,6 +32,38 @@ pub struct Rule {
     pub body: &'static dyn Obligation,
 }
 
+/// A declared rule no adapter runs: the wire cannot tell its occasion from
+/// behaviour the RFC allows, so a finding of it would charge a compliant
+/// element. Its body and unit tests stay; the live audit has no row for it
+/// and the census no tally.
+pub struct Deactivated {
+    pub id: RuleId,
+    /// Why the wire cannot decide it, in the RFC's terms.
+    pub why: &'static str,
+}
+
+/// Every deactivated rule, by token.
+pub const DEACTIVATED: &[Deactivated] = &[
+    Deactivated {
+        id: RuleId::NoTarget404,
+        why: "a proxy that finds no target answers 404 (RFC 3261 §16.3), but an element that \
+              rejects a request it did not forward may be a UAS or a B2BUA, which answer any \
+              final: the wire does not show that no target was found",
+    },
+    Deactivated {
+        id: RuleId::TagConsistency,
+        why: "a final under a To-tag none of the transaction's provisionals carried may be the \
+              final of another early dialog (RFC 3261 §12.1, §13.2.2.4) as well as that of a \
+              UAS that changed its tag: the wire does not tell them apart",
+    },
+    Deactivated {
+        id: RuleId::UnmatchedPrackProxied,
+        why: "a proxy forwards a PRACK it holds no reliable provisional for (RFC 3262 §3), but \
+              an element that answers one itself may be a UAS or a B2BUA, which do: the wire \
+              does not show which it is",
+    },
+];
+
 impl RuleId {
     /// The id a `rules!` row declares. Crate-private: an id exists only
     /// where a table declares it.
@@ -41,9 +74,20 @@ impl RuleId {
     /// Every declared rule, by token.
     pub const ALL: &'static [RuleId] = &ALL;
 
-    /// The pivot §11.1 wire contract: the rules a pivot document may state and
-    /// the census decides off a capture, which is every rule.
+    /// The pivot §11.1 wire contract: the rules a pivot document may state,
+    /// which is every declared rule, the deactivated ones included.
     pub const WIRE: &'static [RuleId] = RuleId::ALL;
+
+    /// Every rule the adapters run, in [`RuleId::ALL`] order: the declared
+    /// rules but the [`DEACTIVATED`] ones.
+    pub fn active() -> impl Iterator<Item = RuleId> {
+        RuleId::ALL.iter().copied().filter(|id| id.deactivated().is_none())
+    }
+
+    /// Why the rule is deactivated, or `None` where the adapters run it.
+    pub fn deactivated(self) -> Option<&'static str> {
+        DEACTIVATED.iter().find(|d| d.id == self).map(|d| d.why)
+    }
 
     /// The rules whose offence the anchor message carries in its own content,
     /// so a hop that forwards the message unchanged forwards the violation: a

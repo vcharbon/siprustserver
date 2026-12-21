@@ -99,6 +99,11 @@ pub struct Census {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub one_message_legs: u64,
     pub rules: BTreeMap<String, RuleTally>,
+    /// The declared rules the census does not run, by token, each with why
+    /// (`rfc_rules::registry::DEACTIVATED`): none has a tally in `rules`.
+    /// Absent when none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deactivated: BTreeMap<String, String>,
     /// The messages the documents' extraction refused, which no rule read, by
     /// refusal reason key (the documents' `parse_failed_by_reason`). Absent
     /// when none.
@@ -118,12 +123,16 @@ pub struct Census {
 }
 
 impl Census {
-    /// A census with every known rule present at zero — a rule with no hits is
-    /// a reported result, not a missing key.
+    /// A census with every active rule present at zero — a rule with no hits
+    /// is a reported result, not a missing key — and every deactivated one
+    /// named with why.
     pub fn new() -> Self {
         let mut census = Census::default();
-        for rule in RfcRule::WIRE {
+        for rule in RfcRule::active() {
             census.rules.insert(rule.token().to_string(), RuleTally::default());
+        }
+        for off in rfc_rules::registry::DEACTIVATED {
+            census.deactivated.insert(off.id.token().to_string(), off.why.to_string());
         }
         census
     }
@@ -231,6 +240,7 @@ impl Census {
                 row.captures.extend(tally.captures);
             }
         }
+        self.deactivated.extend(other.deactivated);
         self.hits.extend(other.hits);
         self.failures.extend(other.failures);
         if self.sut.is_none() {

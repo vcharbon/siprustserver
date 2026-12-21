@@ -17,7 +17,7 @@ use pivot_interpreter::{
 };
 use pivot_schema::bundle::Arrived;
 use pivot_schema::PivotV3;
-use scenario_harness::{Agent, Harness, WaiverScope, OFFER_SDP};
+use scenario_harness::{Agent, Harness, OFFER_SDP};
 
 use super::foreign_dialog::{Composer, ScriptedSystem};
 
@@ -139,20 +139,6 @@ async fn relay(sys_in: &Agent, sys_out: &Agent, callee: &Agent, final_tag: &str)
     sys_in.receive("ACK").await;
 }
 
-/// The harness, with the relay's final under a tag its provisionals never
-/// carried waived: that final is the shape under test.
-fn relay_harness(name: &str) -> Harness {
-    let h = Harness::new(name);
-    h.waive(
-        WaiverScope::rule(
-            "tag-consistency",
-            "the relay forwards the final under a caller-side tag of its own, the shape under test",
-        )
-        .on_party("sys"),
-    );
-    h
-}
-
 /// The To-tag the caller's ACK of the final rides.
 fn ack_tag(outcome: &Outcome) -> Option<String> {
     outcome.recording.legs()["A"]
@@ -185,14 +171,7 @@ fn final_refused(outcome: &Outcome) -> Vec<&Failure> {
 /// caller ACKs it under `a3` (RFC 3261 §17.1.1.3).
 #[tokio::test(start_paused = true)]
 async fn a_refusal_relayed_under_the_tag_of_the_callee_s_own_fork_takes_the_final_expect() {
-    let h = relay_harness("pivot-relayed-refusal-own-fork");
-    h.waive(
-        WaiverScope::rule(
-            "tag-consistency",
-            "the callee forks, and the branch behind f3 sends only its refusal (RFC 3261 §16.7)",
-        )
-        .on_party("bob"),
-    );
+    let h = Harness::new("pivot-relayed-refusal-own-fork");
     let alice = h.agent("alice", "127.0.0.1:5164").await;
     let bob = h.agent("bob", "127.0.0.1:5072").await;
     let sys_in = h.agent("sys", "127.0.0.1:5197").await;
@@ -219,7 +198,7 @@ async fn a_refusal_relayed_under_the_tag_of_the_callee_s_own_fork_takes_the_fina
 /// the caller's final expect takes it and the caller ACKs it under `a3`.
 #[tokio::test(start_paused = true)]
 async fn a_refusal_under_a_tag_no_callee_fork_explains_takes_the_final_expect() {
-    let h = relay_harness("pivot-relayed-refusal-unexplained");
+    let h = Harness::new("pivot-relayed-refusal-unexplained");
     let alice = h.agent("alice", "127.0.0.1:5165").await;
     let bob = h.agent("bob", "127.0.0.1:5073").await;
     let sys_in = h.agent("sys", "127.0.0.1:5195").await;

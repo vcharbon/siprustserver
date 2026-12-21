@@ -10,10 +10,6 @@ use sip_net_testkit::{CaptureIndex, Captured};
 /// The audit rule a caller's unACKed non-2xx INVITE final meets.
 pub(super) const RULE_UNACKED_NON_2XX: &str = "unacked-invite-non-2xx-final";
 
-/// The audit rule a UAS final under a To-tag none of its provisionals carried
-/// meets.
-pub(super) const RULE_TAG_CONSISTENCY: &str = "tag-consistency";
-
 /// The audit rule a BYE outside a confirmed dialog meets.
 pub(super) const RULE_EARLY_BYE: &str = "no-bye-outside-or-early-dialog";
 

@@ -379,9 +379,8 @@ impl B2buaSutBuilder {
             Arc::new(limiter::CountingLimiter { inner: limiter, ledger: sut_limiter.ledger() });
         // The B2BUA terminates each leg as a UA (UAS on the a-leg, UAC on the
         // b-leg) — it is NOT an RFC 3261 §16 proxy, so its bind declares
-        // `{Uac, Uas}` and the proxy-subject audit rules (no-target-404,
-        // 100-within-200ms, unmatched-PRACK forwarding, strict-route rewrite)
-        // do not judge this lane.
+        // `{Uac, Uas}` and the proxy-subject audit rules (100-within-200ms,
+        // strict-route rewrite) do not judge this lane.
         // The brake shares the core's refusals, so it is built once the core
         // exists; until then (no datagram arrives before) the bind accepts.
         let brake = ingress_brake.map(|config| {

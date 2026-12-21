@@ -12,13 +12,6 @@ pub(super) const LIVE: &[Live] = &[
     Live::taker(RuleId::DialogCallIdStable, dialog_call_id_stable),
     Live::taker(RuleId::CancelRequestUri, cancel_request_uri).per_party(),
     Live::taker(RuleId::CancelViaBranch, cancel_via_branch).per_party(),
-    Live::emitter(RuleId::TagConsistency, tag_flip_detail)
-        .advisory()
-        .admits(tag_flip_2xx)
-        .per_party(),
-    Live::emitter_unless(RuleId::TagConsistency, final_tag_lost, tag_flip_detail)
-        .admits(tag_flip_non_2xx)
-        .per_party(),
     Live::emitter(RuleId::NoToTagOnInitialRequest, no_to_tag_on_initial_request).per_party(),
     // A declared proxy carries the originator's To through unchanged.
     Live::emitter(RuleId::InDialogToTag, in_dialog_to_tag)
@@ -156,41 +149,6 @@ fn cancel_via_branch(f: &rfc_rules::Finding, _cid: &str) -> String {
     )
 }
 
-/// The status a violated `tag-consistency` finding flipped the tag on; `None`
-/// for every other decision.
-fn tag_flip_status(f: &rfc_rules::Finding) -> Option<u16> {
-    match &f.decision {
-        Decision::Violated(rfc_rules::Evidence::UasTagFlipped { status, .. }) => Some(*status),
-        _ => None,
-    }
-}
-
-/// A flip on a 2xx: a forking B2BUA may answer 2xx off a later early dialog
-/// (§12.1.2, §13.2.2.4), which per branch reads as a flip, so this arm advises.
-fn tag_flip_2xx(f: &rfc_rules::Finding) -> bool {
-    tag_flip_status(f).is_some_and(|status| (200..300).contains(&status))
-}
-
-/// A flip on a non-2xx final: it establishes no dialog (§12.1.1), so the
-/// caller's early dialog is never terminated, and this arm gates.
-fn tag_flip_non_2xx(f: &rfc_rules::Finding) -> bool {
-    tag_flip_status(f).is_some_and(|status| !(200..300).contains(&status))
-}
-
-/// A flip at the taker the loss facts explain
-/// ([`rfc_rules::loss::final_tag_of_a_lost_provisional`]), off the final's
-/// To tag and call.
-fn final_tag_lost(facts: &LossFacts, view: &view::BindView, f: &rfc_rules::Finding) -> Explanation {
-    let Decision::Violated(rfc_rules::Evidence::UasTagFlipped { final_tag, tag_flip_msg, .. }) =
-        &f.decision
-    else {
-        return Explanation::NotExplained;
-    };
-    let Some(flipped) = view.msgs.get(*tag_flip_msg) else { return Explanation::NotExplained };
-    let ends = (f.emitter.as_str(), f.taker.as_str());
-    rfc_rules::loss::final_tag_of_a_lost_provisional(facts, ends, &flipped.call_id, final_tag)
-}
-
 fn no_to_tag_on_initial_request(f: &rfc_rules::Finding, _cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::ForbiddenHeaderPresent { on, value, .. }) =
         &f.decision
@@ -231,24 +189,5 @@ fn in_dialog_from_tag(f: &rfc_rules::Finding, cid: &str) -> String {
          dialog its taker holds)",
         cseq = f.cseq,
         remotes = dialog_remote_tags.join(" | "),
-    )
-}
-
-/// The detail line both `tag-consistency` arms report, off the flip evidence.
-fn tag_flip_detail(f: &rfc_rules::Finding, _cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::UasTagFlipped {
-        status,
-        branch,
-        final_tag,
-        provisional_tags,
-        ..
-    }) = &f.decision
-    else {
-        return String::new();
-    };
-    format!(
-        "UAS To-tag mismatch on {status} (branch {branch}): prior provisional(s) established \
-         tag(s) [{seen}] but the final carries \"{final_tag}\" — RFC 3261 §17.2.1 / §12.1.1",
-        seen = provisional_tags.join(", "),
     )
 }
