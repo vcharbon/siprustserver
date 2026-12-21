@@ -915,9 +915,9 @@ platform and this one is a rule, not a judgement. It adds no field: each adaptat
 `case.annotations.flags` kind, and each runs against the unchanged synthesis, so removing one
 restores the captured ladder. The ACK to a 2xx is no adaptation: both platforms relay it end to
 end (§6.3). Where the answerer of a relayed 2xx BYEs before any ACK of it, the SUT ACKs that 2xx
-itself before answering the BYE; where the SUT's own BYE ends that dialog first and the 2xx
-made the offer, its teardown ACKs the 2xx ahead of that BYE, every stream rejected. The
-generator expects either ACK (`owed-ack-expected`).
+itself before answering the BYE; where the SUT's own BYE ends that dialog first, its teardown
+ACKs the 2xx ahead of that BYE. Either ACK is bare where the 2xx made no offer and rejects
+every stream where it did; the generator expects it (`owed-ack-expected`).
 
 | flag | section |
 |---|---|
