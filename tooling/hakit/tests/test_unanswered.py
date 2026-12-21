@@ -23,21 +23,19 @@ BASIC = SHAPES["basic"]
 ANNOUNCE = Shape("announce", "c", None, [], [], [ExpectedEnding("rejected", 603, True)], True)
 
 
-def budget(name: str, retry_after: bool | None) -> Json:
-    entry: Json = {"stream": "*", "code": 503, "reason": "*", "max_calls": 100}
-    if retry_after is not None:
-        entry["retry_after"] = retry_after
+def budget(name: str, code: int = 503) -> Json:
+    entry: Json = {"stream": "*", "code": code, "reason": "*", "max_calls": 100}
     return {"schema": "budget.v1", "name": name, "description": "d", "setup_failed": [entry]}
 
 
 BUDGETS: dict[str, Budget] = {
-    "bare": parse_budget(budget("bare", False)),
-    "any": parse_budget(budget("any", None)),
-    "ra": parse_budget(budget("ra", True)),
+    "bare": parse_budget(budget("bare")),
+    "any": parse_budget(budget("any")),
+    "busy": parse_budget(budget("busy", 486)),
 }
 FAULT = Window("001-fault", "schedule", ["fault"], "bare", "ok", T0 + 10_000, T0 + 20_000)
 SPIKE = Window("002-spike", "schedule", ["spike"], "any", "ok", T0 + 40_000, T0 + 50_000)
-STARVE = Window("003-starve", "schedule", ["starve"], "ra", "ok", T0 + 60_000, T0 + 70_000)
+STARVE = Window("003-starve", "schedule", ["starve"], "busy", "ok", T0 + 60_000, T0 + 70_000)
 KILL = Window("004-kill", "schedule", ["kill"], "", "ok", T0 + 80_000, T0 + 90_000)
 PLACES = Places([SPIKE, FAULT, STARVE, KILL], BUDGETS)
 
@@ -60,24 +58,24 @@ def cause(r: Json, shape: Shape = BASIC) -> tuple[str, str, str] | None:
     return None if c is None else (c.cause, c.detail, c.where)
 
 
-def test_a_bare_503_whose_setup_ends_inside_a_window_is_a_dependency_fault_of_its_kind() -> None:
-    assert cause(refused("a", T0 + 9_000, None, setup=1_500)) == ("dependency_fault", "rejected 503", "fault")
+def test_a_bare_503_whose_setup_ends_inside_a_window_is_a_refusal_of_its_kind() -> None:
+    assert cause(refused("a", T0 + 9_000, None, setup=1_500)) == ("refused", "rejected 503", "fault")
     assert cause(refused("b", T0 + 8_000, None, setup=1_500)) == ("other", "rejected 503", "outside")
 
 
-def test_retry_after_tells_an_overload_refusal_from_a_dependency_fault() -> None:
-    assert cause(refused("a", T0 + 12_000, 5)) == ("overload", "rejected 503", "fault")
-    assert cause(refused("b", T0 + 30_000, 0)) == ("overload", "rejected 503", "outside")
-    assert cause(refused("c", T0 + 41_000, None)) == ("dependency_fault", "rejected 503", "spike")
+def test_a_503_with_a_retry_after_is_other_wherever_it_falls() -> None:
+    assert cause(refused("a", T0 + 12_000, 5)) == ("other", "503 with Retry-After", "fault")
+    assert cause(refused("b", T0 + 30_000, 0)) == ("other", "503 with Retry-After", "outside")
+    assert cause(refused("c", T0 + 41_000, None)) == ("refused", "rejected 503", "spike")
     absent = refused("d", T0 + 12_000, None)
     del absent["retry_after_s"]
-    assert cause(absent) == ("dependency_fault", "rejected 503", "fault")
+    assert cause(absent) == ("refused", "rejected 503", "fault")
 
 
-def test_a_bare_503_is_a_dependency_fault_only_where_the_window_s_budget_allows_one() -> None:
-    assert cause(refused("a", T0 + 61_000, None)) == ("other", "503 without Retry-After in starve window", "starve")
-    assert cause(refused("b", T0 + 81_000, None)) == ("other", "503 without Retry-After in kill window", "kill")
-    assert cause(refused("c", T0 + 61_000, 2)) == ("overload", "rejected 503", "starve")
+def test_a_bare_503_is_a_refusal_only_where_the_window_s_budget_allows_one() -> None:
+    assert cause(refused("a", T0 + 61_000, None)) == ("other", "503 in starve window", "starve")
+    assert cause(refused("b", T0 + 81_000, None)) == ("other", "503 in kill window", "kill")
+    assert cause(refused("c", T0 + 61_000, 2)) == ("other", "503 with Retry-After", "starve")
 
 
 def test_every_other_ending_falls_in_one_cause() -> None:
@@ -243,10 +241,10 @@ def test_priority_streams_against_the_other_run_streams_incident_streams_in_neit
     ]
     prio, others = jv.objs(u, "groups")
     assert (prio["group"], prio["streams"], prio["calls"], prio["answered"]) == ("priority", ["prio"], 2, 1)
-    assert prio["causes"] == [{"cause": "dependency_fault", "detail": "rejected 503", "count": 1, "where": {"fault": 1}}]
+    assert prio["causes"] == [{"cause": "refused", "detail": "rejected 503", "count": 1, "where": {"fault": 1}}]
     assert prio["answered_share"] == 1.0
     assert (others["group"], others["streams"], others["calls"]) == ("others", ["plain"], 3)
-    assert [c["cause"] for c in jv.objs(others, "causes")] == ["overload", "dependency_fault"]
+    assert [c["cause"] for c in jv.objs(others, "causes")] == ["refused", "other"]
     assert others["answered_share"] == 0.5
 
 
@@ -254,46 +252,46 @@ def test_the_verdict_carries_it_and_the_summary_answers_the_priority_question(tm
     recs = [record(f"ok{i}", T0 + i * 50) for i in range(20)]
     recs += [refused(f"d{i}", T0 + 80_200 + i, None) for i in range(4)] + [refused("o", T0 + 400_000, 2)]
     recs += [refused("k", T0 + 230_200, None)]
-    events = kill(1, T0 + 80_000, budget="bare") + kill(2, T0 + 230_000, budget="ra")
-    d = run_dir(tmp_path, recs, calls=26, events=events, budgets=[budget("bare", False), budget("ra", True)])
+    events = kill(1, T0 + 80_000, budget="bare") + kill(2, T0 + 230_000, budget="busy")
+    d = run_dir(tmp_path, recs, calls=26, events=events, budgets=[budget("bare"), budget("busy", 486)])
     v = compute(d, SCHEMAS)
     assert SCHEMAS.errors("verdict.v1", v) == []
     (s,) = jv.objs(jv.obj(v, "unanswered"), "streams")
     assert [(c["cause"], c["count"], c["where"]) for c in jv.objs(s, "causes")] == [
-        ("overload", 1, {"outside": 1}),
-        ("dependency_fault", 4, {"kill_worker": 4}),
+        ("refused", 4, {"kill_worker": 4}),
         ("other", 1, {"kill_worker": 1}),
+        ("other", 1, {"outside": 1}),
     ]
     assert s["answered_share"] == round(20 / 22, 7)
     text = render(v)
-    assert "| basic | 26 | 20 | 0 | 4 | 1 | 0 | 0 | 0 | 1 | 90.9091% |" in text
-    assert "- basic: overload (503 + Retry-After) rejected 503: 1 (outside 1); dependency fault (503) rejected 503: 4 (kill_worker 4)" in text
+    assert "| basic | 26 | 20 | 0 | 4 | 0 | 0 | 0 | 2 | 90.9091% |" in text
+    assert "- basic: refused (bare 503) rejected 503: 4 (kill_worker 4); other 503 in kill_worker window: 1 (kill_worker 1); other 503 with Retry-After: 1 (outside 1)" in text
     assert "No `run` stream places priority calls." in text
 
 
 def test_the_priority_sentence_names_each_loss() -> None:
-    group: Json = {"streams": ["prio"], "causes": [{"cause": "dependency_fault", "detail": "rejected 503", "count": 3, "where": {}}]}
+    group: Json = {"streams": ["prio"], "causes": [{"cause": "expected", "detail": "rejected 486", "count": 3, "where": {}}]}
     assert priority_verdict(group) == (
-        "No priority call was refused for overload, left with a provisional and no final, timed out, cut or ended otherwise."
+        "No priority call was refused with a bare 503, left with a provisional and no final, timed out, cut or ended otherwise."
     )
     group["causes"] = [
-        {"cause": "overload", "detail": "rejected 503", "count": 2, "where": {"spike": 2}},
+        {"cause": "refused", "detail": "rejected 503", "count": 2, "where": {"spike": 2}},
         {"cause": "cut", "detail": "cut 200", "count": 1, "where": {"outside": 1}},
         {"cause": "cut", "detail": "stranded 200", "count": 3, "where": {"fault": 2, "spike": 1}},
     ]
     assert priority_verdict(group) == (
-        "Priority calls: 2 refused for overload (spike 2), none left with a provisional and no final, none timed out, "
+        "Priority calls: 2 refused with a bare 503 (spike 2), none left with a provisional and no final, none timed out, "
         "4 cut or never released (outside 1; fault 2, spike 1)."
     )
     assert priority_verdict({"streams": []}) == "No `run` stream places priority calls."
 
 
 def test_the_priority_sentence_never_says_none_lost_while_a_priority_call_ended_otherwise() -> None:
-    other: Json = {"cause": "other", "detail": "503 without Retry-After in kill window", "count": 2, "where": {"kill": 2}}
+    other: Json = {"cause": "other", "detail": "503 with Retry-After", "count": 2, "where": {"kill": 2}}
     group: Json = {"streams": ["prio"], "causes": [other]}
     assert priority_verdict(group) == (
-        "Priority calls: none refused for overload, none left with a provisional and no final, none timed out, none cut or never released, "
-        "and 2 ended otherwise (503 without Retry-After in kill window: kill 2)."
+        "Priority calls: none refused with a bare 503, none left with a provisional and no final, none timed out, none cut or never released, "
+        "and 2 ended otherwise (503 with Retry-After: kill 2)."
     )
 
 

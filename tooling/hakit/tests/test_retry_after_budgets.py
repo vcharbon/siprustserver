@@ -1,5 +1,5 @@
-"""A refusal that asks for a retry later is told apart from a bare one of the
-same code, and a budget may count beyond its window's outage (ADR-0049 §3.3)."""
+"""A refusal that carries a Retry-After matches no budget entry, and a budget
+may count beyond its window's outage (ADR-0049 §3.3)."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ ANSWER = Shape("basic", "c", None, [], [], [ExpectedEnding("answered", None, Non
 
 
 def bare_only(over_outage: bool = False, max_seconds: float = 1.0) -> Budget:
-    entry = Allowance("*", 503, "503", None, max_seconds, retry_after=False, over_outage=over_outage)
+    entry = Allowance("*", 503, "503", None, max_seconds, over_outage=over_outage)
     return Budget("bare", [entry], [], SetupSlowAllowance(None, None, None), raw={})
 
 
@@ -46,7 +46,7 @@ def test_the_record_s_retry_after_reaches_its_impact() -> None:
     assert (with_ra.retry_after, bare.retry_after) == (True, False)
 
 
-def test_a_bare_only_entry_never_charges_a_refusal_with_retry_after() -> None:
+def test_no_entry_charges_a_refusal_with_retry_after() -> None:
     w = window([Phase("inject", T0, "fault")])
     rows = judged([refused("a", T0 + 1000, None), refused("b", T0 + 1000, 7)], bare_only(), w)
     by_ra = {r.get("retry_after", False): r for r in rows}
@@ -70,12 +70,12 @@ def test_a_budget_file_states_both_fields() -> None:
             "name": "x",
             "description": "d",
             "setup_failed": [
-                {"stream": "*", "code": 503, "reason": "503", "max_seconds": 6, "retry_after": False, "over_outage": True}
+                {"stream": "*", "code": 503, "reason": "503", "max_seconds": 6, "over_outage": True}
             ],
         }
     )
     (e,) = b.setup_failed
-    assert (e.retry_after, e.over_outage, e.allowed(10.0, 21.0)) == (False, True, 270.0)
+    assert (e.over_outage, e.allowed(10.0, 21.0)) == (True, 270.0)
 
 
 def test_a_verdict_keeping_the_retry_after_key_is_schema_valid(tmp_path: Path) -> None:
@@ -83,7 +83,7 @@ def test_a_verdict_keeping_the_retry_after_key_is_schema_valid(tmp_path: Path) -
         "schema": "budget.v1",
         "name": "bare",
         "description": "d",
-        "setup_failed": [{"stream": "*", "code": 503, "reason": "503", "retry_after": False, "max_calls": 5}],
+        "setup_failed": [{"stream": "*", "code": 503, "reason": "503", "max_calls": 5}],
     }
     d = run_dir(
         tmp_path,
@@ -97,7 +97,7 @@ def test_a_verdict_keeping_the_retry_after_key_is_schema_valid(tmp_path: Path) -
     assert SCHEMAS.errors("verdict.v1", v) == []
     (w,) = jv.objs(v, "windows")
     rows = {r.get("retry_after"): (r["count"], r["finding"]) for r in jv.objs(w, "impacts") if r["class"] == "setup_failed"}
-    assert rows == {False: (1, False), True: (1, True)}
+    assert rows == {None: (1, False), True: (1, True)}
 
 
 def test_setup_slow_may_count_beyond_the_window_s_outage() -> None:

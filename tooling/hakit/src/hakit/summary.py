@@ -25,8 +25,7 @@ def _t(ms: float) -> str:
 
 
 def _key(r: Json) -> str:
-    ra = r.get("retry_after")
-    tag = ("Retry-After" if ra else "no Retry-After") if isinstance(ra, bool) else None
+    tag = "Retry-After" if r.get("retry_after") else None
     return " ".join(str(x) for x in (r.get("stream"), r.get("code"), r.get("reason"), tag) if x is not None and x != "")
 
 
@@ -108,8 +107,7 @@ def _streams(v: Json) -> list[str]:
 
 CAUSE_COLUMNS = (
     ("expected", "expected ending"),
-    ("dependency_fault", "dependency fault (503)"),
-    ("overload", "overload (503 + Retry-After)"),
+    ("refused", "refused (bare 503)"),
     ("silent_after_provisional", "a provisional, then no final"),
     ("setup_timeout", "no response, then the give-up"),
     ("cut", "cut / not released"),
@@ -130,7 +128,7 @@ def _share(t: Json) -> str:
 def _tally_table(head: str, rows: list[tuple[str, Json]]) -> list[str]:
     cols = " | ".join(name for _, name in CAUSE_COLUMNS)
     out = [
-        f"| {head} | calls | answered | {cols} | answered, dependency faults left out |",
+        f"| {head} | calls | answered | {cols} | answered, refusals left out |",
         "|---" * (4 + len(CAUSE_COLUMNS)) + "|",
     ]
     for name, t in rows:
@@ -157,9 +155,9 @@ def _where(name: str, t: Json) -> list[str]:
 def _unanswered(v: Json) -> list[str]:
     streams = jv.objs(jv.obj(v, "unanswered"), "streams")
     out = [
-        "Every call that did not end answered, in exactly one cause. A dependency fault is a 503 without "
-        "Retry-After whose setup overlaps a window whose budget allows one; where is the incident kind of that "
-        "window, or `outside`.",
+        "Every call that did not end answered, in exactly one cause. A refusal is a bare 503 whose setup "
+        "overlaps a window whose budget allows one; a 503 with a Retry-After is `other`. Where is the incident "
+        "kind of that window, or `outside`.",
         "",
         *_tally_table("stream", [(str(s["stream"]), s) for s in streams]),
         "",
@@ -172,7 +170,7 @@ def priority_verdict(group: Json | None) -> str:
     if group is None or not jv.strings(group, "streams"):
         return "No `run` stream places priority calls."
     said = {
-        "overload": "refused for overload",
+        "refused": "refused with a bare 503",
         "silent_after_provisional": "left with a provisional and no final",
         "setup_timeout": "timed out",
         "cut": "cut or never released",
@@ -180,7 +178,7 @@ def priority_verdict(group: Json | None) -> str:
     other = [c for c in jv.objs(group, "causes") if c["cause"] == "other"]
     n_other = sum(int(jv.number(c, "count")) for c in other)
     if not any(_cause_count(group, c) for c in said) and not n_other:
-        return "No priority call was refused for overload, left with a provisional and no final, timed out, cut or ended otherwise."
+        return "No priority call was refused with a bare 503, left with a provisional and no final, timed out, cut or ended otherwise."
     parts: list[str] = []
     for cause, what in said.items():
         rows = [c for c in jv.objs(group, "causes") if c["cause"] == cause]

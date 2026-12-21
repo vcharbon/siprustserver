@@ -21,8 +21,8 @@ description: >-
     when the cut came, whose sender's retransmissions are already spent;
   - 480 with Reason q.850;cause=18, 1 s: a worker's b-leg INVITE in the same
     instant, which the worker gives up on with no answer;
-  - 503 with Retry-After, W = 3.4 s: the cut-off proxy that reads every
-    worker dead answers a new call 503 with a Retry-After until its node's
+  - the bare 503, W = 3.4 s: the cut-off proxy that reads every
+    worker dead answers a new call the bare 503 until its node's
     routes are withdrawn (ADR-0056 §3), so the caller may retry elsewhere;
   - setups slow for the window, W = 3.4 s;
   - a CDR duration off by up to the first retransmission of a 2xx or BYE at
@@ -42,7 +42,7 @@ description: >-
 setup_failed:
   - { stream: "*", code: 0, reason: timeout, max_seconds: 1 }
   - { stream: "*", code: 480, reason: "q.850;cause=18", max_seconds: 1 }
-  - { stream: "*", code: 503, reason: "*", retry_after: true, max_seconds: 3.4 }
+  - { stream: "*", code: 503, reason: "*", max_seconds: 3.4 }
 setup_slow:
   max_seconds: 3.4
 cdr_mismatch:

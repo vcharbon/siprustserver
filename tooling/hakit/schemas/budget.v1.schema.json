@@ -212,10 +212,6 @@
           "type": "number",
           "minimum": 0
         },
-        "retry_after": {
-          "description": "Matches only a final that carried a Retry-After (true) or only one that carried none (false); absent, either. Tells a refusal that asks for a retry later from a bare one of the same code.",
-          "type": "boolean"
-        },
         "over_outage": {
           "description": "max_seconds counts beyond the window's outage, from its first inject to its last recovered: the count may reach (max_seconds + outage) × the stream's cps, so one budget holds for any hold of the fault.",
           "type": "boolean"

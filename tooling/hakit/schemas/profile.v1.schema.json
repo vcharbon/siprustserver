@@ -165,7 +165,7 @@
       "default": 0.1
     },
     "cdr_required": {
-      "description": "With `cdr_join`: the calls never answered that must still have a CDR, each a matcher on the record (its `ending`, and optionally its `final_code` and whether its final carried a Retry-After). An answered call always must; a call no matcher names may have none.",
+      "description": "With `cdr_join`: the calls never answered that must still have a CDR, each a matcher on the record (its `ending`, and optionally its `final_code`, or with `except_code` the code whose final needs none: a refusal no call is born for). An answered call always must; a call no matcher names may have none.",
       "type": "array",
       "items": {
         "type": "object",
@@ -174,7 +174,7 @@
         "properties": {
           "ending": { "enum": ["rejected", "abandoned", "timeout", "failed"] },
           "code": { "type": "integer", "minimum": 300, "maximum": 699 },
-          "retry_after": { "type": "boolean" }
+          "except_code": { "type": "integer", "minimum": 300, "maximum": 699 }
         }
       }
     },

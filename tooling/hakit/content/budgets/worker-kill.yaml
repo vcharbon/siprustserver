@@ -46,7 +46,7 @@ description: >-
 tier: measured
 setup_failed:
   - { stream: "*", code: 0, reason: timeout, max_seconds: 2 }
-  - { stream: "*", code: 503, reason: "*", retry_after: false, max_seconds: 2 }
+  - { stream: "*", code: 503, reason: "*", max_seconds: 2 }
 setup_slow:
   max_seconds: 2
 final_late:

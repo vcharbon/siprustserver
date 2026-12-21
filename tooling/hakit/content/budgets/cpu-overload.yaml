@@ -4,15 +4,15 @@ description: >-
   A worker (or every worker) without the CPU its load needs, alone or with a
   spike, while it still has the CPU its calls in progress need: the small
   overload of ADR-0049 §2.11. The starved worker refuses new normal calls
-  with 503 and a Retry-After once its inbound work has waited 450 ms
+  with the bare 503 once its inbound work has waited 450 ms
   (ADR-0050 §9), and the proxies place new calls on the other workers from
   their next probe. Setups may be refused that way, and may be slow, for the
   window's outage (inject to recovered) plus about 10 s of offered rate while
   the starved worker catches up. Nothing in a dialog fails: no allowance for
-  an in-dialog impact, a cut call or an unexpected ending. A refusal without
+  an in-dialog impact, a cut call or an unexpected ending. A refusal with
   a Retry-After, and any other failed setup, is a finding.
 setup_failed:
-  - { stream: "*", code: 503, reason: "*", retry_after: true, max_seconds: 10, over_outage: true }
+  - { stream: "*", code: 503, reason: "*", max_seconds: 10, over_outage: true }
 setup_slow:
   over_outage: true
   max_seconds: 10

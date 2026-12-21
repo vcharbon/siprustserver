@@ -2,8 +2,8 @@ schema: budget.v1
 name: backend-outage
 description: >-
   Every worker gone at once (a total backend outage): every front proxy reads
-  them dead (the dead verdict V, 2.6-3.6 s) and answers new calls 503 with a
-  Retry-After until its node's routes are withdrawn (ADR-0056 §3); once both
+  them dead (the dead verdict V, 2.6-3.6 s) and answers new calls the bare 503
+  until its node's routes are withdrawn (ADR-0056 §3); once both
   are withdrawn the VIPs are unreachable and new setups end without a final.
   The outage A = D + R runs from the inject to both VIPs routed again: D the
   fault (a freeze: its hold plus the inject's own time, 22 s here), R from
@@ -62,7 +62,7 @@ final_late:
   max_seconds: 6
 setup_failed:
   - { stream: "*", code: 0, reason: timeout, max_seconds: 9, over_outage: true }
-  - { stream: "*", code: 503, reason: "*", retry_after: true, max_seconds: 9, over_outage: true }
+  - { stream: "*", code: 503, reason: "*", max_seconds: 9, over_outage: true }
   - { stream: "*", code: 480, reason: "q.850;cause=18", max_seconds: 5.4 }
 setup_slow:
   max_seconds: 9

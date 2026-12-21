@@ -109,8 +109,6 @@ def _keyed(
         e = entries[idx]
         rate = cps.get(stream, 0.0)
         row = {**_row(cls, stream, items, e.allowed(rate, outage_s), rate), "code": e.code, "reason": e.reason}
-        if e.retry_after is not None:
-            row["retry_after"] = e.retry_after
         rows.append(row)
     for (stream, code, reason, retry_after), items in sorted(unmatched.items()):
         rate = cps.get(stream, 0.0)

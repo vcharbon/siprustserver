@@ -372,14 +372,14 @@
         "calls": { "type": "integer" },
         "answered": { "description": "Calls that ended answered, their shape expecting it.", "type": "integer" },
         "causes": {
-          "description": "One entry per cause and detail (ending and final code). `expected`: an ending of the shape other than answered; `overload`: a 503 with Retry-After; `dependency_fault`: a 503 without Retry-After whose setup overlaps a window whose budget allows a 503 without Retry-After; `silent_after_provisional`: the generator gave up after a provisional with no final; `setup_timeout`: it gave up with no response heard; `cut`: cut, stranded, or failed after its answer; `other`: any other ending or code, a call the generator failed (`generator`) and a 503 without Retry-After in a window that does not allow one among them. Each call is in exactly one.",
+          "description": "One entry per cause and detail (ending and final code). `expected`: an ending of the shape other than answered; `refused`: a bare 503 whose setup overlaps a window whose budget allows a 503; `silent_after_provisional`: the generator gave up after a provisional with no final; `setup_timeout`: it gave up with no response heard; `cut`: cut, stranded, or failed after its answer; `other`: any other ending or code, a call the generator failed (`generator`), a 503 with a Retry-After and a 503 in a window that does not allow one among them. Each call is in exactly one.",
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
             "required": ["cause", "detail", "count", "where"],
             "properties": {
-              "cause": { "enum": ["expected", "overload", "dependency_fault", "silent_after_provisional", "setup_timeout", "cut", "other"] },
+              "cause": { "enum": ["expected", "refused", "silent_after_provisional", "setup_timeout", "cut", "other"] },
               "detail": { "type": "string" },
               "count": { "type": "integer" },
               "where": {
@@ -391,7 +391,7 @@
           }
         },
         "answered_share": {
-          "description": "Answered or ended as the shape expects, among the calls once dependency-fault refusals are left out; null when none is left.",
+          "description": "Answered or ended as the shape expects, among the calls once the refusals (`refused`) are left out; null when none is left.",
           "type": ["number", "null"]
         }
       }
@@ -409,7 +409,7 @@
         "code": { "type": "integer" },
         "reason": { "type": "string" },
         "retry_after": {
-          "description": "The key's Retry-After: true for finals that carried one, false for an entry that matches only finals without one; absent, the key does not tell them apart.",
+          "description": "true for finals that carried a Retry-After, which no budget entry matches; absent otherwise.",
           "type": "boolean"
         },
         "count": {

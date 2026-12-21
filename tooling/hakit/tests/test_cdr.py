@@ -389,7 +389,7 @@ def test_payloads_the_consumer_could_not_read_make_the_run_invalid(tmp_path: Pat
     ]
 
 
-def test_a_refused_call_the_profile_requires_a_cdr_for_is_charged_without_one(tmp_path: Path) -> None:
+def test_a_refused_call_the_profile_requires_a_cdr_for_is_charged_without_one_and_the_excepted_code_owes_none(tmp_path: Path) -> None:
     bare = rejected("bare", T0 + 101_000, 503, "503")
     retry = {**rejected("retry", T0 + 101_000, 503, "503"), "retry_after_s": 5}
     busy = rejected("busy", T0 + 101_000, 486, "486")
@@ -399,7 +399,7 @@ def test_a_refused_call_the_profile_requires_a_cdr_for_is_charged_without_one(tm
     profile: Json = {
         "cdr_join": True,
         "generator_stall_ms": 3_600_000,
-        "cdr_required": [{"ending": "rejected", "code": 503, "retry_after": False}],
+        "cdr_required": [{"ending": "rejected", "except_code": 503}],
     }
     d = run_dir(
         tmp_path,
@@ -414,7 +414,7 @@ def test_a_refused_call_the_profile_requires_a_cdr_for_is_charged_without_one(tm
     assert SCHEMAS.errors("verdict.v1", v) == []
     (w,) = jv.objs(v, "windows")
     mismatch = [r for r in jv.objs(w, "impacts") if r["class"] == "cdr_mismatch"]
-    assert [(r["count"], r["call_ids"], r["finding"]) for r in mismatch] == [(1, ["bare"], True)]
+    assert [(r["count"], r["call_ids"], r["finding"]) for r in mismatch] == [(1, ["busy"], True)]
 
 
 def test_a_duration_that_differs_at_the_answer_is_charged_at_the_answer(tmp_path: Path) -> None:
@@ -536,7 +536,7 @@ def missing_rows(
             "cdr_join": True,
             "generator_stall_ms": 3_600_000,
             "cdr_in_flight_s": in_flight_s,
-            "cdr_required": [{"ending": "rejected", "retry_after": False}],
+            "cdr_required": [{"ending": "rejected"}],
         },
         cdrs=[cdr("a", T0, 100, 30_000)],
     )

@@ -110,18 +110,18 @@ class Allowance:
     reason: str
     max_calls: int | None
     max_seconds: float | None
-    # Whether the final carried a `Retry-After` (None: either).
-    retry_after: bool | None = None
     # Whether `max_seconds` counts beyond the window's outage, from its first
     # `inject` to its last `recovered`.
     over_outage: bool = False
 
     def matches(self, stream: str, code: int, reason: str, retry_after: bool = False) -> bool:
+        """A final that carried a `Retry-After` matches no entry: a new call's
+        final never asks the previous hop to stop sending (RFC 3261 §21.5.4)."""
         return (
             (self.stream == "*" or self.stream == stream)
             and self.code == code
             and (self.reason == "*" or self.reason == reason)
-            and (self.retry_after is None or self.retry_after == retry_after)
+            and not retry_after
         )
 
     def allowed(self, cps: float, outage_s: float = 0.0) -> float:
@@ -261,7 +261,6 @@ def _allowances(d: Json, key: str) -> list[Allowance]:
                 reason=jv.string(e, "reason"),
                 max_calls=jv.opt_int(e, "max_calls"),
                 max_seconds=jv.opt_number(e, "max_seconds"),
-                retry_after=jv.opt_bool(e, "retry_after"),
                 over_outage=jv.boolean(e, "over_outage"),
             )
         )
