@@ -5,7 +5,7 @@
 use crate::rules::correlation::Parties;
 use crate::rules::Obligation;
 use crate::verdict::{Decision, EarlyOfferUnready, Evidence, Finding, RuleId, UpdateRefusalOwed};
-use crate::wire::{Msg, WireView};
+use crate::wire::WireView;
 
 use super::reading::Reading;
 use super::update_faces::{Readiness, UpdateFinal};
@@ -84,7 +84,7 @@ impl Obligation for UpdateOfferRefusedWhileOfferPending {
         for f in &seen.update_finals {
             let decision = match owed(f) {
                 Some((owed, pending)) if breaches(f.status, owed) => {
-                    if passed_on(wire, &parties, f.msg) {
+                    if parties.passes_on_response(wire.msgs, f.msg) {
                         Decision::Undecidable("the UAS passed on a final it took on another call")
                     } else {
                         let msg = &wire.msgs[f.msg];
@@ -157,18 +157,4 @@ fn charge_final(f: &UpdateFinal<'_>, decision: Decision) -> Finding {
         anchor: f.msg,
         decision,
     }
-}
-
-/// Whether the UAS took a final of the same status to an UPDATE before it
-/// sent the one at `mi`, on another call or, as a hop on this one, to the same
-/// CSeq: the final it passes on.
-fn passed_on(wire: &WireView<'_>, parties: &Parties<'_>, mi: usize) -> bool {
-    let msg: &Msg = &wire.msgs[mi];
-    let held = parties.held_on(&msg.call_id, &msg.src);
-    wire.msgs[..mi].iter().any(|m| {
-        (m.call_id != msg.call_id || m.cseq == msg.cseq)
-            && m.status() == msg.status()
-            && m.cseq_method.eq_ignore_ascii_case("UPDATE")
-            && (m.dst == msg.src || held.contains(&m.dst.as_str()))
-    })
 }

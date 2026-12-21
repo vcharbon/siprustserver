@@ -61,6 +61,53 @@ fn the_dialog_creating_invite_is_no_request_pending() {
     assert_eq!(hits(&Update491WithoutABody, &msgs).len(), 1);
 }
 
+/// A B2BUA on one socket between alice's call `a` and bob's call `b`.
+const B2B: &str = "10.0.0.5:5060";
+
+/// `m` on `call`, under the tags `from` and `to`.
+fn on(m: Msg, call: &str, from: &str, to: &str) -> Msg {
+    Msg {
+        call_id: call.to_string(),
+        from_tag: Some(from.to_string()),
+        to_tag: (!to.is_empty()).then(|| to.to_string()),
+        ..m
+    }
+}
+
+/// Both calls confirmed; bob's OPTIONS is still pending when the B2BUA
+/// relays alice's bodyless UPDATE to him, so bob refuses it 491, and the
+/// B2BUA relays that 491 to alice, with no request of its own pending on
+/// her dialog.
+fn relayed_491() -> Vec<Msg> {
+    vec![
+        on(req(1, ALICE, B2B, "INVITE", "z9hG4bK-ia", 1, "", ""), "a", "at", ""),
+        on(req(2, B2B, BOB, "INVITE", "z9hG4bK-ib", 1, "", ""), "b", "bb", ""),
+        on(rsp(3, BOB, B2B, 200, "z9hG4bK-ib", 1, "", "", ""), "b", "bb", "bt"),
+        on(rsp(4, B2B, ALICE, 200, "z9hG4bK-ia", 1, "", "", ""), "a", "at", "ba"),
+        on(req(5, ALICE, B2B, "ACK", "z9hG4bK-aa", 1, "", ""), "a", "at", "ba"),
+        on(req(6, B2B, BOB, "ACK", "z9hG4bK-ab", 1, "", ""), "b", "bb", "bt"),
+        on(req(10, BOB, B2B, "OPTIONS", "z9hG4bK-o", 1, "", ""), "b", "bt", "bb"),
+        on(update(11, ALICE, B2B, 2), "a", "at", "ba"),
+        on(update(12, B2B, BOB, 2), "b", "bb", "bt"),
+        on(final_to(13, B2B, BOB, 200, "OPTIONS", 1), "b", "bt", "bb"),
+        on(final_to(14, BOB, B2B, 491, "UPDATE", 2), "b", "bb", "bt"),
+        on(final_to(15, B2B, ALICE, 491, "UPDATE", 2), "a", "at", "ba"),
+    ]
+}
+
+/// The review's sequence: bob's 491 names his own pending OPTIONS and is
+/// compliant; the B2BUA's relay of it on alice's call is undecidable, never
+/// charged as a 491 of its own.
+#[test]
+fn a_491_relayed_from_the_other_call_is_undecidable() {
+    let f = eval(&Update491WithoutABody, &relayed_491());
+    assert_eq!(f.len(), 2, "{f:?}");
+    let bob = f.iter().find(|f| f.emitter == BOB).expect("bob's 491 judged");
+    assert!(matches!(bob.decision, Decision::Compliant), "{:?}", bob.decision);
+    let relay = f.iter().find(|f| f.emitter == B2B).expect("the relayed 491 judged");
+    assert!(matches!(relay.decision, Decision::Undecidable(_)), "{:?}", relay.decision);
+}
+
 #[test]
 fn a_200_or_an_unknown_body_is_no_breach() {
     let mut answered = confirmed();

@@ -20,7 +20,9 @@ use super::super::Obligation;
 /// request it sent within the dialog (To tag present; ACK and CANCEL aside)
 /// and had taken no final to, when the UPDATE arrived or when the 491 left,
 /// discharges it: the dialog-creating INVITE is not within the dialog. An
-/// UPDATE whose body the vantage did not carry decides nothing.
+/// UPDATE whose body the vantage did not carry decides nothing, nor does a
+/// 491 the UAS took to an UPDATE on another call before and passes on: a
+/// relay's refusal states its peer's pending request, not its own.
 pub struct Update491WithoutABody;
 
 /// One user agent's view of a dialog, tags unordered.
@@ -84,6 +86,9 @@ impl Obligation for Update491WithoutABody {
                     let decision = match bodyless {
                         None => Decision::Undecidable("the vantage carried no body for the UPDATE"),
                         Some(_) if was_pending || still_pending => Decision::Compliant,
+                        Some(_) if parties.passes_on_response(wire.msgs, mi) => {
+                            Decision::Undecidable("the UAS passed on a 491 it took on another call")
+                        }
                         Some(_) => {
                             Decision::Violated(Evidence::PendinglessRefusal(PendinglessRefusal {
                                 pendingless_491_msg: mi,

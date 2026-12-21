@@ -74,6 +74,21 @@ impl<'m> Parties<'m> {
         a == b || self.agent(call_id, a) == self.agent(call_id, b)
     }
 
+    /// Whether the response at `mi` of `msgs` is one its sender passes on:
+    /// before it, a socket the sender holds on its call took a response of the
+    /// same status to the same method, on another call or, as a hop on this
+    /// one, to the same CSeq.
+    pub fn passes_on_response(&self, msgs: &[Msg], mi: usize) -> bool {
+        let Some(msg) = msgs.get(mi) else { return false };
+        let held = self.held_on(&msg.call_id, &msg.src);
+        msgs.get(..mi).unwrap_or_default().iter().any(|m| {
+            (m.call_id != msg.call_id || m.cseq == msg.cseq)
+                && m.status() == msg.status()
+                && m.cseq_method.eq_ignore_ascii_case(&msg.cseq_method)
+                && (m.dst == msg.src || held.contains(&m.dst.as_str()))
+        })
+    }
+
     /// `(user agent, Call-ID)` of the party that sent `msg`.
     pub fn sender(&self, msg: &Msg) -> (Endpoint, String) {
         (self.agent(&msg.call_id, &msg.src).to_string(), msg.call_id.clone())
