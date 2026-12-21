@@ -73,6 +73,26 @@ def test_a_class_the_ha_run_loses_more_of_is_a_finding() -> None:
     assert "| setup_failed | 1.000 | 2.000 | yes |" in lines
 
 
+def with_priority(v: Json, *priority: bool) -> Json:
+    """`v` whose `run` streams, in order, are priority streams or not."""
+    rows = [{"stream": s, "start": "run", "priority": p} for s, p in zip(("a", "b"), priority, strict=True)]
+    return {**v, "unanswered": {"groups": [], "streams": rows}}
+
+
+def test_a_side_with_no_rate_of_a_stream_kind_the_other_has_is_said_unmatched() -> None:
+    """A class only one kind of call can take (an overload refusal the brake
+    spares priority calls) cannot match against a side that offered none of
+    that kind: the table says so under its rows."""
+    ha, base = with_priority(HA, True, False), with_priority(BASE, True, True)
+    lines, _ = compare(side(ha, "kill_worker", ha=True), side(base, "kill_worker"))
+    assert lines[-1] == (
+        "unmatched: baseline `base` offered no non-priority stream, HA `ha` did; "
+        "a class only non-priority calls take reads 0 on the baseline's side"
+    )
+    lines, _ = compare(side(ha, "kill_worker", ha=True), side(with_priority(BASE, False, True), "kill_worker"))
+    assert not any(ln.startswith("unmatched") for ln in lines)
+
+
 def test_a_run_without_a_window_of_the_incident_is_unread(tmp_path: Path) -> None:
     for name, v in (("ha", HA), ("base", BASE)):
         (tmp_path / name).mkdir()
