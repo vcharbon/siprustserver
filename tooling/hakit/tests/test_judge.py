@@ -160,6 +160,28 @@ def test_a_window_injected_after_the_failure_is_no_candidate() -> None:
     assert [i["candidate_windows"] for i in in_dialog] == [["001-kill_worker"], ["001-kill_worker"]]
 
 
+def compound(event: str, delay_at: int, strike_at: int, closed: int) -> Window:
+    """A delay injected at `delay_at`, then a crash at `strike_at`, its strike."""
+    phases = [Phase("inject", delay_at, "net_delay"), Phase("inject", strike_at, "kill_worker")]
+    return Window(event, "schedule", ["net_delay", "kill_worker"], "kill", "ok", delay_at, closed, phases)
+
+
+def test_a_call_born_between_a_compound_window_s_injects_and_lost_after_it_closed_is_its_candidate() -> None:
+    """Both calls are born under the delay, before the crash: `held`'s BYE
+    draws 481 after the close, `gave-up`'s caller gives up on a step long
+    after it. Each lived through the strike, so the window is its candidate."""
+    w = compound("001-net_delay+kill_worker", T0, T0 + 75_000, T0 + 180_000)
+    held = record("held", T0 + 7_000, "cut", ended=190_000, failures=[{"at_ms": T0 + 193_000, "kind": "dialog_request", "method": "BYE", "code": 481}])
+    gave_up = record("gave-up", T0 + 70_000, "cut", ended=255_000, failures=[{"at_ms": T0 + 325_000, "kind": "protocol", "rule": "step-timeout"}])
+    _, in_dialog, unatt = run([held, gave_up], [w])
+    assert unatt == []
+    assert sorted((i["call_id"], i["class"], i["candidate_windows"][0]) for i in in_dialog) == [
+        ("gave-up", "call_cut", "001-net_delay+kill_worker"),
+        ("held", "call_cut", "001-net_delay+kill_worker"),
+        ("held", "dialog_request_failed", "001-net_delay+kill_worker"),
+    ]
+
+
 def test_a_window_holding_the_failure_is_a_candidate_for_a_call_started_after_its_inject() -> None:
     w = window("001-kill_worker", T0 + 5_000, T0 + 60_000)
     late = record("a", T0 + 5_093, "cut", ended=30_000, failures=[{"at_ms": T0 + 13_000, "kind": "dialog_request", "method": "BYE", "code": 503}])
