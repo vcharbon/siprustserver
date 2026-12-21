@@ -42,6 +42,32 @@ fn at_b2b_on_the_callee_call(msgs: &[Msg]) -> Vec<crate::verdict::Finding> {
         .collect()
 }
 
+/// The findings of `rule` over `msgs` as the live bind at `socket` records
+/// them.
+fn decide_at(rule: &dyn Obligation, msgs: &[Msg], socket: &str) -> Vec<crate::verdict::Finding> {
+    let obs = Observation { own_socket: Some(socket.to_string()), ..obs(msgs, true) };
+    rule.eval(&WireView { msgs, obs: &obs })
+}
+
+/// The callee's lane alone, recorded at the callee's socket: a UAC that took
+/// the reliable 183 and the 486 and never PRACKed may be a B2BUA whose caller
+/// had not PRACKed, beyond this vantage. Undecidable there; at the UAC's own
+/// socket the view holds every call it took, and the same absence is charged.
+#[test]
+fn a_failure_seen_at_the_callee_alone_leaves_the_uac_undecidable() {
+    let callee_lane: Vec<Msg> =
+        relayed_then_failed(None).into_iter().filter(|m| m.call_id == "b").collect();
+    let f = decide_at(&UnackedReliableProvisional, &callee_lane, UAS);
+    assert_eq!(f.len(), 1, "{f:?}");
+    let Decision::Undecidable(why) = f[0].decision else {
+        panic!("undecidable at the callee's lane: {:?}", f[0].decision)
+    };
+    assert!(why.contains("caller is not at this vantage"), "{why}");
+    let f = decide_at(&UnackedReliableProvisional, &callee_lane, B2B);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].violated(), "charged at the UAC's own socket: {:?}", f[0].decision);
+}
+
 /// A failure that reaches the UAC less than one tick after the provisional
 /// overtook the PRACK: undecidable. A 2xx as close still charges the UAC, whose
 /// dialog lives on.
@@ -76,7 +102,7 @@ fn a_cancel_between_the_provisional_and_the_failure_keeps_the_charge() {
         cancel(1_101_000, 1),
         final_status(1_104_000, 487, 1, "tb"),
     ];
-    let f = decide(&UnackedReliableProvisional, &msgs);
+    let f = decide_at(&UnackedReliableProvisional, &msgs, UAC);
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(f[0].violated(), "{:?}", f[0].decision);
 }
@@ -128,8 +154,8 @@ fn a_caller_prack_after_the_failure_leaves_the_b2bua_undecidable() {
     assert!(matches!(f[0].decision, Decision::Undecidable(_)), "{:?}", f[0].decision);
 }
 
-/// A UAC that took the provisional and passed it on to no one is no relay:
-/// its absence at the failure is charged.
+/// A UAC that took the provisional and, at its own socket, passed it on to
+/// no one is no relay: its absence at the failure is charged.
 #[test]
 fn a_plain_uac_that_never_pracks_is_charged_at_the_failure() {
     let msgs = vec![
@@ -137,7 +163,7 @@ fn a_plain_uac_that_never_pracks_is_charged_at_the_failure() {
         reliable(1_100_000, UAS, UAC, 183, 1, 5, "tb"),
         final_status(1_200_000, 486, 1, "tb"),
     ];
-    let f = decide(&UnackedReliableProvisional, &msgs);
+    let f = decide_at(&UnackedReliableProvisional, &msgs, UAC);
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(f[0].violated(), "{:?}", f[0].decision);
 }
@@ -203,7 +229,7 @@ fn a_prack_after_the_uacs_ack_of_the_failure_is_charged() {
         panic!("late PRACK evidence: {:?}", f[0].decision)
     };
     assert_eq!((late.final_status, late.since_ack_us), (486, 99_000));
-    let owed = decide(&UnackedReliableProvisional, &msgs);
+    let owed = decide_at(&UnackedReliableProvisional, &msgs, UAC);
     assert_eq!(owed.len(), 1, "{owed:?}");
     assert!(owed[0].violated(), "the late PRACK discharges nothing: {:?}", owed[0].decision);
 }

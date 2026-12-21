@@ -457,7 +457,8 @@ impl<'a> Reading<'a> {
 
     /// Whether the UAC of the obligation `key`, a B2BUA there, passed the
     /// provisional it took at `took_at` at `taken_us` on to a caller who had
-    /// not PRACKed it before `final_us`. The caller's call is the one whose
+    /// not PRACKed it before `final_us`; `None` where the view holds no
+    /// caller's call for that UAC. The caller's call is the one whose
     /// dialog-creating INVITE that UAC took LAST before it opened the
     /// obligation's INVITE; the provisional passed on is the first reliable
     /// one it sent there from `taken_us` on. The stack mints its own `RSeq` on
@@ -470,11 +471,9 @@ impl<'a> Reading<'a> {
         took_at: &'a str,
         taken_us: u64,
         final_us: u64,
-    ) -> bool {
+    ) -> Option<bool> {
         let ObligationKey { uac, call, cseq, .. } = *key;
-        let Some(dialled_us) = self.opened.get(&(uac, call, cseq)).copied() else {
-            return false;
-        };
+        let dialled_us = self.opened.get(&(uac, call, cseq)).copied()?;
         let held: BTreeSet<&str> =
             [uac, took_at].into_iter().flat_map(|ep| self.parties.held_on(call, ep)).collect();
         let upstream = self
@@ -487,7 +486,7 @@ impl<'a> Reading<'a> {
             })
             .max_by_key(|(_, at)| **at)
             .map(|(k, _)| *k);
-        let Some((b2bua_at, up)) = upstream else { return false };
+        let (b2bua_at, up) = upstream?;
         let shown = self
             .emitted
             .iter()
@@ -495,9 +494,10 @@ impl<'a> Reading<'a> {
             .flat_map(|((_, _, dialog), sent)| sent.iter().map(move |r| (*dialog, r)))
             .filter(|(_, r)| r.ts_us >= taken_us)
             .min_by_key(|(_, r)| r.ts_us);
-        let Some((dialog, r)) = shown else { return false };
+        let Some((dialog, r)) = shown else { return Some(false) };
         let b2bua = self.parties.agent(up, b2bua_at);
-        self.pracked_to.get(&(b2bua, up, dialog, r.cseq, r.rseq)).is_none_or(|at| *at >= final_us)
+        let pracked = self.pracked_to.get(&(b2bua, up, dialog, r.cseq, r.rseq));
+        Some(pracked.is_none_or(|at| *at >= final_us))
     }
 
     /// The INVITE CSeq numbers the user agent `agent` opened on `call`.

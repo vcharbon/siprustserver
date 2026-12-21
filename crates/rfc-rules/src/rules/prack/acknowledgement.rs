@@ -49,11 +49,15 @@ pub const PRACK_WINDOW_US: u64 = 1_000_000;
 /// §13.2.2.3), and two absences there are undecidable rather than charged: a
 /// failure that reached the UAC within [`SAME_INSTANT_US`] of the provisional,
 /// the UAC having sent no CANCEL in between (which shows it acted on the
-/// provisional), overtook the PRACK, and a B2BUA that passed the provisional on to a caller
-/// who had not PRACKed it when the failure came was waiting on her PRACK to
-/// relay ([`Reading::relayed_unpracked`]). After such a failure a PRACK
-/// discharges the provisional only if it left before the UAC's own ACK of the
-/// failure ([`Reading::failure_acked`]), the boundary
+/// provisional), overtook the PRACK, and a B2BUA that passed the provisional
+/// on to a caller who had not PRACKed it when the failure came was waiting on
+/// her PRACK to relay. That caller is read on another call of the view; a
+/// view not recorded at the UAC's own socket that holds no such call leaves
+/// the absence undecided, since the caller may sit beyond the vantage, unless
+/// the UAC CANCELled the INVITE before the failure: from its CANCEL on, a
+/// B2BUA's caller is gone and the PRACK is its own to send. After
+/// such a failure a PRACK discharges the provisional only if it left before
+/// the UAC's own ACK of the failure, the boundary
 /// [`PrackAfterInviteFailure`](super::PrackAfterInviteFailure) draws. A 2xx,
 /// and a re-INVITE's final, keep every absence chargeable and any PRACK a
 /// discharge: the dialog lives on.
@@ -124,6 +128,12 @@ impl Obligation for UnackedReliableProvisional {
                 .is_some_and(|last| p.ts_us < *last);
             let failed_at = final_us.filter(|_| seen.failed_dialog_creating((uac, call, cseq)));
             let took_at = wire.msgs.get(p.msg).map_or(uac, |m| m.dst.as_str());
+            let caller = failed_at.map(|at| seen.relayed_unpracked(key, took_at, p.ts_us, at));
+            let cancelled_before =
+                |at: u64| seen.cancelled_at.get(&(uac, call, cseq)).is_some_and(|c| *c < at);
+            let caller_unseen = caller == Some(None)
+                && !failed_at.is_some_and(cancelled_before)
+                && !wire.obs.recorded_at(took_at);
             let undecidable = if !opened_it {
                 Some("the charged endpoint did not open the INVITE (a hop is not a UAC)")
             } else if forwarded_it {
@@ -136,9 +146,10 @@ impl Obligation for UnackedReliableProvisional {
                         .is_some_and(|c| *c > p.ts_us && *c < at)
             }) {
                 Some("the failure reached the UAC within one tick of the provisional (the final overtook the PRACK)")
-            } else if failed_at.is_some_and(|at| seen.relayed_unpracked(key, took_at, p.ts_us, at))
-            {
+            } else if caller == Some(Some(true)) {
                 Some("the endpoint relayed the provisional to a caller who had not PRACKed it at the failure (a B2BUA's PRACK waits on its caller's)")
+            } else if caller_unseen {
+                Some("the caller is not at this vantage: a B2BUA's PRACK at a failure waits on its caller's")
             } else if !seen.invite.get(&(uac, call, cseq)).is_some_and(|i| i.offers_100rel) {
                 Some("the INVITE did not offer 100rel — the negotiation was never witnessed")
             } else if seen.unreadable_prack.contains(&(uac, call)) {
