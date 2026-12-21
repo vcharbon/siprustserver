@@ -10,13 +10,24 @@
 import type { Lint, Pivot } from "@sip/contracts"
 import * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
+
+/**
+ * The lint did not answer one report per document: it did not start, refused
+ * the work, or answered what does not read as reports. The capture it was
+ * linting has no cut, and `detail` says why.
+ */
+export class LintFailed extends Schema.TaggedError<LintFailed>()("DocumentLint.LintFailed", {
+  detail: Schema.String
+}) {
+  override get message(): string {
+    return `the document lint failed: ${this.detail}`
+  }
+}
 
 export interface Interface {
-  /**
-   * One report per document of `documents`, in their order. A lint that
-   * cannot run is a defect: a cut whose documents went unread has no answer.
-   */
-  readonly lint: (documents: ReadonlyArray<Pivot.PivotV3>) => Effect.Effect<ReadonlyArray<Lint.Report>>
+  /** One report per document of `documents`, in their order. */
+  readonly lint: (documents: ReadonlyArray<Pivot.PivotV3>) => Effect.Effect<ReadonlyArray<Lint.Report>, LintFailed>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/pipeline/DocumentLint") {}

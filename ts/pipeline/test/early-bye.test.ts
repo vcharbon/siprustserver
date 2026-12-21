@@ -75,6 +75,14 @@ describe("a BYE a party sends on an early dialog", () => {
     ])).not.toContain(TOKEN)
   })
 
+  it("leaves alone the BYE the system sends Bob on his early dialog", () => {
+    expect(refusedUnder([
+      ...ringing,
+      request("s5", "B", "expect", "BYE"),
+      response("s6", "B", "send", 200, "BYE")
+    ])).not.toContain(TOKEN)
+  })
+
   it("leaves the callee's alone once it answered the INVITE with a 2xx", () => {
     expect(refusedUnder([
       ...ringing,

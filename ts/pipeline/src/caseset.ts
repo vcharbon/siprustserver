@@ -42,6 +42,7 @@ import { ofDocument } from "./document-facts.js"
 import { DOCUMENT_RULES, type DocumentInput, type DocumentRule } from "./document-rules.js"
 import { refusalOf, type RefusalSite } from "./refusal-rule.js"
 import type { SutSet } from "./sut.js"
+import { unreadOf } from "./unsendable.js"
 
 /** One proposed case, decided. */
 export interface CaseOutcome {
@@ -261,7 +262,9 @@ export const proposeCases = (input: CaseSetInput): ReadonlyArray<Proposal> => {
 /**
  * Every case of `proposals`, generated or refused: each assembled one read by
  * the case-document tier with its lint report out of `lints`, and a defect
- * where it has none there.
+ * where it has none there. A case whose report says the lint could not read
+ * its document (`./unsendable.ts` `unreadOf`) ends in `error`, as one whose
+ * assembly threw.
  */
 export const decideCases = (
   input: CaseSetInput,
@@ -273,6 +276,10 @@ export const decideCases = (
     const { spec, legs, callIds, built } = proposal
     const lint = lints.get(built)
     if (lint === undefined) throw new Error(`${input.capture}: case '${spec.id}' was assembled and never linted`)
+    const unread = unreadOf(lint)
+    if (unread !== undefined) {
+      return { spec, legs, callIds, refused: [], error: unread, ...(input.quarantine === true ? { quarantineError: unread } : {}) }
+    }
     // The pipeline's own document rules first, then the deployment's: the
     // ORDER is the on-disk order, and every rule that fires is recorded.
     const standing = onDocument(

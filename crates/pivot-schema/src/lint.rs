@@ -28,6 +28,7 @@ mod prack_rules;
 mod references;
 mod routing_rules;
 mod scoping_rules;
+mod send_rules;
 mod strings;
 mod subset;
 mod transactions;
@@ -146,6 +147,7 @@ pub fn lint(pivot: &PivotV3) -> Report {
     flow_rules::check(&index, &mut report);
     postcondition_rules::check(&index, &mut report);
     prack_rules::check(&index, &mut report);
+    send_rules::check(&index, &mut report);
     body_rules::check(&index, &mut report);
     deviation_rules::check(&index, &mut report);
     event_rules::check(&index, &mut report);

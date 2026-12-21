@@ -53,7 +53,9 @@
  * or not cut with the reason. The census report is accepted and not read: the
  * neutral policy declares nothing a census would decide. A capture's assembled
  * documents are linted by the `pivot-schema` that `PIVOT_SCHEMA_BIN` names
- * (`document-lint.ts`).
+ * (`document-lint.ts`): a lint that fails leaves that capture not cut, the
+ * reason on its line, and a document it cannot read is its case's `FAILED`
+ * line.
  *
  * Exit 0 once every capture has its line; 2 where the work list, the rule
  * file or the SUT statement does not read.
@@ -205,6 +207,7 @@ const command = Command.make("base-generator", flags, (input) =>
         if (done._tag === "Success") {
           for (const skipped of done.success.skipped) yield* Console.log(`[cut] ${work.capture}: ${skippedLine(skipped)}`)
           for (const record of done.success.refused) yield* Console.log(`[cut] ${record.caseId}: EXCLUDED ${record.reason}`)
+          for (const failed of done.success.failed) yield* Console.log(`[cut] ${failed.caseId}: FAILED ${failed.error}`)
         }
         yield* said(input.manifest, line)
       }

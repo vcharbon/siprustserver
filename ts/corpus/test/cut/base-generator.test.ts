@@ -23,7 +23,10 @@
  * and its ladder replays the 503's, Bob and Carol each claimed by arrival on an
  * endpoint of their own. A call whose party cannot build a step it sends (its
  * From host a bare number, or a PRACK of a reliable provisional the capture
- * lost on its side) is refused as `source-step-unsendable`.
+ * lost on its side) is refused as `source-step-unsendable`, and only that call
+ * of its capture; a From the element alone sends is no party's step. A
+ * document the lint cannot read fails its case by id; a lint that fails leaves
+ * its capture not cut, and the run goes on.
  */
 import { Pivot } from "@sip/contracts"
 import { spawnSync } from "node:child_process"
@@ -45,7 +48,7 @@ import {
   NUMERIC_BOB,
   throughElementFlows
 } from "./through-element.js"
-import { lostReliableFlows, numericHostFlows } from "./unsendable-flows.js"
+import { lostReliableFlows, numericHostFlows, oneOfTwoUnsendableFlows, relayedNumericHostFlows } from "./unsendable-flows.js"
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "base-generator-test-"))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -73,12 +76,24 @@ const filesUnder = (root: string): ReadonlyArray<string> =>
     .filter((name) => fs.lstatSync(path.join(root, name)).isFile())
     .sort()
 
-/** The generator run over the work list at `list`: its exit status, its stdout and stderr, and whether it wrote a manifest. */
-const generate = (list: string, extra: ReadonlyArray<string> = []) => {
+/**
+ * The generator run over the work list at `list`, linting with the binary
+ * `lint` names where it names one: its exit status, its stdout and stderr, and
+ * whether it wrote a manifest.
+ */
+const generate = (list: string, extra: ReadonlyArray<string> = [], lint?: string) => {
   const manifest = path.join(dir, `${path.basename(list)}.manifest.jsonl`)
   const [command, ...args] = BASE.argv
-  const run = spawnSync(command!, [...args, "--work-list", list, "--manifest", manifest, ...extra], { cwd: BASE.cwd, encoding: "utf8" })
+  const env = lint === undefined ? process.env : { ...process.env, PIVOT_SCHEMA_BIN: lint }
+  const run = spawnSync(command!, [...args, "--work-list", list, "--manifest", manifest, ...extra], { cwd: BASE.cwd, encoding: "utf8", env })
   return { status: run.status, stdout: run.stdout, stderr: run.stderr, manifest: fs.existsSync(manifest) }
+}
+
+/** An executable lint stand-in at `name` in the test directory, running `script` under `sh`. */
+const lintStandIn = (name: string, script: string): string => {
+  const file = path.join(dir, name)
+  fs.writeFileSync(file, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  return file
 }
 
 /** The headers the default rule set reads off a projection: its `Call-ID` side is the leg's own. */
@@ -88,7 +103,7 @@ const CALLER = "caller-1@192.0.2.9"
 const CALLEE = "callee-1@192.0.2.1"
 
 /** The generator run over a capture `name` whose flows document is `flows`, with `extra` arguments: its manifest's lines, its stdout and its out directory. */
-const run = (name: string, flows: unknown, extra: ReadonlyArray<string>) => {
+const run = (name: string, flows: unknown, extra: ReadonlyArray<string>, lint?: string) => {
   const capture = `${name}.pcap`
   const srcDir = path.join(dir, name, "src")
   const outDir = path.join(dir, name, "out")
@@ -96,7 +111,7 @@ const run = (name: string, flows: unknown, extra: ReadonlyArray<string>) => {
   fs.writeFileSync(path.join(srcDir, `${capture}.flows.json`), JSON.stringify(flows))
   const list = path.join(dir, `${name}.json`)
   fs.writeFileSync(list, JSON.stringify([{ capture, srcDir, outDir }]))
-  const { status, stderr, stdout } = generate(list, extra)
+  const { status, stderr, stdout } = generate(list, extra, lint)
   expect(status, stderr).toBe(0)
   const manifest = path.join(dir, `${name}.json.manifest.jsonl`)
   const lines = fs.readFileSync(manifest, "utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as unknown)
@@ -104,8 +119,8 @@ const run = (name: string, flows: unknown, extra: ReadonlyArray<string>) => {
 }
 
 /** The cases the generator cut of a capture `name` whose flows document is `flows`, each refusal as `<case> <reason>`, and its stdout. */
-const casesOf = (name: string, flows: unknown, extra: ReadonlyArray<string>) => {
-  const { outDir, stdout } = run(name, flows, extra)
+const casesOf = (name: string, flows: unknown, extra: ReadonlyArray<string>, lint?: string) => {
+  const { outDir, stdout } = run(name, flows, extra, lint)
   const excluded = path.join(outDir, "excluded.json")
   const refused = fs.existsSync(excluded)
     ? (JSON.parse(fs.readFileSync(excluded, "utf8")) as ReadonlyArray<{ caseId: string; reason: string }>).map((r) => `${r.caseId} ${r.reason}`)
@@ -325,6 +340,52 @@ describe("the base generator", () => {
       cases: [],
       refused: [`${name}-1 source-step-unsendable`]
     })
+  })
+
+  it("cuts a call whose bare-number From only the element sends, Bob expecting it", () => {
+    const statement = statementFile("relayed-numeric.sut.json", ["relayed-numeric.pcap"], ELEMENT_ADDRESSES)
+    expect(casesOf("relayed-numeric", relayedNumericHostFlows(), ["--stated-sut", statement])).toMatchObject({
+      cases: ["relayed-numeric-1"],
+      refused: []
+    })
+  })
+
+  it("refuses, of two calls in one capture, only the one whose party cannot build a step", () => {
+    const statement = statementFile("one-of-two.sut.json", ["one-of-two.pcap"], ELEMENT_ADDRESSES)
+    expect(casesOf("one-of-two", oneOfTwoUnsendableFlows(), ["--stated-sut", statement])).toMatchObject({
+      cases: ["one-of-two-2"],
+      refused: ["one-of-two-1 source-step-unsendable"]
+    })
+  })
+
+  it("fails the case whose document the lint cannot read, by its id, and cuts the capture", () => {
+    const unread = lintStandIn(
+      "unread-lint",
+      `while IFS= read -r line; do echo '{"diagnostics":[{"rule":"schema/parse","severity":"error","path":"$","message":"no pivot","hint":""}]}'; done`
+    )
+    const statement = statementFile("unread.sut.json", ["unread.pcap"], ELEMENT_ADDRESSES)
+    const { lines, stdout } = run("unread", throughElementFlows(), ["--stated-sut", statement], unread)
+    expect(lines).toEqual([{ capture: "unread.pcap", cut: true }])
+    expect(stdout).toContain("[cut] unread-1: FAILED the lint could not read the document: schema/parse: no pivot")
+  })
+
+  it("does not cut a capture whose lint fails, saying why, and goes on to the next capture", () => {
+    const old = lintStandIn("old-lint", `echo "error: unexpected argument '--lines' found" >&2\nexit 2`)
+    const statement = statementFile("old-lint.sut.json", ["old-a.pcap", "old-b.pcap"], ELEMENT_ADDRESSES)
+    const work = ["old-a", "old-b"].map((name) => {
+      const srcDir = path.join(dir, name, "src")
+      fs.mkdirSync(srcDir, { recursive: true })
+      fs.writeFileSync(path.join(srcDir, `${name}.pcap.flows.json`), JSON.stringify(throughElementFlows()))
+      return { capture: `${name}.pcap`, srcDir, outDir: path.join(dir, name, "out") }
+    })
+    const list = path.join(dir, "old-lint.json")
+    fs.writeFileSync(list, JSON.stringify(work))
+    const { status, stderr } = generate(list, ["--stated-sut", statement], old)
+    expect(status, stderr).toBe(0)
+    const lines = fs.readFileSync(path.join(dir, "old-lint.json.manifest.jsonl"), "utf8").split("\n").filter((l) => l !== "")
+      .map((line) => JSON.parse(line) as { capture: string; cut: boolean; error?: string })
+    expect(lines.map((line) => [line.capture, line.cut])).toEqual([["old-a.pcap", false], ["old-b.pcap", false]])
+    for (const line of lines) expect(line.error).toBe(`the document lint failed: ${old} exited 2: error: unexpected argument '--lines' found`)
   })
 
   it("does not cut a capture whose statement names a set no dialog-creating INVITE enters, saying so", () => {

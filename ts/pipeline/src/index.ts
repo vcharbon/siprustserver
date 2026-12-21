@@ -11,13 +11,17 @@
  * Nothing here knows whose platform produced the capture. Every reading that
  * would need to — a derived Call-ID, a handover cause, a family label, a lane
  * verdict, a declared failure, a refusal — arrives as a {@link CasePolicy},
- * bound once through {@link LogicExtractor}:
+ * bound once through {@link LogicExtractor}; the lint the assembled documents
+ * are read with arrives as a {@link DocumentLint} the deployment binds:
  *
  * ```ts
  * import { CaseAssembler, LogicExtractor } from "@sip/pipeline"
  * import { Layer } from "effect"
  *
- * const pipeline = CaseAssembler.layer.pipe(Layer.provide(LogicExtractor.layerWith(myPolicy)))
+ * const pipeline = CaseAssembler.layer.pipe(
+ *   Layer.provide(LogicExtractor.layerWith(myPolicy)),
+ *   Layer.provide(myDocumentLint)
+ * )
  * ```
  *
  * The modules that hold no policy are exported as namespaces, because the

@@ -4,7 +4,9 @@
  * Alice's From names a host whose top label is a bare number, which the RFC
  * 3261 §25.1 hostname grammar refuses; or the capture lost the reliable 183
  * the element relayed to Alice, so the PRACK she sent has no provisional on
- * her side to acknowledge (RFC 3262 §7.2).
+ * her side to acknowledge (RFC 3262 §7.2). Beside them: a call whose
+ * bare-number From only the element writes, relaying it to Bob, which no party
+ * sends; and a capture holding one call of each kind.
  */
 import type { Flows } from "@sip/contracts"
 import { doc, leg, request, response } from "../../../pipeline/test/fixtures.js"
@@ -24,6 +26,7 @@ export const NUMERIC_HOST_ALICE = "sip:alice@27"
  * reliable 183 where `prack`, the 200 and its ACK, then Alice's BYE.
  */
 const side = (
+  callId: string,
   from: string,
   hop: number,
   sender: string,
@@ -31,8 +34,8 @@ const side = (
   lag: number,
   prack: boolean
 ): ReadonlyArray<Flows.Msg> => {
-  const call = { callId: CALL_ID, hop, fromUri: from, ruri: NAMED_BOB, fromTag: "alice-tag" }
-  const trying = { callId: CALL_ID, hop, fromUri: from, toUri: NAMED_BOB, fromTag: "alice-tag" }
+  const call = { callId, hop, fromUri: from, ruri: NAMED_BOB, fromTag: "alice-tag" }
+  const trying = { callId, hop, fromUri: from, toUri: NAMED_BOB, fromTag: "alice-tag" }
   const answer = { ...trying, toTag: "bob-tag" }
   const inDialog = { ...call, toTag: "bob-tag", src: sender, dst: receiver }
   return [
@@ -52,9 +55,9 @@ const side = (
 }
 
 /** Bob's reliable 183, on his side alone. */
-const reliable183 = (from: string): Flows.Msg =>
+const reliable183 = (callId: string, from: string): Flows.Msg =>
   response({
-    callId: CALL_ID,
+    callId,
     hop: 1,
     fromUri: from,
     toUri: NAMED_BOB,
@@ -71,27 +74,41 @@ const reliable183 = (from: string): Flows.Msg =>
   })
 
 /**
- * The call's flows document, Alice's URI `from`: Alice's side on hop 0, Bob's
- * on hop 1, and where `lostReliable`, Bob's reliable 183 on his side and
- * Alice's PRACK of it on both.
+ * One call's leg `callId`: Alice's side on hop 0, Alice's URI `from` there and
+ * `relayed` on Bob's side, hop 1; and where `lostReliable`, Bob's reliable 183
+ * on his side and Alice's PRACK of it on both.
  */
-const unsendableFlows = (from: string, lostReliable: boolean): Flows.FlowsDoc =>
-  doc(
-    [
-      {
-        ...leg(CALL_ID, [{ a: ALICE, b: ELEMENT_CALLER_SIDE }, { a: ELEMENT_CALLED_SIDE, b: BOB }], [
-          ...side(from, 0, ALICE, ELEMENT_CALLER_SIDE, 0, lostReliable),
-          ...side(from, 1, ELEMENT_CALLED_SIDE, BOB, 3, lostReliable),
-          ...(lostReliable ? [reliable183(from)] : [])
-        ].sort((a, b) => a.ts_us - b.ts_us)),
-        invite: { ruri: NAMED_BOB, from_uri: from, to_uri: NAMED_BOB, cseq: 1 }
-      }
-    ],
-    [{ legs: [0] }]
-  )
+const callLeg = (callId: string, from: string, relayed: string, lostReliable: boolean): Flows.Leg => ({
+  ...leg(callId, [{ a: ALICE, b: ELEMENT_CALLER_SIDE }, { a: ELEMENT_CALLED_SIDE, b: BOB }], [
+    ...side(callId, from, 0, ALICE, ELEMENT_CALLER_SIDE, 0, lostReliable),
+    ...side(callId, relayed, 1, ELEMENT_CALLED_SIDE, BOB, 3, lostReliable),
+    ...(lostReliable ? [reliable183(callId, relayed)] : [])
+  ].sort((a, b) => a.ts_us - b.ts_us)),
+  invite: { ruri: NAMED_BOB, from_uri: from, to_uri: NAMED_BOB, cseq: 1 }
+})
 
 /** A call whose From host is a bare number. */
-export const numericHostFlows = (): Flows.FlowsDoc => unsendableFlows(NUMERIC_HOST_ALICE, false)
+export const numericHostFlows = (): Flows.FlowsDoc =>
+  doc([callLeg(CALL_ID, NUMERIC_HOST_ALICE, NUMERIC_HOST_ALICE, false)], [{ legs: [0] }])
 
 /** A call whose capture lost, on Alice's side, the reliable 183 she PRACKed. */
-export const lostReliableFlows = (): Flows.FlowsDoc => unsendableFlows(ALICE_URI, true)
+export const lostReliableFlows = (): Flows.FlowsDoc =>
+  doc([callLeg(CALL_ID, ALICE_URI, ALICE_URI, true)], [{ legs: [0] }])
+
+/**
+ * A call Alice places with a readable From, which the element relays to Bob
+ * under a From whose host is a bare number: no party sends that From, the
+ * system does.
+ */
+export const relayedNumericHostFlows = (): Flows.FlowsDoc =>
+  doc([callLeg(CALL_ID, ALICE_URI, NUMERIC_HOST_ALICE, false)], [{ legs: [0] }])
+
+/** Two calls in one capture: the first's From host a bare number, the second's a dotted name. */
+export const oneOfTwoUnsendableFlows = (): Flows.FlowsDoc =>
+  doc(
+    [
+      callLeg(`${CALL_ID}-1`, NUMERIC_HOST_ALICE, NUMERIC_HOST_ALICE, false),
+      callLeg(`${CALL_ID}-2`, ALICE_URI, ALICE_URI, false)
+    ],
+    [{ legs: [0] }, { legs: [1] }]
+  )

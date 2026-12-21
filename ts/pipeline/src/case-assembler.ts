@@ -59,8 +59,12 @@ export interface Interface {
    * where `flows` does not project a header a rule of a `require` set reads.
    */
   readonly index: (flows: Flows.FlowsDoc, plan: Plan) => CaptureIndex
-  /** Every case this capture yields, generated or refused; a defect where `input.index` is not of `input.flows` and `input.plan`. */
-  readonly cases: (input: CaptureInput) => Effect.Effect<CaptureCases>
+  /**
+   * Every case this capture yields, generated or refused; a defect where
+   * `input.index` is not of `input.flows` and `input.plan`. Fails, for the
+   * whole capture, where its documents could not be linted.
+   */
+  readonly cases: (input: CaptureInput) => Effect.Effect<CaptureCases, DocumentLint.LintFailed>
 }
 
 export class Service extends Context.Service<Service, Interface>()(
@@ -81,6 +85,11 @@ export const layer: Layer.Layer<Service, never, LogicExtractor.Service | Documen
       const proposals = proposeCases(decided)
       const assembled = assembledOf(proposals)
       const reports = yield* linter.lint(assembled.map((built) => built.pivot))
+      if (reports.length !== assembled.length) {
+        return yield* new DocumentLint.LintFailed({
+          detail: `${reports.length} report(s) for ${assembled.length} document(s)`
+        })
+      }
       const lints = new Map(assembled.flatMap((built, at) => {
         const report = reports[at]
         return report === undefined ? [] : [[built, report] as const]
