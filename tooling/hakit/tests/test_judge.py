@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from kit import T0, record, rejected, timed_out
 
+from hakit import jsonval as jv
 from hakit.classify import Impact, SetupLatency, classify
 from hakit.judge import judge
 from hakit.jsonval import Json
@@ -175,10 +176,12 @@ def test_a_call_born_between_a_compound_window_s_injects_and_lost_after_it_close
     gave_up = record("gave-up", T0 + 70_000, "cut", ended=255_000, failures=[{"at_ms": T0 + 325_000, "kind": "protocol", "rule": "step-timeout"}])
     _, in_dialog, unatt = run([held, gave_up], [w])
     assert unatt == []
-    assert sorted((i["call_id"], i["class"], i["candidate_windows"][0]) for i in in_dialog) == [
-        ("gave-up", "call_cut", "001-net_delay+kill_worker"),
-        ("held", "call_cut", "001-net_delay+kill_worker"),
-        ("held", "dialog_request_failed", "001-net_delay+kill_worker"),
+    entries = sorted((jv.string(i, "call_id"), jv.string(i, "class"), jv.strings(i, "candidate_windows")) for i in in_dialog)
+    assert entries == [
+        ("gave-up", "call_cut", ["001-net_delay+kill_worker"]),
+        ("gave-up", "protocol_anomaly", ["001-net_delay+kill_worker"]),
+        ("held", "call_cut", ["001-net_delay+kill_worker"]),
+        ("held", "dialog_request_failed", ["001-net_delay+kill_worker"]),
     ]
 
 

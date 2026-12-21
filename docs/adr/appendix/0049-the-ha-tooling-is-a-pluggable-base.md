@@ -528,7 +528,7 @@ made. A run profile joins the two.
 14. **Calls established at a fault.** A fault of a call-setup dependency
     must leave the calls already up whole. A budget's `established`
     (`min_calls`) adds one row to its window: the calls answered before the
-    window's first `inject` and not ended at it, those an impact no
+    window's strike (its last `inject`) and not ended at it, those an impact no
     allowance takes hurt (an in-dialog request failed, a cut, a CDR
     mismatch), allowed none, and a finding too when fewer than `min_calls`
     such calls existed while the run had answered calls before it, so a
