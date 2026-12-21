@@ -1131,7 +1131,7 @@
           "$ref": "#/$defs/Hears"
         },
         "on": {
-          "description": "The socket of its listener's leg it must arrive on, by name; absent,\nany the leg's descriptions may state.",
+          "description": "The socket of its listener's leg it must arrive on, by name,\n[`OWN_SOCKET`] the leg's own; absent, any the leg's descriptions may\nstate.",
           "type": [
             "string",
             "null"
@@ -1496,7 +1496,7 @@
       "description": "A further RTP socket of a leg's party, its RTCP on the port above, on the\naddress of the leg's own and another port.",
       "properties": {
         "name": {
-          "description": "Unique on its leg.",
+          "description": "Unique on its leg, and not [`OWN_SOCKET`].",
           "type": "string"
         },
         "stranger": {

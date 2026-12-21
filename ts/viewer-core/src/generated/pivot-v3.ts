@@ -1769,7 +1769,7 @@ export interface LegMedia {
  */
 export interface LegSocket {
   /**
-   * Unique on its leg.
+   * Unique on its leg, and not [`OWN_SOCKET`].
    */
   name: string
   /**
@@ -1939,8 +1939,9 @@ export interface Continues {
 export interface Expect {
   heard: Hears
   /**
-   * The socket of its listener's leg it must arrive on, by name; absent,
-   * any the leg's descriptions may state.
+   * The socket of its listener's leg it must arrive on, by name,
+   * [`OWN_SOCKET`] the leg's own; absent, any the leg's descriptions may
+   * state.
    */
   on?: string | null
 }
