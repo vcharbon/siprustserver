@@ -139,9 +139,10 @@ async fn a_call_the_peer_ended_closes_at_the_bye_its_caller_received() {
     assert!(!instants.is_empty() && instants.iter().all(|&at| at <= bye), "{r}");
 }
 
-/// The generator gives up on the INFO; its teardown BYE's first 200 is lost,
-/// and the retransmission draws it again: the record reads the dialog released,
-/// `answered` with the step's timeout, never `never-released`.
+/// The generator gives up on the INFO; the first 200 to each party's teardown
+/// BYE is lost, and the retransmission draws it again: the record reads the
+/// dialog released, `answered` with the step's timeout, never
+/// `never-released`.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn a_teardown_bye_answered_on_its_retransmission_released_the_dialog() {
@@ -151,5 +152,5 @@ async fn a_teardown_bye_answered_on_its_retransmission_released_the_dialog() {
     let rules: Vec<&str> =
         r["failures"].as_array().unwrap().iter().filter_map(|f| f["rule"].as_str()).collect();
     assert_eq!((r["ending"].as_str(), rules), (Some("answered"), vec!["step-timeout"]), "{r}");
-    assert_eq!(r["faults"]["lost"], 1, "the BYE's first 200 was lost: {r}");
+    assert_eq!(r["faults"]["lost"], 2, "each BYE's first 200 was lost: {r}");
 }
