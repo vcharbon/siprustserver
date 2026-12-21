@@ -51,3 +51,16 @@ fn a_captured_document_may_expect_an_owed_ack_the_capture_holds_none_of() {
     });
     assert_fires("capture/observed-missing", owed);
 }
+
+/// The exemption covers the steps the flag names and no other: an automatic
+/// ACK expectation of the same shape it does not name still fires.
+#[test]
+fn an_owed_ack_the_flag_does_not_name_is_refused() {
+    assert_fires("capture/observed-missing", |d| {
+        owed(d);
+        d["case"]["annotations"] = json!({ "flags": [{
+            "kind": "owed-ack-expected",
+            "detail": "s9 (leg B, acknowledges s3, after s5)"
+        }]});
+    });
+}
