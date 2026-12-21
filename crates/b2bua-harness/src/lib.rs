@@ -54,6 +54,7 @@ mod wire_reads;
 pub mod witness;
 
 pub use backlog::{drop_backlog_answers, send_backlog, send_strays, BurstAnswers, BACKLOG_METHOD};
+pub use builder_seams::DEFAULT_ID_SEED;
 pub use home_routes::HomeRoutes;
 pub use inbound_pace::{InboundPace, PacedInbound};
 pub use limiter::{LimiterCount, LimiterLeak, LimiterProbe, DEFAULT_LIMITER_ID};
@@ -106,8 +107,8 @@ pub struct B2buaSut {
 /// binds and spawns the core (binds `{Uac, Uas}` roles; keepalive defaults 30/5
 /// applied FIRST then the caller `tune` LAST so a test overriding keepalive
 /// still wins; the default limiter (see [`limiter`](Self::limiter)), empty
-/// services, no replication, `Clock::test_at(0)` (see [`clock`](Self::clock)), id-gen seed `0xB2B0`, ordinal
-/// `"w0"` defaults).
+/// services, no replication, `Clock::test_at(0)` (see [`clock`](Self::clock)), id-gen seed
+/// [`DEFAULT_ID_SEED`] (see [`id_seed`](Self::id_seed)), ordinal `"w0"` defaults).
 pub struct B2buaSutBuilder {
     decision: Arc<dyn CallDecisionEngine>,
     front: Front,
@@ -130,6 +131,7 @@ pub struct B2buaSutBuilder {
     turn_probe: Option<b2bua::TurnProbes>,
     untraced: bool,
     clock: Option<Clock>,
+    id_seed: u64,
     anchor: spawn_core::RelayPort,
     #[cfg(feature = "media")]
     relay: spawn_core::RelayOptions,
@@ -345,6 +347,7 @@ impl B2buaSutBuilder {
             turn_probe,
             untraced,
             clock,
+            id_seed,
             anchor,
             #[cfg(feature = "media")]
             relay,
@@ -430,7 +433,7 @@ impl B2buaSutBuilder {
             front,
             replication: None,
             clock: clock.clone(),
-            id_gen: Arc::new(IdGen::seeded(0xB2B0)),
+            id_gen: Arc::new(IdGen::seeded(id_seed)),
             cdr: match cdr_behind {
                 Some(behind) => behind(Arc::new(cdr.clone())),
                 None => Arc::new(cdr.clone()),
@@ -530,6 +533,7 @@ impl B2buaSut {
             turn_probe: None,
             untraced: false,
             clock: None,
+            id_seed: DEFAULT_ID_SEED,
             anchor: None,
             #[cfg(feature = "media")]
             relay: spawn_core::RelayOptions::default(),
