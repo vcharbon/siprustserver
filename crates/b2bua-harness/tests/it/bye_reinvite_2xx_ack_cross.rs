@@ -11,17 +11,17 @@
 //!
 //! Every shape has the crossing window. §13.2.2.4 gives one ACK per 2xx, and on
 //! a relayed INVITE that ACK is the acknowledging party's own, relayed: a BYE
-//! from either side can land while it is still on its way. Where the ACK owes
-//! no answer (the INVITE carried the offer), the BYE of the 2xx's sender draws
-//! it from this stack at once; where it owes the answer, the acknowledging
-//! party's own ACK still carries it. A BYE this stack relays onto a dialog
-//! owing an ACK leaves behind that ACK, answering a delayed offer with every
-//! stream rejected (RFC 3264 §6): the party that would have answered it left.
+//! from either side can land while it is still on its way. The BYE of the 2xx's
+//! sender draws that ACK from this stack at once, ahead of the BYE's answer:
+//! bare where it owes no answer (the INVITE carried the offer), answering a
+//! delayed offer with every stream rejected (RFC 3264 §6) where it owes one.
+//! A BYE this stack relays onto a dialog owing an ACK leaves behind that ACK
+//! alike. The acknowledging party's own ACK, arriving later, goes no further.
 //! The caller is never BYEd before her ACK of the call's answer (§15).
 //!
 //! ```text
 //!   callee_byes_across_the_initial_2xx_…           offer in the INVITE
-//!   callee_byes_across_the_delayed_offer_initial…  the answer rides the ACK
+//!   callee_byes_across_the_delayed_offer_initial…  the ACK owes the answer
 //!   callee_byes_across_the_reinvite_2xx_…          both offer shapes, in-dialog
 //!   caller_byes_…       the caller BYEs, so the SUT is Mortal by its own act
 //!   the_callers_bye_…   §15: the caller's BYE waits for her ACK, or the give-up
@@ -35,6 +35,8 @@ use std::net::SocketAddr;
 
 use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::{Harness, Inbound, RunReport};
+
+use crate::common::sdp::rejects_every_stream;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
@@ -113,15 +115,18 @@ async fn callee_byes_across_the_initial_2xx_draws_the_ack_and_the_caller_is_byed
 }
 
 /// **The dialog-creating 2xx, delayed offer.** alice INVITEs bodyless, so bob's
-/// 200 holds the offer and the ACK carries the answer only her ACK supplies
-/// (RFC 3264 §4). bob hangs up first; the SUT is Mortal on a b-leg whose invite
-/// usage is not even confirmed yet, and still owes the ACK that completes the
-/// handshake. alice is not BYEd before her ACK (§15), which relays her answer.
+/// 200 holds the offer and the ACK owes the answer (RFC 3264 §4). bob hangs up
+/// first; the SUT is Mortal on a b-leg whose invite usage is not even
+/// confirmed yet, and ACKs his 2xx before answering his BYE, answering his
+/// offer with every stream rejected (§6): the dialog the answer was for is
+/// ending. alice is not BYEd before her ACK (§15), which goes no further.
 #[tokio::test(start_paused = true)]
 async fn callee_byes_across_the_delayed_offer_initial_2xx_and_the_sut_still_acks() {
+    const BOB: &str = "127.0.0.1:5076";
     let h = Harness::new("b2bua-bye-initial-ack");
     let alice = h.agent("alice", "127.0.0.1:5066").await;
-    let bob = h.agent("bob", "127.0.0.1:5076").await;
+    let bob = h.agent("bob", BOB).await;
+    let bob_addr: SocketAddr = BOB.parse().unwrap();
     let b2bua =
         B2buaSut::route_all_to("127.0.0.1", 5076).start(&h, "b2bua", "127.0.0.1:5086").await;
 
@@ -137,19 +142,19 @@ async fn callee_byes_across_the_delayed_offer_initial_2xx_and_the_sut_still_acks
     call.expect(200).await;
     assert_eq!(b2bua.active_calls(), 1, "the call is answered");
 
-    // ── bob hangs up on the answer he has not been ACKed for ─────────────────
+    // ── bob hangs up on the answer he has not been ACKed for: his ACK first,
+    //    answering his offer with every stream rejected ─────────────────────
     let mut bob_dialog = uas.dialog();
     let mut bob_bye = bob_dialog.bye().await;
+    let ack = bob.receive("ACK").await;
+    assert_eq!(ack.request().cseq().seq(), uas.request().cseq().seq(), "the ACK of his 200");
+    let answer = String::from_utf8_lossy(ack.request().body()).to_string();
+    assert!(rejects_every_stream(&answer), "his offer answered, every stream rejected: {answer}");
     bob_bye.expect(200).await;
     hears_nothing(&h, &alice, "no BYE reaches alice before her ACK (RFC 3261 §15)").await;
 
-    // ── alice supplies the answer at last; the ACK must still reach bob ──────
+    // ── alice's answer comes at last, to a 2xx already acknowledged ──────────
     let _alice_dialog = call.ack_with(Some(ANSWER)).await;
-    let ack = bob.receive("ACK").await;
-    assert!(
-        !ack.request().body().is_empty(),
-        "the b-leg ACK must carry alice's answer to bob's offer"
-    );
     let mut alice_bye = alice.receive("BYE").await;
 
     alice_bye.respond(200, "OK").await;
@@ -158,20 +163,28 @@ async fn callee_byes_across_the_delayed_offer_initial_2xx_and_the_sut_still_acks
     bob.drain().await;
     b2bua.assert_fully_reaped();
 
-    let _report = h.finish().await;
+    let report = h.finish().await;
+    assert_eq!(
+        acks_to(&report, b2bua.addr, bob_addr).len(),
+        1,
+        "one 2xx received, one ACK sent — this stack's, ahead of the 200 to bob's BYE",
+    );
 }
 
 /// **The callee hangs up inside a delayed-offer re-INVITE transaction.** alice
 /// re-INVITEs bodyless, bob answers 200 with the offer and BYEs before the ACK
 /// reaches him. The SUT is Mortal on the b-leg — it took the BYE — and still
 /// owes bob the ACK for a 2xx it received (RFC 5407 §2 + Appendix D,
-/// RFC 3261 §13.2.2.4). Destroying the b-leg dialog on the BYE would swallow it
-/// and leave bob laddering his 200.
+/// RFC 3261 §13.2.2.4): it sends it before answering his BYE, answering his
+/// offer with every stream rejected (RFC 3264 §6). alice's own ACK, arriving
+/// later, is a second ACK for that 2xx and goes no further.
 #[tokio::test]
 async fn callee_byes_across_the_reinvite_2xx_and_the_sut_still_acks() {
+    const BOB: &str = "127.0.0.1:5075";
     let h = Harness::with_transit_delay("b2bua-bye-reinvite-ack-callee", 0);
     let alice = h.agent("alice", "127.0.0.1:5065").await;
-    let bob = h.agent("bob", "127.0.0.1:5075").await;
+    let bob = h.agent("bob", BOB).await;
+    let bob_addr: SocketAddr = BOB.parse().unwrap();
     let b2bua =
         B2buaSut::route_all_to("127.0.0.1", 5075).start(&h, "b2bua", "127.0.0.1:5085").await;
 
@@ -190,37 +203,37 @@ async fn callee_byes_across_the_reinvite_2xx_and_the_sut_still_acks() {
     bob_reinv.respond(200, "OK").with_sdp(REANSWER).await;
     reinv.expect(200).await;
 
-    // ── bob hangs up before the ACK gets to him ──────────────────────────────
+    // ── bob hangs up before alice's ACK gets to him: this stack's ACK first ──
     let mut bob_bye = bob_dialog.bye().await;
-    bob_bye.expect(200).await;
-    let mut alice_bye = alice.receive("BYE").await;
-
-    // ── alice ACKs the re-INVITE 2xx with her answer; the SUT is Mortal on
-    //    both legs and must still put that ACK on the wire toward bob ─────────
-    alice_dialog.ack_for(reinvite_cseq, Some(REOFFER)).await;
     let ack_txn = bob.receive("ACK").await;
     let ack = ack_txn.request();
-    assert_eq!(
-        ack.cseq().seq(),
-        bob_reinv.request().cseq().seq(),
-        "§13.2.2.4: the ACK echoes the re-INVITE's CSeq",
-    );
-    assert!(!ack.body().is_empty(), "the ACK carries the answer only alice's ACK could supply");
+    let relayed_cseq = bob_reinv.request().cseq().seq();
+    assert_eq!(ack.cseq().seq(), relayed_cseq, "§13.2.2.4: the ACK echoes the re-INVITE's CSeq");
+    let answer = String::from_utf8_lossy(ack.body()).to_string();
+    assert!(rejects_every_stream(&answer), "his offer answered, every stream rejected: {answer}");
     assert_eq!(ack.call_id().as_str(), b_leg_call_id, "the ACK rides the b-leg dialog");
     assert_ne!(
         ack.top_via().branch().unwrap(),
         b_leg_reinvite_branch,
         "§17.1.1.3: a 2xx ACK is its own transaction, so it carries a fresh branch",
     );
+    bob_bye.expect(200).await;
+    let mut alice_bye = alice.receive("BYE").await;
 
-    // ── the teardown completes normally on top of the ACK ────────────────────
+    // ── alice's own ACK lands on a 2xx already acknowledged ──────────────────
+    alice_dialog.ack_for(reinvite_cseq, Some(REOFFER)).await;
     alice_bye.respond(200, "OK").await;
     settle_until(|| b2bua.is_reaped()).await;
     alice.drain().await;
     bob.drain().await;
     b2bua.assert_fully_reaped();
 
-    let _report = h.finish().await;
+    let report = h.finish().await;
+    let reinvite_acks = acks_to(&report, b2bua.addr, bob_addr)
+        .into_iter()
+        .filter(|raw| sip_message::sniff::cseq_number(raw) == Some(relayed_cseq))
+        .count();
+    assert_eq!(reinvite_acks, 1, "one 2xx received, one ACK sent (§13.2.2.4)");
 }
 
 /// **The same cross with the offer in the re-INVITE.** alice's re-INVITE carries

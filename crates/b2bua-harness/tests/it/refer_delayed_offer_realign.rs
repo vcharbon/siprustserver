@@ -8,7 +8,8 @@
 //! hangs up), the ACK answers C's offer rejecting every stream (RFC 3264 §6)
 //! ahead of the teardown's BYE; it never leaves bare. The wait ends inside
 //! C's 64·T1 window, so that ACK reaches C before C gives the 2xx up
-//! (§13.3.1.4); a C that gives up first by its own BYE is owed nothing more.
+//! (§13.3.1.4); a C that hangs up first by its own BYE draws that ACK ahead of
+//! its BYE's answer.
 //! The INVITE that dials C, offering nothing once A is answered, solicits no
 //! reliable provisional though A stated `100rel` (RFC 3262 §3, §5).
 
@@ -432,18 +433,19 @@ async fn the_referrers_bye_leaves_the_ack_waiting_for_the_transferees_answer() {
     );
 }
 
-/// C gives its unacknowledged 2xx up by its own BYE while the ACK waits for
-/// A's answer (§13.3.1.4, a C whose give-up comes early): C's dialog ends with
-/// nothing more owed to it, so no ACK of its c-realign 2xx ever leaves; the
-/// teardown BYEs A, who answers the re-INVITE still pending at her with 487
-/// (§15.1.2), and B.
+/// C hangs up by its own BYE while the ACK of its c-realign 2xx waits for A's
+/// answer: the stack ACKs that 2xx before answering C's BYE, answering C's
+/// offer rejecting every stream (RFC 3261 §13.2.2.4, RFC 3264 §6), and sends
+/// C nothing more; the teardown BYEs A, who answers the re-INVITE still
+/// pending at her with 487 (§15.1.2), and B.
 #[tokio::test(start_paused = true)]
-async fn the_targets_own_bye_leaves_it_owed_no_ack() {
+async fn the_targets_own_bye_draws_the_rejecting_ack_first() {
     let mut t = realigning("refer-delayed-offer-realign-c-bye", 6).await;
 
     t.h.advance(Duration::from_secs(2)).await;
     let mut charlie_dialog = t.c_realign.dialog();
     let mut charlie_bye = charlie_dialog.bye().await;
+    charlie_acked_first(&t).await;
     charlie_bye.expect(200).await;
     t.alice.receive_tolerating("BYE", &["INVITE"]).await.respond(200, "OK").await;
     t.a_realign.respond(487, "Request Terminated").await;
@@ -451,7 +453,7 @@ async fn the_targets_own_bye_leaves_it_owed_no_ack() {
     t.bob.receive("BYE").await.respond(200, "OK").await;
 
     settle_until(|| t.b2bua.is_reaped()).await;
-    assert!(t.c_realign_acks().is_empty(), "C's own BYE leaves it owed no ACK, before or after");
+    assert_eq!(t.c_realign_acks().len(), 1, "one ACK of C's c-realign 2xx, before or after");
     t.b2bua.assert_fully_reaped();
     let _ = t.h.finish().await;
 }
@@ -459,13 +461,14 @@ async fn the_targets_own_bye_leaves_it_owed_no_ack() {
 /// C's own BYE ends the call while the ACK waits, and A's 2xx to the
 /// a-realign re-INVITE crosses the teardown's BYE to her: the stack ACKs that
 /// 2xx (RFC 3261 §13.2.2.4) though no transfer follows, and sends C nothing
-/// more.
+/// past the ACK its BYE drew.
 #[tokio::test(start_paused = true)]
 async fn the_transferees_answer_crossing_the_teardown_is_acked() {
     let mut t = realigning("refer-delayed-offer-realign-crossed-answer", 7).await;
 
     let mut charlie_dialog = t.c_realign.dialog();
     let mut charlie_bye = charlie_dialog.bye().await;
+    charlie_acked_first(&t).await;
     charlie_bye.expect(200).await;
     t.a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
     t.alice.receive("BYE").await.respond(200, "OK").await;
@@ -473,9 +476,19 @@ async fn the_transferees_answer_crossing_the_teardown_is_acked() {
     t.bob.receive("BYE").await.respond(200, "OK").await;
 
     settle_until(|| t.b2bua.is_reaped()).await;
-    assert!(t.c_realign_acks().is_empty(), "C's own BYE leaves it owed no ACK");
+    assert_eq!(t.c_realign_acks().len(), 1, "one ACK of C's c-realign 2xx");
     t.b2bua.assert_fully_reaped();
     let _ = t.h.finish().await;
+}
+
+/// C's BYE draws, ahead of its answer, the ACK of its c-realign 2xx,
+/// answering C's offer rejecting every stream: A's answer was for a dialog
+/// now ending.
+async fn charlie_acked_first(t: &Realigning) {
+    let ack = t.charlie.receive("ACK").await;
+    assert_eq!(ack.request().cseq().seq(), t.c_cseq(), "the ACK of C's c-realign 2xx");
+    let body = String::from_utf8_lossy(ack.request().body()).into_owned();
+    assert!(rejects_every_stream(&body), "C's offer answered, every stream rejected: {body:?}");
 }
 
 /// A hangs up while C holds the c-realign re-INVITE, and C's 2xx offering to
