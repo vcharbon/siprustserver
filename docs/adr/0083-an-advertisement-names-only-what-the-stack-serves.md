@@ -47,7 +47,8 @@ so the relay drops the header and refuses a REFER whose Refer-To carries one. Th
    (RFC 6665 §4.4.4) and the stack refuses every SUBSCRIBE, so the relay withholds it
    (`WITHHELD`) and the stack states none; a REFER's subscription needs none (RFC 3515 §2.4.4).
    A decision's statement of it, `header_updates` included, is refused at mint: it is a bound
-   header (`HeaderName::stated_at_mint`).
+   header (`HeaderName::stated_at_mint`); a service's line of it on a request it authors is left
+   out (`authored_lines`).
 
 ## Consequences
 
