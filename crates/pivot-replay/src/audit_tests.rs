@@ -81,7 +81,7 @@ fn only_the_systems_hard_gate_finding_gates_and_a_peers_is_a_source_fault() {
     let sut = finding("cseq-in-dialog-order", false, Some(1), Some("127.0.0.1:5080"));
     let peer = finding("cseq-in-dialog-order", false, Some(2), Some("127.0.0.1:5071"));
     let advisory = finding("rport-echo", true, Some(1), Some("127.0.0.1:5080"));
-    let nobody = finding("no-target-404", false, None, None);
+    let nobody = finding("dialog-call-id-stable", false, None, None);
     let all = vec![sut.clone(), peer.clone(), advisory, nobody.clone()];
     let entries = vec![entry("127.0.0.1:5080"), entry("127.0.0.1:5071")];
     let actors = actors(
