@@ -77,6 +77,8 @@ mod originate_line_safety_tests;
 mod originate_tests;
 #[cfg(test)]
 mod originate_typing_tests;
+#[cfg(test)]
+mod stated_text_tests;
 
 // Originating a leg + answering/acknowledging on an existing one.
 pub use a_leg_invite::{caller_invite, note_unrebuilt, rebuild_a_leg_invite};
