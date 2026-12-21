@@ -1,4 +1,5 @@
-//! Negotiated-media equivalence of two SDP bodies.
+//! Negotiated-media equivalence of two SDP bodies, and their identity but for
+//! the origin line ([`same_lines_but_origin`]).
 //!
 //! [`sdp_media_equivalent`] returns true iff two descriptions steer media the
 //! same way, stream by stream: each `m=` line's tokens, and the connection
@@ -69,6 +70,21 @@ pub fn sdp_media_equivalent(a: &[u8], b: &[u8]) -> bool {
     };
     doc_a.media.len() == doc_b.media.len()
         && doc_a.media.iter().zip(&doc_b.media).all(|(x, y)| stream(&doc_a, x) == stream(&doc_b, y))
+}
+
+/// True iff `a` and `b` are the same lines, byte for byte and in the same
+/// order, once each origin (`o=`) line is set aside: what a back-to-back user
+/// agent sends that relays a description and re-originates it on its own leg
+/// (RFC 3264 §8). A line ending, CRLF or LF, is no difference.
+pub fn same_lines_but_origin(a: &[u8], b: &[u8]) -> bool {
+    lines_but_origin(a).eq(lines_but_origin(b))
+}
+
+/// `body`'s lines without their line endings, each `o=` line left out.
+fn lines_but_origin(body: &[u8]) -> impl Iterator<Item = &[u8]> {
+    body.split(|&byte| byte == b'\n')
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .filter(|line| !line.starts_with(b"o="))
 }
 
 #[cfg(test)]
@@ -162,5 +178,16 @@ mod tests {
     fn extra_m_section_differs() {
         let two = b"v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\nm=video 10002 RTP/AVP 96\r\n";
         assert!(!sdp_media_equivalent(A, two));
+    }
+
+    /// Only the origin line and the line endings may differ: a re-ordered
+    /// attribute or a changed session name is another body.
+    #[test]
+    fn the_same_lines_but_for_the_origin() {
+        let reoriginated = String::from_utf8_lossy(A).replace("o=alice 1 1 ", "o=b2bua 7 9 ");
+        assert!(same_lines_but_origin(A, reoriginated.as_bytes()));
+        assert!(same_lines_but_origin(A_LF_ONLY, A), "LF against CRLF, another origin");
+        assert!(!same_lines_but_origin(A, A_DIFF_VERSION), "a session name and attribute order");
+        assert!(!same_lines_but_origin(A, A_DIFF_PORT));
     }
 }

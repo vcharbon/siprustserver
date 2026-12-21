@@ -637,7 +637,10 @@ transaction it is CANCELLED; unstated it is a SOURCE FAULT; on a `census-uncover
 `unjudged`. All three are information. An entry the SUT emits gates. A `sut` entry that `relays` a
 party's entry of a relayable rule (`RuleId::RELAYABLE`) states the platform forwarding that
 party's violation unchanged, and with the party's entry cancels the SUT's relayed copy
-(`caused_by`). A census hit on a hop the case does not carry is stated on the carried hop's copy
+(`caused_by`). The party's entry alone cancels the SUT's copy of a description-borne rule's
+violation (`Rule::description_borne`) where the run shows that copy is the party's: the same
+words, the party's description relayed line for line but for `o=`, inside the SUT's exchange
+(`crates/pivot-replay/src/carried.rs`). A census hit on a hop the case does not carry is stated on the carried hop's copy
 of that message (`ts/pipeline/src/captured.ts`). Lint: `ref/violation-*`.
 
 ### 11.2 Going on past a failure

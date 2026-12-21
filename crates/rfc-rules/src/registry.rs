@@ -19,7 +19,8 @@ use crate::rules::{Obligation, FAMILIES};
 pub struct RuleId(&'static str);
 
 /// One declared rule: its id, whether a copy of its offence can be relayed
-/// onward, whether it judges one message alone, and its body.
+/// onward, whether it judges one message alone, whether its offence lies in
+/// the session descriptions alone, and its body.
 pub struct Rule {
     pub id: RuleId,
     pub relayable: bool,
@@ -29,6 +30,11 @@ pub struct Rule {
     /// its relay mark ([`Finding::relayed`](crate::Finding::relayed)) may
     /// read the rest of the view.
     pub one_message: bool,
+    /// The rule judges the lines of the session descriptions (RFC 3264) a
+    /// dialog carries: a back-to-back user agent that relays one leg's
+    /// descriptions unchanged onto its other leg repeats the offence there,
+    /// in the same words.
+    pub description_borne: bool,
     pub body: &'static dyn Obligation,
 }
 
@@ -113,8 +119,10 @@ impl RuleId {
 /// and contract, `Name = "token"` naming both the `RuleId` constant and the
 /// unit-struct body in scope, then its flags: `, relayable` where a forwarded
 /// copy carries the offence, `, one_message` where the rule reads one message
-/// alone ([`Rule::one_message`]). An unknown flag fails the build. Expands to
-/// the `RuleId` constants and the family's `RULES`.
+/// alone ([`Rule::one_message`]), `, description_borne` where the offence lies
+/// in the session descriptions alone ([`Rule::description_borne`]). An unknown
+/// flag fails the build. Expands to the `RuleId` constants and the family's
+/// `RULES`.
 macro_rules! rules {
     ($( $(#[doc = $doc:literal])+ $id:ident = $token:literal $(, $flag:ident)*; )+) => {
         #[allow(non_upper_case_globals)]
@@ -128,6 +136,7 @@ macro_rules! rules {
                 id: $crate::RuleId::$id,
                 relayable: $crate::registry::rules!(@flag relayable; $($flag)*),
                 one_message: $crate::registry::rules!(@flag one_message; $($flag)*),
+                description_borne: $crate::registry::rules!(@flag description_borne; $($flag)*),
                 body: &$id,
             },
         )+];
@@ -135,10 +144,14 @@ macro_rules! rules {
     (@flag $want:ident;) => { false };
     (@flag relayable; relayable $($rest:ident)*) => { true };
     (@flag one_message; one_message $($rest:ident)*) => { true };
+    (@flag description_borne; description_borne $($rest:ident)*) => { true };
     (@flag $want:ident; relayable $($rest:ident)*) => {
         $crate::registry::rules!(@flag $want; $($rest)*)
     };
     (@flag $want:ident; one_message $($rest:ident)*) => {
+        $crate::registry::rules!(@flag $want; $($rest)*)
+    };
+    (@flag $want:ident; description_borne $($rest:ident)*) => {
         $crate::registry::rules!(@flag $want; $($rest)*)
     };
 }
