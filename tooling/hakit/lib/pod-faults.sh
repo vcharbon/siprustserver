@@ -40,9 +40,20 @@ pf_node_ip() { # node
   echo "$ip"
 }
 
+# Sandbox handles pf_pin_sandbox resolved ahead of a fault's writes, by pod:
+# pf_pod_sandbox answers from them with no lookup until pf_unpin_sandboxes.
+declare -gA PF_PINNED_SANDBOX=()
+pf_pin_sandbox() { # pod
+  local h
+  h="$(pf_pod_sandbox "$1")" || return 1
+  PF_PINNED_SANDBOX[$1]="$h"
+}
+pf_unpin_sandboxes() { PF_PINNED_SANDBOX=(); }
+
 # "<node> <pid>" of the pod's sandbox, the pid as the node sees it.
 pf_pod_sandbox() { # pod
   local node uid sb pid
+  if [ -n "${PF_PINNED_SANDBOX[$1]:-}" ]; then echo "${PF_PINNED_SANDBOX[$1]}"; return 0; fi
   node="$(pf_pod_node "$1")" || return 1
   uid="$(kubectl -n "$NS" get pod "$1" -o jsonpath='{.metadata.uid}')" || return 1
   sb="$(docker exec "$node" crictl pods --label "io.kubernetes.pod.uid=$uid" --state ready -q)" || return 1
@@ -189,21 +200,28 @@ pf_netem_port() { # pod port proto netem-args…
   tree+=" && tc qdisc replace dev eth0 parent 1:4 handle 40: netem$(printf ' %q' "$@")"
   pf_netns "$pod" sh -c "$tree"
 }
+# Whether a `tc qdisc show` lists a netem anywhere, or the prio root
+# pf_netem_port lays before its netem (what a failed install leaves).
+pf_netem_left() { # qdisc-show-output
+  grep -q netem <<<"$1" || grep -q '^qdisc prio 1: root .*bands 4 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1' <<<"$1"
+}
+
 # Remove the root qdisc when it carries a netem anywhere (a netem root or a
-# prio tree holding one), then prove no netem is left.
+# prio tree holding one) or is pf_netem_port's prio root, then prove neither
+# is left.
 pf_undelay() { # pod
   local q
   q="$(pf_netns "$1" tc qdisc show dev eth0)" || return 1
-  if grep -q netem <<<"$q"; then
+  if pf_netem_left "$q"; then
     pf_netns "$1" tc qdisc del dev eth0 root || return 1
     q="$(pf_netns "$1" tc qdisc show dev eth0)" || return 1
-    if grep -q netem <<<"$q"; then pf_err "netem still on $1 after its removal"; return 1; fi
+    if pf_netem_left "$q"; then pf_err "netem still on $1 after its removal"; return 1; fi
   fi
 }
 
-# Every pod fault still applied to the pod, one word each (netem, reject,
-# frozen: the pod's cgroup or one of its containers'); fails when any of its
-# state cannot be read.
+# Every pod fault still applied to the pod, one word each (netem, a port's
+# prio root included; reject; frozen: the pod's cgroup or one of its
+# containers'); fails when any of its state cannot be read.
 pf_pod_residue() { # pod
   local q r cg f c
   q="$(pf_netns "$1" tc qdisc show dev eth0)" || return 1
@@ -211,7 +229,7 @@ pf_pod_residue() { # pod
   cg="$(pf_pod_cgroup "$1")" || return 1
   f="$(docker exec "${cg% *}" cat "${cg#* }/cgroup.freeze")" || return 1
   c="$(docker exec "${cg% *}" sh -c "cat '${cg#* }'/*/cgroup.freeze")" || return 1
-  if grep -q netem <<<"$q"; then echo netem; fi
+  if pf_netem_left "$q"; then echo netem; fi
   if grep -q -- "$PF_REJECT_TAG" <<<"$r"; then echo reject; fi
   if [ "$f" != 0 ] || grep -qv '^0$' <<<"$c"; then echo frozen; fi
 }

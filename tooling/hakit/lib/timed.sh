@@ -20,10 +20,10 @@ hk_refuse_host_network() { # allow (true|false)
   done <<<"$pods"
 }
 
-# Apply `fn pod args…` to each target and check `word` in its residue. The
-# targets are faulted one right after the other, their restart counts read
-# before the first and their residues after the last, so the fault lands on
-# every target within one `fn` of each other. Facts: the pods, the applied
+# Apply `fn pod args…` to each target and check `word` in its residue. Every
+# target's restart count and sandbox are read first, then the targets are
+# faulted back to back, a netns fault with no lookup between its writes,
+# and their residues read after the last. Facts: the pods, the applied
 # instant, each pod's restart count before.
 hk_timed_inject() { # word fn [args…]
   local word="$1" fn="$2" pod restarts="{}" n residue targets applied
@@ -33,6 +33,7 @@ hk_timed_inject() { # word fn [args…]
     [ -n "$pod" ] || continue
     n="$(hk_restarts "$pod")" || hk_die "$pod cannot be read"
     restarts="$(jq -c --arg p "$pod" --argjson n "${n:-null}" '. + {($p): $n}' <<<"$restarts")"
+    pf_pin_sandbox "$pod" || hk_die "no sandbox for $pod"
   done <<<"$targets"
   while read -r pod _ _; do
     [ -n "$pod" ] || continue
@@ -43,6 +44,7 @@ hk_timed_inject() { # word fn [args…]
     residue="$(pf_pod_residue "$pod")" || hk_die "the state of $pod cannot be read after $fn"
     grep -qx "$word" <<<"$residue" || hk_die "$word is not in place on $pod after $fn"
   done <<<"$targets"
+  pf_unpin_sandboxes
   echo "$restarts" > "$HAKIT_EVENT_DIR/restarts_before"
   applied="$(hk_now_ms)"
   echo "$applied" > "$HAKIT_EVENT_DIR/applied_at_ms"

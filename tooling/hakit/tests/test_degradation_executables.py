@@ -81,6 +81,34 @@ def test_net_delay_on_one_port_lands_whole_on_every_target_before_any_is_proven(
     assert writes[-1] < sb.index("tc qdisc show")
 
 
+def test_net_delay_on_one_port_resolves_every_target_before_its_first_write(tmp_path: Path) -> None:
+    """Both pods' sandboxes are looked up before the first write, so the two
+    writes go out back to back, no lookup between them."""
+    sb = Sandbox(tmp_path, "net_delay", delay_ms="20", port="9092")
+    sb.env |= {"HAKIT_TARGET_SELECTOR": "app=b2bua-worker", "HAKIT_TARGET_PICK": "all"}
+    sb.rules(live("app=b2bua-worker", "w-0 u0 n1 True\nw-1 u1 n2 True\n"), Rule(r"nsenter -t 111 -n -- sh -c "),
+             *pod_rules("w-0", "n1", "u0", qdisc=NETEM), *pod_rules("w-1", "n2", "u1", qdisc=NETEM))
+    facts(sb.run("inject"))
+    lines = [c.line for c in sb.calls()]
+    first, last = (i for i, ln in enumerate(lines) if "sh -c tc qdisc replace" in ln)
+    assert last == first + 1, lines[first : last + 1]
+    sandboxes = [i for i, ln in enumerate(lines) if "crictl inspectp" in ln]
+    assert len(sandboxes) == 2 and max(sandboxes) < first, lines
+
+
+def test_net_delay_heal_removes_the_prio_root_a_failed_install_left(tmp_path: Path) -> None:
+    """An install that failed after its prio root leaves no netem, only the
+    root: the heal deletes it and proves it gone."""
+    bare = "qdisc prio 1: root refcnt 2 bands 4 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1\n"
+    sb = Sandbox(tmp_path, "net_delay", port="9092")
+    sb.state("targets", "w-0 u0 n1\n")
+    sb.rules(Rule(r"nsenter -t 111 -n -- tc qdisc del dev eth0 root$"),
+             *pod_rules("w-0", "n1", "u0", qdisc=[bare, "qdisc noqueue 0: root\n"]))
+    f = facts(sb.run("heal"))
+    assert len(sb.lines("tc qdisc del dev eth0 root")) == 1
+    assert as_obj(f["pods"])["w-0"] == {"state": "healed", "restarts": None, "terminated_since_applied": None}
+
+
 def test_net_loss_on_one_port_drops_with_its_correlation(tmp_path: Path) -> None:
     sb = Sandbox(tmp_path, "net_loss", loss_pct="2", correlation_pct="50", port="5672", protocol="any")
     sb.rules(LIMITER, Rule(r"sh -c tc qdisc replace"), *pod_rules("l-0", "n1", "u0", qdisc=NETEM))
