@@ -7,17 +7,16 @@
  * §13.2.2.4, §15): bare where the INVITE it relayed carried the offer, carrying
  * an answer, every stream rejected, where the 2xx made the offer (RFC 3264 §4,
  * §6). The case expects it: an auto `expect ACK` on the answerer's leg right
- * after its BYE, its body stated by that offer model ({@link offeredIngress}).
- * Where the SUT's own BYE ends that dialog first and the 2xx made the offer
- * ({@link sutEndsDialogFirst}), the SUT's teardown ACKs the 2xx ahead of that
- * BYE, answering every stream rejected: the case expects the ACK right before
- * it.
+ * after its BYE, its body stated by that offer model ({@link offeredIn2xx}).
+ * Where the SUT's own BYE ends that dialog first ({@link sutEndsDialogFirst}),
+ * the SUT's teardown ACKs the 2xx ahead of that BYE, in the same two forms:
+ * the case expects the ACK right before it.
  */
 import { Flow, Tokens } from "@sip/contracts"
 import type { StepTiming } from "./delay.js"
 import type { StepDraft } from "./draft.js"
 import { stepId, type StepSource } from "./flowsteps.js"
-import { answererEndsDialogFirst, offeredIngress, sutEndsDialogFirst } from "./runnable.js"
+import { answererEndsDialogFirst, offeredIn2xx, sutEndsDialogFirst } from "./runnable.js"
 
 /**
  * The owed ACK's correlation key (`StepTiming.typeKey`): its own, as no
@@ -71,7 +70,9 @@ const owedAt = (steps: ReadonlyArray<StepDraft>, at: number): Owed | undefined =
 /**
  * Insert, at each BYE that ends a dialog before any ACK of its 2xx, the ACK
  * the SUT owes that 2xx ({@link owedAt}), and renumber the flow. Mutates the
- * three arrays.
+ * three arrays. Runs before the delays are classified, so the derived arrival
+ * is classified like any other: the SUT minted it, measured from the BYE that
+ * draws it.
  */
 export const expectOwedAcks = (input: OwedAckInput): ReadonlyArray<OwedAck> => {
   const { steps, timings, sources } = input
@@ -127,8 +128,8 @@ const ackArrives = (steps: ReadonlyArray<StepDraft>, at: number, byeAt: number):
 
 /**
  * The auto `expect ACK` of the 2xx at `at`: labelled with the 2xx's captured
- * CSeq, its body absent where the ingress INVITE offered and a session
- * description where the 2xx did.
+ * CSeq, a session description where the 2xx made the offer ({@link
+ * offeredIn2xx}), absent elsewhere.
  */
 const ackOf = (
   steps: ReadonlyArray<StepDraft>,
@@ -144,7 +145,7 @@ const ackOf = (
   msg: {
     method: "ACK",
     cseq: timings[at]!.cseq,
-    body: { mode: offeredIngress(steps, at, steps[at]!.leg) ? "absent" : "sdp-present" }
+    body: { mode: offeredIn2xx(steps, at) ? "sdp-present" : "absent" }
   },
   delay: { ms: 0, from: Tokens.anchorToken({ _tag: "trigger" }), compressible: true, timer_linked: false }
 })

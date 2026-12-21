@@ -315,14 +315,25 @@ export const answererEndsDialogFirst = (
 }
 
 /**
- * The SUT's BYE that ends the dialog of the 2xx at `at` before any ACK of it,
- * where that 2xx made the offer: the step id, or undefined. All hold: the SUT
- * waits on an ingress party's ACK for that 2xx ({@link awaitsIngressAck}), whose
- * INVITE carried no offer ({@link offeredIngress}); no ACK it could relay is
- * sent on another leg after the INVITE; and the first BYE on the 2xx's leg after
- * it is the SUT's. Its teardown ACKs the 2xx ahead of that BYE, answering the
- * offer with every stream rejected (RFC 3261 §13.2.2.4, RFC 3264 §6), whatever
- * ended the call: the ingress party's BYE, or the §13.3.1.4 give-up.
+ * Whether the 2xx at `at` made the offer its ACK answers, as the stack reads
+ * it: the 2xx carries a body and the ingress INVITE carried none ({@link
+ * offeredIngress}; RFC 3264 §4). An offer a reliable provisional made first is
+ * not read, its PRACK answering it (RFC 3262 §5).
+ */
+export const offeredIn2xx = (steps: ReadonlyArray<Flow.Step>, at: number): boolean => {
+  const final = steps[at]
+  return final !== undefined && carriesBody(final) && !offeredIngress(steps, at, final.leg)
+}
+
+/**
+ * The SUT's BYE that ends the dialog of the 2xx at `at` before any ACK of it:
+ * the step id, or undefined. All hold: the SUT waits on an ingress party's ACK
+ * for that 2xx ({@link awaitsIngressAck}); no ACK it could relay is sent on
+ * another leg after the INVITE; and the first BYE on the 2xx's leg after it is
+ * the SUT's. Its teardown ACKs the 2xx ahead of that BYE (RFC 3261 §13.2.2.4),
+ * whatever ended the call, the ingress party's BYE or the §13.3.1.4 give-up:
+ * bare where the 2xx made no offer, answering every stream rejected where it
+ * did ({@link offeredIn2xx}, RFC 3264 §6).
  */
 export const sutEndsDialogFirst = (
   steps: ReadonlyArray<Flow.Step>,
@@ -333,7 +344,7 @@ export const sutEndsDialogFirst = (
   const inviteAt = sutInviteBefore(steps, at, final.leg)
   if (inviteAt === undefined) return undefined
   if (!awaitsIngressAck(steps, inviteAt, at, final.leg)) return undefined
-  if (forwarded(steps, inviteAt, final.leg) || offeredIngress(steps, at, final.leg)) return undefined
+  if (forwarded(steps, inviteAt, final.leg)) return undefined
   const bye = steps.slice(at + 1).find((s) => s.leg === final.leg && isBye(s))
   return bye !== undefined && bye.op === "expect" ? bye.id : undefined
 }
@@ -353,21 +364,22 @@ export const sutEndsDialogFirst = (
  * What makes the hole cost anything is that the RUN still puts an ACK there. The
  * SUT's ACK on this leg is the acknowledging party's own, relayed whenever it
  * arrives (§13.2.2.4), or one the SUT composes: ahead of its own teardown BYE,
- * or at the §13.3.1.4 give-up. Composing needs the offer model
- * ({@link offeredIngress}): where the exchange was dialled WITH an offer the
- * stack can compose that ACK alone and the charge stands. Where it was dialled
+ * or at the §13.3.1.4 give-up. Where the exchange was dialled WITH an offer
+ * ({@link offeredIngress}) the stack composes that ACK alone at its give-up,
+ * which a document ending no dialog does not hold, and the charge stands. Where it was dialled
  * without one the ACK owes an answer the ingress leg's own ACK supplies, so it
- * goes out when that ACK arrives, or else ahead of the SUT's own BYE on the
- * leg, answering every stream rejected ({@link sutEndsDialogFirst}), which the
- * document expects (`owed-ack.ts`). Not charged: where the document holds no
- * such BYE either, nothing lands within it, the case replays as written, and
+ * goes out when that ACK arrives; where the document holds none, nothing lands
+ * but at a dialog end the shapes below place, the case replays as written, and
  * the coverage is kept.
  *
- * Two shapes are not charged:
+ * Three shapes are not charged:
  *
  * - the peer that sent the 2xx ends the dialog first ({@link
  *   answererEndsDialogFirst}): the SUT ACKs the 2xx itself before it answers
  *   that BYE, and the document expects that ACK (`owed-ack.ts`);
+ * - the SUT's own BYE ends the dialog first ({@link sutEndsDialogFirst}): its
+ *   teardown ACKs the 2xx ahead of that BYE, bare or answering every stream
+ *   rejected, and the document expects that ACK (`owed-ack.ts`);
  * - the 2xx answers a re-INVITE still open when the SUT's own BYE reached the
  *   leg: the release CANCELs that re-INVITE (§9.1) and the 487 it draws
  *   completes the transaction before the 2xx the document scripts past the
@@ -430,6 +442,7 @@ export const unackedFinals = (
       if (invite === undefined || acked.has(step.leg) || repeats(step)) return
       if (releasedPending.has(step.leg)) return
       if (answererEndsDialogFirst(steps, at) !== undefined) return
+      if (sutEndsDialogFirst(steps, at) !== undefined) return
       owed.set(step.leg, {
         charge: offeredIngress(steps, invite.at, step.leg) ||
           forwarded(steps, invite.at, step.leg),

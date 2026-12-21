@@ -333,8 +333,6 @@ export const synthesize = (
     })
   }
 
-  // Before the delays, so the derived arrival is classified like any other:
-  // the SUT minted it, measured from the BYE that draws it.
   const owedAcks = expectOwedAcks({ steps, timings, sources })
   if (owedAcks.length > 0) {
     flags.push({
