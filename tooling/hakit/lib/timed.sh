@@ -22,8 +22,8 @@ hk_refuse_host_network() { # allow (true|false)
 
 # Apply `fn pod args…` to each target and check `word` in its residue. Every
 # target's restart count and sandbox are read first, then the targets are
-# faulted back to back, a netns fault with no lookup between its writes,
-# and their residues read after the last. Facts: the pods, the applied
+# faulted back to back, a netns fault with no sandbox lookup between its
+# writes, and their residues read after the last. Facts: the pods, the applied
 # instant, each pod's restart count before.
 hk_timed_inject() { # word fn [args…]
   local word="$1" fn="$2" pod restarts="{}" n residue targets applied

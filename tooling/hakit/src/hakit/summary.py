@@ -14,6 +14,7 @@ import json
 from datetime import UTC, datetime
 
 from . import jsonval as jv
+from .cdrjoin import CDR_MISMATCH
 from .judge import worst_per_call
 from .jsonval import Json
 from .reconcile import tolerated
@@ -40,7 +41,10 @@ def _impact(r: Json) -> str:
             "in-dialog findings count, not added to them"
         )
     key = _key(r)
-    return f"- `{r['class']}`{' ' + key if key else ''}: {r['count']}{unit}{secs}, allowed {r['allowed']}{unit} — {mark}"
+    line = f"- `{r['class']}`{' ' + key if key else ''}: {r['count']}{unit}{secs}, allowed {r['allowed']}{unit} — {mark}"
+    if r["class"] == CDR_MISMATCH:
+        line += "; a separate measure of calls `established` and the in-dialog findings may count, not added to them"
+    return line
 
 
 def _budget(w: Json) -> str:

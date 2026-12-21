@@ -203,7 +203,7 @@ pf_netem_port() { # pod port proto netem-args…
 # Whether a `tc qdisc show` lists a netem anywhere, or the prio root
 # pf_netem_port lays before its netem (what a failed install leaves).
 pf_netem_left() { # qdisc-show-output
-  grep -q netem <<<"$1" || grep -q '^qdisc prio 1: root .*bands 4 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1' <<<"$1"
+  grep -q netem <<<"$1" || grep -Eq '^qdisc prio 1: root .*bands 4[[:space:]]' <<<"$1"
 }
 
 # Remove the root qdisc when it carries a netem anywhere (a netem root or a

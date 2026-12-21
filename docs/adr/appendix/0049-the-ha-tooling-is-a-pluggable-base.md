@@ -263,7 +263,9 @@ made. A run profile joins the two.
    requests, which an RFC-compliant receiver refuses (RFC 3261 §12.2.2), or
    for a split residual the budget bounds by a call count (a whole-process
    freeze over an answer not yet replicated, ADR-0055 appendix), each impact
-   charged to the window holding its instant. One exception for the unexpected ending: a catalog
+   charged to the latest window whose strike its call lived through when every
+   such window allows it, else, for a call that lived through none, to the
+   window holding its instant. One exception for the unexpected ending: a catalog
    leg declared `after_consult` opens only after an in-dialog consult of a
    decision service that another leg (`by`) asks for, and the catalog states
    the answers the consult's contract gives `by` when that service fails
@@ -309,11 +311,12 @@ made. A run profile joins the two.
    (`setup_failed`, or an `unexpected_ending` before answer: timed out, or a
    final that came late) belongs to the first window open while it was
    pending (an INVITE sent into the fault, ended after the window closed);
-   one outside every window is `unattributed`. An in-dialog impact its holding window's
-   `in_dialog` allowance does not name takes no budget, so its attribution is
+   one outside every window is `unattributed`. An in-dialog impact no window's
+   `in_dialog` allowance takes (§3.2) takes no budget, so its attribution is
    for analysis: its `candidate_windows` are every window whose `inject` fell
    inside the call's lifetime before the failure, or that holds the failure's
-   instant, and with none it is `unattributed`. A call stranded before a window opens and whose setup
+   instant, and with none it is `unattributed`; a count of them reads each
+   call once, under its worst class. A call stranded before a window opens and whose setup
    deadline falls inside it is charged to that window by its instant. A
    window whose inject, heal or probe step fails closes at the incident's
    maximum with status `incident_failed`, which makes the run `invalid`.
