@@ -35,7 +35,7 @@ unsupported. A kube-proxy replacement is checked for the same property before us
 
 Ready means no drain latched, no recv shard stalled, the first worker view in, at least one worker
 `Alive`, and the external face usable (interface up, one next hop resolved). A proxy with no live
-worker answers a new call `503` with a `Retry-After` until its route is withdrawn. A proxy that
+worker answers a new call the bare `503` until its route is withdrawn. A proxy that
 loses every worker or its external uplink withdraws both VIPs. A total backend outage withdraws
 both routes, which amends ADR-0046's fail-loud rule for that case. Readiness takes 3.8 s to reach
 the routers, so it drives planned rollouts and the route guard carries faults (§10).

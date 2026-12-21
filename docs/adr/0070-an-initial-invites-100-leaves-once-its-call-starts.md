@@ -102,7 +102,7 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
 - Residuals: a call ended with `Caller::Leave` (the stuck-poll discharge, an unrecoverable
   record, an ended body, a reclaim's ending); an unbacked call whose worker dies after its
   100; a consult that blocks its poll after the 100. An SBC retry on the same Call-ID meets the
-  merged-copy 482 (same CSeq) or the identity-in-use 500 with a `Retry-After` (next CSeq).
+  merged-copy 482 (same CSeq) or the bare identity-in-use 500 (next CSeq).
 
 ## Rejected
 

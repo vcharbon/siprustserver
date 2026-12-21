@@ -79,7 +79,7 @@ only legs of other homes hold, or that bears no mark and whose Call-ID no leg ho
   counted (`b2bua_wrong_home_requests_total`);
 - a response no client transaction of that home owns is dropped and counted
   (`b2bua_wrong_home_responses_total`);
-- a new INVITE on a resident call's identity is refused 500 with a Retry-After from that home,
+- a new INVITE on a resident call's identity is refused the bare 500 from that home,
   as an identity in use, bare: no rewrite point is handed the call, and the caller's setup
   CANCEL stays marked. One that queued before that call was resident is judged so by its own
   turn, first. On its own home it takes the one-home path (a merged copy's 482, a retry on an

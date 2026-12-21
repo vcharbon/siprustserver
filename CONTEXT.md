@@ -47,7 +47,7 @@ Definitions: [retransmission.md](docs/glossary/retransmission.md).
 - **Copy** (of a new INVITE): an initial INVITE matching a live call's Call-ID.
 - **Capacity gate**: the worker's normal and emergency ceilings on calls. ADR-0037.
 - **CPS bucket**: the worker's token bucket on new-dialog INVITEs, the admission ladder's last rung.
-- **Load-shedding primitives**: the token bucket, EWMA, `LoadSampler` seam and `Retry-After` policy every shedding process shares.
+- **Load-shedding primitives**: the token bucket, EWMA and `LoadSampler` seam every shedding process shares.
 - **Proxy refusal**: the front proxy's own 503 at its self-gate or for a failed worker selection.
 - **First worker view**: a starting proxy's first worker listing plus one completed OPTIONS round. ADR-0050.
 - **Metric catalogue**: a process's Prometheus families declared as data.

@@ -113,7 +113,7 @@ proxy timer — decides when a dead downstream is given up on (local 408 at 64·
 adding one would re-introduce the per-INVITE proxy transaction state ADR-0009 /
 ADR-0014 deliberately keep out of the LB (and duplicate a backstop the endpoints
 already own). All proxy-*internal* errors do answer immediately with a final
-(483/420/400/403, and a 503 with a Retry-After and no Reason for the self-gate shed); the
+(483/420/400/403, and the bare 503 for the self-gate shed); the
 silent paths are pre-parse recv-queue overflow, unparseable datagrams, the intake shed
 (a new non-emergency INVITE no worker sent, dropped at the receive-queue watermark,
 `intake_shed.rs`), and
@@ -156,7 +156,7 @@ synthesis to ride.
 
 The refusal of a **new INVITE** there is the at-cap cell of its row in the
 dispatch table (`dispatch/class.rs`): the offer hands the INVITE back owing the
-new-call 503 (X3) — a To-tag, a jittered `Retry-After`, no `Reason`, no per-call
+new-call 503 (X3) — a To-tag, no `Retry-After`, no `Reason`, no per-call
 state born — which the router sends through the INVITE server txn, counted as a
 cap-shed new call. The rest of the table answers the
 other events refused there: a non-INVITE request has its server transaction

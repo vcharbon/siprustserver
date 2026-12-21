@@ -21,8 +21,10 @@ until the kernel kills it, dropping every call it serves.
    at the `emergency` ceiling every new call. The emergency ceiling sits strictly above the
    normal one (refused at boot otherwise). A call a takeover turns live meets no ceiling. Every
    ceiling is an explicit setting, off by default.
-3. **The reject is a 503 with a jittered `Retry-After` and no `Reason`,** from one renderer,
-   whichever rung refuses. Every copy of one INVITE draws the same bytes (RFC 3261 §8.2.7).
+3. **The reject is the bare 503, no `Retry-After` and no `Reason`,** from one renderer,
+   whichever rung refuses. A `Retry-After` on a 503 tells the previous hop to stop sending to
+   the address (RFC 3261 §21.5.4, RFC 3263 §4.3), which behind a shared address stops every
+   worker. Every copy of one INVITE draws the same bytes (RFC 3261 §8.2.7).
    In-dialog requests are never refused, but for item 6. A refusal is counted once on
    `b2bua_new_calls_total`. [Detail](appendix/0037-admission-is-bounded-by-memory.md#3-the-reject).
 4. **Backup replicas have their own ceilings:** a count and an RSS ceiling, at least the
@@ -65,16 +67,16 @@ until the kernel kills it, dropping every call it serves.
 11. **The admission ladder is one table** (`b2bua::admission`, `LADDER`), in the order a new
     INVITE meets the rungs:
 
-    | rung | site | input | normal | emergency | in dialog | Retry-After base |
-    |---|---|---|---|---|---|---|
-    | brake | arrival, before the datagram is queued | inbound queue depth, and the state the event-queue gate last wrote | refused at the threshold, or while the gate refuses (the gate's refusal, counted as its own) | admitted | admitted | configured |
-    | backlog | transaction layer, before any transaction | deferred events | refused at the normal ceiling | refused at the emergency ceiling | refused at the emergency ceiling | configured |
-    | event queue, on arrival | transaction layer, before any transaction | the state the event-queue gate (ADR-0050 §9) last wrote, and the age of the queue's oldest event | refused while it refuses, or from the gate's delay plus its interval | admitted | admitted | configured |
-    | capacity | router ingress | live calls (admitted INVITEs included), transactions, sampled RSS | refused at a normal ceiling | refused at an emergency ceiling | n/a | configured |
-    | shed | router ingress | live per-call queues | refused at the cap less the headroom | refused at the cap | n/a | configured |
-    | panic-ELU | router ingress | the worker's EWMA-ELU | refused above the backstop | admitted | n/a | configured |
-    | bucket | router ingress | time to a CPS token | refused with no token | admitted | n/a | the time to a token, at least the configured base |
-    | event queue, again | router ingress | the event-queue gate, read afresh | refused while it refuses | admitted | n/a | configured |
+    | rung | site | input | normal | emergency | in dialog |
+    |---|---|---|---|---|---|
+    | brake | arrival, before the datagram is queued | inbound queue depth, and the state the event-queue gate last wrote | refused at the threshold, or while the gate refuses (the gate's refusal, counted as its own) | admitted | admitted |
+    | backlog | transaction layer, before any transaction | deferred events | refused at the normal ceiling | refused at the emergency ceiling | refused at the emergency ceiling |
+    | event queue, on arrival | transaction layer, before any transaction | the state the event-queue gate (ADR-0050 §9) last wrote, and the age of the queue's oldest event | refused while it refuses, or from the gate's delay plus its interval | admitted | admitted |
+    | capacity | router ingress | live calls (admitted INVITEs included), transactions, sampled RSS | refused at a normal ceiling | refused at an emergency ceiling | n/a |
+    | shed | router ingress | live per-call queues | refused at the cap less the headroom | refused at the cap | n/a |
+    | panic-ELU | router ingress | the worker's EWMA-ELU | refused above the backstop | admitted | n/a |
+    | bucket | router ingress | whether the CPS bucket holds a token | refused with no token | admitted | n/a |
+    | event queue, again | router ingress | the event-queue gate, read afresh | refused while it refuses | admitted | n/a |
 
     A refusal at a router rung opens no per-call queue and spends no CPS token. A copy of a
     live call's INVITE is answered 482, or absorbed when it retransmits that INVITE once answered.

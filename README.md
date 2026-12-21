@@ -56,7 +56,8 @@ Read [High availability: guarantees and constraints](docs/guide/ha.md).
 ### Overload protection with stated limits
 
 - A worker refuses new calls before it runs out of memory or CPU, at ceilings that you set. The
-  refusal is a 503 with a `Retry-After` that spreads the callers.
+  refusal is a bare 503: no `Retry-After`, so the previous hop keeps sending to the other
+  workers behind the same address.
 - Calls in progress continue under overload. No limit refuses the teardown of a call.
 - Emergency calls pass the load checks and have their own, higher ceilings.
 - A caller that got 100 Trying gets a final response from a live worker. On an internal

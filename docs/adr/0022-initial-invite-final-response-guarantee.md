@@ -66,8 +66,8 @@ endings (X5). Detail: [appendix X2](appendix/0022-initial-invite-final-response-
 
 `503 Service Unavailable` with no Reason is the one code for every server-side inability to
 complete call setup: decision error or timeout, destination allow-list reject, bogus route,
-and the X2 synthesis. A new INVITE refused at admission gets the 503 with a jittered `Retry-After`
-(ADR-0037 item 3). A route the limiter refused with no way to fail over (past
+and the X2 synthesis. A new INVITE refused at admission gets the same bare 503 (ADR-0037
+item 3). A route the limiter refused with no way to fail over (past
 `MAX_LIMITER_FAILOVER` or with no callback context, on the turn or off it) gets the same bare
 503, and its record still owes the release of the admits that left.
 
@@ -91,7 +91,7 @@ by the backup's takeover (ADR-0047). Detail: [appendix X4](appendix/0022-initial
 The per-call dispatcher refuses an event for a call with no queue once the live-queue map is
 at `per_call_queue_cap` (the SDK default 200 000; the runner's `B2BUA_CALL_CAP`, 1 000 000), a normal new INVITE at the cap less the new-call
 headroom (ADR-0037 item 10). No call exists there for X1 or X2 to reach. A refused new INVITE
-gets the X3 503 with a To-tag and a jittered `Retry-After`, through its server transaction,
+gets the bare X3 503 with a To-tag, through its server transaction,
 counted as a cap-shed new call. Detail: [appendix X6](appendix/0022-initial-invite-final-response-guarantee.md#decision-x6-the-per-call-cap-shed-a-new-invite-at-capacity-gets-a-503-not-a-silent-drop).
 
 ## Decision X5: HA interaction: reclaim-discharge stays OFF the SIP wire

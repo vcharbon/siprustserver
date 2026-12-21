@@ -68,9 +68,8 @@ new-dialog selection. Each observed worker has an AIMD rate-cap token bucket
 (`try_consume_for` / cooldown), and a non-emergency new dialog spends one token.
 
 The spill rule. The new dialog goes to the first candidate, in rendezvous order for its Call-ID,
-whose bucket has a token (`sip_proxy_lb_rate_cap_spilled_total`). The proxy answers `503` with
-`Retry-After` (`RateCapExhausted`, the earliest refill among the candidates) only when no
-candidate has a token. Emergency and in-dialog requests take the rendezvous winner and spend no
+whose bucket has a token (`sip_proxy_lb_rate_cap_spilled_total`). The proxy answers the bare
+`503` (`RateCapExhausted`) only when no candidate has a token. Emergency and in-dialog requests take the rendezvous winner and spend no
 token. A retransmission repeats its first selection from the memo, and a copy of a refused INVITE
 draws the same refusal (RFC 3261 §8.2.7). A CANCEL or ACK no memo places spends no token (X7).
 

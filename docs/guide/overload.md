@@ -29,7 +29,7 @@ flowchart LR
     PG -->|pass| S1["Worker, on arrival<br/>1 input brake<br/>2 backlog"]
     S1 -->|pass| S2["Worker, call logic<br/>3 capacity<br/>4 call table<br/>5 CPU<br/>6 rate<br/>7 event queue"]
     S2 -->|pass| D[Decision<br/>and routing]
-    PG -->|refuse| X([503 with Retry-After])
+    PG -->|refuse| X([bare 503])
     S1 -->|refuse| X
     S2 -->|refuse| X
 ```
@@ -68,21 +68,15 @@ to 7 only. Set the ceilings for production. See [Sizing](#sizing).
 
 A refused INVITE gets `503 Service Unavailable` with these properties:
 
-- a `Retry-After` between 5 and 10 s, different for each call, so the callers do not return
-  together;
+- no `Retry-After` header: on a 503 it stops the previous hop from sending any request to the
+  address for that time (RFC 3261 §21.5.4), and behind one address that stops every worker;
 - no `Reason` header;
 - the same bytes for each retransmission of the INVITE, for 32 s. The worker keeps no
   transaction for it.
 
-Three refusals have no `Retry-After`, because an early retry does not help:
-
-- the setup budget is spent;
-- the decision backend is down;
-- an operator cordoned the worker.
-
-The refusal of the Call-ID and From tag of a call that a peer ended after a stuck poll has no
-`Retry-After` either: the worker is not loaded, and a `Retry-After` stops the previous hop from
-sending it any request for that time (RFC 3261 §21.5.4).
+Every other final the platform gives a new call carries no `Retry-After` either: the spent setup
+budget, the decision backend down, an operator's cordon, the Call-ID and From tag of a call a
+peer ended after a stuck poll, and the Call-ID and From tag of a call still live (a bare 500).
 
 ## What is never refused
 
@@ -93,8 +87,8 @@ sending it any request for that time (RFC 3261 §21.5.4).
 | A call that a takeover makes live | It meets no ceiling. It counts in the totals, so new calls are refused until the totals fall. |
 | A request inside a dialog | It passes checks 1 and 3 to 7. Two bounds stay: the backlog at 8 192 events, and 64 queued events for one call. |
 
-When a request inside a dialog meets one of those two bounds, a re-INVITE gets 503 or 500 with
-`Retry-After` and the dialog stays. The worker drops any other request and serves its
+When a request inside a dialog meets one of those two bounds, a re-INVITE gets the bare 503 at
+the backlog, or 500 with `Retry-After` at its call's queue, and the dialog stays. The worker drops any other request and serves its
 retransmission.
 
 ## A request that names no call
@@ -137,7 +131,7 @@ A worker can have less CPU than its load needs: its CPU limit is too low, or its
 The work then waits in the UDP input queue, and the CPU reading of check 5 can stay low.
 
 Check 7 measures how long the oldest datagram in that queue has waited. When the wait stays at
-300 ms for 150 ms, the worker refuses each new normal call with 503 and `Retry-After`. Check 1
+300 ms for 150 ms, the worker refuses each new normal call with the bare 503. Check 1
 then makes that refusal before the call enters the queue. One old datagram, found after a pause
 of the process, causes no refusal: the wait must stay for 150 ms. The worker also reports the
 refusal in its answer to the probe of the proxy. The proxy then sends new calls to the other workers. Emergency calls pass.

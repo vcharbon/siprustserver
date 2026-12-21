@@ -17,10 +17,12 @@ kills it, and a kill drops every call it serves.
 
 ### 3. The reject
 
-**The reject is a 503 with a jittered `Retry-After` and no `Reason`,**
+**The reject is the bare 503, no `Retry-After` and no `Reason`,**
 whichever rung of the admission ladder (item 11) refuses a new INVITE,
-from one renderer: the To-tag and the jitter roll are derived from the
-request and the `Retry-After` is floored once. The rungs ahead of any
+from one renderer: the To-tag is derived from the request. A `Retry-After`
+on a 503 tells the previous hop to stop sending to this address for that
+time (RFC 3261 §21.5.4, RFC 3263 §4.3); behind a shared address that stops
+every worker, the healthy ones included. The rungs ahead of any
 transaction share one memo of refused INVITEs, so every copy of one
 INVITE draws the same bytes (RFC 3261 §8.2.7), and the brake spares a copy
 of an INVITE a live server transaction holds; the rungs behind it send the
@@ -157,7 +159,7 @@ copy (RFC 3261 §8.2.2.2): it is not judged, creates no call and is
 answered 482, counted as a copy. An INVITE on the identity with another
 CSeq (a retry after a 401/407/422/3xx, §8.1.3.5) is judged as a new call;
 if a call on the identity is still here when its turn runs it is answered
-500 with a Retry-After (§14.2), and behind that call's queued release it
+the bare 500, and behind that call's queued release it
 waits for the release and is born on the call's next queue. A queue
 another request opened admits nothing.
 The turn keeps the store-fault probe (a 500, outside the table) and the

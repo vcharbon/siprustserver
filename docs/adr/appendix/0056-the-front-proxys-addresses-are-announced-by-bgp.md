@@ -63,7 +63,7 @@ ties the two faces together: a node whose caller-facing uplink is gone stops ann
 internal VIP as well. No component detects the reachability of a peer beyond the first router: a
 fault in the routed network hits both proxies alike and is the network's to converge.
 Consequences:
-- a proxy with no live worker answers a new call `503` with a `Retry-After` until its route is
+- a proxy with no live worker answers a new call the bare `503` until its route is
  withdrawn, so the caller may retry elsewhere at once; a short loss is answered rather than
  left to time out;
 - a proxy that loses every worker, or its external uplink, while its peer does not, withdraws

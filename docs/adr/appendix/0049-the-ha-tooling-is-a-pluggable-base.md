@@ -206,7 +206,7 @@ tolerated (§3).
     rule.
 
     A worker without the CPU its load needs (`cpu_starve`) is not a spike: it
-    refuses new calls with a 503 and a `Retry-After` (ADR-0050 §9), and its
+    refuses new calls with the bare 503 (ADR-0050 §9), and its
     budgets allow that refusal and no other. What it may cost depends on the
     depth. While the worker has the CPU its calls in progress need,
     `cpu-overload` allows refused and slow setups for the outage plus about
@@ -401,8 +401,8 @@ made. A run profile joins the two.
      `answered_at_ms`: the two part at the answer.
 
    An unanswered call without a CDR is no mismatch, unless the profile's
-   `cdr_required` names its ending (and optionally its final's code and
-   whether that final carried a Retry-After): such a call is `missing`. The
+   `cdr_required` names its ending (and optionally its final's code, or a
+   code whose final owes none, `except_code`): such a call is `missing`. The
    CDRs of a firing stopped with `abandon` (their Call-IDs carry its event)
    join the firing instead of records: each call it placed owes one CDR, and
    a second one of a Call-ID, fewer or more Call-IDs than calls placed are
@@ -461,8 +461,8 @@ made. A run profile joins the two.
     `status` is `invalid` when an integrity finding exists, else `fail` when
     any impact is a finding, else `pass`. Beside the judgement, `unanswered`
     reads every call that did not end answered by cause (expected ending,
-    503 with Retry-After, 503 without it whose setup overlaps a window
-    whose budget allows one, setup timeout, cut, other) and by window
+    a bare 503 whose setup overlaps a window whose budget allows one,
+    setup timeout, cut, other: a 503 with a Retry-After among them) and by window
     incident kind (a cut's: the window its ending impact is charged to, else
     the latest-opened of its in-dialog candidate windows, so both tables place
     a loss alike), per stream and for priority calls (`Resource-Priority`,

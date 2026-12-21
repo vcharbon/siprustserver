@@ -68,7 +68,7 @@ completeness). A timer's completion never reads as a backup caught up: that read
 ## Decision X6. Readiness/OPTIONS gate: re-hydrated and backup-current
 
 A `NotReady → Ready → Draining` state machine self-reports through OPTIONS: `200` alive,
-`503` with not-ready, `503` with draining and `Retry-After: 0`. A node is Ready once
+`503` with not-ready, `503` with draining. A node is Ready once
 re-hydration from every reachable peer has completed (hard-timer bounded) and its forward
 pulls are current. A pull is current once the head `Noop` arrives, sticky across reconnects.
 [Detail](appendix/0011-ha-replication-peer-to-peer.md#decision-x6-readinessoptions-gate-re-hydrated-and-backup-current).

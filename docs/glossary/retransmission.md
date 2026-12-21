@@ -225,7 +225,7 @@ transaction and never reaches the router).
 The worker's bound on what it holds: live calls, live SIP transactions and
 process RSS, each with a **normal ceiling** (a new non-emergency call is
 refused at it) and an **emergency ceiling** (every new call is refused at it).
-A refused call draws a 503 with a jittered `Retry-After` and no `Reason`, and
+A refused call draws the bare 503, no `Retry-After` and no `Reason`, and
 no call state is born. The **backup ceilings** (a count and an RSS value) keep a
 replica of a call not yet held out of the store; a replica left out this way
 is **shed**: the backup refuses it in a frame to the primary, its position
@@ -236,9 +236,8 @@ ceiling (the call limiter owns that word).
 
 **CPS bucket** (the admission ladder's last rung):
 The worker's token bucket on new-dialog INVITEs, refilled at `cps_bucket_rate`
-up to `cps_bucket_size`; an empty bucket refuses a non-emergency call with a
-503 whose `Retry-After` is jittered over the larger of the configured base and
-the time to the next token. A token is spent only
+up to `cps_bucket_size`; an empty bucket refuses a non-emergency call with
+the bare 503. A token is spent only
 when an admitted INVITE's turn is queued; a refusal spends none. An emergency call spends
 a token when one is there and passes an empty bucket owing nothing, so the
 level stays in `[0, size]` and, with size and rate at least 1, non-emergency
@@ -248,18 +247,18 @@ _Avoid_: "overdraft" or "debt" (the bucket has none).
 **Load-shedding primitives** (`load-shed`):
 The parts every shedding process shares: one clock-free token bucket (the
 caller passes `now`), the EWMA over a load reading, the `LoadSampler` read seam
-and its simulated control, and the `Retry-After` policy (a 1 s floor and a
-uniform jitter over a caller-supplied roll). Each process keeps its own refusal
+and its simulated control, and the `Retry-After` of an in-dialog refusal (a 1 s
+floor and a uniform jitter over a caller-supplied roll). Each process keeps its own refusal
 order; the worker's admission ladder and the front proxy's self-gate and per-worker caps
 are built from these. A refusal made before any transaction derives its To-tag
-and jitter roll from the request (`sip_txn::StatelessTagger`), so every copy of
-one request draws the same answer.
+from the request (`sip_txn::StatelessTagger`), so every copy of one request
+draws the same answer.
 _Avoid_: "rate limiter" for the bucket (the call limiter owns "limit").
 
 **Proxy refusal** (`sip_proxy::refusals`):
 A request the front proxy refuses itself, at its self-gate or for a failed
-worker selection, draws a 503 with a jittered, floored `Retry-After` and no
-`Reason`, its To-tag derived from the request. It is remembered for 64·T1:
+worker selection, draws the bare 503, no `Retry-After` and no `Reason`, its
+To-tag derived from the request. It is remembered for 64·T1:
 every copy in that window draws the same bytes and is neither judged nor
 counted again, so a gate or a cap that cleared meanwhile never admits it. The
 CANCEL of a refused INVITE draws a 200 from the proxy, that INVITE's UAS, and
