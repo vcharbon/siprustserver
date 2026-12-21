@@ -77,24 +77,26 @@ const unackedReinviteFlows = (offered: boolean, byeAfterMs: number): Flows.Flows
 }
 
 /**
- * {@link unackedReinviteFlows}'s call with her 200 making the offer, but the
- * callee, who never ACKs it, BYEs `byeAfterMs` after that 200: the SUT
- * answers him and BYEs the caller.
+ * {@link unackedReinviteFlows}'s call, but the callee, who never ACKs her 200,
+ * BYEs `byeAfterMs` after it: the SUT answers him and BYEs the caller. Where
+ * `offered`, his re-INVITE carries the offer and her 200 the answer;
+ * otherwise her 200 makes the offer.
  */
-const calleeEndsFlows = (byeAfterMs: number): Flows.FlowsDoc => {
+const calleeEndsFlows = (offered: boolean, byeAfterMs: number): Flows.FlowsDoc => {
   const bye = 5_050 + byeAfterMs
+  const reoffer = offered ? { body: { contentType: "application/sdp", text: sdp("- 7 2", 30002) } } : {}
   const toCaller = { fromUri: CALLEE_URI, ruri: CALLER_URI, fromTag: SUT_A_TAG, toTag: CALLER_TAG }
   const fromCaller = { fromUri: CALLEE_URI, toUri: CALLER_URI, fromTag: SUT_A_TAG, toTag: CALLER_TAG }
   const fromCallee = { fromUri: CALLEE_URI, ruri: CALLER_URI, fromTag: CALLEE_TAG, toTag: SUT_B_TAG }
   const toCallee = { fromUri: CALLEE_URI, toUri: CALLER_URI, fromTag: CALLEE_TAG, toTag: SUT_B_TAG }
-  const hers = sdp("- 1 2", 40004)
+  const hers = offered ? sdp("- 1 2", 40002) : sdp("- 1 2", 40004)
   return doc(
     [
       leg(CALLER_CALL_ID, oneHop(CALLER, SUT), [
         request({ callId: CALLER_CALL_ID, seq: 1, method: "INVITE", src: CALLER, dst: SUT, ts_ms: 0, body: { contentType: "application/sdp", text: sdp("- 1 1", 40000) } }),
         response({ callId: CALLER_CALL_ID, seq: 1, status: 200, reason: "OK", cseqMethod: "INVITE", src: SUT, dst: CALLER, ts_ms: 1_000, toTag: SUT_A_TAG, sdp: sdp("- 7 1", 30000) }),
         request({ callId: CALLER_CALL_ID, seq: 1, method: "ACK", src: CALLER, dst: SUT, ts_ms: 1_005, toTag: SUT_A_TAG }),
-        request({ callId: CALLER_CALL_ID, seq: 20, method: "INVITE", src: SUT, dst: CALLER, ts_ms: 5_002, ...toCaller }),
+        request({ callId: CALLER_CALL_ID, seq: 20, method: "INVITE", src: SUT, dst: CALLER, ts_ms: 5_002, ...toCaller, ...reoffer }),
         response({ callId: CALLER_CALL_ID, seq: 20, status: 200, reason: "OK", cseqMethod: "INVITE", src: CALLER, dst: SUT, ts_ms: 5_050, ...fromCaller, sdp: hers }),
         request({ callId: CALLER_CALL_ID, seq: 21, method: "BYE", src: SUT, dst: CALLER, ts_ms: bye + 3, ...toCaller }),
         response({ callId: CALLER_CALL_ID, seq: 21, status: 200, reason: "OK", cseqMethod: "BYE", src: CALLER, dst: SUT, ts_ms: bye + 5, ...fromCaller })
@@ -103,7 +105,7 @@ const calleeEndsFlows = (byeAfterMs: number): Flows.FlowsDoc => {
         request({ callId: CALLEE_CALL_ID, seq: 1, method: "INVITE", src: SUT, dst: CALLEE, ts_ms: 10, body: { contentType: "application/sdp", text: sdp("- 1 1", 40000) } }),
         response({ callId: CALLEE_CALL_ID, seq: 1, status: 200, reason: "OK", cseqMethod: "INVITE", src: CALLEE, dst: SUT, ts_ms: 990, toTag: CALLEE_TAG, sdp: sdp("- 7 1", 30000) }),
         request({ callId: CALLEE_CALL_ID, seq: 1, method: "ACK", src: SUT, dst: CALLEE, ts_ms: 1_010, toTag: CALLEE_TAG }),
-        request({ callId: CALLEE_CALL_ID, seq: 7, method: "INVITE", src: CALLEE, dst: SUT, ts_ms: 5_000, ...fromCallee }),
+        request({ callId: CALLEE_CALL_ID, seq: 7, method: "INVITE", src: CALLEE, dst: SUT, ts_ms: 5_000, ...fromCallee, ...reoffer }),
         response({ callId: CALLEE_CALL_ID, seq: 7, status: 200, reason: "OK", cseqMethod: "INVITE", src: SUT, dst: CALLEE, ts_ms: 5_052, ...toCallee, sdp: hers }),
         request({ callId: CALLEE_CALL_ID, seq: 8, method: "BYE", src: CALLEE, dst: SUT, ts_ms: bye, ...fromCallee }),
         response({ callId: CALLEE_CALL_ID, seq: 8, status: 200, reason: "OK", cseqMethod: "BYE", src: SUT, dst: CALLEE, ts_ms: bye + 2, ...toCallee })
@@ -158,10 +160,20 @@ describe("the ACK the SUT owes the 2xx its relayed re-INVITE took, when the answ
   }
 })
 
-describe("the ACK the SUT owes the 2xx its relayed offerless re-INVITE took, when its own BYE ends that dialog", () => {
+describe("the ACK the SUT owes the 2xx its relayed re-INVITE took, when its own BYE ends that dialog", () => {
   for (const byeAfterMs of [300, 700]) {
+    it(`is expected bare ahead of the BYE, ${byeAfterMs} ms after her answering 200`, () => {
+      expect(callerTail(calleeEndsFlows(true, byeAfterMs))).toEqual([
+        "expect INVITE",
+        "send 200 INVITE",
+        "expect ACK auto absent",
+        "expect BYE absent",
+        "send 200 BYE"
+      ])
+    })
+
     it(`is expected carrying an answer ahead of the BYE, ${byeAfterMs} ms after her offering 200`, () => {
-      expect(callerTail(calleeEndsFlows(byeAfterMs))).toEqual([
+      expect(callerTail(calleeEndsFlows(false, byeAfterMs))).toEqual([
         "expect INVITE absent",
         "send 200 INVITE",
         "expect ACK auto sdp-present",
