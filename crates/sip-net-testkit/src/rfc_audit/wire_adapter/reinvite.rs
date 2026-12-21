@@ -1,4 +1,9 @@
 //! The live surfacing of the re-INVITE family rules.
+//!
+//! `update-491-without-a-body` answers no MUST: a peer's 491 is reported, the
+//! stack's own gates. `retry-after-491-backs-off` is a SHOULD: a peer's early
+//! retry is reported, the stack's own gates; a relayed retry is undecided in
+//! the rule.
 
 use super::*;
 
@@ -15,13 +20,10 @@ pub(super) const LIVE: &[Live] = &[
     ),
     // No relay skip: a relaying lane opens its own client transaction on its own branch.
     Live::emitter(RuleId::FailedReinviteTearsDownDialog, failed_reinvite_tears_down_dialog),
-    // No MUST forbids the 491: a peer's is reported, the stack's own gates.
     Live::emitter(RuleId::Update491WithoutABody, update_491_without_a_body)
         .advisory()
         .gating_the_sut()
         .skip(Skip::RelayLanes),
-    // A SHOULD: a peer's early retry is reported, the stack's own gates. A relayed retry is
-    // undecided in the rule.
     Live::emitter(RuleId::RetryAfter491BacksOff, retry_after_491_backs_off)
         .advisory()
         .gating_the_sut(),

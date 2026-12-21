@@ -290,9 +290,6 @@ impl<'a> Reading<'a> {
                 });
             }
             Kind::Response { status } => {
-                // A failure final rejects the offer its request carried: the
-                // agent's own where it took the final, a taken one where it
-                // sent it.
                 if *status >= 300 {
                     if let Some(ri) =
                         RoundKey::lookup(&state.round_at, msg.cseq, &msg.cseq_method, !sent, dialog)

@@ -1,4 +1,11 @@
 //! The live surfacing of the retransmission family rules.
+//!
+//! `uas-2xx-retransmitted-until-ack` is judged at the UAS's own lane alone: a
+//! taker times copies at arrival, where a lost copy reads as a missed rung. It
+//! is advisory for a simulated party, whose script may not run a ladder.
+//! `request-copy-after-final` is judged at the UAC's own lane alone, where its
+//! receipt of the final is witnessed, with the copies its transaction layer
+//! re-sent below the recording.
 
 use super::*;
 
@@ -6,14 +13,10 @@ pub(super) const LIVE: &[Live] = &[
     // Gates on every role, no relay skip: a lane's rung is its own re-send whatever it forwarded
     // first.
     Live::emitter(RuleId::RungByteIdentical, rung_byte_identical),
-    // Judged at the UAS's own lane alone: a taker times copies at arrival, where a lost copy
-    // reads as a missed rung. Advisory for a simulated party, whose script may not run a ladder.
     Live::emitter_only(RuleId::Uas2xxRetransmittedUntilAck, uas_2xx_retransmitted_until_ack)
         .skip(Skip::RelayLanes)
         .advisory()
         .gating_the_sut(),
-    // Judged at the UAC's own lane alone, where its receipt of the final is witnessed; with the
-    // copies its transaction layer re-sent below the recording.
     Live::emitter_only(RuleId::RequestCopyAfterFinal, request_copy_after_final)
         .with_resent_requests()
         .skip(Skip::RelayLanes),

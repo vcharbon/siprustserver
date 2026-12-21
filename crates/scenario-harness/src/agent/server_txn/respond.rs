@@ -42,6 +42,8 @@ pub struct Respond<'a> {
     extra_headers: Vec<SipHeader>,
     to_tag: Option<String>,
     /// The Contact URI this response states; `None` names the UA's socket.
+    /// Every response but a `100` states one: a 2xx and a tagged 1xx name the
+    /// dialog's remote target (RFC 3261 §12.1.1).
     contact: Option<String>,
     /// Whether a 2xx to INVITE or OPTIONS gains the UA's own `Allow` /
     /// `Supported` / `Accept` where the fixture states none.
@@ -233,8 +235,6 @@ impl<'a> Respond<'a> {
                 _ => {}
             }
         }
-        // Contact is required on a 2xx and on a tagged 1xx, the early dialog's
-        // remote target (RFC 3261 §12.1.1); omit on plain 100.
         let contact = match (&self.contact, self.status > 100) {
             (_, false) => None,
             (Some(uri), true) => Some(header::Contact::from_uri(uri_of(uri))),

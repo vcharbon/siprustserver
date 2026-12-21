@@ -1,4 +1,8 @@
 //! The live surfacing of the RFC 3262 family rules.
+//!
+//! `prack-after-invite-failure` gates from the emitter's own ACK of the failure
+//! on: a PRACK before it may have crossed the final, and a lane forwarding a
+//! PRACK never ACKed that final itself.
 
 use super::*;
 
@@ -47,8 +51,6 @@ pub(super) const LIVE: &[Live] = &[
     )
     .skip(Skip::RelayLanes),
     Live::emitter(RuleId::NoPrackOf100Trying, no_prack_of_100_trying).skip(Skip::RelayLanes),
-    // Gates from the emitter's own ACK of the failure on: a PRACK before it may have crossed the
-    // final, and a lane forwarding a PRACK never ACKed that final itself.
     Live::emitter(RuleId::PrackAfterInviteFailure, prack_after_invite_failure)
         .skip(Skip::RelayLanes),
     // Gates: each offer is read within its own call and early dialog, so a B2BUA's two legs never

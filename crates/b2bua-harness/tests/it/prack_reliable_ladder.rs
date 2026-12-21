@@ -291,7 +291,8 @@ async fn the_callees_own_pacing_never_reaches_the_caller() {
 /// belongs to the UAS that issued the provisional: the callee, whose reliable
 /// 183 this stack relays and whose PRACK the caller owes end to end. The
 /// caller-facing ladder stops at its bound and rejects nothing; the callee's
-/// own 5xx, at its own bound, is the caller's final.
+/// own 5xx, at its own bound, is the caller's final, and ends the early dialog:
+/// no PRACK rides it (RFC 3261 §13.2.2.3).
 #[tokio::test(start_paused = true)]
 async fn the_ladder_stops_at_64_t1_and_the_callee_rejects() {
     let h = Harness::with_transit_delay("b2bua-prack-ladder-bound", 0);
@@ -329,8 +330,6 @@ async fn the_ladder_stops_at_64_t1_and_the_callee_rejects() {
     h.advance(Duration::from_millis(BOUND_MS + 2 * MARGIN_MS)).await;
     alice.drain().await;
 
-    // The callee's §3 reject of its own INVITE ends the setup and the early
-    // dialog: no PRACK rides it (RFC 3261 §13.2.2.3).
     uas.respond(500, "Server Internal Error").await;
     bob.receive("ACK").await;
     call.expect(500).await;
@@ -546,7 +545,8 @@ async fn the_ladder_ceases_on_the_callers_cancel() {
 /// A ladder belongs to the FORK that raised the provisional, so a fork that
 /// fails takes its ladder with it. The call reroutes and lives on; a rung that
 /// survived the swap would retransmit a dead leg's early state on our clock,
-/// and a PRACK answering it would name a b-leg that no longer exists.
+/// and a PRACK answering it would name a b-leg that no longer exists. The
+/// failure ends the fork's early dialog: no PRACK rides it (RFC 3261 §13.2.2.3).
 #[tokio::test(start_paused = true)]
 async fn the_ladder_dies_with_the_fork_that_raised_it() {
     let h = Harness::with_transit_delay("b2bua-prack-ladder-failover", 0);
@@ -593,8 +593,6 @@ async fn the_ladder_dies_with_the_fork_that_raised_it() {
     alice.drain().await;
 
     // …then fails. The rejection is not relayed: the call reroutes to bob2.
-    // The failure ended the fork's early dialog: no PRACK rides it (RFC 3261
-    // §13.2.2.3).
     uas1.respond(503, "Service Unavailable").await;
     bob1.receive("ACK").await;
     let mut uas2 = bob2.receive("INVITE").await;
@@ -639,7 +637,8 @@ async fn the_ladder_dies_with_the_fork_that_raised_it() {
 /// In transparent mode the caller's dialog set mirrors the callee's, so the
 /// rerouted attempt mints its own a-facing tag — and `show_provisional` seeds that
 /// dialog its own `RSeq` space, because §4 has a conformant caller drop
-/// everything after a gap.
+/// everything after a gap. The first attempt's failure ends its ring's early
+/// dialog: no PRACK rides it (RFC 3261 §13.2.2.3).
 ///
 /// **The audit is the assertion**: `no-overlapping-reliable-provisionals` stays
 /// GATING here, and before the mint this test fails on it by name — "Sent
@@ -688,8 +687,6 @@ async fn a_rerouted_ring_opens_its_own_caller_early_dialog() {
     h.advance(Duration::from_millis(700)).await;
     alice.drain().await;
 
-    // …then fails, and the call reroutes; the failure ended the ring's early
-    // dialog, so no PRACK rides it (RFC 3261 §13.2.2.3).
     uas1.respond(503, "Service Unavailable").await;
     bob1.receive("ACK").await;
     let mut uas2 = bob2.receive("INVITE").await;

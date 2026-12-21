@@ -466,7 +466,9 @@ async fn only_the_callers_early_bye_reason_rides_the_cancel_minted_for_the_calle
 /// The callee BYEs its early dialog (§15 forbids it; the deviation under
 /// test) before the caller PRACKed its reliable 180. The teardown CANCELs
 /// the INVITE (§9.1) and sends nothing more in the dialog that BYE ended
-/// (§15.1.2): no PRACK rides it.
+/// (§15.1.2): no PRACK rides it. The caller is answered 503 at once; her
+/// PRACK crosses it and is answered 200, the stack holding the 180
+/// acknowledged.
 #[tokio::test(start_paused = true)]
 async fn no_prack_rides_an_early_dialog_its_callee_byed() {
     let h = Harness::with_transit_delay("early-bye-100rel", 1);
@@ -497,8 +499,6 @@ async fn no_prack_rides_an_early_dialog_its_callee_byed() {
     b_inv.adopt_to_tag("fork1");
     let mut fork1 = b_inv.dialog();
     fork1.send_request(InDialogMethod::Bye).send().await.expect(200).await;
-    // The caller is answered 503 at once; her PRACK crosses it and is answered
-    // here: the stack holds the 180 acknowledged.
     let mut late = call.try_prack(&ringing).await.expect("alice PRACKs the reliable 180");
     late.expect(200).await;
     call.expect(503).await;

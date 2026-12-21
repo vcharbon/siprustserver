@@ -351,6 +351,9 @@ async fn forking_resync() {
     let _ = h.finish().await;
 }
 
+/// While the promotion window is open, alice's INFO is refused 488; a bodyless
+/// UPDATE offers nothing and crosses no request of the stack's on her dialog,
+/// so it is answered 200 (RFC 3311 §5.2, RFC 3261 §21.4.27).
 #[tokio::test]
 async fn in_dialog_rejection() {
     use sip_message::generators::InDialogMethod;
@@ -370,9 +373,6 @@ async fn in_dialog_rejection() {
     call.expect(200).await;
     let mut dialog = call.ack().await;
 
-    // While the window is open, alice's in-dialog requests are refused; a
-    // bodyless UPDATE offers nothing and crosses no request of the stack's on
-    // her dialog, so it is answered 200 (RFC 3311 §5.2, RFC 3261 §21.4.27).
     let mut update = dialog.request(InDialogMethod::Update, None).await;
     update.expect(200).await;
 

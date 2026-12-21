@@ -15,7 +15,7 @@ crates/b2bua-core/src/rules/defaults/core_rules.rs 1074
 crates/b2bua-harness/tests/it/call_keyed_holds.rs 1036
 crates/b2bua-harness/tests/it/fake_prack.rs 807
 crates/b2bua-harness/tests/it/prack_owed_at_final.rs 861
-crates/b2bua-harness/tests/it/prack_reliable_ladder.rs 875
+crates/b2bua-harness/tests/it/prack_reliable_ladder.rs 872
 crates/b2bua-harness/tests/it/reroute_limiter_holds.rs 858
 crates/b2bua-harness/tests/it/stated_headers.rs 1453
 crates/b2bua-harness/tests/it/suppress_18x.rs 814
@@ -33,7 +33,7 @@ crates/loadgen/tests/it/fake_net.rs 869
 crates/loadgen/tests/it/smoke.rs 2514
 crates/pivot-interpreter/src/plan.rs 1493
 crates/pivot-schema/tests/it/lint.rs 2584
-crates/rfc-rules/src/verdict/evidence.rs 1240
+crates/rfc-rules/src/verdict/evidence.rs 1222
 crates/scenario-harness/src/actor/scenarios.rs 820
 crates/scenario-harness/tests/it/template_emission.rs 1012
 crates/seq-report/src/html.rs 994

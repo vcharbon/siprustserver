@@ -1,4 +1,8 @@
 //! The live surfacing of the offer/answer family rules.
+//!
+//! `early-update-offer-after-reliable-answer` gates: a B2BUA relays a callee's
+//! early offer only once its caller's face meets RFC 3311 §5.1, so no relay
+//! exemption hides its own breach.
 
 use super::*;
 use rfc_rules::verdict::{
@@ -27,8 +31,6 @@ pub(super) const LIVE: &[Live] = &[
     Live::either_end(RuleId::NoNewOfferWhileOfferPending, no_new_offer_while_offer_pending)
         .advisory()
         .skip(Skip::RelayLanes),
-    // Gates: a B2BUA relays a callee's early offer only once its caller's face meets §5.1, so
-    // no relay exemption hides its own breach.
     Live::emitter(RuleId::EarlyUpdateOfferAfterReliableAnswer, early_update_offer)
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::UpdateOfferRefusedWhileOfferPending, update_offer_refused)

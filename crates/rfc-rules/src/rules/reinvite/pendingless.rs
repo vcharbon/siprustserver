@@ -29,13 +29,16 @@ type DialogKey<'a> = (&'a str, &'a str, &'a str, &'a str);
 /// A request in flight: its CSeq number and method.
 type Pending<'a> = (u32, &'a str);
 
+/// The UPDATEs taken, by dialog and CSeq: the UPDATE's view index, whether it
+/// carried no body (`None` where the vantage carried no body bytes), and
+/// whether a request was pending at it.
+type Taken<'a> = BTreeMap<(DialogKey<'a>, u32), (usize, Option<bool>, bool)>;
+
 impl Obligation for Update491WithoutABody {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let parties = Parties::of(wire.msgs);
         let mut pending: BTreeMap<DialogKey<'_>, BTreeSet<Pending<'_>>> = BTreeMap::new();
-        // Bodyless UPDATEs taken, with whether a request was pending at them.
-        let mut taken: BTreeMap<(DialogKey<'_>, u32), (usize, Option<bool>, bool)> =
-            BTreeMap::new();
+        let mut taken = Taken::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
             if msg.repeat {
