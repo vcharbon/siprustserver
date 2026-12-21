@@ -122,6 +122,18 @@ fn a_held_own_reinvite_2xx_is_acked_ahead_of_this_stacks_bye() {
     assert!(sent[0].1.contains("m=audio 0 "), "his offer answered, rejected: {}", sent[0].1);
 }
 
+/// The rule taking bob's offering 2xx ends his leg in the same turn, with no
+/// ACK of its own: the ACK of that 2xx leaves ahead of the BYE, rejecting his
+/// offer.
+#[test]
+fn an_own_reinvite_2xx_whose_turn_ends_the_leg_is_acked_ahead_of_the_bye() {
+    let destroy = [RuleAction::DestroyLeg { leg_id: "b-1".into(), headers: vec![] }];
+    let (_, wire) = turn(&bob_solicited(), SipMessage::Response(bobs_offering_200()), &destroy);
+    let methods: Vec<&str> = wire.iter().map(|(m, _)| m.as_str()).collect();
+    assert_eq!(methods, ["ACK", "BYE"], "the ACK of bob's 2xx leaves ahead of the BYE");
+    assert!(wire[0].1.contains("m=audio 0 "), "his offer answered, rejected: {}", wire[0].1);
+}
+
 /// The rule taking bob's offering 2xx holds it, sending nothing; his BYE
 /// then draws this stack's ACK of it before the 200, rejecting his offer.
 #[test]
