@@ -81,31 +81,37 @@ pub fn same_lines_but_origin(a: &[u8], b: &[u8]) -> bool {
     sections(a) == sections(b)
 }
 
+/// One section of a description as [`same_lines_but_origin`] compares it:
+/// its lines other than attributes in their order, and its attributes.
+#[derive(Default, PartialEq, Eq)]
+struct Section<'a> {
+    others: Vec<&'a [u8]>,
+    attributes: Vec<&'a [u8]>,
+}
+
 /// `body`'s lines without their line endings and without its `o=` lines,
-/// section by section (the session's, then each `m=` line's): each section's
-/// lines other than attributes in their order, then its attributes sorted.
-fn sections(body: &[u8]) -> Vec<Vec<&[u8]>> {
-    let mut sections: Vec<(Vec<&[u8]>, Vec<&[u8]>)> = vec![(Vec::new(), Vec::new())];
+/// section by section (the session's, then each `m=` line's), each section's
+/// attributes sorted.
+fn sections(body: &[u8]) -> Vec<Section<'_>> {
+    let mut sections = vec![Section::default()];
     let lines = body
         .split(|&byte| byte == b'\n')
         .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
         .filter(|line| !line.starts_with(b"o="));
     for line in lines {
         if line.starts_with(b"m=") {
-            sections.push((Vec::new(), Vec::new()));
+            sections.push(Section::default());
         }
-        if let Some((others, attributes)) = sections.last_mut() {
-            if line.starts_with(b"a=") { attributes } else { others }.push(line);
+        if let Some(section) = sections.last_mut() {
+            let into =
+                if line.starts_with(b"a=") { &mut section.attributes } else { &mut section.others };
+            into.push(line);
         }
     }
+    for section in &mut sections {
+        section.attributes.sort_unstable();
+    }
     sections
-        .into_iter()
-        .map(|(mut others, mut attributes)| {
-            attributes.sort_unstable();
-            others.extend(attributes);
-            others
-        })
-        .collect()
 }
 
 #[cfg(test)]
