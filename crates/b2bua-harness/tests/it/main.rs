@@ -262,6 +262,7 @@ mod relay_policy;
 mod relayed_cseq;
 mod relayed_prack_final;
 mod relayed_provisional_withhold;
+mod relayed_reinvite_2xx_acked_at_call_end;
 mod relayed_request_timeout;
 mod relayed_request_too_large;
 mod relayed_retry_targets;
