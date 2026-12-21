@@ -165,25 +165,29 @@ pf_netem() { # pod netem-args…
 # The same on the packets of one port only, from or to it (`tcp`, `udp` or
 # `any` of both), every other packet untouched: a prio qdisc whose fourth band
 # carries the netem, and u32 filters steering the port's packets to it. On a
-# client, its requests to a server port; on a server, its answers.
+# client, its requests to a server port; on a server, its answers. The tree,
+# its filters and then the netem go in one exec, so both directions of the
+# port are delayed from the same instant.
 pf_netem_port() { # pod port proto netem-args…
-  local pod="$1" port="$2" protos dir p prio=1
+  local pod="$1" port="$2" protos dir p prio=1 tree
   case "$3" in
     tcp) protos=(6) ;;
     udp) protos=(17) ;;
     any) protos=(6 17) ;;
     *) pf_err "protocol '$3' is none of tcp, udp, any"; return 1 ;;
   esac
+  [[ "$port" =~ ^[0-9]+$ ]] || { pf_err "port '$port' is not a number"; return 1; }
   shift 3
-  pf_netns "$pod" tc qdisc replace dev eth0 root handle 1: prio bands 4 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 || return 1
-  pf_netns "$pod" tc qdisc replace dev eth0 parent 1:4 handle 40: netem "$@" || return 1
+  tree="tc qdisc replace dev eth0 root handle 1: prio bands 4 priomap 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"
   for p in "${protos[@]}"; do
     for dir in sport dport; do
-      pf_netns "$pod" tc filter add dev eth0 parent 1: protocol ip prio "$prio" u32 \
-        match ip protocol "$p" 0xff match ip "$dir" "$port" 0xffff flowid 1:4 || return 1
+      tree+=" && tc filter add dev eth0 parent 1: protocol ip prio $prio u32"
+      tree+=" match ip protocol $p 0xff match ip $dir $port 0xffff flowid 1:4"
       prio=$((prio + 1))
     done
   done
+  tree+=" && tc qdisc replace dev eth0 parent 1:4 handle 40: netem$(printf ' %q' "$@")"
+  pf_netns "$pod" sh -c "$tree"
 }
 # Remove the root qdisc when it carries a netem anywhere (a netem root or a
 # prio tree holding one), then prove no netem is left.

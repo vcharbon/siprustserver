@@ -26,6 +26,13 @@ def tc_calls(sb: Sandbox) -> list[list[str]]:
     return [c.argv[c.argv.index("tc"):] for c in sb.calls() if "tc" in c.argv and "show" not in c.argv]
 
 
+def port_tree(sb: Sandbox) -> tuple[list[str], str]:
+    """The one exec of a port-scoped netem: its filters and its netem command."""
+    (script,) = [c.argv[-1] for c in sb.calls() if c.argv[-3:-1] == ["sh", "-c"] and "prio bands 4" in c.argv[-1]]
+    steps = script.split(" && ")
+    return [s for s in steps if " filter add " in s], steps[-1]
+
+
 # ── netem: jitter, distribution, one port ────────────────────────────────
 
 
@@ -46,11 +53,10 @@ def test_net_delay_refuses_a_distribution_without_jitter(tmp_path: Path) -> None
 
 def test_net_delay_on_one_port_steers_only_that_ports_packets(tmp_path: Path) -> None:
     sb = Sandbox(tmp_path, "net_delay", delay_ms="30", port="6379")
-    sb.rules(LIMITER, Rule(r"tc qdisc replace"), Rule(r"tc filter add"), *pod_rules("l-0", "n1", "u0", qdisc=NETEM))
+    sb.rules(LIMITER, Rule(r"sh -c tc qdisc replace"), *pod_rules("l-0", "n1", "u0", qdisc=NETEM))
     facts(sb.run("inject"))
-    tc = tc_calls(sb)
-    assert tc[1] == ["tc", "qdisc", "replace", "dev", "eth0", "parent", "1:4", "handle", "40:", "netem", "delay", "30ms"]
-    filters = [" ".join(t) for t in tc if t[1] == "filter"]
+    filters, netem = port_tree(sb)
+    assert netem == "tc qdisc replace dev eth0 parent 1:4 handle 40: netem delay 30ms"
     assert len(filters) == 2
     assert all("match ip protocol 6 0xff" in f and "6379 0xffff flowid 1:4" in f for f in filters)
 
@@ -77,11 +83,11 @@ def test_net_delay_on_one_port_lands_whole_on_every_target_before_any_is_proven(
 
 def test_net_loss_on_one_port_drops_with_its_correlation(tmp_path: Path) -> None:
     sb = Sandbox(tmp_path, "net_loss", loss_pct="2", correlation_pct="50", port="5672", protocol="any")
-    sb.rules(LIMITER, Rule(r"tc qdisc replace"), Rule(r"tc filter add"), *pod_rules("l-0", "n1", "u0", qdisc=NETEM))
+    sb.rules(LIMITER, Rule(r"sh -c tc qdisc replace"), *pod_rules("l-0", "n1", "u0", qdisc=NETEM))
     facts(sb.run("inject"))
-    tc = tc_calls(sb)
-    assert tc[1][-3:] == ["loss", "2%", "50%"]
-    assert len([t for t in tc if t[1] == "filter"]) == 4  # tcp and udp, from and to the port
+    filters, netem = port_tree(sb)
+    assert netem.endswith(" netem loss 2% 50%")
+    assert {"6", "17"} == {f.split("match ip protocol ")[1].split()[0] for f in filters} and len(filters) == 4
 
 
 def test_net_loss_refuses_an_unknown_protocol(tmp_path: Path) -> None:
@@ -92,11 +98,10 @@ def test_net_loss_refuses_an_unknown_protocol(tmp_path: Path) -> None:
 
 def test_dns_delay_delays_port_53_on_both_transports(tmp_path: Path) -> None:
     sb = Sandbox(tmp_path, "dns_delay", delay_ms="1500")
-    sb.rules(WORKER, Rule(r"tc qdisc replace"), Rule(r"tc filter add"), *pod_rules("w-0", "n1", "u0", qdisc=NETEM))
+    sb.rules(WORKER, Rule(r"sh -c tc qdisc replace"), *pod_rules("w-0", "n1", "u0", qdisc=NETEM))
     facts(sb.run("inject"))
-    tc = tc_calls(sb)
-    assert tc[1][-2:] == ["delay", "1500ms"]
-    filters = [" ".join(t) for t in tc if t[1] == "filter"]
+    filters, netem = port_tree(sb)
+    assert netem.endswith(" netem delay 1500ms")
     assert len(filters) == 4 and all(" 53 0xffff flowid 1:4" in f for f in filters)
     assert {"6", "17"} == {f.split("match ip protocol ")[1].split()[0] for f in filters}
 

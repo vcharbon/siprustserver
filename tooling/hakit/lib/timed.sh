@@ -20,8 +20,11 @@ hk_refuse_host_network() { # allow (true|false)
   done <<<"$pods"
 }
 
-# Apply `fn pod args…` to each target and check `word` in its residue. Facts:
-# the pods, the applied instant, each pod's restart count before.
+# Apply `fn pod args…` to each target and check `word` in its residue. The
+# targets are faulted one right after the other, their restart counts read
+# before the first and their residues after the last, so the fault lands on
+# every target within one `fn` of each other. Facts: the pods, the applied
+# instant, each pod's restart count before.
 hk_timed_inject() { # word fn [args…]
   local word="$1" fn="$2" pod restarts="{}" n residue targets applied
   shift 2
@@ -30,7 +33,13 @@ hk_timed_inject() { # word fn [args…]
     [ -n "$pod" ] || continue
     n="$(hk_restarts "$pod")" || hk_die "$pod cannot be read"
     restarts="$(jq -c --arg p "$pod" --argjson n "${n:-null}" '. + {($p): $n}' <<<"$restarts")"
+  done <<<"$targets"
+  while read -r pod _ _; do
+    [ -n "$pod" ] || continue
     "$fn" "$pod" "$@" >&2 || hk_die "$fn on $pod failed"
+  done <<<"$targets"
+  while read -r pod _ _; do
+    [ -n "$pod" ] || continue
     residue="$(pf_pod_residue "$pod")" || hk_die "the state of $pod cannot be read after $fn"
     grep -qx "$word" <<<"$residue" || hk_die "$word is not in place on $pod after $fn"
   done <<<"$targets"
