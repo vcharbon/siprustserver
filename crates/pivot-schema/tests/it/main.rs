@@ -12,6 +12,7 @@ mod lint_claims;
 mod lint_events;
 mod lint_media;
 mod lint_paths;
+mod lint_prack;
 mod lint_source;
 mod part_compare;
 mod recording_arms;

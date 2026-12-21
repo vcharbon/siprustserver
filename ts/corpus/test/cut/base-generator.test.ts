@@ -21,7 +21,9 @@
  * transaction timeout of an INVITE he answered nothing to; each cut is, file
  * for file, a case the interpreter lints and compiles ({@link REROUTED_CASES}),
  * and its ladder replays the 503's, Bob and Carol each claimed by arrival on an
- * endpoint of their own.
+ * endpoint of their own. A call whose party cannot build a step it sends (its
+ * From host a bare number, or a PRACK of a reliable provisional the capture
+ * lost on its side) is refused as `source-step-unsendable`.
  */
 import { Pivot } from "@sip/contracts"
 import { spawnSync } from "node:child_process"
@@ -43,6 +45,7 @@ import {
   NUMERIC_BOB,
   throughElementFlows
 } from "./through-element.js"
+import { lostReliableFlows, numericHostFlows } from "./unsendable-flows.js"
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "base-generator-test-"))
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -311,6 +314,17 @@ describe("the base generator", () => {
     expect(cut.stdout).toContain(
       `[cut] element-detected.pcap: the SUT statement names no capture "element-detected.pcap": cut with the detected address`
     )
+  })
+
+  it.each([
+    ["numeric-host", numericHostFlows],
+    ["lost-reliable", lostReliableFlows]
+  ] as const)("refuses a call through the element whose party cannot build a step it sends: %s", (name, flows) => {
+    const statement = statementFile(`${name}.sut.json`, [`${name}.pcap`], ELEMENT_ADDRESSES)
+    expect(casesOf(name, flows(), ["--stated-sut", statement])).toMatchObject({
+      cases: [],
+      refused: [`${name}-1 source-step-unsendable`]
+    })
   })
 
   it("does not cut a capture whose statement names a set no dialog-creating INVITE enters, saying so", () => {
