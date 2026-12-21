@@ -315,6 +315,30 @@ export const answererEndsDialogFirst = (
 }
 
 /**
+ * The SUT's BYE that ends the dialog of the 2xx at `at` before any ACK of it,
+ * where that 2xx made the offer: the step id, or undefined. All hold: the SUT
+ * waits on an ingress party's ACK for that 2xx ({@link awaitsIngressAck}), whose
+ * INVITE carried no offer ({@link offeredIngress}); no ACK it could relay is
+ * sent on another leg after the INVITE; and the first BYE on the 2xx's leg after
+ * it is the SUT's. Its teardown ACKs the 2xx ahead of that BYE, answering the
+ * offer with every stream rejected (RFC 3261 §13.2.2.4, RFC 3264 §6), whatever
+ * ended the call: the ingress party's BYE, or the §13.3.1.4 give-up.
+ */
+export const sutEndsDialogFirst = (
+  steps: ReadonlyArray<Flow.Step>,
+  at: number
+): string | undefined => {
+  const final = steps[at]
+  if (final === undefined || final.op !== "send" || !isInviteSuccess(final)) return undefined
+  const inviteAt = sutInviteBefore(steps, at, final.leg)
+  if (inviteAt === undefined) return undefined
+  if (!awaitsIngressAck(steps, inviteAt, at, final.leg)) return undefined
+  if (forwarded(steps, inviteAt, final.leg) || offeredIngress(steps, at, final.leg)) return undefined
+  const bye = steps.slice(at + 1).find((s) => s.leg === final.leg && isBye(s))
+  return bye !== undefined && bye.op === "expect" ? bye.id : undefined
+}
+
+/**
  * Every 2xx the flow answers a SUT INVITE with and never states the ACK for.
  * Empty for a document cut from a vantage that captured its whole call.
  *
@@ -332,10 +356,12 @@ export const answererEndsDialogFirst = (
  * or at the §13.3.1.4 give-up. Composing needs the offer model
  * ({@link offeredIngress}): where the exchange was dialled WITH an offer the
  * stack can compose that ACK alone and the charge stands. Where it was dialled
- * without one the ACK owes an answer only the ingress leg's own ACK supplies, so
- * it goes out exactly when that ACK arrives — and where the document holds none
- * after this 2xx, nothing lands, the case replays as written, and the coverage
- * is kept.
+ * without one the ACK owes an answer the ingress leg's own ACK supplies, so it
+ * goes out when that ACK arrives, or else ahead of the SUT's own BYE on the
+ * leg, answering every stream rejected ({@link sutEndsDialogFirst}), which the
+ * document expects (`owed-ack.ts`). Not charged: where the document holds no
+ * such BYE either, nothing lands within it, the case replays as written, and
+ * the coverage is kept.
  *
  * Two shapes are not charged:
  *

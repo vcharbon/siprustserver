@@ -341,10 +341,13 @@ export const synthesize = (
       kind: "owed-ack-expected",
       detail:
         `${owedAcks.length} ACK(s) the system under test owes a 2xx its relayed INVITE took ` +
-        `expected after the answerer's BYE: that BYE ended the dialog before any ACK of the 2xx ` +
-        `reached it, and the stack ACKs the 2xx before it answers the BYE (RFC 3261 §13.2.2.4): ` +
+        `expected at the BYE that ended the dialog before any ACK of the 2xx reached it: after ` +
+        `the answerer's BYE, which the stack answers once it ACKed, or before its own ` +
+        `(RFC 3261 §13.2.2.4): ` +
         owedAcks
-          .map((o) => `${o.step.id} (leg ${o.leg}, acknowledges ${o.final.id}, after ${o.bye.id})`)
+          .map((o) =>
+            `${o.step.id} (leg ${o.leg}, acknowledges ${o.final.id}, ${o.placed} ${o.bye.id})`
+          )
           .join("; ")
     })
   }

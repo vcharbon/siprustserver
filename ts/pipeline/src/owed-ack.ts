@@ -8,12 +8,16 @@
  * an answer, every stream rejected, where the 2xx made the offer (RFC 3264 §4,
  * §6). The case expects it: an auto `expect ACK` on the answerer's leg right
  * after its BYE, its body stated by that offer model ({@link offeredIngress}).
+ * Where the SUT's own BYE ends that dialog first and the 2xx made the offer
+ * ({@link sutEndsDialogFirst}), the SUT's teardown ACKs the 2xx ahead of that
+ * BYE, answering every stream rejected: the case expects the ACK right before
+ * it.
  */
 import { Flow, Tokens } from "@sip/contracts"
 import type { StepTiming } from "./delay.js"
 import type { StepDraft } from "./draft.js"
 import { stepId, type StepSource } from "./flowsteps.js"
-import { answererEndsDialogFirst, offeredIngress } from "./runnable.js"
+import { answererEndsDialogFirst, offeredIngress, sutEndsDialogFirst } from "./runnable.js"
 
 /**
  * The owed ACK's correlation key (`StepTiming.typeKey`): its own, as no
@@ -29,8 +33,18 @@ export interface OwedAck {
   readonly step: StepDraft
   /** The 2xx it acknowledges. */
   readonly final: StepDraft
-  /** The answerer's BYE it follows. */
+  /** The BYE that draws it: the answerer's, which it follows, or the SUT's, which it precedes. */
   readonly bye: StepDraft
+  /** Where it sits against that BYE. */
+  readonly placed: "after" | "before"
+}
+
+/** One owed ACK found: the 2xx, the BYE, and where the ACK goes. */
+interface Owed {
+  readonly at: number
+  readonly byeAt: number
+  /** The index the ACK is inserted at: after the answerer's BYE, before the SUT's. */
+  readonly insertAt: number
 }
 
 /** The build-up arrays this pass splices into, all parallel to `steps`. */
@@ -41,34 +55,42 @@ interface OwedAckInput {
 }
 
 /**
- * Insert, right after each answerer's BYE that ends a dialog before any ACK
- * of its 2xx, the ACK the SUT owes that 2xx, and renumber the flow. Mutates
- * the three arrays; nothing where the leg already states an arrived ACK
+ * The BYE that draws the SUT's ACK of the 2xx at `at`, and where that ACK
+ * goes, or undefined where none does or the leg already states an arrived ACK
  * between the 2xx and the BYE.
+ */
+const owedAt = (steps: ReadonlyArray<StepDraft>, at: number): Owed | undefined => {
+  const answerer = answererEndsDialogFirst(steps, at)?.step
+  const bye = answerer ?? sutEndsDialogFirst(steps, at)
+  if (bye === undefined) return undefined
+  const byeAt = steps.findIndex((s) => s.id === bye)
+  if (byeAt < 0 || ackArrives(steps, at, byeAt)) return undefined
+  return { at, byeAt, insertAt: answerer === undefined ? byeAt : byeAt + 1 }
+}
+
+/**
+ * Insert, at each BYE that ends a dialog before any ACK of its 2xx, the ACK
+ * the SUT owes that 2xx ({@link owedAt}), and renumber the flow. Mutates the
+ * three arrays.
  */
 export const expectOwedAcks = (input: OwedAckInput): ReadonlyArray<OwedAck> => {
   const { steps, timings, sources } = input
-  const owed: Array<{ readonly at: number; readonly byeAt: number }> = []
-  steps.forEach((_, at) => {
-    const teardown = answererEndsDialogFirst(steps, at)
-    if (teardown === undefined) return
-    const byeAt = steps.findIndex((s) => s.id === teardown.step)
-    if (byeAt < 0 || ackArrives(steps, at, byeAt)) return
-    owed.push({ at, byeAt })
-  })
-  const out = owed.map(({ at, byeAt }) => ({
+  const owed = steps.flatMap((_, at) => owedAt(steps, at) ?? [])
+  const out = owed.map(({ at, byeAt, insertAt }) => ({
     at,
     byeAt,
+    insertAt,
     owed: {
       leg: steps[at]!.leg,
       step: ackOf(steps, timings, at),
       final: steps[at]!,
-      bye: steps[byeAt]!
+      bye: steps[byeAt]!,
+      placed: insertAt > byeAt ? "after" as const : "before" as const
     }
   }))
-  for (const { at, byeAt, owed: o } of [...out].sort((a, b) => b.byeAt - a.byeAt)) {
-    steps.splice(byeAt + 1, 0, o.step)
-    timings.splice(byeAt + 1, 0, {
+  for (const { at, byeAt, insertAt, owed: o } of [...out].sort((a, b) => b.insertAt - a.insertAt)) {
+    steps.splice(insertAt, 0, o.step)
+    timings.splice(insertAt, 0, {
       leg: o.leg,
       emits: false,
       ts_us: timings[byeAt]!.ts_us,
@@ -76,7 +98,7 @@ export const expectOwedAcks = (input: OwedAckInput): ReadonlyArray<OwedAck> => {
       cseq: timings[at]!.cseq,
       timerLinked: false
     })
-    sources.splice(byeAt + 1, 0, {
+    sources.splice(insertAt, 0, {
       id: o.step.id,
       pivotLeg: o.leg,
       origLeg: sources[at]!.origLeg,
