@@ -180,14 +180,16 @@ def _first_heard(r: Json) -> float | None:
 
 def _final_late(r: Json, base: Impact, wait_ms: float | None) -> Impact | None:
     """The `final_late` impact of a call whose final came more than `wait_ms`
-    after the first provisional it heard; a caller's own CANCEL is not waited on."""
+    after the first provisional it heard, its `excess_ms` how far past;
+    a caller's own CANCEL is not waited on."""
     heard = _first_heard(r)
     final = jv.opt_number(r, "setup_ended_at_ms")
     if wait_ms is None or heard is None or final is None or jv.opt_int(r, "final_code") is None:
         return None
     if jv.string(r, "ending") == "abandoned" or final - heard <= wait_ms:
         return None
-    return replace(base, cls=FINAL_LATE, at_ms=final, detail=f"{round(final - heard)} ms", answered=False)
+    detail = f"{round(final - heard)} ms"
+    return replace(base, cls=FINAL_LATE, at_ms=final, detail=detail, answered=False, excess_ms=final - heard - wait_ms)
 
 
 def _base(r: Json) -> Impact:

@@ -172,6 +172,26 @@ class SetupSlowAllowance:
 
 
 @dataclass(frozen=True)
+class FinalLateAllowance:
+    """The `final_late` allowance: `max_calls`, or `max_seconds` of the
+    stream's offered rate, of finals each at most `max_late_s` past the
+    setup deadline (None: any lateness); a later one is allowed none."""
+
+    max_calls: int | None = None
+    max_seconds: float | None = None
+    max_late_s: float | None = None
+
+    def allowed(self, cps: float) -> float:
+        if self.max_calls is not None:
+            return float(self.max_calls)
+        return (self.max_seconds or 0.0) * cps
+
+    def within(self, late_ms: float) -> bool:
+        """Whether a final `late_ms` past the deadline may take the allowance."""
+        return self.max_late_s is None or late_ms <= self.max_late_s * 1000
+
+
+@dataclass(frozen=True)
 class CountAllowance:
     """One kind of a counted class's allowance (a `cdr_mismatch` kind):
     `max_calls`, or `max_seconds` of an offered rate, optionally beyond the
@@ -217,12 +237,12 @@ class Budget:
     cdr_mismatch: dict[str, CountAllowance] = field(default_factory=lambda: {})
     recovery: RecoveryRule = RecoveryRule()
     classes: dict[str, float] = field(default_factory=lambda: {})
-    # The calls up at the window's first inject that must end whole, at
-    # least this many of them (established.py); None: not judged.
+    # The calls up at the window's strike that must end whole, at least
+    # this many of them (established.py); None: not judged.
     established_min: int | None = None
     in_dialog: list[InDialogAllowance] = field(default_factory=lambda: [])
     # Finals later than the stream's setup deadline after the first provisional.
-    final_late: SetupSlowAllowance = SetupSlowAllowance(None, None, None)
+    final_late: FinalLateAllowance = FinalLateAllowance()
     # The window is labelled with its tier (tiers.py).
     tier_measured: bool = False
 
@@ -285,10 +305,10 @@ def parse_budget(d: Json) -> Budget:
             latency_slack_ms=jv.number(rec, "latency_slack_ms", 50),
         ),
         classes={k: jv.number(jv.as_obj(v, k), "max") for k, v in jv.obj(d, "classes").items()},
-        final_late=SetupSlowAllowance(
-            threshold_ms=None,
+        final_late=FinalLateAllowance(
             max_calls=jv.opt_int(late, "max_calls"),
             max_seconds=jv.opt_number(late, "max_seconds"),
+            max_late_s=jv.opt_number(late, "max_late_s"),
         ),
         established_min=jv.opt_int(jv.obj(d, "established"), "min_calls"),
         tier_measured=jv.opt_string(d, "tier") == "measured",

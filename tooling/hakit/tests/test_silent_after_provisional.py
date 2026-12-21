@@ -114,6 +114,20 @@ def test_a_final_late_after_the_provisional_is_read_and_a_budget_may_allow_it(tm
     assert (row["allowed"], row["finding"]) == (1, False)
 
 
+def test_a_final_later_than_the_allowance_s_lateness_is_a_finding_under_its_count(tmp_path: Path) -> None:
+    # The base's worker-kill allows 2.1 s of the offered rate of late finals,
+    # each at most 8 s past the 32 s deadline: one 5 s past takes the count,
+    # one 120 s past is a finding however many the count leaves.
+    worker_kill: Json = {**CONTENT.budgets["worker-kill"].raw, "name": "wk"}
+    past_5_s = record("5s", AT + 1_000, provisional=300, setup=37_300, answered=37_300, ended=60_000)
+    past_120_s = record("120s", AT + 1_000, provisional=300, setup=152_300, answered=152_300, ended=180_000)
+    d = run_dir(tmp_path, [past_5_s, past_120_s], calls=2, events=kill(1, AT, budget="wk"), budgets=[worker_kill])
+    v = compute(d, SCHEMAS)
+    assert SCHEMAS.errors("verdict.v1", v) == []
+    rows = [(r["count"], r["allowed"], r["finding"], r.get("reason"), r["call_ids"]) for r in rows_of(v, "final_late")]
+    assert rows == [(1, 42.0, False, None, ["5s"]), (1, 0, True, "late past 8 s", ["120s"])]
+
+
 def test_a_late_final_measures_from_the_first_thing_heard(tmp_path: Path) -> None:
     # Heard only 40 s in, answered 8 s later: a first response that late is a
     # `setup_slow`, not a wait past a provisional.

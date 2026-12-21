@@ -60,10 +60,20 @@ def test_each_side_reads_per_share_of_the_struck_worker() -> None:
 
 def test_an_in_dialog_impact_no_budget_took_counts_for_the_window_it_may_belong_to() -> None:
     v = {**HA, "in_dialog": [
-        {"class": "call_cut", "candidate_windows": ["002-kill_worker", "003-pod_kill"]},
-        {"class": "call_cut", "candidate_windows": ["003-pod_kill"]},
+        {"class": "call_cut", "call_id": "a", "candidate_windows": ["002-kill_worker", "003-pod_kill"]},
+        {"class": "call_cut", "call_id": "b", "candidate_windows": ["003-pod_kill"]},
     ]}  # fmt: skip
     assert side(v, "kill_worker").seconds["call_cut"] == 1 / 200 / 2
+
+
+def test_a_call_with_several_in_dialog_impacts_counts_once_under_its_worst_class() -> None:
+    v = {**HA, "in_dialog": [
+        {"class": "protocol_anomaly", "call_id": "a", "candidate_windows": ["002-kill_worker"]},
+        {"class": "dialog_request_failed", "call_id": "a", "candidate_windows": ["002-kill_worker"]},
+        {"class": "call_cut", "call_id": "a", "candidate_windows": ["003-pod_kill"]},
+    ]}  # fmt: skip
+    seconds = side(v, "kill_worker").seconds
+    assert (seconds["call_cut"], "dialog_request_failed" in seconds, "protocol_anomaly" in seconds) == (1 / 200 / 2, False, False)
 
 
 def test_a_class_the_ha_run_loses_more_of_is_a_finding() -> None:

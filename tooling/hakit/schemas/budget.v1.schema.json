@@ -48,7 +48,12 @@
       "additionalProperties": false,
       "properties": {
         "max_calls": { "type": "integer", "minimum": 0 },
-        "max_seconds": { "type": "number", "minimum": 0 }
+        "max_seconds": { "type": "number", "minimum": 0 },
+        "max_late_s": {
+          "description": "The latest a final may come past the setup deadline and still take the allowance; a later one is allowed none. Absent: any lateness.",
+          "type": "number",
+          "minimum": 0
+        }
       },
       "not": { "required": ["max_calls", "max_seconds"] }
     },

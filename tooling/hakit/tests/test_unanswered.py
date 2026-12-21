@@ -185,8 +185,10 @@ def incident(seq: int, kind: str, at: int, budget: str) -> list[Json]:
 
 def test_both_tables_place_a_loss_in_overlapping_windows_where_the_judge_charges_it(tmp_path: Path) -> None:
     events = [*incident(1, "outer", T0 + 100_000, "stranded-allowed"), *incident(2, "inner", T0 + 110_000, "worker-kill")]
+    # Born under both faults, after both strikes: the first window holding
+    # its loss takes it.
     no_final = {"at_ms": T0 + 140_000, "kind": "dialog_request", "method": "BYE", "detail": "no final"}
-    stranded = record("s", T0 + 90_000, "stranded", ended=50_000, failures=[no_final])
+    stranded = record("s", T0 + 115_000, "stranded", ended=25_000, failures=[no_final])
     v = compute(run_dir(tmp_path, [stranded], calls=1, events=events, budgets=[STRANDED_ALLOWED]), SCHEMAS)
     outer, inner = jv.objs(v, "windows")
     assert [(r["class"], r["count"], r["finding"]) for r in jv.objs(outer, "impacts")] == [("call_stranded", 1, False)]

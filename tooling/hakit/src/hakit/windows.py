@@ -51,6 +51,12 @@ class Window:
         window's injects."""
         return any(p.phase == "inject" and started_at_ms <= p.at_ms <= until_ms for p in self.phases)
 
+    def lived_through_strike(self, started_at_ms: float, until_ms: float) -> bool:
+        """Whether a call up from `started_at_ms` to `until_ms` met the
+        window's strike."""
+        strike = self.strike()
+        return strike is not None and started_at_ms <= strike <= until_ms
+
     def strike(self) -> int | None:
         """The window's strike: its last incident's `inject`, the fault its
         calls met under every fault injected before it (a crash after the

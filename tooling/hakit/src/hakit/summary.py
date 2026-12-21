@@ -4,7 +4,8 @@ The status and why first (each integrity finding, each impact found), then the
 streams with their generator health, the unanswered calls by cause per stream
 and for priority calls against the others, then per window its phases, facts,
 recovery per stream and every class against its allowance, then the in-dialog
-and unattributed impacts.
+and unattributed impacts. A count of in-dialog findings counts each call once,
+under its worst class (`judge.worst_per_call`).
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import json
 from datetime import UTC, datetime
 
 from . import jsonval as jv
+from .judge import worst_per_call
 from .jsonval import Json
 from .reconcile import tolerated
 
@@ -31,6 +33,12 @@ def _impact(r: Json) -> str:
     secs = f" ({r['seconds']} s of offered rate)" if "seconds" in r else ""
     unit = " s" if r["class"] == "recovery" else ""
     mark = "FINDING" if r.get("finding") is True else "ok"
+    if r["class"] == "established":
+        return (
+            f"- `established`: {r['count']} of the {r['calls']} calls up at the strike hurt (at least "
+            f"{r['min_calls']} up), allowed 0 — {mark}; a separate measure of calls the other rows and the "
+            "in-dialog findings count, not added to them"
+        )
     key = _key(r)
     return f"- `{r['class']}`{' ' + key if key else ''}: {r['count']}{unit}{secs}, allowed {r['allowed']}{unit} — {mark}"
 
@@ -39,10 +47,15 @@ def _budget(w: Json) -> str:
     return f"budget `{w['budget']}`" if w["budget"] else "no budget (allows nothing)"
 
 
+def _calls(n: int) -> str:
+    return f"{n} call{'' if n == 1 else 's'}"
+
+
 def _in_dialog_of(v: Json, event: str) -> dict[str, int]:
-    """The in-dialog impacts that name `event` among their candidate windows, by class and stream."""
+    """The calls with in-dialog impacts that name `event` among their
+    candidate windows, each once under its worst class, by class and stream."""
     out: dict[str, int] = {}
-    for i in jv.objs(v, "in_dialog"):
+    for i in worst_per_call(jv.objs(v, "in_dialog")):
         if event in jv.strings(i, "candidate_windows"):
             key = f"`{i['class']}` {i['stream']}"
             out[key] = out.get(key, 0) + 1
@@ -59,10 +72,13 @@ def _why(v: Json) -> list[str]:
         dialog = _in_dialog_of(v, str(w["event"]))
         if dialog:
             listed = ", ".join(f"{k} x{n}" for k, n in sorted(dialog.items()))
-            out.append(f"- window {w['event']} is a candidate of {sum(dialog.values())} in-dialog findings: {listed} — FINDING")
-    n_dialog = len(jv.objs(v, "in_dialog"))
-    if n_dialog:
-        out.append(f"- {n_dialog} in-dialog findings in all")
+            out.append(
+                f"- window {w['event']} is a candidate of {_calls(sum(dialog.values()))} with in-dialog findings, "
+                f"each under its worst class: {listed} — FINDING"
+            )
+    entries = jv.objs(v, "in_dialog")
+    if entries:
+        out.append(f"- {len(entries)} in-dialog findings on {_calls(len(worst_per_call(entries)))} in all")
     out += [f"- unattributed: {_impact(r)[2:]}" for r in jv.objs(v, "unattributed")]
     out += [f"- {_limiter(r)[2:]}" for r in jv.objs(v, "limiters")]
     end = jv.opt_obj(v, "end_check")
@@ -192,7 +208,7 @@ def _findings(w: Json, dialog: dict[str, int]) -> str:
     """The window's findings as its heading counts them: those against its
     allowances, then the in-dialog findings that name it a candidate."""
     against = f"{w['findings']} findings against its allowances"
-    return f"{against}, candidate of {sum(dialog.values())} in-dialog findings" if dialog else against
+    return f"{against}, candidate of {_calls(sum(dialog.values()))} with in-dialog findings" if dialog else against
 
 
 def _window(w: Json, dialog: dict[str, int]) -> list[str]:
@@ -210,7 +226,7 @@ def _window(w: Json, dialog: dict[str, int]) -> list[str]:
         out.append(f"- {r['stream']} back {'never' if got is None else f'{got} s after healed'}")
     rows = jv.objs(w, "impacts")
     out += [_impact(r) for r in rows] or ["- no impact"]
-    out += [f"- in-dialog {k}: {n} (this window a candidate) — FINDING" for k, n in sorted(dialog.items())]
+    out += [f"- in-dialog {k}: {_calls(n)} (this window a candidate) — FINDING" for k, n in sorted(dialog.items())]
     out += [_metric(m) for m in jv.objs(w, "metrics")]
     own = jv.opt_obj(w, "owners")
     if own is not None:

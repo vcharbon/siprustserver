@@ -4,8 +4,8 @@ A replicated deployment loses no more to a worker's crash than an
 unreplicated one (docs/guide/ha.md, what HA buys). The reader takes the
 verdicts of two runs, an HA run and its baseline, and for the windows of the
 incident named in each sums every impact row per class (allowed or not),
-and every in-dialog impact no budget took whose candidate windows name one
-of them, in seconds of the run's offered rate (the count over the summed `cps` of its
+and every call with an in-dialog impact no budget took whose candidate
+windows name one of them, once under its worst class, in seconds of the run's offered rate (the count over the summed `cps` of its
 `run` streams) per window, over the share of the traffic the struck worker
 carried (one of three workers, a cell of two), so runs of different rates,
 window counts and pool sizes compare. On the HA side, a row its budget
@@ -27,6 +27,7 @@ from pathlib import Path
 
 from .. import jsonval as jv
 from ..jsonval import Json, as_obj
+from ..judge import worst_per_call
 
 # Rows of a window that are not impacts of its calls.
 NOT_LOSS = {"recovery", "established", "tier", "owner"}
@@ -67,7 +68,7 @@ def side(verdict: Json, incident: str, share: float = 1.0, ha: bool = False) -> 
             if cls not in NOT_LOSS and not excepted:
                 counts[cls] += jv.number(r, "count")
     events = {jv.string(w, "event") for w in windows}
-    for i in jv.objs(verdict, "in_dialog"):
+    for i in worst_per_call(jv.objs(verdict, "in_dialog")):
         if events & set(jv.strings(i, "candidate_windows")):
             counts[jv.string(i, "class")] += 1
     per = {c: n / cps / len(windows) / share for c, n in counts.items()} if windows and cps > 0 else {}

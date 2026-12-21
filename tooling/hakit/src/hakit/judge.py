@@ -11,10 +11,13 @@ just before a window opened, within the sink's in-flight span, belongs to that
 window. A counted impact outside every window of a call whose lifetime
 overlapped windows takes no budget: it carries those windows, like an
 in-dialog impact. One outside every window is `unattributed`.
-An in-dialog impact the window holding its instant allows (`in_dialog`) is
-charged there like a failed setup; any other carries every window whose
-inject fell inside the call's lifetime before the impact or that holds the
-impact's instant, and with none it is `unattributed`. A slow setup measured across a generator stall is no impact:
+An in-dialog impact is charged like a failed setup to the latest window whose
+strike its call lived through, when every such window allows it
+(`in_dialog`), else, with no such window, to the one holding its instant when
+that one allows it; any other carries every window whose inject fell inside
+the call's lifetime before the impact or that holds the impact's instant
+(a count of them reads one per call, `worst_per_call`), and with none it is
+`unattributed`. A slow setup measured across a generator stall is no impact:
 it is returned apart, with its stall. `silent_after_provisional` and `final_late`
 belong to the first window open while the call was pending, naming the fault it
 met, not one its wait outlasted; every budget allows the first 0.
@@ -26,8 +29,21 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from . import jsonval as jv
 from .cdrjoin import CDR_MISMATCH, MISSING, NO_UNACCEPTED_CDR
-from .classify import FINAL_LATE, SETUP_FAILED, SETUP_SLOW, SILENT_AFTER_PROVISIONAL, UNEXPECTED_ENDING, Impact, SetupLatency
+from .classify import (
+    CALL_CUT,
+    CALL_STRANDED,
+    DIALOG_REQUEST_FAILED,
+    FINAL_LATE,
+    PROTOCOL_ANOMALY,
+    SETUP_FAILED,
+    SETUP_SLOW,
+    SILENT_AFTER_PROVISIONAL,
+    UNEXPECTED_ENDING,
+    Impact,
+    SetupLatency,
+)
 from .jsonval import Json
 from .model import NO_BUDGET, Allowance, Budget, CountAllowance, InDialogAllowance
 from .stalls import Stall
@@ -35,6 +51,9 @@ from .windows import Window, candidate_windows
 
 MAX_CALL_IDS = 50
 ALL_CALL_IDS = "all_call_ids"
+# The in-dialog classes from the worst; any other class ranks after them,
+# `protocol_anomaly` last.
+WORST_FIRST = (CALL_CUT, CALL_STRANDED, UNEXPECTED_ENDING, DIALOG_REQUEST_FAILED, CDR_MISMATCH)
 
 type StallOf = Callable[[SetupLatency], Stall | None]
 # Whether a window's struck pods include the call's primary: True or False
@@ -102,6 +121,19 @@ def _keyed(
     return rows
 
 
+def _final_late_rows(stream: str, items: list[Impact], budget: Budget, cps: float) -> list[Json]:
+    """A stream's late finals: those within the allowance's lateness against
+    its count, then, with reason `late past <max_late_s> s`, those later,
+    allowed none."""
+    a = budget.final_late
+    within = [i for i in items if a.within(i.excess_ms)]
+    past = [i for i in items if not a.within(i.excess_ms)]
+    rows = [_row(FINAL_LATE, stream, within, a.allowed(cps), cps)] if within else []
+    if past:
+        rows.append({**_row(FINAL_LATE, stream, past, 0, cps), "reason": f"late past {a.max_late_s:g} s"})
+    return rows
+
+
 def _charged_in_dialog(w: Window | None, imp: Impact, budgets: dict[str, Budget]) -> bool:
     """Whether the window holding an in-dialog impact names it in its `in_dialog` allowances."""
     if w is None:
@@ -110,8 +142,13 @@ def _charged_in_dialog(w: Window | None, imp: Impact, budgets: dict[str, Budget]
 
 
 def _charging(windows: list[Window], imp: Impact, budgets: dict[str, Budget]) -> Window | None:
-    """The window an in-dialog impact is charged to: the first holding its
-    instant, when that window's `in_dialog` allowances name it."""
+    """The window an in-dialog impact is charged to: the latest whose strike
+    its call lived through before it, when every such window's `in_dialog`
+    allowances name it; with no such window, the first holding its instant,
+    when that window's allowances name it."""
+    struck = [w for w in windows if w.lived_through_strike(imp.started_at_ms, imp.at_ms)]
+    if struck:
+        return struck[-1] if all(_charged_in_dialog(w, imp, budgets) for w in struck) else None
     holder = _holding(windows, imp.at_ms)
     return holder if _charged_in_dialog(holder, imp, budgets) else None
 
@@ -125,6 +162,27 @@ def in_dialog_window(windows: list[Window], imp: Impact, budgets: dict[str, Budg
         return charged
     found = candidate_windows(windows, imp.started_at_ms, imp.at_ms)
     return found[-1] if found else None
+
+
+def _severity(cls: str) -> int:
+    if cls in WORST_FIRST:
+        return WORST_FIRST.index(cls)
+    return len(WORST_FIRST) + (1 if cls == PROTOCOL_ANOMALY else 0)
+
+
+def worst_per_call(entries: Sequence[Json]) -> list[Json]:
+    """The verdict's in-dialog entries one per call, as a count of them reads
+    them: the entry of the call's worst class (`WORST_FIRST`), naming every
+    window any entry of the call names, in the calls' first order."""
+    by_call: dict[str, list[Json]] = {}
+    for e in entries:
+        by_call.setdefault(jv.string(e, "call_id"), []).append(e)
+    out: list[Json] = []
+    for mine in by_call.values():
+        worst = min(mine, key=lambda e: _severity(jv.string(e, "class")))
+        named = list(dict.fromkeys(ev for e in mine for ev in jv.strings(e, "candidate_windows")))
+        out.append({**worst, "candidate_windows": named})
+    return out
 
 
 def _in_dialog_rows(impacts: list[Impact], entries: list[InDialogAllowance], cps: dict[str, float]) -> list[Json]:
@@ -366,10 +424,7 @@ def judge(
             elif imp.cls == FINAL_LATE:
                 late[imp.stream].append(imp)
         rows += [_row(SILENT_AFTER_PROVISIONAL, s, items, 0, cps.get(s, 0.0)) for s, items in sorted(silent.items())]
-        rows += [
-            _row(FINAL_LATE, s, items, budget.final_late.allowed(cps.get(s, 0.0), out_s), cps.get(s, 0.0))
-            for s, items in sorted(late.items())
-        ]
+        rows += [r for s, items in sorted(late.items()) for r in _final_late_rows(s, items, budget, cps.get(s, 0.0))]
         rows += _keyed(UNEXPECTED_ENDING, [i for i in mine if i.cls == UNEXPECTED_ENDING], budget.unexpected_ending, cps, out_s)
         rows += _in_dialog_rows(dialog_in_window.get(w.event, []), budget.in_dialog, cps)
         by_stream: dict[str, list[SetupLatency]] = defaultdict(list)

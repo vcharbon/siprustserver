@@ -300,7 +300,43 @@ def test_an_in_dialog_impact_no_entry_names_stays_an_in_dialog_finding() -> None
     ]
 
 
-def test_an_in_dialog_impact_after_the_window_takes_no_allowance() -> None:
+def test_an_in_dialog_impact_after_the_window_takes_its_allowance_only_if_its_call_lived_through_the_strike() -> None:
     w = window("001-outage", T0 + 10_000, T0 + 40_000, budget="outage")
-    _, in_dialog, _ = run([stranded("s", T0, T0 + 45_000)], [w])
-    assert [i["class"] for i in in_dialog] == ["call_stranded", "dialog_request_failed"]
+    per, in_dialog, _ = run([stranded("s", T0, T0 + 45_000)], [w])
+    assert [(r["class"], r["count"], r["finding"]) for r in per["001-outage"]] == [
+        ("call_stranded", 1, False),
+        ("dialog_request_failed", 1, False),
+    ]
+    assert in_dialog == []
+    per, in_dialog, unatt = run([stranded("born-after", T0 + 12_000, T0 + 45_000)], [w])
+    assert per["001-outage"] == [] and in_dialog == []
+    assert [u["class"] for u in unatt] == ["call_stranded", "dialog_request_failed"]
+
+
+def test_a_loss_held_by_a_later_window_is_charged_to_the_strike_its_call_lived_through() -> None:
+    """The call lived through the outage's strike; its BYE fails inside a
+    strict compound window, under its delay, before its crash: the outage's
+    allowance takes it, the later window holds nothing."""
+    outage = window("001-outage", T0 + 10_000, T0 + 40_000, budget="outage")
+    phases = [Phase("inject", T0 + 100_000, "net_delay"), Phase("inject", T0 + 150_000, "kill_worker")]
+    later = Window("002-net_delay+kill_worker", "schedule", ["net_delay", "kill_worker"], "strict", "ok", T0 + 100_000, T0 + 200_000, phases)
+    per, in_dialog, unatt = run([stranded("s", T0, T0 + 120_000)], [outage, later])
+    assert [(r["class"], r["count"], r["finding"]) for r in per["001-outage"]] == [
+        ("call_stranded", 1, False),
+        ("dialog_request_failed", 1, False),
+    ]
+    assert per["002-net_delay+kill_worker"] == [] and in_dialog == [] and unatt == []
+
+
+def test_a_later_window_s_allowance_never_excuses_a_loss_an_earlier_strike_does_not_allow() -> None:
+    """The call lived through a strict crash, then an outage whose window
+    holds its failed BYE and allows it: the crash's budget does not, so the
+    loss stays an in-dialog finding naming both windows."""
+    crash = window("001-kill_worker", T0 + 10_000, T0 + 40_000, budget="strict")
+    outage = window("002-outage", T0 + 100_000, T0 + 160_000, budget="outage")
+    per, in_dialog, _ = run([stranded("s", T0, T0 + 120_000)], [crash, outage])
+    assert per["002-outage"] == []
+    assert [(i["class"], i["candidate_windows"]) for i in in_dialog] == [
+        ("call_stranded", ["001-kill_worker", "002-outage"]),
+        ("dialog_request_failed", ["001-kill_worker", "002-outage"]),
+    ]
