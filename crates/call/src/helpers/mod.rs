@@ -16,7 +16,8 @@
 //!   - [`compared`] — the compared fields of a call record and the closed
 //!     exempt list (ADR-0055 §7)
 //!   - [`sequence`] — the in-dialog requests two copies of one call carry:
-//!     the sequences they reached, the relays they hold
+//!     the sequences they reached, the relays they hold, the REFERs they
+//!     sent or took
 //!   - [`dialog`] — CSeq, INVITE glare, SDP cache
 //!   - [`request_records`] — the request records a call's dialogs hold: add,
 //!     find by final or branch, close (ADR-0055 §2)
@@ -135,7 +136,7 @@ pub use request_records::{
     RecordHolder,
 };
 pub use resolved::{response_origin, Resolved, ResponseFacts, ResponseOrigin, UNRESOLVED};
-pub use sequence::{holds_records_of, keep_dialogs, raise_sequences};
+pub use sequence::{holds_records_of, keep_dialogs, raise_sequences, union_refers};
 pub use services::{
     promote_pem_promoted, promote_pem_state, promote_pem_window_open, record_relay_first_18x_value,
     refer_processed_locally, relay_first_18x_first_relayed, relay_first_18x_messages,

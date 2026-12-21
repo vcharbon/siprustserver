@@ -19,8 +19,9 @@ use crate::store::Enveloped;
 /// ([`off_wire::Ending::Met`]), from `before`, the live record, so its edge
 /// is this turn's: the CDR, the limiter release and the propagated delete
 /// ride the commit as a primary-served BYE's would. The discharged body
-/// keeps the higher of both views' dialog sequences, and the dialogs only
-/// this node's copy holds.
+/// keeps the higher of both views' dialog sequences, the dialogs only this
+/// node's copy holds, and on a dialog both hold the REFERs this node's copy
+/// sent or took there.
 ///
 /// Every re-INVITE this node relayed and the record holds open draws one
 /// final for its originator (RFC 3261 §15.1.2), from the server transaction

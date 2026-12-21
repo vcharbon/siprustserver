@@ -6,7 +6,9 @@
 //! further of its two states, with that copy's INVITE exchange and the answer
 //! it owes (RFC 3264 §4), and at the higher of each of its sequences, so the
 //! teardown ACKs and BYEs a 2xx either copy took (RFC 3261 §13.2.2.4, §15) and
-//! the BYE goes at the greater CSeq plus one; the caller answered when either
+//! the BYE goes at the greater CSeq plus one; with every REFER subscription
+//! either copy holds, so a NOTIFY reporting one crossing that BYE is answered
+//! in its dialog (RFC 3515 §2.4.4, RFC 6665 §4.1.3); the caller answered when either
 //! copy answered her; the CDR events of both. The union holds only the
 //! request records whose transactions this node holds, so its teardown
 //! answers them (RFC 3261 §15.1.2); the other node's teardown answers its
@@ -133,6 +135,7 @@ fn only_here_to_end(live: &Call, ending: &Call, by: &RelayOwner) -> bool {
 /// `base`, in its envelope, with every dialog of `other` it lacks, by the leg
 /// and the two tags; a dialog both hold at the further of its two states with
 /// that copy's INVITE exchange and owed answer, the higher of each sequence,
+/// the REFERs either copy sent or took,
 /// and the remote target and route set of the copy that read the peer's later request (a
 /// target refresh is the peer's request, RFC 3261 §12.2; [`union_dialog`]); a leg only `other`
 /// dialled; a leg's own tag where `base` holds none; the caller answered, under
@@ -216,8 +219,10 @@ fn union_leg(ours: &mut Leg, theirs: &Leg) {
 /// set of the copy that read the peer's later request; the remote target and
 /// pending refreshes of the copy that read it, or, at the same peer sequence,
 /// of the copy further along its target revisions (a refresh settled or taken
-/// moves no sequence); the higher of each sequence.
+/// moves no sequence); the higher of each sequence; the REFERs either copy
+/// sent or took ([`call::helpers::union_refers`]).
 pub(super) fn union_dialog(ours: &mut Dialog, theirs: &Dialog) {
+    call::helpers::union_refers(ours, theirs);
     if rank(&theirs.state) > rank(&ours.state) {
         ours.state = theirs.state.clone();
         ours.sent_invite.clone_from(&theirs.sent_invite);

@@ -1,5 +1,6 @@
 //! The in-dialog requests two copies of one call carry: the dialog sequences
-//! they reached and the request records they hold. On one copy a dialog's own sequence
+//! they reached, the request records they hold, and the REFERs each sent or
+//! took. On one copy a dialog's own sequence
 //! (the last CSeq this side sent) and its remote sequence (the last the peer
 //! sent) only rise (RFC 3261 §12.2.1.1, §12.2.2), and every request either
 //! copy relays or takes moves one of them; the next request either copy sends
@@ -92,18 +93,40 @@ fn raise_leg(leg: &mut Leg, incoming: &Call) {
 }
 
 /// `ending` with every dialog `held` holds and `ending` lacks, on the leg both
-/// hold, kept as `held` holds it: a record that ends the call names every
-/// dialog either copy opened (ADR-0055 §7).
+/// hold, kept as `held` holds it, and with the REFERs of `held` folded into
+/// every dialog both hold ([`union_refers`]): a record that ends the call
+/// names every dialog either copy opened (ADR-0055 §7) and every REFER either
+/// copy sent or took on it.
 pub fn keep_dialogs(mut ending: Call, held: &Call) -> Call {
     let keep = |leg: &mut Leg| {
         let Some(mine) = find_leg(held, &leg.leg_id) else { return };
         for d in mine.dialogs.iter() {
-            if leg.dialogs.by_tags(&d.our_tag, &d.peer_tag).is_none() {
-                leg.dialogs.insert(d.clone());
+            match leg.dialogs.by_tags_mut(&d.our_tag, &d.peer_tag) {
+                Some(ours) => union_refers(ours, d),
+                None => leg.dialogs.insert(d.clone()),
             }
         }
     };
     keep(&mut ending.a_leg);
     ending.b_legs.iter_mut().for_each(keep);
     ending
+}
+
+/// `ours` with the REFERs of `theirs`, the same dialog in the other copy,
+/// folded in: every implicit subscription either copy is the subscriber of,
+/// one per REFER CSeq, in the order the REFERs left, so a NOTIFY naming no
+/// `id` reports the first (RFC 3515 §2.4.4, §2.4.6); ended where either copy
+/// ended it (RFC 6665 §4.1.3); and the lower of the two peer first REFERs.
+pub fn union_refers(ours: &mut Dialog, theirs: &Dialog) {
+    for t in &theirs.subscribed {
+        match ours.subscribed.iter_mut().find(|s| s.refer_cseq == t.refer_cseq) {
+            Some(s) => s.ended |= t.ended,
+            None => ours.subscribed.push(*t),
+        }
+    }
+    ours.subscribed.sort_by_key(|s| s.refer_cseq);
+    ours.peer_first_refer = match (ours.peer_first_refer, theirs.peer_first_refer) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
 }
