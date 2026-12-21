@@ -55,9 +55,9 @@ mod dialog_end;
 mod dialog_track;
 mod dispatch;
 mod evidence;
-mod held_own_2xx;
 mod ladder;
 mod originate;
+mod own_2xx_ack;
 mod peer_bye;
 pub mod possibly_confirmed;
 mod prack;
@@ -130,9 +130,9 @@ impl ActionExecutor<'_> {
     /// rules never hold it (ADR-0020 X8). An action that breaks ends the list:
     /// the actions after it are not applied. A peer's BYE the actions answer
     /// by ending its leg first draws the ACK its 2xx is owed (RFC 3261
-    /// §13.2.2.4), and a 2xx to this stack's own INVITE the actions hold is
-    /// owed its ACK all the same. The actions are charged to the turn's fuel first: past it
-    /// the turn is tripped and none is applied (ADR-0057 §3).
+    /// §13.2.2.4), and a 2xx to this stack's own INVITE is owed its ACK
+    /// before any action runs. The actions are charged to the turn's fuel
+    /// first: past it the turn is tripped and none is applied (ADR-0057 §3).
     pub fn execute(
         &mut self,
         actions: &[RuleAction],
@@ -145,12 +145,12 @@ impl ActionExecutor<'_> {
             return HandlerResult { call, effects: fx };
         }
         self.ack_before_peer_bye_answer(&mut call, &mut fx, ctx, actions);
+        self.owe_ack_of_own_2xx(&mut call, ctx);
         for action in actions {
             if self.step(action, ctx, &mut call, &mut fx).is_break() {
                 break;
             }
         }
-        self.owe_ack_of_held_own_2xx(&mut call, ctx);
         HandlerResult { call, effects: fx }
     }
 
