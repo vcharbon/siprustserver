@@ -27,7 +27,7 @@ pub struct OutboundInvite {
     pub final_at_ms: Option<i64>,
     /// The status of the last provisional response (101–199) the INVITE
     /// received before its final: how far the call it attempts got (RFC 3261
-    /// §8.1.3.2). `None` while it received none.
+    /// §21.1). `None` while it received none.
     #[serde(default)]
     pub last_provisional: Option<u16>,
     /// This stack sent a CANCEL of the INVITE (§9.1).

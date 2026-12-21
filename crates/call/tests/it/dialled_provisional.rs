@@ -1,4 +1,4 @@
-//! The last provisional a dialled INVITE received (RFC 3261 §8.1.3.2).
+//! The last provisional a dialled INVITE received (RFC 3261 §21.1).
 
 use crate::common::representative_call;
 use call::helpers::{record_dialled_invite_final, record_dialled_provisional};
