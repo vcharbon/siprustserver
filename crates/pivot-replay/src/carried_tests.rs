@@ -196,3 +196,109 @@ fn a_rule_reading_more_than_the_descriptions_is_not_carried() {
     );
     assert!(copy.gating);
 }
+
+const TWO_SESSIONS: &str = "v=0\r\nv=0\r\no=bob 2808844564 3 IN IP4 192.0.2.20\r\ns=-\r\n\
+                            c=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 49172 RTP/AVP 0\r\n";
+const VERSION_ONE: &str = "v=1\r\no=bob 2808844564 2 IN IP4 192.0.2.20\r\ns=-\r\n\
+                           c=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 49172 RTP/AVP 0\r\n";
+
+fn unparseable(charged: &str, offending: usize, failure: &str, stated: bool) -> RfcFinding {
+    let party = charged == CALLEE;
+    RfcFinding {
+        detail: format!(
+            "{charged}: Sent an SDP body that fails the RFC 3264 / RFC 4566 grammar check: \
+             {failure} (callId x)"
+        ),
+        gating: !party,
+        actor: party.then(|| "uas1".to_string()),
+        cancelled_by: (party && stated).then(|| STATED.to_string()),
+        ..finding("sdp-body-parseable", charged, offending, "sendonly")
+    }
+}
+
+/// The callee's re-INVITE the system under test refused (488) is no exchange
+/// it relays; its later INVITE to the caller carrying that refused
+/// description is its own.
+#[test]
+fn a_refused_request_is_not_carried_onto_a_later_request() {
+    let entries = vec![
+        datagram(
+            CALLEE,
+            SUT,
+            "INVITE sip:b2bua@127.0.0.1:5080 SIP/2.0\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-c2\r\n\
+             Call-ID: b@example.invalid\r\nCSeq: 2 INVITE",
+            TWO_SESSIONS,
+        ),
+        datagram(
+            SUT,
+            CALLEE,
+            "SIP/2.0 488 Not Acceptable Here\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-c2\r\n\
+             Call-ID: b@example.invalid\r\nCSeq: 2 INVITE",
+            "",
+        ),
+        datagram(
+            SUT,
+            CALLER,
+            "INVITE sip:alice@127.0.0.1:5060 SIP/2.0\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK-a9\r\n\
+             Call-ID: a@example.invalid\r\nCSeq: 1 INVITE",
+            TWO_SESSIONS,
+        ),
+    ];
+    let failure = "2 session descriptions (v= lines) — exactly one required";
+    let copy = copy_after(
+        &entries,
+        unparseable(CALLEE, 1, failure, true),
+        unparseable(SUT, 3, failure, true),
+    );
+    assert!(copy.gating, "{copy:#?}");
+}
+
+/// The system under test drops the `o=` line of the callee's unparseable
+/// answer: the grammar finding names the callee's first fault only, so the
+/// dropped origin is the system's own.
+#[test]
+fn a_dropped_origin_under_a_stated_grammar_fault_gates() {
+    let dropped = VERSION_ONE.replace("o=bob 2808844564 2 IN IP4 192.0.2.20\r\n", "");
+    let entries = vec![
+        caller_reinvite(),
+        relayed_reinvite(),
+        datagram(
+            CALLEE,
+            SUT,
+            "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK-b7\r\n\
+         Call-ID: b@example.invalid\r\nCSeq: 7 INVITE",
+            VERSION_ONE,
+        ),
+        sut_answer(&dropped),
+    ];
+    let failure = "unexpected v= value 'v=1' (expected v=0)";
+    let copy = copy_after(
+        &entries,
+        unparseable(CALLEE, 3, failure, true),
+        unparseable(SUT, 4, failure, true),
+    );
+    assert!(copy.gating, "{copy:#?}");
+}
+
+/// The caller retransmits its re-INVITE after the callee answered: the
+/// exchange opened at the request's first copy, so the relayed answer is
+/// still the callee's.
+#[test]
+fn a_retransmitted_request_keeps_the_exchange_open_at_its_first_copy() {
+    let entries = vec![
+        caller_reinvite(),
+        relayed_reinvite(),
+        callee_answer(),
+        caller_reinvite(),
+        sut_answer(ANSWER),
+    ];
+    let copy = copy_after(
+        &entries,
+        callee("direction-pair-valid", 3, true),
+        finding("direction-pair-valid", SUT, 5, "sendonly"),
+    );
+    assert!(!copy.gating, "{copy:#?}");
+}
