@@ -1132,17 +1132,6 @@ const CAPABILITY: ReadonlyArray<RfcFixture> = [
     }]
   },
   {
-    id: "failure-final-allow-events-relayed",
-    named: [{
-      probe: headerProbe({ name: "Allow-Events", scope: answering(404, "INVITE"), replayed: ["presence"], inbound: true, inboundValues: ["presence"] })
-    }],
-    visible: [{
-      defect: "an Allow-Events no peer handed in",
-      leftTo: "capability-set-added-by-stack",
-      probe: headerProbe({ name: "Allow-Events", scope: answering(404, "INVITE"), replayed: ["presence"] })
-    }]
-  },
-  {
     id: "in-dialog-supported-relayed",
     named: [
       { probe: peerSupported(inDialog("INVITE"), "s40") },

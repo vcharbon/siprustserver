@@ -41,20 +41,6 @@ export const methodNotAllowedStatesAllow: RfcRow = {
   header: (h) => statusOf(h.scope) === 405 && onlyReplayed(h)
 }
 
-export const failureFinalAllowEventsRelayed: RfcRow = {
-  id: "failure-final-allow-events-relayed",
-  on: { kind: "header", family: ["allow-events"], scope: ["INVITE"] },
-  rfc: "RFC 6665 §8.2.2",
-  why:
-    "The callee's Allow-Events the replay carries on a failure final to the INVITE where the " +
-    "capture's final dropped it, every replayed item one a peer handed in: the event packages the " +
-    "callee states it supports (RFC 6665 §8.2.2), relayed with its failure.",
-  header: (h) => {
-    const status = statusOf(h.scope, "INVITE")
-    return status !== undefined && status >= 300 && onlyReplayed(h) && allHanded(h, itemsOf(h, "replayed"))
-  }
-}
-
 /**
  * Whether `h` rides an in-dialog request, or a 2xx answering a request its
  * leg's party sent on a dialog (a To tag, RFC 3261 §12.2.1.1): the request of
