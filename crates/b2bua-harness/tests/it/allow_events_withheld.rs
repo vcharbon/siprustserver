@@ -1,15 +1,16 @@
 //! RFC 6665 §4.4.4: an `Allow-Events` line lists the event packages its sender
 //! processes SUBSCRIBE for. A back-to-back UA generates every message it sends
 //! and refuses every SUBSCRIBE, so no message it relays carries a peer's
-//! `Allow-Events`, in either direction, on a request or a response, and through
-//! any number of such UAs in series. The in-dialog REFER and the NOTIFYs of its
-//! implicit subscription need none (RFC 3515 §2.4.4) and cross end to end.
+//! `Allow-Events`, in either direction, on a request or a response. The
+//! in-dialog REFER and the NOTIFYs of its implicit subscription need none (RFC
+//! 3515 §2.4.4) and cross end to end; `two_b2buas_in_series` checks them
+//! through two such UAs.
 //!
 //! Each party states `Allow-Events` (full or compact form) beside a vendor line
 //! the relay carries, so the absence on the far side is the relay's choice and
 //! not a message the relay never built.
 
-use b2bua_harness::{settle_until, B2buaSut, DEFAULT_ID_SEED};
+use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::{Agent, Harness};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::{Event, HeaderName};
@@ -50,51 +51,40 @@ fn assert_withheld(what: &str, headers: &[SipHeader]) {
     assert!(carried, "{what} carries the vendor line stated beside it: {headers:?}");
 }
 
-/// Alice, Bob, and `hops` back-to-back UAs in series between them: Alice
-/// sends to the first, each routes to the next, the last to Bob. Each relay
-/// mints its ids from a seed of its own.
-struct Chain {
+/// Alice, Bob and the back-to-back UA between them, which routes every call
+/// to Bob.
+struct Scene {
     h: Harness,
     alice: Agent,
     bob: Agent,
-    hops: Vec<B2buaSut>,
+    b2bua: B2buaSut,
 }
 
-impl Chain {
-    async fn new(name: &str, hops: u16) -> Self {
+impl Scene {
+    async fn new(name: &str) -> Self {
         let h = Harness::new(name);
         let alice = h.agent("alice", "127.0.0.1:5060").await;
         let bob = h.agent("bob", "127.0.0.1:5070").await;
-        let mut next = 5070;
-        let mut suts = Vec::new();
-        for n in (0..hops).rev() {
-            let port = 5080 + n;
-            let sut = B2buaSut::route_all_to("127.0.0.1", next)
-                .id_seed(DEFAULT_ID_SEED + u64::from(n))
-                .start(&h, &format!("b2bua-{n}"), &format!("127.0.0.1:{port}"))
-                .await;
-            suts.insert(0, sut);
-            next = port;
-        }
-        Self { h, alice, bob, hops: suts }
+        let b2bua =
+            B2buaSut::route_all_to("127.0.0.1", 5070).start(&h, "b2bua", "127.0.0.1:5080").await;
+        Self { h, alice, bob, b2bua }
     }
 
     async fn finish(self) {
         let _ = self.h.finish().await;
-        for hop in &self.hops {
-            settle_until(|| hop.is_reaped()).await;
-            hop.assert_fully_reaped();
-        }
+        settle_until(|| self.b2bua.is_reaped()).await;
+        self.b2bua.assert_fully_reaped();
     }
 }
 
-/// A full call across `hops` relays: the dialled INVITE, a 180 and the 200,
-/// the ACK, an in-dialog OPTIONS and its 200, a REFER from Bob, its 202 and the
-/// two NOTIFYs of its subscription with their 200s, and Alice's BYE. Every
-/// message states `Allow-Events`; none arrives with it, nor the 200 the relay
-/// answers the BYE with on its own account.
-async fn a_call_relays_no_allow_events(name: &str, hops: u16) {
-    let c = Chain::new(name, hops).await;
+/// A full call across the relay: the dialled INVITE, a 180 and the 200, the
+/// ACK, an in-dialog OPTIONS and its 200, a REFER from Bob, its 202 and the two
+/// NOTIFYs of its subscription with their 200s, and Alice's BYE. Every message
+/// states `Allow-Events`; none arrives with it, nor the 200 the relay answers
+/// the BYE with on its own account.
+#[tokio::test(start_paused = true)]
+async fn a_relayed_call_carries_no_allow_events() {
+    let c = Scene::new("allow-events-withheld").await;
     let (alice, bob) = (&c.alice, &c.bob);
     let [ae, carried] = stating("Allow-Events");
     let [compact, _] = stating("u");
@@ -104,7 +94,7 @@ async fn a_call_relays_no_allow_events(name: &str, hops: u16) {
         .with_sdp(OFFER)
         .with_header(ae.0, ae.1)
         .with_header(carried.0, carried.1)
-        .through(c.hops[0].addr)
+        .through(c.b2bua.addr)
         .send()
         .await;
     let mut uas = bob.receive("INVITE").await;
@@ -205,22 +195,12 @@ async fn a_call_relays_no_allow_events(name: &str, hops: u16) {
     c.finish().await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_relayed_call_carries_no_allow_events() {
-    a_call_relays_no_allow_events("allow-events-withheld", 1).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn two_relays_in_series_carry_no_allow_events_and_the_refer_crosses_both() {
-    a_call_relays_no_allow_events("allow-events-withheld-in-series", 2).await;
-}
-
-/// A failure final relayed across two relays in series carries none either.
+/// A relayed failure final carries none either.
 #[tokio::test(start_paused = true)]
 async fn a_relayed_failure_final_carries_no_allow_events() {
-    let c = Chain::new("allow-events-withheld-failure-final", 2).await;
+    let c = Scene::new("allow-events-withheld-failure-final").await;
     let [ae, carried] = stating("Allow-Events");
-    let mut call = c.alice.invite(&c.bob).with_sdp(OFFER).through(c.hops[0].addr).send().await;
+    let mut call = c.alice.invite(&c.bob).with_sdp(OFFER).through(c.b2bua.addr).send().await;
     let mut uas = c.bob.receive("INVITE").await;
     uas.respond(486, "Busy Here").with_header(ae.0, ae.1).with_header(carried.0, carried.1).await;
     assert_withheld("the relayed 486", call.expect(486).await.headers());

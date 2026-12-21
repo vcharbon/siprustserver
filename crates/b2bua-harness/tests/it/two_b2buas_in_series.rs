@@ -9,12 +9,14 @@
 //!    reach bob through B2, naming bob's REFER;
 //! 3. INFO, each way, answered 200 end to end (RFC 6086 §4.2);
 //! 4. alice's REFER reaches bob; his NOTIFYs reach alice, naming her REFER.
+//!
+//! In 1 and 4 every party states `Allow-Events`, and no message crosses with it.
 
 use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::agent::ServerTxn;
 use scenario_harness::{Agent, Dialog, Harness};
 use sip_message::generators::InDialogMethod;
-use sip_message::header::{Event, SubscriptionState};
+use sip_message::header::{Event, HeaderName, SubscriptionState};
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
@@ -26,6 +28,9 @@ const CHARLIE_REALIGN_OFFER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=
 const ALICE_REALIGN: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
 const SIPFRAG: &str = "message/sipfrag;version=2.0";
+/// The event packages each party of a REFER exchange states; neither node
+/// relays them, as it serves none (RFC 6665 §4.4.4).
+const EVENTS: (&str, &str) = ("Allow-Events", "refer, presence");
 
 /// B1's identifier seed, apart from B2's default: each node draws its own
 /// tags and Call-IDs.
@@ -106,7 +111,8 @@ fn assert_names_refer(notify: &ServerTxn, cseq: u32, first: bool, state: &str, f
 /// The REFER `referrer` sent on `referrer_dialog` reaches `referee`, who
 /// answers it 202 and notifies its progress on `referee_dialog`, naming that
 /// REFER by the CSeq it arrived with. The 202 and each NOTIFY reach
-/// `referrer`, who answers the NOTIFY 200; each names the REFER it sent.
+/// `referrer`, who answers the NOTIFY 200; each names the REFER it sent. Every
+/// message states [`EVENTS`] and none arrives with it (RFC 6665 §4.4.4).
 async fn refer_and_notify_back(
     referrer: &Agent,
     referrer_dialog: &mut Dialog,
@@ -116,14 +122,16 @@ async fn refer_and_notify_back(
     let mut refer = referrer_dialog
         .send_request(InDialogMethod::Refer)
         .with_header("Refer-To", "<sip:charlie@example.com>")
+        .with_header(EVENTS.0, EVENTS.1)
         .send()
         .await;
     let referrer_cseq = referrer_dialog.local_cseq();
     let mut taken = referee.receive("REFER").await;
+    assert_no_events("the REFER", taken.request().raw(HeaderName::AllowEvents));
     let taken_cseq = taken.request().cseq().seq();
     assert_ne!(referrer_cseq, taken_cseq, "each dialog numbers its own requests");
-    taken.respond(202, "Accepted").await;
-    refer.expect(202).await;
+    taken.respond(202, "Accepted").with_header(EVENTS.0, EVENTS.1).await;
+    assert_no_events("the 202", refer.expect(202).await.raw(HeaderName::AllowEvents));
     for (state, frag) in [
         ("active;expires=60", "SIP/2.0 100 Trying\r\n"),
         ("terminated;reason=noresource", "SIP/2.0 200 OK\r\n"),
@@ -132,14 +140,23 @@ async fn refer_and_notify_back(
             .send_request(InDialogMethod::Notify)
             .with_header("Event", &format!("refer;id={taken_cseq}"))
             .with_header("Subscription-State", state)
+            .with_header(EVENTS.0, EVENTS.1)
             .with_body(SIPFRAG, frag.as_bytes().to_vec())
             .send()
             .await;
         let mut arrived = referrer.receive("NOTIFY").await;
         assert_names_refer(&arrived, referrer_cseq, false, state.split(';').next().unwrap(), frag);
-        arrived.respond(200, "OK").await;
-        notify.expect(200).await;
+        assert_no_events("the NOTIFY", arrived.request().raw(HeaderName::AllowEvents));
+        arrived.respond(200, "OK").with_header(EVENTS.0, EVENTS.1).await;
+        let answer = notify.expect(200).await;
+        assert_no_events("the 200 to the NOTIFY", answer.raw(HeaderName::AllowEvents));
     }
+}
+
+/// `what` crossed both nodes with no `Allow-Events` line in `lines`.
+fn assert_no_events<'a>(what: &str, lines: impl Iterator<Item = &'a str>) {
+    let lines: Vec<&str> = lines.collect();
+    assert!(lines.is_empty(), "{what} carries a relayed Allow-Events: {lines:?}");
 }
 
 /// bob's REFER crosses B2 and B1 to alice, who accepts it and notifies its

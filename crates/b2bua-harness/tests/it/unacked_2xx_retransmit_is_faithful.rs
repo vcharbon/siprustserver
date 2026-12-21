@@ -31,7 +31,6 @@ use b2bua_harness::{settle_until, B2buaSut};
 use call::features::RelayFirst18xStrategy;
 use scenario_harness::Harness;
 use scenario_harness::RunReport;
-use sip_message::header::HeaderName;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
@@ -275,13 +274,7 @@ async fn a_promoted_early_media_answer_is_retransmitted_whole() {
         early = early.with_header(name, value);
     }
     early.with_sdp(ANSWER).await;
-    let promoted = call.expect(200).await;
-    assert_eq!(
-        promoted.raw(HeaderName::AllowEvents).count(),
-        0,
-        "the promoted 200 carries none of the 183's {}",
-        WITHHELD.0
-    );
+    call.expect(200).await;
 
     let mut dialog = call.ack_delayed().await;
     alice.drain().await;
@@ -294,6 +287,7 @@ async fn a_promoted_early_media_answer_is_retransmitted_whole() {
     let report = h.finish().await;
 
     let copies = a_leg_invite_2xx(&report, b2bua.addr, alice.addr());
+    assert_relayed_onto("promote-pem", &copies[0]);
     assert_repeats_are_the_response("promote-pem", &copies);
 }
 
