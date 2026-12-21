@@ -10,7 +10,6 @@
  * cut's captures is stated in one coverage line, which `--strict-census` turns
  * into a refusal; an empty run is refused by name.
  */
-import { Census as CensusMerge } from "@sip/pipeline"
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -18,11 +17,18 @@ import * as Option from "effect/Option"
 import * as path from "node:path"
 import type { Paths } from "../paths.js"
 
+/** A dated census run, as the sweep's own README names them: `2026-08-23b.census.json`. */
+const DATED_RUN = /^\d{4}-\d{2}-\d{2}[a-z]?\.census\.json$/
+
+/** The latest dated run among `names`; `undefined` where none is dated. */
+const latestOf = (names: ReadonlyArray<string>): string | undefined =>
+  names.filter((name) => DATED_RUN.test(name)).sort().reverse()[0]
+
 /** The latest dated run under `dir`, absolute; `undefined` where it holds none. */
 export const latest = Effect.fn("Census.latest")(function*(dir: string) {
   const fs = yield* FileSystem.FileSystem
   const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
-  const newest = CensusMerge.latestCensusReport(names)
+  const newest = latestOf(names)
   return newest === undefined ? undefined : path.join(dir, newest)
 })
 

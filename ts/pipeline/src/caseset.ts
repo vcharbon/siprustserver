@@ -25,7 +25,7 @@
  * identically with it on and off — because a falsifier that moved the corpus
  * would be measuring itself.
  */
-import type { AllowedErrors, Flows } from "@sip/contracts"
+import type { Flows } from "@sip/contracts"
 import { assemble, type Assembled } from "./assemble.js"
 import { type CaptureIndex, indexOf } from "./capture-index.js"
 import type { CaseSpec } from "./case-spec.js"
@@ -86,7 +86,6 @@ export interface CaseSetInput {
    */
   readonly index: CaptureIndex
   readonly parts?: PartsIndex
-  readonly allowed?: AllowedErrors.AllowedErrors
   /** Assemble refused cases too, and carry their documents. Never changes a verdict. */
   readonly quarantine?: boolean
 }
@@ -107,8 +106,7 @@ const build = (
         plan: input.plan,
         policy: input.policy,
         index: input.index,
-        ...(input.parts === undefined ? {} : { parts: input.parts }),
-        ...(input.allowed === undefined ? {} : { allowed: input.allowed })
+        ...(input.parts === undefined ? {} : { parts: input.parts })
       })
     }
   } catch (e) {

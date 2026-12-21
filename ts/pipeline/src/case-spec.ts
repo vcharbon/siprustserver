@@ -29,7 +29,7 @@ export interface CaseSpec {
   readonly chainHints?: ReadonlyArray<readonly [number, number]>
   /**
    * The captured legs the CUT selected. Stated rather than re-derived: a
-   * registry entry names a call, and whether the case was cut FROM that call is
+   * census hit names a call, and whether the case was cut FROM that call is
    * the cut's answer, not assembly's.
    */
   readonly cutLegs?: ReadonlyArray<number>

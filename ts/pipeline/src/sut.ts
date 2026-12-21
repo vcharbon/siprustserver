@@ -39,21 +39,6 @@ export class SutSet {
   }
 }
 
-/**
- * Which side of the captured deployment an endpoint sits on. `unattributed` is
- * the honest answer where no SUT set was decided at all — never a default side.
- */
-export type ChargedSide = "platform" | "peer" | "unattributed"
-
-/**
- * The side `sut` places `sock` on, by the same per-IP test every other consumer
- * of the set uses. The SUT SET is the one authority: an address in it is the
- * platform, every other address is a peer, and a set that is absent or empty
- * attributes nothing.
- */
-export const chargedSide = (sut: SutSet | undefined, sock: string): ChargedSide =>
-  sut === undefined || sut.size === 0 ? "unattributed" : sut.has(sock) ? "platform" : "peer"
-
 /** How this capture's SUT set was arrived at, in words the case carries. */
 export interface SutDecision {
   readonly sut: SutSet

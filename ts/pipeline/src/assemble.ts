@@ -10,15 +10,7 @@
  * Everything emitted is inside the generator subset: a capture states what
  * crossed the wire, and nothing that would need a human's judgement to justify.
  */
-import {
-  Flows,
-  Pivot,
-  type AllowedErrors,
-  type Case,
-  type Deviation,
-  type Flow,
-  type Placement
-} from "@sip/contracts"
+import { Flows, Pivot, type Case, type Deviation, type Flow, type Placement } from "@sip/contracts"
 import type { ResourceFile } from "./bodies.js"
 import type { CaseSpec } from "./case-spec.js"
 import { buildCalls, CALLER_IDENTITY } from "./calls.js"
@@ -33,13 +25,10 @@ import type { Plan } from "./plan.js"
 import type { CasePolicy } from "./policy.js"
 import type { SutSet } from "./sut.js"
 import { build } from "./topology.js"
-import { stampRfcViolations, unanchoredFlag } from "./violations.js"
 
 export interface Assembled {
   readonly pivot: Pivot.PivotV3
   readonly resources: ReadonlyArray<ResourceFile>
-  /** Registry entries this case matched but could not anchor — never silent. */
-  readonly warnings: ReadonlyArray<string>
 }
 
 /**
@@ -89,7 +78,6 @@ interface AssembleInput {
   readonly plan: Plan
   readonly policy: CasePolicy
   readonly parts?: PartsIndex
-  readonly allowed?: AllowedErrors.AllowedErrors
   /**
    * The capture's once-built index, of this very `flows` under this very
    * `plan`: the case set passes the one it checked (`indexOf`). Absent, the
@@ -179,38 +167,17 @@ export const assemble = (input: AssembleInput): Assembled => {
     flags.push({ kind: "cut-sut-addresses", detail: spec.sutNote })
   }
 
-  // What the allowed-errors registry already knows about this capture's calls.
-  // A warning is a document annotation AND a caller-visible line: an entry that
-  // matched but could not be anchored must not read as an absent violation.
-  const callIds = caseCallIds(flows, sut, legs, index.correlation)
-  const stamped = stampRfcViolations({
-    registry: input.allowed,
-    capture,
-    flows,
-    callIds,
-    sources: flow.sources,
-    steps: flow.steps,
-    legs: layout.legs
-  })
-  for (const w of stamped.warnings) flags.push(unanchoredFlag(w))
-
   // What the census decided a scripted party broke at this vantage: the
   // statements the run's RFC audit cancels that party's findings against.
   const captured = policy.captured({
     capture,
-    callIds,
+    callIds: caseCallIds(flows, sut, legs, index.correlation),
     flows,
     layout,
     sources: flow.sources,
     steps: flow.steps
   })
   flags.push(...captured.flags)
-  const violations = [
-    ...stamped.violations,
-    ...captured.violations.filter(
-      (c) => !stamped.violations.some((v) => v.rule === c.rule && v.step === c.step)
-    )
-  ]
 
   const endpoints: Array<Placement.Endpoint> = layout.endpoints.map((e) => ({
     id: e.id,
@@ -262,7 +229,7 @@ export const assemble = (input: AssembleInput): Assembled => {
     legs: layout.legs,
     flow: flow.steps,
     ...(deviations.length > 0 ? { deviations } : {}),
-    ...(violations.length > 0 ? { rfc_violations: violations } : {}),
+    ...(captured.violations.length > 0 ? { rfc_violations: [...captured.violations] } : {}),
     postconditions: { cdr: { absent: NO_CDR_ORACLE } },
     ...(media.media ? { media: media.media } : {}),
     timing: {
@@ -279,11 +246,7 @@ export const assemble = (input: AssembleInput): Assembled => {
       )
     }
   }
-  return {
-    pivot,
-    resources: flow.resources,
-    warnings: stamped.warnings
-  }
+  return { pivot, resources: flow.resources }
 }
 
 /** The claim discriminator, where inference read one the contract names. */

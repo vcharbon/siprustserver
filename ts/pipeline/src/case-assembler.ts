@@ -11,7 +11,7 @@
  * the cut and to `cases`, so the capture's legs are correlated once and the
  * cut and its cases read the same correlation.
  */
-import type { AllowedErrors, Flows } from "@sip/contracts"
+import type { Flows } from "@sip/contracts"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -40,7 +40,6 @@ export interface CaptureInput {
    */
   readonly index: CaptureIndex
   readonly parts?: PartsIndex
-  readonly allowed?: AllowedErrors.AllowedErrors
   /**
    * Assemble refused cases too, so a caller can replay what a refusal deleted
    * and falsify the rule that wrote it. Never changes which cases are generated.
