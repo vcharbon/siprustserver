@@ -8,8 +8,9 @@
  * its context is what breaks the rule.
  *
  * `rule` is any rule of the validator — closed over the rules with a body, each
- * decided alike off a capture (the census) and off a run (the live audit). It
- * is `rfc_rules::RuleId::ALL` position for position.
+ * active one decided alike off a capture (the census) and off a run (the live
+ * audit), a deactivated one by neither. It is `rfc_rules::RuleId::ALL` position
+ * for position.
  */
 import * as Schema from "effect/Schema"
 

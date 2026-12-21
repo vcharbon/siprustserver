@@ -7,8 +7,10 @@
 //! it by replaying the flow unchanged.
 //!
 //! `rule` is any rule of the validator (`rfc_rules::RuleId`), closed over the
-//! rules that have a body, unlike a deviation `kind`: each one is decided the
-//! same way off a capture (the census) and off a run (the live audit). A
+//! rules that have a body, unlike a deviation `kind`: each active one is
+//! decided the same way off a capture (the census) and off a run (the live
+//! audit); a deactivated one (`rfc_rules::registry::DEACTIVATED`) is decided
+//! by neither, so an entry of it cancels nothing. A
 //! scripted peer's entry is the statement of what that party broke in the
 //! source — it gates nothing itself, and it is what cancels the replay's
 //! finding of the same violation on the same transaction; the system under
@@ -107,8 +109,9 @@ mod tests {
     }
 
     /// Every rule of the validator can be stated, by the token it is decided
-    /// under: the census charges a captured party with any of them, and a run
-    /// cancels a scripted party's finding of any of them.
+    /// under: the census charges a captured party with any active one, a run
+    /// cancels a scripted party's finding of any active one, and a document
+    /// stating a deactivated one still reads.
     #[test]
     fn every_validator_rule_can_be_stated() {
         for rule in RfcRule::ALL {

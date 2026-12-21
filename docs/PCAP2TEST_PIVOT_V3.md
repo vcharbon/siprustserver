@@ -622,8 +622,10 @@ A held automatic is no deviation: the hold is the auto step's `delay`.
 `crates/pivot-schema/src/violation.rs`, `crates/pivot-schema/src/bundle/rfc.rs`. A deviation
 changes what an emission looks like; an `rfc_violations` entry states a rule a byte-compliant
 message breaks by its timing or context, which the replay reproduces by running the flow
-unchanged. `rule` is closed over the validator rules with a body (`rfc-rules`), each decided the
-same way off a capture (`sipflow --rfc-census`, `crates/sip-pcap/src/rfc/`) and off a run.
+unchanged. `rule` is closed over the validator rules with a body (`rfc-rules`), each active one
+decided the same way off a capture (`sipflow --rfc-census`, `crates/sip-pcap/src/rfc/`) and off a
+run; a deactivated one (`registry::DEACTIVATED`) is decided by neither, and an entry of it
+cancels nothing.
 
 **A capture is OPEN, a run is CLOSED.** A capture may have stopped recording before an absence came
 due, so an absence is decided only once the recording outlasts the rule's window; a run decides it
