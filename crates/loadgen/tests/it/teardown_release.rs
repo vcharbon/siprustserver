@@ -2,8 +2,9 @@
 //! paused-clock rig with the retransmission engine on: the call waits in vain
 //! for an INFO after answer. When the callee's BYE ended the call first, the
 //! record closes at the BYE the caller received, not at the generator's
-//! give-up; when nothing ended it, the generator's teardown BYE is answered
-//! before the record says whether the dialog was released.
+//! give-up; when nothing ended it, the generator's teardown BYE is answered,
+//! or its Timer F ends it, before the record says whether the dialog was
+//! released.
 
 use std::sync::Arc;
 
@@ -102,7 +103,7 @@ async fn one_call(base: u16, shape: WaitsInVain, drop: Option<TargetedDrop>) -> 
     let mix = MixEntry::by_id(&registry, id, &ScenarioInputs::default(), 1.0).unwrap();
     let reporter =
         Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: 0 }));
-    let mut c = cfg(b2bua.addr, 1.0, 1, 4, 0x1320);
+    let mut c = cfg(b2bua.addr, 1.0, 1, 4, 0x7EA2);
     c.default_tuning = CallTuning { retransmit: true, drop_nth: drop, ..CallTuning::default() };
     let call = Driver::new(c, vec![mix], reporter, transport).one_call().await;
     let r = call.record.clone().expect("a placed call writes its record");
@@ -153,4 +154,26 @@ async fn a_teardown_bye_answered_on_its_retransmission_released_the_dialog() {
         r["failures"].as_array().unwrap().iter().filter_map(|f| f["rule"].as_str()).collect();
     assert_eq!((r["ending"].as_str(), rules), (Some("answered"), vec!["step-timeout"]), "{r}");
     assert_eq!(r["faults"]["lost"], 2, "each BYE's first 200 was lost: {r}");
+}
+
+/// The generator gives up on the INFO and every 200 to each party's teardown
+/// BYE is lost: the record waits until Timer F ends both BYEs, so it counts
+/// the 200 to every retransmission lost, and states the dialog `failed` and
+/// never released.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_teardown_bye_never_answered_is_read_at_its_timer_f() {
+    let shape = WaitsInVain { id: "wait_then_teardown_lost", callee_hangs_up: false };
+    let drop = TargetedDrop::final_response("BYE", 1, DropDir::Inbound).permanent();
+    let (_, r) = one_call(7980, shape, Some(drop)).await;
+    let rules: Vec<&str> =
+        r["failures"].as_array().unwrap().iter().filter_map(|f| f["rule"].as_str()).collect();
+    assert_eq!(
+        (r["ending"].as_str(), rules),
+        (Some("failed"), vec!["step-timeout", "never-released"]),
+        "{r}"
+    );
+    // Timer E sends each BYE 11 times within Timer F's 32 s (RFC 3261
+    // §17.1.2.2: at 0, 0.5, 1.5, 3.5, then every 4 s); each copy draws a 200.
+    assert_eq!(r["faults"]["lost"], 22, "every 200 of both BYEs, up to Timer F: {r}");
 }
