@@ -97,6 +97,31 @@ fn turn(
     (result.call, wire)
 }
 
+/// The rule taking bob's offering 2xx holds it; the call then ends on this
+/// stack's side: the BYE destroying bob's leg leaves behind the ACK of his 2xx,
+/// rejecting his offer.
+#[test]
+fn a_held_own_reinvite_2xx_is_acked_ahead_of_this_stacks_bye() {
+    let (held, _) = turn(&bob_solicited(), SipMessage::Response(bobs_offering_200()), &[]);
+    let result =
+        execute_on(&held, &[RuleAction::DestroyLeg { leg_id: "b-1".into(), headers: vec![] }]);
+    let sent: Vec<(String, String)> = result
+        .effects
+        .outbound
+        .iter()
+        .filter_map(|e| match &e.body {
+            OutboundBody::Request(r) => Some((
+                r.method().as_str().to_string(),
+                String::from_utf8_lossy(r.body()).to_string(),
+            )),
+            _ => None,
+        })
+        .collect();
+    let methods: Vec<&str> = sent.iter().map(|(m, _)| m.as_str()).collect();
+    assert_eq!(methods, ["ACK", "BYE"], "the ACK of bob's 2xx leaves ahead of the BYE");
+    assert!(sent[0].1.contains("m=audio 0 "), "his offer answered, rejected: {}", sent[0].1);
+}
+
 /// The rule taking bob's offering 2xx holds it, sending nothing; his BYE
 /// then draws this stack's ACK of it before the 200, rejecting his offer.
 #[test]
