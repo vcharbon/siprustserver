@@ -451,7 +451,8 @@ async fn a_reinvite_toward_a_peer_whose_reinvite_is_unanswered_is_refused() {
 }
 
 /// The caller answers this stack's re-INVITE 2xx; a second re-INVITE asked in
-/// that turn, ahead of the ACK, is refused: only the ACK reaches her.
+/// that turn, ahead of the ACK, is refused, the 2xx's ACK owed from the turn's
+/// start holding the dialog: only the ACK reaches her.
 #[tokio::test(start_paused = true)]
 async fn a_reinvite_before_the_ack_of_the_last_2xx_is_refused() {
     let h = Harness::with_transit_delay("reinvite-in-progress-before-ack", 0);
@@ -475,8 +476,7 @@ async fn a_reinvite_before_the_ack_of_the_last_2xx_is_refused() {
     bob.receive("BYE").await.respond(200, "OK").await;
     bye.expect(200).await;
     settle_until(|| b2bua.is_reaped()).await;
-    let holder =
-        format!("INVITE CSeq {cseq} sent by rule 'before-ack-fire' awaits its final or its ACK");
+    let holder = format!("2xx to INVITE CSeq {cseq} taken, its ACK not sent");
     the_one_defect(&mut b2bua, "before-ack-answered", &holder);
     b2bua.assert_fully_reaped();
     let _report = h.finish().await;
