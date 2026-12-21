@@ -64,6 +64,9 @@ pub(crate) fn fold(after_ms: i64) -> LegFold {
         plays: vec![played],
         unplayed: Vec::new(),
         reference: Default::default(),
+        sockets: Vec::new(),
+        clean_numbering: false,
+        path: Default::default(),
     })
 }
 
@@ -355,13 +358,13 @@ fn a_stream_of_a_payload_type_both_descriptions_list_plays() {
 /// A call answered, its stream playing, put on hold by an UPDATE whose
 /// offer and answer are `inactive`, then taken off it by one whose answer
 /// is `sendrecv` (RFC 3264 §8.4, RFC 3311): what the fold answered at each.
-fn held_and_resumed() -> Vec<Vec<Act>> {
+fn held_and_resumed() -> (LegFold, Vec<Vec<Act>>) {
     let mut fold = fold(0);
     let update = |cseq: u32, body: &str| {
         message("UPDATE sip:bob@example.com SIP/2.0", &format!("{cseq} UPDATE"), true, body)
     };
     let mut at = |events| told(&mut fold, events);
-    vec![
+    let acts = vec![
         at(vec![
             Event::Out(0, invite(1, false, &sdp(OFFER, "0 101", ""))),
             Event::In(100, answer(200, "1 INVITE", &sdp(RELAY_A, "0 101", "a=sendrecv\r\n"))),
@@ -372,17 +375,92 @@ fn held_and_resumed() -> Vec<Vec<Act>> {
         at(vec![Event::In(320, answer(200, "2 UPDATE", &sdp(RELAY_A, "0 101", "a=inactive\r\n")))]),
         at(vec![Event::Out(400, update(3, &sdp(OFFER, "0 101", "")))]),
         at(vec![Event::In(420, answer(200, "3 UPDATE", &sdp(RELAY_A, "0 101", "a=sendrecv\r\n")))]),
-    ]
+    ];
+    (fold, acts)
 }
 
 #[test]
 fn packets_due_while_the_negotiated_direction_is_closed_are_withheld_until_it_opens() {
-    let acts = held_and_resumed();
+    let (_, acts) = held_and_resumed();
     assert!(matches!(acts[0].as_slice(), [Act::Play { .. }]), "{acts:?}");
     assert_eq!(acts[1], [Act::Withhold(true)], "its own offer closes it");
     assert_eq!(acts[2], [], "the answer keeps it closed");
     assert_eq!(acts[3], [], "its own offer sends, the system's answer is still inactive");
     assert_eq!(acts[4], [Act::Withhold(false)], "the answer opens it");
+}
+
+/// While an offer is unanswered the description in force answers another: a
+/// direction closed then is no one's word alone.
+#[test]
+fn the_wait_for_the_answer_to_a_resume_is_not_the_system_s() {
+    let (fold, _) = held_and_resumed();
+    assert_eq!(fold.shut(), [], "held and resumed by its own party");
+}
+
+/// The system's word closes the direction once it answered: in an early
+/// answer as in a final one.
+#[test]
+fn an_answer_that_closes_an_open_offer_is_the_system_s_word() {
+    for status in [183, 200] {
+        let mut fold = fold(0);
+        let inactive = sdp(RELAY_A, "0 101", "a=inactive\r\n");
+        told(
+            &mut fold,
+            vec![
+                Event::Out(0, invite(1, false, &sdp(OFFER, "0 101", ""))),
+                Event::In(100, answer(status, "1 INVITE", &inactive)),
+            ],
+        );
+        assert_eq!(fold.shut(), [(100, None)], "{status}");
+    }
+}
+
+/// An INVITE that offers nothing has its offer in its answer and the
+/// answer to it in its ACK, or in the PRACK before it (RFC 3262 §5): that
+/// one is no offer to wait on. Until it comes, the description in force is
+/// of the session before.
+#[test]
+fn the_answer_to_a_late_offer_settles_it() {
+    let inactive = sdp(RELAY_A, "0 101", "a=inactive\r\n");
+    for (method, status) in [("ACK", 200), ("PRACK", 183)] {
+        let mut fold = fold(0);
+        let first = format!("{method} sip:bob@example.com SIP/2.0");
+        let cseq = if method == "ACK" { "1 ACK" } else { "2 PRACK" };
+        let offer = answer(status, "1 INVITE", &sdp(OFFER, "0 101", ""));
+        told(
+            &mut fold,
+            vec![
+                Event::In(0, invite(1, false, "")),
+                Event::Out(100, offer.clone()),
+                Event::In(120, message(&first, cseq, true, &inactive)),
+                Event::Out(130, offer),
+            ],
+        );
+        assert_eq!(fold.shut(), [(120, None)], "{method}");
+    }
+}
+
+/// A party resuming by the offer of its 200: the system's description in
+/// force until the ACK is the hold's.
+#[test]
+fn the_wait_for_the_ack_that_answers_a_late_offer_is_not_the_system_s() {
+    let mut fold = fold(0);
+    let hold = |direction: &str| sdp(RELAY_A, "0 101", direction);
+    told(
+        &mut fold,
+        vec![
+            Event::In(0, invite(1, false, &hold(""))),
+            Event::Out(50, answer(200, "1 INVITE", &sdp(OFFER, "0 101", ""))),
+            Event::In(60, ack(1)),
+            Event::Out(100, invite(7, true, &sdp(OFFER, "0 101", "a=inactive\r\n"))),
+            Event::In(150, answer(200, "7 INVITE", &hold("a=inactive\r\n"))),
+            Event::Out(160, ack(7)),
+            Event::In(300, invite(2, true, "")),
+            Event::Out(350, answer(200, "2 INVITE", &sdp(OFFER, "0 101", ""))),
+            Event::In(900, message("ACK sip:bob@example.com SIP/2.0", "2 ACK", true, &hold(""))),
+        ],
+    );
+    assert_eq!(fold.shut(), []);
 }
 
 #[test]

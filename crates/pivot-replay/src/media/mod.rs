@@ -9,13 +9,18 @@
 //! - `script`: a stream's shape as the player's script; pure.
 //! - `fold`: what a leg's endpoint does, folded over what its recording
 //!   tells: what to play, where to, and when it ends; pure.
-//! - `director`: the endpoints bound before the run, and the tap that feeds
-//!   each leg's fold and does what it answers. `voice`: what each endpoint
+//! - `director`: the endpoints bound before the run (`bind`), one per socket
+//!   of a leg (`sockets`), and the tap that feeds
+//!   each leg's fold and does what it answers (`outcome`); `book`: the
+//!   numberings a leg's streams leave and take up. `voice`: what each endpoint
 //!   says and where that audio comes from.
 //! - `figures`: what came out, per leg and direction, off the trace: sent,
 //!   heard, the cut at the start and the loss after it, banded, the
 //!   longest run lost and the payload types sent; `events`: the telephone
 //!   events each stream sent and each leg heard; pure.
+//! - `expected`: what an authored case expects of them; `digits` the digits
+//!   it states, `leaps` the numbering a leg hears; pure.
+//! - `path`: the network between a party and the system, around its sockets.
 //! - `report`: the media rules over the trace, `media.json` in the bundle,
 //!   and the cell's media lines; `said` puts its figures in words, and
 //!   `summary` sums them up on the deciding line.
@@ -33,19 +38,28 @@
 //! payload of a capture is read.
 
 mod audio;
+mod bind;
+mod book;
 pub mod dialog;
+mod digits;
 pub mod director;
 pub mod events;
+mod expected;
 pub mod figures;
 pub mod fold;
 pub mod keep;
+mod leaps;
 mod listening;
+mod outcome;
+pub mod path;
 pub mod plan;
 pub mod plane;
 pub mod report;
 mod said;
 pub mod script;
 mod sent_audio;
+mod sent_records;
+pub mod sockets;
 pub mod summary;
 pub mod tape;
 pub mod voice;

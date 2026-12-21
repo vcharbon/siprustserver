@@ -31,6 +31,7 @@ fn offer() -> Body {
         mode: None,
         content_type: None,
         compare: None,
+        socket: None,
     })
 }
 
@@ -238,6 +239,7 @@ async fn a_record_resource_expect_fails_the_run_on_another_media_type() {
         mode: Some(BodyMode::Frozen),
         content_type: Some("application/vnd.example.blob".into()),
         compare: Some(BodyCompare::Exact),
+        socket: None,
     });
     let case = invite_case(offer(), stated, CheckMode::Record);
     let (outcome, _dir) = replay_case(&scene, case, BTreeMap::new()).await;
@@ -261,6 +263,7 @@ fn ringing_with_answer() -> Case {
         mode: None,
         content_type: None,
         compare: None,
+        socket: None,
     }));
     let ringing = step_of(&mut case, "s5");
     assert_eq!(ringing.check, Some(CheckMode::Record), "the caller's 180 is recorded");

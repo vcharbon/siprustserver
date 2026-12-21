@@ -580,6 +580,13 @@
       "additionalProperties": false,
       "description": "The media of a case: its streams.",
       "properties": {
+        "legs": {
+          "description": "What an authored case states of a leg beyond its streams, an entry\nper leg it states something of.",
+          "items": {
+            "$ref": "#/$defs/LegMedia"
+          },
+          "type": "array"
+        },
         "streams": {
           "description": "One per RTP stream (one sender, one destination, one SSRC) the\ncapture showed on a leg of the document, ordered by its first\npacket.",
           "items": {
@@ -590,6 +597,31 @@
       },
       "required": [
         "streams"
+      ],
+      "type": "object"
+    },
+    "CasePath": {
+      "additionalProperties": false,
+      "description": "What the RTP and RTCP of each party of `legs` cross. Its signalling\ncrosses none of it. Loss, outage, delay and repeats act on what the party\nsends; a stranger's socket stands on no path.",
+      "properties": {
+        "hops": {
+          "description": "The hops, from the party to the system.",
+          "items": {
+            "$ref": "#/$defs/PathHop"
+          },
+          "type": "array"
+        },
+        "legs": {
+          "description": "The legs whose parties share it, each on one path at most.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "legs",
+        "hops"
       ],
       "type": "object"
     },
@@ -820,6 +852,23 @@
             "string",
             "null"
           ]
+        }
+      },
+      "type": "object"
+    },
+    "Continues": {
+      "additionalProperties": false,
+      "description": "How far a stream's numbering leaps from where the time puts it, either\nway, under the same SSRC.",
+      "properties": {
+        "sequence_leap": {
+          "format": "int16",
+          "maximum": 32767,
+          "minimum": -32768,
+          "type": "integer"
+        },
+        "timestamp_leap_us": {
+          "format": "int64",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -1074,6 +1123,26 @@
       ],
       "type": "object"
     },
+    "Expect": {
+      "additionalProperties": false,
+      "description": "What a stream's listener must hear of it.",
+      "properties": {
+        "heard": {
+          "$ref": "#/$defs/Hears"
+        },
+        "on": {
+          "description": "The socket of its listener's leg it must arrive on, by name; absent,\nany the leg's descriptions may state.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "heard"
+      ],
+      "type": "object"
+    },
     "Final": {
       "additionalProperties": false,
       "description": "An attempt's terminal INVITE final at its own vantage.",
@@ -1198,6 +1267,26 @@
         "value"
       ],
       "type": "object"
+    },
+    "Hears": {
+      "description": "How much of a stream is to be heard, each side of it banded alike.",
+      "oneOf": [
+        {
+          "const": "all",
+          "description": "All of it.",
+          "type": "string"
+        },
+        {
+          "const": "nothing",
+          "description": "None of it: a stream the system must not pass on.",
+          "type": "string"
+        },
+        {
+          "const": "any",
+          "description": "Shown, and never judged.",
+          "type": "string"
+        }
+      ]
     },
     "Identity": {
       "additionalProperties": false,
@@ -1378,6 +1467,48 @@
       ],
       "type": "object"
     },
+    "LegMedia": {
+      "additionalProperties": false,
+      "description": "What an authored case states of one leg's media.",
+      "properties": {
+        "clean_numbering": {
+          "description": "What the system sends the leg never leaps under one SSRC: its\ntimestamp follows the time and its sequence number counts the\npackets (RFC 3550 §5.1).",
+          "type": "boolean"
+        },
+        "leg": {
+          "type": "string"
+        },
+        "sockets": {
+          "description": "The sockets its party holds beside its own.",
+          "items": {
+            "$ref": "#/$defs/LegSocket"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "leg"
+      ],
+      "type": "object"
+    },
+    "LegSocket": {
+      "additionalProperties": false,
+      "description": "A further RTP socket of a leg's party, its RTCP on the port above, on the\naddress of the leg's own and another port.",
+      "properties": {
+        "name": {
+          "description": "Unique on its leg.",
+          "type": "string"
+        },
+        "stranger": {
+          "description": "It is no party of the call: no description states it, what it sends\nignores what the leg negotiated, and it must be sent nothing.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "Media": {
       "additionalProperties": false,
       "description": "Media the leg carries.",
@@ -1441,6 +1572,17 @@
             "$ref": "#/$defs/StreamPayload"
           },
           "type": "array"
+        },
+        "play": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StreamPlay"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How an authored stream is played, and what of it must be heard."
         },
         "replaces_ssrc": {
           "description": "The SSRC of the stream it took over from: of the streams from its\nsource to its destination, all stopped before its first packet,\nthe one that stopped last.",
@@ -1830,6 +1972,141 @@
       ],
       "type": "object"
     },
+    "PathHop": {
+      "description": "One hop of a path.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "An address translator, its ports preserved: a party's descriptions\nstate its private address, and its media leaves from one public\naddress, the same for every leg of the path.",
+          "properties": {
+            "filtered": {
+              "description": "It lets in only what comes from an address and port the party\nsent to (RFC 4787 §5).",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "nat",
+              "type": "string"
+            },
+            "private": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Each leg's private IP address.",
+              "type": "object"
+            },
+            "rebinds": {
+              "description": "The instants it moves every socket to a new public port, no\nsignalling telling of it.",
+              "items": {
+                "$ref": "#/$defs/StreamStart"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "private"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`percent` of the packets lost, in runs of `burst`.",
+          "properties": {
+            "burst": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "loss",
+              "type": "string"
+            },
+            "percent": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "percent"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Every packet lost for a while, wherever the hop stands.",
+          "properties": {
+            "kind": {
+              "const": "outage",
+              "type": "string"
+            },
+            "lasts_us": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "start": {
+              "$ref": "#/$defs/StreamStart"
+            }
+          },
+          "required": [
+            "kind",
+            "start",
+            "lasts_us"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Each packet held for `by_us` and up to `jitter_us` more, so one may\novertake another.",
+          "properties": {
+            "by_us": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "jitter_us": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "delay",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "by_us"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`percent` of the packets sent twice.",
+          "properties": {
+            "kind": {
+              "const": "duplicate",
+              "type": "string"
+            },
+            "percent": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "percent"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PositionalRef": {
       "additionalProperties": false,
       "description": "A tier-2 reference the numbering plan resolved.",
@@ -2006,6 +2283,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "socket": {
+          "description": "The socket of the sending leg (§12.2) the rewritten address and port\nof the description's first stream name; absent, the leg's own.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2371,12 +2655,22 @@
     },
     "StreamEvent": {
       "additionalProperties": false,
-      "description": "One RFC 4733 event as a record shows it: when its first packet was\nsent and how many it took. Its code, duration and end bit ride the\npayload, which a record does not keep.",
+      "description": "One RFC 4733 event as a record shows it: when its first packet was\nsent and how many it took. Its code, duration and end bit ride the\npayload, which a record does not keep; an authored case states its code.",
       "properties": {
         "at_us": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "digit": {
+          "description": "The event's code (RFC 4733 §3.2, `0` to `15` the DTMF digits), sent\nand to be heard by the stream's listener.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "packets": {
           "format": "uint64",
@@ -2422,6 +2716,53 @@
         "from_us",
         "until_us"
       ],
+      "type": "object"
+    },
+    "StreamPlay": {
+      "additionalProperties": false,
+      "description": "How an authored stream is played, and what of it its listener must hear.\nAbsent, or empty: from the leg's own socket, in place of what the leg\nplays, under a numbering of its own, all of it heard.",
+      "properties": {
+        "beside": {
+          "description": "It plays beside what the leg's other sockets play, where it would\nreplace it.",
+          "type": "boolean"
+        },
+        "continues": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Continues"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "It goes on in the numbering of the leg's latest earlier stream of\nthe same `ssrc`, its timestamp following the time since (RFC 3550\n§5.1), but for the leaps stated. Absent, a numbering of its own."
+        },
+        "expect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What of it its listener must hear; absent, all of it, on any socket."
+        },
+        "marker": {
+          "description": "The marker of its first packet; absent, the one its talkspurt asks\n(RFC 3551 §4.1).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "socket": {
+          "description": "The socket of its leg it leaves from, by name; absent, the leg's own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "StreamRtcp": {
@@ -2645,6 +2986,13 @@
         }
       ],
       "description": "The shape of each RTP stream the capture showed on a leg (§12).\nOmitted where none was seen; nothing reads it yet."
+    },
+    "paths": {
+      "description": "What an authored case puts between its parties' media and the system\n(§12.3); a leg on none of them meets the system directly.",
+      "items": {
+        "$ref": "#/$defs/CasePath"
+      },
+      "type": "array"
     },
     "pivot_version": {
       "const": 3,

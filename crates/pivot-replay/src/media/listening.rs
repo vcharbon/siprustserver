@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use rtp_player_core::{play_out, Limits, PlayoutConfig};
+use rtp_player_core::{play_out, Limits, PlayoutConfig, Tape};
 use rtp_trace::MediaTrace;
 
 use super::director::LegRun;
@@ -26,39 +26,40 @@ pub(crate) struct Listening {
     pub(crate) samples: Vec<i16>,
 }
 
-/// What `run`'s endpoint played of its tape, decoding `payload_type`
+/// What `run`'s endpoint played of its tape, that of its socket `on` where
+/// one is named, decoding `payload_type`
 /// through a buffer of `depth`, its instants on `trace`'s clock; why it is
 /// not whole where it is not.
 pub(crate) fn listening(
     run: &LegRun,
+    on: Option<&str>,
     payload_type: u8,
     depth: Duration,
     trace: &MediaTrace,
 ) -> Result<Listening, String> {
     let limits = Limits::default();
     let leg = &run.plan.leg;
-    let sources = sources_taken(run.local, trace);
+    let hearing: BTreeSet<SocketAddr> = run.hears_at(on).into_iter().map(|(_, at)| at).collect();
+    let tape = run.tape_on(on);
+    let sources = hearing.iter().map(|at| sources_taken(*at, trace)).max().unwrap_or(0);
     if sources > limits.sources {
         return Err(format!(
             "leg {leg}'s endpoint took {sources} sources, past the {} its listener reads",
             limits.sources
         ));
     }
-    if run.tape.dropped > 0 {
-        return Err(format!(
-            "leg {leg}'s tape dropped {} packets past its bound",
-            run.tape.dropped
-        ));
+    if tape.dropped > 0 {
+        return Err(format!("leg {leg}'s tape dropped {} packets past its bound", tape.dropped));
     }
     let config = PlayoutConfig { payload_type, depth, max_samples: limits.pcm_samples };
-    let played = play_out(&run.tape, config);
+    let played = play_out(&tape, config);
     if played.truncated {
         return Err(format!("leg {leg}'s playout passed its timeline's bound"));
     }
     if played.samples.is_empty() {
         return Ok(Listening { from: Duration::ZERO, samples: Vec::new() });
     }
-    let shift = clock_shift_us(run, trace).ok_or_else(|| {
+    let shift = clock_shift_us(&tape, &hearing, trace).ok_or_else(|| {
         format!("leg {leg}: no packet its tape holds is in the trace, its clock does not translate")
     })?;
     let from_us =
@@ -76,19 +77,18 @@ fn sources_taken(local: SocketAddr, trace: &MediaTrace) -> usize {
     taken.filter_map(|r| r.seen.ssrc()).map(|ssrc| ssrc.get()).collect::<BTreeSet<u32>>().len()
 }
 
-/// The µs that move an instant of `run`'s player onto `trace`'s clock: the
+/// The µs that move an instant of `tape`, read at `hearing`, onto `trace`'s clock: the
 /// median, over the packets its tape holds, of the instant the trace shows
 /// the packet arriving less the one the tape read it at; `None` where the
 /// trace shows none of them.
-fn clock_shift_us(run: &LegRun, trace: &MediaTrace) -> Option<i128> {
+fn clock_shift_us(tape: &Tape, hearing: &BTreeSet<SocketAddr>, trace: &MediaTrace) -> Option<i128> {
     let mut arrived: BTreeMap<Numbered, u64> = BTreeMap::new();
-    for record in trace.records().iter().filter(|r| r.to == run.local) {
+    for record in trace.records().iter().filter(|r| hearing.contains(&r.to)) {
         if let Some(n) = numbered(record) {
             arrived.entry(n).or_insert(record.at_ms);
         }
     }
-    let mut shifts: Vec<i128> = run
-        .tape
+    let mut shifts: Vec<i128> = tape
         .packets
         .iter()
         .filter_map(|packet| {

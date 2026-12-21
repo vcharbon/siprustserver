@@ -66,8 +66,15 @@ async fn a_players_reports_and_event_cross_the_relay_as_records_and_one_stream_e
     scene.h.advance(HOP * 2).await;
     let bob_heard = bob.stop().await;
     let [from_alice] = &bob_heard.streams[..] else { panic!("{:?}", bob_heard.streams) };
-    let five =
-        HeardEvent { ssrc: from_alice.ssrc, event: 5, volume: 10, duration: 800, ended: true };
+    let five = HeardEvent {
+        ssrc: from_alice.ssrc,
+        event: 5,
+        volume: 10,
+        at: bob_heard.events[0].at,
+        start: bob_heard.events[0].start,
+        duration: 800,
+        ended: true,
+    };
     assert_eq!(bob_heard.events, [five]);
     assert_eq!((bob_heard.rtcp.sender_reports, bob_heard.rtcp.goodbyes), (2, 1));
     scene.relay.release(SESSION).await.unwrap();

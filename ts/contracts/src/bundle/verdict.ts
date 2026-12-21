@@ -292,6 +292,56 @@ export const MediaUnaccounted = failure("media-unaccounted", {
   outcomes: Schema.Int
 })
 
+/** A stream no listener may hear (`expect`) reached one for longer than the failing threshold. */
+export const MediaHeard = failure("media-heard", {
+  stream: Schema.Int,
+  from_leg: Schema.String,
+  to_leg: Schema.String,
+  heard_ms: Schema.Int,
+  fails_past_ms: Schema.Int
+})
+
+/** The system sent RTP to a stranger's socket, which no description states. */
+export const MediaDiverted = failure("media-diverted", {
+  leg: Schema.String,
+  socket: Schema.String,
+  packets: Schema.Int
+})
+
+/**
+ * What the system sent a leg that states clean numbering leapt `count` times under one SSRC
+ * (RFC 3550 §5.1), in its `field`, `timestamp` or `sequence`; `first` says the first leap.
+ */
+export const MediaLeapt = failure("media-leapt", {
+  leg: Schema.String,
+  field: Schema.String,
+  count: Schema.Int,
+  first: Schema.String
+})
+
+/** The telephone event `digit` a stream stated was not heard, or heard as `heard`. */
+export const MediaEventLost = failure("media-event-lost", {
+  stream: Schema.Int,
+  from_leg: Schema.String,
+  event: Schema.Int,
+  digit: Schema.Int,
+  heard: Schema.optionalKey(Schema.Int)
+})
+
+/** Leg `leg` heard the telephone event `digit`, one more than its case states were sent toward it. */
+export const MediaEventExtra = failure("media-event-extra", {
+  leg: Schema.String,
+  digit: Schema.Int
+})
+
+/** The listener of `from_leg`'s party missed most of each of `streams`, talks said one after another: `missed_ms` in all. */
+export const MediaSilent = failure("media-silent", {
+  from_leg: Schema.String,
+  streams: Schema.Array(Schema.Int),
+  missed_ms: Schema.Int,
+  fails_past_ms: Schema.Int
+})
+
 /** One thing that went wrong: the site and the evidence, under its own tag. */
 export const Failure = Schema.Union([
   PlanRefused,
@@ -329,7 +379,13 @@ export const Failure = Schema.Union([
   RetransmitLadderRefused,
   DialledUserDiffers,
   MediaLost,
-  MediaUnaccounted
+  MediaUnaccounted,
+  MediaHeard,
+  MediaDiverted,
+  MediaLeapt,
+  MediaEventLost,
+  MediaEventExtra,
+  MediaSilent
 ])
 export type Failure = typeof Failure.Type
 

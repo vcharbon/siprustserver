@@ -13,7 +13,7 @@
         <param name="sessions-per-second" value="20"/>
         <param name="loglevel" value="debug"/>
         <param name="rtp-start-port" value="30000"/>
-        <param name="rtp-end-port" value="30039"/>
+        <param name="rtp-end-port" value="30199"/>
       </settings>
     </configuration>
 
@@ -60,10 +60,10 @@
             <param name="manage-presence" value="false"/>
             <param name="inbound-codec-prefs" value="PCMU"/>
             <param name="outbound-codec-prefs" value="PCMU"/>
-            <param name="dtmf-type" value="none"/>
+            <param name="dtmf-type" value="rfc2833"/>
             <param name="suppress-cng" value="true"/>
             <param name="enable-timer" value="false"/>
-            <param name="enable-100rel" value="false"/>
+            <param name="enable-100rel" value="true"/>
             <param name="sip-trace" value="yes"/>
           </settings>
         </profile>
@@ -74,7 +74,7 @@
   <section name="dialplan">
     <context name="example">
       <extension name="the-called-endpoint">
-        <condition field="destination_number" expression="^(5550101|5550102)$">
+        <condition field="destination_number" expression="^(55501\d\d|55502\d\d)$">
           <action application="bridge" data="sofia/example/$1@127.0.0.1:5382"/>
         </condition>
       </extension>

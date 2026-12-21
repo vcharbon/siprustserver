@@ -211,11 +211,46 @@ pub enum Failure {
         lost_ms: u64,
         fails_past_ms: u64,
     },
+    /// The listener of leg `from_leg`'s party missed most of each of
+    /// `streams`, talks said one after another and each too short to fail
+    /// alone: `missed_ms` in all, past `fails_past_ms`.
+    MediaSilent { from_leg: String, streams: Vec<usize>, missed_ms: u64, fails_past_ms: u64 },
     /// A stream an endpoint was to play came out of the run with `outcomes`
     /// outcomes, where it has one: judged, not played for a stated reason,
     /// or ended before it was due. `stream` indexes the document's
     /// `media.streams`.
     MediaUnaccounted { stream: usize, from_leg: String, outcomes: u64 },
+    /// A stream no listener may hear (`expect`) reached one for longer than
+    /// the listener quality's failing threshold. `stream` indexes the
+    /// document's `media.streams`.
+    MediaHeard {
+        stream: usize,
+        from_leg: String,
+        to_leg: String,
+        heard_ms: u64,
+        fails_past_ms: u64,
+    },
+    /// The system sent `packets` RTP packets to a stranger's socket, which
+    /// no description states.
+    MediaDiverted { leg: String, socket: String, packets: u64 },
+    /// What the system sent a leg that states clean numbering leapt `count`
+    /// times under one SSRC (RFC 3550 §5.1), in its `field`, `timestamp` or
+    /// `sequence`; `first` is the first leap, in the media rules' words.
+    MediaLeapt { leg: String, field: String, count: u64, first: String },
+    /// The telephone event `digit` a stream stated was not heard where its
+    /// listener heard `heard`, nothing where absent. `event` counts the
+    /// stream's events from 0.
+    MediaEventLost {
+        stream: usize,
+        from_leg: String,
+        event: usize,
+        digit: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        heard: Option<u8>,
+    },
+    /// Leg `leg` heard the telephone event `digit`, one more than its case
+    /// states were sent toward it.
+    MediaEventExtra { leg: String, digit: u8 },
 }
 
 impl Failure {
@@ -373,6 +408,15 @@ impl std::fmt::Display for Failure {
                      {fails_past_ms} ms a listener's loss fails at"
                 )
             }
+            Failure::MediaSilent { from_leg, streams, missed_ms, fails_past_ms } => {
+                let streams: Vec<String> = streams.iter().map(usize::to_string).collect();
+                write!(
+                    f,
+                    "streams {} from leg {from_leg}, one after another: {missed_ms} ms missed, \
+                     most of each, past the {fails_past_ms} ms a listener's loss fails at",
+                    streams.join(", ")
+                )
+            }
             Failure::MediaUnaccounted { stream, from_leg, outcomes } => write!(
                 f,
                 "stream {stream} of leg {from_leg} came out of the run with {} where a stream an \
@@ -383,6 +427,32 @@ impl std::fmt::Display for Failure {
                     n => format!("{n} outcomes"),
                 }
             ),
+            Failure::MediaHeard { stream, from_leg, to_leg, heard_ms, fails_past_ms } => write!(
+                f,
+                "stream {stream} from leg {from_leg}, which no one may hear, reached leg {to_leg} \
+                 for {heard_ms} ms, past the {fails_past_ms} ms it fails at"
+            ),
+            Failure::MediaDiverted { leg, socket, packets } => write!(
+                f,
+                "the system sent {packets} RTP packets to {socket:?} beside leg {leg}, a stranger \
+                 no description states"
+            ),
+            Failure::MediaLeapt { leg, field, count, first } => write!(
+                f,
+                "what the system sent leg {leg} leapt {count} time(s) in its {field} under one \
+                 SSRC: {first}"
+            ),
+            Failure::MediaEventLost { stream, from_leg, event, digit, heard } => write!(
+                f,
+                "event {event} of stream {stream} from leg {from_leg}, digit {digit}, {}",
+                match heard {
+                    None => "was not heard".to_string(),
+                    Some(other) => format!("was heard as digit {other}"),
+                }
+            ),
+            Failure::MediaEventExtra { leg, digit } => {
+                write!(f, "leg {leg} heard the digit {digit}, which no one sent it")
+            }
         }
     }
 }

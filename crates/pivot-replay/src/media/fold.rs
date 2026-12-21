@@ -10,7 +10,10 @@
 //!   datagram, the first time it did; a stream due while the system has
 //!   stated no address on the leg yet waits for one, and the wait is noted.
 //! - A later stream replaces what is left of the one before, under a new
-//!   SSRC (RFC 3550 §8).
+//!   SSRC (RFC 3550 §8), whichever of the leg's sockets each leaves from; one
+//!   that plays beside the others (§12.2) replaces only its own socket's.
+//! - A stranger's stream is no party's: it goes to the address the system
+//!   stated whatever the leg negotiated.
 //! - The endpoint obeys what the leg negotiated (RFC 3264 §5.1, §6.1): a
 //!   stream whose payload type the leg's latest descriptions, its own and
 //!   the system's, do not both list is not played; while either
@@ -30,74 +33,12 @@ use sip_message::sdp_stream::{first_audio_stream, StatedStream};
 use sip_message::{sniff, SdpDirection};
 
 use super::dialog::{Change, Dialog};
+pub use super::outcome::{Act, Start, Stated};
 use super::plan::{LegPlan, Played};
 
 /// The words of a stream's reason for not playing where its leg did not
 /// negotiate its payload type.
 pub(crate) const NOT_NEGOTIATED: &str = "was not negotiated";
-
-/// An address the system stated on a leg: where its RTP and RTCP go, from
-/// the recording's instant `at_ms`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Stated {
-    pub rtp: SocketAddr,
-    pub rtcp: Option<SocketAddr>,
-    pub at_ms: u64,
-}
-
-/// What became of one stream an endpoint was to play.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Start {
-    /// It played, after waiting `waited_ms` past its due instant `due_ms`
-    /// for the system to state an address on the leg (0 where one was
-    /// stated), and `replaced` the stream before it while that one still
-    /// had packets to send. `ssrc` is the source its player gave it,
-    /// `withheld` the packets due while its leg's direction was closed.
-    Played {
-        index: usize,
-        due_ms: u64,
-        waited_ms: u64,
-        replaced: Option<usize>,
-        ssrc: Option<u32>,
-        withheld: u64,
-    },
-    /// It never played, for the reason `why`.
-    Unplayed { index: usize, why: String },
-    /// It fell due at `due_ms` and was still waiting when its leg's media
-    /// ended, or the run did: it owed all it would have sent from then.
-    Waited { index: usize, due_ms: u64 },
-    /// Its leg's media ended before it was due.
-    Ended { index: usize },
-}
-
-impl Start {
-    /// The stream's index in the document's `media.streams`.
-    pub fn index(&self) -> usize {
-        match self {
-            Start::Played { index, .. }
-            | Start::Unplayed { index, .. }
-            | Start::Waited { index, .. }
-            | Start::Ended { index } => *index,
-        }
-    }
-}
-
-/// What the director does for the fold.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Act {
-    /// Play stream `index` to `to`, in place of what is left of the play
-    /// before, under a new numbering where `restart`.
-    Play { index: usize, to: SocketAddr, restart: bool },
-    /// Send what is due from now on to `to`.
-    Retarget(SocketAddr),
-    /// End the play going on, its far party at `to`.
-    Silence(SocketAddr),
-    /// End the play going on and let go of the far party: nothing is sent,
-    /// RTCP included, until an act names one again.
-    Release,
-    /// Withhold every packet due from now on, or send them again.
-    Withhold(bool),
-}
 
 /// One leg's endpoint as its recording drives it.
 #[derive(Debug, Clone)]
@@ -119,16 +60,34 @@ pub struct LegFold {
     /// and the instant each fell due.
     waiting: BTreeMap<usize, u64>,
     starts: Vec<Start>,
-    /// The stream playing, and the instant its last packet is due.
-    playing: Option<(usize, u64)>,
+    /// The stream each socket plays (`None` the leg's own), and the instant
+    /// its last packet is due.
+    playing: BTreeMap<Option<String>, (usize, u64)>,
     /// The latest description the endpoint sent on the leg, and the latest
     /// the system did.
     local: Option<StatedStream>,
     remote: Option<StatedStream>,
     /// Whether the leg's descriptions let the endpoint send.
     sending: bool,
+    /// Each time the system's description alone kept the endpoint from
+    /// sending, the last going on where it has no end.
+    shut: Vec<(u64, Option<u64>)>,
     /// The offer a request on the leg made, not answered with a final yet.
     offer: Option<Offer>,
+    /// The offer an INVITE without one leaves to its answer.
+    late: Late,
+}
+
+/// The offer of an INVITE that makes none (RFC 3261 §13.2.1): made by a
+/// response, and answered by the ACK or by a PRACK (RFC 3262 §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Late {
+    /// The leg's latest INVITE leaves none, or the one left was answered.
+    No,
+    /// No response made it yet.
+    Due,
+    /// A response made it, and nothing answered it yet.
+    Made,
 }
 
 /// An offer a request made (RFC 3264 §4): the way it crossed, the
@@ -142,6 +101,9 @@ struct Offer {
     method: Option<String>,
     local: Option<StatedStream>,
     remote: Option<StatedStream>,
+    /// Whether a description answered it, early in its call (RFC 6337 §2.1)
+    /// or in its final.
+    answered: bool,
 }
 
 impl Offer {
@@ -168,11 +130,13 @@ impl LegFold {
             scheduled: BTreeMap::new(),
             waiting: BTreeMap::new(),
             starts: Vec::new(),
-            playing: None,
+            playing: BTreeMap::new(),
             local: None,
             remote: None,
             sending: true,
+            shut: Vec::new(),
             offer: None,
+            late: Late::No,
         }
     }
 
@@ -188,6 +152,12 @@ impl LegFold {
     /// Its streams, in the order they started or ended.
     pub fn starts(&self) -> &[Start] {
         &self.starts
+    }
+
+    /// Each time the system's description alone kept the endpoint from
+    /// sending: from when, and until when where it ended.
+    pub fn shut(&self) -> &[(u64, Option<u64>)] {
+        &self.shut
     }
 
     /// The instant the leg's dialog ended at, `None` while it goes on.
@@ -213,16 +183,21 @@ impl LegFold {
             Change::None => Vec::new(),
         };
         self.answered(wire, now_ms, &mut acts);
-        if let Some(stream) = sniff::body(wire).and_then(first_audio_stream) {
+        let stated = sniff::body(wire).and_then(first_audio_stream);
+        let answers = self.answers_late(wire, stated.is_some());
+        if let Some(stream) = stated {
             let repeated = self.offer.as_ref().is_some_and(|offer| offer.repeated_by(dir, wire));
-            if sniff::req_method(wire).is_some() && !repeated {
+            if sniff::req_method(wire).is_some() && !repeated && !answers {
                 self.offer = Some(Offer {
                     dir,
                     cseq: sniff::cseq_number(wire),
                     method: sniff::cseq_method_token(wire),
                     local: self.local.clone(),
                     remote: self.remote.clone(),
+                    answered: false,
                 });
+            } else if let Some(offer) = self.offer.as_mut().filter(|offer| offer.dir != dir) {
+                offer.answered = true;
             }
             match dir {
                 Dir::In => {
@@ -232,11 +207,34 @@ impl LegFold {
                 Dir::Out => self.local = Some(stream),
             }
         }
-        self.redirect(&mut acts);
+        self.redirect(now_ms, &mut acts);
         if self.refused_ms.is_none() {
             acts.extend(self.start_waiting(now_ms));
         }
         acts
+    }
+
+    /// Whether `wire`, with a description or not (`states`), is the request
+    /// that answers a late offer, which it then settles.
+    fn answers_late(&mut self, wire: &[u8], states: bool) -> bool {
+        let method = sniff::cseq_method_token(wire);
+        let answers = match (sniff::req_method(wire).is_some(), method.as_deref()) {
+            (true, Some("INVITE")) => {
+                self.late = if states { Late::No } else { Late::Due };
+                false
+            }
+            (true, Some("ACK")) => true,
+            (true, Some("PRACK")) => states && self.late == Late::Made,
+            (false, Some("INVITE")) if states && self.late == Late::Due => {
+                self.late = Late::Made;
+                false
+            }
+            _ => false,
+        };
+        if answers {
+            self.late = Late::No;
+        }
+        answers
     }
 
     /// The step `step` met its datagram at `now_ms`: the streams it starts,
@@ -271,7 +269,7 @@ impl LegFold {
         }
         match self.target() {
             Some(to) if self.refused_ms.is_none() => {
-                self.start(Due { index, due_ms, waited_ms: 0 }, to, now_ms).into_iter().collect()
+                self.start(Due { index, due_ms, waited_ms: 0 }, to, now_ms)
             }
             Some(_) | None => {
                 self.waiting.insert(index, due_ms);
@@ -293,7 +291,7 @@ impl LegFold {
         let waiting = std::mem::take(&mut self.waiting);
         waiting
             .into_iter()
-            .filter_map(|(index, due_ms)| {
+            .flat_map(|(index, due_ms)| {
                 let waited_ms = now_ms.saturating_sub(due_ms);
                 self.start(Due { index, due_ms, waited_ms }, to, now_ms)
             })
@@ -302,15 +300,17 @@ impl LegFold {
 
     /// The play going on silenced.
     fn silence(&mut self) -> Vec<Act> {
-        let silenced = self.playing.take().and(self.stated.last());
-        silenced.map(|far| Act::Silence(far.rtp)).into_iter().collect()
+        if std::mem::take(&mut self.playing).is_empty() {
+            return Vec::new();
+        }
+        self.stated.last().map(|far| Act::Silence(far.rtp)).into_iter().collect()
     }
 
     /// A refusal of the initial INVITE ended the session its early answer
     /// started: the play going on ends and the far party, which the first
     /// play named, is let go.
     fn release(&mut self) -> Vec<Act> {
-        self.playing = None;
+        self.playing.clear();
         if !self.starts.iter().any(|s| matches!(s, Start::Played { .. })) {
             return Vec::new();
         }
@@ -340,7 +340,14 @@ impl LegFold {
 
     /// The direction the leg's descriptions now state, the player told
     /// where it changed.
-    fn redirect(&mut self, acts: &mut Vec<Act>) {
+    fn redirect(&mut self, now_ms: u64, acts: &mut Vec<Act>) {
+        let shut = self.shut_by_system();
+        match self.shut.last_mut() {
+            Some((_, until @ None)) if !shut => *until = Some(now_ms),
+            Some((_, None)) => {}
+            _ if shut => self.shut.push((now_ms, None)),
+            _ => {}
+        }
         let sending = self.direction_open();
         if sending != self.sending {
             self.sending = sending;
@@ -353,17 +360,29 @@ impl LegFold {
     /// received an offer and sent no answer yet does not send (RFC 3264
     /// §6).
     fn direction_open(&self) -> bool {
-        if self.local.is_none() && self.remote.is_some() {
-            return false;
-        }
+        self.party_sends() && self.system_receives()
+    }
+
+    /// Whether the system's description alone closes the direction. Not
+    /// while an offer is unanswered: the two in force then answer different
+    /// ones.
+    fn shut_by_system(&self) -> bool {
+        let settled = self.offer.as_ref().is_none_or(|offer| offer.answered);
+        settled && self.late != Late::Made && self.party_sends() && !self.system_receives()
+    }
+
+    fn party_sends(&self) -> bool {
         let sends = |s: &StatedStream| {
             matches!(s.direction, SdpDirection::SendRecv | SdpDirection::SendOnly)
         };
-        let receives = |s: &StatedStream| {
+        self.local.as_ref().map_or(self.remote.is_none(), sends)
+    }
+
+    fn system_receives(&self) -> bool {
+        self.remote.as_ref().is_none_or(|s| {
             s.rtp.is_some()
                 && matches!(s.direction, SdpDirection::SendRecv | SdpDirection::RecvOnly)
-        };
-        self.local.as_ref().is_none_or(sends) && self.remote.as_ref().is_none_or(receives)
+        })
     }
 
     /// Whether the leg's latest descriptions, the system's and, where it
@@ -387,7 +406,7 @@ impl LegFold {
         } else if !renamed {
             return Vec::new();
         }
-        if self.playing.is_some() || renamed {
+        if !self.playing.is_empty() || renamed {
             vec![Act::Retarget(rtp)]
         } else {
             Vec::new()
@@ -395,22 +414,40 @@ impl LegFold {
     }
 
     /// The stream `due` names plays to `to` from `now_ms`.
-    fn start(&mut self, due: Due, to: SocketAddr, now_ms: u64) -> Option<Act> {
+    fn start(&mut self, due: Due, to: SocketAddr, now_ms: u64) -> Vec<Act> {
         let Due { index, due_ms, waited_ms } = due;
-        let played = self.plan.plays.iter().find(|p| p.index == index)?;
+        let Some(played) = self.plan.plays.iter().find(|p| p.index == index) else {
+            return Vec::new();
+        };
+        let socket = played.socket().map(str::to_string);
+        let stranger = self.plan.is_stranger(socket.as_deref());
+        let beside = self.plan.is_beside(played);
         let lasts_ms = played.lasts_ms();
         let pt = played.codec.payload_number();
-        if !self.negotiates(pt) {
+        if !stranger && !self.negotiates(pt) {
             let why = format!(
                 "its payload type {pt} {NOT_NEGOTIATED}: the leg's offer and answer do not both \
                  list it (RFC 3264 §5.1)"
             );
-            self.starts.push(Start::Unplayed { index, why });
-            return None;
+            self.starts.push(Start::Unplayed { index, due_ms: Some(due_ms), why });
+            return Vec::new();
         }
-        let first = !self.starts.iter().any(|s| matches!(s, Start::Played { .. }));
-        let replaced = self.playing.filter(|(_, until)| *until > now_ms).map(|(index, _)| index);
-        self.playing = Some((index, now_ms.saturating_add(lasts_ms)));
+        let first = !self.has_played_on(socket.as_deref());
+        let before: Vec<(Option<String>, (usize, u64))> = self
+            .playing
+            .iter()
+            .filter(|(on, _)| **on == socket || !(beside || self.plays_apart(on)))
+            .map(|(on, playing)| (on.clone(), *playing))
+            .collect();
+        let replaced = before.iter().find(|(_, (_, until))| *until > now_ms).map(|(_, p)| p.0);
+        let mut acts = Vec::new();
+        for (on, _) in before {
+            self.playing.remove(&on);
+            if on != socket {
+                acts.push(Act::Quiet { socket: on, to });
+            }
+        }
+        self.playing.insert(socket, (index, now_ms.saturating_add(lasts_ms)));
         self.starts.push(Start::Played {
             index,
             due_ms,
@@ -419,7 +456,21 @@ impl LegFold {
             ssrc: None,
             withheld: 0,
         });
-        Some(Act::Play { index, to, restart: !first })
+        acts.push(Act::Play { index, to, restart: !first });
+        acts
+    }
+
+    /// Whether a stream played on the leg's socket `on`.
+    fn has_played_on(&self, on: Option<&str>) -> bool {
+        self.starts.iter().any(|start| {
+            let Start::Played { index, .. } = start else { return false };
+            self.plan.plays.iter().any(|p| p.index == *index && p.socket() == on)
+        })
+    }
+
+    /// Whether socket `on` plays a stranger's stream, which none replaces.
+    fn plays_apart(&self, on: &Option<String>) -> bool {
+        self.plan.is_stranger(on.as_deref())
     }
 
     /// The leg's dialog ended at `now_ms`: its media stops, and no stream
@@ -463,7 +514,7 @@ impl LegFold {
             let decided = self.starts.iter().any(|start| start.index() == played.index);
             if !decided && !self.met.contains(&played.stream.start.step) {
                 let why = format!("its start step `{}` was never met", played.stream.start.step);
-                self.starts.push(Start::Unplayed { index: played.index, why });
+                self.starts.push(Start::Unplayed { index: played.index, due_ms: None, why });
             }
         }
         ended_ms

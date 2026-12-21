@@ -1,6 +1,9 @@
 //! A cell's media figures in words, for its lines: counts, milliseconds,
 //! bands, stream indices and leg ids, nothing a capture holds.
 
+use pivot_schema::media::Hears;
+
+use super::expected::heard_ms;
 use super::figures::{Band, Figures, LegFigures, StreamFigures};
 use super::fold::NOT_NEGOTIATED;
 use super::report::{KindCount, MediaReport};
@@ -67,11 +70,26 @@ pub(super) fn stream(s: &StreamFigures) -> String {
             s.stream, s.from_leg, s.sent, s.counted
         );
     }
+    let on = s.on_socket.as_ref().map(|on| format!(" on {on:?}")).unwrap_or_default();
     let route = match &s.to_leg {
-        Some(to) => format!("leg {} to leg {to}", s.from_leg),
+        Some(to) => format!("leg {} to leg {to}{on}", s.from_leg),
         None if s.listened => format!("leg {}, heard by no endpoint", s.from_leg),
         None => format!("leg {}, no leg of its call has an endpoint in this case", s.from_leg),
     };
+    if s.expected != Hears::All {
+        let held = match s.expected {
+            Hears::Nothing => "to be heard by no one",
+            Hears::All | Hears::Any => "shown, not judged",
+        };
+        return format!(
+            "stream {}, {route}, {held}: {} sent, {} counted, {} heard, {} ms",
+            s.stream,
+            s.sent,
+            s.counted,
+            s.heard,
+            heard_ms(s)
+        );
+    }
     let payload = if s.opaque { " (opaque G.729 frames)" } else { "" };
     let parts = if s.played {
         format!(
@@ -86,9 +104,15 @@ pub(super) fn stream(s: &StreamFigures) -> String {
         )
     };
     let unheard = if s.unheard { ", unheard: its listener heard none of it" } else { "" };
-    let withheld = match s.withheld {
-        0 => String::new(),
-        n => format!("; {n} packet(s) withheld while its leg's direction was closed, owed to none"),
+    let withheld = match (s.withheld, s.shut_ms) {
+        (0, _) => String::new(),
+        (n, 0) => {
+            format!("; {n} packet(s) withheld while its leg's direction was closed, owed to none")
+        }
+        (n, shut_ms) => format!(
+            "; {n} packet(s) withheld while its leg's direction was closed, {shut_ms} ms of them \
+             missed: the system's description alone closed it"
+        ),
     };
     format!(
         "stream {}{payload}, {route}: {} sent, {} counted, {} heard; missed at the start {} ms \
@@ -119,6 +143,15 @@ pub(super) fn leg(leg: &LegFigures) -> String {
         leg.reference_streams,
         leg.reference_packets
     );
+    if leg.kept_out > 0 {
+        said.push_str(&format!(
+            "; its address translator kept out {} datagram(s) the system sent it",
+            leg.kept_out
+        ));
+    }
+    for (socket, packets) in &leg.strangers {
+        said.push_str(&format!("; the system sent its stranger {socket:?} {packets} packet(s)"));
+    }
     for (index, why) in &leg.unplayed {
         said.push_str(&format!("; stream {index} not played: {why}"));
     }
@@ -160,8 +193,9 @@ pub(super) fn passed(figures: &Figures) -> String {
     let mut said = if streams.is_empty() {
         "no stream judged".to_string()
     } else {
-        let worst_start = streams.iter().map(StreamFigures::start_ms).max().unwrap_or(0);
-        let worst_loss = streams.iter().map(|s| s.lost_ms).max().unwrap_or(0);
+        let owed = || streams.iter().filter(|s| s.expected == Hears::All);
+        let worst_start = owed().map(StreamFigures::start_ms).max().unwrap_or(0);
+        let worst_loss = owed().map(StreamFigures::missed_ms).max().unwrap_or(0);
         format!(
             "{} stream(s) judged; the most missed at a start {worst_start} ms, the worst loss \
              after it {worst_loss} ms",
@@ -175,7 +209,7 @@ pub(super) fn passed(figures: &Figures) -> String {
             unplayed.len()
         ));
     }
-    let withheld: u64 = streams.iter().map(|s| s.withheld).sum();
+    let withheld: u64 = streams.iter().filter(|s| s.shut_ms == 0).map(|s| s.withheld).sum();
     if withheld > 0 {
         said.push_str(&format!(
             "; {withheld} packet(s) withheld while a direction was closed, owed to no one"
@@ -190,7 +224,7 @@ pub(super) fn passed(figures: &Figures) -> String {
             ));
         }
         if s.lost == Band::Degraded {
-            said.push_str(&format!("; degraded: stream {} lost {} ms", s.stream, s.lost_ms));
+            said.push_str(&format!("; degraded: stream {} lost {} ms", s.stream, s.missed_ms()));
         }
     }
     said

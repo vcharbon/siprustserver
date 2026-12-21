@@ -3,14 +3,15 @@
 
 use std::sync::Arc;
 
-use rtp_player_core::{Flow, PlayId, RtcpStep, RtpStep};
+use rtp_player_core::{Began, Flow, PlayId, RtcpStep, RtpStep};
 use sip_net::UdpEndpoint;
 
 use crate::shared::Shared;
 
 /// What one play sent: the RTP datagrams the endpoint took and their bytes,
 /// the packets it did not send (refused by the endpoint, or not written),
-/// and those due while the player withheld ([`Player::withhold`]).
+/// those due while the player withheld ([`Player::withhold`]), and where the
+/// first packet of its script stands, sent or not.
 ///
 /// [`Player::withhold`]: crate::Player::withhold
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -19,6 +20,7 @@ pub struct Sent {
     pub bytes: u64,
     pub refused: u64,
     pub withheld: u64,
+    pub began: Option<Began>,
 }
 
 /// Send the packets of `play` from `rtp` to the far RTP address, each at its
@@ -30,7 +32,12 @@ pub(crate) async fn play(shared: Arc<Shared>, rtp: Arc<dyn UdpEndpoint>, play: P
     let mut wakes = shared.wakes();
     loop {
         let now = shared.now();
-        let step = shared.stream().next_rtp(now, play);
+        let step = {
+            let mut stream = shared.stream();
+            let step = stream.next_rtp(now, play);
+            sent.began = sent.began.or(stream.began(play));
+            step
+        };
         match step {
             RtpStep::Send(packet) => {
                 let length = u64::try_from(packet.bytes.len()).unwrap_or(u64::MAX);

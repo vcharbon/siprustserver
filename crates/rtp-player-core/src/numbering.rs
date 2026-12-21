@@ -13,8 +13,11 @@ use crate::draws::Draws;
 /// generator, not chance.
 const SSRC_DRAWS: usize = 4;
 
+/// One numbering of a stream, as its owner hands it from one stream to
+/// another ([`crate::Verb::Number`]): its SSRC and its next sequence number
+/// are all that is read of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Numbering {
+pub struct Numbering {
     ssrc: Ssrc,
     next_seq: Seq,
     first_timestamp: Timestamp,
@@ -44,8 +47,20 @@ impl Numbering {
         }
     }
 
-    pub(crate) const fn ssrc(&self) -> Ssrc {
+    pub const fn ssrc(&self) -> Ssrc {
         self.ssrc
+    }
+
+    /// The sequence number of the next packet.
+    pub const fn next_seq(&self) -> Seq {
+        self.next_seq
+    }
+
+    /// This numbering moved by `ticks` of the media clock and `numbers`
+    /// sequence numbers, each modulo its field.
+    pub(crate) fn leap(&mut self, ticks: i64, numbers: i16) {
+        self.first_timestamp = self.first_timestamp.advanced_by(low32(ticks.cast_unsigned()));
+        self.next_seq = self.next_seq.advanced_by(numbers.cast_unsigned());
     }
 
     /// The timestamp of tick `tick` of the timeline: the first timestamp

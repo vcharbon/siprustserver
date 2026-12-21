@@ -17,6 +17,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::placement::Side;
 
+mod authored;
+
+pub use authored::{Continues, Expect, Hears, LegMedia, LegSocket, StreamPlay, OWN_SOCKET};
+
 /// The media of a case: its streams.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +29,10 @@ pub struct CaseMedia {
     /// capture showed on a leg of the document, ordered by its first
     /// packet.
     pub streams: Vec<MediaStream>,
+    /// What an authored case states of a leg beyond its streams, an entry
+    /// per leg it states something of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub legs: Vec<LegMedia>,
 }
 
 /// One RTP stream on one leg.
@@ -79,6 +87,9 @@ pub struct MediaStream {
     /// The RTCP its SSRC sent from its sender's host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rtcp: Option<StreamRtcp>,
+    /// How an authored stream is played, and what of it must be heard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play: Option<StreamPlay>,
 }
 
 /// Where a stream sits in the flows document: the per-flow payload cache's
@@ -124,12 +135,16 @@ pub struct Talkspurt {
 
 /// One RFC 4733 event as a record shows it: when its first packet was
 /// sent and how many it took. Its code, duration and end bit ride the
-/// payload, which a record does not keep.
+/// payload, which a record does not keep; an authored case states its code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamEvent {
     pub at_us: u64,
     pub packets: u64,
+    /// The event's code (RFC 4733 §3.2, `0` to `15` the DTMF digits), sent
+    /// and to be heard by the stream's listener.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digit: Option<u8>,
 }
 
 /// A stream's RTCP.

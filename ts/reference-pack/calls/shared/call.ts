@@ -24,6 +24,9 @@ export type CaseMedia = NonNullable<ReturnType<typeof callDocumentOf>["media"]>
 /** One stream of a document's media. */
 export type MediaStream = CaseMedia["streams"][number]
 
+/** The network between a document's parties and the system (`@sip/contracts` `CasePath`). */
+export type CasePath = NonNullable<ReturnType<typeof callDocumentOf>["paths"]>[number]
+
 /** The calling party. */
 export const CALLER = "sip:alice@atlanta.example.com"
 
@@ -31,7 +34,7 @@ export const CALLER = "sip:alice@atlanta.example.com"
 export const CALLEE = "sip:bob@biloxi.example.com"
 
 /** The methods each party accepts (RFC 3261 §20.5) and the extensions it supports, none (§20.37). */
-const CAPABILITIES: ReadonlyArray<Header> = [
+export const CAPABILITIES: ReadonlyArray<Header> = [
   { name: "Allow", value: "INVITE, ACK, CANCEL, BYE, OPTIONS" },
   { name: "Supported", value: "" }
 ]
@@ -57,11 +60,12 @@ const EVENTS_BOUND = `a=rtpmap:${EVENT_PT} telephone-event/8000`
 /** The direction a description states for its stream (RFC 3264 §5.1). */
 export type Direction = "sendrecv" | "sendonly" | "recvonly" | "inactive"
 
-/** A party's description: its session's version (RFC 4566 §5.2), its direction, and whether it lists telephone events. */
+/** A party's description: its session's version (RFC 4566 §5.2), its direction, whether it lists telephone events, and the socket of the party it states, its own where absent. */
 export interface Description {
   readonly version: number
   readonly direction: Direction
   readonly events?: boolean
+  readonly socket?: string
 }
 
 /** A connection address and a media port a description states. */
@@ -110,7 +114,7 @@ export class Descriptions {
   of(party: Party, d: Description): Body {
     const ref = `resources/${party}-v${d.version}-${d.direction}${d.events === true ? "-events" : ""}.sdp`
     this.resources[ref] = sdpOf(MEDIA_OF[party], d)
-    return { ref, rewrite: [...REWRITE] }
+    return { ref, rewrite: [...REWRITE], ...(d.socket === undefined ? {} : { socket: d.socket }) }
   }
 
   /** The body carrying description `d` at {@link UNHELD}, sent as written: media sent toward it reaches no endpoint. */
@@ -137,13 +141,13 @@ const literal = (text: string): string => text.replace(/[\\^$.|?*+()[\]{}]/g, "\
 const holdsLine = (line: string): Check => ({ field: "body", op: "regex", value: `(?m)^${literal(line)}\\r?$` })
 
 /** The checks that a relayed description states what `relayed` names (RFC 3264 §5.1, RFC 4733 §7.1.1). */
-const checksOf = (relayed: Relayed): ReadonlyArray<Check> => [
+export const checksOf = (relayed: Relayed): ReadonlyArray<Check> => [
   ...(relayed.direction === undefined ? [] : [holdsLine(`a=${relayed.direction}`)]),
   ...(relayed.events === true ? [holdsLine(EVENTS_BOUND)] : [])
 ]
 
 /** `checks` as an expect's option, none where empty. */
-const checking = (checks: ReadonlyArray<Check>): { checks?: ReadonlyArray<Check> } => (checks.length === 0 ? {} : { checks })
+export const checking = (checks: ReadonlyArray<Check>): { checks?: ReadonlyArray<Check> } => (checks.length === 0 ? {} : { checks })
 
 /** The steps a call opens with: the caller's INVITE with its offer, the system's 100 recorded, the INVITE reaching the called party. */
 export interface Dialled {

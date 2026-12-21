@@ -1,6 +1,6 @@
 //! The audio a stream sent, rebuilt. The trace keeps each packet's payload
 //! hash, never the payload, so the frames are encoded again from the script
-//! the stream's player played (its leg's voice, [`super::voice`], through
+//! the stream's player played (what its leg says in it, [`super::voice`], through
 //! [`super::script`] at its packet time, one packet time of samples a
 //! frame), and each audio packet the trace shows sent is held to them in
 //! order by its hash: the first frame from there with that hash is the
@@ -45,13 +45,13 @@ pub(crate) fn sent_audio(
     let codec = run.plan.codec();
     let ticks = u32::from(played.ptime_ms).saturating_mul(CLOCK_RATE) / 1000;
     let frame = usize::try_from(ticks).unwrap_or(1).max(1);
-    let (said, _) = voice::of_leg(at);
+    let said = voice::says(at, &run.plan, played);
     let frames: Vec<(PayloadHash, Vec<u8>)> = script(&played.stream, played.ptime_ms, &said)
         .verbs()
         .iter()
         .flat_map(|verb| match verb {
             Verb::Say(samples) => samples.chunks(frame).map(|chunk| codec.encode(chunk)).collect(),
-            Verb::Silence(_) | Verb::Event(_) | Verb::Hold | Verb::Restart => Vec::new(),
+            _ => Vec::new(),
         })
         .map(|payload| (PayloadHash::of(&payload), payload))
         .collect();

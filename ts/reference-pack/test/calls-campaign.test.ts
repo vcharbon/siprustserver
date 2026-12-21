@@ -20,6 +20,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import mediaMatrix from "../calls/media-matrix.ts"
 
 const PACK = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const CHECKOUT = path.resolve(PACK, "../..")
@@ -36,7 +37,7 @@ for (const [variable, file] of [["REPLAY_BIN", REPLAY], ["PIVOT_SCHEMA_BIN", PIV
 }
 
 /** Every source of `calls/`, by its absolute path. */
-const SOURCES = ["alice-calls-bob", "called-party-hangs-up", "caller-cancels", "early-media", "forked-early-dialogs", "hold-and-resume", "telephone-events"]
+const SOURCES = ["alice-calls-bob", "called-party-hangs-up", "caller-cancels", "early-media", "forked-early-dialogs", "hold-and-resume", "media-matrix", "telephone-events"]
   .map((name) => path.join(PACK, "calls", `${name}.ts`))
 
 /** The cases that ask for their signalling alone: no party talks. */
@@ -94,7 +95,11 @@ describe.skipIf(!served || skipping)("the calls on the simulated lane", () => {
     expect(code).toBe(0)
     expect(run?.lanes.map((lane) => [lane.lane, lane.status])).toEqual([["simulated", "done"]])
     const results = run!.lanes[0]!.results
-    expect(results.map((result) => [CampaignResults.caseNameOf(result.caseId).ref, result.passed])).toEqual([
+    const matrix = mediaMatrix.map((cell) => cell.document.case.title)
+    expect(new Set(matrix).size).toBe(matrix.length)
+    const answers = new Map(results.map((result) => [CampaignResults.caseNameOf(result.caseId).ref, result.passed]))
+    expect(matrix.filter((name) => answers.get(name) !== true)).toEqual([])
+    expect([...answers].filter(([name]) => !matrix.includes(name))).toEqual([
       ["alice calls bob", true],
       ["alice calls bob, who is busy", true],
       ["called party hangs up", true],

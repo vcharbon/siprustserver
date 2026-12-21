@@ -117,10 +117,14 @@ impl Harness {
     /// A bare media endpoint at `addr` on the run's media view, as no lane
     /// and no player: what a driver that plays its own media binds, as
     /// [`AgentBinder::media_bind`](crate::AgentBinder::media_bind) binds
-    /// one; the network's refusal where the bind is refused.
+    /// one: every datagram it sends or takes is on the trace, whatever its
+    /// far party is, so that media sent where nothing listens is seen; the
+    /// network's refusal where the bind is refused.
     pub async fn media_bind(&self, addr: SocketAddr) -> Result<Box<dyn UdpEndpoint>, BindError> {
         let opts = BindUdpOpts::new(addr, SUT_QUEUE_MAX);
-        self.media_view_network().bind_udp(opts).await
+        self.voices().take_view();
+        let view = self.recording.media_view_outside();
+        ParanoidSignalingNetwork::new(Arc::new(view)).bind_udp(opts).await
     }
 
     /// The media trace of the run so far: every datagram of its media binds.

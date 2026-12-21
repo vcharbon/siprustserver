@@ -239,6 +239,7 @@ fn a_body_reference_that_labels_itself_neither_sdp_nor_typed_is_refused() {
         mode: None,
         content_type: None,
         compare: None,
+        socket: None,
     });
     assert!(matches!(
         load_body(
@@ -256,6 +257,7 @@ fn a_body_reference_that_labels_itself_neither_sdp_nor_typed_is_refused() {
         mode: Some(pivot_schema::body::BodyMode::Frozen),
         content_type: Some("application/EmergencyCallData.eCall.MSD".into()),
         compare: None,
+        socket: None,
     });
     let (bytes, ct) = load_body(
         &typed,
@@ -523,6 +525,7 @@ fn a_verbatim_booking_leaves_a_tokened_body_byte_for_byte() {
         mode: None,
         content_type: None,
         compare: None,
+        socket: None,
     });
     let verbatim = Booking::verbatim();
     let (bytes, ct) =
@@ -574,6 +577,7 @@ fn a_body_stating_no_rewrite_token_keeps_its_stored_port() {
         mode: Some(pivot_schema::body::BodyMode::Frozen),
         content_type: Some("application/sdp".into()),
         compare: None,
+        socket: None,
     });
     let media = Booking::new("127.0.0.1", 40000);
     let (bytes, ct) =

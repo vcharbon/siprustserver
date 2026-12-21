@@ -109,7 +109,7 @@ impl Listener {
             match TelephoneEvent::parse_all(packet.payload()) {
                 Ok(blocks) => {
                     let counts = source.events(
-                        ssrc,
+                        (ssrc, at),
                         packet.timestamp(),
                         blocks,
                         &mut self.heard.events,

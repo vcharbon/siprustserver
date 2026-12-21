@@ -206,6 +206,7 @@ fn a_declared_body_shape_is_asserted_under_assert() {
                 mode: None,
                 content_type: None,
                 compare: Some(BodyCompare::Sdp),
+                socket: None,
             })),
             ..MsgSpec::default()
         },

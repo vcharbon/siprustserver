@@ -2,7 +2,7 @@
 //! and reads what it hears, pure.
 //!
 //! - A [`Stream`] plays a [`Script`] of [`Verb`]s (say PCM, stay silent,
-//!   send an RFC 4733 event, hold, restart) as RTP packets of its
+//!   send an RFC 4733 event, hold, restart, leap, take up a [`Numbering`]) as RTP packets of its
 //!   [`Codec`]: G.711, or G.729's frame shape with opaque frames. Its owner
 //!   asks [`Stream::next_rtp`] what is due at an instant, and gets a packet
 //!   with its deadline or the instant to ask again; the stream never sleeps.
@@ -71,10 +71,11 @@ pub use config::{
 pub use g711::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode};
 pub use heard::{Flow, Heard, HeardEvent, HeardRtcp, HeardStream, Limits, ListenConfig};
 pub use listen::Listener;
+pub use numbering::Numbering;
 pub use playout::{
     play_out, Played, PlayoutConfig, PlayoutCounts, LATE_IN_A_ROW_RESYNC, PLAYOUT_DEPTH,
 };
 pub use reports::ntp_at;
 pub use script::{Script, ScriptError, ToneEvent, Verb};
-pub use stream::{Packet, PlayId, RtcpStep, RtpStep, Stream};
+pub use stream::{Began, Packet, PlayId, RtcpStep, RtpStep, Stream};
 pub use tape::{Tape, TapedPacket};

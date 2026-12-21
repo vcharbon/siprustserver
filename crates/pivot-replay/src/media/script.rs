@@ -2,16 +2,18 @@
 //! talkspurt said with synthetic audio for as long as it lasted, each gap
 //! silent, each telephone event sent at its instant. A talkspurt lasts from
 //! its first packet to one packet time past its last. A record keeps no
-//! event's digit or duration: an event is digit [`EVENT_DIGIT`] at volume
-//! [`EVENT_VOLUME`], lasting its packets but the three finals of its end
+//! event's digit or duration: an event is the digit the case states, else
+//! [`EVENT_DIGIT`], at volume [`EVENT_VOLUME`], lasting its packets but the three finals of its end
 //! (RFC 4733 §2.5.1.4), one packet time at least.
 
 use std::time::Duration;
 
-use media_harness::player::{Script, ToneEvent, Verb};
+use media_harness::player::{Codec, Script, ToneEvent, Verb};
 use pivot_schema::media::{MediaStream, StreamEvent};
+use rtp_player_core::{RtpStep, Stream, StreamConfig};
+use rtp_trace::Seen;
 
-/// The digit every event of a shape plays (RFC 4733 §3.2).
+/// The digit an event plays where its case states none (RFC 4733 §3.2).
 pub const EVENT_DIGIT: u8 = 1;
 
 /// The payload type every endpoint sends its events on, whatever the
@@ -47,17 +49,63 @@ pub fn script(stream: &MediaStream, ptime_ms: u16, voice: &[i16]) -> Script {
     writer.script
 }
 
-/// The digit of each event the script of `stream` at `ptime_ms` plays, in
-/// the order it plays them: what the rig generated, never read off a packet.
-pub fn digits(stream: &MediaStream, ptime_ms: u16) -> Vec<u8> {
-    script(stream, ptime_ms, &[])
+/// An event a script plays: its start in ticks after the script's first
+/// packet, and its digit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Planned {
+    pub after: u32,
+    pub digit: u8,
+}
+
+impl Planned {
+    /// Its start in ms after the script's first packet.
+    pub fn after_ms(self) -> u64 {
+        u64::from(self.after) / SAMPLES_PER_MS
+    }
+}
+
+/// Each event the script of `stream` at `ptime_ms` in `codec` plays, in the order it
+/// plays them, as a player of its own plays them: what the rig generated,
+/// never read off a packet.
+pub fn events(stream: &MediaStream, ptime_ms: u16, codec: Codec) -> Vec<Planned> {
+    let script = script(stream, ptime_ms, &[0]);
+    let digits: Vec<u8> = script
         .verbs()
         .iter()
         .filter_map(|verb| match verb {
             Verb::Event(tone) => Some(tone.event()),
-            Verb::Say(_) | Verb::Silence(_) | Verb::Hold | Verb::Restart => None,
+            _ => None,
         })
-        .collect()
+        .collect();
+    let config = StreamConfig { ptime_ms, codec, ..StreamConfig::default() };
+    let Some(mut player) =
+        (!digits.is_empty()).then(|| Stream::new(config, 0, Duration::ZERO).ok()).flatten()
+    else {
+        return Vec::new();
+    };
+    let play = player.play(script, Duration::ZERO);
+    let mut now = Duration::ZERO;
+    let mut starts = Vec::new();
+    loop {
+        match player.next_rtp(now, play) {
+            RtpStep::Wait(until) => now = until,
+            RtpStep::Send(packet) => starts.extend(event_start(&packet.bytes)),
+            RtpStep::Withheld | RtpStep::Unwritable(_) => {}
+            RtpStep::Held | RtpStep::Done => break,
+        }
+    }
+    let Some(first) = player.began(play) else { return Vec::new() };
+    let after = starts.into_iter().map(|start| start.wrapping_sub(first.timestamp.get()));
+    after.zip(digits).map(|(after, digit)| Planned { after, digit }).collect()
+}
+
+/// The timestamp of `packet`, where it is the first of an event: the only
+/// one marked (RFC 4733 §2.3).
+fn event_start(packet: &[u8]) -> Option<u32> {
+    let seen = Seen::read(packet)?;
+    let rtp = seen.rtp()?;
+    let first = rtp.marker && rtp.payload_type.get() == EVENT_PAYLOAD_TYPE;
+    first.then(|| rtp.timestamp.get())
 }
 
 /// The script as it is written, up to its instant `at_us` after the
@@ -129,7 +177,7 @@ impl Writer<'_> {
     fn event(&mut self, event: &StreamEvent) {
         let packets = event.packets.saturating_sub(EVENT_FINALS).max(1);
         let lasts = Duration::from_micros(packets.saturating_mul(self.ptime_us));
-        if let Ok(tone) = ToneEvent::new(EVENT_DIGIT, lasts, EVENT_VOLUME) {
+        if let Ok(tone) = ToneEvent::new(event.digit.unwrap_or(EVENT_DIGIT), lasts, EVENT_VOLUME) {
             self.push(Verb::Event(tone));
             self.at_us = self.at_us.saturating_add(u64::try_from(lasts.as_micros()).unwrap_or(0));
         }

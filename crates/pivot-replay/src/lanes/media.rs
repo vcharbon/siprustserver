@@ -93,7 +93,7 @@ impl MediaLane<'_> {
         case: &Case,
         verdict: &mut pivot_interpreter::RunVerdict,
     ) {
-        let trace = plane.media_trace();
+        let (trace, kept_out) = crate::media::path::entered(&plane.media_trace(), runs);
         let negotiated = plane.negotiated_media();
         let (mut report, failures) = crate::media::report::judge(
             self.replay,
@@ -103,6 +103,9 @@ impl MediaLane<'_> {
             negotiated,
             &case.document,
         );
+        for (leg, kept_out) in report.figures.legs.iter_mut().zip(kept_out) {
+            leg.kept_out = kept_out;
+        }
         let kept = match self.audio.level {
             KeepAudio::None => Ok(()),
             KeepAudio::Failing | KeepAudio::All => {

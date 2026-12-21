@@ -59,8 +59,15 @@ async fn a_stop_in_an_event_ends_it_with_its_finals_paced_then_says_goodbye() {
 
     let heard = bob.stop().await;
     let [from_alice] = &heard.streams[..] else { panic!("{:?}", heard.streams) };
-    let ended =
-        HeardEvent { ssrc: from_alice.ssrc, event: 5, volume: 10, duration: 880, ended: true };
+    let ended = HeardEvent {
+        ssrc: from_alice.ssrc,
+        event: 5,
+        volume: 10,
+        at: heard.events[0].at,
+        start: heard.events[0].start,
+        duration: 880,
+        ended: true,
+    };
     assert_eq!(heard.events, [ended], "the 110 ms the event lasted");
     assert_eq!(heard.packets, 5 + 3);
     assert!(from_alice.said_goodbye);

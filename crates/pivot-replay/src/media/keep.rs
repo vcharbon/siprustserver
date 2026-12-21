@@ -87,7 +87,7 @@ pub fn keep(
     }
     let mut dropped = 0u64;
     let written = write(out_dir, report, trace, runs, keeping.max_bytes, &mut dropped);
-    let untaped = runs.iter().fold(0u64, |sum, run| sum.saturating_add(run.tape.dropped));
+    let untaped = runs.iter().fold(0u64, |sum, run| sum.saturating_add(run.tape_on(None).dropped));
     report.audio_kept = Some(AudioKept {
         level: keeping.level,
         max_bytes: keeping.max_bytes,

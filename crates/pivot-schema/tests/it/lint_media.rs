@@ -98,3 +98,94 @@ fn a_stream_states_no_field_the_document_does_not_model() {
     assert_fires("schema/parse", with(|s| s["src"] = json!("192.0.2.1:4000")));
     assert_fires("schema/parse", |d| d["media"] = json!({ "profiles": {} }));
 }
+
+/// An authored stream from step `step`, played as `play` states, on a
+/// document whose leg B holds the sockets `moved` and `stray`.
+fn authored(step: &'static str, play: Value) -> impl FnOnce(&mut Value) {
+    move |document: &mut Value| {
+        let mut one = stream();
+        one.as_object_mut().unwrap().remove("observed");
+        let mut two = one.clone();
+        two["start"]["step"] = json!(step);
+        two["play"] = play;
+        document["media"] = json!({
+            "streams": [one, two],
+            "legs": [
+                { "leg": "A", "clean_numbering": true, "sockets": [{ "name": "new" }] },
+                { "leg": "B", "sockets": [{ "name": "moved" }, { "name": "stray", "stranger": true }] }
+            ]
+        });
+    }
+}
+
+#[test]
+fn an_authored_stream_plays_from_a_declared_socket_in_an_earlier_numbering() {
+    let play = json!({
+        "socket": "moved", "beside": true, "marker": false,
+        "continues": { "timestamp_leap_us": -60_000_000, "sequence_leap": 100 },
+        "expect": { "heard": "nothing", "on": "new" }
+    });
+    for rule in ["schema/parse", "media/socket-unknown", "media/continues-nothing"] {
+        assert_clean(rule, authored("s2", play.clone()));
+    }
+    assert_clean("media/start-step-other-leg", authored("s1", json!({})));
+    assert_fires("media/socket-unknown", authored("s2", json!({ "socket": "new" })));
+    let own = json!({ "expect": { "heard": "all", "on": "moved" } });
+    assert_fires("media/socket-unknown", authored("s2", own));
+    let legs_own = json!({ "expect": { "heard": "all", "on": "own" } });
+    assert_clean("media/socket-unknown", authored("s2", legs_own));
+    assert_fires("media/continues-nothing", |d| {
+        authored("s2", json!({ "continues": {} }))(d);
+        d["media"]["streams"][1]["ssrc"] = json!(8);
+    });
+}
+
+#[test]
+fn a_legs_media_is_stated_once_with_each_socket_named_once() {
+    assert_fires("media/leg-twice", |d| {
+        authored("s2", json!({}))(d);
+        d["media"]["legs"][1]["leg"] = json!("A");
+    });
+    assert_fires("media/socket-twice", |d| {
+        authored("s2", json!({}))(d);
+        d["media"]["legs"][1]["sockets"][1]["name"] = json!("moved");
+    });
+    assert_fires("media/socket-twice", |d| {
+        authored("s2", json!({}))(d);
+        d["media"]["legs"][1]["sockets"][1]["name"] = json!("own");
+    });
+}
+
+#[test]
+fn a_description_states_a_socket_of_its_leg_and_no_strangers() {
+    let stating = |socket: &'static str| {
+        move |d: &mut Value| {
+            authored("s2", json!({}))(d);
+            let steps = d["flow"].as_array_mut().unwrap();
+            let sent = steps.iter_mut().find(|s| s["op"] == "send").unwrap();
+            sent["msg"]["body"] = json!({ "ref": "resources/b.sdp", "socket": socket });
+        }
+    };
+    assert_clean("media/socket-unknown", stating("new"));
+    assert_fires("media/socket-unknown", stating("moved"));
+    assert_fires("media/stranger-stated", |d| {
+        stating("new")(d);
+        d["media"]["legs"][0]["sockets"][0]["stranger"] = json!(true);
+    });
+}
+
+#[test]
+fn a_captured_case_states_no_play_and_no_digit() {
+    let captured = |edit: fn(&mut Value)| {
+        move |d: &mut Value| {
+            with(edit)(d);
+            d["case"]["origin"] = json!("capture");
+        }
+    };
+    assert_clean("media/authored-only", captured(|_| {}));
+    assert_fires("media/authored-only", captured(|s| s["play"] = json!({})));
+    assert_fires(
+        "media/authored-only",
+        captured(|s| s["telephone_events"] = json!([{ "at_us": 0, "packets": 8, "digit": 5 }])),
+    );
+}

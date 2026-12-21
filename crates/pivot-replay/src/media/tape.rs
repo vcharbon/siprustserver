@@ -19,7 +19,8 @@
 //! outside what this holds, and a payload type changed alone has the
 //! player's own octets decoded with the other law. Pure.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
 
 use media_harness::player::Codec;
 use rtp_trace::{MediaRecord, MediaTrace, PayloadHash};
@@ -93,13 +94,15 @@ impl Taped<'_> {
             sent.entry(n).or_insert((at, len, record.seen.hash));
         }
         let mut faithful: BTreeMap<Numbered, bool> = BTreeMap::new();
-        for record in trace.records().iter().filter(|record| record.to == listener.local) {
+        let hearing: BTreeSet<SocketAddr> =
+            listener.hears_at(None).into_iter().map(|(_, at)| at).collect();
+        for record in trace.records().iter().filter(|record| hearing.contains(&record.to)) {
             let Some(n) = numbered(record) else { continue };
             let Some((_, _, sent_hash)) = sent.get(&n) else { continue };
             let same = *sent_hash == record.seen.hash;
             faithful.entry(n).and_modify(|all| *all = *all && same).or_insert(same);
         }
-        for packet in &listener.tape.packets {
+        for packet in &listener.tape_on(None).packets {
             let n = (packet.ssrc.get(), packet.seq.get(), packet.timestamp.get());
             let Some(&(at, len, _)) = sent.get(&n) else { continue };
             if faithful.get(&n) != Some(&true) {

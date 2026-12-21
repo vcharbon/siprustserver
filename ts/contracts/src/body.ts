@@ -89,7 +89,9 @@ export const ResourceBody = Schema.Struct({
   rewrite: Schema.optionalKey(Schema.Array(Schema.String)),
   mode: Schema.optionalKey(BodyMode),
   "content-type": Schema.optionalKey(Schema.String),
-  compare: Schema.optionalKey(BodyCompare)
+  compare: Schema.optionalKey(BodyCompare),
+  /** The socket of the sending leg (§12.2) the rewritten address and port name; absent, the leg's own. */
+  socket: Schema.optionalKey(Schema.String)
 })
 export interface ResourceBody extends Schema.Schema.Type<typeof ResourceBody> {}
 

@@ -21,6 +21,7 @@ use crate::deviation::Deviation;
 use crate::flow::FlowNode;
 use crate::identity::Identity;
 use crate::media::CaseMedia;
+use crate::path::CasePath;
 use crate::placement::{Actor, Endpoint, Leg};
 use crate::postcondition::Postconditions;
 use crate::violation::RfcViolation;
@@ -70,6 +71,10 @@ pub struct PivotV3 {
     /// Omitted where none was seen; nothing reads it yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<CaseMedia>,
+    /// What an authored case puts between its parties' media and the system
+    /// (§12.3); a leg on none of them meets the system directly.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<CasePath>,
     /// Budgets stated once.
     pub timing: Timing,
 }

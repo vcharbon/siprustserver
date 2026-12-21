@@ -1,5 +1,9 @@
 use super::*;
 
+use crate::media::sockets::Begun;
+
+use std::time::Duration;
+
 use media_harness::player::{Codec, HeardEvent};
 use rtp_trace::{Fate, Seen};
 use rtp_wire::{PayloadType, RtpHeader, Seq, Ssrc, Timestamp};
@@ -81,6 +85,9 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
         plays,
         unplayed: Vec::new(),
         reference: Default::default(),
+        sockets: Vec::new(),
+        clean_numbering: false,
+        path: Default::default(),
     };
     let stated = |rtp: &str| vec![Stated { rtp: addr(rtp), rtcp: None, at_ms: 0 }];
     vec![
@@ -100,6 +107,10 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             ended_ms: 10_000,
             tape: Default::default(),
             heard_events: Vec::new(),
+            further: Vec::new(),
+            begun: Default::default(),
+            shut: Vec::new(),
+            rebound: Vec::new(),
         },
         LegRun {
             plan: plan("B", Vec::new()),
@@ -110,6 +121,10 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
             ended_ms: bob_ended_ms,
             tape: Default::default(),
             heard_events: Vec::new(),
+            further: Vec::new(),
+            begun: Default::default(),
+            shut: Vec::new(),
+            rebound: Vec::new(),
         },
     ]
 }
@@ -391,7 +406,7 @@ pub(crate) fn with_an_event(lost: &[u16]) -> MediaTrace {
 pub(crate) fn runs_with_an_event() -> Vec<LegRun> {
     let mut runs = runs(10_000);
     runs[0].plan.plays[0].stream.telephone_events =
-        vec![pivot_schema::media::StreamEvent { at_us: 200_000, packets: 8 }];
+        vec![pivot_schema::media::StreamEvent { at_us: 200_000, packets: 8, digit: None }];
     runs
 }
 
@@ -401,7 +416,13 @@ fn an_event_sent_in_eight_packets_states_the_five_heard_and_the_digit_its_script
     let s = &figures.streams[0];
     assert_eq!(
         s.events,
-        [SentEvent { after_due_ms: 200, packets: 8, heard_packets: 5, digit: Some(1) }]
+        [SentEvent {
+            after_due_ms: 200,
+            packets: 8,
+            heard_packets: 5,
+            nth: Some(0),
+            digit: Some(1)
+        }]
     );
     assert_eq!(s.payload_types, [0, 101], "PCMU, then the event's");
     assert_eq!((s.sent, s.heard, s.lost_ms, s.longest_lost_ms), (20, 17, 60, 20));
@@ -415,7 +436,13 @@ fn an_event_s_packets_heard_are_those_sent_before_its_listener_s_media_ended() {
     let s = &figures.streams[0];
     assert_eq!(
         s.events,
-        [SentEvent { after_due_ms: 200, packets: 8, heard_packets: 4, digit: Some(1) }],
+        [SentEvent {
+            after_due_ms: 200,
+            packets: 8,
+            heard_packets: 4,
+            nth: Some(0),
+            digit: Some(1)
+        }],
         "sent at 200 to 340 ms, all relayed; Bob's media ended at 260 ms"
     );
     assert_eq!((s.counted, s.heard), (14, 14));
@@ -427,14 +454,22 @@ fn an_event_the_script_did_not_play_states_no_digit() {
     let s = &figures.streams[0];
     assert_eq!(
         s.events,
-        [SentEvent { after_due_ms: 200, packets: 8, heard_packets: 8, digit: None }]
+        [SentEvent { after_due_ms: 200, packets: 8, heard_packets: 8, nth: None, digit: None }]
     );
 }
 
 /// The event of code `event` that a listener heard from source `ssrc`, its
 /// end arrived where `ended`.
 pub(crate) fn heard_code(ssrc: u32, event: u8, ended: bool) -> HeardEvent {
-    HeardEvent { ssrc: rtp_wire::Ssrc::new(ssrc), event, volume: 10, duration: 800, ended }
+    HeardEvent {
+        ssrc: rtp_wire::Ssrc::new(ssrc),
+        event,
+        volume: 10,
+        at: Duration::ZERO,
+        start: Timestamp::new(0),
+        duration: 800,
+        ended,
+    }
 }
 
 /// `runs` with leg `leg`'s endpoint having heard `heard`, as the director
@@ -514,12 +549,11 @@ fn each_event_sent_answers_one_heard_the_others_heard_with_its_code_say_so() {
 }
 
 /// Alice's play of stream 0 on source 0xA, its event of digit 1 cut at
-/// 270 ms by her play of stream 1, whose player is recorded under 0xA, the
-/// source its restart had not yet replaced: 0xA's event ends with three
-/// finals, then 0xB sends 5 PCMU packets, an event of 8 packets and 2 more.
+/// 270 ms by her play of stream 1 on source 0xB: 0xA's event ends with
+/// three finals, then 0xB sends 5 PCMU packets, an event of 8 packets and 2 more.
 /// Bob hears every packet, and the event of each source.
 fn cut_mid_event() -> (MediaTrace, Vec<LegRun>) {
-    let event = |at_us| pivot_schema::media::StreamEvent { at_us, packets: 8 };
+    let event = |at_us| pivot_schema::media::StreamEvent { at_us, packets: 8, digit: None };
     let mut runs = runs(10_000);
     runs[0].plan.plays[0].stream.telephone_events = vec![event(200_000)];
     let mut second = runs[0].plan.plays[0].clone();
@@ -531,7 +565,7 @@ fn cut_mid_event() -> (MediaTrace, Vec<LegRun>) {
         due_ms: 270,
         waited_ms: 0,
         replaced: Some(0),
-        ssrc: Some(0xA),
+        ssrc: Some(0xB),
         withheld: 0,
     });
     hearing(&mut runs, 1, vec![heard_code(0xA, 1, true), heard_code(0xB, 1, true)]);
@@ -562,7 +596,13 @@ fn a_play_is_the_source_its_packets_carry_where_it_cut_the_play_before_mid_event
     assert_eq!((second.sent, second.heard), (15, 15), "0xB's packets are stream 1's");
     assert_eq!(
         second.events,
-        [SentEvent { after_due_ms: 170, packets: 8, heard_packets: 8, digit: Some(1) }]
+        [SentEvent {
+            after_due_ms: 170,
+            packets: 8,
+            heard_packets: 8,
+            nth: Some(0),
+            digit: Some(1)
+        }]
     );
     assert_eq!((figures.streams[0].sent, figures.streams[0].events.len()), (17, 1));
     assert_eq!(
@@ -681,4 +721,46 @@ fn a_stream_that_lost_nothing_and_sent_no_event_writes_neither_and_a_leg_hearing
     assert_eq!(stream["payload_types"], serde_json::json!([0]));
     let leg = serde_json::to_value(&figures.legs[1]).unwrap();
     assert!(leg.get("heard_events").is_none(), "{leg}");
+}
+
+/// Alice's talk as her own hold left it, the system closing the direction
+/// only once it was over: none of it is the system's.
+#[test]
+fn a_direction_the_system_closes_after_a_talk_cost_that_talk_nothing() {
+    let mut runs = runs(10_000);
+    let over_ms = runs[0].plan.plays[0].lasts_ms();
+    runs[0].shut = vec![(over_ms, None)];
+    assert_eq!(shut_ms(&runs[0], 0, 0), 0);
+    runs[0].shut = vec![(over_ms - 100, Some(over_ms + 600))];
+    assert_eq!(shut_ms(&runs[0], 0, 0), 100);
+}
+
+/// Alice's talk and the one that goes on in its numbering, started
+/// `late_ms` after the last frame ended, less than a packet time: each is
+/// its own packets, whichever schedule an instant is nearer to.
+#[test]
+fn a_talk_going_on_a_little_late_keeps_its_own_packets() {
+    for late_ms in [0, 2, 19] {
+        let mut runs = runs(10_000);
+        let mut second = runs[0].plan.plays[0].clone();
+        second.index = 1;
+        second.stream.play =
+            Some(serde_json::from_value(serde_json::json!({ "continues": {} })).unwrap());
+        runs[0].plan.plays.push(second);
+        let due_ms = 1000 + late_ms;
+        runs[0].starts.push(Start::Played {
+            index: 1,
+            due_ms,
+            waited_ms: 0,
+            replaced: None,
+            ssrc: Some(0xA),
+            withheld: 0,
+        });
+        let begun = |at_ms, seq| Begun { at_ms, seq, timestamp: 160 * u32::from(seq) };
+        runs[0].begun = [(0, begun(0, 0)), (1, begun(due_ms, 50))].into();
+        let all: Vec<u16> = (0..100).collect();
+        let figures = figures_of(&trace(&sent_and_relayed(100, &all)), &runs);
+        let sent: Vec<u64> = figures.streams.iter().map(|s| s.sent).collect();
+        assert_eq!(sent, [50, 50], "{late_ms} ms late");
+    }
 }

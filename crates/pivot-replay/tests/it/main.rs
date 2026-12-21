@@ -1,5 +1,7 @@
 mod audio_judged;
 mod correlated;
+mod media_silences;
+mod media_timeline;
 mod own_routing;
 mod plain_batch;
 mod plain_batch_inject;

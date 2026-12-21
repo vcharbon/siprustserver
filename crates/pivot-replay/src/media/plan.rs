@@ -8,9 +8,11 @@
 use std::collections::BTreeMap;
 
 use media_harness::player::Codec;
-use pivot_schema::media::MediaStream;
+use pivot_schema::media::{LegSocket, MediaStream};
 use pivot_schema::placement::Side;
 use pivot_schema::PivotV3;
+
+use super::path::LegPath;
 
 /// The packet time a stream plays at where its shape states none that
 /// reads, in milliseconds (RFC 3551 §4.5.14).
@@ -32,8 +34,12 @@ pub struct Played {
 impl Played {
     /// How long it lasts, in ms: its span and one packet time.
     pub fn lasts_ms(&self) -> u64 {
-        (self.stream.span_us / 1000).saturating_add(u64::from(self.ptime_ms))
+        lasts_ms(&self.stream, self.ptime_ms)
     }
+}
+
+fn lasts_ms(stream: &MediaStream, ptime_ms: u16) -> u64 {
+    (stream.span_us / 1000).saturating_add(u64::from(ptime_ms))
 }
 
 /// A stream of the leg's actor the endpoint does not play.
@@ -41,6 +47,8 @@ impl Played {
 pub struct Unplayed {
     /// Its index in the document's `media.streams`.
     pub index: usize,
+    /// How long it lasts, in ms, as [`Played::lasts_ms`] counts it.
+    pub lasts_ms: u64,
     pub why: String,
 }
 
@@ -60,9 +68,21 @@ pub struct LegPlan {
     pub plays: Vec<Played>,
     pub unplayed: Vec<Unplayed>,
     pub reference: Reference,
+    /// The sockets the leg's party holds beside its own.
+    pub sockets: Vec<LegSocket>,
+    /// Whether what the system sends the leg must never leap under one SSRC.
+    pub clean_numbering: bool,
+    /// The network between the leg's party and the system.
+    pub path: LegPath,
 }
 
 impl LegPlan {
+    /// How long its stream `index` lasts, in ms, played or not.
+    pub fn lasts_ms(&self, index: usize) -> Option<u64> {
+        let played = self.plays.iter().find(|p| p.index == index).map(Played::lasts_ms);
+        played.or_else(|| self.unplayed.iter().find(|u| u.index == index).map(|u| u.lasts_ms))
+    }
+
     /// The codec the leg's endpoint plays: its first played stream's, PCMU
     /// for an endpoint that only listens.
     pub fn codec(&self) -> Codec {
@@ -83,6 +103,17 @@ pub fn legs(document: &PivotV3) -> Vec<LegPlan> {
     let streams = document.media.as_ref().map(|m| m.streams.as_slice()).unwrap_or_default();
     let mut by_leg: BTreeMap<&str, LegPlan> =
         document.legs.iter().map(|leg| (leg.id.as_str(), empty(&leg.id))).collect();
+    for stated in document.media.iter().flat_map(|m| &m.legs) {
+        if let Some(plan) = by_leg.get_mut(stated.leg.as_str()) {
+            plan.sockets = stated.sockets.clone();
+            plan.clean_numbering = stated.clean_numbering;
+        }
+    }
+    for (path, leg) in document.paths.iter().flat_map(|p| p.legs.iter().map(move |leg| (p, leg))) {
+        if let Some(plan) = by_leg.get_mut(leg.as_str()) {
+            plan.path = LegPath::of(path, leg);
+        }
+    }
     for (index, stream) in streams.iter().enumerate() {
         let Some(plan) = by_leg.get_mut(stream.leg.as_str()) else { continue };
         match stream.sender {
@@ -94,7 +125,10 @@ pub fn legs(document: &PivotV3) -> Vec<LegPlan> {
                 Ok((codec, ptime_ms)) => {
                     plan.plays.push(Played { index, stream: stream.clone(), codec, ptime_ms })
                 }
-                Err(why) => plan.unplayed.push(Unplayed { index, why }),
+                Err(why) => {
+                    let lasts_ms = lasts_ms(stream, ptime_ms(stream));
+                    plan.unplayed.push(Unplayed { index, lasts_ms, why });
+                }
             },
         }
     }
@@ -107,6 +141,9 @@ fn empty(leg: &str) -> LegPlan {
         plays: Vec::new(),
         unplayed: Vec::new(),
         reference: Reference::default(),
+        sockets: Vec::new(),
+        clean_numbering: false,
+        path: LegPath::default(),
     }
 }
 
@@ -152,6 +189,7 @@ fn one_format(mut plan: LegPlan) -> LegPlan {
     for played in apart {
         plan.unplayed.push(Unplayed {
             index: played.index,
+            lasts_ms: played.lasts_ms(),
             why: format!(
                 "the leg's endpoint plays its first stream's payload type {} at {} ms, and this \
                  one is payload type {} at {} ms",

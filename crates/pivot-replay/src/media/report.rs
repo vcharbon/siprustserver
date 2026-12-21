@@ -11,7 +11,8 @@
 //! - A cut at the start or a loss after it past the listener quality's
 //!   failing threshold fails the cell (a `media-lost` failure, on the
 //!   `media` line); a degradation is shown and fails nothing, and so is a
-//!   stream no leg of its call has an endpoint to hear.
+//!   stream no leg of its call has an endpoint to hear. What an authored
+//!   case expects beyond it (`expected`) fails the same line.
 //! - The figures are the lane's model's: the packet model's
 //!   ([`super::figures`]), or the audio model's over them
 //!   (`media::audio`). A stream the audio model could not verify fails
@@ -29,9 +30,12 @@ use scenario_harness::ListenerQuality;
 use serde::{Deserialize, Serialize};
 
 use super::audio::{self, Heard};
+use super::digits;
 use super::director::LegRun;
+use super::expected;
 use super::figures::{figures, peers, Band, Figures, StreamFigures};
 use super::keep::AudioKept;
+use super::leaps;
 use super::said;
 use super::summary::{summary, MediaSummary};
 use super::voice::Voice;
@@ -136,7 +140,7 @@ pub fn judge(
     let quality = ListenerQuality::DEFAULT;
     let peers = peers(document);
     let by_packets = figures(trace, runs, &peers, quality);
-    let (figures, playout_depth_ms) = match judging.by {
+    let (mut figures, playout_depth_ms) = match judging.by {
         JudgedBy::Packets => (by_packets, None),
         JudgedBy::Audio => {
             let heard = Heard { trace, runs, document, depth: judging.playout_depth };
@@ -144,12 +148,13 @@ pub fn judge(
             (audio::judged(by_packets, heard, &peers, quality), Some(depth_ms))
         }
     };
+    figures.streams = figures.streams.into_iter().map(expected::banded).collect();
+    let formats = negotiated.as_ref().map_or_else(Formats::rfc3551, |(_, formats)| formats.clone());
     let report = rules(trace, runs, negotiated, document);
     let locals: Vec<SocketAddr> = runs
         .iter()
-        .flat_map(|run| {
-            [run.local, SocketAddr::new(run.local.ip(), run.local.port().saturating_add(1))]
-        })
+        .flat_map(LegRun::bound_at)
+        .flat_map(|at| [at, SocketAddr::new(at.ip(), at.port().saturating_add(1))])
         .collect();
     let lost = figures.streams.iter().flat_map(|stream| failures_of(stream, quality));
     let unaccounted = figures.unaccounted.iter().map(|u| Finding::MediaUnaccounted {
@@ -157,7 +162,16 @@ pub fn judge(
         from_leg: u.leg.clone(),
         outcomes: u.outcomes,
     });
-    let failures = lost.chain(unaccounted).collect();
+    let against = figures.streams.iter().filter_map(|s| expected::heard_against(s, quality));
+    let failures = lost
+        .chain(unaccounted)
+        .chain(against)
+        .chain(expected::diverted(trace, runs, quality))
+        .chain(expected::unplayed(&figures, runs, &peers, document, quality))
+        .chain(expected::silent(&figures, runs, &peers, document, quality))
+        .chain(leaps::leapt(trace, runs, &formats, quality))
+        .chain(digits::misheard(&figures, runs, &peers, document))
+        .collect();
     let media = MediaReport {
         mode,
         judged_by: judging.by,
@@ -188,7 +202,7 @@ pub fn judge(
 /// and none where its model could not verify it.
 fn failures_of(stream: &StreamFigures, quality: ListenerQuality) -> Vec<Finding> {
     let fails_past_ms = u64::try_from(quality.fails_past.as_millis()).unwrap_or(u64::MAX);
-    [(true, stream.start_ms(), stream.cut), (false, stream.lost_ms, stream.lost)]
+    [(true, stream.start_ms(), stream.cut), (false, stream.missed_ms(), stream.lost)]
         .into_iter()
         .filter(|_| stream.listened && stream.unverified.is_none())
         .filter(|(_, _, band)| *band == Band::Failing)
@@ -345,10 +359,20 @@ fn informative(name: &str, message: String) -> Line {
     Line { informative: true, ..line(name, Answer::Pass, message) }
 }
 
-/// Whether `failure` is the cell's media's: a stream lost, or a stream
-/// with no outcome or several.
+/// Whether `failure` is the cell's media's: a stream lost, one with no
+/// outcome or several, or what an authored case expects and did not get.
 pub fn is_media(failure: &Finding) -> bool {
-    matches!(failure, Finding::MediaLost { .. } | Finding::MediaUnaccounted { .. })
+    matches!(
+        failure,
+        Finding::MediaLost { .. }
+            | Finding::MediaUnaccounted { .. }
+            | Finding::MediaHeard { .. }
+            | Finding::MediaDiverted { .. }
+            | Finding::MediaLeapt { .. }
+            | Finding::MediaEventLost { .. }
+            | Finding::MediaEventExtra { .. }
+            | Finding::MediaSilent { .. }
+    )
 }
 
 /// The `media` line: failing where the verdict holds a media failure
