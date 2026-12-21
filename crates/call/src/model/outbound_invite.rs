@@ -25,6 +25,11 @@ pub struct OutboundInvite {
     /// has none, and for a final this stack gave itself.
     #[serde(default)]
     pub final_at_ms: Option<i64>,
+    /// The status of the last provisional response (101–199) the INVITE
+    /// received before its final: how far the call it attempts got (RFC 3261
+    /// §8.1.3.2). `None` while it received none.
+    #[serde(default)]
+    pub last_provisional: Option<u16>,
     /// This stack sent a CANCEL of the INVITE (§9.1).
     pub cancel_sent: bool,
     /// That CANCEL as it left, byte for byte, so a node serving the call from
@@ -41,17 +46,27 @@ pub struct OutboundInvite {
 }
 
 impl OutboundInvite {
-    /// The INVITE `our_tag` names, sent at `sent_at_ms`, with no final and no
-    /// CANCEL yet.
+    /// The INVITE `our_tag` names, sent at `sent_at_ms`, with no response and
+    /// no CANCEL yet.
     pub fn new(our_tag: impl Into<String>, sent_at_ms: i64) -> Self {
         OutboundInvite {
             our_tag: our_tag.into(),
             sent_at_ms,
             final_received: None,
             final_at_ms: None,
+            last_provisional: None,
             cancel_sent: false,
             cancel_image: None,
             hop_dead: false,
+        }
+    }
+
+    /// Record the provisional `status` the INVITE received as its last, while
+    /// it has no final; a `100`, hop-by-hop (§21.1.1), tells nothing of the
+    /// call and is not recorded.
+    pub fn record_provisional(&mut self, status: u16) {
+        if self.final_received.is_none() && (101..=199).contains(&status) {
+            self.last_provisional = Some(status);
         }
     }
 

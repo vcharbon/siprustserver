@@ -161,6 +161,17 @@ pub fn mark_rang(call: &mut Call, leg_id: &str) {
     }
 }
 
+/// Record the provisional `status` that answered, on `leg_id`, the INVITE of
+/// CSeq `cseq` this stack sent, when it is the INVITE that dialled the leg
+/// ([`OutboundInvite::record_provisional`](crate::model::OutboundInvite::record_provisional)).
+pub fn record_dialled_provisional(call: &mut Call, leg_id: &str, cseq: i64, status: u16) {
+    let dialled =
+        call.b_legs.iter_mut().find(|l| l.leg_id == leg_id && l.dialled_cseq() == Some(cseq));
+    if let Some(invite) = dialled.and_then(|l| l.outbound_invite_mut()) {
+        invite.record_provisional(status);
+    }
+}
+
 /// Find a b-leg by legId.
 pub fn find_b_leg<'a>(call: &'a Call, leg_id: &str) -> Option<&'a Leg> {
     call.b_legs.iter().find(|l| l.leg_id == leg_id)

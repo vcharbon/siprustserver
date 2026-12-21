@@ -13,7 +13,9 @@ use crate::rules::ActionExecutor;
 /// Record what `resp` from `leg` says before the rules run. `screened`: the
 /// engine dropped it as a reliable provisional's repeat or one out of `RSeq`
 /// order, or took it as a sibling fork's past the answer and PRACKed it;
-/// either records nothing here, neither the ring nor its deadline. A 180–189
+/// either records nothing here, neither the ring nor its deadline. A
+/// provisional to the INVITE that dialled the leg is its last
+/// (`record_dialled_provisional`). A 180–189
 /// marks the callee rang; the first arms the leg's ring deadline
 /// (`ring_deadline`). A non-2xx INVITE final ends the transaction it answers (RFC 3261 §17.1.1.3,
 /// hop-ACKed below the TU), so the record stops naming that round as in
@@ -37,6 +39,10 @@ pub(super) fn record(
         return;
     }
     crate::anchor::callee_responded(call, fx, leg, resp);
+    if resp.status() < 200 {
+        let cseq = i64::from(resp.cseq().seq());
+        call::helpers::record_dialled_provisional(call, leg, cseq, resp.status());
+    }
     if (180..=189).contains(&resp.status()) {
         let cseq = i64::from(resp.cseq().seq());
         crate::ring_deadline::arm_at_first_18x(exec.config, call, fx, leg, cseq, exec.now_ms);
