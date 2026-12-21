@@ -17,6 +17,7 @@ mod ack_of_a_stateless_final;
 mod admit_owes_release;
 mod advertisement_policy;
 mod after_slow_decision;
+mod allow_events_withheld;
 mod announcement;
 mod answer_across_a_lost_copy;
 mod answer_new_dialog_relays_the_final;
