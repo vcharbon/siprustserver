@@ -81,14 +81,14 @@ pub const REPL_OUTBOX_RELEASED: Family = Family::counter(
 
 /// The upper bounds (seconds) of the `b2bua_repl_round_trip_seconds`
 /// buckets, ascending: 1 ms to twice the longest valid sync cap (under
-/// 200 ms), with 90 % of the default cap and the default cap itself.
+/// 200 ms), with half, 90 % and the whole of the default cap.
 pub const REPL_ROUND_TRIP_BUCKETS: [f64; 14] =
     [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.09, 0.1, 0.125, 0.15, 0.2, 0.3, 0.4];
 
 pub const REPL_ROUND_TRIP: Family = Family::histogram(
     "b2bua_repl_round_trip_seconds",
     Labels::Product(&[super::worker::PEER]),
-    "under the applied sync level, how long each outbox entry queued before its write was applied waited for its backup (peer) to report applying that write, from the entry's enqueue right after the write is logged: the span the sync cap bounds, counted in the node's running time as the cap is, never past the cap (ADR-0055 §3). An entry the cap released observes the cap; one whose write was applied before it was queued, or that leaves for another reason (backup_lost, call_released, a release racing the report), observes nothing, and under the off level nothing is observed. A later write of the call carries the wait on to that write. Alert when the p99 passes 90 % of the sync cap",
+    "under the applied sync level, how long each outbox entry queued before its write was applied waited for its backup (peer) to report applying that write, from the entry's enqueue right after the write is logged: the span the sync cap bounds, counted in the node's running time as the cap is, never past the cap (ADR-0055 §3). An entry the cap released observes the cap; one whose write was applied before it was queued, or that leaves for another reason (backup_lost, call_released, a release racing the report), observes nothing, and under the off level nothing is observed. A later write of the call carries the wait on to that write. Alert when the p99 passes half the sync cap",
 )
 .semi_open();
 

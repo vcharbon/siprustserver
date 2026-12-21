@@ -33,9 +33,10 @@ Preconditions:
 
 - the sync level is `applied`;
 - the call has had a backup since its start;
-- every replication round trip, the backup's apply included, completes within 90 % of the sync
-  cap (90 ms at the 100 ms default). Past it, the pod or the link is sick: that is outside the
-  promise, and nothing between 90 % and the cap is managed or tested;
+- every replication round trip, the backup's apply included, completes within half the sync cap
+  (50 ms at the 100 ms default). The design holds up to the cap; half is the margin the promise
+  asks of the operator. A round trip past half is outside the promise, one past the cap a sick
+  pod or link;
 - each worker has guaranteed CPU (the Kubernetes Guaranteed QoS class);
 - one worker is lost at a time, by a kill, a crash or a restart. A freeze then a thaw is not a
   loss;
@@ -184,7 +185,7 @@ sends it. For a new call, the 200 ms of the 100 Trying start when the worker sen
 to the decision backend, and not before (ADR-0070).
 
 If each round trip completes before these bounds, the backup knows what the parties saw. R1
-asks for a margin: each round trip within 90 % of the sync cap.
+asks for a margin: each round trip within half the sync cap.
 
 ## The three tiers
 
@@ -193,7 +194,7 @@ tier says which rule holds the call when one worker is lost.
 
 | Tier | Conditions | Rule |
 |---|---|---|
-| Guaranteed | R1's preconditions hold: sync level `applied`, a live backup since the start, each round trip within 90 % of the sync cap, and no message left at its 200 ms bound. | R1: the other owner continues the call, and the parties see what they would have seen with no loss, but for R1's exceptions. |
+| Guaranteed | R1's preconditions hold: sync level `applied`, a live backup since the start, each round trip within half the sync cap, and no message left at its 200 ms bound. | R1: the other owner continues the call, and the parties see what they would have seen with no loss, but for R1's exceptions. |
 | Degraded | Sync level `applied`, and one of the other conditions does not hold. | R2: the call continues, or the worker gives it a clean end, or its dialogs are left to the timers of the endpoints. Each deviation is a row of the window table. See [Degraded operation](#degraded-operation). |
 | Off | Sync level `off`. Effects do not wait for the backup. | R2, each time a worker is lost. |
 
@@ -294,7 +295,7 @@ stops immediately (ADR-0055 §6).
 | A survivor is above its admission ceilings after a takeover | It keeps the calls it took over. It refuses new calls until its count falls (R2). See [overload.md](overload.md). |
 
 The backup of a call is any peer. The selection does not know zones or racks. Do not put the
-workers of one pool on links that cannot complete the round trip within 90 % of the sync cap.
+workers of one pool on links that cannot complete the round trip within half the sync cap.
 
 **The two owners of a call do not change.** The proxy selects them when the call starts, and
 they stay the owners until the call ends. This is a design restriction:
@@ -364,7 +365,7 @@ backups serve too.
 ## What you must provide
 
 1. **Two workers or more.** Each call has one backup. A pool of one worker runs with no HA.
-2. **A fast link between all the workers.** The round trip must complete within 90 % of the
+2. **A fast link between all the workers.** The round trip must complete within half the
    sync cap (R1). Put the pool in one site. The link must also carry one record at the record cap in
    2 s: 8 MiB/s at the default cap of 16 MiB. On a slower link, a backup gives up on its
    replication stream each time the stream carries a record at the cap, then pulls it again.
@@ -415,7 +416,7 @@ relation and the effect of a higher or lower value.
 | Metric | Read it as |
 |---|---|
 | `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap: each one is a call outside R1's preconditions. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the entries of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): no SIP, limiter release or outside request of their turns left. |
-| `b2bua_repl_round_trip_seconds{peer}` | The replication round trip under `applied`, per backup: how long each held effect waited for its backup to apply the write, the span the sync cap bounds. An effect released at the cap counts as the cap. Alert when the p99 passes 90 % of the sync cap, 90 ms at the default: `histogram_quantile(0.99, sum by (instance, peer, le) (rate(b2bua_repl_round_trip_seconds_bucket[5m]))) > 0.09`. |
+| `b2bua_repl_round_trip_seconds{peer}` | The replication round trip under `applied`, per backup: how long each held effect waited for its backup to apply the write, the span the sync cap bounds. An effect released at the cap counts as the cap. Alert when the p99 passes half the sync cap, 50 ms at the default: `histogram_quantile(0.99, sum by (instance, peer, le) (rate(b2bua_repl_round_trip_seconds_bucket[5m]))) > 0.05`. |
 | `b2bua_repl_calls_unbacked` | Live calls with no backup. Zero in normal operation. |
 | `b2bua_repl_serving_flows{state}` | Replication streams: `live`, `stale`, `down`. Alert on `stale`. |
 | `b2bua_repl_backup_shed_total{bound}` | Copies that a backup refused at its ceiling: `calls` or `rss`. |
@@ -457,7 +458,7 @@ caused it and compares the total to a budget. Each budget names the rule it judg
 
 | Rule | What a cluster run judges |
 |---|---|
-| R1 | `worker-kill`: the calls up at the crash end whole (`established`); the only failed setups are the new calls of R6; a CDR is missing only for a call the dead worker was primary for and ended within the sink's in-flight span before the crash (exception 5), two CDRs of one `incarnation` count once, and a CDR's end may lead the caller's by the retransmission of exception 3. The window's tier is read at the crash: `b2bua_repl_outbox_released_total{reason="capped"}`, `b2bua_repl_calls_unbacked` and `b2bua_repl_backup_shed_total` over the longest call's life, and the p99 of `b2bua_repl_round_trip_seconds` against 90 % of the sync cap over the last minute. The label is a reading; a kill under a replication delay that puts the round trip just inside that bound must read Guaranteed. |
+| R1 | `worker-kill`: the calls up at the crash end whole (`established`); the only failed setups are the new calls of R6; a CDR is missing only for a call the dead worker was primary for and ended within the sink's in-flight span before the crash (exception 5), two CDRs of one `incarnation` count once, and a CDR's end may lead the caller's by the retransmission of exception 3. The window's tier is read at the crash: `b2bua_repl_outbox_released_total{reason="capped"}`, `b2bua_repl_calls_unbacked` and `b2bua_repl_backup_shed_total` over the longest call's life, and the p99 of `b2bua_repl_round_trip_seconds` against half the sync cap over the last minute. The label is a reading; a kill under a small replication delay that keeps the round trip well inside that bound must read Guaranteed (one failure at a time: a delay near the bound plus a kill is two). |
 | R2 | `dependency-fault`: a partition or a dependency lost, the calls up at the fault end whole. |
 | R3 | The end check: after the last window, the longest call life, the copy lifetime and the reap, every worker reads 0 on `b2bua_active_calls`, `b2bua_repl_meta_backup`, `b2bua_txn_active_transactions` and `b2bua_census_dialogs`, and every limiter on its held calls; a pod that reports nothing is a finding. |
 | R4 | The owner check: an impact in a crash window on a call whose cookie (`w_pri`, `w_bak`) names neither struck worker is a finding, and so is one whose INVITE the window's capture does not hold. |

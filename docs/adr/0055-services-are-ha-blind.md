@@ -119,7 +119,8 @@ and `B2buaConfig` carry no HA field.
   crate depends only on blind crates.
 - A word net refuses `takeover`, `reclaim`, `tombstone`, `materialise`, `stand-down` and
   `replica` in the blind crates, with no allowlist.
-- The guarantee is R1-R6 of `docs/guide/ha.md`; R1 needs round trips within 90 % of the cap.
+- The guarantee is R1-R6 of `docs/guide/ha.md`; R1 needs round trips within half the cap; the failover sweep
+  holds the design to 90 % of it.
 - A failover sweep cuts each shape at each turn point by each incident at both levels. A
   Guaranteed cell, and any cell losing no worker, equals the uncut run but for R1's exceptions
   (appendix §11). Any other deviation is a window table row.

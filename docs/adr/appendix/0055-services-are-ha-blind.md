@@ -784,8 +784,8 @@ the re-anchor deadband of each other.
     turn of a call it still held (the probe reports it, by node and call; a
     surviving node's loses nothing); the test
     tampered with no replication stream or replica, and delayed none past
-    90 % of the cap's round trip (R1's precondition); the incident is a kill,
-    or proxies that disagree on a live primary. The cell is perfect: no row
+    90 % of the cap's round trip (the design, past R1's half-cap margin);
+    the incident is a kill, or proxies that disagree on a live primary. The cell is perfect: no row
     of any kind opens, every party goal is met, the evidence rule (§4) ends no
     call, the CDR count is §5's, and each party's transcript and the CDR
     disposition equal the uncut run's (`sweep::uncut`) but for R1's closed
