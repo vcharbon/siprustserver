@@ -257,17 +257,15 @@ impl WorkerLoadObserver {
         }
     }
 
-    /// Take one token from the worker's bucket. `Err` carries the seconds
-    /// until a token, read from the same refill as the failed take: at least
-    /// 1, [`ZERO_RATE_WAIT_SEC`](load_shed::ZERO_RATE_WAIT_SEC) at a zero rate.
+    /// Take one token from the worker's bucket, `false` when it holds none.
     /// A worker no payload has arrived from has no bucket and is admitted.
     /// The strategy answers an empty bucket and counts it
     /// (`SelectError::RateCapExhausted`).
-    pub fn try_consume_for(&self, worker_id: &str, now_ms: i64) -> Result<(), u32> {
+    pub fn try_consume_for(&self, worker_id: &str, now_ms: i64) -> bool {
         let mut workers = locked(&self.workers, LOAD_OBSERVER);
         match workers.get_mut(worker_id) {
             Some(state) => state.bucket.try_take(at_ms(now_ms)),
-            None => Ok(()),
+            None => true,
         }
     }
 

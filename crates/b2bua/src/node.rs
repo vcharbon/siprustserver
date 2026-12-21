@@ -317,14 +317,8 @@ impl B2buaCore {
         let node = NodeScope::current();
 
         let parser: Arc<dyn SipParser + Send + Sync> = Arc::new(config.parser());
-        let refusals = refusals.unwrap_or_else(|| {
-            Refusals::new(
-                config.retry_after_base_sec,
-                config.retry_after_jitter_sec,
-                sip_txn::REFUSED_MEMO_MAX,
-                &id_gen,
-            )
-        });
+        let refusals =
+            refusals.unwrap_or_else(|| Refusals::new(sip_txn::REFUSED_MEMO_MAX, &id_gen));
         refusals.advertise(&config.minted_final_advertisement);
         let (verdict_bounds, path) = ReplicationSetup::bounds_of(replication.as_ref());
         let (txn_config, switch) =

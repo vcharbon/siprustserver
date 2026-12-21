@@ -1,6 +1,6 @@
-//! The `Retry-After` (seconds) a refusal carries: never below [`MIN_SEC`],
-//! and spread by a uniform jitter so a refused fleet does not retry in
-//! lockstep.
+//! The `Retry-After` (seconds) an in-dialog refusal carries: never below
+//! [`MIN_SEC`], and spread by a uniform jitter so refused senders do not
+//! retry in lockstep. A refused new call carries none.
 //!
 //! A value of `0` (RFC 3261 §20.33) asks for no wait, which a refusal must
 //! never invite. Randomness is the caller's: [`jittered`] takes a roll, so

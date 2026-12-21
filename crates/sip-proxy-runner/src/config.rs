@@ -82,8 +82,6 @@ pub struct ProxyConfig {
     /// The proxy answers a supervision OPTIONS itself (`PROXY_LOCAL_OPTIONS`
     /// `auto`), or relays every OPTIONS (`off`).
     pub local_options: bool,
-    /// The spread, seconds, added to a refusal's `Retry-After` base.
-    pub retry_after_jitter_sec: u32,
     pub branch_memo: MemoBounds,
     pub resolver: ResolverConfig,
     pub prewarm: Vec<ProxyAddr>,
@@ -172,7 +170,6 @@ impl ProxyConfig {
         let intake_shed_pct = env.int("PROXY_INTAKE_SHED_PCT", 50, 0, 100);
         let self_gate = self_gate(&mut env);
         let local_options = local_options(&mut env);
-        let retry_after_jitter_sec = env.int_u32("PROXY_RETRY_AFTER_JITTER_SEC", 5, 0, 3600);
         let branch_memo = branch_memo(&mut env);
         let resolver = resolver(&mut env);
         let prewarm = prewarm(&mut env);
@@ -255,7 +252,6 @@ impl ProxyConfig {
             intake_shed_pct,
             self_gate,
             local_options,
-            retry_after_jitter_sec,
             branch_memo,
             resolver,
             prewarm,

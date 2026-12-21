@@ -47,7 +47,7 @@ mod tests {
              CSeq: 1 INVITE\r\nMax-Forwards: 70\r\nContent-Length: 0\r\n\r\n",
         );
         let id_gen = IdGen::seeded(1);
-        let tag = |key: &[u8]| own_final_tagger(key, &id_gen).for_request(&invite).0;
+        let tag = |key: &[u8]| own_final_tagger(key, &id_gen).for_request(&invite);
         assert_eq!(tag(b"0123456789abcdef-one"), tag(b"0123456789abcdef-one"));
         assert_ne!(tag(b"0123456789abcdef-one"), tag(b"0123456789abcdef-two"));
         assert_eq!(tag(b"0123456789abcdef-golden"), "16bf91b42197364c");

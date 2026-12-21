@@ -59,7 +59,7 @@ impl ProxySelfGate for CountingGate {
         if self.admit {
             AdmitDecision::Admit
         } else {
-            AdmitDecision::Reject { reason: ShedReason::Cps, retry_after_sec: 1 }
+            AdmitDecision::Reject { reason: ShedReason::Cps }
         }
     }
     fn note_bypass(&self, kind: BypassKind) {

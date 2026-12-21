@@ -1,5 +1,5 @@
 //! The 503 a failed worker selection answers a new INVITE with, on the wire:
-//! a `Retry-After` of at least 1 s and no `Reason` (the failure is named in
+//! the bare 503, no `Retry-After` and no `Reason` (the failure is named in
 //! the reject counter only).
 
 use crate::common;
@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use common::{spawn_proxy, FailingSelect};
 use scenario_harness::Harness;
-use sip_message::header::RetryAfter;
 use sip_message::parser::custom::CustomParser;
 use sip_message::HeaderName;
 use sip_message::{SipMessage, SipParser};
@@ -53,14 +52,12 @@ Content-Length: 0\r\n\r\n",
     .into_bytes()
 }
 
-/// A rate-capped worker whose hint is 0 still yields `Retry-After: 1`: a value
-/// of 0 (RFC 3261 §20.33) asks for no wait, which a reject must never invite.
+/// Every candidate rate-capped: the new INVITE draws the bare 503.
 #[tokio::test]
-async fn a_rate_cap_hint_of_zero_goes_on_the_wire_as_one_second() {
-    let h = Harness::with_transit_delay("select-failure-503-zero", 0);
-    let strategy: Arc<dyn RoutingStrategy> = Arc::new(FailingSelect(|| {
-        SelectError::RateCapExhausted { worker_id: "w1".into(), retry_after_sec: 0 }
-    }));
+async fn a_rate_capped_selection_draws_the_bare_503() {
+    let h = Harness::with_transit_delay("select-failure-503-rate-capped", 0);
+    let strategy: Arc<dyn RoutingStrategy> =
+        Arc::new(FailingSelect(|| SelectError::RateCapExhausted { worker_id: "w1".into() }));
     let registry: Arc<dyn WorkerRegistry> = Arc::new(StaticWorkerRegistry::from_entries(vec![]));
     let proxy = spawn_proxy(&h, PROXY, strategy, registry).await;
     let (client, _) = h.bind_peer("alice", ALICE).await;
@@ -75,8 +72,7 @@ async fn a_rate_cap_hint_of_zero_goes_on_the_wire_as_one_second() {
     };
 
     assert_eq!(resp.status(), 503);
-    let retry_after = resp.header::<RetryAfter>().expect("503 carries Retry-After").expect("reads");
-    assert_eq!(retry_after.token(), "1", "a reject's Retry-After is floored at 1 s");
+    assert!(resp.raw(HeaderName::RetryAfter).next().is_none(), "503 carries no Retry-After");
     assert!(resp.raw(HeaderName::Reason).next().is_none(), "503 carries no Reason");
     assert_eq!(proxy.metrics.reject_count("worker_rate_capped"), 1);
 

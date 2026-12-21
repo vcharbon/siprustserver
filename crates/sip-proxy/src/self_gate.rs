@@ -30,11 +30,9 @@ use crate::poison::{locked, SELF_GATE};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdmitDecision {
     Admit,
-    /// Rejected for `reason`, which names the reject in counters and traces, with a
-    /// `Retry-After` hint the wire floors at 1 s.
+    /// Rejected for `reason`, which names the reject in counters and traces.
     Reject {
         reason: ShedReason,
-        retry_after_sec: u32,
     },
 }
 
@@ -317,10 +315,8 @@ impl EluCpsGate {
 impl ProxySelfGate for EluCpsGate {
     /// Try to admit one external new-dialog non-emergency INVITE. Order:
     /// 1. **Intake age** — `elu_ewma > elu_critical` → reject
-    ///    `proxy_overload_intake_age`, `Retry-After: 1` (the bucket is NOT
-    ///    touched).
-    /// 2. **CPS bucket** — `try_take`; on empty → reject `proxy_overload_cps`
-    ///    with the time-to-token of that same failed consume as `Retry-After`.
+    ///    `proxy_overload_intake_age` (the bucket is NOT touched).
+    /// 2. **CPS bucket** — `try_take`; on empty → reject `proxy_overload_cps`.
     /// 3. Otherwise **admit** (a token was consumed in step 2).
     fn try_admit_external(&self) -> AdmitDecision {
         let mut inner = locked(&self.inner, SELF_GATE);
@@ -329,18 +325,15 @@ impl ProxySelfGate for EluCpsGate {
             drop(inner);
             self.rejected_intake_age.fetch_add(1, Ordering::Relaxed);
             self.shed.record(ShedReason::IntakeAge.label(), "shed", 1);
-            return AdmitDecision::Reject {
-                reason: ShedReason::IntakeAge,
-                retry_after_sec: load_shed::retry_after::MIN_SEC,
-            };
+            return AdmitDecision::Reject { reason: ShedReason::IntakeAge };
         }
 
         let now = inner.now();
-        if let Err(retry) = inner.bucket.try_take(now) {
+        if !inner.bucket.try_take(now) {
             drop(inner);
             self.rejected_cps.fetch_add(1, Ordering::Relaxed);
             self.shed.record(ShedReason::Cps.label(), "shed", 1);
-            return AdmitDecision::Reject { reason: ShedReason::Cps, retry_after_sec: retry };
+            return AdmitDecision::Reject { reason: ShedReason::Cps };
         }
 
         drop(inner);

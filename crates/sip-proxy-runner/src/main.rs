@@ -16,7 +16,7 @@
 //!   - `EluCpsGate` self-gate: EWMA-smoothed intake pressure
 //!     (packet age at dequeue, recorded by every recv shard) + a per-class CPS
 //!     token bucket shed external new-dialog non-emergency INVITEs under
-//!     self-overload (a stateless 503 + `Retry-After`, the same for every copy). A 100 ms
+//!     self-overload (a stateless bare 503, the same for every copy). A 100 ms
 //!     `tokio::time::interval` task drives its load sampler. `PROXY_SELF_GATE=0`
 //!     reverts to the always-admit gate.
 //!   - Prometheus `/metrics` + `/healthz` + `/readyz` + `/fitz` (`probe-http`),
@@ -130,7 +130,6 @@
 //!                    above the deployment's whole new-call rate: when one
 //!                    proxy of an active pair is lost, the other admits all
 //!                    of it
-//!   PROXY_RETRY_AFTER_JITTER_SEC  spread added to a refusal's Retry-After
 //!                    base, seconds 0..3600; every copy of one request draws
 //!                    the same value                           (default 5)
 //!   PROXY_BRANCH_MEMO_MAX_BYTES / _MAX_ENTRIES  accounted bytes and entries of
@@ -285,8 +284,7 @@ async fn run() -> Result<i32, String> {
     ));
     let metrics_memo = cancel_lru.clone();
     let tagger = own_final_tagger(cfg.hmac_key.as_bytes(), &id_gen);
-    let jitter = cfg.retry_after_jitter_sec;
-    let refusals = Arc::new(Refusals::keyed(tagger.clone(), jitter, REFUSED_MEMO_MAX));
+    let refusals = Arc::new(Refusals::keyed(tagger.clone(), REFUSED_MEMO_MAX));
     let parse_refusals = Arc::new(sip_proxy::parse_refusals::ParseRefusals::keyed(tagger));
 
     let resolver_cfg = cfg.resolver;

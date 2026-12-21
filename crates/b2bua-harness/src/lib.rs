@@ -256,8 +256,8 @@ impl B2buaSutBuilder {
 
     /// Install the ingress brake ([`b2bua::ingress_brake`]) on the bind of
     /// each of the SUT's homes, as the production runner does; its counters feed
-    /// [`B2buaSut::new_calls`]. It refuses with the core's own refusals, under
-    /// the tuned `Retry-After`. The bind's queue holds 256 datagrams, so a
+    /// [`B2buaSut::new_calls`]. It refuses with the core's own refusals. The
+    /// bind's queue holds 256 datagrams, so a
     /// threshold of 0 % sheds every new non-emergency INVITE;
     /// [`B2buaSut::force_brake_depth`] sets the depth the brake reads.
     /// Default: none.

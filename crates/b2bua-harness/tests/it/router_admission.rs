@@ -164,8 +164,8 @@ async fn emergency_invite_bypasses_the_empty_bucket_and_establishes() {
 }
 
 /// A run of emergency calls past an exhausted bucket leaves no debt: the next
-/// non-emergency INVITE is refused with a Retry-After of one refill interval,
-/// and is admitted and established once that interval has passed. Paused clock,
+/// non-emergency INVITE is refused, and one is admitted and established once
+/// one refill interval has passed. Paused clock,
 /// rate 1/s: five emergency calls with a debt would hold new calls off for 5 s,
 /// and no token can refill while the calls run.
 #[tokio::test(start_paused = true)]
@@ -178,9 +178,6 @@ async fn non_emergency_admission_resumes_one_refill_after_an_emergency_run() {
         .tune(|c| {
             c.cps_bucket_size = 1;
             c.cps_bucket_rate = 1;
-            // Unjittered, so the 503 states the time-to-token itself.
-            c.retry_after_base_sec = 1;
-            c.retry_after_jitter_sec = 0;
         })
         .start(&h, "b2bua", "127.0.0.1:5087")
         .await;
@@ -206,9 +203,7 @@ async fn non_emergency_admission_resumes_one_refill_after_an_emergency_run() {
 
     // The bucket is empty, not in debt: one token away at 1/s.
     let mut shed = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
-    let resp = shed.expect(503).await;
-    let retry = resp.header::<RetryAfter>().expect("a Retry-After").expect("readable Retry-After");
-    assert_eq!(retry.token(), "1", "Retry-After is one refill interval");
+    shed.expect(503).await;
 
     h.advance(std::time::Duration::from_secs(1)).await;
 
@@ -278,49 +273,6 @@ async fn admitted_non_emergency_invite_advances_the_adm_counter() {
     bye.expect(200).await;
     settle_until(|| b2bua.cdr_records().len() == 1).await;
 
-    settle_until(|| b2bua.is_reaped()).await;
-    b2bua.assert_fully_reaped();
-    let _r = h.finish().await;
-}
-
-/// Every new INVITE an empty bucket refuses gets the new-call 503's jittered
-/// `Retry-After`, from a base no sooner than a token exists: INVITEs refused
-/// at one instant do not all ask to come back at once. A bucket that never
-/// refills is a minute from its next token; base 5 s, jitter 10 s.
-#[tokio::test(start_paused = true)]
-async fn invites_refused_by_an_empty_bucket_get_a_jittered_retry_after() {
-    let h = Harness::with_transit_delay("b2bua-router-admission-jittered-retry-after", 0)
-        .describe("an empty bucket's 503s spread their Retry-After past the time-to-token");
-    let alice = h.agent("alice", "127.0.0.1:5068").await;
-    let bob = h.agent("bob", "127.0.0.1:5078").await;
-    let b2bua = B2buaSut::route_all_to("127.0.0.1", 5078)
-        .tune(|c| {
-            c.cps_bucket_size = 1;
-            c.cps_bucket_rate = 0;
-            c.retry_after_base_sec = 5;
-            c.retry_after_jitter_sec = 10;
-        })
-        .start(&h, "b2bua", "127.0.0.1:5088")
-        .await;
-    b2bua.overload().spend_token();
-
-    let mut calls = Vec::new();
-    for _ in 0..8 {
-        calls.push(alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await);
-    }
-    let mut values = Vec::new();
-    for call in &mut calls {
-        let resp = call.expect(503).await;
-        let retry = resp.header::<RetryAfter>().expect("a Retry-After").expect("readable");
-        values.push(retry.token().parse::<u32>().expect("numeric Retry-After"));
-    }
-    assert!(
-        values.iter().all(|v| (60..=70).contains(v)),
-        "time-to-token 60 s, jitter 10 s: {values:?}"
-    );
-    assert!(values.iter().any(|v| *v != values[0]), "the refusals are spread: {values:?}");
-
-    settle_until(|| b2bua.new_calls().rejected(Refusal::BucketEmpty, Class::Normal) == 8).await;
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
     let _r = h.finish().await;

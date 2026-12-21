@@ -54,7 +54,7 @@ impl ParseRefusalCap {
 
     /// Take one token at `now`; whether there was one.
     pub fn try_take(&mut self, now: Duration) -> bool {
-        self.bucket.try_take(now).is_ok()
+        self.bucket.try_take(now)
     }
 }
 
@@ -74,7 +74,7 @@ pub fn refuse(
     if !take() {
         return ParseRefusal::Capped;
     }
-    let to_tag = tagger.for_partial(partial).0;
+    let to_tag = tagger.for_partial(partial);
     let source = sip_message::received::observed_source(source);
     let answered =
         generate_invalid_request(partial, error.answer, &error.reason, &agent(), &to_tag, &source);

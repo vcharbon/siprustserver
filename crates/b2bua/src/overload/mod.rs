@@ -18,8 +18,8 @@
 //! `sip_proxy::load_observer` parses exactly the `v=1` schema built here.
 //! The proxy's own self-gate is `sip_proxy::self_gate`.
 //!
-//! The token bucket, EWMA, sampler seam and `Retry-After` policy are the
-//! shared [`load_shed`] primitives.
+//! The token bucket, EWMA and sampler seam are the shared [`load_shed`]
+//! primitives.
 //!
 //! Clock contract: the token bucket refills on a `tokio::time::Instant`
 //! timeline, so a `start_paused` test drives it with `tokio::time::advance`;

@@ -2,10 +2,6 @@
 
 use std::time::Duration;
 
-/// The wait (seconds) a bucket with no refill rate reports: a finite hint for
-/// a misconfigured `rate == 0`, which would otherwise never hold a token again.
-pub const ZERO_RATE_WAIT_SEC: u32 = 60;
-
 /// A millisecond timestamp as a point on a bucket's timeline, for a caller
 /// whose clock reads epoch-ms. A timestamp before the epoch reads as the epoch.
 pub fn at_ms(now_ms: i64) -> Duration {
@@ -39,25 +35,21 @@ impl TokenBucket {
         Self { tokens: capacity, capacity, rate_per_sec, credited_to: now }
     }
 
-    /// Take one token. `Err` leaves the bucket untouched and carries the
-    /// seconds until a token, read from the same refill as the failed take, so
-    /// it is always ≥ 1 ([`ZERO_RATE_WAIT_SEC`] when the rate is zero).
-    pub fn try_take(&mut self, now: Duration) -> Result<(), u32> {
+    /// Take one token when a whole one is there; `false` leaves the bucket
+    /// untouched.
+    pub fn try_take(&mut self, now: Duration) -> bool {
         self.refill(now);
         if self.tokens >= 1.0 {
             self.tokens -= 1.0;
-            return Ok(());
+            return true;
         }
-        Err(self.wait_after_refill())
+        false
     }
 
-    /// Seconds until a token is there: `0` when one is there now.
-    pub fn wait_sec(&mut self, now: Duration) -> u32 {
+    /// Whether a whole token is there at `now`. Takes nothing.
+    pub fn holds_token(&mut self, now: Duration) -> bool {
         self.refill(now);
-        if self.tokens >= 1.0 {
-            return 0;
-        }
-        self.wait_after_refill()
+        self.tokens >= 1.0
     }
 
     /// The most tokens the bucket holds.
@@ -102,15 +94,6 @@ impl TokenBucket {
         self.tokens = self.capacity.min(self.tokens + elapsed.as_secs_f64() * self.rate_per_sec);
         self.credited_to = now;
     }
-
-    /// Seconds until the next whole token, for a refilled level below one.
-    fn wait_after_refill(&self) -> u32 {
-        if self.rate_per_sec <= 0.0 {
-            return ZERO_RATE_WAIT_SEC;
-        }
-        // `tokens < 1` here, so the quotient is positive and its ceiling ≥ 1.
-        ((1.0 - self.tokens) / self.rate_per_sec).ceil() as u32
-    }
 }
 
 #[cfg(test)]
@@ -132,84 +115,81 @@ mod tests {
     #[test]
     fn a_reading_before_the_epoch_credits_nothing() {
         let mut b = TokenBucket::full(1.0, 1.0, at_ms(-2000));
-        assert_eq!(b.try_take(at_ms(-2000)), Ok(()));
-        assert!(b.try_take(at_ms(-1000)).is_err(), "a second before the epoch reads as the epoch");
-        assert_eq!(b.try_take(at_ms(1000)), Ok(()));
+        assert!(b.try_take(at_ms(-2000)));
+        assert!(!b.try_take(at_ms(-1000)), "a second before the epoch reads as the epoch");
+        assert!(b.try_take(at_ms(1000)));
     }
 
     #[test]
     fn a_burst_is_absorbed_then_the_bucket_refuses() {
         let mut b = TokenBucket::full(10.0, 1.0, ms(0));
         for i in 0..10 {
-            assert_eq!(b.try_take(ms(0)), Ok(()), "burst token {i}");
+            assert!(b.try_take(ms(0)), "burst token {i}");
         }
-        assert_eq!(b.try_take(ms(0)), Err(1), "the 11th take in the same instant is refused");
+        assert!(!b.try_take(ms(0)), "the 11th take in the same instant is refused");
     }
 
     #[test]
     fn a_take_on_an_empty_bucket_leaves_it_at_zero() {
         let mut b = TokenBucket::full(1.0, 0.0, ms(0));
         assert_eq!(b.level(ms(0)), 1.0);
-        assert_eq!(b.try_take(ms(0)), Ok(()));
-        assert_eq!(b.try_take(ms(0)), Err(ZERO_RATE_WAIT_SEC));
+        assert!(b.try_take(ms(0)));
+        assert!(!b.try_take(ms(0)));
         assert_eq!(b.level(ms(0)), 0.0);
     }
 
     #[test]
     fn refill_paces_takes_at_the_rate() {
         let mut b = TokenBucket::full(1.0, 1.0, ms(0));
-        assert_eq!(b.try_take(ms(0)), Ok(()));
-        assert!(b.try_take(ms(999)).is_err(), "less than a second buys no token");
-        assert_eq!(b.try_take(ms(1000)), Ok(()), "one second buys exactly one token");
-        assert!(b.try_take(ms(1000)).is_err());
+        assert!(b.try_take(ms(0)));
+        assert!(!b.try_take(ms(999)), "less than a second buys no token");
+        assert!(b.try_take(ms(1000)), "one second buys exactly one token");
+        assert!(!b.try_take(ms(1000)));
     }
 
     #[test]
     fn refill_never_exceeds_the_capacity() {
         let mut b = TokenBucket::full(3.0, 10.0, ms(0));
         for _ in 0..3 {
-            assert_eq!(b.try_take(ms(0)), Ok(()));
+            assert!(b.try_take(ms(0)));
         }
         assert_eq!(b.level(ms(3_600_000)), 3.0, "an hour idle refills to the cap, not beyond");
     }
 
-    /// The hint comes from the refill that failed the take. Judged at 999 µs
-    /// (0.999 tokens at 1000/s), the take fails and hints 1 s; a hint read from
-    /// a later refill would read 0.
+    /// Only a whole token is taken: 0.999 of one at 999 µs and 1000/s is not.
     #[test]
-    fn a_failed_take_never_hints_retry_now() {
+    fn a_fraction_of_a_token_buys_nothing() {
         let mut b = TokenBucket::full(1.0, 1000.0, Duration::ZERO);
-        assert_eq!(b.try_take(Duration::ZERO), Ok(()));
-        assert_eq!(b.try_take(Duration::from_micros(999)), Err(1), "0.999 of a token is not one");
-        assert_eq!(b.try_take(Duration::from_micros(1001)), Ok(()), "the token accrued after");
+        assert!(b.try_take(Duration::ZERO));
+        assert!(!b.try_take(Duration::from_micros(999)), "0.999 of a token is not one");
+        assert!(b.try_take(Duration::from_micros(1001)), "the token accrued after");
     }
 
-    /// The hint rounds up to whole seconds.
+    /// Reading whether a token is there takes nothing.
     #[test]
-    fn the_wait_rounds_up_to_whole_seconds() {
+    fn holding_a_token_is_read_without_taking_it() {
         let mut b = TokenBucket::full(1.0, 0.25, ms(0));
-        assert_eq!(b.try_take(ms(0)), Ok(()));
-        assert_eq!(b.try_take(ms(0)), Err(4));
-        assert_eq!(b.wait_sec(ms(1000)), 3, "0.25 accrued, 0.75 left at 0.25/s");
-        assert_eq!(b.wait_sec(ms(3500)), 1, "0.875 accrued: half a second, rounded up");
-        assert_eq!(b.wait_sec(ms(4000)), 0, "a token is there");
+        assert!(b.holds_token(ms(0)));
+        assert!(b.try_take(ms(0)), "the read took nothing");
+        assert!(!b.holds_token(ms(3999)), "0.99975 accrued at 0.25/s");
+        assert!(b.holds_token(ms(4000)), "a token is there");
     }
 
     #[test]
     fn a_backwards_step_grants_no_tokens() {
         let mut b = TokenBucket::full(1.0, 1.0, ms(10_000));
-        assert_eq!(b.try_take(ms(10_000)), Ok(()));
-        assert!(b.try_take(ms(0)).is_err(), "time going backwards must not mint a token");
-        assert!(b.try_take(ms(0)).is_err());
+        assert!(b.try_take(ms(10_000)));
+        assert!(!b.try_take(ms(0)), "time going backwards must not mint a token");
+        assert!(!b.try_take(ms(0)));
     }
 
     #[test]
     fn a_step_back_and_forward_re_mints_nothing_already_credited() {
         let mut b = TokenBucket::full(1.0, 1.0, ms(0));
-        assert_eq!(b.try_take(ms(10_000)), Ok(()), "the starting token");
-        assert!(b.try_take(ms(0)).is_err(), "a step backwards refills nothing");
-        assert!(b.try_take(ms(10_000)).is_err(), "an instant already credited buys nothing");
-        assert_eq!(b.try_take(ms(11_000)), Ok(()), "a second of new time buys one");
+        assert!(b.try_take(ms(10_000)), "the starting token");
+        assert!(!b.try_take(ms(0)), "a step backwards refills nothing");
+        assert!(!b.try_take(ms(10_000)), "an instant already credited buys nothing");
+        assert!(b.try_take(ms(11_000)), "a second of new time buys one");
     }
 
     /// A projected read agrees with a refilled read and credits nothing: ten
@@ -217,13 +197,13 @@ mod tests {
     #[test]
     fn a_projected_read_credits_nothing() {
         let mut b = TokenBucket::full(1.0, 1.0, ms(0));
-        assert_eq!(b.try_take(ms(0)), Ok(()));
+        assert!(b.try_take(ms(0)));
         for step in 1..=10 {
             assert!(b.projected_level(ms(step * 100)) <= 1.0);
         }
         assert_eq!(b.projected_level(ms(500)), b.clone().level(ms(500)));
         assert_eq!(b.projected_level(ms(5000)), 1.0, "capped at the capacity");
-        assert_eq!(b.try_take(ms(1000)), Ok(()));
+        assert!(b.try_take(ms(1000)));
         assert_eq!(b.projected_level(ms(0)), 0.0, "an earlier instant reads the current level");
     }
 
@@ -232,7 +212,7 @@ mod tests {
     fn a_rate_change_credits_the_time_before_it_at_the_old_rate() {
         let mut b = TokenBucket::full(100.0, 10.0, ms(0));
         for _ in 0..100 {
-            assert_eq!(b.try_take(ms(0)), Ok(()));
+            assert!(b.try_take(ms(0)));
         }
         b.set_rate(100.0, 100.0, ms(500));
         assert_eq!(b.level(ms(500)), 5.0, "500 ms at 10/s, not at 100/s");
@@ -246,8 +226,8 @@ mod tests {
         b.set_rate(2.0, 2.0, ms(0));
         assert_eq!(b.capacity(), 2.0);
         assert_eq!(b.level(ms(0)), 2.0);
-        assert_eq!(b.try_take(ms(0)), Ok(()));
-        assert_eq!(b.try_take(ms(0)), Ok(()));
-        assert_eq!(b.try_take(ms(0)), Err(1));
+        assert!(b.try_take(ms(0)));
+        assert!(b.try_take(ms(0)));
+        assert!(!b.try_take(ms(0)));
     }
 }

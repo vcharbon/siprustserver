@@ -18,7 +18,7 @@ struct Closed;
 
 impl ProxySelfGate for Closed {
     fn try_admit_external(&self) -> AdmitDecision {
-        AdmitDecision::Reject { reason: ShedReason::Cps, retry_after_sec: 3 }
+        AdmitDecision::Reject { reason: ShedReason::Cps }
     }
 }
 
@@ -30,7 +30,7 @@ fn shared() -> SharedRouting {
         advertised: ProxyAddr::new("127.0.0.1", 5080),
         strategy: Arc::new(sip_proxy::ForwardAllStrategy::new(ProxyAddr::new("127.0.0.1", 5070))),
         registry: Arc::new(StaticWorkerRegistry::from_entries(vec![])),
-        refusals: Arc::new(Refusals::new(&id_gen, 5)),
+        refusals: Arc::new(Refusals::new(&id_gen)),
         parse_refusals: Arc::new(sip_proxy::parse_refusals::ParseRefusals::new(&id_gen)),
         id_gen,
         metrics: Arc::new(ProxyMetrics::new()),

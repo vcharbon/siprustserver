@@ -24,7 +24,7 @@ use sip_txn::TransactionLayer;
 
 use super::responses::build_unborn_503;
 use super::RouterCtx;
-use crate::admission::{class_of, first_refusal, Refusals, Refused, RouterReadings};
+use crate::admission::{class_of, first_refusal, Refusals, RouterReadings};
 use crate::capacity::{CapacityReading, Occupancy};
 use crate::dispatch::DispatchClass;
 use crate::new_calls::Refusal;
@@ -191,9 +191,9 @@ pub(super) async fn admit(
         return None;
     }
     match judge(ctx, call_ref, req, dispatch) {
-        Some(refused) => {
-            answer(&ctx.txn, &ctx.refusals, req, (src, home), refused).await;
-            ctx.metrics.new_calls().reject(refused.reason, class_of(req));
+        Some(reason) => {
+            answer(&ctx.txn, &ctx.refusals, req, (src, home)).await;
+            ctx.metrics.new_calls().reject(reason, class_of(req));
             None
         }
         None => Some(ctx.unborn.admit(call_ref, req.cseq().seq())),
@@ -207,7 +207,7 @@ fn judge(
     call_ref: &str,
     req: &SipRequest,
     dispatch: DispatchClass,
-) -> Option<Refused> {
+) -> Option<Refusal> {
     first_refusal(class_of(req), &Readings { ctx, call_ref, dispatch })
 }
 
@@ -229,8 +229,8 @@ impl RouterReadings for Readings<'_> {
     fn panic_elu(&self) -> (f64, f64) {
         self.ctx.overload.panic_elu()
     }
-    fn token_wait_sec(&self) -> u32 {
-        self.ctx.overload.token_wait_sec()
+    fn holds_token(&self) -> bool {
+        self.ctx.overload.holds_token()
     }
     fn event_queue_refusing(&self) -> bool {
         self.ctx.readiness.queue_gate().is_some_and(|gate| gate.read())
@@ -255,7 +255,7 @@ pub(super) fn queued(ctx: &RouterCtx) {
 }
 
 /// Answer the new INVITE `req` from `src` on the home at place `home`,
-/// refused for `refused`, through its server transaction
+/// refused by a rung, through its server transaction
 /// ([`reply_to`](super::reply_to::reply_to)). The caller counts it. A request
 /// whose lines no response can echo is left to its transaction's lifetime.
 pub(super) async fn answer(
@@ -263,9 +263,8 @@ pub(super) async fn answer(
     refusals: &Refusals,
     req: &SipRequest,
     arrival: (SocketAddr, u8),
-    refused: Refused,
 ) {
-    let Ok(resp) = refusals.answer(req, refused) else { return };
+    let Ok(resp) = refusals.answer(req) else { return };
     send(txn, resp, req, arrival).await;
 }
 
@@ -282,7 +281,7 @@ pub(super) async fn refuse_unborn(
     reason: Refusal,
 ) {
     ctx.metrics.new_calls().reject(reason, class_of(req));
-    let minted = ctx.stateless_tagger.for_request(req).0;
+    let minted = ctx.stateless_tagger.for_request(req);
     let advertised = &ctx.config.minted_final_advertisement;
     let Ok(resp) = build_unborn_503(req, minted, advertised) else { return };
     send(&ctx.txn, resp, req, arrival).await;

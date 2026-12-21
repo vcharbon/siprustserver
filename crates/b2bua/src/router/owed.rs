@@ -14,7 +14,7 @@ use super::admit;
 use super::reply_to::reply_to;
 use super::responses::{build_200, build_420, build_481, build_retry_later_500};
 use super::RouterCtx;
-use crate::admission::{class_of, Refusals, Refused};
+use crate::admission::{class_of, Refusals};
 use crate::dispatch::{Discard, Owed};
 use crate::metrics::B2buaMetrics;
 use crate::new_calls::Refusal;
@@ -82,16 +82,15 @@ impl<'a> OwedAnswer<'a> {
                     !(admitted && why == Discard::AtCap),
                     "an admitted new INVITE passed the shed rung"
                 );
-                let refused = Refused { reason: Refusal::DispatchDiscard, not_before_sec: 0 };
-                admit::answer(self.txn, self.refusals, req, arrival, refused).await;
+                admit::answer(self.txn, self.refusals, req, arrival).await;
                 if admitted {
-                    self.metrics.new_calls().reject(refused.reason, class_of(req));
+                    self.metrics.new_calls().reject(Refusal::DispatchDiscard, class_of(req));
                 } else {
                     self.metrics.new_calls().refuse_copy();
                 }
             }
             Owed::RetryLater => {
-                let resp = build_retry_later_500(req, None, self.jittered_retry_after());
+                let resp = build_retry_later_500(req, self.jittered_retry_after());
                 self.send(resp, req, arrival).await;
                 self.metrics.bump_invite_discard_answered(why);
             }
@@ -123,20 +122,10 @@ impl<'a> OwedAnswer<'a> {
         let _ = self.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
     }
 
-    /// A Retry-After, in seconds, jittered over the configured base.
-    pub(super) fn jittered_retry_after(&self) -> u32 {
-        self.retry_after_rolled(self.id_gen.new_sequence_number())
-    }
-
-    /// [`Self::jittered_retry_after`] rolled by a draw of the turn `ids`, for
-    /// a refusal a turn answers (ADR-0052 §3).
-    pub(super) fn jittered_retry_after_in(&self, ids: &mut sip_ids::TurnIds) -> u32 {
-        self.retry_after_rolled(ids.new_sequence_number())
-    }
-
-    /// The Retry-After the jitter's `roll` picks over the configured base.
-    fn retry_after_rolled(&self, roll: u32) -> u32 {
-        let roll = u64::from(roll);
+    /// The Retry-After of an in-dialog INVITE's 500, in seconds, jittered
+    /// over the configured base.
+    fn jittered_retry_after(&self) -> u32 {
+        let roll = u64::from(self.id_gen.new_sequence_number());
         load_shed::retry_after::jittered(
             self.retry_after_base_sec,
             self.retry_after_jitter_sec,

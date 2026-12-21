@@ -78,13 +78,12 @@ pub enum SelectError {
 
     /// Every candidate's per-worker AIMD token bucket ([`crate::load_observer`])
     /// is empty — the LB is rate-capping each of them to let it shed in-flight
-    /// load (ADR-0009 X6). `worker_id` is the rendezvous winner,
-    /// `retry_after_sec` the earliest refill among them. → 503 +
-    /// `Retry-After: retry_after_sec`. Only raised for non-emergency new-dialog
+    /// load (ADR-0009 X6). `worker_id` is the rendezvous winner. → the bare
+    /// 503. Only raised for non-emergency new-dialog
     /// requests (emergency + in-dialog bypass the bucket); never while an
     /// unknown/unobserved worker is a candidate (bootstrap is admit).
-    #[error("every candidate rate-capped (winner {worker_id}); retry after {retry_after_sec}s")]
-    RateCapExhausted { worker_id: String, retry_after_sec: u32 },
+    #[error("every candidate rate-capped (winner {worker_id})")]
+    RateCapExhausted { worker_id: String },
 }
 
 #[derive(Debug, Clone, Default)]

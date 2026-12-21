@@ -42,60 +42,44 @@ fn refusal_wire(resp: Result<SipResponse, GenerateError>) -> String {
     wire(resp.expect("a refusal"))
 }
 
-/// A tagged 503 echoing the request, with a floored `Retry-After` and no
-/// `Reason`.
+/// The bare tagged 503 echoing the request: no `Retry-After`, no `Reason`.
 #[test]
-fn a_refusal_is_a_tagged_503_with_retry_after_and_no_reason() {
-    let r = Refusals::new(&IdGen::seeded(1), 0);
-    let out = refusal_wire(r.refuse(&invite("z9hG4bK-a"), SRC, 0, 0));
+fn a_refusal_is_the_bare_tagged_503() {
+    let r = Refusals::new(&IdGen::seeded(1));
+    let out = refusal_wire(r.refuse(&invite("z9hG4bK-a"), SRC, 0));
     assert!(out.starts_with("SIP/2.0 503 Service Unavailable\r\n"), "{out}");
-    assert!(out.contains("Retry-After: 1\r\n"), "a hint of 0 goes out as 1: {out}");
+    assert!(!out.contains("Retry-After:"), "{out}");
     assert!(!out.contains("Reason:"), "{out}");
     let to = out.lines().find(|l| l.starts_with("To:")).expect("a To line");
     assert!(to.contains(&format!(";tag={}", r.to_tag(&invite("z9hG4bK-a")))), "{to}");
 }
 
-/// Every copy within 64·T1 draws the refusal's bytes, jitter included; a
-/// request never refused draws nothing.
+/// Every copy within 64·T1 draws the refusal's bytes; a request never
+/// refused draws nothing.
 #[test]
 fn every_copy_draws_the_same_refusal() {
-    let r = Refusals::new(&IdGen::seeded(1), 30);
+    let r = Refusals::new(&IdGen::seeded(1));
     assert!(r.repeat(&invite("z9hG4bK-a"), SRC, 0).is_none(), "nothing is remembered yet");
-    let first = refusal_wire(r.refuse(&invite("z9hG4bK-a"), SRC, 5, 0));
+    let first = refusal_wire(r.refuse(&invite("z9hG4bK-a"), SRC, 0));
     let copy = answered(r.repeat(&invite("z9hG4bK-a"), SRC, TIMER_B - 1)).expect("remembered");
     assert_eq!(first, wire(copy));
     assert!(r.repeat(&invite("z9hG4bK-b"), SRC, 0).is_none(), "another INVITE is no copy");
-    let other = refusal_wire(r.refuse(&invite("z9hG4bK-b"), SRC, 5, 0));
+    let other = refusal_wire(r.refuse(&invite("z9hG4bK-b"), SRC, 0));
     let tag = |w: &str| w.lines().find(|l| l.starts_with("To:")).map(str::to_owned);
     assert_ne!(tag(&first), tag(&other), "distinct INVITEs get distinct tags");
-}
-
-/// The jittered `Retry-After` lies in `[base, base + jitter]`.
-#[test]
-fn the_retry_after_is_spread_over_the_jitter() {
-    let r = Refusals::new(&IdGen::seeded(1), 4);
-    for i in 0..20 {
-        let out = refusal_wire(r.refuse(&invite(&format!("z9hG4bK-{i}")), SRC, 10, 0));
-        let secs: u32 = out
-            .lines()
-            .find_map(|l| l.strip_prefix("Retry-After: "))
-            .and_then(|v| v.parse().ok())
-            .expect("a Retry-After");
-        assert!((10..=14).contains(&secs), "{secs}");
-    }
 }
 
 /// A refusal is forgotten after 64·T1, and the oldest first past the
 /// capacity: a later copy is judged afresh.
 #[test]
 fn a_refusal_is_forgotten_after_64_t1_or_past_capacity() {
-    let r = Refusals::new(&IdGen::seeded(1), 0);
-    r.refuse(&invite("z9hG4bK-a"), SRC, 1, 0).expect("a refusal");
+    let r = Refusals::new(&IdGen::seeded(1));
+    r.refuse(&invite("z9hG4bK-a"), SRC, 0).expect("a refusal");
     assert!(r.repeat(&invite("z9hG4bK-a"), SRC, TIMER_B).is_none());
 
-    let small = Refusals::with_capacity(&IdGen::seeded(1), 0, 1);
+    let small = Refusals::with_capacity(&IdGen::seeded(1), 1);
     for i in 0..100 {
-        small.refuse(&invite(&format!("z9hG4bK-{i}")), SRC, 1, 0).expect("a refusal");
+        small.refuse(&invite(&format!("z9hG4bK-{i}")), SRC, 0).expect("a refusal");
     }
     let kept =
         (0..100).filter(|i| small.repeat(&invite(&format!("z9hG4bK-{i}")), SRC, 0).is_some());
@@ -107,8 +91,8 @@ fn a_refusal_is_forgotten_after_64_t1_or_past_capacity() {
 /// stripe's capacity forgets no 503.
 #[test]
 fn a_flood_of_preflight_rejects_keeps_every_refusal() {
-    let r = Refusals::with_capacity(&IdGen::seeded(1), 0, 1);
-    r.refuse(&invite("z9hG4bK-refused"), SRC, 1, 0).expect("a refusal");
+    let r = Refusals::with_capacity(&IdGen::seeded(1), 1);
+    r.refuse(&invite("z9hG4bK-refused"), SRC, 0).expect("a refusal");
     for i in 0..256 {
         let rejected = invite(&format!("z9hG4bK-hop-{i}"));
         assert!(r.preflight(&rejected, 0), "the first arrival of each is answered");
@@ -137,8 +121,8 @@ Content-Length: 0\r\n\r\n"
 /// INVITE's 503 (RFC 3261 §9.2); the CANCEL of any other INVITE draws none.
 #[test]
 fn the_cancel_of_a_refused_invite_draws_200_with_its_final_s_tag() {
-    let r = Refusals::new(&IdGen::seeded(1), 0);
-    let refused = refusal_wire(r.refuse(&invite("z9hG4bK-a"), SRC, 1, 0));
+    let r = Refusals::new(&IdGen::seeded(1));
+    let refused = refusal_wire(r.refuse(&invite("z9hG4bK-a"), SRC, 0));
     let ok = wire(answered(r.cancel(&cancel("z9hG4bK-a"), SRC, 0)).expect("a refused INVITE"));
     assert!(ok.starts_with("SIP/2.0 200 OK\r\n"), "{ok}");
     assert!(ok.contains("CSeq: 1 CANCEL\r\n"), "{ok}");
@@ -152,7 +136,7 @@ fn the_cancel_of_a_refused_invite_draws_200_with_its_final_s_tag() {
 /// every copy draws the same one, and its CANCEL a 200 with its tag.
 #[test]
 fn a_513_is_remembered_as_a_503_is() {
-    let r = Refusals::new(&IdGen::seeded(1), 0);
+    let r = Refusals::new(&IdGen::seeded(1));
     let first = refusal_wire(r.refuse_too_large(&invite("z9hG4bK-a"), SRC, 0));
     assert!(first.starts_with("SIP/2.0 513 Message Too Large\r\n"), "{first}");
     assert!(!first.contains("Retry-After"), "{first}");
@@ -167,8 +151,8 @@ fn a_513_is_remembered_as_a_503_is() {
 /// A CANCEL refused for want of a target is answered but never remembered.
 #[test]
 fn a_refused_cancel_is_never_remembered() {
-    let r = Refusals::new(&IdGen::seeded(1), 0);
-    r.refuse(&cancel("z9hG4bK-a"), SRC, 1, 0).expect("a refusal");
+    let r = Refusals::new(&IdGen::seeded(1));
+    r.refuse(&cancel("z9hG4bK-a"), SRC, 0).expect("a refusal");
     assert!(r.repeat(&cancel("z9hG4bK-a"), SRC, 0).is_none());
     assert!(r.cancel(&cancel("z9hG4bK-a"), SRC, 0).is_none());
 }
@@ -197,9 +181,9 @@ fn assert_stamped(resp: &SipResponse) {
 /// they answer on the topmost Via (RFC 3261 §18.2.1, RFC 3581 §4).
 #[test]
 fn a_repeated_503_and_a_cancels_200_are_stamped_with_their_source() {
-    let r = Refusals::new(&IdGen::seeded(1), 0);
+    let r = Refusals::new(&IdGen::seeded(1));
     let invite = || asking_rport(invite("z9hG4bK-a"));
-    r.refuse(&invite(), SRC, 1, 0).expect("a refusal");
+    r.refuse(&invite(), SRC, 0).expect("a refusal");
     let copy = answered(r.repeat(&invite(), MAPPED, 1)).expect("a copy is remembered");
     assert_stamped(&copy);
     let ok = answered(r.cancel(&asking_rport(cancel("z9hG4bK-a")), MAPPED, 1));
@@ -213,8 +197,8 @@ fn a_repeated_503_and_a_cancels_200_are_stamped_with_their_source() {
 /// judged afresh.
 #[test]
 fn a_copy_past_64_t1_of_the_first_draws_nothing_and_keeps_the_refusal() {
-    let r = Refusals::new(&IdGen::seeded(1), 0);
-    r.refuse(&invite("z9hG4bK-a"), SRC, 1, 0).expect("a refusal");
+    let r = Refusals::new(&IdGen::seeded(1));
+    r.refuse(&invite("z9hG4bK-a"), SRC, 0).expect("a refusal");
     assert!(answered(r.repeat(&invite("z9hG4bK-a"), SRC, TIMER_B - 1)).is_some(), "inside");
     let late = TIMER_B * 2 - 2;
     assert!(matches!(r.repeat(&invite("z9hG4bK-a"), SRC, late), Some(Repeat::Absorbed)));
@@ -244,7 +228,7 @@ CSeq: 2 {method}\r\n\
 /// 400 at 33 s, and the memo still recognises it (RFC 3261 §17.1.1.3).
 #[test]
 fn each_copy_of_a_parse_refused_in_dialog_invite_keeps_its_400_remembered() {
-    let r = Refusals::new(&IdGen::seeded(1), 0);
+    let r = Refusals::new(&IdGen::seeded(1));
     let bad = in_dialog_raw("INVITE", "z9hG4bK-bad", "Expires: soon\r\n");
     let error = CustomParser::new().parse(bad.as_bytes()).expect_err("Expires is refused");
     let partial = error.partial().expect("a partial request");

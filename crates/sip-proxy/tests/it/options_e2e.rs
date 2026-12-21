@@ -298,10 +298,10 @@ async fn the_stale_sweep_floors_a_silent_worker_and_never_a_refusing_one() {
     }
     assert!(floored > 0, "the silent worker is floored");
     let now = clock.now_ms();
-    assert!(observer.try_consume_for("silent", now).is_ok());
-    assert!(observer.try_consume_for("silent", now).is_err(), "floored to one call");
+    assert!(observer.try_consume_for("silent", now));
+    assert!(!observer.try_consume_for("silent", now), "floored to one call");
     for n in 0..10 {
-        assert!(observer.try_consume_for("refusing", now).is_ok(), "call {n}: never floored");
+        assert!(observer.try_consume_for("refusing", now), "call {n}: never floored");
     }
     task.abort();
     let _ = h.finish().await;

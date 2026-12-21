@@ -106,17 +106,14 @@ pub(super) fn build_bare_500(req: &SipRequest) -> Result<SipResponse, GenerateEr
     generate_response(req, 500, "Server Internal Error", &GenerateResponseOpts::default())
 }
 
-/// `500 Server Internal Error` to `req` with `Retry-After: retry_after_sec`,
-/// floored at 1 s: a request this node took but could not process now, which
-/// the UAC may retry (RFC 3261 §14.2 for a re-INVITE, §21.5.1). `to_tag` is
-/// the tag minted for a request whose To has none (§8.2.6.2).
+/// `500 Server Internal Error` to `req`, an in-dialog INVITE, with
+/// `Retry-After: retry_after_sec` floored at 1 s: a request this node took
+/// but could not process now, which the UAC may retry (RFC 3261 §14.2).
 pub(super) fn build_retry_later_500(
     req: &SipRequest,
-    to_tag: Option<String>,
     retry_after_sec: u32,
 ) -> Result<SipResponse, GenerateError> {
     let opts = GenerateResponseOpts {
-        to_tag,
         extra_headers: vec![hdr(
             "Retry-After",
             load_shed::retry_after::floored(retry_after_sec).to_string(),
@@ -229,7 +226,7 @@ pub(crate) fn build_options_health_response(
         status,
         reason,
         &GenerateResponseOpts {
-            to_tag: Some(tagger.for_request(req).0),
+            to_tag: Some(tagger.for_request(req)),
             extra_headers,
             ..Default::default()
         },
@@ -238,7 +235,8 @@ pub(crate) fn build_options_health_response(
 
 /// Build the fail-closed **500 Server Internal Error** for an initial INVITE
 /// no call is born for: one whose dialog-existence store lookup failed
-/// (ADR-0023), or whose snapshot does not rebuild it (ADR-0052 §11). Call-layer
+/// (ADR-0023), whose snapshot does not rebuild it (ADR-0052 §11), or on the
+/// identity of a call still live. Call-layer
 /// stateless like an admission refusal: sent through the INVITE server txn (`send_response` supersedes the cached 100, retransmits the final
 /// and absorbs the ACK) with **no** call/dialog/CDR/limiter state born. Fresh
 /// To-tag — this codebase enforces a tag on every non-100 final (RFC 3261

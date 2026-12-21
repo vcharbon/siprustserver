@@ -64,7 +64,7 @@ pub enum Refusal {
     /// or the cap reached) and answered it 503.
     DispatchDiscard,
     /// A call on the INVITE's Call-ID and From-tag, with another CSeq, is
-    /// still here: answered 500 with a Retry-After (RFC 3261 §14.2).
+    /// still here: answered the bare 500.
     IdentityInUse,
     /// An operator cordoned the worker: answered the bare 503 before any
     /// decision. Its call is born only to write its record.

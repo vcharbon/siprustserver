@@ -174,20 +174,14 @@ fn brake_over(refusals: Refusals) -> (OnBytes, IngressBrakeCounters) {
     (Box::new(move |raw, src, depth| hook(raw, src, QueueLoad::at_depth(depth))), counters)
 }
 
-/// The worker's refusals: `Retry-After` base 5, jitter `jitter_sec`.
-fn refusals_with_jitter(jitter_sec: u32) -> Refusals {
-    Refusals::new(5, jitter_sec, 64, &IdGen::seeded(1))
+/// The worker's refusals.
+fn refusals() -> Refusals {
+    Refusals::new(64, &IdGen::seeded(1))
 }
 
-/// Brake hook under test: threshold 2, jitter `jitter_sec`.
-fn brake_with_jitter(jitter_sec: u32) -> (OnBytes, IngressBrakeCounters) {
-    brake_over(refusals_with_jitter(jitter_sec))
-}
-
-/// Brake hook under test: threshold 2, jitter 0 (so `Retry-After` is
-/// exactly the base).
+/// Brake hook under test: threshold 2.
 fn brake() -> (OnBytes, IngressBrakeCounters) {
-    brake_with_jitter(0)
+    brake_over(refusals())
 }
 
 fn parsed(raw: &[u8]) -> sip_message::SipRequest {
@@ -224,10 +218,9 @@ fn new_non_emergency_invites_past_the_threshold_are_rejected() {
             PreIngressAction::Reply { datagram: resp, .. } => {
                 rejects += 1;
                 assert_eq!(status_line(&resp), b"SIP/2.0 503 Service Unavailable");
-                // jitter==0 → Retry-After is exactly the base (5).
                 assert!(
-                    find(&resp, b"Retry-After: 5\r\n").is_some(),
-                    "reject must carry the base Retry-After; got {:?}",
+                    find(&resp, b"Retry-After:").is_none(),
+                    "a new-call reject carries no Retry-After; got {:?}",
                     String::from_utf8_lossy(&resp)
                 );
                 assert!(
@@ -294,11 +287,10 @@ fn the_reject_carries_a_to_tag() {
 }
 
 /// The brake answers without transaction state, so RFC 3261 §8.2.7 binds
-/// it: a retransmitted INVITE draws the identical 503 — same To-tag, same
-/// jittered `Retry-After` — never a freshly rolled one.
+/// it: a retransmitted INVITE draws the identical 503, same To-tag.
 #[test]
 fn a_retransmitted_invite_draws_the_identical_reject() {
-    let (hook, counters) = brake_with_jitter(30);
+    let (hook, counters) = brake();
     let invite = new_invite(4);
     let PreIngressAction::Reply { datagram: first, .. } = hook(&invite, src(), 2) else {
         panic!("a new non-emergency INVITE above threshold must be rejected");
@@ -308,15 +300,6 @@ fn a_retransmitted_invite_draws_the_identical_reject() {
     };
     assert_eq!(first, again, "a retransmission must draw a byte-identical 503");
     assert_eq!(answered(&counters), 2);
-    // Jitter is applied, and stays inside [base, base + jitter].
-    let text = String::from_utf8(first).expect("utf-8 reject");
-    let value: u32 = text
-        .lines()
-        .find_map(|l| l.strip_prefix("Retry-After: "))
-        .expect("a Retry-After line")
-        .parse()
-        .expect("numeric Retry-After");
-    assert!((5..=35).contains(&value), "Retry-After {value} outside [5, 35]");
 }
 
 #[test]
@@ -388,7 +371,7 @@ fn a_keyless_brake_takes_every_out_of_dialog_options_ahead() {
     let hook = build_ingress_brake_hook(
         IngressBrakeConfig::by_depth(5, 40),
         counters.clone(),
-        refusals_with_jitter(0),
+        refusals(),
         CustomParser::new(),
         None,
     );
@@ -469,7 +452,7 @@ fn below_the_threshold_nothing_is_braked() {
 /// either side of the threshold, and is no new call shed by the brake.
 #[test]
 fn a_copy_refused_by_another_stage_draws_its_refusal() {
-    let refusals = refusals_with_jitter(30);
+    let refusals = refusals();
     let (hook, counters) = brake_over(refusals.clone());
     let invite = new_invite(7);
     assert!(matches!(refusals.memo().refuse(&parsed(&invite)), Memo::Refused { first: true }));
@@ -489,7 +472,7 @@ fn a_copy_refused_by_another_stage_draws_its_refusal() {
 /// above the threshold too: it is a repeat, not a bypass.
 #[test]
 fn a_copy_of_a_refused_emergency_invite_is_repeated_not_bypassed() {
-    let refusals = refusals_with_jitter(0);
+    let refusals = refusals();
     let (hook, counters) = brake_over(refusals.clone());
     let invite = invite_buf(3, true, None);
     assert!(matches!(refusals.memo().refuse(&parsed(&invite)), Memo::Refused { first: true }));
@@ -539,7 +522,7 @@ fn a_shed_invite_asking_rport_is_answered_at_its_source_echoing_it() {
 /// where the transaction layer sends it: `received` at the sent-by port.
 #[test]
 fn a_refused_copy_is_answered_where_and_as_the_transaction_layer_answers_it() {
-    let refusals = refusals_with_jitter(30);
+    let refusals = refusals();
     let (hook, _counters) = brake_over(refusals.clone());
     let invite = nat_invite(2, "");
     let stamped = sip_message::received::stamp_received(parsed(&invite), nat_source());
@@ -563,7 +546,7 @@ fn waited(wait_ms: u64) -> QueueLoad {
 /// waited long is queued. The gate reads that wait, across readings.
 #[test]
 fn a_queue_that_waited_refuses_nothing_while_the_gate_accepts() {
-    let (hook, counters) = brake_under_load(refusals_with_jitter(0));
+    let (hook, counters) = brake_under_load(refusals());
     let late = waited(5_000);
     assert_eq!(hook(&new_invite(0), src(), late), PreIngressAction::Accept);
     assert_eq!(hook(&invite_buf(1, true, None), src(), late), PreIngressAction::Accept);
@@ -584,7 +567,7 @@ fn in_dialog_options(i: u32) -> Vec<u8> {
 /// dialog waits its turn, whatever the queue reads.
 #[test]
 fn a_probe_is_always_queued_ahead_and_an_in_dialog_options_never() {
-    let refusals = refusals_with_jitter(0);
+    let refusals = refusals();
     let (hook, counters) = brake_under_load(refusals.clone());
     for load in [QueueLoad::default(), waited(49), waited(5_000), QueueLoad::at_depth(99)] {
         assert_eq!(hook(&probe_buf(0), src(), load), PreIngressAction::AcceptAhead, "{load:?}");
@@ -602,7 +585,7 @@ fn a_probe_is_always_queued_ahead_and_an_in_dialog_options_never() {
 /// new calls again when the gate does.
 #[test]
 fn the_gate_refusing_refuses_a_new_invite_at_an_empty_queue() {
-    let refusals = refusals_with_jitter(0);
+    let refusals = refusals();
     let (hook, counters) = brake_under_load(refusals.clone());
     let idle = QueueLoad::default();
     assert_eq!(hook(&new_invite(0), src(), idle), PreIngressAction::Accept);

@@ -12,8 +12,8 @@
 //!
 //! | class | room | permits | opens a queue below | counts to cap | past lifetime cap | owed: no room / released | owed: capped |
 //! |---|---|---|---|---|---|---|---|
-//! | `InitialInvite` | B | NC | H | yes | no | 503 + Retry-After (no room only) | 503 + Retry-After |
-//! | `EmergencyInvite` | B | S | C | yes | no | 503 + Retry-After (no room only) | 503 + Retry-After |
+//! | `InitialInvite` | B | NC | H | yes | no | bare 503 (no room only) | bare 503 |
+//! | `EmergencyInvite` | B | S | C | yes | no | bare 503 (no room only) | bare 503 |
 //! | `InDialogInvite` | B | S | C | yes | no | 500 + Retry-After (481 behind a terminated call's release) | 481 |
 //! | `Ack` | B | S | C | yes | no | nothing | nothing |
 //! | `OtherRequest` | B | S | C | yes | no | forget the transaction | BYE 200, other 481 |
@@ -224,8 +224,8 @@ pub enum Owed {
     /// Forget the request's server transaction while it has sent nothing, so
     /// the peer's retransmission (RFC 3261 §17.1.2.2) is admitted afresh.
     Forget,
-    /// The new-call 503 with a jittered Retry-After: a new call refused
-    /// before any call state exists.
+    /// The bare new-call 503: a new call refused before any call state
+    /// exists.
     NewCallRefused,
     /// 500 with a jittered Retry-After (RFC 3261 §14.2): the dialog may live
     /// on.

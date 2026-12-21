@@ -38,18 +38,16 @@ impl StatelessTagger {
         SigningKey::new(secret).map(|key| Self { key })
     }
 
-    /// The `(To-tag, roll)` for `req`: a keyed hash over Call-ID, From-tag,
-    /// top-`Via` branch and CSeq, the fields RFC 3261 §19.3 names for a
-    /// request-derived tag. Both come from the one hash, so the tag and a
-    /// `Retry-After` jittered by the roll are equally stable across copies of
-    /// the request and equally spread across distinct requests.
-    pub fn for_request(&self, req: &SipRequest) -> (String, u64) {
+    /// The To-tag for `req`: a keyed hash over Call-ID, From-tag, top-`Via`
+    /// branch and CSeq, the fields RFC 3261 §19.3 names for a request-derived
+    /// tag, so every copy of the request draws the same tag.
+    pub fn for_request(&self, req: &SipRequest) -> String {
         self.derive(req.call_id(), req.from(), req.via().first(), req.cseq())
     }
 
-    /// The `(To-tag, roll)` for the refused request `partial` holds, derived
-    /// as [`for_request`](Self::for_request) derives it.
-    pub fn for_partial(&self, partial: &RequestPartial) -> (String, u64) {
+    /// The To-tag for the refused request `partial` holds, derived as
+    /// [`for_request`](Self::for_request) derives it.
+    pub fn for_partial(&self, partial: &RequestPartial) -> String {
         self.derive(partial.call_id(), partial.from(), partial.via().first(), partial.cseq())
     }
 
@@ -58,13 +56,13 @@ impl StatelessTagger {
     /// Call-ID, From-tag, top-Via branch and CSeq number (§17.1.1.3).
     pub fn acknowledges_own_final(&self, ack: &SipRequest) -> bool {
         let invite = CSeq::new(ack.cseq().seq(), Method::Invite);
-        let (tag, _) = self.derive(ack.call_id(), ack.from(), ack.via().first(), &invite);
+        let tag = self.derive(ack.call_id(), ack.from(), ack.via().first(), &invite);
         ack.to().tag() == Some(tag.as_str())
     }
 
     /// The branch signs folded to lower case: one re-cased in transit is the
     /// same branch (RFC 3261 §7.3.1), so it derives the same tag.
-    fn derive(&self, call_id: &CallId, from: &From, top_via: &Via, cseq: &CSeq) -> (String, u64) {
+    fn derive(&self, call_id: &CallId, from: &From, top_via: &Via, cseq: &CSeq) -> String {
         let mut room = [0u8; 64];
         let branch = folded_branch(top_via.branch().unwrap_or(""), &mut room);
         let signature = self.key.sign(&[
@@ -78,8 +76,7 @@ impl StatelessTagger {
         for (slot, byte) in first.iter_mut().zip(signature) {
             *slot = byte;
         }
-        let key = u64::from_le_bytes(first);
-        (format!("{key:016x}"), key)
+        format!("{:016x}", u64::from_le_bytes(first))
     }
 }
 
@@ -116,17 +113,16 @@ Content-Length: 0\r\n\r\n"
         let tagger = StatelessTagger::from_id_gen(&IdGen::seeded(7));
         let first = tagger.for_request(&invite());
         assert_eq!(first, tagger.clone().for_request(&invite()));
-        assert!(!first.0.is_empty(), "the derived tag is non-empty");
+        assert!(!first.is_empty(), "the derived tag is non-empty");
     }
 
-    /// Distinct requests get distinct tags and distinct rolls.
+    /// Distinct requests get distinct tags.
     #[test]
     fn the_identity_differs_across_requests() {
         let tagger = StatelessTagger::from_id_gen(&IdGen::seeded(7));
         let one = tagger.for_request(&invite_with("call-a@10.0.0.1", "z9hG4bK-a"));
         let two = tagger.for_request(&invite_with("call-b@10.0.0.1", "z9hG4bK-b"));
-        assert_ne!(one.0, two.0);
-        assert_ne!(one.1, two.1);
+        assert_ne!(one, two);
     }
 
     /// The same request under another instance's secret yields another tag, so

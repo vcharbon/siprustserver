@@ -3,7 +3,7 @@
 //! `load_shed`; the live sampler's tests live beside it (`sampler`).
 
 use super::*;
-use crate::admission::{first_refusal, Class, Refused, RouterReadings};
+use crate::admission::{first_refusal, Class, RouterReadings};
 use crate::capacity::CapacityReading;
 use crate::new_calls::Refusal;
 use load_shed::{simulated, LoadSampler, SimulatedLoadControl};
@@ -110,7 +110,7 @@ fn ewma_smooths_across_repeated_samples() {
 /// and shed rungs admitting and the panic-ELU and bucket rungs read from
 /// `sig`: the first refusal, or an admit that spends a token when one is
 /// there.
-pub(super) fn admit(sig: &OverloadSignal, emergency: bool) -> Result<(), Refused> {
+pub(super) fn admit(sig: &OverloadSignal, emergency: bool) -> Result<(), Refusal> {
     struct Signal<'a>(&'a OverloadSignal);
     impl RouterReadings for Signal<'_> {
         fn capacity(&self) -> CapacityReading {
@@ -122,8 +122,8 @@ pub(super) fn admit(sig: &OverloadSignal, emergency: bool) -> Result<(), Refused
         fn panic_elu(&self) -> (f64, f64) {
             self.0.panic_elu()
         }
-        fn token_wait_sec(&self) -> u32 {
-            self.0.token_wait_sec()
+        fn holds_token(&self) -> bool {
+            self.0.holds_token()
         }
         fn event_queue_refusing(&self) -> bool {
             false
@@ -141,8 +141,8 @@ pub(super) fn admit(sig: &OverloadSignal, emergency: bool) -> Result<(), Refused
 }
 
 /// The reason `admit` refused for, if it did.
-fn reason(verdict: Result<(), Refused>) -> Option<Refusal> {
-    verdict.err().map(|r| r.reason)
+fn reason(verdict: Result<(), Refusal>) -> Option<Refusal> {
+    verdict.err()
 }
 
 /// Build a signal whose rungs use the given bucket/threshold knobs, over a
@@ -160,8 +160,7 @@ fn admission_sig(size: u32, rate: u32, panic_elu: f64) -> (OverloadSignal, Simul
 }
 
 /// `configure_admission` seeds a full bucket at the configured capacity and a
-/// normal call is admitted while tokens remain, then refused `bucket_empty`
-/// with the time to the next token.
+/// normal call is admitted while tokens remain, then refused `bucket_empty`.
 #[tokio::test(start_paused = true)]
 async fn admits_until_the_cps_bucket_is_drained_then_refuses_bucket_empty() {
     // Capacity 2, refill 0/s so the bucket can't top up between consumes.
@@ -169,9 +168,7 @@ async fn admits_until_the_cps_bucket_is_drained_then_refuses_bucket_empty() {
     assert_eq!(admit(&sig, false), Ok(()));
     assert_eq!(admit(&sig, false), Ok(()));
     let refused = admit(&sig, false).expect_err("the third finds the bucket empty");
-    assert_eq!(refused.reason, Refusal::BucketEmpty);
-    // rate 0 + empty → the 60 s fallback.
-    assert_eq!(refused.not_before_sec, 60);
+    assert_eq!(refused, Refusal::BucketEmpty);
 }
 
 /// A bucket size of 0 turns the CPS gate off: every normal call passes the
@@ -261,8 +258,7 @@ async fn an_emergency_surge_leaves_no_debt_behind() {
     let level = sig.metrics().token_bucket_level;
     assert!((0.0..1.0).contains(&level), "level {level}");
     let refused = admit(&sig, false).expect_err("the bucket is empty");
-    assert_eq!(refused.reason, Refusal::BucketEmpty);
-    assert_eq!(refused.not_before_sec, 1, "one token away at 100/s");
+    assert_eq!(refused, Refusal::BucketEmpty);
     tokio::time::advance(Duration::from_millis(10)).await;
     assert_eq!(admit(&sig, false), Ok(()));
     tokio::time::advance(Duration::from_millis(500)).await;
@@ -278,8 +274,7 @@ async fn a_panic_elu_refusal_spends_no_token() {
     ctl.set_elu(0.9);
     sig.sample(); // seat the EWMA at 0.9 (> 0.75)
     let refused = admit(&sig, false).expect_err("above the backstop");
-    assert_eq!(refused.reason, Refusal::PanicElu);
-    assert_eq!(refused.not_before_sec, 0, "the configured base");
+    assert_eq!(refused, Refusal::PanicElu);
     assert_eq!(sig.metrics().token_bucket_level, 1.0, "the token stays");
     ctl.set_elu(0.0);
     sig.sample();

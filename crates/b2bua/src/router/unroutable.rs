@@ -225,7 +225,7 @@ async fn send_no_call_answer(
 /// The To-tag a request with none draws when answered statelessly: derived
 /// from the request, so every copy draws the same one (RFC 3261 §8.2.7).
 fn stateless_tag(ctx: &RouterCtx, req: &SipRequest) -> String {
-    ctx.stateless_tagger.for_request(req).0
+    ctx.stateless_tagger.for_request(req)
 }
 
 /// Answer and count `req`, from `src` on the home at place `home`, a request

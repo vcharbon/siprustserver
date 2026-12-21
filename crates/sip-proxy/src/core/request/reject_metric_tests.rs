@@ -96,11 +96,8 @@ async fn no_target_select_failure_attributes_its_reject() {
 
 #[tokio::test]
 async fn rate_cap_select_failure_attributes_its_reject() {
-    let (core, metrics) = core_failing_with(|| SelectError::RateCapExhausted {
-        worker_id: "w1".into(),
-        retry_after_sec: 1,
-    })
-    .await;
+    let (core, metrics) =
+        core_failing_with(|| SelectError::RateCapExhausted { worker_id: "w1".into() }).await;
     let outcome =
         core.route_request_from(&new_dialog_invite(), format!("{UAC}:5060").parse().unwrap()).await;
     assert_eq!(outcome.decision, RoutingDecisionKind::Reject);

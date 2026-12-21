@@ -162,12 +162,12 @@ impl OverloadSignal {
         (inner.elu_ewma.get(), inner.panic_elu_threshold)
     }
 
-    /// The bucket rung's input: seconds until the bucket holds a token, 0
-    /// when it holds one now or the gate is off. Takes nothing.
-    pub fn token_wait_sec(&self) -> u32 {
+    /// The bucket rung's input: whether the bucket holds a token, `true`
+    /// when the gate is off. Takes nothing.
+    pub fn holds_token(&self) -> bool {
         let mut inner = locked(&self.inner, OVERLOAD_SIGNAL);
         let now = inner.now();
-        inner.bucket.as_mut().map_or(0, |b| b.wait_sec(now))
+        inner.bucket.as_mut().is_none_or(|b| b.holds_token(now))
     }
 
     /// Spend a token for an admitted new call, when one is there: an

@@ -11,7 +11,7 @@
 //!   by rendezvous → spend one token from the per-worker AIMD bucket of the
 //!   first in rank that has one (ADR-0009 X6) → address. `NoTarget` when the
 //!   candidate set is empty; `RateCapExhausted` when no candidate's bucket has
-//!   a token (→ 503 + Retry-After). Emergency / in-dialog requests take the
+//!   a token (→ the bare 503). Emergency / in-dialog requests take the
 //!   rendezvous winner and bypass the bucket (they still record the admit for
 //!   the `share` signal); an unobserved worker is admitted (bootstrap-friendly).
 //! - `placement_by_rank`: the rendezvous winner among the `Alive` and `Slow`
@@ -161,26 +161,21 @@ impl LoadBalancerStrategy {
 
     /// The first of `ranked` whose bucket yields a token, the token spent and
     /// the admit recorded; one past the rendezvous winner counts a spill. With
-    /// no token anywhere, `RateCapExhausted` names the winner and the earliest
-    /// refill among them.
+    /// no token anywhere, `RateCapExhausted` names the winner.
     fn take_token<'w>(&self, ranked: &[&'w WorkerEntry]) -> Result<&'w WorkerEntry, SelectError> {
         let now_ms = self.clock.now_ms();
-        let mut retry_after_sec = u32::MAX;
         for (rank, worker) in ranked.iter().enumerate() {
-            match self.observer.try_consume_for(&worker.id, now_ms) {
-                Ok(()) => {
-                    if rank > 0 {
-                        self.metrics.record_lb_rate_cap_spill();
-                    }
-                    self.observer.record_own_admitted(&worker.id);
-                    return Ok(worker);
+            if self.observer.try_consume_for(&worker.id, now_ms) {
+                if rank > 0 {
+                    self.metrics.record_lb_rate_cap_spill();
                 }
-                Err(sec) => retry_after_sec = retry_after_sec.min(sec),
+                self.observer.record_own_admitted(&worker.id);
+                return Ok(worker);
             }
         }
         self.metrics.record_overload_rejection("bucket_empty");
         let worker_id = ranked.first().map(|w| w.id.clone()).unwrap_or_default();
-        Err(SelectError::RateCapExhausted { worker_id, retry_after_sec })
+        Err(SelectError::RateCapExhausted { worker_id })
     }
 
     /// The backup a call `call_id` placed on `primary` names: the rendezvous

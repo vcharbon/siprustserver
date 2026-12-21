@@ -70,7 +70,7 @@ async fn core(
     ProxyCoreBuilder::for_test(ProxyAddr::new(PROXY_VIP, 5060), strategy, reg)
         .clock(Clock::test_at(0))
         .cancel_lru(lru)
-        .refusals(Arc::new(Refusals::keyed(tagger.clone(), 0, REFUSED_MEMO_MAX)))
+        .refusals(Arc::new(Refusals::keyed(tagger.clone(), REFUSED_MEMO_MAX)))
         .parse_refusals(Arc::new(ParseRefusals::keyed(tagger)))
         .build(ep)
 }

@@ -57,10 +57,7 @@ struct Shedding;
 
 impl ProxySelfGate for Shedding {
     fn try_admit_external(&self) -> AdmitDecision {
-        AdmitDecision::Reject {
-            reason: crate::self_gate::ShedReason::IntakeAge,
-            retry_after_sec: 7,
-        }
+        AdmitDecision::Reject { reason: crate::self_gate::ShedReason::IntakeAge }
     }
 }
 

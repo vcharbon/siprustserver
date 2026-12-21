@@ -6,7 +6,7 @@ use sip_txn::IdGen;
 /// queues.
 #[test]
 fn the_worker_bounds_the_deferred_backlog() {
-    let refusals = Refusals::new(5, 0, 16, &IdGen::seeded(2));
+    let refusals = Refusals::new(16, &IdGen::seeded(2));
     let (config, _) = txn_config(
         &B2buaConfig::default(),
         &Arc::new(IdGen::seeded(1)),
@@ -23,7 +23,7 @@ fn the_worker_bounds_the_deferred_backlog() {
 /// The worker holds no transaction for an out-of-dialog OPTIONS.
 #[test]
 fn the_worker_answers_out_of_dialog_options_statelessly() {
-    let refusals = Refusals::new(5, 0, 16, &IdGen::seeded(2));
+    let refusals = Refusals::new(16, &IdGen::seeded(2));
     let (config, _) = txn_config(
         &B2buaConfig::default(),
         &Arc::new(IdGen::seeded(1)),
@@ -54,7 +54,7 @@ fn the_worker_is_advertised_by_its_sip_identity() {
 /// write path's bounds.
 #[test]
 fn the_ack_and_cancel_bounds_are_the_write_paths() {
-    let refusals = Refusals::new(5, 0, 16, &IdGen::seeded(2));
+    let refusals = Refusals::new(16, &IdGen::seeded(2));
     let path = crate::repl::WritePath {
         ack_bound: std::time::Duration::from_millis(300),
         cancel_bound: std::time::Duration::from_millis(250),

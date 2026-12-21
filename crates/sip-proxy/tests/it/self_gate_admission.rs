@@ -1,6 +1,6 @@
 //! The self-gate's on-wire half: the glue in `core/request` that turns a gate
 //! decision into the user-visible contract. A rejected new external
-//! new-dialog INVITE gets a `503 Service Unavailable` with `Retry-After: <n>`
+//! new-dialog INVITE gets the bare `503 Service Unavailable`, no `Retry-After`
 //! and no `Reason` (the gate's reason stays in its counters), while emergency
 //! and worker-outbound new-dialog INVITEs bypass the gate (no 503) and
 //! increment the right bypass counter.
@@ -15,7 +15,6 @@ use common::ProxySut;
 use load_shed::simulated;
 use scenario_harness::Harness;
 use sip_clock::Clock;
-use sip_message::header::RetryAfter;
 use sip_message::parser::custom::CustomParser;
 use sip_message::HeaderName;
 use sip_message::{SipMessage, SipParser};
@@ -109,30 +108,29 @@ async fn recv_response(client: &dyn sip_net::UdpEndpoint) -> sip_message::SipRes
 
 struct ForceRejectGate {
     reason: ShedReason,
-    retry_after_sec: u32,
     tries: AtomicU32,
 }
 
 impl ForceRejectGate {
-    fn new(reason: ShedReason, retry_after_sec: u32) -> Arc<Self> {
-        Arc::new(Self { reason, retry_after_sec, tries: AtomicU32::new(0) })
+    fn new(reason: ShedReason) -> Arc<Self> {
+        Arc::new(Self { reason, tries: AtomicU32::new(0) })
     }
 }
 
 impl ProxySelfGate for ForceRejectGate {
     fn try_admit_external(&self) -> AdmitDecision {
         self.tries.fetch_add(1, Ordering::SeqCst);
-        AdmitDecision::Reject { reason: self.reason, retry_after_sec: self.retry_after_sec }
+        AdmitDecision::Reject { reason: self.reason }
     }
 }
 
-/// Drive a single new-dialog external INVITE through a gate that rejects with the
-/// given (reason, retry) and assert the on-wire 503 the source receives.
-async fn assert_wire_503(name: &str, gate_reason: ShedReason, retry: u32, expect_retry_after: u32) {
+/// Drive a single new-dialog external INVITE through a gate that rejects for
+/// the given reason and assert the on-wire 503 the source receives.
+async fn assert_wire_503(name: &str, gate_reason: ShedReason) {
     let h = Harness::with_transit_delay(name, 0);
     let (bob_ep, _bob_addr) = h.bind_peer("bob", BOB).await;
     let (strategy, registry) = forward_all_with_worker();
-    let gate = ForceRejectGate::new(gate_reason, retry);
+    let gate = ForceRejectGate::new(gate_reason);
     let proxy = spawn_proxy_with_gate(&h, strategy, registry, gate.clone()).await;
     let (client, _client_addr) = h.bind_peer("alice", ALICE).await;
 
@@ -141,12 +139,7 @@ async fn assert_wire_503(name: &str, gate_reason: ShedReason, retry: u32, expect
 
     assert_eq!(resp.status(), 503, "a rejected new external INVITE must get a 503");
     assert_eq!(resp.reason(), "Service Unavailable");
-    let retry_after = resp.header::<RetryAfter>().expect("503 carries Retry-After").expect("reads");
-    assert_eq!(
-        retry_after.token(),
-        expect_retry_after.to_string(),
-        "503 must carry the gate's Retry-After, floored at 1 s"
-    );
+    assert!(resp.raw(HeaderName::RetryAfter).next().is_none(), "503 carries no Retry-After");
     assert!(resp.raw(HeaderName::Reason).next().is_none(), "503 carries no Reason");
     assert_eq!(gate.tries.load(Ordering::SeqCst), 1, "the gate is consulted exactly once");
 
@@ -176,24 +169,16 @@ Content-Length: 0\r\n\r\n",
 }
 
 #[tokio::test]
-async fn a_cps_refusal_returns_503_with_retry_after_and_no_reason() {
-    assert_wire_503("self-gate-503-cps", ShedReason::Cps, 3, 3).await;
+async fn a_cps_refusal_returns_the_bare_503() {
+    assert_wire_503("self-gate-503-cps", ShedReason::Cps).await;
 }
 
 #[tokio::test]
-async fn an_intake_age_refusal_returns_503_with_retry_after_and_no_reason() {
-    assert_wire_503("self-gate-503-intake-age", ShedReason::IntakeAge, 1, 1).await;
+async fn an_intake_age_refusal_returns_the_bare_503() {
+    assert_wire_503("self-gate-503-intake-age", ShedReason::IntakeAge).await;
 }
 
-/// A gate hint of 0 goes on the wire as 1: a `Retry-After` of 0 (RFC 3261
-/// §20.33) asks for no wait, which a reject must never invite.
-#[tokio::test]
-async fn a_gate_hint_of_zero_goes_on_the_wire_as_one_second() {
-    assert_wire_503("self-gate-503-zero", ShedReason::Cps, 0, 1).await;
-}
-
-/// Bucket size 1, rate 0: the second external INVITE sheds with the 60 s
-/// Retry-After fallback (rate 0 + empty bucket).
+/// Bucket size 1, rate 0: the second external INVITE sheds with the bare 503.
 #[tokio::test(start_paused = true)]
 async fn real_gate_cps_drain_yields_a_wire_503_cps() {
     let h = Harness::with_transit_delay("self-gate-real-cps", 1);
@@ -227,7 +212,7 @@ async fn real_gate_cps_drain_yields_a_wire_503_cps() {
     let resp = recv_response(&*client).await;
     assert_eq!(resp.status(), 503);
     assert_eq!(resp.raw(HeaderName::Reason).next(), None);
-    assert_eq!(resp.raw(HeaderName::RetryAfter).next(), Some("60"));
+    assert_eq!(resp.raw(HeaderName::RetryAfter).next(), None);
     assert_eq!(gate.metrics().rejected_cps_total, 1);
 
     client.send_to(&ack_for_reject(ALICE, "z9hG4bK-shed", &resp), proxy.addr()).await.unwrap();
@@ -265,7 +250,7 @@ async fn real_gate_elu_over_critical_yields_a_wire_503_elu() {
     let resp = recv_response(&*client).await;
     assert_eq!(resp.status(), 503);
     assert_eq!(resp.raw(HeaderName::Reason).next(), None);
-    assert_eq!(resp.raw(HeaderName::RetryAfter).next(), Some("1"));
+    assert_eq!(resp.raw(HeaderName::RetryAfter).next(), None);
     assert_eq!(gate.metrics().rejected_intake_age_total, 1);
 
     client.send_to(&ack_for_reject(ALICE, "z9hG4bK-elu", &resp), proxy.addr()).await.unwrap();
@@ -296,7 +281,7 @@ impl BypassProbeGate {
 impl ProxySelfGate for BypassProbeGate {
     fn try_admit_external(&self) -> AdmitDecision {
         self.admit_tries.fetch_add(1, Ordering::SeqCst);
-        AdmitDecision::Reject { reason: ShedReason::Cps, retry_after_sec: 5 }
+        AdmitDecision::Reject { reason: ShedReason::Cps }
     }
     fn note_bypass(&self, kind: BypassKind) {
         match kind {

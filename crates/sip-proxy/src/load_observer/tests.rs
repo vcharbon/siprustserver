@@ -1,5 +1,5 @@
 //! Observer-driven suite: band transitions, the AIMD ladder, the token bucket,
-//! counter math, the stale sweep, diagnostics and Retry-After. The payload
+//! counter math, the stale sweep and diagnostics. The payload
 //! codec and `validate_bands` tests live in their own modules.
 //!
 //! The observer is a pure state machine driven by an explicit `now_ms`
@@ -227,7 +227,7 @@ fn above_critical_pins_cap_at_floor_immediately() {
 
 #[test]
 fn unknown_worker_is_admitted_bootstrap_friendly() {
-    assert!(obs().try_consume_for("unknown-worker", 1000).is_ok());
+    assert!(obs().try_consume_for("unknown-worker", 1000));
 }
 
 #[test]
@@ -238,9 +238,9 @@ fn bucket_starts_full_at_cap_initial_cps_tokens() {
     });
     o.apply_payload(W, &payload(0.7), 1000);
     for _ in 0..10 {
-        assert!(o.try_consume_for(W, 1000).is_ok());
+        assert!(o.try_consume_for(W, 1000));
     }
-    assert!(o.try_consume_for(W, 1000).is_err());
+    assert!(!o.try_consume_for(W, 1000));
 }
 
 #[test]
@@ -253,12 +253,12 @@ fn bucket_refills_at_cap_tokens_per_sec_over_elapsed_time() {
     for _ in 0..10 {
         let _ = o.try_consume_for(W, 0);
     }
-    assert!(o.try_consume_for(W, 0).is_err());
-    assert!(o.try_consume_for(W, 500).is_ok());
+    assert!(!o.try_consume_for(W, 0));
+    assert!(o.try_consume_for(W, 500));
     for _ in 0..4 {
-        assert!(o.try_consume_for(W, 500).is_ok());
+        assert!(o.try_consume_for(W, 500));
     }
-    assert!(o.try_consume_for(W, 500).is_err());
+    assert!(!o.try_consume_for(W, 500));
 }
 
 /// Every snapshot's bucket level is within the cap the AIMD ladder set.
@@ -279,8 +279,8 @@ fn a_slam_to_the_floor_binds_the_bucket_at_once() {
     });
     o.apply_payload(W, &payload(0.99), 1000);
     assert_eq!(snap_within_cap(&o, 1000).cap_cps, 1.0);
-    assert!(o.try_consume_for(W, 1000).is_ok());
-    assert!(o.try_consume_for(W, 1000).is_err(), "the floor holds one token");
+    assert!(o.try_consume_for(W, 1000));
+    assert!(!o.try_consume_for(W, 1000), "the floor holds one token");
     snap_within_cap(&o, 1000);
 }
 
@@ -295,7 +295,7 @@ fn a_stale_decrease_caps_the_bucket() {
         c.payload_stale_ms = 5000;
     });
     o.apply_payload(W, &payload(0.7), 0);
-    while o.try_consume_for(W, 0).is_ok() {}
+    while o.try_consume_for(W, 0) {}
     assert_eq!(o.sweep_stale(6000, |_| true), 1);
     let snap = snap_within_cap(&o, 6000);
     assert_eq!(snap.cap_cps, 75.0);
@@ -313,7 +313,7 @@ fn an_increase_credits_the_time_before_it_at_the_old_cap() {
     });
     o.apply_payload(W, &payload(0.1), 0);
     assert_eq!(snap_within_cap(&o, 0).cap_cps, 105.0);
-    while o.try_consume_for(W, 0).is_ok() {}
+    while o.try_consume_for(W, 0) {}
     o.apply_payload(W, &payload(0.1), 1000);
     let snap = snap_within_cap(&o, 1000);
     assert_eq!(snap.cap_cps, 110.0);
@@ -429,21 +429,19 @@ fn snapshot_returns_one_entry_per_known_worker() {
     assert_eq!(by_id["worker-C"].band, EluBand::BelowSoft);
 }
 
-/// An empty bucket's refusal carries a finite, ceil'd Retry-After; an
-/// unknown worker is admitted. Pins the value the strategy feeds into
-/// `SelectError::RateCapExhausted`.
+/// An empty bucket refuses; an unknown worker is admitted.
 #[test]
-fn an_empty_bucket_refuses_with_its_time_to_a_token() {
+fn an_empty_bucket_refuses() {
     let o = obs_with(|c| {
         bands_cfg(c);
         c.cap_initial_cps = 10.0;
     });
-    assert_eq!(o.try_consume_for("unknown", 1000), Ok(()));
+    assert!(o.try_consume_for("unknown", 1000));
     o.apply_payload(W, &payload(0.7), 1000);
     for _ in 0..10 {
-        assert_eq!(o.try_consume_for(W, 1000), Ok(()));
+        assert!(o.try_consume_for(W, 1000));
     }
-    assert_eq!(o.try_consume_for(W, 1000), Err(1));
+    assert!(!o.try_consume_for(W, 1000));
 }
 
 /// The band-change line names the cap the transition produced, read after the

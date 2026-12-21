@@ -44,18 +44,14 @@ async fn cold_start_admits_until_the_first_sample() {
     assert_eq!(g.elu_ewma(), 0.0, "EWMA stays 0 until the first sample()");
 }
 
-/// ELU above `elu_critical` (once sampled) sheds with `proxy_overload_intake_age` +
-/// `Retry-After: 1`, and crucially does NOT spend a CPS token (step 1 is
-/// before the bucket).
+/// ELU above `elu_critical` (once sampled) sheds with `proxy_overload_intake_age`,
+/// and crucially does NOT spend a CPS token (step 1 is before the bucket).
 #[tokio::test(start_paused = true)]
 async fn elu_above_critical_503s_without_spending_a_token() {
     let (g, ctl) = gate(1, 0, 0.8);
     ctl.set_elu(0.9);
     g.sample();
-    assert_eq!(
-        g.try_admit_external(),
-        AdmitDecision::Reject { reason: ShedReason::IntakeAge, retry_after_sec: 1 }
-    );
+    assert_eq!(g.try_admit_external(), AdmitDecision::Reject { reason: ShedReason::IntakeAge });
     assert_eq!(g.metrics().rejected_intake_age_total, 1);
     ctl.set_elu(0.0);
     g.sample();
@@ -73,14 +69,13 @@ async fn elu_exactly_at_critical_still_admits() {
 
 /// With ELU calm, the gate admits until the CPS bucket drains, then sheds
 /// with `proxy_overload_cps`.
-/// With no refill rate, the refusal's Retry-After falls back to 60 s.
 #[tokio::test(start_paused = true)]
 async fn admits_until_the_cps_bucket_drains_then_503s_cps() {
     let (g, _ctl) = gate(2, 0, 0.8);
     assert!(g.try_admit_external().is_admit());
     assert!(g.try_admit_external().is_admit());
     let d = g.try_admit_external();
-    assert_eq!(d, AdmitDecision::Reject { reason: ShedReason::Cps, retry_after_sec: 60 });
+    assert_eq!(d, AdmitDecision::Reject { reason: ShedReason::Cps });
     assert_eq!(g.metrics().rejected_cps_total, 1);
     assert_eq!(g.metrics().external_admitted_total, 2);
 }

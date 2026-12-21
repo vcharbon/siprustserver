@@ -287,7 +287,7 @@ async fn answer_keepalive(ctx: &Arc<RouterCtx>, req: &SipRequest, (src, home): (
     let refused = sip_message::option_tags::not_understood(req);
     let resp = match &refused {
         Some(unsupported) => {
-            build_420(req, unsupported, Some(ctx.stateless_tagger.for_request(req).0))
+            build_420(req, unsupported, Some(ctx.stateless_tagger.for_request(req)))
         }
         None => build_options_health_response(
             &ctx.readiness,

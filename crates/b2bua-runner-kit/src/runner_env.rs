@@ -156,8 +156,9 @@ pub struct RunnerEnv {
     pub cps_bucket_rate: u32,
     /// `B2BUA_OVERLOAD_PANIC_ELU_THRESHOLD` — panic-ELU backstop (default 0.75).
     pub overload_panic_elu_threshold: f64,
-    /// `B2BUA_RETRY_AFTER_BASE_SEC` — base Retry-After on overload 503s, floored
-    /// at 1 s (default 5).
+    /// `B2BUA_RETRY_AFTER_BASE_SEC` — base Retry-After of the 500 to an
+    /// in-dialog INVITE the worker could not take now, floored at 1 s
+    /// (default 5).
     pub retry_after_base_sec: u32,
     /// `WORKER_ALLOWED_TARGET_SUFFIXES` — b-leg destination allow-list,
     /// comma-separated (default `.svc.cluster.local`; `*` = allow all, the
@@ -168,8 +169,8 @@ pub struct RunnerEnv {
     /// new, non-emergency INVITE is shed with a STATELESS 503 before the parser
     /// runs — the cheapest shed in the stack, ahead of the router's admission rungs.
     pub udp_ingress_brake_pct: u32,
-    /// `B2BUA_RETRY_AFTER_JITTER_SEC` — every new-call 503's Retry-After is
-    /// uniform over `[max(base, 1), max(base, 1) + jitter]` (default 5).
+    /// `B2BUA_RETRY_AFTER_JITTER_SEC` — that 500's Retry-After is uniform
+    /// over `[max(base, 1), max(base, 1) + jitter]` (default 5).
     pub retry_after_jitter_sec: u32,
     /// `B2BUA_RELAY_HEADERS` — opt-in transparent header relay, comma-separated
     /// names copied from the a-leg INVITE onto every originated b-leg INVITE

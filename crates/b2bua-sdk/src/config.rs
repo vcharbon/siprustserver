@@ -261,18 +261,15 @@ pub struct B2buaConfig {
     /// `>= 1.0` effectively disables it (the clamped ELU never exceeds 1).
     /// Overridable via `B2BUA_OVERLOAD_PANIC_ELU_THRESHOLD`.
     pub overload_panic_elu_threshold: f64,
-    /// **Retry-After base** (seconds) of
-    /// every new-call 503: the panic-ELU and capacity rejects, the ingress
-    /// brake, the deferred backlog and the dispatcher cap shed. The
-    /// `bucket_empty` 503 starts from the later of this and the bucket's
-    /// time-to-next-token. A new-call reject never carries less than 1 s,
-    /// whatever this value. Default **5**.
+    /// **Retry-After base** (seconds) of the 500 the dispatcher answers an
+    /// in-dialog INVITE it could not take now (RFC 3261 §14.2), never less
+    /// than 1 s whatever this value. A refused new INVITE carries no
+    /// `Retry-After`. Default **5**.
     /// Overridable via `B2BUA_RETRY_AFTER_BASE_SEC`.
     pub retry_after_base_sec: u32,
-    /// **Retry-After jitter span** (seconds) of every new-call 503 (ADR-0037
-    /// item 3): uniform over `[b, b + jitter]` with `b` the base above floored
-    /// at 1 s, so callers refused together do not return together. `0` pins it
-    /// to `b`.
+    /// **Retry-After jitter span** (seconds) of that 500: uniform over
+    /// `[b, b + jitter]` with `b` the base above floored at 1 s, so senders
+    /// refused together do not return together. `0` pins it to `b`.
     /// Overridable via `B2BUA_RETRY_AFTER_JITTER_SEC`.
     pub retry_after_jitter_sec: u32,
     /// The `Retry-After` range a `491 Request Pending` carries when it refuses

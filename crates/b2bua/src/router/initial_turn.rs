@@ -13,7 +13,7 @@ use super::cancel_in_consult::consult_writing_its_cancel;
 use super::commit::{behind_the_write, Rider};
 use super::pinned::{Missing, TurnConfig};
 use super::reply_to::reply_to;
-use super::responses::{build_merged_482, build_retry_later_500, build_unborn_500};
+use super::responses::{build_merged_482, build_unborn_500};
 use super::topology_cookie::topology_from_cookie;
 use super::RouterCtx;
 use crate::admission::{class_of, Class};
@@ -345,9 +345,9 @@ async fn arm_the_fallback_100(ctx: &RouterCtx, invite: &SipRequest) {
 }
 
 /// Refuse `req`, a new INVITE on the identity of the live call `call_ref`,
-/// from `src` on the home at place `home`: one call per identity, so the
-/// caller is told to retry once it is gone (RFC 3261 §14.2), with a 500 and a
-/// jittered Retry-After drawn from `ids`, and counted. The answer passes the
+/// from `src` on the home at place `home`: one call per identity, so it is
+/// answered the bare 500 under a To-tag drawn from `ids`, with no
+/// `Retry-After`, and counted. The answer passes the
 /// embedder's rewrite point on the live call where `rewritten_on` names it,
 /// and goes out bare where it names none. It answers and counts and touches
 /// nothing of the live call: an initial INVITE's own turn clears the
@@ -359,8 +359,8 @@ pub(super) async fn refuse_identity_in_use(
     (src, home): (SocketAddr, u8),
     ids: &mut sip_ids::TurnIds,
 ) {
-    let retry_after = super::owed::OwedAnswer::of(ctx).jittered_retry_after_in(ids);
-    if let Ok(mut resp) = build_retry_later_500(req, Some(ids.new_tag()), retry_after) {
+    let advertised = &ctx.config.minted_final_advertisement;
+    if let Ok(mut resp) = build_unborn_500(ids, req, advertised) {
         if let Some(call_ref) = rewritten_on {
             ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
         }

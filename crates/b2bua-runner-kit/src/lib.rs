@@ -229,7 +229,7 @@ impl RunnerEnv {
     /// The ingress brake, a pre-ingress hook on the worker socket, is the
     /// cheapest stateless-503 shed, ahead of the router's rungs: without it a
     /// flooded ingress queue tail-drops new INVITEs silently instead of
-    /// answering a routable 503 + Retry-After. The socket is a plain,
+    /// answering a routable bare 503. The socket is a plain,
     /// non-recording tokio UDP endpoint shared through an `Arc`: the core
     /// drives the receive loop on one clone, and
     /// [`UdpTransportMetrics`](b2bua::metrics::UdpTransportMetrics) reads the
@@ -268,12 +268,8 @@ impl RunnerEnv {
         // The worker's identifier generator, keyed from the OS RNG once: the
         // core's, and the To-tag secret of its refusals.
         let id_gen = Arc::new(entropy::keyed_id_gen()?);
-        let refusals = Refusals::new(
-            self.retry_after_base_sec,
-            self.retry_after_jitter_sec,
-            brake_config.memo_capacity().saturating_mul(homes.len().max(1)),
-            &id_gen,
-        );
+        let refusals =
+            Refusals::new(brake_config.memo_capacity().saturating_mul(homes.len().max(1)), &id_gen);
         let brake_hook = || {
             build_ingress_brake_hook(
                 brake_config,
