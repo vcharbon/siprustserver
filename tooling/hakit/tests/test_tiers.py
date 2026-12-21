@@ -27,7 +27,7 @@ AT = T0 + 100_000
 TIER: Json = {
     "lookback_s": 60,
     "reads": [
-        {"metric": "sut_round_trip_seconds", "read": "p99", "degraded_above": 0.05},
+        {"metric": "sut_round_trip_seconds", "read": "p99", "degraded_above": 0.09},
         {"metric": "sut_unbacked", "read": "max", "degraded_above": 0, "lookback_s": 185},
         {"metric": "sut_shed_total", "read": "increase"},
     ],
@@ -60,11 +60,11 @@ def judged(tmp_path: Path, kept: list[Json], required: bool) -> Json:
 
 
 def test_every_read_within_its_bound_labels_the_window_guaranteed(tmp_path: Path) -> None:
-    v = judged(tmp_path, reads(0.045, 0.0), required=True)
+    v = judged(tmp_path, reads(0.085, 0.0), required=True)
     (w,) = jv.objs(v, "windows")
     tier = jv.obj(w, "tier")
     assert (tier["label"], tier["degraded_by"], v["status"]) == ("guaranteed", [], "pass")
-    assert ": **guaranteed**\n- read `sut_round_trip_seconds` (p99): w-0 0.045" in render(v)
+    assert ": **guaranteed**\n- read `sut_round_trip_seconds` (p99): w-0 0.085" in render(v)
 
 
 def test_a_p99_past_its_bound_or_an_unbacked_call_labels_it_degraded(tmp_path: Path) -> None:
@@ -77,7 +77,7 @@ def test_a_p99_past_its_bound_or_an_unbacked_call_labels_it_degraded(tmp_path: P
 
 
 def test_a_degraded_window_whose_event_requires_guaranteed_is_a_finding(tmp_path: Path) -> None:
-    v = judged(tmp_path, reads(0.07, 0.0), required=True)
+    v = judged(tmp_path, reads(0.12, 0.0), required=True)
     (w,) = jv.objs(v, "windows")
     assert [r for r in jv.objs(w, "impacts") if r["class"] == "tier"] == [
         {"class": "tier", "reason": "degraded", "count": 1, "allowed": 0, "finding": True}
