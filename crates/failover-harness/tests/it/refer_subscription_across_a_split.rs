@@ -58,16 +58,20 @@ async fn caller_notifies_trying(est: &mut Established) {
     notify.expect(200).await;
 }
 
-/// A node met the other's copy and ended the call over the union, then one
-/// more step: its BYEs are on the wire, unanswered. The other node meets that
-/// ending, which contains its copy, and stands down.
-async fn a_node_ends_the_union(est: &Established) {
+/// The primary met the backup's copy and ended the call over the union, then
+/// one more step: its BYEs are on the wire, unanswered. The primary is the
+/// node the proxy sends the caller's next NOTIFY to (ADR-0055 §8), so the
+/// scene's verdict reads the union only when the primary is the node that
+/// made it; the backup meets that ending, which contains its copy, and stands
+/// down.
+async fn the_primary_ends_the_union(est: &Established) {
+    let primary = [&est.w_b1, &est.w_b2]
+        .into_iter()
+        .find(|n| n.ordinal() == est.primary_ord)
+        .expect("the primary");
     let mut waited = Duration::ZERO;
-    let met = |est: &Established| {
-        [&est.w_b1, &est.w_b2].iter().any(|n| n.metrics().repl_copies_diverged_total() > 0)
-    };
-    while !met(est) {
-        assert!(waited < MEET_WITHIN, "a node meets the other's copy");
+    while primary.metrics().repl_copies_diverged_total() == 0 {
+        assert!(waited < MEET_WITHIN, "the primary meets the backup's copy");
         est.fh.advance(STEP).await;
         waited += STEP;
     }
@@ -89,7 +93,7 @@ async fn the_callers_notify_crossing_the_clean_end_reports_the_copys_refer() {
     caller_notifies_trying(&mut est).await;
     accept_the_clean_end(&mut est);
     est.fh.heal(&est.primary_ord, &est.bak_ord);
-    a_node_ends_the_union(&est).await;
+    the_primary_ends_the_union(&est).await;
     let mut bye = est.alice.receive("BYE").await;
 
     let state = "terminated;reason=noresource";
