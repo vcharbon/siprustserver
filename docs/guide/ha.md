@@ -296,7 +296,8 @@ stops immediately (ADR-0055 §6).
 | A survivor is above its admission ceilings after a takeover | It keeps the calls it took over. It refuses new calls until its count falls (R2). See [overload.md](overload.md). |
 
 The backup of a call is any peer. The selection does not know zones or racks. Do not put the
-workers of one pool on links that cannot complete the round trip within half the sync cap.
+workers of one pool on links that cannot complete the round trip within 90 % of the sync cap;
+size them for half.
 
 **The two owners of a call do not change.** The proxy selects them when the call starts, and
 they stay the owners until the call ends. This is a design restriction:
