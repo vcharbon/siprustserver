@@ -270,11 +270,10 @@ fn wave_label(method: &Method) -> &str {
 /// - A CANCEL matching no INVITE: 481 (§9.2), its To echoed when tagged
 ///   (§8.2.6.2), else under the tag the transaction layer binds from the
 ///   INVITE's final, so none is chosen here.
-/// - Any other untagged request, under a To-tag minted here (§8.2.6.2): 481
-///   for a method in the node's `Allow` (a BYE, §15.1.2); 501 for a method
-///   this stack does not recognise (§21.5.2), an extension method the node's
-///   `Allow` does not list; else 405 with `Allow` (§8.2.1). Methods compare
-///   case-sensitively (§7.1).
+/// - Any other untagged request, under a To-tag minted here (§8.2.6.2): 501
+///   for a method this stack does not recognise, an extension method
+///   (§21.5.2); 481 for a method in the node's `Allow` (a BYE, §15.1.2); else
+///   405 with `Allow` (§8.2.1). Methods compare case-sensitively (§7.1).
 ///
 /// A request whose lines no response can echo draws none, as an ACK. `mint`
 /// draws the minted To-tag: the turn's own source for an answer through a
@@ -295,10 +294,9 @@ pub(super) fn refusal(
     let caps = &ctx.config.node_capabilities;
     let allowed = caps.allow().map(|a| a.iter().any(|m| m == method.as_str()));
     match allowed {
-        Some(true) => build_481(req, Some(&minted)),
         _ if matches!(method, Method::Other(_)) => build_501(req, Some(&minted)),
         Some(false) => build_405(req, Some(&minted), &caps.allow_text().unwrap_or_default()),
-        None => build_481(req, Some(&minted)),
+        Some(true) | None => build_481(req, Some(&minted)),
     }
     .ok()
 }

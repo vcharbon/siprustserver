@@ -1055,8 +1055,8 @@ pub(super) fn core_rules() -> Vec<RuleDefinition> {
 /// in-dialog relay builds nor an ACK or CANCEL, which have their own. Such a
 /// request (a SUBSCRIBE, a PUBLISH, a REGISTER, an extension method), in a
 /// dialog or naming none, with a callee leg or not, `relay-unmodelled`
-/// answers locally (489 to a SUBSCRIBE, 501 to an extension method outside
-/// the node's `Allow`, else 405): none runs out its Timer F (RFC 3261 §8.2).
+/// answers locally (489 to a SUBSCRIBE, 501 to an extension method, else
+/// 405): none runs out its Timer F (RFC 3261 §8.2).
 fn unmodelled(method: &Method) -> bool {
     !matches!(method, Method::Ack | Method::Cancel)
         && sip_message::generators::InDialogMethod::try_from(method).is_err()

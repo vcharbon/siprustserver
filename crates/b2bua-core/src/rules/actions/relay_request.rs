@@ -346,9 +346,9 @@ impl ActionExecutor<'_> {
     /// so its sender is not left to run out Timer F (RFC 3261 §8.2,
     /// §17.2.2): a SUBSCRIBE draws `489 Bad Event`, as this stack serves no
     /// event package (RFC 6665 §4.2.1.2); a method this stack does not
-    /// recognise, an extension method the node's `Allow` does not list,
-    /// `501` (§21.5.2); any other method `405` with the node's `Allow`
-    /// (§8.2.1), the node's answer to a method it does not serve.
+    /// recognise, an extension method, `501` (§21.5.2); any other method
+    /// `405` with the node's `Allow` (§8.2.1), the node's answer to a method
+    /// it does not serve.
     pub(super) fn refuse_unrelayable(
         &mut self,
         call: &mut Call,
@@ -360,9 +360,7 @@ impl ActionExecutor<'_> {
             self.respond(call, fx, ctx, 489, "Bad Event", &[], None, vec![]);
             return;
         }
-        let caps = &self.config.node_capabilities;
-        let listed = caps.allow().is_some_and(|a| a.iter().any(|m| m == req.method().as_str()));
-        if matches!(req.method(), Method::Other(_)) && !listed {
+        if matches!(req.method(), Method::Other(_)) {
             self.respond(call, fx, ctx, 501, "Not Implemented", &[], None, vec![]);
             return;
         }
