@@ -280,6 +280,7 @@ Severity = operational risk if the behaviour is wrong.
 | REFER-NOTIFY-12 | 6665 §4.1.3 | NOTIFY naming no subscription held (none opened, never formed, ended) | 481, or another 4xx/5xx; a relay that passed the far answer back is not charged | high | ✅ | rfc-audit `notify-without-subscription-481` |
 | REFER-ID-2 | 3515 §2.4.6 | NOTIFY `id` across a transparent REFER relay | The relayed NOTIFY names the transferor's REFER by its own CSeq | high | ✅ | refer_transparent_relay `a_relayed_notify_names_the_refer_its_receiver_sent` |
 | REFER-ID-3 | 3515 §2.4.6 | NOTIFY naming no `id` relayed after the transferor's first REFER was answered locally | The relayed NOTIFY names the transferor's REFER by `id`; where that REFER is its dialog's first, it leaves as it came | high | ✅ | refer_id_after_a_local_answer `*` |
+| REFER-ID-4 | 3515 §2.4.6; 6086 §4.2 | Two nodes in series, REFER/NOTIFY and INFO each way, relayed by both or the REFER taken by the far node | Each NOTIFY reaching the referrer names its own REFER; INFO answered end to end | high | ✅ | two_b2buas_in_series `*` |
 
 ### Refer-To, Replaces (attended), Refer-Sub
 
