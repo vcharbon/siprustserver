@@ -174,6 +174,36 @@ fn after_answer_the_dialog_facts_name_the_ending() {
     assert_eq!(r["ending"], "cut", "a BYE the caller did not wait for");
 }
 
+/// A call the callee's BYE cut ends at that BYE: a caller's request answered
+/// 481 after it and a leg's request left unanswered are dated at that BYE,
+/// never past it.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn no_failure_of_a_cut_call_is_dated_past_the_bye_that_cut_it() {
+    let late = WireFailure {
+        at_ms: 6_000,
+        method: "INVITE".into(),
+        code: Some(481),
+        placed: None,
+        body: None,
+    };
+    let mut callee =
+        LegFacts { role: "callee".into(), final_code: Some(200), ..LegFacts::default() };
+    callee.pending.insert((String::new(), 2002, "INFO".into()), awaiting("INFO", 4_000));
+    let wire = WireFacts {
+        bye_received: Some(Some(200)),
+        bye_received_at_ms: Some(5_000),
+        failures: vec![late],
+        legs: vec![callee],
+        ..answered()
+    };
+    let r = record(&wire, &timeout());
+    assert_eq!((r["ending"].clone(), r["ended_at_ms"].clone()), (json!("cut"), json!(5_000)));
+    let instants: Vec<&Value> =
+        r["failures"].as_array().unwrap().iter().map(|f| &f["at_ms"]).collect();
+    assert_eq!(instants, [&json!(5_000), &json!(5_000)], "{r}");
+}
+
 /// An RFC audit vote on a call the callee released is a protocol anomaly of an
 /// answered call, never a cut; its detail leads with the rule id, then names
 /// the charged party (`?` when none), the lane and the finding.
