@@ -43,6 +43,9 @@ so the relay drops the header and refuses a REFER whose Refer-To carries one. Th
    A call's declaration, a face's or a kind's, is left out where the decision's features fold
    into the call and reported, as an entry past the kind bound is. A decision's explicit
    `header_updates` stay verbatim: they are the decision layer's bytes.
+5. **No `Allow-Events` is relayed.** It names the packages its sender processes SUBSCRIBE for
+   (RFC 6665 §4.4.4) and the stack refuses every SUBSCRIBE, so the relay withholds it
+   (`WITHHELD`) and the stack states none; a REFER's subscription needs none (RFC 3515 §2.4.4).
 
 ## Consequences
 
