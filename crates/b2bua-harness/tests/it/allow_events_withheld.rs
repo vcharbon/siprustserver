@@ -9,7 +9,7 @@
 //! the relay carries, so the absence on the far side is the relay's choice and
 //! not a message the relay never built.
 
-use b2bua_harness::{settle_until, B2buaSut};
+use b2bua_harness::{settle_until, B2buaSut, DEFAULT_ID_SEED};
 use scenario_harness::{Agent, Harness};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::{Event, HeaderName};
@@ -30,15 +30,20 @@ fn stating(name: &'static str) -> [(&'static str, &'static str); 2] {
     [(name, PACKAGES), CARRIED]
 }
 
-/// `what` reached its receiver with no `Allow-Events` line, in either form,
-/// and with the vendor line stated beside it.
-fn assert_withheld(what: &str, headers: &[SipHeader]) {
+/// `what` reached its receiver with no `Allow-Events` line, in either form.
+fn assert_states_no_events(what: &str, headers: &[SipHeader]) {
     let advertised: Vec<&str> = headers
         .iter()
         .filter(|h| HeaderName::AllowEvents.matches(&h.name))
         .map(|h| h.value.as_str())
         .collect();
     assert!(advertised.is_empty(), "{what} carries a relayed Allow-Events: {advertised:?}");
+}
+
+/// `what` reached its receiver with no `Allow-Events` line, in either form,
+/// and with the vendor line stated beside it.
+fn assert_withheld(what: &str, headers: &[SipHeader]) {
+    assert_states_no_events(what, headers);
     let carried = headers
         .iter()
         .any(|h| h.name.as_str().eq_ignore_ascii_case(CARRIED.0) && h.value.as_str() == CARRIED.1);
@@ -46,7 +51,8 @@ fn assert_withheld(what: &str, headers: &[SipHeader]) {
 }
 
 /// Alice, Bob, and `hops` back-to-back UAs in series between them: Alice
-/// sends to the first, each routes to the next, the last to Bob.
+/// sends to the first, each routes to the next, the last to Bob. Each relay
+/// mints its ids from a seed of its own.
 struct Chain {
     h: Harness,
     alice: Agent,
@@ -64,6 +70,7 @@ impl Chain {
         for n in (0..hops).rev() {
             let port = 5080 + n;
             let sut = B2buaSut::route_all_to("127.0.0.1", next)
+                .id_seed(DEFAULT_ID_SEED + u64::from(n))
                 .start(&h, &format!("b2bua-{n}"), &format!("127.0.0.1:{port}"))
                 .await;
             suts.insert(0, sut);
@@ -83,8 +90,9 @@ impl Chain {
 
 /// A full call across `hops` relays: the dialled INVITE, a 180 and the 200,
 /// the ACK, an in-dialog OPTIONS and its 200, a REFER from Bob, its 202 and the
-/// two NOTIFYs of its subscription with their 200s, and Alice's BYE with its
-/// 200. Every message states `Allow-Events`; none arrives with it.
+/// two NOTIFYs of its subscription with their 200s, and Alice's BYE. Every
+/// message states `Allow-Events`; none arrives with it, nor the 200 the relay
+/// answers the BYE with on its own account.
 async fn a_call_relays_no_allow_events(name: &str, hops: u16) {
     let c = Chain::new(name, hops).await;
     let (alice, bob) = (&c.alice, &c.bob);
@@ -192,7 +200,7 @@ async fn a_call_relays_no_allow_events(name: &str, hops: u16) {
         .with_header(compact.0, compact.1)
         .with_header(carried.0, carried.1)
         .await;
-    assert_withheld("the relayed 200 to the BYE", bye.expect(200).await.headers());
+    assert_states_no_events("the 200 to the BYE", bye.expect(200).await.headers());
 
     c.finish().await;
 }
