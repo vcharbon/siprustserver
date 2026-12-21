@@ -26,10 +26,9 @@ const STAMP_US: u64 = 1_000;
 /// The occasion is the UAC's next request of the same method on the same
 /// dialog after the 491 reached it, at a higher CSeq, carrying an offer if the
 /// refused one did. Charges the owner whose retry leaves less than 2.1 s
-/// after the 491, judged at [`STAMP_US`]: 2.1 s itself is in the range. A
-/// later retry, or a
-/// non-owner's at any time, is compliant: a request later than the range
-/// cannot be told from a new attempt. Undecided where the vantage carried no
+/// after the 491, judged to the millisecond a capture stamps: 2.1 s itself is
+/// in the range. A later retry, or a non-owner's at any time, is compliant: a
+/// request later than the range cannot be told from a new attempt. Undecided where the vantage carried no
 /// dialog-creating INVITE, or where the UAC took a request of that method on
 /// another call between the 491 and the retry: a relay passing it on.
 pub struct RetryAfter491BacksOff;
