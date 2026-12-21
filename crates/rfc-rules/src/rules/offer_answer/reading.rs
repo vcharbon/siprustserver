@@ -216,6 +216,7 @@ impl<'a> Reading<'a> {
             cseq: msg.cseq,
             pending: pending.map(|r| r.offer),
             pending_cseq: pending.map_or(0, |r| r.offer_cseq),
+            pending_taken: pending.is_some_and(|r| !r.offer_sent),
         });
     }
 

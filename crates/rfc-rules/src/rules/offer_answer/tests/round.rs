@@ -451,7 +451,7 @@ fn an_offer_sent_over_one_taken_unanswered_is_flagged_until_refused() {
         req(1, BOB, ALICE, "INVITE", 7, Some("bt"), Some(AUDIO_OFFER)),
         req(2, ALICE, BOB, "INVITE", 1, Some("bt"), Some(OFFER_1AUDIO)),
     ];
-    let f = violations(&NoNewOfferWhileOfferPending, &crossing);
+    let f = violations_at(&NoNewOfferWhileOfferPending, &crossing, ALICE);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!((f[0].anchor, f[0].emitter.as_str()), (1, ALICE));
     let refused = vec![
@@ -459,7 +459,23 @@ fn an_offer_sent_over_one_taken_unanswered_is_flagged_until_refused() {
         resp(2, ALICE, BOB, 491, 7, "INVITE", None),
         req(3, ALICE, BOB, "INVITE", 1, Some("bt"), Some(OFFER_1AUDIO)),
     ];
-    assert!(violations(&NoNewOfferWhileOfferPending, &refused).is_empty());
+    assert!(violations_at(&NoNewOfferWhileOfferPending, &refused, ALICE).is_empty());
+}
+
+/// Away from the sender's socket the capture may reorder what it took and
+/// sent (two offers crossing in flight, glare), or miss its answer: an offer
+/// over a taken one is undecided there.
+#[test]
+fn an_offer_over_a_taken_one_off_the_senders_socket_is_undecided() {
+    let crossing = vec![
+        req(1, BOB, ALICE, "INVITE", 7, Some("bt"), Some(AUDIO_OFFER)),
+        req(2, ALICE, BOB, "INVITE", 1, Some("bt"), Some(OFFER_1AUDIO)),
+    ];
+    let out = run(&NoNewOfferWhileOfferPending, &crossing);
+    let alice: Vec<_> = out.iter().filter(|f| f.emitter == ALICE).collect();
+    assert_eq!(alice.len(), 1, "{out:?}");
+    assert!(matches!(alice[0].decision, Decision::Undecidable(_)), "{out:?}");
+    assert!(violations_at(&NoNewOfferWhileOfferPending, &crossing, BOB).is_empty());
 }
 
 /// A hop passing on the offer it took sends that request, under its CSeq: no

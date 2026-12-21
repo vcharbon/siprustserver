@@ -305,11 +305,18 @@ fn repeats_an_early_exchange(seen: &Reading<'_>, msgs: &[Msg], r: &ReAnswer<'_>)
 /// An offer the agent TOOK and has neither answered nor refused blocks its own
 /// next offer too (RFC 3311 §5.1: it "has generated answers for any offers it
 /// received"); the peer's overtaking offer is the peer's occasion, on the
-/// peer's slot. A reliable provisional's offer is no round, and it is judged
-/// by the PRACK and early UPDATE rules instead. An offer this vantage carried no body for opens no round and is no occasion;
-/// where the pending offer or the new one is a description the reading cannot
-/// parse, the occasion is undecided.
+/// peer's slot. That taken offer is judged only where the view was recorded at
+/// the sender's own socket: elsewhere the capture may reorder or miss what the
+/// sender took and sent before its offer (two offers crossing in flight, an
+/// answer lost before the capture point), and the occasion is undecided. A reliable
+/// provisional's offer is no round, and it is judged by the PRACK and early
+/// UPDATE rules instead. An offer this vantage carried no body for opens no
+/// round and is no occasion; where the pending offer or the new one is a
+/// description the reading cannot parse, the occasion is undecided.
 pub struct NoNewOfferWhileOfferPending;
+
+const OFF_SOCKET: &str =
+    "a taken offer is pending in a view not recorded at the sender's socket, whose order it may miss";
 
 impl Obligation for NoNewOfferWhileOfferPending {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
@@ -320,6 +327,9 @@ impl Obligation for NoNewOfferWhileOfferPending {
                 None => Decision::Compliant,
                 Some(pending) if seen.unreadable(pending) || seen.unreadable(s.msg) => {
                     Decision::Undecidable(UNREADABLE)
+                }
+                Some(_) if s.pending_taken && !wire.obs.recorded_at(s.src) => {
+                    Decision::Undecidable(OFF_SOCKET)
                 }
                 Some(pending) => {
                     Decision::Violated(Evidence::OfferWhilePending(OfferWhilePending {

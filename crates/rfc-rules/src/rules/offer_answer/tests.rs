@@ -141,6 +141,19 @@ fn violations(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
     run(rule, msgs).into_iter().filter(Finding::violated).collect()
 }
 
+/// The violations of `rule` over `msgs` as recorded at `socket`'s own bind.
+fn violations_at(rule: &dyn Obligation, msgs: &[Msg], socket: &str) -> Vec<Finding> {
+    let obs = Observation {
+        closed: true,
+        own_socket: Some(socket.to_string()),
+        ..Observation::default()
+    };
+    crate::registry::judged_alone(rule, &WireView { msgs, obs: &obs })
+        .into_iter()
+        .filter(Finding::violated)
+        .collect()
+}
+
 /// INVITE(offer) → 180(answer) → 200 → ACK, then a T.38 re-INVITE(offer) →
 /// 200(answer) → ACK. The ACK bodies are the caller's choice.
 fn t38_call(first_ack: Option<&str>, second_ack: Option<&str>) -> Vec<Msg> {

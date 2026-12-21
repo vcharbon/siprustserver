@@ -213,6 +213,8 @@ pub(super) struct OfferStep<'a> {
     pub(super) pending: Option<usize>,
     /// The CSeq number of that pending offer's transaction.
     pub(super) pending_cseq: u32,
+    /// The pending offer is one the agent took, not its own.
+    pub(super) pending_taken: bool,
 }
 
 /// One description an agent SENT, against the one it sent before on that
