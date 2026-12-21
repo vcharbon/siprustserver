@@ -1,7 +1,8 @@
 /**
  * `Tools` — the binaries the pipeline runs, as this deployment builds them:
  * the flows extractor (`sipflow`: read, enrich, index), the case generator a
- * cut launches, the replay interpreter every cell execs, the SUT a managed
+ * cut launches and the lint it reads its documents with, the replay
+ * interpreter every cell execs, the SUT a managed
  * lane stands per batch, and the wrapper the bench measures a phase under;
  * with the source paths whose content decides what an extraction and a cut
  * produce.
@@ -19,8 +20,12 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 
-/** The tools a phase asks for by name: `sut` is the SUT a lane whose SUT is managed stands per batch. */
-export type Tool = "extractor" | "interpreter" | "sut"
+/**
+ * The tools a phase asks for by name: `sut` is the SUT a lane whose SUT is
+ * managed stands per batch, `linter` the `pivot-schema` the case generator
+ * lints its documents with (`cut/document-lint.ts`).
+ */
+export type Tool = "extractor" | "interpreter" | "sut" | "linter"
 
 /** The tool cannot be brought up to date; the message is why. */
 export class ToolUnavailable extends Schema.TaggedError<ToolUnavailable>()("Corpus.ToolUnavailable", {

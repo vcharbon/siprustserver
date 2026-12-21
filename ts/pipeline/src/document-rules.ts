@@ -9,9 +9,10 @@
  *
  * The rules below are the PIPELINE's own correctness contract, not a
  * deployment's reading: a document that ACKs a final it never captured,
- * answers a request it never captured, PRACKs a reliable provisional it never
- * captured (`./unanswered-prack.ts`), or states a call that dials nobody for no
- * stated reason (`./undialled.ts`) is unrunnable against ANY conformant SUT.
+ * answers a request it never captured, scripts a step its party cannot build
+ * (`./unsendable.ts`), a BYE the callee sends on an early dialog
+ * (`./early-bye.ts`), or a call that dials nobody for no stated reason
+ * (`./undialled.ts`) is unrunnable against ANY conformant SUT.
  * A rule whose disposition is `unrunnable` also keeps its document out of a
  * quarantine (`./caseset.ts`).
  * A deployment adds its own through {@link Policy.CasePolicy.refuseOnDocument},
@@ -21,11 +22,12 @@
  * ALL-THAT-APPLY, so a document holding two of these holes is recorded under
  * both tokens.
  */
-import type { Call, Flow } from "@sip/contracts"
+import type { Call, Flow, Lint } from "@sip/contracts"
 import type { DocumentFacts, Stated } from "./document-facts.js"
+import { CALLEE_BYE_ON_EARLY_DIALOG_RULE } from "./early-bye.js"
 import { checkRefusalRoster } from "./refusal-roster.js"
-import { PRACK_UNANSWERABLE_RULE } from "./unanswered-prack.js"
 import { DIAL_NOT_CAPTURED_RULE } from "./undialled.js"
+import { STEP_UNSENDABLE_RULE } from "./unsendable.js"
 import type { Finding, RuleIdentity } from "./refusal-rule.js"
 import {
   ACK_NOT_CAPTURED,
@@ -56,6 +58,12 @@ export interface DocumentInput {
    * rule of the tier and freed with this input.
    */
   readonly document: DocumentFacts<Stated>
+  /**
+   * The document's lint report (`./document-lint.ts`), where the cut linted
+   * it: every case it decides is, and a quarantined document read only for
+   * the `unrunnable` rules is not.
+   */
+  readonly lint?: Lint.Report
 }
 
 /** One rule of the case-document tier. */
@@ -103,7 +111,8 @@ export const DOCUMENT_RULES: ReadonlyArray<DocumentRule> = [
     refuses: (input) =>
       found(orphanResponses(input.flow), (c) => orphanLine(input.capture, input.caseId, c))
   },
-  PRACK_UNANSWERABLE_RULE,
+  STEP_UNSENDABLE_RULE,
+  CALLEE_BYE_ON_EARLY_DIALOG_RULE,
   DIAL_NOT_CAPTURED_RULE
 ]
 

@@ -51,6 +51,8 @@ export interface RunOptions {
    * SIGKILLed. Absent, the run waits for SIGTERM to be honoured.
    */
   readonly forceKillAfter?: Duration.Input
+  /** What the process reads on stdin, streamed to it as it reads and closed at the end. */
+  readonly stdin?: Stream.Stream<Uint8Array>
 }
 
 /** The process could not be started, or its pipes failed under it. */
@@ -95,6 +97,7 @@ export const runner: Effect.Effect<Runner, never, ChildProcessSpawner.ChildProce
           ChildProcess.make(binary, [...args], {
             ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
             ...(options?.env === undefined ? {} : { env: options.env, extendEnv: true }),
+            ...(options?.stdin === undefined ? {} : { stdin: options.stdin }),
             killSignal: "SIGTERM",
             ...(options?.forceKillAfter === undefined ? {} : { forceKillAfter: options.forceKillAfter })
           })

@@ -1,6 +1,7 @@
 /**
  * How the deployment's case GENERATOR runs for a cut: its command line
- * (`Tools.generator`) inside the cut's memory box (`Boxing`), its V8 heap
+ * (`Tools.generator`) inside the cut's memory box (`Boxing`), told the
+ * deployment's lint binary (`Tools.ready("linter")`), its V8 heap
  * sized to that box unless the caller sized it (`@sip/toolchain` `NodeHeap`),
  * its output appended to one log as a section.
  *
@@ -26,6 +27,9 @@ export const BASE: Tools.Generator = {
   cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..")
 }
 
+/** The variable the generator reads its lint binary from (`document-lint.ts`): the deployment's `linter` tool. */
+const LINTER_VARIABLE = "PIVOT_SCHEMA_BIN"
+
 /** The CPUs one generator is given: it is one node process with a little help. */
 const CPUS = 4
 
@@ -41,7 +45,9 @@ export interface Launch {
 
 /** The generator run once; how it ended, with its last words. */
 export const run = Effect.fn("Generator.run")(function*(launch: Launch) {
-  const generator = yield* Effect.flatMap(Tools.Service, (tools) => tools.generator)
+  const tools = yield* Tools.Service
+  const generator = yield* tools.generator
+  const linter = yield* tools.ready("linter")
   const boxing = yield* Boxing.Service
   const [command, ...rest] = generator.argv
   const boxed = boxing.box({ memoryMax: launch.memoryMax, cpus: CPUS, command: command!, args: [...rest, ...launch.args] })
@@ -49,7 +55,7 @@ export const run = Effect.fn("Generator.run")(function*(launch: Launch) {
   if (heap.note !== undefined) yield* Console.log(`[cut] generator heap: ${heap.note}`)
   return yield* Logged.section(boxed.command, boxed.args, launch.log, {
     cwd: generator.cwd,
-    env: heap.env,
+    env: { ...heap.env, [LINTER_VARIABLE]: linter },
     replaceEnv: true,
     header: "generator",
     tail: TAIL

@@ -10,6 +10,10 @@
  * Call-ID derivation and leg rules: an entry asks for it once per capture and hands it to
  * the cut and to `cases`, so the capture's legs are correlated once and the
  * cut and its cases read the same correlation.
+ *
+ * A capture's assembled documents are linted in one call to the bound
+ * `DocumentLint`, between the refusals that need no document and those that
+ * read one (`./caseset.ts`).
  */
 import type { Flows } from "@sip/contracts"
 import * as Context from "effect/Context"
@@ -17,7 +21,8 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import { captureIndex, type CaptureIndex } from "./capture-index.js"
 import type { CaseSpec } from "./case-spec.js"
-import { decideCases, type CaptureCases } from "./caseset.js"
+import { assembledOf, decideCases, proposeCases, type CaptureCases } from "./caseset.js"
+import { DocumentLint } from "./document-lint.js"
 import { LogicExtractor } from "./logic-extractor.js"
 import type { PartsIndex } from "./parts.js"
 import type { Plan } from "./plan.js"
@@ -62,16 +67,25 @@ export class Service extends Context.Service<Service, Interface>()(
   "@sip/pipeline/CaseAssembler"
 ) {}
 
-export const layer: Layer.Layer<Service, never, LogicExtractor.Service> = Layer.effect(
+export const layer: Layer.Layer<Service, never, LogicExtractor.Service | DocumentLint.Service> = Layer.effect(
   Service,
   Effect.gen(function* () {
     const { policy } = yield* LogicExtractor.Service
+    const linter = yield* DocumentLint.Service
 
     const index = (flows: Flows.FlowsDoc, plan: Plan): CaptureIndex =>
       captureIndex(flows, policy.derives, plan, policy.legRules)
 
     const cases = Effect.fn("CaseAssembler.cases")(function* (input: CaptureInput) {
-      return decideCases({ ...input, policy })
+      const decided = { ...input, policy }
+      const proposals = proposeCases(decided)
+      const assembled = assembledOf(proposals)
+      const reports = yield* linter.lint(assembled.map((built) => built.pivot))
+      const lints = new Map(assembled.flatMap((built, at) => {
+        const report = reports[at]
+        return report === undefined ? [] : [[built, report] as const]
+      }))
+      return decideCases(decided, proposals, lints)
     })
 
     return Service.of({ index, cases })

@@ -8,9 +8,12 @@
  *    (the family alone) ahead of the CASE tier (the family plus the cut's
  *    vantages, the pipeline's own rules ahead of the policy's), so a rule never
  *    sees more than its decision needs — and such a case is never assembled;
- * 2. the assembled document is read for the refusals only a document can state —
- *    the pipeline's own (`./document-rules.ts`) ahead of the deployment's, and
- *    every rule that fires is recorded, because refusals are all-that-apply.
+ * 2. the assembled documents are linted, all at once ({@link proposeCases}
+ *    stops here, and its caller lints them through `./document-lint.ts`);
+ * 3. each assembled document, with its lint report, is read for the refusals
+ *    only a document can state — the pipeline's own (`./document-rules.ts`)
+ *    ahead of the deployment's, and every rule that fires is recorded, because
+ *    refusals are all-that-apply ({@link decideCases}).
  *
  * Deciding is separated from writing on purpose: a generator writes the cases
  * and a registry sync only READS what the generator would do with each hit, and
@@ -25,7 +28,7 @@
  * identically with it on and off — because a falsifier that moved the corpus
  * would be measuring itself.
  */
-import type { Flows } from "@sip/contracts"
+import type { Flows, Lint } from "@sip/contracts"
 import { assemble, type Assembled } from "./assemble.js"
 import { type CaptureIndex, indexOf } from "./capture-index.js"
 import type { CaseSpec } from "./case-spec.js"
@@ -139,13 +142,14 @@ const quarantineOf = (
   return why === undefined ? { quarantined: attempt.built } : { quarantineError: why.line }
 }
 
-/** What the case-document tier reads off one assembled document. */
-const documentInput = (input: CaseSetInput, spec: CaseSpec, built: Assembled): DocumentInput => ({
+/** What the case-document tier reads off one assembled document, and its lint report where one ran. */
+const documentInput = (input: CaseSetInput, spec: CaseSpec, built: Assembled, lint?: Lint.Report): DocumentInput => ({
   capture: input.capture,
   caseId: spec.id,
   flow: built.pivot.flow,
   calls: built.pivot.calls,
-  document: ofDocument(built.pivot)
+  document: ofDocument(built.pivot),
+  ...(lint === undefined ? {} : { lint })
 })
 
 /**
@@ -191,13 +195,26 @@ const onDocument = (
   })
 
 /**
- * Every case of `input.specs`, generated or refused. A defect where
- * `input.index` was built of another flows document or under another plan
- * than the input's (`indexOf`).
+ * One proposed case past every refusal that needs no document: decided
+ * there (refused, or broken in assembly), else assembled.
  */
-export const decideCases = (input: CaseSetInput): CaptureCases => {
+export type Proposal =
+  | { readonly decided: CaseOutcome }
+  | {
+    readonly spec: CaseSpec
+    readonly legs: ReadonlyArray<number>
+    readonly callIds: ReadonlyArray<string>
+    readonly built: Assembled
+  }
+
+/**
+ * Every case of `input.specs` through the tiers that need no document, each
+ * refused there or assembled. A defect where `input.index` was built of
+ * another flows document or under another plan than the input's (`indexOf`).
+ */
+export const proposeCases = (input: CaseSetInput): ReadonlyArray<Proposal> => {
   indexOf(input.index, input.flows, input.plan)
-  const outcomes: Array<CaseOutcome> = []
+  const proposals: Array<Proposal> = []
   for (const spec of input.specs) {
     const legs = spec.cutLegs ?? [spec.uac.leg, ...spec.uas.map((u) => u.leg)]
     const callIds = caseCallIds(input.flows, input.sut, legs, input.index.correlation)
@@ -219,34 +236,57 @@ export const decideCases = (input: CaseSetInput): CaptureCases => {
 
     // A case refused before assembly is never assembled.
     if (refusals.length > 0) {
-      outcomes.push({ spec, legs, callIds, refused: refusals, ...quarantineOf(input, spec, refusals) })
+      proposals.push({ decided: { spec, legs, callIds, refused: refusals, ...quarantineOf(input, spec, refusals) } })
       continue
     }
     const attempt = build(input, spec)
     if ("error" in attempt) {
-      outcomes.push({
-        spec,
-        legs,
-        callIds,
-        refused: [],
-        error: attempt.error,
-        ...(input.quarantine === true ? { quarantineError: attempt.error } : {})
+      proposals.push({
+        decided: {
+          spec,
+          legs,
+          callIds,
+          refused: [],
+          error: attempt.error,
+          ...(input.quarantine === true ? { quarantineError: attempt.error } : {})
+        }
       })
       continue
     }
-    const built = attempt.built
+    proposals.push({ spec, legs, callIds, built: attempt.built })
+  }
+  return proposals
+}
+
+/**
+ * Every case of `proposals`, generated or refused: each assembled one read by
+ * the case-document tier with its lint report out of `lints`, and a defect
+ * where it has none there.
+ */
+export const decideCases = (
+  input: CaseSetInput,
+  proposals: ReadonlyArray<Proposal>,
+  lints: ReadonlyMap<Assembled, Lint.Report>
+): CaptureCases => {
+  const outcomes = proposals.map((proposal): CaseOutcome => {
+    if ("decided" in proposal) return proposal.decided
+    const { spec, legs, callIds, built } = proposal
+    const lint = lints.get(built)
+    if (lint === undefined) throw new Error(`${input.capture}: case '${spec.id}' was assembled and never linted`)
     // The pipeline's own document rules first, then the deployment's: the
     // ORDER is the on-disk order, and every rule that fires is recorded.
     const standing = onDocument(
       [...DOCUMENT_RULES, ...input.policy.refuseOnDocument],
-      site,
-      documentInput(input, spec, built)
+      { caseId: spec.id, capture: input.capture },
+      documentInput(input, spec, built, lint)
     )
-    outcomes.push(
-      standing.length > 0
-        ? { spec, legs, callIds, refused: standing, ...quarantineOf(input, spec, standing, built) }
-        : { spec, legs, callIds, built, refused: [] }
-    )
-  }
+    return standing.length > 0
+      ? { spec, legs, callIds, refused: standing, ...quarantineOf(input, spec, standing, built) }
+      : { spec, legs, callIds, built, refused: [] }
+  })
   return { outcomes, refused: outcomes.flatMap((o) => o.refused) }
 }
+
+/** The documents `proposals` assembled, in their order: what the caller lints. */
+export const assembledOf = (proposals: ReadonlyArray<Proposal>): ReadonlyArray<Assembled> =>
+  proposals.flatMap((proposal) => ("built" in proposal ? [proposal.built] : []))

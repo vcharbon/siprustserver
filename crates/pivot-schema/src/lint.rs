@@ -24,6 +24,7 @@ mod media_authored;
 mod media_rules;
 mod path_rules;
 mod postcondition_rules;
+mod prack_rules;
 mod references;
 mod routing_rules;
 mod scoping_rules;
@@ -144,6 +145,7 @@ pub fn lint(pivot: &PivotV3) -> Report {
     routing_rules::check(&index, &mut report);
     flow_rules::check(&index, &mut report);
     postcondition_rules::check(&index, &mut report);
+    prack_rules::check(&index, &mut report);
     body_rules::check(&index, &mut report);
     deviation_rules::check(&index, &mut report);
     event_rules::check(&index, &mut report);

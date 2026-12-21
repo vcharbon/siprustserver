@@ -4,11 +4,13 @@
 //! Six subcommands, one product each: `schema` emits the JSON Schema other
 //! languages' mirrors are checked against — for the two authored documents and
 //! for the four record kinds a run leaves behind — `fmt` is the normative
-//! canonical formatter, `lint` runs the semantic rules, `tiers` emits the
+//! canonical formatter, `lint` runs the semantic rules over one file or over
+//! one document per stdin line, `tiers` emits the
 //! tier / body-handling data a generator would otherwise reverse-engineer,
 //! `schedules` the retransmission ladders it would otherwise walk itself, and
 //! `rule-copies` rewrites the non-Rust copies of the RFC rule list.
 
+use std::io::{BufRead, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -52,10 +54,16 @@ enum Command {
     /// Run the semantic rules over a pivot. Non-zero on any error-severity
     /// finding, so a pipeline cannot replay a document that means nothing.
     Lint {
-        file: PathBuf,
+        #[arg(required_unless_present = "lines")]
+        file: Option<PathBuf>,
         /// Emit the report as JSON rather than as text.
         #[arg(long)]
         json: bool,
+        /// Lint every document of stdin instead, one per line: one compact
+        /// JSON report per line on stdout, in input order. Zero once every
+        /// line is read, since each finding is then a report's data.
+        #[arg(long, conflicts_with_all = ["file", "json"])]
+        lines: bool,
     },
     /// Print the normative tier and body-handling data on stdout.
     Tiers,
@@ -136,7 +144,9 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
-        Command::Lint { file, json } => {
+        Command::Lint { lines: true, .. } => lint_lines(),
+        Command::Lint { file: None, .. } => Err("lint names no file".into()),
+        Command::Lint { file: Some(file), json, .. } => {
             let text =
                 std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let report = lint::lint_str(&text);
@@ -177,6 +187,17 @@ fn run(cli: Cli) -> Result<(), String> {
             }
         }
     }
+}
+
+/// `lint --lines`: one compact report per stdin line, written as each is read.
+fn lint_lines() -> Result<(), String> {
+    let mut out = BufWriter::new(std::io::stdout().lock());
+    for line in std::io::stdin().lock().lines() {
+        let line = line.map_err(|e| format!("stdin: {e}"))?;
+        serde_json::to_writer(&mut out, &lint::lint_str(&line)).map_err(|e| e.to_string())?;
+        out.write_all(b"\n").map_err(|e| format!("stdout: {e}"))?;
+    }
+    out.flush().map_err(|e| format!("stdout: {e}"))
 }
 
 /// Parse through the typed model — so `fmt` proves the document conforms, not

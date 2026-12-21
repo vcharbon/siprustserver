@@ -51,7 +51,9 @@
  * (`neutral-cut.ts`) from the one flows document its source directory holds,
  * and its line (`CaptureCut`) appended to the manifest once it is done: cut,
  * or not cut with the reason. The census report is accepted and not read: the
- * neutral policy declares nothing a census would decide.
+ * neutral policy declares nothing a census would decide. A capture's assembled
+ * documents are linted by the `pivot-schema` that `PIVOT_SCHEMA_BIN` names
+ * (`document-lint.ts`).
  *
  * Exit 0 once every capture has its line; 2 where the work list, the rule
  * file or the SUT statement does not read.
@@ -69,6 +71,7 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { Command, Flag } from "effect/unstable/cli"
 import { type CaptureCut, decodeWorkList } from "./cut-contract.js"
+import { CutDocumentLint } from "./document-lint.js"
 import { DEFAULT_RULES, legRulesOf } from "./leg-rules.js"
 import { cutCapture } from "./neutral-cut.js"
 
@@ -139,6 +142,7 @@ const DERIVATIONS: Readonly<Record<"none" | "counter-prefix", CallIdDerivation>>
  */
 const assemblerUnder = (derives: CallIdDerivation, legRules: HeaderPairJoin.LegRules) =>
   CaseAssembler.layer.pipe(
+    Layer.provide(CutDocumentLint.layer),
     Layer.provide(
       LogicExtractor.layerWith(
         Policy.policyWith({
