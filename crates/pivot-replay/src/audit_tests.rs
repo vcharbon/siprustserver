@@ -596,3 +596,6 @@ fn a_finding_names_its_offending_message_as_the_recording_holds_it() {
     assert_eq!(findings[0].offending_message, Some(MessageRef { leg: "B".into(), seq: 1 }));
     assert_eq!(findings[1].offending_message, Some(MessageRef { leg: "A".into(), seq: 2 }));
 }
+
+#[path = "audit_carried_tests.rs"]
+mod carried;
