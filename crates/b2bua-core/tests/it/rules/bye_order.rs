@@ -64,6 +64,36 @@ fn a_peers_bye_answered_by_ending_its_leg_draws_its_ack_first() {
     assert_eq!(wire, ["ACK", "200 BYE"], "the ACK of bob's 2xx leaves before the 200 to his BYE");
 }
 
+/// The wire methods and statuses `actions` send on bob's BYE, in order.
+fn wire_on_bobs_bye(call: &call::Call, actions: &[RuleAction]) -> Vec<String> {
+    let bye = in_dialog_request(sip_message::Method::Bye);
+    let event = CallEvent::sip(SipMessage::Request(bye), "10.0.0.2:5070".parse().unwrap());
+    let result = execute_from_b1(call, &event, actions);
+    result
+        .effects
+        .outbound
+        .iter()
+        .map(|e| match &e.body {
+            OutboundBody::Request(r) => r.method().as_str().to_string(),
+            OutboundBody::Response(r) => format!("{} {}", r.status(), r.cseq().method()),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+/// A rule that ACKs bob's 2xx itself before it answers his BYE by ending his
+/// leg sends that ACK alone: the 2xx is ACKed once.
+#[test]
+fn a_rule_acking_the_peers_2xx_itself_sends_the_one_ack() {
+    let actions = [
+        RuleAction::AckLeg { leg_id: "b-1".into(), body: None },
+        RuleAction::Respond { status: 200, reason: "OK".into(), body: vec![], content_type: None },
+        RuleAction::TerminateLeg { leg_id: "b-1".into(), end: LegEnd::PeerByeAnswered },
+    ];
+    let wire = wire_on_bobs_bye(&bob_owed_a_bare_ack(), &actions);
+    assert_eq!(wire, ["ACK", "200 BYE"], "one ACK of bob's 2xx, then the 200 to his BYE");
+}
+
 /// A service destroying the caller's leg while her 2xx awaits its ACK: the
 /// BYE waits behind that ACK, the 2xx's ladder still running (RFC 3261 §15).
 #[test]
