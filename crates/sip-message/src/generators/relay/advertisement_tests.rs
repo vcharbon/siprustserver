@@ -55,3 +55,19 @@ fn an_unserved_method_or_withheld_tag_is_dropped_from_its_line() {
         ]
     );
 }
+
+/// RFC 6665 §4.4.4: a party's event packages ride neither a relayed request
+/// nor a relayed response, in either spelling, and the lines beside them do.
+#[test]
+fn allow_events_rides_no_relayed_message() {
+    for name in ["Allow-Events", "u", "allow-events"] {
+        assert!(!relayable(name, RelayScope::request()), "{name} on a request");
+        assert!(!relayable(name, RelayScope::response()), "{name} on a response");
+    }
+    let lines = [line("u", "refer"), line("X-Other", "kept"), line("Allow-Events", "presence")];
+    for scope in [RelayScope::request(), RelayScope::response()] {
+        let kept: Vec<String> =
+            relayable_headers(&lines, scope).into_iter().map(|h| h.name.to_string()).collect();
+        assert_eq!(kept, ["X-Other"]);
+    }
+}

@@ -68,19 +68,25 @@ async fn answered_and_acked(
 }
 
 /// Every end-to-end line alice put on her ACK reaches bob on the ACK minted
-/// for his leg. As the privacy service (the default) the asserted identity
-/// her `Privacy: id` covers stays behind; the request itself rides.
+/// for his leg, but her event packages. As the privacy service (the default)
+/// the asserted identity her `Privacy: id` covers stays behind; the request
+/// itself rides.
 #[tokio::test(start_paused = true)]
 async fn a_callers_ack_headers_ride_the_ack_minted_for_the_callee() {
     let s = B2buaScene::new("b2bua-ack-header-relay").await;
     let (ack, mut dialog) = answered_and_acked(&s, ACK_LINES).await;
 
-    for (name, value) in ACK_LINES.iter().filter(|(n, _)| *n != "P-Asserted-Identity") {
+    let withheld = ["P-Asserted-Identity", "Allow-Events"];
+    for (name, value) in ACK_LINES.iter().filter(|(n, _)| !withheld.contains(n)) {
         assert_eq!(lines(&ack, name), [*value], "{name} rides the callee's ACK");
     }
     assert!(
         lines(&ack, "P-Asserted-Identity").is_empty(),
         "the privacy service leaves the covered identity behind (RFC 3325 §7)"
+    );
+    assert!(
+        lines(&ack, "Allow-Events").is_empty(),
+        "the relay withholds a party's event packages (RFC 6665 §4.4.4)"
     );
     s.hangup(&mut dialog).await;
     let _report = s.finish().await;
@@ -99,7 +105,7 @@ async fn an_advertisement_the_rfc_excludes_from_an_ack_stays_behind() {
     for (name, _) in NOT_APPLICABLE_ON_ACK {
         assert!(lines(&ack, name).is_empty(), "{name} stays behind on the ACK: {ack:?}");
     }
-    assert_eq!(lines(&ack, "Allow-Events"), ["telephone-event"]);
+    assert_eq!(lines(&ack, "X-Vendor-Note"), ["acked"]);
     assert_eq!(lines(&ack, "User-Agent"), ["AliceSoft/1.0"]);
     s.hangup(&mut dialog).await;
     let _report = s.finish().await;

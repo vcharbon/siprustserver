@@ -7,7 +7,7 @@
 //! state, so every header the original carried **by relay from the b-leg** is
 //! missing from the repeat: the callee's `P-Charging-Vector` (RFC 7315), an
 //! `X-Vendor-History` extension header, and its declared `Server` /
-//! `Allow-Events` / `X-Vendor-Id` / `X-Vendor-Options`. A caller that lost
+//! `X-Vendor-Id` / `X-Vendor-Options`. A caller that lost
 //! the first datagram — the only reason the ladder exists — is answered with
 //! the stripped copy.
 //!
@@ -46,10 +46,18 @@ const RELAYED: &[(&str, &str)] = &[
     ("P-Charging-Vector", "icid-value=icid-9f2c;orig-ioi=bob.example"),
     ("X-Vendor-History", "<sip:x@203.0.113.1>;cause=200"),
     ("Server", "BobPhone/4.2"),
-    ("Allow-Events", "presence, refer"),
     ("X-Vendor-Id", "bob-42"),
     ("X-Vendor-Options", "sendrecv"),
 ];
+
+/// The callee's event packages, stated beside [`RELAYED`] and withheld by the
+/// B2BUA (RFC 6665 §4.4.4): neither the 2xx nor its repeat carries them.
+const WITHHELD: (&str, &str) = ("Allow-Events", "presence, refer");
+
+/// Every line the callee states on its answer.
+fn callee_lines() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    RELAYED.iter().chain([&WITHHELD])
+}
 
 // ── The gate ────────────────────────────────────────────────────────────────
 
@@ -97,7 +105,8 @@ fn assert_repeats_are_the_response(lane: &str, copies: &[Vec<u8>]) {
 }
 
 /// Assert the callee's relayed headers reached the caller at all — without them
-/// on the original the faithfulness gate above would pass vacuously.
+/// on the original the faithfulness gate above would pass vacuously — and its
+/// withheld one did not.
 fn assert_relayed_onto(lane: &str, original: &[u8]) {
     let lines = header_lines(original);
     for &(name, value) in RELAYED {
@@ -106,6 +115,12 @@ fn assert_relayed_onto(lane: &str, original: &[u8]) {
             "{lane}: the callee's {name} must ride the a-leg 2xx, got {lines:#?}",
         );
     }
+    let withheld = format!("{}:", WITHHELD.0).to_ascii_lowercase();
+    assert!(
+        !lines.iter().any(|l| l.to_ascii_lowercase().starts_with(&withheld)),
+        "{lane}: the callee's {} stays behind, got {lines:#?}",
+        WITHHELD.0,
+    );
 }
 
 /// The header lines of a SIP datagram, start line and body excluded.
@@ -255,7 +270,7 @@ async fn a_promoted_early_media_answer_is_retransmitted_whole() {
     // would: the synthetic 200 is the caller's answer, and its repeat is bound
     // to whatever that answer carried.
     let mut early = uas.respond(183, "Session Progress").with_header("P-Early-Media", "sendrecv");
-    for &(name, value) in RELAYED {
+    for &(name, value) in callee_lines() {
         early = early.with_header(name, value);
     }
     early.with_sdp(ANSWER).await;
@@ -277,11 +292,11 @@ async fn a_promoted_early_media_answer_is_retransmitted_whole() {
 
 // ── Shared scenario steps ───────────────────────────────────────────────────
 
-/// The callee answers stating the six relayed headers (and an optional answer
-/// body — `fake-prack` answers without one).
+/// The callee answers stating its lines, relayed and withheld (and an optional
+/// answer body — `fake-prack` answers without one).
 async fn answer_stating(uas: &mut scenario_harness::ServerTxn, sdp: Option<&str>) {
     let mut respond = uas.respond(200, "OK");
-    for &(name, value) in RELAYED {
+    for &(name, value) in callee_lines() {
         respond = respond.with_header(name, value);
     }
     if let Some(sdp) = sdp {

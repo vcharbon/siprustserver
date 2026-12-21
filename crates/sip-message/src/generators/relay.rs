@@ -202,6 +202,10 @@ const WITHHELD: &[HeaderName] = &[
     // back-to-back UA re-mints per leg: a relayed Replaces names a dialog the
     // peer never had (481).
     HeaderName::Replaces,
+    // RFC 6665 §4.4.4: Allow-Events lists the event packages its sender
+    // processes SUBSCRIBE for. This stack refuses every SUBSCRIBE, so a relayed
+    // list names packages no one can be asked for through it.
+    HeaderName::AllowEvents,
 ];
 
 /// The option tag of each extension whose header `WITHHELD` keeps from the
