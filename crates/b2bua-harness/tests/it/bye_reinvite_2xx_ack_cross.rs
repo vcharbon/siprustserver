@@ -142,8 +142,6 @@ async fn callee_byes_across_the_delayed_offer_initial_2xx_and_the_sut_still_acks
     call.expect(200).await;
     assert_eq!(b2bua.active_calls(), 1, "the call is answered");
 
-    // ── bob hangs up on the answer he has not been ACKed for: his ACK first,
-    //    answering his offer with every stream rejected ─────────────────────
     let mut bob_dialog = uas.dialog();
     let mut bob_bye = bob_dialog.bye().await;
     let ack = bob.receive("ACK").await;
@@ -153,7 +151,6 @@ async fn callee_byes_across_the_delayed_offer_initial_2xx_and_the_sut_still_acks
     bob_bye.expect(200).await;
     hears_nothing(&h, &alice, "no BYE reaches alice before her ACK (RFC 3261 §15)").await;
 
-    // ── alice's answer comes at last, to a 2xx already acknowledged ──────────
     let _alice_dialog = call.ack_with(Some(ANSWER)).await;
     let mut alice_bye = alice.receive("BYE").await;
 
@@ -203,7 +200,6 @@ async fn callee_byes_across_the_reinvite_2xx_and_the_sut_still_acks() {
     bob_reinv.respond(200, "OK").with_sdp(REANSWER).await;
     reinv.expect(200).await;
 
-    // ── bob hangs up before alice's ACK gets to him: this stack's ACK first ──
     let mut bob_bye = bob_dialog.bye().await;
     let ack_txn = bob.receive("ACK").await;
     let ack = ack_txn.request();
@@ -219,8 +215,6 @@ async fn callee_byes_across_the_reinvite_2xx_and_the_sut_still_acks() {
     );
     bob_bye.expect(200).await;
     let mut alice_bye = alice.receive("BYE").await;
-
-    // ── alice's own ACK lands on a 2xx already acknowledged ──────────────────
     alice_dialog.ack_for(reinvite_cseq, Some(REOFFER)).await;
     alice_bye.respond(200, "OK").await;
     settle_until(|| b2bua.is_reaped()).await;
