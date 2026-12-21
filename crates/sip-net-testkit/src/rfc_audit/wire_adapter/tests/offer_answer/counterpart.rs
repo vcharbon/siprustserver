@@ -3,7 +3,6 @@
 //! counterpart in its finding: one answer judged against two counterparts
 //! reads as two offences.
 
-use super::*;
 use crate::rfc_audit::wire_adapter::offer_answer::LIVE;
 use rfc_rules::verdict::{
     AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
