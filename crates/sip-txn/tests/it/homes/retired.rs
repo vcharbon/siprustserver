@@ -5,6 +5,7 @@
 //! every 2 s, so the record outlives the transaction past 64·T1 and would
 //! absorb any copy of that INVITE then.
 
+use scenario_harness::WaiverScope;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::SipMessage;
 use sip_txn::HomeId;
@@ -27,6 +28,10 @@ fn with_rport(raw: &str) -> String {
 #[tokio::test(start_paused = true)]
 async fn a_copy_record_of_the_second_home_absorbs_a_late_copy_there_and_none_on_the_first() {
     let mut node = Node::spawn("homes-retired-copy").await;
+    node.harness.waive(
+        WaiverScope::rule("request-copy-after-final", "the late copies are the stated target")
+            .on_party("peer"),
+    );
     let call = ("z9hG4bK-in-retired", "in-retired@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(20).await;
