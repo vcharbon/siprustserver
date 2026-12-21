@@ -575,7 +575,8 @@ component by component.
   owes (RFC 3264 §4), so the ending's
   teardown ACKs and BYEs a 2xx either copy took (RFC 3261 §13.2.2.4, §15), the
   BYE goes at the greater CSeq plus one, answered is the OR of both, CDR events
-  are the union.
+  are the union; each dialog holds every REFER subscription either copy holds,
+  ended where either ended, and the lower peer first REFER (RFC 3515 §2.4.6).
 
 A leg id names one leg in both copies: the record holds two leg-id spaces,
 the node the call was created on mints `b-{n}` and any other node acting on
