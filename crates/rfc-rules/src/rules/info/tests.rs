@@ -116,7 +116,7 @@ impl View {
             }
         }
         let last_us = self.msgs.last().map_or(0, |m| m.at_us);
-        let obs = Observation { last_us, endpoint_last_us, closed: true };
+        let obs = Observation { last_us, endpoint_last_us, closed: true, own_socket: None };
         crate::registry::judged_alone(rule, &WireView { msgs: &self.msgs, obs: &obs })
     }
 

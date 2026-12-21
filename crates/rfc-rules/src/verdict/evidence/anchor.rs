@@ -7,9 +7,8 @@ use crate::verdict::{
     AnswerTLineDiffers, CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered,
     DirectionPairInvalid, HeldAndRejectedStreams, InfoPackageUnlisted, NoAck, NotifyAfterEnd,
     NotifyUnsubscribed, OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped,
-    ReOfferStreamsDropped,
-    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
-    UnnotifiedSubscription,
+    ReOfferStreamsDropped, RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged,
+    UnackedReject, UnnotifiedSubscription,
 };
 
 impl Evidence {
