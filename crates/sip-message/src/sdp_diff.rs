@@ -72,19 +72,40 @@ pub fn sdp_media_equivalent(a: &[u8], b: &[u8]) -> bool {
         && doc_a.media.iter().zip(&doc_b.media).all(|(x, y)| stream(&doc_a, x) == stream(&doc_b, y))
 }
 
-/// True iff `a` and `b` are the same lines, byte for byte and in the same
-/// order, once each origin (`o=`) line is set aside: what a back-to-back user
-/// agent sends that relays a description and re-originates it on its own leg
-/// (RFC 3264 §8). A line ending, CRLF or LF, is no difference.
+/// True iff `a` and `b` are the same lines, byte for byte, once each origin
+/// (`o=`) line is set aside: what a back-to-back user agent sends that relays
+/// a description, re-originates it on its own leg (RFC 3264 §8) and may write
+/// a section's attributes in another order. Every other line keeps its
+/// section and its place; a line ending, CRLF or LF, is no difference.
 pub fn same_lines_but_origin(a: &[u8], b: &[u8]) -> bool {
-    lines_but_origin(a).eq(lines_but_origin(b))
+    sections(a) == sections(b)
 }
 
-/// `body`'s lines without their line endings, each `o=` line left out.
-fn lines_but_origin(body: &[u8]) -> impl Iterator<Item = &[u8]> {
-    body.split(|&byte| byte == b'\n')
+/// `body`'s lines without their line endings and without its `o=` lines,
+/// section by section (the session's, then each `m=` line's): each section's
+/// lines other than attributes in their order, then its attributes sorted.
+fn sections(body: &[u8]) -> Vec<Vec<&[u8]>> {
+    let mut sections: Vec<(Vec<&[u8]>, Vec<&[u8]>)> = vec![(Vec::new(), Vec::new())];
+    let lines = body
+        .split(|&byte| byte == b'\n')
         .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
-        .filter(|line| !line.starts_with(b"o="))
+        .filter(|line| !line.starts_with(b"o="));
+    for line in lines {
+        if line.starts_with(b"m=") {
+            sections.push((Vec::new(), Vec::new()));
+        }
+        if let Some((others, attributes)) = sections.last_mut() {
+            if line.starts_with(b"a=") { attributes } else { others }.push(line);
+        }
+    }
+    sections
+        .into_iter()
+        .map(|(mut others, mut attributes)| {
+            attributes.sort_unstable();
+            others.extend(attributes);
+            others
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -180,14 +201,21 @@ mod tests {
         assert!(!sdp_media_equivalent(A, two));
     }
 
-    /// Only the origin line and the line endings may differ: a re-ordered
-    /// attribute or a changed session name is another body.
+    /// The origin, the line endings and the order of a section's attributes
+    /// may differ; a changed line, or an attribute moved to another section,
+    /// is another body.
     #[test]
     fn the_same_lines_but_for_the_origin() {
         let reoriginated = String::from_utf8_lossy(A).replace("o=alice 1 1 ", "o=b2bua 7 9 ");
         assert!(same_lines_but_origin(A, reoriginated.as_bytes()));
         assert!(same_lines_but_origin(A_LF_ONLY, A), "LF against CRLF, another origin");
-        assert!(!same_lines_but_origin(A, A_DIFF_VERSION), "a session name and attribute order");
+        let reordered = String::from_utf8_lossy(A_DIFF_VERSION).replace("s=other", "s=-");
+        assert!(same_lines_but_origin(A, reordered.as_bytes()), "attribute order");
+        assert!(!same_lines_but_origin(A, A_DIFF_VERSION), "a session name");
         assert!(!same_lines_but_origin(A, A_DIFF_PORT));
+        let session_level = String::from_utf8_lossy(A)
+            .replace("a=sendrecv\r\n", "")
+            .replace("t=0 0\r\n", "t=0 0\r\na=sendrecv\r\n");
+        assert!(!same_lines_but_origin(A, session_level.as_bytes()), "another section");
     }
 }

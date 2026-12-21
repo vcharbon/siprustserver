@@ -14,7 +14,8 @@
 //! - the system under test's offending message is the same request method, or
 //!   the same status to the same method, as the party's, and carries the
 //!   party's description line for line but for the origin line, which a
-//!   back-to-back user agent re-originates on its own leg (RFC 3264 §8);
+//!   back-to-back user agent re-originates on its own leg (RFC 3264 §8), and
+//!   the order of a section's attributes;
 //! - the party sent it inside the system under test's exchange: after the
 //!   request the system under test's response answers, or after its previous
 //!   request of the method on its call; and before the copy.
