@@ -183,6 +183,28 @@ fn the_host_and_port_are_the_ones_given() {
     );
 }
 
+/// RFC 3261 §19.1.1 keeps `user=phone` for a telephone-subscriber: a `tel` URI
+/// naming no number is a plain user, its case kept (§19.1.4).
+#[test]
+fn a_name_converts_to_a_plain_user() {
+    assert_eq!(converted("tel:foo").as_deref(), Some("sip:foo@foo.com"));
+    assert_eq!(converted("tel:Alice").as_deref(), Some("sip:Alice@foo.com"));
+    assert_eq!(converted("tel:+alice").as_deref(), Some("sip:+alice@foo.com"));
+    assert_eq!(converted("tel:+*31").as_deref(), Some("sip:+*31@foo.com"));
+    assert_eq!(converted("tel:---").as_deref(), Some("sip:---@foo.com"));
+    assert_eq!(
+        converted("tel:alice;phone-context=example.com").as_deref(),
+        Some("sip:alice;phone-context=example.com@foo.com")
+    );
+}
+
+/// A local number with no context is a number still.
+#[test]
+fn a_local_number_with_no_context_keeps_the_phone_mark() {
+    assert_eq!(converted("tel:5550100").as_deref(), Some("sip:5550100@foo.com;user=phone"));
+    assert_eq!(converted("tel:*55").as_deref(), Some("sip:*55@foo.com;user=phone"));
+}
+
 #[test]
 fn a_uri_of_another_scheme_converts_to_nothing() {
     let at = HostPort::new("foo.com", None);
