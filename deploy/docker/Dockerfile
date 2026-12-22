@@ -41,9 +41,9 @@
 
 FROM rust:1-slim-bookworm AS builder
 WORKDIR /src
-# `make`: tikv-jemalloc-sys (the jemalloc global allocator linked into
-# b2bua-runner) builds the bundled C jemalloc with `./configure && make`, and
-# the slim Rust image ships cc but not make.
+# `make`: tikv-jemalloc-sys (the jemalloc global allocator linked into the
+# runner binaries) builds the bundled C jemalloc with `./configure && make`,
+# and the slim Rust image ships cc but not make.
 # `mold`: the workspace linker, set unconditionally in `.cargo/config.toml`.
 # Both are discarded with the builder stage — no effect on the runtime image.
 # Drop docker-clean (it wipes downloaded .debs post-install) and cache the apt

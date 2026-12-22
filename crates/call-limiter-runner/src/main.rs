@@ -33,6 +33,10 @@
     )
 )]
 
+#[cfg(not(target_env = "msvc"))]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 mod env;
 
 use std::future::Future;
@@ -88,6 +92,8 @@ async fn serve() -> ExitCode {
 /// PID 1 a signal with no handler is lost.
 async fn run() -> Result<(), String> {
     let sigterm = sigterm()?;
+    #[cfg(not(target_env = "msvc"))]
+    jemalloc_stats::log_config();
     let env = env::from_lookup(|key| std::env::var(key).ok())?;
     let cfg = LimiterConfig { lease_sec: env.lease_sec };
 

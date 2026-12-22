@@ -1,8 +1,8 @@
 //! Prometheus exposition of jemalloc's `mallctl` statistics.
 //!
-//! The runner binaries (`b2bua-runner`, `sip-proxy-runner`) install
-//! `tikv_jemallocator::Jemalloc` as their `#[global_allocator]` to bound
-//! steady-state RSS — glibc malloc retains freed arena chunks and ratchets RSS
+//! The runner binaries (`b2bua-runner`, `sip-proxy-runner`,
+//! `call-limiter-runner`) install `tikv_jemallocator::Jemalloc` as their
+//! `#[global_allocator]` to bound steady-state RSS — glibc malloc retains freed arena chunks and ratchets RSS
 //! under sustained SIP churn (a no-chaos soak measured ~209 MiB/h growth with
 //! all logical state flat, → node-cgroup OOM). jemalloc returns dirty/muzzy
 //! pages to the OS on a time-based decay. Linking this crate sets jemalloc's

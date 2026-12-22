@@ -823,12 +823,14 @@ version = "0.1.0"
 dependencies = [
  "call-limiter",
  "http-net",
+ "jemalloc-stats",
  "loopback-ports",
  "metric-catalogue",
  "observe",
  "serde_json",
  "sip-clock",
  "task-restart",
+ "tikv-jemallocator",
  "tokio",
  "tracing",
 ]
