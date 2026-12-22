@@ -77,10 +77,9 @@ pub enum UnansweredCaller<'a> {
 /// initial-INVITE, limiter-refresh, reaper discharge) and `Leave` ONLY on the
 /// shell's discharge of a body already terminal when it reached this node:
 /// the node that served it to terminal answered its caller, or her
-/// transaction ended long before, so its discharge stays OFF the SIP wire. An
+/// transaction ended long before, so its discharge composes no final. An
 /// unrecoverable call (ADR-0052 §11) takes `Leave` too: it has no INVITE to
-/// answer. What the
-/// funnel meets that it cannot carry is noted on `notes`.
+/// answer. What the funnel meets that it cannot carry is noted on `notes`.
 pub fn enforce(
     obligations: &ObligationSet,
     before: &Call,

@@ -219,8 +219,10 @@ An initial INVITE matching an admitted or live call's Call-ID, From-tag and
 CSeq on another branch: not judged, never a new call, answered 482. The same
 Call-ID and From-tag with another CSeq is a **new request** (a retry after a
 challenge, §8.1.3.5), judged as any new INVITE.
-_Avoid_: "retransmission" for a copy (a retransmission matches its server
-transaction and never reaches the router).
+_Avoid_: "retransmission" for a copy on another branch (a retransmission is on
+the INVITE's own branch: its server transaction absorbs it, and one that finds
+no transaction, the INVITE answered or its call parked, reaches the router and
+is left unanswered).
 
 **Capacity gate** (memory admission, ADR-0037):
 The worker's bound on what it holds: live calls, live SIP transactions and

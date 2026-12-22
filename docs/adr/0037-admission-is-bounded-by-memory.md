@@ -79,7 +79,8 @@ until the kernel kills it, dropping every call it serves.
     | event queue, again | router ingress | the event-queue gate, read afresh | refused while it refuses | admitted | n/a |
 
     A refusal at a router rung opens no per-call queue and spends no CPS token. A copy of a
-    live call's INVITE is answered 482, or absorbed when it retransmits that INVITE once answered.
+    live call's INVITE on another branch is answered 482. One on its own branch that finds no
+    transaction (the INVITE answered, or the call parked, ADR-0055 §8) is left unanswered.
     [Detail](appendix/0037-admission-is-bounded-by-memory.md#11-the-admission-ladder).
 
 ## Consequences

@@ -189,7 +189,7 @@ is ever left silent, at any scale. Coverage:
 (cap = 1, one live call, next new INVITE → 503, no call born) and
 `new_invite_at_queue_cap.rs` (the 503's shape and counting).
 
-## Decision X5: HA interaction: reclaim-discharge stays OFF the SIP wire
+## Decision X5: HA interaction: reclaim-discharge composes no message
 
 This is the critical HA design point. The X2 synthesis must fire for calls the
 **local node is actively serving** (its INVITE server txn is live and the caller
@@ -220,7 +220,7 @@ The boundary is therefore the same one ADR-0020 X3 draws for the reaper (primary
 live-served + rehydrated calls in scope; acting-backup takeover copies out of
 scope) and ADR-0014 draws for reconciliation (`(p,b)`-causal, no clock): **the
 node that holds the live transaction answers; the node that merely holds terminal
-state settles silently.** The decision deadline (X1) further guarantees the
+state composes nothing.** The decision deadline (X1) further guarantees the
 live-serving node *reaches* that terminal state within 5 s instead of parking a
 limiter/txn slot until the 150 s `SetupTimeout` / crash. A node that dies mid-setup
 leaves a live body, not a terminal one: whoever materialises it with no message —

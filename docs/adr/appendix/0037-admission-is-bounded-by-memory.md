@@ -155,8 +155,15 @@ is still there when the turn is queued. An admitted INVITE counts as a
 live call for the capacity rung from its admission until its turn creates
 the call or ends without one. An INVITE on the identity and CSeq of a
 live call, or of a new call admitted and not born yet, is that call's
-copy (RFC 3261 §8.2.2.2): it is not judged, creates no call and is
-answered 482, counted as a copy. An INVITE on the identity with another
+copy: it is not judged, creates no call and is counted as a copy. On
+another branch it is a merged request, answered 482 (RFC 3261 §8.2.2.2).
+On the INVITE's own branch it is a retransmission (§17.2.3), which the
+INVITE's server transaction absorbs; where that transaction is gone, the
+INVITE answered, or not rebuilt yet, the call parked (ADR-0055 §8), the
+copy reaches the router and is left unanswered, its own transaction
+relinquished: the arming of a parked call rebuilds the one that answers.
+A copy whose parked call is gone by its turn draws the bare 503. An
+INVITE on the identity with another
 CSeq (a retry after a 401/407/422/3xx, §8.1.3.5) is judged as a new call;
 if a call on the identity is still here when its turn runs it is answered
 the bare 500, and behind that call's queued release it

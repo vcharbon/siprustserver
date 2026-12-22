@@ -84,21 +84,20 @@ pub(super) async fn arrived(
 /// refuses the INVITE 500, its first response, and no call is born (ADR-0023).
 /// A setup its caller CANCELed before this turn ran is born and ruled by no
 /// one: no decision, no limiter admit. A setup whose turn starts past its start
-/// bound, or whose
-/// budget ran out before this turn ran, is refused as an unavailable decision,
-/// its call born only to write its record; so is an INVITE refused on sight
-/// ([`crate::initial_invite::OnSight`]), which no decision is asked for and
-/// which is no admitted call. Only a consulted call sends its caller a 100
-/// (ADR-0070): behind its creation write, or at the fallback bound armed as
-/// its decision request leaves. The probe's 500, the identity guard's 500, the
-/// cancelled setup, the cordon's, the start bound's or the budget's 503, the
-/// refusal on sight, or the accept counts the INVITE's outcome once
-/// ([`crate::new_calls`]); a copy is answered 482 and refused as a copy, one
-/// retransmitting the INVITE of a call here having been left to that call
-/// before this turn (`super::unrestored`). `admitted` is the hold and the setup
-/// budget of a new call, `None` for a copy, whose budget only ends its wait
-/// for its permits: it asks nothing and answers at once. Every identifier the
-/// turn mints is drawn from `turn`; `datagram` is the INVITE as it arrived on
+/// bound, or whose budget ran out before this turn ran, is refused as an
+/// unavailable decision, its call born only to write its record; so is an
+/// INVITE refused on sight ([`crate::initial_invite::OnSight`]), which no
+/// decision is asked for and which is no admitted call. Only a consulted call
+/// sends its caller a 100 (ADR-0070): behind its creation write, or at the
+/// fallback bound armed as its decision request leaves. The probe's 500, the
+/// identity guard's 500, the cancelled setup, the cordon's, the start bound's
+/// or the budget's 503, the refusal on sight, or the accept counts the INVITE's
+/// outcome once ([`crate::new_calls`]); a copy is answered 482 and refused as a
+/// copy, one retransmitting the INVITE of a call here having been left to that
+/// call before this turn (`super::unrestored`). `admitted` is the hold and the
+/// setup budget of a new call, `None` for a copy, whose budget only ends its
+/// wait for its permits: it asks nothing and answers at once. Every identifier
+/// the turn mints is drawn from `turn`; `datagram` is the INVITE as it arrived on
 /// the home at place `home`, where the caller's leg lives (ADR-0080), what a
 /// trace activation backfills its `sip.in` from. The turn closes at the clock's
 /// reading after its consult, so a lifecycle handler's deadline runs from the
