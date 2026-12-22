@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use b2bua::config::{AgeCap, B2buaConfig, Cap};
+use b2bua::config::{AgeCap, B2buaConfig, Cap, CaptureLimits};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallDecisionEngine, CallTreatment, NewCallResponse, ScriptedDecisionEngine};
 use b2bua::limiter::LimiterEntry;
@@ -309,11 +309,13 @@ async fn a_refusal_after_ringing_past_a_cap_cancels_nothing() {
 }
 
 /// The B2BUA under the record-size cap of `record_bytes`, its calls keeping
-/// their messages in the record, each entry with its `Warning` value.
+/// their messages in the record, each entry with its `Warning` value, one of
+/// [`LONG_TEXT`] whole.
 fn ringed(record_bytes: u64) -> impl FnOnce(&mut B2buaConfig) + 'static {
     move |c| {
         c.cdr.message_ring = 32;
         c.cdr.captured_headers = vec!["Warning".to_string()];
+        c.cdr.capture_limits = CaptureLimits { value_bytes: 4_096, entry_bytes: 8_192 };
         c.caps.record_bytes = record_bytes;
     }
 }

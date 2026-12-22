@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use b2bua::config::{AgeCap, CallCaps, Cap};
+use b2bua::config::{AgeCap, CallCaps, Cap, CaptureLimits};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallDecisionEngine, CallTreatment, NewCallResponse, ScriptedDecisionEngine};
 use b2bua::limiter::LimiterEntry;
@@ -378,12 +378,13 @@ async fn record_capped(name: &str, record_bytes: u64) -> B2buaScene {
 }
 
 /// [`record_capped`], its calls keeping their messages in the record, each
-/// entry with its `Reason` and `Warning` values.
+/// entry with its `Reason` and `Warning` values, one of [`LONG_TEXT`] whole.
 async fn record_capped_ringed(name: &str, record_bytes: u64) -> B2buaScene {
     B2buaScene::with_b2bua(name, move |bob_port| {
         B2buaSut::builder(holding_routes(bob_port)).tune(move |c| {
             c.cdr.message_ring = 32;
             c.cdr.captured_headers = vec!["Reason".to_string(), "Warning".to_string()];
+            c.cdr.capture_limits = CaptureLimits { value_bytes: 4_096, entry_bytes: 8_192 };
             c.caps.record_bytes = record_bytes;
         })
     })
