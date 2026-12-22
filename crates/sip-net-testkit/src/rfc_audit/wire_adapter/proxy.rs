@@ -8,8 +8,7 @@ pub(super) const LIVE: &[Live] = &[
     // §16.4 is proxy behaviour.
     Live::emitter(RuleId::StrictRouteRewriteHandled, strict_route_rewrite_handled)
         .roles(&[UaRole::Proxy]),
-    // A stateful proxy's 100 (§16.2); a UAS answering an INVITE is under §8.2.6. Advisory, the
-    // system under test included: a stateless proxy generates none (§16.11).
+    // §16.7 binds proxies; a UAS answering an INVITE is under §8.2.6.
     Live::emitter(RuleId::Proxy100WithinGrace, proxy_100_within_grace)
         .roles(&[UaRole::Proxy])
         .advisory(),
@@ -55,6 +54,8 @@ fn strict_route_rewrite_handled(f: &rfc_rules::Finding, cid: &str) -> String {
     )
 }
 
+/// Its row gates no one, the system under test included: the 100 is a stateful
+/// proxy's (§16.2), and a stateless one generates none (§16.11).
 fn proxy_100_within_grace(f: &rfc_rules::Finding, cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::TryingNotSentInGrace {
         branch,

@@ -303,19 +303,20 @@ fn repeats_an_early_exchange(seen: &Reading<'_>, msgs: &[Msg], r: &ReAnswer<'_>)
 /// transaction carrying a description, or (delayed offer, §13.2.1) the ACK;
 /// a failure final to it, or a timeout of the request that carried it with no
 /// response at all, ends it, and it awaits nothing.
-/// An offer the agent TOOK and has neither answered nor refused blocks its own
-/// next offer too (RFC 3311 §5.1: it "has generated answers for any offers it
-/// received"); the peer's overtaking offer is the peer's occasion, on the
-/// peer's slot. That taken offer is judged only where the view was recorded at
-/// the sender's own socket: elsewhere the capture may reorder or miss what the
-/// sender took and sent before its offer (two offers crossing in flight, an
-/// answer lost before the capture point), and the occasion is undecided. So is an
-/// offer sent within [`UNREAD_US`] of taking the other: the taken one may still
-/// have been unread in the socket. A reliable
-/// provisional's offer is no round, and it is judged by the PRACK and early
-/// UPDATE rules instead. An offer this vantage carried no body for opens no
-/// round and is no occasion; where the pending offer or the new one is a
-/// description the reading cannot parse, the occasion is undecided.
+/// An offer the agent TOOK and has neither answered nor refused blocks its
+/// own next offer too (RFC 3311 §5.1: it "has generated answers for any
+/// offers it received"); the peer's overtaking offer is the peer's occasion,
+/// on the peer's slot. That taken offer is judged only where the view was
+/// recorded at the sender's own socket: elsewhere the capture may reorder or
+/// miss what the sender took and sent before its offer (two offers crossing
+/// in flight, an answer lost before the capture point), and the occasion is
+/// undecided. So is an offer sent within 1 ms of taking one the agent has
+/// sent no response to: the taken one may still have been unread in the
+/// socket. A reliable provisional's offer is no round, and it is judged by
+/// the PRACK and early UPDATE rules instead. An offer this vantage carried no
+/// body for opens no round and is no occasion; where the pending offer or the
+/// new one is a description the reading cannot parse, the occasion is
+/// undecided.
 pub struct NoNewOfferWhileOfferPending;
 
 const OFF_SOCKET: &str =
@@ -346,7 +347,9 @@ impl Obligation for NoNewOfferWhileOfferPending {
                 Some(_) if s.pending_taken && !wire.obs.recorded_at(s.src) => {
                     Decision::Undecidable(OFF_SOCKET)
                 }
-                Some(pending) if s.pending_taken && unread(wire, pending, s.msg) => {
+                Some(pending)
+                    if s.pending_taken && s.pending_silent && unread(wire, pending, s.msg) =>
+                {
                     Decision::Undecidable(UNREAD)
                 }
                 Some(pending) => {

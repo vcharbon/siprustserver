@@ -8,6 +8,7 @@ mod cross_leg;
 mod description;
 mod final_after_reliable_offer;
 mod formats;
+mod pending_offer;
 mod reliable_offer;
 mod revision;
 mod round;
@@ -226,4 +227,13 @@ fn one_round(offer: &str, answer: &str) -> Vec<Msg> {
         resp(2, BOB, ALICE, 200, 1, "INVITE", Some(answer)),
         req(3, ALICE, BOB, "ACK", 1, Some("bt"), None),
     ]
+}
+
+/// A reliable provisional: `Require: 100rel` and an `RSeq`, so its
+/// description BINDS (RFC 3262 §5).
+fn reliable_1xx(at_us: u64, status: u16, cseq: u32, body: Option<&str>) -> Msg {
+    Msg {
+        head: Some(head(&status_line(status), "Require: 100rel\r\nRSeq: 1\r\n", body)),
+        ..resp(at_us, BOB, ALICE, status, cseq, "INVITE", body)
+    }
 }

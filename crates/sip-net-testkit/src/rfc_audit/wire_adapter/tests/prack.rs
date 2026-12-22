@@ -278,6 +278,8 @@ fn pracking_out_of_order_is_flagged_at_the_prack() {
     assert_eq!(out[0].2, Some(3), "offending = the PRACK, not the 1xx");
 }
 
+/// A 420 rejecting the extension (§3's other half) after the plain 180 leaves
+/// it flagged.
 #[test]
 fn a_plain_18x_against_require_100rel_is_flagged_at_its_wire_position() {
     let evs = vec![
@@ -292,8 +294,6 @@ fn a_plain_18x_against_require_100rel_is_flagged_at_its_wire_position() {
     assert!(out[0].1.contains("MUST-001/-002"), "{}", out[0].1);
     assert_eq!(out[0].2, Some(2), "offending points at the plain 180");
 
-    // Rejecting the extension is §3's other half, for what follows the 420:
-    // the 180 before it stays flagged.
     let rejected = vec![
         recv(SUT, invite_3262("z9hG4bK-i", "Require: 100rel\r\n", None, false), ALICE, 0),
         sent(SUT, inv_resp_3262(180, "z9hG4bK-i", "", false), ALICE, 1),

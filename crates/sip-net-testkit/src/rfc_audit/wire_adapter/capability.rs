@@ -3,8 +3,7 @@
 use super::*;
 
 pub(super) const LIVE: &[Live] = &[
-    // Advisory, the system under test included: both clauses are SHOULDs, and a B2BUA states only
-    // what its peer stated on a request it relays (ADR-0083).
+    // Advisory: both clauses are SHOULDs.
     Live::taker(RuleId::AllowSupportedOnInvite, allow_supported_on_invite)
         .advisory()
         .skip(Skip::RelayLanes),
@@ -21,6 +20,8 @@ pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::NoRequireOnCancelOrAck, no_require_on_cancel_or_ack),
 ];
 
+/// Its row gates no one, the system under test included: a B2BUA states on a
+/// request it relays only what its peer stated (ADR-0083).
 fn allow_supported_on_invite(f: &rfc_rules::Finding, _cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::CapabilitiesNotAdvertised {
         missing, status, ..

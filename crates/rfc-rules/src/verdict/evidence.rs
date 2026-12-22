@@ -885,7 +885,6 @@ pub enum Evidence {
     AnswerMLineCountDiffers(AnswerMLineCountDiffers),
     /// The answer whose `t=` line is not the offer's.
     AnswerTLineDiffers(AnswerTLineDiffers),
-    /// The answer that gave an offered stream position a different media type.
     /// The answer whose direction attribute the offer's does not admit.
     DirectionPairInvalid(DirectionPairInvalid),
     /// The answer that rejected a stream with an `m=` line listing no format.

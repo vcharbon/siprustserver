@@ -177,11 +177,12 @@ impl<'a> Reading<'a> {
     /// The agent's own most recent offer still awaiting an answer, as of the
     /// point the walk has reached, else the most recent session offer it took
     /// and has neither answered nor refused — `None` where none is
-    /// outstanding. Only a round of the new offer's `dialog`, or one of the
-    /// request that creates it, counts: each fork's early dialog walks rounds of
-    /// its own (RFC 3261 §13.1). A taken offer of the CSeq `cseq` the new one
-    /// rides is that request, passed on by a hop: no offer of the hop's to
-    /// answer. An own offer whose transaction timed out by `at_us` awaits none.
+    /// outstanding. A round of the new offer's `dialog` counts, and one of the
+    /// request that creates it while no answer reached that dialog: each fork's
+    /// early dialog walks rounds of its own (RFC 3261 §13.1). A taken offer of
+    /// the CSeq `cseq` the new one rides is that request, passed on by a hop: no
+    /// offer of the hop's to answer. An own offer whose transaction timed out by
+    /// `at_us` awaits none.
     fn pending_offer<'s>(
         state: &'s AgentState<'a>,
         cseq: u32,
@@ -190,7 +191,11 @@ impl<'a> Reading<'a> {
     ) -> Option<&'s Round<'a>> {
         let open = |r: &&Round<'a>| {
             let same = r.offer_dialog.is_none() || dialog.is_none() || r.offer_dialog == dialog;
-            same && r.answered.is_empty() && !r.rejected && !r.timed_out(at_us)
+            let answered = match dialog {
+                Some(_) => r.answered.contains_key(&dialog),
+                None => !r.answered.is_empty(),
+            };
+            same && !answered && !r.rejected && !r.timed_out(at_us)
         };
         let mut rounds = state.rounds.iter().rev();
         rounds.clone().filter(|r| r.offer_sent).find(open).or_else(|| {
@@ -228,6 +233,7 @@ impl<'a> Reading<'a> {
             pending: pending.map(|r| r.offer),
             pending_cseq: pending.map_or(0, |r| r.offer_cseq),
             pending_taken: pending.is_some_and(|r| !r.offer_sent),
+            pending_silent: pending.is_some_and(|r| r.silent_since.is_some()),
         });
     }
 
@@ -467,10 +473,11 @@ impl<'a> Reading<'a> {
     /// Answer a reliable provisional's offer with the PRACK `msg` (RFC 3262
     /// §5): its `RAck` names that provisional's `RSeq` and the INVITE's CSeq,
     /// on the provisional's dialog, and the offer awaits its answer. The
-    /// PRACK's sender answers. Where the INVITE's 2xx restated the offer first,
-    /// the PRACK answers it there too: that 2xx offered nothing new. A copy of the answering PRACK the view left
-    /// unmarked answers nothing again. `false` where `msg` answers no such
-    /// offer, and its description is an offer of its own.
+    /// PRACK's sender answers. Where the INVITE's 2xx restated the offer
+    /// first, the PRACK answers it there too: that 2xx offered nothing new. A
+    /// copy of the answering PRACK the view left unmarked answers nothing
+    /// again. `false` where `msg` answers no such offer, and its description
+    /// is an offer of its own.
     fn answer_in_prack(
         &mut self,
         state: &mut AgentState<'a>,
@@ -495,6 +502,7 @@ impl<'a> Reading<'a> {
         }
         if let Some(&ri) = state.delayed_at.get(&(cseq, sent, dialog)) {
             state.rounds[ri].answered.insert(dialog, mi);
+            state.rounds[ri].bound.insert(dialog, mi);
         }
         if sent {
             self.answers.push(Answered {
@@ -548,8 +556,13 @@ impl<'a> Reading<'a> {
                 // §13.2.1 delayed offer: the 2xx carried it and this ACK
                 // carries the answer, which is the round's second half,
                 // not a third description.
-                match state.delayed_at.remove(&(msg.cseq, sent, dialog)) {
-                    Some(ri) => {
+                let delayed = state.delayed_at.remove(&(msg.cseq, sent, dialog));
+                let pracked = |ri: usize| state.rounds[ri].answered.get(&dialog).copied();
+                match delayed.map(|ri| (ri, pracked(ri))) {
+                    Some((ri, Some(answer))) => {
+                        AckRound::Closed { offer: state.rounds[ri].offer, answer }
+                    }
+                    Some((ri, None)) => {
                         state.rounds[ri].answered.insert(dialog, mi);
                         state.rounds[ri].bound.insert(dialog, mi);
                         if sent {
