@@ -25,6 +25,7 @@ mod loss_views;
 mod lost_ring_net;
 mod mux_claims;
 mod mux_from_user;
+mod mux_picker;
 mod options_after_release_net;
 mod outcome_records;
 mod pending_request;

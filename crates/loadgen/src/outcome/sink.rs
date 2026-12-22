@@ -284,7 +284,8 @@ impl OutcomeSink {
         self.counts.not_placed.sum()
     }
 
-    /// Append the sink's counter families to a `/metrics` body.
+    /// Append the sink's counter families to a `/metrics` body. A sink with
+    /// no message log states 0 lines lost.
     pub fn render_prometheus(&self, out: &mut String) {
         self.counts.records.render(out);
         self.counts.not_placed.render(out);
@@ -292,11 +293,9 @@ impl OutcomeSink {
         self.counts.generator_failures.render(out);
         self.counts.push_failed.render(out);
         self.counts.dropped.render(out);
-        if let Some(log) = &self.messages {
-            let dropped = OpenRows::new(&MESSAGE_RECORDS_DROPPED);
-            dropped.add(&[&self.stream], log.dropped());
-            dropped.render(out);
-        }
+        let dropped = OpenRows::new(&MESSAGE_RECORDS_DROPPED);
+        dropped.add(&[&self.stream], self.messages.as_ref().map_or(0, |log| log.dropped()));
+        dropped.render(out);
     }
 
     /// Write every queued record to the file, give the pusher 3 s

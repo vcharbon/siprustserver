@@ -284,14 +284,15 @@ async fn a_100_and_no_final_gives_up_at_the_standard_step_with_no_final_wait() {
     }
 }
 
-/// The caller's BYE never reaches the SUT and draws no final: `stranded`,
-/// the dialog never released.
+/// The SUT takes the caller's BYE and every final it answers with is lost:
+/// the caller gives up on its BYE, `stranded`, the dialog never released on
+/// its side.
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn a_bye_without_a_final_is_stranded() {
     let records = run(setup_fake(7820).await, &["basic_call"], |c| {
         c.default_tuning = CallTuning {
-            drop_nth: Some(TargetedDrop::request("BYE", 1, DropDir::Outbound).permanent()),
+            drop_nth: Some(TargetedDrop::final_response("BYE", 1, DropDir::Inbound).permanent()),
             ..CallTuning::default()
         };
     })
