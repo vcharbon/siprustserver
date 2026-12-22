@@ -26,13 +26,16 @@
 //!
 //! ## Scope
 //!
-//! The counters are process-wide, so a measured region must be the only thing
-//! running: measure on a single thread, in a test that does not run concurrent
-//! work of its own. Counting is two relaxed atomic adds per allocation — enough
+//! [`measure`]'s counters are process-wide, so its region must be the only thing
+//! running, the threads it hands work to included. [`events_on_this_thread`]
+//! counts the calling thread alone: work done entirely on it is held to an exact
+//! count whatever the process's other threads allocate meanwhile (the test
+//! runner's own do). Counting is a few relaxed adds per allocation — enough
 //! to skew a wall-clock benchmark, which is why this is a *counting* device and
 //! criterion remains the timing one.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Allocation events (`alloc` + `alloc_zeroed` + `realloc`) since process start.
@@ -41,6 +44,21 @@ static ALLOC_EVENTS: AtomicUsize = AtomicUsize::new(0);
 static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
 /// The largest block asked for since the current [`measure`] began.
 static ALLOC_LARGEST: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// Allocation events of this thread. Const-initialised and without a
+    /// destructor, so reading it inside the allocator allocates nothing.
+    static THREAD_EVENTS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Tally one allocation event that asked for `bytes` more, in a block of
+/// `block` bytes.
+fn tally(bytes: usize, block: usize) {
+    ALLOC_EVENTS.fetch_add(1, Ordering::Relaxed);
+    ALLOC_BYTES.fetch_add(bytes, Ordering::Relaxed);
+    ALLOC_LARGEST.fetch_max(block, Ordering::Relaxed);
+    let _ = THREAD_EVENTS.try_with(|events| events.set(events.get() + 1));
+}
 
 /// A pass-through allocator over the system allocator that tallies every
 /// allocation event and the bytes it requested. Install it in a test binary:
@@ -51,32 +69,21 @@ static ALLOC_LARGEST: AtomicUsize = AtomicUsize::new(0);
 /// ```
 pub struct CountingAlloc;
 
-// SAFETY: every method forwards its arguments unchanged to the system
-// allocator and returns its pointer unchanged, so the `GlobalAlloc` contract
-// (valid layouts in, allocator-owned pointers out, deallocation with the
-// matching layout) is exactly the system allocator's, which upholds it. The
-// added work is three relaxed atomic counter updates, which touch no
-// allocation.
+// SAFETY: each method forwards to `System` unchanged; `tally` touches no allocation.
 #[allow(unsafe_code)] // irreducible: GlobalAlloc's methods are unsafe by definition
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOC_EVENTS.fetch_add(1, Ordering::Relaxed);
-        ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-        ALLOC_LARGEST.fetch_max(layout.size(), Ordering::Relaxed);
+        tally(layout.size(), layout.size());
         System.alloc(layout)
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        ALLOC_EVENTS.fetch_add(1, Ordering::Relaxed);
-        ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-        ALLOC_LARGEST.fetch_max(layout.size(), Ordering::Relaxed);
+        tally(layout.size(), layout.size());
         System.alloc_zeroed(layout)
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOC_EVENTS.fetch_add(1, Ordering::Relaxed);
-        ALLOC_BYTES.fetch_add(new_size.saturating_sub(layout.size()), Ordering::Relaxed);
-        ALLOC_LARGEST.fetch_max(new_size, Ordering::Relaxed);
+        tally(new_size.saturating_sub(layout.size()), new_size);
         System.realloc(ptr, layout, new_size)
     }
 
@@ -128,4 +135,49 @@ pub fn measure<T>(f: impl FnOnce() -> T) -> (T, AllocCost) {
         largest: ALLOC_LARGEST.load(Ordering::Relaxed),
     };
     (out, cost)
+}
+
+/// Run `f` and report the allocation events of the calling thread alone,
+/// alongside its result: what `f` hands to another thread is not counted.
+pub fn events_on_this_thread<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    let before = THREAD_EVENTS.get();
+    let out = f();
+    (out, THREAD_EVENTS.get() - before)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::hint::black_box;
+    use std::sync::mpsc;
+
+    use super::*;
+
+    #[global_allocator]
+    static ALLOC: CountingAlloc = CountingAlloc;
+
+    /// Another thread's allocation inside the region is not this thread's; the
+    /// region's own is.
+    #[test]
+    fn only_the_calling_thread_s_allocations_are_counted() {
+        let (go, asked) = mpsc::sync_channel::<()>(1);
+        let (done, allocated) = mpsc::sync_channel::<()>(1);
+        let other = std::thread::spawn(move || {
+            while asked.recv().is_ok() {
+                drop(black_box(vec![0u8; 64]));
+                let _ = done.send(());
+            }
+        });
+        let round_trip = || {
+            go.send(()).expect("the other thread runs");
+            while allocated.try_recv().is_err() {
+                std::hint::spin_loop();
+            }
+        };
+        round_trip();
+        let ((), elsewhere) = events_on_this_thread(round_trip);
+        let ((), here) = events_on_this_thread(|| drop(black_box(vec![0u8; 64])));
+        assert_eq!((elsewhere, here), (0, 1));
+        drop(go);
+        other.join().expect("the other thread ends");
+    }
 }
