@@ -34,10 +34,9 @@ pub const B2BUA_ALLOW: &str =
     "INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, REFER, NOTIFY, PRACK, MESSAGE";
 /// RFC 3261 §20.37 — the option tags the stack understands, on a message it
 /// answers on its own behalf. A request may require of it each of them, bar
-/// `100rel` on a re-INVITE, and a few it does not advertise here
-/// ([`crate::option_tags`]). An option tag obliges
-/// whoever advertises it, so
-/// a tag no part of this stack exercises is not a member: RFC 4028's `timer`
+/// `100rel` on a re-INVITE, and two this set leaves out: `resource-priority`
+/// and, on a session request, `timer` ([`crate::option_tags`]). An option tag
+/// obliges whoever advertises it, so a tag no part of this stack exercises is not a member: RFC 4028's `timer`
 /// would promise a session refresh nothing here performs, and a withheld
 /// extension ([`WITHHELD_OPTION_TAGS`]) one the relay drops.
 pub const B2BUA_SUPPORTED: &str = "100rel";

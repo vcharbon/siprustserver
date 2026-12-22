@@ -1,8 +1,8 @@
 //! The option tags this stack understands in a request's `Require` (RFC 3261
 //! §8.2.2.3): on any request, the tags it advertises in `Supported`
-//! ([`B2BUA_SUPPORTED`]) and [`RESOURCE_PRIORITY`]; on a request that negotiates the session, also the
-//! tags whose requirement it relays to the peer end to end
-//! ([`END_TO_END_OPTION_TAGS`]). A re-INVITE requiring `100rel` is not
+//! ([`B2BUA_SUPPORTED`]) and [`RESOURCE_PRIORITY`]; on a request that
+//! negotiates the session, also the tags whose requirement it relays to the
+//! peer end to end ([`END_TO_END_OPTION_TAGS`]). A re-INVITE requiring `100rel` is not
 //! understood: the stack relays the peer's provisionals to it as they come and
 //! puts no requirement to the peer, so none is sure to come reliably (RFC 3262
 //! §3). A request requiring a tag not understood, or one the call keeps from

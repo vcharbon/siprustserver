@@ -168,9 +168,8 @@ Content-Length: 0\r\n\r\n";
 }
 
 /// RFC 3261 §16.3 step 5: a proxy that cannot satisfy an option-tag listed in
-/// Proxy-Require rejects the request 420 Bad Extension, naming the tags in
-/// Unsupported.
-/// The proxy absorbs the ACK of its own 420, and nothing reaches bob.
+/// Proxy-Require rejects the request 420 Bad Extension, naming in Unsupported
+/// that tag and none it supports (`resource-priority`). The proxy absorbs the ACK of its own 420, and nothing reaches bob.
 #[tokio::test]
 async fn proxy_require_unsupported_option_tag_returns_420() {
     let h = Harness::with_transit_delay("rfc-proxy-require", 0);
@@ -186,7 +185,7 @@ To: <sip:bob@127.0.0.1>\r\n\
 Call-ID: proxy-require@127.0.0.1\r\n\
 CSeq: 1 INVITE\r\n\
 Contact: <sip:alice@127.0.0.1:5060>\r\n\
-Proxy-Require: bogus-extension-xyz\r\n\
+Proxy-Require: resource-priority, bogus-extension-xyz\r\n\
 Max-Forwards: 70\r\n\
 Content-Length: 0\r\n\r\n";
     client.send_to(invite.as_bytes(), proxy.addr()).await.unwrap();
@@ -201,10 +200,7 @@ Content-Length: 0\r\n\r\n";
     assert_eq!(resp.status(), 420, "unsupported Proxy-Require → 420 Bad Extension");
     let unsupported =
         resp.token_set::<Unsupported>().expect("420 carries Unsupported").expect("reads");
-    assert!(
-        unsupported.contains("bogus-extension-xyz"),
-        "Unsupported header must list the offending option-tag, got {unsupported:?}"
-    );
+    assert_eq!(unsupported.iter().collect::<Vec<_>>(), ["bogus-extension-xyz"]);
 
     let ack = format!(
         "ACK sip:bob@127.0.0.1:5070 SIP/2.0\r\n\

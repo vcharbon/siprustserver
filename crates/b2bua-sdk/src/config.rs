@@ -380,9 +380,8 @@ pub struct B2buaConfig {
     /// [`RelayedOptionsAdvertisement::NodeSet`]: a node-scoped statement, not
     /// a call-scoped one, so it is declared here rather than by a routing
     /// decision. The default is the stack set and `resource-priority` (RFC
-    /// 4412 §4.4); the health path borrows this
-    /// value, so a keepalive probe resolves its advertisement without
-    /// allocating.
+    /// 4412 §4.4); the health path borrows this value, so a keepalive probe
+    /// resolves its advertisement without allocating.
     pub node_capabilities: sip_message::generators::CapabilitySet,
     /// What a 200 this worker relays to an in-dialog OPTIONS advertises: the
     /// node's set by default, or the answerer's lines as they came.
