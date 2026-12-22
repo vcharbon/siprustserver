@@ -6,8 +6,6 @@ use crate::router::materialise::last_turn_seeds;
 use call::RelayOwner;
 
 const ENDED_AT: i64 = 1_000;
-/// Timer H, 64·T1 (RFC 3261 §17.2.1).
-const TIMER_H: i64 = 32_000;
 
 fn sent_by(ordinal: &str) -> RelayOwner {
     RelayOwner::new(ordinal, "an-earlier-boot")
@@ -19,10 +17,12 @@ fn ended(mut call: Call) -> Call {
     call
 }
 
-/// The callee's INVITE dialled by `ordinal`, CANCELled or not, the call ended.
-fn dialled_by(ordinal: &str, cancelled: bool) -> Call {
+/// The callee's INVITE dialled by `ordinal`, CANCELled or not, having drawn
+/// `provisional` or none, the call ended.
+fn dialled_by(ordinal: &str, provisional: Option<u16>, cancelled: bool) -> Call {
     let mut leg = b_leg(LegState::Trying, Some(b_handle(B_BRANCH, 1)));
     leg.invite.as_mut().expect("dialled").relayed_by = sent_by(ordinal);
+    leg.outbound_invite_mut().expect("dialled").last_provisional = provisional;
     let mut call = call_with(LegState::Terminated, leg);
     if cancelled {
         call::helpers::record_cancel_sent(&mut call, "b-1", None);
@@ -51,14 +51,17 @@ fn an_ended_call_leaves_its_primary_the_open_requests_it_sent_itself() {
     assert_eq!(branches, [Some("z9hG4bK-sent-here")]);
 }
 
-/// An INVITE of an ended call is sent again only to carry its CANCEL, and only
-/// while the callee's transaction still absorbs it.
+/// The CANCEL of an ended call's INVITE leaves with no INVITE ahead of it, so
+/// only on an INVITE the record holds a provisional for (RFC 3261 §9.1).
 #[test]
-fn an_ended_call_leaves_a_dialled_invite_only_with_its_cancel_and_within_timer_h() {
-    let branches = |call: &Call, now_ms| client_branches(&last_turn_seeds(call, "w0", now_ms));
-    let cancelled = dialled_by("w0", true);
-    assert_eq!(branches(&cancelled, ENDED_AT + TIMER_H - 1), [B_BRANCH]);
-    assert!(branches(&cancelled, ENDED_AT + TIMER_H + 1).is_empty(), "it would ring anew");
-    assert!(branches(&dialled_by("w0", false), ENDED_AT).is_empty(), "it has no CANCEL");
-    assert!(branches(&dialled_by("w1", true), ENDED_AT).is_empty(), "the other owner's");
+fn an_ended_call_leaves_the_cancel_of_a_callee_who_rang_and_no_invite() {
+    let seeds = |call: &Call| last_turn_seeds(call, "w0", ENDED_AT);
+    let rang = seeds(&dialled_by("w0", Some(180), true));
+    assert!(
+        matches!(&rang[..], [TxnSeed::ClientInvite { provisional: true, cancel: Some(_), .. }]),
+        "a CANCEL alone: {rang:?}"
+    );
+    assert!(seeds(&dialled_by("w0", None, true)).is_empty(), "no provisional on record");
+    assert!(seeds(&dialled_by("w0", Some(180), false)).is_empty(), "it has no CANCEL");
+    assert!(seeds(&dialled_by("w1", Some(180), true)).is_empty(), "the other owner's");
 }

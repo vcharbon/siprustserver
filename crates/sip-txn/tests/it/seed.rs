@@ -653,6 +653,37 @@ async fn a_seeded_cancel_with_no_provisional_on_record_waits_for_one() {
     assert_eq!(count_requests(&stack.drain_peer(), "ACK"), 1);
 }
 
+/// A seed holding both a provisional and a CANCEL sends the CANCEL at the seed
+/// and no INVITE. The CANCEL repeats on Timer E (RFC 3261 §17.1.2.2) until its
+/// own final, a 481 here as a 200, and the INVITE's 487 is ACKed (§17.1.1.3).
+#[tokio::test(start_paused = true)]
+async fn a_seed_with_a_provisional_and_a_cancel_sends_the_cancel_alone() {
+    let stack = Stack::build(TRANSIT, 64, 64).await;
+    let (branch, call_id) = ("z9hG4bK-seed-cancel-rang", "seed-cancel-rang");
+    let seed = TxnSeed::ClientInvite {
+        invite: invite_with_cr_lg(CALL_REF, call_id, branch, "b-1"),
+        dest: addr(PEER),
+        provisional: true,
+        cancel: Some(Box::new(seed_cancel(branch, call_id))),
+        ack_ahead: None,
+    };
+    stack.txn.seed(CALL_REF, vec![seed]).await.unwrap();
+    elapse_ms(20).await;
+    let out = stack.drain_peer();
+    assert_eq!(count_requests(&out, "CANCEL"), 1, "the CANCEL leaves at the seed");
+    assert_eq!(count_requests(&out, "INVITE"), 0, "no INVITE is sent again");
+    elapse_ms(500).await;
+    assert_eq!(count_requests(&stack.drain_peer(), "CANCEL"), 1, "Timer E repeats it");
+
+    let gone = "Call/Transaction Does Not Exist";
+    stack.inject(&response_bytes(481, gone, "CANCEL", branch, call_id, true)).await;
+    stack.inject(&response_bytes(487, "Request Terminated", "INVITE", branch, call_id, true)).await;
+    elapse_ms(20).await;
+    assert_eq!(count_requests(&stack.drain_peer(), "ACK"), 1, "the 487 is ACKed");
+    elapse_ms(10_000).await;
+    assert!(stack.drain_peer().is_empty(), "nothing repeats past the finals");
+}
+
 /// A client INVITE seeded with no provisional on record re-sends its INVITE
 /// once, at the seed, as a client in `Trying` retransmits (RFC 3261
 /// §17.1.1.2): the callee resends its latest provisional (§17.2.1), and a
