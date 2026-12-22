@@ -1,4 +1,4 @@
-//! A fault of the system or of the document is one named finding, and the flow
+//! A fault of the system or of the document is a named finding, and the flow
 //! runs to its end: an INVITE final under a CSeq number the leg never sent
 //! (RFC 3261 §13.2.2.4, §17.1.3) and an in-dialog request whose CSeq number
 //! goes backwards (§12.2.2).
@@ -115,18 +115,24 @@ fn acks(outcome: &Outcome) -> Vec<String> {
         .collect()
 }
 
-/// The findings that name the final `CSeq 7 INVITE` and the INVITE `sent`.
-fn foreign_finals(outcome: &Outcome, sent: &str) -> usize {
-    let names = |f: &Failure| {
-        matches!(f, Failure::CheckFailed { field, expected, observed, .. }
-            if field == "cseq" && expected.contains(sent) && observed.contains('7'))
-    };
-    outcome.verdict.failures.iter().filter(|f| names(f)).count()
+/// Assert the run fails on the final `CSeq 7 INVITE`, named against `sent`, the
+/// CSeqs of the INVITEs sent, and on what its number leaves open alone: the
+/// INVITE that drew no final of its own, the final that drew no ACK of its own.
+fn assert_fails_on_the_foreign_final(outcome: &Outcome, sent: &str) {
+    let failures = &outcome.verdict.failures;
+    assert!(
+        matches!(failures.as_slice(), [
+            Failure::CheckFailed { field, expected, observed, .. },
+            Failure::SettleTimedOut { .. },
+            Failure::RetransmitCountMismatch { .. },
+        ] if field == "cseq" && expected == sent && observed == "200 to INVITE CSeq 7"),
+        "{failures:#?}"
+    );
 }
 
 /// The 2xx of a re-INVITE states a CSeq number the leg never sent: the ACK
-/// step acknowledges the re-INVITE, the fault is one finding, the caller hangs
-/// up as scripted.
+/// step acknowledges the re-INVITE, the fault is named, the caller hangs up as
+/// scripted.
 #[tokio::test(start_paused = true)]
 async fn a_final_under_a_cseq_the_leg_never_sent_is_a_finding_and_the_reinvite_is_acked() {
     let h = Harness::new("pivot-foreign-final-reinvite");
@@ -157,8 +163,7 @@ async fn a_final_under_a_cseq_the_leg_never_sent_is_a_finding_and_the_reinvite_i
     let run = run(document, ("uac1", &alice), sys.addr(), &sut, "foreign-final-reinvite");
     let (outcome, ()) = tokio::join!(run, system);
 
-    assert_eq!(foreign_finals(&outcome, "2"), 1, "{:#?}", outcome.verdict.failures);
-    assert_eq!(outcome.verdict.status, VerdictStatus::Failed);
+    assert_fails_on_the_foreign_final(&outcome, "1, 2");
     assert_eq!(acks(&outcome), ["CSeq: 1 ACK", "CSeq: 2 ACK"], "each INVITE is acknowledged");
     assert_eq!(outcome.verdict.completed_steps.len(), 8, "{:?}", outcome.verdict);
     let _ = h.finish().await;
@@ -189,7 +194,7 @@ async fn a_final_under_a_cseq_the_leg_never_sent_does_not_end_the_script() {
     let run = run(document, ("uac1", &alice), sys.addr(), &sut, "foreign-final-initial");
     let (outcome, ()) = tokio::join!(run, system);
 
-    assert_eq!(foreign_finals(&outcome, "1"), 1, "{:#?}", outcome.verdict.failures);
+    assert_fails_on_the_foreign_final(&outcome, "1");
     assert_eq!(outcome.verdict.completed_steps.len(), 5, "{:?}", outcome.verdict);
     let _ = h.finish().await;
 }
