@@ -101,8 +101,17 @@ const RECOGNISED_METHODS: &[&str] = &[
 
 /// Option tags a modern UA recognises — a `Require` naming anything else is the
 /// §8.2.2 occasion.
-const RECOGNISED_OPTION_TAGS: &[&str] =
-    &["100rel", "timer", "replaces", "gruu", "path", "outbound", "eventlist", "sec-agree"];
+const RECOGNISED_OPTION_TAGS: &[&str] = &[
+    "100rel",
+    "timer",
+    "replaces",
+    "gruu",
+    "path",
+    "outbound",
+    "eventlist",
+    "sec-agree",
+    "resource-priority",
+];
 
 /// The transaction one rejection obligation rides, as its TAKER names it:
 /// RFC 3261 §17's `(Call-ID, top-Via branch)` at one endpoint.

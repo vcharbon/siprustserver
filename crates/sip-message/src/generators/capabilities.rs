@@ -33,8 +33,9 @@ use crate::types::SipHeader;
 pub const B2BUA_ALLOW: &str =
     "INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, REFER, NOTIFY, PRACK, MESSAGE";
 /// RFC 3261 §20.37 — the option tags the stack understands, on a message it
-/// answers on its own behalf, and the tags a request may require of it, bar
-/// `100rel` on a re-INVITE ([`crate::option_tags`]). An option tag obliges
+/// answers on its own behalf. A request may require of it each of them, bar
+/// `100rel` on a re-INVITE, and a few it does not advertise here
+/// ([`crate::option_tags`]). An option tag obliges
 /// whoever advertises it, so
 /// a tag no part of this stack exercises is not a member: RFC 4028's `timer`
 /// would promise a session refresh nothing here performs, and a withheld
@@ -115,6 +116,13 @@ impl CapabilitySet {
             supported: self.supported.clone().map(|s| s.without(tag)),
             accept: self.accept.clone(),
         }
+    }
+
+    /// This set naming option tag `tag` too, last, for a face that serves an
+    /// extension the stack's own set leaves out. A `Supported` this set does
+    /// not state stays unstated.
+    pub fn with_option_tag(self, tag: &str) -> Self {
+        Self { supported: self.supported.map(|s| s.with(tag)), ..self }
     }
 
     /// The advertisement `received` states: per half, exactly what its lines

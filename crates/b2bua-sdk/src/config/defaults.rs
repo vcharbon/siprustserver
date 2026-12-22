@@ -69,7 +69,8 @@ impl Default for B2buaConfig {
             default_sdp: None,
             sdp_form: std::sync::Arc::new(AsWritten),
             leg_origin: super::LegOrigin::Authored,
-            node_capabilities: sip_message::generators::CapabilitySet::default(),
+            node_capabilities: sip_message::generators::CapabilitySet::default()
+                .with_option_tag(sip_message::option_tags::RESOURCE_PRIORITY),
             relayed_options_advertisement: super::RelayedOptionsAdvertisement::NodeSet,
             minted_final_advertisement: sip_message::generators::CapabilitySet::silent(),
             cdr: CdrConfig::default(),

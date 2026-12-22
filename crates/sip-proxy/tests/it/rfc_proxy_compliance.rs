@@ -169,7 +169,7 @@ Content-Length: 0\r\n\r\n";
 
 /// RFC 3261 §16.3 step 5: a proxy that cannot satisfy an option-tag listed in
 /// Proxy-Require rejects the request 420 Bad Extension, naming the tags in
-/// Unsupported. The proxy supports no extension, so every tag is unsupported.
+/// Unsupported.
 /// The proxy absorbs the ACK of its own 420, and nothing reaches bob.
 #[tokio::test]
 async fn proxy_require_unsupported_option_tag_returns_420() {

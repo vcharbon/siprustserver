@@ -163,6 +163,10 @@ The worker and the proxy read a call as an emergency call when its `Resource-Pri
 has `esnet.0`, `wps.0` or `q735.0`. Nothing else marks a call: not the dialled number, not a
 service URN.
 
+Both accept the option tag `resource-priority` (RFC 4412): the worker in `Require`, the proxy
+in `Proxy-Require`. A value that they do not know makes a normal call, with or without the
+option tag: the call gets no 417.
+
 An emergency call passes the input brake, the CPU check, the rate bucket and the event queue
 check. These refuse it:
 

@@ -1,6 +1,6 @@
 //! The option tags this stack understands in a request's `Require` (RFC 3261
 //! §8.2.2.3): on any request, the tags it advertises in `Supported`
-//! ([`B2BUA_SUPPORTED`]); on a request that negotiates the session, also the
+//! ([`B2BUA_SUPPORTED`]) and [`RESOURCE_PRIORITY`]; on a request that negotiates the session, also the
 //! tags whose requirement it relays to the peer end to end
 //! ([`END_TO_END_OPTION_TAGS`]). A re-INVITE requiring `100rel` is not
 //! understood: the stack relays the peer's provisionals to it as they come and
@@ -18,6 +18,13 @@ use crate::{Method, SipRequest};
 
 /// The option tag of reliable provisional responses (RFC 3262 §3).
 pub const RELIABLE: &str = "100rel";
+
+/// The option tag of `Resource-Priority` (RFC 4412 §4.3). This stack classifies
+/// a call on that header ([`crate::emergency`]) and relays it, so it meets the
+/// requirement itself on any request, a value it does not know taken at default
+/// priority. Its `Supported` names the tag on its answer to an OPTIONS alone
+/// (§4.4).
+pub const RESOURCE_PRIORITY: &str = "resource-priority";
 
 /// The option tags of a session request's `Require` that ride to the peer:
 /// extensions whose headers and messages this stack relays end to end without
@@ -127,6 +134,7 @@ fn understood(tag: &str, req: &SipRequest) -> bool {
         return false;
     }
     B2BUA_SUPPORTED.split(',').map(crate::whitespace::trim).any(names)
+        || names(RESOURCE_PRIORITY)
         || (negotiates_session(req.method()) && is_end_to_end(tag))
 }
 
@@ -176,6 +184,17 @@ CSeq: 2 {method}\r\n\
         }
         let initial = out_of_dialog("INVITE", "100rel");
         assert!(not_understood(&initial).is_none(), "an initial INVITE");
+    }
+
+    #[test]
+    fn resource_priority_is_understood_on_any_request_and_never_the_peers_to_judge() {
+        for method in ["INVITE", "INFO", "BYE", "OPTIONS", "UPDATE"] {
+            assert_eq!(refused(method, "Resource-Priority"), None, "{method}");
+        }
+        let initial = out_of_dialog("INVITE", "resource-priority, x-a");
+        assert_eq!(not_understood(&initial).map(|u| u.to_wire()).as_deref(), Some("x-a"));
+        assert!(required_end_to_end(&initial).is_none(), "the stack meets it");
+        assert!(dropped_on_relay(&initial, &[]).is_none(), "its copy need not require it");
     }
 
     #[test]

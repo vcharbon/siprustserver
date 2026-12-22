@@ -454,7 +454,7 @@ fn accepting_an_unsupported_require_is_violated() {
 #[test]
 fn a_recognised_require_is_not_an_occasion() {
     let msgs = [
-        taken(1_000, "INVITE", "z9hG4bK-i", 1, "Require: 100rel, timer\r\n"),
+        taken(1_000, "INVITE", "z9hG4bK-i", 1, "Require: 100rel, timer, resource-priority\r\n"),
         answered(2_000, 200, "INVITE", "z9hG4bK-i", 1, ""),
     ];
     assert!(run(&UnsupportedExtension420, &msgs).is_empty());
