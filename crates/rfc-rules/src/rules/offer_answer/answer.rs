@@ -10,9 +10,8 @@ use super::doc::stream_row;
 use super::reading::Reading;
 use super::records::Answered;
 use crate::verdict::{
-    AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
-    Decision, DirectionPairInvalid, Evidence, Finding, RejectedStreamWithoutFormat, RuleId,
-    StreamsRevived,
+    AnswerMLineCountDiffers, AnswerStreamRetyped, AnswerTLineDiffers, Decision,
+    DirectionPairInvalid, Evidence, Finding, RejectedStreamWithoutFormat, RuleId, StreamsRevived,
 };
 
 /// The finding shape every rule that judges an ANSWER produces: the answerer is
@@ -34,7 +33,9 @@ fn answer_finding(rule: RuleId, a: &Answered<'_>, decision: Decision) -> Finding
 /// the offer's order; the `m=` line the answerer sends back for stream *i*
 /// re-states that stream's `<media>` and `<proto>` — rejecting it means port 0,
 /// never re-typing it. A re-typed or re-transported stream leaves the two ends
-/// sending incompatible media on the same slot.
+/// sending incompatible media on the same slot. Streams pair by index (§6.1),
+/// over the positions both descriptions hold: a count mismatch beyond that is
+/// [`AnswerMLineCountMatchesOffer`]'s occasion.
 ///
 /// Charges the ANSWERER, on every round it closes and not only the first. One
 /// finding per answer, naming every stream it re-typed: the answer is one act,
@@ -150,54 +151,6 @@ impl Obligation for AnswerTLineEqualsOffer {
     }
 }
 
-/// **RFC 3264 §6.1 — the answer's stream at each offered position states that
-/// position's media type.** Streams pair by index, so an answer that puts video
-/// where audio was offered breaks the correlation both ends apply the
-/// negotiated media by.
-///
-/// Charges the ANSWERER, over the positions both descriptions hold — a count
-/// mismatch beyond that is [`AnswerMLineCountMatchesOffer`]'s occasion. One
-/// finding per answer, naming every mis-typed position: the answer is one act
-/// (the [`Evidence::MultipleFinals`] precedent).
-pub struct AnswerMediaTypeMatchesOffer;
-
-impl Obligation for AnswerMediaTypeMatchesOffer {
-    fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
-        let mut out = Vec::new();
-        for a in &seen.answers {
-            let Some((offer, answer)) = seen.round_docs(a) else { continue };
-            let mut stream_indexes = Vec::new();
-            let mut offered_types = Vec::new();
-            let mut answered_types = Vec::new();
-            for (i, (o, n)) in offer.doc.media.iter().zip(answer.doc.media.iter()).enumerate() {
-                if o.r#type == n.r#type {
-                    continue;
-                }
-                stream_indexes.push(i);
-                offered_types.push(o.r#type.clone());
-                answered_types.push(n.r#type.clone());
-            }
-            let decision = if stream_indexes.is_empty() {
-                Decision::Compliant
-            } else {
-                Decision::Violated(Evidence::AnswerMediaTypeMismatched(AnswerMediaTypeMismatched {
-                    media_type_msg: a.msg,
-                    media_type_hop: wire.msgs[a.msg].hop,
-                    media_type_ts_us: wire.msgs[a.msg].at_us,
-                    offer_msg: a.offer,
-                    stream_indexes,
-                    offered_types,
-                    answered_types,
-                }))
-            };
-            out.push(answer_finding(RuleId::AnswerMediaTypeMatchesOffer, a, decision));
-        }
-        out.sort_by_key(|f| f.anchor);
-        out
-    }
-}
-
 /// The answer directions RFC 3264 §6.1 admits for an offered one:
 /// `sendonly→{recvonly,inactive}`, `recvonly→{sendonly,inactive}`,
 /// `inactive→{inactive}`, `sendrecv→{sendrecv,sendonly,recvonly,inactive}`.
@@ -223,9 +176,9 @@ fn answer_valid_for_offer(offer: SdpDirection, answer: SdpDirection) -> bool {
 /// leave enabled: a stream at port 0 on either side runs no media, its
 /// attributes ignored (§6). One finding per answer, naming every mis-paired
 /// position.
-pub struct DirectionPairValid;
+pub struct AnswerDirectionMatchesOffer;
 
-impl Obligation for DirectionPairValid {
+impl Obligation for AnswerDirectionMatchesOffer {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let seen = Reading::of(wire.msgs);
         let mut out = Vec::new();
@@ -260,7 +213,7 @@ impl Obligation for DirectionPairValid {
                     answered_directions,
                 }))
             };
-            out.push(answer_finding(RuleId::DirectionPairValid, a, decision));
+            out.push(answer_finding(RuleId::AnswerDirectionMatchesOffer, a, decision));
         }
         out.sort_by_key(|f| f.anchor);
         out

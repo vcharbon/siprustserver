@@ -92,9 +92,9 @@ const reclassify = (o: Reclassifier.RunOutcome): Promise<Reclassifier.Reclassifi
 const OFFENDING = `v=0\r\no=- 1 1 IN IP4 198.51.100.1\r\ns=-\r\nm=image 0 udptl\r\n`
 
 const charge = (over: Partial<Bundle.RfcFinding> = {}): Bundle.RfcFinding => ({
-  rule: "answer-media-type-matches-offer",
+  rule: "answer-stream-matches-offer",
   lane: "203.0.113.1:5080",
-  detail: `m=[0] offered 'audio', answered 'image' (callId b-1@203.0.113.1, CSeq 1)`,
+  detail: `m=[0] offered "audio 4000 RTP/AVP", answered "image 0 udptl" (callId b-1@203.0.113.1, CSeq 1)`,
   advisory: false,
   gating: true,
   offending_message: { leg: "A", seq: 2 },

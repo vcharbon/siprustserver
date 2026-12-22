@@ -18,12 +18,12 @@ use rfc_rules::rules::retransmit::Class as RungClass;
 use super::{scan_sut, Evidence, Hit, RfcRule, SutSet};
 use rfc_rules::verdict::{
     AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
-    AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
-    CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid,
-    HeldAndRejectedStreams, InfoPackageUnlisted, NoAck, NotifyAfterEnd, NotifyUnsubscribed,
-    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
-    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
-    UnknownDialogRequest, UnnotifiedSubscription,
+    AnswerMLineCountDiffers, AnswerStreamRetyped, AnswerTLineDiffers, CancelBranchUnmatched,
+    CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams,
+    InfoPackageUnlisted, NoAck, NotifyAfterEnd, NotifyUnsubscribed, OfferLeftUnanswered,
+    OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat,
+    SdpOriginDiverged, SecondAnswerDiverged, UnackedReject, UnknownDialogRequest,
+    UnnotifiedSubscription,
 };
 
 /// What one rule found across the whole sweep.
@@ -440,7 +440,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::LateProvisional { .. } => "provisional after the final",
         Evidence::Unreliable1xx { .. } => "provisional not sent reliably",
         Evidence::UnsolicitedReliable1xx { .. } => "reliable provisional without opt-in",
-        Evidence::InDialogReliable1xx { .. } => "reliable provisional on an in-dialog request",
+        Evidence::NonInviteReliable1xx { .. } => "reliable provisional on a non-INVITE request",
         Evidence::PrackAbsorbed { .. } => "unmatched prack absorbed",
         Evidence::PrackAnsweredWrongly { .. } => "prack answered off its rseq state",
         Evidence::AnsweredOverUnackedOffer { .. } => "2xx over an unacked reliable offer",
@@ -483,9 +483,6 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
             "answer stream count off the offer's"
         }
         Evidence::AnswerTLineDiffers(AnswerTLineDiffers { .. }) => "answer t= line off the offer's",
-        Evidence::AnswerMediaTypeMismatched(AnswerMediaTypeMismatched { .. }) => {
-            "answer media type off the offer's"
-        }
         Evidence::DirectionPairInvalid(DirectionPairInvalid { .. }) => {
             "answer direction the offer's does not admit"
         }

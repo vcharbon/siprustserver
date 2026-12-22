@@ -167,13 +167,17 @@ impl<'a> Reading<'a> {
                 });
         }
         if method.eq_ignore_ascii_case("PRACK") {
-            if let Some((rseq, cseq)) = head.and_then(rack_of) {
-                let dialog = msg.to_tag.as_deref().unwrap_or_default();
-                let (to, by) = (self.parties.took(msg), self.parties.sent_by(msg));
-                for (ledger, agent) in [(&mut self.pracked_to, to), (&mut self.pracked_by, by)] {
-                    let at = ledger.entry((agent, call, dialog, cseq, rseq)).or_insert(msg.at_us);
-                    *at = (*at).min(msg.at_us);
-                }
+            let Some((rseq, cseq)) = head.and_then(rack_of) else {
+                self.unreadable_prack.insert((self.parties.sent_by(msg), call));
+                return;
+            };
+            let dialog = msg.to_tag.as_deref().unwrap_or_default();
+            let at = self.acked_at.entry((cseq, dialog, rseq)).or_insert(msg.at_us);
+            *at = (*at).min(msg.at_us);
+            let (to, by) = (self.parties.took(msg), self.parties.sent_by(msg));
+            for (ledger, agent) in [(&mut self.pracked_to, to), (&mut self.pracked_by, by)] {
+                let at = ledger.entry((agent, call, dialog, cseq, rseq)).or_insert(msg.at_us);
+                *at = (*at).min(msg.at_us);
             }
         }
     }
@@ -224,14 +228,6 @@ impl<'a> Reading<'a> {
         } else if msg.is_request("PRACK") {
             let rack = head.and_then(rack_of);
             let dialog = msg.to_tag.as_deref().unwrap_or_default();
-            match rack {
-                Some((rseq, seq)) => {
-                    self.acked_at.entry((seq, dialog, rseq)).or_insert(msg.at_us);
-                }
-                None => {
-                    self.unreadable_prack.insert((sender, msg.call_id.as_str()));
-                }
-            }
             self.pracks.push(Prack {
                 msg: mi,
                 hop: msg.hop,

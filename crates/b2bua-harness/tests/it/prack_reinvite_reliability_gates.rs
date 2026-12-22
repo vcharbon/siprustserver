@@ -176,7 +176,7 @@ async fn a_reliable_provisional_to_a_relayed_update_reaches_the_originator_as_no
     // absorb; it is waived on bob only, so every B2BUA bind stays gated.
     h.waive(
         WaiverScope::rule(
-            "no-reliable-1xx-on-in-dialog",
+            "no-reliable-1xx-on-non-invite",
             "bob deliberately answers an UPDATE with a reliable provisional (RFC 3262 §3/§4) — \
              the peer breach this test exists to absorb",
         )

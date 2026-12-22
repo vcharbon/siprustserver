@@ -3,12 +3,12 @@
 use super::Evidence;
 use crate::verdict::{
     AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
-    AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
-    AnswerTLineDiffers, CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered,
-    DirectionPairInvalid, HeldAndRejectedStreams, InfoPackageUnlisted, NoAck, NotifyAfterEnd,
-    NotifyUnsubscribed, OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped,
-    ReOfferStreamsDropped, RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged,
-    UnackedReject, UnnotifiedSubscription,
+    AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerStreamRetyped, AnswerTLineDiffers,
+    CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid,
+    HeldAndRejectedStreams, InfoPackageUnlisted, NoAck, NotifyAfterEnd, NotifyUnsubscribed,
+    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
+    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
+    UnnotifiedSubscription,
 };
 
 impl Evidence {
@@ -66,7 +66,7 @@ impl Evidence {
             Evidence::LateProvisional { late_provisional_msg, .. } => *late_provisional_msg,
             Evidence::Unreliable1xx { unreliable_1xx_msg, .. } => *unreliable_1xx_msg,
             Evidence::UnsolicitedReliable1xx { unsolicited_1xx_msg, .. } => *unsolicited_1xx_msg,
-            Evidence::InDialogReliable1xx { in_dialog_1xx_msg, .. } => *in_dialog_1xx_msg,
+            Evidence::NonInviteReliable1xx { non_invite_1xx_msg, .. } => *non_invite_1xx_msg,
             Evidence::PrackAbsorbed { absorbed_prack_msg, .. } => *absorbed_prack_msg,
             Evidence::PrackAnsweredWrongly { prack_answer_msg, .. } => *prack_answer_msg,
             Evidence::AnsweredOverUnackedOffer { early_2xx_msg, .. } => *early_2xx_msg,
@@ -103,10 +103,6 @@ impl Evidence {
                 *m_count_msg
             }
             Evidence::AnswerTLineDiffers(AnswerTLineDiffers { t_line_msg, .. }) => *t_line_msg,
-            Evidence::AnswerMediaTypeMismatched(AnswerMediaTypeMismatched {
-                media_type_msg,
-                ..
-            }) => *media_type_msg,
             Evidence::DirectionPairInvalid(DirectionPairInvalid { direction_msg, .. }) => {
                 *direction_msg
             }

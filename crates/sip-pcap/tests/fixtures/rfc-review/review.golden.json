@@ -43,7 +43,7 @@
         "allow/supported not advertised": 4
       }
     },
-    "answer-m-line-count-matches-offer": {
+    "answer-direction-matches-offer": {
       "hits": 0,
       "documents": 0,
       "occasions": 4,
@@ -52,7 +52,7 @@
       "relayed": 0,
       "buckets": {}
     },
-    "answer-media-type-matches-offer": {
+    "answer-m-line-count-matches-offer": {
       "hits": 0,
       "documents": 0,
       "occasions": 4,
@@ -152,15 +152,6 @@
       "buckets": {}
     },
     "dialog-call-id-stable": {
-      "hits": 0,
-      "documents": 0,
-      "occasions": 4,
-      "decided": 4,
-      "by_role": {},
-      "relayed": 0,
-      "buckets": {}
-    },
-    "direction-pair-valid": {
       "hits": 0,
       "documents": 0,
       "occasions": 4,

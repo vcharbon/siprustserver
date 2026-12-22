@@ -18,11 +18,11 @@ const PEER_FIRST = { leg: "A", seq: 1 }
 
 /** What the audit wrote about one deviation. */
 const finding = (over: Partial<Bundle.RfcFinding>): Bundle.RfcFinding => ({
-  rule: "answer-media-type-matches-offer",
+  rule: "answer-stream-matches-offer",
   lane: "203.0.113.1:5080",
   detail:
-    `Answer media type does not match the offer's at 1 stream position(s) — ` +
-    `m=[0] offered 'audio', answered 'image' (callId b-1@203.0.113.1, CSeq 1) — RFC 3264 §6.1`,
+    `Answered the offer on CSeq 1 re-typing 1 stream(s) — m=[0] offered "audio 4000 RTP/AVP", ` +
+    `answered "image 0 udptl" (callId b-1@203.0.113.1); an answer keeps each stream's media type — RFC 3264 §6, §6.1`,
   advisory: false,
   gating: true,
   offending: 45,
@@ -36,8 +36,8 @@ const peer = (over: Partial<Bundle.RfcFinding> = {}): Bundle.RfcFinding =>
   finding({
     lane: "203.0.113.1:5060",
     detail:
-      `Answer media type does not match the offer's at 1 stream position(s) — ` +
-      `m=[0] offered 'audio', answered 'image' (callId A-9@pivot.invalid, CSeq 6) — RFC 3264 §6.1`,
+      `Answered the offer on CSeq 6 re-typing 1 stream(s) — m=[0] offered "audio 4000 RTP/AVP", ` +
+      `answered "image 0 udptl" (callId A-9@pivot.invalid); an answer keeps each stream's media type — RFC 3264 §6, §6.1`,
     gating: false,
     charged: "203.0.113.1:5060",
     actor: "ep0",
@@ -172,8 +172,8 @@ describe("the RFC charge read back to its author", () => {
   it("leaves a charge standing where the peer's deviation is a different one", () => {
     const other = peer({
       detail:
-        `Answer media type does not match the offer's at 1 stream position(s) — ` +
-        `m=[0] offered 'audio', answered 'video' (callId A-9@pivot.invalid, CSeq 6) — RFC 3264 §6.1`
+        `Answered the offer on CSeq 6 re-typing 1 stream(s) — m=[0] offered "audio 4000 RTP/AVP", ` +
+        `answered "video 0 RTP/AVP" (callId A-9@pivot.invalid); an answer keeps each stream's media type — RFC 3264 §6, §6.1`
     })
     const got = ruling([finding({}), other], relayed)
     expect(got.inherited).toEqual([])
@@ -234,15 +234,15 @@ describe("an sdp-origin-continuity charge on a relayed description", () => {
  * A peer's answer relayed under the `o=` line the SUT keeps on its own leg
  * (RFC 3264 §8): the rest of the description is the peer's, line for line.
  */
-describe("a direction-pair-valid charge on an answer whose o= line the SUT re-originated", () => {
+describe("an answer-direction-matches-offer charge on an answer whose o= line the SUT re-originated", () => {
   const ANSWER = `v=0\r\no=- 5 5 IN IP4 198.51.100.1\r\ns=-\r\nc=IN IP4 198.51.100.1\r\nt=0 0\r\n` +
     `m=audio 4000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\na=ptime:20\r\n`
   const REORIGINATED = ANSWER.replace("o=- 5 5", "o=- 5 6")
   const invalid = (party: string, callId: string) =>
     `${party}: Answer direction invalid for the offer's at 1 stream position(s) — m=[0] answer 'sendrecv' invalid ` +
     `for offer 'sendonly' (callId ${callId}, CSeq 1) — RFC 3264 §6.1 / RFC3264-MUST-023`
-  const charge = finding({ rule: "direction-pair-valid", detail: invalid("203.0.113.1:5080", "b-1@203.0.113.1") })
-  const committed = peer({ rule: "direction-pair-valid", detail: invalid("203.0.113.1:5060", "A-9@pivot.invalid") })
+  const charge = finding({ rule: "answer-direction-matches-offer", detail: invalid("203.0.113.1:5080", "b-1@203.0.113.1") })
+  const committed = peer({ rule: "answer-direction-matches-offer", detail: invalid("203.0.113.1:5060", "A-9@pivot.invalid") })
 
   it("leaves standing an answer the SUT composed to a re-INVITE it absorbed, from a description the peer sent before it", () => {
     const absorbed = [

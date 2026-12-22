@@ -146,7 +146,7 @@ fn an_ack_at_another_socket_names_both_ends_of_its_hop() {
         .collect();
     assert_eq!(
         informative,
-        ["direction-pair-valid", "unacked-invite-non-2xx-final", "zero-port-propagation"]
+        ["answer-direction-matches-offer", "unacked-invite-non-2xx-final", "zero-port-propagation"]
     );
 }
 

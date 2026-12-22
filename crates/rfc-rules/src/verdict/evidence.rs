@@ -713,20 +713,19 @@ pub enum Evidence {
         /// The top-Via branch the INVITE shares with this response (§17).
         branch: String,
     },
-    /// The reliable provisional a UAS sent to a request that already named a
-    /// dialog.
+    /// The reliable provisional a UAS sent to a non-INVITE request.
     ///
     /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `in_dialog_1xx_msg`/`request_msg`, and it carries none of the required
+    /// `non_invite_1xx_msg`/`request_msg`, and it carries none of the required
     /// keys of any other variant.
-    InDialogReliable1xx {
+    NonInviteReliable1xx {
         /// Index into the view's `msgs` of the provisional the emitter sent.
-        in_dialog_1xx_msg: usize,
-        in_dialog_1xx_hop: usize,
-        in_dialog_1xx_ts_us: u64,
+        non_invite_1xx_msg: usize,
+        non_invite_1xx_hop: usize,
+        non_invite_1xx_ts_us: u64,
         status: u16,
-        /// The request-line method of the in-dialog request it answers, as the
-        /// wire spelled it.
+        /// The request-line method of the request it answers, as the wire
+        /// spelled it.
         method: String,
         /// Index into the view's `msgs` of that request.
         request_msg: usize,
@@ -887,7 +886,6 @@ pub enum Evidence {
     /// The answer whose `t=` line is not the offer's.
     AnswerTLineDiffers(AnswerTLineDiffers),
     /// The answer that gave an offered stream position a different media type.
-    AnswerMediaTypeMismatched(AnswerMediaTypeMismatched),
     /// The answer whose direction attribute the offer's does not admit.
     DirectionPairInvalid(DirectionPairInvalid),
     /// The answer that rejected a stream with an `m=` line listing no format.
@@ -1207,11 +1205,10 @@ pub use ack::{
 pub use cancel::{CancelBranchUnmatched, CancelUriDiverged, LateCancel};
 pub use info::InfoPackageUnlisted;
 pub use offer_answer::{
-    AckBodyOnClosedRound, AnswerFormatsDisjoint, AnswerMLineCountDiffers,
-    AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers, DelayedOfferUnanswered,
-    DirectionPairInvalid, HeldAndRejectedStreams, OfferLeftUnanswered, OfferWhilePending,
-    PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat, SdpOriginDiverged,
-    SecondAnswerDiverged,
+    AckBodyOnClosedRound, AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerStreamRetyped,
+    AnswerTLineDiffers, DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams,
+    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
+    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged,
 };
 pub use prack::{PrackAfterFailure, Unacked};
 pub use remote_target::RemoteTargetDiverged;

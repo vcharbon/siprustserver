@@ -119,9 +119,9 @@ impl Obligation for ReliableNeedsClientOptIn {
 /// The occasion is ONE provisional carrying `Require: 100rel` that the UAS sent
 /// to a non-INVITE request. A request this vantage never carried leaves it
 /// undecidable. Charges the UAS.
-pub struct NoReliable1xxOnInDialog;
+pub struct NoReliable1xxOnNonInvite;
 
-impl Obligation for NoReliable1xxOnInDialog {
+impl Obligation for NoReliable1xxOnNonInvite {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let seen = Reading::of(wire.msgs);
         let mut out = Vec::new();
@@ -131,7 +131,7 @@ impl Obligation for NoReliable1xxOnInDialog {
                     continue;
                 }
                 out.push(Finding {
-                    rule: RuleId::NoReliable1xxOnInDialog,
+                    rule: RuleId::NoReliable1xxOnNonInvite,
                     emitter: key.uas.to_string(),
                     taker: a.taker.to_string(),
                     cseq: a.cseq,
@@ -144,10 +144,10 @@ impl Obligation for NoReliable1xxOnInDialog {
                         Some(request) if request.method.eq_ignore_ascii_case("INVITE") => {
                             Decision::Compliant
                         }
-                        Some(request) => Decision::Violated(Evidence::InDialogReliable1xx {
-                            in_dialog_1xx_msg: a.msg,
-                            in_dialog_1xx_hop: a.hop,
-                            in_dialog_1xx_ts_us: a.ts_us,
+                        Some(request) => Decision::Violated(Evidence::NonInviteReliable1xx {
+                            non_invite_1xx_msg: a.msg,
+                            non_invite_1xx_hop: a.hop,
+                            non_invite_1xx_ts_us: a.ts_us,
                             status: a.status,
                             method: request.method.to_string(),
                             request_msg: request.msg,

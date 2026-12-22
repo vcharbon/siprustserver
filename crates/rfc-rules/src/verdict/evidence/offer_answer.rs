@@ -242,36 +242,12 @@ pub struct AnswerTLineDiffers {
     pub answer_t_line: String,
 }
 
-/// The answer that gave an offered stream position a different media type.
-///
-/// Untagged and unambiguous both ways: it is the only variant carrying
-/// `media_type_msg`/`offered_types`, so no other payload deserializes into
-/// it; and every other variant requires a key it has not
-/// (`answer_stream_msg`, `m_count_msg`, `t_line_msg` included).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AnswerMediaTypeMismatched {
-    /// Index into the view's `msgs` of the answer the emitter sent.
-    pub media_type_msg: usize,
-    pub media_type_hop: usize,
-    pub media_type_ts_us: u64,
-    /// Index into the view's `msgs` of the offer it answers.
-    pub offer_msg: usize,
-    /// The stream positions the two descriptions typed differently,
-    /// ascending and never empty on a hit.
-    pub stream_indexes: Vec<usize>,
-    /// Per entry of `stream_indexes`, the `<media>` token the offer and the
-    /// answer put there. The three vectors are the same length and read
-    /// together.
-    pub offered_types: Vec<String>,
-    pub answered_types: Vec<String>,
-}
-
 /// The answer whose direction attribute the offer's does not admit.
 ///
 /// Untagged and unambiguous both ways: it is the only variant carrying
 /// `direction_msg`/`offered_directions`, so no other payload deserializes
 /// into it; and every other variant requires a key it has not
-/// (`media_type_msg`, `answer_stream_msg`, `m_count_msg` included).
+/// (`answer_stream_msg`, `m_count_msg` included).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DirectionPairInvalid {
     /// Index into the view's `msgs` of the answer the emitter sent.
@@ -295,7 +271,7 @@ pub struct DirectionPairInvalid {
 /// Untagged and unambiguous both ways: it is the only variant carrying
 /// `rejected_stream_msg`/`rejected_rows`, so no other payload deserializes
 /// into it; and every other variant requires a key it has not
-/// (`direction_msg`, `media_type_msg`, `answer_stream_msg` included).
+/// (`direction_msg`, `answer_stream_msg` included).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RejectedStreamWithoutFormat {
     /// Index into the view's `msgs` of the answer the emitter sent.

@@ -66,8 +66,8 @@ mod update;
 mod update_faces;
 
 pub use answer::{
-    AnswerMLineCountMatchesOffer, AnswerMediaTypeMatchesOffer, AnswerStreamMatchesOffer,
-    AnswerTLineEqualsOffer, DirectionPairValid, RejectedStreamMinimalAnswer, ZeroPortPropagation,
+    AnswerDirectionMatchesOffer, AnswerMLineCountMatchesOffer, AnswerStreamMatchesOffer,
+    AnswerTLineEqualsOffer, RejectedStreamMinimalAnswer, ZeroPortPropagation,
 };
 pub use cross_leg::RelayedSessionPlanAgrees;
 pub use description::{C0PortNonZero, SdpBodyParseable};
@@ -96,7 +96,7 @@ crate::registry::rules! {
     /// the transport plan the first stated, or repeats byte for byte the session an UPDATE or
     /// PRACK exchange since moved to, never another one. Charges its sender.
     SecondAnswerRepeatsTheFirst = "second-answer-repeats-the-first";
-    /// RFC 3264 §6: the `m=` line an answer sends back for an offered stream re-states that
+    /// RFC 3264 §6, §6.1: the `m=` line an answer sends back at an offered position re-states that
     /// stream's media type and transport — rejecting it means port 0, never re-typing it. Charges
     /// the answerer.
     AnswerStreamMatchesOffer = "answer-stream-matches-offer", description_borne;
@@ -125,12 +125,9 @@ crate::registry::rules! {
     /// RFC 3264 §6: an answer repeats the offer's `t=` line — the two ends state one session time.
     /// Charges the answerer.
     AnswerTLineEqualsOffer = "answer-t-line-equals-offer", description_borne;
-    /// RFC 3264 §6.1: the answer's `m=` line at each offered position states that position's media
-    /// type — the per-stream pairing both ends index on. Charges the answerer.
-    AnswerMediaTypeMatchesOffer = "answer-media-type-matches-offer", description_borne;
     /// RFC 3264 §6.1: an answer's direction attribute is one the offer's admits — `sendonly` draws
     /// `recvonly`/`inactive`, `inactive` draws `inactive`. Charges the answerer.
-    DirectionPairValid = "direction-pair-valid", description_borne;
+    AnswerDirectionMatchesOffer = "answer-direction-matches-offer", description_borne;
     /// RFC 3264 §6: an answer rejecting a stream still lists a media format on its `m=` line — a
     /// bare `m=audio 0 RTP/AVP` is no description at all. Charges the answerer.
     RejectedStreamMinimalAnswer = "rejected-stream-minimal-answer", description_borne;

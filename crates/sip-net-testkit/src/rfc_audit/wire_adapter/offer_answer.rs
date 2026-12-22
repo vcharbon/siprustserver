@@ -6,10 +6,10 @@
 
 use super::*;
 use rfc_rules::verdict::{
-    AckBodyOnClosedRound, AnswerFormatsDisjoint, AnswerMLineCountDiffers,
-    AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers, DirectionPairInvalid,
-    HeldAndRejectedStreams, OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped,
-    ReOfferStreamsDropped, RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged,
+    AckBodyOnClosedRound, AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerStreamRetyped,
+    AnswerTLineDiffers, DirectionPairInvalid, HeldAndRejectedStreams, OfferLeftUnanswered,
+    OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat,
+    SdpOriginDiverged, SecondAnswerDiverged,
 };
 
 pub(super) const LIVE: &[Live] = &[
@@ -21,7 +21,7 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::SecondAnswerRepeatsTheFirst, second_answer_repeats_the_first)
         .skip(Skip::RelayLanes),
-    Live::emitter(RuleId::AnswerStreamMatchesOffer, answer_stream_matches_offer)
+    Live::either_end(RuleId::AnswerStreamMatchesOffer, answer_stream_matches_offer)
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::AnswerSharesAFormat, answer_shares_a_format).skip(Skip::RelayLanes),
     // Origin continuity is per originator: a proxy's stream interleaves both agents' origins.
@@ -39,9 +39,7 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::AnswerTLineEqualsOffer, answer_t_line_equals_offer)
         .skip(Skip::RelayLanes),
-    Live::either_end(RuleId::AnswerMediaTypeMatchesOffer, answer_media_type_matches_offer)
-        .skip(Skip::RelayLanes),
-    Live::either_end(RuleId::DirectionPairValid, direction_pair_valid)
+    Live::either_end(RuleId::AnswerDirectionMatchesOffer, answer_direction_matches_offer)
         .advisory()
         .gating_the_sut()
         .informative_inside_sut()
@@ -279,7 +277,7 @@ fn answer_stream_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String {
     format!(
         "Answered the offer on CSeq {cseq} re-typing {n} stream(s) — {rows} (callId \
          {cid}); an answer keeps each stream's media type and proto (port 0 to reject \
-         it) — RFC 3264 §6",
+         it) — RFC 3264 §6, §6.1 / RFC3264-MUST-022",
         cseq = f.cseq,
         n = stream_indexes.len(),
         rows = rows.join("; "),
@@ -420,26 +418,7 @@ fn answer_t_line_equals_offer(f: &rfc_rules::Finding, cid: &str) -> String {
     )
 }
 
-fn answer_media_type_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::AnswerMediaTypeMismatched(
-        AnswerMediaTypeMismatched { stream_indexes, offered_types, answered_types, .. },
-    )) = &f.decision
-    else {
-        return String::new();
-    };
-    // Every mis-typed position is named once, on this one finding.
-    let rows = stream_rows(stream_indexes, offered_types, answered_types, |i, o, a| {
-        format!("m=[{i}] offered '{o}', answered '{a}'")
-    });
-    format!(
-        "Answer media type does not match the offer's at {n} stream position(s) — \
-         {rows} (callId {cid}, CSeq {cseq}) — RFC 3264 §6.1 / RFC3264-MUST-022",
-        n = stream_indexes.len(),
-        cseq = f.cseq,
-    )
-}
-
-fn direction_pair_valid(f: &rfc_rules::Finding, cid: &str) -> String {
+fn answer_direction_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::DirectionPairInvalid(DirectionPairInvalid {
         stream_indexes,
         offered_directions,

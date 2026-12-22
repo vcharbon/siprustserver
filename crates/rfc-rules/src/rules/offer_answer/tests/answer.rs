@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::verdict::{
-    AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
-    DirectionPairInvalid, RejectedStreamWithoutFormat,
+    AnswerMLineCountDiffers, AnswerStreamRetyped, AnswerTLineDiffers, DirectionPairInvalid,
+    RejectedStreamWithoutFormat,
 };
 
 // ---- answer-stream-matches-offer -----------------------------------
@@ -223,46 +223,11 @@ fn an_answer_rewriting_the_t_line_is_flagged() {
     assert_eq!((offer_t_line.as_str(), answer_t_line.as_str()), ("0 0", "100 200"));
 }
 
-// ---- answer-media-type-matches-offer --------------------------------
-
-#[test]
-fn an_answer_keeping_the_media_type_at_each_index_is_clean() {
-    let out = run(&AnswerMediaTypeMatchesOffer, &one_round(OFFER_2MEDIA, ANSWER_2MEDIA));
-    assert_eq!(out.len(), 1, "{out:?}");
-    assert!(matches!(out[0].decision, Decision::Compliant));
-}
-
-#[test]
-fn every_index_one_answer_swapped_rides_one_finding() {
-    let swapped = "v=0\r\n\
-o=bob 2 2 IN IP4 10.0.0.2\r\n\
-s=-\r\n\
-t=0 0\r\n\
-m=video 50000 RTP/AVP 96\r\n\
-a=sendrecv\r\n\
-m=audio 50002 RTP/AVP 0\r\n\
-a=sendrecv\r\n";
-    let f = violations(&AnswerMediaTypeMatchesOffer, &one_round(OFFER_2MEDIA, swapped));
-    assert_eq!(f.len(), 1, "one answer is one occasion: {f:?}");
-    let Decision::Violated(Evidence::AnswerMediaTypeMismatched(AnswerMediaTypeMismatched {
-        stream_indexes,
-        offered_types,
-        answered_types,
-        ..
-    })) = &f[0].decision
-    else {
-        panic!("{:?}", f[0].decision);
-    };
-    assert_eq!(stream_indexes, &vec![0, 1], "both positions named on the one finding");
-    assert_eq!(offered_types, &vec!["audio".to_string(), "video".to_string()]);
-    assert_eq!(answered_types, &vec!["video".to_string(), "audio".to_string()]);
-}
-
-// ---- direction-pair-valid -------------------------------------------
+// ---- answer-direction-matches-offer -------------------------------------------
 
 #[test]
 fn a_sendrecv_pair_is_clean() {
-    let out = run(&DirectionPairValid, &one_round(OFFER_1AUDIO, ANSWER_1AUDIO));
+    let out = run(&AnswerDirectionMatchesOffer, &one_round(OFFER_1AUDIO, ANSWER_1AUDIO));
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(matches!(out[0].decision, Decision::Compliant));
 }
@@ -271,7 +236,7 @@ fn a_sendrecv_pair_is_clean() {
 fn an_answer_of_sendonly_to_sendonly_is_flagged() {
     let offer = OFFER_1AUDIO.replace("a=sendrecv", "a=sendonly");
     let answer = ANSWER_1AUDIO.replace("a=sendrecv", "a=sendonly");
-    let f = violations(&DirectionPairValid, &one_round(&offer, &answer));
+    let f = violations(&AnswerDirectionMatchesOffer, &one_round(&offer, &answer));
     assert_eq!(f.len(), 1, "{f:?}");
     let Decision::Violated(Evidence::DirectionPairInvalid(DirectionPairInvalid {
         offered_directions,
@@ -292,11 +257,11 @@ fn a_disabled_stream_states_no_direction_to_pair() {
     let offer = OFFER_1AUDIO.replace("a=sendrecv", "a=inactive");
     let rejected = ANSWER_1AUDIO.replace("a=sendrecv\r\n", "").replacen(" 50000 ", " 0 ", 1);
     assert!(rejected.contains("m=audio 0 "), "{rejected}");
-    assert!(violations(&DirectionPairValid, &one_round(&offer, &rejected)).is_empty());
+    assert!(violations(&AnswerDirectionMatchesOffer, &one_round(&offer, &rejected)).is_empty());
     let disabled = offer.replacen(" 49170 ", " 0 ", 1);
     assert!(disabled.contains("m=audio 0 "), "{disabled}");
     let bare = ANSWER_1AUDIO.replace("a=sendrecv\r\n", "");
-    assert!(violations(&DirectionPairValid, &one_round(&disabled, &bare)).is_empty());
+    assert!(violations(&AnswerDirectionMatchesOffer, &one_round(&disabled, &bare)).is_empty());
 }
 
 /// An `m=` block with no direction attribute states `sendrecv` (§6.1), so
@@ -305,7 +270,7 @@ fn a_disabled_stream_states_no_direction_to_pair() {
 fn a_bare_answer_block_reads_as_sendrecv() {
     let offer = OFFER_1AUDIO.replace("a=sendrecv", "a=inactive");
     let answer = ANSWER_1AUDIO.replace("a=sendrecv\r\n", "");
-    let f = violations(&DirectionPairValid, &one_round(&offer, &answer));
+    let f = violations(&AnswerDirectionMatchesOffer, &one_round(&offer, &answer));
     assert_eq!(f.len(), 1, "{f:?}");
     let Decision::Violated(Evidence::DirectionPairInvalid(DirectionPairInvalid {
         answered_directions,
@@ -325,7 +290,7 @@ fn a_session_level_answer_direction_meets_the_offer() {
     let offer = OFFER_1AUDIO.replace("a=sendrecv", "a=recvonly");
     let answer =
         ANSWER_1AUDIO.replace("a=sendrecv\r\n", "").replace("t=0 0\r\n", "t=0 0\r\na=sendonly\r\n");
-    let out = run(&DirectionPairValid, &one_round(&offer, &answer));
+    let out = run(&AnswerDirectionMatchesOffer, &one_round(&offer, &answer));
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(matches!(out[0].decision, Decision::Compliant), "{:?}", out[0].decision);
 }
@@ -337,7 +302,7 @@ fn a_session_level_offer_direction_is_judged() {
     let offer =
         OFFER_1AUDIO.replace("a=sendrecv\r\n", "").replace("t=0 0\r\n", "t=0 0\r\na=sendonly\r\n");
     let answer = ANSWER_1AUDIO.replace("a=sendrecv", "a=sendonly");
-    let f = violations(&DirectionPairValid, &one_round(&offer, &answer));
+    let f = violations(&AnswerDirectionMatchesOffer, &one_round(&offer, &answer));
     assert_eq!(f.len(), 1, "{f:?}");
     let Decision::Violated(Evidence::DirectionPairInvalid(DirectionPairInvalid {
         offered_directions,

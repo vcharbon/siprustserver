@@ -55,7 +55,7 @@ pub use acknowledgement::{
 pub use after_failure::PrackAfterInviteFailure;
 pub use answering::{Prack2xxOr481, UnmatchedPrackProxied};
 pub use negotiation::{
-    NoReliable1xxOnInDialog, ReliableNeedsClientOptIn, RequireReliable1xxOnRequire,
+    NoReliable1xxOnNonInvite, ReliableNeedsClientOptIn, RequireReliable1xxOnRequire,
 };
 pub use offer::{Delay2xxOnUnackedReliable1xxWithSdp, PrackAnswers1xxOffer};
 pub use sequence::{
@@ -87,7 +87,7 @@ crate::registry::rules! {
     ReliableNeedsClientOptIn = "reliable-needs-client-opt-in";
     /// RFC 3262 §3: the PRACK machinery is scoped to the INVITE METHOD — no reliable provisional
     /// answers a non-INVITE request; a re-INVITE is an INVITE. Charges the UAS that sent it.
-    NoReliable1xxOnInDialog = "no-reliable-1xx-on-in-dialog";
+    NoReliable1xxOnNonInvite = "no-reliable-1xx-on-non-invite";
     /// RFC 3262 §3: a proxy forwards a PRACK matching no reliable provisional of its own rather
     /// than absorbing it. Charges the endpoint that took the PRACK.
     UnmatchedPrackProxied = "unmatched-prack-proxied";

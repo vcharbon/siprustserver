@@ -349,20 +349,20 @@ fn a_reliable_1xx_answering_a_re_invite_is_clean() {
         recv(SUT, invite_3262("z9hG4bK-re", "Supported: 100rel\r\n", Some("bt"), false), ALICE, 0),
         sent(SUT, inv_resp_3262(180, "z9hG4bK-re", &reliable_rows(1), false), ALICE, 1),
     ];
-    assert!(live(RuleId::NoReliable1xxOnInDialog).check(&evs).is_empty());
+    assert!(live(RuleId::NoReliable1xxOnNonInvite).check(&evs).is_empty());
 
     let initial = vec![
         recv(SUT, invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false), ALICE, 0),
         sent(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), ALICE, 1),
     ];
-    assert!(live(RuleId::NoReliable1xxOnInDialog).check(&initial).is_empty());
+    assert!(live(RuleId::NoReliable1xxOnNonInvite).check(&initial).is_empty());
 
     // The offence the rule is for: a reliable provisional to an UPDATE.
     let update = vec![
         recv(SUT, update_3262("z9hG4bK-u", "Supported: 100rel\r\n"), ALICE, 0),
         sent(SUT, update_resp_3262(183, "z9hG4bK-u", &reliable_rows(1)), ALICE, 1),
     ];
-    let out = live(RuleId::NoReliable1xxOnInDialog).check(&update);
+    let out = live(RuleId::NoReliable1xxOnNonInvite).check(&update);
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(out[0].1.contains("MUST-005") && out[0].1.contains("UPDATE"), "{}", out[0].1);
 }

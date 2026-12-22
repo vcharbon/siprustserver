@@ -1,5 +1,5 @@
 //! A scripted party's stated SDP violation, carried by the system under test
-//! onto its other leg (RFC 3264 §6.1, `direction-pair-valid`): the callee
+//! onto its other leg (RFC 3264 §6.1, `answer-direction-matches-offer`): the callee
 //! answers a held re-INVITE `sendrecv`, and the B2BUA relays that answer to
 //! the caller.
 
@@ -8,8 +8,8 @@ use super::*;
 const CALLER: &str = "127.0.0.1:5060";
 const CALLEE: &str = "127.0.0.1:5070";
 const SUT: &str = "127.0.0.1:5080";
-const RULE: &str = "direction-pair-valid";
-const STATED: &str = "rfc_violations: direction-pair-valid at s13 by uas1";
+const RULE: &str = "answer-direction-matches-offer";
+const STATED: &str = "rfc_violations: answer-direction-matches-offer at s13 by uas1";
 
 const HOLD_OFFER: &str = "v=0\r\no=alice 2890844526 2 IN IP4 192.0.2.10\r\ns=-\r\n\
                           c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 0\r\n\

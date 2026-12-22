@@ -104,7 +104,7 @@ is one (the emitter's, the taker's, or both ends for an either-end row).
 
 - The 36 rules with a live relay skip carry 131,775 hits. A skip per leg would drop 515.
 - 308 are at a B2BUA that keeps Call-ID and tags (its INVITE carries only its own Via). 183 are
-  its own: `sdp-origin-continuity` 120, `mid-dialog-uri` 62, `direction-pair-valid` 1. 125 are
+  its own: `sdp-origin-continuity` 120, `mid-dialog-uri` 62, `answer-direction-matches-offer` 1. 125 are
   `allow-supported-on-invite` hits it takes, charged to their sender.
 - 207 are at a proxy (its INVITE keeps the received top Via, RFC 3261 §16.6 step 8). 198 are
   `allow-supported-on-invite`, a taker row: the skip would drop the far UAS's bare 2xx where

@@ -31,7 +31,7 @@ pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::ReliableNeedsClientOptIn, reliable_needs_client_opt_in)
         .roles(&[UaRole::Uas])
         .skip(Skip::RelayLanes),
-    Live::emitter(RuleId::NoReliable1xxOnInDialog, no_reliable_1xx_on_in_dialog)
+    Live::emitter(RuleId::NoReliable1xxOnNonInvite, no_reliable_1xx_on_non_invite)
         .skip(Skip::RelayLanes),
     Live::emitter_unless(RuleId::Prack2xxOr481, prack_held_behind_by_loss, prack_2xx_or_481)
         .skip(Skip::RelayLanes),
@@ -201,9 +201,12 @@ fn reliable_needs_client_opt_in(f: &rfc_rules::Finding, cid: &str) -> String {
     )
 }
 
-fn no_reliable_1xx_on_in_dialog(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::InDialogReliable1xx {
-        status, method, branch, ..
+fn no_reliable_1xx_on_non_invite(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::NonInviteReliable1xx {
+        status,
+        method,
+        branch,
+        ..
     }) = &f.decision
     else {
         return String::new();

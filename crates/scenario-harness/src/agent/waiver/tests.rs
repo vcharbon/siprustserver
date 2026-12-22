@@ -333,7 +333,7 @@ fn on_the_load_lane_the_unrecorded_peer_is_the_sut() {
     from_alice.to_lane = None;
     let entries = vec![from_sut, from_alice];
     let attr = Attribution::SubLane;
-    let rule = "direction-pair-valid";
+    let rule = "answer-direction-matches-offer";
     assert!(sip_net_testkit::rfc_rule_gates_sut(rule));
     let advisory = |offending, charged: &str| RfcFinding {
         advisory: true,

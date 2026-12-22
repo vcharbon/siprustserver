@@ -5,9 +5,8 @@
 
 use crate::rfc_audit::wire_adapter::offer_answer::LIVE;
 use rfc_rules::verdict::{
-    AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
-    AnswerTLineDiffers, DirectionPairInvalid, PayloadTypeRemapped, ReOfferStreamsDropped,
-    SdpOriginDiverged,
+    AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerStreamRetyped, AnswerTLineDiffers,
+    DirectionPairInvalid, PayloadTypeRemapped, ReOfferStreamsDropped, SdpOriginDiverged,
 };
 use rfc_rules::{Decision, Evidence, RuleId, StreamsRevived};
 
@@ -83,18 +82,6 @@ fn t_line(offer_t_line: &str) -> Evidence {
     })
 }
 
-fn media_type(offered: &str) -> Evidence {
-    Evidence::AnswerMediaTypeMismatched(AnswerMediaTypeMismatched {
-        media_type_msg: 1,
-        media_type_hop: 0,
-        media_type_ts_us: 0,
-        offer_msg: 0,
-        stream_indexes: vec![0],
-        offered_types: strings(&[offered]),
-        answered_types: strings(&["video"]),
-    })
-}
-
 fn direction(offered: &str) -> Evidence {
     Evidence::DirectionPairInvalid(DirectionPairInvalid {
         direction_msg: 1,
@@ -157,8 +144,7 @@ fn judged_twice() -> Vec<(RuleId, Evidence, Evidence)> {
             m_count(&["audio 49170", "audio 0", "video 51372"]),
         ),
         (RuleId::AnswerTLineEqualsOffer, t_line("t=0 0"), t_line("t=3034423619 0")),
-        (RuleId::AnswerMediaTypeMatchesOffer, media_type("audio"), media_type("image")),
-        (RuleId::DirectionPairValid, direction("sendonly"), direction("inactive")),
+        (RuleId::AnswerDirectionMatchesOffer, direction("sendonly"), direction("inactive")),
         (RuleId::ReOfferMLineCountMonotonic, dropped(2), dropped(3)),
         (RuleId::ZeroPortPropagation, revived(0), revived(1)),
         (RuleId::PayloadTypeMappingStable, remapped("PCMU/8000"), remapped("GSM/8000")),

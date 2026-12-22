@@ -424,7 +424,7 @@ fn a_bad_answer_is_named_at_the_offerers_lane() {
             "video/RTP/AVP",
         ),
         (Box::new(live(RuleId::AnswerTLineEqualsOffer)), "MUST-019", "100 200"),
-        (Box::new(live(RuleId::AnswerMediaTypeMatchesOffer)), "MUST-022", "m=[0]"),
+        (Box::new(live(RuleId::AnswerStreamMatchesOffer)), "MUST-022", "m=[0]"),
         (Box::new(live(RuleId::RejectedStreamMinimalAnswer)), "MUST-021", "m=[1]"),
     ] {
         let out = rule.check_positioned(&evs);
@@ -450,20 +450,21 @@ fn a_bad_answer_is_named_at_the_offerers_lane() {
 /// advisory for the simulated parties.
 #[test]
 fn the_direction_and_zero_port_pairings_gate_the_sut() {
-    assert!(live(RuleId::DirectionPairValid).force_advisory());
-    assert!(crate::rfc_rule_gates_sut("direction-pair-valid"));
+    assert!(live(RuleId::AnswerDirectionMatchesOffer).force_advisory());
+    assert!(crate::rfc_rule_gates_sut("answer-direction-matches-offer"));
     assert!(live(RuleId::ZeroPortPropagation).force_advisory());
     assert!(crate::rfc_rule_gates_sut("zero-port-propagation"));
 
     let held = OFFER_1AUDIO.replace("a=sendrecv", "a=inactive");
-    let out = live(RuleId::DirectionPairValid).check_positioned(&sdp_round(&held, ANSWER_1AUDIO));
+    let out = live(RuleId::AnswerDirectionMatchesOffer)
+        .check_positioned(&sdp_round(&held, ANSWER_1AUDIO));
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(out[0].1.contains("MUST-023"), "{}", out[0].1);
     assert!(out[0].1.contains("answer 'sendrecv' invalid for offer 'inactive'"), "{}", out[0].1);
     assert_eq!(out[0].2, Some(2));
 
     let disabled = OFFER_1AUDIO.replace("m=audio 49170 RTP/AVP 0 96", "m=audio 0 RTP/AVP 0 96");
-    assert!(live(RuleId::DirectionPairValid)
+    assert!(live(RuleId::AnswerDirectionMatchesOffer)
         .check(&sdp_round(OFFER_1AUDIO, ANSWER_1AUDIO))
         .is_empty());
     let out =
@@ -551,8 +552,8 @@ fn a_relay_lane_carrying_a_negotiation_is_not_judged_on_it() {
         Box::new(live(RuleId::NoNewOfferWhileOfferPending)),
         Box::new(live(RuleId::AnswerMLineCountMatchesOffer)),
         Box::new(live(RuleId::AnswerTLineEqualsOffer)),
-        Box::new(live(RuleId::AnswerMediaTypeMatchesOffer)),
-        Box::new(live(RuleId::DirectionPairValid)),
+        Box::new(live(RuleId::AnswerStreamMatchesOffer)),
+        Box::new(live(RuleId::AnswerDirectionMatchesOffer)),
         Box::new(live(RuleId::RejectedStreamMinimalAnswer)),
         Box::new(live(RuleId::ReOfferMLineCountMonotonic)),
         Box::new(live(RuleId::ZeroPortPropagation)),

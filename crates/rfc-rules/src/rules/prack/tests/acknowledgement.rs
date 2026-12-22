@@ -23,6 +23,29 @@ fn a_fast_final_does_not_excuse_the_prack_whatever_the_observation() {
     }
 }
 
+/// A view that lost the first copy of a PRACK holds its retransmission alone,
+/// marked a repeat: the provisional was PRACKed, or, where that copy's `RAck`
+/// will not parse, may have been.
+#[test]
+fn a_prack_seen_only_as_a_repeat_acknowledges_its_provisional() {
+    let judged = |rack: &str| {
+        let mut repeat = prack_on(1_600_000, rack, false);
+        repeat.repeat = true;
+        let msgs = vec![
+            invite(1_000_000, UAC, UAS, 1),
+            reliable(1_100_000, UAS, UAC, 180, 1, 5, "tb"),
+            repeat,
+            ok200(1_700_000, 1, "tb"),
+        ];
+        let mut f = decide(&UnackedReliableProvisional, &msgs);
+        assert_eq!(f.len(), 1, "{f:?}");
+        f.remove(0).decision
+    };
+    assert!(matches!(judged("5 1 INVITE"), Decision::Compliant));
+    assert!(matches!(judged("unreadable"), Decision::Undecidable(_)));
+    assert!(matches!(judged("4 1 INVITE"), Decision::Violated(_)), "it names another RSeq");
+}
+
 /// The responder BYEs the early dialog its reliable 180 rode (a callee's
 /// deviation, RFC 3261 §15): nothing rides that dialog after it
 /// (§15.1.2), so no PRACK is owed; the 487 that follows changes nothing.

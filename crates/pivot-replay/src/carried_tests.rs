@@ -1,5 +1,5 @@
 //! The callee answers a held re-INVITE `sendrecv` (RFC 3264 §6.1,
-//! `direction-pair-valid`), its violation stated; the system under test's
+//! `answer-direction-matches-offer`), its violation stated; the system under test's
 //! 200 to the caller is its copy, carried or not.
 
 use super::*;
@@ -7,7 +7,7 @@ use super::*;
 const CALLER: &str = "127.0.0.1:5060";
 const CALLEE: &str = "127.0.0.1:5070";
 const SUT: &str = "127.0.0.1:5080";
-const STATED: &str = "rfc_violations: direction-pair-valid at s13 by uas1";
+const STATED: &str = "rfc_violations: answer-direction-matches-offer at s13 by uas1";
 
 const HOLD_OFFER: &str = "v=0\r\no=alice 2890844526 2 IN IP4 192.0.2.10\r\ns=-\r\n\
                           c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49170 RTP/AVP 0\r\n\
@@ -134,8 +134,8 @@ fn the_callees_answer_under_another_origin_is_carried() {
     let reoriginated = ANSWER.replace("o=bob 2808844564 2 ", "o=b2bua 7 9 ");
     let copy = copy_after(
         &hold(&reoriginated),
-        callee("direction-pair-valid", 3, true),
-        finding("direction-pair-valid", SUT, 4, "sendonly"),
+        callee("answer-direction-matches-offer", 3, true),
+        finding("answer-direction-matches-offer", SUT, 4, "sendonly"),
     );
     assert!(!copy.gating);
     assert_eq!(copy.caused_by.as_deref(), Some("uas1"));
@@ -147,8 +147,8 @@ fn a_description_the_system_changed_gates() {
     let moved = ANSWER.replace("m=audio 49172", "m=audio 40000");
     let copy = copy_after(
         &hold(&moved),
-        callee("direction-pair-valid", 3, true),
-        finding("direction-pair-valid", SUT, 4, "sendonly"),
+        callee("answer-direction-matches-offer", 3, true),
+        finding("answer-direction-matches-offer", SUT, 4, "sendonly"),
     );
     assert!(copy.gating);
     assert_eq!((copy.caused_by, copy.cancelled_by), (None, None));
@@ -160,8 +160,8 @@ fn a_description_the_system_changed_gates() {
 fn a_violation_judged_against_another_offer_gates() {
     let copy = copy_after(
         &hold(ANSWER),
-        callee("direction-pair-valid", 3, true),
-        finding("direction-pair-valid", SUT, 4, "inactive"),
+        callee("answer-direction-matches-offer", 3, true),
+        finding("answer-direction-matches-offer", SUT, 4, "inactive"),
     );
     assert!(copy.gating);
 }
@@ -171,8 +171,8 @@ fn a_violation_judged_against_another_offer_gates() {
 fn an_unstated_violation_is_not_carried() {
     let copy = copy_after(
         &hold(ANSWER),
-        callee("direction-pair-valid", 3, false),
-        finding("direction-pair-valid", SUT, 4, "sendonly"),
+        callee("answer-direction-matches-offer", 3, false),
+        finding("answer-direction-matches-offer", SUT, 4, "sendonly"),
     );
     assert!(copy.gating);
 }
@@ -184,8 +184,8 @@ fn an_answer_from_before_the_exchange_is_kept_not_carried() {
     let entries = vec![callee_answer(), caller_reinvite(), relayed_reinvite(), sut_answer(ANSWER)];
     let copy = copy_after(
         &entries,
-        callee("direction-pair-valid", 1, true),
-        finding("direction-pair-valid", SUT, 4, "sendonly"),
+        callee("answer-direction-matches-offer", 1, true),
+        finding("answer-direction-matches-offer", SUT, 4, "sendonly"),
     );
     assert!(copy.gating);
 }
@@ -302,8 +302,8 @@ fn a_retransmitted_request_keeps_the_exchange_open_at_its_first_copy() {
     ];
     let copy = copy_after(
         &entries,
-        callee("direction-pair-valid", 3, true),
-        finding("direction-pair-valid", SUT, 5, "sendonly"),
+        callee("answer-direction-matches-offer", 3, true),
+        finding("answer-direction-matches-offer", SUT, 5, "sendonly"),
     );
     assert!(!copy.gating, "{copy:#?}");
 }
@@ -374,8 +374,8 @@ fn another_status_is_not_carried() {
     let entries = vec![caller_reinvite(), relayed_reinvite(), callee_answer(), provisional];
     let copy = copy_after(
         &entries,
-        callee("direction-pair-valid", 3, true),
-        finding("direction-pair-valid", SUT, 4, "sendonly"),
+        callee("answer-direction-matches-offer", 3, true),
+        finding("answer-direction-matches-offer", SUT, 4, "sendonly"),
     );
     assert!(copy.gating);
 }
@@ -386,8 +386,8 @@ fn an_answer_sent_before_the_partys_is_not_carried() {
     let entries = vec![caller_reinvite(), relayed_reinvite(), sut_answer(ANSWER), callee_answer()];
     let copy = copy_after(
         &entries,
-        callee("direction-pair-valid", 4, true),
-        finding("direction-pair-valid", SUT, 3, "sendonly"),
+        callee("answer-direction-matches-offer", 4, true),
+        finding("answer-direction-matches-offer", SUT, 3, "sendonly"),
     );
     assert!(copy.gating);
 }
@@ -396,10 +396,15 @@ fn an_answer_sent_before_the_partys_is_not_carried() {
 /// statement of its own to carry.
 #[test]
 fn a_party_finding_caused_by_another_is_not_carried() {
-    let relayed =
-        RfcFinding { caused_by: Some("uac1".into()), ..callee("direction-pair-valid", 3, true) };
-    let copy =
-        copy_after(&hold(ANSWER), relayed, finding("direction-pair-valid", SUT, 4, "sendonly"));
+    let relayed = RfcFinding {
+        caused_by: Some("uac1".into()),
+        ..callee("answer-direction-matches-offer", 3, true)
+    };
+    let copy = copy_after(
+        &hold(ANSWER),
+        relayed,
+        finding("answer-direction-matches-offer", SUT, 4, "sendonly"),
+    );
     assert!(copy.gating);
 }
 
@@ -416,8 +421,8 @@ fn an_answer_with_its_attributes_reordered_is_carried() {
     ];
     let copy = copy_after(
         &entries,
-        callee("direction-pair-valid", 3, true),
-        finding("direction-pair-valid", SUT, 4, "sendonly"),
+        callee("answer-direction-matches-offer", 3, true),
+        finding("answer-direction-matches-offer", SUT, 4, "sendonly"),
     );
     assert!(!copy.gating, "{copy:#?}");
 }

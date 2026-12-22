@@ -137,7 +137,7 @@ fn on_the_invites_branch(at_us: u64, method: &str) -> Msg {
 /// What the two rules that read the answered request say of `msgs`.
 fn negotiated(msgs: &[Msg]) -> Vec<crate::verdict::Finding> {
     let mut found = decide(&ReliableNeedsClientOptIn, msgs);
-    found.extend(decide(&NoReliable1xxOnInDialog, msgs));
+    found.extend(decide(&NoReliable1xxOnNonInvite, msgs));
     found
 }
 
@@ -194,7 +194,7 @@ fn a_100rel_on_any_supported_row_opts_the_client_in() {
     assert!(matches!(d, Decision::Violated(_)), "no row lists 100rel: {d:?}");
 }
 
-/// `no-reliable-1xx-on-in-dialog`: the METHOD of the request it answers is
+/// `no-reliable-1xx-on-non-invite`: the METHOD of the request it answers is
 /// what makes the provisional an offence (RFC 3262 §3 — "any method but
 /// INVITE"), so an UPDATE is charged and a re-INVITE is not.
 #[test]
@@ -203,9 +203,9 @@ fn a_reliable_1xx_to_a_non_invite_request_charges_the_uas() {
         update_on(1_000_000, "Supported: 100rel\r\n"),
         update_resp(1_100_000, 183, &reliable_rows(1)),
     ];
-    let f = decide(&NoReliable1xxOnInDialog, &msgs);
+    let f = decide(&NoReliable1xxOnNonInvite, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::InDialogReliable1xx { method, request_msg, .. }) =
+    let Decision::Violated(Evidence::NonInviteReliable1xx { method, request_msg, .. }) =
         &f[0].decision
     else {
         panic!("non-INVITE evidence: {:?}", f[0].decision)
@@ -216,7 +216,7 @@ fn a_reliable_1xx_to_a_non_invite_request_charges_the_uas() {
         invite_on(1_000_000, "Supported: 100rel\r\n", None, false),
         inv_resp(1_100_000, 180, &reliable_rows(1), false),
     ];
-    assert!(matches!(decide(&NoReliable1xxOnInDialog, &initial)[0].decision, Decision::Compliant));
+    assert!(matches!(decide(&NoReliable1xxOnNonInvite, &initial)[0].decision, Decision::Compliant));
 }
 
 /// A re-INVITE is an INVITE: RFC 3262 §3's To-tag prohibition is written
@@ -228,7 +228,7 @@ fn a_reliable_1xx_to_a_re_invite_is_compliant() {
         invite_on(1_000_000, "Supported: 100rel\r\n", Some("tb"), false),
         inv_resp(1_100_000, 183, &reliable_rows(1), false),
     ];
-    let f = decide(&NoReliable1xxOnInDialog, &msgs);
+    let f = decide(&NoReliable1xxOnNonInvite, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
 }
