@@ -99,7 +99,7 @@ use super::restore_hygiene::{
     forget_keepalive_probes, reanchor, sanitize_restored_timers, Smoothing,
 };
 use super::RouterCtx;
-use crate::store::{Enveloped, MaterialiseOrigin, ReplicaMiss};
+use crate::store::{CallerRepeats, Enveloped, MaterialiseOrigin, ReplicaMiss};
 use b2bua_sdk::event::CallEvent;
 
 /// Which entry path is materialising: the whole axis of behaviour (spec D5).
@@ -355,18 +355,21 @@ async fn serve(
 /// Arm the parked call `call_ref` (ADR-0055 §8): the keepalive probes it
 /// cannot carry on forgotten (a meeting may have brought the live backup's),
 /// its keepalives smoothed over the bulk cohort when `smoothing` names one,
-/// then served as a fresh reclaim is ([`serve`]). The caller holds the per-call lock. `None` when the call is
-/// not parked: it is armed already, or gone.
+/// then served as a fresh reclaim is ([`serve`]). A route its caller, who
+/// repeated her INVITE meanwhile, is too late for is taken back
+/// (`super::undecided::take_back`). The caller holds the per-call lock. `None`
+/// when the call is not parked: it is armed already, or gone.
 pub(super) async fn arm(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     smoothing: Option<Smoothing>,
 ) -> Option<(Call, Option<usize>)> {
-    if !ctx.state.unpark(call_ref) {
-        return None;
-    }
+    let repeats = ctx.state.unpark(call_ref)?;
     let mut call = ctx.state.peek(call_ref)?;
     let now_ms = ctx.clock.now_ms();
+    if repeats == CallerRepeats(true) && super::undecided::take_back(ctx, &mut call, now_ms) {
+        ctx.state.update_quiet(call.clone());
+    }
     if forget_keepalive_probes(&mut call, now_ms, &ctx.relay_owner.ordinal, true) {
         ctx.state.update_quiet(call.clone());
     }

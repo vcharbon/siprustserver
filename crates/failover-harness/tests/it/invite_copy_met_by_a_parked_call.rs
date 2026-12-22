@@ -9,9 +9,8 @@
 //! his 200 is hers.
 //!
 //! Armed past the start bound counted from her INVITE's receipt (ADR-0070),
-//! the call dials no one: a caller still repeating heard no 100, so the callee
-//! was never dialled either, and she may have been failed over already. She is
-//! refused the bare 503.
+//! the call dials no one: a caller still repeating heard no 100, and may have
+//! been failed over already. She is refused the bare 503.
 //!
 //! ```text
 //!   alice ──INVITE──▶ P writes the call · S applies it · P dies, restarts
@@ -46,7 +45,6 @@ const ONE_WAY_MS: u64 = 20;
 const RESTORED_WITHIN: Duration = Duration::from_secs(5);
 /// How long the primary's endpoint reads not ready once the copy arrived.
 const PARKED_FOR: Duration = Duration::from_secs(1);
-
 /// Past the start bound, 4 s from the INVITE's receipt.
 const PARKED_PAST_THE_START_BOUND: Duration = Duration::from_secs(6);
 
@@ -65,9 +63,8 @@ fn dialled(s: &Scene) -> BTreeSet<String> {
 }
 
 /// The caller's INVITE is routed, nothing of that turn left, and the restarted
-/// primary holds the call parked: her copy draws nothing for `parked`, past
-/// which the primary's endpoint reads ready.
-async fn routed_parked_and_repeated(name: &str, parked: Duration) -> (Scene, ClientInvite, String) {
+/// primary holds the call parked.
+async fn routed_and_parked(name: &str) -> (Scene, ClientInvite, String) {
     let mut s = Scene::start(name).await;
     s.fh.delay(PRIMARY, BACKUP, ONE_WAY_MS);
     s.fh.delay(BACKUP, PRIMARY, ONE_WAY_MS);
@@ -84,7 +81,13 @@ async fn routed_parked_and_repeated(name: &str, parked: Duration) -> (Scene, Cli
     held.release();
     s.primary_ready_within(RESTORED_WITHIN).await;
     assert!(s.primary.parks(&call_ref), "the restarted primary holds the call parked");
+    (s, call, call_ref)
+}
 
+/// [`routed_and_parked`], and her copy draws nothing for `parked`, past which
+/// the primary's endpoint reads ready.
+async fn routed_parked_and_repeated(name: &str, parked: Duration) -> (Scene, ClientInvite, String) {
+    let (s, mut call, call_ref) = routed_and_parked(name).await;
     let since = s.recorded();
     call.retransmit().await;
     s.fh.advance(parked).await;
@@ -97,8 +100,12 @@ async fn routed_parked_and_repeated(name: &str, parked: Duration) -> (Scene, Cli
 #[tokio::test(start_paused = true)]
 async fn a_callers_copy_met_by_her_routed_parked_call_is_served_once_armed() {
     let name = "copy-on-a-routed-parked-call";
-    let (s, mut call, call_ref) = routed_parked_and_repeated(name, PARKED_FOR).await;
+    let (s, call, call_ref) = routed_parked_and_repeated(name, PARKED_FOR).await;
+    served_whole(name, s, call, &call_ref).await;
+}
 
+/// The callee is dialled once and answers; the caller hangs up.
+async fn served_whole(name: &str, s: Scene, mut call: ClientInvite, call_ref: &str) {
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     call.expect(200).await;
@@ -108,7 +115,7 @@ async fn a_callers_copy_met_by_her_routed_parked_call_is_served_once_armed() {
     let branches = dialled(&s);
     assert_eq!(branches.len(), 1, "the callee is dialled once: {branches:?}");
     caller_hangs_up(&mut dialog, &s.bob).await;
-    s.ends(name, &call_ref).await;
+    s.ends(name, call_ref).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -122,4 +129,15 @@ async fn a_routed_call_armed_past_the_start_bound_of_a_caller_still_repeating_di
     assert!(to_bob.is_empty(), "nothing ever reaches the callee: {to_bob:?}");
     call.expect(503).await;
     s.ends(name, &call_ref).await;
+}
+
+/// Every copy she repeats is lost on the way: nothing tells the primary that
+/// she heard no 100, and a routed call is served. A guard.
+#[tokio::test(start_paused = true)]
+async fn a_routed_call_armed_past_the_start_bound_with_no_copy_met_is_served() {
+    let name = "routed-parked-call-past-the-start-bound";
+    let (s, call, call_ref) = routed_and_parked(name).await;
+    s.fh.advance(PARKED_PAST_THE_START_BOUND).await;
+    s.fh.flap_ready(PRIMARY);
+    served_whole(name, s, call, &call_ref).await;
 }

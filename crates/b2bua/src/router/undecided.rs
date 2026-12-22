@@ -32,7 +32,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use call::{Call, CallModelState};
+use call::{Call, CallModelState, Leg};
 use sip_message::SipRequest;
 use tokio::time::Instant;
 
@@ -65,6 +65,36 @@ pub(crate) fn is_undecided(call: &Call) -> bool {
         && (call.decision_ordinal == 0 || call.setup_cancelled)
         && call.attempts.is_empty()
         && call.b_legs.is_empty()
+}
+
+/// Take the routed `call`, whose caller still repeated her INVITE while it was
+/// parked, back to undecided when it is met past the start bound (ADR-0070);
+/// whether it was. She heard no 100, and may have been failed over already, so
+/// no leg is dialled anew: its re-ask starts late and refuses her the bare 503,
+/// releasing what the route admitted. A call that answered her, or any of whose
+/// legs drew a response, is left as it is. Its decision stays in its log.
+pub(super) fn take_back(ctx: &RouterCtx, call: &mut Call, now_ms: i64) -> bool {
+    let bound = ctx.config.call_start_bound().as_millis();
+    let waited = u128::try_from(now_ms.saturating_sub(call.received_at)).unwrap_or(0);
+    let silent = |leg: &Leg| {
+        leg.outbound_invite().is_some_and(|dialled| {
+            dialled.last_provisional.is_none() && dialled.final_received.is_none()
+        })
+    };
+    let undialled = call.state == CallModelState::Active
+        && call.a_leg.invite_final_sent().is_none()
+        && !call.setup_cancelled
+        && !call.b_legs.is_empty()
+        && call.b_legs.iter().all(silent);
+    if !undialled || waited < bound {
+        return false;
+    }
+    let gone: Vec<String> = call.b_legs.drain(..).map(|leg| leg.leg_id).collect();
+    call.timers.retain(|t| !t.leg_id().is_some_and(|leg| gone.iter().any(|g| g == leg)));
+    call.attempts.clear();
+    call.active_peer = None;
+    call.decision_ordinal = 0;
+    true
 }
 
 /// Make the restored copy `call` owe its limiter key's release when it is

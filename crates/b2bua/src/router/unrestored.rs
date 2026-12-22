@@ -126,6 +126,7 @@ pub(super) fn judge<'a>(
             return Judged::Merged;
         }
         if ctx.state.is_parked(call_ref) {
+            ctx.state.note_caller_repeats(call_ref);
             leave_unanswered(ctx, req).await;
         }
         ctx.metrics.new_calls().refuse_copy();
