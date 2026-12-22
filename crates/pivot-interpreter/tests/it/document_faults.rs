@@ -96,18 +96,22 @@ async fn answer_under_cseq(sys: &Agent, invite: &ServerTxn, caller: SocketAddr, 
     sys.try_send_datagram(stated.as_bytes(), caller).await.expect("the answer leaves");
 }
 
-/// The start line and CSeq of every message leg `A` sent, in order.
-fn sent(outcome: &Outcome) -> Vec<(String, String)> {
+/// Waive on `sys` the audit of a response whose CSeq number is another than
+/// its request's.
+fn sys_states_another_cseq(h: &Harness) {
+    for rule in ["response-correlation", "response-cseq-matches-transaction"] {
+        let why = "the system's 200 under another CSeq number is the deviation under test";
+        h.waive(WaiverScope::rule(rule, why).on_party("sys"));
+    }
+}
+
+/// The CSeq line of every ACK leg `A` sent, in order.
+fn acks(outcome: &Outcome) -> Vec<String> {
     let legs = outcome.recording.legs();
-    legs["A"]
-        .iter()
-        .filter(|m| m.dir == Dir::Out)
-        .map(|m| {
-            let text = String::from_utf8_lossy(m.wire()).into_owned();
-            let cseq = text.lines().find(|l| l.starts_with("CSeq: ")).unwrap_or_default();
-            let method = text.split(' ').next().unwrap_or_default().to_string();
-            (method, cseq.trim_start_matches("CSeq: ").to_string())
-        })
+    let sent = legs["A"].iter().filter(|m| m.dir == Dir::Out);
+    sent.map(|m| String::from_utf8_lossy(m.wire()).into_owned())
+        .filter(|text| text.starts_with("ACK "))
+        .flat_map(|text| text.lines().find(|l| l.starts_with("CSeq: ")).map(str::to_string))
         .collect()
 }
 
@@ -126,13 +130,7 @@ fn foreign_finals(outcome: &Outcome, sent: &str) -> usize {
 #[tokio::test(start_paused = true)]
 async fn a_final_under_a_cseq_the_leg_never_sent_is_a_finding_and_the_reinvite_is_acked() {
     let h = Harness::new("pivot-foreign-final-reinvite");
-    h.waive(
-        WaiverScope::rule(
-            "response-cseq-matches-transaction",
-            "the system's 200 under another CSeq number is the deviation under test",
-        )
-        .on_party("sys"),
-    );
+    sys_states_another_cseq(&h);
     let alice = h.agent("alice", "127.0.0.1:5162").await;
     let sys = h.agent("sys", "127.0.0.1:5197").await;
     let reinvite = serde_json::json!({
@@ -161,26 +159,21 @@ async fn a_final_under_a_cseq_the_leg_never_sent_is_a_finding_and_the_reinvite_i
 
     assert_eq!(foreign_finals(&outcome, "2"), 1, "{:#?}", outcome.verdict.failures);
     assert_eq!(outcome.verdict.status, VerdictStatus::Failed);
-    let acks: Vec<_> = sent(&outcome).into_iter().filter(|(method, _)| method == "ACK").collect();
-    assert_eq!(acks[1].1, "2 ACK", "the re-INVITE is acknowledged: {acks:?}");
+    assert_eq!(acks(&outcome), ["CSeq: 1 ACK", "CSeq: 2 ACK"], "each INVITE is acknowledged");
     assert_eq!(outcome.verdict.completed_steps.len(), 8, "{:?}", outcome.verdict);
     let _ = h.finish().await;
 }
 
 /// The same fault on the INVITE that opens the call: the call is set up, and
-/// ended by the caller's scripted BYE.
+/// ended by the caller's scripted BYE. The system holds no dialog of its own:
+/// the 200 it sends names none of its transactions.
 #[tokio::test(start_paused = true)]
 async fn a_final_under_a_cseq_the_leg_never_sent_does_not_end_the_script() {
     let h = Harness::new("pivot-foreign-final-initial");
-    h.waive(
-        WaiverScope::rule(
-            "response-cseq-matches-transaction",
-            "the system's 200 under another CSeq number is the deviation under test",
-        )
-        .on_party("sys"),
-    );
+    sys_states_another_cseq(&h);
     let alice = h.agent("alice", "127.0.0.1:5163").await;
     let sys = h.agent("sys", "127.0.0.1:5196").await;
+    sys.hold_no_dialogs();
     let document = document("foreign-final-initial", sys.addr(), Vec::new(), "s3");
     let sut = ScriptedSystem::default();
     let system = async {
@@ -201,7 +194,7 @@ async fn a_final_under_a_cseq_the_leg_never_sent_does_not_end_the_script() {
     let _ = h.finish().await;
 }
 
-/// The system's OPTIONS under CSeq 5, then another under CSeq 3: both are
+/// The system's INFO under CSeq 5, then another under CSeq 3: both are
 /// answered as scripted, and the second is one finding naming both numbers.
 #[tokio::test(start_paused = true)]
 async fn a_request_whose_cseq_goes_backwards_is_a_finding_and_is_answered_as_scripted() {
@@ -209,18 +202,18 @@ async fn a_request_whose_cseq_goes_backwards_is_a_finding_and_is_answered_as_scr
     h.waive(
         WaiverScope::rule(
             "cseq-in-dialog-order",
-            "the system's OPTIONS under a lower CSeq number is the deviation under test",
+            "the system's INFO under a lower CSeq number is the deviation under test",
         )
         .on_party("sys"),
     );
     let alice = h.agent("alice", "127.0.0.1:5164").await;
     let sys = h.agent("sys", "127.0.0.1:5195").await;
-    let options = || serde_json::json!({ "method": "OPTIONS" });
+    let info = || serde_json::json!({ "method": "INFO" });
     let middle = vec![
-        step("s4", "expect", "s3", 0, options()),
-        step("s5", "send", "s4", 0, answered("OPTIONS")),
-        step("s6", "expect", "s5", 0, options()),
-        step("s7", "send", "s6", 0, answered("OPTIONS")),
+        step("s4", "expect", "s3", 0, info()),
+        step("s5", "send", "s4", 0, answered("INFO")),
+        step("s6", "expect", "s5", 0, info()),
+        step("s7", "send", "s6", 0, answered("INFO")),
     ];
     let document = document("backwards-cseq", sys.addr(), middle, "s7");
     let sut = ScriptedSystem::default();
@@ -231,7 +224,7 @@ async fn a_request_whose_cseq_goes_backwards_is_a_finding_and_is_answered_as_scr
         let mut dialog = uas.dialog();
         for cseq in [5, 3] {
             dialog.set_local_cseq(cseq - 1);
-            dialog.request(InDialogMethod::Options, None).await.expect(200).await;
+            dialog.request(InDialogMethod::Info, None).await.expect(200).await;
         }
         sys.receive("BYE").await.respond(200, "OK").await;
         sut.done.store(true, Ordering::SeqCst);
@@ -242,7 +235,7 @@ async fn a_request_whose_cseq_goes_backwards_is_a_finding_and_is_answered_as_scr
     let failures = &outcome.verdict.failures;
     let backwards = |f: &&Failure| {
         matches!(f, Failure::UnexpectedDatagram { detail: Some(d), .. }
-            if d.contains("OPTIONS CSeq 3 goes backwards") && d.contains("last remote CSeq 5"))
+            if d.contains("INFO CSeq 3 goes backwards") && d.contains("last remote CSeq 5"))
     };
     assert_eq!(failures.iter().filter(backwards).count(), 1, "{failures:#?}");
     assert_eq!(failures.len(), 1, "{failures:#?}");
