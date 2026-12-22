@@ -102,8 +102,9 @@ The capped per-leg history of the distinct SIP messages a leg received or sent,
 in handling order, replicated with the call (`Leg.messages`, off by default,
 `cdr.message_ring`). One entry per message: its direction (**received**;
 **relayed**, a peer leg's message forwarded; or **authored**, minted by this
-stack), method, CSeq, status, To-tag, the values of the configured header names
-(`cdr.captured_headers`) and a call-wide `seq`. A rung, a re-ACK or a layer
+stack), method, CSeq, status, To-tag, the lines of the configured header names
+(`cdr.captured_headers`), each value and each entry held to a byte bound and
+marked where cut (`cdr.capture_limits`), and a call-wide `seq`. A rung, a re-ACK or a layer
 replay records nothing: a repeat is the message it repeats; a UAS's periodic
 re-sends of an unreliable 1xx are each recorded. The keepalive probe this
 stack originates and its answer are not dialog history and are not recorded.

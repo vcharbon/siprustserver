@@ -13,6 +13,7 @@ impl B2buaConfig {
     pub fn validate(&self) -> Result<(), String> {
         let mut out = Vec::new();
         self.check(&mut out);
+        self.check_capture_limits(&mut out);
         if out.is_empty() {
             Ok(())
         } else {
@@ -48,6 +49,39 @@ impl B2buaConfig {
                     unserved.join(", ")
                 ));
             }
+        }
+    }
+
+    /// A capture bound that keeps no value, or that a ring entry cannot keep a
+    /// line of every captured name and one whole value in.
+    fn check_capture_limits(&self, out: &mut Vec<String>) {
+        let cdr = &self.cdr;
+        if cdr.message_ring == 0 {
+            return;
+        }
+        let limits = cdr.capture_limits;
+        if limits.value_bytes == 0 {
+            out.push(
+                "B2BUA_CDR_HEADER_VALUE_BYTES=0: a ring entry keeps the start of every captured \
+                 value"
+                    .to_string(),
+            );
+        }
+        let least = [Some(&cdr.captured_headers), cdr.final_response_headers.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|names| {
+                let names: Vec<_> =
+                    names.iter().map(|n| sip_message::HeaderName::from(n.as_str())).collect();
+                limits.least_entry_bytes(&names)
+            })
+            .fold(0, usize::max);
+        if limits.entry_bytes < least {
+            out.push(format!(
+                "B2BUA_CDR_HEADER_ENTRY_BYTES={} below {least}: a ring entry holds a line of \
+                 every captured name and one value of B2BUA_CDR_HEADER_VALUE_BYTES={}",
+                limits.entry_bytes, limits.value_bytes
+            ));
         }
     }
 

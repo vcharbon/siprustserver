@@ -57,22 +57,50 @@ impl Default for CaptureLimits {
 /// under each name its header lines in wire order. A name the message does not
 /// carry contributes nothing; a header line's value is kept as written, comma
 /// folds included. Name matching is casing- and compact-form-insensitive.
+///
+/// The capture holds `limits`. A value past its bound, or past what is left of
+/// the entry's, keeps its start, cut on a character boundary, and is marked.
+/// The first line of every name is charged ahead, so a name the message
+/// carries always shows, its value empty when nothing is left for it; a later
+/// line the entry has no room for is left out with those after it, and the
+/// last line kept of that name is marked.
 pub fn captured_headers(
     headers: &[SipHeader],
     names: &[HeaderName],
-    _limits: CaptureLimits,
+    limits: CaptureLimits,
 ) -> Vec<CapturedHeader> {
-    let mut out = Vec::new();
+    let mut out: Vec<CapturedHeader> = Vec::new();
+    let first_lines = names.iter().map(CaptureLimits::line_cost).fold(0, usize::saturating_add);
+    let mut room = limits.entry_bytes.saturating_sub(first_lines);
     for name in names {
-        for line in headers.iter().filter(|h| name.matches(&h.name)) {
+        let lines = headers.iter().filter(|h| name.matches(&h.name));
+        for (nth, line) in lines.enumerate() {
+            if nth > 0 {
+                let Some(left) = room.checked_sub(CaptureLimits::line_cost(name)) else {
+                    if let Some(last) = out.last_mut() {
+                        last.truncated = true;
+                    }
+                    break;
+                };
+                room = left;
+            }
+            let written = line.value.as_str();
+            let value = start_of(written, limits.value_bytes.min(room));
+            room = room.saturating_sub(value.len());
             out.push(CapturedHeader {
                 name: name.as_wire_str().to_string(),
-                value: line.value.as_str().to_string(),
-                truncated: false,
+                value: value.to_string(),
+                truncated: value.len() < written.len(),
             });
         }
     }
     out
+}
+
+/// The longest start of `value` of at most `max` bytes that ends on a
+/// character boundary.
+fn start_of(value: &str, max: usize) -> &str {
+    value.get(..value.floor_char_boundary(max)).unwrap_or(value)
 }
 
 #[cfg(test)]

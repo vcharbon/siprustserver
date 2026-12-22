@@ -92,6 +92,9 @@ the merged call is torn down anyway. A route that fails at once is one attempt
 like any other; no wait is added between attempts. A consult that grants no leg
 (a refused REFER, a release consult) is bounded by the message caps.
 
+The header text a message-ring entry keeps is cut, never refused, at a bound per
+value and per entry (`B2BUA_CDR_HEADER_VALUE_BYTES`, `B2BUA_CDR_HEADER_ENTRY_BYTES`).
+
 A service's HTTP request carries a timeout no longer than
 `B2BUA_CAP_SERVICE_HTTP_TIMEOUT_MS`; a longer one is clamped.
 

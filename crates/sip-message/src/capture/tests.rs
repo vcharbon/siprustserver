@@ -103,7 +103,7 @@ fn many_empty_lines_stay_under_the_entry_bound_and_leave_a_mark() {
     assert!(charged(&kept) <= 1_000, "{} lines charged {}", kept.len(), charged(&kept));
     let (privacy, allows) = kept.split_last().expect("lines are kept");
     let (last, before) = allows.split_last().expect("Allow lines are kept");
-    assert_eq!(before.len(), 25, "26 lines of 37 bytes beside the 39 of Privacy");
+    assert_eq!(before.len(), 24, "25 lines of 37 bytes beside the 39 of Privacy");
     assert!(before.iter().all(|h| *h == whole("Allow", "")));
     assert_eq!(*last, cut("Allow", ""));
     assert_eq!(privacy.name, "Privacy");
