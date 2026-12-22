@@ -155,7 +155,8 @@ pub(super) enum Materialised {
     Served { call: Call, seeded: Option<usize> },
     /// Already live on this node; nothing was re-armed.
     Resident(Call),
-    /// Freshly made resident by a parking reclaim, nothing armed.
+    /// Freshly made resident by a parking reclaim, nothing armed: the resident
+    /// copy, its limiter change counter in its new epoch.
     Parked(Call),
     /// Not served; the caller's orphan path answers.
     Refused(Reason),
@@ -265,7 +266,7 @@ pub(super) async fn materialise_after(
     if let Origin::Park = origin {
         ctx.state.park(call_ref);
         ctx.metrics.bump_repl_reclaimed();
-        return Materialised::Parked(call);
+        return Materialised::Parked(ctx.state.peek(call_ref).unwrap_or(call));
     }
     let seeded = serve(ctx, call_ref, &call, now_ms, origin, &trigger).await;
     match origin {
