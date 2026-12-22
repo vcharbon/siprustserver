@@ -716,41 +716,64 @@ fn service_ext_leg_ext_entry_survives() {
     );
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+/// The stack the properties run on: an unoptimised build's generated value
+/// trees outgrow a test thread's 2 MiB.
+const GENERATOR_STACK: usize = 16 * 1024 * 1024;
 
-    /// P1 — round-trip preserves the value (covers P5/P6/P8: Option/None and
-    /// empty collections are part of the generated space).
-    #[test]
-    #[ignore = "slow lane: real clock >= 1 s"]
-    fn p1_round_trip(call in arb_call()) {
+/// Holds `property` over 256 generated calls, on a [`GENERATOR_STACK`].
+fn holds(property: fn(call::Call) -> Result<(), TestCaseError>) {
+    let run = move || {
+        proptest!(ProptestConfig::with_cases(256), |(call in arb_call())| property(call)?);
+    };
+    let runner = std::thread::Builder::new().stack_size(GENERATOR_STACK).spawn(run);
+    if let Err(failed) = runner.expect("the runner starts").join() {
+        std::panic::resume_unwind(failed);
+    }
+}
+
+/// P1 — round-trip preserves the value (covers P5/P6/P8: Option/None and
+/// empty collections are part of the generated space).
+#[test]
+#[ignore = "slow lane: real clock >= 1 s"]
+fn p1_round_trip() {
+    holds(|call| {
         let codec = MsgpackCodec::new();
         let decoded = codec.decode(&codec.encode(&call).unwrap()).unwrap();
         prop_assert_eq!(decoded, call);
-    }
+        Ok(())
+    });
+}
 
-    /// P2 — encode is deterministic (relies on `BTreeMap` for `ext`/headers).
-    #[test]
-    #[ignore = "slow lane: real clock >= 1 s"]
-    fn p2_encode_deterministic(call in arb_call()) {
+/// P2 — encode is deterministic (relies on `BTreeMap` for `ext`/headers).
+#[test]
+#[ignore = "slow lane: real clock >= 1 s"]
+fn p2_encode_deterministic() {
+    holds(|call| {
         let codec = MsgpackCodec::new();
         prop_assert_eq!(codec.encode(&call).unwrap(), codec.encode(&call).unwrap());
-    }
+        Ok(())
+    });
+}
 
-    /// P3 — decode is deterministic.
-    #[test]
-    #[ignore = "slow lane: real clock >= 1 s"]
-    fn p3_decode_deterministic(call in arb_call()) {
+/// P3 — decode is deterministic.
+#[test]
+#[ignore = "slow lane: real clock >= 1 s"]
+fn p3_decode_deterministic() {
+    holds(|call| {
         let codec = MsgpackCodec::new();
         let bytes = codec.encode(&call).unwrap();
         prop_assert_eq!(codec.decode(&bytes).unwrap(), codec.decode(&bytes).unwrap());
-    }
+        Ok(())
+    });
+}
 
-    /// P14 — encode never returns an empty buffer.
-    #[test]
-    #[ignore = "slow lane: real clock >= 1 s"]
-    fn p14_non_empty_output(call in arb_call()) {
+/// P14 — encode never returns an empty buffer.
+#[test]
+#[ignore = "slow lane: real clock >= 1 s"]
+fn p14_non_empty_output() {
+    holds(|call| {
         let codec = MsgpackCodec::new();
         prop_assert!(!codec.encode(&call).unwrap().is_empty());
-    }
+        Ok(())
+    });
 }
