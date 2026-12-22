@@ -149,6 +149,19 @@ tracing:
   # untrusted on a serving edge.
   traceHeader: false
 
+# The Prometheus alert rules of files/alerts (docs/guide/ha.md, Alerts), for a
+# rule engine the operator runs: Prometheus, or vmalert. The chart evaluates
+# nothing and sends nothing.
+alerts:
+  # Renders the ConfigMap siprust-alert-rules, one rule file per key.
+  enabled: true
+  # On, one PrometheusRule in place of the ConfigMap. Needs the Prometheus
+  # Operator's CRDs on the cluster.
+  prometheusRule: false
+  # Labels added to the object: the ones the operator's Prometheus selects
+  # its rules by.
+  labels: {}
+
 worker:
   # Off leaves a chart of backends only (the RBAC the proxy shares stays).
   enabled: true

@@ -1,0 +1,122 @@
+# The service the callers get and what it depends on: refused and slow calls,
+# lost datagrams, the call limiter, the HTTP peers.
+groups:
+  - name: siprust-service
+    rules:
+      # ── Calls ─────────────────────────────────────────────────────────────
+      - alert: SiprustNewCallsRefused
+        expr: sum by (namespace, pod, reason) (increase(b2bua_new_calls_total{outcome="rejected"}[2m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.pod }} refuses new calls ({{ $labels.reason }})"
+          description: "The caller gets a fast 503, which its SBC reroutes. The reason names the gate."
+      - alert: SiprustNewCallsRefusedByProxy
+        expr: sum by (namespace, pod, reason) (increase(sip_proxy_overload_rejections_total[2m])) > 0
+        labels: { severity: warning, family: sip_proxy_overload_rejections_total }
+        annotations: &refused
+          summary: "The front proxy {{ $labels.pod }} refuses new calls ({{ $labels.reason }})"
+          description: "The traffic is above what the proxy or its workers take. The caller gets a fast 503, which its SBC reroutes."
+      - alert: SiprustNewCallsRefusedByProxy
+        expr: sum by (namespace, pod, reason) (increase(sip_proxy_self_external_invites_rejected_total[2m])) > 0
+        labels: { severity: warning, family: sip_proxy_self_external_invites_rejected_total }
+        annotations: *refused
+      - alert: SiprustNewCallsSlow
+        expr: histogram_quantile(0.99, sum by (namespace, pod, le) (rate(b2bua_new_call_permit_hold_seconds_bucket[1m]))) > 0.2
+        labels: { severity: warning }
+        annotations:
+          summary: "The decision of a new call takes {{ $value | humanizeDuration }} on {{ $labels.pod }} at the 99th percentile"
+          description: "The call waits for the call limiter and the decision backend before it goes out: one of them is slow."
+      - alert: SiprustNewCallsHeld
+        expr: >-
+          1 - sum by (namespace, pod) (rate(b2bua_new_call_permit_hold_seconds_bucket{le="1"}[2m]))
+          / sum by (namespace, pod) (rate(b2bua_new_call_permit_hold_seconds_count[2m])) > 0.001
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the new calls of {{ $labels.pod }} wait over 1 s for their decision"
+          description: "One of the decision backends, or the call limiter, answers a part of the requests late: too few calls to move the 99th percentile."
+      - alert: SiprustConfigGenerationMissing
+        expr: >-
+          increase(b2bua_config_generation_missing_total[10m]) > 0
+          or (b2bua_config_generation_missing_total > 0 unless b2bua_config_generation_missing_total offset 10m)
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.pod }} ended calls whose configuration generation it does not hold"
+          description: "A generation was installed late or retired early (ADR-0076 §6)."
+      - alert: SiprustCallOverflowRefused
+        expr: >-
+          increase(b2bua_dispatch_overflow_refused_total[10m]) > 0
+          or (b2bua_dispatch_overflow_refused_total > 0 unless b2bua_dispatch_overflow_refused_total offset 10m)
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.pod }} ended a call that had too much waiting work"
+          description: "The call's queue and its overflow were full: one call gets messages faster than its turns run."
+
+      # ── Datagrams ─────────────────────────────────────────────────────────
+      - alert: SiprustDatagramsDropped
+        expr: increase(b2bua_udp_kernel_rx_dropped_total[5m]) > 0
+        labels: { severity: warning, family: b2bua_udp_kernel_rx_dropped_total }
+        annotations: &datagrams
+          summary: "{{ $labels.pod }} lost {{ $value | humanize }} incoming datagram(s) ({{ $labels.family }})"
+          description: "The process reads its socket too slowly for the traffic: a pause, a lack of CPU, or a receive buffer that is too small. The senders retransmit."
+      - alert: SiprustDatagramsDropped
+        expr: increase(b2bua_udp_tail_dropped_total[5m]) > 0
+        labels: { severity: warning, family: b2bua_udp_tail_dropped_total }
+        annotations: *datagrams
+      - alert: SiprustDatagramsDropped
+        expr: increase(sip_proxy_udp_kernel_rx_dropped_total[5m]) > 0
+        labels: { severity: warning, family: sip_proxy_udp_kernel_rx_dropped_total }
+        annotations: *datagrams
+      - alert: SiprustDatagramsDropped
+        expr: increase(sip_proxy_udp_tail_dropped_total[5m]) > 0
+        labels: { severity: warning, family: sip_proxy_udp_tail_dropped_total }
+        annotations: *datagrams
+      - alert: SiprustSipRetransmissions
+        expr: >-
+          sum by (namespace) (rate(b2bua_txn_retransmits_total[2m]))
+          / sum by (namespace) (rate(b2bua_requests_out_total[2m])) > 0.002
+        labels: { severity: info }
+        annotations:
+          summary: "The workers of {{ $labels.namespace }} retransmit {{ $value | humanizePercentage }} of their requests"
+          description: "SIP messages are lost or answered late: a lossy path, a proxy that just died, a peer that does not answer, or a worker short of CPU."
+      - alert: SiprustDialogRepeatsGivenUp
+        expr: sum by (namespace, pod, obligation) (increase(b2bua_repeat_give_ups_total[5m])) > 0
+        labels: { severity: info }
+        annotations:
+          summary: "A party of {{ $value | humanize }} call(s) on {{ $labels.pod }} never answered ({{ $labels.obligation }})"
+          description: "The worker repeated its message until the RFC 3261 bound and got nothing: the party is gone or unreachable."
+      - alert: SiprustMessageBudgetTripped
+        expr: increase(b2bua_txn_message_budget_trips_total[5m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.pod }} muted a call that sent too many messages"
+          description: "One Call-ID passed its message budget: a loop, or an abusive peer."
+
+      # ── The call limiter ──────────────────────────────────────────────────
+      - alert: SiprustLimiterFailing
+        expr: >-
+          sum by (namespace, pod) (increase(b2bua_limiter_failures_total[2m]))
+          / sum by (namespace, pod) (increase(b2bua_limiter_requests_total[2m])) > 0.01
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the call limiter requests of {{ $labels.pod }} fail"
+          description: "The calls go on uncounted, so a limit can be passed."
+      - alert: SiprustLimiterBreakerOpen
+        expr: b2bua_limiter_breaker_open > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.pod }} asks the call limiter nothing"
+          description: "Its circuit breaker is open after repeated failures: every new call runs uncounted."
+      - alert: SiprustCallsUncounted
+        expr: b2bua_limiter_uncounted_calls > 0
+        labels: { severity: info }
+        annotations:
+          summary: "{{ $value }} live call(s) of {{ $labels.pod }} are not counted by the call limiter"
+          description: "They started while the limiter gave no usable answer. The alert ends when a refresh counts them or with the last of these calls."
+
+      # ── The HTTP peers: the limiter, the decision backend ─────────────────
+      - alert: SiprustHttpPeerFailing
+        expr: sum by (namespace, pod, peer, cause) (increase(http_request_failures_total[2m])) > 0
+        labels: { severity: info }
+        annotations:
+          summary: "{{ $value | humanize }} HTTP request(s) of {{ $labels.pod }} to {{ $labels.peer }} failed ({{ $labels.cause }})"
+          description: "A failed attempt can succeed on its retry. The limiter's and the decision's own alerts tell the effect on the calls."

@@ -94,6 +94,10 @@ proxy:
     # Freed pages go back to the host within a second.
     _RJEM_MALLOC_CONF: "dirty_decay_ms:1000,muzzy_decay_ms:1000"
 
+# The lab runs no rule engine.
+alerts:
+  enabled: false
+
 # The shared dependencies sit alone on the tainted infra node.
 callLimiter:
   leaseSeconds: 120

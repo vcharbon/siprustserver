@@ -1,0 +1,69 @@
+{{- /*
+The Prometheus alert rules: the files of files/alerts, as they are (their
+`{{ $labels.x }}` are the rule engine's, so no file goes through `tpl`), and
+the group siprust-presence, whose expected counts are the chart's replicas.
+One ConfigMap, or one PrometheusRule with `alerts.prometheusRule`.
+*/}}
+{{- define "siprust.alertRules.presence" -}}
+{{- $ns := .Release.Namespace -}}
+{{- $parts := list }}
+{{- if .Values.worker.enabled }}
+{{- $parts = append $parts (dict "what" "worker" "metric" "b2bua_active_calls" "count" (int .Values.worker.replicas) "severity" "critical" "effect" "The calls run with one copy less, or none.") }}
+{{- end }}
+{{- if .Values.proxy.enabled }}
+{{- $parts = append $parts (dict "what" "front proxy" "metric" "sip_proxy_external_face_usable" "count" (int .Values.proxy.replicas) "severity" "critical" "effect" "The other proxies carry the traffic.") }}
+{{- end }}
+{{- if .Values.callLimiter.enabled }}
+{{- $parts = append $parts (dict "what" "call limiter" "metric" "limiter_calls" "count" 1 "severity" "critical" "effect" "New calls run uncounted.") }}
+{{- end }}
+{{- if and .Values.cdr.enabled .Values.cdr.consumer.enabled }}
+{{- $parts = append $parts (dict "what" "CDR consumer" "metric" "cdr_amqp_consuming" "count" 1 "severity" "warning" "effect" "The records wait in the broker's queue, up to its length bound.") }}
+{{- end -}}
+groups:
+  - name: siprust-presence
+    rules:
+{{- range $parts }}
+{{- $series := printf "%s{namespace=%q}" .metric $ns }}
+      - alert: SiprustMissing
+        expr: count({{ $series }}) < {{ .count }} or absent({{ $series }})
+        for: 1m
+        labels: { severity: {{ .severity }}, component: {{ .what | quote }} }
+        annotations:
+          summary: "A {{ .what }} of {{ $ns }} is missing: fewer than the {{ .count }} expected answer the scrape"
+          description: "It is stopped, lost with its node, or cut from the scraper. {{ .effect }}"
+{{- end }}
+{{- end }}
+{{- if .Values.alerts.enabled }}
+{{- $files := dict "siprust-presence.yaml" (include "siprust.alertRules.presence" .) }}
+{{- $names := list "defects" "nodes" "service" }}
+{{- if .Values.worker.replication.enabled }}{{ $names = append $names "replication" }}{{ end }}
+{{- if .Values.cdr.enabled }}{{ $names = append $names "cdr" }}{{ end }}
+{{- range $names }}
+{{- $_ := set $files (printf "siprust-%s.yaml" .) ($.Files.Get (printf "files/alerts/%s.yaml" .)) }}
+{{- end }}
+apiVersion: {{ .Values.alerts.prometheusRule | ternary "monitoring.coreos.com/v1" "v1" }}
+kind: {{ .Values.alerts.prometheusRule | ternary "PrometheusRule" "ConfigMap" }}
+metadata:
+  name: siprust-alert-rules
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "siprust.labels" (dict "root" $ "app" "siprust-alert-rules") | nindent 4 }}
+    {{- with .Values.alerts.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- if .Values.alerts.prometheusRule }}
+{{- $groups := list }}
+{{- range $name := keys $files | sortAlpha }}
+{{- $groups = concat $groups (get (get $files $name | fromYaml) "groups") }}
+{{- end }}
+spec:
+  groups:
+    {{- toYaml $groups | nindent 4 }}
+{{- else }}
+data:
+  {{- range $name := keys $files | sortAlpha }}
+  {{ $name }}: |
+    {{- get $files $name | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}

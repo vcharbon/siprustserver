@@ -1,0 +1,31 @@
+# The CDR chain, worker -> broker -> consumer. Rendered with `cdr.enabled`: a
+# worker with no broker sink reads its broker as not connected.
+groups:
+  - name: siprust-cdr
+    rules:
+      - alert: SiprustCdrDropped
+        expr: sum by (namespace, pod, reason) (increase(b2bua_cdr_dropped_total[2m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.pod }} lost {{ $value | humanize }} CDR(s) ({{ $labels.reason }})"
+          description: "The records are gone: the worker keeps none on disk. The calls are not affected."
+      - alert: SiprustCdrBrokerDown
+        expr: b2bua_cdr_broker_connected == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.pod }} has no session with the CDR broker"
+          description: "Its buffer fills, then the CDRs are dropped."
+      - alert: SiprustCdrDelayed
+        expr: b2bua_cdr_queue_oldest_age_ms > 1000
+        labels: { severity: warning }
+        annotations:
+          summary: "A CDR has waited {{ $value }} ms on {{ $labels.pod }}"
+          description: "The broker takes the records too slowly. The buffer fills, then the CDRs are dropped."
+      - alert: SiprustCdrConsumerStopped
+        expr: cdr_amqp_consuming == 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "The CDR consumer {{ $labels.pod }} reads nothing from the broker"
+          description: "The records wait in the broker's queue, up to its length bound."

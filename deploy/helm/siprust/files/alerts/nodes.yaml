@@ -1,0 +1,113 @@
+# The processes and the front proxies: what starts, stops, hangs or leaves the
+# routers' tables, and the workers as the proxies read them.
+#
+# `info` records what a planned operation also makes (a rollout, a drain, a
+# scale): it belongs on a dashboard, not on a pager.
+groups:
+  - name: siprust-nodes
+    rules:
+      - alert: SiprustProcessStarted
+        expr: >-
+          (time() - process_start_time_seconds < 120)
+          and on (instance) log_lines_dropped_total
+        labels: { severity: info }
+        annotations:
+          summary: "A process started on {{ $labels.pod }}"
+          description: "It runs for {{ $value | humanizeDuration }}. Expected in a rollout, a scale or a planned drain; otherwise the process before it was killed or crashed."
+      - alert: SiprustProcessRestartedInPlace
+        expr: >-
+          max_over_time(process_start_time_seconds[10m]) - min_over_time(process_start_time_seconds[10m]) > 0
+          and on (instance) log_lines_dropped_total
+        labels: { severity: warning }
+        annotations:
+          summary: "A process of {{ $labels.pod }} ended and its container restarted"
+          description: "A rollout or a drain replaces the pod, so it does not show here: the process crashed, ran out of memory, or failed its liveness probe. `kubectl logs --previous` and the container's last state give the reason."
+
+      - alert: SiprustLoopStalled
+        expr: b2bua_loop_stalled > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The {{ $labels.loop }} loop of {{ $labels.pod }} is stalled"
+          description: "The loop has been on one piece of work past B2BUA_LOOP_STALL_MS. The worker serves nothing and reads not ready; its liveness probe restarts it."
+      - alert: SiprustProxyShardStalled
+        expr: sip_proxy_recv_shards_stalled > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} receive shard(s) of the front proxy {{ $labels.pod }} are stalled"
+          description: "The proxy reads not ready and its node leaves the routers' tables."
+
+      # ── The workers as a proxy reads them ─────────────────────────────────
+      - alert: SiprustWorkerPoolEmpty
+        expr: sip_proxy_worker_pool_empty > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The front proxy {{ $labels.pod }} reads no worker alive"
+          description: "It places no new call but an emergency one, which goes to a slow worker."
+      - alert: SiprustWorkerDead
+        expr: min_over_time(sip_proxy_worker_health{state="dead"}[2m]) == 1
+        labels: { severity: critical }
+        annotations:
+          summary: "The worker {{ $labels.worker }} has been dead for 2 minutes for the proxy {{ $labels.pod }}"
+          description: "Its endpoint still reads ready, so a restart did not bring it back: the calls run with one worker less."
+      - alert: SiprustWorkerSlow
+        expr: increase(sip_proxy_worker_slow_total[5m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "The worker {{ $labels.worker }} answered the probes of {{ $labels.pod }} late"
+          description: "A slow worker keeps its calls and takes no new one. Look at its CPU, its node and the path to it."
+      - alert: SiprustNoTargetDropped
+        expr: sum by (namespace, pod, kind) (increase(sip_proxy_no_target_dropped_total[2m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "The front proxy {{ $labels.pod }} dropped requests whose workers are both gone ({{ $labels.kind }})"
+          description: "Neither the primary nor the backup of the call is alive for this proxy. For a few seconds after a proxy starts it is expected; the sender retransmits."
+
+      # ── The front proxy's own plane ───────────────────────────────────────
+      - alert: SiprustExternalFaceUnusable
+        expr: sip_proxy_external_face_usable == 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The external interface of the front proxy {{ $labels.pod }} is unusable"
+          description: "The interface is down or none of its next hops answers. The node's announcements are withdrawn; the other proxies carry the traffic."
+      - alert: SiprustNodeWithdrawn
+        expr: route_guard_withdrawn > 0
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "The route guard keeps the node of {{ $labels.pod }} out of the routers' tables"
+          description: "The proxy of this node is unfit, hung or gone. A starting proxy is withdrawn for a few seconds only."
+      - alert: SiprustRouteGuardWriteFailed
+        expr: >-
+          increase(route_guard_write_failures_total[10m]) > 0
+          or (route_guard_write_failures_total > 0 unless route_guard_write_failures_total offset 10m)
+        labels: { severity: critical }
+        annotations:
+          summary: "The route guard of {{ $labels.pod }} cannot write its rules"
+          description: "It can no longer keep an unfit proxy out of the routers' tables."
+      - alert: SiprustDiscoveryBroken
+        expr: sip_proxy_discovery_watch_broken_since_seconds > 0 or sip_proxy_discovery_no_client > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "The front proxy {{ $labels.pod }} no longer follows the worker endpoints"
+          description: "It keeps the last listed workers and probes them. A worker that starts at a new address is not seen until the Kubernetes API answers."
+      - alert: SiprustBranchMemoEvicting
+        expr: increase(sip_proxy_branch_memo_evictions_total[5m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "The branch memo of the front proxy {{ $labels.pod }} is full"
+          description: "It forgets transactions before their end, so a CANCEL or a retransmission can go to another worker. Raise the memo's bounds (docs/TUNING.md) or lower the traffic."
+
+      - alert: SiprustClockStep
+        expr: abs(b2bua_clock_wall_divergence_ms) > 500
+        labels: { severity: warning }
+        annotations:
+          summary: "The host clock of {{ $labels.pod }} moved {{ $value }} ms against its monotonic clock"
+          description: "The replicated timers of its calls are read against the peers' clocks. Check the time synchronisation of the node."
+      - alert: SiprustWithdrawnWorkerRuns
+        expr: b2bua_withdrawn_running > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "The worker {{ $labels.pod }} runs while its endpoint is withdrawn"
+          description: "It serves its calls and gets no new one. A drain ends within its grace; past that, the endpoint should have come back."
