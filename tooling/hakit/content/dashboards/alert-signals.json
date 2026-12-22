@@ -1,0 +1,1753 @@
+{
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "Incident window",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "vm"
+        },
+        "enable": true,
+        "iconColor": "orange",
+        "expr": "max by (incident, run) (sip_chaos_window{incident!=\"\"}) == 1",
+        "titleFormat": "{{incident}}",
+        "tagKeys": "incident,run",
+        "step": "10s"
+      },
+      {
+        "name": "Incident phase",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "vm"
+        },
+        "enable": true,
+        "iconColor": "red",
+        "expr": "timestamp(sip_chaos_event{incident!=\"\"}) * 1000",
+        "useValueForTime": true,
+        "titleFormat": "{{incident}} {{phase}}",
+        "tagKeys": "incident,phase,source,run",
+        "step": "10s"
+      }
+    ]
+  },
+  "links": [
+    {
+      "type": "dashboards",
+      "title": "HA tooling dashboards",
+      "tags": [
+        "hakit"
+      ],
+      "asDropdown": true,
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "uid": "alert-signals",
+  "title": "Alert signals — HA, service and defects",
+  "description": "What the alert rules of the siprust chart watch (deploy/helm/siprust/files/alerts), one panel per signal; each names its alerts.",
+  "tags": [
+    "siprustserver",
+    "alerts",
+    "hakit"
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Calls without a second copy",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Replication streams by state",
+      "description": "Per worker. live: a peer reads its calls. stale: the peer holds the stream and reads nothing. down: no stream. Alerts: SiprustNoLiveBackup, SiprustReplicationStreamStale, SiprustReplicationStreamDown.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, state) (b2bua_repl_serving_flows)",
+          "refId": "A",
+          "legendFormat": "{{pod}} {{state}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Live calls with no backup",
+      "description": "Zero in normal operation. It leaves out the calls the front proxy named no backup for: see the next panel. Alert: SiprustCallsUnbacked.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (b2bua_repl_calls_unbacked)",
+          "refId": "A",
+          "legendFormat": "{{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "New calls admitted with no backup, by reason",
+      "description": "backlog: the backup reads too slowly. none_named: the front proxy knows no other worker. Each stays without a backup for life. Alert: SiprustNewCallsUnbacked.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, reason) (increase(b2bua_repl_new_calls_unbacked_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{pod}} {{reason}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Copies a backup refused at its ceiling",
+      "description": "bound: calls or rss. The calls refused have no backup for life. Alert: SiprustBackupShed.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, bound) (increase(b2bua_repl_backup_shed_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{pod}} {{bound}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Replication round trip, p99",
+      "description": "The line is half the sync cap (50 ms): past it the guarantee R1 loses its margin. Alert: SiprustReplicationSlow.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum by (pod, peer, le) (rate(b2bua_repl_round_trip_seconds_bucket[5m])))",
+          "refId": "A",
+          "legendFormat": "{{pod}} to {{peer}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.05
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Effects released before the backup held them",
+      "description": "capped: the round trip passed the sync cap. backup_lost: the stream ended. Alert on capped: SiprustEffectsReleasedAtCap.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 9
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, reason) (increase(b2bua_repl_outbox_released_total{reason=~\"capped|backup_lost\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{pod}} {{reason}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "Lost workers and takeovers",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Dead verdicts taken and calls taken over",
+      "description": "A planned drain takes calls over with no dead verdict. Alerts: SiprustWorkerLost, SiprustCallsTakenOver.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 18
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (increase(b2bua_dead_verdicts_taken_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "dead verdicts {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_repl_takeover_hydrated_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "calls taken over {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Workers as the proxies read them",
+      "description": "1 while a proxy reads the worker so. Alerts: SiprustWorkerDead after 2 minutes, SiprustWorkerPoolEmpty at once.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 18
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "max by (pod, worker, state) (sip_proxy_worker_health{state=~\"dead|slow\"})",
+          "refId": "A",
+          "legendFormat": "{{worker}} {{state}} for {{pod}}"
+        },
+        {
+          "expr": "max by (pod) (sip_proxy_worker_pool_empty)",
+          "refId": "B",
+          "legendFormat": "pool empty for {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Peers kept while their endpoint reads not ready",
+      "description": "Above 0 for 2 minutes: most often a lost node whose pod stays. Alert: SiprustPeerPulledNotReady.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 18
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "max by (pod) (b2bua_repl_peers_pulled_not_ready)",
+          "refId": "A",
+          "legendFormat": "{{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Process uptime",
+      "description": "A drop to 0 is a process that started: the one signal a crash leaves. Alerts: SiprustProcessStarted, SiprustProcessRestartedInPlace.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 26
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "time() - process_start_time_seconds and on (instance) log_lines_dropped_total",
+          "refId": "A",
+          "legendFormat": "{{pod}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Ends no worker could make whole",
+      "description": "Copies that diverged in a split, terminals no primary took back (no CDR), copies of a peer that never came back, bootstraps out of time.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 26
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (increase(b2bua_repl_copies_diverged_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "diverged {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_repl_terminal_lost_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "terminal lost {{pod}}"
+        },
+        {
+          "expr": "sum by (pod, kind) (increase(b2bua_repl_reap_read_dead_discharged_total[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "discharged {{kind}} {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_repl_bootstrap_stalled_total[$__rate_interval]))",
+          "refId": "D",
+          "legendFormat": "bootstrap stalled {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Requests whose two workers are gone",
+      "description": "Dropped by the front proxy; the sender retransmits. Alert: SiprustNoTargetDropped.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 26
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, kind) (increase(sip_proxy_no_target_dropped_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{pod}} {{kind}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "row",
+      "title": "The front proxies' plane, stalls and clocks",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      },
+      "panels": []
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Nodes out of the routers' tables",
+      "description": "Alerts: SiprustExternalFaceUnusable, SiprustNodeWithdrawn, SiprustDiscoveryBroken.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 35
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "1 - min by (pod) (sip_proxy_external_face_usable)",
+          "refId": "A",
+          "legendFormat": "external face unusable {{pod}}"
+        },
+        {
+          "expr": "max by (pod) (route_guard_withdrawn)",
+          "refId": "B",
+          "legendFormat": "withdrawn {{pod}}"
+        },
+        {
+          "expr": "max by (pod) (sip_proxy_discovery_watch_broken_since_seconds > bool 0)",
+          "refId": "C",
+          "legendFormat": "discovery broken {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Stalled loops and receive shards",
+      "description": "Alerts: SiprustLoopStalled, SiprustProxyShardStalled.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 35
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "max by (pod, loop) (b2bua_loop_stalled)",
+          "refId": "A",
+          "legendFormat": "{{pod}} {{loop}}"
+        },
+        {
+          "expr": "max by (pod) (sip_proxy_recv_shards_stalled)",
+          "refId": "B",
+          "legendFormat": "{{pod}} shards"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Host clock against its monotonic clock",
+      "description": "The size of the step, either way. Alert past 500 ms: SiprustClockStep.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 35
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "max by (pod) (abs(b2bua_clock_wall_divergence_ms))",
+          "refId": "A",
+          "legendFormat": "{{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 500
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "row",
+      "title": "Service and dependencies",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 43
+      },
+      "panels": []
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "New calls refused, by reason",
+      "description": "Alerts: SiprustNewCallsRefused, SiprustNewCallsRefusedByProxy.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 44
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, reason) (increase(b2bua_new_calls_total{outcome=\"rejected\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{pod}} {{reason}}"
+        },
+        {
+          "expr": "sum by (pod, reason) (increase(sip_proxy_overload_rejections_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "{{pod}} {{reason}}"
+        },
+        {
+          "expr": "sum by (pod, reason) (increase(sip_proxy_self_external_invites_rejected_total[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "{{pod}} {{reason}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Decision of a new call, p99",
+      "description": "The limiter and the decision backend included. The line is SiprustNewCallsSlow's 200 ms.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 44
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum by (pod, le) (rate(b2bua_new_call_permit_hold_seconds_bucket[1m])))",
+          "refId": "A",
+          "legendFormat": "{{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.2
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Share of new calls held over 1 s",
+      "description": "A dependency that is slow for a part of its requests moves this, not the p99. The line is SiprustNewCallsHeld's.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 44
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "1 - sum by (pod) (rate(b2bua_new_call_permit_hold_seconds_bucket{le=\"1\"}[2m])) / sum by (pod) (rate(b2bua_new_call_permit_hold_seconds_count[2m]))",
+          "refId": "A",
+          "legendFormat": "{{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.001
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Share of requests retransmitted",
+      "description": "A lossy path, a proxy that just died, a party that vanished, a worker short of CPU. The line is SiprustSipRetransmissions'.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 52
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(b2bua_txn_retransmits_total[2m])) / sum(rate(b2bua_requests_out_total[2m]))",
+          "refId": "A",
+          "legendFormat": "retransmitted"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.002
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Call limiter: failures and breaker",
+      "description": "Alerts: SiprustLimiterFailing past 1 %, SiprustLimiterBreakerOpen.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 52
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (rate(b2bua_limiter_failures_total[2m])) / sum by (pod) (rate(b2bua_limiter_requests_total[2m]))",
+          "refId": "A",
+          "legendFormat": "failures {{pod}}"
+        },
+        {
+          "expr": "max by (pod) (b2bua_limiter_breaker_open)",
+          "refId": "B",
+          "legendFormat": "breaker open {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.01
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Live calls the limiter does not count",
+      "description": "Alert: SiprustCallsUncounted.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 52
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (b2bua_limiter_uncounted_calls)",
+          "refId": "A",
+          "legendFormat": "{{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Failed HTTP requests by peer and cause",
+      "description": "Attempts, retried or not. Alert: SiprustHttpPeerFailing.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 60
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, peer, cause) (increase(http_request_failures_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{pod}} {{peer}} {{cause}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Datagrams lost at the sockets",
+      "description": "Dropped by the kernel or by a full queue. Alert: SiprustDatagramsDropped.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 60
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (increase(b2bua_udp_kernel_rx_dropped_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "b2bua_udp_kernel_rx_dropped_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_udp_tail_dropped_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "b2bua_udp_tail_dropped_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(sip_proxy_udp_kernel_rx_dropped_total[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "sip_proxy_udp_kernel_rx_dropped_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(sip_proxy_udp_tail_dropped_total[$__rate_interval]))",
+          "refId": "D",
+          "legendFormat": "sip_proxy_udp_tail_dropped_total {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "CDRs lost, and the age of the oldest waiting",
+      "description": "Alerts: SiprustCdrDropped, SiprustCdrDelayed past 1000 ms.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 60
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, reason) (increase(b2bua_cdr_dropped_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "lost {{pod}} {{reason}}"
+        },
+        {
+          "expr": "max by (pod) (b2bua_cdr_queue_oldest_age_ms)",
+          "refId": "B",
+          "legendFormat": "oldest age ms {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 29,
+      "type": "row",
+      "title": "Defects: every series stays at 0",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 68
+      },
+      "panels": []
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Panics caught",
+      "description": "Alert: SiprustPanic.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 69
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (increase(b2bua_handler_panics_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "b2bua_handler_panics_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_departure_takeover_panics_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "b2bua_departure_takeover_panics_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_reaper_sweep_panics_total[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "b2bua_reaper_sweep_panics_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_replica_reap_panics_total[$__rate_interval]))",
+          "refId": "D",
+          "legendFormat": "b2bua_replica_reap_panics_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_txn_parse_panics_total[$__rate_interval]))",
+          "refId": "E",
+          "legendFormat": "b2bua_txn_parse_panics_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_udp_pre_ingress_panics_total[$__rate_interval]))",
+          "refId": "F",
+          "legendFormat": "b2bua_udp_pre_ingress_panics_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(sip_proxy_parse_panics_total[$__rate_interval]))",
+          "refId": "G",
+          "legendFormat": "sip_proxy_parse_panics_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(sip_proxy_udp_pre_ingress_panics_total[$__rate_interval]))",
+          "refId": "H",
+          "legendFormat": "sip_proxy_udp_pre_ingress_panics_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(panics_repeated_total[$__rate_interval]))",
+          "refId": "I",
+          "legendFormat": "panics_repeated_total {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Poisoned locks recovered",
+      "description": "Alert: SiprustPoisonedLock.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 69
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, lock) (increase(b2bua_poisoned_lock_recoveries_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "b2bua_poisoned_lock_recoveries_total {{pod}} {{lock}}"
+        },
+        {
+          "expr": "sum by (pod, lock) (increase(b2bua_runner_poisoned_lock_recoveries_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "b2bua_runner_poisoned_lock_recoveries_total {{pod}} {{lock}}"
+        },
+        {
+          "expr": "sum by (pod, lock) (increase(b2bua_store_poisoned_lock_recoveries_total[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "b2bua_store_poisoned_lock_recoveries_total {{pod}} {{lock}}"
+        },
+        {
+          "expr": "sum by (pod, lock) (increase(b2bua_txn_poisoned_lock_recoveries_total[$__rate_interval]))",
+          "refId": "D",
+          "legendFormat": "b2bua_txn_poisoned_lock_recoveries_total {{pod}} {{lock}}"
+        },
+        {
+          "expr": "sum by (pod, lock) (increase(http_request_poisoned_lock_recoveries_total[$__rate_interval]))",
+          "refId": "E",
+          "legendFormat": "http_request_poisoned_lock_recoveries_total {{pod}} {{lock}}"
+        },
+        {
+          "expr": "sum by (pod, lock) (increase(limiter_poisoned_lock_recoveries_total[$__rate_interval]))",
+          "refId": "F",
+          "legendFormat": "limiter_poisoned_lock_recoveries_total {{pod}} {{lock}}"
+        },
+        {
+          "expr": "sum by (pod, lock) (increase(metric_values_poisoned_lock_recoveries_total[$__rate_interval]))",
+          "refId": "G",
+          "legendFormat": "metric_values_poisoned_lock_recoveries_total {{pod}} {{lock}}"
+        },
+        {
+          "expr": "sum by (pod, lock) (increase(observe_poisoned_lock_recoveries_total[$__rate_interval]))",
+          "refId": "H",
+          "legendFormat": "observe_poisoned_lock_recoveries_total {{pod}} {{lock}}"
+        },
+        {
+          "expr": "sum by (pod, lock) (increase(poll_watchdog_poisoned_lock_recoveries_total[$__rate_interval]))",
+          "refId": "I",
+          "legendFormat": "poll_watchdog_poisoned_lock_recoveries_total {{pod}} {{lock}}"
+        },
+        {
+          "expr": "sum by (pod, lock) (increase(sip_net_poisoned_lock_recoveries_total[$__rate_interval]))",
+          "refId": "J",
+          "legendFormat": "sip_net_poisoned_lock_recoveries_total {{pod}} {{lock}}"
+        },
+        {
+          "expr": "sum by (pod, lock) (increase(sip_proxy_poisoned_lock_recoveries_total[$__rate_interval]))",
+          "refId": "K",
+          "legendFormat": "sip_proxy_poisoned_lock_recoveries_total {{pod}} {{lock}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 32,
+      "type": "timeseries",
+      "title": "Tasks restarted, store rows repaired",
+      "description": "Alerts: SiprustTaskRestarted, SiprustStoreReconciled.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 69
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, task) (increase(b2bua_task_restarts_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "b2bua_task_restarts_total {{pod}} {{task}}"
+        },
+        {
+          "expr": "sum by (pod, task) (increase(b2bua_limiter_task_restarts_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "b2bua_limiter_task_restarts_total {{pod}} {{task}}"
+        },
+        {
+          "expr": "sum by (pod, task) (increase(sip_proxy_task_restarts_total[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "sip_proxy_task_restarts_total {{pod}} {{task}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_store_reconciled_missing_index_total[$__rate_interval]))",
+          "refId": "D",
+          "legendFormat": "b2bua_store_reconciled_missing_index_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_store_reconciled_missing_stamps_total[$__rate_interval]))",
+          "refId": "E",
+          "legendFormat": "b2bua_store_reconciled_missing_stamps_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_store_reconciled_orphan_envelope_total[$__rate_interval]))",
+          "refId": "F",
+          "legendFormat": "b2bua_store_reconciled_orphan_envelope_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_store_reconciled_orphan_index_total[$__rate_interval]))",
+          "refId": "G",
+          "legendFormat": "b2bua_store_reconciled_orphan_index_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_store_reconciled_orphan_stamps_total[$__rate_interval]))",
+          "refId": "H",
+          "legendFormat": "b2bua_store_reconciled_orphan_stamps_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_store_reconciled_orphan_takeover_total[$__rate_interval]))",
+          "refId": "I",
+          "legendFormat": "b2bua_store_reconciled_orphan_takeover_total {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "Broken call records",
+      "description": "Alerts: SiprustModelDefect, SiprustCallCapDefect, SiprustCallUnrecoverable, SiprustCallAttributionRefused, SiprustConfigGenerationMissing.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 77
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, invariant) (increase(b2bua_model_defects_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{invariant}} {{pod}}"
+        },
+        {
+          "expr": "sum by (pod, cap) (increase(b2bua_cap_trips_total{kind=\"defect\"}[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "cap {{cap}} {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_unrecoverable_calls_total[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "b2bua_unrecoverable_calls_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_unrecoverable_meetings_total[$__rate_interval]))",
+          "refId": "D",
+          "legendFormat": "b2bua_unrecoverable_meetings_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_txn_call_attach_refused_total[$__rate_interval]))",
+          "refId": "E",
+          "legendFormat": "b2bua_txn_call_attach_refused_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_config_generation_missing_total[$__rate_interval]))",
+          "refId": "F",
+          "legendFormat": "b2bua_config_generation_missing_total {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "Records and notices that did not travel",
+      "description": "Alerts: SiprustReplicaRefused, SiprustReplicationVersionRefused, SiprustDeadNoticeRefused.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 77
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (increase(b2bua_repl_body_undecodable_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "b2bua_repl_body_undecodable_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_repl_flush_unencodable_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "b2bua_repl_flush_unencodable_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_repl_frames_refused_total[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "b2bua_repl_frames_refused_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_repl_streams_refused_total[$__rate_interval]))",
+          "refId": "D",
+          "legendFormat": "b2bua_repl_streams_refused_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_dead_notices_refused_total[$__rate_interval]))",
+          "refId": "E",
+          "legendFormat": "b2bua_dead_notices_refused_total {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    }
+  ]
+}

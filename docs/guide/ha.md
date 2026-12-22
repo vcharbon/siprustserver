@@ -419,20 +419,51 @@ relation and the effect of a higher or lower value.
 | Metric | Read it as |
 |---|---|
 | `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap: each one is a call outside R1's preconditions. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the entries of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): no SIP, limiter release or outside request of their turns left. |
-| `b2bua_repl_round_trip_seconds{peer}` | The replication round trip under `applied`, per backup: how long each held effect waited for its backup to apply the write, the span the sync cap bounds. An effect released at the cap counts as the cap. Alert when the p99 passes half the sync cap, 50 ms at the default: `histogram_quantile(0.99, sum by (instance, peer, le) (rate(b2bua_repl_round_trip_seconds_bucket[5m]))) > 0.05`. |
-| `b2bua_repl_calls_unbacked` | Live calls with no backup. Zero in normal operation. |
-| `b2bua_repl_serving_flows{state}` | Replication streams: `live`, `stale`, `down`. Alert on `stale`. |
+| `b2bua_repl_round_trip_seconds{peer}` | The replication round trip under `applied`, per backup: how long each held effect waited for its backup to apply the write, the span the sync cap bounds. An effect released at the cap counts as the cap. `SiprustReplicationSlow` fires when the p99 passes half the sync cap, 50 ms at the default. |
+| `b2bua_repl_calls_unbacked` | Live calls that lost their backup or were admitted without the one named. Zero in normal operation. |
+| `b2bua_repl_new_calls_unbacked_total{reason}` | New calls admitted with no backup: `backlog`, the backup reads too slowly; `none_named`, the proxy knows no other worker. |
+| `b2bua_repl_serving_flows{state}` | Replication streams: `live`, `stale`, `down`. |
 | `b2bua_repl_backup_shed_total{bound}` | Copies that a backup refused at its ceiling: `calls` or `rss`. |
 | `b2bua_repl_takeover_hydrated_total` | Copies turned live by a takeover. |
 | `b2bua_drain_exits_total{reason}` | How each planned exit ended. `caught_up` and `quiescent` are the transparent ones. |
 | `b2bua_clock_wall_divergence_ms` | The drift of the wall clock of the host against its monotonic clock. A step of the host clock shows here. The worker warns above 500 ms. |
 | `b2bua_cdr_dropped_total{reason}` | CDRs that a worker did not deliver, by reason. `close_deadline` counts the CDRs that the exit bound cut. |
-| `sip_proxy_worker_health{state="dead"}` | 1 for each worker that a proxy reads dead and still routes. Alert when it stays 1 for 120 s: `min_over_time(sip_proxy_worker_health{state="dead"}[2m]) == 1`. A worker whose endpoint reads not ready leaves this series: see the next row. |
-| `b2bua_repl_peers_pulled_not_ready` | Peers that a worker keeps while their endpoint reads not ready. Alert when it stays above 0 for 120 s: `min_over_time(b2bua_repl_peers_pulled_not_ready[2m]) > 0`. Most often a lost node whose pod stays. See [A lost node](#a-lost-node). |
+| `sip_proxy_worker_health{state="dead"}` | 1 for each worker that a proxy reads dead and still routes. `SiprustWorkerDead` fires when it stays 1 for 120 s. A worker whose endpoint reads not ready leaves this series: see the next row. |
+| `b2bua_repl_peers_pulled_not_ready` | Peers that a worker keeps while their endpoint reads not ready. `SiprustPeerPulledNotReady` fires when it stays above 0 for 120 s. Most often a lost node whose pod stays. See [A lost node](#a-lost-node). |
 | `b2bua_repl_reap_read_dead_discharged_total{kind}` | Copies that a backup ended at their lifetime, with their CDR, because it reads their primary dead and not ready: `ghost`, a call that no worker ended; `deferred_terminal`, a call that the backup ended for its primary. |
 | `b2bua_new_calls_total{reason="discharged"}` | New INVITEs refused because a peer ended a call with the same Call-ID and From tag after a stuck poll. A rise follows a query of death on a peer. |
 | `b2bua_new_calls_total{reason="primary_dead"}` | Retransmitted new INVITEs that a proxy re-placed on a worker after their primary died before replicating the call, answered with a bare 503, once the primary can no longer start the call, so that the previous hop reroutes the call. A rise follows the death of a worker during setups. |
 | `b2bua_foreign_invite_copies_dropped_total` | Retransmitted new INVITEs that a proxy re-placed on a worker and that it drops unanswered: their primary is still heard on the worker's replication stream (up to 750 ms after a dead primary's last frame), its death was held for confirmation and refuted, more copies were held for one primary than the worker keeps, the worker runs no replication stream from the primary and does not read it dead or departed, the worker holds the record of the call that it takes over, or its store cannot tell. A rise follows a proxy that reads a live worker dead, or a worker's death during setups. |
+
+### Alerts
+
+The chart ships the rules (`alerts` in `values.yaml`, `deploy/helm/siprust/files/alerts`) and the
+dashboard *Alert signals* draws what they read. `critical`: calls are being lost, or the next
+failure loses some. `warning`: a part failed, or a margin is gone. `info` pages no one: it dates
+an event for whoever reads another alert. No rule restarts or evicts anything.
+
+| What is lost | Alerts |
+|---|---|
+| The second copy, for now: a worker lost now takes its calls with it | `SiprustNoLiveBackup`, `SiprustReplicationStreamStale`, `SiprustReplicationStreamDown`, `SiprustMissing{component="worker"}` |
+| The second copy of some calls, until they end | `SiprustCallsUnbacked`, `SiprustNewCallsUnbacked`, `SiprustBackupShed` |
+| The margin of R1's round trip | `SiprustReplicationSlow`; `SiprustEffectsReleasedAtCap` (info) counts the turns already past the cap |
+| One worker | `SiprustWorkerLost` at the verdict, `SiprustWorkerDead` or `SiprustPeerPulledNotReady` when it stays lost for 2 minutes: read [A lost node](#a-lost-node) |
+| A clean end (R3) | `SiprustTerminalLost`, `SiprustReplicasDischarged`, `SiprustCopiesDiverged`, `SiprustBootstrapStalled` |
+
+- **A planned exit raises info only**: `SiprustCallsTakenOver` and `SiprustProcessStarted`. A
+  warning during a drain is a finding, unless the replacement takes over 30 s to replicate
+  (`SiprustReplicationStreamDown`) or over a minute to answer (`SiprustMissing`).
+- **`SiprustNewCallsUnbacked` says what `SiprustCallsUnbacked` cannot.** The gauge leaves out the
+  calls for which the proxy named no backup: with one worker up, or past the tombstone of a lost
+  one. `reason="none_named"` counts them as they are admitted.
+- **A crash shows as a start.** A process that dies takes its last counts with it, so
+  `process_start_time_seconds` is what remains: `SiprustProcessRestartedInPlace` when the
+  container restarted in its pod, `SiprustProcessStarted` alone when the pod was replaced. A
+  worker pod deleted by force and replaced within seconds reads as that one info.
+- **What no alert sees**: how a planned exit ended. The process leaves before a scrape reads
+  `b2bua_drain_exits_total`; its log line says it.
+- **Scrape every 15 s, 30 s at most.** The shortest window is 1 minute and a rate needs two samples
+  in it.
 
 ## How the guarantee is proven
 
