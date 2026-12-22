@@ -63,7 +63,6 @@ impl Default for B2buaConfig {
             relay_headers: Vec::new(),
             privacy_service: true,
             relay_policy: sip_message::generators::RelayPolicy::transparent(),
-            relayed_cancel_reason: crate::release_reason::CancelReason::Verbatim,
             own_release_reason: None,
             own_release_reason_by_cause: Vec::new(),
             default_sdp: None,

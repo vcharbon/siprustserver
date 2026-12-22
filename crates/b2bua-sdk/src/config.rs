@@ -338,11 +338,6 @@ pub struct B2buaConfig {
     ///
     /// [`RelayPolicy`]: sip_message::generators::RelayPolicy
     pub relay_policy: sip_message::generators::RelayPolicy,
-    /// How a CANCEL this stack mints toward a pending leg restates the
-    /// canceller's `Reason` (RFC 3326 §2): verbatim by default. A BYE ending
-    /// a dialog whose 2xx crossed that CANCEL, each fork's, states the
-    /// `Reason` lines it carried.
-    pub relayed_cancel_reason: crate::release_reason::CancelReason,
     /// The `Reason` (RFC 3326) on every BYE of a release the stack makes on
     /// its own, never one a peer's BYE or CANCEL asked for, where no other
     /// `Reason` is stated, a fork straggler's BYE included: a BYE ending a

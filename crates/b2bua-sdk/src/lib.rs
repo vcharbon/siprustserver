@@ -65,7 +65,6 @@ pub mod provisional;
 pub mod reason_phrase;
 pub mod redirect_contact;
 pub mod relayed_final;
-pub mod release_reason;
 mod request_record;
 pub mod rewrite;
 pub mod rule_call;

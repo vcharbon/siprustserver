@@ -13,7 +13,6 @@ What a deployment states of the calls it treats. A call reads them under its pin
 | `relay_headers` | the originated INVITE of a leg (`rules::relay::originate`) |
 | `privacy_service` | every relay site (`B2buaConfig::identity_privacy`) |
 | `relay_policy` | every relay site, an authored final (`B2buaConfig::relay_scope`) |
-| `relayed_cancel_reason` | the CANCEL minted toward a pending leg (`relayed_teardown`) |
 | `own_release_reason` | the BYE of a release the stack makes on its own (`teardown`) |
 | `default_sdp` | a service's rules, through `ctx.config` |
 | `service_params` | a service's rules, through `ctx.config` |

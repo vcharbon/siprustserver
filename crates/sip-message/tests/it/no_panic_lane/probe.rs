@@ -381,10 +381,13 @@ fn raw_text(msg: &SipMessage, name: HeaderName) -> Vec<sip_message::SipStr> {
 }
 
 fn helpers(msg: &SipMessage, d: &mut Digest) {
-    let reasons = header::readable_reasons(raw_text(msg, HeaderName::Reason));
+    let reasons: Vec<header::Reason> = raw_text(msg, HeaderName::Reason)
+        .iter()
+        .filter_map(|line| header::Reason::parse_line(line).ok())
+        .flatten()
+        .collect();
     d.note("reasons", &reasons);
     d.note("reason-q850", &header::reason_for(&reasons, "Q.850"));
-    d.note("q850-alone", &header::q850_cause_alone(&reasons));
     d.note("cause-key", &header::cause_key(raw_text(msg, HeaderName::Reason)));
     d.note("retry-after", &header::retry_after_seconds(raw_text(msg, HeaderName::RetryAfter)));
     for w in raw_text(msg, HeaderName::Warning) {

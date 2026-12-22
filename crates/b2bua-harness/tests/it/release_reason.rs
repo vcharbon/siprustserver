@@ -1,14 +1,13 @@
-//! The `Reason` (RFC 3326) on the teardowns the stack mints, under the
-//! deployment's statements: the CANCEL toward a pending callee restating the
-//! canceller's cause, the BYE that ends a dialog whose 2xx crossed that
-//! CANCEL, a fork's straggler dialog included, and the BYEs of a release the
-//! stack makes on its own.
+//! The `Reason` (RFC 3326) on the teardowns the stack mints: the CANCEL toward
+//! a pending callee, the BYE that ends a dialog whose 2xx crossed that CANCEL,
+//! a fork's straggler dialog included, and the BYEs of a release the stack
+//! makes on its own, under the deployment's statements.
 //! No `Reason` reaches a media leg: it is the dialling service's resource, not
 //! a party the cause informs.
 //!
 //! RFC 3326 §2 makes `Reason` the sender's own statement and a MAY on every
-//! request, so both are deployment choices; the defaults (verbatim relay, no
-//! own cause) are pinned by `teardown_header_relay` and `early_dialog_bye`.
+//! request: a peer's is relayed as it came, an own cause is the deployment's
+//! choice.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,7 +15,6 @@ use std::time::Duration;
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{settle_until, B2buaSut};
-use b2bua_sdk::release_reason::CancelReason;
 use scenario_harness::Harness;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
@@ -63,97 +61,30 @@ async fn scene(
     (h, alice, bob, b2bua)
 }
 
-/// The caller's CANCEL states a Q.850 value with text and location, then a
-/// SIP value: the CANCEL toward bob carries the Q.850 cause alone, its digits
-/// as written.
+/// alice CANCELs a ringing call stating several values, a SIP one first: the
+/// CANCEL toward bob carries each of her lines as it came.
 #[tokio::test(start_paused = true)]
-async fn a_relayed_cancel_restates_a_leading_q850_cause_alone() {
-    cancel_restated(
-        "b2bua-cancel-q850-alone",
-        5161,
-        &["Q.850;cause=031;text=\"Normal\";Location=A", "SIP;cause=487;text=\"ORIGINATOR_CANCEL\""],
-        &["Q.850;cause=031"],
-    )
-    .await;
-}
-
-/// Only a LEADING Q.850 value is restated: a CANCEL whose first value is a
-/// SIP one carries no `Reason` toward bob, its Q.850 value behind it included.
-#[tokio::test(start_paused = true)]
-async fn a_cancel_whose_first_value_is_not_q850_relays_no_reason_under_the_restatement() {
-    cancel_restated(
-        "b2bua-cancel-sip-first",
-        5162,
-        &["SIP;cause=487;text=\"ORIGINATOR_CANCEL\"", "Q.850;cause=16"],
-        &[],
-    )
-    .await;
-}
-
-/// A CANCEL stating SIP values only has no Q.850 cause to restate.
-#[tokio::test(start_paused = true)]
-async fn a_cancel_stating_sip_values_only_relays_no_reason_under_the_restatement() {
-    cancel_restated("b2bua-cancel-sip-only", 5163, &["SIP;cause=480;text=\"NO_ANSWER\""], &[])
-        .await;
-}
-
-/// alice CANCELs a ringing call stating `stated`; under the Q.850
-/// restatement the CANCEL toward bob carries `expected`.
-async fn cancel_restated(name: &str, port: u16, stated: &[&str], expected: &[&str]) {
-    let (h, alice, bob, b2bua) = scene(name, port, 0, |c| {
-        c.relayed_cancel_reason = CancelReason::Q850CauseAlone;
-    })
-    .await;
+async fn a_relayed_cancel_states_each_of_the_cancellers_reason_lines_as_it_came() {
+    let stated = [
+        "SIP;cause=487;text=\"ORIGINATOR_CANCEL\"",
+        "Q.850;cause=031;text=\"Normal\";Location=A, X.99;cause=7",
+    ];
+    let (h, alice, bob, b2bua) = scene("b2bua-cancel-reason-lines", 5161, 0, |_| {}).await;
 
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
     let mut uas = bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
 
-    let lines: Vec<(&str, &str)> = stated.iter().map(|r| ("Reason", *r)).collect();
-    let mut cxl = call.cancel_stating(&lines).await;
+    let mut cxl = call.cancel_stating(&stated.map(|line| ("Reason", line))).await;
     cxl.expect(200).await;
 
     let mut bob_cxl = bob.receive("CANCEL").await;
-    assert_eq!(reasons(bob_cxl.request()), expected, "the CANCEL toward bob");
+    assert_eq!(reasons(bob_cxl.request()), stated, "the CANCEL toward bob");
     bob_cxl.respond(200, "OK").await;
     uas.respond(487, "Request Terminated").await;
     call.expect(487).await;
 
-    settle_until(|| b2bua.is_reaped()).await;
-    b2bua.assert_fully_reaped();
-    let _report = h.finish().await;
-}
-
-/// The CANCEL minted for the caller's early BYE (RFC 3261 §15) restates its
-/// Q.850 cause the same way.
-#[tokio::test(start_paused = true)]
-async fn the_cancel_minted_for_an_early_bye_restates_the_q850_cause_alone() {
-    let (h, alice, bob, b2bua) = scene("b2bua-early-bye-q850-alone", 5164, 0, |c| {
-        c.relayed_cancel_reason = CancelReason::Q850CauseAlone;
-    })
-    .await;
-
-    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
-    let mut uas = bob.receive("INVITE").await;
-    uas.respond(180, "Ringing").await;
-    call.expect(180).await;
-
-    let mut bye = call
-        .send_request(InDialogMethod::Bye)
-        .with_header("Reason", "Q.850;cause=16;text=\"Normal call clearing\"")
-        .send()
-        .await;
-    bye.expect(200).await;
-    call.expect(487).await;
-
-    let mut bob_cxl = bob.receive("CANCEL").await;
-    assert_eq!(reasons(bob_cxl.request()), ["Q.850;cause=16"]);
-    bob_cxl.respond(200, "OK").await;
-    uas.respond(487, "Request Terminated").await;
-    bob.receive("ACK").await;
-
-    h.advance(Duration::from_secs(1)).await;
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
     let _report = h.finish().await;
@@ -266,7 +197,6 @@ async fn a_peer_asked_release_relays_the_peers_reason_and_no_own_cause() {
 struct Crossing<'a> {
     cancel: &'a [&'a str],
     own: Option<&'a str>,
-    relayed_cancel_reason: CancelReason,
 }
 
 /// alice CANCELs stating `crossing.cancel`; bob's 200 crosses the CANCEL the
@@ -275,10 +205,8 @@ struct Crossing<'a> {
 /// CANCEL toward bob carried, else the deployment's own cause, else none.
 async fn crossing_bye_states(name: &str, port: u16, crossing: Crossing<'_>, expected: &[&str]) {
     let own = crossing.own.map(str::to_string);
-    let relayed = crossing.relayed_cancel_reason;
     let (h, alice, bob, b2bua) = scene(name, port, 0, move |c| {
         c.own_release_reason = own;
-        c.relayed_cancel_reason = relayed;
     })
     .await;
     h.waive(
@@ -315,11 +243,7 @@ async fn crossing_bye_states(name: &str, port: u16, crossing: Crossing<'_>, expe
 /// deployment's own.
 #[tokio::test(start_paused = true)]
 async fn the_bye_replacing_a_crossed_cancel_states_the_cancels_reason() {
-    let crossing = Crossing {
-        cancel: &["Q.850;cause=31;text=\"x\""],
-        own: Some(OWN_CAUSE),
-        relayed_cancel_reason: CancelReason::Verbatim,
-    };
+    let crossing = Crossing { cancel: &["Q.850;cause=31;text=\"x\""], own: Some(OWN_CAUSE) };
     let expected = ["Q.850;cause=31;text=\"x\""];
     crossing_bye_states("b2bua-crossed-cancel-reason", 5190, crossing, &expected).await;
 }
@@ -329,44 +253,19 @@ async fn the_bye_replacing_a_crossed_cancel_states_the_cancels_reason() {
 #[tokio::test(start_paused = true)]
 async fn the_bye_replacing_a_crossed_cancel_states_each_of_its_reason_lines() {
     let lines = ["SIP;cause=487;text=\"x\", Q.850;cause=16", "Q.850;cause=31;Location=A"];
-    let crossing =
-        Crossing { cancel: &lines, own: None, relayed_cancel_reason: CancelReason::Verbatim };
+    let crossing = Crossing { cancel: &lines, own: None };
     crossing_bye_states("b2bua-crossed-cancel-lines", 5192, crossing, &lines).await;
-}
-
-/// The BYE states what the CANCEL toward bob carried, as the deployment
-/// restated it: a CANCEL left with no `Reason` gives way to the own cause.
-#[tokio::test(start_paused = true)]
-async fn the_bye_replacing_a_crossed_cancel_states_the_reason_as_restated() {
-    let restated = Crossing {
-        cancel: &["Q.850;cause=031;text=\"x\"", "SIP;cause=487"],
-        own: Some(OWN_CAUSE),
-        relayed_cancel_reason: CancelReason::Q850CauseAlone,
-    };
-    crossing_bye_states("b2bua-crossed-cancel-restated", 5193, restated, &["Q.850;cause=031"])
-        .await;
-    let dropped = Crossing {
-        cancel: &["SIP;cause=487"],
-        own: Some(OWN_CAUSE),
-        relayed_cancel_reason: CancelReason::Q850CauseAlone,
-    };
-    crossing_bye_states("b2bua-crossed-cancel-dropped", 5194, dropped, &[OWN_CAUSE]).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_bye_replacing_a_crossed_cancel_without_reason_states_the_own_cause() {
-    let crossing = Crossing {
-        cancel: &[],
-        own: Some(OWN_CAUSE),
-        relayed_cancel_reason: CancelReason::Verbatim,
-    };
+    let crossing = Crossing { cancel: &[], own: Some(OWN_CAUSE) };
     crossing_bye_states("b2bua-crossed-cancel-own", 5195, crossing, &[OWN_CAUSE]).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_bye_replacing_a_crossed_cancel_states_none_where_no_one_states_one() {
-    let crossing =
-        Crossing { cancel: &[], own: None, relayed_cancel_reason: CancelReason::Verbatim };
+    let crossing = Crossing { cancel: &[], own: None };
     crossing_bye_states("b2bua-crossed-cancel-none", 5191, crossing, &[]).await;
 }
 
@@ -577,7 +476,7 @@ async fn the_bye_replacing_an_own_crossed_cancel_states_the_default_cause() {
 const MRF_PORT: u16 = 5180;
 
 /// A SUT that plays an announcement from the media server at [`MRF_PORT`]
-/// before routing, every Reason option of the deployment armed.
+/// before routing, under a deployment that states its own cause.
 async fn announcement_scene(
     name: &str,
     alice_port: u16,
@@ -608,7 +507,6 @@ async fn announcement_scene(
         .services(vec![announcement::service()])
         .tune(|c| {
             c.own_release_reason = Some(OWN_CAUSE.into());
-            c.relayed_cancel_reason = CancelReason::Q850CauseAlone;
         })
         .start(&h, "b2bua", &format!("127.0.0.1:{}", alice_port + 1))
         .await;

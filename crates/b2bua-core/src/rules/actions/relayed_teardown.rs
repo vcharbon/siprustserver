@@ -3,12 +3,11 @@
 
 use call::QueuedRequest;
 use sip_message::generators::{self, RelayScope, RelaySituation, RelayedMessage};
-use sip_message::header::{q850_cause_alone, readable_reasons, HeaderName, MediaType};
+use sip_message::header::{HeaderName, MediaType};
 use sip_message::{hops, Method, SipHeader};
 
 use crate::rules::relay;
 use b2bua_sdk::model::RuleContext;
-use b2bua_sdk::release_reason::CancelReason;
 
 /// What a minted teardown request carries of the peer's: its end-to-end
 /// headers and, on a BYE minted from the peer's BYE, its body; `from`, the
@@ -56,9 +55,8 @@ impl Relayed {
 /// Empty for a timer or a failure: those state a release of OURS, and nothing
 /// is put in the peer's mouth. A minted request of another method than the
 /// peer's (a CANCEL for an early BYE, §9.1, or a BYE for a CANCEL) relays
-/// nothing of it but `Reason`. A `Timestamp` the peer stated is restated with
-/// this turn's clock (RFC 3261 §20.38). A minted CANCEL restates that `Reason` as the
-/// deployment's `relayed_cancel_reason` says. A BYE minted from the peer's BYE
+/// nothing of it but `Reason`, every line as it came. A `Timestamp` the peer
+/// stated is restated with this turn's clock (RFC 3261 §20.38). A BYE minted from the peer's BYE
 /// carries its body verbatim with every header describing it (§20.11); any
 /// other minted request carries no body, so the source's body metadata is
 /// withheld. `situation` names the minted request for the relay policy.
@@ -80,9 +78,6 @@ pub(super) fn relayed_teardown(ctx: &RuleContext, situation: RelaySituation<'_>)
     if !same_method {
         headers.retain(|h| HeaderName::Reason.matches(&h.name));
     }
-    if situation.message == RelayedMessage::Request(&Method::Cancel) {
-        restate_cancel_reason(&mut headers, ctx.config.relayed_cancel_reason);
-    }
     let asked = bye.is_some() || matches!(ctx.event, b2bua_sdk::event::CallEvent::Cancelled { .. });
     let from = asked.then(|| ctx.source_leg_id.to_string());
     match carried {
@@ -93,22 +88,6 @@ pub(super) fn relayed_teardown(ctx: &RuleContext, situation: RelaySituation<'_>)
             from,
         },
         None => Relayed { from, ..Relayed::headers(headers) },
-    }
-}
-
-/// `relayed`'s `Reason` lines as `how` restates them on a minted CANCEL:
-/// unchanged, or a leading Q.850 value's cause alone (none where the first
-/// value is not a Q.850 one stating a cause).
-fn restate_cancel_reason(relayed: &mut Vec<SipHeader>, how: CancelReason) {
-    if how == CancelReason::Verbatim {
-        return;
-    }
-    let reasons = readable_reasons(
-        relayed.iter().filter(|h| HeaderName::Reason.matches(&h.name)).map(|h| h.value.clone()),
-    );
-    relayed.retain(|h| !HeaderName::Reason.matches(&h.name));
-    if let Some(value) = q850_cause_alone(&reasons) {
-        relayed.push(SipHeader { name: "Reason".to_string().into(), value: value.into() });
     }
 }
 
