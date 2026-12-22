@@ -329,11 +329,6 @@ fn build_lanes(
     sip_addr_col: &BTreeMap<SocketAddr, String>,
     views: &[crate::views::View],
 ) -> Vec<Lane> {
-    // Friendly names from the recording.
-    let name_of = |addr: SocketAddr| -> Option<String> {
-        scenario.lanes.iter().find(|l| l.addr == addr).and_then(|l| l.names.first().cloned())
-    };
-
     // Partition the non-worker SIP lanes into UAs and the proxy/core SUT.
     // Each keyed by its lane key: the address, or `ip:port#label` for one of
     // several endpoints serving one address.
@@ -392,7 +387,6 @@ fn build_lanes(
         lanes.push(Lane::new(key.clone(), label(name, &addr.to_string()), LaneKind::Ua));
     }
 
-    let _ = name_of;
     lanes
 }
 
