@@ -46,12 +46,6 @@ pub fn cap_str(value: &str) -> (Cow<'_, str>, bool) {
     (Cow::Borrowed(value.get(..end).unwrap_or_default()), true)
 }
 
-/// Cap a raw byte attribute (a wire message), returning the value and whether
-/// it was truncated.
-pub fn cap_bytes(value: &[u8]) -> (&[u8], bool) {
-    cap_bytes_to(value, ATTR_CAP_BYTES)
-}
-
 /// Cap a raw byte slice at `limit`, returning the value and whether it was
 /// truncated. `limit` is a budget on the EMITTED attribute, which for an encoded
 /// attribute is smaller than the slice's own length.
@@ -148,17 +142,6 @@ mod tests {
         assert!(truncated);
         assert_eq!(out.len(), ATTR_CAP_BYTES - 1, "the straddling char is dropped whole");
         assert!(std::str::from_utf8(out.as_bytes()).is_ok());
-    }
-
-    #[test]
-    fn raw_bytes_cap_at_the_same_ceiling() {
-        let b = vec![0xFFu8; ATTR_CAP_BYTES + 9];
-        let (out, truncated) = cap_bytes(&b);
-        assert_eq!(out.len(), ATTR_CAP_BYTES);
-        assert!(truncated);
-        let (out, truncated) = cap_bytes(&b[..8]);
-        assert_eq!(out.len(), 8);
-        assert!(!truncated);
     }
 
     const INVITE: &[u8] = b"INVITE sip:bob@example.com SIP/2.0\r\nMax-Forwards: 70\r\nContact: <sip:fixture@192.0.2.99>\r\nCall-ID: c1@h\r\n\r\nv=0\r\n";

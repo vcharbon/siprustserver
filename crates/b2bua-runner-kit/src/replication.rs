@@ -263,19 +263,6 @@ pub(crate) fn pod_dns_name(ordinal: &str, service: &str, namespace: &str) -> Str
     format!("{ordinal}.{service}.{namespace}.svc.cluster.local")
 }
 
-/// The replication setup the grammar read through `get` selects, its store on
-/// `clock` under a boot-wall-clock incarnation gen; `Ok(None)` when
-/// replication is off, `Err` when it cannot run as configured.
-pub async fn replication_setup_from_lookup(
-    get: impl Fn(&str) -> Option<String>,
-    clock: Clock,
-) -> Result<Option<ReplicationSetup>, String> {
-    let Some(settings) = ReplicationSettings::from_lookup(get)? else {
-        return Ok(None);
-    };
-    settings.into_setup(clock, boot_incarnation()).await.map(Some)
-}
-
 /// Boot wall clock in milliseconds, so a sub-second restart still takes a
 /// higher gen; 0 only for a clock before the epoch.
 pub(crate) fn boot_incarnation() -> u64 {

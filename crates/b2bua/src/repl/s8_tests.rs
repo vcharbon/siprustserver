@@ -1,5 +1,5 @@
 //! S8 tests: the **reverse / takeover** replication path + the write-side policy
-//! ([`replication_target`] / [`ReplicationPlan`] / [`flush_replicated`]).
+//! ([`replication_target`] / [`ReplicationPlan`]).
 //!
 //! The headline shape: A is primary for a call, forward-replicates to B; A
 //! crashes; B (acting-backup) MUTATES the call (higher `call_gen`) via the
@@ -8,7 +8,7 @@
 //! from B → reclaims the call as `pri:A` with B's NEWER body (LWW by `call_gen`).
 //!
 //! Unlike S6 (which hand-wrote `rev("A")` PutOpts), S8 drives every takeover
-//! mutation through [`flush_replicated`] so the *policy* — not the test — chooses
+//! mutation through [`ReplicationPlan::resolve`] so the *policy* — not the test — chooses
 //! the partition/peer/direction. That is the slice under test.
 //!
 //! All run under `#[tokio::test(start_paused = true)]`; the protocol is driven
@@ -22,7 +22,7 @@ use repl_net_testkit::{Fault, SimulatedReplicationNetwork};
 use sip_clock::Clock;
 
 use super::test_support::{cref, fast_config, one_peer, rev, supervisor_for, tick, Node};
-use super::{flush_replicated, replication_target, ReplicatingCallStore, ReplicationPlan};
+use super::{replication_target, ReplicatingCallStore, ReplicationPlan};
 use crate::store::{CallStore, PartitionRole, PropagateDirection, PutOpts};
 
 const PRI: PartitionRole = PartitionRole::Primary;
@@ -37,6 +37,24 @@ fn addr(n: u16) -> SocketAddr {
 /// [`replication_target`]'s doc-comment.)
 fn resolver_to(peer: &'static str) -> impl Fn(&str) -> Option<String> {
     move |_call_ref: &str| Some(peer.to_string())
+}
+
+/// Put `body` at version `(p, b)` in the store of the node named `me`, where
+/// and toward whom the write-side policy says, `peer` being its backup.
+async fn flush(
+    store: &dyn CallStore,
+    me: &str,
+    call_ref: &str,
+    body: &[u8],
+    (p, b): (i64, i64),
+    peer: &'static str,
+) -> ReplicationPlan {
+    let plan = ReplicationPlan::resolve(me, call_ref, &resolver_to(peer));
+    store
+        .put_call(plan.role, &plan.primary, call_ref, body.to_vec(), &[], 0, p, b, &plan.put_opts())
+        .await
+        .unwrap();
+    plan
 }
 
 // ---------------------------------------------------------------------------
@@ -64,19 +82,7 @@ async fn takeover_then_reclaim_keeps_backup_mutation() {
 
     // A (primary) creates the call at call_gen=1 and forward-replicates to B via
     // the WRITE policy: A owns the ref → policy picks (B, Forward) → bak:A on B.
-    let plan_a = flush_replicated(
-        &a.store,
-        "A",
-        &c,
-        b"v1-from-A".to_vec(),
-        &[],
-        0,
-        1, // p = 1 (primary create)
-        0, // b = 0 (no takeover yet)
-        &resolver_to("B"),
-    )
-    .await
-    .unwrap();
+    let plan_a = flush(&a.store, "A", &c, b"v1-from-A", (1, 0), "B").await;
     assert_eq!(
         plan_a,
         ReplicationPlan {
@@ -100,19 +106,7 @@ async fn takeover_then_reclaim_keeps_backup_mutation() {
     // "A|.." → policy picks (A, Reverse) → store bak:A, propagate Reverse →
     // changelog-for-A bumps partition=Pri. Under ADR-0014 B bumps only its OWN
     // counter: `(p,b)` goes 1,0 → 1,1 (p stays at A's branch point 1).
-    let plan_b = flush_replicated(
-        &b.store,
-        "B",
-        &c,
-        b"v2-takeover-by-B".to_vec(),
-        &[],
-        0,
-        1, // p = 1 (A's branch point, untouched by B)
-        1, // b = 1 (B's first takeover mutation)
-        &resolver_to("A"),
-    )
-    .await
-    .unwrap();
+    let plan_b = flush(&b.store, "B", &c, b"v2-takeover-by-B", (1, 1), "A").await;
     assert_eq!(
         plan_b,
         ReplicationPlan {
@@ -227,27 +221,13 @@ async fn reverse_while_primary_unreachable_reclaimed_on_reconnect() {
 
     let c = cref("A", "1");
     // A forward-replicates (p=1, b=0).
-    flush_replicated(&a.store, "A", &c, b"v1".to_vec(), &[], 0, 1, 0, &resolver_to("B"))
-        .await
-        .unwrap();
+    flush(&a.store, "A", &c, b"v1", (1, 0), "B").await;
     tick(100).await;
 
     // A is DOWN (its reclaiming incarnation has not started pulling yet). While A
     // is unreachable, B (acting-backup) takes over: mutate to (p=1, b=1) via the
     // policy → Reverse → changelog-for-A partition=Pri.
-    flush_replicated(
-        &b.store,
-        "B",
-        &c,
-        b"v2-while-A-down".to_vec(),
-        &[],
-        0,
-        1,
-        1,
-        &resolver_to("A"),
-    )
-    .await
-    .unwrap();
+    flush(&b.store, "B", &c, b"v2-while-A-down", (1, 1), "A").await;
     tick(100).await;
 
     // A reboots empty under a higher incarnation gen and only NOW reconnects.
@@ -267,9 +247,7 @@ async fn reverse_while_primary_unreachable_reclaimed_on_reconnect() {
     // the retained-W tail must still deliver the newest body.
     net.apply_fault(Fault::Partition { a: b.addr, b: a.addr });
     tick(50).await;
-    flush_replicated(&b.store, "B", &c, b"v3-during-cut".to_vec(), &[], 0, 1, 2, &resolver_to("A"))
-        .await
-        .unwrap();
+    flush(&b.store, "B", &c, b"v3-during-cut", (1, 2), "A").await;
     tick(50).await;
     net.apply_fault(Fault::Heal { a: b.addr, b: a.addr });
     tick(400).await;
@@ -306,12 +284,8 @@ async fn bidirectional_coexistence_converges_independently() {
     let call_x = cref("A", "X"); // A's call → forward to B.
     let call_y = cref("B", "Y"); // B's call → forward to A.
 
-    flush_replicated(&a.store, "A", &call_x, b"x1".to_vec(), &[], 0, 1, 0, &resolver_to("B"))
-        .await
-        .unwrap();
-    flush_replicated(&b.store, "B", &call_y, b"y1".to_vec(), &[], 0, 1, 0, &resolver_to("A"))
-        .await
-        .unwrap();
+    flush(&a.store, "A", &call_x, b"x1", (1, 0), "B").await;
+    flush(&b.store, "B", &call_y, b"y1", (1, 0), "A").await;
     tick(150).await;
 
     // Both forward streams landed: B holds bak:A/X, A holds bak:B/Y.
@@ -328,19 +302,7 @@ async fn bidirectional_coexistence_converges_independently() {
 
     // Now B "crashes" for callY: A takes over callY via the acting-backup policy
     // (A does NOT own "B|.." → Reverse → propagate to B). A bumps only b: (1,0)→(1,1).
-    let plan = flush_replicated(
-        &a.store,
-        "A",
-        &call_y,
-        b"y2-takeover".to_vec(),
-        &[],
-        0,
-        1,
-        1,
-        &resolver_to("B"),
-    )
-    .await
-    .unwrap();
+    let plan = flush(&a.store, "A", &call_y, b"y2-takeover", (1, 1), "B").await;
     assert_eq!(plan.role, PartitionRole::Backup);
     assert_eq!(plan.primary, "B");
     assert_eq!(plan.target, Some(("B".into(), PropagateDirection::Reverse)));
@@ -378,19 +340,13 @@ async fn convergence_after_takeover_and_reboot_highest_gen() {
     tick(50).await;
 
     let c = cref("A", "1");
-    flush_replicated(&a.store, "A", &c, b"g1".to_vec(), &[], 0, 1, 0, &resolver_to("B"))
-        .await
-        .unwrap();
+    flush(&a.store, "A", &c, b"g1", (1, 0), "B").await;
     tick(100).await;
 
     // B takes over twice, bumping only its own counter b: (1,0)→(1,1)→(1,2).
-    flush_replicated(&b.store, "B", &c, b"g2".to_vec(), &[], 0, 1, 1, &resolver_to("A"))
-        .await
-        .unwrap();
+    flush(&b.store, "B", &c, b"g2", (1, 1), "A").await;
     tick(50).await;
-    flush_replicated(&b.store, "B", &c, b"g3".to_vec(), &[], 0, 1, 2, &resolver_to("A"))
-        .await
-        .unwrap();
+    flush(&b.store, "B", &c, b"g3", (1, 2), "A").await;
     tick(100).await;
 
     // A reboots empty, reclaims, then quiesces.

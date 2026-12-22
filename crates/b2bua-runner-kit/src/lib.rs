@@ -181,7 +181,7 @@ pub use media_record_file::{
     file_media_record_writer_from_lookup, FileMediaRecordWriter, MEDIA_RECORD_FILE_VARIABLE,
 };
 pub use null_cdr::NullCdrWriter;
-pub use replication::{replication_setup_from_lookup, ReplicationSettings};
+pub use replication::ReplicationSettings;
 pub use runner_env::{switch, RunnerEnv};
 use socket_buffers::log_socket_buffers;
 pub use validate::{validate_default_dest, validate_ingress_brake_pct};

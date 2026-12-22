@@ -67,10 +67,10 @@ mod writer;
 
 pub use admission::{activation_bucket, Denied, SampleAdmission, TraceLease, DEFAULT_MAX_ACTIVE};
 pub use attr::{
-    cap_bytes, cap_str, shape_body, BinaryTail, ShapedBody, ATTR_CAP_BYTES,
-    BASE64_SOURCE_CAP_BYTES, BODY_ENCODING_BASE64,
+    cap_str, shape_body, BinaryTail, ShapedBody, ATTR_CAP_BYTES, BASE64_SOURCE_CAP_BYTES,
+    BODY_ENCODING_BASE64,
 };
-pub use call_span::{CallIdentity, CallSpan, ChildSpan, TraceEvent, BODY_CAP_BYTES};
+pub use call_span::{CallIdentity, CallSpan, ChildSpan, TraceEvent};
 pub use init::{init_production, ObserveGuard, ObserveInitError};
 pub use node::{keep_node, node, spawn_keeping_node, with_node, NodeScope};
 pub use plane::{is_trace_plane, TRACE_TARGET};

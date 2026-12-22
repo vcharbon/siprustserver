@@ -155,8 +155,6 @@ pub use failure_ext::{
 
 // The B2BUA's own per-leg identity.
 pub use home::{dialled_home, leg_home, transfer_home, UnknownHome};
-#[cfg(test)]
-pub use identity::{allocate_leg_contact, leg_via};
 pub use identity::{
     allocate_leg_contact_on, leg_contact, leg_via_on, CallMarks, ContactMarks, RequestFacts,
 };

@@ -73,18 +73,6 @@ impl<'a> CallMarks<'a> {
     }
 }
 
-/// [`leg_via_on`] for a leg on the first home.
-#[cfg(test)]
-pub fn leg_via(
-    config: &B2buaConfig,
-    marks: CallMarks,
-    leg_id: &str,
-    request: Option<RequestFacts>,
-    branch: String,
-) -> Via {
-    leg_via_on((config, None), marks, leg_id, request, branch)
-}
-
 /// The B2BUA's Via for a message of the leg `leg_id`, sent from the leg's home
 /// `home` and naming its address (ADR-0080); a request that states its facts
 /// carries them, signed, in the via-extension (ADR-0055 §12).
@@ -96,18 +84,6 @@ pub fn leg_via_on(
     branch: String,
 ) -> Via {
     build_call_via(&marks.opts((config, home), leg_id, request, false), branch)
-}
-
-/// [`dialling_via_on`] for a leg on the first home.
-#[cfg(test)]
-pub fn dialling_via(
-    config: &B2buaConfig,
-    marks: CallMarks,
-    leg_id: &str,
-    request: RequestFacts,
-    branch: String,
-) -> Via {
-    dialling_via_on((config, None), marks, leg_id, request, branch)
 }
 
 /// [`leg_via_on`] for the request that dials leg `leg_id`, its dialog-creating
@@ -123,12 +99,6 @@ pub fn dialling_via_on(
     branch: String,
 ) -> Via {
     build_call_via(&marks.opts((config, home), leg_id, Some(request), true), branch)
-}
-
-/// [`allocate_leg_contact_on`] for a leg on the first home.
-#[cfg(test)]
-pub fn allocate_leg_contact(config: &B2buaConfig, marks: ContactMarks, leg_id: &str) -> String {
-    allocate_leg_contact_on((config, None), marks, leg_id)
 }
 
 /// The Contact URI of the leg `leg_id` of the call `marks` name, on the

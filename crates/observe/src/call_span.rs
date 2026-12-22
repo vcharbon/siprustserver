@@ -26,7 +26,7 @@
 use tracing::Span;
 
 use crate::admission::TraceLease;
-use crate::attr::{shape_body, ATTR_CAP_BYTES, BODY_ENCODING_BASE64};
+use crate::attr::{shape_body, BODY_ENCODING_BASE64};
 use crate::plane::TRACE_TARGET;
 use crate::trace_ids::{is_valid_id, new_span_id, new_trace_id, SPAN_ID_HEX, TRACE_ID_HEX};
 
@@ -237,14 +237,12 @@ fn emit(span: &Span, event: TraceEvent<'_>) {
     }
 }
 
-/// The payload size beyond which a recorded body is capped.
-pub const BODY_CAP_BYTES: usize = ATTR_CAP_BYTES;
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::admission::activation_bucket;
     use crate::admission::SampleAdmission;
+    use crate::attr::ATTR_CAP_BYTES;
     use crate::rate_draw::RateDraw;
     use observe_testkit::test_buffer;
 
@@ -298,14 +296,14 @@ mod tests {
     fn an_oversized_body_is_capped_and_marked() {
         let (_guard, log) = test_buffer();
         let span = CallSpan::open(lease(), identity());
-        let body = vec![b'x'; BODY_CAP_BYTES + 100];
+        let body = vec![b'x'; ATTR_CAP_BYTES + 100];
         span.record(TraceEvent::new("sip.in", 0, "alice").with_body(&body));
 
         let events = log.matching("kind=sip.in");
         assert_eq!(events.len(), 1);
         assert!(events[0].contains("truncated=true"));
         let recorded = &events[0].fields.iter().find(|(k, _)| k == "body").expect("body field").1;
-        assert_eq!(recorded.len(), BODY_CAP_BYTES);
+        assert_eq!(recorded.len(), ATTR_CAP_BYTES);
     }
 
     #[test]
