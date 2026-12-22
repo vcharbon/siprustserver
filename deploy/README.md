@@ -45,6 +45,21 @@ One image carries both binaries; the k8s `command` selects which to run.
 docker build -f deploy/docker/Dockerfile -t siprustserver:dev .   # context = repo root
 ```
 
+This build compiles in a BuildKit cache mount every checkout on the host shares: only the
+crates whose content the cache does not hold are rebuilt. A released image is compiled from
+nothing instead:
+
+```bash
+docker build --build-arg COMPILE_FROM=nothing \
+  -f deploy/docker/Dockerfile -t siprustserver:<tag> .
+```
+
+`COMPILE_FROM=nothing` gives cargo an empty target directory outside the cache mount, which
+stays as it is for the next ordinary build. The crate downloads, which cargo checks against
+`Cargo.lock`, stay cached, and a tree already released on the host reuses the layer that
+compile left. `--no-cache` is not that switch: Docker (29.10) then replaces the shared cache
+mounts with empty ones, so the next ordinary build of every checkout is cold.
+
 ## Helm charts and the kind lab — `deploy/helm`
 
 `deploy/helm/siprust` deploys the SUT and its backends, and

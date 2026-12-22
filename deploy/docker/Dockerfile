@@ -21,11 +21,23 @@
 # Only the runner packages are compiled (`-p ...`), so the workspace's
 # dev-only parity-oracle path dep is never pulled.
 #
-# BuildKit cache mounts persist the cargo registry/git caches and the `target/`
-# dir across builds, so an edit triggers an INCREMENTAL recompile instead of a
-# cold rebuild of the whole dependency graph. The caches are host-local BuildKit
-# state (inspect: `docker buildx du`; clear: `docker buildx prune`) — they do NOT
-# ship inside the image, so the produced image (and `kind load`) is unchanged.
+# BuildKit cache mounts persist the cargo registry/git caches and cargo's target
+# directory across builds, so an edit triggers an INCREMENTAL recompile instead
+# of a cold rebuild of the whole dependency graph. The caches are host-local
+# BuildKit state (inspect: `docker buildx du`; clear: `docker buildx prune`) —
+# they do NOT ship inside the image, so the produced image (and `kind load`) is
+# unchanged.
+#
+# The target directory is one for every checkout built on the host, held by one
+# build at a time. `tooling/siprig/content-mtimes` runs before cargo and gives
+# each source the time its content was first built at, so cargo rebuilds a crate
+# whose content differs from the one the cache holds, whatever time the
+# checkout's copy carries. Every build into that cache runs it.
+#
+# A release is compiled from nothing, on an empty target directory outside the
+# cache (deploy/README.md § Image):
+#   docker build --build-arg COMPILE_FROM=nothing \
+#     -f deploy/docker/Dockerfile -t siprustserver:<tag> .
 
 FROM rust:1-slim-bookworm AS builder
 WORKDIR /src
@@ -45,12 +57,16 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # alone, so editing sources does not re-resolve it.
 COPY rust-toolchain.toml ./
 RUN rustup show active-toolchain
-# Copy the whole workspace (cheap on loopback; .dockerignore drops target/).
+# Copy the cargo workspace (.dockerignore names what enters the context).
 COPY . .
-# Cache the cargo registry/git + the build `target/`. GOTCHA: a cache-mounted
-# `target/` is NOT part of the image filesystem, so a later
-# `COPY --from=builder /src/target/...` would find nothing — copy the binaries
-# OUT of the mount into a plain dir (/out) in the SAME RUN.
+# `cache` (the default) compiles in the cache mount, `nothing` in an empty
+# directory beside it, dropped once the binaries are out.
+ARG COMPILE_FROM=cache
+ENV CARGO_TARGET_DIR=/target/${COMPILE_FROM}
+# Cache the cargo registry/git + the target directory. GOTCHA: a cache mount is
+# NOT part of the image filesystem, so a later `COPY --from=builder /target/...`
+# would find nothing — copy the binaries OUT of the mount into a plain dir
+# (/out) in the SAME RUN.
 # Each production binary is built by a cargo command of its own, so no feature
 # a test tool turns on (`testkit`, tokio `test-util`) is unified into it: its
 # resolution is the one `just purity` checks (ADR-0051 §1). The lab binaries
@@ -58,18 +74,17 @@ COPY . .
 # compiles a second time.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/src/target \
-    cargo build --release -p sip-proxy-runner \
+    --mount=type=cache,id=siprustserver-target-by-content,target=/target/cache,sharing=locked \
+    tooling/siprig/content-mtimes /src "$CARGO_TARGET_DIR" \
+ && cargo build --release -p sip-proxy-runner \
  && cargo build --release -p route-guard \
  && cargo build --release -p call-limiter-runner \
  && cargo build --release -p b2bua-runner -p cdr-consumer-runner -p loadgen \
  && mkdir -p /out \
- && cp target/release/sip-proxy-runner \
-       target/release/route-guard \
-       target/release/b2bua-runner \
-       target/release/call-limiter-runner \
-       target/release/cdr-consumer-runner \
-       target/release/loadgen /out/
+ && cd "$CARGO_TARGET_DIR/release" \
+ && cp sip-proxy-runner route-guard b2bua-runner call-limiter-runner \
+       cdr-consumer-runner loadgen /out/ \
+ && rm -rf /target/nothing
 
 # Trixie, not the builder's bookworm: its nft (1.1) writes on a node whose
 # ruleset holds kube-proxy's nftables tables, where bookworm's 1.0.6
