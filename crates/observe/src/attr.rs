@@ -28,9 +28,6 @@ pub const ATTR_CAP_BYTES: usize = 16 * 1024;
 /// [`ATTR_CAP_BYTES`].
 pub const BASE64_SOURCE_CAP_BYTES: usize = ATTR_CAP_BYTES / 4 * 3;
 
-/// The span field set alongside a capped attribute.
-pub const TRUNCATED_FIELD: &str = "truncated";
-
 /// The value of the `body_encoding` field on an event that carries a binary
 /// remainder.
 pub const BODY_ENCODING_BASE64: &str = "base64";

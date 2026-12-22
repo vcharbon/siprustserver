@@ -60,15 +60,6 @@ pub fn is_rtcp(bytes: &[u8]) -> bool {
     bytes.len() >= 2 && (200..=204).contains(&bytes[1])
 }
 
-/// The RTCP packet type (second octet), for counting.
-pub fn rtcp_packet_type(bytes: &[u8]) -> i16 {
-    if bytes.len() >= 2 {
-        bytes[1] as i16
-    } else {
-        -1
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

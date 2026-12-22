@@ -217,11 +217,6 @@ impl<T> PerCallDispatcher<T> {
         self.in_flight.track(handle);
     }
 
-    /// Abort `call_ref`'s in-flight handler body; see [`InFlight::abort`].
-    pub fn abort_in_flight(&self, call_ref: &str) -> bool {
-        self.in_flight.abort(call_ref)
-    }
-
     /// Whether the calling task is the body fenced off as stuck; see
     /// [`InFlight::fenced_here`].
     pub fn fenced_here(&self) -> bool {

@@ -37,8 +37,9 @@
 //!   to [`RunnerBase::deps`]: the JSON-lines file `B2BUA_CDR_FILE` names
 //!   ([`FileCdrWriter`]), else the RabbitMQ sink the `B2BUA_CDR_RABBITMQ_*`
 //!   grammar selects ([`RunnerBase::rabbitmq_cdr_sink_from_env`];
-//!   `_with_encoder` publishes a runner-chosen [`CdrEncoder`](b2bua::cdr::CdrEncoder)
-//!   format, [`RunnerBase::wired_cdr_sink`] takes a writer the runner built);
+//!   [`RunnerBase::wired_cdr_sink`] takes a writer the runner built, by
+//!   [`rabbitmq_cdr_writer_from_lookup_with_encoder`] for a
+//!   [`CdrEncoder`](b2bua::cdr::CdrEncoder) of its own);
 //! - `RunnerBase::media_record_sink_from_env` (the `media` feature) — the
 //!   media record sink the env selects, given to the worker's relay: the
 //!   JSON-lines file `B2BUA_MEDIA_RECORD_FILE` names
@@ -62,7 +63,7 @@
 //! - with the `media` feature, `RunnerBase::spawn_anchored` — the core
 //!   spawned as [`RunnerBase::spawn`] does, given the media relay the runner
 //!   has (`b2bua::anchor::MediaRelay`), or none;
-//! - the shared helpers ([`env_or`], [`env_switch`], [`resolve`],
+//! - the shared helpers ([`env_or`], [`resolve`],
 //!   [`split_host_port`], [`NullCdrWriter`]).
 //!
 //! The in-tree `b2bua-runner` is the first consumer, so the surface provably
@@ -192,14 +193,6 @@ const GAUGE_PERIOD: Duration = Duration::from_secs(5);
 /// Env var with a default when unset.
 pub fn env_or(key: &str, default: &str) -> String {
     env::var(key).unwrap_or_else(|_| default.to_string())
-}
-
-/// The on/off env variable `key`: `1`/`true`/`yes`/`on` or
-/// `0`/`false`/`no`/`off` (case-insensitive), `default` when unset or blank.
-/// Any other value is the boot refusal naming `key`: a typo never reads as
-/// off.
-pub fn env_switch(key: &str, default: bool) -> Result<bool, String> {
-    runner_env::switch(key, env::var(key).ok(), default)
 }
 
 /// Resolve `host:port` to a socket address, an IPv6 literal with or without brackets

@@ -29,7 +29,7 @@ use crate::poison::{read, write, TRACE_REGISTRY};
 pub const SPAN_IDLE_TTL_MS: i64 = 900_000;
 
 /// Sweeps per idle TTL: a stale span is reclaimed within
-/// `idle_ttl / SWEEP_DIVISOR` of going stale.
+/// `SPAN_IDLE_TTL_MS / SWEEP_DIVISOR` of going stale.
 const SWEEP_DIVISOR: i64 = 16;
 
 /// What an activation attempt did to a call's root span.
@@ -74,7 +74,6 @@ struct Entry {
 pub struct ProxyTraces {
     admission: Arc<SampleAdmission>,
     honors_header: bool,
-    idle_ttl_ms: i64,
     /// The earliest time a stale-span sweep may run again.
     next_sweep_at_ms: AtomicI64,
     /// Is ANY call sampled right now? The per-packet path's only cost when the
@@ -96,18 +95,10 @@ impl ProxyTraces {
         Self {
             admission,
             honors_header,
-            idle_ttl_ms: SPAN_IDLE_TTL_MS,
             next_sweep_at_ms: AtomicI64::new(i64::MIN),
             any: AtomicBool::new(false),
             spans: RwLock::new(HashMap::new()),
         }
-    }
-
-    /// Override the idle TTL (and with it the sweep cadence, which is derived
-    /// from it). Production keeps [`SPAN_IDLE_TTL_MS`].
-    pub fn with_idle_ttl(mut self, idle_ttl_ms: i64) -> Self {
-        self.idle_ttl_ms = idle_ttl_ms;
-        self
     }
 
     /// Whether this process reads `X-Trace-Sample` at all — the deployment
@@ -179,7 +170,7 @@ impl ProxyTraces {
         };
         let entry = Entry {
             span: CallSpan::open(lease, id),
-            expires_at_ms: AtomicI64::new(now_ms + self.idle_ttl_ms),
+            expires_at_ms: AtomicI64::new(now_ms + SPAN_IDLE_TTL_MS),
             setup_from_tag: id.from_tag.to_string(),
             setup_cseq: AtomicU32::new(setup_cseq),
             closes_on_ack: AtomicBool::new(false),
@@ -209,7 +200,7 @@ impl ProxyTraces {
         let Some(entry) = spans.get(call_id) else {
             return false;
         };
-        entry.expires_at_ms.store(at_ms + self.idle_ttl_ms, Ordering::Relaxed);
+        entry.expires_at_ms.store(at_ms + SPAN_IDLE_TTL_MS, Ordering::Relaxed);
         f(&entry.span);
         true
     }
@@ -274,15 +265,14 @@ impl ProxyTraces {
         self.any.store(!spans.is_empty(), Ordering::Relaxed);
     }
 
-    /// Sweep stale spans, at most once per `idle_ttl / SWEEP_DIVISOR`;
+    /// Sweep stale spans, at most once per `SPAN_IDLE_TTL_MS / SWEEP_DIVISOR`;
     /// off-schedule this is one relaxed load. A stale span holds its cap slot
     /// for up to one sweep interval past its TTL.
     fn sweep_if_due(&self, now_ms: i64) {
         if !self.any_sampled() || now_ms < self.next_sweep_at_ms.load(Ordering::Relaxed) {
             return;
         }
-        self.next_sweep_at_ms
-            .store(now_ms + (self.idle_ttl_ms / SWEEP_DIVISOR).max(1), Ordering::Relaxed);
+        self.next_sweep_at_ms.store(now_ms + SPAN_IDLE_TTL_MS / SWEEP_DIVISOR, Ordering::Relaxed);
         let mut spans = write(&self.spans, TRACE_REGISTRY);
         spans.retain(|_, e| e.expires_at_ms.load(Ordering::Relaxed) > now_ms);
         self.any.store(!spans.is_empty(), Ordering::Relaxed);
@@ -417,16 +407,17 @@ mod tests {
 
     #[test]
     fn the_stale_span_sweep_runs_on_a_schedule_not_per_activation() {
-        const TTL: i64 = 1600;
-        let traces = gate(true, 100).with_idle_ttl(TTL);
+        const TTL: i64 = SPAN_IDLE_TTL_MS;
+        const PERIOD: i64 = TTL / SWEEP_DIVISOR;
+        let traces = gate(true, 100);
         traces.activate("a@h", id(), 1, None, 0);
-        traces.activate("b@h", id(), 1, None, TTL - 50);
+        traces.activate("b@h", id(), 1, None, TTL - PERIOD / 2);
         assert_eq!(traces.active(), 2);
 
         traces.activate("c@h", id(), 1, None, TTL + 1);
         assert_eq!(traces.active(), 3, "a stale span lingers until the sweep is due");
 
-        traces.activate("d@h", id(), 1, None, TTL + 50);
+        traces.activate("d@h", id(), 1, None, TTL + PERIOD / 2);
         assert_eq!(traces.active(), 3, "the due sweep reclaimed `a`, and `d` took its place");
     }
 

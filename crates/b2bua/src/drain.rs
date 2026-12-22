@@ -181,13 +181,6 @@ impl DrainInputs {
         self
     }
 
-    /// These inputs with `end` as the grace's end of the calls no peer
-    /// holds (the default ends none).
-    pub fn with_end_unheld(mut self, end: impl Fn() -> GraceEnd + Send + Sync + 'static) -> Self {
-        self.end_unheld = Arc::new(end);
-        self
-    }
-
     /// These inputs with `waiting` as the outbox entries left to send (the
     /// default reads none).
     pub fn with_outboxes_waiting(

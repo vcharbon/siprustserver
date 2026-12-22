@@ -585,26 +585,6 @@ impl ReplicationSupervisor {
     pub fn metrics(&self) -> &crate::metrics::B2buaMetrics {
         &self.inner.metrics
     }
-
-    /// Await `peer`'s **Reclaim** flow becoming current (sticky), folding live
-    /// status as it ticks. Returns once current; the caller drives the clock.
-    pub async fn await_current(&self, peer: &str) {
-        loop {
-            // Marked seen before the read, so the wait wakes on the next status.
-            let rx = self.inner.peers().get(peer).and_then(|e| seen(&e.reclaim));
-            if self.is_current(peer) {
-                return;
-            }
-            match rx {
-                Some(mut rx) => {
-                    if rx.changed().await.is_err() {
-                        return;
-                    }
-                }
-                None => return,
-            }
-        }
-    }
 }
 
 /// Fold every running puller's published status into `peers`.

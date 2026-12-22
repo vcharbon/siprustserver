@@ -102,12 +102,6 @@ impl Driver {
         self
     }
 
-    /// `self` under the rule list `rules` alone.
-    pub fn with_rules(mut self, rules: Vec<RuleDefinition>) -> Self {
-        self.rules = rules;
-        self
-    }
-
     /// `self`, its configuration as `edit` leaves it.
     pub fn with_config(mut self, edit: impl FnOnce(&mut B2buaConfig)) -> Self {
         edit(&mut self.config);

@@ -136,19 +136,6 @@ async fn serve_on_runs_the_accept_loop_on_a_pre_bound_listener() {
     assert!(get(server.addr(), "/healthz").await.contains("200 OK"));
 }
 
-#[tokio::test]
-async fn serve_on_live_fails_healthz_on_a_pre_bound_listener_while_not_live() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let server = ProbeServer::serve_on_live(
-        listener,
-        routes("", always(ProbeState::Ready)),
-        Arc::new(|| false),
-    )
-    .unwrap();
-    let r = get(server.addr(), "/healthz").await;
-    assert!(r.contains("503") && r.contains("stalled"), "{r}");
-}
-
 async fn request(addr: std::net::SocketAddr, method: &str, path: &str) -> String {
     let mut s = TcpStream::connect(addr).await.unwrap();
     s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await.unwrap();

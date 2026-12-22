@@ -317,42 +317,15 @@ pub fn reconcile_to_desired(state: &MembershipState, desired: Vec<Peer>) {
     }
 }
 
-/// Drive a `reconcile` closure from a [`Membership`] source — the single
-/// broadcast-consume loop shared by the proxy worker registry (ADR-0012 D4) and
-/// the b2bua replication supervisor (D1/D2), each supplying its own projection
-/// of the snapshot onto its registry/puller set.
+/// Drive `reconcile` from a [`Membership`] source: the one broadcast-consume
+/// loop the proxy worker registry (ADR-0012 D4) and the b2bua replication
+/// supervisor (D1/D2) share, each with its own projection of the snapshot.
 ///
-/// Subscribes BEFORE the initial snapshot (no lost delta — `changes()` has no
-/// backfill), runs `reconcile(snapshot)` once **synchronously** (so the caller's
-/// state is populated before this returns), then spawns a task that re-reconciles
-/// from the **authoritative snapshot** on every wakeup: a delta, a `Lagged`
-/// overflow, or a `period` tick. A `Lagged` (we fell behind a bursty producer and
-/// dropped intermediate deltas) is non-fatal — the next snapshot is current, so we
-/// reconcile and KEEP LOOPING — returning on it would deafen the supervisor and
-/// strand it on dead peer IPs (ADR-0012 D1). Only a
-/// `Closed` source (membership dropped) stops the loop. Returns the task handle
-/// (abort to stop). `reconcile` must be idempotent — an unchanged set is a no-op.
-pub fn spawn_membership_reconcile<F>(
-    membership: Arc<dyn Membership>,
-    period: std::time::Duration,
-    mut reconcile: F,
-) -> tokio::task::JoinHandle<()>
-where
-    F: FnMut(Vec<Peer>) + Send + 'static,
-{
-    // Subscribe BEFORE the snapshot so no delta between snapshot and subscribe is
-    // lost; the initial reconcile runs synchronously so the caller's state is
-    // current the moment this returns.
-    let changes = membership.changes();
-    reconcile(membership.snapshot());
-    tokio::spawn(follow_membership(membership, changes, period, reconcile))
-}
-
-/// The loop [`spawn_membership_reconcile`] spawns, over `changes`, a
-/// subscription the caller took before its own last reconcile: every wakeup —
-/// a delta, a `Lagged` overflow, or a `period` tick — reconciles from the
-/// authoritative snapshot; it returns when the source closes. A supervisor
-/// that runs it again after a panic subscribes and reconciles first.
+/// The caller subscribes `changes`, then reconciles a snapshot itself, before
+/// it runs this loop, on every run (`changes()` has no backfill). Every wakeup
+/// (a delta, a `Lagged` overflow, a `period` tick) reconciles from the
+/// authoritative snapshot, so a `Lagged` loses nothing; only a closed source
+/// ends the loop. `reconcile` is idempotent: an unchanged set is a no-op.
 pub async fn follow_membership<F>(
     membership: Arc<dyn Membership>,
     mut changes: broadcast::Receiver<MemberDelta>,

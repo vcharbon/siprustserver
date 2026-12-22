@@ -193,16 +193,6 @@ impl ProbeServer {
         Self::serve_on_with(listener, routes, IDLE_TIMEOUT)
     }
 
-    /// [`serve_on`](Self::serve_on), with `/healthz` answering `503` while
-    /// `live` reports `false` ([`start_live`](Self::start_live)).
-    pub fn serve_on_live(
-        listener: TcpListener,
-        routes: ProbeRoutes,
-        live: LiveFn,
-    ) -> std::io::Result<Self> {
-        Self::serve(listener, Served { routes, live: Some(live), metrics_on: None }, IDLE_TIMEOUT)
-    }
-
     /// [`serve_on`](Self::serve_on) with an explicit fully-idle cut window.
     pub fn serve_on_with(
         listener: TcpListener,

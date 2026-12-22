@@ -177,7 +177,7 @@ concrete this pass (its one true internal is `pending_invite_txn`); a
 - `process_result` and `release_call` become `pub(crate)` (the discharge path
   calls them); `RouterCtx` gains `obligations` and the reaper handle.
 - `PerCallDispatcher` gains dequeue/failure/exit hooks and
-  `abort_in_flight` (one `AbortHandle` per in-flight body).
+  `InFlight::abort` (one `AbortHandle` per in-flight body).
 - `B2buaConfig` gains `reaper_enabled` / `reaper_sweep_interval_sec` /
   `reaper_idle_max_sec` (on by default, `0` derives 3× keepalive); the runner
   diff is empty (defaults are the contract; env knobs are a later additive

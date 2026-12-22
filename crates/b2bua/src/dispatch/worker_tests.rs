@@ -88,7 +88,7 @@ async fn a_panicking_body_is_reported_and_the_worker_runs_the_next() {
 async fn an_aborted_body_is_dropped_reported_and_the_worker_runs_the_next() {
     let (d, heard) = failures(Dispatcher::new(1, 8, 1024, B2buaMetrics::new()));
     let order = Arc::new(Mutex::new(Vec::new()));
-    assert!(!d.abort_in_flight("c"), "no body in flight");
+    assert!(!d.in_flight().abort("c"), "no body in flight");
     let (dropped, started) = (Arc::new(AtomicBool::new(false)), Arc::new(Notify::new()));
     let (guard, st) = (DropFlag(dropped.clone()), started.clone());
     let hung: DispatchBody = Box::pin(async move {
@@ -157,7 +157,7 @@ async fn a_body_aborted_before_its_first_poll_is_dropped_unpolled() {
         let (d, made) = (d.clone(), made.clone());
         tokio::spawn(async move {
             made.notified().await;
-            d.abort_in_flight("c")
+            d.in_flight().abort("c")
         })
     };
     tokio::task::yield_now().await;

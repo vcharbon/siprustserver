@@ -1,8 +1,7 @@
 //! The supervisor's waits on puller status go idle between status changes.
 //!
-//! The backup-deferral gate and [`ReplicationSupervisor::await_current`] wait
-//! on the Reclaim pullers' status watches while a peer's flow is not ready; a
-//! puller waits on its cancel watch while it connects, backs off and streams.
+//! The backup-deferral gate waits on the Reclaim pullers' status watches while
+//! a peer's flow is not ready; a puller waits on its cancel watch while it connects, backs off and streams.
 //! A wait that returns at once on a status it already read, or on a channel
 //! whose sender is gone, never yields to the timer: under a paused clock the
 //! runtime never goes idle and time stops. Each scenario runs under
@@ -98,23 +97,6 @@ fn the_backup_gate_goes_idle_once_a_reclaim_puller_has_ended() {
         outcome,
         Some(false),
         "the gate falls back to its poll once no puller can publish \
-         (None: the paused clock never went idle)"
-    );
-}
-
-#[test]
-fn awaiting_a_reached_peer_current_goes_idle_while_it_is_not() {
-    let outcome = run_paused_within(WALL, || async {
-        let sup = pulling_a_silent_peer(2).await;
-        tokio::select! {
-            () = sup.await_current("B") => "current",
-            () = tokio::time::sleep(ACROSS) => "still waiting",
-        }
-    });
-    assert_eq!(
-        outcome,
-        Some("still waiting"),
-        "await_current waits for the next status change \
          (None: the paused clock never went idle)"
     );
 }

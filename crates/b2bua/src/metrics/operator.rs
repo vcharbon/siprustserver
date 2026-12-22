@@ -33,23 +33,12 @@ fn count(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-/// A count as a `usize`, saturating.
-fn size(a: &AtomicU64) -> usize {
-    usize::try_from(a.load(Ordering::Relaxed)).unwrap_or(usize::MAX)
-}
-
 impl B2buaMetrics {
     /// Count what one release-all reached.
     pub fn count_operator_release(&self, reached: ReleasedAll) {
         let counts = &self.inner.operator_releases;
         counts.released.fetch_add(count(reached.released), Ordering::Relaxed);
         counts.aborted.fetch_add(count(reached.aborted), Ordering::Relaxed);
-    }
-
-    /// Every release-all's counts, summed.
-    pub fn operator_released_total(&self) -> ReleasedAll {
-        let counts = &self.inner.operator_releases;
-        ReleasedAll { released: size(&counts.released), aborted: size(&counts.aborted) }
     }
 }
 

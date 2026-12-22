@@ -75,7 +75,7 @@ The dispatcher reports handler failures through a hook. Strike 1 (first panic, o
 verdict) is a synthetic event through the rules. Strike 2 (the rules path failed, or the verdict
 never ran) is the discharge: under the per-call lock, the last persisted snapshot is forced
 terminal (`ByeDisposition::ByeTimeout` on unresolved legs and a reason-carrying `CdrEvent`)
-and run through `enforce`. For a hung handler, `abort_in_flight` aborts the spawned body and
+and run through `enforce`. For a hung handler, `InFlight::abort` aborts the spawned body and
 lets the queued verdict run. Exactly-once is carried by peek-under-lock and `enforce`'s
 `became_terminated` edge, never by reaper bookkeeping.
 

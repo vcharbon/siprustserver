@@ -2,9 +2,8 @@
 //! a per-call span names.
 //!
 //! The process identity is read once from the environment (`POD_NAME`, else
-//! `HOSTNAME`) unless a runner sets it explicitly: the ordinal an operator
-//! correlates a line with is the pod name in kube and the host name everywhere
-//! else.
+//! `HOSTNAME`): the ordinal an operator correlates a line with is the pod name
+//! in kube and the host name everywhere else.
 //!
 //! Code may serve a node other than the process's own — several nodes sharing
 //! one process in a simulation. A [`NodeScope`] names that node for a future
@@ -25,17 +24,11 @@ tokio::task_local! {
     static SERVING: Option<Arc<str>>;
 }
 
-/// Env vars consulted, in order, when nothing was set explicitly.
+/// Env vars consulted, in order.
 const ENV_CANDIDATES: [&str; 2] = ["POD_NAME", "HOSTNAME"];
 
-/// Value reported when neither the environment nor the runner names this node.
+/// Value reported when the environment does not name this node.
 const UNKNOWN: &str = "unknown";
-
-/// Pin this process's node identity. The first call wins; later calls are inert
-/// (identity must not change mid-process — an operator reads it as a key).
-pub fn set_node_identity(id: impl Into<String>) {
-    let _ = NODE.set(id.into());
-}
 
 /// This process's node identity, resolved from the environment on first read.
 fn process_node() -> &'static str {

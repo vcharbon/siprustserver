@@ -315,14 +315,6 @@ impl OfferAnswerEngine {
     }
 }
 
-/// Signals carried by a forked branch's provisional response (RFC 5009).
-pub struct ProvisionalSignals {
-    pub has_sdp: bool,
-    /// Value of the P-Early-Media header on the provisional, if present.
-    pub p_early_media: Option<MediaDirection>,
-    pub reliable: bool,
-}
-
 /// RFC 5009 early-media gate: a forked branch's provisional may switch media on
 /// only when it carries SDP and is authorized to send early media
 /// (`P-Early-Media: sendrecv|sendonly`). Absent/`inactive`/`recvonly` → not

@@ -53,13 +53,8 @@ pub const TIMER_J: u64 = 64 * T1;
 /// INVITE *server* txn Confirmed-state hold after the ACK for a non-2xx final
 /// (Timer I, RFC 3261 §17.2.1): T4 on UDP, the transport this layer rides —
 /// long enough to absorb the ACK's retransmissions and to refuse a second
-/// final on the branch. `TIMER_I_RELIABLE` is its value on a reliable
-/// transport, where no ACK retransmission can follow.
+/// final on the branch.
 pub const TIMER_I: u64 = T4;
-
-/// Timer I on a reliable transport (RFC 3261 §17.2.1): zero, the transaction
-/// leaves at once.
-pub const TIMER_I_RELIABLE: u64 = 0;
 
 /// INVITE *client* txn Completed-state hold after ACKing a non-2xx final (Timer D,
 /// §17.1.1.2). ≥ 32 s for unreliable transports — long enough to re-ACK + absorb
