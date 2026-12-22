@@ -49,8 +49,9 @@ impl Trace {
         cseq: u32,
         extra: &str,
     ) -> [usize; 2] {
-        let own = format!("Via: SIP/2.0/UDP {node};branch=z9hG4bK-{node}-{method}-{cseq}\r\n");
-        let relay = format!("Via: SIP/2.0/UDP {PROXY};branch=z9hG4bK-p-{node}-{method}-{cseq}\r\n");
+        let id = format!("{}-{method}-{cseq}", node.replace(':', "-"));
+        let own = format!("Via: SIP/2.0/UDP {node};branch=z9hG4bK-{id}\r\n");
+        let relay = format!("Via: SIP/2.0/UDP {PROXY};branch=z9hG4bK-p-{id}\r\n");
         let of = |vias: String| {
             format!(
                 "{method} sip:peer@{PEER} SIP/2.0\r\n{vias}Max-Forwards: 70\r\n\

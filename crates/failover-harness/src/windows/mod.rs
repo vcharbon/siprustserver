@@ -13,6 +13,7 @@
 
 pub(crate) mod copies;
 pub mod outcome;
+mod stale_notify;
 pub(crate) mod stall_cseq;
 pub(crate) mod stall_repeat;
 mod table;
@@ -21,6 +22,7 @@ pub mod tier;
 mod trace;
 pub(crate) mod two_servers;
 pub(crate) mod unseen_rseq;
+mod writer;
 
 use b2bua::repl::SyncLevel;
 

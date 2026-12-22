@@ -8,6 +8,7 @@ use super::copies::{
     provisional_after_a_final, second_bye_at_one_cseq, RULE_EARLY_BYE, RULE_NO_200_AFTER_CANCEL,
     RULE_TAKEN_FINAL, RULE_UNACKED_NON_2XX,
 };
+use super::stale_notify::{on_a_subscription_another_node_ended, RULE_AFTER_TERMINATED};
 use super::stall_cseq::reuses_a_stall_cseq;
 use super::stall_repeat::{reason_only_cancel_repeat, RULE_RUNG_BYTE_IDENTICAL};
 use super::unseen_rseq::{from_another_node, RULES as RSEQ_RULES};
@@ -393,6 +394,20 @@ pub static TABLE: &[Row] = &[
         },
         closes_when_over: false,
         witness: None,
+    },
+    Row {
+        id: "W-stale-notify-after-terminated",
+        tier: Tier::Degraded,
+        opens: Opens::any(STALE_COPY),
+        covers: "a copy whose record is behind the wire reports the transfer it runs again on \
+                 the subscription a NOTIFY of the dead primary ended",
+        kind: Kind::Rfc {
+            rules: &[RULE_AFTER_TERMINATED],
+            once_per_dialog: false,
+            admits: Some(|i, capture, _| on_a_subscription_another_node_ended(i, capture)),
+        },
+        closes_when_over: false,
+        witness: witness("refer", SyncLevel::Applied, StalledKilled, 5, TurnPoint::Left),
     },
     Row {
         id: "W-kill-rseq",

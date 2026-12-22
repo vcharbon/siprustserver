@@ -982,6 +982,12 @@ the re-anchor deadband of each other.
     primary sent on the dialog, or at ones it already sent;
     a re-INVITE while one the dead primary sent on the dialog awaits its ACK
     (a second transfer over the first);
+  - `W-stale-notify-after-terminated`, a kill of the primary or a stall past
+    the cap then a kill, where the copy's record is behind the wire, under
+    `off`, or past the cap: the copy runs again the transfer the dead primary
+    had finished, and its NOTIFY goes on the subscription the dead primary's
+    NOTIFY had ended (RFC 6665 §4.2.2); the peer answers it 481. A NOTIFY of
+    a node that itself ended the subscription keeps the finding;
   - `W-off-stale-reask`, off only, a kill of the primary or a stall past the
     cap then a kill, in a run where a node asked a routing decision again (a
     turn mark says so): the copy's
