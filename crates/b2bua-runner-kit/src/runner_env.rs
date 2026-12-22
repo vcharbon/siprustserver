@@ -139,8 +139,8 @@ pub struct RunnerEnv {
     /// 2..=32. In-dialog INVITE and non-INVITE never read it.
     pub invite_first_response_timeout_sec: i64,
     /// `B2BUA_CALL_CONTROL_TIMEOUT_MS` — the setup budget from an initial
-    /// INVITE's receipt to its final, an off-turn consult's deadline per round
-    /// trip (default 5000; <= 0 is refused at startup — ADR-0022 X1).
+    /// INVITE's receipt to its final, whose rest a later failure consult gets
+    /// (default 5000; <= 0 is refused at startup — ADR-0022 X1).
     pub call_control_timeout_ms: i64,
     /// `B2BUA_CALL_START_BOUND_MS` — how long after its INVITE's receipt a
     /// new call's turn may start (default 4000; not above zero or not below

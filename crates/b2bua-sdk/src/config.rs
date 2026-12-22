@@ -295,9 +295,9 @@ pub struct B2buaConfig {
     /// initial INVITE's turn: the bound from the INVITE's receipt to its final,
     /// the wait for a handler permit, the decision round trips and the limiter's
     /// admits together, then the bare 503 (ADR-0022 X1,
-    /// `b2bua::setup_budget`). Off the turn: the bound on one round trip of a
-    /// consult (`DeadlineDecisionEngine`; `call_refer` has the refer timers
-    /// instead). The core owns this as ONE knob, not each adapter, so a
+    /// `b2bua::setup_budget`). Off the turn: a failure consult gets what the
+    /// call has left of it (`b2bua::consult_budget`), a release consult the
+    /// whole of it (`call_refer` has the refer timers instead). The core owns this as ONE knob, not each adapter, so a
     /// third-party adapter cannot forget it. Default **5000**. `<= 0` is NOT
     /// allowed: [`validate`](Self::validate) refuses it, and a harness config
     /// that writes it anyway gets the default

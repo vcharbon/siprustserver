@@ -50,8 +50,8 @@ round trips with their retries, the limiter's admits and the failover chain they
 
 Under the `applied` sync level the final may leave up to the sync cap after the deadline
 (ADR-0055 §3). A re-ask after a takeover (ADR-0047 D4) gets a fresh budget from its notice.
-The off-turn `/call/failure` consult keeps one deadline per round trip under its answer
-deadline (ADR-0039). Detail: [appendix X1](appendix/0022-initial-invite-final-response-guarantee.md#decision-x1-a-core-level-decision-deadline-deadlinedecisionengine).
+An off-turn `/call/failure` consult gets what the call has left of the deadline, at least
+200 ms, and all of it once the caller is answered. Detail: [appendix X1](appendix/0022-initial-invite-final-response-guarantee.md#decision-x1-a-core-level-decision-deadline-deadlinedecisionengine).
 
 ## Decision X2: one central "terminated-but-unanswered a-leg ⇒ 503" invariant
 

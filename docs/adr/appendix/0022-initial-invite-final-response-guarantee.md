@@ -54,13 +54,29 @@ trip, failing `Unavailable` at the deadline and asking nothing once the budget i
 route the budget ran out on dials nothing, wherever in the chain it was cut. A re-ask after a
 takeover gets a fresh budget because its caller's first one died with the node that spent it.
 
+Once the call is routed, the caller still waits behind her 100, so the failure consults do not
+start again from a full deadline (`b2bua_core::consult_budget`). `Call::consult_spent_ms`
+holds what the initial turn took, receipt to route applied, and what each failure chain took,
+consults and admits. A consult gets `max(deadline − spent, 200 ms)`, read again at each
+consult of a chain. The floor lets a backend that is well again reroute the call. A lost answer
+(ADR-0039) spends the whole budget. Ringing and the wait for a first response spend nothing.
+
+- **Worst case.** What is left, then six rounds of the floor and an admit. With 4.9 s spent
+  and 150 ms admits, every route refused late, the last chain ends in under 2.8 s. A
+  backend slower than the floor ends it at the first consult.
+- **After a takeover.** The record holds a duration, not an instant, so no clock is compared
+  between nodes. The time of the consult the node died with is on no record and is not charged.
+- **Once the caller is answered**, she waits behind no 100: a failure consult has the whole
+  deadline and spends nothing.
+
 The bound assumes the message leaves the receive buffer inside the budget. One that
 waits there has no transaction and drew no 100, so its caller is still retransmitting
 under Timer A and gives up by its own Timer B (§17.1.1.2).
 
 `b2bua_new_call_turn_wait_seconds` reads the time from the receipt to the turn's start,
 `b2bua_new_call_permit_hold_seconds` the time a turn holds its permits. Coverage:
-`b2bua-harness/tests/it/setup_budget.rs`,
+`b2bua-harness/tests/it/setup_budget.rs`, `b2bua-harness/tests/it/consult_budget.rs`,
+`failover-harness/tests/it/consult_budget_taken_over.rs`,
 `failover-harness/tests/it/undecided_call_settled_on_departure.rs` (the re-ask's budget).
 
 ## Decision X2: one central "terminated-but-unanswered a-leg ⇒ 503" invariant

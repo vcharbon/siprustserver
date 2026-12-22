@@ -223,6 +223,11 @@ After the routing, different bounds apply. If a callee sends nothing in 5 s, the
 decision for a different route. With no other route, the caller gets 480. A call that rings for
 150 s gets 408.
 
+The caller does not wait for a slow backend again after each failed callee. These requests use the
+time that the call did not use of its 5 s. The time in which a callee rings does not count. When no
+time is left, each request gets 200 ms. If the backend does not answer in that time, the caller gets
+503. After a callee answered the call, each request gets the full 5 s.
+
 ## When a backend fails
 
 | Backend | Bound | When it does not answer | Effect on calls |

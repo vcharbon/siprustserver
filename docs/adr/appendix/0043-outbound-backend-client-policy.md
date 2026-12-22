@@ -42,7 +42,9 @@ One attempt has its own budget, inside a total. The total is
 the caller's (the decision deadline, `call_control_timeout_ms`); every
 attempt is capped by the ceiling. A consult on a setup's turn is cut earlier when what is left of the
 setup budget is shorter (ADR-0022 X1): the time the turn waited comes off its
-last attempt.
+last attempt. A failure consult made before the caller is answered is cut at what the call
+has left, at least 200 ms: a cut attempt counts as an unanswered request in the breaker's
+window.
 
 ### 7. Retry rule
 
