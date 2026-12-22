@@ -34,8 +34,9 @@ pub(super) fn cancels_an_answered_invite(i: usize, capture: &CaptureIndex, upto:
 
 /// Whether the final at index `i` of `capture` is a non-2xx to an INVITE
 /// whose 2xx, sent to the same taker before it, another node wrote, one that
-/// had answered the INVITE at or before `opened_at`, the kill. The dead
-/// primary's 2xx may be captured just after the kill it left at.
+/// had answered the INVITE at or before `opened_at`, the kill, while its own
+/// writer sent that taker no 2xx. The dead primary's 2xx may be captured just
+/// after the kill it left at.
 pub(super) fn non_2xx_after_the_dead_owners_2xx(
     i: usize,
     capture: &CaptureIndex,
@@ -52,17 +53,17 @@ pub(super) fn non_2xx_after_the_dead_owners_2xx(
             && r.cseq == resp.cseq
             && r.call_id == resp.call_id
     };
-    capture
+    let served_at_the_kill = |writer: SocketAddr| {
+        capture.before(i).any(|(_, e, r)| e.seq <= opened_at && e.from == writer && same_invite(r))
+    };
+    let accepters: Vec<SocketAddr> = capture
         .before(i)
         .filter(|(_, e, r)| e.to == entry.to && same_invite(r))
         .filter(|(_, _, r)| r.status().is_some_and(|s| (200..300).contains(&s)))
         .filter_map(|(j, _, r)| response_writer(j, r, capture))
-        .filter(|writer| Some(*writer) != node)
-        .any(|writer| {
-            capture
-                .before(i)
-                .any(|(_, e, r)| e.seq <= opened_at && e.from == writer && same_invite(r))
-        })
+        .collect();
+    accepters.iter().all(|writer| Some(*writer) != node)
+        && accepters.into_iter().any(served_at_the_kill)
 }
 
 /// Whether the response at index `i` of `capture` is a provisional to an
