@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use common::call_end::busy_at_callee;
 use common::{forward_all, spawn_proxy};
+use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::{Harness, WaiverScope};
 use sip_message::generators::OutOfDialogMethod;
 use sip_message::header::{MaxForwards, Unsupported, Via};
@@ -291,5 +292,35 @@ async fn a_relayed_response_reaches_a_caller_behind_nat_at_her_source() {
         alice.request(OutOfDialogMethod::Options, &bob).through(proxy.addr()).send().await;
     bob.receive("OPTIONS").await.respond(200, "OK").await;
     options.expect(200).await;
+    let _ = h.finish().await;
+}
+
+/// RFC 3261 §16.3 step 5: a proxy refuses 420 only the extensions it does not
+/// support. This one admits a call on its `Resource-Priority` (RFC 4412), so a
+/// `Proxy-Require` naming that extension is forwarded and the call completes.
+#[tokio::test(start_paused = true)]
+async fn a_proxy_require_of_resource_priority_is_forwarded() {
+    let h = Harness::with_transit_delay("rfc-proxy-require-rp", 1);
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let (strategy, registry) = forward_all(bob.addr());
+    let proxy = spawn_proxy(&h, "127.0.0.1:5080", strategy, registry).await;
+
+    let mut call = alice
+        .invite(&bob)
+        .with_sdp(OFFER_SDP)
+        .with_header("Proxy-Require", "resource-priority")
+        .with_header("Resource-Priority", "esnet.0")
+        .through(proxy.addr())
+        .send()
+        .await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let mut bye = dialog.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
     let _ = h.finish().await;
 }

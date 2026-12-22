@@ -285,6 +285,7 @@ mod repeated_2xx_before_caller_ack;
 mod repeated_uri_parameter;
 mod request_across_a_lost_copy;
 mod required_100rel_withheld;
+mod required_resource_priority;
 mod required_tag_withheld;
 mod reroute_limiter_holds;
 mod reroute_realign_copy;
