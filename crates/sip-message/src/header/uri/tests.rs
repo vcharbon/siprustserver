@@ -163,7 +163,7 @@ fn user_identity_is_scheme_host_and_separator_insensitive() {
 fn user_identity_leaves_the_password_out() {
     assert_eq!(uri("sip:alice:pw@example.com").user_identity().as_deref(), Some("alice"));
     assert!(uri("sip:alice:pw@example.com").same_user_identity(&uri("sip:alice@example.com")));
-    let phone = uri("sip:+1-555-0100;npdi:42@example.com");
+    let phone = uri("sip:+1-555-0100:42@example.com");
     assert_eq!(phone.user_identity().as_deref(), Some("+15550100"));
     assert_eq!(phone.user_digits().as_deref(), Some("15550100"));
 }

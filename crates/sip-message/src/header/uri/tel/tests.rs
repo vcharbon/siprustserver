@@ -205,6 +205,13 @@ fn a_local_number_with_no_context_keeps_the_phone_mark() {
     assert_eq!(converted("tel:*55").as_deref(), Some("sip:*55@foo.com;user=phone"));
 }
 
+/// An escaped character of a number is that character (RFC 3261 §19.1.4).
+#[test]
+fn an_escaped_number_keeps_the_phone_mark() {
+    assert_eq!(converted("tel:%2A55%23").as_deref(), Some("sip:%2a55%23@foo.com;user=phone"));
+    assert_eq!(converted("tel:%66oo").as_deref(), Some("sip:%66oo@foo.com"));
+}
+
 #[test]
 fn a_uri_of_another_scheme_converts_to_nothing() {
     let at = HostPort::new("foo.com", None);
