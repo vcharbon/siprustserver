@@ -30,7 +30,8 @@ use super::resolve::Resolution;
 use super::session_gone_gate::gate as session_gone_gate;
 use super::stray_cancel::reject_stray_cancel;
 use super::unrecoverable::discharge_after_turn;
-use super::unroutable::{answer_no_call, left_for_the_reclaim};
+use super::unrestored::{judge, left_for_the_restore, Judged};
+use super::unroutable::answer_no_call;
 use super::RouterCtx;
 use crate::caps::Tripped;
 use crate::effects::HandlerResult;
@@ -89,11 +90,10 @@ pub(super) async fn process(
         };
         if res.deferred_copy {
             let arrival = (src, home);
-            match super::deferred_copy::judge(ctx, &call_ref, &req, arrival, event, &mut turn).await
-            {
-                super::deferred_copy::Judged::Parked => {}
-                super::deferred_copy::Judged::Absorbed => return false,
-                super::deferred_copy::Judged::Gone => {
+            match judge(ctx, &call_ref, &req, arrival, event, &mut turn).await {
+                Judged::Parked => {}
+                Judged::Absorbed => return false,
+                Judged::Gone => {
                     drop(_guard);
                     release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
                     return false;
@@ -176,7 +176,7 @@ pub(super) async fn process(
             return false;
         }
         let Some(call) = resident_or_materialised(ctx, &call_ref, Trigger::of(event)).await else {
-            if !left_for_the_reclaim(ctx, &call_ref, event).await {
+            if !left_for_the_restore(ctx, &call_ref, event).await {
                 answer_no_call(ctx, event, &mut turn.ids).await;
             }
             // An admit report for a vanished call (a route fold, a service's

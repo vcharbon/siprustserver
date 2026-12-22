@@ -32,7 +32,8 @@
 //! builders, `peer_metrics` per-peer failure attribution, `turn` the
 //! item offered to a call's queue, `owed` what a request whose body never
 //! ran is owed, `unroutable` the answer and accounting of an event naming no
-//! call, and `takeover_window` whether a takeover may be in progress here.
+//! call, `unrestored` the messages left to the restore of their call, and
+//! `takeover_window` whether a takeover may be in progress here.
 
 mod admit;
 #[cfg(test)]
@@ -47,7 +48,6 @@ mod cancel_in_consult;
 mod cannot_leave;
 mod commit;
 mod dead_verdict;
-mod deferred_copy;
 mod deferred_parks;
 mod departure;
 mod dialog_gate;
@@ -143,6 +143,7 @@ mod unheld_final_tests;
 mod unrecoverable;
 #[cfg(test)]
 mod unrecoverable_tests;
+mod unrestored;
 mod unroutable;
 mod wrong_home;
 

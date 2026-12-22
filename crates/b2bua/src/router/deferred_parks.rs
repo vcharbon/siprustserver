@@ -2,7 +2,7 @@
 //! their lock, as ingress sees them until their deferred arming ran. A copy of
 //! such a call's initial INVITE is the call's: it queues on the call's queue,
 //! unjudged, keeping the transaction the layer opened for it, and is judged at
-//! its turn (`super::deferred_copy`). A CANCEL of that INVITE marks its setup
+//! its turn (`super::unrestored`). A CANCEL of that INVITE marks its setup
 //! cancelled, as one of a resident call's does. A request naming no `callRef`
 //! of ours finds the call through the store's SIP index, which the bodies the
 //! reclaim reads carry.

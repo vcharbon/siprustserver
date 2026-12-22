@@ -33,7 +33,7 @@ pub(super) struct Resolution {
     pub(super) indexed: Option<KeyKind>,
     /// A copy of the caller's initial INVITE of this node's own call whose
     /// park a bulk reclaim deferred ([`InitialInvite::Deferred`]), judged at
-    /// its turn (`super::deferred_copy`).
+    /// its turn (`super::unrestored`).
     pub(super) deferred_copy: bool,
 }
 
