@@ -36,7 +36,7 @@ use tokio::time::Instant;
 const NODE: &str = "w0";
 /// One hop on the harness network.
 const TRANSIT: Duration = Duration::from_millis(100);
-/// How far either side of its due instant a final is read.
+/// How far either side of its due instant the worker's final is read.
 const MARGIN: Duration = Duration::from_millis(50);
 /// The setup budget at its default.
 const BUDGET: Duration = Duration::from_millis(5_000);
@@ -240,7 +240,7 @@ async fn the_503_of_a_hung_backend_leaves_at_the_budget_from_the_arrival() {
     let held = Held::new("arrival-hung-backend", Duration::from_secs(60)).await;
     let (mut call, arrival) = held.invite_queued(Class::Normal, QUEUED).await;
     call.expect(100).await;
-    tokio::time::sleep_until(arrival + BUDGET + TRANSIT - MARGIN).await;
+    tokio::time::sleep_until(arrival + BUDGET - MARGIN).await;
     assert_eq!(held.responses(), ["SIP/2.0 100 Trying"], "no final before the budget");
     held.s.h.advance(MARGIN * 2).await;
     let responses = held.responses();
