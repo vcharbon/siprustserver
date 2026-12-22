@@ -19,12 +19,23 @@ pub enum MessageDirection {
     Authored,
 }
 
+/// One header line an entry keeps of its message. `truncated` says that a
+/// bound on what an entry keeps left out the end of `value`, or later lines of
+/// the same name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryHeader {
+    /// The header's canonical name.
+    pub name: String,
+    pub value: String,
+    pub truncated: bool,
+}
+
 /// One message of a leg's history. `seq` is per call and monotonic across
 /// legs, so the rings of two legs interleave by it; `at_ms` is the clock of
 /// the turn that handled the message and `turn` its number, which tells apart
-/// two turns sharing a millisecond. `headers` holds every value, in wire
-/// order, of each configured header name, in the order the names are
-/// configured — `(canonical name, value)` pairs, one per header line.
+/// two turns sharing a millisecond. `headers` holds the lines, in wire order,
+/// of each configured header name, in the order the names are configured,
+/// within the configured bounds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageEntry {
     pub seq: u32,
@@ -46,7 +57,7 @@ pub struct MessageEntry {
     /// late message of an earlier leg — its 487 arriving after a failover
     /// folded — is stamped with the failover's ordinal.
     pub decision_ordinal: u32,
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<EntryHeader>,
     /// The turn that handled the message (`Call::message_turn` at the
     /// append): the message handled, what the transaction layer answered it
     /// with on its own and what the turn sent share one number. Turns count

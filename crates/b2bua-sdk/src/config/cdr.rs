@@ -1,5 +1,7 @@
 //! The call record's raw context: what a call keeps of its own SIP traffic.
 
+pub use sip_message::capture::CaptureLimits;
+
 /// What the call keeps of its own SIP traffic for the record it writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CdrConfig {
@@ -17,4 +19,8 @@ pub struct CdrConfig {
     /// way; `None` = `captured_headers`. Overridable via
     /// `B2BUA_CDR_FINAL_RESPONSE_HEADERS` (comma-separated).
     pub final_response_headers: Option<Vec<String>>,
+    /// The most bytes of header text one ring entry keeps, a value and all of
+    /// them together; what is cut is marked. Overridable via
+    /// `B2BUA_CDR_HEADER_VALUE_BYTES` and `B2BUA_CDR_HEADER_ENTRY_BYTES`.
+    pub capture_limits: CaptureLimits,
 }

@@ -9,6 +9,7 @@ use std::fmt::Debug;
 
 use super::typed_read::{own_reading, values, ReadLines};
 use super::{break_rule, echo, readable};
+use sip_message::capture::captured_headers;
 use sip_message::generators::cancel::generate_cancel;
 use sip_message::generators::generate_invalid_request;
 use sip_message::generators::response::{generate_response, retag_response, GenerateResponseOpts};
@@ -413,7 +414,7 @@ fn helpers(msg: &SipMessage, d: &mut Digest) {
         d.note("name", &HeaderName::from(name.as_str()));
     }
     let wanted = [HeaderName::Via, HeaderName::Contact, HeaderName::from("X-Trace-Sample")];
-    d.note("captured", &sip_message::capture::captured_headers(msg.headers(), &wanted));
+    d.note("captured", &captured_headers(msg.headers(), &wanted, Default::default()));
 }
 
 fn body(msg: &SipMessage, d: &mut Digest) {

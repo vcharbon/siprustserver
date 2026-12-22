@@ -14,8 +14,9 @@
 //! `sip-message` here, once; nothing downstream re-reads a datagram.
 
 use call::helpers::{find_leg, find_relay, record_message};
-use call::{Call, Dialog, DialogId, MessageDirection, MessageEntry, Obligation};
-use sip_message::{HeaderName, Method, SipMessage, SipRequest, SipResponse};
+use call::{Call, Dialog, DialogId, EntryHeader, MessageDirection, MessageEntry, Obligation};
+use sip_message::capture::{captured_headers, CaptureLimits};
+use sip_message::{HeaderName, Method, SipHeader, SipMessage, SipRequest, SipResponse};
 
 use crate::config::B2buaConfig;
 use crate::effects::{OutboundBody, OutboundSipEffect, Provenance};
@@ -44,6 +45,7 @@ pub struct Ring {
     names: Vec<HeaderName>,
     /// The names an INVITE final response's entry captures.
     final_names: Vec<HeaderName>,
+    limits: CaptureLimits,
 }
 
 impl Ring {
@@ -61,6 +63,7 @@ impl Ring {
             final_names: resolve(
                 cdr.final_response_headers.as_deref().unwrap_or(&cdr.captured_headers),
             ),
+            limits: cdr.capture_limits,
         })
     }
 
@@ -134,7 +137,7 @@ impl Ring {
                     to_tag: cancel_tag,
                     from_tag: (!from_tag.is_empty()).then(|| from_tag.clone()),
                     decision_ordinal: 0,
-                    headers: sip_message::capture::captured_headers(headers, &self.names),
+                    headers: self.kept(headers, &self.names),
                     turn: 0,
                 };
                 let cancel_ok = MessageEntry {
@@ -228,6 +231,15 @@ impl Ring {
         call
     }
 
+    /// What an entry keeps of its message's header lines `headers`: those
+    /// named in `names`, within the configured bounds.
+    fn kept(&self, headers: &[SipHeader], names: &[HeaderName]) -> Vec<EntryHeader> {
+        captured_headers(headers, names, self.limits)
+            .into_iter()
+            .map(|h| EntryHeader { name: h.name, value: h.value, truncated: h.truncated })
+            .collect()
+    }
+
     /// A received request's entry; `seq` is assigned at the append.
     fn request_entry(&self, req: &SipRequest, now_ms: i64) -> MessageEntry {
         MessageEntry {
@@ -240,7 +252,7 @@ impl Ring {
             to_tag: req.to().tag().map(str::to_string),
             from_tag: req.from().tag().map(str::to_string),
             decision_ordinal: 0,
-            headers: req.captured_headers(&self.names),
+            headers: self.kept(req.headers(), &self.names),
             turn: 0,
         }
     }
@@ -264,7 +276,7 @@ impl Ring {
             to_tag: resp.to().tag().map(str::to_string),
             from_tag: resp.from().tag().map(str::to_string),
             decision_ordinal: 0,
-            headers: resp.captured_headers(names),
+            headers: self.kept(resp.headers(), names),
             turn: 0,
         }
     }

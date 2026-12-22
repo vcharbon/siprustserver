@@ -10,7 +10,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use b2bua::cdr::BufferedCdrWriter;
-use b2bua::config::{B2buaConfig, CapacityConfig, CdrConfig};
+use b2bua::config::{B2buaConfig, CapacityConfig, CaptureLimits, CdrConfig};
 use sip_message::{Exemptions, SipParserLimits};
 
 use crate::{
@@ -185,9 +185,12 @@ pub struct RunnerEnv {
     pub trace_header: bool,
     /// The call record's message ring: `B2BUA_CDR_MESSAGE_RING` (the
     /// per-leg cap, default 0 = off), `B2BUA_CDR_CAPTURED_HEADERS` (the
-    /// names every entry captures, default none) and
+    /// names every entry captures, default none),
     /// `B2BUA_CDR_FINAL_RESPONSE_HEADERS` (the names an INVITE final's
-    /// entry captures instead, default the captured ones); blank = unset.
+    /// entry captures instead, default the captured ones),
+    /// `B2BUA_CDR_HEADER_VALUE_BYTES` and `B2BUA_CDR_HEADER_ENTRY_BYTES` (the
+    /// most bytes an entry keeps of one value and of all its lines, default
+    /// [`CaptureLimits::default`]); blank = unset.
     pub cdr: CdrConfig,
     /// `LIMITER_URL` as the limiter's `host:port` (boot refuses a malformed
     /// value); empty when unset → `NoopLimiter` (fail-open).
@@ -300,19 +303,25 @@ pub(crate) fn cdr_queue_from_lookup(
 }
 
 /// `B2BUA_CDR_MESSAGE_RING` (default `0`, off), `B2BUA_CDR_CAPTURED_HEADERS`
-/// (comma-separated, default none) and `B2BUA_CDR_FINAL_RESPONSE_HEADERS`
-/// (comma-separated, default the captured ones) as `lookup` states them; a
-/// blank value, or a list naming no header, is unset. An unparsable cap is
-/// the error.
+/// (comma-separated, default none), `B2BUA_CDR_FINAL_RESPONSE_HEADERS`
+/// (comma-separated, default the captured ones), `B2BUA_CDR_HEADER_VALUE_BYTES`
+/// and `B2BUA_CDR_HEADER_ENTRY_BYTES` (default [`CaptureLimits::default`]) as
+/// `lookup` states them; a blank value, or a list naming no header, is unset.
+/// An unparsable count is the error, naming its variable.
 pub(crate) fn cdr_ring_from_lookup(
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<CdrConfig, String> {
-    let message_ring = stated(lookup("B2BUA_CDR_MESSAGE_RING"))
-        .map(|v| v.parse().map_err(|e| format!("B2BUA_CDR_MESSAGE_RING={v:?}: {e}")))
-        .transpose()?
-        .unwrap_or(0);
+    let count = |key: &str, unset: usize| -> Result<usize, String> {
+        stated(lookup(key))
+            .map_or(Ok(unset), |v| v.parse().map_err(|e| format!("{key}={v:?}: {e}")))
+    };
+    let limits = CaptureLimits::default();
     Ok(CdrConfig {
-        message_ring,
+        message_ring: count("B2BUA_CDR_MESSAGE_RING", 0)?,
+        capture_limits: CaptureLimits {
+            value_bytes: count("B2BUA_CDR_HEADER_VALUE_BYTES", limits.value_bytes)?,
+            entry_bytes: count("B2BUA_CDR_HEADER_ENTRY_BYTES", limits.entry_bytes)?,
+        },
         captured_headers: stated_list(lookup("B2BUA_CDR_CAPTURED_HEADERS")).unwrap_or_default(),
         final_response_headers: stated_list(lookup("B2BUA_CDR_FINAL_RESPONSE_HEADERS")),
     })

@@ -13,11 +13,8 @@ fn split_lists() -> CdrConfig {
         message_ring: 32,
         captured_headers: vec!["Allow".into()],
         final_response_headers: Some(vec!["User-Agent".into()]),
+        ..Default::default()
     }
-}
-
-fn pair(name: &str, value: &str) -> (String, String) {
-    (name.to_string(), value.to_string())
 }
 
 /// The b-leg's received INVITE response with `code`.
@@ -57,8 +54,8 @@ async fn an_answer_captures_the_final_list_and_its_provisional_the_common_one() 
     bye.expect(200).await;
 
     let done = sut.assert_reaped().await;
-    assert_eq!(b_response(&done, 180).headers, vec![pair("Allow", "INVITE, ACK, BYE, CANCEL")]);
-    assert_eq!(b_response(&done, 200).headers, vec![pair("User-Agent", AGENT)]);
+    assert_eq!(b_response(&done, 180).headers, vec![whole("Allow", "INVITE, ACK, BYE, CANCEL")]);
+    assert_eq!(b_response(&done, 200).headers, vec![whole("User-Agent", AGENT)]);
     let bye_answer = b_leg(&done)
         .messages
         .entries
@@ -89,7 +86,7 @@ async fn a_rejection_captures_the_final_list() {
     call.expect(486).await;
 
     let done = sut.assert_reaped().await;
-    assert_eq!(b_response(&done, 486).headers, vec![pair("User-Agent", AGENT)]);
+    assert_eq!(b_response(&done, 486).headers, vec![whole("User-Agent", AGENT)]);
 
     let _report = h.finish().await;
 }
@@ -122,14 +119,14 @@ async fn the_487_a_cancel_draws_captures_the_final_list_and_the_cancels_200_the_
     h.advance(Duration::from_secs(1)).await;
 
     let done = sut.assert_reaped().await;
-    assert_eq!(b_response(&done, 487).headers, vec![pair("User-Agent", AGENT)]);
+    assert_eq!(b_response(&done, 487).headers, vec![whole("User-Agent", AGENT)]);
     let cancel_ok = b_leg(&done)
         .messages
         .entries
         .iter()
         .find(|e| e.method == "CANCEL" && e.code == Some(200))
         .expect("bob's 200 to the CANCEL");
-    assert_eq!(cancel_ok.headers, vec![pair("Allow", "INVITE, ACK, BYE, CANCEL")]);
+    assert_eq!(cancel_ok.headers, vec![whole("Allow", "INVITE, ACK, BYE, CANCEL")]);
 
     let _report = h.finish().await;
 }

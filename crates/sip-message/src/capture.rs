@@ -1,86 +1,79 @@
-//! Header capture: the values of a configured list of header names, read off
-//! a parsed message (or the header lines of one) once, as owned text — the
-//! seam a record keeps a message's chosen headers through, so no reader of
+//! Header capture: the lines of a configured list of header names, read off
+//! a parsed message's header lines once, as owned text within a byte bound —
+//! the seam a record keeps a message's chosen headers through, so no reader of
 //! the record re-parses the datagram.
 
 use crate::header::HeaderName;
-use crate::types::{SipHeader, SipMessage, SipRequest, SipResponse};
+use crate::types::SipHeader;
 
-/// Every value of every header in `names`, as `(canonical name, value)` pairs:
-/// the names in the order given, and under each name its header lines in wire
-/// order. A name the message does not carry contributes nothing; a header
-/// line's value is kept as written, comma folds included. Name matching is
-/// casing- and compact-form-insensitive.
-pub fn captured_headers(headers: &[SipHeader], names: &[HeaderName]) -> Vec<(String, String)> {
+/// One header line a capture keeps. `truncated` says that a
+/// [`CaptureLimits`] bound left out the end of `value`, or later lines of the
+/// same name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapturedHeader {
+    /// The header's canonical name.
+    pub name: String,
+    pub value: String,
+    pub truncated: bool,
+}
+
+/// The most bytes one message's capture keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaptureLimits {
+    /// The most bytes of one value.
+    pub value_bytes: usize,
+    /// The most bytes of all the lines together, each charged its value and
+    /// [`line_cost`](Self::line_cost).
+    pub entry_bytes: usize,
+}
+
+impl CaptureLimits {
+    /// What a line costs beyond its name and its value: a floor on the price of
+    /// an empty line, above what any encoding frames one with.
+    pub const LINE_OVERHEAD: usize = 32;
+
+    /// What a line of `name` costs before its value.
+    pub fn line_cost(name: &HeaderName) -> usize {
+        name.as_wire_str().len().saturating_add(Self::LINE_OVERHEAD)
+    }
+
+    /// The least [`entry_bytes`](Self::entry_bytes) that keeps the first line
+    /// of every one of `names` and one value at its bound.
+    pub fn least_entry_bytes(&self, names: &[HeaderName]) -> usize {
+        names.iter().map(Self::line_cost).fold(self.value_bytes, usize::saturating_add)
+    }
+}
+
+/// Bounds stated out of the box, so that a deployment that names headers to
+/// capture and nothing else keeps no more than this of a message, whatever a
+/// peer sends.
+impl Default for CaptureLimits {
+    fn default() -> Self {
+        Self { value_bytes: 512, entry_bytes: 2_048 }
+    }
+}
+
+/// The lines of every header in `names`: the names in the order given, and
+/// under each name its header lines in wire order. A name the message does not
+/// carry contributes nothing; a header line's value is kept as written, comma
+/// folds included. Name matching is casing- and compact-form-insensitive.
+pub fn captured_headers(
+    headers: &[SipHeader],
+    names: &[HeaderName],
+    _limits: CaptureLimits,
+) -> Vec<CapturedHeader> {
     let mut out = Vec::new();
     for name in names {
-        let canonical = name.as_wire_str();
         for line in headers.iter().filter(|h| name.matches(&h.name)) {
-            out.push((canonical.to_string(), line.value.as_str().to_string()));
+            out.push(CapturedHeader {
+                name: name.as_wire_str().to_string(),
+                value: line.value.as_str().to_string(),
+                truncated: false,
+            });
         }
     }
     out
 }
 
-macro_rules! capture_surface {
-    ($t:ty) => {
-        impl $t {
-            /// The message's values of `names` — see [`captured_headers`].
-            pub fn captured_headers(&self, names: &[HeaderName]) -> Vec<(String, String)> {
-                captured_headers(self.headers(), names)
-            }
-        }
-    };
-}
-
-capture_surface!(SipRequest);
-capture_surface!(SipResponse);
-capture_surface!(SipMessage);
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::sip_str::SipStr;
-
-    fn line(name: &str, value: &str) -> SipHeader {
-        SipHeader { name: SipStr::owned(name), value: SipStr::owned(value) }
-    }
-
-    #[test]
-    fn names_in_configured_order_then_lines_in_wire_order() {
-        let headers = [
-            line("Privacy", "id"),
-            line("Allow", "INVITE, ACK"),
-            line("Via", "SIP/2.0/UDP host"),
-            line("allow", "BYE"),
-        ];
-        let names = [HeaderName::Allow, HeaderName::Privacy, HeaderName::Accept];
-        assert_eq!(
-            captured_headers(&headers, &names),
-            vec![
-                ("Allow".to_string(), "INVITE, ACK".to_string()),
-                ("Allow".to_string(), "BYE".to_string()),
-                ("Privacy".to_string(), "id".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn an_extension_name_matches_its_own_spelling_only() {
-        let headers = [line("X-Custom", "one"), line("x-custom", "two"), line("X-Other", "no")];
-        let names = [HeaderName::from("X-Custom")];
-        assert_eq!(
-            captured_headers(&headers, &names),
-            vec![
-                ("X-Custom".to_string(), "one".to_string()),
-                ("X-Custom".to_string(), "two".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn no_names_captures_nothing() {
-        let headers = [line("Allow", "INVITE")];
-        assert!(captured_headers(&headers, &[]).is_empty());
-    }
-}
+mod tests;

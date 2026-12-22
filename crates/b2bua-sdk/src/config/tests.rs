@@ -36,6 +36,30 @@ fn an_own_advertisement_naming_what_the_stack_does_not_serve_is_refused() {
     assert!(e.contains("minted_final_advertisement names PUBLISH"), "{e}");
 }
 
+/// A bound on an entry's header text that cannot hold a line of every captured
+/// name and one whole value, in either list, or a value bound of nothing, is
+/// refused naming its variable; with the ring off nothing is captured and
+/// nothing refused.
+#[test]
+fn a_capture_bound_no_entry_can_keep_its_names_in_is_refused() {
+    let checked = |message_ring, value_bytes, entry_bytes| {
+        let cdr = CdrConfig {
+            message_ring,
+            captured_headers: vec!["Allow".into()],
+            final_response_headers: Some(vec!["Allow".into(), "Privacy".into()]),
+            capture_limits: CaptureLimits { value_bytes, entry_bytes },
+        };
+        B2buaConfig { cdr, ..Default::default() }.validate()
+    };
+    let least = (5 + 32) + (7 + 32) + 100;
+    assert_eq!(checked(4, 100, least), Ok(()));
+    let e = checked(4, 100, least - 1).expect_err("one byte short");
+    assert!(e.contains("B2BUA_CDR_HEADER_ENTRY_BYTES"), "{e}");
+    let e = checked(4, 0, least).expect_err("no value kept");
+    assert!(e.contains("B2BUA_CDR_HEADER_VALUE_BYTES"), "{e}");
+    assert_eq!(checked(0, 0, 0), Ok(()));
+}
+
 /// An owned origin's username is one or more visible ASCII characters, no
 /// space (RFC 4566 §5.2): `-` and a token pass; an empty one, one with a
 /// space and one with a control character are refused.

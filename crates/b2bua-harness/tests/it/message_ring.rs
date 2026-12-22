@@ -21,12 +21,13 @@ use b2bua::decision::{
     CallDecisionEngine, CallTreatment, NewCallResponse, RejectDecision, ScriptedDecisionEngine,
 };
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
-use call::{Call, CallBodyCodec, MessageDirection, MessageEntry, MsgpackCodec};
+use call::{Call, CallBodyCodec, EntryHeader, MessageDirection, MessageEntry, MsgpackCodec};
 use scenario_harness::{Agent, Harness, WaiverScope};
 use sip_message::generators::InDialogMethod;
 
 mod cancel;
 mod cap;
+mod capture_bound;
 mod final_response;
 mod tags;
 
@@ -105,7 +106,12 @@ impl Sut {
 
 fn ring_on() -> CdrConfig {
     let captured_headers = vec!["Allow".into(), "Accept".into(), "Privacy".into()];
-    CdrConfig { message_ring: 32, captured_headers, final_response_headers: None }
+    CdrConfig { message_ring: 32, captured_headers, ..Default::default() }
+}
+
+/// A header line an entry keeps whole.
+fn whole(name: &str, value: &str) -> EntryHeader {
+    EntryHeader { name: name.to_string(), value: value.to_string(), truncated: false }
 }
 
 /// `(direction, method, cseq, code)` of every entry, the shape the
@@ -203,16 +209,10 @@ async fn a_basic_call_records_every_distinct_message_on_both_legs() {
     // The captured values: every configured name, in its order, the lines in
     // wire order; a message carrying none of them captures nothing.
     let a_invite = &live.a_leg.messages.entries[0];
-    assert_eq!(
-        a_invite.headers,
-        vec![
-            ("Allow".to_string(), "INVITE, ACK, BYE".to_string()),
-            ("Privacy".to_string(), "id".to_string()),
-        ]
-    );
+    assert_eq!(a_invite.headers, vec![whole("Allow", "INVITE, ACK, BYE"), whole("Privacy", "id"),]);
     assert_eq!(
         b_leg(&live).messages.entries[2].headers,
-        vec![("Allow".to_string(), "INVITE, ACK, BYE, CANCEL".to_string())]
+        vec![whole("Allow", "INVITE, ACK, BYE, CANCEL")]
     );
     assert!(live.a_leg.messages.entries[4].headers.is_empty(), "the ACK carries none");
     // The To-tags: none on the INVITE and its 100, the dialog's from the 180.

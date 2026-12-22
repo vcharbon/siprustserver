@@ -45,6 +45,11 @@ fn arb_message_direction() -> impl Strategy<Value = MessageDirection> {
     ]
 }
 
+fn arb_entry_header() -> impl Strategy<Value = EntryHeader> {
+    ("(Allow|Accept|Privacy)", "[a-zA-Z0-9, ]{0,24}", any::<bool>())
+        .prop_map(|(name, value, truncated)| EntryHeader { name, value, truncated })
+}
+
 fn arb_message_entry() -> impl Strategy<Value = MessageEntry> {
     (
         any::<u32>(),
@@ -56,7 +61,7 @@ fn arb_message_entry() -> impl Strategy<Value = MessageEntry> {
         proptest::option::of(arb_tag()),
         proptest::option::of(arb_tag()),
         any::<u32>(),
-        proptest::collection::vec(("(Allow|Accept|Privacy)", "[a-zA-Z0-9, ]{0,24}"), 0..3),
+        proptest::collection::vec(arb_entry_header(), 0..3),
         any::<u32>(),
     )
         .prop_map(

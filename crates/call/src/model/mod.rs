@@ -106,7 +106,7 @@ pub use limiter::{
     AdmitOutcome, AdmitReport, CallLimiterState, ConsultAdmits, LimiterEntry, LimiterHeld,
     RefreshApplied, Replacement, CHANGE_EPOCH,
 };
-pub use message_ring::{MessageDirection, MessageEntry, MessageRing};
+pub use message_ring::{EntryHeader, MessageDirection, MessageEntry, MessageRing};
 pub use obligation::{Obligation, ObligationKind};
 pub use off_turn::OffTurnRequest;
 pub use outbound_invite::OutboundInvite;

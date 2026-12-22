@@ -20,7 +20,7 @@ mod retry_after;
 mod validate;
 pub use call_caps::{AgeCap, CallCaps, Cap, CapKind};
 pub use capacity::{CapacityConfig, Ceilings};
-pub use cdr::CdrConfig;
+pub use cdr::{CaptureLimits, CdrConfig};
 pub use event_queue_gate::{EventQueueGateConfig, GateBound, GateViolation, EVENT_QUEUE_CAPACITY};
 pub use front::Front;
 pub use generation_values::GenerationValues;
