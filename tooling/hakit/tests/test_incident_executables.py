@@ -216,7 +216,7 @@ def guard_started(at: str, withdrawn: str) -> Rule:
 
 
 def test_kill_proxy_fails_while_the_node_stays_announced(tmp_path: Path) -> None:
-    sb = Sandbox(tmp_path, "kill_proxy", guard_window_s="1", withdraw_timeout_s="2", dead_ms="1000")
+    sb = Sandbox(tmp_path, "kill_proxy", guard_window_s="1", withdraw_timeout_s="2", dead_ms="1000", bfd_detect_ms="900")
     sb.rules(ONE_PROXY, *PLANES, *BOTH, *crash_rules("p-1", "e2", [("proxy", "c1")]),
              guard_started("2020-01-01T00:00:00.000000Z", "false"))
     failed(sb.run("inject"), "its route guard did not restart onto a fit proxy within 1900 ms")
