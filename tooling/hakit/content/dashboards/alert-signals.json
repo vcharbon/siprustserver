@@ -2031,6 +2031,11 @@
           "legendFormat": "sip_proxy_task_restarts_total {{pod}} {{task}}"
         },
         {
+          "expr": "sum by (pod, task) (increase(limiter_task_restarts_total[$__rate_interval]))",
+          "refId": "J",
+          "legendFormat": "limiter_task_restarts_total {{pod}} {{task}}"
+        },
+        {
           "expr": "sum by (pod) (increase(b2bua_store_reconciled_missing_index_total[$__rate_interval]))",
           "refId": "D",
           "legendFormat": "b2bua_store_reconciled_missing_index_total {{pod}}"

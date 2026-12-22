@@ -89,6 +89,12 @@ groups:
           or (sip_proxy_task_restarts_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: sip_proxy_task_restarts_total }
         annotations: *task
+      - alert: SiprustTaskRestarted
+        expr: >-
+          increase(limiter_task_restarts_total[10m]) > 0
+          or (limiter_task_restarts_total > 0 and on (instance) time() - process_start_time_seconds < 600)
+        labels: { severity: warning, family: limiter_task_restarts_total }
+        annotations: *task
 
       # ── Locks a panic poisoned (ADR-0051 §7) ──────────────────────────────
       - alert: SiprustPoisonedLock
