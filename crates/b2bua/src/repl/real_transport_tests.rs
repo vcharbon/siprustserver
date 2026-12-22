@@ -340,12 +340,8 @@ async fn bidirectional_supervisor_replication_over_real_tcp() {
 
     // Each node's supervisor pulls the OTHER (mutual backup). Membership lists
     // both peers; the supervisor skips self.
-    let members = || {
-        Arc::new(SimulatedMembership::with_clock(
-            vec![Peer::new("w0", "w0"), Peer::new("w1", "w1")],
-            clock.clone(),
-        ))
-    };
+    let members =
+        || Arc::new(SimulatedMembership::new(vec![Peer::new("w0", "w0"), Peer::new("w1", "w1")]));
     let sup0 = ReplicationSupervisor::with_config(
         "w0",
         Arc::new(net.clone()),

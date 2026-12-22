@@ -38,10 +38,8 @@ pub(super) async fn spawn_reclaimer_core(
         [(peer_ordinal.to_string(), peer_addr)].into_iter().collect();
     let addr_resolver: crate::repl::AddrResolver =
         Arc::new(FnPeerResolver(move |p: &Peer| *addr_map.get(&p.ordinal).expect("peer addr")));
-    let membership: Arc<dyn Membership> = Arc::new(SimulatedMembership::with_clock(
-        vec![Peer::new(peer_ordinal, peer_ordinal)],
-        clock.clone(),
-    ));
+    let membership: Arc<dyn Membership> =
+        Arc::new(SimulatedMembership::new(vec![Peer::new(peer_ordinal, peer_ordinal)]));
     let setup = ReplicationSetup {
         network: Arc::new(repl_net.clone()),
         membership,

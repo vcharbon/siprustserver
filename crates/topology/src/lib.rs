@@ -32,8 +32,8 @@
 //! deterministic, stable order regardless of insertion sequence.
 //!
 //! ADR-0002 acyclicity: this is a leaf crate (it depends only on tokio /
-//! arc-swap / thiserror / the leaf `sip-clock`). proxy → topology and
-//! b2bua → topology; never the reverse.
+//! arc-swap / thiserror). proxy → topology and b2bua → topology; never the
+//! reverse.
 
 // The panic set at deny outside test code (ADR-0051 §3).
 #![cfg_attr(

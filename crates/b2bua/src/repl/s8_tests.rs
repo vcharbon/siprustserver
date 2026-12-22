@@ -57,7 +57,7 @@ async fn takeover_then_reclaim_keeps_backup_mutation() {
     let b = Node::spawn("B", addr(2), 1, &net, &clock).await;
     let b_sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_config());
-    b_sup.start(one_peer("A", &clock));
+    b_sup.start(one_peer("A"));
     tick(50).await;
 
     let c = cref("A", "1");
@@ -128,7 +128,7 @@ async fn takeover_then_reclaim_keeps_backup_mutation() {
     let a2_store = ReplicatingCallStore::new(2, clock.clone());
     let a2_sup =
         supervisor_for("A", &a2_store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a2_sup.start(one_peer("B", &clock));
+    a2_sup.start(one_peer("B"));
     tick(300).await;
 
     // THE HEADLINE ASSERTION: A's pri:A holds B's call_gen=2 body, NOT the stale
@@ -164,7 +164,7 @@ async fn reverse_pb_high_b_wins_low_and_equal_noop() {
     // A pulls B so A APPLIES B's reverse-flushes (partition=Pri for A's own ref).
     let a_sup =
         supervisor_for("A", &a.store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a_sup.start(one_peer("B", &clock));
+    a_sup.start(one_peer("B"));
     tick(50).await;
 
     let c = cref("A", "1");
@@ -222,7 +222,7 @@ async fn reverse_while_primary_unreachable_reclaimed_on_reconnect() {
     let b = Node::spawn("B", addr(22), 1, &net, &clock).await;
     let b_sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_config());
-    b_sup.start(one_peer("A", &clock));
+    b_sup.start(one_peer("A"));
     tick(50).await;
 
     let c = cref("A", "1");
@@ -255,7 +255,7 @@ async fn reverse_while_primary_unreachable_reclaimed_on_reconnect() {
     let a2_store = ReplicatingCallStore::new(2, clock.clone());
     let a2_sup =
         supervisor_for("A", &a2_store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a2_sup.start(one_peer("B", &clock));
+    a2_sup.start(one_peer("B"));
     tick(300).await;
     assert_eq!(
         a2_store.get_call(PRI, "A", &c).await.unwrap().as_deref(),
@@ -297,10 +297,10 @@ async fn bidirectional_coexistence_converges_independently() {
     // B pulls A (so B holds bak:A); A pulls B (so A holds bak:B). Both streams.
     let b_sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_config());
-    b_sup.start(one_peer("A", &clock));
+    b_sup.start(one_peer("A"));
     let a_sup =
         supervisor_for("A", &a.store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a_sup.start(one_peer("B", &clock));
+    a_sup.start(one_peer("B"));
     tick(100).await;
 
     let call_x = cref("A", "X"); // A's call → forward to B.
@@ -374,7 +374,7 @@ async fn convergence_after_takeover_and_reboot_highest_gen() {
     let b = Node::spawn("B", addr(42), 1, &net, &clock).await;
     let b_sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_config());
-    b_sup.start(one_peer("A", &clock));
+    b_sup.start(one_peer("A"));
     tick(50).await;
 
     let c = cref("A", "1");
@@ -397,7 +397,7 @@ async fn convergence_after_takeover_and_reboot_highest_gen() {
     let a2_store = ReplicatingCallStore::new(2, clock.clone());
     let a2_sup =
         supervisor_for("A", &a2_store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a2_sup.start(one_peer("B", &clock));
+    a2_sup.start(one_peer("B"));
     tick(400).await;
 
     // Convergence invariant: both nodes agree on the body at the highest gen (3).

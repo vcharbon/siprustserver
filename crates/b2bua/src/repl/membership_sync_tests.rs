@@ -32,7 +32,7 @@ async fn an_unsynced_membership_holds_readiness_only_until_the_bootstrap_hard_ti
 
     let store = ReplicatingCallStore::new(6, clock.clone());
     let sup = supervisor_for("A", &store, &net, &clock, vec![("B".into(), b)], fast_config());
-    let membership = Arc::new(SimulatedMembership::unsynced(clock.clone()));
+    let membership = Arc::new(SimulatedMembership::unsynced());
     sup.start(membership.clone() as Arc<dyn Membership>);
     let readiness = Readiness::new(Arc::new(sup.clone()));
 

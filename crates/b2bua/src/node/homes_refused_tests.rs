@@ -53,7 +53,7 @@ async fn endpoints(addrs: &[([u8; 4], u16)]) -> Vec<Box<dyn UdpEndpoint>> {
 async fn replication(clock: &Clock) -> ReplicationSetup {
     let store = Arc::new(ReplicatingCallStore::new(1, clock.clone()));
     let membership: Arc<dyn Membership> =
-        Arc::new(SimulatedMembership::with_clock(vec![Peer::new("w0", "w0")], clock.clone()));
+        Arc::new(SimulatedMembership::new(vec![Peer::new("w0", "w0")]));
     let addr_resolver: AddrResolver =
         Arc::new(FnPeerResolver(|_: &Peer| SocketAddr::from(([127, 0, 0, 2], 1))));
     let network = SimulatedReplicationNetwork::with_delay(1);

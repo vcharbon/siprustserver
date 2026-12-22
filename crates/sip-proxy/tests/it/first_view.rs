@@ -261,7 +261,7 @@ async fn the_first_round_leaves_with_the_first_listing() {
     let (worker_ep, _) = h.bind_peer("b2b-1", WORKER).await;
     let worker = Arc::new(Responder { answers: true, seen: Mutex::new(Vec::new()) });
     spawn_responder(worker_ep, worker.clone());
-    let membership = SimulatedMembership::unsynced(Clock::test_at(0));
+    let membership = SimulatedMembership::unsynced();
     let registry = Arc::new(ComposedWorkerRegistry::spawn(
         Arc::new(membership.clone()),
         5071,

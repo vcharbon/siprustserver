@@ -121,8 +121,7 @@ impl HaNode {
             resolve,
             wiring.config,
         );
-        let membership =
-            Arc::new(SimulatedMembership::with_clock(wiring.peers.clone(), clock.clone()));
+        let membership = Arc::new(SimulatedMembership::new(wiring.peers.clone()));
         supervisor.start(membership.clone() as Arc<dyn Membership>);
 
         (store, supervisor, membership, server_task)

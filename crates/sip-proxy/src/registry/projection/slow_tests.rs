@@ -5,10 +5,7 @@ use super::*;
 use topology::SimulatedMembership;
 
 fn ws(initial: &[(&str, &str)]) -> (WorkerSet, SimulatedMembership) {
-    let sim = SimulatedMembership::with_clock(
-        initial.iter().map(|(o, h)| Peer::new(*o, *h)).collect(),
-        Clock::test_at(0),
-    );
+    let sim = SimulatedMembership::new(initial.iter().map(|(o, h)| Peer::new(*o, *h)).collect());
     let set = WorkerSet::new(Arc::new(sim.clone()), 5060, Clock::test_at(0));
     (set, sim)
 }

@@ -902,7 +902,7 @@ impl FailoverHarness {
             core: None,
             store: Arc::new(ReplicatingCallStore::new(gen, node_clock.clone())),
             // Placeholder; replaced by the real handle setup() builds, just below.
-            membership: Arc::new(SimulatedMembership::with_clock(vec![], node_clock.clone())),
+            membership: Arc::new(SimulatedMembership::new(vec![])),
             harness: self.harness.clone(),
             decision: self.callouts.wrap(spec.decision.clone(), ordinal),
             limiter: spec.limiter.clone(),

@@ -128,8 +128,7 @@ mod tests {
     /// survives it.
     #[tokio::test]
     async fn composes_membership_and_health_end_to_end() {
-        let sim =
-            SimulatedMembership::with_clock(vec![Peer::new("w0", "10.0.0.1")], Clock::test_at(0));
+        let sim = SimulatedMembership::new(vec![Peer::new("w0", "10.0.0.1")]);
         let reg = ComposedWorkerRegistry::spawn(Arc::new(sim.clone()), 5060, Clock::test_at(0));
         let control = reg.control();
 
@@ -177,10 +176,7 @@ mod tests {
     async fn a_follower_that_panics_on_every_pass_is_restarted_every_time() {
         use crate::supervise::{REGISTRY_MEMBERSHIP, RESTARTS};
         let source = Arc::new(Breaks {
-            inner: SimulatedMembership::with_clock(
-                vec![Peer::new("w0", "10.0.0.1")],
-                Clock::test_at(0),
-            ),
+            inner: SimulatedMembership::new(vec![Peer::new("w0", "10.0.0.1")]),
             broken: std::sync::atomic::AtomicBool::new(false),
         });
         let reg = ComposedWorkerRegistry::spawn(source.clone(), 5060, Clock::test_at(0));

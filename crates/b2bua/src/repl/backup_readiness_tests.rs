@@ -56,8 +56,7 @@ async fn a_backup_flow_never_reached_holds_readiness_until_its_hard_timer() {
     let a_store = ReplicatingCallStore::new(1, clock.clone());
     let a_sup =
         supervisor_for("A", &a_store, &net, &clock, vec![("B".into(), b_addr)], fast_config());
-    a_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
 
     // `tick(n)` advances `ceil(n / 100) + 1` chunks of 100 ms.
     tick(200).await;
@@ -87,8 +86,7 @@ async fn readiness_reads_current_only_once_the_backup_flow_holds_the_peers_calls
     let a_store = ReplicatingCallStore::new(1, clock.clone());
     let a_sup =
         supervisor_for("A", &a_store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
 
     let mut held_when_current = None;
     for _ in 0..200 {
@@ -110,8 +108,7 @@ async fn a_backup_flow_that_reaches_a_peer_the_reclaim_flow_never_did_holds_read
     let a_store = ReplicatingCallStore::new(1, clock.clone());
     let a_sup =
         supervisor_for("A", &a_store, &net, &clock, vec![("B".into(), b_addr)], fast_config());
-    a_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
 
     // The Reclaim flow's connects at 0, 0.1, 0.3, 0.7 and 1.5 s are refused;
     // its 2 s hard timer fires in the backoff after them, reads B unreachable

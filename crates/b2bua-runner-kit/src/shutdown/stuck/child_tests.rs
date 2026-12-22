@@ -470,7 +470,7 @@ impl Pair {
     async fn start(spin: Spin) -> Pair {
         let clock = Clock::test_at(0);
         let sip = SimulatedSignalingNetwork::new(1);
-        let membership = Arc::new(SimulatedMembership::with_clock(Vec::new(), clock.clone()));
+        let membership = Arc::new(SimulatedMembership::new(Vec::new()));
         let caller = sip.bind_udp(BindUdpOpts::new(CALLER_AT, 64)).await.expect("caller binds");
         let callee = sip.bind_udp(BindUdpOpts::new(CALLEE_AT, 64)).await.expect("callee binds");
         let parts = Parts { membership: membership.clone(), clock };

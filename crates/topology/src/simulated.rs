@@ -3,43 +3,33 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use sip_clock::Clock;
 use tokio::sync::broadcast;
 
 use crate::{reconcile_to_desired, MemberDelta, Membership, MembershipState, Peer};
 
 /// A membership whose peer set is driven imperatively by a test. Cheap to clone
-/// — clones share the same underlying state + delta channel. Clock-injected
-/// (mirrors the proxy's `SimulatedWorkerRegistry`); membership mutations
-/// themselves carry no behavioural time.
+/// — clones share the same underlying state + delta channel. It reads no clock:
+/// membership mutations carry no time.
 #[derive(Clone)]
 pub struct SimulatedMembership {
     state: Arc<MembershipState>,
     /// Whether the view is authoritative ([`Membership::synced`]).
     synced: Arc<AtomicBool>,
-    #[allow(dead_code)]
-    clock: Clock,
 }
 
 impl SimulatedMembership {
-    /// Build with the system clock.
+    /// A view holding `initial`, authoritative from the start.
     pub fn new(initial: Vec<Peer>) -> Self {
-        Self::with_clock(initial, Clock::system())
-    }
-
-    /// Build with an injected clock (tests use `Clock::test_at(..)`).
-    pub fn with_clock(initial: Vec<Peer>, clock: Clock) -> Self {
         Self {
             state: Arc::new(MembershipState::new(initial)),
             synced: Arc::new(AtomicBool::new(true)),
-            clock,
         }
     }
 
     /// An informer that has not completed its first listing: an empty view,
     /// not authoritative until [`sync`](Self::sync).
-    pub fn unsynced(clock: Clock) -> Self {
-        let membership = Self::with_clock(Vec::new(), clock);
+    pub fn unsynced() -> Self {
+        let membership = Self::new(Vec::new());
         membership.synced.store(false, Ordering::SeqCst);
         membership
     }

@@ -59,7 +59,7 @@ async fn pulling_a_silent_peer(n: u16) -> ReplicationSupervisor {
     silent_peer(&net, b).await;
     let store = ReplicatingCallStore::new(2, clock.clone());
     let sup = supervisor_for("A", &store, &net, &clock, vec![("B".into(), b)], fast_config());
-    sup.start(one_peer("B", &clock));
+    sup.start(one_peer("B"));
     sup
 }
 
@@ -90,7 +90,7 @@ fn the_backup_gate_goes_idle_once_a_reclaim_puller_has_ended() {
             panic!("expected: the peer resolver fails")
         }));
         let sup = ReplicationSupervisor::with_config("A", net, store, resolve, fast_config());
-        sup.start(one_peer("B", &clock));
+        sup.start(one_peer("B"));
         tokio::time::sleep(ACROSS).await;
         sup.all_current()
     });

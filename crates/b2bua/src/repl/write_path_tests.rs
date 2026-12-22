@@ -87,7 +87,7 @@ async fn a_logged_write_reaches_an_idle_backup_one_transit_later() {
     let b = Node::spawn("B", addr(2), 1, &net, &clock).await;
     let b_sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_config());
-    b_sup.start(one_peer("A", &clock));
+    b_sup.start(one_peer("A"));
     tick(500).await;
 
     // Writes at offsets spread over a whole former poll period: each lands
@@ -452,7 +452,7 @@ async fn a_pullers_position_counts_under_the_identity_membership_binds() {
         fast_config(),
         B2buaMetrics::new(),
     );
-    b_sup.start(one_peer("A", &clock));
+    b_sup.start(one_peer("A"));
     tick(6_000).await;
     assert!(!a.store.changelog().flow_caught_up("B", Partition::Pri), "another identity's flow");
     a.store.changelog().bind_identity("B", Some("uid-b"));

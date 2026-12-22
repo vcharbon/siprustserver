@@ -253,7 +253,7 @@ async fn worker_on(
     let inner = net.bind_udp(BindUdpOpts::new(NODE, 256)).await.unwrap();
     let caller = net.bind_udp(BindUdpOpts::new(CALLER, 64)).await.unwrap();
     let _callee = net.bind_udp(BindUdpOpts::new(CALLEE, 64)).await.unwrap();
-    let membership = Arc::new(SimulatedMembership::with_clock(Vec::new(), clock.clone()));
+    let membership = Arc::new(SimulatedMembership::new(Vec::new()));
     let repl = SimulatedReplicationNetwork::with_delay(1);
     let listener = repl.listen(SocketAddr::from(([127, 0, 0, 2], 9600))).await.unwrap();
     let setup = ReplicationSetup {

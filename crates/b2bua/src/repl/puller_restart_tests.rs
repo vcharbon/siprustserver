@@ -33,7 +33,7 @@ async fn a_puller_that_panics_is_respawned_and_counted() {
     }));
     let sup = ReplicationSupervisor::with_config("A", net.clone(), store, resolve, fast_config());
     let before = RESTARTS.count(REPL_PULLER);
-    sup.start(one_peer("B", &clock) as Arc<dyn Membership>);
+    sup.start(one_peer("B") as Arc<dyn Membership>);
 
     tick(500).await;
     assert!(!sup.is_current("B"), "the first puller panicked before it connected");
