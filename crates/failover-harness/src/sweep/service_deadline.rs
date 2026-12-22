@@ -50,9 +50,9 @@ pub enum Gives {
     /// transferor (a NOTIFY, an INFO), sent as a leg fails. For a deadline
     /// armed at a dialled INVITE, that INVITE's leg: the survivor CANCELs it
     /// then, or it never rang and the survivor ends it afterwards, by a
-    /// CANCEL or by the ACK and BYE of its late 2xx. For one armed at a
-    /// re-INVITE, a leg other than the re-INVITEd and the reported one, which
-    /// the survivor BYEs then.
+    /// CANCEL or by the ACK and BYE of its late 2xx. For one armed at the
+    /// caller's re-INVITE, a third leg, which the survivor BYEs then with no
+    /// final to the re-INVITE taken: the caller and the reported leg stay up.
     Request(Method),
 }
 
@@ -61,8 +61,8 @@ pub enum Gives {
 pub enum ArmedAt {
     /// An INVITE starting a dialog.
     Dial,
-    /// An INVITE inside a dialog (RFC 3261 §14).
-    ReInvite,
+    /// An INVITE inside the caller's dialog (RFC 3261 §14).
+    CallerReInvite,
     /// An in-dialog request of this method, not an INVITE.
     InDialog(Method),
 }
@@ -70,18 +70,21 @@ pub enum ArmedAt {
 impl ArmedAt {
     fn method(&self) -> &Method {
         match self {
-            ArmedAt::Dial | ArmedAt::ReInvite => &Method::Invite,
+            ArmedAt::Dial | ArmedAt::CallerReInvite => &Method::Invite,
             ArmedAt::InDialog(method) => method,
         }
     }
 
-    /// Whether `m` is a request of this kind.
-    fn is(&self, m: &Captured) -> bool {
+    /// Whether `m` is a request of this kind, the caller's dialog being
+    /// `caller_call_id`.
+    fn is(&self, m: &Captured, caller_call_id: Option<&str>) -> bool {
         m.method() == Some(self.method())
             && match self {
                 ArmedAt::Dial => m.to_tag.is_none(),
-                ArmedAt::ReInvite => m.to_tag.is_some(),
-                ArmedAt::InDialog(_) => true,
+                ArmedAt::CallerReInvite => {
+                    m.to_tag.is_some() && caller_call_id == Some(m.call_id.as_str())
+                }
+                ArmedAt::InDialog(method) => *method != Method::Invite,
             }
     }
 }
@@ -169,7 +172,7 @@ pub(super) fn fired_in_the_takeover(
         .map(|(_, _, m)| m.call_id.as_str());
     let mut first_sends = HashMap::new();
     for (_, e, m) in capture.iter() {
-        if at.sent_by_a_worker(e) && deadline.armed_at.is(m) {
+        if at.sent_by_a_worker(e) && deadline.armed_at.is(m, caller_call_id) {
             first_sends.entry((m.call_id.as_str(), m.cseq)).or_insert((e, m));
         }
     }
@@ -180,7 +183,7 @@ pub(super) fn fired_in_the_takeover(
             let unanswered = answered.get(&(m.call_id.as_str(), m.cseq)).is_none_or(|&a| a > due);
             let fires = due.max(takeover_ms);
             let failed = match deadline.armed_at {
-                ArmedAt::ReInvite => Failed::Others(others_ended(capture, at, m, around(fires))),
+                ArmedAt::CallerReInvite => given_up(capture, at, m, around(fires)),
                 ArmedAt::Dial | ArmedAt::InDialog(_) => Failed::Armed(
                     cancelled(capture, at, m, around(fires))
                         || (!rang_before(capture, at, m, fires)
@@ -207,9 +210,9 @@ struct Gave<'c> {
 enum Failed<'c> {
     /// Whether the leg it is armed on did.
     Armed(bool),
-    /// The Call-IDs of the legs, that one aside, that a re-INVITE's deadline
-    /// ended.
-    Others(Vec<&'c str>),
+    /// The Call-IDs of the legs ended, by a re-INVITE's deadline, while the
+    /// re-INVITEd one, `kept`, stayed up: none when it did not fire.
+    Others { kept: &'c str, ended: Vec<&'c str> },
 }
 
 impl Failed<'_> {
@@ -217,29 +220,46 @@ impl Failed<'_> {
     fn reported_on(&self, call_id: &str) -> bool {
         match self {
             Failed::Armed(failed) => *failed,
-            Failed::Others(ended) => ended.iter().any(|&leg| leg != call_id),
+            Failed::Others { kept, ended } => {
+                !ended.is_empty() && *kept != call_id && !ended.contains(&call_id)
+            }
         }
     }
 }
 
-/// The Call-IDs, that of the request `armed` aside, a survivor sent a BYE on
-/// within `instants`.
-fn others_ended<'c>(
+/// The legs a survivor sent a BYE on within `instants` as it gave the
+/// re-INVITE `armed` up: none when it ended the re-INVITEd leg too, or was
+/// sent a final to the re-INVITE before the first of those BYEs.
+fn given_up<'c>(
     capture: &'c CaptureIndex,
     at: &Takeover<'_>,
-    armed: &Captured,
+    armed: &'c Captured,
     instants: RangeInclusive<u64>,
-) -> Vec<&'c str> {
-    capture
+) -> Failed<'c> {
+    let byes: Vec<_> = capture
         .iter()
         .filter(|(_, e, m)| {
             at.sent_by_a_survivor(e)
                 && instants.contains(&e.sent_ms)
                 && m.method() == Some(&Method::Bye)
-                && m.call_id != armed.call_id
         })
-        .map(|(_, _, m)| m.call_id.as_str())
-        .collect()
+        .map(|(_, e, m)| (e.sent_ms, m.call_id.as_str()))
+        .collect();
+    let first = byes.iter().map(|(sent_ms, _)| *sent_ms).min();
+    let answered = capture.iter().any(|(_, e, m)| {
+        e.delivered
+            && e.to != at.struck
+            && at.workers.contains(&e.to)
+            && first.is_some_and(|bye| e.sent_ms < bye)
+            && m.status().is_some_and(|s| s >= 200)
+            && m.cseq_method == Method::Invite
+            && m.call_id == armed.call_id
+            && m.cseq == armed.cseq
+    });
+    let kept = armed.call_id.as_str();
+    let ended: Vec<_> = byes.into_iter().map(|(_, call_id)| call_id).collect();
+    let given_up = !answered && !ended.contains(&kept);
+    Failed::Others { kept, ended: if given_up { ended } else { Vec::new() } }
 }
 
 /// Whether a survivor CANCELed the INVITE `armed` within `instants`: the

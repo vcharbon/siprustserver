@@ -265,7 +265,7 @@ fn an_in_dialog_deadline_is_armed_at_its_request() {
 /// A 2 s deadline on the answer to a re-INVITE of the caller, reported by a
 /// NOTIFY as the survivor ends another leg.
 const REALIGN: ServiceDeadline = ServiceDeadline {
-    armed_at: ArmedAt::ReInvite,
+    armed_at: ArmedAt::CallerReInvite,
     after: Duration::from_secs(2),
     gives: &[Gives::Request(Method::Notify)],
 };
@@ -302,9 +302,25 @@ fn a_reinvite_deadline_is_reported_as_another_leg_ends() {
     assert!(judged_by(&REALIGN, realigned(Some(5_990), given_up())), "sent before the kill");
     assert!(judged_by(&REALIGN, realigned(None, given_up())), "first sent at the takeover");
     assert!(!judged_by(&REALIGN, realigned(Some(3_000), given_up())), "due before the kill");
+}
+
+#[test]
+fn a_dialled_invite_and_a_reinvite_arm_each_its_own_deadline() {
     let dial = ServiceDeadline { armed_at: ArmedAt::Dial, ..REALIGN };
-    assert!(!judged_by(&dial, realigned(Some(5_990), given_up())), "a re-INVITE dials no leg");
-    assert!(!judged_by(&REALIGN, dialled_at(5_990)), "a dialled INVITE is no re-INVITE");
+    let released =
+        vec![request(TAKEOVER_MS + 1, B2, "ACK", "leg-1", ";tag=b"), ends("leg-1"), reports()];
+    assert!(!judged_by(&dial, realigned(Some(5_990), released)), "a re-INVITE dials no leg");
+    let mut dialled =
+        vec![request(0, CALLER, "INVITE", "leg-1", ""), request(5_990, B1, "INVITE", "leg-1", "")];
+    dialled.extend([ends("leg-2"), reports()]);
+    assert!(!judged_by(&REALIGN, dialled), "a dialled INVITE is no re-INVITE");
+    let transferee = vec![
+        request(0, CALLER, "INVITE", "leg-1", ""),
+        request(5_990, B1, "INVITE", "leg-2", ";tag=c"),
+        ends("leg-4"),
+        reports(),
+    ];
+    assert!(!judged_by(&REALIGN, transferee), "a re-INVITE of a leg not the caller's");
 }
 
 #[test]
@@ -313,6 +329,12 @@ fn a_report_with_no_other_leg_ended_is_not_the_reinvite_deadlines_own() {
     assert!(!judged(vec![reports()]), "no leg ended");
     assert!(!judged(vec![ends("leg-3"), reports()]), "the reported leg released: a success");
     assert!(!judged(vec![ends("leg-1"), reports()]), "the re-INVITEd leg ended");
+    let on_the_caller = request(TAKEOVER_MS + 2, B2, "NOTIFY", "leg-1", ";tag=b");
+    assert!(!judged(vec![ends("leg-3"), on_the_caller]), "a request to the caller: no report");
+    let all = vec![ends("leg-1"), ends("leg-2"), ends("leg-3"), reports()];
+    assert!(!judged(all), "every leg ended");
+    assert!(!judged(vec![ends("leg-1"), ends("leg-2"), reports()]), "the caller dropped too");
+    assert!(!judged(vec![ends("leg-2"), ends("leg-3"), reports()]), "the reported leg too");
     let late = request(TAKEOVER_MS + 500, B2, "BYE", "leg-2", ";tag=b");
     assert!(!judged(vec![reports(), late]), "a leg ended off the deadline's instant");
 }
@@ -327,6 +349,21 @@ fn a_realign_done_at_the_takeover_whose_caller_is_released_later_expired_nothing
         request(TAKEOVER_MS + 3_000, B2, "BYE", "leg-1", ";tag=b"),
     ];
     assert!(!judged_by(&REALIGN, realigned(Some(5_990), done)));
+}
+
+#[test]
+fn a_reinvite_the_survivor_took_the_final_of_did_not_expire() {
+    let after_the_final = |status| {
+        let final_answer = response(TAKEOVER_MS + 2, PROXY, B2, status, "leg-1");
+        let bye = request(TAKEOVER_MS + 4, B2, "BYE", "leg-2", ";tag=b");
+        let notify = request(TAKEOVER_MS + 6, B2, "NOTIFY", "leg-3", ";tag=c");
+        judged_by(&REALIGN, realigned(None, vec![final_answer, bye, notify]))
+    };
+    assert!(!after_the_final(488), "refused");
+    assert!(!after_the_final(200), "accepted");
+    let crossing =
+        vec![ends("leg-2"), reports(), response(TAKEOVER_MS + 3, PROXY, B2, 200, "leg-1")];
+    assert!(judged_by(&REALIGN, realigned(None, crossing)), "answered once given up on");
 }
 
 #[test]
