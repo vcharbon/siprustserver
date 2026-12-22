@@ -33,4 +33,3 @@ crates/sip-proxy/src/registry/simulated.rs 1
 crates/sip-proxy/src/registry/static_reg.rs 2
 crates/sip-txn/src/layer/orphan.rs 1
 crates/topology/src/k8s/watch_health.rs 1
-crates/topology/src/simulated.rs 1

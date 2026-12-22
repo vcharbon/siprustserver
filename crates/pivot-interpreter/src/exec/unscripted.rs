@@ -39,9 +39,10 @@ fn scripts_a_bye_final(step: &CompiledStep) -> bool {
     )
 }
 
-/// Whether the run refuses the request of `verdict`: one the leg's dialogs do
-/// not take. A CSeq that goes backwards is reported and the request dispatched,
-/// in place of the 500 of RFC 3261 §12.2.2.
+/// Whether the run refuses the request of `verdict` before a policy or the flow
+/// reads it: one naming no dialog its leg holds, or one that ended. A CSeq that
+/// goes backwards is reported and the request dispatched, in place of the 500 of
+/// RFC 3261 §12.2.2.
 pub(super) fn refuses(verdict: &DialogVerdict) -> bool {
     let backwards = matches!(verdict.kind, VerdictKind::CseqBackwards { .. });
     !backwards && verdict.kind.refusal().is_some()

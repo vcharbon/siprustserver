@@ -75,9 +75,6 @@ impl<'a, 'p> Runner<'a, 'p> {
             }
         }
 
-        // RFC 3261 §12.2.2 before anything reads it: a request naming no dialog
-        // its leg holds, or one that ended, is answered 481, and neither a
-        // policy nor the flow takes it. A CSeq out of order is reported and taken.
         if let Some((leg, verdict)) = self.dialog_verdict(actor, &message) {
             if refuses(&verdict) {
                 return self

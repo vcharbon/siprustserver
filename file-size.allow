@@ -18,7 +18,7 @@ crates/b2bua-harness/tests/it/prack_owed_at_final.rs 861
 crates/b2bua-harness/tests/it/prack_reliable_ladder.rs 872
 crates/b2bua-harness/tests/it/reroute_limiter_holds.rs 858
 crates/b2bua-harness/tests/it/stated_headers.rs 1453
-crates/b2bua/src/repl/real_transport_tests.rs 1104
+crates/b2bua/src/repl/real_transport_tests.rs 1100
 crates/b2bua/src/repl/s12_tests.rs 821
 crates/b2bua/src/repl/tests.rs 823
 crates/call-limiter/tests/it/keyed_by_call.rs 877
