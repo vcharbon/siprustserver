@@ -2791,6 +2791,7 @@ dependencies = [
  "bytes",
  "rtcp",
  "rtp",
+ "rtp-player-core",
  "sip-clock",
  "sip-message",
  "sip-net",

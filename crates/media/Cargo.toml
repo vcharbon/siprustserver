@@ -19,6 +19,7 @@ thiserror = { workspace = true }
 sip-net = { path = "../sip-net" }
 sip-message = { path = "../sip-message" }
 sip-clock = { path = "../sip-clock" }
+rtp-player-core = { path = "../rtp-player-core" }
 rtp = { workspace = true }
 rtcp = { workspace = true }
 bytes = { workspace = true }
