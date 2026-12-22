@@ -84,7 +84,7 @@ Respond { status: u16 },
 
 Existing semantic goals stay untouched; template goals are additive.
 Frozen headers keep their captured relative order, casing and duplicates, after
-the regenerated block.
+the regenerated block and before `Content-Length`.
 
 **Never templated (stack automatics):** `100 Trying`, ACK, CANCEL's 487,
 and PRACK. PRACK's `RAck` binds the LIVE dialog's RSeq/CSeq (RFC 3262

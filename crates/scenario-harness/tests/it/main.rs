@@ -45,5 +45,6 @@ mod scenario_verdict;
 mod shared_endpoint;
 mod snapshot_report;
 mod template_emission;
+mod template_header_block;
 mod timed_dialog;
 mod waivers;

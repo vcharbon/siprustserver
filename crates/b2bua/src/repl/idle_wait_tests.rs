@@ -1,7 +1,8 @@
 //! The supervisor's waits on puller status go idle between status changes.
 //!
 //! The backup-deferral gate waits on the Reclaim pullers' status watches while
-//! a peer's flow is not ready; a puller waits on its cancel watch while it connects, backs off and streams.
+//! a peer's flow is not ready; a puller waits on its cancel watch while it
+//! connects, backs off and streams.
 //! A wait that returns at once on a status it already read, or on a channel
 //! whose sender is gone, never yields to the timer: under a paused clock the
 //! runtime never goes idle and time stops. Each scenario runs under

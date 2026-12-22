@@ -135,9 +135,8 @@ pub struct CallEnv<'a> {
     /// `None` (the default) = the choreography never retries, so a `401`/`407`
     /// classifies as `status_401`/`status_407` exactly as today.
     /// `Some(responder)` wires the RFC 3261 §22.2 retry: on a challenge the INVITE
-    /// choreography (and the authenticated out-of-dialog builder) ACK, ask the
-    /// responder for a credential, and resend once. A library-consumer seam — no
-    /// CLI flag mints one yet.
+    /// choreography ACKs, asks the responder for a credential, and resends once.
+    /// A library-consumer seam: no CLI flag mints one.
     pub challenge_responder: Option<Arc<dyn ChallengeResponder>>,
     /// The longest an actor call waits on one barrier or goal. `None` keeps the
     /// plan's own ceiling, else the standard re-emission bound; a longer value
@@ -203,8 +202,6 @@ impl<'a> CallEnv<'a> {
             overload_reject: None,
             core: CoreIdentity::default(),
             egress: EgressPolicy::Transparent,
-            // Auth is deferred: no responder → no §22.2 retry (a 401/407 is a
-            // counted deviation).
             challenge_responder: None,
             wait_ceiling: None,
             // Realistic dwell defaults (free under a paused clock).

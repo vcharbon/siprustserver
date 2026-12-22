@@ -30,9 +30,9 @@
 //! compact names — for frozen headers AND for the tier-1 headers the stack
 //! regenerates. The parser canonicalizes `SipHeader.name` (so all matching stays
 //! canonical), and [`from_message`](MessageTemplate::from_message) recovers the
-//! captured wire form from the exact bytes; a template built by the raw-line
-//! constructors names every header as it was given.
-//! Header-name classification / canonicalization has ONE source of truth — the
+//! captured wire form from the exact bytes. A template built by the raw-line
+//! constructors states no wire form: its frozen headers keep the name given, its
+//! regenerated ones are written under their full name. Header-name classification / canonicalization has ONE source of truth — the
 //! parser's compact-form table (`HeaderName::class_of` and the presence probes both
 //! expand through it). A repeated REGENERATED header is written in one name form
 //! for every row, the captured compact form where a row had one — see
@@ -47,7 +47,7 @@
 //! # Header order
 //!
 //! The stack emits its regenerated block first, then the frozen headers in
-//! their captured relative order.
+//! their captured relative order, then `Content-Length`, which closes the block.
 
 pub use sip_message::header::HeaderClass;
 use sip_message::header::HeaderName;
@@ -324,9 +324,9 @@ pub fn emitted_wire(msg: &SipMessage, headers: &[SipHeader]) -> Vec<u8> {
 /// Rewrite each header whose canonical name matches a `(canonical, wire)` entry
 /// to the mapped wire name-form (compact-name replay of the stack-regenerated
 /// headers), every row of a repeated header alike. Non-matching headers pass
-/// through unchanged; an empty map is the
-/// identity (full names). Values are untouched. Used by the template
-/// emission path to write `v:`/`f:`/… for a capture that used compact names.
+/// through unchanged; an empty map is the identity (full names). Values are
+/// untouched. Used by the template emission path to write `v:`/`f:`/… for a
+/// capture that used compact names.
 pub fn apply_name_forms(headers: &[SipHeader], forms: &[(String, String)]) -> Vec<SipHeader> {
     if forms.is_empty() {
         return headers.to_vec();
