@@ -53,7 +53,6 @@ pub use faults::{StoreFaultPoint, StoreFaults};
 pub(crate) use index::resolve_in;
 pub use measured::Measured;
 pub(crate) use memory::InMemoryCallStore;
-pub use parked::CallerRepeats;
 pub(crate) use poison::*;
 pub use poison::{LOCKS, LOCK_RECOVERIES};
 pub use reconcile::Reconciled;
@@ -124,7 +123,7 @@ struct Inner {
     takeover: takeover::TakeoverMarks,
     /// Reclaimed calls resident here and not yet armed (`parked`): cleared on
     /// arming and on drop_local.
-    parked: HashMap<String, CallerRepeats>,
+    parked: std::collections::HashSet<String>,
     /// Resident calls a stuck poll holds, being discharged (ADR-0057 §6):
     /// the delete of each states the discharge. Cleared on drop_local.
     discharging: std::collections::HashSet<String>,

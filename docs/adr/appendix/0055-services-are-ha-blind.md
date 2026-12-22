@@ -690,9 +690,7 @@ holds its calls all the same. The evidence rule stays as it is, every method ali
 slice through informers of their own, so the two can see the endpoint ready a
 few milliseconds apart; a message reaching a parked call arms it first,
 save a retransmission of its caller's initial INVITE, which is left unanswered
-to the transaction the arming rebuilds (RFC 3261 §17.2.3). Such a caller heard
-no 100: a routed call armed past her start bound (ADR-0070), no response of a
-callee on record, dials no one and refuses her the bare 503. A parked call that
+to the transaction the arming rebuilds (RFC 3261 §17.2.3). A parked call that
 its backup ended draws the owed final of §3.
 
 A call answered at the returned worker while a proxy still reads it `Unknown`

@@ -100,9 +100,9 @@ pub(super) enum Judged {
 /// arrived, so once gone it never answered its caller; the 503's identifiers
 /// are drawn from `turn`. A retransmission of the INVITE of a call resident
 /// here (RFC 3261 §17.2.3) is no merged request (§8.2.2.2): the transaction of
-/// a parked call is its arming's to rebuild, the copy's own relinquished and
-/// its caller's repeating noted, and that of any other call answers the copy.
-/// Boxed: a copy is rare, and the turn body that runs every event stays small.
+/// a parked call is its arming's to rebuild, the copy's own relinquished, and
+/// that of any other call answers the copy. Boxed: a copy is rare, and the turn
+/// body that runs every event stays small.
 pub(super) fn judge<'a>(
     ctx: &'a Arc<RouterCtx>,
     call_ref: &'a str,
@@ -126,7 +126,6 @@ pub(super) fn judge<'a>(
             return Judged::Merged;
         }
         if ctx.state.is_parked(call_ref) {
-            ctx.state.note_caller_repeats(call_ref);
             leave_unanswered(ctx, req).await;
         }
         ctx.metrics.new_calls().refuse_copy();
