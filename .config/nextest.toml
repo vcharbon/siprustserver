@@ -36,7 +36,15 @@ path = "junit.xml"
 
 # The slow lane (`just test-slow`, `--run-ignored only`): real-clock tests of
 # 1 s or more and every loadgen test. Reported slow at 1 min, killed at 10.
+# Two tests ignored for another reason are never here: the one that needs a
+# one-core CPU quota (`just test-cpu-quota` runs it) and the open half of the
+# answer lost with its primary, whose ignore reason states what it waits for.
 [profile.slow]
+default-filter = """
+not (
+  (package(b2bua) & test(=overload::quota_tests::live_signal_sheds_under_a_real_one_core_quota))
+  | (package(failover-harness) & test(/(^|::)an_answer_the_primary_never_replicated_draws_no_second_final_from_no_answer$/))
+)"""
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # The failover sweep lane (`just sweep`, ADR-0055 §11): the tests the
