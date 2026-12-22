@@ -55,6 +55,7 @@ hk_pick_targets() {
 }
 # "name uid node" per target, as inject picked them (nothing before inject).
 hk_targets() { hk_state targets; }
+hk_target_nodes() { hk_targets | awk '{ print $3 }'; }
 hk_target_pods_json() { hk_targets | awk '{ print $1 }' | jq -Rnc '[inputs | select(length > 0)]'; }
 
 # The current uid of a pod, empty when it does not exist.

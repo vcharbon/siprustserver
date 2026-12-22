@@ -165,6 +165,7 @@ tolerated (§3).
     | `proxy_rollout` | fault | a rollout restart of the proxies, each drained past its node's withdrawal; time the drain-to-withdrawal |
     | `speaker_restart` | fault | restart the BGP speakers of one proxy's node |
     | `cut_proxy_workers` | fault | cut one proxy off every worker, or the ones `worker_selector` names, for `duration_s`; with `withdraw`, time its node's withdrawal |
+    | `blip_proxy_workers` | fault | drop the workers' packets on every proxy's node (pick `all`) for exactly `blip_ms`, the kernel ending it; time what both VIPs' routes lose and when they are whole again |
     | `freeze_proxy` | fault | freeze one proxy's container for `duration_s` (a hung process, the pod's other containers running); time its node's withdrawal |
     | `backend_outage` | fault | freeze every worker for `duration_s`; time every proxy node's withdrawal |
     | `pod_kill` | fault | crash one pod of any selector |

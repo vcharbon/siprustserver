@@ -1,0 +1,47 @@
+schema: incident.v1
+name: blip_proxy_workers
+description: >-
+  Drop every packet from the workers' pod addresses on the nodes of the target
+  proxies for blip_ms, each node's kernel ending its own drop: the length is
+  exact where a cut healed from outside runs a second or two longer.
+  `pick: all` is the blip every proxy sees. Inject then watches the host's
+  table for observe_s from the blip: per VIP, when it first lost a next hop,
+  how long it had none, and when it had them all again (null: it never lost
+  one, or is not back). The probe wants both VIPs routed over every live
+  proxy's node, the targets' among them.
+kind: fault
+target:
+  selector: app=sip-front-proxy
+  pick: all
+params:
+  blip_ms:
+    type: integer
+    default: 1000
+    description: How long each node drops the workers' packets.
+  observe_s:
+    type: integer
+    default: 45
+    description: How long inject watches the routes, from the blip's start.
+  worker_selector:
+    type: string
+    default: app=b2bua-worker
+    description: The workers whose packets are dropped.
+  internal_vip:
+    type: string
+    default: 172.20.255.250
+    description: The VIP the workers reach the proxies at.
+  external_vip:
+    type: string
+    default: 192.168.60.250
+    description: The VIP the callers dial.
+  network:
+    type: string
+    default: sipext
+    description: The docker network of the callers' plane.
+duration_s: 1
+timeouts:
+  inject_s: 120
+  heal_s: 60
+  probe_s: 120
+  probe_interval_s: 2
+requires: [kind, docker]

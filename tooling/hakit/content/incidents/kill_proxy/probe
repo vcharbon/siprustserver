@@ -10,6 +10,6 @@ source "$HAKIT_LIB/route.sh"
 # shellcheck source=crash.sh
 source "$HAKIT_LIB/crash.sh"
 crashed="$(hk_probe_crashed)"
-routes="$(hk_probe_routed_over_live)"
+routes="$(hk_probe_routed_over_live "$HAKIT_TARGET_SELECTOR")"
 jq -cn --argjson c "$crashed" --argjson r "$routes" --argjson at "$(hk_now_ms)" \
   '$c + {next_hops: $r, announced_at_ms: $at}'

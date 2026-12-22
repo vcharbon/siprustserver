@@ -17,7 +17,7 @@ FLOODS = {"abuse"}
 # The base's incidents that cut a front proxy off its workers or a plane: a
 # proxy reading no worker alive answers the bare 503 until its node's routes
 # are withdrawn (ADR-0056 §3).
-CUTS = {"cut_proxy_workers", "cut_external_plane", "backend_outage"}
+CUTS = {"cut_proxy_workers", "blip_proxy_workers", "cut_external_plane", "backend_outage"}
 # The base's events that leave a worker without the CPU its load needs,
 # `cpu_starve` alone or under a spike: it refuses new calls with the bare 503
 # (ADR-0050 §9).

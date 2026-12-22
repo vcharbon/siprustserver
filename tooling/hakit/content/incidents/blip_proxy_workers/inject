@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Drop the workers' packets on every target node at once, each drop an nft set
+# whose elements time out, then watch the VIPs' next hops. Facts: the pods, the
+# workers' addresses, each node's own instant, and per VIP the ms from the first
+# of them to its first lost next hop and to its next hops whole again, with the
+# ms it had none.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+# shellcheck source=route.sh
+source "$HAKIT_LIB/route.sh"
+hk_pick_targets
+nodes="$(hk_target_nodes)"
+ips="$(kubectl -n "$NS" get pods -l "$HAKIT_PARAM_WORKER_SELECTOR" -o jsonpath='{range .items[*]}{.status.podIP}{"\n"}{end}')" \
+  || hk_die "the workers' addresses cannot be read"
+mapfile -t workers < <(awk NF <<<"$ips")
+[ "${#workers[@]}" -gt 0 ] || hk_die "no pod address for $HAKIT_PARAM_WORKER_SELECTOR"
+declare -A whole lost back none
+for vip in "$HAKIT_PARAM_INTERNAL_VIP" "$HAKIT_PARAM_EXTERNAL_VIP"; do
+  whole[$vip]="$(hk_next_hops "$vip" | hk_count)" || hk_die "the next hops of $vip cannot be read"
+  [ "${whole[$vip]}" -gt 0 ] || hk_die "$vip has no next hop before the blip"
+  lost[$vip]=null back[$vip]=null none[$vip]=0
+done
+elements="$(printf "%s timeout ${HAKIT_PARAM_BLIP_MS}ms, " "${workers[@]}")"
+ruleset="table ip hakit_blip {
+  set workers { type ipv4_addr; flags timeout; elements = { ${elements%, } } }
+  chain in { type filter hook prerouting priority -500; policy accept; ip saddr @workers drop; }
+}"
+writers=()
+for node in $nodes; do
+  echo "$node" >> "$HAKIT_EVENT_DIR/blipped"
+  { docker exec -i "$node" nft -f - <<<"$ruleset" >&2 && hk_now_ms > "$HAKIT_EVENT_DIR/at-$node"; } &
+  writers+=("$!")
+done
+for writer in "${writers[@]}"; do
+  wait "$writer" || hk_die "the drop was refused on a node of $nodes"
+done
+began="$(for node in $nodes; do jq -cn --arg n "$node" --argjson ms "$(cat "$HAKIT_EVENT_DIR/at-$node")" '{($n): $ms}'; done | jq -cs add)"
+at="$(jq '[.[]] | min' <<<"$began")"
+last="$(hk_now_ms)"
+while [ "$last" -lt $(( at + HAKIT_PARAM_OBSERVE_S * 1000 )) ]; do
+  sleep "$(awk -v ms="${HK_ROUTE_POLL_MS:-100}" 'BEGIN { printf "%.3f", ms / 1000 }')"
+  now="$(hk_now_ms)"
+  for vip in "${!whole[@]}"; do
+    n="$(hk_next_hops "$vip" | hk_count)" || hk_die "the next hops of $vip cannot be read"
+    [ "$n" -gt 0 ] || none[$vip]=$(( none[$vip] + now - last ))
+    if [ "$n" -lt "${whole[$vip]}" ]; then
+      [ "${lost[$vip]}" != null ] || lost[$vip]=$(( now - at ))
+      back[$vip]=null
+    elif [ "${lost[$vip]}" != null ] && [ "${back[$vip]}" = null ]; then
+      back[$vip]=$(( now - at ))
+    fi
+  done
+  last="$now"
+done
+routes="$(for vip in "${!whole[@]}"; do
+  jq -cn --arg v "$vip" --argjson l "${lost[$vip]}" --argjson n "${none[$vip]}" --argjson b "${back[$vip]}" \
+    '{($v): {first_lost_ms: $l, none_for_ms: $n, whole_again_ms: $b}}'
+done | jq -cs add)"
+jq -cn --argjson pods "$(hk_target_pods_json)" --argjson at "$at" --argjson b "$began" --argjson r "$routes" \
+  --argjson ms "$HAKIT_PARAM_BLIP_MS" --argjson ips "$(printf '%s\n' "${workers[@]}" | jq -Rnc '[inputs]')" \
+  '{pods: $pods, workers: $ips, blip_ms: $ms, applied_at_ms: $at, began_at_ms: $b, routes: $r}'

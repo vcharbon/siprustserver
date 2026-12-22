@@ -9,6 +9,7 @@ source "$HAKIT_LIB/incident.sh"
 # shellcheck source=route.sh
 source "$HAKIT_LIB/route.sh"
 cut="$(hk_state cut)"
+node=""
 if [ -n "$cut" ]; then
   read -r node _ <<<"$cut"
   docker exec "$node" ip link show "$HAKIT_PARAM_INTERFACE" >/dev/null 2>&1 || exit "$HK_NOT_YET"
@@ -22,5 +23,6 @@ if [ -n "$restarted" ]; then
   [ -n "$now" ] || exit "$HK_NOT_YET"
   [ "$now" = "$before" ] || hk_die "$pod restarted a container (restarts $before, now '$now'): the table must come back with no restart"
 fi
-routes="$(hk_probe_routed_over_live)"
+# shellcheck disable=SC2086
+routes="$(hk_probe_routed_over_live "$HAKIT_TARGET_SELECTOR" $node)"
 jq -cn --argjson r "$routes" --argjson at "$(hk_now_ms)" '{next_hops: $r, announced_at_ms: $at}'

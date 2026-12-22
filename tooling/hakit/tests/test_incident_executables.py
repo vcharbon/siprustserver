@@ -313,6 +313,20 @@ def test_cut_probe_waits_for_the_reconnected_node_in_the_routes(tmp_path: Path) 
     assert as_obj(facts(sb.run("probe"))["next_hops"])[IVIP] == ["172.20.0.3", "172.20.0.4"]
 
 
+def test_a_probe_never_takes_the_peers_routes_alone_for_the_faulted_nodes_return(tmp_path: Path) -> None:
+    link = Rule(r"^docker exec e2 ip link show eth1$")
+    table = Rule(r"^docker exec e2 ip -o route show table 5060 default$", "default via 192.168.60.1 dev eth1 \n")
+    only_the_peer = live("app=sip-front-proxy", "p-0 u0 e1 True\np-1 u1 e2 False\n")
+    for incident in ("cut_external_plane", "cut_proxy_workers", "freeze_proxy"):
+        sb = Sandbox(tmp_path / incident, incident)
+        sb.state("cut", "e2 192.168.60.12\n")
+        sb.state("targets", "p-1 u1 e2\n")
+        sb.rules(link, table, only_the_peer, *PLANES, *E1_ONLY)
+        assert sb.run("probe").returncode == 75, incident
+        sb.rules(link, table, PROXIES, *PLANES, *BOTH)
+        assert as_obj(facts(sb.run("probe"))["next_hops"])[IVIP] == ["172.20.0.3", "172.20.0.4"]
+
+
 def test_cut_probe_waits_for_the_tables_next_hops_and_refuses_a_restart(tmp_path: Path) -> None:
     sb = Sandbox(tmp_path, "cut_external_plane")
     sb.state("cut", "e2 192.168.60.12\n")
@@ -648,6 +662,43 @@ def test_cut_proxy_workers_drops_the_workers_on_one_proxy_node_and_times_its_wit
     assert len(sb.lines("iptables -I INPUT")) == 2
     assert (f["node"], f["workers"]) == ("e2", ["10.244.1.5", "10.244.2.7"])
     assert withdrawn(f) == {f"{IVIP} 172.20.0.4", f"{EVIP} 192.168.60.12"}
+
+
+WORKER_IPS = Rule(r"get pods -l app=b2bua-worker -o jsonpath=\{range \.items\[\*\]\}\{\.status\.podIP\}", "10.244.1.5\n10.244.2.7\n")
+BLIP = Rule(r"docker exec -i e[12] nft -f -$")
+
+
+def test_a_blip_ends_in_each_nodes_kernel_and_the_routes_loss_and_return_are_timed(tmp_path: Path) -> None:
+    sb = Sandbox(tmp_path, "blip_proxy_workers", blip_ms="1500", observe_s="2")
+    whole = [route_rule(vip, a, b, once=True) for vip, a, b in ((IVIP, "172.20.0.3", "172.20.0.4"), (EVIP, "192.168.60.11", "192.168.60.12"))]
+    sb.rules(PROXIES, WORKER_IPS, BLIP, *whole, route_rule(IVIP, once=True), *BOTH)
+    f = facts(sb.run("inject"))
+    rulesets = [c.stdin for c in sb.calls() if "nft -f -" in c.line]
+    assert len(rulesets) == 2
+    for ruleset in rulesets:
+        assert "elements = { 10.244.1.5 timeout 1500ms, 10.244.2.7 timeout 1500ms }" in ruleset
+    routes = as_obj(f["routes"])
+    lost = as_obj(routes[IVIP])
+    assert isinstance(lost["none_for_ms"], int) and lost["none_for_ms"] > 0
+    assert isinstance(lost["first_lost_ms"], int) and isinstance(lost["whole_again_ms"], int)
+    assert lost["first_lost_ms"] < lost["whole_again_ms"]
+    assert routes[EVIP] == {"first_lost_ms": None, "none_for_ms": 0, "whole_again_ms": None}
+    assert (sb.event_dir / "blipped").read_text().split() == ["e1", "e2"]
+
+
+def test_a_blip_refused_on_one_node_fails_the_inject(tmp_path: Path) -> None:
+    sb = Sandbox(tmp_path, "blip_proxy_workers", observe_s="0")
+    sb.rules(PROXIES, WORKER_IPS, *BOTH, Rule(r"docker exec -i e1 nft"), Rule(r"docker exec -i e2 nft", rc=1))
+    failed(sb.run("inject"), "the drop was refused on a node")
+
+
+def test_a_blip_heal_deletes_the_tables_left_and_is_idempotent(tmp_path: Path) -> None:
+    sb = Sandbox(tmp_path, "blip_proxy_workers")
+    sb.state("blipped", "e1\ne2\n")
+    sb.rules(Rule(r"docker exec e1 nft list table ip hakit_blip$"), Rule(r"docker exec e1 nft delete table ip hakit_blip$"),
+             Rule(r"docker exec e2 nft list table ip hakit_blip$", rc=1))
+    facts(sb.run("heal"))
+    assert sb.lines("delete table") == ["docker exec e1 nft delete table ip hakit_blip"]
 
 
 def test_cut_proxy_workers_from_one_worker_leaves_the_routes_unwatched(tmp_path: Path) -> None:

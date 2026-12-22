@@ -77,11 +77,15 @@ hk_route_wait() { # want since_ms timeout_s pairs
 }
 
 # Exit 75 (not yet) unless every VIP is routed over exactly the nodes of the
-# live pods of `selector` (the target selector by default). Prints
-# {"<vip>": [next hops]}.
-hk_probe_routed_over_live() { # [selector]
+# live pods of `selector`, each `faulted` node among them: a node whose proxy is
+# not Ready yet is not live, and its peer's routes alone would pass for the
+# recovery. Prints {"<vip>": [next hops]}.
+hk_probe_routed_over_live() { # selector [faulted node…]
   local live live_nodes=() node vip want have addr out="{}"
-  live="$(hk_live_pods "${1:-$HAKIT_TARGET_SELECTOR}")" || exit "$HK_NOT_YET"
+  live="$(hk_live_pods "$1")" || exit "$HK_NOT_YET"
+  for node in "${@:2}"; do
+    awk -v n="$node" '$3 == n { found = 1 } END { exit !found }' <<<"$live" || exit "$HK_NOT_YET"
+  done
   while read -r _ _ node; do
     if [ -n "$node" ]; then live_nodes+=("$node"); fi
   done <<<"$live"

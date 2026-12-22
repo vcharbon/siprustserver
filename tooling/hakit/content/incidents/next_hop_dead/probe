@@ -6,9 +6,6 @@
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=route.sh
 source "$HAKIT_LIB/route.sh"
-live="$(hk_live_pods)" || exit "$HK_NOT_YET"
-for node in $(hk_state silenced); do
-  awk -v n="$node" '$3 == n { found = 1 } END { exit !found }' <<<"$live" || exit "$HK_NOT_YET"
-done
-routes="$(hk_probe_routed_over_live)"
+# shellcheck disable=SC2046
+routes="$(hk_probe_routed_over_live "$HAKIT_TARGET_SELECTOR" $(hk_state silenced))"
 jq -cn --argjson r "$routes" --argjson at "$(hk_now_ms)" '{next_hops: $r, announced_at_ms: $at}'
