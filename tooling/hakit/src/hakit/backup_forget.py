@@ -6,8 +6,11 @@ gone `after_s`. An event whose incident holds its target away
 (`at_s + expected_s`); when that span passes `after_s`, a call born on a peer
 meanwhile has no backup for its life, and a later loss of its pod would lose
 it as a double fault. So no event aimed at the selector fires before the
-holding event's recovery bound plus the longest call life. A profile that
-schedules a holding event on a selector must state the selector here.
+holding event's recovery bound plus the longest call life, its teardown
+included. A profile that schedules a holding event on a selector must state
+the selector here. Selectors match as requirement sets, as in
+`one_at_a_time`: an event aimed at the same pods through another selector (a
+pod name, a node of `node_selector`) is not judged.
 """
 
 from __future__ import annotations

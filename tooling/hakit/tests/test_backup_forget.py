@@ -62,13 +62,19 @@ def test_an_event_on_the_selector_while_an_unbacked_call_may_live_is_refused(tmp
     c = content(tmp_path, [ev(60, "hold_member"), ev(200, "crash_member")], backup_forget=[FORGET])
     assert errors(c) == [
         "profile 'p': backup_forget 'app=worker': event 002-crash_member at 200s is aimed at it while a call born "
-        "with no backup during 001-hold_member's absence may live (60s + expected 90s + longest call life 52s "
-        "= 202s): losing that call's pod is a double fault"
+        "with no backup during 001-hold_member's absence may live (60s + expected 90s + longest call life 96s "
+        "= 246s): losing that call's pod is a double fault"
     ]
 
 
 def test_events_past_the_span_or_aimed_elsewhere_pass(tmp_path: Path) -> None:
     schedule = [ev(60, "hold_member"), ev(190, "stop_other"), ev(260, "crash_member")]
+    assert errors(content(tmp_path, schedule, backup_forget=[FORGET])) == []
+
+
+def test_an_event_at_the_end_of_the_span_passes(tmp_path: Path) -> None:
+    # The span ends at 246 s: the stream's teardown (96 s) outlasts its setup bound plus hold.
+    schedule = [ev(60, "hold_member"), ev(246, "crash_member")]
     assert errors(content(tmp_path, schedule, backup_forget=[FORGET])) == []
 
 

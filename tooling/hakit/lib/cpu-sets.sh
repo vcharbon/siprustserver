@@ -35,6 +35,14 @@ CS_CONFINED='set="$1"; for f in "$2/cpuset.cpus.effective" "$2"/*/cpuset.cpus.ef
     [ "$(cat "$f")" = "$set" ] || exit 1
   done'
 
+# The node shell (args: pod cgroup dir, prior cpuset) that puts the prior
+# cpuset back and succeeds when it reads back; a cgroup gone with its pod has
+# none to restore.
+# shellcheck disable=SC2016,SC2034  # expanded by the node's shell; read by the incidents that source this file
+CS_RESTORE='d="$1"; p="$2"; [ -d "$d" ] || exit 0
+  [ "$(cat "$d/cpuset.cpus")" = "$p" ] || echo "$p" > "$d/cpuset.cpus"
+  [ "$(cat "$d/cpuset.cpus")" = "$p" ]'
+
 # The CPUs of a list ("0-3,8,10-11"), one per line.
 cs_expand() { # list
   tr ',' '\n' <<<"$1" | awk -F- 'NF == 2 { for (i = $1; i <= $2; i++) print i; next } NF == 1 && $1 != "" { print $1 }'

@@ -12,6 +12,8 @@ source "$HAKIT_LIB/incident.sh"
 source "$HAKIT_LIB/node-loop.sh"
 # shellcheck source=cpu-evidence.sh
 source "$HAKIT_LIB/cpu-evidence.sh"
+# shellcheck source=cpu-sets.sh
+source "$HAKIT_LIB/cpu-sets.sh"
 if [ ! -f "$HAKIT_EVENT_DIR/after" ]; then
   : > "$HAKIT_EVENT_DIR/after.part"
   while read -r pod node dir pid _; do
@@ -24,14 +26,10 @@ fi
 hk_loops_stop 10 || hk_die "the workers could not be stopped"
 left="$(hk_loops_running)" || hk_die "a node cannot be read to prove the workers gone"
 [ "$left" = 0 ] || hk_die "$left node loop(s) still run after their stop"
-# shellcheck disable=SC2016  # expanded by the node's shell
-RESTORE='d="$1"; p="$2"; [ -d "$d" ] || exit 0
-  [ "$(cat "$d/cpuset.cpus")" = "$p" ] || echo "$p" > "$d/cpuset.cpus"
-  [ "$(cat "$d/cpuset.cpus")" = "$p" ]'
 while read -r pod node dir prior; do
   [ -n "$pod" ] || continue
   [ "$prior" != - ] || prior=""
-  docker exec "$node" sh -c "$RESTORE" _ "$dir" "$prior" || hk_die "the cpuset of $pod is not back to '$prior' on $node"
+  docker exec "$node" sh -c "$CS_RESTORE" _ "$dir" "$prior" || hk_die "the cpuset of $pod is not back to '$prior' on $node"
 done < <(hk_state cpusets)
 facts="{}"
 while read -r pod _ _ _ b1 b2 b3 b4 b5 b6; do

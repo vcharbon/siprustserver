@@ -208,7 +208,7 @@
       }
     },
     "backup_forget": {
-      "description": "Pods whose peers stop naming one of them as a call's backup once it has been gone `after_s`: a call born after that on a peer has no backup for its life. After an event that holds a pod of `selector` away (its incident's `holds_target_away`) for longer than `after_s`, no event aimed at `selector` may fire before that event's `at_s + expected_s` plus the longest call life, refused at load otherwise. A profile that schedules such an event on a selector states it here.",
+      "description": "Pods whose peers stop naming one of them as a call's backup once it has been gone `after_s`: a call born after that on a peer has no backup for its life. After an event that holds a pod of `selector` away (its incident's `holds_target_away`) for longer than `after_s`, no event aimed at `selector` may fire before that event's `at_s + expected_s` plus the longest call life, its teardown included, refused at load otherwise. A profile that schedules such an event on a selector states it here. Selectors match as requirement sets: an event aimed at the same pods through another selector (a pod name, a node) is not judged.",
       "type": "array",
       "items": {
         "type": "object",
