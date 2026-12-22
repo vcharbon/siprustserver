@@ -244,6 +244,7 @@ mod refer_transferor_hangup;
 mod refer_transparent_relay;
 mod refused_invite_one_answer;
 mod refused_reject_code;
+mod refused_requests_meet_the_caps;
 mod reinvite;
 mod reinvite_2xx_after_timer_b;
 mod reinvite_accept;
