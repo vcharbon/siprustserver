@@ -15,9 +15,10 @@ use super::FileCdrWriter;
 
 /// The records the calls end with: far more than the pipe and the buffer
 /// hold together.
-const CALLS: u64 = 400;
-/// The buffer's depth.
-const DEPTH: usize = 32;
+const CALLS: u64 = 800;
+/// The buffer's depth: its records alone overfill the pipe (64 KiB), so the
+/// write blocks even when the CDR thread first runs once every call has ended.
+const DEPTH: usize = 256;
 /// The most the calls' terminations may take together, a blocked sink or
 /// not: no write waits on the file, whose writes never return while it is
 /// unread, so a loaded box's delay is all this bound absorbs.

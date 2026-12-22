@@ -69,17 +69,21 @@ fn io_loop_threads() -> usize {
         .count()
 }
 
-/// The heartbeat the connections propose, seconds: half of it, the longest a
-/// heartbeat task outlives its connection, is well inside the 3 s
-/// [`alive_tasks_reach`] waits.
-const HEARTBEAT_SEC: u16 = 2;
+/// The heartbeat the connections propose, seconds. A heartbeat task outlives its
+/// connection by half of it at most, inside [`TASKS_END_WITHIN`]; the client
+/// ends a connection that read nothing for twice it, past every wait of the
+/// test, so a session the sink leaks is still there when the test looks.
+const HEARTBEAT_SEC: u16 = 10;
+
+/// How long the tasks of the ended connections may take to end.
+const TASKS_END_WITHIN: Duration = Duration::from_secs(8);
 
 fn alive_tasks() -> usize {
     tokio::runtime::Handle::current().metrics().num_alive_tasks()
 }
 
 async fn alive_tasks_reach(want: usize) -> usize {
-    let give_up = Instant::now() + Duration::from_secs(3);
+    let give_up = Instant::now() + TASKS_END_WITHIN;
     let mut n = alive_tasks();
     while n != want && Instant::now() < give_up {
         tokio::time::sleep(10 * MS).await;
