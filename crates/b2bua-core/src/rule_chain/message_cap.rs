@@ -1,14 +1,65 @@
 //! The message cap's teardown of a runaway call: a turn that pushes the call's
 //! per-interval message count past `max_messages_per_call` ends the call
-//! through the standard executor, after the turn's own event was serviced.
+//! through the standard executor, after the turn's own event was serviced. A
+//! request the shell refused before the rules counts as any event does
+//! ([`count_refused`]), and the call it takes past the cap ends on a turn of
+//! its own ([`runaway_turn`]), behind that request's answer.
 
 use b2bua_sdk::failure_image::no_failure_image;
 use b2bua_sdk::model::RuleAction;
-use call::{LegState, TerminationCause};
+use call::{Call, CallModelState, LegState, TerminationCause};
 
-use super::Framework;
+use super::{settle_turn, Framework, TurnInput};
+use crate::caps::{Checked, Gauge, Tripped};
+use crate::config::B2buaConfig;
 use crate::effects::HandlerResult;
+use crate::rules::lifecycle_delivery::TurnStart;
 use crate::rules::{ActionExecutor, RuleCall, RuleContext};
+use crate::turn_scope::TurnScope;
+
+/// Whether `call`, still live, counts more messages in its liveness interval
+/// than `config` allows a call.
+pub(super) fn past_cap(config: &B2buaConfig, call: &Call) -> bool {
+    let counted = call.message_count.unwrap_or(0);
+    i64::try_from(config.max_messages_per_call).is_ok_and(|cap| counted > cap)
+        && !matches!(call.state, CallModelState::Terminating | CallModelState::Terminated)
+}
+
+/// Count on `call` a request the shell refused before the rules, one message
+/// as every in-dialog event is; whether it takes the call past its cap.
+pub fn count_refused(config: &B2buaConfig, call: &mut Call) -> bool {
+    call.message_count = Some(call.message_count.unwrap_or(0).saturating_add(1));
+    past_cap(config, call)
+}
+
+/// The turn that tears `call` down past its message cap, `input` naming the
+/// refused request that took it there, held to the per-call caps as
+/// [`super::rule_chain_turn`] is.
+pub fn runaway_turn(
+    fw: &Framework<'_>,
+    call: Call,
+    input: TurnInput<'_>,
+    turn: &mut TurnScope,
+) -> Result<HandlerResult, Tripped> {
+    let checked = Checked::of(&call, input.event);
+    let (gauge, start) = (Gauge::of(&call), TurnStart::of(&call));
+    let now_ms = input.now_ms;
+    let mut exec = ActionExecutor { config: fw.config, owners: &input.owners, turn, now_ms };
+    let ctx = RuleContext {
+        call: RuleCall::new(&call),
+        call_ref: input.call_ref,
+        event: input.event,
+        source_leg_id: input.source_leg_id,
+        direction: input.direction,
+        now_ms,
+        config: fw.config,
+        discharged: None,
+        resolved: &input.resolved,
+    };
+    let result = tear_down_runaway(fw, &mut exec, HandlerResult::new(call.clone()), &ctx);
+    let result = settle_turn(fw, &start, result, &mut exec, now_ms);
+    crate::caps::hold(&fw.config.caps, &gauge, checked, turn, result)
+}
 
 /// Tear the runaway call `result` leaves down, `turn` being the context the
 /// rules read. Per-leg BYE/CANCEL, dialog-tag ownership and the safety-timer

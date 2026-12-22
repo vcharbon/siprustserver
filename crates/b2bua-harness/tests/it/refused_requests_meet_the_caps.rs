@@ -13,6 +13,7 @@ use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use call::TerminationCause;
 use scenario_harness::Dialog;
 use sip_message::generators::InDialogMethod;
+use sip_message::SipMessage;
 
 use crate::common::unrun::{establish_keeping_answer, DialogIds};
 
@@ -151,7 +152,11 @@ async fn refused_requests_past_the_message_cap_end_the_call() {
 async fn stray_acks_and_cancels_meet_the_record_cap() {
     for method in ["ACK", "CANCEL"] {
         let s = scene("refused-stray", 32, 1_000).await;
-        let (_dialog, answer) = establish_keeping_answer(&s.alice, &s.bob, s.b2bua.addr).await;
+        s.h.allow_violation(
+            "cancel-via-branch",
+            "alice's CANCELs match no transaction: the deviation under test (§9.2)",
+        );
+        let (dialog, answer) = establish_keeping_answer(&s.alice, &s.bob, s.b2bua.addr).await;
         let tripped = || s.b2bua.metrics().cap_trips_of(Cap::RecordBytes) > 0;
         for n in 0..MOST_SENT {
             if tripped() {
@@ -159,13 +164,17 @@ async fn stray_acks_and_cancels_meet_the_record_cap() {
             }
             let ids = DialogIds::of(&answer).under_to_tag(&format!("{n}-{}", "t".repeat(LONG_TAG)));
             let branch = format!("stray-{method}-{n}");
-            let cseq = 100 + u32::try_from(n).expect("a count");
             let stray = match method {
-                "ACK" => ids.ack_non_2xx(&s.alice, cseq, &branch),
-                _ => ids.cancel(&s.alice, cseq, &branch),
+                "ACK" => ids.ack_non_2xx(&s.alice, dialog.local_cseq(), &branch),
+                _ => ids.cancel(&s.alice, dialog.local_cseq(), &branch),
             };
             s.alice.try_send_datagram(&stray, s.b2bua.addr).await.expect("it leaves");
             s.h.advance(Duration::from_millis(250)).await;
+            if method == "CANCEL" {
+                let first = s.alice.take_queued().await;
+                let answered = matches!(&first, Some(SipMessage::Response(r)) if r.status() == 481);
+                assert!(answered, "each CANCEL draws its 481, the last ahead of the BYE");
+            }
         }
         assert!(tripped(), "{method}: the record-size cap tripped");
         both_legs_end(&s).await;

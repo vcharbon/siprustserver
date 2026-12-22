@@ -94,6 +94,10 @@ like any other; no wait is added between attempts. A consult that grants no leg
 
 The header text a message-ring entry keeps is cut, never refused, at a bound per
 value and per entry (`B2BUA_CDR_HEADER_VALUE_BYTES`, `B2BUA_CDR_HEADER_ENTRY_BYTES`).
+Its tags are kept whole. A request refused before the rules (one naming no dialog,
+a stray CANCEL, an ACK) counts toward the message cap and its record is held to the
+record-size cap, a BYE's too, since it ends no dialog; past either the call ends
+behind the answer that request is owed (`router/refused_request.rs`).
 
 A service's HTTP request carries a timeout no longer than
 `B2BUA_CAP_SERVICE_HTTP_TIMEOUT_MS`; a longer one is clamped.

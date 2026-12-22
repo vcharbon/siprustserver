@@ -128,8 +128,7 @@ fn chain_turn(
         call.message_count.unwrap_or(0).saturating_add(1)
     };
     call.message_count = Some(bumped);
-    let cap_exceeded = i64::try_from(fw.config.max_messages_per_call).is_ok_and(|cap| bumped > cap)
-        && !matches!(call.state, CallModelState::Terminating | CallModelState::Terminated);
+    let cap_exceeded = message_cap::past_cap(fw.config, &call);
     let mut exec = ActionExecutor { config: fw.config, owners: &owners, turn, now_ms };
     // The dialog-level ladders are the framework's (ADR-0032 X4): a rung is
     // repeated here and never reaches a rule; the discharging ACK or PRACK
@@ -359,13 +358,23 @@ fn chain_turn(
     {
         result = message_cap::tear_down_runaway(fw, &mut exec, result, &rule_ctx);
     }
-    // A reliable provisional shown to no one, or whose INVITE, leg or dialog
-    // the turn ended, is PRACKed by the engine whatever the rules made of it
-    // (RFC 3262 §4).
+    settle_turn(fw, &start, result, &mut exec, now_ms)
+}
+
+/// The end of the turn that started at `start` and left `result`. A reliable
+/// provisional shown to no one, or whose INVITE, leg or dialog the turn ended,
+/// is PRACKed by the engine whatever the rules made of it (RFC 3262 §4); the
+/// turn's lifecycle closes over what every layer made of it.
+fn settle_turn(
+    fw: &Framework<'_>,
+    start: &TurnStart,
+    mut result: HandlerResult,
+    exec: &mut ActionExecutor,
+    now_ms: i64,
+) -> HandlerResult {
     exec.settle_owed_pracks(&mut result.call, &mut result.effects, Owed::Call, Settle::TurnEnd);
     refused_invite::note_sent(&mut result, now_ms);
-    // The turn's lifecycle closes over what every layer above made of it.
-    close_turn(fw.rules, &start, result, &mut exec)
+    close_turn(fw.rules, start, result, exec)
 }
 
 /// `result`, the turn's outcome on `before`, finalized and held to the

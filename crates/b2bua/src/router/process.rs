@@ -23,6 +23,7 @@ use super::materialise::{
 use super::peer_metrics::{probe_timed_out, record_keepalive_failure_peer};
 use super::pinned::{Missing, TurnConfig};
 use super::reclaim::discharge_as_own;
+use super::refused_request::{self, Refused};
 use super::release::{release_call, ReleaseKind};
 use super::resolve::Resolution;
 #[cfg(feature = "media")]
@@ -232,9 +233,11 @@ pub(super) async fn process(
                 if let Some(r) = &in_order {
                     super::dialog_gate::note_in_order(&mut call, leg, r, event);
                 }
-                let taken = in_order.is_some();
-                record_refusal(ctx, call, leg, event, answer.as_deref(), taken, now_ms);
-                answer_after_the_write(ctx, &call_ref, event, answer).await;
+                let in_order = in_order.is_some();
+                let direction = res.direction;
+                let refused = Refused { event, leg_id: leg, direction, answer, in_order };
+                Box::pin(refused_request::land(ctx, &call_ref, call, refused, now_ms, &mut turn))
+                    .await;
                 return false;
             }
             super::dialog_gate::Gate::Dropped => {
@@ -264,8 +267,14 @@ pub(super) async fn process(
         if let Some(answer) =
             reject_stray_cancel(ctx, &call, &res.source_leg_id, own_tag.as_deref(), event)
         {
-            record_refusal(ctx, call, &res.source_leg_id, event, Some(&answer), false, now_ms);
-            answer_after_the_write(ctx, &call_ref, event, Some(Box::new(answer))).await;
+            let refused = Refused {
+                event,
+                leg_id: &res.source_leg_id,
+                direction: res.direction,
+                answer: Some(Box::new(answer)),
+                in_order: false,
+            };
+            Box::pin(refused_request::land(ctx, &call_ref, call, refused, now_ms, &mut turn)).await;
             return false;
         }
         match ctx.config_of(&call) {
@@ -464,44 +473,6 @@ async fn resident_or_materialised(
         | Materialised::Resident(call)
         | Materialised::Parked(call) => Some(call),
         Materialised::Refused(_) => None,
-    }
-}
-
-/// A request the router answered on a live call's behalf is still a message
-/// of the call's: the ring records it and the answer as a turn of their own,
-/// and the record lands — also without a ring when the answer `changed` the
-/// record (a request taken in order sets its dialog's last CSeq), which is
-/// then written to the change log for the answer to wait on (ADR-0055 §3).
-fn record_refusal(
-    ctx: &RouterCtx,
-    call: Call,
-    leg_id: &str,
-    event: &CallEvent,
-    answer: Option<&sip_message::SipResponse>,
-    changed: bool,
-    now_ms: i64,
-) {
-    let ring = crate::message_ring::Ring::of(&ctx.config);
-    let req = match event {
-        CallEvent::Sip { message, .. } => match message.as_ref() {
-            SipMessage::Request(req) => Some(req),
-            SipMessage::Response(_) => None,
-        },
-        _ => None,
-    };
-    let call = match (ring, req) {
-        (Some(ring), Some(req)) => {
-            let mut call = ring.refused(call, leg_id, req, answer, now_ms);
-            call::helpers::seal_turn(&mut call);
-            call
-        }
-        _ if changed => call,
-        _ => return,
-    };
-    if changed {
-        ctx.state.write(call);
-    } else {
-        ctx.state.update(call);
     }
 }
 
