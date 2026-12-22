@@ -1363,9 +1363,9 @@ const prackAheadOfCancel = (
   })
 }
 const inPlaceOfCancel = (observed: string) => shape({ shape: "method-substitution", expected: "CANCEL", observed }, undefined, "s10")
-/** A PRACK no step claimed that arrived on leg B under CSeq `cseq`, as a stray of `kind`. */
-const strayPrack = (kind: "serviced-stray" | "extra-message", cseq = 2): Probe.Probe => ({
-  ...(shape(kind === "serviced-stray" ? { shape: kind, method: "PRACK", action: "auto-reacted" } : { shape: kind, method: "PRACK" }) as Probe.ShapeProbe),
+/** A PRACK no step claimed that arrived on leg B under CSeq `cseq`, as a stray of `kind`, answered as `action` where serviced. */
+const strayPrack = (kind: "serviced-stray" | "extra-message", cseq = 2, action = "auto-reacted"): Probe.Probe => ({
+  ...(shape(kind === "serviced-stray" ? { shape: kind, method: "PRACK", action } : { shape: kind, method: "PRACK" }) as Probe.ShapeProbe),
   stray: { leg: "B", cseq }
 })
 
@@ -1405,6 +1405,12 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
         probe: strayPrack("serviced-stray", 9),
         facts: prackAheadOfCancel()
       },
+      ...["cseq-backwards", "cseq-skip"].map((action) => ({
+        defect: `a stray PRACK acknowledging a reliable provisional under a CSeq out of the dialog's sequence (${action})`,
+        leftTo: undefined,
+        probe: strayPrack("serviced-stray", 2, action),
+        facts: prackAheadOfCancel()
+      })),
       {
         defect: "a PRACK where the CANCEL was due, the CANCEL never arriving",
         leftTo: undefined,
