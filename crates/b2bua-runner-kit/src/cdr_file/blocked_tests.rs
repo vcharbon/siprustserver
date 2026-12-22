@@ -22,8 +22,12 @@ const DEPTH: usize = 32;
 /// not: no write waits on the file, whose writes never return while it is
 /// unread, so a loaded box's delay is all this bound absorbs.
 const ALL_WRITES_WITHIN: Duration = Duration::from_secs(1);
-/// How long the test waits for the reader's lines once it reads again: far
-/// past any delay a loaded box adds, never waited out by a passing run.
+/// The age that shows a record held by the blocked file: a record written
+/// through clears it.
+const STALLED: Duration = Duration::from_millis(50);
+/// How long the test waits for the drainer to meet the full pipe, and for the
+/// reader's lines once it reads again: far past any delay a loaded box adds,
+/// never waited out by a passing run.
 const SETTLE_WITHIN: Duration = Duration::from_secs(10);
 
 /// The CDR thread's drainer holds the blocked file write, never the runtime
@@ -58,10 +62,13 @@ async fn a_blocked_file_sink_holds_no_call_and_writes_what_it_took_once_read_aga
     }
     let took = started.elapsed();
     assert!(took < ALL_WRITES_WITHIN, "the calls' terminations took {took:?}");
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let stalled_by = Instant::now() + SETTLE_WITHIN;
+    while metrics.cdr_oldest_queued_age() < STALLED && Instant::now() < stalled_by {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     let full = metrics.cdr_dropped_of(CdrDrop::BufferFull);
     assert!(full > 0, "the records past the full pipe and buffer are counted dropped");
-    assert!(metrics.cdr_oldest_queued_age() > Duration::ZERO, "the stall shows as the age");
+    assert!(metrics.cdr_oldest_queued_age() >= STALLED, "the stall shows as the age");
 
     let _ = read_on.send(());
     let give_up = Instant::now() + SETTLE_WITHIN;

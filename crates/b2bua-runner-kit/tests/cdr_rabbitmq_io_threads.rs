@@ -2,8 +2,10 @@
 //! Every connection the RabbitMQ CDR sink abandons ends its client IO thread
 //! and its tasks: a broker that refuses the connect, never answers it, stalls
 //! the handshake or never confirms leaves no thread, task or socket behind,
-//! however many times the sink reconnects. One test per binary, so no other
-//! test's connections are counted.
+//! however many times the sink reconnects. The AMQP client's heartbeat task of
+//! an opened connection ends last, at its next beat: half the heartbeat after
+//! the socket ended, at most. One test per binary, so no other test's
+//! connections are counted.
 
 #[path = "it/support/mod.rs"]
 mod support;
@@ -67,6 +69,11 @@ fn io_loop_threads() -> usize {
         .count()
 }
 
+/// The heartbeat the connections propose, seconds: half of it, the longest a
+/// heartbeat task outlives its connection, is well inside the 3 s
+/// [`alive_tasks_reach`] waits.
+const HEARTBEAT_SEC: u16 = 2;
+
 fn alive_tasks() -> usize {
     tokio::runtime::Handle::current().metrics().num_alive_tasks()
 }
@@ -101,7 +108,9 @@ fn writer_to(addr: SocketAddr, metrics: &B2buaMetrics) -> RabbitMqCdrWriter {
         backoff_max: 20 * MS,
     };
     let settings = RabbitMqCdrSettings {
-        brokers: vec![format!("amqp://guest:guest@{addr}/%2f").parse().unwrap()],
+        brokers: vec![format!("amqp://guest:guest@{addr}/%2f?heartbeat={HEARTBEAT_SEC}")
+            .parse()
+            .unwrap()],
         queue: "cdr".into(),
         declare: CdrQueueDeclare::Own { max_len: 0 },
         bounds,
