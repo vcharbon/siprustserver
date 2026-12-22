@@ -14,7 +14,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use call::derive_call_ref;
 use sip_message::{SipMessage, SipRequest};
 use sip_txn::ServerTxnKey;
 
@@ -48,21 +47,18 @@ pub(super) async fn left_for_the_restore(
     true
 }
 
-/// [`left_for_the_restore`] for `event`, a request of a dialog or a CANCEL
-/// ([`names_a_dialog`]) that states no `callRef` and matched no index: the
-/// call is the one its Call-ID and From tag name, as they name a caller's. The
-/// callee's name no call, and her request is left as the caller's is: her copy
-/// finds the restored call by the index.
+/// Whether `event`, a request of a dialog or a CANCEL ([`names_a_dialog`])
+/// that states no `callRef` and matched no index, is left to a restore: this
+/// node has not read ready, so the call may still come. The sender's next copy
+/// finds the restored call by the index, or draws its 481.
 pub(super) async fn left_naming_no_call_ref(ctx: &RouterCtx, event: &CallEvent) -> bool {
     let CallEvent::Sip { message, .. } = event else { return false };
     let SipMessage::Request(req) = message.as_ref() else { return false };
-    if !names_a_dialog(req) {
-        return false;
+    let left = names_a_dialog(req) && ctx.readiness.state() == ReadinessState::NotReady;
+    if left {
+        leave_unanswered(ctx, req).await;
     }
-    let from_tag = req.from().tag().unwrap_or_default().to_string();
-    let call_id = req.call_id();
-    let call_ref = derive_call_ref(&ctx.config.self_ordinal, call_id.as_str(), &from_tag);
-    left_for_the_restore(ctx, &call_ref, event).await
+    left
 }
 
 /// Relinquish the server transaction of `req` while it is unanswered: the
