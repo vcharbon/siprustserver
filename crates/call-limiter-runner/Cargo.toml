@@ -39,5 +39,6 @@ tokio = { workspace = true, features = ["test-util"] }
 sip-clock = { path = "../sip-clock", features = ["testkit"] }
 http-net = { path = "../http-net", features = ["real"] }
 serde_json = { workspace = true }
-# The SIGTERM test's port, no other process's socket taking it first.
+# The spawned runner's port in the SIGTERM, `/metrics` and refused-boot tests, no other
+# process's socket taking it first.
 loopback-ports = { path = "../loopback-ports" }

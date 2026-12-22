@@ -35,7 +35,11 @@ async fn a_pass_that_panics_is_counted_and_the_next_ones_drop_the_lapsed_sets() 
     });
     tokio::time::sleep(RESTART_DELAY * 2).await;
     assert_eq!(*passes.lock().unwrap(), [None, Some(1)], "what each pass dropped");
-    assert_eq!(RESTARTS.count(JANITOR), 1, "the panicked pass is counted");
+    let exposition = prometheus_text();
+    assert!(
+        exposition.lines().any(|line| line == r#"limiter_task_restarts_total{task="janitor"} 1"#),
+        "the panicked pass is counted: {exposition}"
+    );
 
     assert_eq!(store.admit("second", 1, &entries, false), AdmitResult::Admitted);
     tokio::time::sleep(PERIOD).await;

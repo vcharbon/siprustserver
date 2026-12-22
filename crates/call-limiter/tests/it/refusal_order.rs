@@ -38,3 +38,17 @@ async fn a_refusal_names_the_first_entry_over_its_cap() {
 async fn an_entry_within_its_own_cap_does_not_refuse_for_a_later_one_of_its_id() {
     assert_eq!(refused(&[entry("a", 3), entry("b", 1), entry("a", 1)]), "b");
 }
+
+/// An id named twice, within its first entry's cap and past its second's, is
+/// refused, and neither entry took a slot.
+#[tokio::test(start_paused = true)]
+async fn an_id_named_twice_is_refused_past_the_cap_of_either_entry() {
+    let store = CallStore::new(LimiterConfig::default(), Clock::test_at(0));
+    assert_eq!(store.admit("holder", 1, &[entry("a", 1)], false), AdmitResult::Admitted);
+    let answer = store.admit("other", 1, &[entry("a", 3), entry("a", 1)], false);
+    assert!(
+        matches!(&answer, AdmitResult::Rejected { limiter_id, .. } if limiter_id == "a"),
+        "answered {answer:?}"
+    );
+    assert_eq!(store.held("a"), 1, "the holder's slot alone");
+}

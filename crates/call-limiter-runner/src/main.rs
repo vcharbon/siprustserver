@@ -45,8 +45,15 @@ use call_limiter_runner::{janitor, metrics_body};
 use http_net::{HttpTransport, RealHttpNetwork};
 use sip_clock::Clock;
 
+/// The stack of every runtime thread (ADR-0051 §4).
+const THREAD_STACK_BYTES: usize = 4 * 1024 * 1024;
+
 fn main() -> ExitCode {
-    match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(THREAD_STACK_BYTES)
+        .build();
+    match runtime {
         Ok(runtime) => runtime.block_on(serve()),
         Err(e) => {
             eprintln!("call-limiter-runner FATAL: the tokio runtime did not build: {e}");
