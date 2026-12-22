@@ -224,6 +224,13 @@ def test_a_growing_rss_is_a_leak_only_where_the_allocated_figure_grows(tmp_path:
     assert c["call-limiter jemalloc allocated"]["verdict"] == verdict, c["call-limiter jemalloc allocated"]["detail"]
 
 
+def test_an_instance_whose_gauge_is_not_exported_is_a_counted_na(tmp_path: Path) -> None:
+    c = checks(drift(tmp_path, LimiterLab([mib_over(lambda _t: 50)], lambda _t: math.nan)))
+    assert c["call-limiter RSS"]["verdict"] == "pass"
+    allocated = c["call-limiter jemalloc allocated"]
+    assert (allocated["verdict"], allocated["counts"]) == ("na", True)
+
+
 RESTART_AT = 3 * 3600
 
 
