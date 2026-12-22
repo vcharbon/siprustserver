@@ -93,18 +93,18 @@ class Instance:
         """Whether `t` is in this instance's span."""
         return self.start_s <= t <= self.last_s and t < self.successor_s
 
-    def own(self, exported: list[Point], process_start: dict[float, float]) -> list[Point]:
+    def own(self, exported: list[Point], started_at: dict[float, float]) -> list[Point]:
         """The samples of its pod's series `exported` that are this instance's:
         those of its span but the ones stating another process start
-        (`process_start`, by instant) than most of them do. The span's edges
+        (`started_at`, by instant) than most of them do. The span's edges
         may read the process before or after it; a sample stating no start is
         held by the span alone."""
         held = [(t, v) for t, v in exported if self.holds(t)]
-        stated = [process_start[t] for t, _ in held if t in process_start]
+        stated = [started_at[t] for t, _ in held if t in started_at]
         if not stated:
             return held
         own_start = statistics.mode(stated)
-        return [(t, v) for t, v in held if process_start.get(t, own_start) == own_start]
+        return [(t, v) for t, v in held if started_at.get(t, own_start) == own_start]
 
 
 def _fit_doc(f: DriftFit | None) -> Json | None:
@@ -244,8 +244,8 @@ class Drift:
     def instance_metrics(self) -> None:
         for container, metric, title in self.spec.instance_metrics:
             points = self.exported(metric, container)
-            process_starts = self.exported("process_start_time_seconds", container)
-            series = [(i, i.own(points.get(i.pod, []), dict(process_starts.get(i.pod, [])))) for i in self.instances_of(container)]
+            started_at = self.exported("process_start_time_seconds", container)
+            series = [(i, i.own(points.get(i.pod, []), dict(started_at.get(i.pod, [])))) for i in self.instances_of(container)]
             self.judge_per_instance(title, f"{metric}-{container}.svg", series)
 
     def cpu_per_call(self) -> None:
