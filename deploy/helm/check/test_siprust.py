@@ -202,23 +202,12 @@ class Network(unittest.TestCase):
         self.assertEqual((e["PROXY_EXT_INTERFACE"], e["PROXY_EXT_NEXT_HOPS"]),
                          ("eth1", "192.168.60.1"))
 
-    def test_an_ipv6_vip_is_a_bracketed_hostport_wherever_an_address_names_it(self) -> None:
-        docs = render(SIPRUST, *KIND, "--set", "network.proxyVip=fd00::250",
-                      "--set", "network.externalVip=2001:db8::250")
-        proxy = env(container(find(docs, "Deployment", "sip-front-proxy"), "sip-front-proxy"))
-        self.assertEqual((proxy["PROXY_LISTEN"], proxy["PROXY_ADVERTISE"]),
-                         ("[fd00::250]:5060", "[fd00::250]:5060"))
-        self.assertEqual((proxy["PROXY_LISTEN_EXT"], proxy["PROXY_ADVERTISE_EXT"]),
-                         ("[2001:db8::250]:5060", "[2001:db8::250]:5060"))
-        worker = env(container(find(docs, "StatefulSet", "b2bua-worker"), "b2bua-worker"))
-        self.assertEqual((worker["B2BUA_OUTBOUND_PROXY"], worker["B2BUA_CONTACT_ADDRESS"]),
-                         ("[fd00::250]:5060", "[2001:db8::250]:5060"))
-
-    def test_a_bracketed_vip_fails_the_render_naming_the_bare_address(self) -> None:
+    def test_an_ipv6_vip_fails_the_render_naming_the_ipv4_only_scripts(self) -> None:
         for key in ("proxyVip", "externalVip"):
-            err = render_error(SIPRUST, *KIND, "--set-string", f"network.{key}=[2001:db8::250]")
-            self.assertIn(f"network.{key}=[2001:db8::250] is bracketed: state the bare address, "
-                          "2001:db8::250", err)
+            for vip in ("2001:db8::250", "[2001:db8::250]"):
+                err = render_error(SIPRUST, *KIND, "--set-string", f"network.{key}={vip}")
+                self.assertIn(f"network.{key}={vip} is an IPv6 address: the scripts that put a VIP on "
+                              "its node (vip-loopback, masq-exempt) are IPv4-only", err)
 
     def test_the_announcement_follows_readyz_and_the_liveness_probe_healthz(self) -> None:
         # ADR-0056: each VIP is announced from the nodes whose proxy is Ready,
@@ -458,10 +447,6 @@ class WorkerNetworkPolicy(unittest.TestCase):
     def test_the_proxy_nodes_are_required_with_the_proxy(self) -> None:
         err = render_error(SIPRUST, *KIND, "--set", "worker.networkPolicy.proxyNodeCidrs=null")
         self.assertIn("worker.networkPolicy.proxyNodeCidrs is required", err)
-
-    def test_an_ipv6_vip_is_one_address_too(self) -> None:
-        rules = self.rules(*KIND, "--set", "network.proxyVip=fd00::250")
-        self.assertEqual(rules["UDP/5060"]["from"][0], {"ipBlock": {"cidr": "fd00::250/128"}})
 
     def test_off_renders_no_policy(self) -> None:
         docs = render(SIPRUST, *KIND, "--set", "worker.networkPolicy.enabled=false")

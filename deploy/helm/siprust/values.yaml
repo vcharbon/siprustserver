@@ -59,7 +59,7 @@ httpBinds:
 # planes, and workers reach the world through the internal VIP only. Required
 # when the proxy is enabled.
 network:
-  # Internal VIP (worker-facing).
+  # Internal VIP (worker-facing), IPv4 as the external one.
   proxyVip: ""
   # External VIP (caller-facing) and the node interface of the external
   # plane, which the proxy's readiness requires up (PROXY_EXT_INTERFACE).
