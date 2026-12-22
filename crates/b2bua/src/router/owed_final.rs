@@ -25,18 +25,19 @@ pub(super) async fn deliver(ctx: &Arc<RouterCtx>, call_ref: &str, call: &Call) {
     }
 }
 
+/// What is left at `now_ms` of a Timer H started as `call` ended, in ms;
+/// `None` once it ran out, or for a call whose record states no end.
+pub(super) fn timer_h_left(call: &Call, now_ms: i64) -> Option<u64> {
+    let timer_h = i64::try_from(sip_txn::timers::TIMER_H).unwrap_or(i64::MAX);
+    let ended_at = call.termination.as_ref()?.at_ms;
+    u64::try_from(ended_at.saturating_add(timer_h).saturating_sub(now_ms)).ok().filter(|ms| *ms > 0)
+}
+
 /// The finals the ended `call` may still owe its caller at `now_ms`: the
 /// non-2xx her INVITE was answered with, within Timer H of the call's end;
 /// and the ACKs it may still owe a callee's non-2xx.
 fn owed_finals(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
-    let timer_h = i64::try_from(sip_txn::timers::TIMER_H).unwrap_or(i64::MAX);
-    let Some(ended_at) = call.termination.as_ref().map(|t| t.at_ms) else { return Vec::new() };
-    let Some(left) = u64::try_from(ended_at.saturating_add(timer_h).saturating_sub(now_ms))
-        .ok()
-        .filter(|ms| *ms > 0)
-    else {
-        return Vec::new();
-    };
+    let Some(left) = timer_h_left(call, now_ms) else { return Vec::new() };
     let mut seeds: Vec<TxnSeed> = rejected_seed(&call.a_leg)
         .map(|seed| match seed {
             TxnSeed::ServerRejected { response, dest, leg_id, .. } => {

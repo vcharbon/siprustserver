@@ -100,7 +100,8 @@ The node that holds the live transaction answers. The node that merely holds ter
 settles silently. The live-serving funnels (initial-INVITE, the rule chain, limiter-refresh,
 the reaper's `discharge_as_own`) pass `UnansweredCaller::Answer`.
 The off-wire endings (`invariants.rs`, `UnansweredCaller::Leave`) settle
-CDR and limiter obligations and propagate the delete, never touching the SIP wire. A node
+CDR and limiter obligations and propagate the delete, sending at
+most what the call's last turn composed (ADR-0055 §3). A node
 that dies mid-setup leaves a live body, and whoever materialises it rebuilds the caller's
 server transaction and answers it 503 (ADR-0047 D4). Detail: [appendix X5](appendix/0022-initial-invite-final-response-guarantee.md#decision-x5-ha-interaction-reclaim-discharge-stays-off-the-sip-wire).
 

@@ -17,7 +17,11 @@ fn met(state: CallModelState) -> Call {
 }
 
 fn owed(owed_final: bool, turnless_release: bool, discharge: Option<Discharge>) -> Disposition {
-    Disposition { owed_final, turnless_release, discharge }
+    Disposition { owed_final, last_turn: false, turnless_release, discharge }
+}
+
+fn with_its_last_turn(row: Disposition) -> Disposition {
+    Disposition { last_turn: true, ..row }
 }
 
 #[test]
@@ -27,8 +31,8 @@ fn each_cause_is_owed_its_row() {
     let rows = [
         (Cause::Departed, Terminated, owed(true, false, Some(AsIs))),
         (Cause::Departed, Terminating, owed(true, false, Some(Forced))),
-        (Cause::Reclaim, Terminated, owed(true, false, Some(AsIs))),
-        (Cause::Reclaim, Terminating, owed(true, false, Some(Forced))),
+        (Cause::Reclaim, Terminated, with_its_last_turn(owed(true, false, Some(AsIs)))),
+        (Cause::Reclaim, Terminating, with_its_last_turn(owed(true, false, Some(Forced)))),
         (Cause::ReverseFlush, Terminated, owed(true, false, Some(AsIs))),
         (Cause::ReverseFlush, Terminating, owed(false, false, None)),
         (Cause::ReadDead { still: true }, Terminated, owed(true, true, None)),

@@ -285,7 +285,10 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   restarted primary at its reclaim, the primary at a backup's reverse flush)
   cannot tell whether the final left: it sends it again on a Completed
   transaction, within Timer H of the call's end, which repeats it until her
-  ACK (RFC 3261 §17.2.1). While its outbox drains, the call stays resident
+  ACK (RFC 3261 §17.2.1). A primary that takes back its own ended call sends
+  again the rest of what it composed too: its finals to non-INVITE requests,
+  its own open requests, the BYE above all, and the CANCEL of a dialled
+  INVITE. While its outbox drains, the call stays resident
   and takes no turn, and neither the reaper nor the departure sweep acts on it; it is
   released once the outbox is empty. A takeover copy's terminal turn waits
   for its reverse-flushed write the same way. A stand-down, a self-release
