@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use super::testkit::caller_spec;
+use super::testkit::{caller_spec, scripted_spec};
 use crate::actor::*;
 use crate::{Harness, ANSWER_SDP};
 
@@ -120,5 +120,39 @@ async fn an_update_refused_with_no_retry_finishes_its_renegotiation() {
     assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
     assert!(started.elapsed() < Duration::from_secs(2), "no wait for a reneg that never comes");
     bob_task.await.expect("bob's side completes");
+    h.finish().await;
+}
+
+/// Bob's actor takes no transfer: he refuses alice's REFER 405 with an
+/// `Allow` that does not name REFER (RFC 3261 §21.4.6), and forms no
+/// subscription (RFC 3515 §2.4.4). The call goes on to her BYE.
+#[tokio::test(start_paused = true)]
+async fn an_actor_that_takes_no_transfer_refuses_a_refer_405() {
+    let h = Harness::new("actor-refer-405");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let refer = GoalStep::Refer {
+        refer_to: "<sip:charlie@127.0.0.1:5080>".into(),
+        authorization: None,
+        referred_by: None,
+    };
+    let refused = |s: &StateInner| {
+        s.leg("alice").responses().iter().any(|r| r.cseq_method == "REFER" && r.status == 405)
+    };
+    let mut call = plan(&alice, &bob, refer, refused);
+    call.actors
+        .push(ActorSpec { disposition: Disposition::Answer, ..scripted_spec("bob", &bob, vec![]) });
+    let verdict = run_call(call, Duration::from_secs(5)).await;
+    assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
+
+    let sent = |start: &str| {
+        let raws =
+            h.wire_entries().into_iter().map(|e| String::from_utf8_lossy(&e.raw).to_string());
+        raws.filter(|raw| raw.starts_with(start)).collect::<Vec<_>>()
+    };
+    let refusal = sent("SIP/2.0 405 Method Not Allowed").pop().expect("bob's 405");
+    let allow = refusal.lines().find(|l| l.starts_with("Allow:")).expect("a 405 states Allow");
+    assert!(!allow.contains("REFER"), "{allow}");
+    assert!(sent("NOTIFY ").is_empty(), "a refused REFER forms no subscription");
     h.finish().await;
 }
