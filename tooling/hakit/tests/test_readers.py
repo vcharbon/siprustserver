@@ -195,12 +195,19 @@ def mib_over(value: Callable[[float], float], since: float = 0, until: float = L
 
 
 class LimiterLab(Lab):
-    """One limiter pod: the RSS series of each of its container instances, and
-    the allocated figure the pod exports."""
+    """One limiter pod: the RSS series of each of its container instances, in
+    the order they are answered, the allocated figure the pod exports and, where
+    given, the start of the process that states it."""
 
-    def __init__(self, rss: list[Callable[[float], float]], allocated: Callable[[float], float]) -> None:
+    def __init__(
+        self,
+        rss: list[Callable[[float], float]],
+        allocated: Callable[[float], float],
+        process_start: Callable[[float], float] = lambda _t: math.nan,
+    ) -> None:
         super().__init__()
-        self.rss, self.allocated = rss, allocated
+        self.rss = rss
+        self.exported = {"jemalloc_allocated_bytes": allocated, "process_start_time_seconds": process_start}
 
     def rule(self, c: Call) -> HttpResult | None:
         if c.kind == "http" and "/query_range" in c.url:
@@ -211,8 +218,9 @@ class LimiterLab(Lab):
                 pod = {"pod": "call-limiter-x"}
                 if "container_memory_rss" in q:
                     return HttpResult(200, matrix([({**pod, "id": f"/c{i}"}, f) for i, f in enumerate(self.rss)], start, end, step))
-                if "jemalloc_allocated_bytes" in q:
-                    return HttpResult(200, matrix([(pod, self.allocated)], start, end, step))
+                for metric, f in self.exported.items():
+                    if metric in q:
+                        return HttpResult(200, matrix([(pod, f)], start, end, step))
         return super().rule(c)
 
 
@@ -250,6 +258,44 @@ def test_a_container_restarted_in_place_is_judged_as_two_instances(
     fits = [jv.as_obj(i["fit"]) for i in instances]
     assert [i["verdict"] for i in instances] == ["pass", "pass"]
     assert [(f["first"], f["last"], f["slope_per_h"]) for f in fits] == [(before, before, 0), (after, after, 0)]
+
+
+@pytest.mark.parametrize(
+    ("old_until", "new_since", "exported_from"),
+    [(RESTART_AT + 120, RESTART_AT + 180, RESTART_AT), (RESTART_AT, RESTART_AT, RESTART_AT + 60)],
+    ids=["the old RSS lingers and the new one reads late", "the exported series still states the old process"],
+)
+def test_a_leak_on_each_side_of_a_restart_in_place_keeps_its_own_slope(
+    tmp_path: Path, old_until: float, new_since: float, exported_from: float
+) -> None:
+    """Each process leaks 6 MiB/h from its own start; the exported series passes
+    to the new one at `exported_from`, off the edges of the RSS series."""
+
+    def since_start(t: float) -> float:
+        return t if t < exported_from else t - RESTART_AT
+
+    rss = [mib_over(lambda _t: 50, until=old_until), mib_over(lambda _t: 50, since=new_since)]
+    allocated = mib_over(lambda t: 10 + 6 * since_start(t) / 3600)
+    lab = LimiterLab(rss, allocated, lambda t: LOAD_START_S + (0 if t - LOAD_START_S < exported_from else RESTART_AT))
+    d = soak_dir(tmp_path, True)
+    spec = DriftSpec(bounds=DriftBounds(instance_late_span_s=1200))
+    c = checks(Drift(read_run(d), Vm(FakeExecutor([lab.rule]), "vm"), spec, d / "drift").run())["call-limiter jemalloc allocated"]
+    instances = jv.objs(c, "instances")
+    assert [i["verdict"] for i in instances] == ["fail", "fail"], c["detail"]
+    assert [jv.as_obj(i["fit"])["late_slope_per_h"] for i in instances] == [pytest.approx(6), pytest.approx(6)]
+
+
+@pytest.mark.parametrize("long_first", [True, False])
+def test_two_instances_first_seen_together_are_judged_apart(tmp_path: Path, long_first: bool) -> None:
+    """The load starts within a restart: the ended instance and the leaking one
+    both read at its first instant, answered in either order."""
+    ended, leaking = mib_over(lambda _t: 50, until=60), mib_over(lambda t: 50 + 20 * t / 3600)
+    process_start = mib_over(lambda t: 1 if t < 60 else 2)
+    lab = LimiterLab([leaking, ended] if long_first else [ended, leaking], leaking, process_start)
+    c = checks(drift(tmp_path, lab))
+    for name in ("call-limiter RSS", "call-limiter jemalloc allocated"):
+        assert [i["verdict"] for i in jv.objs(c[name], "instances")] == ["na", "fail"], c[name]["detail"]
+        assert c[name]["verdict"] == "fail"
 
 
 def test_selectors_take_extra_labels() -> None:
