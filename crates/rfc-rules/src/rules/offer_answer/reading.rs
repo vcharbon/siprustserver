@@ -10,7 +10,7 @@ use crate::wire::{Kind, Msg};
 
 use super::doc::Doc;
 use super::records::{
-    AckRound, AckSighting, AgentKey, AgentState, AnswerDue, Answered, DelayedAck, Dialog,
+    txn_of, AckRound, AckSighting, AgentKey, AgentState, AnswerDue, Answered, DelayedAck, Dialog,
     OfferStep, OriginStep, ReAnswer, ReliableOffer, Round, RoundKey,
 };
 use super::stream::{dialog_of, steps_the_session, SessionStream};
@@ -305,9 +305,13 @@ impl<'a> Reading<'a> {
                     bound: BTreeMap::new(),
                     rejected: false,
                     silent_since: Some(msg.at_us),
+                    offer_txn: txn_of(msg),
                 });
             }
             Kind::Response { status } => {
+                for round in state.rounds.iter_mut().filter(|r| r.answered_by(msg, sent)) {
+                    round.silent_since = None;
+                }
                 if let Some(ri) =
                     RoundKey::lookup(&state.round_at, msg.cseq, &msg.cseq_method, !sent, dialog)
                 {
@@ -425,6 +429,7 @@ impl<'a> Reading<'a> {
                             bound: BTreeMap::new(),
                             rejected: false,
                             silent_since: None,
+                            offer_txn: None,
                         });
                     }
                 }

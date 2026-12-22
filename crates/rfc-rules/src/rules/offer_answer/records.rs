@@ -4,9 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sip_message::exchange::DialogId;
 
+use super::super::branch::BranchName;
 use super::super::T1_64_US;
 use super::stream::SessionStreams;
 use super::update_faces::UpdateFaces;
+use crate::wire::Msg;
 
 /// The dialog a message rides ([`dialog_of`](super::stream::dialog_of)),
 /// `None` on a request that creates its dialog: each dialog numbers its own
@@ -93,6 +95,16 @@ pub(super) struct Round<'a> {
     /// When the request carrying the offer left, while no response to it was
     /// seen: `None` once one was, and on an offer a response carried.
     pub(super) silent_since: Option<u64>,
+    /// The top-Via branch and CSeq method of the request that carried the
+    /// offer: they name its transaction where a response states no To-tag.
+    /// `None` on an offer a response carried.
+    pub(super) offer_txn: Option<(BranchName<'a>, &'a str)>,
+}
+
+/// The top-Via branch and CSeq method naming `msg`'s transaction (RFC 3261
+/// §17.1.3), `None` where this vantage carried no branch.
+pub(super) fn txn_of(msg: &Msg) -> Option<(BranchName<'_>, &str)> {
+    Some((BranchName(msg.via_branch.as_deref()?), msg.cseq_method.as_str()))
 }
 
 impl Round<'_> {
@@ -101,6 +113,15 @@ impl Round<'_> {
     /// 3261 §8.1.3.1, §17.1.1.2, §17.1.2.2).
     pub(super) fn timed_out(&self, at_us: u64) -> bool {
         self.offer_sent && self.silent_since.is_some_and(|sent| at_us >= sent + T1_64_US)
+    }
+
+    /// Whether `response`, `sent` by the agent or taken by it, answers the
+    /// request that carried the offer, by its transaction (RFC 3261 §17.1.3).
+    pub(super) fn answered_by(&self, response: &Msg, sent: bool) -> bool {
+        self.offer_sent != sent
+            && self.offer_cseq == response.cseq
+            && self.offer_txn.is_some()
+            && self.offer_txn == txn_of(response)
     }
 
     /// Whether the offer was refused: a failure final ended its transaction

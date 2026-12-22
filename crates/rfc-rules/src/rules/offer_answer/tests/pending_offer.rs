@@ -130,6 +130,19 @@ fn an_offer_over_a_taken_one_already_responded_to_is_flagged() {
     assert_eq!(violations_at(&NoNewOfferWhileOfferPending, &msgs, ALICE).len(), 1);
 }
 
+/// A 100 naming no To-tag still answers the request of its branch: alice's
+/// offer has not timed out 64·T1 later, and her next one overtakes it.
+#[test]
+fn a_100_without_a_to_tag_keeps_the_offer_from_timing_out() {
+    let trying = Msg { to_tag: None, ..resp(2, BOB, ALICE, 100, 7, "INVITE", None) };
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 7, Some("bt"), Some(AUDIO_OFFER)),
+        trying,
+        req(1 + T1_64_US, ALICE, BOB, "UPDATE", 8, Some("bt"), Some(OFFER_1AUDIO)),
+    ];
+    assert_eq!(violations_at(&NoNewOfferWhileOfferPending, &msgs, ALICE).len(), 1);
+}
+
 /// An offer the agent took and never responded to is still owed its answer
 /// 64·T1 later: only the agent's own request times out for it.
 #[test]
