@@ -123,6 +123,54 @@ async fn an_update_refused_with_no_retry_finishes_its_renegotiation() {
     h.finish().await;
 }
 
+/// Bob's actor takes no transfer: his 2xx to alice's INVITE and OPTIONS and
+/// his 405 to her REFER each state in `Allow` the methods he serves, REFER
+/// not among them (RFC 3261 §20.5, §21.4.6).
+#[tokio::test(start_paused = true)]
+async fn an_actor_that_takes_no_transfer_states_one_allow() {
+    let h = Harness::new("actor-one-allow");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let options = GoalStep::InDialog {
+        method: sip_message::generators::InDialogMethod::Options,
+        content_type: None,
+        body: None,
+        headers: vec![],
+    };
+    let refer = GoalStep::Refer {
+        refer_to: "<sip:charlie@127.0.0.1:5080>".into(),
+        authorization: None,
+        referred_by: None,
+    };
+    let answered = |s: &StateInner| {
+        s.leg("alice").responses().iter().any(|r| r.cseq_method == "OPTIONS" && r.status == 200)
+    };
+    let refused = |s: &StateInner| {
+        s.leg("alice").responses().iter().any(|r| r.cseq_method == "REFER" && r.status == 405)
+    };
+    let mut call = plan(&alice, &bob, options, refused);
+    call.actors[0].goals.insert(2, Goal::new(Barrier::pred("answered", answered), refer));
+    call.actors
+        .push(ActorSpec { disposition: Disposition::Answer, ..scripted_spec("bob", &bob, vec![]) });
+    let verdict = run_call(call, Duration::from_secs(5)).await;
+    assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
+
+    let entries = h.wire_entries();
+    let allow = |start: &str, method: &str| {
+        let raws = entries.iter().map(|e| String::from_utf8_lossy(&e.raw).to_string());
+        let answer = raws
+            .filter(|raw| raw.starts_with(start))
+            .find(|raw| raw.lines().any(|l| l.starts_with("CSeq:") && l.ends_with(method)))
+            .unwrap_or_else(|| panic!("bob's {start} to the {method}"));
+        answer.lines().find(|l| l.starts_with("Allow:")).unwrap_or("no Allow").to_string()
+    };
+    let served = "Allow: INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, NOTIFY, PRACK, MESSAGE";
+    assert_eq!(allow("SIP/2.0 405", "REFER"), served);
+    assert_eq!(allow("SIP/2.0 200", "INVITE"), served);
+    assert_eq!(allow("SIP/2.0 200", "OPTIONS"), served);
+    h.finish().await;
+}
+
 /// Bob's actor takes no transfer: he refuses alice's REFER 405 with an
 /// `Allow` that does not name REFER (RFC 3261 §21.4.6), and forms no
 /// subscription (RFC 3515 §2.4.4). The call goes on to her BYE.
