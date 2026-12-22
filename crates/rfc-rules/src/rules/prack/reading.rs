@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sip_message::header::{HeaderValue, RAck, Supported};
+use sip_message::header::{HeaderValue, RAck};
 use sip_message::{sniff, SipStr};
 
 use crate::rules::branch::BranchName;
@@ -536,14 +536,7 @@ impl<'a> Reading<'a> {
 /// Whether an INVITE offers `100rel`, in `Require` (RFC 3262 §3: the UAS MUST
 /// then send reliably) or in `Supported` (it MAY).
 fn offers_100rel(raw: &[u8]) -> bool {
-    if sniff::require_has_100rel(raw) {
-        return true;
-    }
-    ["Supported", "k"].iter().any(|name| {
-        sniff::header_value(raw, name).is_some_and(|v| {
-            Supported::parse(&SipStr::owned(&v)).is_ok_and(|s| s.contains("100rel"))
-        })
-    })
+    sniff::require_has_100rel(raw) || lists_option(raw, "Supported", "100rel")
 }
 
 /// Whether the set-like header `name` lists `tag` (RFC 3261 §7.3.1: option
