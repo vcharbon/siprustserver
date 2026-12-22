@@ -421,20 +421,13 @@
       "buckets": {}
     },
     "response-echoes-request-via": {
-      "hits": 2,
-      "documents": 1,
+      "hits": 0,
+      "documents": 0,
       "occasions": 13,
       "decided": 13,
-      "by_role": {
-        "platform": 2
-      },
-      "by_side": {
-        "platform": 2
-      },
+      "by_role": {},
       "relayed": 0,
-      "buckets": {
-        "response via stack off its request's": 2
-      }
+      "buckets": {}
     },
     "rport-echo": {
       "hits": 0,
@@ -657,50 +650,6 @@
       "retransmits": 0,
       "window_us": 21454381,
       "emitter_window_us": 22082
-    },
-    {
-      "document": "capture.pcap.gz#selected",
-      "capture": "capture.pcap.gz",
-      "rule": "response-echoes-request-via",
-      "group": 0,
-      "leg": 0,
-      "call_id": "call-a-0001@198.51.100.5",
-      "emitter": "192.0.2.10:5072",
-      "emitter_role": "platform",
-      "side": "platform",
-      "taker": "198.51.100.2:5060",
-      "cseq": 101,
-      "anchor_msg": 2,
-      "relayed": false,
-      "via_msg": 2,
-      "via_hop": 0,
-      "via_ts_us": 1704067200821806,
-      "response_branch": "z9hG4bK-b0001",
-      "request_branch": "z9hG4bK-b0001",
-      "response_vias": 1,
-      "request_vias": 2
-    },
-    {
-      "document": "capture.pcap.gz#selected",
-      "capture": "capture.pcap.gz",
-      "rule": "response-echoes-request-via",
-      "group": 0,
-      "leg": 0,
-      "call_id": "call-a-0001@198.51.100.5",
-      "emitter": "192.0.2.10:5072",
-      "emitter_role": "platform",
-      "side": "platform",
-      "taker": "198.51.100.2:5060",
-      "cseq": 101,
-      "anchor_msg": 3,
-      "relayed": false,
-      "via_msg": 3,
-      "via_hop": 0,
-      "via_ts_us": 1704067211458863,
-      "response_branch": "z9hG4bK-b0001",
-      "request_branch": "z9hG4bK-b0001",
-      "response_vias": 1,
-      "request_vias": 2
     },
     {
       "document": "capture.pcap.gz#selected",
