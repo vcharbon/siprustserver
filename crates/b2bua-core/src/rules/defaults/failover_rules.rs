@@ -273,7 +273,7 @@ fn failover_redirect() -> RuleDefinition {
             let reason = payload
                 .get("reason")
                 .and_then(|v| v.as_str())
-                .unwrap_or("Moved Temporarily")
+                .unwrap_or_else(|| b2bua_sdk::reason_phrase::default_reason(status))
                 .to_string();
             let header_updates = parse_header_updates(payload);
             let contacts: Vec<RedirectContact> = payload

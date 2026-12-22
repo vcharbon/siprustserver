@@ -32,12 +32,12 @@ const PHONE_CONTEXT: &str = "phone-context";
 impl Uri {
     /// The `sip:` URI at `authority` that `tel` converts to (RFC 3261
     /// §19.1.6): its whole telephone-subscriber, parameters included, as the
-    /// user part, then `;user=phone`. A `tel` URI naming no number
-    /// (`tel:alice`, [`is_number`]) is a plain user at `authority`: it is written
-    /// without `user=phone` (§19.1.1), in its own case. The subscriber is written canonically,
-    /// so equivalent `tel` URIs give one SIP URI. Its parameters go `isub`,
-    /// `postd`, `ext`, `phone-context`, then the others by name: RFC 3966 §3
-    /// writes `isub` or `ext` first, then the context, then the rest
+    /// user part, then `;user=phone`. A `tel` URI naming no number by RFC 3966
+    /// §3 (`tel:alice`) is a plain user at `authority`: it is written without
+    /// `user=phone` (§19.1.1), in its own case. The subscriber is written
+    /// canonically, so equivalent `tel` URIs give one SIP URI. Its parameters
+    /// go `isub`, `postd`, `ext`, `phone-context`, then the others by name: RFC
+    /// 3966 §3 writes `isub` or `ext` first, then the context, then the rest
     /// lexicographically; RFC 3261 §19.1.6 asks for `isub` and `postd` first.
     /// The number, every parameter name and a defined parameter's value are
     /// folded to lower case, an extension parameter's value is kept as
@@ -83,16 +83,17 @@ fn is_visual(written: char) -> bool {
 
 /// Whether `named`, what a `tel` URI names before its parameters, is a number
 /// by RFC 3966 §3: `+` then digits, or a local number's hex digits, `*` and
-/// `#` (raw or escaped), at least one of them, visual separators aside. A
+/// `#`, at least one of them, visual separators aside, each raw or escaped. A
 /// local number with no `phone-context` is one still.
 fn is_number(named: &str) -> bool {
-    let (rest, global) = named.strip_prefix('+').map_or((named, false), |rest| (rest, true));
-    let digit = |c: char| match global {
+    let Some(named) = Uri::unescaped(named) else { return false };
+    let (rest, global) =
+        named.strip_prefix(b"+").map_or((named.as_slice(), false), |rest| (rest, true));
+    let digit = |c: u8| match global {
         true => c.is_ascii_digit(),
-        false => c.is_ascii_hexdigit() || matches!(c, '*' | '#'),
+        false => c.is_ascii_hexdigit() || matches!(c, b'*' | b'#'),
     };
-    let rest = rest.replace("%23", "#");
-    rest.contains(digit) && rest.chars().all(|c| digit(c) || is_visual(c))
+    rest.iter().any(|&c| digit(c)) && rest.iter().all(|&c| digit(c) || is_visual(char::from(c)))
 }
 
 /// The parameter `name` of value `value` as the subscriber writes it: its
