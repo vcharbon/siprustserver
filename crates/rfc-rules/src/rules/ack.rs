@@ -416,8 +416,8 @@ impl Obligation for AckRequireSubsetOfInvite {
 /// set comes from the dialog, so it pairs with no INVITE here and is no
 /// occasion of this rule at all.
 ///
-/// **The comparison is the Route ROWS, in order** — a re-folded or reordered
-/// set is a different path statement, and §17.1.1.3 asks for the INVITE's.
+/// **The comparison is the Route VALUES, in order**, however the rows fold them
+/// (§7.3.1): a reordered set, or one missing a value, is another path.
 ///
 /// **An unreadable header block is `Undecidable`, never clean.**
 ///
@@ -446,8 +446,8 @@ impl Obligation for AckPreservesInviteRoute {
                     out.push(finding(Decision::Undecidable("no header block at this vantage")));
                     continue;
                 };
-                let ack_routes = sniff::header_values(ack_head, "route");
-                let invite_routes = sniff::header_values(invite_head, "route");
+                let ack_routes = sniff::list_values(ack_head, "route");
+                let invite_routes = sniff::list_values(invite_head, "route");
                 if ack_routes == invite_routes {
                     out.push(finding(Decision::Compliant));
                     continue;

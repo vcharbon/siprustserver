@@ -96,7 +96,9 @@ pub(super) struct Reading<'a> {
 
     // ── the server-transaction half ────────────────────────────────────────
     /// (UAS, call, branch) → the FIRST request that endpoint took on the
-    /// transaction: what every response it sends there answers.
+    /// branch: the ACK or the CANCEL that rides an INVITE's branch where the
+    /// view did not carry the INVITE. [`Reading::request_answered`] pairs it
+    /// with a response.
     pub(super) served: BTreeMap<TxnKey<'a>, Served<'a>>,
     /// (UAS, call, branch) → the responses that endpoint SENT on the
     /// transaction, in emission order.
@@ -367,6 +369,17 @@ impl<'a> Reading<'a> {
     /// order; empty where this vantage carried none.
     pub(super) fn answers_on(&self, key: &TxnKey<'a>) -> &[Answer<'a>] {
         self.answers.get(key).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// The request `answer`, sent on the transaction `key`, answers: the one
+    /// its CSeq method names (RFC 3261 §17.1.3). `None` where this vantage did
+    /// not carry it, whatever else rode its branch.
+    pub(super) fn request_answered(
+        &self,
+        key: &TxnKey<'a>,
+        answer: &Answer<'a>,
+    ) -> Option<&Served<'a>> {
+        self.served.get(key).filter(|request| answer.answers(request.method))
     }
 
     /// The `(RSeq, INVITE CSeq-num)` pairs sent reliably on the `dialog` early

@@ -87,7 +87,7 @@ impl Obligation for ReliableNeedsClientOptIn {
                     cseq: a.cseq,
                     relayed: false,
                     anchor: a.msg,
-                    decision: match seen.served.get(key) {
+                    decision: match seen.request_answered(key, a) {
                         None => Decision::Undecidable(
                             "the INVITE this response answers never crossed this vantage",
                         ),
@@ -137,7 +137,7 @@ impl Obligation for NoReliable1xxOnInDialog {
                     cseq: a.cseq,
                     relayed: false,
                     anchor: a.msg,
-                    decision: match seen.served.get(key) {
+                    decision: match seen.request_answered(key, a) {
                         None => Decision::Undecidable(
                             "the request this response answers never crossed this vantage",
                         ),

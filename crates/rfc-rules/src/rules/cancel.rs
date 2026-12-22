@@ -278,11 +278,10 @@ struct Answer<'a> {
 /// branch) is what makes the two comparable. A CANCEL whose INVITE this vantage
 /// never saw the same emitter send is no occasion: there is nothing to echo.
 ///
-/// **The comparison is the Route ROWS, in order.** Two messages carry the same
-/// Route set when their Route rows read equal one for one — a re-folded or
-/// reordered set is a different path statement, and §9.1 asks for a copy.
+/// **The comparison is the Route VALUES, in order**, however the rows fold them
+/// (§7.3.1): a reordered set, or one missing a value, is another path.
 ///
-/// **An unreadable header block is `Undecidable`, never clean.** The rows are
+/// **An unreadable header block is `Undecidable`, never clean.** The values are
 /// read off the messages' bytes; a vantage that carried no header block for
 /// either message settles nothing about what they said.
 ///
@@ -313,8 +312,8 @@ impl Obligation for CancelRouteEchoesInvite {
                     out.push(finding(Decision::Undecidable("no header block at this vantage")));
                     continue;
                 };
-                let cancel_routes = sniff::header_values(cancel_head, "route");
-                let invite_routes = sniff::header_values(invite_head, "route");
+                let cancel_routes = sniff::list_values(cancel_head, "route");
+                let invite_routes = sniff::list_values(invite_head, "route");
                 if cancel_routes == invite_routes {
                     out.push(finding(Decision::Compliant));
                     continue;

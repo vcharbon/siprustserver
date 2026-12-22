@@ -93,11 +93,9 @@ pub fn header_value(raw: &[u8], name: &str) -> Option<String> {
     None
 }
 
-/// EVERY value of header `name`, one entry per header ROW in wire order — the
-/// repeated-header read (`Route`, `Record-Route`, `Contact`) for a comparison
-/// that weighs what one message carried against another. A comma fold inside
-/// one row stays ONE value: the row is what the sender wrote, and a rule
-/// comparing two messages compares the rows they carried.
+/// Every ROW of header `name`, in wire order, as the sender wrote it: a comma
+/// fold inside one row stays one entry. A list header's values, counted or
+/// compared between two messages, are [`list_values`]'s (RFC 3261 §7.3.1).
 ///
 /// Matches the compact spelling too (`m` for `Contact`), like every other
 /// reader here: a row is the sender's, whichever of the two names it used.

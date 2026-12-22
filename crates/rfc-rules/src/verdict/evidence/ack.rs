@@ -67,7 +67,7 @@ pub struct AckRouteDiverged {
     pub invite_msg: usize,
     pub invite_hop: usize,
     pub invite_ts_us: u64,
-    /// The Route rows each message carried, in wire order.
+    /// The Route values each message carried, in wire order.
     pub ack_routes: Vec<String>,
     pub invite_routes: Vec<String>,
     /// The top-Via branch the ACK shares with its INVITE (§17.1.1.3).

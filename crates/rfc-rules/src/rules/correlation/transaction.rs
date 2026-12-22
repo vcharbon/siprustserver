@@ -18,8 +18,9 @@ use super::peer_dialogs::{PeerDialogs, RELAYED};
 /// matches a response to its client transaction by the topmost Via branch and a
 /// UAS copies the whole stack back unchanged. A response whose top branch names
 /// no request the taker sent on that transaction key cannot be matched at all;
-/// one whose stack has gained or lost a row was rewritten in transit and will
-/// mis-route at the next hop down.
+/// one whose stack has gained or lost a value was rewritten in transit and will
+/// mis-route at the next hop down. The stack is counted in values, however the
+/// rows fold them (§7.3.1).
 ///
 /// **Correlation is BRANCH-FIRST, exactly as §17.1.3 defines the client
 /// transaction.** Among the requests the taker sent sharing the response's
@@ -60,10 +61,7 @@ impl Obligation for ResponseEchoesRequestVia {
                         cseq: msg.cseq,
                         method: msg.cseq_method.to_ascii_uppercase(),
                         branch: msg.via_branch.clone(),
-                        vias: msg
-                            .head
-                            .as_deref()
-                            .map_or(0, |h| sniff::header_values(h, "Via").len()),
+                        vias: msg.head.as_deref().map_or(0, |h| sniff::list_values(h, "Via").len()),
                     });
                 }
                 continue;
@@ -97,7 +95,7 @@ impl Obligation for ResponseEchoesRequestVia {
             let branch_diverged =
                 matched.is_none() && msg.via_branch.is_some() && latest.branch.is_some();
             let reference = matched.copied().unwrap_or(latest);
-            let response_vias = sniff::header_values(head, "Via").len();
+            let response_vias = sniff::list_values(head, "Via").len();
             if !branch_diverged && response_vias == reference.vias {
                 out.push(finding(Decision::Compliant));
                 continue;

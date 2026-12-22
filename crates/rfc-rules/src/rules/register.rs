@@ -87,8 +87,8 @@ impl Obligation for RegisterNoRouteSet {
 /// **The occasion is one REGISTER sent whose AOR is readable**, and the AOR is
 /// the To URI (§10.2 names the record being bound there, never in the From).
 /// The obligation is met when nothing was outstanding for that AOR, when the
-/// outstanding one carried the same Contact, or when it had already been
-/// answered.
+/// outstanding one carried the same Contact values in the same order, however
+/// the rows fold them (§7.3.1), or when it had already been answered.
 ///
 /// **"Answered" is answered BEFORE this REGISTER left.** The final that
 /// discharges the previous transaction is read at its own place in the view: a
@@ -135,9 +135,7 @@ impl Obligation for SerialRegister {
                 )));
                 continue;
             };
-            // The Contact ROWS as the sender wrote them: what the registrar is
-            // being asked to bind, compared row for row.
-            let contact = sniff::header_values(head, "contact").join(",");
+            let contact = sniff::list_values(head, "contact").join(",");
             let key = (sender, aor.clone());
             if pending.get(&key).is_some_and(|p| p.answered_before(mi, &seen)) {
                 pending.remove(&key);

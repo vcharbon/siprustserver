@@ -127,7 +127,7 @@ pub enum Evidence {
         invite_msg: usize,
         invite_hop: usize,
         invite_ts_us: u64,
-        /// The Route rows each message carried, in wire order — what §9.1 has
+        /// The Route values each message carried, in wire order — what §9.1 has
         /// the CANCEL copy.
         cancel_routes: Vec<String>,
         invite_routes: Vec<String>,
@@ -526,7 +526,7 @@ pub enum Evidence {
         concurrent_register_ts_us: u64,
         /// The address-of-record both REGISTERs bind — the To URI (§10.2).
         aor: String,
-        /// The Contact rows this REGISTER asked for, and those the outstanding
+        /// The Contact values this REGISTER asked for, and those the outstanding
         /// one asked for. They differ, or there is no hit.
         contact: String,
         pending_contact: String,
@@ -974,7 +974,7 @@ pub enum Evidence {
         response_branch: String,
         /// The branch the taker minted on the request the response answers.
         request_branch: String,
-        /// Via row counts, response then request: equal where only the branch
+        /// Via value counts, response then request: equal where only the branch
         /// diverged.
         response_vias: usize,
         request_vias: usize,
