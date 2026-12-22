@@ -267,7 +267,8 @@ impl B2buaSutBuilder {
     }
 
     /// Space the SUT's takes from its inbound UDP queue by `pace`
-    /// ([`PacedInbound`]): what arrives meanwhile waits in that queue.
+    /// ([`PacedInbound`]), or hold them: what arrives meanwhile waits in that
+    /// queue.
     /// Default: free.
     pub fn inbound_pace(mut self, pace: InboundPace) -> Self {
         self.inbound_pace = Some(pace);
