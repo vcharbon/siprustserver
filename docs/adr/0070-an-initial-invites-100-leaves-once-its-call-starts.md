@@ -31,17 +31,19 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
    allows: the arming is a queued command with no reply, waiting only for room in the layer's
    command channel (1024), never for the owner's turn. The 100 then leaves at the earliest of
    the rider's release (the backup applied the write, the sync cap passed, or at once with no
-   backup) and 200 ms after the arming. A backup that never answers, an outbox that does not
-   drain and an unbacked call each still get their 100.
+   backup) and 200 ms after the arming.
 3. **The start bound.** A new call whose turn starts `B2BUA_CALL_START_BOUND_MS` (4000) or
    more after its INVITE's receipt creates no call, asks nothing and answers the bare 503 of an
    unavailable decision (ADR-0022 X3), with no 100 before it: its call is born only to write its
-   record and CDR (ADR-0050 §9), counted `start_bound` on `b2bua_new_calls_total`. An
-   emergency INVITE is held to it too: the hop has failed it over, or does on the 503, and
-   proceeding would ring the PSAP twice. The order is: cancelled, cordoned, the start bound,
-   the setup budget. A turn waiting for its permits stops waiting at its start bound.
+   record and CDR (ADR-0050 §9), counted `start_bound` on `b2bua_new_calls_total`. The receipt
+   is the datagram's arrival at the worker's socket reader, so the wait in the inbound queue
+   counts. Time in the kernel's socket buffer is invisible, and a transaction a retransmission
+   opened counts from that copy. An emergency INVITE is held to it too: the hop has failed it
+   over, or does on the 503, and proceeding would ring the PSAP twice. The order is: cancelled,
+   cordoned, the start bound, the setup budget. A turn waiting for its permits stops waiting at
+   its start bound.
 4. **The re-ask.** A call taken over before its first decision (ADR-0047 D4) is held to the
-   same start bound, counted from the INVITE's receipt its record states (`Call::received_at`),
+   same start bound, counted from the receipt (item 3) its record states (`Call::received_at`),
    never from the takeover. The node asking again cannot tell whether the caller heard a 100.
    Inside the bound, it sends her a 100 through the transaction the takeover seeded (her
    owner may have died before its 100 left), asks the decision again with a budget of its
@@ -65,12 +67,13 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
 - **§17.2.1, departed from**: "The server transaction MUST generate a 100 (Trying) response
   unless it knows that the TU will generate a provisional or final response within 200 ms".
   With the switch on, an initial INVITE whose turn has not reached its consult draws no 100 at
-  200 ms. The departure is limited to that window, and it is the only MUST departed from. A
-  node that cannot start the work does not say it is working on it, so the previous hop's own
-  timers fail the request over.
+  200 ms. The departure, the only one from a MUST, is limited to that window. A node that
+  cannot start the work does not say it is working on it, so the previous hop's own timers
+  fail the request over.
 - §17.2.1 copies: a copy received with nothing sent draws nothing; a copy after the 100
-  draws the 100 again. §8.2.6.1: a late 100 states its delay in its `Timestamp`. §9.2: a
-  CANCEL before any 100 still draws 200 and 487.
+  draws the 100 again. §8.2.6.1: a late 100 states its delay since that receipt in its
+  `Timestamp`, or since its seeding at a takeover. §9.2: a CANCEL before any 100
+  still draws 200 and 487.
 - §9.1 is the client's: a caller with no provisional does not CANCEL; its give-up is silent.
   The start bound keeps a late turn from ringing anyone.
 - The audit's `proxy-100-within-grace` rule is advisory and charged to the front proxy; no
@@ -82,7 +85,7 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
 ## Consequences
 
 - At nominal load the 100 leaves well under 200 ms (p99 1 to 3 ms on one worker at
-  1000 calls/s), so nothing changes on the wire.
+  1000 calls/s).
 - A stuck worker is silent; the previous hop retransmits and reroutes on its timer. A copy
   follows the proxy's memo to the same worker while the proxy reads it alive or slow
   (ADR-0069): the probe is answered on the router loop, so a wedged loop reads dead past the
@@ -97,8 +100,7 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
 - The copies of a call whose primary died before its turn go to the cookie's backup, which
   holds no record and drops each one unanswered.
 - A caller who heard her 100 and whose worker dies during the consult gets the bare 503 when
-  the re-ask starts past the start bound (item 4), where she was served before.
-- A CANCEL meeting a turn that waits for its permit comes from a caller breaking §9.1.
+  the re-ask starts past the start bound (item 4).
 - Residuals: a call ended with `Caller::Leave` (the stuck-poll discharge, an unrecoverable
   record, an ended body, a reclaim's ending); an unbacked call whose worker dies after its
   100; a consult that blocks its poll after the 100. An SBC retry on the same Call-ID meets the

@@ -1,8 +1,8 @@
 //! A transaction layer that takes its datagrams slowly: [`PacedInbound`] wraps
 //! the SUT's bound endpoint and spaces its `recv` by the [`InboundPace`] the
-//! test holds, so what arrives meanwhile waits in the inbound UDP queue, as it
-//! does in front of a process short of CPU. Sends, and the queue's own
-//! readings, pass through.
+//! test holds, or stops it until released, so what arrives meanwhile waits in
+//! the inbound UDP queue, as it does in front of a process short of CPU. Sends,
+//! and the queue's own readings, pass through.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_net::{SendError, UdpEndpoint, UdpEndpointCounters, UdpPacket};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 #[derive(Default)]
@@ -23,7 +24,11 @@ struct Pacing {
 /// The pace of a SUT's inbound takes, shared by the test and the endpoint.
 /// Free until set.
 #[derive(Clone, Default)]
-pub struct InboundPace(Arc<Mutex<Pacing>>);
+pub struct InboundPace {
+    pacing: Arc<Mutex<Pacing>>,
+    /// Whether no datagram is taken at all.
+    held: Arc<watch::Sender<bool>>,
+}
 
 impl InboundPace {
     pub fn new() -> Self {
@@ -32,24 +37,35 @@ impl InboundPace {
 
     /// Space the takes `per_take` apart from now on; zero runs free again.
     pub fn set(&self, per_take: Duration) {
-        let mut pacing = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pacing = self.pacing.lock().unwrap_or_else(PoisonError::into_inner);
         pacing.per_take = per_take;
         pacing.next_take = None;
     }
 
+    /// Take no datagram until [`release`](Self::release), a take already
+    /// waiting for one included.
+    pub fn hold(&self) {
+        self.held.send_replace(true);
+    }
+
+    /// End a [`hold`](Self::hold): what waits is taken at the pace set.
+    pub fn release(&self) {
+        self.held.send_replace(false);
+    }
+
     fn next_take(&self) -> Option<Instant> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).next_take
+        self.pacing.lock().unwrap_or_else(PoisonError::into_inner).next_take
     }
 
     fn taken(&self) {
-        let mut pacing = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pacing = self.pacing.lock().unwrap_or_else(PoisonError::into_inner);
         pacing.next_take = (!pacing.per_take.is_zero()).then(|| Instant::now() + pacing.per_take);
     }
 }
 
 /// An endpoint whose `recv` hands over one datagram per interval of its
-/// [`InboundPace`]. Cancelling a `recv` loses no datagram: the wait comes
-/// before the take.
+/// [`InboundPace`], and none while it is held. Cancelling a `recv` loses no
+/// datagram: the wait comes before the take.
 pub struct PacedInbound {
     inner: Box<dyn UdpEndpoint>,
     pace: InboundPace,
@@ -67,12 +83,23 @@ impl UdpEndpoint for PacedInbound {
         self.inner.send_to(buf, dst).await
     }
     async fn recv(&self) -> Option<UdpPacket> {
-        if let Some(at) = self.pace.next_take() {
-            tokio::time::sleep_until(at).await;
+        let mut held = self.pace.held.subscribe();
+        loop {
+            while *held.borrow_and_update() {
+                held.changed().await.ok()?;
+            }
+            if let Some(at) = self.pace.next_take() {
+                tokio::time::sleep_until(at).await;
+            }
+            tokio::select! {
+                biased;
+                _ = held.changed() => {}
+                packet = self.inner.recv() => {
+                    self.pace.taken();
+                    return packet;
+                }
+            }
         }
-        let packet = self.inner.recv().await;
-        self.pace.taken();
-        packet
     }
     fn peek_queued(&self) -> Vec<UdpPacket> {
         self.inner.peek_queued()
@@ -88,6 +115,9 @@ impl UdpEndpoint for PacedInbound {
     }
     fn queue_wait(&self) -> Duration {
         self.inner.queue_wait()
+    }
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        self.inner.arrival_age(arrival_ms)
     }
     fn queue_max(&self) -> usize {
         self.inner.queue_max()
@@ -129,6 +159,9 @@ mod tests {
         }
         fn queue_depth(&self) -> usize {
             0
+        }
+        fn arrival_age(&self, _: u64) -> Duration {
+            Duration::ZERO
         }
         fn queue_max(&self) -> usize {
             0

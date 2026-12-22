@@ -35,10 +35,13 @@ pub enum TransactionEvent {
         /// `message` carries the top Via the server transport stamped on
         /// receipt (RFC 3261 §18.2.1); this is what the peer sent.
         datagram: Bytes,
-        /// A request that opened a server transaction: the instant it opened,
-        /// the request's receipt, however long the event then waited in the
-        /// queue. A retransmission the transaction absorbs (§17.2.3) draws no
-        /// event. `None` for a response and a request with no transaction.
+        /// A request that opened a server transaction: its receipt, the
+        /// instant its datagram arrived at the endpoint's reader, however long
+        /// it then waited in the inbound queue and its event in this one. The
+        /// time it spent in the kernel's socket buffer is not in it. A
+        /// retransmission the transaction absorbs (§17.2.3) draws no event;
+        /// one that opens it, the first copy lost, states its own arrival.
+        /// `None` for a response and a request with no transaction.
         opened_at: Option<Instant>,
     },
     /// A CANCEL matched a server INVITE txn; this layer sent the 200/487, or

@@ -44,6 +44,9 @@ impl UdpEndpoint for Refusing {
     fn queue_depth(&self) -> usize {
         0
     }
+    fn arrival_age(&self, _: u64) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
     fn queue_max(&self) -> usize {
         0
     }

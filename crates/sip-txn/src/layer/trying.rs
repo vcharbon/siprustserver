@@ -5,8 +5,9 @@
 //! bound is armed with neither. The bound is armed as the transaction opens,
 //! or, for an initial INVITE under `consumer_arms_initial_trying`, when the
 //! consumer arms it ([`TransactionLayer::arm_trying`], ADR-0070). A 100 that
-//! leaves after the INVITE's receipt states the delay in its `Timestamp`
-//! (§8.2.6.1).
+//! leaves after the INVITE arrived states the delay since then in its
+//! `Timestamp` (§8.2.6.1), its wait in the inbound queue included; on a
+//! transaction a takeover seeded, the delay since the seeding.
 //!
 //! [`TransactionLayer::release_trying`]: crate::TransactionLayer::release_trying
 //! [`TransactionLayer::arm_trying`]: crate::TransactionLayer::arm_trying
@@ -66,7 +67,10 @@ impl Owner {
     /// Send the 100 of the server INVITE transaction `id` names if it has sent
     /// nothing: still `Trying`, or seeded `Proceeding` with no provisional
     /// cached. It then stands `Proceeding` with the 100 cached for a
-    /// retransmitted INVITE (§17.2.1). `true` when the 100 left.
+    /// retransmitted INVITE (§17.2.1). A 100 whose delay reads under 1 ms
+    /// echoes the INVITE's `Timestamp` as it is; any other states the delay,
+    /// good to 1 ms ([`arrival_age`](sip_net::types::arrival_age)). `true` when
+    /// the 100 left.
     pub(super) async fn send_first_trying(&mut self, homes: &Homes, id: ServerTxnId<'_>) -> bool {
         let Some(txn) = self.server(id) else { return false };
         let silent = match txn.state {
@@ -82,9 +86,7 @@ impl Owner {
         if !owed {
             return false;
         }
-        // A 100 that leaves as the INVITE is received echoes its Timestamp as
-        // it is; a later one states the delay.
-        let delay = txn.created_at.elapsed();
+        let delay = txn.arrived_at.elapsed();
         let delayed = (delay.as_millis() > 0).then(|| delayed_trying_timestamp(request, delay));
         let opts = GenerateResponseOpts {
             extra_headers: delayed.flatten().into_iter().collect(),

@@ -211,6 +211,10 @@ impl UdpEndpoint for SubEndpoint {
         own + self.shared.queue_depth()
     }
 
+    fn arrival_age(&self, arrival_ms: u64) -> std::time::Duration {
+        self.shared.arrival_age(arrival_ms)
+    }
+
     fn queue_max(&self) -> usize {
         self.shared.queue_max()
     }
@@ -413,6 +417,9 @@ mod tests {
         }
         fn queue_depth(&self) -> usize {
             0
+        }
+        fn arrival_age(&self, _: u64) -> Duration {
+            Duration::ZERO
         }
         fn queue_max(&self) -> usize {
             0

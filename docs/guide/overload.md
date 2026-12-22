@@ -192,6 +192,9 @@ The worker sends 100 Trying for a new call only when it starts the call (ADR-007
 - A call that starts 4 s or more after the worker received its INVITE
   (`B2BUA_CALL_START_BOUND_MS`) gets 503, and the worker calls no callee. This applies to
   emergency calls too.
+- The worker receives an INVITE when it reads the datagram from the socket. The time in the
+  inbound queue of the worker counts. The time in the socket buffer of the kernel does not
+  count. If the first copy of the INVITE is lost, the worker counts from the copy that it reads.
 - The same start bound applies when a backup takes over a call that did not get its routing
   decision. The backup counts the start bound from the time at which the first worker received
   the INVITE. Before the start bound, the backup asks the decision backend again and serves the
@@ -202,7 +205,8 @@ The worker sends 100 Trying for a new call only when it starts the call (ADR-007
   site. For an SBC that retransmits for at least 5 s, the default of 4 s gives a margin of
   900 ms.
 
-A re-INVITE gets its 100 Trying 200 ms after the worker received it, at the latest.
+A re-INVITE gets its 100 Trying at the latest 200 ms after the worker takes it from its inbound
+queue.
 
 ## The first INVITE always gets a final response
 
@@ -212,8 +216,9 @@ the worker dies, the backup of the call keeps the promise. A call with no backup
 [ha.md](ha.md#what-ha-does-not-cover).
 
 - One setup budget of 5 s (`B2BUA_CALL_CONTROL_TIMEOUT_MS`) runs from the receipt of the INVITE.
-  It covers the wait for a slot, each request to the decision backend, each limiter request and
-  the retries on other routes. The wait for a slot stops at the start bound.
+  It covers the time in the inbound queue, the wait for a slot, each request to the decision
+  backend, each limiter request and the retries on other routes. The wait for a slot stops at
+  the start bound.
 - When the budget is spent, the caller gets 503. With replication on, the 503 can leave up to
   100 ms later, at the sync cap.
 - A call that ends unanswered for a different internal reason gets the same 503 from one last

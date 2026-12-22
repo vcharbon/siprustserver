@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use sip_clock::Clock;
 use sip_message::Bytes;
@@ -26,6 +27,9 @@ pub struct UdpPacket {
     /// drive the self-gate's ELU arm — so an age MUST be taken against that
     /// same monotonic-anchored `Clock`: differencing it against a raw
     /// `SystemTime` reading folds unbounded wall-vs-monotonic drift into it.
+    /// The endpoint reads it so
+    /// ([`UdpEndpoint::arrival_age`](crate::UdpEndpoint::arrival_age)). `0`
+    /// states no arrival.
     pub arrival_ms: u64,
     /// The parse of `raw` a pre-ingress hook made on the receive path
     /// ([`Arrival::parse`]). The consumer takes it and parses `raw` itself
@@ -43,6 +47,18 @@ impl UdpPacket {
     pub fn unparsed(raw: impl Into<Bytes>, src: SocketAddr, arrival_ms: u64) -> Self {
         Self { raw: raw.into(), src, arrival_ms, parsed: None, place: None }
     }
+}
+
+/// How long before `clock`'s reading now a datagram stamped `arrival_ms` on it
+/// ([`UdpPacket::arrival_ms`]) arrived. Zero for `0`, which states no arrival,
+/// and for a stamp ahead of the reading. The stamp and the reading are whole
+/// milliseconds, so the age is within 1 ms of the time passed, over or under.
+pub fn arrival_age(arrival_ms: u64, clock: &Clock) -> Duration {
+    if arrival_ms == 0 {
+        return Duration::ZERO;
+    }
+    let now_ms = u64::try_from(clock.now_ms()).unwrap_or(0);
+    Duration::from_millis(now_ms.saturating_sub(arrival_ms))
 }
 
 /// How an inbound datagram fared at the receiving endpoint's inbox, recorded on
@@ -502,5 +518,19 @@ mod send_error_tests {
             SendErrorKind::Other.label(),
         ];
         assert_eq!(labels.len(), std::collections::HashSet::from(labels).len());
+    }
+}
+
+#[cfg(test)]
+mod arrival_age_tests {
+    use super::*;
+
+    #[test]
+    fn a_stamp_ages_on_its_clock_and_none_or_one_ahead_of_it_ages_nothing() {
+        let clock = Clock::test_at(10_000);
+        let past = arrival_age(7_000, &clock);
+        assert!((3_000..4_000).contains(&past.as_millis()), "{past:?}");
+        assert_eq!(arrival_age(0, &clock), Duration::ZERO, "no stamp");
+        assert_eq!(arrival_age(3_600_000, &clock), Duration::ZERO, "ahead of the clock");
     }
 }

@@ -14,8 +14,9 @@ use super::Work;
 pub(crate) struct Arrival {
     /// A response it carries answered a client transaction the layer holds.
     pub(crate) matched_client_txn: bool,
-    /// The instant the server transaction of a request it carries opened: the
-    /// request's receipt.
+    /// The receipt of a request it carries that opened a server transaction:
+    /// the instant its datagram arrived
+    /// ([`TransactionEvent::Message::opened_at`]).
     pub(crate) opened_at: Option<Instant>,
 }
 

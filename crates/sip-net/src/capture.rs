@@ -123,6 +123,9 @@ impl UdpEndpoint for CaptureEndpoint {
     fn queue_wait(&self) -> std::time::Duration {
         self.inner.queue_wait()
     }
+    fn arrival_age(&self, arrival_ms: u64) -> std::time::Duration {
+        self.inner.arrival_age(arrival_ms)
+    }
     fn queue_max(&self) -> usize {
         self.inner.queue_max()
     }

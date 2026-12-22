@@ -95,6 +95,16 @@ impl Route {
         }
     }
 
+    /// The endpoint bound in slot `member` of a shared address, or alone at
+    /// its address when `member` is `None`.
+    fn bound(&self, member: Option<usize>) -> Option<&BoundEndpoint> {
+        match (self, member) {
+            (Route::One(b), None) => Some(b),
+            (Route::Shared { members, .. }, Some(slot)) => members.get(slot)?.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Every endpoint bound at the address.
     fn endpoints(&self) -> Box<dyn Iterator<Item = &BoundEndpoint> + '_> {
         match self {
@@ -406,6 +416,15 @@ impl UdpEndpoint for SimEndpoint {
 
     fn queue_wait(&self) -> Duration {
         self.queue.wait()
+    }
+
+    /// Read on the clock the fabric's route holds and stamps this bind's
+    /// arrivals on; the route lasts as long as the endpoint.
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        let routing = self.shared.routing.lock().unwrap();
+        let bound = routing.get(&self.addr).and_then(|route| route.bound(self.member));
+        let clock = &bound.expect("an endpoint is routed until it drops").clock;
+        sip_net::types::arrival_age(arrival_ms, clock)
     }
 
     fn queue_max(&self) -> usize {

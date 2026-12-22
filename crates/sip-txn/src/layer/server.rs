@@ -16,6 +16,7 @@ use sip_message::header::ParamValue;
 use sip_message::param_codec::decode_param;
 use sip_message::received::{stamp_received, stamped_destination, Received, Stamp};
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
+use tokio::time::Instant;
 
 use crate::event::TransactionEvent;
 use call::TxnKind;
@@ -199,7 +200,8 @@ impl Owner {
         }
     }
 
-    /// Admit a request received from `src`. A copy a transaction absorbs is
+    /// Admit a request received from `src`, its datagram arrived at `arrived`:
+    /// the receipt a transaction it opens states. A copy a transaction absorbs is
     /// matched as it arrived (§17.2.3 reads no `received`/`rport`); a request
     /// that goes on — handed to the TU, opening a transaction, a CANCEL, a
     /// refused INVITE — is first stamped with what the transport observed
@@ -225,6 +227,7 @@ impl Owner {
         homes: &Homes,
         req: SipRequest,
         (src, home): Arrival,
+        arrived: Instant,
     ) {
         let datagram = req.image().clone();
         let Some(id) = ServerTxnId::of_request(&req) else {
@@ -355,6 +358,7 @@ impl Owner {
         self.open_txn_with(head, |txn| {
             txn.held = held;
             txn.copies = Some(copies);
+            txn.arrived_at = arrived;
         });
         if unattributed {
             self.unattributed.opened(req.call_id().as_str(), id.to_key());
@@ -362,8 +366,8 @@ impl Owner {
 
         // An INVITE's first provisional is its consumer's to release, or this
         // layer's at the §17.2.1 bound (`layer::trying`).
-        let opened_at = self.server(id).map(|t| t.created_at);
-        if let (true, Some(opened)) = (bound_at_opening, opened_at) {
+        let opened = self.server(id).map(|t| t.created_at);
+        if let (true, Some(opened)) = (bound_at_opening, opened) {
             self.arm_trying_bound(id.to_key(), opened);
         }
 
@@ -374,7 +378,7 @@ impl Owner {
             home,
             matched_client_txn: false,
             datagram,
-            opened_at,
+            opened_at: Some(arrived),
         };
         self.hand_up_opened(event, lane, forgettable, continued);
     }
