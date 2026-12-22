@@ -39,6 +39,15 @@ groups:
         annotations:
           summary: "The front proxy {{ $labels.pod }} dropped {{ $value | humanize }} new INVITE(s) unanswered"
           description: "Its receive queue passed the watermark, past what the admission refuses. The callers retransmit."
+      - alert: SiprustNewCallSurge
+        expr: >-
+          sum by (namespace) (rate(sip_proxy_self_external_invites_admitted_total[1m]))
+          > 1.4 * sum by (namespace) (rate(sip_proxy_self_external_invites_admitted_total[10m] offset 2m))
+          and sum by (namespace) (rate(sip_proxy_self_external_invites_admitted_total[10m] offset 2m)) > 10
+        labels: { severity: info }
+        annotations:
+          summary: "New calls of {{ $labels.namespace }} arrive at {{ $value | humanize }} a second, over 1.4 times the rate of the 10 minutes before"
+          description: "A burst, or traffic moved here from another site. The alerts on refused and slow calls tell whether the platform takes it."
       - alert: SiprustNewCallsSlow
         expr: >-
           histogram_quantile(0.99, sum by (namespace, pod, le) (rate(b2bua_new_call_permit_hold_seconds_bucket[1m]))) > 0.2

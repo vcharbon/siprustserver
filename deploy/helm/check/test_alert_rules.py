@@ -90,9 +90,11 @@ REPLICATION = [
          {f'b2bua_repl_serving_flows{{{W0},state="live"}}': "2x4 0x1 2x40",
           f'b2bua_repl_serving_flows{{{W0},state="down"}}': "0x4 2x1 0x40"},
          {"1m30s": set(), "4m": set()}),
-    Case("a peer bootstraps, then the path between the workers is cut",
-         {f'b2bua_repl_serving_flows{{{W0},state="stale"}}': "0x4 2x1 0x9 2x4 0x20"},
-         {"1m15s": set(), "1m45s": set(), "5m": {"SiprustReplicationStreamStale/warning"}, "6m": set()}),
+    Case("a peer just started bootstraps, then the path between the workers is cut for one scrape",
+         {f'b2bua_repl_serving_flows{{{W0},state="stale"}}': "0x4 2x1 0x9 2x0 0x20",
+          f"b2bua_active_calls{{{W0}}}": "900x40", f"{START}{{{W0}}}": "-9000x40",
+          f"b2bua_active_calls{{{W1}}}": "_x5 0x40", f"{START}{{{W1}}}": "_x5 60x40"},
+         {"1m15s": set(), "1m30s": set(), "4m15s": {"SiprustReplicationStreamStale/warning"}, "4m30s": set()}),
     Case("a peer stays away", {f'b2bua_repl_serving_flows{{{W0},state="down"}}': "0x4 2x40"},
          {"1m15s": set(), "2m": {"SiprustReplicationStreamDown/warning"}}),
     Case("calls live without a backup", {f"b2bua_repl_calls_unbacked{{{W0}}}": "0x4 950x4 0x20"},
@@ -173,6 +175,11 @@ SERVICE = [
           f'b2bua_limiter_failures_total{{{W0},op="admit",cause="timeout"}}': "0x20 1x40",
           f'b2bua_limiter_requests_total{{{W0},op="admit"}}': "0x20 10x40"},
          {"5m15s": set(), "6m": set()}),
+    Case("new calls arrive half as many again for two minutes",
+         {f"sip_proxy_self_external_invites_admitted_total{{{P0}}}": "0+1500x60 92250+2250x8 110250+1500x20"},
+         {"14m": set(), "16m30s": {"SiprustNewCallSurge/info"}, "19m": set()}),
+    Case("three calls follow each other on a quiet night",
+         {f"sip_proxy_self_external_invites_admitted_total{{{P0}}}": "0+1x60 63+3x8 87+1x20"}, {"16m30s": set()}),
     Case("the proxy's workers are over their rate",
          {f'sip_proxy_overload_rejections_total{{{P0},reason="bucket_empty"}}': "0x20 8x40"},
          {"5m": set(), "8m": set(),
@@ -302,6 +309,18 @@ class Rules(unittest.TestCase):
         ruled = {r["labels"]["family"] for r in rules_of(self.files["siprust-defects.yaml"])}
         self.assertGreater(len(exported), 20)
         self.assertEqual(exported - ruled, set())
+
+    def test_a_counter_whose_rows_appear_late_is_read_from_its_first_sample(self) -> None:
+        """`increase` misses the event that creates a row. A share or a percentile
+        of many events does not depend on it."""
+        many = {"b2bua_repl_round_trip_seconds", "b2bua_requests_out_total", "b2bua_txn_retransmits_total"}
+        late = {f[1] for f in (line.split() for line in CATALOGUE.read_text().splitlines())
+                if len(f) > 3 and f[3] != "fixed"} - many
+        self.assertIn("sip_proxy_worker_slow_total", late)
+        for rules in self.files.values():
+            for r in rules_of(rules):
+                for name in set(re.findall(r"(?:increase|rate)\((\w+)", r["expr"])) & late:
+                    self.assertIn(f"{name} > 0 unless {name} offset", r["expr"], r["alert"])
 
     def test_the_node_rules(self) -> None:
         self.check("siprust-nodes.yaml", NODES)
