@@ -15,9 +15,19 @@ side = "aware"
 [lints]
 workspace = true
 
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "call-limiter-runner"
+path = "src/main.rs"
+
 [dependencies]
 http-net = { path = "../http-net", features = ["real"] }
 call-limiter = { path = "../call-limiter" }
+metric-catalogue = { path = "../metric-catalogue" }
+# The janitor's restart after a panic, counted (ADR-0051 §5).
+task-restart = { path = "../task-restart" }
 sip-clock = { path = "../sip-clock" }
 tokio = { workspace = true }
 # Process subscriber + lifecycle logging (ADR-0026).
@@ -25,6 +35,8 @@ observe = { path = "../observe", features = ["otlp"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+sip-clock = { path = "../sip-clock", features = ["testkit"] }
 http-net = { path = "../http-net", features = ["real"] }
 serde_json = { workspace = true }
 # The SIGTERM test's port, no other process's socket taking it first.

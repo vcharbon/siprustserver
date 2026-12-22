@@ -78,26 +78,25 @@ pub const ADMISSION_MAX: Family = Family::gauge(
     "largest live count of one id (what an admit of that id compares with its cap)",
 );
 
+/// The families of the request counters and the store, in exposition order.
+pub const FAMILIES: &[Family] = &[
+    ADMITS,
+    REFRESH_REQUESTS,
+    REFRESH_CALLS,
+    ADMIT_REREGISTERED_CALLS,
+    RELEASE_REQUESTS,
+    RELEASE_CALLS,
+    LEASE_EXPIRED_CALLS,
+    LEASE_EXPIRED_HOLDS,
+    CALLS,
+    HOLDS,
+    FENCES,
+    CHANGE_MARKERS,
+    ADMISSION_MAX,
+];
+
 /// The `/metrics` catalogue of the limiter process.
 pub const CATALOGUE: Catalogue = Catalogue {
     binary: "call-limiter-runner",
-    sections: &[
-        &[
-            ADMITS,
-            REFRESH_REQUESTS,
-            REFRESH_CALLS,
-            ADMIT_REREGISTERED_CALLS,
-            RELEASE_REQUESTS,
-            RELEASE_CALLS,
-            LEASE_EXPIRED_CALLS,
-            LEASE_EXPIRED_HOLDS,
-            CALLS,
-            HOLDS,
-            FENCES,
-            CHANGE_MARKERS,
-            ADMISSION_MAX,
-        ],
-        crate::poison::FAMILIES,
-        observe::counters::FAMILIES,
-    ],
+    sections: &[FAMILIES, crate::poison::FAMILIES, observe::counters::FAMILIES],
 };

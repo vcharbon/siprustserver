@@ -4,43 +4,20 @@
 //! beside its replacement (two authoritative stores, ADR-0040).
 
 use std::net::TcpStream;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use loopback_ports::Kind;
+use crate::process::{free_address, Runner};
 
+/// Exit code 0, not death by the signal's default action, which PID 1 never
+/// gets.
 #[test]
 fn sigterm_closes_the_port_and_exits_cleanly() {
-    let addr = loopback_ports::free_addresses(&[Kind::Tcp]).expect("a free loopback port")[0];
-    let mut child = Command::new(env!("CARGO_BIN_EXE_call-limiter-runner"))
-        .env("LIMITER_LISTEN", addr.to_string())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-
-    let up_by = Instant::now() + Duration::from_secs(5);
-    while TcpStream::connect(addr).is_err() {
-        assert!(Instant::now() < up_by, "the runner never listened on {addr}");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let addr = free_address();
+    let mut runner = Runner::listening(addr);
     let held = TcpStream::connect(addr).unwrap();
 
-    let killed = Command::new("kill").args(["-TERM", &child.id().to_string()]).status().unwrap();
-    assert!(killed.success());
-
-    let sent = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if sent.elapsed() > Duration::from_millis(500) {
-            let _ = child.kill();
-            panic!("the runner still runs 500 ms after SIGTERM");
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    // Exit code 0, not death by the signal's default action (which PID 1 never gets).
+    runner.terminate();
+    let status = runner.exit_within(Duration::from_millis(500));
     assert!(status.success(), "the runner did not handle SIGTERM: {status:?}");
     assert!(TcpStream::connect(addr).is_err(), "the port still accepts after exit");
     drop(held);

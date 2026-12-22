@@ -24,7 +24,7 @@ mod store;
 
 pub use call_limiter_wire as wire;
 pub use call_limiter_wire::{DEFAULT_LEASE_SEC, MAX_LEASE_SEC};
-pub use catalogue::CATALOGUE;
+pub use catalogue::{CATALOGUE, FAMILIES};
 pub use metrics::LimiterMetrics;
 pub use server::LimiterServer;
 pub use store::{AdmitResult, CallStore, LimiterConfig, RefreshResult, Refreshed, StoreStats};

@@ -824,9 +824,11 @@ dependencies = [
  "call-limiter",
  "http-net",
  "loopback-ports",
+ "metric-catalogue",
  "observe",
  "serde_json",
  "sip-clock",
+ "task-restart",
  "tokio",
  "tracing",
 ]
