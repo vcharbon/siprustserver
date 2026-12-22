@@ -13,7 +13,6 @@ pub mod catalogue;
 mod cdr;
 mod cells;
 mod dispatch_labels;
-mod durations;
 mod limiter;
 mod operator;
 mod read_dead_reaps;
@@ -28,6 +27,7 @@ mod setup_times;
 pub mod shell;
 mod turn_counts;
 mod udp_transport;
+mod unbacked_calls;
 mod wire_drops;
 
 pub(crate) use dispatch_labels::{discard_label, past_bound_label, DISCARD_SITES, PAST_BOUNDS};
@@ -41,6 +41,7 @@ pub use removal_class::RemovalClass;
 use retransmit_row::retransmit_row;
 use rows::Rows;
 pub use udp_transport::{LiveCounters, LiveGauge, UdpTransportMetrics};
+pub use unbacked_calls::Unbacked;
 
 #[derive(Debug, Default)]
 struct Inner {
@@ -57,7 +58,7 @@ struct Inner {
     // flush window, the one reason that must never be read as a clean drain.
     drain_exits: [AtomicU64; DrainExit::ALL.len()],
     // Time-in-drain.
-    drain_seconds: durations::Durations<{ DRAIN_BUCKETS.len() }>,
+    drain_seconds: metric_values::Durations<{ DRAIN_BUCKETS.len() }>,
     // A new call's turn wait and permit hold (ADR-0022 X1).
     setup_times: setup_times::SetupTimes,
     /// The size of each record the record-size cap held (ADR-0057).
@@ -163,6 +164,7 @@ struct Inner {
     repl_peers_pulled_not_ready: AtomicU64,
     /// The replicas the reap discharged, their primary read dead and not ready.
     read_dead_reaps: read_dead_reaps::ReadDeadReaps,
+    unbacked_calls: unbacked_calls::UnbackedCalls,
     // Per-call Vec census (sampled, summed across the live call map under the
     // store lock). The count-gauges above bound the MAP sizes; these bound the
     // BYTES held *inside* each call. A per-call Vec that grows per in-dialog
@@ -682,6 +684,7 @@ impl B2buaMetrics {
         catalogue::worker::REPL_PEERS_PULLED_NOT_READY
             .render_value(&mut s, self.repl_peers_pulled_not_ready());
         self.inner.read_dead_reaps.render(&mut s);
+        self.inner.unbacked_calls.render(&mut s);
         catalogue::worker::REPL_BOOTSTRAP_LAST_APPLIED
             .render_value(&mut s, self.repl_bootstrap_last_applied());
         catalogue::worker::REPL_RECLAIM_SCANNED.render_value(&mut s, self.repl_reclaim_scanned());

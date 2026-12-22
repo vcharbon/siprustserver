@@ -58,6 +58,7 @@ pub mod panic_report;
 mod payload_targets;
 mod plane;
 pub mod poison;
+mod process_start;
 mod rate_draw;
 pub mod trace_ids;
 mod wave;

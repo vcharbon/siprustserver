@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use super::catalogue::setup::{BUCKETS, PERMIT_HOLD_SECONDS, TURN_WAIT_SECONDS};
-use super::durations::Durations;
 use super::B2buaMetrics;
+use metric_values::Durations;
 
 /// The histograms' cells.
 #[derive(Debug, Default)]

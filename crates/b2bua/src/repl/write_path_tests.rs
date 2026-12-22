@@ -19,7 +19,7 @@ use sip_clock::Clock;
 
 use super::test_support::{cref, fast_config, fwd, one_peer, supervisor_for, tick, Node};
 use super::{BacklogMarks, BodySource, Changelog, DeleteStated, ReplicatingCallStore};
-use crate::metrics::B2buaMetrics;
+use crate::metrics::{B2buaMetrics, Unbacked};
 use crate::store::{CallState, CallStore, PartitionRole};
 
 fn addr(n: u16) -> SocketAddr {
@@ -44,7 +44,16 @@ fn backed_call(id: usize) -> call::Call {
 /// The call `id` of [`backed_call`], its ids drawn at turn `turn_seq`: another
 /// incarnation on the same ref.
 fn backed_call_drawn(id: usize, turn_seq: u64) -> call::Call {
-    let invite = crate::test_call::invite("w0", "w1", &format!("burst-{id}"));
+    call_placed(id, "w1", turn_seq)
+}
+
+/// The call `id` of primary `w0`, the proxy naming `backup`; none when empty.
+fn call_named(id: usize, backup: &str) -> call::Call {
+    call_placed(id, backup, 1)
+}
+
+fn call_placed(id: usize, backup: &str, turn_seq: u64) -> call::Call {
+    let invite = crate::test_call::invite("w0", backup, &format!("burst-{id}"));
     let config = crate::config::B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
     let mut ids = sip_ids::TurnIds::fixed(turn_seq);
     crate::initial_invite::build_initial_call(
@@ -243,6 +252,34 @@ async fn a_call_admitted_over_high_water_writes_to_no_backup_for_life() {
     state.remove(&second.call_ref);
     assert_eq!(repl.unbacked_count(), 0, "the call left with its mark");
     assert_eq!(repl.changelog().peer_len("w1", Partition::Bak), 1, "its delete went nowhere");
+}
+
+/// **Every new call with no backup counts by why.** One admitted over the high
+/// water counts under `backlog` and in the gauge of live calls; one the proxy
+/// named no backup for counts under `none_named` alone.
+#[tokio::test(start_paused = true)]
+async fn a_new_call_with_no_backup_counts_by_its_reason() {
+    let repl = Arc::new(ReplicatingCallStore::new(1, Clock::test_at(0)));
+    repl.changelog().set_backlog_marks(BacklogMarks { low_entries: 0, ..marks(1, 0) });
+    let _serving = repl.changelog().serving("w1", Partition::Bak);
+    repl.changelog().note_applied("w1", None, Partition::Bak, Watermark::new(1, 0));
+    let metrics = B2buaMetrics::new();
+    let state = CallState::new("w0", metrics.clone()).with_replication(repl.clone());
+    let counted = || Unbacked::ALL.map(|why| metrics.repl_new_calls_unbacked_total(why));
+
+    let alone = call_named(1, "");
+    assert!(!state.admit_backup(&alone.call_ref, placed(&alone).as_ref()));
+    assert_eq!((counted(), repl.unbacked_count()), ([0, 1], 0), "the proxy named no backup");
+
+    let backed = backed_call(2);
+    assert!(state.admit_backup(&backed.call_ref, placed(&backed).as_ref()));
+    state.create_placed(backed.clone());
+    state.flush(&backed);
+    assert_eq!(counted(), [0, 1], "a backed call counts nowhere");
+
+    let over = backed_call(3);
+    assert!(!state.admit_backup(&over.call_ref, placed(&over).as_ref()));
+    assert_eq!((counted(), repl.unbacked_count()), ([1, 1], 1), "the backlog is over its mark");
 }
 
 /// **A new call on a ref is not unbacked for an earlier call's mark.** The

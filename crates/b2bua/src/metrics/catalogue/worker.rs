@@ -9,7 +9,7 @@ use sip_message::status::STACK_CODES;
 
 use crate::drain::DrainExit;
 use crate::effects::QuietTurn;
-use crate::metrics::{past_bound_label, ReapedReplica, RemovalClass, PAST_BOUNDS};
+use crate::metrics::{past_bound_label, ReapedReplica, RemovalClass, Unbacked, PAST_BOUNDS};
 use crate::peer_failures::{PeerFailureKind, PeerScope};
 
 /// A request's method: every method modelled natively; an extension method
@@ -78,7 +78,12 @@ const REAPED_REPLICA_VALUES: [&str; 2] = label_values!(ReapedReplica::ALL, Reape
 /// The kind of a replica the reap discharged, indexed like [`ReapedReplica::ALL`].
 pub const REAPED_REPLICA: Dim = Dim::new("kind", &REAPED_REPLICA_VALUES);
 
+const UNBACKED_VALUES: [&str; 2] = label_values!(Unbacked::ALL, Unbacked::label);
+/// Why a new call has no backup, indexed like [`Unbacked::ALL`].
+pub const UNBACKED: Dim = Dim::new("reason", &UNBACKED_VALUES);
+
 assert_exposition_order!(ReapedReplica: Ghost, DeferredTerminal);
+assert_exposition_order!(Unbacked: Backlog, NoneNamed);
 assert_exposition_order!(ObligationKind: AckOf2xx, AwaitPrack);
 assert_exposition_order!(QuietTurn: OwnRung, ReAck, AbsorbedAck, AbsorbedCopy);
 assert_exposition_order!(DrainExit: Quiescent, CaughtUp, Grace, GracePeersBehind);
@@ -384,6 +389,12 @@ pub const REPL_REAP_READ_DEAD_DISCHARGED: Family = Family::counter(
     "b2bua_repl_reap_read_dead_discharged_total",
     Labels::Product(&[REAPED_REPLICA]),
     "replicas the TTL reap discharged off the wire with their CDR because their primary, still a member, is read dead here and its endpoint reads not ready: a worker lost with its node whose pod stays (ADR-0055 section 5, ADR-0047 D8). ghost: a call no node ended, ended forced; deferred_terminal: a call a takeover copy here ended, written with the CDR it deferred",
+);
+
+pub const REPL_NEW_CALLS_UNBACKED: Family = Family::counter(
+    "b2bua_repl_new_calls_unbacked_total",
+    Labels::Product(&[UNBACKED]),
+    "new calls admitted with no backup, for life, while replication is on (ADR-0055 section 3): reason=backlog, the backlog toward their backup was over its high-water mark, counted live in b2bua_repl_calls_unbacked; reason=none_named, the front proxy named none because it knew no other worker, not in that gauge",
 );
 
 pub const REPL_BOOTSTRAP_LAST_APPLIED: Family = Family::gauge(

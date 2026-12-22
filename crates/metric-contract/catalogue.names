@@ -33,7 +33,6 @@ b2bua-runner b2bua_reaper_sweeps_total counter fixed {}
 b2bua-runner b2bua_reaper_sweep_panics_total counter fixed {}
 b2bua-runner b2bua_repl_frames_refused_total counter fixed {}
 b2bua-runner b2bua_repl_streams_refused_total counter fixed {}
-b2bua-runner b2bua_repl_new_calls_unbacked_total counter fixed {}
 b2bua-runner b2bua_departure_takeover_panics_total counter fixed {}
 b2bua-runner b2bua_dead_notices_refused_total counter fixed {}
 b2bua-runner b2bua_dead_verdicts_taken_total counter fixed {}
@@ -165,6 +164,7 @@ b2bua-runner b2bua_repl_changelog_peers gauge fixed {}
 b2bua-runner b2bua_withdrawn_running gauge fixed {}
 b2bua-runner b2bua_repl_peers_pulled_not_ready gauge fixed {}
 b2bua-runner b2bua_repl_reap_read_dead_discharged_total counter fixed {kind}
+b2bua-runner b2bua_repl_new_calls_unbacked_total counter fixed {reason}
 b2bua-runner b2bua_repl_bootstrap_last_applied gauge fixed {}
 b2bua-runner b2bua_repl_reclaim_scanned gauge fixed {}
 b2bua-runner b2bua_repl_reclaim_materialized gauge fixed {}
@@ -246,6 +246,7 @@ b2bua-runner trace_admitted_total counter fixed {}
 b2bua-runner trace_adoption_refused_total counter fixed {}
 b2bua-runner panics_repeated_total counter fixed {}
 b2bua-runner observe_poisoned_lock_recoveries_total counter fixed {lock}
+b2bua-runner process_start_time_seconds gauge fixed {}
 b2bua-runner http_request_failures_total counter capped:256 {peer,cause}
 b2bua-runner http_request_failures_overflow_total counter fixed {}
 b2bua-runner http_request_slot_waits_total counter capped:256 {peer}
@@ -386,6 +387,7 @@ sip-proxy-runner trace_admitted_total counter fixed {}
 sip-proxy-runner trace_adoption_refused_total counter fixed {}
 sip-proxy-runner panics_repeated_total counter fixed {}
 sip-proxy-runner observe_poisoned_lock_recoveries_total counter fixed {lock}
+sip-proxy-runner process_start_time_seconds gauge fixed {}
 sip-proxy-runner jemalloc_allocated_bytes gauge fixed {}
 sip-proxy-runner jemalloc_active_bytes gauge fixed {}
 sip-proxy-runner jemalloc_resident_bytes gauge fixed {}
@@ -448,6 +450,7 @@ call-limiter-runner trace_admitted_total counter fixed {}
 call-limiter-runner trace_adoption_refused_total counter fixed {}
 call-limiter-runner panics_repeated_total counter fixed {}
 call-limiter-runner observe_poisoned_lock_recoveries_total counter fixed {lock}
+call-limiter-runner process_start_time_seconds gauge fixed {}
 loadgen loadgen_calls_total counter semi_open {stream,shape,class}
 loadgen loadgen_branch_total counter semi_open {stream,shape,branch}
 loadgen loadgen_failed_step_total counter semi_open {stream,shape,step}
@@ -502,6 +505,7 @@ cdr-consumer-runner trace_admitted_total counter fixed {}
 cdr-consumer-runner trace_adoption_refused_total counter fixed {}
 cdr-consumer-runner panics_repeated_total counter fixed {}
 cdr-consumer-runner observe_poisoned_lock_recoveries_total counter fixed {lock}
+cdr-consumer-runner process_start_time_seconds gauge fixed {}
 route-guard route_guard_withdrawn gauge fixed {}
 route-guard route_guard_withdrawals_total counter fixed {cause}
 route-guard route_guard_restores_total counter fixed {}
@@ -516,3 +520,4 @@ route-guard trace_admitted_total counter fixed {}
 route-guard trace_adoption_refused_total counter fixed {}
 route-guard panics_repeated_total counter fixed {}
 route-guard observe_poisoned_lock_recoveries_total counter fixed {lock}
+route-guard process_start_time_seconds gauge fixed {}

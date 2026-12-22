@@ -238,7 +238,7 @@ shows each case.
 | The backup is at its ceiling for copies, a count or a memory size | It refuses the copy. The call has no backup for its whole life. | The same. | `b2bua_repl_backup_shed_total{bound}` |
 | The link to the backup goes down | Waiting effects leave immediately. | The calls written during the cut are in the same case as a slow round trip. | `b2bua_repl_outbox_released_total{reason="backup_lost"}`, `b2bua_repl_serving_flows` |
 | The backup is restarting | New calls are admitted. The bootstrap of the backup brings them. | A call is not protected until the bootstrap completes. | `b2bua_repl_serving_flows` |
-| The only other worker is gone past the proxy's tombstone (`DEPARTED_ADDRESS_TTL_MS`, 32 s), and no endpoint lists its pod | The proxy names no backup. New calls start with no backup, and keep none for their whole life. | A call with no backup dies with its worker. | None: the cookie's empty `w_bak` shows it; `b2bua_repl_calls_unbacked` does not count it |
+| The only other worker is gone past the proxy's tombstone (`DEPARTED_ADDRESS_TTL_MS`, 32 s), and no endpoint lists its pod | The proxy names no backup. New calls start with no backup, and keep none for their whole life. | A call with no backup dies with its worker. | `b2bua_repl_new_calls_unbacked_total{reason="none_named"}`; `b2bua_repl_calls_unbacked` does not count it |
 | The two owners cannot reach each other, and the parties reach both | Each owner serves what reaches it. See [Split](#split). | The call can end. | `b2bua_repl_serving_flows` |
 
 ### What a clean end is
