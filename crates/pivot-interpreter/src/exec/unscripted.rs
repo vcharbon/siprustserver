@@ -392,3 +392,6 @@ impl<'a, 'p> Runner<'a, 'p> {
         .cloned()
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -240,6 +240,8 @@ struct SimShared {
     accept_errors: Mutex<BTreeMap<SocketAddr, usize>>,
     /// The fabric's own counter [`synth_local`] draws ephemeral ports from.
     next_local: std::sync::atomic::AtomicU32,
+    /// Frames the codec refused at a `recv`, on any stream.
+    undecodable: AtomicUsize,
 }
 
 impl SimShared {
@@ -382,6 +384,7 @@ impl SimulatedReplicationNetwork {
                 black_hole_lifted: Notify::new(),
                 accept_errors: Mutex::new(BTreeMap::new()),
                 next_local: std::sync::atomic::AtomicU32::new(1),
+                undecodable: AtomicUsize::new(0),
             }),
         }
     }

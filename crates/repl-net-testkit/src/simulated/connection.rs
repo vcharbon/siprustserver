@@ -8,8 +8,17 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 
-use super::{DirState, SimShared, Staged, WireView};
+use super::{DirState, SimShared, SimulatedReplicationNetwork, Staged, WireView};
 use crate::{decode_frame, Frame, ReplicationConnection, SendError};
+
+impl SimulatedReplicationNetwork {
+    /// Panics when the codec refused a frame at any `recv` of the fabric: the
+    /// check of a run's end, for a reader whose own panic nothing joined.
+    pub fn assert_every_frame_decoded(&self) {
+        let refused = self.shared.undecodable.load(Ordering::SeqCst);
+        assert_eq!(refused, 0, "undecodable frames on the simulated replication wire");
+    }
+}
 
 pub(super) struct SimConnection {
     pub(super) local: SocketAddr,
