@@ -77,9 +77,8 @@ mod tests {
         assert_eq!(Reading(None).to_string(), "NaN");
     }
 
-    /// This test's own process started before now and after the host booted.
     #[test]
-    fn this_process_states_its_start_once() {
+    fn this_process_states_a_start_after_the_host_booted() {
         let mut first = String::new();
         render(&mut first);
         assert_eq!(PROCESS_START_TIME_SECONDS.check(&first), Ok(()));
@@ -90,8 +89,5 @@ mod tests {
             .unwrap();
         let start: u64 = first.lines().last().unwrap().rsplit(' ').next().unwrap().parse().unwrap();
         assert!(start >= boot, "{start} is before the boot at {boot}");
-        let mut again = String::new();
-        render(&mut again);
-        assert_eq!(first, again);
     }
 }

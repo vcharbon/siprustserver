@@ -372,7 +372,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "Dead verdicts taken and calls taken over",
-      "description": "A planned drain takes calls over with no dead verdict. Alerts: SiprustWorkerLost, SiprustCallsTakenOver.",
+      "description": "A planned drain takes calls over with no dead verdict. A verdict the peer's own stream speaks against takes nothing over. Alerts: SiprustWorkerLost, SiprustCallsTakenOver.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -390,8 +390,13 @@
           "legendFormat": "dead verdicts {{pod}}"
         },
         {
-          "expr": "sum by (pod) (increase(b2bua_repl_takeover_hydrated_total[$__rate_interval]))",
+          "expr": "sum by (pod) (increase(b2bua_dead_verdicts_unconfirmed_total[$__rate_interval]))",
           "refId": "B",
+          "legendFormat": "spoken against by the peer {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_repl_takeover_hydrated_total[$__rate_interval]))",
+          "refId": "C",
           "legendFormat": "calls taken over {{pod}}"
         }
       ],
@@ -776,8 +781,8 @@
     {
       "id": 18,
       "type": "timeseries",
-      "title": "Host clock against its monotonic clock",
-      "description": "The size of the step, either way. Alert past 500 ms: SiprustClockStep.",
+      "title": "Host clock steps in the last 10 minutes",
+      "description": "Read against the monotonic clock. The line is SiprustClockStep's 500 ms.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -790,7 +795,7 @@
       },
       "targets": [
         {
-          "expr": "max by (pod) (abs(b2bua_clock_wall_divergence_ms))",
+          "expr": "max by (pod) (max_over_time(b2bua_clock_wall_divergence_ms[10m]) - min_over_time(b2bua_clock_wall_divergence_ms[10m]))",
           "refId": "A",
           "legendFormat": "{{pod}}"
         }
@@ -835,27 +840,14 @@
     },
     {
       "id": 19,
-      "type": "row",
-      "title": "Service and dependencies",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 43
-      },
-      "panels": []
-    },
-    {
-      "id": 20,
       "type": "timeseries",
-      "title": "New calls refused, by reason",
-      "description": "Alerts: SiprustNewCallsRefused, SiprustNewCallsRefusedByProxy.",
+      "title": "Workers that run while withdrawn",
+      "description": "A drain, for its grace at most. Alert after 2 minutes: SiprustWithdrawnWorkerRuns.",
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 44
+        "y": 43
       },
       "datasource": {
         "type": "prometheus",
@@ -863,19 +855,63 @@
       },
       "targets": [
         {
-          "expr": "sum by (pod, reason) (increase(b2bua_new_calls_total{outcome=\"rejected\"}[$__rate_interval]))",
+          "expr": "max by (pod) (b2bua_withdrawn_running)",
           "refId": "A",
-          "legendFormat": "{{pod}} {{reason}}"
+          "legendFormat": "{{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "The proxies' own faults",
+      "description": "Alerts: SiprustRouteGuardWriteFailed, SiprustBranchMemoEvicting, SiprustDiscoveryBroken.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 43
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (increase(route_guard_write_failures_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "route guard writes {{pod}}"
         },
         {
-          "expr": "sum by (pod, reason) (increase(sip_proxy_overload_rejections_total[$__rate_interval]))",
+          "expr": "sum by (pod) (increase(sip_proxy_branch_memo_evictions_total[$__rate_interval]))",
           "refId": "B",
-          "legendFormat": "{{pod}} {{reason}}"
+          "legendFormat": "branch memo evictions {{pod}}"
         },
         {
-          "expr": "sum by (pod, reason) (increase(sip_proxy_self_external_invites_rejected_total[$__rate_interval]))",
+          "expr": "max by (pod) (sip_proxy_discovery_no_client)",
           "refId": "C",
-          "legendFormat": "{{pod}} {{reason}}"
+          "legendFormat": "no Kubernetes client {{pod}}"
         }
       ],
       "fieldConfig": {
@@ -902,14 +938,151 @@
     },
     {
       "id": 21,
+      "type": "row",
+      "title": "Service and dependencies",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 51
+      },
+      "panels": []
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "New calls refused, by reason",
+      "description": "Alerts: SiprustNewCallsRefused (but on_sight, identity_in_use, cordoned, draining), SiprustNewCallsRefusedByProxy, SiprustNoWorkerForNewCalls, SiprustIntakeShed.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 52
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, reason) (increase(b2bua_new_calls_total{outcome=\"rejected\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{pod}} {{reason}}"
+        },
+        {
+          "expr": "sum by (pod, reason) (increase(sip_proxy_overload_rejections_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "{{pod}} {{reason}}"
+        },
+        {
+          "expr": "sum by (pod, reason) (increase(sip_proxy_self_external_invites_rejected_total[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "{{pod}} {{reason}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(sip_proxy_rejects_total{reason=\"no_target_available\"}[$__rate_interval]))",
+          "refId": "D",
+          "legendFormat": "{{pod}} no worker"
+        },
+        {
+          "expr": "sum by (pod) (increase(sip_proxy_intake_shed_total[$__rate_interval]))",
+          "refId": "E",
+          "legendFormat": "{{pod}} shed unanswered"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Wait of a new call for its turn, p99",
+      "description": "The worker's own delay, before any request leaves. The line is SiprustNewCallsQueued's 100 ms.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 52
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.99, sum by (pod, le) (rate(b2bua_new_call_turn_wait_seconds_bucket[1m])))",
+          "refId": "A",
+          "legendFormat": "{{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 24,
       "type": "timeseries",
       "title": "Decision of a new call, p99",
       "description": "The limiter and the decision backend included. The line is SiprustNewCallsSlow's 200 ms.",
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 8,
-        "y": 44
+        "x": 16,
+        "y": 52
       },
       "datasource": {
         "type": "prometheus",
@@ -961,15 +1134,15 @@
       }
     },
     {
-      "id": 22,
+      "id": 25,
       "type": "timeseries",
       "title": "Share of new calls held over 1 s",
       "description": "A dependency that is slow for a part of its requests moves this, not the p99. The line is SiprustNewCallsHeld's.",
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 16,
-        "y": 44
+        "x": 0,
+        "y": 60
       },
       "datasource": {
         "type": "prometheus",
@@ -977,7 +1150,7 @@
       },
       "targets": [
         {
-          "expr": "1 - sum by (pod) (rate(b2bua_new_call_permit_hold_seconds_bucket{le=\"1\"}[2m])) / sum by (pod) (rate(b2bua_new_call_permit_hold_seconds_count[2m]))",
+          "expr": "1 - sum by (pod) (rate(b2bua_new_call_permit_hold_seconds_bucket{le=~\"1([.]0)?\"}[2m])) / sum by (pod) (rate(b2bua_new_call_permit_hold_seconds_count[2m]))",
           "refId": "A",
           "legendFormat": "{{pod}}"
         }
@@ -1021,15 +1194,15 @@
       }
     },
     {
-      "id": 23,
+      "id": 26,
       "type": "timeseries",
       "title": "Share of requests retransmitted",
       "description": "A lossy path, a proxy that just died, a party that vanished, a worker short of CPU. The line is SiprustSipRetransmissions'.",
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 0,
-        "y": 52
+        "x": 8,
+        "y": 60
       },
       "datasource": {
         "type": "prometheus",
@@ -1081,15 +1254,15 @@
       }
     },
     {
-      "id": 24,
+      "id": 27,
       "type": "timeseries",
       "title": "Call limiter: failures and breaker",
       "description": "Alerts: SiprustLimiterFailing past 1 %, SiprustLimiterBreakerOpen.",
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 8,
-        "y": 52
+        "x": 16,
+        "y": 60
       },
       "datasource": {
         "type": "prometheus",
@@ -1146,15 +1319,15 @@
       }
     },
     {
-      "id": 25,
+      "id": 28,
       "type": "timeseries",
       "title": "Live calls the limiter does not count",
       "description": "Alert: SiprustCallsUncounted.",
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 16,
-        "y": 52
+        "x": 0,
+        "y": 68
       },
       "datasource": {
         "type": "prometheus",
@@ -1190,15 +1363,64 @@
       }
     },
     {
-      "id": 26,
+      "id": 29,
+      "type": "timeseries",
+      "title": "Counts the limiter kept too long",
+      "description": "Releases a worker gave up, and counts the lease freed. Expected a lease after a lost worker. Alerts: SiprustLimiterReleaseGivenUp, SiprustLimiterLeaseLapsed.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 68
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, reason) (increase(b2bua_limiter_release_given_up_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "given up {{pod}} {{reason}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(limiter_lease_expired_holds_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "lapsed {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 30,
       "type": "timeseries",
       "title": "Failed HTTP requests by peer and cause",
       "description": "Attempts, retried or not. Alert: SiprustHttpPeerFailing.",
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 0,
-        "y": 60
+        "x": 16,
+        "y": 68
       },
       "datasource": {
         "type": "prometheus",
@@ -1234,15 +1456,15 @@
       }
     },
     {
-      "id": 27,
+      "id": 31,
       "type": "timeseries",
       "title": "Datagrams lost at the sockets",
       "description": "Dropped by the kernel or by a full queue. Alert: SiprustDatagramsDropped.",
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 8,
-        "y": 60
+        "x": 0,
+        "y": 76
       },
       "datasource": {
         "type": "prometheus",
@@ -1293,15 +1515,15 @@
       }
     },
     {
-      "id": 28,
+      "id": 32,
       "type": "timeseries",
       "title": "CDRs lost, and the age of the oldest waiting",
       "description": "Alerts: SiprustCdrDropped, SiprustCdrDelayed past 1000 ms.",
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 16,
-        "y": 60
+        "x": 8,
+        "y": 76
       },
       "datasource": {
         "type": "prometheus",
@@ -1342,7 +1564,159 @@
       }
     },
     {
-      "id": 29,
+      "id": 33,
+      "type": "timeseries",
+      "title": "The CDR chain's sessions",
+      "description": "1 while open. A worker opens its session at its first record. Alerts: SiprustCdrBrokerDown, SiprustCdrConsumerStopped.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 76
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "max by (pod) (b2bua_cdr_broker_connected)",
+          "refId": "A",
+          "legendFormat": "worker {{pod}}"
+        },
+        {
+          "expr": "max by (pod) (cdr_amqp_consuming)",
+          "refId": "B",
+          "legendFormat": "consumer {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "CDRs lost past the workers",
+      "description": "Dropped by the broker at its queue's length bound, or unreadable for the consumer. Alerts: SiprustCdrBrokerOverflow, SiprustCdrUnreadable.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 84
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (increase(rabbitmq_global_messages_dead_lettered_maxlen_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "queue full {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(cdr_parse_errors_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "unreadable {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 35,
+      "type": "timeseries",
+      "title": "Calls that repeat or flood",
+      "description": "Alerts: SiprustDialogRepeatsGivenUp, SiprustMessageBudgetTripped, SiprustCallOverflowRefused.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 84
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod, obligation) (increase(b2bua_repeat_give_ups_total[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "never answered {{obligation}} {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_txn_message_budget_trips_total[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "over its message budget {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_dispatch_overflow_refused_total[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "too much waiting work {{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 36,
       "type": "row",
       "title": "Defects: every series stays at 0",
       "collapsed": false,
@@ -1350,12 +1724,12 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 68
+        "y": 92
       },
       "panels": []
     },
     {
-      "id": 30,
+      "id": 37,
       "type": "timeseries",
       "title": "Panics caught",
       "description": "Alert: SiprustPanic.",
@@ -1363,7 +1737,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 69
+        "y": 93
       },
       "datasource": {
         "type": "prometheus",
@@ -1439,7 +1813,7 @@
       }
     },
     {
-      "id": 31,
+      "id": 38,
       "type": "timeseries",
       "title": "Poisoned locks recovered",
       "description": "Alert: SiprustPoisonedLock.",
@@ -1447,7 +1821,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 69
+        "y": 93
       },
       "datasource": {
         "type": "prometheus",
@@ -1533,7 +1907,7 @@
       }
     },
     {
-      "id": 32,
+      "id": 39,
       "type": "timeseries",
       "title": "Tasks restarted, store rows repaired",
       "description": "Alerts: SiprustTaskRestarted, SiprustStoreReconciled.",
@@ -1541,7 +1915,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 69
+        "y": 93
       },
       "datasource": {
         "type": "prometheus",
@@ -1617,15 +1991,15 @@
       }
     },
     {
-      "id": 33,
+      "id": 40,
       "type": "timeseries",
       "title": "Broken call records",
-      "description": "Alerts: SiprustModelDefect, SiprustCallCapDefect, SiprustCallUnrecoverable, SiprustCallAttributionRefused, SiprustConfigGenerationMissing.",
+      "description": "Alerts: SiprustCallEndDefect, SiprustModelDefect, SiprustCallCapDefect, SiprustCallUnrecoverable, SiprustCallAttributionRefused, SiprustConfigGenerationMissing.",
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 77
+        "y": 101
       },
       "datasource": {
         "type": "prometheus",
@@ -1661,6 +2035,16 @@
           "expr": "sum by (pod) (increase(b2bua_config_generation_missing_total[$__rate_interval]))",
           "refId": "F",
           "legendFormat": "b2bua_config_generation_missing_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_reaper_discharged_total[$__rate_interval]))",
+          "refId": "G",
+          "legendFormat": "b2bua_reaper_discharged_total {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_termination_unrecorded_total[$__rate_interval]))",
+          "refId": "H",
+          "legendFormat": "b2bua_termination_unrecorded_total {{pod}}"
         }
       ],
       "fieldConfig": {
@@ -1686,7 +2070,7 @@
       }
     },
     {
-      "id": 34,
+      "id": 41,
       "type": "timeseries",
       "title": "Records and notices that did not travel",
       "description": "Alerts: SiprustReplicaRefused, SiprustReplicationVersionRefused, SiprustDeadNoticeRefused.",
@@ -1694,7 +2078,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 77
+        "y": 101
       },
       "datasource": {
         "type": "prometheus",

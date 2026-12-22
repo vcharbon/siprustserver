@@ -18,10 +18,11 @@ groups:
           description: "Every call of this worker dies with it. The peers are gone, or cannot reach it on the replication port."
       - alert: SiprustReplicationStreamStale
         expr: b2bua_repl_serving_flows{state="stale"} > 0
+        for: 30s
         labels: { severity: warning }
         annotations:
           summary: "{{ $value }} replication stream(s) of {{ $labels.pod }} are silent"
-          description: "A peer holds its stream open and reads nothing: the path between the workers is cut, or the peer is frozen."
+          description: "A peer holds its stream open and reads nothing: the path between the workers is cut, or the peer is frozen. A bootstrap reads so too, for a few seconds."
       - alert: SiprustReplicationStreamDown
         expr: b2bua_repl_serving_flows{state="down"} > 0
         for: 30s
@@ -34,17 +35,17 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "{{ $value }} live call(s) of {{ $labels.pod }} have no backup, for life"
-          description: "They were admitted while the backlog to their backup was too high, or their backup refused them. The alert ends with the last of these calls."
+          description: "They were admitted while the backlog to their backup was too high, their backup refused them, or their record could not be written. The alert ends with the last of these calls."
       - alert: SiprustNewCallsUnbacked
         expr: sum by (namespace, pod, reason) (increase(b2bua_repl_new_calls_unbacked_total[2m])) > 0
         labels: { severity: warning }
         annotations:
           summary: "{{ $labels.pod }} admits calls with no backup ({{ $labels.reason }})"
-          description: "backlog: the backup reads too slowly. none_named: the front proxy knows no other worker; the calls started so have no backup for life, and b2bua_repl_calls_unbacked does not count them."
+          description: "backlog: the backup reads too slowly. none_named: the front proxy lists no other worker; the calls started so have no backup for life, and b2bua_repl_calls_unbacked does not count them."
       - alert: SiprustBackupShed
         expr: >-
           increase(b2bua_repl_backup_shed_total[10m]) > 0
-          or (b2bua_repl_backup_shed_total > 0 unless b2bua_repl_backup_shed_total offset 10m)
+          or (b2bua_repl_backup_shed_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: critical }
         annotations:
           summary: "The backup {{ $labels.pod }} refuses copies: its {{ $labels.bound }} ceiling is reached"
@@ -52,7 +53,9 @@ groups:
 
       # ── A backup that is behind ───────────────────────────────────────────
       - alert: SiprustReplicationSlow
-        expr: histogram_quantile(0.99, sum by (namespace, pod, instance, peer, le) (rate(b2bua_repl_round_trip_seconds_bucket[5m]))) > 0.05
+        expr: >-
+          histogram_quantile(0.99, sum by (namespace, pod, instance, peer, le) (rate(b2bua_repl_round_trip_seconds_bucket[5m]))) > 0.05
+          and sum by (namespace, pod, instance, peer) (increase(b2bua_repl_round_trip_seconds_count[5m])) >= 100
         labels: { severity: warning }
         annotations:
           summary: "The replication round trip of {{ $labels.pod }} to {{ $labels.peer }} is {{ $value | humanizeDuration }} at the 99th percentile"
@@ -66,7 +69,7 @@ groups:
       - alert: SiprustBootstrapStalled
         expr: >-
           increase(b2bua_repl_bootstrap_stalled_total[10m]) > 0
-          or (b2bua_repl_bootstrap_stalled_total > 0 unless b2bua_repl_bootstrap_stalled_total offset 10m)
+          or (b2bua_repl_bootstrap_stalled_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning }
         annotations:
           summary: "The bootstrap of {{ $labels.pod }} did not finish in time"
@@ -77,8 +80,8 @@ groups:
         expr: sum by (namespace, pod) (increase(b2bua_dead_verdicts_taken_total[2m])) > 0
         labels: { severity: warning }
         annotations:
-          summary: "{{ $labels.pod }} was told that a peer worker died"
-          description: "It serves the calls it backed up for that peer. A planned drain makes no dead verdict."
+          summary: "A front proxy told {{ $labels.pod }} that a peer worker is dead"
+          description: "It serves the calls it backed up for that peer, unless the peer's own stream speaks against the verdict (b2bua_dead_verdicts_unconfirmed_total): the peer was back at once, or the proxy misread a live one. A planned drain makes no dead verdict."
       - alert: SiprustCallsTakenOver
         expr: sum by (namespace, pod) (increase(b2bua_repl_takeover_hydrated_total[2m])) > 0
         labels: { severity: info }
@@ -86,7 +89,8 @@ groups:
           summary: "{{ $labels.pod }} took over {{ $value | humanize }} call(s) of a peer"
           description: "Expected in a drain and after a lost worker."
       - alert: SiprustPeerPulledNotReady
-        expr: min_over_time(b2bua_repl_peers_pulled_not_ready[2m]) > 0
+        expr: b2bua_repl_peers_pulled_not_ready > 0
+        for: 2m
         labels: { severity: critical }
         annotations:
           summary: "A peer of {{ $labels.pod }} has read not ready for 2 minutes"
@@ -94,7 +98,7 @@ groups:
       - alert: SiprustCopiesDiverged
         expr: >-
           increase(b2bua_repl_copies_diverged_total[10m]) > 0
-          or (b2bua_repl_copies_diverged_total > 0 unless b2bua_repl_copies_diverged_total offset 10m)
+          or (b2bua_repl_copies_diverged_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning }
         annotations:
           summary: "Two owners of a call served it apart; {{ $labels.pod }} ended it"
@@ -102,7 +106,7 @@ groups:
       - alert: SiprustTerminalLost
         expr: >-
           increase(b2bua_repl_terminal_lost_total[10m]) > 0
-          or (b2bua_repl_terminal_lost_total > 0 unless b2bua_repl_terminal_lost_total offset 10m)
+          or (b2bua_repl_terminal_lost_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning }
         annotations:
           summary: "Calls ended by the backup {{ $labels.pod }} have no CDR"
@@ -110,7 +114,7 @@ groups:
       - alert: SiprustReplicasDischarged
         expr: >-
           increase(b2bua_repl_reap_read_dead_discharged_total[10m]) > 0
-          or (b2bua_repl_reap_read_dead_discharged_total > 0 unless b2bua_repl_reap_read_dead_discharged_total offset 10m)
+          or (b2bua_repl_reap_read_dead_discharged_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning }
         annotations:
           summary: "{{ $labels.pod }} ended copies of a peer that never came back ({{ $labels.kind }})"

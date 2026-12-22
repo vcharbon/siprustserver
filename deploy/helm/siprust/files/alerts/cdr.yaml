@@ -10,11 +10,15 @@ groups:
           summary: "{{ $labels.pod }} lost {{ $value | humanize }} CDR(s) ({{ $labels.reason }})"
           description: "The records are gone: the worker keeps none on disk. The calls are not affected."
       - alert: SiprustCdrBrokerDown
-        expr: b2bua_cdr_broker_connected == 0
+        # A worker opens its session at its first record: one that ended no call
+        # has none and misses nothing.
+        expr: >-
+          b2bua_cdr_broker_connected == 0
+          and on (namespace, pod, instance) sum by (namespace, pod, instance) (increase(b2bua_cdr_broker_connects_total{outcome!="ok"}[5m])) > 0
         for: 2m
         labels: { severity: warning }
         annotations:
-          summary: "{{ $labels.pod }} has no session with the CDR broker"
+          summary: "{{ $labels.pod }} cannot open a session with the CDR broker"
           description: "Its buffer fills, then the CDRs are dropped."
       - alert: SiprustCdrDelayed
         expr: b2bua_cdr_queue_oldest_age_ms > 1000
@@ -29,3 +33,15 @@ groups:
         annotations:
           summary: "The CDR consumer {{ $labels.pod }} reads nothing from the broker"
           description: "The records wait in the broker's queue, up to its length bound."
+      - alert: SiprustCdrBrokerOverflow
+        expr: sum by (namespace, pod) (increase(rabbitmq_global_messages_dead_lettered_maxlen_total[5m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The CDR broker {{ $labels.pod }} dropped {{ $value | humanize }} record(s): its queue is full"
+          description: "The queue drops its oldest records past its length bound. The consumer is stopped, or slower than the workers."
+      - alert: SiprustCdrUnreadable
+        expr: increase(cdr_parse_errors_total[10m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "The CDR consumer {{ $labels.pod }} could not read {{ $value | humanize }} record(s)"
+          description: "A worker and the consumer disagree on the format of a record."

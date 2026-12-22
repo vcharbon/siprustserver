@@ -3,8 +3,9 @@
 # increase is a fault of the software, to report with the pod's log.
 #
 # Each rule has two arms. `increase` sees a counter that moves. A counter that
-# is already above 0 in the first sample of a new process moved before anyone
-# read it: the second arm sees that one, for the 10 minutes the first needs.
+# moved before the first scrape of its process never moves again for `increase`:
+# the second arm reads any count above 0 in a process younger than 10 minutes. An
+# older process is left out, so a gap in the scrapes raises no old defect again.
 groups:
   - name: siprust-defects
     rules:
@@ -12,7 +13,7 @@ groups:
       - alert: SiprustPanic
         expr: >-
           increase(b2bua_handler_panics_total[10m]) > 0
-          or (b2bua_handler_panics_total > 0 unless b2bua_handler_panics_total offset 10m)
+          or (b2bua_handler_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_handler_panics_total }
         annotations: &panic
           summary: "A panic was caught on {{ $labels.pod }} ({{ $labels.family }})"
@@ -20,49 +21,49 @@ groups:
       - alert: SiprustPanic
         expr: >-
           increase(b2bua_departure_takeover_panics_total[10m]) > 0
-          or (b2bua_departure_takeover_panics_total > 0 unless b2bua_departure_takeover_panics_total offset 10m)
+          or (b2bua_departure_takeover_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_departure_takeover_panics_total }
         annotations: *panic
       - alert: SiprustPanic
         expr: >-
           increase(b2bua_reaper_sweep_panics_total[10m]) > 0
-          or (b2bua_reaper_sweep_panics_total > 0 unless b2bua_reaper_sweep_panics_total offset 10m)
+          or (b2bua_reaper_sweep_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_reaper_sweep_panics_total }
         annotations: *panic
       - alert: SiprustPanic
         expr: >-
           increase(b2bua_replica_reap_panics_total[10m]) > 0
-          or (b2bua_replica_reap_panics_total > 0 unless b2bua_replica_reap_panics_total offset 10m)
+          or (b2bua_replica_reap_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_replica_reap_panics_total }
         annotations: *panic
       - alert: SiprustPanic
         expr: >-
           increase(b2bua_txn_parse_panics_total[10m]) > 0
-          or (b2bua_txn_parse_panics_total > 0 unless b2bua_txn_parse_panics_total offset 10m)
+          or (b2bua_txn_parse_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_txn_parse_panics_total }
         annotations: *panic
       - alert: SiprustPanic
         expr: >-
           increase(b2bua_udp_pre_ingress_panics_total[10m]) > 0
-          or (b2bua_udp_pre_ingress_panics_total > 0 unless b2bua_udp_pre_ingress_panics_total offset 10m)
+          or (b2bua_udp_pre_ingress_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_udp_pre_ingress_panics_total }
         annotations: *panic
       - alert: SiprustPanic
         expr: >-
           increase(sip_proxy_parse_panics_total[10m]) > 0
-          or (sip_proxy_parse_panics_total > 0 unless sip_proxy_parse_panics_total offset 10m)
+          or (sip_proxy_parse_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: sip_proxy_parse_panics_total }
         annotations: *panic
       - alert: SiprustPanic
         expr: >-
           increase(sip_proxy_udp_pre_ingress_panics_total[10m]) > 0
-          or (sip_proxy_udp_pre_ingress_panics_total > 0 unless sip_proxy_udp_pre_ingress_panics_total offset 10m)
+          or (sip_proxy_udp_pre_ingress_panics_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: sip_proxy_udp_pre_ingress_panics_total }
         annotations: *panic
       - alert: SiprustPanic
         expr: >-
           increase(panics_repeated_total[10m]) > 0
-          or (panics_repeated_total > 0 unless panics_repeated_total offset 10m)
+          or (panics_repeated_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: panics_repeated_total }
         annotations: *panic
 
@@ -70,7 +71,7 @@ groups:
       - alert: SiprustTaskRestarted
         expr: >-
           increase(b2bua_task_restarts_total[10m]) > 0
-          or (b2bua_task_restarts_total > 0 unless b2bua_task_restarts_total offset 10m)
+          or (b2bua_task_restarts_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_task_restarts_total }
         annotations: &task
           summary: "The task {{ $labels.task }} panicked and was restarted on {{ $labels.pod }}"
@@ -78,13 +79,13 @@ groups:
       - alert: SiprustTaskRestarted
         expr: >-
           increase(b2bua_limiter_task_restarts_total[10m]) > 0
-          or (b2bua_limiter_task_restarts_total > 0 unless b2bua_limiter_task_restarts_total offset 10m)
+          or (b2bua_limiter_task_restarts_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_limiter_task_restarts_total }
         annotations: *task
       - alert: SiprustTaskRestarted
         expr: >-
           increase(sip_proxy_task_restarts_total[10m]) > 0
-          or (sip_proxy_task_restarts_total > 0 unless sip_proxy_task_restarts_total offset 10m)
+          or (sip_proxy_task_restarts_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: sip_proxy_task_restarts_total }
         annotations: *task
 
@@ -92,7 +93,7 @@ groups:
       - alert: SiprustPoisonedLock
         expr: >-
           increase(b2bua_poisoned_lock_recoveries_total[10m]) > 0
-          or (b2bua_poisoned_lock_recoveries_total > 0 unless b2bua_poisoned_lock_recoveries_total offset 10m)
+          or (b2bua_poisoned_lock_recoveries_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_poisoned_lock_recoveries_total }
         annotations: &lock
           summary: "The lock {{ $labels.lock }} was poisoned and recovered on {{ $labels.pod }}"
@@ -100,61 +101,61 @@ groups:
       - alert: SiprustPoisonedLock
         expr: >-
           increase(b2bua_runner_poisoned_lock_recoveries_total[10m]) > 0
-          or (b2bua_runner_poisoned_lock_recoveries_total > 0 unless b2bua_runner_poisoned_lock_recoveries_total offset 10m)
+          or (b2bua_runner_poisoned_lock_recoveries_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_runner_poisoned_lock_recoveries_total }
         annotations: *lock
       - alert: SiprustPoisonedLock
         expr: >-
           increase(b2bua_store_poisoned_lock_recoveries_total[10m]) > 0
-          or (b2bua_store_poisoned_lock_recoveries_total > 0 unless b2bua_store_poisoned_lock_recoveries_total offset 10m)
+          or (b2bua_store_poisoned_lock_recoveries_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_store_poisoned_lock_recoveries_total }
         annotations: *lock
       - alert: SiprustPoisonedLock
         expr: >-
           increase(b2bua_txn_poisoned_lock_recoveries_total[10m]) > 0
-          or (b2bua_txn_poisoned_lock_recoveries_total > 0 unless b2bua_txn_poisoned_lock_recoveries_total offset 10m)
+          or (b2bua_txn_poisoned_lock_recoveries_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_txn_poisoned_lock_recoveries_total }
         annotations: *lock
       - alert: SiprustPoisonedLock
         expr: >-
           increase(http_request_poisoned_lock_recoveries_total[10m]) > 0
-          or (http_request_poisoned_lock_recoveries_total > 0 unless http_request_poisoned_lock_recoveries_total offset 10m)
+          or (http_request_poisoned_lock_recoveries_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: http_request_poisoned_lock_recoveries_total }
         annotations: *lock
       - alert: SiprustPoisonedLock
         expr: >-
           increase(limiter_poisoned_lock_recoveries_total[10m]) > 0
-          or (limiter_poisoned_lock_recoveries_total > 0 unless limiter_poisoned_lock_recoveries_total offset 10m)
+          or (limiter_poisoned_lock_recoveries_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: limiter_poisoned_lock_recoveries_total }
         annotations: *lock
       - alert: SiprustPoisonedLock
         expr: >-
           increase(metric_values_poisoned_lock_recoveries_total[10m]) > 0
-          or (metric_values_poisoned_lock_recoveries_total > 0 unless metric_values_poisoned_lock_recoveries_total offset 10m)
+          or (metric_values_poisoned_lock_recoveries_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: metric_values_poisoned_lock_recoveries_total }
         annotations: *lock
       - alert: SiprustPoisonedLock
         expr: >-
           increase(observe_poisoned_lock_recoveries_total[10m]) > 0
-          or (observe_poisoned_lock_recoveries_total > 0 unless observe_poisoned_lock_recoveries_total offset 10m)
+          or (observe_poisoned_lock_recoveries_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: observe_poisoned_lock_recoveries_total }
         annotations: *lock
       - alert: SiprustPoisonedLock
         expr: >-
           increase(poll_watchdog_poisoned_lock_recoveries_total[10m]) > 0
-          or (poll_watchdog_poisoned_lock_recoveries_total > 0 unless poll_watchdog_poisoned_lock_recoveries_total offset 10m)
+          or (poll_watchdog_poisoned_lock_recoveries_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: poll_watchdog_poisoned_lock_recoveries_total }
         annotations: *lock
       - alert: SiprustPoisonedLock
         expr: >-
           increase(sip_net_poisoned_lock_recoveries_total[10m]) > 0
-          or (sip_net_poisoned_lock_recoveries_total > 0 unless sip_net_poisoned_lock_recoveries_total offset 10m)
+          or (sip_net_poisoned_lock_recoveries_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: sip_net_poisoned_lock_recoveries_total }
         annotations: *lock
       - alert: SiprustPoisonedLock
         expr: >-
           increase(sip_proxy_poisoned_lock_recoveries_total[10m]) > 0
-          or (sip_proxy_poisoned_lock_recoveries_total > 0 unless sip_proxy_poisoned_lock_recoveries_total offset 10m)
+          or (sip_proxy_poisoned_lock_recoveries_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: sip_proxy_poisoned_lock_recoveries_total }
         annotations: *lock
 
@@ -162,7 +163,7 @@ groups:
       - alert: SiprustStoreReconciled
         expr: >-
           increase(b2bua_store_reconciled_missing_index_total[10m]) > 0
-          or (b2bua_store_reconciled_missing_index_total > 0 unless b2bua_store_reconciled_missing_index_total offset 10m)
+          or (b2bua_store_reconciled_missing_index_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_store_reconciled_missing_index_total }
         annotations: &store
           summary: "The call store was repaired on {{ $labels.pod }} ({{ $labels.family }})"
@@ -170,31 +171,31 @@ groups:
       - alert: SiprustStoreReconciled
         expr: >-
           increase(b2bua_store_reconciled_missing_stamps_total[10m]) > 0
-          or (b2bua_store_reconciled_missing_stamps_total > 0 unless b2bua_store_reconciled_missing_stamps_total offset 10m)
+          or (b2bua_store_reconciled_missing_stamps_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_store_reconciled_missing_stamps_total }
         annotations: *store
       - alert: SiprustStoreReconciled
         expr: >-
           increase(b2bua_store_reconciled_orphan_envelope_total[10m]) > 0
-          or (b2bua_store_reconciled_orphan_envelope_total > 0 unless b2bua_store_reconciled_orphan_envelope_total offset 10m)
+          or (b2bua_store_reconciled_orphan_envelope_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_store_reconciled_orphan_envelope_total }
         annotations: *store
       - alert: SiprustStoreReconciled
         expr: >-
           increase(b2bua_store_reconciled_orphan_index_total[10m]) > 0
-          or (b2bua_store_reconciled_orphan_index_total > 0 unless b2bua_store_reconciled_orphan_index_total offset 10m)
+          or (b2bua_store_reconciled_orphan_index_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_store_reconciled_orphan_index_total }
         annotations: *store
       - alert: SiprustStoreReconciled
         expr: >-
           increase(b2bua_store_reconciled_orphan_stamps_total[10m]) > 0
-          or (b2bua_store_reconciled_orphan_stamps_total > 0 unless b2bua_store_reconciled_orphan_stamps_total offset 10m)
+          or (b2bua_store_reconciled_orphan_stamps_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_store_reconciled_orphan_stamps_total }
         annotations: *store
       - alert: SiprustStoreReconciled
         expr: >-
           increase(b2bua_store_reconciled_orphan_takeover_total[10m]) > 0
-          or (b2bua_store_reconciled_orphan_takeover_total > 0 unless b2bua_store_reconciled_orphan_takeover_total offset 10m)
+          or (b2bua_store_reconciled_orphan_takeover_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_store_reconciled_orphan_takeover_total }
         annotations: *store
 
@@ -202,7 +203,7 @@ groups:
       - alert: SiprustModelDefect
         expr: >-
           increase(b2bua_model_defects_total[10m]) > 0
-          or (b2bua_model_defects_total > 0 unless b2bua_model_defects_total offset 10m)
+          or (b2bua_model_defects_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_model_defects_total }
         annotations:
           summary: "A call record broke the invariant {{ $labels.invariant }} on {{ $labels.pod }}"
@@ -210,7 +211,7 @@ groups:
       - alert: SiprustCallCapDefect
         expr: >-
           increase(b2bua_cap_trips_total{kind="defect"}[10m]) > 0
-          or (b2bua_cap_trips_total{kind="defect"} > 0 unless b2bua_cap_trips_total{kind="defect"} offset 10m)
+          or (b2bua_cap_trips_total{kind="defect"} > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_cap_trips_total }
         annotations:
           summary: "A call reached the cap {{ $labels.cap }}, which no peer can make it reach, on {{ $labels.pod }}"
@@ -218,7 +219,7 @@ groups:
       - alert: SiprustCallUnrecoverable
         expr: >-
           increase(b2bua_unrecoverable_calls_total[10m]) > 0
-          or (b2bua_unrecoverable_calls_total > 0 unless b2bua_unrecoverable_calls_total offset 10m)
+          or (b2bua_unrecoverable_calls_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: critical, family: b2bua_unrecoverable_calls_total }
         annotations: &unrecoverable
           summary: "A call record could not be rebuilt on {{ $labels.pod }} ({{ $labels.family }})"
@@ -226,13 +227,13 @@ groups:
       - alert: SiprustCallUnrecoverable
         expr: >-
           increase(b2bua_unrecoverable_meetings_total[10m]) > 0
-          or (b2bua_unrecoverable_meetings_total > 0 unless b2bua_unrecoverable_meetings_total offset 10m)
+          or (b2bua_unrecoverable_meetings_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_unrecoverable_meetings_total }
         annotations: *unrecoverable
       - alert: SiprustCallAttributionRefused
         expr: >-
           increase(b2bua_txn_call_attach_refused_total[10m]) > 0
-          or (b2bua_txn_call_attach_refused_total > 0 unless b2bua_txn_call_attach_refused_total offset 10m)
+          or (b2bua_txn_call_attach_refused_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_txn_call_attach_refused_total }
         annotations:
           summary: "A transaction resolved to two calls on {{ $labels.pod }}"
@@ -242,7 +243,7 @@ groups:
       - alert: SiprustReplicaRefused
         expr: >-
           increase(b2bua_repl_body_undecodable_total[10m]) > 0
-          or (b2bua_repl_body_undecodable_total > 0 unless b2bua_repl_body_undecodable_total offset 10m)
+          or (b2bua_repl_body_undecodable_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_repl_body_undecodable_total }
         annotations: &replica
           summary: "A replicated call record was refused on {{ $labels.pod }} ({{ $labels.family }})"
@@ -250,19 +251,19 @@ groups:
       - alert: SiprustReplicaRefused
         expr: >-
           increase(b2bua_repl_flush_unencodable_total[10m]) > 0
-          or (b2bua_repl_flush_unencodable_total > 0 unless b2bua_repl_flush_unencodable_total offset 10m)
+          or (b2bua_repl_flush_unencodable_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_repl_flush_unencodable_total }
         annotations: *replica
       - alert: SiprustReplicaRefused
         expr: >-
           increase(b2bua_repl_frames_refused_total[10m]) > 0
-          or (b2bua_repl_frames_refused_total > 0 unless b2bua_repl_frames_refused_total offset 10m)
+          or (b2bua_repl_frames_refused_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_repl_frames_refused_total }
         annotations: *replica
       - alert: SiprustReplicationVersionRefused
         expr: >-
           increase(b2bua_repl_streams_refused_total[10m]) > 0
-          or (b2bua_repl_streams_refused_total > 0 unless b2bua_repl_streams_refused_total offset 10m)
+          or (b2bua_repl_streams_refused_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: critical, family: b2bua_repl_streams_refused_total }
         annotations:
           summary: "A peer refused the replication protocol version of {{ $labels.pod }}"
@@ -270,8 +271,24 @@ groups:
       - alert: SiprustDeadNoticeRefused
         expr: >-
           increase(b2bua_dead_notices_refused_total[10m]) > 0
-          or (b2bua_dead_notices_refused_total > 0 unless b2bua_dead_notices_refused_total offset 10m)
+          or (b2bua_dead_notices_refused_total > 0 and on (instance) time() - process_start_time_seconds < 600)
         labels: { severity: warning, family: b2bua_dead_notices_refused_total }
         annotations:
           summary: "{{ $labels.pod }} refused a front proxy's notice of a dead worker"
           description: "The notice was unsigned, badly signed or stale (ADR-0050 §3). Check that the proxies and the workers share one cluster key: without it no backup takes over on a proxy's verdict."
+
+      # ── Calls that did not end by the rules ───────────────────────────────
+      - alert: SiprustCallEndDefect
+        expr: >-
+          increase(b2bua_reaper_discharged_total[10m]) > 0
+          or (b2bua_reaper_discharged_total > 0 and on (instance) time() - process_start_time_seconds < 600)
+        labels: { severity: warning, family: b2bua_reaper_discharged_total }
+        annotations: &call_end
+          summary: "{{ $labels.pod }} ended a call outside its rules ({{ $labels.family }})"
+          description: "reaper_discharged: the reaper forced the end after the rules failed twice. termination_unrecorded: the call ended with no stated cause. The pod's log names the call."
+      - alert: SiprustCallEndDefect
+        expr: >-
+          increase(b2bua_termination_unrecorded_total[10m]) > 0
+          or (b2bua_termination_unrecorded_total > 0 and on (instance) time() - process_start_time_seconds < 600)
+        labels: { severity: warning, family: b2bua_termination_unrecorded_total }
+        annotations: *call_end

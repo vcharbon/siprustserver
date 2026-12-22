@@ -25,7 +25,7 @@ groups:
 {{- range $parts }}
 {{- $series := printf "%s{namespace=%q}" .metric $ns }}
       - alert: SiprustMissing
-        expr: count({{ $series }}) < {{ .count }} or absent({{ $series }})
+        expr: (count({{ $series }}) or vector(0)) < {{ .count }}
         for: 1m
         labels: { severity: {{ .severity }}, component: {{ .what | quote }} }
         annotations:

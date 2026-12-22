@@ -95,17 +95,21 @@ def never_fired(rules: str, cases: list[Case]) -> set[str]:
 def defect_cases(rules: str) -> list[Case]:
     """For the rules of counters expected to stay at 0 (their `family` label),
     all at once: each is silent at 0, fires once its counter moves and ends 10
-    minutes later, and fires on a process whose first sample is above 0."""
+    minutes later, fires on a process whose first sample is above 0, and stays
+    silent when the scrapes of an old process with an old defect resume."""
     labels = 'pod="p",instance="p:1",task="t",lock="l",invariant="i",kind="defect",cap="c"'
     ruled = [(r["alert"], r["labels"]["severity"], r["labels"]["family"]) for r in rules_of(rules)]
     alerts = {"/".join(r) for r in ruled}
 
-    def every(values: str) -> dict[str, str]:
-        return {f"{family}{{{labels}}}": values for _, _, family in ruled}
+    def every(values: str, start: str) -> dict[str, str]:
+        return {f"process_start_time_seconds{{{labels}}}": start,
+                **{f"{family}{{{labels}}}": values for _, _, family in ruled}}
 
     return [
-        Case("every counter moves", every("0x60 1x100"),
+        Case("every counter moves", every("0x60 1x100", "-9000x160"),
              {"15m": set(), "15m15s": alerts, "24m": alerts, "26m": set()}),
-        Case("every counter is above 0 in its first sample", every("_x20 1x100"),
+        Case("every counter is above 0 in its first sample", every("_x20 1x100", "_x20 300x100"),
              {"4m45s": set(), "5m15s": alerts, "14m": alerts, "16m": set()}),
+        Case("the scrapes resume after 16 minutes", every("1x20 _x64 1x60", "-9000x20 _x64 -9000x60"),
+             {"4m": set(), "21m30s": set(), "25m": set()}),
     ]
