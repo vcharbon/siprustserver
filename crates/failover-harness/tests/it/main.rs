@@ -50,6 +50,7 @@ mod cap_trip_on_a_takeover_copy;
 mod cdr_settle;
 mod combined_report;
 mod consult_answer_deadline;
+mod consult_budget_taken_over;
 mod copys_dial_while_the_primary_is_misread;
 mod cordoned_worker;
 mod crash_after_a_readiness_flip;
