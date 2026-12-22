@@ -12,7 +12,7 @@ tor_config() {
   local name text
   text="$(cat "$TOR_DIR/frr.conf.tmpl")"
   for name in TOR_NAME TOR_ASN PROXY_NODE_ASN PROXY_VIP SIPEXT_VIP SIP_GATEWAY SIP_SUBNET \
-    SIPEXT_SUBNET BFD_INTERVAL_MS BFD_DETECT_MULTIPLIER; do
+    SIPEXT_SUBNET SIPEXT_BRIDGE K8S_POD_CIDR K8S_SERVICE_CIDR BFD_INTERVAL_MS BFD_DETECT_MULTIPLIER; do
     text="${text//@$name@/${!name}}"
   done
   case "$text" in *@[A-Z]*@*) die "tor: an @NAME@ of frr.conf.tmpl is left unreplaced" ;; esac

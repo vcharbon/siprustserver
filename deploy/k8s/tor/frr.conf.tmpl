@@ -9,6 +9,11 @@
 ! router advertises nothing. Each VIP also has a blackhole route at distance
 ! 250, below any BGP route: a VIP no node announces is unreachable, never
 ! sent out the host's own uplink.
+!
+! What the external plane may not reach through this router, dropped by a policy
+! rule start.sh installs from these two lines (deploy/README.md, plane isolation):
+! drop from @SIPEXT_BRIDGE@ to @K8S_POD_CIDR@
+! drop from @SIPEXT_BRIDGE@ to @K8S_SERVICE_CIDR@
 frr defaults datacenter
 hostname @TOR_NAME@
 log stdout informational

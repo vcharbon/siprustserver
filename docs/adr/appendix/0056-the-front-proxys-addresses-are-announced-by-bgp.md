@@ -288,7 +288,9 @@ The kind lab simulates the top-of-rack router with FRR in a host-network contain
 bridges, BFD and multipath on, the internal VIP accepted from the internal bridge only and the
 external VIP from the external bridge only. Both VIPs lie outside their bridge's subnet, so
 every sender reaches them through its default route to the host, where the router's /32 routes
-win. Docker's isolation between the bridges keeps each VIP off the other plane. A one-time host
+win. Docker's isolation between the bridges keeps each VIP off the other plane, and the router's own
+policy rules drop what the external bridge sends to the pod and service networks, which the host has
+no route to and would send out its uplink. A one-time host
 setup (`deploy/k8s/lab-host-setup.sh`, with sudo) sets layer-4 multipath hashing, no ICMP
 redirects and loose reverse-path filtering on the bridges, and the firewall rules BGP, BFD and
 same-bridge forwarding need. `deploy/README.md` lists the production requirements.
