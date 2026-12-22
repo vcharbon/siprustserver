@@ -677,6 +677,7 @@ def test_a_blip_ends_in_each_nodes_kernel_and_the_routes_loss_and_return_are_tim
     assert len(rulesets) == 2
     for ruleset in rulesets:
         assert "elements = { 10.244.1.5 timeout 1500ms, 10.244.2.7 timeout 1500ms }" in ruleset
+        assert "type filter hook prerouting priority -500; policy accept; ip saddr @workers drop;" in ruleset
     routes = as_obj(f["routes"])
     lost = as_obj(routes[IVIP])
     assert isinstance(lost["none_for_ms"], int) and lost["none_for_ms"] > 0
