@@ -420,7 +420,33 @@ async fn the_callers_refusal_releases_a_rejecting_ack_before_the_teardown() {
 #[tokio::test(start_paused = true)]
 async fn the_guard_releases_a_rejecting_ack_inside_the_replacements_2xx_window() {
     let t = realigning("release-reroute-delayed-offer-guard", 5, CallerInvite::Offerless).await;
+    held_to_the_bound(t).await;
+}
 
+/// The hold ends at [`HOLD_BOUND`] under the longest guard a configuration
+/// can state too: that guard's end saturates, never wrapping behind the clock.
+/// The guard itself is armed past the supported maximum, a model defect the
+/// test provokes and takes.
+#[tokio::test(start_paused = true)]
+async fn the_longest_configurable_guard_still_releases_the_ack_at_the_hold_bound() {
+    let mut t = realigning_under(
+        "release-reroute-delayed-offer-longest-guard",
+        8,
+        CallerInvite::Offerless,
+        Some(Duration::from_secs(i64::MAX as u64)),
+        Duration::ZERO,
+    )
+    .await;
+    let defects = t.b2bua.take_model_violations();
+    assert_eq!(defects.len(), 1, "the guard's one arm past the maximum: {defects:?}");
+    assert!(defects[0].contains("timer-armed-within-the-maximum-delay"), "{defects:?}");
+    held_to_the_bound(t).await;
+}
+
+/// A never answers the a-realign re-INVITE: C's ACK waits until
+/// [`HOLD_BOUND`] after its 2xx, rejects its offer's streams, and the
+/// teardown BYEs A, B and C.
+async fn held_to_the_bound(t: Realigning) {
     t.h.advance(HOLD_BOUND - T1).await;
     assert!(t.acks_to_carol().is_empty(), "C's ACK still waits for A's answer");
     let expired_at = t.wire_mark();
