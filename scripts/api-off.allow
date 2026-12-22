@@ -62,3 +62,6 @@ b2bua_harness::B2buaScene::call
 sip_message::capture
 b2bua_sdk::config::CaptureLimits
 b2bua_sdk::config::CdrConfig::capture_limits
+sip_message::SipMessage::captured_headers
+sip_message::SipRequest::captured_headers
+sip_message::SipResponse::captured_headers
