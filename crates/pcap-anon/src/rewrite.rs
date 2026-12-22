@@ -74,6 +74,10 @@ pub struct DigitSubs {
     /// Whether pattern `i` is a phone number, mapped even as an `o=` session
     /// id ([`DigitSubs::mapping_phones_in_origin`]).
     phone: Vec<bool>,
+    /// Whether any pattern is weak.
+    has_weak: bool,
+    /// Whether any pattern is an anchor.
+    has_anchor: bool,
 }
 
 /// One chosen occurrence: `(start, end, pattern id)`.
@@ -109,12 +113,13 @@ impl DigitSubs {
             .match_kind(MatchKind::Standard)
             .build(pairs.iter().map(|(from, _, _, _)| from))
             .expect("digit keys are a bounded set of short patterns");
-        let weak = pairs.iter().map(|(_, _, weak, _)| *weak).collect();
-        let anchor = pairs.iter().map(|(_, _, _, anchor)| *anchor).collect();
+        let weak: Vec<bool> = pairs.iter().map(|(_, _, weak, _)| *weak).collect();
+        let anchor: Vec<bool> = pairs.iter().map(|(_, _, _, anchor)| *anchor).collect();
+        let (has_weak, has_anchor) = (weak.contains(&true), anchor.contains(&true));
         let alone = vec![false; pairs.len()];
         let phone = vec![false; pairs.len()];
         let (keys, fakes) = pairs.into_iter().map(|(from, to, _, _)| (from, to)).unzip();
-        DigitSubs { automaton, fakes, weak, anchor, keys, alone, phone }
+        DigitSubs { automaton, fakes, weak, anchor, keys, alone, phone, has_weak, has_anchor }
     }
 
     /// Map `keys`, phone numbers, where one is an `o=` session id whole:
@@ -148,7 +153,7 @@ impl DigitSubs {
                         && input.get(end).is_none_or(|b| !b.is_ascii_alphanumeric()))
             })
             .collect();
-        if self.anchor.iter().any(|a| *a) {
+        if self.has_anchor {
             let anchors: Vec<Occurrence> = found
                 .iter()
                 .copied()
@@ -165,7 +170,7 @@ impl DigitSubs {
         if found.len() <= 1 {
             return found;
         }
-        if self.weak.iter().any(|w| *w) {
+        if self.has_weak {
             let strong: Vec<Occurrence> =
                 found.iter().copied().filter(|(_, _, id)| !self.weak[*id]).collect();
             found.retain(|&(start, end, id)| {
