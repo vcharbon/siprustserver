@@ -7,11 +7,12 @@
 //! service rule; the parent reads the child's exit code and what it printed.
 
 use std::future::pending;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use b2bua::cdr::{BufferedCdrWriter, CdrWriter, InMemoryCdrWriter};
@@ -181,18 +182,34 @@ fn run_child(spin: Spin, workers: usize, hard_exit: Option<Duration>) -> Output 
         command.env(HARD_EXIT_MS, bound.as_millis().to_string());
     }
     let mut child = command.spawn().expect("the child starts");
+    let stdout = read_apart(child.stdout.take().expect("a piped stdout"));
+    let stderr = read_apart(child.stderr.take().expect("a piped stderr"));
     let started = Instant::now();
-    loop {
-        if child.try_wait().expect("the child's status reads").is_some() {
-            return child.wait_with_output().expect("the child's output reads");
+    let mut outlived = false;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the child's status reads") {
+            break status;
         }
-        if started.elapsed() > CHILD_BUDGET {
+        if !outlived && started.elapsed() > CHILD_BUDGET {
+            outlived = true;
             let _ = child.kill();
-            let out = child.wait_with_output().expect("the child's output reads");
-            panic!("the child outlived {CHILD_BUDGET:?}: {}", text(&out));
         }
         std::thread::sleep(Duration::from_millis(20));
-    }
+    };
+    let read = |pipe: JoinHandle<Vec<u8>>| pipe.join().expect("the child's output reads");
+    let out = Output { status, stdout: read(stdout), stderr: read(stderr) };
+    assert!(!outlived, "the child outlived {CHILD_BUDGET:?}: {}", text(&out));
+    out
+}
+
+/// `pipe` read to its end on a thread of its own, so a child that writes more
+/// than a pipe holds never waits on its reader to exit.
+fn read_apart(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes).expect("the child's output reads");
+        bytes
+    })
 }
 
 fn text(out: &Output) -> String {
