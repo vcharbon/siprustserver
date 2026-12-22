@@ -6,8 +6,11 @@ import { documentReadingOf } from "@sip/delta-rules/document-reading"
 import type { Classifier } from "@sip/pipeline"
 import { describe, expect, it } from "vitest"
 import {
+  acknowledgedRSeqAtStep,
+  byeAfterOwnCancelSteps,
   teardownCrossAnswerSteps,
-  teardownCrossRelaySteps} from "../src/facts.js"
+  teardownCrossRelaySteps
+} from "../src/facts.js"
 
 const step = (id: string, leg: string, op: "send" | "expect", over: Partial<Classifier.DocumentStep>): Classifier.DocumentStep =>
   ({ id, leg, op, auto: false, optional: false, inDialog: false, ...over })
@@ -20,10 +23,64 @@ const documentOf = (
 const read = (steps: ReadonlyArray<Classifier.DocumentStep>, attempts: ReadonlyArray<Classifier.DocumentAttempt> = []) =>
   documentReadingOf(documentOf(steps, attempts))
 
+/** A run in which leg `leg`'s party sent `sent` and received `received`, in wire order. */
+const ran = (
+  leg: string,
+  sent: ReadonlyArray<Classifier.Reception>,
+  received: ReadonlyArray<Classifier.Reception> = []
+): Classifier.RunShape => ({
+  messages: sent.length + received.length,
+  legs: 1,
+  legsTornDownBySystem: 0,
+  openers: new Map(),
+  receptions: new Map([[leg, received]]),
+  sent: new Map([[leg, sent]]),
+  byeAheadOfInviteFinal: new Set()
+})
 
+describe("the RSeq a PRACK acknowledges (RFC 3262 §4)", () => {
+  const reliable = (id: string) => step(id, "B", "send", { status: 183, cseqMethod: "INVITE", reliable: true })
+  const invite = (id: string) => step(id, "B", "expect", { method: "INVITE" })
+  const prack = (id: string) => step(id, "B", "expect", { method: "PRACK", inDialog: true })
+  const rseqs = (...numbers: ReadonlyArray<number>) =>
+    ran("B", numbers.map((rseq) => ({ status: 183, cseqMethod: "INVITE", rseq })))
 
+  it("is the k-th provisional's for the k-th PRACK, two provisionals outstanding", () => {
+    const outstanding = read([invite("s1"), reliable("s2"), reliable("s3"), prack("s4"), prack("s5")])
+    expect([...acknowledgedRSeqAtStep(outstanding, rseqs(4711, 9001))]).toEqual([["s4", 4711], ["s5", 9001]])
+  })
 
+  it("is one of the INVITE the PRACK follows, an earlier INVITE's provisional left unacknowledged", () => {
+    const second = read([invite("s1"), reliable("s2"), invite("s3"), reliable("s4"), prack("s5")])
+    expect([...acknowledgedRSeqAtStep(second, rseqs(4711, 9001))]).toEqual([["s5", 9001]])
+  })
+})
 
+describe("a BYE the party sent after its own CANCEL (RFC 3261 §9.1, §15)", () => {
+  const cancelledThenByed = read([
+    step("s1", "A", "send", { method: "INVITE" }),
+    step("s2", "A", "expect", { status: 180, cseqMethod: "INVITE" }),
+    step("s3", "A", "send", { method: "CANCEL" }),
+    step("s4", "A", "send", { method: "BYE", inDialog: true }),
+    step("s5", "A", "expect", { status: 487, cseqMethod: "INVITE" }),
+    step("s6", "A", "expect", { status: 200, cseqMethod: "BYE", inDialog: true })
+  ])
+  const invite = { step: "s1", method: "INVITE", cseqMethod: "INVITE", cseq: 1, atUs: 0 }
+  const cancel = { step: "s3", method: "CANCEL", cseqMethod: "CANCEL", cseq: 1, atUs: 5_000_000 }
+  const bye = { step: "s4", method: "BYE", cseqMethod: "BYE", cseq: 2, atUs: 5_000_000 }
+  const answers = [
+    { step: "s5", status: 487, cseqMethod: "INVITE", cseq: 1, atUs: 5_010_000 },
+    { step: "s6", status: 481, cseqMethod: "BYE", cseq: 2, atUs: 5_011_000 }
+  ]
+
+  it("is named where both left at one instant, the CANCEL first on the wire", () => {
+    expect([...byeAfterOwnCancelSteps(cancelledThenByed, ran("A", [invite, cancel, bye], answers))]).toEqual(["s6"])
+  })
+
+  it("is not named where the BYE went first", () => {
+    expect(byeAfterOwnCancelSteps(cancelledThenByed, ran("A", [invite, bye, cancel], answers)).size).toBe(0)
+  })
+})
 
 describe("a teardown whose two BYEs cross on a leg (RFC 3261 §15, §15.1.2)", () => {
   const callAB: ReadonlyArray<Classifier.DocumentAttempt> = [{ call: "c1", callerLeg: "A", leg: "B", status: 200 }]
