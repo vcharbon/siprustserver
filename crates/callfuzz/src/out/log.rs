@@ -58,3 +58,7 @@ pub fn read_log(log: impl BufRead) -> Result<BTreeMap<String, Vec<Datagram>>, St
     }
     Ok(calls)
 }
+
+#[cfg(test)]
+#[path = "log_tests.rs"]
+mod tests;
