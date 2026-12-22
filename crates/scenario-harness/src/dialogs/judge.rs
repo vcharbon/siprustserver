@@ -12,7 +12,7 @@ use tokio::time::Instant;
 
 use super::loss_vantage::LossVantage;
 use super::reliable::ReliableSent;
-use super::table::{BackwardsCseq, DialogTable};
+use super::table::DialogTable;
 use super::verdict::DialogVerdict;
 use super::wire_ahead::AheadOfFinal;
 use crate::WaiverScope;
@@ -31,7 +31,7 @@ pub enum DialogJudging {
     Harness,
     /// A driver that is the UA's stack (a scenario interpreter): it reads each
     /// verdict and decides; the harness gates none of them.
-    Driver(BackwardsCseq),
+    Driver,
     /// Nobody: the agent relays requests it is not a party to (a proxy) and
     /// keeps no dialogs.
     Off,
@@ -112,17 +112,13 @@ pub struct DialogJudge {
 impl DialogJudge {
     /// A judge for the UA `party`, gated by the harness under `opt_ins`.
     pub fn new(party: impl Into<String>, opt_ins: DialogOptIns, judging: DialogJudging) -> Self {
-        let backwards = match judging {
-            DialogJudging::Driver(b) => b,
-            DialogJudging::Harness | DialogJudging::Off => BackwardsCseq::Verdict,
-        };
         DialogJudge {
             party: party.into(),
             opt_ins,
             origin: Instant::now(),
             inner: Mutex::new(Inner {
                 judging,
-                table: DialogTable::new(backwards),
+                table: DialogTable::default(),
                 reliable: ReliableSent::default(),
                 recorded: Vec::new(),
             }),
@@ -152,11 +148,7 @@ impl DialogJudge {
 
     /// Hand the verdicts to `judging` from now on.
     pub fn set_judging(&self, judging: DialogJudging) {
-        let mut inner = self.inner.lock().unwrap();
-        if let DialogJudging::Driver(backwards) = judging {
-            inner.table.set_backwards(backwards);
-        }
-        inner.judging = judging;
+        self.inner.lock().unwrap().judging = judging;
     }
 
     fn now_us(&self) -> u64 {
@@ -305,7 +297,7 @@ impl DialogJudge {
         }
         let judged_by = match inner.judging {
             DialogJudging::Harness => "",
-            DialogJudging::Driver(_) | DialogJudging::Off => " (its driver answers for it)",
+            DialogJudging::Driver | DialogJudging::Off => " (its driver answers for it)",
         };
         for RecordedVerdict { verdict: v, .. } in &inner.recorded {
             let finding = match (v.kind.is_finding(), v.kind.refusal()) {
@@ -343,7 +335,7 @@ impl DialogJudge {
             DialogJudging::Harness => {
                 inner.recorded.iter().filter(|r| r.verdict.kind.is_finding()).cloned().collect()
             }
-            DialogJudging::Driver(_) | DialogJudging::Off => Vec::new(),
+            DialogJudging::Driver | DialogJudging::Off => Vec::new(),
         }
     }
 }

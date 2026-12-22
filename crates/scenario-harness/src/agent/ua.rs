@@ -29,7 +29,7 @@ use super::server_txn::ServerTxn;
 use super::step::{unwrap_step, unwrap_step_at, StepCounter, StepError, StepSite};
 use super::Invite;
 use crate::absorption::{Absorption, Owner, TwoXxAcks, WireEntry};
-use crate::dialogs::{BackwardsCseq, DialogJudge, DialogJudging, DialogVerdict, Sender};
+use crate::dialogs::{DialogJudge, DialogJudging, DialogVerdict, Sender};
 
 /// The media type a scenario names as text. A value the reader rejects still
 /// reaches the wire as the test wrote it — a scenario states the bytes it means
@@ -246,8 +246,8 @@ impl Agent {
     /// scenario interpreter): the driver reads each one through
     /// [`dialog_verdict`](Self::dialog_verdict) and the harness gates none.
     /// Affects every clone of this UA.
-    pub fn hand_dialogs_to_driver(&self, backwards: BackwardsCseq) {
-        self.dialogs.set_judging(DialogJudging::Driver(backwards));
+    pub fn hand_dialogs_to_driver(&self) {
+        self.dialogs.set_judging(DialogJudging::Driver);
     }
 
     /// This agent relays requests it is not a party to (a hand-built proxy or

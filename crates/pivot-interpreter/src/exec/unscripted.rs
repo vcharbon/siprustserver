@@ -2,7 +2,7 @@
 //! refusal, and the obligations no step scripts.
 
 use pivot_schema::bundle::{Dir, Failure};
-use scenario_harness::dialogs::DialogVerdict;
+use scenario_harness::dialogs::{DialogVerdict, VerdictKind};
 use sip_message::{Method, SipMessage};
 
 use super::Runner;
@@ -37,6 +37,14 @@ fn scripts_a_bye_final(step: &CompiledStep) -> bool {
         Discriminator::Response { status, cseq_method: Some(method) }
             if *status >= 200 && method == "BYE"
     )
+}
+
+/// Whether the run refuses the request of `verdict`: one the leg's dialogs do
+/// not take. A CSeq that goes backwards is reported and the request dispatched,
+/// in place of the 500 of RFC 3261 §12.2.2.
+pub(super) fn refuses(verdict: &DialogVerdict) -> bool {
+    let backwards = matches!(verdict.kind, VerdictKind::CseqBackwards { .. });
+    !backwards && verdict.kind.refusal().is_some()
 }
 
 impl<'a, 'p> Runner<'a, 'p> {
@@ -163,8 +171,9 @@ impl<'a, 'p> Runner<'a, 'p> {
         Some((leg, verdict))
     }
 
-    /// Fail the run on a dialog verdict the leg takes on the wire (a CSeq
-    /// skip, RFC 3261 §12.2.1.1): the request is still dispatched.
+    /// Fail the run on a dialog verdict the leg takes on the wire (a CSeq that
+    /// skips or goes backwards, RFC 3261 §12.2.1.1): the request is still
+    /// dispatched, and answered as the flow scripts it.
     pub(super) fn report_dialog_verdict(
         &mut self,
         leg: &str,

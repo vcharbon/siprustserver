@@ -46,16 +46,6 @@ use subscriptions::{notify_terminates, opens_subscription};
 use stamps::Stamps;
 pub(super) use stamps::{StampedBye, StampedEnd, StampedFinal};
 
-/// What a CSeq below the last remote CSeq draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BackwardsCseq {
-    /// A [`VerdictKind::CseqBackwards`] (RFC 3261 §12.2.2).
-    #[default]
-    Verdict,
-    /// Nothing: the request is taken as it comes.
-    Accept,
-}
-
 /// The state of one dialog (RFC 3261 §12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogState {
@@ -198,7 +188,6 @@ impl Dialog {
 /// The dialog table of one UA.
 #[derive(Debug, Default)]
 pub struct DialogTable {
-    backwards: BackwardsCseq,
     invites: HashMap<InviteKey, Invite>,
     dialogs: HashMap<DialogId, Dialog>,
     /// Dialog IDs the UA answered a request on without holding them (its
@@ -223,15 +212,6 @@ fn tag_of(tag: Option<&str>) -> Option<String> {
 }
 
 impl DialogTable {
-    pub fn new(backwards: BackwardsCseq) -> Self {
-        DialogTable { backwards, ..DialogTable::default() }
-    }
-
-    /// What a CSeq below the last remote CSeq draws from now on.
-    pub fn set_backwards(&mut self, backwards: BackwardsCseq) {
-        self.backwards = backwards;
-    }
-
     /// Explain the verdicts the lane's loss facts may explain from
     /// `losses`: a request on an ended dialog that crossed its end, a CSeq
     /// out of the remote sequence a loss on the way to the UA put there (a
@@ -737,13 +717,9 @@ impl DialogTable {
         if early && (method == "INVITE" || (method == "BYE" && role == Role::Uac)) {
             return Some(VerdictKind::OnEarlyDialog { reinvite: method == "INVITE" });
         }
-        let backwards = self.backwards;
         let dialog = self.dialogs.get_mut(id)?;
         match dialog.remote_cseq {
-            Some(last) if cseq < last => match backwards {
-                BackwardsCseq::Verdict => Some(VerdictKind::CseqBackwards { cseq, last }),
-                BackwardsCseq::Accept => None,
-            },
+            Some(last) if cseq < last => Some(VerdictKind::CseqBackwards { cseq, last }),
             Some(last) if cseq > last.saturating_add(1) => {
                 dialog.raise(cseq, (arrived, now_us));
                 Some(VerdictKind::CseqSkip { cseq, last })

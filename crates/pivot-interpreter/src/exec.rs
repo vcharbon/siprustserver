@@ -47,7 +47,6 @@ use std::time::Duration;
 
 use pivot_schema::bundle::{Abandoned, Dir, Failure, RunConfig, RunTiming, RunVerdict};
 use scenario_harness::absorption::{Absorption, SeenBy, WireEntry};
-use scenario_harness::dialogs::BackwardsCseq;
 use scenario_harness::Agent;
 use sip_message::{SipMessage, SipResponse};
 use tokio::time::Instant;
@@ -288,7 +287,7 @@ impl<'a, 'p> Runner<'a, 'p> {
         // sights, and the run reads the verdict where it dispatches.
         for agent in lane.agents.values() {
             agent.drop_to_raw_wire();
-            agent.hand_dialogs_to_driver(BackwardsCseq::Accept);
+            agent.hand_dialogs_to_driver();
         }
         let nonce = instance.nonce().to_string();
         let mut stacks = BTreeMap::new();

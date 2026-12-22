@@ -9,6 +9,7 @@ use sip_message::{Method, SipMessage};
 use tokio::time::Instant;
 
 use super::arbitration::{HELD_NOTE, HOLD_OUT_MS};
+use super::unscripted::refuses;
 use super::{Held, Runner};
 use crate::gate::Inbound;
 
@@ -76,9 +77,9 @@ impl<'a, 'p> Runner<'a, 'p> {
 
         // RFC 3261 §12.2.2 before anything reads it: a request naming no dialog
         // its leg holds, or one that ended, is answered 481, and neither a
-        // policy nor the flow takes it. A CSeq skip is reported and taken.
+        // policy nor the flow takes it. A CSeq out of order is reported and taken.
         if let Some((leg, verdict)) = self.dialog_verdict(actor, &message) {
-            if verdict.kind.refusal().is_some() {
+            if refuses(&verdict) {
                 return self
                     .refuse_foreign_dialog(actor, &leg, &message, &verdict, bytes, repeat)
                     .await;
