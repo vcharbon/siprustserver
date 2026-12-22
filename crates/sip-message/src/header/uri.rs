@@ -293,8 +293,8 @@ impl Uri {
     }
 
     /// The canonical USER identity this URI names, for comparison across
-    /// entities: the userinfo of a sip URI with its `;`-params (`verstat`,
-    /// `phone-context`) dropped, or the subscriber part of a tel URI. A
+    /// entities: the user of a sip URI with its password and its `;`-params
+    /// (`verstat`, `phone-context`) dropped, or the subscriber of a tel URI. A
     /// phone-shaped identity — optional `+` then digits, RFC 3966 visual
     /// separators `-`, `.`, `(`, `)` allowed — normalizes by dropping the
     /// separators, so `tel:+1-408-555-1212` and `sip:+14085551212@host` name
@@ -303,7 +303,7 @@ impl Uri {
     pub fn user_identity(&self) -> Option<String> {
         let raw = match self.tel_subscriber() {
             Some(subscriber) => subscriber,
-            None => self.user()?,
+            None => self.user_without_password()?,
         };
         let user = raw.split(';').next().unwrap_or("");
         if user.is_empty() {

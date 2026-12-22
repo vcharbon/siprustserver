@@ -32,7 +32,9 @@ const PHONE_CONTEXT: &str = "phone-context";
 impl Uri {
     /// The `sip:` URI at `authority` that `tel` converts to (RFC 3261
     /// §19.1.6): its whole telephone-subscriber, parameters included, as the
-    /// user part, then `;user=phone`. The subscriber is written canonically,
+    /// user part, then `;user=phone`. A `tel` URI naming no number
+    /// (`tel:alice`, [`is_number`]) is a plain user at `authority`: it is written
+    /// without `user=phone` (§19.1.1), in its own case. The subscriber is written canonically,
     /// so equivalent `tel` URIs give one SIP URI. Its parameters go `isub`,
     /// `postd`, `ext`, `phone-context`, then the others by name: RFC 3966 §3
     /// writes `isub` or `ext` first, then the context, then the rest
@@ -50,14 +52,16 @@ impl Uri {
         let mut params: Vec<(String, String)> =
             tel.params.iter().map(|(name, value)| written_param(name, value)).collect();
         params.sort_by(|(a, _), (b, _)| written_order(a, b));
-        let subscriber =
-            params.iter().fold(tel.host().to_ascii_lowercase(), |mut out, (_, written)| {
-                out.push_str(written);
-                out
-            });
+        let number = is_number(tel.host());
+        let named = if number { tel.host().to_ascii_lowercase() } else { tel.host().to_owned() };
+        let subscriber = params.iter().fold(named, |mut out, (_, written)| {
+            out.push_str(written);
+            out
+        });
         let user = Some(SipStr::owned(&escaped(&subscriber)));
+        let sip = Uri::new(SIP_SCHEME, user, authority);
         let phone = ParamValue::Token(SipStr::from_static("phone"));
-        Some(Uri::new(SIP_SCHEME, user, authority).with_param("user", phone))
+        Some(if number { sip.with_param("user", phone) } else { sip })
     }
 
     /// The number of a `tel` URI, its telephone-subscriber before the
@@ -68,9 +72,27 @@ impl Uri {
         if !self.scheme.eq_ignore_ascii_case(TEL_SCHEME) {
             return None;
         }
-        let visual = |written: &char| matches!(written, '-' | '.' | '(' | ')');
-        Some(self.host().chars().filter(|written| !visual(written)).collect())
+        Some(self.host().chars().filter(|written| !is_visual(*written)).collect())
     }
+}
+
+/// A visual separator (RFC 3966 §3 `visual-separator`).
+fn is_visual(written: char) -> bool {
+    matches!(written, '-' | '.' | '(' | ')')
+}
+
+/// Whether `named`, what a `tel` URI names before its parameters, is a number
+/// by RFC 3966 §3: `+` then digits, or a local number's hex digits, `*` and
+/// `#` (raw or escaped), at least one of them, visual separators aside. A
+/// local number with no `phone-context` is one still.
+fn is_number(named: &str) -> bool {
+    let (rest, global) = named.strip_prefix('+').map_or((named, false), |rest| (rest, true));
+    let digit = |c: char| match global {
+        true => c.is_ascii_digit(),
+        false => c.is_ascii_hexdigit() || matches!(c, '*' | '#'),
+    };
+    let rest = rest.replace("%23", "#");
+    rest.contains(digit) && rest.chars().all(|c| digit(c) || is_visual(c))
 }
 
 /// The parameter `name` of value `value` as the subscriber writes it: its
