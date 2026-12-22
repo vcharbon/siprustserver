@@ -242,9 +242,9 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
 /// Recover the takeover call of an in-dialog SIP request from the replica
 /// store's SIP index (the acting-backup production path). The requests that
 /// name a dialog ([`names_a_dialog`]) are candidates; an initial request, a
-/// response, or a non-SIP event is never a dialog takeover. `Ok(None)` when not applicable or no
-/// replica matches — the caller then treats the event as unroutable; `Err`
-/// when the replica read failed.
+/// response, or a non-SIP event is never a dialog takeover. `Ok(None)` when not
+/// applicable or no replica matches — the caller then treats the event as
+/// unroutable; `Err` when the replica read failed.
 pub(super) async fn replica_takeover(
     ctx: &RouterCtx,
     event: &CallEvent,

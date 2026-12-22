@@ -288,9 +288,10 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   ACK (RFC 3261 §17.2.1). A primary that takes back its own ended call sends
   again the rest of what it composed too: its finals to non-INVITE requests,
   its own open requests, the BYE above all, and, with no INVITE ahead of it,
-  the CANCEL of an INVITE the record holds a provisional for (§9.1). While its outbox drains, the call stays resident
-  and takes no turn, and neither the reaper nor the departure sweep acts on it; it is
-  released once the outbox is empty. A takeover copy's terminal turn waits
+  the CANCEL of an INVITE the record holds a provisional for (§9.1). While its
+  outbox drains, the call stays resident and takes no turn, and neither the
+  reaper nor the departure sweep acts on it; it is released once the outbox is
+  empty. A takeover copy's terminal turn waits
   for its reverse-flushed write the same way. A stand-down, a self-release
   and a discharge by the backup send what the outbox still holds at once:
   the copy's write records those sends. A drain and a shutdown exit only once
@@ -387,8 +388,8 @@ later request for an ended call reaches a worker that holds no copy, which
 answers `481`, or, when neither owner the cookie names is alive, is dropped
 by the proxy (§8). A returned primary that has not yet read ready leaves such
 a request unanswered instead, a CANCEL included, its server transaction
-relinquished, and an INVITE's final too, so the sender's next copy finds the call its reclaim
-brings (`liveness_on_the_probe.rs`, the in-place restart cell;
+relinquished, and an INVITE's final too, so the sender's next copy finds the
+call its reclaim brings (`liveness_on_the_probe.rs`, the in-place restart cell;
 `final_answered_in_the_bootstrap_gap.rs`). A
 kill is not transparent: under `applied` the backup holds every write whose
 effects left before the cap, and an ACK the kill takes after the backup applied

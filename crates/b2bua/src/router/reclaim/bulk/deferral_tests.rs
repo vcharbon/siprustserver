@@ -195,13 +195,12 @@ async fn a_request_naming_no_call_ref_of_a_deferred_call_is_served_by_the_reclai
 
 /// The caller's BYE names no `callRef` of ours and reaches a node not ready
 /// before the call's record does: it is left unanswered, and its copy ends the
-/// restored call.
+/// restored call. A peer that never answers holds the node's bootstrap open.
 #[tokio::test(start_paused = true)]
 async fn a_request_naming_no_call_ref_ahead_of_its_calls_record_is_left_for_the_restore() {
     let net = SimulatedSignalingNetwork::new(1);
     let n = node_on(&net, "w0", |_| {}, Vec::new()).await;
     let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.unwrap();
-    // A peer that never answers holds the node's bootstrap open.
     n.membership.add(topology::Peer::new("w1", "w1"));
     tokio::time::sleep(Duration::from_millis(100)).await;
     let state = n.core.router_ctx().readiness.state();

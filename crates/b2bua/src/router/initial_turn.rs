@@ -79,20 +79,21 @@ pub(super) async fn arrived(
 /// store-fault probe, the identity guard, then build + rule the new call. An
 /// INVITE that queued before the call on its identity was resident and falls
 /// on it from another home is refused bare as the gate refuses it
-/// ([`super::wrong_home::is_initial_invite_off_home`], ADR-0080 §4). The probe runs before the
-/// guard's store read, which a faulted store cannot answer: it refuses the
-/// INVITE 500, its first response, and no call is born (ADR-0023). A setup its caller
-/// CANCELed before this turn ran is born and ruled by no one: no decision, no
-/// limiter admit. A setup whose turn starts past its start bound, or whose
+/// ([`super::wrong_home::is_initial_invite_off_home`], ADR-0080 §4). The probe
+/// runs before the guard's store read, which a faulted store cannot answer: it
+/// refuses the INVITE 500, its first response, and no call is born (ADR-0023).
+/// A setup its caller CANCELed before this turn ran is born and ruled by no
+/// one: no decision, no limiter admit. A setup whose turn starts past its start
+/// bound, or whose
 /// budget ran out before this turn ran, is refused as an unavailable decision,
 /// its call born only to write its record; so is an INVITE refused on sight
 /// ([`crate::initial_invite::OnSight`]), which no decision is asked for and
 /// which is no admitted call. Only a consulted call sends its caller a 100
 /// (ADR-0070): behind its creation write, or at the fallback bound armed as
-/// its decision request leaves. The probe's
-/// 500, the identity guard's 500, the cancelled setup, the cordon's, the start
-/// bound's or the budget's 503, the refusal on sight, or the accept counts the
-/// INVITE's outcome once ([`crate::new_calls`]); a copy is answered 482 and refused as a copy, one
+/// its decision request leaves. The probe's 500, the identity guard's 500, the
+/// cancelled setup, the cordon's, the start bound's or the budget's 503, the
+/// refusal on sight, or the accept counts the INVITE's outcome once
+/// ([`crate::new_calls`]); a copy is answered 482 and refused as a copy, one
 /// retransmitting the INVITE of a call here having been left to that call
 /// before this turn (`super::unrestored`). `admitted` is the hold and the setup
 /// budget of a new call, `None` for a copy, whose budget only ends its wait

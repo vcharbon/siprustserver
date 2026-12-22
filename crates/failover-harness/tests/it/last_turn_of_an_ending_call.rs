@@ -127,7 +127,8 @@ async fn a_callees_bye_applied_before_the_restart_is_answered_and_ends_the_calle
 /// The caller hangs up while the callee rings: her 200 and her 487 died with
 /// the primary, and so did the CANCEL of the callee's INVITE, who rings on
 /// unless it leaves. His ringing is on record, so the CANCEL leaves with no
-/// INVITE ahead of it (RFC 3261 §9.1), and his 487 is ACKed.
+/// INVITE ahead of it (RFC 3261 §9.1), repeated on Timer E until he answers
+/// it, and his 487 is ACKed.
 #[tokio::test(start_paused = true)]
 async fn a_callers_cancel_applied_before_the_restart_is_answered_and_stops_the_ringing() {
     let name = "callers-cancel-applied-before-the-restart";
@@ -152,7 +153,6 @@ async fn a_callers_cancel_applied_before_the_restart_is_answered_and_stops_the_r
     s.fh.advance(2 * T1).await;
     let to_bob = s.reached(s.bob.addr(), since);
     let mut methods: Vec<_> = to_bob.iter().filter_map(|line| line.split(' ').next()).collect();
-    // The CANCEL repeats on Timer E until he answers it.
     methods.dedup();
     assert_eq!(methods, ["CANCEL", "ACK"], "no INVITE rings him anew: {to_bob:?}");
     s.ends(name, &call_ref).await;
