@@ -169,6 +169,13 @@ pub struct Args {
     /// carries. Default: no message log.
     #[arg(long)]
     pub message_records: Option<PathBuf>,
+    /// Log each datagram whole in `--message-records`, in place of its digest:
+    /// its time, the Call-ID of its call's caller, leg, source, destination,
+    /// the fault the simulated network made to it (`dropped`, `late`, `dup`)
+    /// and its exact bytes, a retransmission a line of its own, not marked.
+    /// About 1 KB a datagram: for a run whose calls are read one by one.
+    #[arg(long, requires = "message_records")]
+    pub message_records_whole: bool,
     /// A VictoriaLogs base URL (`http://host:port`) the records are also pushed
     /// to, on `/insert/jsonline` with `_stream_fields=run,source,stream`.
     #[arg(long)]
@@ -433,7 +440,7 @@ pub(super) fn endpoint_config(args: &Args, recv_timeout_ms: u64) -> EndpointConf
 
 /// The run's outcome-record sink: `--run` (else `<source>-<started_ms>`),
 /// `--stream`, `--records-file` (else under `--out-dir`), `--records-url`,
-/// `--message-records`.
+/// `--message-records` (`--message-records-whole`).
 pub(super) fn outcome_sink(
     args: &Args,
     source: &str,
@@ -466,6 +473,9 @@ pub(super) fn outcome_sink(
     let logs = args.records_url.as_deref().map(LogsTarget::parse).transpose().map_err(invalid)?;
     let sink = OutcomeSink::new(&run, source, stream, &file, logs)?.with_call_id_tag(tag);
     let sink = match args.message_records.as_deref() {
+        Some(file) if args.message_records_whole => {
+            sink.with_message_log(MessageLog::open(file)?.whole())
+        }
         Some(file) => sink.with_message_log(MessageLog::open(file)?),
         None => sink,
     };

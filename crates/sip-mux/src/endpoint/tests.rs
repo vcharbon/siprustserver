@@ -125,7 +125,7 @@ impl CopyTap for DepartureLog {
         self.note(d);
     }
 
-    fn arrived(&self, _: &Lane, _: &Datagram<'_>) {}
+    fn arrived(&self, _: &Lane, _: &Datagram<'_>, _: SocketAddr) {}
 }
 
 /// The departure log of a call `network` builds.

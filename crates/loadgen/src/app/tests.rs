@@ -43,6 +43,28 @@ async fn a_lingering_run_keeps_its_sockets_bound_past_its_report() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `--message-records-whole` gives the run a whole log, whose lost lines its
+/// last line states; a run that lost none states nothing.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_whole_log_s_lost_lines_are_stated_at_the_run_s_end() {
+    let dir = std::env::temp_dir().join(format!("loadgen-whole-log-{}", std::process::id()));
+    let (out_dir, file) = (dir.display().to_string(), dir.join("log.jsonl").display().to_string());
+    let argv = ["loadgen", "--out-dir", &out_dir, "--message-records", &file];
+    let args = Args::parse_from(argv.into_iter().chain(["--message-records-whole"]));
+    let outcomes = outcome_sink(&args, "loadgen", 0).expect("the run's sink");
+    let log = outcomes.messages.clone().expect("the run's message log");
+    let tap = log.copy_tap(Clock::test_at(0)).expect("a whole log");
+    assert_eq!(lost_messages(&outcomes), "");
+    outcomes.close();
+    let lane = crate::mux::Lane::new("192.0.2.1:5060".parse().unwrap(), None, None);
+    let bye = crate::mux::Datagram::sniff(b"BYE sip:b@192.0.2.2 SIP/2.0\r\n\r\n");
+    tap.arrived(&lane, &bye, "192.0.2.2:5060".parse().unwrap());
+    let stated = lost_messages(&outcomes);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(stated, ", 1 message log lines LOST");
+}
+
 /// `--shared-socket` synthesizes one address for alice, bob and charlie:
 /// the base port, on the bind IP.
 #[test]

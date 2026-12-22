@@ -280,13 +280,14 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         metrics_body(&reporter, &core, &rate, &outcomes),
     )?;
     eprintln!(
-        "[{name}] done: {} offered: {} records, {} not placed, {} generator failures{}; \
+        "[{name}] done: {} offered: {} records, {} not placed, {} generator failures{}{}; \
          registry_size={}; report at {}",
         outcomes.offered_total(),
         outcomes.records_written(),
         outcomes.not_placed_total(),
         outcomes.generator_failures_total(),
         if outcomes.reconciles() { "" } else { " (UNACCOUNTED calls)" },
+        lost_messages(&outcomes),
         core.registry_size(),
         args.out_dir.display()
     );
@@ -297,6 +298,15 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         tokio::time::sleep(Duration::from_secs(args.linger_s)).await;
     }
     Ok(())
+}
+
+/// The lines the run's message log lost, as the run's last line states them;
+/// empty when it lost none or the run keeps no log.
+fn lost_messages(outcomes: &OutcomeSink) -> String {
+    match outcomes.messages.as_ref().map_or(0, |log| log.dropped()) {
+        0 => String::new(),
+        n => format!(", {n} message log lines LOST"),
+    }
 }
 
 /// A short, stable label for the run's egress policy (the `meta.egress` field of

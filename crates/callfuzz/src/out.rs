@@ -29,7 +29,8 @@
 //! A seed is spelled `0x` and 16 hex digits everywhere ([`seed_text`]). The
 //! `callfuzz-out` binary reads a run back: a call's ladder, its pcapng, the
 //! signatures new against a baseline run, `TRIAGE.md` again, and the writer
-//! fed from JSON lines ([`ingest`]).
+//! fed from JSON lines ([`ingest`]), a load generator's whole message log
+//! among them ([`read_log`]).
 //!
 //! ```text
 //! # the failure modes of a round of runs, most frequent first
@@ -46,6 +47,7 @@ mod baseline;
 mod finding;
 mod ingest;
 mod ladder;
+mod log;
 mod message;
 mod pcap;
 mod read;
@@ -60,6 +62,7 @@ pub use finding::{
 };
 pub use ingest::ingest;
 pub use ladder::ladder;
+pub use log::read_log;
 pub use message::{Datagram, Fault, Header, Message};
 pub use pcap::capture;
 pub use read::{RunFiles, FINDINGS, MESSAGES, TRIAGE, VERDICT};

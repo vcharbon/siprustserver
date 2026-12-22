@@ -23,7 +23,9 @@ USAGE
   callfuzz-out triage <run>            write <run>/TRIAGE.md again from the three files
   callfuzz-out write <run>             write the four files from JSON lines on stdin: a head
                                        line, then judged, finding, record (a joined
-                                       call-outcome line, its findings derived) and call
+                                       call-outcome line, its findings derived), call and log
+                                       ({\"log\": {\"file\": …}}, loadgen's
+                                       --message-records-whole file, the failing calls kept)
                                        lines (callfuzz::out::ingest)
   A seed is decimal or 0x hex of any width.
 

@@ -7,10 +7,12 @@
 //! - `record` — the record, from the facts and loadgen's own result.
 //! - `sink` — the file, the VictoriaLogs push and the counters.
 //! - `messages` — the optional per-datagram log beside the records.
+//! - `whole` — that log's whole form, each datagram's bytes.
 
 pub mod messages;
 pub mod record;
 pub mod sink;
+pub mod whole;
 pub mod wire;
 
 pub use messages::MessageLog;

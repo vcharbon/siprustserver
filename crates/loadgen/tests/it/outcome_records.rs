@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut};
+use callfuzz::out::{read_log, Datagram, Fault};
 use loadgen::outcome::{MessageLog, OutcomeSink};
 use loadgen::{
     CallTuning, Driver, DriverCfg, DropDir, MuxCore, MuxTransport, Reporter, ReporterCfg,
@@ -346,6 +347,82 @@ async fn a_refused_send_fails_the_call() {
     }
 }
 
+/// Two seconds of answered calls under `tuning` on a sink whose message log
+/// takes `form`: the records, and the log's text once the sink is closed.
+async fn logged(
+    base: u16,
+    form: fn(MessageLog) -> MessageLog,
+    tuning: CallTuning,
+) -> (Vec<Value>, String) {
+    let (h, b2bua, core, transport) = setup_fake(base).await;
+    let reporter =
+        Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: 0 }));
+    let dir = std::env::temp_dir().join(format!("loadgen-messages-{base}-{}", std::process::id()));
+    let (records_file, messages_file) = (dir.join("records.jsonl"), dir.join("messages.jsonl"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let log = form(MessageLog::open(&messages_file).unwrap());
+    let sink = OutcomeSink::new("run-1", "loadgen", "main", &records_file, None).unwrap();
+    let sink = Arc::new(sink.with_message_log(log));
+    let mut c = cfg(b2bua.addr, 1.0, 1, 4, 0x3E5);
+    c.duration = Duration::from_secs(2);
+    c.default_tuning = tuning;
+    Driver::new(c, vec![mix("basic_call", 1.0)], reporter, transport)
+        .with_outcomes(sink.clone())
+        .run()
+        .await;
+    sink.close();
+    let read = |f: &std::path::Path| std::fs::read_to_string(f).unwrap();
+    let (records, messages) = (read(&records_file), read(&messages_file));
+    let _ = std::fs::remove_dir_all(&dir);
+    settle_until(|| core.registry_size() == 0).await;
+    h.advance(Duration::from_secs(40)).await;
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    assert!(!records.is_empty(), "no call recorded");
+    (json_lines(&records), messages)
+}
+
+fn json_lines(text: &str) -> Vec<Value> {
+    text.lines().map(|l| serde_json::from_str(l).expect("one JSON line")).collect()
+}
+
+/// A whole message log reads back as each record's call, every leg under the
+/// record's Call-ID: the caller's BYE lost once is marked, its engine's
+/// re-send follows it, and the callee takes the SUT's.
+#[tokio::test(start_paused = true)]
+#[ignore = "slow lane: loadgen"]
+async fn a_whole_message_log_reads_back_as_each_recorded_call() {
+    let tuning = CallTuning {
+        drop_nth: Some(TargetedDrop::request("BYE", 1, DropDir::Outbound)),
+        retransmit: true,
+        ..CallTuning::default()
+    };
+    let (records, text) = logged(7870, MessageLog::whole, tuning).await;
+    let calls = read_log(text.as_bytes()).expect("the reader takes every line");
+    let named: Vec<&str> = calls.keys().map(String::as_str).collect();
+    let mut recorded: Vec<&str> = records.iter().filter_map(|r| r["call_id"].as_str()).collect();
+    recorded.sort_unstable();
+    assert_eq!(named, recorded, "a call of the log is a record's, whatever its leg's Call-ID");
+    for (r, datagrams) in records.iter().map(|r| (r, &calls[r["call_id"].as_str().unwrap()])) {
+        assert_eq!(r["producer_verdict"], "ok:answered", "{r}");
+        let of = |method: &str, src: SocketAddr, dst: SocketAddr| -> Vec<(&str, Option<Fault>)> {
+            let request = |d: &&Datagram| d.raw.starts_with(method.as_bytes());
+            let crossed = datagrams.iter().filter(|d| (d.src, d.dst) == (src, dst));
+            crossed.filter(request).map(|d| (d.leg.as_str(), d.fault)).collect()
+        };
+        let (alice, bob, sut) = (addr(7870), addr(7871), addr(7873));
+        assert_eq!(of("INVITE ", alice, sut), [("caller", None)]);
+        assert_eq!(of("INVITE ", sut, bob), [("bob", None)]);
+        assert_eq!(
+            of("BYE ", alice, sut),
+            [("caller", Some(Fault::Dropped)), ("caller", None)],
+            "the lost copy, then the engine's re-send"
+        );
+        assert_eq!(of("BYE ", sut, bob), [("bob", None)]);
+        assert!(datagrams.windows(2).all(|w| w[0].t_ms <= w[1].t_ms), "in the order they crossed");
+    }
+}
+
 /// A sink with a message log logs every datagram its recorded calls crossed,
 /// flushed as the sink closes:
 /// the caller's INVITE out with its offer's `o=` line, the callee's INVITE in
@@ -353,33 +430,8 @@ async fn a_refused_send_fails_the_call() {
 #[tokio::test(start_paused = true)]
 #[ignore = "slow lane: loadgen"]
 async fn a_message_log_states_each_datagram_of_each_recorded_call() {
-    let (h, b2bua, core, transport) = setup_fake(7860).await;
-    let reporter =
-        Arc::new(Reporter::new(ReporterCfg { sample_cap: 0, background_record_every: 0 }));
-    let dir = std::env::temp_dir().join(format!("loadgen-messages-{}", std::process::id()));
-    let (records_file, messages_file) = (dir.join("records.jsonl"), dir.join("messages.jsonl"));
-    let _ = std::fs::remove_dir_all(&dir);
-    let log = MessageLog::open(&messages_file).unwrap();
-    let sink = OutcomeSink::new("run-1", "loadgen", "main", &records_file, None).unwrap();
-    let sink = Arc::new(sink.with_message_log(log));
-    let mut c = cfg(b2bua.addr, 1.0, 1, 4, 0x3E5);
-    c.duration = Duration::from_secs(2);
-    Driver::new(c, vec![mix("basic_call", 1.0)], reporter, transport)
-        .with_outcomes(sink.clone())
-        .run()
-        .await;
-    sink.close();
-    let read = |f: &std::path::Path| -> Vec<Value> {
-        let text = std::fs::read_to_string(f).unwrap();
-        text.lines().map(|l| serde_json::from_str(l).expect("one JSON line")).collect()
-    };
-    let (records, lines) = (read(&records_file), read(&messages_file));
-    let _ = std::fs::remove_dir_all(&dir);
-    settle_until(|| core.registry_size() == 0).await;
-    h.advance(Duration::from_secs(40)).await;
-    settle_until(|| b2bua.is_reaped()).await;
-
-    assert!(!records.is_empty(), "no call recorded");
+    let (records, text) = logged(7860, |digest| digest, CallTuning::default()).await;
+    let lines = json_lines(&text);
     for r in &records {
         let call_id = r["call_id"].as_str().unwrap();
         let of = |side: &str, dir: &str, method: &str| -> Vec<&Value> {

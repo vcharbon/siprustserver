@@ -52,7 +52,7 @@ fn tell(
                 store.sent(&lane, &d, sut(), Fate::Delivered);
             }
             Hop::Taken => {
-                store.arrived(&lane, &d);
+                store.arrived(&lane, &d, sut());
                 tap(*side, Dir::In, &d);
                 let place = store.received(&lane, &d, sut(), Fate::Delivered);
                 if judged {

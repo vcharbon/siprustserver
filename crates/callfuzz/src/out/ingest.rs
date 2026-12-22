@@ -1,15 +1,17 @@
 //! The writer fed from JSON lines, for a lane whose judge is no Rust test: a
-//! `head` line first, then `judged`, `finding`, `record` and `call` lines in
-//! the writer's order (a call's findings before its datagrams).
+//! `head` line first, then `judged`, `finding`, `record`, `call` and `log`
+//! lines in the writer's order (a call's findings and its record before its
+//! datagrams).
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
-use sip_message::payload::Payload;
 
 use super::finding::{parse_seed, Finding, Section};
-use super::message::{Datagram, Fault};
+use super::log::{read_log, DatagramLine};
 use super::record::record_findings;
 use super::verdict::{Run, Verdict};
 use super::writer::{Call, Commands, Keep, Output};
@@ -50,19 +52,11 @@ enum Line {
         call_id: String,
         datagrams: Vec<DatagramLine>,
     },
-}
-
-/// A datagram as [`Datagram`] holds it, its bytes in the lossless
-/// [`Payload`] form.
-#[derive(Debug, Deserialize)]
-struct DatagramLine {
-    t_ms: u64,
-    leg: String,
-    src: String,
-    dst: String,
-    fault: Option<Fault>,
-    #[serde(flatten)]
-    raw: Payload,
+    /// Every call of the whole message log `file` ([`read_log`]), each under
+    /// the seed the `record` line of its Call-ID states.
+    Log {
+        file: PathBuf,
+    },
 }
 
 /// Write the run `lines` describe under `dir`; an error names the line.
@@ -73,34 +67,41 @@ pub fn ingest(dir: &Path, lines: &str) -> Result<Verdict, String> {
     let keep = if head.keep_all { Keep::All } else { Keep::Failing };
     let commands = Commands { ladder: head.ladder, replay: head.replay };
     let mut out = Output::new(dir, head.run, commands, keep);
+    let mut seeds: HashMap<String, u64> = HashMap::new();
     for (i, text) in lines {
         let at = |e: String| format!("line {}: {e}", i + 1);
         match serde_json::from_str(text).map_err(|e| at(e.to_string()))? {
             Line::Judged { section, check, n } => out.judged(section, &check, n),
             Line::Finding(f) => out.finding(*f).map_err(at)?,
             Line::Record(line) => {
+                seeds.extend(seed_of_record(&line));
                 record_findings(&line).into_iter().try_for_each(|f| out.finding(f)).map_err(at)?
             }
             Line::Call { seed, call_id, datagrams } => {
                 let seed = seed
                     .map(|text| parse_seed(&text).ok_or_else(|| at(format!("seed {text:?}"))))
                     .transpose()?;
-                let datagrams =
-                    datagrams.into_iter().map(datagram).collect::<Result<_, _>>().map_err(at)?;
+                let datagrams = datagrams
+                    .into_iter()
+                    .map(DatagramLine::datagram)
+                    .collect::<Result<_, _>>()
+                    .map_err(at)?;
                 out.call(Call { seed, call_id, datagrams });
+            }
+            Line::Log { file } => {
+                let failed = |e: String| at(format!("{}: {e}", file.display()));
+                let log = std::fs::File::open(&file).map_err(|e| failed(e.to_string()))?;
+                for (call_id, datagrams) in read_log(BufReader::new(log)).map_err(failed)? {
+                    out.call(Call { seed: seeds.get(&call_id).copied(), call_id, datagrams });
+                }
             }
         }
     }
     out.write().map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-fn datagram(d: DatagramLine) -> Result<Datagram, String> {
-    Ok(Datagram {
-        t_ms: d.t_ms,
-        leg: d.leg,
-        src: d.src.parse().map_err(|e| format!("src {:?}: {e}", d.src))?,
-        dst: d.dst.parse().map_err(|e| format!("dst {:?}: {e}", d.dst))?,
-        fault: d.fault,
-        raw: d.raw.bytes()?,
-    })
+/// The Call-ID and the seed a joined line of a call-outcome record states.
+fn seed_of_record(line: &Value) -> Option<(String, u64)> {
+    let call_id = line["record"]["call_id"].as_str()?.to_string();
+    Some((call_id, parse_seed(line["seed"].as_str()?)?))
 }

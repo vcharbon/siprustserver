@@ -5,7 +5,9 @@
 //! call and which way, the method or the status, the CSeq, the
 //! Content-Type, the body's length and digest, and the `o=` line of the
 //! session description the message carries, bare or as a multipart part:
-//! what one leg's sending and the other leg's taking can be joined on.
+//! what one leg's sending and the other leg's taking can be joined on. The
+//! whole form (`--message-records-whole`, [`super::whole`]) holds each
+//! datagram's bytes instead, off the call's copy tap.
 //!
 //! One thread off the call path writes the file, through a queue of 65 536
 //! lines, so a disk stall delays no call: a line that finds the queue full,
@@ -27,7 +29,8 @@ use serde_json::{json, Value};
 use sip_clock::Clock;
 use sip_message::sniff::{body, header_value, session_description};
 
-use crate::mux::{Datagram, Dir, Lane, WireTap};
+use super::whole::CallCopies;
+use crate::mux::{CopyTap, Datagram, Dir, Lane, WireTap};
 
 /// The lines waiting for the log's writer.
 const QUEUE_MAX: usize = 65_536;
@@ -44,10 +47,11 @@ pub struct MessageLog {
     lines: Mutex<Option<SyncSender<String>>>,
     writer: Mutex<Option<JoinHandle<()>>>,
     dropped: Arc<AtomicU64>,
+    whole: bool,
 }
 
 impl MessageLog {
-    /// A log appending to `file`, created with its directory.
+    /// A log appending digest lines to `file`, created with its directory.
     pub fn open(file: &Path) -> std::io::Result<Self> {
         Self::open_flushing(file, FLUSH_EVERY)
     }
@@ -65,12 +69,27 @@ impl MessageLog {
         let writer = std::thread::Builder::new()
             .name("message-log".into())
             .spawn(move || write_loop(rx, batch))?;
-        Ok(Self { lines: Mutex::new(Some(tx)), writer: Mutex::new(Some(writer)), dropped })
+        let (lines, writer) = (Mutex::new(Some(tx)), Mutex::new(Some(writer)));
+        Ok(Self { lines, writer, dropped, whole: false })
     }
 
-    /// `inner`, the call's wire tap, preceded by the log's line for each
-    /// datagram, stamped on `clock`.
+    /// The log in its whole form ([`super::whole`]).
+    pub fn whole(self) -> Self {
+        Self { whole: true, ..self }
+    }
+
+    /// One call's copy tap, writing the whole form's lines stamped on
+    /// `clock`; `None` for a digest log.
+    pub fn copy_tap(self: &Arc<Self>, clock: Clock) -> Option<Arc<dyn CopyTap>> {
+        self.whole.then(|| Arc::new(CallCopies::new(self.clone(), clock)) as Arc<dyn CopyTap>)
+    }
+
+    /// `inner`, the call's wire tap, preceded by the log's digest line for
+    /// each datagram, stamped on `clock`; `inner` alone for a whole log.
     pub fn tap(self: &Arc<Self>, clock: Clock, inner: WireTap) -> WireTap {
+        if self.whole {
+            return inner;
+        }
         let log = self.clone();
         Arc::new(move |lane, peer, dir, d| {
             log.write(&line(clock.now_ms(), lane, peer, dir, d));
@@ -320,6 +339,28 @@ Content-Length: 0\r\n\r\n";
         assert!(closed >= (QUEUE_MAX + past - 1000) as u64, "the writes refused: {closed}");
         log.write(&v);
         assert_eq!(log.dropped(), closed + 1, "a line after close");
+    }
+
+    /// A whole log's copies past the queue are counted as a digest's are.
+    #[test]
+    fn the_copies_a_whole_log_cannot_take_are_counted_dropped() {
+        let dir = Scratch::new("loadgen-msglog-whole-dropped");
+        let (log, release) = stalled_log(&dir);
+        let log = Arc::new(log.whole());
+        let tap = log.copy_tap(Clock::test_at(0)).expect("a whole log has a copy tap");
+        let lane = Lane::new("192.0.2.1:5060".parse().unwrap(), None, None);
+        let (peer, d) = ("192.0.2.2:5070".parse().unwrap(), Datagram::sniff(UPDATE));
+        let past = 5000;
+        for _ in 0..QUEUE_MAX + past {
+            tap.arrived(&lane, &d, peer);
+        }
+        let stalled = log.dropped();
+        drop(release);
+        log.close();
+        assert!(
+            stalled >= past as u64 - 1000,
+            "past the queue, less what the writer took: {stalled}"
+        );
     }
 
     #[test]

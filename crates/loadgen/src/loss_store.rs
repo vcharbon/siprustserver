@@ -231,7 +231,7 @@ impl CopyTap for LossStore {
         self.departures.lock().unwrap().departed(d, touched);
     }
 
-    fn arrived(&self, lane: &Lane, d: &Datagram<'_>) {
+    fn arrived(&self, lane: &Lane, d: &Datagram<'_>, _: SocketAddr) {
         let id = d.id();
         let (Some(status), Some(method)) = (id.status, id.cseq_method) else { return };
         let mut g = self.inner.lock().unwrap();
@@ -303,7 +303,7 @@ fn noted(g: &Inner) -> Vec<LostMessage> {
 
 impl HeldBytes for LaneState {
     fn held_bytes(&self) -> usize {
-        let LaneState { lane: Lane { leg, key }, arrived } = self;
+        let LaneState { lane: Lane { leg, key, addr: _ }, arrived } = self;
         leg.held_bytes() + key.held_bytes() + arrived.held_bytes()
     }
 }

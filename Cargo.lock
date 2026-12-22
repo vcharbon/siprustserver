@@ -2706,6 +2706,7 @@ dependencies = [
  "async-trait",
  "b2bua-harness",
  "b2bua-sdk",
+ "callfuzz",
  "callshapes",
  "clap",
  "e2e-model",

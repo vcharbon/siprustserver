@@ -167,6 +167,59 @@ fn ingested_lines_write_the_same_files() {
     assert!(ingest(&scratch("bad"), &late).unwrap_err().starts_with("line 2:"));
 }
 
+/// A `log` line keeps the datagrams of the calls whose record fails, joined
+/// to its seed by Call-ID, a body that is no UTF-8 and a dropped copy as they
+/// were; the call that passed is left out.
+#[test]
+fn an_ingested_log_keeps_the_failing_calls() {
+    let dir = scratch("logged");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("log.jsonl");
+    let log_line = |call_id: &str, leg: &str, fault: Option<Fault>, payload: serde_json::Value| {
+        let mut line = serde_json::json!({
+            "t_ms": 5, "call_id": call_id, "leg": leg,
+            "src": "192.0.2.1:1", "dst": "192.0.2.2:2", "fault": fault,
+        });
+        line.as_object_mut().unwrap().extend(payload.as_object().unwrap().clone());
+        format!("{line}\n")
+    };
+    let text = serde_json::json!({"raw": INVITE});
+    let binary = serde_json::json!({"head": INVITE, "body_b64": "/wA="});
+    let log = [
+        log_line("c1", "caller", Some(Fault::Dropped), text.clone()),
+        log_line("c2", "caller", None, text),
+        log_line("c1", "bob", None, binary),
+    ];
+    std::fs::write(&file, log.concat()).unwrap();
+    let record = |seed: &str, call_id: &str, verdict: &str| {
+        serde_json::json!({"record": {"seed": seed,
+            "record": {"call_id": call_id, "producer_verdict": verdict}}})
+    };
+    let lines = |file: &std::path::Path| {
+        [
+            serde_json::json!({"head": {"run": {"lane": "test", "seed": "0x7"}}}),
+            serde_json::json!({"judged": {"section": "black_box", "check": OUTCOME, "n": 2}}),
+            record("0x1", "c1", "timeout"),
+            record("0x2", "c2", "ok:answered"),
+            serde_json::json!({"log": {"file": file}}),
+        ]
+        .iter()
+        .map(|l| format!("{l}\n"))
+        .collect::<String>()
+    };
+    ingest(&dir, &lines(&file)).unwrap();
+    let files = RunFiles::load(&dir).unwrap();
+    assert_eq!(seeds(&files), [seed_text(1)]);
+    let kept: Vec<_> =
+        files.messages.iter().map(|m| (m.leg.as_str(), m.fault, m.bytes().unwrap())).collect();
+    let with_body = [INVITE.as_bytes(), &[0xff, 0x00]].concat();
+    assert_eq!(kept, [("caller", Some(Fault::Dropped), INVITE.into()), ("bob", None, with_body)]);
+
+    std::fs::write(&file, format!("{}{{}}\n", log[0])).unwrap();
+    let err = ingest(&dir, &lines(&file)).unwrap_err();
+    assert!(err.starts_with("line 5: ") && err.contains("log.jsonl: line 2: "), "{err}");
+}
+
 /// The signatures a baseline lacks, and none of those it has.
 #[test]
 fn a_run_against_its_baseline_lists_only_new_signatures() {
