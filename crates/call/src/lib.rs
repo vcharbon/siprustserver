@@ -57,9 +57,7 @@ pub use callref::{call_ref_primary, derive_call_ref, parse_call_ref, ParsedCallR
 // Which of the successive calls on one callRef: `{call_ref}#{mark}`.
 pub use incarnation::{derive_incarnation, incarnation_mark};
 // The SIP routing index: a call's keys and the lookups that read them.
-pub use index_key::{
-    call_index_keys, call_index_keys_from_unknown, IndexHit, IndexLookup, KeyKind, Probe,
-};
+pub use index_key::{call_index_keys, IndexHit, IndexLookup, KeyKind, Probe};
 // The transaction kinds and timeouts a transaction user names.
 pub use txn::{TxnKind, TxnTimeoutKind};
 // Pluggable body codec (msgpack default).

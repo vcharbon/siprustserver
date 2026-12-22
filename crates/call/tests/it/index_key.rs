@@ -1,10 +1,10 @@
 //! SIP routing index tests: a call's keys and the probe order of a lookup.
 
 use crate::common::representative_call;
-use call::{call_index_keys, call_index_keys_from_unknown, IndexLookup, KeyKind, Probe};
+use call::{call_index_keys, IndexLookup, KeyKind, Probe};
 
 #[test]
-fn index_keys_cover_every_leg_dialog_and_context() {
+fn index_keys_cover_every_leg_and_dialog() {
     let call = representative_call();
     let keys = call_index_keys(&call);
     assert_eq!(
@@ -14,7 +14,6 @@ fn index_keys_cover_every_leg_dialog_and_context() {
             "bl:b-leg-call-id-fedcba@b2bua|b2bua-from-tag-bleg-5544".to_string(),
             "b:b-leg-call-id-fedcba@b2bua".to_string(),
             "b:b-leg-call-id-fedcba@b2bua|bob-to-tag-007".to_string(),
-            "ctx:ctx-abc-123".to_string(),
         ]
     );
 }
@@ -75,20 +74,4 @@ fn a_matched_key_names_the_leg_that_owns_it() {
     assert_eq!(bob.owning_leg(KeyKind::ALeg, &call), None, "not the incoming identity");
     let stranger = IndexLookup::Peer { call_id: b_call_id, tag: "carol" };
     assert_eq!(stranger.owning_leg(KeyKind::BDialog, &call), None, "no dialog with that tag");
-}
-
-/// The two key readers agree: a well-shaped value yields the same
-/// keys through the schema-tolerant walk as through the typed extractor.
-#[test]
-fn from_unknown_matches_typed_extractor() {
-    let call = representative_call();
-    let value = serde_json::to_value(&call).expect("to_value");
-    assert_eq!(call_index_keys_from_unknown(&value), call_index_keys(&call));
-}
-
-#[test]
-fn from_unknown_tolerates_garbage() {
-    assert!(call_index_keys_from_unknown(&serde_json::json!(null)).is_empty());
-    assert!(call_index_keys_from_unknown(&serde_json::json!("a string")).is_empty());
-    assert!(call_index_keys_from_unknown(&serde_json::json!({ "b_legs": 7 })).is_empty());
 }

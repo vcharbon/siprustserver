@@ -146,11 +146,13 @@ async fn copies_that_contain_each_other_keep_the_primarys_in_the_store() {
     assert_eq!(held.topology.expect("replicated").vector(), (5, 3));
 }
 
-/// `body` with a callback context, an index key only it carries.
-fn with_callback(body: Arc<[u8]>, ctx: &str) -> Arc<[u8]> {
+/// `body` with an outgoing leg on `call_id`, an index key only it carries.
+fn with_outgoing_leg(body: Arc<[u8]>, call_id: &str) -> Arc<[u8]> {
     let codec = call::MsgpackCodec::new();
     let mut copy = envelope::decode(&codec, &body).expect("decodes");
-    copy.call.callback_context = Some(ctx.into());
+    let mut leg = copy.call.a_leg.clone();
+    (leg.leg_id, leg.call_id) = ("b-1".into(), call_id.into());
+    call::helpers::add_b_leg(&mut copy.call, leg);
     Arc::from(envelope::encode(&codec, copy.topology.as_ref(), &copy.call).unwrap())
 }
 
@@ -161,11 +163,13 @@ async fn a_kept_element_keeps_its_own_index_keys() {
     use crate::store::CallStore;
     use call::CallModelState::Active;
     let (p, store, _, _) = backup_puller(crate::capacity::BackupCeilings::default());
-    let copy = with_callback(body_at(Some(200), Active, (5, 3), (5, 3)), "kept-ctx");
+    let copy = with_outgoing_leg(body_at(Some(200), Active, (5, 3), (5, 3)), "1-kept");
     assert_eq!(forward(&p, copy).await, ApplyOutcome::Applied);
     let keepalive = body_at(None, Active, (6, 2), (5, 2));
     assert_eq!(forward(&p, keepalive).await, ApplyOutcome::Refused, "the Element contains it");
-    let key = call::index_key::callback_key("kept-ctx");
+    let leg = call::IndexLookup::Leg { call_id: "1-kept" };
+    let mut key = leg.key_buffer();
+    leg.write_key(call::KeyKind::BLeg, &mut key);
     let resolved = store.get_index(&key).await.expect("the index reads");
     assert_eq!(resolved.as_deref(), Some("w0|split|t"), "the Element's own key stays");
 }

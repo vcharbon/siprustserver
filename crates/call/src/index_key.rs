@@ -75,11 +75,6 @@ pub(crate) fn b_local_key(call_id: &str, local_tag: &str) -> String {
     key(KeyKind::BLocal, call_id, local_tag)
 }
 
-/// The callback context a decision attached to the call.
-pub fn callback_key(ctx: &str) -> String {
-    format!("ctx:{ctx}")
-}
-
 /// Every index key a call owns.
 pub fn call_index_keys(call: &Call) -> Vec<String> {
     let mut keys = vec![a_leg_key(&call.a_leg.call_id, &call.a_leg_invite.from_tag)];
@@ -93,57 +88,6 @@ pub fn call_index_keys(call: &Call) -> Vec<String> {
                 keys.push(b_dialog_key(&b.call_id, &d.peer_tag));
             }
         }
-    }
-    if let Some(ctx) = &call.callback_context {
-        keys.push(callback_key(ctx));
-    }
-    keys
-}
-
-/// Best-effort structural extraction of [`call_index_keys`] from a schema-tolerant
-/// [`serde_json::Value`] projection of a call (e.g. `serde_json::to_value(&call)`).
-/// Walks the same field path as [`call_index_keys`]; missing/wrong-typed fields
-/// are skipped. A correctly-shaped value always yields the identical key set.
-///
-/// Field names are the crate's serde names (snake_case) — the msgpack body
-/// itself is positional and carries no names, so the schema-tolerant walk only
-/// makes sense over this JSON projection.
-pub fn call_index_keys_from_unknown(state: &serde_json::Value) -> Vec<String> {
-    let obj = match state.as_object() {
-        Some(o) => o,
-        None => return Vec::new(),
-    };
-    fn str_field<'v>(v: &'v serde_json::Value, k: &str) -> Option<&'v str> {
-        v.get(k).and_then(|x| x.as_str())
-    }
-    let mut keys = Vec::new();
-
-    let caller_tag = obj.get("a_leg_invite").and_then(|i| str_field(i, "from_tag"));
-    if let (Some(call_id), Some(from_tag)) =
-        (obj.get("a_leg").and_then(|a| str_field(a, "call_id")), caller_tag)
-    {
-        keys.push(a_leg_key(call_id, from_tag));
-    }
-
-    if let Some(b_legs) = obj.get("b_legs").and_then(|v| v.as_array()) {
-        for b in b_legs {
-            let Some(cid) = str_field(b, "call_id") else { continue };
-            let dialled =
-                b.get("invite").and_then(|r| r.get("invite")).and_then(|x| x.get("dialled"));
-            if let Some(local_tag) = dialled.and_then(|i| str_field(i, "our_tag")) {
-                keys.push(b_local_key(cid, local_tag));
-            }
-            keys.push(b_leg_key(cid));
-            for d in b.get("dialogs").and_then(|v| v.as_array()).into_iter().flatten() {
-                if let Some(peer_tag) = str_field(d, "peer_tag").filter(|t| !t.is_empty()) {
-                    keys.push(b_dialog_key(cid, peer_tag));
-                }
-            }
-        }
-    }
-
-    if let Some(ctx) = obj.get("callback_context").and_then(|v| v.as_str()) {
-        keys.push(callback_key(ctx));
     }
     keys
 }
