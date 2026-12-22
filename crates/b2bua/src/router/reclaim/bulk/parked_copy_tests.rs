@@ -58,16 +58,17 @@ async fn a_copy_whose_parked_call_is_gone_at_its_turn_is_refused_unavailable() {
 }
 
 /// The gate stays closed past the time the caller's INVITE leaves to ask a
-/// decision: her next copy draws the bare 503, and the call then ends asking
-/// nothing.
+/// decision: her copy draws nothing from the parked call, and the gate that
+/// then opens draws the bare 503, once, no decision asked.
 #[tokio::test(start_paused = true)]
-async fn a_copy_past_the_setup_budget_of_an_undecided_call_is_refused_unavailable() {
+async fn a_copy_past_the_setup_budget_of_a_parked_call_waits_for_the_armed_calls_refusal() {
     let s = Scene::parked().await;
     tokio::time::sleep(PAST_THE_SETUP).await;
     s.retransmit().await;
-    s.answered_once("SIP/2.0 503 Service Unavailable").await;
+    let early = s.finals().await;
+    assert!(early.is_empty(), "nothing answers the copy while parked: {early:?}");
     s.open();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    s.answered_once("SIP/2.0 503 Service Unavailable").await;
     assert_eq!(s.asked.load(Ordering::SeqCst), 0, "no decision is asked");
     s.no_new_call(1).await;
 }
