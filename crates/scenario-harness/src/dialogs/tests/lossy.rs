@@ -8,7 +8,7 @@ use super::*;
 /// it a copy of each [`request`] `losses` names by `(CSeq, method)` on the
 /// dialog `A1`/`B1`, before any later request arrived.
 fn uas_losing(losses: &'static [(u32, &'static str)]) -> DialogTable {
-    let mut t = ringing_uas(BackwardsCseq::Verdict);
+    let mut t = ringing_uas();
     let lost = losses.iter().map(|&(c, m)| (c, m, "A1", "B1")).collect();
     t.set_losses(Lane { lost, ..Lane::default() }.vantage());
     t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
@@ -56,7 +56,7 @@ fn a_cseq_out_of_sequence_no_loss_explains_is_a_finding() {
     assert_eq!(v.kind, VerdictKind::CseqBackwards { cseq: 3, last: 4 });
     let v = t.judge_received(&request("INFO", 6, "A1", Some("B1")), 0, PEER).expect("a skip");
     assert_eq!(v.kind, VerdictKind::CseqSkip { cseq: 6, last: 4 });
-    let mut t = ringing_uas(BackwardsCseq::Verdict);
+    let mut t = ringing_uas();
     t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
     let v = t.judge_received(&request("UPDATE", 3, "A1", Some("B1")), 0, PEER).expect("the skip");
     assert_eq!(v.kind, VerdictKind::CseqSkip { cseq: 3, last: 1 });
