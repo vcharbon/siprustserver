@@ -9,13 +9,13 @@
 //! turn ([`judge`]) and never makes the call resident or arms it.
 
 use std::future::Future;
-use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use sip_message::{SipMessage, SipRequest};
 use sip_txn::ServerTxnKey;
 
+use super::materialise::names_caller_invite;
 use super::unroutable::answer_gone_copy;
 use super::RouterCtx;
 use crate::repl::ReadinessState;
@@ -60,41 +60,61 @@ async fn leave_unanswered(ctx: &RouterCtx, req: &SipRequest) {
     }
 }
 
-/// What became of a deferred call's copy at its turn.
-pub(super) enum Judged {
-    /// The call is still parked: the copy is answered as a parked call's.
-    Parked,
-    /// The call is armed: its INVITE's transaction took the copy.
-    Absorbed,
-    /// The call is gone: the copy drew the bare 503, and nothing of the call
-    /// is left here but this turn's queue.
-    Gone,
+/// Whether `req` retransmits the initial INVITE of the parked `call_ref`: it
+/// names that INVITE's own server transaction ([`names_caller_invite`]).
+pub(super) fn copies_parked(ctx: &RouterCtx, call_ref: &str, req: &SipRequest) -> bool {
+    ctx.state.is_parked(call_ref)
+        && ctx.state.resident(call_ref).is_some_and(|call| names_caller_invite(&call, req))
 }
 
-/// Judge the copy `req` from `src` on the home at place `home`, which `event`
-/// carries, of `call_ref`'s initial INVITE, the copy's identifiers drawn from
-/// `turn`; an armed call's transactions take it as arrived on that home.
-/// Boxed: a copy of a deferred call is rare, and the turn body that runs
-/// every event stays small.
+/// What became of an initial INVITE's copy at its turn.
+pub(super) enum Judged {
+    /// It retransmits the INVITE of the call here, whose transaction answers
+    /// it: nothing was sent.
+    Left,
+    /// Its call awaited its restore as it arrived and is gone: the copy drew
+    /// the bare 503, and nothing of the call is left here but this turn's
+    /// queue.
+    Gone,
+    /// It is a request merged with the INVITE, or a copy of a call gone
+    /// otherwise: the turn's to answer.
+    Merged,
+}
+
+/// Judge the copy `req`, arrived on the home at place `home` as `event`, of
+/// `call_ref`'s initial INVITE. `unrestored`: that call awaited its restore as
+/// the copy arrived, so once gone it never answered its caller; the 503's
+/// identifiers are drawn from `turn`. A retransmission of the INVITE of a call
+/// resident here (RFC 3261 §17.2.3) is no merged request (§8.2.2.2): the
+/// transaction of a parked call is its arming's to rebuild, the copy's own
+/// relinquished, and that of any other call answers the copy. Boxed: a copy
+/// is rare, and the turn body that runs every event stays small.
 pub(super) fn judge<'a>(
     ctx: &'a Arc<RouterCtx>,
     call_ref: &'a str,
-    req: &'a SipRequest,
-    (src, home): (SocketAddr, u8),
+    (req, home): (&'a SipRequest, u8),
+    unrestored: bool,
     event: &'a CallEvent,
     turn: &'a mut TurnScope,
 ) -> Pin<Box<dyn Future<Output = Judged> + Send + 'a>> {
     Box::pin(async move {
-        if !ctx.state.contains(call_ref) {
+        let Some(call) = ctx.state.resident(call_ref) else {
+            if !unrestored {
+                return Judged::Merged;
+            }
             answer_gone_copy(ctx, event, turn.ids.new_tag()).await;
             ctx.metrics.new_calls().refuse_copy();
             return Judged::Gone;
+        };
+        if !names_caller_invite(&call, req)
+            || super::wrong_home::is_initial_invite_off_home(ctx, call_ref, req, home)
+        {
+            return Judged::Merged;
         }
-        if ctx.state.is_parked(call_ref) {
-            return Judged::Parked;
+        if awaits_its_restore(ctx, call_ref) {
+            leave_unanswered(ctx, req).await;
         }
-        let copy = SipMessage::Request(req.clone());
-        let _ = ctx.txn.reoffer_on(copy, src, sip_txn::HomeId::new(home)).await;
-        Judged::Absorbed
+        ctx.metrics.new_calls().refuse_copy();
+        Judged::Left
     })
 }

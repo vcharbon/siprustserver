@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use call::{Call, IndexLookup};
 use sip_message::SipRequest;
 
-use super::materialise::names_server_branch;
+use super::materialise::names_caller_invite;
 use crate::store::resolve_in;
 
 /// One deferred call.
@@ -76,8 +76,8 @@ impl DeferredParks {
         self.calls.values().filter(|deferred| !deferred.arm_queued).map(|deferred| &deferred.call)
     }
 
-    /// Whether `req` copies the initial INVITE of a deferred call: its INVITE
-    /// CSeq, and its top-Via branch naming the call's own server transaction.
+    /// Whether `req` copies the initial INVITE of a deferred call: its CSeq,
+    /// and its server transaction ([`names_caller_invite`]).
     pub(super) fn copies(&self, req: &SipRequest) -> bool {
         if self.calls.is_empty() {
             return false;
@@ -89,9 +89,8 @@ impl DeferredParks {
             return false;
         };
         let Some(deferred) = self.calls.get(&hit.call_ref) else { return false };
-        let branch = req.top_via().branch().unwrap_or_default();
         let call = &deferred.call;
-        call.a_leg_invite.cseq == req.cseq().seq() && names_server_branch(call, branch)
+        call.a_leg_invite.cseq == req.cseq().seq() && names_caller_invite(call, req)
     }
 
     /// Whether `cseq` is the CSeq of the initial INVITE of the deferred

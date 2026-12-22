@@ -52,10 +52,12 @@ pub(in crate::layer) enum Command {
         reply: oneshot::Sender<()>,
     },
     /// Rebuild the in-flight INVITE transactions a materialised call names
-    /// (ADR-0014); replies with how many went in.
+    /// (ADR-0014), the server transaction `over` relinquished first while it
+    /// is unanswered; replies with how many went in.
     Seed {
         call_ref: String,
         seeds: Vec<TxnSeed>,
+        over: Option<ServerTxnKey>,
         reply: oneshot::Sender<usize>,
     },
     /// Process a datagram the consumer already holds against the map as it now

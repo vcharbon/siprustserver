@@ -11,11 +11,11 @@
 //! A copy of an initial INVITE the loop takes during the park pass, whose
 //! call's batch has not run yet, has that call parked first, ahead of its
 //! batch ([`BulkReclaim::park_ahead`]): the copy meets its call parked, as it
-//! would behind a pass of one turn, and is answered as a parked call answers
-//! it. Any other event naming a call not parked yet reclaims it from the store
-//! on demand, as for any call of this node's not resident here, and is served
-//! at once; the pass then finds the call resident and passes over it. A
-//! request whose Request-URI names no call of ours rides the unattributed lane,
+//! would behind a pass of one turn, and is judged as a parked call's copy is
+//! (`unrestored`). Any other event naming a call not parked yet reclaims it
+//! from the store on demand, as for any call of this node's not resident here,
+//! and is served at once; the pass then finds the call resident and passes over
+//! it. A request whose Request-URI names no call of ours rides the unattributed lane,
 //! which the loop takes after every batch is run (ADR-0050 §13).
 //!
 //! A park pass that ends counts the `ReclaimAll`s it covers in the node's

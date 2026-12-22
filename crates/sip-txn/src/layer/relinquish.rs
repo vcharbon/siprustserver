@@ -67,16 +67,12 @@ impl Owner {
     }
 
     /// Delete the one server transaction `key` while it has sent no final
-    /// and holds no CANCEL's answers, owing nothing. Replies whether it went.
-    pub(super) fn relinquish_unanswered_server(
-        &mut self,
-        key: &ServerTxnKey,
-        reply: oneshot::Sender<bool>,
-    ) {
+    /// and holds no CANCEL's answers, owing nothing. Returns whether it went.
+    pub(super) fn relinquish_unanswered_server(&mut self, key: &ServerTxnKey) -> bool {
         let unanswered = self.server(key.id()).is_some_and(|t| {
             matches!(t.state, TxnState::Trying | TxnState::Proceeding) && t.unsent_cancel.is_none()
         });
-        let _ = reply.send(unanswered && self.delete_txn(TxnRef::Server(key.id())));
+        unanswered && self.delete_txn(TxnRef::Server(key.id()))
     }
 }
 

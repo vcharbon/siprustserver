@@ -1,7 +1,7 @@
 //! The pre-dispatch pipeline: every event enters here once. Data-path metrics,
 //! per-peer timeout attribution, the out-of-dialog OPTIONS health responder,
-//! resolution (a copy of the INVITE of a call whose park a bulk reclaim
-//! deferred included, [`DeferredParks`]; an event resolving to no call goes
+//! resolution (a copy of the INVITE of a call awaiting its restore included,
+//! [`super::unrestored`]; an event resolving to no call goes
 //! to [`super::unroutable`]; another primary's copy of an initial INVITE is
 //! dropped, held or answered the bare 503, [`super::foreign_copy`]; a request
 //! or an unmatched response on another home than its dialog's leg is refused,
@@ -129,7 +129,7 @@ pub(super) async fn on_event(
             }
             res.copy_of(hit, &event);
         }
-        InitialInvite::Deferred => res.deferred_copy = true,
+        InitialInvite::Unrestored => res.unrestored_copy = true,
         InitialInvite::Foreign { primary } => {
             let reentered = || super::dead_verdict::reentered_receipt(ctx, &event);
             let received = opened_at.or_else(reentered).unwrap_or_else(Instant::now);
@@ -206,10 +206,11 @@ pub(super) async fn on_event(
     if class.is_new_call() {
         if let CallEvent::Sip { message, src, home, .. } = &event {
             if let SipMessage::Request(req) = message.as_ref() {
-                if !res.deferred_copy && admit::absorbs_retransmission(ctx, &call_ref, req).await {
+                let unjudged = res.unrestored_copy;
+                if !unjudged && admit::absorbs_retransmission(ctx, &call_ref, req).await {
                     return;
                 }
-                if !res.deferred_copy && !admit::is_copy(ctx, &call_ref, req) {
+                if !unjudged && !admit::is_copy(ctx, &call_ref, req) {
                     match admit::admit(ctx, &call_ref, req, (*src, *home), class).await {
                         Some(hold) => unborn = Some(hold),
                         None => return,

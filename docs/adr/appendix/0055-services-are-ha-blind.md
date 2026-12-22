@@ -688,7 +688,10 @@ holds its calls all the same. The evidence rule stays as it is, every method ali
 (`reclaim_waits_for_a_routable_endpoint.rs`,
 `swept_call_answered_once_routable.rs`). The worker and the proxy read the
 slice through informers of their own, so the two can see the endpoint ready a
-few milliseconds apart; a message reaching a parked call arms it first.
+few milliseconds apart; a message reaching a parked call arms it first,
+save a retransmission of its caller's initial INVITE, which is left unanswered
+to the transaction the arming rebuilds (RFC 3261 §17.2.3). A parked call that
+its backup ended draws the owed final of §3.
 
 A call answered at the returned worker while a proxy still reads it `Unknown`
 sends the caller's ACK to the backup (ADR-0050 §4). When the answer's write

@@ -10,6 +10,7 @@ use super::deferred_parks::DeferredParks;
 use super::materialise::{names_server_branch, names_unanswered_caller_invite};
 use super::topology_cookie::foreign_primary;
 use super::undecided::is_undecided;
+use super::unrestored::copies_parked;
 use super::RouterCtx;
 use crate::store::StoreError;
 use b2bua_sdk::event::CallEvent;
@@ -31,10 +32,10 @@ pub(super) struct Resolution {
     /// until [`bind_indexed_leg`](Self::bind_indexed_leg) names the leg that
     /// owns the key.
     pub(super) indexed: Option<KeyKind>,
-    /// A copy of the caller's initial INVITE of this node's own call whose
-    /// park a bulk reclaim deferred ([`InitialInvite::Deferred`]), judged at
-    /// its turn (`super::unrestored`).
-    pub(super) deferred_copy: bool,
+    /// A copy of the caller's initial INVITE of this node's own call that
+    /// awaits its restore ([`InitialInvite::Unrestored`]), judged at its turn
+    /// (`super::unrestored`).
+    pub(super) unrestored_copy: bool,
 }
 
 impl Resolution {
@@ -114,7 +115,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                         initial_invite: true,
                         incarnation: None,
                         indexed: None,
-                        deferred_copy: false,
+                        unrestored_copy: false,
                     };
                 }
                 // In-dialog request: read our cr/lg from the Request-URI params.
@@ -131,7 +132,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                     initial_invite: false,
                     incarnation: None,
                     indexed: None,
-                    deferred_copy: false,
+                    unrestored_copy: false,
                 };
                 if let Some(leg) = request_leg(req) {
                     res.direction = leg_direction(&leg);
@@ -158,7 +159,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                     initial_invite: false,
                     incarnation: None,
                     indexed: None,
-                    deferred_copy: false,
+                    unrestored_copy: false,
                 };
                 if res.call_ref.is_none() {
                     if let Some(hit) = ctx.state.resolve_from_sip_key_sync(response_lookup(resp)) {
@@ -189,7 +190,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                 initial_invite: false,
                 incarnation: None,
                 indexed: None,
-                deferred_copy: false,
+                unrestored_copy: false,
             }
         }
         CallEvent::Timeout { call_ref, leg_id, .. } => {
@@ -201,7 +202,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                 initial_invite: false,
                 incarnation: None,
                 indexed: None,
-                deferred_copy: false,
+                unrestored_copy: false,
             }
         }
         CallEvent::Timer { call_ref, key, .. } => {
@@ -213,7 +214,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                 initial_invite: false,
                 incarnation: None,
                 indexed: None,
-                deferred_copy: false,
+                unrestored_copy: false,
             }
         }
         CallEvent::InternalEvent { call_ref, .. } => Resolution {
@@ -223,7 +224,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
             initial_invite: false,
             incarnation: None,
             indexed: None,
-            deferred_copy: false,
+            unrestored_copy: false,
         },
         // A lifecycle event is delivered, never dispatched: it names no call.
         CallEvent::Lifecycle(_) => Resolution {
@@ -233,7 +234,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
             initial_invite: false,
             incarnation: None,
             indexed: None,
-            deferred_copy: false,
+            unrestored_copy: false,
         },
     }
 }
@@ -279,11 +280,12 @@ pub(super) enum InitialInvite {
     /// dropped while that worker lives, and answered the bare 503 once it
     /// reads dead here ([`super::foreign_copy`]).
     Foreign { primary: String },
-    /// A copy of the initial INVITE of this node's own call whose park a bulk
-    /// reclaim deferred, until its deferred arming ran
-    /// ([`DeferredParks::copies`]): it queues on that call's queue, unjudged,
-    /// keeping its transaction, and is judged at its turn.
-    Deferred,
+    /// A copy of the initial INVITE of this node's own call that awaits its
+    /// restore: parked ([`copies_parked`]), or its park deferred by a bulk
+    /// reclaim, until its deferred arming ran ([`DeferredParks::copies`]). It
+    /// queues on that call's queue, unjudged, keeping its transaction, and is
+    /// judged at its turn.
+    Unrestored,
 }
 
 /// **A copy of a replicated call's initial INVITE.** An INVITE with no To-tag,
@@ -298,8 +300,8 @@ pub(super) enum InitialInvite {
 /// another primary is that primary's (the proxy re-placed its
 /// retransmission): foreign. Any other is this node's own, as is every
 /// INVITE of a node that does not replicate: it backs up no primary. Before
-/// the replicated calls, one copying the INVITE of a call of `parks`, the
-/// parks a bulk reclaim deferred, is that call's.
+/// the replicated calls, one copying the INVITE of a parked call, or of a call
+/// of `parks`, the parks a bulk reclaim deferred, is that call's.
 pub(super) async fn initial_invite_copy(
     ctx: &RouterCtx,
     event: &CallEvent,
@@ -315,8 +317,8 @@ pub(super) async fn initial_invite_copy(
     if !ctx.state.replicates() || ctx.unborn.holds(derived, cseq) {
         return InitialInvite::Own;
     }
-    if parks.is_some_and(|parks| parks.copies(req)) {
-        return InitialInvite::Deferred;
+    if parks.is_some_and(|parks| parks.copies(req)) || copies_parked(ctx, derived, req) {
+        return InitialInvite::Unrestored;
     }
     if ctx.state.contains(derived) {
         return InitialInvite::Own;

@@ -408,7 +408,23 @@ impl TransactionLayer {
         call_ref: &str,
         seeds: Vec<TxnSeed>,
     ) -> Result<usize, TransactionLayerClosed> {
-        self.roundtrip(|reply| Command::Seed { call_ref: call_ref.to_string(), seeds, reply }).await
+        self.seed_over(call_ref, seeds, None).await
+    }
+
+    /// [`seed`](Self::seed) in place of the server transaction `over`: while
+    /// it has sent no final and holds no answers to a CANCEL it is deleted
+    /// with nothing sent, as
+    /// [`relinquish_unanswered_server`](Self::relinquish_unanswered_server)
+    /// deletes it, and no copy of its request comes between the two. The
+    /// caller knows `over` to be a copy of a request the seeds rebuild.
+    pub async fn seed_over(
+        &self,
+        call_ref: &str,
+        seeds: Vec<TxnSeed>,
+        over: Option<ServerTxnKey>,
+    ) -> Result<usize, TransactionLayerClosed> {
+        let call_ref = call_ref.to_string();
+        self.roundtrip(|reply| Command::Seed { call_ref, seeds, over, reply }).await
     }
 
     /// Hand back a datagram this layer already emitted, to be processed

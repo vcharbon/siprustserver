@@ -81,8 +81,8 @@ pub(in crate::router) use named_requests::names_request_in_flight;
 pub(in crate::router) use rejected_dialled::rejected_dialled_seeds;
 pub(in crate::router) use seed_images::unreadable_seed_image;
 pub(in crate::router) use seeds::{
-    caller_invite_key, names_server_branch, names_unanswered_caller_invite, rejected_seed,
-    relayed_server_key,
+    caller_invite_key, names_caller_invite, names_server_branch, names_unanswered_caller_invite,
+    rejected_seed, relayed_server_key,
 };
 pub(in crate::router) use trigger::Trigger;
 #[cfg(test)]
@@ -303,8 +303,12 @@ pub(super) async fn materialise_after(
 /// settled as the timeout it drew, the requests it awaits answers to sent
 /// again on a turn of its own ([`super::resend`]). A reclaim's seeds, and a
 /// takeover's whose `trigger` shows the caller answered, re-send no
-/// provisional ([`seeds::without_provisional`]). What the layer seeded, `None`
-/// when it could not be asked.
+/// provisional ([`seeds::without_provisional`]). A parked call's (`Park`) take
+/// the place of the transaction a copy of its caller's INVITE holds
+/// unanswered: the copy was left to them (`super::unrestored`). One that took
+/// a CANCEL keeps its key and the 487 it holds, and an undecided call then
+/// ends asking nothing. What the layer seeded, `None` when it could not be
+/// asked.
 async fn serve(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -337,7 +341,8 @@ async fn serve(
     if trigger.answered() || !matches!(origin, Origin::Takeover) {
         seeds = seeds::without_provisional(seeds);
     }
-    let seeded = ctx.txn.seed(call_ref, seeds).await.ok();
+    let over = matches!(origin, Origin::Park).then(|| caller_invite_key(call)).flatten();
+    let seeded = ctx.txn.seed_over(call_ref, seeds, over).await.ok();
     for timeout in seeds::overdue_sent(call, now_ms) {
         let _ = ctx.reentry_tx.send(timeout);
     }
@@ -375,7 +380,7 @@ pub(super) async fn arm(
         );
         ctx.state.update_quiet(call.clone());
     }
-    let seeded = serve(ctx, call_ref, &call, now_ms, Origin::Reclaim, &Trigger::default()).await;
+    let seeded = serve(ctx, call_ref, &call, now_ms, Origin::Park, &Trigger::default()).await;
     Some((call, seeded))
 }
 

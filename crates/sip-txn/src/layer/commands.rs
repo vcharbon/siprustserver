@@ -28,7 +28,10 @@ impl Owner {
                 self.send_buffer((homes, home), &call_id, &buf, dest).await;
                 let _ = reply.send(());
             }
-            Command::Seed { call_ref, seeds, reply } => {
+            Command::Seed { call_ref, seeds, over, reply } => {
+                if let Some(key) = over {
+                    self.relinquish_unanswered_server(&key);
+                }
                 let _ = reply.send(self.do_seed(homes, &call_ref, seeds).await);
             }
             Command::Reoffer { message, src, home, reply } => {
@@ -44,7 +47,7 @@ impl Owner {
             }
             Command::RelinquishServer { key, reply } => self.relinquish_server(&key, reply),
             Command::RelinquishUnansweredServer { key, reply } => {
-                self.relinquish_unanswered_server(&key, reply)
+                let _ = reply.send(self.relinquish_unanswered_server(&key));
             }
             Command::AttachServerToCall { key, call_ref } => {
                 self.attach_server_to_call(&key, &call_ref)

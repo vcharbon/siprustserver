@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use call::{Call, TerminationCause};
-use sip_message::SipRequest;
+use sip_message::{SipMessage, SipRequest};
 use sip_txn::HomeId;
 
 use super::admit::UnbornCall;
@@ -15,6 +15,7 @@ use super::pinned::{Missing, TurnConfig};
 use super::reply_to::reply_to;
 use super::responses::{build_merged_482, build_unborn_500};
 use super::topology_cookie::topology_from_cookie;
+use super::unrestored::{judge, Judged};
 use super::RouterCtx;
 use crate::admission::{class_of, Class};
 use crate::caps::{Checked, Gauge, Tripped};
@@ -28,13 +29,15 @@ use crate::rules::ActionExecutor;
 use crate::setup_budget::SetupBudget;
 use crate::store::StoreFaultPoint;
 use crate::turn_scope::TurnScope;
+use b2bua_sdk::event::CallEvent;
 
 /// Outcome of the initial-INVITE turn.
 pub(super) enum Turn {
     /// Answered on a call still here, which keeps its per-call ephemera.
     Consumed,
     /// A final went on the wire and no call is here; the caller tears down
-    /// the per-call ephemera this dispatch created (`ReleaseKind::Orphan`).
+    /// the per-call ephemera this dispatch created (`ReleaseKind::Orphan`: no
+    /// store mutation, so no delete is propagated), which nothing else would.
     Shed,
     /// Admitted (or created-then-rejected): the handler result to commit.
     Result(Box<HandlerResult>),
@@ -42,6 +45,32 @@ pub(super) enum Turn {
     /// fails from the record its creation wrote, or a CANCEL during its
     /// consult (ADR-0057 §4).
     Tripped(Tripped),
+}
+
+/// The turn of the initial INVITE `event` carries: a copy (`admitted` is
+/// `None`), `unrestored` when its call awaited its restore as it arrived, is
+/// judged first ([`judge`]); any other INVITE, and a merged one, runs
+/// [`initial_invite_turn`].
+pub(super) async fn arrived(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    event: &CallEvent,
+    unrestored: bool,
+    now_ms: i64,
+    admitted: Option<(UnbornCall, SetupBudget)>,
+    turn: &mut TurnScope,
+) -> Turn {
+    let CallEvent::Sip { message, src, datagram, home } = event else { return Turn::Consumed };
+    let SipMessage::Request(req) = message.as_ref() else { return Turn::Consumed };
+    if admitted.is_none() {
+        match judge(ctx, call_ref, (req, *home), unrestored, event, turn).await {
+            Judged::Left => return Turn::Consumed,
+            Judged::Gone => return Turn::Shed,
+            Judged::Merged => {}
+        }
+    }
+    let from = (*src, *home);
+    initial_invite_turn(ctx, call_ref, req, from, datagram, now_ms, admitted, turn).await
 }
 
 /// The initial-INVITE turn: the admission ladder's router rungs admitted it
@@ -62,16 +91,18 @@ pub(super) enum Turn {
 /// its decision request leaves. The probe's
 /// 500, the identity guard's 500, the cancelled setup, the cordon's, the start
 /// bound's or the budget's 503, the refusal on sight, or the accept counts the INVITE's outcome once
-/// ([`crate::new_calls`]); a copy is answered 482 and refused as a copy.
-/// `admitted` is the hold and the setup budget of a new call, `None` for a
-/// copy, whose budget only ends its wait for its permits: it asks nothing and
-/// answers at once. Every identifier the turn mints is drawn from `turn`; `datagram` is
-/// the INVITE as it arrived on the home at place `home`, where the caller's
-/// leg lives (ADR-0080), what a trace activation backfills its `sip.in`
-/// from. The turn closes at the clock's reading after its consult, so a
-/// lifecycle handler's deadline runs from the attempt the consult opened.
+/// ([`crate::new_calls`]); a copy is answered 482 and refused as a copy, one
+/// retransmitting the INVITE of a call here having been left to that call
+/// before this turn (`super::unrestored`). `admitted` is the hold and the setup
+/// budget of a new call, `None` for a copy, whose budget only ends its wait
+/// for its permits: it asks nothing and answers at once. Every identifier the
+/// turn mints is drawn from `turn`; `datagram` is the INVITE as it arrived on
+/// the home at place `home`, where the caller's leg lives (ADR-0080), what a
+/// trace activation backfills its `sip.in` from. The turn closes at the clock's
+/// reading after its consult, so a lifecycle handler's deadline runs from the
+/// attempt the consult opened.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn initial_invite_turn(
+async fn initial_invite_turn(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     req: &sip_message::SipRequest,

@@ -22,6 +22,7 @@ use call::Call;
 use sip_message::{SipRequest, SipResponse};
 use sip_txn::TransactionLayer;
 
+use super::materialise::names_caller_invite;
 use super::responses::build_unborn_503;
 use super::RouterCtx;
 use crate::admission::{class_of, first_refusal, Refusals, RouterReadings};
@@ -143,21 +144,19 @@ fn copies(call: &Call, cseq: u32) -> bool {
 }
 
 /// Whether `req`, a copy of `call`'s own INVITE, retransmits that INVITE
-/// once answered: it names the INVITE's server transaction, top-Via branch
-/// and sent-by (RFC 3261 §17.2.3), and that transaction sent its final, so
-/// the copy is owed no other (§17.2.1). Any other copy is answered as a
-/// request merged with it (§8.2.2.2).
+/// once answered: it names the INVITE's server transaction
+/// ([`names_caller_invite`]), which sent its final, so the copy is owed no
+/// other (RFC 3261 §17.2.1). Any other copy is judged at its turn
+/// (`super::unrestored`).
 fn retransmits_answered(call: &Call, req: &SipRequest) -> bool {
-    call.a_leg.invite_final_sent().is_some()
-        && sip_txn::ServerTxnKey::of(req)
-            .is_some_and(|key| super::materialise::caller_invite_key(call) == Some(key))
+    call.a_leg.invite_final_sent().is_some() && names_caller_invite(call, req)
 }
 
 /// Whether the new INVITE `req` of `call_ref` retransmits the live call's
 /// answered INVITE after its transaction ended ([`retransmits_answered`]):
 /// then it is absorbed as it arrives, before any turn. The transaction the
 /// layer opened for it, which arms no 100 before a consult (ADR-0070), is
-/// relinquished with nothing sent, and the copy is counted refused. A copy of a call answered after this read gets the turn's 482.
+/// relinquished with nothing sent, and the copy is counted refused.
 pub(super) async fn absorbs_retransmission(
     ctx: &RouterCtx,
     call_ref: &str,

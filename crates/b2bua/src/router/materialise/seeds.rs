@@ -421,6 +421,13 @@ pub(in crate::router) fn caller_invite_key(call: &Call) -> Option<ServerTxnKey> 
     ServerTxnKey::of(&rebuild_a_leg_invite(&call.a_leg_invite).ok()?)
 }
 
+/// Whether `req` names the server transaction of `call`'s caller's initial
+/// INVITE, top-Via branch and sent-by: it retransmits that INVITE (RFC 3261
+/// §17.2.3), answered or not.
+pub(in crate::router) fn names_caller_invite(call: &Call, req: &SipRequest) -> bool {
+    ServerTxnKey::of(req).is_some_and(|key| caller_invite_key(call) == Some(key))
+}
+
 /// The INVITE server transaction the originator's request of the pending
 /// relayed re-INVITE `p` opened here: its top-Via branch and sent-by.
 pub(in crate::router) fn relayed_server_key(p: &RequestRecord) -> Option<ServerTxnKey> {

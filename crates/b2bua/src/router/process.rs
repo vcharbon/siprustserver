@@ -30,7 +30,7 @@ use super::resolve::Resolution;
 use super::session_gone_gate::gate as session_gone_gate;
 use super::stray_cancel::reject_stray_cancel;
 use super::unrecoverable::discharge_after_turn;
-use super::unrestored::{judge, left_for_the_restore, Judged};
+use super::unrestored::left_for_the_restore;
 use super::unroutable::answer_no_call;
 use super::RouterCtx;
 use crate::caps::Tripped;
@@ -38,6 +38,7 @@ use crate::effects::HandlerResult;
 use crate::limiter::refresh_batch::RefreshAnswered;
 use crate::rule_chain::{enforced, fired, rule_chain_turn, TurnInput};
 use crate::setup_budget::SetupBudget;
+use crate::store::CallGuard;
 use crate::turn_scope::TurnScope;
 use b2bua_sdk::event::CallEvent;
 
@@ -71,57 +72,20 @@ pub(super) async fn process(
     };
     match gate {
         Gate::Consumed => return false,
-        Gate::Shed => {
-            drop(_guard);
-            release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-            return false;
-        }
+        Gate::Shed => return release_no_call(ctx, &call_ref, _guard).await,
         Gate::Pass => {}
     }
 
     let mut probe_failed = false;
     let handled = if res.initial_invite {
-        let (req, src, datagram, home) = match event {
-            CallEvent::Sip { message, src, datagram, home } => match message.as_ref() {
-                SipMessage::Request(r) => (r.clone(), *src, datagram, *home),
-                _ => return false,
-            },
-            _ => return false,
-        };
-        if res.deferred_copy {
-            let arrival = (src, home);
-            match judge(ctx, &call_ref, &req, arrival, event, &mut turn).await {
-                Judged::Parked => {}
-                Judged::Absorbed => return false,
-                Judged::Gone => {
-                    drop(_guard);
-                    release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-                    return false;
-                }
-            }
-        }
-        let initial = super::initial_turn::initial_invite_turn(
-            ctx,
-            &call_ref,
-            &req,
-            (src, home),
-            datagram,
-            now_ms,
-            admitted,
-            &mut turn,
+        let unrestored = res.unrestored_copy;
+        let initial = super::initial_turn::arrived(
+            ctx, &call_ref, event, unrestored, now_ms, admitted, &mut turn,
         );
         match initial.await {
             super::initial_turn::Turn::Consumed => return false,
-            // A final went on the wire with no call here, but this dispatch created a
-            // per-call queue (one `bump_creation`) for a brand-new call_ref and
-            // nothing will ever emit `RemoveCall`. Release through the one
-            // teardown executor (`ReleaseKind::Orphan`: no store mutation, so
-            // no spurious reverse-propagated delete) so the worker exits and
-            // `removals` balances `creations`.
             super::initial_turn::Turn::Shed => {
-                drop(_guard);
-                release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-                return false;
+                return release_no_call(ctx, &call_ref, _guard).await;
             }
             super::initial_turn::Turn::Result(r) => Handled::Ran(Ok(*r)),
             super::initial_turn::Turn::Tripped(tripped) => Handled::Ran(Err(tripped)),
@@ -135,18 +99,14 @@ pub(super) async fn process(
         if !holds_a_record(ctx, &call_ref).await {
             super::callouts::release_admit_fold_call(&ctx.limiter, event);
         }
-        drop(_guard);
-        release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-        return false;
+        return release_no_call(ctx, &call_ref, _guard).await;
     } else if let Some(answer) = RefreshAnswered::of(event) {
         // A refresh answer applies to the resident call and never
         // materialises one: an ended call (or one that left this worker)
         // takes no answer, and the dispatch's per-call ephemera go.
         let Some(call) = ctx.state.peek(&call_ref) else {
             ctx.metrics.limiter().count_refresh_discarded(crate::metrics::RefreshDiscard::CallGone);
-            drop(_guard);
-            release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-            return false;
+            return release_no_call(ctx, &call_ref, _guard).await;
         };
         let before = call.clone();
         let Some(res) =
@@ -171,9 +131,7 @@ pub(super) async fn process(
             if let super::one_owner::Owner::Primary(primary) = &owner {
                 super::one_owner::leave(ctx, event, primary).await;
             }
-            drop(_guard);
-            release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-            return false;
+            return release_no_call(ctx, &call_ref, _guard).await;
         }
         let Some(call) = resident_or_materialised(ctx, &call_ref, Trigger::of(event)).await else {
             if !left_for_the_restore(ctx, &call_ref, event).await {
@@ -183,19 +141,7 @@ pub(super) async fn process(
             // admit result): no call is left to own the set its admit may
             // have counted.
             super::callouts::release_admit_fold_call(&ctx.limiter, event);
-            // This event was dispatched into a fresh per-call queue (one
-            // `bump_creation`), but resolved to NO live call — nothing will
-            // ever emit `RemoveCall`, and a per-call dispatch worker exits ONLY
-            // on poison, so the queue, its idle task and the unmatched
-            // creation would leak permanently (a mass-orphan failover turns
-            // that into an `active_calls` ratchet that never drains). Release
-            // through the one teardown executor (`ReleaseKind::Orphan` — no
-            // store mutation, so no spurious reverse-propagated delete). The
-            // guard goes first, so a step a sweep deferred behind this turn
-            // runs before the release.
-            drop(_guard);
-            release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-            return false;
+            return release_no_call(ctx, &call_ref, _guard).await;
         };
         res.bind_indexed_leg(&call, event);
         // A copy this event materialised is checked as a resident one was.
@@ -441,6 +387,17 @@ fn session_gone_gate(_ctx: &RouterCtx, _event: &CallEvent, _call_ref: &str) -> G
 async fn holds_a_record(ctx: &RouterCtx, call_ref: &str) -> bool {
     ctx.state.peek_replica(call_ref).await.is_ok()
         || ctx.state.peek_reclaimable(call_ref).await.is_ok()
+}
+
+/// Release the per-call queue the dispatch opened for `call_ref`, a turn having
+/// left no call here: nothing else would, and its creation would stay counted
+/// (`ReleaseKind::Orphan`: no store mutation, so no delete is propagated). The
+/// `guard` goes first, so a step deferred behind the turn runs before the
+/// release. `false`: the turn took nothing ([`process`]).
+async fn release_no_call(ctx: &Arc<RouterCtx>, call_ref: &str, guard: CallGuard) -> bool {
+    drop(guard);
+    release_call(ctx, call_ref, ReleaseKind::Orphan).await;
+    false
 }
 
 /// The live call for an in-dialog event: resident (a parked one armed), or

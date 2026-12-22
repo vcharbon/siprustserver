@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use super::super::materialise::{arm, caller_invite_key, materialise, Materialised, Origin};
+use super::super::materialise::{arm, materialise, Materialised, Origin};
 use super::super::release::{release_call, ReleaseKind};
 use super::super::undecided::{is_undecided, settle_undecided};
 use super::super::RouterCtx;
@@ -129,13 +129,7 @@ async fn park_turn(ctx: &Arc<RouterCtx>, call_ref: &str) {
 
 /// The arming of the parked `call_ref`, its smoothing read at the turn's
 /// instant, as the arming pass takes it (`bulk::Arming`), while the node's
-/// own endpoint reads ready; otherwise the call is left parked. A copy of the
-/// caller's INVITE that reached the call meanwhile kept the transaction the
-/// layer opened for it: while that transaction has sent no final and taken
-/// no CANCEL, it gives way, with nothing sent, to the one the arming
-/// rebuilds, and the copy, queued behind, meets the rebuilt one. One that
-/// took a CANCEL keeps its key and the 487 it holds; the arming seeds nothing
-/// in its place, and the undecided call ends asking nothing. `report` reads
+/// own endpoint reads ready; otherwise the call is left parked. `report` reads
 /// the call left parked until the arming ran.
 async fn arm_turn(ctx: &Arc<RouterCtx>, call_ref: &str, l_max: i64, mut report: ArmingReport) {
     {
@@ -143,11 +137,6 @@ async fn arm_turn(ctx: &Arc<RouterCtx>, call_ref: &str, l_max: i64, mut report: 
         let ready = ctx.readiness.own_endpoint_ready().is_none_or(|ready| *ready.borrow());
         if !ready {
             return;
-        }
-        if ctx.state.is_parked(call_ref) {
-            if let Some(key) = ctx.state.peek(call_ref).as_ref().and_then(caller_invite_key) {
-                let _ = ctx.txn.relinquish_unanswered_server(key).await;
-            }
         }
         let smoothing = smoothing(ctx, ctx.clock.now_ms(), l_max);
         let armed = arm(ctx, call_ref, Some(smoothing)).await;
