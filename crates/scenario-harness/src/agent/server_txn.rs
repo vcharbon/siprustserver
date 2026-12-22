@@ -84,6 +84,14 @@ impl ServerTxn {
         &self.request
     }
 
+    /// The methods this UA serves but the received request's own: the `Allow`
+    /// of a `405` refusing it (RFC 3261 §21.4.6).
+    pub(crate) fn allow_but_this(&self) -> String {
+        let refused = self.request.method().as_str();
+        let served = self.agent.serves.split(", ").filter(|method| *method != refused);
+        served.collect::<Vec<_>>().join(", ")
+    }
+
     /// This UA's answer to the offer the request carries, out of `own`, its
     /// own description ([`Agent::answer_on`](crate::Agent::answer_on)): what
     /// [`Respond::answering`] sends, for a test that states it in another

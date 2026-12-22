@@ -17,7 +17,11 @@ pub(super) fn refusal<'a>(
     stated: &[(&str, &str)],
     retry_after: Option<u32>,
 ) -> Respond<'a> {
+    let allow = (code == 405 && stated.is_empty()).then(|| uas.allow_but_this());
     let mut r = uas.respond(code, reason(code));
+    if let Some(allow) = &allow {
+        r = r.with_header("Allow", allow);
+    }
     let headers = if stated.is_empty() { required(code) } else { stated };
     for (name, value) in headers {
         r = r.with_header(name, value);
@@ -32,14 +36,14 @@ pub(super) fn refusal<'a>(
 }
 
 /// The header fields `code` requires, beyond those every response carries; a
-/// 3xx's Contact is [`REDIRECT_CONTACT`], stated as the response's Contact.
+/// 3xx's Contact is [`REDIRECT_CONTACT`], stated as the response's Contact,
+/// and a `405`'s Allow [`ServerTxn::allow_but_this`].
 fn required(code: u16) -> &'static [(&'static str, &'static str)] {
     match code {
         401 => &[(
             "WWW-Authenticate",
             "Digest realm=\"example.com\", nonce=\"dcd98b7102dd2f0e8b11d0f600bfb0c093\", algorithm=MD5, qop=\"auth\"",
         )],
-        405 => &[("Allow", "INVITE, ACK, CANCEL, BYE, OPTIONS, PRACK, UPDATE, INFO")],
         407 => &[(
             "Proxy-Authenticate",
             "Digest realm=\"example.com\", nonce=\"a7c6b2f1e0d9c8b7a6f5e4d3c2b1a0f9\", algorithm=MD5, qop=\"auth\"",

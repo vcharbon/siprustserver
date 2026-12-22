@@ -377,6 +377,7 @@ impl<'h> CalleeGroupBuilder<'h> {
                 dialogs: self.harness.dialog_judge(name, self.addr),
                 steps: self.harness.steps(),
                 answers_as: crate::Party::Callee,
+                serves: sip_message::generators::B2BUA_ALLOW,
                 advertised: std::sync::Arc::default(),
                 arrivals: Some(arrivals.clone()),
                 voice: self.harness.agent_voice(),

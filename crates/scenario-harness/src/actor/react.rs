@@ -259,11 +259,6 @@ fn take_invite(st: &mut ActorState<'_>, uas: &ServerTxn) -> bool {
     branch.is_empty() || st.taken_invites.insert(key)
 }
 
-/// The `Allow` of a `405` refusing an `OPTIONS` (RFC 3261 §21.4.6): the
-/// methods the endpoint takes, `OPTIONS` not among them.
-const OPTIONS_REFUSED_ALLOW: &[(&str, &str)] =
-    &[("Allow", "INVITE, ACK, CANCEL, BYE, PRACK, UPDATE, INFO, NOTIFY, MESSAGE")];
-
 /// The reactive in-dialog answer table — shared by the live dispatch and the
 /// requeue-on-advance auto-react (a re-recorded `InDialogRequest` observation
 /// is idempotent, so re-entry for a previously parked request is harmless).
@@ -411,8 +406,7 @@ pub(super) async fn react_in_dialog_request(
             let super::answers::OptionsReply::Refused(status) = st.holds.answers.options else {
                 return Ok(());
             };
-            let allow: &[(&str, &str)] = if status == 405 { OPTIONS_REFUSED_ALLOW } else { &[] };
-            super::refusal::refusal(&mut uas, status, allow, None).try_send().await?;
+            super::refusal::refusal(&mut uas, status, &[], None).try_send().await?;
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
         }
         "NOTIFY" if st.holds.answers.notify == super::answers::Reply::Never => {

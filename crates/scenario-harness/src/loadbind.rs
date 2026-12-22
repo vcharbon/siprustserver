@@ -342,6 +342,7 @@ impl AgentBinder {
             holdback: Arc::default(),
             steps: crate::agent::StepCounter::default(),
             answers_as: crate::Party::Callee,
+            serves: sip_message::generators::B2BUA_ALLOW,
             advertised: Arc::default(),
             arrivals: None,
             voice: crate::agent::AgentVoice::NONE,

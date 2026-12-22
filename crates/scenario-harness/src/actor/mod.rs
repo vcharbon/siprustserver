@@ -338,7 +338,7 @@ pub async fn run_call_with(
 /// ([`Expect::accepts_final`]): its remaining goals and plan barriers are
 /// dropped, while teardown and settle still hold the verdict.
 pub(crate) async fn run_call_accepting(
-    call: CallPlan,
+    mut call: CallPlan,
     (caller, accepted): (&'static str, Expect),
     obs: ObservedState,
     ctx: &CallCtx,
@@ -348,6 +348,9 @@ pub(crate) async fn run_call_accepting(
     let mut scopes = Vec::with_capacity(call.actors.len());
     let mut states = Vec::with_capacity(call.actors.len());
     let automatics = call.automatics;
+    for spec in &mut call.actors {
+        spec.agent = spec.agent.clone().serving(spec.serves());
+    }
     // Actors sharing ONE UA stack get ONE receive pump that demultiplexes to
     // them; an actor that owns its endpoint keeps pulling `recv_any` itself.
     let (pumps, mut seats) = shared_endpoint::wire_shared_endpoints(&call.actors, &obs);

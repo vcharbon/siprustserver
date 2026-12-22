@@ -114,6 +114,9 @@ pub struct Agent {
     /// The side this UA stands on when it answers an INVITE: its own CSeq
     /// sequence in that dialog starts at [`Party::first_cseq`].
     pub(crate) answers_as: Party,
+    /// The methods this UA serves, as the `Allow` of its answers states them
+    /// (RFC 3261 §20.5).
+    pub(crate) serves: &'static str,
     /// The sent-by this UA's requests name in their Via when it is not
     /// its socket ([`behind_nat`](Agent::behind_nat)). Shared across clones.
     pub(crate) advertised: Arc<Mutex<Option<SocketAddr>>>,

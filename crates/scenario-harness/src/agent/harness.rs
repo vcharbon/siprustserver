@@ -476,6 +476,7 @@ impl Harness {
             dialogs,
             steps: self.steps(),
             answers_as: Party::Callee,
+            serves: sip_message::generators::B2BUA_ALLOW,
             advertised: Arc::default(),
             arrivals: Some(arrivals),
             voice: self.agent_voice(),

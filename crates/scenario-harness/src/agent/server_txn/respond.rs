@@ -3,7 +3,7 @@
 //! §17.1.1.3 ACK-obligation arming.
 
 use sip_message::generators::{
-    generate_response, GenerateResponseOpts, B2BUA_ACCEPT, B2BUA_ALLOW, B2BUA_SUPPORTED,
+    generate_response, GenerateResponseOpts, B2BUA_ACCEPT, B2BUA_SUPPORTED,
 };
 use sip_message::header::{self, HeaderName, MediaType};
 use sip_message::{SipHeader, SipMessage};
@@ -254,7 +254,7 @@ impl<'a> Respond<'a> {
             && (200..300).contains(&self.status)
             && matches!(method, "INVITE" | "OPTIONS");
         for (name, value, on) in [
-            (HeaderName::Allow, B2BUA_ALLOW, advertises),
+            (HeaderName::Allow, txn.agent.serves, advertises),
             (HeaderName::Supported, B2BUA_SUPPORTED, advertises),
             (HeaderName::Accept, B2BUA_ACCEPT, advertises && method == "OPTIONS"),
         ] {

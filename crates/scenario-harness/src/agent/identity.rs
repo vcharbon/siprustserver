@@ -1,6 +1,7 @@
 //! What an [`Agent`] mints on what it sends: branch, tag, Via and Contact,
-//! the sent-by its Via names ([`Agent::behind_nat`]) and the form its Contact
-//! takes ([`Agent::contact_in`]).
+//! the sent-by its Via names ([`Agent::behind_nat`]), the form its Contact
+//! takes ([`Agent::contact_in`]) and the methods it serves
+//! ([`Agent::serving`]).
 
 use std::net::SocketAddr;
 use std::sync::PoisonError;
@@ -50,6 +51,13 @@ impl Agent {
     /// messages they send from now on.
     pub fn contact_in(&self, form: ContactForm) {
         *self.contact_form.lock().unwrap_or_else(PoisonError::into_inner) = form;
+    }
+
+    /// This UA serving the methods `allow` lists, in place of every method a
+    /// B2BUA serves: what its answers state in `Allow`.
+    pub fn serving(mut self, allow: &'static str) -> Self {
+        self.serves = allow;
+        self
     }
 
     pub(super) fn contact(&self) -> header::Contact {
