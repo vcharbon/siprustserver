@@ -7,7 +7,8 @@ use std::net::SocketAddr;
 use callfuzz::stamp::Requester;
 use callfuzz::Drawn;
 use layer_harness::Stamped;
-use sip_net_testkit::SignalingNetworkEvent;
+use sip_net::{RecvDisposition, UdpPacket};
+use sip_net_testkit::{SignalingNetworkEvent, WireStamp};
 
 use super::{refused, Unrelayed};
 
@@ -49,20 +50,26 @@ fn answered() -> Vec<Step> {
     ]
 }
 
+/// The events of one datagram: it leaves its sender and reaches its taker.
+fn recorded(at_ms: u64, (src, to, raw): Step) -> [Stamped<SignalingNetworkEvent>; 2] {
+    let raw = raw.into_bytes();
+    let packet = UdpPacket::unparsed(raw.clone(), src.parse().unwrap(), 0);
+    let wire = WireStamp::of_bytes(&raw);
+    let received = SignalingNetworkEvent::RecvItem {
+        bind_key: to.to_string(),
+        packet,
+        disposition: RecvDisposition::Delivered,
+        wire,
+    };
+    let sent = SignalingNetworkEvent::SendCalled { bind_key: src, to, msg: raw };
+    [sent, received].map(|event| Stamped { event, seq: at_ms, at_ms })
+}
+
 /// What the net finds on the messages `steps`, one per millisecond, under the
 /// draw `drawn`.
 fn judged(steps: Vec<Step>, drawn: Option<&Drawn>) -> Option<Unrelayed> {
-    let events: Vec<Stamped<SignalingNetworkEvent>> = (0..)
-        .zip(steps)
-        .map(|(at, (src, to, raw))| {
-            let msg = raw.into_bytes().into();
-            Stamped {
-                event: SignalingNetworkEvent::SendCalled { bind_key: src, to, msg },
-                seq: at,
-                at_ms: at,
-            }
-        })
-        .collect();
+    let events: Vec<Stamped<SignalingNetworkEvent>> =
+        (0..).zip(steps).flat_map(|(at, step)| recorded(at, step)).collect();
     refused(&events, B2BUA.parse().unwrap(), A.parse().unwrap(), drawn, &[])
 }
 
@@ -149,18 +156,94 @@ fn a_refused_invite_ends_its_early_dialog() {
     assert!(judged(early(false), None).is_some());
 }
 
-/// A re-INVITE over the other side's pending one is refused 491, or 500 with
-/// a Retry-After; a bare 500 is no such refusal.
+/// What the net finds on the caller's re-INVITE refused `status` with the rows
+/// `rows`, `before` having crossed the answered call first.
+fn change_refused(status: u16, rows: &str, before: Vec<Step>) -> Option<Unrelayed> {
+    let start = format!("SIP/2.0 {status} Reason");
+    let mut steps = with([request(A, B2BUA, ("a", "at"), "1 ACK")]);
+    steps.push(request(B2BUA, C, ("c", "ct"), "1 ACK"));
+    steps.extend(before);
+    steps.push(request(A, B2BUA, ("a", "at"), "2 INVITE"));
+    steps.push(sent(B2BUA, A, &start, ("a", "at"), "2 INVITE", rows));
+    judged(steps, None)
+}
+
+/// A re-INVITE is refused 491, or 500 with a Retry-After, over a session
+/// change still open: one with no final, or a 2xx not acknowledged yet.
 #[test]
-fn a_session_change_over_a_pending_one_may_be_refused() {
-    let refused = |status: u16, rows: &str| {
-        let start = format!("SIP/2.0 {status} Reason");
-        with([
-            request(A, B2BUA, ("a", "at"), "2 INVITE"),
-            sent(B2BUA, A, &start, ("a", "at"), "2 INVITE", rows),
-        ])
+fn a_session_change_over_an_open_one_may_be_refused() {
+    let unanswered = || vec![request(C, B2BUA, ("c", "ct"), "5 INVITE")];
+    let unacknowledged = || {
+        let answer = answer(B2BUA, C, 200, ("c", "ct"), "5 INVITE");
+        unanswered().into_iter().chain([answer]).collect::<Vec<_>>()
     };
-    assert_eq!(judged(refused(491, ""), None), None);
-    assert_eq!(judged(refused(500, "Retry-After: 3\r\n"), None), None);
-    assert!(judged(refused(500, ""), None).is_some());
+    assert_eq!(change_refused(491, "", unanswered()), None);
+    assert_eq!(change_refused(491, "", unacknowledged()), None);
+    assert_eq!(change_refused(500, "Retry-After: 3\r\n", unanswered()), None);
+    assert!(change_refused(500, "", unanswered()).is_some());
+}
+
+/// A copy of the refusal re-sent once the other change closed is the refusal
+/// already judged.
+#[test]
+fn a_repeated_refusal_is_judged_as_it_first_left() {
+    let refusal = || answer(B2BUA, A, 491, ("a", "at"), "2 INVITE");
+    let steps = with([
+        request(C, B2BUA, ("c", "ct"), "5 INVITE"),
+        request(A, B2BUA, ("a", "at"), "2 INVITE"),
+        refusal(),
+        answer(B2BUA, C, 491, ("c", "ct"), "5 INVITE"),
+        request(A, B2BUA, ("a", "at"), "1 ACK"),
+        request(B2BUA, C, ("c", "ct"), "1 ACK"),
+        refusal(),
+    ]);
+    assert_eq!(judged(steps, None), None);
+}
+
+/// With no other change open, a 491 or a 500 with a Retry-After is the
+/// B2BUA's own refusal.
+#[test]
+fn a_session_change_refused_over_none_is_charged() {
+    let closed = || {
+        vec![
+            request(C, B2BUA, ("c", "ct"), "5 INVITE"),
+            answer(B2BUA, C, 200, ("c", "ct"), "5 INVITE"),
+            request(C, B2BUA, ("c", "ct"), "5 ACK"),
+            request(C, B2BUA, ("c", "ct"), "6 UPDATE"),
+            answer(B2BUA, C, 200, ("c", "ct"), "6 UPDATE"),
+        ]
+    };
+    assert!(change_refused(491, "", vec![]).is_some());
+    assert!(change_refused(491, "", closed()).is_some());
+    assert!(change_refused(500, "Retry-After: 3\r\n", closed()).is_some());
+}
+
+/// A transferor's request draws a 481 once the B2BUA re-INVITEs another party
+/// for its accepted REFER, and not before, nor does the other party's.
+#[test]
+fn a_transferor_s_request_may_draw_a_481_while_the_others_are_joined() {
+    let on = ("c", "ct");
+    let transfer = |joined: bool, (party, leg): (&str, (&str, &str))| {
+        let mut steps =
+            with([request(C, B2BUA, on, "2 REFER"), answer(B2BUA, C, 202, on, "2 REFER")]);
+        steps.extend(joined.then(|| request(B2BUA, A, ("a", "at"), "7 INVITE")));
+        steps.push(request(party, B2BUA, leg, "3 INFO"));
+        steps.push(answer(B2BUA, party, 481, leg, "3 INFO"));
+        judged(steps, None)
+    };
+    assert_eq!(transfer(true, (C, on)), None);
+    assert!(transfer(false, (C, on)).is_some());
+    assert!(transfer(true, (A, ("a", "at"))).is_some());
+}
+
+/// A BYE of another leg that came before the request left does not excuse
+/// its 487.
+#[test]
+fn an_earlier_bye_of_another_leg_excuses_no_487() {
+    let steps = with([
+        request(C, B2BUA, ("c", "ct"), "9 BYE"),
+        request(A, B2BUA, ("a", "at"), "2 INFO"),
+        answer(B2BUA, A, 487, ("a", "at"), "2 INFO"),
+    ]);
+    assert!(judged(steps, None).is_some());
 }
