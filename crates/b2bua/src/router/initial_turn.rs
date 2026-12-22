@@ -91,8 +91,8 @@ pub(super) async fn arrived(
 /// (ADR-0070): behind its creation write, or at the fallback bound armed as
 /// its decision request leaves. The probe's
 /// 500, the identity guard's 500, the cancelled setup, the cordon's, the start
-/// bound's or the budget's 503, the refusal on sight, or the accept counts the INVITE's outcome once
-/// ([`crate::new_calls`]); a copy is answered 482 and refused as a copy, one
+/// bound's or the budget's 503, the refusal on sight, or the accept counts the
+/// INVITE's outcome once ([`crate::new_calls`]); a copy is answered 482 and refused as a copy, one
 /// retransmitting the INVITE of a call here having been left to that call
 /// before this turn (`super::unrestored`). `admitted` is the hold and the setup
 /// budget of a new call, `None` for a copy, whose budget only ends its wait

@@ -2,7 +2,7 @@
 //! composed, while its peer may still await it.
 
 use super::*;
-use crate::router::materialise::last_turn_seeds;
+use crate::router::materialise::unsent_seeds;
 use call::RelayOwner;
 
 const ENDED_AT: i64 = 1_000;
@@ -40,7 +40,7 @@ fn an_ended_call_leaves_its_primary_the_open_requests_it_sent_itself() {
     for (record, ordinal) in confirmed(&mut leg).requests.iter_mut().zip(["w0", "w1"]) {
         record.relayed_by = sent_by(ordinal);
     }
-    let seeds = last_turn_seeds(&ended(call_with(LegState::Confirmed, leg)), "w0", ENDED_AT);
+    let seeds = unsent_seeds(&ended(call_with(LegState::Confirmed, leg)), "w0", ENDED_AT);
     let branches: Vec<_> = seeds
         .iter()
         .map(|seed| match seed {
@@ -55,7 +55,7 @@ fn an_ended_call_leaves_its_primary_the_open_requests_it_sent_itself() {
 /// only on an INVITE the record holds a provisional for (RFC 3261 §9.1).
 #[test]
 fn an_ended_call_leaves_the_cancel_of_a_callee_who_rang_and_no_invite() {
-    let seeds = |call: &Call| last_turn_seeds(call, "w0", ENDED_AT);
+    let seeds = |call: &Call| unsent_seeds(call, "w0", ENDED_AT);
     let rang = seeds(&dialled_by("w0", Some(180), true));
     assert!(
         matches!(&rang[..], [TxnSeed::ClientInvite { provisional: true, cancel: Some(_), .. }]),
@@ -64,4 +64,20 @@ fn an_ended_call_leaves_the_cancel_of_a_callee_who_rang_and_no_invite() {
     assert!(seeds(&dialled_by("w0", None, true)).is_empty(), "no provisional on record");
     assert!(seeds(&dialled_by("w0", Some(180), false)).is_empty(), "it has no CANCEL");
     assert!(seeds(&dialled_by("w1", Some(180), true)).is_empty(), "the other owner's");
+}
+
+/// A re-INVITE records no provisional: the callee's ringing for the dialling
+/// INVITE of its leg is none of it, and its CANCEL stays unsent.
+#[test]
+fn an_ended_call_leaves_no_cancel_of_a_reinvite() {
+    let mut leg = b_leg(LegState::Confirmed, Some(b_handle(B_BRANCH, 1)));
+    let dialled = leg.outbound_invite_mut().expect("dialled");
+    (dialled.last_provisional, dialled.final_received) = (Some(180), Some(200));
+    let mut round = own_reinvite(2, b_handle(REINVITE_BRANCH, 2));
+    round.relayed_by = sent_by("w0");
+    round.cancel_relayed = true;
+    confirmed(&mut leg).sent_invite = Some(round);
+    let call = ended(call_with(LegState::Confirmed, leg));
+    assert_eq!(client_branches(&seeds_for(&call, ENDED_AT)), [REINVITE_BRANCH]);
+    assert!(client_branches(&unsent_seeds(&call, "w0", ENDED_AT)).is_empty());
 }

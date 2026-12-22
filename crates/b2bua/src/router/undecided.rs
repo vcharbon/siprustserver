@@ -89,7 +89,8 @@ pub(super) fn take_back(ctx: &RouterCtx, call: &mut Call, now_ms: i64) -> bool {
     if !undialled || waited < bound {
         return false;
     }
-    let gone: Vec<String> = call.b_legs.drain(..).map(|leg| leg.leg_id).collect();
+    let legs = std::mem::take(&mut call.b_legs);
+    let gone: Vec<String> = legs.into_iter().map(|leg| leg.leg_id).collect();
     call.timers.retain(|t| !t.leg_id().is_some_and(|leg| gone.iter().any(|g| g == leg)));
     call.attempts.clear();
     call.active_peer = None;

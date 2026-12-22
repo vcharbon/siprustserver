@@ -406,7 +406,8 @@ async fn release_no_call(ctx: &Arc<RouterCtx>, call_ref: &str, guard: CallGuard)
 /// request that races the bulk sweep on a rebooted primary, written as every
 /// reclaim is (ADR-0047 D7). `None` = a genuine orphan, or a deferred
 /// terminal this call just discharged through the reclaim funnel (CDR written,
-/// delete propagated); the request then draws the orphan 481 (ADR-0020 X3).
+/// delete propagated); the request then draws the orphan 481 (ADR-0020 X3),
+/// or is left unanswered while this node, its primary, is not ready.
 async fn resident_or_materialised(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,

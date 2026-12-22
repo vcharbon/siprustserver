@@ -287,8 +287,8 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   transaction, within Timer H of the call's end, which repeats it until her
   ACK (RFC 3261 §17.2.1). A primary that takes back its own ended call sends
   again the rest of what it composed too: its finals to non-INVITE requests,
-  its own open requests, the BYE above all, and the CANCEL of a dialled
-  INVITE. While its outbox drains, the call stays resident
+  its own open requests, the BYE above all, and, with no INVITE ahead of it,
+  the CANCEL of an INVITE the record holds a provisional for (§9.1). While its outbox drains, the call stays resident
   and takes no turn, and neither the reaper nor the departure sweep acts on it; it is
   released once the outbox is empty. A takeover copy's terminal turn waits
   for its reverse-flushed write the same way. A stand-down, a self-release
@@ -386,8 +386,8 @@ so such a drain returns by its grace plus twice its flush bound. A party's
 later request for an ended call reaches a worker that holds no copy, which
 answers `481`, or, when neither owner the cookie names is alive, is dropped
 by the proxy (§8). A returned primary that has not yet read ready leaves such
-a request unanswered instead, its server transaction relinquished, and an
-INVITE's final too, so the sender's next copy finds the call its reclaim
+a request unanswered instead, a CANCEL included, its server transaction
+relinquished, and an INVITE's final too, so the sender's next copy finds the call its reclaim
 brings (`liveness_on_the_probe.rs`, the in-place restart cell;
 `final_answered_in_the_bootstrap_gap.rs`). A
 kill is not transparent: under `applied` the backup holds every write whose
@@ -690,7 +690,9 @@ holds its calls all the same. The evidence rule stays as it is, every method ali
 slice through informers of their own, so the two can see the endpoint ready a
 few milliseconds apart; a message reaching a parked call arms it first,
 save a retransmission of its caller's initial INVITE, which is left unanswered
-to the transaction the arming rebuilds (RFC 3261 §17.2.3). A parked call that
+to the transaction the arming rebuilds (RFC 3261 §17.2.3). Such a caller heard
+no 100: a routed call armed past her start bound (ADR-0070), no response of a
+callee on record, dials no one and refuses her the bare 503. A parked call that
 its backup ended draws the owed final of §3.
 
 A call answered at the returned worker while a proxy still reads it `Unknown`

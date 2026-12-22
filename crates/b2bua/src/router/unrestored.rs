@@ -96,13 +96,13 @@ pub(super) enum Judged {
 
 /// Judge `req`, an initial INVITE arrived on the home at place `home` as
 /// `event`: a copy of `call_ref`'s, or one admitted before that call was
-/// restored here. `unrestored`: that call awaited its restore as
-/// the copy arrived, so once gone it never answered its caller; the 503's
-/// identifiers are drawn from `turn`. A retransmission of the INVITE of a call
-/// resident here (RFC 3261 §17.2.3) is no merged request (§8.2.2.2): the
-/// transaction of a parked call is its arming's to rebuild, the copy's own
-/// relinquished, and that of any other call answers the copy. Boxed: a copy
-/// is rare, and the turn body that runs every event stays small.
+/// restored here. `unrestored`: that call awaited its restore as the copy
+/// arrived, so once gone it never answered its caller; the 503's identifiers
+/// are drawn from `turn`. A retransmission of the INVITE of a call resident
+/// here (RFC 3261 §17.2.3) is no merged request (§8.2.2.2): the transaction of
+/// a parked call is its arming's to rebuild, the copy's own relinquished and
+/// its caller's repeating noted, and that of any other call answers the copy.
+/// Boxed: a copy is rare, and the turn body that runs every event stays small.
 pub(super) fn judge<'a>(
     ctx: &'a Arc<RouterCtx>,
     call_ref: &'a str,

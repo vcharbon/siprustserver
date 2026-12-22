@@ -362,8 +362,8 @@ async fn reclaim_discharges_a_terminal_body_instead_of_serving_it() {
 
 /// A reclaimed ending body still owing answers — a request a service held on
 /// the caller's dialog, a request relayed toward her — is discharged with
-/// nothing on the wire: it sends only what the call's last turn composed
-/// (ADR-0022 X5), and no turn composed an answer to either.
+/// nothing on the wire: it sends only what this worker composed and may not have
+/// sent (ADR-0022 X5), and no turn composed an answer to either.
 #[tokio::test(start_paused = true)]
 async fn a_reclaimed_ending_body_owing_answers_is_discharged_off_the_wire() {
     let net = SimulatedSignalingNetwork::new(1);

@@ -118,5 +118,5 @@ path. Once sip-txn sent 100 Trying, the caller gets a final: accept and forward,
 both mechanisms: `DeadlineDecisionEngine` bounds `new_call` and `call_failure`, and
 `invariants::enforce` synthesizes the 503 for an a-leg terminated unanswered. Only a
 live-serving funnel answers an unanswered caller (`UnansweredCaller::Answer`); the HA discharge
-helpers pass `Leave` and never touch the wire. The LB proxy is transaction-less by design: no
+helpers pass `Leave` and compose nothing. The LB proxy is transaction-less by design: no
 100, no Timer C.

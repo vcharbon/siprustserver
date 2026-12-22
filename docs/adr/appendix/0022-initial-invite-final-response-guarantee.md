@@ -210,7 +210,8 @@ is waiting on *us*), and must **not** fire when a node discharges an
   live server transaction for that a-leg**, and under ADR-0014 reactive-only
   takeover, reclaim-discharge is **causal, never time-based, and composes nothing for
   the SIP wire** — it settles obligations (CDR, limiter) and propagates the delete;
-  only what the call's last turn composed is sent, ahead of it (ADR-0055 §3). Synthesizing a 503 here would put a spurious final onto a wire
+  only what the worker composed and may not have sent leaves, ahead of it
+  (ADR-0055 §3). Synthesizing a 503 here would put a spurious final onto a wire
   the reclaiming node does not own, toward a caller who is either long gone or
   already answered — re-introducing exactly the double-serve class ADR-0014
   structurally removed. So the off-wire endings pass `UnansweredCaller::Leave`.

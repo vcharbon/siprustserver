@@ -66,7 +66,6 @@
 //! mark and no watch. A call never imported into `pri:{self}` (its only copy is
 //! the peer's `bak:{self}`) is a genuine miss here.
 
-mod last_turn;
 mod met_seeds;
 mod named_requests;
 mod owed_acks;
@@ -75,7 +74,7 @@ mod rejected_dialled;
 mod seed_images;
 mod seeds;
 mod trigger;
-pub(in crate::router) use last_turn::last_turn_seeds;
+mod unsent;
 pub(in crate::router) use met_seeds::{answered_invite_seeds, dialled_invite_seeds};
 pub(in crate::router) use named_requests::names_request_in_flight;
 pub(in crate::router) use rejected_dialled::rejected_dialled_seeds;
@@ -85,6 +84,7 @@ pub(in crate::router) use seeds::{
     rejected_seed, relayed_server_key,
 };
 pub(in crate::router) use trigger::Trigger;
+pub(in crate::router) use unsent::unsent_seeds;
 #[cfg(test)]
 mod tests;
 

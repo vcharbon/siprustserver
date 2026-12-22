@@ -24,7 +24,7 @@ use super::seeds::{answered_seeds, seeds_for};
 /// A request the other owner sent is that worker's to finish: its answer
 /// returns there (ADR-0055 §8). A request received and not answered has none
 /// here: no one is left to answer it.
-pub(in crate::router) fn last_turn_seeds(call: &Call, ordinal: &str, now_ms: i64) -> Vec<TxnSeed> {
+pub(in crate::router) fn unsent_seeds(call: &Call, ordinal: &str, now_ms: i64) -> Vec<TxnSeed> {
     let legs = std::iter::once(&call.a_leg).chain(&call.b_legs);
     let branches: Vec<&str> = legs
         .filter_map(|leg| leg.invite.as_ref())
@@ -36,10 +36,14 @@ pub(in crate::router) fn last_turn_seeds(call: &Call, ordinal: &str, now_ms: i64
     let sent_here =
         |request: &SipRequest| request.top_via().branch().is_some_and(|b| branches.contains(&b));
     let rang = |invite: &SipRequest| {
-        let dialled = call.b_legs.iter().filter(|leg| leg.call_id == invite.call_id().as_str());
-        dialled
-            .filter_map(|leg| leg.outbound_invite())
-            .any(|dialled| dialled.last_provisional.is_some())
+        call.b_legs.iter().any(|leg| {
+            leg.outbound_invite().is_some_and(|dialled| dialled.last_provisional.is_some())
+                && leg
+                    .invite
+                    .as_ref()
+                    .and_then(|record| record.sent.as_ref())
+                    .is_some_and(|sent| invite.top_via().branch() == Some(sent.branch.as_str()))
+        })
     };
     let mut seeds = seeds_for(call, now_ms);
     seeds.retain_mut(|seed| match seed {
