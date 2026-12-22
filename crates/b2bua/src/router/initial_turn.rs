@@ -49,8 +49,9 @@ pub(super) enum Turn {
 
 /// The turn of the initial INVITE `event` carries: a copy (`admitted` is
 /// `None`), `unrestored` when its call awaited its restore as it arrived, is
-/// judged first ([`judge`]); any other INVITE, and a merged one, runs
-/// [`initial_invite_turn`].
+/// judged first ([`judge`]), as is an INVITE admitted before the call now
+/// resident on its identity was restored; any other INVITE, and a merged one,
+/// runs [`initial_invite_turn`].
 pub(super) async fn arrived(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -62,7 +63,7 @@ pub(super) async fn arrived(
 ) -> Turn {
     let CallEvent::Sip { message, src, datagram, home } = event else { return Turn::Consumed };
     let SipMessage::Request(req) = message.as_ref() else { return Turn::Consumed };
-    if admitted.is_none() {
+    if admitted.is_none() || ctx.state.contains(call_ref) {
         match judge(ctx, call_ref, (req, *home), unrestored, event, turn).await {
             Judged::Left => return Turn::Consumed,
             Judged::Gone => return Turn::Shed,

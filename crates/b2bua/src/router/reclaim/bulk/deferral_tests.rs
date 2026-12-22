@@ -201,8 +201,11 @@ async fn a_request_naming_no_call_ref_ahead_of_its_calls_record_is_left_for_the_
     let net = SimulatedSignalingNetwork::new(1);
     let n = node_on(&net, "w0", |_| {}, Vec::new()).await;
     let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.unwrap();
-    n.membership.set_conditions("w0", false, false);
+    // A peer that never answers holds the node's bootstrap open.
+    n.membership.add(topology::Peer::new("w1", "w1"));
     tokio::time::sleep(Duration::from_millis(100)).await;
+    let state = n.core.router_ctx().readiness.state();
+    assert_eq!(state, crate::repl::ReadinessState::NotReady);
     let call = answered("w0", "w1", "ahead-of-its-record");
     caller.send_to(&caller_bye(&call), SocketAddr::from(NODE_SIP_ADDR)).await.unwrap();
     let lines = heard(caller.as_ref(), Duration::from_millis(100)).await;
@@ -210,8 +213,7 @@ async fn a_request_naming_no_call_ref_ahead_of_its_calls_record_is_left_for_the_
 
     put_body(&n.store, PRI, "w0", &call).await;
     send(&n, ReplCommand::ReclaimAll);
-    n.membership.set_conditions("w0", true, false);
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    sip_clock::testkit::settle().await;
     assert!(armed(&n, &call.call_ref), "restored");
     hang_up(&n, caller.as_ref(), &call).await;
     nothing_left(&n);

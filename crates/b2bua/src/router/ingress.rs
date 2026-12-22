@@ -157,7 +157,11 @@ pub(super) async fn on_event(
     let call_ref = match res.call_ref.clone() {
         Some(r) => r,
         None => {
-            super::unroutable::on_unroutable(ctx, &event, lookup).await;
+            let unrestored = lookup == Lookup::Answered
+                && super::unrestored::left_naming_no_call_ref(ctx, &event).await;
+            if !unrestored {
+                super::unroutable::on_unroutable(ctx, &event, lookup).await;
+            }
             return;
         }
     };

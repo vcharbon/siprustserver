@@ -4,7 +4,7 @@
 
 use call::{Call, Direction, IndexHit, IndexLookup, KeyKind};
 use sip_message::header::{ParamValue, Via};
-use sip_message::{Method, SipMessage};
+use sip_message::{Method, SipMessage, SipRequest};
 
 use super::deferred_parks::DeferredParks;
 use super::materialise::{names_server_branch, names_unanswered_caller_invite};
@@ -240,11 +240,9 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
 }
 
 /// Recover the takeover call of an in-dialog SIP request from the replica
-/// store's SIP index (the acting-backup production path). In-dialog requests
-/// (those carrying a To-tag) and a CANCEL — which names its INVITE's Call-ID
-/// and From-tag (RFC 3261 §9.1), the same key, for a ringing call a peer
-/// admitted — are candidates; an initial request, a response, or a non-SIP
-/// event is never a dialog takeover. `Ok(None)` when not applicable or no
+/// store's SIP index (the acting-backup production path). The requests that
+/// name a dialog ([`names_a_dialog`]) are candidates; an initial request, a
+/// response, or a non-SIP event is never a dialog takeover. `Ok(None)` when not applicable or no
 /// replica matches — the caller then treats the event as unroutable; `Err`
 /// when the replica read failed.
 pub(super) async fn replica_takeover(
@@ -253,10 +251,17 @@ pub(super) async fn replica_takeover(
 ) -> Result<Option<IndexHit>, StoreError> {
     let CallEvent::Sip { message, .. } = event else { return Ok(None) };
     let SipMessage::Request(req) = message.as_ref() else { return Ok(None) };
-    if req.to().tag().is_none() && req.method() != Method::Cancel {
+    if !names_a_dialog(req) {
         return Ok(None);
     }
     ctx.state.resolve_from_replica_index(request_lookup(req)).await
+}
+
+/// Whether `req` names a dialog of a call: it carries a To-tag, or it is a
+/// CANCEL, which names its INVITE's Call-ID and From-tag (RFC 3261 §9.1), the
+/// same key, for a ringing call.
+pub(super) fn names_a_dialog(req: &SipRequest) -> bool {
+    req.to().tag().is_some() || req.method() == Method::Cancel
 }
 
 /// The `callRef` of this node's own call an initial INVITE names, as a copy
