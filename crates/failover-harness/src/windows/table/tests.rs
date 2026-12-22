@@ -13,7 +13,6 @@ const UNWITNESSED: &[&str] = &[
     "W-split-early-bye",
     "W-stale-resend-cseq",
     "W-stale-resend-cseq-reuse",
-    "W-stale-resend-reinvite",
     "W-stall-cancel-reason",
 ];
 

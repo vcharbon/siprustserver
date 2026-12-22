@@ -971,8 +971,7 @@ the re-anchor deadband of each other.
     the node answering a response no node holds (§4) re-uses a CSeq the same
     way. A kill at an applied sub-point is inside the window only when the
     primary already wrote a later turn;
-  - `W-stale-resend-cseq`, `W-stale-resend-cseq-reuse` and
-    `W-stale-resend-reinvite`, a
+  - `W-stale-resend-cseq` and `W-stale-resend-cseq-reuse`, a
     kill of the primary or a stall past the cap then a kill, where the copy's
     record is behind the wire, under `off`, or past the cap (user ruling),
     in a run where a node sent a request again (a turn mark says so): the
@@ -980,8 +979,11 @@ the re-anchor deadband of each other.
     decision 5) though the dead primary had already acted on that answer, and
     acts on its own: a request at a CSeq below one the dead
     primary sent on the dialog, or at ones it already sent;
-    a re-INVITE while one the dead primary sent on the dialog awaits its ACK
-    (a second transfer over the first);
+  - `W-stale-resend-reinvite`, the same incidents and record: the copy's
+    re-INVITE while one the dead primary sent on the dialog awaits its ACK (a
+    second transfer over the first), whatever the copy acted on, an answer it
+    asked again or a party's repeated 2xx. Every pending INVITE left another
+    node than the re-INVITE did: two of one node keep the finding;
   - `W-stale-notify-after-terminated`, a kill of the primary or a stall past
     the cap then a kill, where the copy's record is behind the wire, under
     `off`, or past the cap: the copy runs again the transfer the dead primary

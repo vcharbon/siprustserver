@@ -9,6 +9,7 @@ use super::copies::{
     RULE_TAKEN_FINAL, RULE_UNACKED_NON_2XX,
 };
 use super::stale_notify::{on_a_subscription_another_node_ended, RULE_AFTER_TERMINATED};
+use super::stale_reinvite::{over_another_nodes_pending_one, RULE_REINVITE_IN_PROGRESS};
 use super::stall_cseq::reuses_a_stall_cseq;
 use super::stall_repeat::{reason_only_cancel_repeat, RULE_RUNG_BYTE_IDENTICAL};
 use super::unseen_rseq::{from_another_node, RULES as RSEQ_RULES};
@@ -25,15 +26,12 @@ use b2bua::repl::SyncLevel;
 mod sets;
 use sets::{NO_SPLIT, PRIMARY_KILLS, SPLITS, STALE_COPY, STALE_OR_TWO_COPIES, TWO_COPIES};
 /// The rows that accept only what follows a request a node sent again.
-pub(super) const RESEND_ROWS: &[&str] =
-    &["W-stale-resend-cseq", "W-stale-resend-cseq-reuse", "W-stale-resend-reinvite"];
+pub(super) const RESEND_ROWS: &[&str] = &["W-stale-resend-cseq", "W-stale-resend-cseq-reuse"];
 /// The rows that accept only what follows a routing decision a node asked
 /// again.
 pub(super) const REASK_ROWS: &[&str] = &["W-off-stale-reask"];
 /// The rows that accept only a dialog two workers each ended with a BYE.
 pub(super) const TWO_SERVER_ROWS: &[&str] = &["W-off-reboot-two-servers"];
-/// The re-INVITE rule of RFC 3261 §14.1: no re-INVITE while one is in progress.
-const RULE_REINVITE_IN_PROGRESS: &str = "no-re-invite-while-invite-in-progress";
 /// The in-dialog requests a party sends that may cross a BYE: never a BYE,
 /// nor a NOTIFY, whose terminating one the clean end's rows cover.
 const CROSSING_REQUESTS: &[&str] = &["INFO", "INVITE", "UPDATE", "REFER"];
@@ -390,10 +388,10 @@ pub static TABLE: &[Row] = &[
         kind: Kind::Rfc {
             rules: &[RULE_REINVITE_IN_PROGRESS],
             once_per_dialog: false,
-            admits: None,
+            admits: Some(|i, capture, _| over_another_nodes_pending_one(i, capture)),
         },
         closes_when_over: false,
-        witness: None,
+        witness: witness("refer", SyncLevel::Off, PrimaryKilledUnannounced, 10, TurnPoint::Left),
     },
     Row {
         id: "W-stale-notify-after-terminated",
