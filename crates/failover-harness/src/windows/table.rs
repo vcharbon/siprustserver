@@ -8,6 +8,7 @@ use super::copies::{
     provisional_after_a_final, second_bye_at_one_cseq, RULE_EARLY_BYE, RULE_NO_200_AFTER_CANCEL,
     RULE_TAKEN_FINAL, RULE_UNACKED_NON_2XX,
 };
+use super::possibly_confirmed::of_a_dialog_another_node_served;
 use super::stale_notify::{on_a_subscription_another_node_ended, RULE_AFTER_TERMINATED};
 use super::stale_reinvite::{over_another_nodes_pending_one, RULE_REINVITE_IN_PROGRESS};
 use super::stall_cseq::reuses_a_stall_cseq;
@@ -347,15 +348,28 @@ pub static TABLE: &[Row] = &[
         opens: Opens::any(STALE_COPY),
         covers: "a copy whose record is behind the wire asks again the routing decision the \
                  dead primary had acted on and dials the callee a second time: that leg's 2xx \
-                 crossing its CANCEL, and the BYE the copy's evidence rule sends on a caller \
-                 dialog it holds possibly confirmed",
+                 crossing its CANCEL",
         kind: Kind::Rfc {
-            rules: &[RULE_EARLY_BYE, RULE_NO_200_AFTER_CANCEL],
+            rules: &[RULE_NO_200_AFTER_CANCEL],
             once_per_dialog: false,
             admits: None,
         },
         closes_when_over: false,
         witness: witness("prack", SyncLevel::Off, StalledKilled, 1, TurnPoint::Left),
+    },
+    Row {
+        id: "W-off-possibly-confirmed-bye",
+        tier: Tier::Off,
+        opens: Opens::any(STALE_COPY),
+        covers: "the BYE a copy sends at 64·T1 on the dialog of a caller it refused on evidence \
+                 of a leg it never dialled, which the dead primary may have answered",
+        kind: Kind::Rfc {
+            rules: &[RULE_EARLY_BYE],
+            once_per_dialog: false,
+            admits: Some(|i, capture, _| of_a_dialog_another_node_served(i, capture)),
+        },
+        closes_when_over: false,
+        witness: witness("media-leg", SyncLevel::Off, PrimaryKilledUnannounced, 4, TurnPoint::Left),
     },
     Row {
         id: "W-stale-resend-cseq",

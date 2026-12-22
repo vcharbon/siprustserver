@@ -13,6 +13,7 @@
 
 pub(crate) mod copies;
 pub mod outcome;
+mod possibly_confirmed;
 mod stale_notify;
 mod stale_reinvite;
 pub(crate) mod stall_cseq;

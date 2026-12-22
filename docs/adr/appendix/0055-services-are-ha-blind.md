@@ -995,9 +995,13 @@ the re-anchor deadband of each other.
     turn mark says so): the copy's
     record lacks the routing decision the dead primary had acted on, so it
     asks the decision again (ADR-0047 D4) and dials the callee a second time;
-    that second leg's 2xx crossing the CANCEL the copy sends it, and the BYE
-    the copy's evidence rule sends on a caller dialog it holds possibly
-    confirmed;
+    that second leg's 2xx crossing the CANCEL the copy sends it;
+  - `W-off-possibly-confirmed-bye`, off only, the same incidents: a 2xx of a
+    leg the copy never dialled has it refuse the caller (§4), hold her dialog
+    possibly confirmed, since the dead primary may have answered her, and BYE
+    it at 64·T1, asking no decision again. The BYE's writer itself refused
+    the INVITE another node had served before it: any other BYE of an early
+    dialog keeps the finding;
   - `W-stale-after-final`, a kill of the primary, a stall past the cap then
     a kill, and a split, healed or not, in the Degraded tier: a copy's
     provisional or non-2xx after the final the other owner sent the caller,
