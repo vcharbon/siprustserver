@@ -49,6 +49,7 @@ mod cancel_reinvite_offering_100rel;
 mod cancel_while_waiting_for_a_permit;
 mod cancelled_fork_bye;
 mod capacity_admission;
+mod capped_teardown_is_the_stacks_own;
 mod cdr_sink_stalled;
 mod cdr_write_before_remove;
 mod charging_in_dialog_invites;
