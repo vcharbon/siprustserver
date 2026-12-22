@@ -64,13 +64,15 @@ impl Default for CaptureLimits {
 /// folds included. Name matching is casing- and compact-form-insensitive.
 ///
 /// The capture holds `limits`. What does not fit is cut and marked: a value
-/// keeps its start, whole elements only ([`start_of`]), and a name's lines
-/// past its part are left out, its last line kept being marked. Every name's
-/// first line is charged ahead, so a name the message carries always shows.
-/// The names in `served_first` then take what their lines ask for, up to one
-/// value's bound or what the others leave, whichever is more; the others share
-/// the rest equally, what one does not ask for going to those that do. So no
-/// name's lines take another's part.
+/// keeps its start, the elements a `;` or a `,` ends whole (a value of one
+/// element its first bytes), and a name's lines past its part are left out,
+/// its last line kept being marked. Every name's first line is charged ahead,
+/// so a name the message carries always shows. The names in `served_first`
+/// then take what their lines ask for, up to one value's bound or what the
+/// others leave, whichever is more, and each shares its part equally between
+/// its lines, so that a long line leaves a short one whole; the others share
+/// the rest equally, what one does not ask for going to those that do, and
+/// each spends its part line by line. So no name's lines take another's part.
 pub fn captured_headers(
     headers: &[SipHeader],
     names: &[HeaderName],
@@ -91,11 +93,36 @@ pub fn captured_headers(
     let part_first = equal_part(of(true).collect(), room_first);
     let part = equal_part(of(false).collect(), room.saturating_sub(taken_first));
     let mut out = Vec::new();
-    for (name, (first, _)) in names.iter().zip(&asks) {
+    for (name, (first, asked)) in names.iter().zip(&asks) {
         let part = if *first { part_first } else { part };
-        keep_lines(&mut out, headers, name, part, limits.value_bytes);
+        let value_bytes = if *first && *asked > part {
+            line_part(headers, name, part, limits.value_bytes)
+        } else {
+            limits.value_bytes
+        };
+        keep_lines(&mut out, headers, name, part, value_bytes);
     }
     out
+}
+
+/// The most bytes each value of `name` keeps, when its lines ask for more than
+/// `part`: an equal part of what the charges of the lines leave, what a
+/// shorter value does not ask for going to the longer ones. The later lines
+/// counted are those whose charges fit in half of `part`, so a flood of lines
+/// leaves each one kept a readable start.
+fn line_part(headers: &[SipHeader], name: &HeaderName, part: usize, value_bytes: usize) -> usize {
+    let mut asks = values_of(headers, name).map(|value| value.len().min(value_bytes));
+    let mut counted: Vec<usize> = asks.next().into_iter().collect();
+    let (mut charged, charge) = (0_usize, CaptureLimits::line_cost(name));
+    for ask in asks {
+        let with_line = charged.saturating_add(charge);
+        if with_line > part.saturating_div(2) {
+            break;
+        }
+        charged = with_line;
+        counted.push(ask);
+    }
+    equal_part(counted, part.saturating_sub(charged)).min(value_bytes)
 }
 
 /// The header lines of `name`, their values as written.
@@ -176,25 +203,49 @@ fn start_of(value: &str, max: usize) -> &str {
 }
 
 /// The places of the `;` and `,` of `value` outside its quoted strings and
-/// angle brackets.
+/// angle brackets. A quote or a `<` that never closes is a character like any
+/// other. The walk is linear in `value`: once one is found unclosed, none
+/// after it closes, so the search for an end is not run again.
 fn separators(value: &str) -> impl Iterator<Item = usize> + '_ {
-    let (mut quoted, mut escaped, mut bracketed) = (false, false, false);
+    let (mut quotes_close, mut brackets_close) = (true, true);
+    let mut resume_at = 0;
     value.bytes().enumerate().filter_map(move |(at, byte)| {
-        if quoted {
-            let closes = byte == b'"' && !escaped;
-            escaped = byte == b'\\' && !escaped;
-            quoted = !closes;
+        if at < resume_at {
             return None;
         }
-        match byte {
-            b'"' => quoted = true,
-            b'<' => bracketed = true,
-            b'>' => bracketed = false,
-            b';' | b',' if !bracketed => return Some(at),
-            _ => {}
+        let inside = at.saturating_add(1);
+        let end = match byte {
+            b';' | b',' => return Some(at),
+            b'"' if quotes_close => {
+                let end = quoted_string_end(value, inside);
+                quotes_close = end.is_some();
+                end
+            }
+            b'<' if brackets_close => {
+                let end = value.bytes().enumerate().skip(inside).find(|(_, b)| *b == b'>');
+                brackets_close = end.is_some();
+                end.map(|(at, _)| at)
+            }
+            _ => None,
+        };
+        if let Some(end) = end {
+            resume_at = end.saturating_add(1);
         }
         None
     })
+}
+
+/// The place of the quote that closes the quoted string whose text starts at
+/// `from` (RFC 3261 §25.1: a backslash escapes the character after it).
+fn quoted_string_end(value: &str, from: usize) -> Option<usize> {
+    let mut escaped = false;
+    let mut text = value.bytes().enumerate().skip(from);
+    let closing = text.find(|(_, byte)| {
+        let closes = *byte == b'"' && !escaped;
+        escaped = *byte == b'\\' && !escaped;
+        closes
+    });
+    closing.map(|(at, _)| at)
 }
 
 #[cfg(test)]
