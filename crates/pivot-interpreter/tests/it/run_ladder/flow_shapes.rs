@@ -124,7 +124,8 @@ async fn a_later_send_names_the_branch_its_alt_committed_to() {
     assert_bundle_is_complete(&outcome, &dir);
     let legs = outcome.recording.legs();
     let sent = legs["A"].iter().find(|m| m.step.as_deref() == Some("s8")).expect("the BYE sent");
-    assert!(sent.text().contains("X-Ran: answered\r\n"), "{}", sent.text());
+    let wire = String::from_utf8_lossy(sent.wire());
+    assert!(wire.contains("X-Ran: answered\r\n"), "{wire}");
     scene.finish().await;
 }
 
