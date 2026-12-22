@@ -36,8 +36,8 @@ const BOTH_WAYS: (Option<ClipName>, Option<ClipName>) =
     (Some(ClipName::Bob), Some(ClipName::Alice));
 
 /// A decision routing to bob at `bob_port` that declares `Supported: 100rel`
-/// toward the dialled face: every request the stack sends bob offers the
-/// extension, whatever alice's offered.
+/// toward the dialled face: every INVITE that makes an offer the stack sends
+/// bob offers the extension, whatever alice's offered.
 fn offering_100rel_toward_bob(bob_port: u16) -> Arc<ScriptedDecisionEngine> {
     let decision = ScriptedDecisionEngine::builder().fallback(move |_| {
         let mut route = route_to("127.0.0.1", bob_port);

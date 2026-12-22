@@ -44,8 +44,8 @@ fn has_rseq(resp: &SipResponse) -> bool {
 }
 
 /// A decision that DECLARES `Supported: 100rel` toward the originated face:
-/// every request this stack mints or relays toward bob offers the extension,
-/// whatever alice's own request offered.
+/// every INVITE that makes an offer this stack mints or relays toward bob
+/// offers the extension, whatever alice's own offered.
 fn decision_offering_100rel_toward_bob(port: u16) -> Arc<ScriptedDecisionEngine> {
     Arc::new(
         ScriptedDecisionEngine::builder()
