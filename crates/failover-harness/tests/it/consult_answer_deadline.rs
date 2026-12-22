@@ -64,6 +64,10 @@ const CONSULT_BUDGET: Duration = Duration::from_secs(2);
 const DEFAULT_CONSULT_BUDGET: Duration = Duration::from_secs(5);
 /// The limiter client's admit budget.
 const ADMIT_BUDGET: Duration = Duration::from_millis(500);
+/// The answer deadline of a failure consult whose call has spent nothing: the
+/// 2 s of [`CONSULT_BUDGET`], six 200 ms floors each with an admit of up to
+/// 600 ms, 2 s of margin.
+const FAILURE_ANSWERED_BY: Duration = Duration::from_millis(8_800);
 /// A maximum duration subscribed to its release event, short enough to fire
 /// in the release cells.
 const SHORT_DURATION_SEC: i64 = 10;
@@ -365,8 +369,7 @@ async fn failure_cell(name: &str, recovery: Recovery) {
     let asked_at = consults_sent(&mut c, 1).await;
     let call_ref = served_call(&mut c, &primary);
     crash(&mut c, &primary).await;
-    // 2 s of consults, six 200 ms floors with their 600 ms admits, 2 s of margin.
-    let lost_deadline = window(asked_at, Duration::from_millis(8_800));
+    let lost_deadline = window(asked_at, FAILURE_ANSWERED_BY);
     match recovery {
         Recovery::Reclaim => reboot_and_reclaim(&mut c, &primary).await,
         Recovery::Takeover => {
