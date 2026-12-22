@@ -1,0 +1,152 @@
+//! **What a call's last turn composed leaves from its restarted primary.** A
+//! turn's write reaches the backup before its messages leave (ADR-0055 §3).
+//! The turn that ends the call is applied at the backup, and the primary dies
+//! before the backup's report of it: the answer of the request that ended the
+//! call, and the request that ends the other leg, never left. The primary
+//! restarts in place ahead of any dead verdict and takes back the ending body.
+//! It sends both as the record holds them and ends the call: the sender's
+//! copy draws the final it is owed (RFC 3261 §17.2.2), and the other party
+//! learns the call is over (§15).
+//!
+//! ```text
+//!   P takes the BYE (or the CANCEL), writes the ending call · S applies it
+//!   P dies with its 200 and its BYE (or its CANCEL) held, restarts in place
+//!   P restores the ending call: 200 to the sender, BYE (CANCEL) to the other
+//!   one CDR, nothing left on either worker
+//! ```
+//!
+//! The timing axes: each replication frame takes 20 ms each way; the kill
+//! lands at the instant the backup applied the ending turn's write, its report
+//! not yet sent; the backup takes nothing over, no verdict on the primary
+//! being taken; the primary's own endpoint reads ready throughout, so nothing
+//! waits for its gate.
+//!
+//! Beyond the failover sweep: its rebooted primary returns behind the
+//! backup's takeover, never ahead of it.
+
+use std::time::Duration;
+
+use call::Call;
+use failover_harness::HeldTurn;
+use scenario_harness::Dialog;
+use sip_message::Method;
+
+use crate::away_backup_support::{resend_while_unanswered, ANSWER};
+use crate::inflight_resend::last_request_sent;
+use crate::restart_ahead_support::{Scene, BACKUP, PRIMARY};
+
+/// The delay of each replication stream between the two workers, each way.
+const ONE_WAY_MS: u64 = 20;
+/// The restarted primary's whole bootstrap over that link, with room.
+const RESTORED_WITHIN: Duration = Duration::from_secs(5);
+/// RFC 3261 T1, Timer E's first interval (§17.1.2.2).
+const T1: Duration = Duration::from_millis(500);
+
+/// The parties' dialogs of a call answered on the primary, over the slow link.
+async fn established(s: &mut Scene) -> (Dialog, Dialog, String) {
+    let (mut call, mut uas, call_ref) = s.ringing().await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let bobs = uas.dialog();
+    let alices = call.ack().await;
+    s.bob.receive("ACK").await;
+    slow_link(s).await;
+    (alices, bobs, call_ref)
+}
+
+async fn slow_link(s: &mut Scene) {
+    s.fh.delay(PRIMARY, BACKUP, ONE_WAY_MS);
+    s.fh.delay(BACKUP, PRIMARY, ONE_WAY_MS);
+    s.fh.advance(T1).await;
+}
+
+/// The primary dies where the backup applied the ending turn's write, `held`
+/// there, and restarts: nothing of that turn has left it.
+async fn dies_before_the_report(s: &mut Scene, held: HeldTurn, since: usize) {
+    assert_eq!(held.node, BACKUP, "the write is applied at the backup");
+    let (alice, bob) = (s.alice.addr(), s.bob.addr());
+    let left = [s.reached(alice, since), s.reached(bob, since)].concat();
+    assert!(left.is_empty(), "the ending turn sent nothing before its report: {left:?}");
+    s.restart_the_primary().await;
+    held.release();
+    s.primary_ready_within(RESTORED_WITHIN).await;
+}
+
+/// Whether `call`'s record holds, as they left it or were to leave it, the
+/// final of the BYE it took and the BYE it sends its other leg.
+fn holds_both_sides_of_the_hangup(call: &Call) -> bool {
+    let answered =
+        call.answered.iter().any(|a| a.method == "BYE" && !a.response.wire().0.is_empty());
+    let sent = call::helpers::every_record(call)
+        .any(|(_, _, r)| r.method == "BYE" && r.sent.as_ref().is_some_and(|s| !s.image.is_empty()));
+    answered && sent
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_callers_bye_applied_before_the_restart_is_answered_and_ends_the_callee() {
+    let name = "callers-bye-applied-before-the-restart";
+    let mut s = Scene::start(name).await;
+    let (mut alices, _bobs, call_ref) = established(&mut s).await;
+
+    let reached = s.arm_next_apply(&call_ref);
+    let mut bye = alices.bye().await;
+    let since = s.recorded();
+    let held = reached.await.expect("the backup applies the BYE's turn");
+    let replica = s.replica(&call_ref).await;
+    assert!(holds_both_sides_of_the_hangup(&replica), "the record holds the 200 and the BYE");
+    dies_before_the_report(&mut s, held, since).await;
+
+    s.fh.advance(T1).await;
+    resend_while_unanswered(&s.fh, &s.alice, &Method::Bye).await;
+    bye.expect(200).await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    s.ends(name, &call_ref).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_callees_bye_applied_before_the_restart_is_answered_and_ends_the_caller() {
+    let name = "callees-bye-applied-before-the-restart";
+    let mut s = Scene::start(name).await;
+    let (_alices, mut bobs, call_ref) = established(&mut s).await;
+
+    let reached = s.arm_next_apply(&call_ref);
+    let mut bye = bobs.bye().await;
+    let since = s.recorded();
+    let held = reached.await.expect("the backup applies the BYE's turn");
+    let replica = s.replica(&call_ref).await;
+    assert!(holds_both_sides_of_the_hangup(&replica), "the record holds the 200 and the BYE");
+    dies_before_the_report(&mut s, held, since).await;
+
+    s.fh.advance(T1).await;
+    resend_while_unanswered(&s.fh, &s.bob, &Method::Bye).await;
+    bye.expect(200).await;
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    s.ends(name, &call_ref).await;
+}
+
+/// The caller hangs up while the callee rings: her 200 and her 487 died with
+/// the primary, and so did the CANCEL of the callee's INVITE, who rings on
+/// unless it leaves.
+#[tokio::test(start_paused = true)]
+async fn a_callers_cancel_applied_before_the_restart_is_answered_and_stops_the_ringing() {
+    let name = "callers-cancel-applied-before-the-restart";
+    let mut s = Scene::start(name).await;
+    let (mut call, mut uas, call_ref) = s.ringing().await;
+    slow_link(&mut s).await;
+
+    let reached = s.arm_next_apply(&call_ref);
+    let mut cancel = call.cancel().await;
+    let since = s.recorded();
+    let held = reached.await.expect("the backup applies the CANCEL's turn");
+    dies_before_the_report(&mut s, held, since).await;
+
+    s.fh.advance(T1).await;
+    let (copy, to) = last_request_sent(&s.fh, s.alice.addr(), &Method::Cancel);
+    s.alice.try_send_datagram(&copy, to).await.expect("the caller repeats her CANCEL");
+    cancel.expect(200).await;
+    call.expect(487).await;
+    s.bob.receive("CANCEL").await.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    s.ends(name, &call_ref).await;
+}
