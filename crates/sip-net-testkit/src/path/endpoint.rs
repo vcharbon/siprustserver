@@ -121,6 +121,10 @@ impl UdpEndpoint for PathEndpoint {
         self.current().1.queue_depth()
     }
 
+    fn arrival_age(&self, arrival_ms: u64) -> std::time::Duration {
+        self.current().1.arrival_age(arrival_ms)
+    }
+
     fn queue_max(&self) -> usize {
         self.current().1.queue_max()
     }

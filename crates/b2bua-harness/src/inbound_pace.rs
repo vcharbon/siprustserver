@@ -160,6 +160,9 @@ mod tests {
         fn queue_depth(&self) -> usize {
             0
         }
+        fn arrival_age(&self, _: u64) -> Duration {
+            Duration::ZERO
+        }
         fn queue_max(&self) -> usize {
             0
         }

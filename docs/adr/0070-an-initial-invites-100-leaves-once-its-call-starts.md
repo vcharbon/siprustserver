@@ -67,12 +67,13 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
 - **§17.2.1, departed from**: "The server transaction MUST generate a 100 (Trying) response
   unless it knows that the TU will generate a provisional or final response within 200 ms".
   With the switch on, an initial INVITE whose turn has not reached its consult draws no 100 at
-  200 ms. The departure is limited to that window, and it is the only MUST departed from. A
-  node that cannot start the work does not say it is working on it, so the previous hop's own
-  timers fail the request over.
+  200 ms. The departure, the only one from a MUST, is limited to that window. A node that
+  cannot start the work does not say it is working on it, so the previous hop's own timers
+  fail the request over.
 - §17.2.1 copies: a copy received with nothing sent draws nothing; a copy after the 100
   draws the 100 again. §8.2.6.1: a late 100 states its delay since that receipt in its
-  `Timestamp`. §9.2: a CANCEL before any 100 still draws 200 and 487.
+  `Timestamp`, or since its seeding at a takeover. §9.2: a CANCEL before any 100
+  still draws 200 and 487.
 - §9.1 is the client's: a caller with no provisional does not CANCEL; its give-up is silent.
   The start bound keeps a late turn from ringing anyone.
 - The audit's `proxy-100-within-grace` rule is advisory and charged to the front proxy; no
@@ -99,7 +100,7 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
 - The copies of a call whose primary died before its turn go to the cookie's backup, which
   holds no record and drops each one unanswered.
 - A caller who heard her 100 and whose worker dies during the consult gets the bare 503 when
-  the re-ask starts past the start bound (item 4), where she was served before.
+  the re-ask starts past the start bound (item 4).
 - Residuals: a call ended with `Caller::Leave` (the stuck-poll discharge, an unrecoverable
   record, an ended body, a reclaim's ending); an unbacked call whose worker dies after its
   100; a consult that blocks its poll after the 100. An SBC retry on the same Call-ID meets the

@@ -51,7 +51,8 @@ impl UdpPacket {
 
 /// How long before `clock`'s reading now a datagram stamped `arrival_ms` on it
 /// ([`UdpPacket::arrival_ms`]) arrived. Zero for `0`, which states no arrival,
-/// and for a stamp ahead of the reading.
+/// and for a stamp ahead of the reading. The stamp and the reading are whole
+/// milliseconds, so the age is within 1 ms of the time passed, over or under.
 pub fn arrival_age(arrival_ms: u64, clock: &Clock) -> Duration {
     if arrival_ms == 0 {
         return Duration::ZERO;
