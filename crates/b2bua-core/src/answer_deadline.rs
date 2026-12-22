@@ -86,9 +86,11 @@ pub struct AnswerBudgets {
 
 /// `result` with the deadline of every request its turn sends off the call's
 /// turn — a service's request, a `/call/failure` consult — armed on the
-/// record and scheduled, `now_ms` being the turn's time; a failure consult's
+/// record and scheduled, `now_ms` being the turn's start; a failure consult's
 /// effect names the deadline armed for it, the one place that decides it. A
-/// turn that ends the call arms nothing.
+/// turn that ends the call arms nothing. The turn awaited nothing before it
+/// raised the request: a service's `init`, run after the initial INVITE's
+/// route, raises none, or the route's wait would come off the deadline.
 pub fn arm(mut result: HandlerResult, budgets: &AnswerBudgets, now_ms: i64) -> HandlerResult {
     if result.call.state == CallModelState::Terminated {
         return result;

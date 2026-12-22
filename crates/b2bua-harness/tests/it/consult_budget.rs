@@ -259,6 +259,24 @@ async fn a_failure_consult_is_cut_at_the_time_left() {
     s.over(TerminationCause::Admission).await;
 }
 
+/// The route took 1 s, the first failure consult 1.9 s, its route refused by
+/// the limiter at once: the consult the refusal raises has the 2.1 s left, cut
+/// 200 ms ahead of its answer.
+#[tokio::test(start_paused = true)]
+async fn a_chain_s_second_consult_is_cut_at_what_its_first_left() {
+    let failures = vec![(ms(1_900), to_carol_capped()), (ms(2_300), to(DAVE))];
+    let engine = Paced::new(ms(1_000), failures);
+    let s = Scene::built("consult-budget-chain-shares", engine, |b| {
+        b.limiter(refuse_on("cap", fail_open()))
+    })
+    .await;
+    let (mut call, _) = s.alice_calls().await;
+    let refused = refuses(&s.bob).await;
+    s.bare_503_at(&mut call, refused + ms(4_200)).await;
+    assert_eq!(s.engine.asked().len(), 2, "the refused route is consulted on once");
+    s.over(TerminationCause::Admission).await;
+}
+
 /// The route took 4.9 s: an answer at 150 ms is inside the floor and used.
 #[tokio::test(start_paused = true)]
 async fn an_answer_inside_the_floor_of_a_spent_budget_is_used() {
