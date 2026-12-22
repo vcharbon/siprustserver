@@ -173,7 +173,7 @@ impl ActionExecutor<'_> {
     /// [`MAX_RETRY_AFTER_SEC`].
     fn wait_ms(&mut self, call: &Call, leg_id: &str, resp: &SipResponse) -> Option<i64> {
         if let Some(sec) = later(resp) {
-            let asked = (i64::from(sec) * 1_000).max(WAIT_STEP_MS);
+            let asked = i64::from(sec).saturating_mul(1_000).max(WAIT_STEP_MS);
             return (sec <= MAX_RETRY_AFTER_SEC).then_some(asked);
         }
         let band =

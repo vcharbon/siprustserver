@@ -117,7 +117,7 @@ impl Inbox {
         thaw: &ThawHold,
         batch_due: bool,
     ) -> Taken {
-        let mut tick_due = Instant::now() + ROUTER_TICK;
+        let mut tick_due = sip_clock::deadline::from_now(ROUTER_TICK);
         loop {
             let Self {
                 txn_rx,
@@ -205,7 +205,7 @@ impl Inbox {
                         fence.router_woke(ctx.router_pulse.age());
                     }
                     ctx.router_pulse.ticked();
-                    tick_due = Instant::now() + ROUTER_TICK;
+                    tick_due = sip_clock::deadline::from_now(ROUTER_TICK);
                 }
             }
         }

@@ -131,9 +131,10 @@ fn offers_to_its_ack(ctx: &RuleContext, resp: &sip_message::SipResponse) -> bool
 /// within [`held_ack::HELD_ACK_BOUND_MS`], or where the guard already ends
 /// the treatment, whichever comes first.
 fn guard_bounding_held_ack(ctx: &RuleContext, st: &RerouteState) -> RuleAction {
-    let guard_ends = st.started_at_ms + ctx.config.release_reroute_guard_sec * 1000;
+    let guard_ms = ctx.config.release_reroute_guard_sec.saturating_mul(1000);
+    let guard_left = st.started_at_ms.saturating_add(guard_ms).saturating_sub(ctx.now_ms);
     let bound = i64::try_from(held_ack::HELD_ACK_BOUND_MS).unwrap_or(i64::MAX);
-    RuleAction::arm(guard_timer(), TimerDelay::millis((guard_ends - ctx.now_ms).min(bound)))
+    RuleAction::arm(guard_timer(), TimerDelay::millis(guard_left.min(bound)))
 }
 
 /// The a-realign re-INVITE has left toward A: the reroute realigns her and

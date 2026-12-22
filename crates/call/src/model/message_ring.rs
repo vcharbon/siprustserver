@@ -92,8 +92,12 @@ impl MessageRing {
         if evicted.is_empty() {
             return;
         }
-        let mut kept = (0..self.entries.len()).map(|i| !evicted.contains(&i));
-        self.entries.retain(|_| kept.next().unwrap_or(true));
+        let mut index = 0usize;
+        self.entries.retain(|_| {
+            let kept = !evicted.contains(&index);
+            index = index.saturating_add(1);
+            kept
+        });
         let count = u32::try_from(evicted.len()).unwrap_or(u32::MAX);
         self.dropped = self.dropped.saturating_add(count);
     }

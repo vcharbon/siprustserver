@@ -525,7 +525,7 @@ pub async fn run(
         pulse.turning();
         ctx.turn_probe.router_turn(&ctx.config.self_ordinal).await;
         if let Some(fence) = &ctx.thaw {
-            fence.router_woke(idle + pulse.age());
+            fence.router_woke(idle.saturating_add(pulse.age()));
         }
         for (ev, arrival) in thaw.released(&ctx) {
             bulk.park_ahead(&ctx, &ev, &mut readmission, &mut parks).await;

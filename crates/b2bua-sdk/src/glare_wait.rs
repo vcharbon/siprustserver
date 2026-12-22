@@ -25,6 +25,10 @@ const NOT_OWNER_WAIT_MS: (i64, i64) = (WAIT_STEP_MS, 2_000);
 
 /// The wait in ms that `draw`, a uniform random number, picks in `band`: a
 /// multiple of [`WAIT_STEP_MS`] inside the band, each end reachable.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "each band is a constant, low < high <= 4000: steps is 1 ..= 200, step below it"
+)]
 pub fn glare_wait_ms(band: GlareBand, draw: u64) -> i64 {
     let (low, high) = match band {
         GlareBand::CallIdOwner => OWNER_WAIT_MS,
