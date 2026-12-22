@@ -185,15 +185,14 @@ socket2 = "0.6"
 # path-MTU-discovery mode UDP-only signalling pins (ADR-0027). Linux-only, and
 # only where a raw `setsockopt`/`getsockopt` is the sole route.
 libc = "0.2"
-# Media layer (`crates/media`). `rtp`/`rtcp` are the webrtc-rs
-# wire-codec crates used as the independent framing *witness* against our
+# Media layer (`crates/media`). `rtp` is the webrtc-rs
+# wire-codec crate used as the independent framing *witness* against our
 # hand-rolled RFC 3550 encoder. `rustfft` backs the audio comparator's MFCC
 # signature in the test-only `media-harness`.
 rtp = "0.17.2"
-rtcp = "0.17.2"
 rustfft = "6"
-# `bytes` is the buffer type `rtp`/`rtcp` marshal to / unmarshal from;
-# `webrtc-util` provides the Marshal/Unmarshal traits they implement.
+# `bytes` is the buffer type `rtp` marshals to / unmarshals from;
+# `webrtc-util` provides the Marshal/Unmarshal traits it implements.
 bytes = "1"
 webrtc-util = "0.17.2"
 # Observability (ADR-0026). `tracing` is the instrumentation facade every crate
@@ -204,18 +203,15 @@ webrtc-util = "0.17.2"
 # `reqwest` (no second HTTP stack, no tonic) in its BLOCKING flavour: the batch
 # span processor exports from a dedicated OS thread with no ambient tokio
 # reactor, which an async client would panic on — hence no `rt-tokio` either.
+# The exporter turns on reqwest's `blocking` feature alone: it speaks plaintext
+# `http://` only (the collector), so no TLS stack, no h2, no system-proxy probing
+# is compiled in. `http-net`'s pooled client is hyper-util's, not this one.
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "registry", "env-filter", "ansi"] }
 tracing-opentelemetry = { version = "0.34.0", default-features = false, features = ["tracing-log"] }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"] }
-# The OTLP exporter's blocking client above rides this pin (its own floor is
-# 0.13); `http-net`'s pooled client is hyper-util's, not this one. `default-features =
-# false` is load-bearing: reqwest's `default-tls` is rustls, and the exporter
-# speaks plaintext `http://` only (the collector), so no TLS stack, no h2, no
-# system-proxy probing is compiled in.
-reqwest = { version = "0.13", default-features = false }
 # CDR-on-RabbitMQ sink (b2bua-runner-kit, composed by every runner) + the
 # dedicated CDR metrics consumer (cdr-consumer-runner). `lapin` is the async AMQP 0-9-1 client;
 # `async-rs` is the runtime seam it is built on, bound to the tokio runtime
