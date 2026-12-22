@@ -1219,9 +1219,10 @@ const repeatReader = (recordings: ReadonlyMap<string, ReadonlyArray<Bundle.Recor
  * so the two carry different signatures and a lane blesses them separately.
  * Only a REQUEST can be serviced; a stray response answers nothing and stays an
  * extra message. A request the leg serviced although its CSeq skipped the
- * dialog's sequence (RFC 3261 §12.2.1.1) is the sender's numbering fault, not
- * a request the script did not expect: its action is `cseq-skip`. A datagram
- * no step claimed states the leg and CSeq it arrived with (`stray`).
+ * dialog's sequence or went backwards on it (RFC 3261 §12.2.1.1) is the
+ * sender's numbering fault, not a request the script did not expect: its
+ * action is `cseq-skip` or `cseq-backwards`. A datagram no step claimed states
+ * the leg and CSeq it arrived with (`stray`).
  */
 const strayProbe = (
   step: string,
@@ -1233,7 +1234,8 @@ const strayProbe = (
   const serviced =
     arrived.kind === "request" &&
     (answered.get(leg)?.has(`${arrived.cseq} ${arrived.method.toUpperCase()}`) ?? false)
-  const action = detail !== undefined && CSEQ_SKIP.test(detail) ? "cseq-skip" : "auto-reacted"
+  const fault = CSEQ_FAULT.exec(detail ?? "")?.[1]
+  const action = fault === undefined ? "auto-reacted" : fault === "skips" ? "cseq-skip" : "cseq-backwards"
   const stray = step === "" && arrived.kind !== "unreadable" ? { stray: { leg, cseq: arrived.cseq } } : {}
   return {
     step,
@@ -1250,11 +1252,12 @@ const strayProbe = (
 }
 
 /**
- * The dialog verdict of a CSeq skip as an `unexpected-datagram` failure's
- * `detail` states it: the interpreter writes the scenario harness's
- * `DialogVerdict` display there (`<method> CSeq <n> skips on From-tag ...`).
+ * The dialog verdict of a CSeq out of order as an `unexpected-datagram`
+ * failure's `detail` states it: the interpreter writes the scenario harness's
+ * `DialogVerdict` display there (`<method> CSeq <n> skips on From-tag ...`,
+ * `<method> CSeq <n> goes backwards on From-tag ...`).
  */
-const CSEQ_SKIP = /^\S+ CSeq \d+ skips on From-tag /
+const CSEQ_FAULT = /^\S+ CSeq \d+ (skips|goes backwards) on From-tag /
 
 /** The scope a substitution pins: the initial-INVITE final, or the answered transaction. */
 const substitutionScope = (step: Flow.Step | undefined, observed: number): MsgScope => {

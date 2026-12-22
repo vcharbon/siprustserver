@@ -276,6 +276,8 @@ obliged it, not from dialog state (`crates/pivot-interpreter/src/stack/request.r
   the captured count, which models the peer. The rules (relayed ACK to a 2xx, displaced by the
   next INVITE, composed on arrival for a non-2xx): `ts/pipeline/src/drawn-ack.ts`,
   `crates/pivot-interpreter/src/retransmit.rs`.
+- An ACK whose only final to acknowledge names a CSeq no INVITE of the leg carries acknowledges the
+  leg's newest INVITE, and is a `check-failed` on `cseq` naming both.
 - A leg that took a non-2xx INVITE final and whose flow states no ACK for it sends that ACK
   itself (`crates/pivot-interpreter/src/exec/unscripted.rs`).
 - An auto PRACK acknowledges the reliable provisionals outstanding on its leg oldest first.
@@ -363,7 +365,9 @@ CANCEL an `expect` takes, the early dialog the flow's pending reject of that INV
 ### 6.7f A request naming no dialog the leg holds
 
 Answered 481 and failed as unexpected (RFC 3261 §12.2.2), mid-flow and during settle alike
-(`crates/pivot-interpreter/src/exec/unscripted.rs`).
+(`crates/pivot-interpreter/src/exec/unscripted.rs`). A request on a live dialog whose CSeq skips or
+goes backwards fails as unexpected too, its `detail` naming the CSeq and the last remote one; it is
+taken and answered as the flow scripts it, never 500.
 
 ### 6.7g awaits — a lane event a send waits on — AUTHORED ONLY
 
