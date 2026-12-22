@@ -20,7 +20,7 @@ afterAll(() => fs.rmSync(sessions, { recursive: true, force: true }))
 
 const window: RunWindow.Window = { startedAt: "2026-12-01T00:00:00.000Z", finishedAt: "2026-12-01T00:01:00.000Z", source: "runs row 7" }
 
-/** The text of the run, its window read as `read`; the lane its report is asked on. */
+/** The run text of a run whose window reads as `read`. */
 const textOf = async (read: RunWindow.Window) => {
   const answer = await get(
     values({ sessions }),

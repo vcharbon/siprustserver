@@ -206,7 +206,7 @@ class Network(unittest.TestCase):
         for key in ("proxyVip", "externalVip"):
             for vip in ("2001:db8::250", "[2001:db8::250]"):
                 err = render_error(SIPRUST, *KIND, "--set-string", f"network.{key}={vip}")
-                self.assertIn(f"network.{key}={vip} is an IPv6 address: the scripts that put a VIP on "
+                self.assertIn(f"network.{key}={vip} is no bare IPv4 address: the scripts that put a VIP on "
                               "its node (vip-loopback, masq-exempt) are IPv4-only", err)
 
     def test_the_announcement_follows_readyz_and_the_liveness_probe_healthz(self) -> None:

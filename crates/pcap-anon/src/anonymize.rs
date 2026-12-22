@@ -434,8 +434,8 @@ pub fn anonymize_in(
 
     let original_call_ids: Vec<String> = flows.legs.iter().map(|l| l.call_id.clone()).collect();
     let (texts, identifiers) = (Memo::default(), Memo::default());
-    let text = |s: &str| texts.of(s, &rw);
-    let identifier = |s: &str| identifiers.of(s, &rw_id);
+    let text = |s: &str| texts.of(s, rw);
+    let identifier = |s: &str| identifiers.of(s, rw_id);
     let rewrite = document::Rewrite { bytes: &rw_bytes, text: &text, identifier: &identifier };
     let redacted_parts = document::rewrite(flows, &rewrite, scope.bodies());
 

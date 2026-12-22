@@ -4,7 +4,11 @@
  */
 import { Tools } from "@sip/corpus"
 import { Effect } from "effect"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
 import { describe, expect, it } from "vitest"
+import type { ViewerConfig } from "../src/config.ts"
 import { values } from "./fixture-pack.ts"
 import { get } from "./server.ts"
 
@@ -21,6 +25,19 @@ describe("a deployment that composes less", () => {
     const answer = await get(values(), { tools: Tools.layer }, "/api/sources")
     expect(answer.status).toBe(409)
     expect(answer.json).toMatchObject({ reason: expect.stringContaining("no tools are composed") })
+  })
+
+  it("is refused its workspace's pcaps by the same lack", async () => {
+    const pcaps = fs.mkdtempSync(path.join(os.tmpdir(), "site-pcaps-"))
+    try {
+      fs.writeFileSync(path.join(pcaps, "one.pcap"), "")
+      const workspace = { pcaps, inbox: path.join(pcaps, "inbox") } as ViewerConfig.Values["workspace"]
+      const answer = await get({ ...values(), workspace }, { tools: Tools.layer }, "/api/pcaps")
+      expect(answer.status, answer.body).toBe(409)
+      expect(answer.json).toMatchObject({ reason: expect.stringContaining("no tools are composed") })
+    } finally {
+      fs.rmSync(pcaps, { recursive: true, force: true })
+    }
   })
 
   it("lists its sources where it composes them", async () => {

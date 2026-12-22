@@ -132,5 +132,7 @@ mod tests {
         // inferno emits a standalone SVG document; the `<svg` tag always appears.
         assert!(!svg.is_empty(), "empty svg");
         assert!(svg.windows(4).any(|w| w == b"<svg"), "no <svg tag in {} bytes", svg.len());
+        let text = String::from_utf8_lossy(&svg);
+        assert!(!text.contains("no CPU sample"), "the sampler saw none of the burn");
     }
 }

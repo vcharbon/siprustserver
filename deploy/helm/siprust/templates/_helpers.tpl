@@ -157,8 +157,8 @@ masq-exempt) write IPv4 rules only. Takes (dict "root" $ "key" <network key>).
 */}}
 {{- define "siprust.vip" -}}
 {{- $v := include "siprust.net" . }}
-{{- if contains ":" $v }}
-{{- fail (printf "network.%s=%s is an IPv6 address: the scripts that put a VIP on its node (vip-loopback, masq-exempt) are IPv4-only, state an IPv4 address" .key $v) }}
+{{- if or (contains ":" $v) (contains "[" $v) }}
+{{- fail (printf "network.%s=%s is no bare IPv4 address: the scripts that put a VIP on its node (vip-loopback, masq-exempt) are IPv4-only, state an IPv4 address" .key $v) }}
 {{- end }}
 {{- $v }}
 {{- end }}
