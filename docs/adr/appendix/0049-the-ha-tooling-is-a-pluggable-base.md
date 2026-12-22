@@ -179,7 +179,7 @@ tolerated (§3).
     | `tcp_reset` | fault | reset new TCP connections to one pod's port for `duration_s` |
     | `broker_alarm` | fault | raise a RabbitMQ memory or disk alarm on every broker for `duration_s`: publishers blocked, connections kept |
     | `cpu_starve` | fault | cap the CPU of one pod (pick `one`) or all (pick `all`) for `duration_s` |
-    | `cpu_hog` | fault | busy workers on one pod's node for `duration_s`, outside its cgroup: the pod waits for a CPU, unthrottled; the window fails when no stall proves it |
+    | `cpu_hog` | fault | confine one pod to a CPU set of its own (whole cores) and busy-loop that set for `duration_s`, outside its cgroup: the pod waits for a CPU, unthrottled, and every other CPU of the host stays free; the window fails when no stall proves it |
     | `node_stop` | fault | stop the nodes `node_selector` names, or the node that hosts a pod of the selector; start them at heal, each at the kubelet address inject recorded; with `internal_vip`, time the withdrawal of the VIPs' routes |
     | `partition` | fault | cut the network between the targets and their peers for `duration_s` (Chaos Mesh); by default one worker from the others, the replication link |
     | `sip_loss` | fault | netem loss, duplication and delay on one pod's SIP datagrams only, for `duration_s` |
@@ -573,6 +573,15 @@ made. A run profile joins the two.
     whose copy would cost about 12 GB per window at 200 cps (4.3 MB/s
     measured over nine sources at 20 cps, scaled). One with no cookie that
     started after was never routed, reported only.
+20. **Calls born with no backup.** A profile's `backup_forget` names a
+    selector and `after_s`, how long its pods' peers keep naming a gone pod
+    as a call's backup. After an event whose incident holds its target away
+    (`holds_target_away`) past `after_s` (its `expected_s`), no event aimed
+    at the selector fires before that event's `at_s + expected_s` plus the
+    longest call life, refused at load otherwise: a call born meanwhile has
+    no backup for its life, and a loss of its pod would be a double fault.
+    A profile that schedules such an event on a selector it does not name is
+    refused too.
 
 ## 4. The call-outcome record
 

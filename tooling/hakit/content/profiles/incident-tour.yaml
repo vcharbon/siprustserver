@@ -14,6 +14,8 @@ drain_s: 130
 settle_s: 15
 setup_slow_ms: 1000
 catalogs: [x-api-call]
+# The front proxy forgets a gone worker after DEPARTED_ADDRESS_TTL_MS.
+backup_forget: [{ selector: app=b2bua-worker, after_s: 32 }]
 preflight:
   min_free_memory_gib: 4
   min_free_disk_gib: 10

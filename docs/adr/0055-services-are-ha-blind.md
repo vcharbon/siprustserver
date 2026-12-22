@@ -49,8 +49,9 @@ Timer F. An INVITE is never held (500). Takeover seeds a transaction from every 
 - The log holds one entry per call and never drops it. The delete is last.
 - Replication is pull-only and sent on write.
 - A call has no backup, for its whole life, when it is admitted over the backlog high-water
-  mark, when its backup refuses the replica at its memory ceiling, or when its write cannot
-  reach the backup. No call is refused for the backlog.
+  mark, when its backup refuses the replica at its memory ceiling, when its write cannot
+  reach the backup, or when the proxy knows no other worker to name (§8). No call is refused
+  for the backlog.
 - Every effect a turn sends leaves through the call's one ordered outbox. Under sync level
   `applied` (the default) an entry leaves once the backup applied its write, or at the cap
   (100 ms). Under `off` it leaves once the write is logged. No entry waits without a cap.

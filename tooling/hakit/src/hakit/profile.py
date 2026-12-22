@@ -157,6 +157,15 @@ class OneAtATime:
 
 
 @dataclass(frozen=True)
+class BackupForget:
+    """Pods whose peers stop naming one of them as a backup once it has been
+    gone `after_s` (backup_forget.py)."""
+
+    selector: str
+    after_s: float
+
+
+@dataclass(frozen=True)
 class Placement:
     """Pods of a selector that must run on nodes of a node selector (placement.py)."""
 
@@ -227,6 +236,7 @@ class Profile:
     record_shortfall_pct: float = 0.1
     limiters: list[LimiterSpec] = field(default_factory=lambda: [])
     one_at_a_time: list[OneAtATime] = field(default_factory=lambda: [])
+    backup_forget: list[BackupForget] = field(default_factory=lambda: [])
     report_metrics: list[ReportMetric] = field(default_factory=lambda: [])
     placement: list[Placement] = field(default_factory=lambda: [])
     tier: TierSpec | None = None
@@ -347,6 +357,7 @@ def parse_profile(d: Json) -> Profile:
             OneAtATime(jv.string(e, "selector"), int(jv.number(e, "min_ready", 2)), jv.number(e, "gap_s"))
             for e in jv.objs(d, "one_at_a_time")
         ],
+        backup_forget=[BackupForget(jv.string(e, "selector"), jv.number(e, "after_s")) for e in jv.objs(d, "backup_forget")],
         capture=_capture(jv.opt_obj(d, "capture")),
         catalogs=jv.strings(d, "catalogs"),
         preflight=Preflight(

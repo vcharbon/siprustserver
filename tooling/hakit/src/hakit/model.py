@@ -49,6 +49,8 @@ class Incident:
     expected_s: float
     timeouts: Timeouts
     requires: list[str]
+    # The target pod is gone for the event's whole duration: no endpoint names it.
+    holds_target_away: bool = False
 
     def executable(self, step: str) -> Path | None:
         p = self.directory / step
@@ -98,6 +100,7 @@ def parse_incident(d: Json, directory: Path) -> Incident:
             probe_interval_s=jv.number(t, "probe_interval_s", 2),
         ),
         requires=jv.strings(d, "requires"),
+        holds_target_away=jv.boolean(d, "holds_target_away"),
     )
 
 

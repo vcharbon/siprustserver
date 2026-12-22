@@ -210,7 +210,9 @@ accepts. A worker leaving the service is not chosen as the backup of new
 calls while another is alive, and a cluster that refuses everywhere still
 replicates. With no other worker alive, it is the winner among the other
 ordinals the proxy knows and does not read alive (ADR-0055 §8); it is
-empty only when the proxy knows no other ordinal. The worker replicates to
+empty only when the proxy knows no other ordinal. A gone worker is known
+while an endpoint lists its pod, or for `DEPARTED_ADDRESS_TTL_MS` after its
+address departed. The worker replicates to
 the cookie's `w_bak`, unchanged.
 
 ### 8. No fresh-pod guard

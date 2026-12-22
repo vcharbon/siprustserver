@@ -62,6 +62,9 @@ def one_event(tmp_path: Path, name: str, event: Json | None = None) -> Content:
         "streams": streams,
         "schedule": {"at": [event]},
     }
+    inc = BASE.incidents.get(name)
+    if inc is not None and inc.holds_target_away and inc.target is not None:
+        doc["backup_forget"] = [{"selector": inc.target.selector, "after_s": 32}]
     write_yaml(root / "profiles" / "one.yaml", doc)
     return discover([BASE_CONTENT, root], SCHEMAS)
 

@@ -182,7 +182,9 @@ impl LoadBalancerStrategy {
     /// winner among the other placeable workers, else among the other
     /// ordinals the pool knows and does not read alive, so a call admitted
     /// while its backup restarts names it and the backup's return carries it
-    /// (ADR-0055 §8). Empty only when the pool knows no other ordinal.
+    /// (ADR-0055 §8). Empty only when the pool knows no other ordinal: a gone
+    /// worker is known while a member lists it or its departed address is
+    /// tombstoned, and a call admitted past that has no backup for life.
     fn backup_for(&self, call_id: &str, primary: &str) -> String {
         let snapshot = self.registry.snapshot();
         let others = snapshot.iter().filter(|w| w.id != primary);

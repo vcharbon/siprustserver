@@ -616,7 +616,12 @@ read alive: a member it does not read alive, a member whose endpoint reads not
 ready, a departed address still tombstoned. So a call admitted while its
 backup restarts names it, the primary admits it backed (§3), and the backup's
 return carries it. The cookie names no backup only when the proxy knows no
-other ordinal. Routing reads liveness alone: an in-dialog request whose
+other ordinal. A departed address stays known for `DEPARTED_ADDRESS_TTL_MS`
+(32 s) after it left; a worker gone longer whose pod no endpoint lists (a pod
+deleted and its replacement not yet scheduled) is not known. A call admitted
+then has no backup for its life, the unbacked gauge does not count it, and the
+loss of its primary loses it: one worker lost at a time (ha.md, "Degraded
+operation"). Routing reads liveness alone: an in-dialog request whose
 cookie names no alive owner is dropped unanswered, and its sender's
 retransmission meets the next view (ADR-0050 §5).
 

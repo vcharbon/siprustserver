@@ -8,6 +8,7 @@ a time are never faulted together.
 
 from __future__ import annotations
 
+from .backup_forget import backup_forget_errors
 from .content import Content
 from .jsonval import as_obj
 from . import loadgen
@@ -197,6 +198,7 @@ def profile_errors(profile: Profile, content: Content) -> list[str]:
         if sched is not None and sched.calls_span_windows is None:
             errs.extend(f"{where}: {e}" for e in crowded(planned, call_life_s(profile)))
         errs.extend(one_at_a_time_errors(where, profile, planned, content.incidents))
+        errs.extend(backup_forget_errors(where, profile, planned, content.incidents, call_life_s(profile)))
     return errs
 
 
