@@ -166,26 +166,6 @@ pub(super) async fn expect_response(
     unwrap_step(try_expect_response(agent, status, awaited).await)
 }
 
-/// Receive the next response WITHOUT asserting its status (an unsolicited `100
-/// Trying` is absorbed) — the raw-await the out-of-dialog auth retry
-/// ([`OutOfDialogRequest::try_send_authed`](super::OutOfDialogRequest::try_send_authed))
-/// uses so a `401`/`407` keeps its challenge header. An inbound request where a
-/// response is expected is an error.
-pub(super) async fn recv_response_raw(agent: &Agent) -> Result<SipResponse, StepError> {
-    loop {
-        match agent.try_recv().await? {
-            SipMessage::Response(r) if r.status() == 100 => continue,
-            SipMessage::Response(r) => return Ok(r),
-            SipMessage::Request(r) => {
-                return Err(StepError::UnexpectedKind {
-                    who: agent.name.clone(),
-                    detail: format!("got a {} request, expected a response", r.method()),
-                })
-            }
-        }
-    }
-}
-
 /// [`try_expect_response_tolerating`] with an empty tolerate list.
 pub(super) async fn try_expect_response(
     agent: &Agent,

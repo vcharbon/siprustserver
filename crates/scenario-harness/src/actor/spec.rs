@@ -73,29 +73,9 @@ impl ActorCall {
         }
     }
 
-    /// Set the controller wait ceiling (see [`ActorCall::ceiling`]).
-    pub fn with_ceiling(mut self, ceiling: std::time::Duration) -> Self {
-        self.ceiling = Some(ceiling);
-        self
-    }
-
     /// Attach the plan's lane-chosen stack automatics (ADR-0024 §5).
     pub fn with_automatics(mut self, automatics: Automatics) -> Self {
         self.automatics = automatics;
-        self
-    }
-
-    /// Attach the plan's accepted-delta policy (ADR-0024 §6).
-    pub fn with_delta_policy(mut self, policy: AcceptedDeltaPolicy) -> Self {
-        self.delta_policy = Some(policy);
-        self
-    }
-
-    /// Attach the plan's reception observer — the observational twin of
-    /// [`with_delta_policy`](Self::with_delta_policy): it sees the typed
-    /// message of every goal-driven reception and decides nothing.
-    pub fn with_reception_observer(mut self, observer: ReceptionObserver) -> Self {
-        self.reception_observer = Some(observer);
         self
     }
 }

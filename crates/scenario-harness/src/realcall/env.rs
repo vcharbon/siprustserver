@@ -204,7 +204,7 @@ impl<'a> CallEnv<'a> {
             core: CoreIdentity::default(),
             egress: EgressPolicy::Transparent,
             // Auth is deferred: no responder → no §22.2 retry (a 401/407 is a
-            // counted deviation). A consumer wires one via `with_challenge_responder`.
+            // counted deviation).
             challenge_responder: None,
             wait_ceiling: None,
             // Realistic dwell defaults (free under a paused clock).
@@ -258,14 +258,6 @@ impl<'a> CallEnv<'a> {
     /// driver populates [`Self::callees`] wholesale from the shape's `LegSpec`s.
     pub fn with_callee(mut self, role: &'a str, agent: &'a Agent) -> Self {
         self.callees.push((role, agent));
-        self
-    }
-
-    /// Attach a [`ChallengeResponder`] — the deferred-by-design auth adapter (see
-    /// [`crate::realcall::auth`]). Builder-style; the default is `None` (no
-    /// retry). The load driver plugs one via its own `MixEntry`/`CallEnv` wiring.
-    pub fn with_challenge_responder(mut self, responder: Arc<dyn ChallengeResponder>) -> Self {
-        self.challenge_responder = Some(responder);
         self
     }
 

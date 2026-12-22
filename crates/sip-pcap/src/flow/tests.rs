@@ -68,11 +68,11 @@ fn one_leg_splits_by_observation_hop() {
     assert_eq!(leg.msgs[4].hop, 0);
     assert_eq!(leg.msgs[2].hop, 2);
     assert_eq!(leg.msgs[3].hop, 2);
-    assert_eq!(leg.msgs_at(2).count(), 2);
+    let at = |hop| leg.msgs.iter().filter(move |m| m.hop == hop).collect::<Vec<_>>();
+    assert_eq!(at(2).len(), 2);
     // Per-hop selection sees a complete INVITE/200 exchange at hop 0.
-    let at0: Vec<_> = leg.msgs_at(0).collect();
-    assert!(matches!(&at0[0].parsed, SipMessage::Request(r) if r.method() == Method::Invite));
-    assert!(matches!(&at0[1].parsed, SipMessage::Response(r) if r.status() == 200));
+    assert!(matches!(&at(0)[0].parsed, SipMessage::Request(r) if r.method() == Method::Invite));
+    assert!(matches!(&at(0)[1].parsed, SipMessage::Response(r) if r.status() == 200));
 }
 
 /// Same (src, dst, payload) within the capture-dup window is the capture

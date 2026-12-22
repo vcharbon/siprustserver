@@ -152,19 +152,6 @@ impl AgentBinder {
         )
     }
 
-    /// Build a binder over a **caller-supplied** simulated network + clock,
-    /// tagged `Fake` — the seam the fake smoke test uses to bind agents on the
-    /// SAME `SimulatedSignalingNetwork` an in-process `B2buaSut` runs on (so the
-    /// test does not need to name `TransportKind` itself).
-    pub fn shared_fake(
-        network: Arc<dyn SignalingNetwork>,
-        clock: Clock,
-        recv_timeout: Duration,
-        record: bool,
-    ) -> Self {
-        Self::with_network(network, clock, TransportKind::Fake, recv_timeout, record)
-    }
-
     /// Core constructor over a **caller-supplied** network + clock — the seam that
     /// lets the fake smoke test bind agents on the SAME `SimulatedSignalingNetwork`
     /// an in-process `B2buaSut` runs on (a separate instance is an isolated fabric
@@ -414,15 +401,6 @@ impl AgentBinder {
         }
         let used = states.iter().map(|s| s.used.get()).collect();
         WaiverOutcome { findings, used }
-    }
-
-    /// The NORMALIZED projection of this call's recorded trace (ADR-0024 §7) —
-    /// the load-lane entry into the ONE shared [`seq_report::normalize`], so a
-    /// plan's report is comparable byte-for-byte with the functional lane's
-    /// ([`crate::report::project::normalized_sip_doc`]). `None` if not sampled.
-    pub fn normalized_seq_doc(&self, title: &str, passed: bool) -> Option<seq_report::SeqDoc> {
-        let doc = self.seq_doc(title, passed, None, None, &[])?;
-        Some(crate::report::project::normalize_doc(&doc))
     }
 
     /// What, once the call's traffic is over, its UAs refused of the requests

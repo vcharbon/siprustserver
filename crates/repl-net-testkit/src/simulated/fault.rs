@@ -298,10 +298,4 @@ impl SimulatedReplicationNetwork {
             }
         }
     }
-
-    /// Builder form of [`apply_fault`](Self::apply_fault).
-    pub fn with_fault(self, fault: Fault) -> Self {
-        self.apply_fault(fault);
-        self
-    }
 }

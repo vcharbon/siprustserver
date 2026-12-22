@@ -470,11 +470,6 @@ impl GoalCursor {
         self.cursor < self.goals.len()
     }
 
-    /// Whether every goal has fired.
-    pub fn is_exhausted(&self) -> bool {
-        self.cursor >= self.goals.len()
-    }
-
     /// The next un-fired goal's step, if any.
     pub(super) fn next_step(&self) -> Option<&GoalStep> {
         self.goals.get(self.cursor).map(|g| &g.step)

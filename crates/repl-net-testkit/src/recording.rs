@@ -13,7 +13,6 @@
 //! rules / severity ledger.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -107,14 +106,6 @@ impl RecordingReplicationNetwork {
     /// Snapshot of every captured frame so far (in append order).
     pub fn captured(&self) -> Vec<CapturedFrame> {
         self.sink.lock().unwrap().clone()
-    }
-
-    /// A `CaptureSeq` backed by a fresh local atomic — for tests/standalone repl
-    /// recordings that want a self-consistent capture order without a shared SIP
-    /// sequencer. Starts at 1 (matching the layer-harness `EventSequencer`).
-    pub fn local_seq() -> CaptureSeq {
-        let ctr = Arc::new(AtomicU64::new(0));
-        Arc::new(move || ctr.fetch_add(1, Ordering::Relaxed) + 1)
     }
 }
 

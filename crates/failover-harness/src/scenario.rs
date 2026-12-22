@@ -85,12 +85,6 @@ impl Event {
             Event::Nothing => "nothing".into(),
         }
     }
-
-    /// Whether the event itself terminates the call (so the runner does not
-    /// append a final BYE).
-    pub fn is_terminating(self) -> bool {
-        matches!(self, Event::Bye(_) | Event::Cancel)
-    }
 }
 
 pub(crate) fn method_label(m: InDialogMethod) -> &'static str {

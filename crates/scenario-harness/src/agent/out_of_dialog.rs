@@ -1,5 +1,5 @@
 //! [`OutOfDialogRequest`] — the any-method out-of-dialog builder (OPTIONS,
-//! MESSAGE, REGISTER, …), including the RFC 3261 §22.2 authenticated send.
+//! MESSAGE, REGISTER, …).
 //! The dialog-creating INVITE has its own builder in [`super::client_invite`].
 
 use std::net::SocketAddr;
@@ -8,18 +8,17 @@ use sip_message::generators::{
     generate_out_of_dialog_request, GenerateOutOfDialogRequestOpts, OutOfDialogMethod,
 };
 use sip_message::header::{HeaderName, MediaType};
-use sip_message::{SipHeader, SipMessage, SipResponse};
+use sip_message::{SipHeader, SipMessage};
 use sip_template::{
     apply_name_forms, apply_remote_target_emits, emitted_wire, EmitOpts, MessageTemplate,
 };
 
-use super::client_txn::{recv_response_raw, TxnKey};
+use super::client_txn::TxnKey;
 use super::dialog::InDialogTxn;
 use super::party::Party;
 use super::step::{unwrap_step, StepError};
 use super::ua::{from_of, media_type, to_of, uri_of};
 use super::Agent;
-use crate::realcall::auth::{parse_challenge, ChallengeResponder};
 
 /// Builder for a generic out-of-dialog request (any [`OutOfDialogMethod`]) —
 /// see [`Agent::request`]. Mirrors [`Invite`](super::Invite)'s knobs (extra
@@ -215,112 +214,5 @@ impl<'a> OutOfDialogRequest<'a> {
     /// Panicking [`try_send`](Self::try_send) for functional tests.
     pub async fn send(self) -> InDialogTxn {
         unwrap_step(self.try_send().await)
-    }
-
-    /// **RFC 3261 §22.2 authenticated send** — the out-of-dialog twin of the
-    /// INVITE choreography's auth retry (see [`crate::realcall::auth`]), for a
-    /// REGISTER / OPTIONS shape against a challenging registrar. Sends the
-    /// request, awaits its `expect` final; if it is a `401`/`407` and `responder`
-    /// is `Some`, adds the credential (a non-INVITE final needs no ACK,
-    /// RFC 3261 §17.1.2.2), bumps the CSeq, and resends ONCE with a fresh Via
-    /// branch, then awaits again. `responder == None` (the default) makes this a
-    /// plain send-and-await with no retry — a `401`/`407` surfaces as
-    /// `WrongStatus`, exactly as `try_send` + `try_expect` would.
-    pub async fn try_send_authed(
-        self,
-        responder: Option<&dyn ChallengeResponder>,
-        expect: u16,
-    ) -> Result<SipResponse, StepError> {
-        let caller = self.caller.clone();
-        let peer = self.peer;
-        let wire_dst = self.wire_dst.unwrap_or(peer.addr);
-        let request_uri = self.request_uri.clone().unwrap_or_else(|| {
-            format!("sip:{}@{}:{}", peer.name, peer.addr.ip(), peer.addr.port())
-        });
-        let mut opts = GenerateOutOfDialogRequestOpts {
-            request_uri: Some(uri_of(&request_uri)),
-            call_id: self
-                .call_id
-                .clone()
-                .unwrap_or_else(|| caller.ids.call_id(&caller.name, caller.addr.ip())),
-            from: Some(from_of(
-                &self.from_uri.clone().unwrap_or_else(|| caller.uri.clone()),
-                &caller.tag(),
-            )),
-            to: Some(to_of(&self.to_uri.clone().unwrap_or_else(|| peer.uri.clone()))),
-            cseq: Party::Caller.first_cseq(),
-            via: Some(caller.via()),
-            contact: Some(caller.contact()),
-            max_forwards: Some(70),
-            body: self.body.clone().unwrap_or_default(),
-            content_type: self.content_type.clone(),
-            extra_headers: self.extra_headers.clone(),
-        };
-        let method = self.method;
-
-        // At most ONE authenticated resend.
-        let mut auth_retries_left: u8 = if responder.is_some() { 1 } else { 0 };
-        loop {
-            let mut req =
-                generate_out_of_dialog_request(method, &opts).expect("an out-of-dialog request");
-            if self.suppress_default_ct {
-                req = req
-                    .thaw()
-                    .remove(&HeaderName::ContentType)
-                    .freeze()
-                    .expect("dropping the stack's media type leaves a complete request");
-            }
-            let msg = SipMessage::Request(req);
-            let headers = apply_remote_target_emits(
-                &apply_name_forms(msg.headers(), &self.name_forms),
-                &self.remote_emits,
-            );
-            caller.try_send_emitted(&msg, &emitted_wire(&msg, &headers), wire_dst).await?;
-            // Raw-receive so a 401/407 keeps its challenge header (a real digest
-            // responder reads `nonce`/`realm` off it); a matching final returns
-            // straight away, an unsolicited 100 is absorbed.
-            let resp = recv_response_raw(&caller).await?;
-            if resp.status() == expect {
-                return Ok(resp);
-            }
-            let is_challenge = matches!(resp.status(), 401 | 407);
-            // Not a retriable challenge (or no retry budget): surface the
-            // deviation exactly as `try_expect(expect)` would.
-            if !(is_challenge && auth_retries_left > 0 && responder.is_some()) {
-                return Err(StepError::WrongStatus {
-                    who: caller.name.clone(),
-                    expected: expect,
-                    got: resp.status(),
-                    reason: resp.reason().to_string(),
-                });
-            }
-            let responder = responder.expect("guarded above");
-            let challenge = parse_challenge(&resp).unwrap_or(crate::realcall::auth::Challenge {
-                status: resp.status(),
-                header_value: String::new(),
-            });
-            // Responder declines → surface the challenge as a plain deviation.
-            let Some(credential) = responder.respond(&challenge, method.as_str(), &request_uri)
-            else {
-                return Err(StepError::WrongStatus {
-                    who: caller.name.clone(),
-                    expected: expect,
-                    got: resp.status(),
-                    reason: resp.reason().to_string(),
-                });
-            };
-            // A non-INVITE final needs no ACK (§17.1.2.2). Resend with the
-            // credential, a bumped CSeq, and a fresh Via branch (a new
-            // transaction, §22.2).
-            opts.cseq += 1;
-            opts.via = Some(caller.via());
-            let credential_name = HeaderName::from(challenge.credential_header());
-            opts.extra_headers.retain(|h| !credential_name.matches(&h.name));
-            opts.extra_headers.push(SipHeader {
-                name: challenge.credential_header().to_string().into(),
-                value: credential.into(),
-            });
-            auth_retries_left -= 1;
-        }
     }
 }

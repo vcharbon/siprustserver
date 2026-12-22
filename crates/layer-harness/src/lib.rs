@@ -35,7 +35,7 @@ pub mod scenario;
 pub mod time;
 
 pub use anomaly::{RecordedAnomaly, Severity};
-pub use contracts::{AuditRule, ParanoidCheck, ParanoidViolation, PropertyRule, PropertyViolation};
+pub use contracts::{ParanoidViolation, PropertyViolation};
 pub use event_sequencer::EventSequencer;
 pub use recorder::{Channel, Recorder, Stamped};
 pub use run_context::RunContext;

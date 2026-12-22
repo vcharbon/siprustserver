@@ -99,14 +99,6 @@ impl ProxySut {
         self.node.enter(|| self.registry.set_address(ordinal, addr));
     }
 
-    /// Drop `ordinal` from the proxy's MEMBERSHIP — the endpoint is gone from
-    /// its view entirely (not a health annotation: the ordinal no longer
-    /// resolves, so nothing routes to it and no cookie can name it). The
-    /// worker's process is untouched.
-    pub fn remove_worker(&self, ordinal: &str) {
-        self.node.enter(|| self.registry.remove(ordinal));
-    }
-
     /// Publish `ordinal` at `addr` in the proxy's membership, health `Unknown`
     /// — a freshly observed endpoint the probe has not judged yet. Use
     /// [`set_health`](Self::set_health) to state a judged health.

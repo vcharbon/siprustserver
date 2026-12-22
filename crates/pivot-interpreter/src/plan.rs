@@ -375,11 +375,6 @@ impl Plan {
         &self.document
     }
 
-    /// The document, shareable — what the run bundle writes back as `pivot.json`.
-    pub fn document_arc(&self) -> Arc<PivotV3> {
-        Arc::clone(&self.document)
-    }
-
     pub(crate) fn program(&self) -> &Program {
         &self.program
     }

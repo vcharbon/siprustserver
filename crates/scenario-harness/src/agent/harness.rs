@@ -109,10 +109,6 @@ pub struct Harness {
     /// infra shape (an external SUT over real sockets) must widen it, since the
     /// wait is then real wall-clock latency.
     recv_timeout: Duration,
-    /// `(agent, anchor)` message labels a scenario attached via
-    /// [`tag_anchor`](Harness::tag_anchor), surfaced on the [`RunReport`] for
-    /// the E2E check engine (ADR-0019).
-    anchors: Rc<RefCell<Vec<crate::anchors::AnchorTag>>>,
     /// Futures [`finish`](Harness::finish) awaits before it settles the fabric
     /// (see [`settle_before_finish`](Harness::settle_before_finish)).
     finish_settles: RefCell<Vec<Pin<Box<dyn Future<Output = ()>>>>>,
@@ -165,7 +161,7 @@ impl Harness {
     /// under a paused clock (fake) or a `RealSignalingNetwork` under a wall
     /// clock (real, external SUT). Only transport, clock and `recv_timeout`
     /// differ; the scenario body is identical (ADR-0018). `transport_kind` tags
-    /// the recording (`Fake` / `Live` / `Hybrid`); `recv_timeout` is small for
+    /// the recording (`Fake` / `Live`); `recv_timeout` is small for
     /// sim, wide for a real socket.
     pub fn with_network_and_clock(
         scenario_name: impl Into<String>,
@@ -214,15 +210,12 @@ impl Harness {
             stream_options.clone(),
         );
         super::panic_note::install();
-        let anchors: Rc<RefCell<Vec<crate::anchors::AnchorTag>>> =
-            Rc::new(RefCell::new(Vec::new()));
         let description: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let artifact_dump = ArtifactDump::new(
             name.clone(),
             description.clone(),
             wrapped.recording.channel(),
             recorder.clone(),
-            anchors.clone(),
             stream_options.clone(),
         );
         let waivers: Rc<RefCell<Vec<WaiverState>>> = Rc::new(RefCell::new(Vec::new()));
@@ -251,7 +244,6 @@ impl Harness {
             artifact_dump,
             waivers,
             recv_timeout,
-            anchors,
             finish_settles: RefCell::new(Vec::new()),
             judges,
             bound: RefCell::new(Vec::new()),
@@ -297,27 +289,6 @@ impl Harness {
     /// demands of a real UA.
     pub fn seed_ids(&self, seed: u64) {
         self.ids.seed(seed);
-    }
-
-    /// Label a message `agent` received with a canonical **anchor** name
-    /// (ADR-0019) — e.g. `tag_anchor(&bob1, "initialInvite", uas.request())`.
-    /// The tag stores the message's identity keys; the E2E check engine
-    /// resolves `<agent>.<anchor>` to the recorded wire entry post-call via
-    /// [`RunReport::anchors`]. Tagging the same `(agent, anchor)` twice keeps
-    /// both (resolution takes the first — re-tag deliberately, not by accident).
-    pub fn tag_anchor(
-        &self,
-        agent: &Agent,
-        anchor: impl Into<String>,
-        keys: impl Into<crate::anchors::AnchorKeys>,
-    ) {
-        self.anchors.borrow_mut().push(crate::anchors::AnchorTag {
-            agent: agent.name().to_string(),
-            anchor: anchor.into(),
-            agent_addr: agent.addr(),
-            keys: keys.into(),
-            sent: false,
-        });
     }
 
     /// Set the report description (the cell is shared with the Drop-path
@@ -600,7 +571,6 @@ impl Harness {
             self.recorder.clone(),
             self.recording.channel().snapshot(),
             Ok(()),
-            self.anchors.borrow().clone(),
         )
         .reading_streams_with(self.stream_options.get())
     }
@@ -701,17 +671,10 @@ impl Harness {
         self.artifact_dump.disarm();
         let listened = self.voices().listener_findings(&self.waivers.borrow());
         let audit = self.recording.close().await;
-        let anchors = self.anchors.borrow().clone();
         let description = self.description.borrow().clone();
-        let mut report = RunReport::from_recording(
-            self.name,
-            description,
-            self.recorder,
-            events,
-            audit,
-            anchors,
-        )
-        .reading_streams_with(self.stream_options.get());
+        let mut report =
+            RunReport::from_recording(self.name, description, self.recorder, events, audit)
+                .reading_streams_with(self.stream_options.get());
         let measured = media.iter().flat_map(|m| m.measured.clone()).collect();
         report.seed_rfc_findings([rfc_findings, measured, listened].concat());
         report.seed_waived_sut_findings(waived_sut);

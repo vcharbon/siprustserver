@@ -308,8 +308,7 @@ choreography and what the SUT under replay emits (the captured stack relays
 a pre-answer BYE, the replayed SUT translates it into a CANCEL). §6 has one
 more plan-riding carrier, an ACCEPTED-DELTA policy:
 
-- `CallPlan.delta_policy` / `ActorCall.delta_policy` (builder
-  `with_delta_policy`): `AcceptedDeltaPolicy = Arc<dyn Fn(&DeltaContext<'_>)
+- `CallPlan.delta_policy` / `ActorCall.delta_policy`: `AcceptedDeltaPolicy = Arc<dyn Fn(&DeltaContext<'_>)
   -> DeltaDecision + Send + Sync>`. The registry of blessed substitutions is
   CALLER-side code; the crate ships only the hook point, the context, the
   reaction vocabulary, and the mechanics.

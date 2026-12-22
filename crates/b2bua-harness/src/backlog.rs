@@ -75,16 +75,9 @@ async fn send_batched(from: &Agent, to: SocketAddr, n: usize, wire: impl Fn(usiz
     }
 }
 
-/// The pre-ingress hook of a burst sender's bind: it drops every datagram
-/// the sender receives, the answers to its burst, before its inbox, so a
-/// burst of answers never overflows it.
-pub fn drop_backlog_answers() -> PreIngressHook {
-    Arc::new(|_, _, _| PreIngressAction::Drop)
-}
-
 /// The answers a burst sender received, by status: its bind's pre-ingress
 /// hook ([`hook`](Self::hook)) counts each response and drops every datagram
-/// before the inbox, as [`drop_backlog_answers`] does.
+/// before the inbox, so a burst of answers never overflows it.
 #[derive(Clone, Default)]
 pub struct BurstAnswers(Arc<Mutex<HashMap<u16, u64>>>);
 

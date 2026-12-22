@@ -90,11 +90,11 @@ effect within one slot; `cps=0` pauses admission, in-flight calls untouched.
 **(g) Auth / TLS / REGISTER deferred behind named seams.** Not implemented, by
 design, each isolated to a single adapter so adding it never touches the
 choreography: **auth** is the `ChallengeResponder` trait with ONE retry point
-(the fallible INVITE path + `OutOfDialogRequest::try_send_authed`; without a
+(the fallible INVITE path; without a
 responder, a 401/407 is a counted `status_401`/`status_407`); **TCP/TLS** is a
 socket-layer change confined to the mux (`EndpointSpec` transport kind + a
 `reliable` flag short-circuiting the retransmit timers); **REGISTER** is a
-future shape (out-of-dialog builder + authed send + the existing `RegistrarAor`
+future shape (out-of-dialog builder + an authed send + the existing `RegistrarAor`
 egress policy), declared as a descriptor like every other shape. The READMEs
 name each seam and its wiring point.
 

@@ -26,10 +26,9 @@ pub struct CallCtx {
     /// is best-effort, not a call failure — the driver aggregates the rate into a
     /// cross-call gate instead of failing the individual call).
     ringing: Mutex<Option<bool>>,
-    /// Message-anchor collection — the load surface's analogue of
-    /// [`Harness::tag_anchor`](crate::Harness::tag_anchor) (ADR-0019). OFF by
-    /// default: [`anchor`](Self::anchor) is then a single relaxed atomic load
-    /// (~free on the unsampled load majority and in the functional leak gate).
+    /// Message-anchor collection (ADR-0019). OFF by default:
+    /// [`anchor`](Self::anchor) is then a single relaxed atomic load (~free on
+    /// the unsampled load majority and in the functional leak gate).
     /// The load driver enables it on a SAMPLED (recording) call so the e2e
     /// check engine can resolve `<agent>.<anchor>` over the recorded trace.
     collect_anchors: AtomicBool,
@@ -144,10 +143,9 @@ impl CallCtx {
     }
 
     /// Label a message `agent` just RECEIVED with a canonical anchor name
-    /// (ADR-0019) — the load-surface analogue of `Harness::tag_anchor`. A no-op
-    /// (one relaxed atomic load, `keys` never converted) unless anchor
-    /// collection was enabled. `name` is
-    /// `'static` to keep the vocabulary fixed, like phases/checkpoints.
+    /// (ADR-0019). A no-op (one relaxed atomic load, `keys` never converted)
+    /// unless anchor collection was enabled. `name` is `'static` to keep the
+    /// vocabulary fixed, like phases/checkpoints.
     pub fn anchor(&self, agent: &Agent, name: &'static str, keys: impl Into<AnchorKeys>) {
         self.push_anchor(agent, name, keys, false);
     }

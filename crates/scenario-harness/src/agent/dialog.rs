@@ -94,12 +94,6 @@ impl Dialog {
         self.cseq_dev = Some(shared_cseq_applier(pattern));
     }
 
-    /// Builder form of [`set_cseq_pattern`](Self::set_cseq_pattern).
-    pub fn with_cseq_pattern(mut self, pattern: CseqPattern) -> Self {
-        self.set_cseq_pattern(pattern);
-        self
-    }
-
     /// Attach an ALREADY-shared CSeq deviation counter — the actor engine's one
     /// counter per actor, wired at every dialog-formation point so all of a
     /// leg's dialogs (and their scope-refresh clones) number from ONE step

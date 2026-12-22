@@ -84,7 +84,7 @@ scope; capture-derived waivers are conditional. A failed call is audited
 too: its findings ride beside its class, never change it, and the waivers
 they used count. Captured delays lower onto `Goal.delay`. A cross-actor ordering
 edge no message mediates is rejected at lowering. An accepted-delta policy
-(`with_delta_policy`) may accept a legitimate substitution at a request or
+(`ActorCall::delta_policy`) may accept a legitimate substitution at a request or
 response mismatch, and every acceptance is recorded.
 Detail: [appendix §6](appendix/0024-capture-replay-actor-plan-verbs.md#6-deviations-and-waivers-ride-the-plan).
 

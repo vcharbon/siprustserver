@@ -72,8 +72,8 @@ impl From<&SipMessage> for AnchorKeys {
     }
 }
 
-/// One `(agent, anchor)` label, surfaced on the
-/// [`RunReport`](crate::run::RunReport).
+/// One `(agent, anchor)` label, collected on the call's
+/// [`CallCtx`](crate::realcall::CallCtx).
 #[derive(Debug, Clone)]
 pub struct AnchorTag {
     /// The tagging agent's logical name (`bob1`).

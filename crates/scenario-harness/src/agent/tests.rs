@@ -2,9 +2,7 @@
 //! retry seam and the end-to-end two-view contract of [`crate::absorption`].
 //! Pure classification tests live next to that module.
 
-use std::sync::Arc;
-
-use sip_message::generators::{InDialogMethod, OutOfDialogMethod};
+use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 use sip_message::SipMessage;
 
@@ -299,78 +297,6 @@ mod auth_seam {
             notify.try_expect(200).await.unwrap();
         }
         bye.try_expect(200).await.unwrap();
-        let _ = h.finish().await;
-    }
-
-    /// The out-of-dialog twin (`OutOfDialogRequest::try_send_authed`, the
-    /// REGISTER seam): a server `401`s the first OPTIONS then `200`s the
-    /// credentialed resend. No ACK (a non-INVITE final needs none, §17.1.2.2);
-    /// the resend bumps the CSeq and carries the responder's `Authorization`.
-    #[tokio::test(start_paused = true)]
-    async fn out_of_dialog_try_send_authed_retries_once() {
-        let h = Harness::new("auth-ood-retry");
-        let alice = h.agent("alice", "127.0.0.1:5060").await;
-        let server = h.agent("server", "127.0.0.1:5070").await;
-
-        let responder: Arc<dyn ChallengeResponder> = Arc::new(FakeResponder {
-            credential: "Digest username=\"alice\", realm=\"sip\", response=\"y\"".to_string(),
-            seen: std::sync::Mutex::new(Vec::new()),
-        });
-
-        let server_rx = server.clone();
-        let srv = tokio::spawn(async move {
-            let server = server_rx;
-            // First OPTIONS → 401.
-            let mut c = server.try_receive("OPTIONS").await.unwrap();
-            assert_eq!(c.request().cseq().seq(), C);
-            assert!(c.request().raw(HeaderName::Authorization).next().is_none());
-            c.respond(401, "Unauthorized")
-                .with_header("WWW-Authenticate", "Digest realm=\"sip\", nonce=\"n\"")
-                .try_send()
-                .await
-                .unwrap();
-            // Credentialed resend → 200. CSeq bumped, Authorization present.
-            let mut c2 = server.try_receive("OPTIONS").await.unwrap();
-            assert_eq!(c2.request().cseq().seq(), C + 1, "the authed resend bumps the CSeq");
-            assert!(
-                c2.request().raw(HeaderName::Authorization).next().is_some(),
-                "the resend carries the Authorization",
-            );
-            c2.respond(200, "OK").try_send().await.unwrap();
-        });
-
-        let resp = alice
-            .request(OutOfDialogMethod::Options, &server)
-            .try_send_authed(Some(responder.as_ref()), 200)
-            .await
-            .expect("the authenticated OPTIONS resolves to 200");
-        assert_eq!(resp.status(), 200);
-
-        srv.await.unwrap();
-        let _ = h.finish().await;
-    }
-
-    /// The out-of-dialog path with NO responder: the `401` surfaces as a plain
-    /// `WrongStatus` (no retry), unchanged from `try_send` + `try_expect`.
-    #[tokio::test(start_paused = true)]
-    async fn out_of_dialog_without_responder_surfaces_401() {
-        let h = Harness::new("auth-ood-no-responder");
-        let alice = h.agent("alice", "127.0.0.1:5060").await;
-        let server = h.agent("server", "127.0.0.1:5070").await;
-
-        let server_rx = server.clone();
-        let srv = tokio::spawn(async move {
-            let mut c = server_rx.try_receive("OPTIONS").await.unwrap();
-            c.respond(401, "Unauthorized").try_send().await.unwrap();
-        });
-
-        match alice.request(OutOfDialogMethod::Options, &server).try_send_authed(None, 200).await {
-            Err(StepError::WrongStatus { got: 401, expected: 200, .. }) => {}
-            Err(other) => panic!("expected WrongStatus 200/401, got {other:?}"),
-            Ok(r) => panic!("expected a 401 deviation, got {}", r.status()),
-        }
-
-        srv.await.unwrap();
         let _ = h.finish().await;
     }
 }

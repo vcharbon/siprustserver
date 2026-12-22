@@ -46,8 +46,8 @@ pub struct MixEntry {
     /// **Deferred-by-design auth adapter** (see
     /// `scenario_harness::realcall::auth`). `None` (the default) = no RFC 3261
     /// §22.2 retry; a `401`/`407` classifies as `status_401`/`status_407`. Set it
-    /// (via [`MixEntry::with_challenge_responder`]) to point the fleet at a
-    /// challenging registrar/proxy once digest lands — no CLI flag mints one yet.
+    /// to point the fleet at a challenging registrar/proxy once digest lands —
+    /// no CLI flag mints one yet.
     pub challenge_responder: Option<Arc<dyn scenario_harness::realcall::ChallengeResponder>>,
 }
 
@@ -122,16 +122,6 @@ impl MixEntry {
     /// Attach a Test case (binding pool → per-call identities + dwells).
     pub fn with_case(mut self, case: Option<Arc<LoadCase>>) -> Self {
         self.case = case;
-        self
-    }
-
-    /// Attach the deferred-by-design auth adapter (see the field docs). The load
-    /// driver folds it into every call's `CallEnv`; the default is `None`.
-    pub fn with_challenge_responder(
-        mut self,
-        responder: Option<Arc<dyn scenario_harness::realcall::ChallengeResponder>>,
-    ) -> Self {
-        self.challenge_responder = responder;
         self
     }
 }

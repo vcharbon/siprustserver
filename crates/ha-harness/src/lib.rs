@@ -54,8 +54,3 @@ pub fn cref(primary: &str, id: &str) -> String {
 pub fn backup_is(peer: &'static str) -> impl Fn(&str) -> Option<String> {
     move |_call_ref: &str| Some(peer.to_string())
 }
-
-/// A backup resolver that names no backup (single-node / local-only path).
-pub fn no_backup(_call_ref: &str) -> Option<String> {
-    None
-}

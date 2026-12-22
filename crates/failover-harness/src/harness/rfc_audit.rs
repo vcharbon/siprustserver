@@ -10,7 +10,7 @@ use layer_harness::{NetworkTag, Stamped};
 use sip_net_testkit::{cross_audit_event, SignalingNetworkEvent};
 
 use super::FailoverHarness;
-use crate::rfc_acceptance::{lane_details, Accepted, Finding, Partitioned, ServingChanges};
+use crate::rfc_acceptance::{lane_details, Accepted, Partitioned, ServingChanges};
 
 impl FailoverHarness {
     /// Run the FULL RFC audit suite — the per-bind **peer** rules (Via echo /
@@ -118,14 +118,6 @@ impl FailoverHarness {
     /// something.
     pub fn accepted_rfc_deviations(&self) -> Vec<Accepted> {
         self.partition_rfc_findings().accepted
-    }
-
-    /// The findings this run recorded as informative: a rule informative
-    /// inside the system under test, on a hop between two of its parties.
-    /// A finding a promise of ADR-0055 §11 explains is not one of them. They
-    /// never gate; the unified report lists them as advisory anomalies.
-    pub fn informative_rfc_findings(&self) -> Vec<Finding> {
-        self.partition_rfc_findings().informative
     }
 
     /// Fold the run's RFC status into `doc`: a trace that violates a gating

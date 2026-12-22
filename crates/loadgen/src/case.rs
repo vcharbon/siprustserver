@@ -201,8 +201,8 @@ impl LoadCase {
         !self.case.checks.is_empty() || !self.case.check_sets.is_empty()
     }
 
-    /// Evaluate the case's checks over a SAMPLED call's recorded trace — the
-    /// SAME engine the e2e executor runs ([`e2e_model::checks::evaluate_case_over`]),
+    /// Evaluate the case's checks over a SAMPLED call's recorded trace
+    /// ([`e2e_model::checks::evaluate_case_over`]),
     /// fed the load surface's halves: the per-call binder's recorded entries,
     /// the `CallCtx`-collected anchors, this call's resolved input and the
     /// run's SUT ingress as `${infra.lbVip}`.
