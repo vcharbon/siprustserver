@@ -165,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn a_non_2xx_after_a_2xx_first_sent_after_the_kill_keeps_the_finding() {
+    fn a_copys_2xx_then_non_2xx_after_the_dead_owners_provisional_keeps_the_finding() {
         let mut trace = Trace::default();
         let [_, killed_at] = trace.answer(DEAD, 183);
         trace.answer(COPY, 200);
