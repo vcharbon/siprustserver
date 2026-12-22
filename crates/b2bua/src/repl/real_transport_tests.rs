@@ -38,11 +38,6 @@ use topology::{Peer, SimulatedMembership};
 // reclaiming VALID encoded `Call` bodies. The stream gates above stop at "body
 // landed in the store"; this reaches "call live + routable + keepalive re-armed".
 use call::{TimerKey, TimerType};
-use sip_message::parser::custom::CustomParser;
-use sip_message::{SipMessage, SipParser, SipRequest};
-
-use crate::config::B2buaConfig;
-use crate::initial_invite::build_initial_call;
 
 const BAK: PartitionRole = PartitionRole::Backup;
 const PRI: PartitionRole = PartitionRole::Primary;
@@ -61,49 +56,22 @@ fn fast_config() -> PullerConfig {
 // and the bulk park's per-body read (`peek_reclaimable_raw`, `store/mod.rs`)
 // passes over an undecodable body. So this gate seeds VALID `Call` encodings.
 
-fn src() -> SocketAddr {
-    SocketAddr::from(([10, 0, 0, 9], 5060))
-}
+/// The calls each storm writer rewrites in turn: a fixed set, so the store
+/// holds no more however long the reclaim takes.
+const STORM_KEYS: u64 = 4_096;
 
-fn config_for(ordinal: &str) -> B2buaConfig {
-    B2buaConfig { self_ordinal: ordinal.into(), ..Default::default() }
-}
+/// The materialisation floor, calls/s: the build's own, an unoptimised build
+/// decoding and arming several times slower.
+const FLOOR: f64 = if cfg!(debug_assertions) { 200.0 } else { 1_000.0 };
 
-/// A proxied INVITE carrying the `w_pri`/`w_bak` cookie, keyed by Call-ID so each
-/// call gets a distinct `callRef` (`{pri}|{cid}@…|alicetag`). Mirrors the
-/// `s11_tests` builder so the bodies are byte-identical to a real proxied call.
-fn invite(pri: &str, bak: &str, cid: &str) -> SipRequest {
-    let raw = format!(
-        "INVITE sip:bob@example.com SIP/2.0\r\n\
-         Via: SIP/2.0/UDP 10.0.0.9:5060;branch=z9hG4bK-{cid}\r\n\
-         Record-Route: <sip:10.0.0.1:5060;v=3;w_pri={pri};w_bak={bak};e=0;kid=k1;sig=abc;lr>\r\n\
-         Max-Forwards: 70\r\n\
-         From: <sip:alice@example.com>;tag=alicetag\r\n\
-         To: <sip:bob@example.com>\r\n\
-         Call-ID: {cid}@10.0.0.9\r\n\
-         CSeq: 1 INVITE\r\n\
-         Contact: <sip:alice@10.0.0.9:5060>\r\n\
-         Content-Length: 0\r\n\r\n"
-    );
-    match CustomParser::new().parse(raw.as_bytes()).unwrap() {
-        SipMessage::Request(r) => r,
-        _ => panic!("expected a request"),
-    }
-}
-
-/// A valid encoded reclaim body: a real `Call` (`{primary}` primary, `{backup}`
+/// The replicated body of an answered call (`{primary}` primary, `{backup}`
 /// backup) carrying a **future-dated** keepalive so the reclaim sweep does real
 /// timer-restore work per call without the timer firing (and tearing the call
-/// down) mid-measurement. Returns `(call_ref, encoded body)`.
+/// down) mid-measurement. Answered, so a node that reclaims it only serves it:
+/// an undecided call would have its decision asked again. Returns
+/// `(call_ref, encoded body)`.
 fn reclaim_body(primary: &str, backup: &str, cid: &str, clock: &Clock) -> (String, Vec<u8>) {
-    let mut call = build_initial_call(
-        &invite(primary, backup, cid),
-        src(),
-        &config_for(primary),
-        &mut sip_ids::TurnIds::fixed(1),
-        0,
-    );
-    // +5 min: restored into the DelayQueue but never fires during the test.
+    let mut call = crate::router::test_support::answered(primary, backup, cid);
     let fire_at = clock.now_ms() + 300_000;
     call::helpers::arm_timer(&mut call, TimerKey::call(TimerType::Keepalive), fire_at);
     let body = crate::store::envelope::placed_body(&call).unwrap();
@@ -581,9 +549,20 @@ async fn reclaim_materialises_into_live_map_under_serving_load() {
             let live = vec![0xCDu8; 256];
             let mut j = 0u64;
             while !stop.load(Ordering::Relaxed) {
-                let cr = format!("w9|bakload-{w}-{j}|t");
+                let cr = format!("w9|bakload-{w}-{}|t", j % STORM_KEYS);
+                let gen = 1 + (j / STORM_KEYS) as i64;
                 let _ = store
-                    .put_call(BAK, "w9", &cr, live.clone(), &[], 300_000, 1, 0, &PutOpts::default())
+                    .put_call(
+                        BAK,
+                        "w9",
+                        &cr,
+                        live.clone(),
+                        &[],
+                        300_000,
+                        gen,
+                        0,
+                        &PutOpts::default(),
+                    )
                     .await;
                 j += 1;
                 if j.is_multiple_of(64) {
@@ -638,9 +617,9 @@ async fn reclaim_materialises_into_live_map_under_serving_load() {
          connect→bootstrap→serves-all: {rate:>9.0} calls/s ({N} in {elapsed:?})\n",
     );
     assert!(
-        rate > 1_000.0,
+        rate > FLOOR,
         "reclaim materialisation {rate:.0} calls/s under serving load is below the \
-         1 000 calls/s floor ({N} in {elapsed:?})",
+         {FLOOR} calls/s floor ({N} in {elapsed:?})",
     );
 }
 

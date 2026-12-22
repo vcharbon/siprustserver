@@ -17,7 +17,10 @@ use crate::{B2buaCore, B2buaDeps, ReplicationSetup};
 
 /// Spawn a FULL rebooting `B2buaCore` reclaimer (`self_ordinal`, incarnation 2)
 /// on a real SIP UDP endpoint, replicating over `repl_net`, pulling its single
-/// peer (`peer_ordinal` @ `peer_addr`). Returns the core + its repl store handle.
+/// peer (`peer_ordinal` @ `peer_addr`). Its membership shows the node's own
+/// endpoint ready, as the slice does once the orchestrator admits it, so the
+/// calls it parks are armed (ADR-0055 §8). Returns the core + its repl store
+/// handle.
 /// Its supervisor bootstraps the peer and signals the REAL bulk reclaim
 /// — so a `serves()` true means the call went all the way through materialise,
 /// not just store-landing.
@@ -38,8 +41,10 @@ pub(super) async fn spawn_reclaimer_core(
         [(peer_ordinal.to_string(), peer_addr)].into_iter().collect();
     let addr_resolver: crate::repl::AddrResolver =
         Arc::new(FnPeerResolver(move |p: &Peer| *addr_map.get(&p.ordinal).expect("peer addr")));
-    let membership: Arc<dyn Membership> =
-        Arc::new(SimulatedMembership::new(vec![Peer::new(peer_ordinal, peer_ordinal)]));
+    let membership: Arc<dyn Membership> = Arc::new(SimulatedMembership::new(vec![
+        Peer::new(peer_ordinal, peer_ordinal),
+        Peer::new(self_ordinal, self_ordinal),
+    ]));
     let setup = ReplicationSetup {
         network: Arc::new(repl_net.clone()),
         membership,
