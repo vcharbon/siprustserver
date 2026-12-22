@@ -55,10 +55,12 @@ docker build --build-arg COMPILE_FROM=nothing \
 ```
 
 `COMPILE_FROM=nothing` gives cargo an empty target directory outside the cache mount, which
-stays as it is for the next ordinary build. The crate downloads, which cargo checks against
-`Cargo.lock`, stay cached, and a tree already released on the host reuses the layer that
-compile left. `--no-cache` is not that switch: Docker (29.10) then replaces the shared cache
-mounts with empty ones, so the next ordinary build of every checkout is cold.
+stays as it is for the next ordinary build. The crate downloads stay cached: cargo checked
+each against `Cargo.lock` when it downloaded it, and does not check it again. An ordinary
+build started during a release's waits for it, since one build at a time holds the mount. A
+tree already released on the host reuses the layer that compile left. `--no-cache` is not
+that switch: Docker (29.10) then replaces the shared cache mounts with empty ones, so the
+next ordinary build of every checkout is cold.
 
 ## Helm charts and the kind lab — `deploy/helm`
 
