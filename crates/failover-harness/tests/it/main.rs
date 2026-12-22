@@ -100,6 +100,7 @@ mod held_copy_beside_the_takeover;
 mod held_request_takeover;
 mod inflight_resend;
 mod instants_across_takeovers;
+mod invite_copy_met_by_a_parked_call;
 mod keepalive_after_a_takeover;
 mod last_turn_of_an_ending_call;
 mod late_park_pass_of_a_worker_ready_on_its_hard_timer;

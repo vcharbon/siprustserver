@@ -1,9 +1,9 @@
 //! The caller's copies of the initial INVITE of an undecided call whose bulk
 //! park was deferred because a turn held its lock. A copy queues on the
 //! call's queue, keeping the transaction the layer opened for it, and is
-//! judged at its turn as a parked call's copy is: merged while the call is
-//! parked, absorbed by the INVITE's rebuilt transaction once the call is
-//! armed, the bare 503 once the call is gone. It never arms the call. The
+//! judged at its turn as a parked call's copy is: left with nothing sent while
+//! the call is parked, absorbed by the INVITE's rebuilt transaction once the
+//! call is armed, the bare 503 once the call is gone. It never arms the call. The
 //! caller's INVITE is answered once, its retransmissions meet that answer,
 //! and no copy is admitted as a new call (ADR-0022).
 
@@ -26,27 +26,27 @@ use crate::router::ReplCommand;
 use crate::store::{CallGuard, CallStore, PartitionRole, PutOpts};
 
 const PRI: PartitionRole = PartitionRole::Primary;
-const CID: &str = "retransmitted";
+pub(super) const CID: &str = "retransmitted";
 
 /// A node whose reboot reclaim deferred the park of an undecided call of its
 /// own, a turn holding its lock, the node's endpoint reading ready or, when
 /// `closed`, not. Its decision, asked again, refuses the call busy.
-struct Scene {
-    n: Node,
+pub(super) struct Scene {
+    pub(super) n: Node,
     caller: Box<dyn UdpEndpoint>,
-    call: Call,
+    pub(super) call: Call,
     held: Option<CallGuard>,
-    asked: Arc<AtomicUsize>,
+    pub(super) asked: Arc<AtomicUsize>,
 }
 
 impl Scene {
-    async fn deferred(closed: bool) -> Self {
+    pub(super) async fn deferred(closed: bool) -> Self {
         Self::reclaimed(closed, true).await
     }
 
     /// The same node, its reclaim having parked the call at once, no turn
     /// holding its lock, behind a closed gate.
-    async fn parked() -> Self {
+    pub(super) async fn parked() -> Self {
         Self::reclaimed(true, false).await
     }
 
@@ -88,14 +88,19 @@ impl Scene {
         Self { n, caller, call, held, asked }
     }
 
-    /// The caller sends `raw` to the node.
-    async fn send(&self, raw: &[u8]) {
+    /// The caller sends `raw` to the node, which has not taken it yet.
+    pub(super) async fn send_now(&self, raw: &[u8]) {
         self.caller.send_to(raw, SocketAddr::from(NODE_SIP_ADDR)).await.unwrap();
+    }
+
+    /// The caller sends `raw` to the node.
+    pub(super) async fn send(&self, raw: &[u8]) {
+        self.send_now(raw).await;
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
     /// The caller retransmits its INVITE.
-    async fn retransmit(&self) {
+    pub(super) async fn retransmit(&self) {
         self.send(invite("w0", "w1", CID).image()).await;
     }
 
@@ -105,12 +110,12 @@ impl Scene {
         sip_clock::testkit::settle().await;
     }
 
-    fn open(&self) {
+    pub(super) fn open(&self) {
         self.n.membership.set_conditions("w0", true, false);
     }
 
     /// The finals the caller receives within half a second, whole.
-    async fn finals(&self) -> Vec<String> {
+    pub(super) async fn finals(&self) -> Vec<String> {
         let mut finals = Vec::new();
         let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
         while let Ok(Some(p)) = tokio::time::timeout_at(deadline, self.caller.recv()).await {
@@ -125,7 +130,7 @@ impl Scene {
     /// The caller's INVITE draws one final, `status`, which its transaction
     /// repeats until the ACK and its next retransmission meets again; the
     /// caller ACKs it.
-    async fn answered_once(&self, status: &str) {
+    pub(super) async fn answered_once(&self, status: &str) {
         let finals = self.finals().await;
         assert!(!finals.is_empty(), "a final reaches the caller");
         assert!(finals.iter().all(|f| *f == finals[0]), "one final, repeated: {finals:?}");
@@ -137,9 +142,23 @@ impl Scene {
         self.send(&ack_of(&finals[0])).await;
     }
 
+    /// The parked call left its caller's INVITE unanswered, its decision
+    /// unasked; once the node's endpoint reads ready the decision is asked
+    /// once and her INVITE draws its refusal, once.
+    pub(super) async fn answered_by_the_armed_call(&self) {
+        let early = self.finals().await;
+        assert!(early.is_empty(), "nothing answers the copy while parked: {early:?}");
+        assert!(self.n.core.router_ctx().state.is_parked(&self.call.call_ref), "still parked");
+        assert_eq!(self.asked.load(Ordering::SeqCst), 0, "nothing is asked while parked");
+        self.open();
+        self.answered_once("SIP/2.0 486").await;
+        assert_eq!(self.asked.load(Ordering::SeqCst), 1, "the decision asked again once");
+        self.no_new_call(1).await;
+    }
+
     /// No copy was admitted as a new call, and nothing is left once the
     /// INVITE's transaction ended.
-    async fn no_new_call(&self, cdrs: usize) {
+    pub(super) async fn no_new_call(&self, cdrs: usize) {
         let ctx = self.n.core.router_ctx();
         let counts = crate::new_calls::NewCallCounts::compose(
             ctx.metrics.new_calls(),
@@ -168,7 +187,7 @@ impl Scene {
 
     /// The call's record is gone from the store: it ended under the holding
     /// turn, or its TTL ran out.
-    async fn record_gone(&self) {
+    pub(super) async fn record_gone(&self) {
         let keys = call::call_index_keys(&self.call);
         let opts = PutOpts::default();
         let r = &self.call.call_ref;
@@ -178,7 +197,7 @@ impl Scene {
 
 /// The caller's ACK of the non-2xx final `response` to its INVITE: the
 /// INVITE's branch, the final's To (RFC 3261 §17.1.1.3).
-fn ack_of(response: &str) -> Vec<u8> {
+pub(super) fn ack_of(response: &str) -> Vec<u8> {
     let to = response.lines().find(|l| l.starts_with("To:")).expect("the final's To");
     format!(
         "ACK sip:bob@example.com SIP/2.0\r\n\
@@ -220,38 +239,27 @@ async fn a_retransmission_of_a_deferred_calls_invite_is_served_by_the_reclaimed_
     s.no_new_call(1).await;
 }
 
-/// A parked call behind a closed gate, its park not deferred, answers its
-/// caller's INVITE retransmission merged, at once (RFC 3261 §8.2.2.2): the
-/// outcome a deferred call's copy gets behind a closed gate too.
+/// A parked call behind a closed gate, its park not deferred, leaves its
+/// caller's INVITE retransmission to the transaction its arming rebuilds: a
+/// retransmission names the INVITE's own transaction (RFC 3261 §17.2.3), so
+/// it is no merged request (§8.2.2.2).
 #[tokio::test(start_paused = true)]
-async fn a_retransmission_to_a_parked_call_behind_a_closed_gate_is_answered_merged() {
+async fn a_retransmission_to_a_parked_call_behind_a_closed_gate_waits_for_the_armed_call() {
     let s = Scene::parked().await;
-    assert!(s.n.core.router_ctx().state.is_parked(&s.call.call_ref), "parked, not armed");
-
     s.retransmit().await;
-    s.answered_once("SIP/2.0 482").await;
-    s.open();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(s.asked.load(Ordering::SeqCst), 0, "the merged caller's call asks nothing");
-    s.no_new_call(1).await;
+    s.answered_by_the_armed_call().await;
 }
 
 /// Behind a closed gate a copy queues behind the deferred park, unjudged,
-/// and is answered merged once the park ran, as a parked call answers it:
-/// a final within the turn of the lock's holder, never held for the gate.
+/// and is left, once the park ran, to the call's arming, as a parked call's
+/// copy is.
 #[tokio::test(start_paused = true)]
-async fn retransmissions_behind_a_closed_gate_are_answered_as_the_parked_call_answers_them() {
+async fn retransmissions_behind_a_closed_gate_wait_for_the_armed_call() {
     let mut s = Scene::deferred(true).await;
     s.retransmit().await;
     s.retransmit().await;
     s.let_go().await;
-    assert!(s.n.core.router_ctx().state.is_parked(&s.call.call_ref), "parked, not armed");
-
-    s.answered_once("SIP/2.0 482").await;
-    s.open();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(s.asked.load(Ordering::SeqCst), 0, "the merged caller's call asks nothing");
-    s.no_new_call(1).await;
+    s.answered_by_the_armed_call().await;
 }
 
 /// The record went while a copy waited behind the arming: the park finds no
@@ -324,9 +332,8 @@ async fn cancelled_while_a_copy_waits(closed: bool) {
 }
 
 /// Before the gate opens, the arming it holds back queued: a copy behind it
-/// finds the call still parked at its turn and is answered merged, arming
-/// nothing; the arming, once released, ends the undecided call whose caller
-/// took that final.
+/// finds the call still parked at its turn and arms nothing; the arming, once
+/// released, answers the caller.
 #[tokio::test(start_paused = true)]
 async fn a_copy_behind_an_arming_the_gate_holds_back_never_arms_the_call() {
     let mut s = Scene::deferred(false).await;
@@ -334,14 +341,7 @@ async fn a_copy_behind_an_arming_the_gate_holds_back_never_arms_the_call() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     s.retransmit().await;
     s.let_go().await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(s.n.core.router_ctx().state.is_parked(&s.call.call_ref), "not armed by the copy");
-
-    s.answered_once("SIP/2.0 482").await;
-    s.open();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(s.asked.load(Ordering::SeqCst), 0, "the merged caller's call asks nothing");
-    s.no_new_call(1).await;
+    s.answered_by_the_armed_call().await;
 }
 
 /// The record went while a copy waited behind the park with the gate closed:
@@ -360,10 +360,8 @@ async fn a_copy_queued_behind_a_closed_gate_for_a_call_gone_by_its_park_is_answe
 }
 
 /// The gate opens after a copy queued behind the park: the arming queues
-/// behind the copy, which is judged at its turn, the call still parked, and
-/// answered merged; the arming then ends the call that caller left, with its
-/// CDR. A guard of the order the call's queue keeps: the copy and its arming
-/// cannot run the other way round.
+/// behind the copy, which is judged at its turn, the call still parked; the
+/// arming then asks the decision again and answers the caller.
 #[tokio::test(start_paused = true)]
 async fn a_copy_queued_before_the_gate_opens_is_judged_at_its_turn() {
     let mut s = Scene::deferred(true).await;
@@ -372,8 +370,8 @@ async fn a_copy_queued_before_the_gate_opens_is_judged_at_its_turn() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     s.let_go().await;
 
-    s.answered_once("SIP/2.0 482").await;
-    assert_eq!(s.asked.load(Ordering::SeqCst), 0, "the merged caller's call asks nothing");
+    s.answered_once("SIP/2.0 486").await;
+    assert_eq!(s.asked.load(Ordering::SeqCst), 1, "the decision asked again once");
     s.no_new_call(1).await;
 }
 
