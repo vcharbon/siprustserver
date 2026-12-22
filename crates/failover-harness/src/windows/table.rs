@@ -14,7 +14,8 @@ use super::unseen_rseq::{from_another_node, RULES as RSEQ_RULES};
 use super::{outcome, Kind, Opens, Row, Tier, Transitional, Witness};
 use crate::incident::Incident;
 use crate::incident::Incident::{
-    PrimaryKilled, PrimaryRebooted, Split, SplitHealed, StalledKilled, UnbackedKilled,
+    PrimaryKilled, PrimaryKilledUnannounced, PrimaryRebooted, Split, SplitHealed, StalledKilled,
+    UnbackedKilled,
 };
 use crate::turn_points::TurnPoint;
 use crate::{RULE_CSEQ_IN_DIALOG_ORDER, RULE_NO_CANCEL_AFTER_FINAL};
@@ -419,7 +420,7 @@ pub static TABLE: &[Row] = &[
             admits: Some(non_2xx_after_the_dead_owners_2xx),
         },
         closes_when_over: false,
-        witness: None,
+        witness: witness("reinvite", SyncLevel::Off, PrimaryKilledUnannounced, 6, TurnPoint::Left),
     },
     // Hand-written tests' faults no incident names.
     Row {

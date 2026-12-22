@@ -31,15 +31,18 @@ pub(super) fn cancels_an_answered_invite(i: usize, capture: &CaptureIndex, upto:
 }
 
 /// Whether the final at index `i` of `capture` is a non-2xx to an INVITE
-/// after a 2xx to that INVITE sent to the same taker at or before
-/// `opened_at`, the kill.
+/// whose 2xx was on the wire, on some hop, at or before `opened_at`, the
+/// kill, and was sent to the same taker before that final.
 pub(super) fn non_2xx_after_the_dead_owners_2xx(
     i: usize,
     capture: &CaptureIndex,
     opened_at: u64,
 ) -> bool {
-    let taker = capture.entry(i).map(|e| e.to);
-    taker.is_some() && non_2xx_after_a_2xx(i, capture, taker, opened_at)
+    let (Some(entry), Some(resp)) = (capture.entry(i), capture.message(i)) else { return false };
+    let answer = |r: &Captured| r.status().is_some_and(|s| (200..300).contains(&s));
+    is_invite_non_2xx(resp)
+        && answered_before(capture, i, opened_at, resp, None, answer)
+        && answered_before(capture, i, u64::MAX, resp, Some(entry.to), answer)
 }
 
 /// Whether the response at index `i` of `capture` is a provisional to an
@@ -50,23 +53,6 @@ pub(super) fn provisional_after_a_final(i: usize, capture: &CaptureIndex) -> boo
     resp.status().is_some_and(|s| (101..200).contains(&s))
         && resp.cseq_method == Method::Invite
         && answered_before(capture, i, u64::MAX, resp, Some(entry.to), finished)
-}
-
-/// Whether the final at index `i` of `capture` is a non-2xx to an INVITE,
-/// sent to `to` when it is stated, after a 2xx to that INVITE sent there and
-/// captured at or before `upto`.
-fn non_2xx_after_a_2xx(
-    i: usize,
-    capture: &CaptureIndex,
-    to: Option<SocketAddr>,
-    upto: u64,
-) -> bool {
-    let (Some(entry), Some(resp)) = (capture.entry(i), capture.message(i)) else { return false };
-    if to.is_some_and(|to| entry.to != to) {
-        return false;
-    }
-    let answer = |r: &Captured| r.status().is_some_and(|s| (200..300).contains(&s));
-    is_invite_non_2xx(resp) && answered_before(capture, i, upto, resp, to, answer)
 }
 
 /// Whether the final at index `i` of `capture` is a non-2xx to an INVITE

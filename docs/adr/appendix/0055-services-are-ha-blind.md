@@ -1003,8 +1003,9 @@ the re-anchor deadband of each other.
   - `W-kill-non-2xx-after-2xx`, a kill inside the replication window (user
     ruling, where no 2xx the copy could build would repeat the dead primary's
     byte for byte): a copy's non-2xx to a caller's INVITE the dead primary
-    answered 2xx before the kill; she discards it (RFC 6026 §8.4) and owes it
-    no ACK.
+    answered 2xx before the kill, that 2xx taken by her or still in flight to
+    her at the kill; she discards the non-2xx (RFC 6026 §8.4) and owes it no
+    ACK.
 
   One deviation is outside the table, since no incident alone causes it: a
   call pinned to a config generation its other owner does not hold (ADR-0076
