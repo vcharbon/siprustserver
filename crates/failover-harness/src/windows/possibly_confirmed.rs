@@ -3,12 +3,10 @@
 //! dialog possibly confirmed, since the dead primary may have answered her,
 //! and BYEs it at 64·T1.
 
-use std::net::SocketAddr;
-
 use sip_message::Method;
 use sip_net_testkit::{CaptureIndex, Captured};
 
-use super::writer::{first_sender, request_writer};
+use super::writer::{request_writer, response_writer};
 
 /// Whether the entry at index `i` of `capture` is a BYE whose writer had
 /// refused the INVITE that opened its dialog, one the BYE's target sent and
@@ -30,17 +28,6 @@ pub(super) fn of_a_dialog_another_node_served(i: usize, capture: &CaptureIndex) 
     let Some((refused_at, _, refusal)) = refusal else { return false };
     capture.before(refused_at).any(|(j, _, m)| {
         answers(m) && m.cseq == refusal.cseq && response_writer(j, m, capture) != node
-    })
-}
-
-/// The node that wrote the response `message`, at index `i` of `capture`.
-fn response_writer(i: usize, message: &Captured, capture: &CaptureIndex) -> Option<SocketAddr> {
-    first_sender(i, capture, |_, m| {
-        m.status() == message.status()
-            && m.call_id == message.call_id
-            && m.cseq == message.cseq
-            && m.cseq_method == message.cseq_method
-            && m.to_tag == message.to_tag
     })
 }
 

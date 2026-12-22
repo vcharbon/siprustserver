@@ -7,6 +7,8 @@ use std::net::SocketAddr;
 use sip_message::Method;
 use sip_net_testkit::{CaptureIndex, Captured};
 
+use super::writer::response_writer;
+
 /// The audit rule a caller's unACKed non-2xx INVITE final meets.
 pub(super) const RULE_UNACKED_NON_2XX: &str = "unacked-invite-non-2xx-final";
 
@@ -31,18 +33,36 @@ pub(super) fn cancels_an_answered_invite(i: usize, capture: &CaptureIndex, upto:
 }
 
 /// Whether the final at index `i` of `capture` is a non-2xx to an INVITE
-/// whose 2xx was on the wire, on some hop, at or before `opened_at`, the
-/// kill, and was sent to the same taker before that final.
+/// whose 2xx, sent to the same taker before it, another node wrote, one that
+/// had answered the INVITE at or before `opened_at`, the kill. The dead
+/// primary's 2xx may be captured just after the kill it left at.
 pub(super) fn non_2xx_after_the_dead_owners_2xx(
     i: usize,
     capture: &CaptureIndex,
     opened_at: u64,
 ) -> bool {
     let (Some(entry), Some(resp)) = (capture.entry(i), capture.message(i)) else { return false };
-    let answer = |r: &Captured| r.status().is_some_and(|s| (200..300).contains(&s));
-    is_invite_non_2xx(resp)
-        && answered_before(capture, i, opened_at, resp, None, answer)
-        && answered_before(capture, i, u64::MAX, resp, Some(entry.to), answer)
+    if !is_invite_non_2xx(resp) {
+        return false;
+    }
+    let node = response_writer(i, resp, capture);
+    let same_invite = |r: &Captured| {
+        r.status().is_some()
+            && r.cseq_method == Method::Invite
+            && r.cseq == resp.cseq
+            && r.call_id == resp.call_id
+    };
+    capture
+        .before(i)
+        .filter(|(_, e, r)| e.to == entry.to && same_invite(r))
+        .filter(|(_, _, r)| r.status().is_some_and(|s| (200..300).contains(&s)))
+        .filter_map(|(j, _, r)| response_writer(j, r, capture))
+        .filter(|writer| Some(*writer) != node)
+        .any(|writer| {
+            capture
+                .before(i)
+                .any(|(_, e, r)| e.seq <= opened_at && e.from == writer && same_invite(r))
+        })
 }
 
 /// Whether the response at index `i` of `capture` is a provisional to an

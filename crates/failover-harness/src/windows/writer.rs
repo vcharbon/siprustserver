@@ -31,6 +31,21 @@ pub(super) fn request_writer(i: usize, capture: &CaptureIndex) -> Option<SocketA
     first_sender(i, capture, |e, m| request.names(e, m))
 }
 
+/// The node that wrote the response `message`, at index `i` of `capture`.
+pub(super) fn response_writer(
+    i: usize,
+    message: &Captured,
+    capture: &CaptureIndex,
+) -> Option<SocketAddr> {
+    first_sender(i, capture, |_, m| {
+        m.status() == message.status()
+            && m.call_id == message.call_id
+            && m.cseq == message.cseq
+            && m.cseq_method == message.cseq_method
+            && m.to_tag == message.to_tag
+    })
+}
+
 /// A request on every hop it crosses and in every copy of it: its Call-ID,
 /// CSeq and bottom Via, which no forwarder changes (RFC 3261 §16.6).
 #[derive(PartialEq, Eq)]
