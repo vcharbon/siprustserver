@@ -129,7 +129,7 @@ impl ActionExecutor<'_> {
             }
             RuleAction::FailureAsyncHttp { request } => {
                 // One change number per admit the failover chain may send.
-                let chain = u64::from(crate::answer_deadline::FAILURE_CHAIN);
+                let chain = u64::from(crate::consult_budget::FAILURE_CHAIN);
                 fx.fire_and_forget.push(crate::effects::FireAndForgetEffect::FailureAsyncHttp {
                     call_ref: call.call_ref.clone(),
                     request: request.clone(),

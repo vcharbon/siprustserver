@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use b2bua::answer_deadline::{failure_budget, release_budget, MARGIN};
+use b2bua::answer_deadline::{release_budget, MARGIN};
 use b2bua::decision::test_adapter::route_to_processing_refer;
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
@@ -365,8 +365,8 @@ async fn failure_cell(name: &str, recovery: Recovery) {
     let asked_at = consults_sent(&mut c, 1).await;
     let call_ref = served_call(&mut c, &primary);
     crash(&mut c, &primary).await;
-    let budget = failure_budget(CONSULT_BUDGET, ADMIT_BUDGET);
-    let lost_deadline = window(asked_at, budget + MARGIN);
+    // 2 s of consults, six 200 ms floors with their 600 ms admits, 2 s of margin.
+    let lost_deadline = window(asked_at, Duration::from_millis(8_800));
     match recovery {
         Recovery::Reclaim => reboot_and_reclaim(&mut c, &primary).await,
         Recovery::Takeover => {

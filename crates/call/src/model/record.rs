@@ -227,6 +227,12 @@ pub struct Call {
     /// sending order: what a node serving the call sends again.
     #[serde(default)]
     pub awaited: Vec<super::off_turn::OffTurnRequest>,
+    /// The time, in ms, the decision engine and the limiter took of this call
+    /// before its caller was answered: the initial INVITE's turn and each
+    /// failure chain since. `u64::MAX` once a consult's answer was lost
+    /// (ADR-0022 X1).
+    #[serde(default)]
+    pub consult_spent_ms: u64,
     /// The timers a rule snoozed since each was last armed fresh, one entry
     /// per key ([`crate::helpers::snooze_timer`] counts, [`crate::helpers::arm_timer`]
     /// drops): what bounds how long a rule puts a deadline off.

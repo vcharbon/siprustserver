@@ -171,6 +171,7 @@ pub fn build_initial_call_on(
         leg_space: call::LegSpace::Creator,
         answered: Vec::new(),
         awaited: Vec::new(),
+        consult_spent_ms: 0,
         snoozes: Vec::new(),
     };
     relay::state_leg_origin(&mut call, &config.leg_origin, &config.sip_local_ip);

@@ -53,6 +53,7 @@ pub use b2bua_sdk::caller_tags;
 pub mod caps;
 pub mod config;
 pub mod config_generation;
+pub mod consult_budget;
 pub mod copy_schedule;
 pub(crate) mod core_slot;
 pub mod decision;

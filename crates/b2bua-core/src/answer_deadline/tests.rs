@@ -5,7 +5,7 @@ use super::*;
 const BUDGETS: AnswerBudgets = AnswerBudgets {
     http: Duration::from_secs(3),
     admit: Duration::from_millis(150),
-    failure: Duration::from_secs(40),
+    decision: Duration::from_secs(5),
     release: Duration::from_secs(8),
 };
 const NOW: i64 = 10_000;
@@ -274,20 +274,45 @@ fn failure_deadline(change: u64) -> TimerType {
     TimerType::FailureAnswer { change, unanswered: serde_json::Value::Null }
 }
 
+/// 5 s of decision deadline, six consults with a 200 ms floor and an admit of
+/// up to 250 ms each, 2 s of margin: 9.7 s, less what the call spent, down to
+/// 4.7 s.
 #[test]
-fn a_failure_consult_is_answered_by_its_whole_chain() {
-    let (decision, admit) = (Duration::from_secs(5), Duration::from_millis(150));
-    assert_eq!(failure_budget(decision, admit), (decision + admit + ADMIT_SLACK) * FAILURE_CHAIN);
-    assert_eq!(FAILURE_CHAIN, 6, "the first consult and five re-consults");
+fn a_failure_consult_arms_its_deadline_past_what_the_call_leaves_its_chain() {
+    for (spent_ms, due_in) in [(0, 9_700), (1_000, 8_700), (5_000, 4_700), (u64::MAX, 4_700)] {
+        let mut call = call();
+        call.consult_spent_ms = spent_ms;
+        let result = arm(sending(call, vec![failure_consult(4)]), &BUDGETS, NOW);
+        let due = deadline(&result.call, "FailureAnswer:4");
+        assert_eq!(due, Some(NOW + due_in), "{spent_ms} ms spent");
+    }
+}
+
+/// An answered caller's chain: six consults of 5 s and their admits, 31.5 s,
+/// and the margin.
+#[test]
+fn an_answered_call_s_failure_consult_is_awaited_for_its_whole_chain() {
+    let mut call = call();
+    call.a_leg.invite_final_sent_mut().replace(200);
+    call.consult_spent_ms = 4_000;
+    let result = arm(sending(call, vec![failure_consult(4)]), &BUDGETS, NOW);
+    assert_eq!(deadline(&result.call, "FailureAnswer:4"), Some(NOW + 33_500));
 }
 
 #[test]
-fn a_failure_consult_arms_its_deadline_past_the_chain_budget() {
-    let result = arm(sending(call(), vec![failure_consult(4)]), &BUDGETS, NOW);
-    assert_eq!(
-        deadline(&result.call, "FailureAnswer:4"),
-        Some(NOW + (Duration::from_secs(40) + MARGIN).as_millis() as i64)
-    );
+fn a_failure_fold_charges_the_call_the_time_its_chain_took() {
+    let mut call = call();
+    call.consult_spent_ms = 1_000;
+    let mut call = arm(sending(call, vec![failure_consult(4)]), &BUDGETS, NOW).call;
+    let mut fold = failure_fold(Some(4));
+    if let CallEvent::InternalEvent { payload, .. } = &mut fold {
+        payload[CONSULT_SPENT] = serde_json::json!(700);
+    }
+    let mut fx = HandlerEffects::new();
+    assert!(matches!(screen(&mut call, &mut fx, &fold), Screened::Awaited));
+    assert_eq!(call.consult_spent_ms, 1_700);
+    assert!(matches!(screen(&mut call, &mut fx, &fold), Screened::Unawaited));
+    assert_eq!(call.consult_spent_ms, 1_700, "charged once");
 }
 
 /// The deadline a failure consult's effect names, the fold to state.
@@ -325,6 +350,7 @@ fn an_expired_failure_deadline_is_the_consult_s_unanswered_503_fold() {
         "the fold an unanswered consult resolves to"
     );
     assert!(call.timers.is_empty(), "off the ledger");
+    assert_eq!(call.consult_spent_ms, u64::MAX, "the consult budget is spent");
 }
 
 #[test]

@@ -324,8 +324,8 @@ impl RouterCtx {
     /// What a turn's result lands under: `config`, the configuration the
     /// turn's call reads ([`config_of`](Self::config_of)), the budgets the
     /// requests sent off a call's turn are answered by (the adaptation port's
-    /// default, the limiter's admit budget, a `/call/failure` consult's chain
-    /// under the decision deadline) and the limiter's refresh period.
+    /// default, the limiter's admit budget, the decision deadline) and the
+    /// limiter's refresh period.
     pub(crate) fn landing_under<'a>(
         &'a self,
         config: &'a crate::config::B2buaConfig,
@@ -339,7 +339,7 @@ impl RouterCtx {
                     .as_ref()
                     .map_or(std::time::Duration::ZERO, |p| p.default_timeout),
                 admit,
-                failure: crate::answer_deadline::failure_budget_under(&self.config, admit),
+                decision: self.config.call_control_timeout(),
                 release: crate::answer_deadline::release_budget_under(&self.config, admit),
             },
             refresh_period: self.limiter.refresh_period(),

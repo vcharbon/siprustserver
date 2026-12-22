@@ -395,6 +395,7 @@ pub fn representative_call() -> Call {
         leg_space: call::LegSpace::Creator,
         answered: Vec::new(),
         awaited: Vec::new(),
+        consult_spent_ms: 1_200,
         snoozes: vec![Snoozed { key: TimerKey::call(TimerType::GlobalDuration), count: 2 }],
     }
 }
@@ -769,6 +770,7 @@ pub fn arb_call() -> impl Strategy<Value = Call> {
             leg_space: call::LegSpace::Creator,
             answered: Vec::new(),
             awaited: Vec::new(),
+            consult_spent_ms: 0,
             snoozes: Vec::new(),
         },
     )

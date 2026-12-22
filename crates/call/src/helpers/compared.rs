@@ -76,6 +76,7 @@ pub fn same_state(a: &Call, b: &Call) -> bool {
         leg_space: _,
         answered: _,
         awaited,
+        consult_spent_ms,
         snoozes,
     } = a;
     *call_ref == b.call_ref
@@ -115,6 +116,7 @@ pub fn same_state(a: &Call, b: &Call) -> bool {
         && *sm_cursors == b.sm_cursors
         && *tag_seed == b.tag_seed
         && *awaited == b.awaited
+        && *consult_spent_ms == b.consult_spent_ms
         && *snoozes == b.snoozes
 }
 

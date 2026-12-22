@@ -104,9 +104,10 @@ pub enum TimerType {
     },
     /// The deadline of the answer to a `/call/failure` consult the core sent
     /// off the call's turn, named by the first change number the consult
-    /// reserved: the failover chain's budget plus a margin. In the ledger
-    /// while the answer is awaited; its expiry is the consult's fold read
-    /// unanswered, the `terminate` payload `unanswered` (ADR-0039).
+    /// reserved: the longest its failover chain runs on this call (ADR-0022
+    /// X1) plus a margin. In the ledger while the answer is awaited; its
+    /// expiry is the consult's fold read unanswered, the `terminate` payload
+    /// `unanswered` (ADR-0039).
     FailureAnswer {
         change: u64,
         unanswered: serde_json::Value,

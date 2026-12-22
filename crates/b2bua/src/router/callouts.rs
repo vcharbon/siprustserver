@@ -6,6 +6,7 @@
 //! hand parsers in).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use call::{AdmitReport, Call, CallLimiterState, ConsultAdmits};
 use serde::Serialize;
@@ -14,6 +15,7 @@ use serde_json::json;
 use super::fold_payload::{put, to_payload};
 use super::RouterCtx;
 use crate::answer_deadline;
+use crate::consult_budget::{ConsultBudget, CONSULT_SPENT};
 use crate::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallReleaseResponse, CallSnapshot,
     CallTreatment, FailedPeerHeaders, FailureCaller, FailureInfo, RedirectContact,
@@ -29,6 +31,7 @@ use b2bua_sdk::event::CallEvent;
 use b2bua_sdk::failure_image::WITHHOLDS_FAILURE_IMAGE;
 use route_admit::admit_route_limiters;
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 /// The call a callout answers: its `call_ref`, and the incarnation whose turn
 /// sent it, which the result carries so no later call on the ref reads it.
@@ -200,8 +203,10 @@ struct FailureRedirectPayload {
 /// treatment back in as a `call-failure-result` internal event. Call-scoped
 /// context is attached HERE, the call's snapshot and its caller
 /// ([`FailureCaller::of`]); the seed rule's JSON carries only the event-scoped
-/// facts (origin, failed leg, sip headers). The fold states `deadline`, the
-/// answer deadline its turn armed, when there is one.
+/// facts (origin, failed leg, sip headers). The chain runs under what `call`
+/// leaves of its consult budget ([`ConsultBudget`]), and the fold states what
+/// it took and `deadline`, the answer deadline its turn armed, when there is
+/// one.
 pub(super) fn spawn_failure_callout(
     ctx: &Arc<RouterCtx>,
     call: &Call,
@@ -215,15 +220,21 @@ pub(super) fn spawn_failure_callout(
     let caller = FailureCaller::of(call);
     let trace = crate::trace::emit::TraceHandle::of(call);
     let limiter = call.limiter.clone();
+    let budget = ConsultBudget::of(call, ctx.config.call_control_timeout());
     let to = Caller::of(call_ref, call);
     observe::spawn_keeping_node(async move {
         let sent_at_ms = ctx2.clock.now_ms();
+        let started = Instant::now();
+        let bound = || budget.consult(started.elapsed());
         let (outcome, mut payload) =
-            failure_outcome(&ctx2, &limiter, admits, (snapshot, caller), &request).await;
+            failure_outcome(&ctx2, &limiter, admits, (snapshot, caller), &request, &bound).await;
         record_round_trip(&trace, &ctx2, "/call/failure", sent_at_ms, &request, outcome, &payload);
         // The fold names the deadline it answers, when its turn armed one.
         if let Some(deadline) = deadline {
             put(&mut payload, answer_deadline::CONSULT_CHANGE, json!(deadline));
+        }
+        if let Some(spent) = budget.spent_ms(started.elapsed()) {
+            put(&mut payload, CONSULT_SPENT, json!(spent));
         }
         let fold = internal_event(to, "call-failure-result", outcome, payload, Vec::new());
         send_admit_fold(&ctx2.reentry_tx, &ctx2.limiter, fold);
@@ -245,13 +256,15 @@ pub(super) fn spawn_failure_callout(
 /// refused admit's report in `limiter_admit`: the refusal dropped the call's
 /// set. The chain's admits are numbered from `admits.first_change` on, one
 /// each, in the block the dispatching turn reserved for them. Every consult
-/// of the chain carries the call's `snapshot` and is handed its `caller`.
+/// of the chain carries the call's `snapshot`, is handed its `caller` and runs
+/// under what `bound` reads as it is asked.
 async fn failure_outcome(
     ctx: &Arc<RouterCtx>,
     limiter: &CallLimiterState,
     admits: ConsultAdmits,
     (snapshot, caller): (CallSnapshot, Option<FailureCaller>),
     request: &serde_json::Value,
+    bound: &(dyn Fn() -> Duration + Sync),
 ) -> (&'static str, serde_json::Value) {
     let mut req = super::callout_requests::parse_call_failure_request(request);
     req.snapshot = snapshot.clone();
@@ -267,7 +280,7 @@ async fn failure_outcome(
     // as an attempt that dialled nothing.
     let mut refused_routes = Vec::new();
     let (outcome, mut payload) = loop {
-        match ctx.decision.call_failure_of(caller.clone(), req).await {
+        match ctx.decision.call_failure_of(caller.clone(), req, bound()).await {
             Ok(CallTreatment::Route(route)) => {
                 let change = admits.first_change + u64::from(depth);
                 let admitted =
