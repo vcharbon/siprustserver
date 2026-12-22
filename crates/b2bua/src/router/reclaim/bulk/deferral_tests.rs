@@ -193,6 +193,30 @@ async fn a_request_naming_no_call_ref_of_a_deferred_call_is_served_by_the_reclai
     nothing_left(&n);
 }
 
+/// The caller's BYE names no `callRef` of ours and reaches a node not ready
+/// before the call's record does: it is left unanswered, and its copy ends the
+/// restored call.
+#[tokio::test(start_paused = true)]
+async fn a_request_naming_no_call_ref_ahead_of_its_calls_record_is_left_for_the_restore() {
+    let net = SimulatedSignalingNetwork::new(1);
+    let n = node_on(&net, "w0", |_| {}, Vec::new()).await;
+    let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.unwrap();
+    n.membership.set_conditions("w0", false, false);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let call = answered("w0", "w1", "ahead-of-its-record");
+    caller.send_to(&caller_bye(&call), SocketAddr::from(NODE_SIP_ADDR)).await.unwrap();
+    let lines = heard(caller.as_ref(), Duration::from_millis(100)).await;
+    assert!(lines.is_empty(), "the BYE is left for the restored call: {lines:?}");
+
+    put_body(&n.store, PRI, "w0", &call).await;
+    send(&n, ReplCommand::ReclaimAll);
+    n.membership.set_conditions("w0", true, false);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(armed(&n, &call.call_ref), "restored");
+    hang_up(&n, caller.as_ref(), &call).await;
+    nothing_left(&n);
+}
+
 /// The deferred arming of a call whose park was deferred is aborted while it
 /// waits on the call's lock, before it armed the call: the reaper's verdict
 /// on the aborted turn reaches the call, which no turn leaves parked, and the

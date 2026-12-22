@@ -1,14 +1,16 @@
 //! The copies of its caller's initial INVITE that meet an undecided call
 //! parked behind a closed gate (ADR-0055 §8), at the edges of its wait: the
 //! gate opens as the copy arrives, the call is gone by the copy's turn, the
-//! INVITE is older than an owner may still ask a decision for, or the copy is
-//! a merged request under a branch of its own. The caller is answered once,
-//! and no copy is admitted as a new call (ADR-0022).
+//! INVITE is older than an owner may still ask a decision for, the copy was
+//! admitted as a new call before the record came, or it is a merged request
+//! under a branch of its own. The caller is answered once (ADR-0022).
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::deferred_copy_tests::{ack_of, Scene, CID};
+use crate::config::B2buaConfig;
+use crate::router::materialise::{materialise, Materialised, Origin};
 use crate::router::test_support::invite;
 
 /// The fabric's transit, at whose end the copy is at the node's socket.
@@ -92,4 +94,27 @@ async fn a_copy_under_another_branch_is_answered_merged_by_the_parked_call() {
     s.answered_once("SIP/2.0 486").await;
     assert_eq!(s.asked.load(Ordering::SeqCst), 1, "the decision asked again once");
     s.no_new_call(1).await;
+}
+
+/// The caller's copy reaches the node ahead of the call's record and is
+/// admitted as a new call; the record comes and the call is parked while the
+/// copy's turn waits. At its turn it names the resident call's own INVITE
+/// transaction, so it is that call's copy and no other request on its
+/// identity.
+#[tokio::test(start_paused = true)]
+async fn a_copy_admitted_before_its_record_came_is_the_parked_calls_at_its_turn() {
+    let never_shedding = |c: &mut B2buaConfig| c.overload_panic_elu_threshold = f64::INFINITY;
+    let s = Scene::before_the_reclaim(true, never_shedding).await;
+    let ctx = s.n.core.router_ctx();
+    let call_ref = &s.call.call_ref;
+    let ahead = ctx.state.lock(call_ref).await;
+    s.retransmit().await;
+    assert_eq!(ctx.unborn.count(), 1, "admitted as a new call, its turn waiting");
+    s.record_arrives().await;
+    let parked = materialise(ctx, call_ref, Origin::Park).await;
+    assert!(matches!(parked, Materialised::Parked(_)), "{parked:?}");
+    drop(ahead);
+    s.reclaim().await;
+
+    s.answered_by_the_armed_call().await;
 }

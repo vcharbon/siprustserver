@@ -8,6 +8,11 @@
 //! answers it. The armed call then serves her: the callee is dialled once, and
 //! his 200 is hers.
 //!
+//! Armed past the start bound counted from her INVITE's receipt (ADR-0070),
+//! the call dials no one: a caller still repeating heard no 100, so the callee
+//! was never dialled either, and she may have been failed over already. She is
+//! refused the bare 503.
+//!
 //! ```text
 //!   alice ──INVITE──▶ P writes the call · S applies it · P dies, restarts
 //!   P holds the call parked, its endpoint reading not ready
@@ -19,7 +24,7 @@
 //! lands at the instant the backup applied the write, its report not yet sent;
 //! the backup takes nothing over, no verdict on the primary being taken; the
 //! primary's endpoint reads not ready when the copy arrives, and ready a
-//! second later.
+//! second later, inside the start bound, or six seconds later, past it.
 //!
 //! Beyond the failover sweep: a primary restarted ahead of any dead verdict,
 //! its calls parked while its endpoint reads not ready.
@@ -28,6 +33,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use failover_harness::{TurnAt, TurnPoint};
+use scenario_harness::ClientInvite;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{Method, SipMessage, SipParser};
 
@@ -40,6 +46,9 @@ const ONE_WAY_MS: u64 = 20;
 const RESTORED_WITHIN: Duration = Duration::from_secs(5);
 /// How long the primary's endpoint reads not ready once the copy arrived.
 const PARKED_FOR: Duration = Duration::from_secs(1);
+
+/// Past the start bound, 4 s from the INVITE's receipt.
+const PARKED_PAST_THE_START_BOUND: Duration = Duration::from_secs(6);
 
 /// The branches of the INVITEs sent to the callee.
 fn dialled(s: &Scene) -> BTreeSet<String> {
@@ -55,14 +64,15 @@ fn dialled(s: &Scene) -> BTreeSet<String> {
         .collect()
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_callers_copy_met_by_her_routed_parked_call_is_served_once_armed() {
-    let name = "copy-on-a-routed-parked-call";
+/// The caller's INVITE is routed, nothing of that turn left, and the restarted
+/// primary holds the call parked: her copy draws nothing for `parked`, past
+/// which the primary's endpoint reads ready.
+async fn routed_parked_and_repeated(name: &str, parked: Duration) -> (Scene, ClientInvite, String) {
     let mut s = Scene::start(name).await;
     s.fh.delay(PRIMARY, BACKUP, ONE_WAY_MS);
     s.fh.delay(BACKUP, PRIMARY, ONE_WAY_MS);
     let applied = s.fh.turn_points().arm(TurnAt { turn: 1, point: TurnPoint::Applied });
-    let mut call = s.invite().await;
+    let call = s.invite().await;
     let held = applied.await.expect("the backup applies the INVITE's turn");
     assert_eq!(held.node, BACKUP, "held where the backup applied the write");
     let call_ref = held.call_ref.clone();
@@ -77,10 +87,17 @@ async fn a_callers_copy_met_by_her_routed_parked_call_is_served_once_armed() {
 
     let since = s.recorded();
     call.retransmit().await;
-    s.fh.advance(PARKED_FOR).await;
+    s.fh.advance(parked).await;
     let answered = s.reached(s.alice.addr(), since);
     assert!(answered.is_empty(), "nothing answers the copy while parked: {answered:?}");
     s.fh.flap_ready(PRIMARY);
+    (s, call, call_ref)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_callers_copy_met_by_her_routed_parked_call_is_served_once_armed() {
+    let name = "copy-on-a-routed-parked-call";
+    let (s, mut call, call_ref) = routed_parked_and_repeated(name, PARKED_FOR).await;
 
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(200, "OK").with_sdp(ANSWER).await;
@@ -91,5 +108,18 @@ async fn a_callers_copy_met_by_her_routed_parked_call_is_served_once_armed() {
     let branches = dialled(&s);
     assert_eq!(branches.len(), 1, "the callee is dialled once: {branches:?}");
     caller_hangs_up(&mut dialog, &s.bob).await;
+    s.ends(name, &call_ref).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_routed_call_armed_past_the_start_bound_of_a_caller_still_repeating_dials_no_one() {
+    let name = "copy-on-a-routed-parked-call-past-the-start-bound";
+    let past = PARKED_PAST_THE_START_BOUND;
+    let (s, mut call, call_ref) = routed_parked_and_repeated(name, past).await;
+
+    s.fh.advance(Duration::from_millis(500)).await;
+    let to_bob = s.reached(s.bob.addr(), 0);
+    assert!(to_bob.is_empty(), "nothing ever reaches the callee: {to_bob:?}");
+    call.expect(503).await;
     s.ends(name, &call_ref).await;
 }

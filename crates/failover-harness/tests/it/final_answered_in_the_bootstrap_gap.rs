@@ -7,6 +7,10 @@
 //! The callee repeats the final (RFC 3261 §13.3.1.4 a 2xx, §17.2.1 a non-2xx)
 //! and the restored call takes the copy.
 //!
+//! The same gap meets the caller's CANCEL. It names her INVITE (§9.1), whose
+//! Request-URI states no `callRef` of ours, and a 481 would leave the callee
+//! ringing for a caller who gave up.
+//!
 //! ```text
 //!   alice ──INVITE──▶ P ──INVITE──▶ bob ──180──▶ … S holds the ringing call
 //!   P dies, a new P is published at once, its bootstrap slowed
@@ -26,8 +30,10 @@
 use std::time::Duration;
 
 use failover_harness::ReplicatedB2buaSut;
+use sip_message::Method;
 
 use crate::away_backup_support::{caller_hangs_up, ANSWER};
+use crate::inflight_resend::last_request_sent;
 use crate::restart_ahead_support::{Scene, BACKUP, PRIMARY};
 
 /// How late each frame of the backup reaches the replaced primary: the
@@ -95,5 +101,35 @@ async fn a_rejection_meeting_the_primary_before_its_bootstrap_reaches_the_restor
     s.fh.advance(IN_THE_GAP).await;
     let to_bob = s.reached(s.bob.addr(), since);
     assert_eq!(to_bob.len(), 1, "one ACK reaches the callee: {to_bob:?}");
+    s.ends(name, &call_ref).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_meeting_the_primary_before_its_bootstrap_ends_the_restored_call() {
+    let name = "cancel-in-the-bootstrap-gap";
+    let mut s = Scene::start(name).await;
+    let (mut call, mut uas, call_ref) = s.ringing().await;
+    s.fh.delay(BACKUP, PRIMARY, BOOTSTRAP_DELAY_MS);
+    s.replace_the_primary().await;
+
+    let since = s.recorded();
+    let mut cancel = call.cancel().await;
+    s.fh.advance(IN_THE_GAP).await;
+    holds_nothing_yet(&s.primary, &call_ref);
+    let drawn = s.reached(s.alice.addr(), since);
+    assert!(drawn.is_empty(), "the caller's CANCEL is left for the restored call: {drawn:?}");
+
+    s.primary_ready_within(HARD_TIMER).await;
+    let (copy, to) = last_request_sent(&s.fh, s.alice.addr(), &Method::Cancel);
+    s.alice.try_send_datagram(&copy, to).await.expect("the caller repeats her CANCEL");
+    cancel.expect(200).await;
+    call.expect(487).await;
+    s.bob.receive("CANCEL").await.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    s.fh.advance(IN_THE_GAP).await;
+    let to_bob = s.reached(s.bob.addr(), since);
+    let cancels = to_bob.iter().filter(|line| line.starts_with("CANCEL")).count();
+    assert_eq!(cancels, 1, "one CANCEL reaches the callee: {to_bob:?}");
     s.ends(name, &call_ref).await;
 }

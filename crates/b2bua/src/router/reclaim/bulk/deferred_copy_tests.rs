@@ -60,6 +60,20 @@ impl Scene {
         deferred: bool,
         tune: impl FnOnce(&mut B2buaConfig),
     ) -> Self {
+        let mut s = Self::before_the_reclaim(closed, tune).await;
+        s.record_arrives().await;
+        if deferred {
+            s.held = Some(s.n.core.router_ctx().state.lock(&s.call.call_ref).await);
+        }
+        s.reclaim().await;
+        s
+    }
+
+    /// The same node before the call's record reached it.
+    pub(super) async fn before_the_reclaim(
+        closed: bool,
+        tune: impl FnOnce(&mut B2buaConfig),
+    ) -> Self {
         let net = SimulatedSignalingNetwork::new(1);
         let asked = Arc::new(AtomicUsize::new(0));
         let count = asked.clone();
@@ -78,14 +92,19 @@ impl Scene {
         let config = B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
         let mut ids = sip_ids::TurnIds::fixed(1);
         let call = build_initial_call(&invite("w0", "w1", CID), src(), &config, &mut ids, 0);
-        put_body(&n.store, PRI, "w0", &call).await;
-        let held = match deferred {
-            true => Some(n.core.router_ctx().state.lock(&call.call_ref).await),
-            false => None,
-        };
-        n.core.fail_back_sender().expect("a wired node").send(ReplCommand::ReclaimAll).unwrap();
+        Self { n, caller, call, held: None, asked }
+    }
+
+    /// The call's record reaches the node's store.
+    pub(super) async fn record_arrives(&self) {
+        put_body(&self.n.store, PRI, "w0", &self.call).await;
+    }
+
+    /// The node's reboot reclaim runs over its partition.
+    pub(super) async fn reclaim(&self) {
+        let sender = self.n.core.fail_back_sender().expect("a wired node");
+        sender.send(ReplCommand::ReclaimAll).unwrap();
         sip_clock::testkit::settle().await;
-        Self { n, caller, call, held, asked }
     }
 
     /// The caller sends `raw` to the node, which has not taken it yet.
