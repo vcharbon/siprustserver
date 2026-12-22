@@ -89,7 +89,7 @@ pub(crate) use ack::{
 };
 pub use cancelled_final::cancelled_final;
 pub(crate) use dialled_head::{head_bound, held_to_first_ingress};
-pub(crate) use option_tags::{apply_withheld_option_tags, offers_100rel};
+pub(crate) use option_tags::{apply_withheld_option_tags, offers_100rel, requires_100rel};
 #[cfg(any(test, feature = "testkit"))]
 pub use originate::build_b_leg;
 pub use originate::build_b_leg_on;

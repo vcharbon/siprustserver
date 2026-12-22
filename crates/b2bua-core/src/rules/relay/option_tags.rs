@@ -14,6 +14,15 @@ pub(crate) fn offers_100rel(req: &SipRequest) -> bool {
     })
 }
 
+/// Whether `req` requires `100rel` (RFC 3262 §3). A `Require` that does not
+/// read requires nothing, as in [`offers_100rel`].
+pub(crate) fn requires_100rel(req: &SipRequest) -> bool {
+    req.requires_100rel().unwrap_or_else(|e| {
+        unreadable_option_tags(&HeaderName::Require, &e);
+        false
+    })
+}
+
 /// Log an option-tag line of `header` that does not read past ingress, which
 /// refuses one: a defect of whatever built the line, which stays as written.
 pub(super) fn unreadable_option_tags(header: &HeaderName, error: &SipParseError) {
