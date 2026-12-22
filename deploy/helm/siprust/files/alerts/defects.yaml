@@ -5,7 +5,8 @@
 # Each rule has two arms. `increase` sees a counter that moves. A counter that
 # moved before the first scrape of its process never moves again for `increase`:
 # the second arm reads any count above 0 in a process younger than 10 minutes. An
-# older process is left out, so a gap in the scrapes raises no old defect again.
+# older process is left out, so a gap in the scrapes raises no old defect
+# again, and hides one made during a gap of over 10 minutes: the log has it.
 groups:
   - name: siprust-defects
     rules:

@@ -44,4 +44,4 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "The CDR consumer {{ $labels.pod }} could not read {{ $value | humanize }} record(s)"
-          description: "A worker and the consumer disagree on the format of a record."
+          description: "A worker and the consumer disagree on the format of a record. A consumer in opaque mode reads none, so it counts none."

@@ -782,7 +782,7 @@
       "id": 18,
       "type": "timeseries",
       "title": "Host clock steps in the last 10 minutes",
-      "description": "Read against the monotonic clock. The line is SiprustClockStep's 500 ms.",
+      "description": "Read against the monotonic clock, since the process started. The line is SiprustClockStep's 500 ms.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -795,7 +795,7 @@
       },
       "targets": [
         {
-          "expr": "max by (pod) (max_over_time(b2bua_clock_wall_divergence_ms[10m]) - min_over_time(b2bua_clock_wall_divergence_ms[10m]))",
+          "expr": "max by (pod) ((max_over_time(b2bua_clock_wall_divergence_ms[10m]) - min_over_time(b2bua_clock_wall_divergence_ms[10m])) unless on (instance) time() - process_start_time_seconds < 600 or abs(b2bua_clock_wall_divergence_ms) and on (instance) time() - process_start_time_seconds < 600)",
           "refId": "A",
           "legendFormat": "{{pod}}"
         }
@@ -841,12 +841,56 @@
     {
       "id": 19,
       "type": "timeseries",
+      "title": "Pods held back at their CPU limit",
+      "description": "Throttled periods, counted by the kubelet. Alert: SiprustCpuThrottled.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 43
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "vm"
+      },
+      "targets": [
+        {
+          "expr": "sum by (pod) (rate(container_cpu_cfs_throttled_periods_total[1m])) and on (pod) log_lines_dropped_total",
+          "refId": "A",
+          "legendFormat": "{{pod}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
       "title": "Workers that run while withdrawn",
       "description": "A drain, for its grace at most. Alert after 2 minutes: SiprustWithdrawnWorkerRuns.",
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 0,
+        "x": 8,
         "y": 43
       },
       "datasource": {
@@ -883,14 +927,14 @@
       }
     },
     {
-      "id": 20,
+      "id": 21,
       "type": "timeseries",
       "title": "The proxies' own faults",
       "description": "Alerts: SiprustRouteGuardWriteFailed, SiprustBranchMemoEvicting, SiprustDiscoveryBroken.",
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 8,
+        "x": 16,
         "y": 43
       },
       "datasource": {
@@ -937,7 +981,7 @@
       }
     },
     {
-      "id": 21,
+      "id": 22,
       "type": "row",
       "title": "Service and dependencies",
       "collapsed": false,
@@ -950,7 +994,7 @@
       "panels": []
     },
     {
-      "id": 22,
+      "id": 23,
       "type": "timeseries",
       "title": "New calls refused, by reason",
       "description": "Alerts: SiprustNewCallsRefused (but on_sight, identity_in_use, cordoned, draining), SiprustNewCallsRefusedByProxy, SiprustNoWorkerForNewCalls, SiprustIntakeShed.",
@@ -1014,10 +1058,10 @@
       }
     },
     {
-      "id": 23,
+      "id": 24,
       "type": "timeseries",
       "title": "Wait of a new call for its turn, p99",
-      "description": "The worker's own delay, before any request leaves. The line is SiprustNewCallsQueued's 100 ms.",
+      "description": "The queue and the wait for a free handler: a lack of CPU, or slow decisions that hold the handlers. The line is SiprustNewCallsQueued's 100 ms.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -1074,7 +1118,7 @@
       }
     },
     {
-      "id": 24,
+      "id": 25,
       "type": "timeseries",
       "title": "New calls admitted, against the 10 minutes before",
       "description": "Per second, over the front proxies. SiprustNewCallSurge fires past 1.4 times the rate before.",
@@ -1123,7 +1167,7 @@
       }
     },
     {
-      "id": 25,
+      "id": 26,
       "type": "timeseries",
       "title": "Decision of a new call, p99",
       "description": "The limiter and the decision backend included. The line is SiprustNewCallsSlow's 200 ms.",
@@ -1183,7 +1227,7 @@
       }
     },
     {
-      "id": 26,
+      "id": 27,
       "type": "timeseries",
       "title": "Share of new calls held over 1 s",
       "description": "A dependency that is slow for a part of its requests moves this, not the p99. The line is SiprustNewCallsHeld's.",
@@ -1243,7 +1287,7 @@
       }
     },
     {
-      "id": 27,
+      "id": 28,
       "type": "timeseries",
       "title": "Share of requests retransmitted",
       "description": "A lossy path, a proxy that just died, a party that vanished, a worker short of CPU. The line is SiprustSipRetransmissions'.",
@@ -1303,7 +1347,7 @@
       }
     },
     {
-      "id": 28,
+      "id": 29,
       "type": "timeseries",
       "title": "Call limiter: failures and breaker",
       "description": "Alerts: SiprustLimiterFailing past 1 %, SiprustLimiterBreakerOpen.",
@@ -1368,7 +1412,7 @@
       }
     },
     {
-      "id": 29,
+      "id": 30,
       "type": "timeseries",
       "title": "Live calls the limiter does not count",
       "description": "Alert: SiprustCallsUncounted.",
@@ -1412,7 +1456,7 @@
       }
     },
     {
-      "id": 30,
+      "id": 31,
       "type": "timeseries",
       "title": "Counts the limiter kept too long",
       "description": "Releases a worker gave up, and counts the lease freed. Expected a lease after a lost worker. Alerts: SiprustLimiterReleaseGivenUp, SiprustLimiterLeaseLapsed.",
@@ -1461,7 +1505,7 @@
       }
     },
     {
-      "id": 31,
+      "id": 32,
       "type": "timeseries",
       "title": "Failed HTTP requests by peer and cause",
       "description": "Attempts, retried or not. Alert: SiprustHttpPeerFailing.",
@@ -1505,7 +1549,7 @@
       }
     },
     {
-      "id": 32,
+      "id": 33,
       "type": "timeseries",
       "title": "Datagrams lost at the sockets",
       "description": "Dropped by the kernel or by a full queue. Alert: SiprustDatagramsDropped.",
@@ -1564,7 +1608,7 @@
       }
     },
     {
-      "id": 33,
+      "id": 34,
       "type": "timeseries",
       "title": "CDRs lost, and the age of the oldest waiting",
       "description": "Alerts: SiprustCdrDropped, SiprustCdrDelayed past 1000 ms.",
@@ -1613,7 +1657,7 @@
       }
     },
     {
-      "id": 34,
+      "id": 35,
       "type": "timeseries",
       "title": "The CDR chain's sessions",
       "description": "1 while open. A worker opens its session at its first record. Alerts: SiprustCdrBrokerDown, SiprustCdrConsumerStopped.",
@@ -1662,10 +1706,10 @@
       }
     },
     {
-      "id": 35,
+      "id": 36,
       "type": "timeseries",
       "title": "CDRs lost past the workers",
-      "description": "Dropped by the broker at its queue's length bound, or unreadable for the consumer. Alerts: SiprustCdrBrokerOverflow, SiprustCdrUnreadable.",
+      "description": "Dropped by the broker at its queue's length bound, or unreadable for the consumer (an opaque one reads none). Alerts: SiprustCdrBrokerOverflow, SiprustCdrUnreadable.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -1711,7 +1755,7 @@
       }
     },
     {
-      "id": 36,
+      "id": 37,
       "type": "timeseries",
       "title": "Calls that repeat or flood",
       "description": "Alerts: SiprustDialogRepeatsGivenUp, SiprustMessageBudgetTripped, SiprustCallOverflowRefused.",
@@ -1765,7 +1809,7 @@
       }
     },
     {
-      "id": 37,
+      "id": 38,
       "type": "row",
       "title": "Defects: every series stays at 0",
       "collapsed": false,
@@ -1778,7 +1822,7 @@
       "panels": []
     },
     {
-      "id": 38,
+      "id": 39,
       "type": "timeseries",
       "title": "Panics caught",
       "description": "Alert: SiprustPanic.",
@@ -1862,7 +1906,7 @@
       }
     },
     {
-      "id": 39,
+      "id": 40,
       "type": "timeseries",
       "title": "Poisoned locks recovered",
       "description": "Alert: SiprustPoisonedLock.",
@@ -1956,7 +2000,7 @@
       }
     },
     {
-      "id": 40,
+      "id": 41,
       "type": "timeseries",
       "title": "Tasks restarted, store rows repaired",
       "description": "Alerts: SiprustTaskRestarted, SiprustStoreReconciled.",
@@ -2040,7 +2084,7 @@
       }
     },
     {
-      "id": 41,
+      "id": 42,
       "type": "timeseries",
       "title": "Broken call records",
       "description": "Alerts: SiprustCallEndDefect, SiprustModelDefect, SiprustCallCapDefect, SiprustCallUnrecoverable, SiprustCallAttributionRefused, SiprustConfigGenerationMissing.",
@@ -2119,7 +2163,7 @@
       }
     },
     {
-      "id": 42,
+      "id": 43,
       "type": "timeseries",
       "title": "Records and notices that did not travel",
       "description": "Alerts: SiprustReplicaRefused, SiprustReplicationVersionRefused, SiprustDeadNoticeRefused.",

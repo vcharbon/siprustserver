@@ -32,7 +32,7 @@ groups:
         labels: { severity: critical }
         annotations:
           summary: "The front proxy {{ $labels.pod }} refused {{ $value | humanize }} new call(s): no worker takes one"
-          description: "Every worker is dead, slow or withdrawn for this proxy."
+          description: "Every worker is dead, slow or withdrawn for this proxy, or above its critical load: then SiprustNewCallsRefusedByProxy names no_target_critical_filtered."
       - alert: SiprustIntakeShed
         expr: increase(sip_proxy_intake_shed_total[2m]) > 0
         labels: { severity: warning }
@@ -47,7 +47,7 @@ groups:
         labels: { severity: info }
         annotations:
           summary: "New calls of {{ $labels.namespace }} arrive at {{ $value | humanize }} a second, over 1.4 times the rate of the 10 minutes before"
-          description: "A burst, or traffic moved here from another site. The alerts on refused and slow calls tell whether the platform takes it."
+          description: "A burst, traffic moved here from another site, or traffic or scrapes that resume after a gap. The alerts on refused and slow calls tell whether the platform takes it."
       - alert: SiprustNewCallsSlow
         expr: >-
           histogram_quantile(0.99, sum by (namespace, pod, le) (rate(b2bua_new_call_permit_hold_seconds_bucket[1m]))) > 0.2
@@ -63,7 +63,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "A new call waits {{ $value | humanizeDuration }} for its turn on {{ $labels.pod }} at the 99th percentile"
-          description: "The worker is late on its own work: a lack of CPU, or more calls than its handlers take."
+          description: "The worker is late: a lack of CPU, or slow decisions that hold its handlers (then SiprustNewCallsSlow fires too)."
       - alert: SiprustNewCallsHeld
         expr: >-
           1 - sum by (namespace, pod) (rate(b2bua_new_call_permit_hold_seconds_bucket{le=~"1([.]0)?"}[2m]))
@@ -114,6 +114,7 @@ groups:
         expr: >-
           sum by (namespace) (rate(b2bua_txn_retransmits_total[2m]))
           / sum by (namespace) (rate(b2bua_requests_out_total[2m])) > 0.002
+          and sum by (namespace) (increase(b2bua_txn_retransmits_total[2m])) >= 20
         labels: { severity: info }
         annotations:
           summary: "The workers of {{ $labels.namespace }} retransmit {{ $value | humanizePercentage }} of their requests"

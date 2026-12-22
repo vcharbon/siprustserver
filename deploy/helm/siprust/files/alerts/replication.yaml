@@ -18,11 +18,13 @@ groups:
           description: "Every call of this worker dies with it. The peers are gone, or cannot reach it on the replication port."
       - alert: SiprustReplicationStreamStale
         # A worker that just started reads its peers' calls from the first one: its
-        # stream is stale until that bootstrap ends. No `for`: a cut path shows as
+        # stream is stale until that bootstrap ends. The flow that was down just before
+        # is the same worker, back and not scraped yet. No `for`: a cut path shows as
         # stale for one scrape or two, then as down.
         expr: >-
           b2bua_repl_serving_flows{state="stale"} > 0
           unless on (namespace) (time() - process_start_time_seconds < 60 and on (instance) b2bua_active_calls)
+          unless on (namespace, pod, instance) max_over_time(b2bua_repl_serving_flows{state="down"}[2m]) > 0
         labels: { severity: warning }
         annotations:
           summary: "{{ $value }} replication stream(s) of {{ $labels.pod }} are silent"

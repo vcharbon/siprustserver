@@ -103,8 +103,21 @@ groups:
           summary: "The branch memo of the front proxy {{ $labels.pod }} is full"
           description: "It forgets transactions before their end, so a CANCEL or a retransmission can go to another worker. Raise the memo's bounds (docs/TUNING.md) or lower the traffic."
 
+      # The kubelet's cAdvisor counts it, for a pod with a CPU limit.
+      - alert: SiprustCpuThrottled
+        expr: >-
+          sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total[1m])) > 0
+          and on (namespace, pod) log_lines_dropped_total
+        labels: { severity: info }
+        annotations:
+          summary: "The kernel holds back the CPU of {{ $labels.pod }}: it reached its limit"
+          description: "The HA guarantee needs guaranteed CPU (docs/guide/ha.md): each hold delays every call of the pod. Raise the limit or lower the load."
       - alert: SiprustClockStep
-        expr: max_over_time(b2bua_clock_wall_divergence_ms[10m]) - min_over_time(b2bua_clock_wall_divergence_ms[10m]) > 500
+        # The process reads the clock against its own start: one started in the last
+        # 10 minutes is read alone, not against the process before it.
+        expr: >-
+          max_over_time(b2bua_clock_wall_divergence_ms[10m]) - min_over_time(b2bua_clock_wall_divergence_ms[10m]) > 500 unless on (instance) time() - process_start_time_seconds < 600
+          or abs(b2bua_clock_wall_divergence_ms) > 500 and on (instance) time() - process_start_time_seconds < 600
         labels: { severity: warning }
         annotations:
           summary: "The host clock of {{ $labels.pod }} stepped by {{ $value }} ms"

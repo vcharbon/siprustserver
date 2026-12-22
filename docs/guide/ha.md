@@ -451,8 +451,9 @@ an event for whoever reads another alert. No rule restarts or evicts anything.
 | A clean end (R3) | `SiprustTerminalLost`, `SiprustReplicasDischarged`, `SiprustCopiesDiverged`, `SiprustBootstrapStalled`; `SiprustLimiterLeaseLapsed` (info) counts what the limiter's lease freed |
 | The new calls (R6) | `SiprustNewCallsRefused` on a worker, `SiprustNoWorkerForNewCalls` and `SiprustNewCallsRefusedByProxy` on a proxy |
 
-- **A planned exit raises info only**: `SiprustCallsTakenOver` and `SiprustProcessStarted`. A
-  warning means the worker did not come back in time, and its calls have lost their second copy:
+- **A planned exit raises info only**: `SiprustCallsTakenOver` and `SiprustProcessStarted`. One
+  exception: `SiprustReplicationStreamStale` for one scrape, when it falls in the bootstrap of a
+  worker so quick to return that no scrape saw it gone. Any other warning means the worker did not come back in time, and its calls have lost their second copy:
   `SiprustReplicationStreamDown` after 30 s, `SiprustNewCallsUnbacked` once the tombstone lapsed,
   `SiprustMissing` after 1 minute, `SiprustNoLiveBackup` and `SiprustPeerPulledNotReady` after 2. A
   node drained with no other node to take its worker raises them all.
