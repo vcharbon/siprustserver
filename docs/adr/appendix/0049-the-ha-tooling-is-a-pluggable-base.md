@@ -928,13 +928,13 @@ made. A run profile joins the two.
    `--spec` YAML the product keeps in its own repository, never a search-path
    family. `drift` judges memory (a container the incidents restart, per
    instance: its RSS, and the allocated bytes it exports, flat under a growing
-   RSS where the allocator keeps the memory), CPU per call, setup latency per shape (from
-   the records, a setup measured across a generator stall left out), the
-   gauges after the drain (at 0, or for a gauge traffic outside the load
-   holds, such as a proxy's probe transactions, back to its median over the
-   two minutes before the
-   load within a stated tolerance) and one CDR outcome per call, on samples outside
-   the verdict's windows, and exits non-zero on a `fail` or `na`; `chart` draws a range query with the
+   RSS where the allocator keeps the memory), CPU per call, setup latency per
+   shape (from the records, a setup measured across a generator stall left out),
+   the gauges after the drain (at 0, or for a gauge traffic outside the load
+   holds, such as a proxy's probe transactions, back to its median over the two
+   minutes before the load within a stated tolerance) and one CDR outcome per
+   call, on samples outside the verdict's windows, and exits non-zero on a
+   `fail` or `na`; `chart` draws a range query with the
    run's windows and phases; `compare` reads one incident's loss per class in
    two runs, in seconds of each run's offered rate per window over the
    struck worker's share of its traffic, the replicated run's allowed rows of

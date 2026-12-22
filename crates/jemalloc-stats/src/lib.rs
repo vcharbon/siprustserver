@@ -2,13 +2,14 @@
 //!
 //! The runner binaries (`b2bua-runner`, `sip-proxy-runner`,
 //! `call-limiter-runner`) install `tikv_jemallocator::Jemalloc` as their
-//! `#[global_allocator]` to bound steady-state RSS — glibc malloc retains freed arena chunks and ratchets RSS
-//! under sustained SIP churn (a no-chaos soak measured ~209 MiB/h growth with
-//! all logical state flat, → node-cgroup OOM). jemalloc returns dirty/muzzy
-//! pages to the OS on a time-based decay. Linking this crate sets jemalloc's
-//! defaults ([`defaults`]: 1 s decay, `thp:never`, four arenas) and
-//! `_RJEM_MALLOC_CONF` overrides them key by key. [`footprint`] states what the
-//! resolved settings cost on the host and [`log_config`] reports it at startup.
+//! `#[global_allocator]` to bound steady-state RSS — glibc malloc retains freed
+//! arena chunks and ratchets RSS under sustained SIP churn (a no-chaos soak
+//! measured ~209 MiB/h growth with all logical state flat, → node-cgroup OOM).
+//! jemalloc returns dirty/muzzy pages to the OS on a time-based decay. Linking
+//! this crate sets jemalloc's defaults ([`defaults`]: 1 s decay, `thp:never`,
+//! four arenas) and `_RJEM_MALLOC_CONF` overrides them key by key. [`footprint`]
+//! states what the resolved settings cost on the host and [`log_config`] reports
+//! it at startup.
 //!
 //! The tuning is only observable if we can SEE it. This crate reads jemalloc's own
 //! counters and renders them as Prometheus text appended to each runner's
@@ -33,7 +34,8 @@
 //! does); it sets jemalloc's defaults and reads its statistics. On a
 //! non-jemalloc build it must not be linked — `tikv-jemalloc-ctl` brings its
 //! own jemalloc, so depending on it without the matching allocator would link
-//! a second, unused jemalloc whose stats are all zero. Gate the dependency on
+//! a second jemalloc that serves none of the process's allocations: its stats
+//! are its own bookkeeping, plausible, small and flat. Gate the dependency on
 //! the same `cfg(not(target_env = "msvc"))` as the allocator. On msvc this
 //! crate is no-op stubs so callers need no second cfg.
 
