@@ -52,8 +52,14 @@ impl Owner {
             let went_in = match seed {
                 TxnSeed::ClientInvite { invite, dest, provisional, cancel, ack_ahead } => {
                     let call_id = invite.call_id().as_str().to_string();
+                    let cancelled = cancel.as_ref().filter(|_| provisional);
+                    let cancelled =
+                        cancelled.and_then(|cancel| cancel.top_via().branch().map(str::to_string));
                     let went_in =
                         self.seed_client_invite(call_ref, invite, dest, provisional, cancel);
+                    if let Some(branch) = cancelled.filter(|_| went_in) {
+                        self.flush_cancel_on_provisional(homes, &branch).await;
+                    }
                     if let Some((ack, to)) = ack_ahead.filter(|_| went_in && !provisional) {
                         self.send_buffer((homes, HomeId::FIRST), &call_id, &ack, to).await;
                     }
@@ -314,7 +320,8 @@ impl Owner {
     /// provisional the record lost, PRACKs a reliable one, and releases a
     /// CANCEL held on it. The bound runs from the seed: the first copy's send
     /// instant is not in the record. `cancel` is held on it
-    /// ([`seed_held_cancel`](Self::seed_held_cancel)). `false` when the INVITE
+    /// ([`seed_held_cancel`](Self::seed_held_cancel)), and leaves at the seed
+    /// of one in `Proceeding`. `false` when the INVITE
     /// names no branch or a client transaction holds it.
     fn seed_client_invite(
         &mut self,

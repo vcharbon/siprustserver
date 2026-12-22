@@ -48,7 +48,7 @@ pub(super) async fn discharge_met_ending(
 ) {
     let Enveloped { call: terminal, topology } = terminal;
     if ctx.state.is_parked(call_ref) {
-        owed_final::deliver_parked(ctx, call_ref, &terminal).await;
+        owed_final::deliver(ctx, call_ref, &terminal).await;
     }
     let by = &ctx.relay_owner;
     let (answered_there, ours) = own_open_rounds(before, &terminal, by);

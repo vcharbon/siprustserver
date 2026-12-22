@@ -151,7 +151,9 @@ async fn a_callers_cancel_applied_before_the_restart_is_answered_and_stops_the_r
     s.bob.receive("ACK").await;
     s.fh.advance(2 * T1).await;
     let to_bob = s.reached(s.bob.addr(), since);
-    let methods: Vec<_> = to_bob.iter().filter_map(|line| line.split(' ').next()).collect();
+    let mut methods: Vec<_> = to_bob.iter().filter_map(|line| line.split(' ').next()).collect();
+    // The CANCEL repeats on Timer E until he answers it.
+    methods.dedup();
     assert_eq!(methods, ["CANCEL", "ACK"], "no INVITE rings him anew: {to_bob:?}");
     s.ends(name, &call_ref).await;
 }

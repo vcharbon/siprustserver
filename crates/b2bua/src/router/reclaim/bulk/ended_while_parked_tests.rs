@@ -36,13 +36,9 @@ fn rejected_by_the_backup(mut call: call::Call) -> Enveloped {
     Enveloped::new(call, Some(CallTopology::new("w0", "w1", 2, 2)))
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_copy_after_the_backup_ended_the_parked_call_draws_the_recorded_final() {
-    let s = Scene::parked().await;
-    s.retransmit().await;
-    let early = s.finals().await;
-    assert!(early.is_empty(), "nothing answers the copy while parked: {early:?}");
-
+/// The backup's ending of the parked call reaches this node's store, its
+/// ladder admitting every INVITE.
+async fn ended_by_the_backup(s: &Scene) {
     let ctx = s.n.core.router_ctx();
     let never_shedding =
         B2buaConfig { overload_panic_elu_threshold: f64::INFINITY, ..Default::default() };
@@ -53,6 +49,18 @@ async fn a_copy_after_the_backup_ended_the_parked_call_draws_the_recorded_final(
     let (pri, opts) = (PartitionRole::Primary, PutOpts::default());
     let put = s.n.store.put_call(pri, "w0", call_ref, body(&ended), &keys, 60_000, 2, 2, &opts);
     put.await.expect("the ended body is stored");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_after_the_backup_ended_the_parked_call_draws_the_recorded_final() {
+    let s = Scene::parked().await;
+    s.retransmit().await;
+    let early = s.finals().await;
+    assert!(early.is_empty(), "nothing answers the copy while parked: {early:?}");
+
+    let ctx = s.n.core.router_ctx();
+    let call_ref = &s.call.call_ref;
+    ended_by_the_backup(&s).await;
     reconcile_reverse_flush(ctx, call_ref).await;
     sip_clock::testkit::settle().await;
     assert!(!ctx.state.contains(call_ref), "the parked call ended");
@@ -60,6 +68,31 @@ async fn a_copy_after_the_backup_ended_the_parked_call_draws_the_recorded_final(
     s.open();
     tokio::time::sleep(Duration::from_millis(100)).await;
     s.retransmit().await;
+    s.answered_once("SIP/2.0 480").await;
+    assert_eq!(s.asked.load(Ordering::SeqCst), 0, "no decision is asked");
+    s.no_new_call(1).await;
+}
+
+/// The ending is met while a copy of the caller's INVITE waits for its turn,
+/// its transaction holding the INVITE's identity unanswered: it takes the
+/// recorded final, and its turn sends no other. A guard.
+#[tokio::test(start_paused = true)]
+async fn a_copy_waiting_as_the_parked_call_ends_is_answered_with_the_recorded_final() {
+    let s = Scene::parked().await;
+    let ctx = s.n.core.router_ctx().clone();
+    let call_ref = s.call.call_ref.clone();
+    ended_by_the_backup(&s).await;
+    let ahead = ctx.state.lock(&call_ref).await;
+    let ending = tokio::spawn({
+        let (ctx, call_ref) = (ctx.clone(), call_ref.clone());
+        async move { reconcile_reverse_flush(&ctx, &call_ref).await }
+    });
+    sip_clock::testkit::settle().await;
+    s.retransmit().await;
+    drop(ahead);
+    ending.await.expect("the ending is met");
+    assert!(!ctx.state.contains(&call_ref), "the parked call ended");
+
     s.answered_once("SIP/2.0 480").await;
     assert_eq!(s.asked.load(Ordering::SeqCst), 0, "no decision is asked");
     s.no_new_call(1).await;

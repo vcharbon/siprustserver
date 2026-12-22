@@ -21,7 +21,8 @@ pub enum TxnSeed {
     /// §9.1), and the INVITE is re-sent once at the seed so the callee resends
     /// its latest provisional (§17.2.1).
     /// `cancel` is a CANCEL the record says this side sent for it: held until
-    /// its first provisional (§9.1); a seed that carries one opens `Trying`.
+    /// its first provisional (§9.1), so sent at the seed, with no INVITE, on
+    /// one that opens `Proceeding`.
     /// `ack_ahead` is the ACK, as it left and where, of the 2xx to the INVITE
     /// the dialog sent before this one: sent once at the seed, ahead of the
     /// re-sent INVITE, so the peer never sees it while that INVITE is still
