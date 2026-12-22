@@ -125,7 +125,6 @@ async fn a_fork_s_prack_awaits_its_own_200_past_its_sibling_s() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let (ctx, obs) = (CallCtx::new(), ObservedState::new());
     let accepted = ("alice", Expect::one(Branch::rejected(486)));

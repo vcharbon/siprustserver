@@ -145,17 +145,6 @@ pub fn take_drawn() -> BTreeMap<String, Drawn> {
     std::mem::take(&mut *drawn().lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// The seed a stamped Call-ID names (`fz-<16 hex>-…`), wherever it sits in
-/// `call_id` (a proxy may prefix it).
-pub fn seed_of_call_id(call_id: &str) -> Option<u64> {
-    let at = call_id.find(STAMP_PREFIX)? + STAMP_PREFIX.len();
-    let hex = call_id.get(at..at + 16)?;
-    if call_id.as_bytes().get(at + 16) != Some(&b'-') {
-        return None;
-    }
-    u64::from_str_radix(hex, 16).ok()
-}
-
 /// Stamp `seed` into the Call-ID of every INVITE of `call` that states none
 /// (`fz-<seed>-<seq>-<nonce>@fuzz.invalid`, unique in the process), and record
 /// the call of `token` as drawn `desc`; with `log`, the draw is also one
@@ -215,14 +204,6 @@ fn unprocessable(step: &GoalStep) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_stamp_names_its_seed() {
-        assert_eq!(seed_of_call_id("fz-00000000000000ff-3-77@fuzz.invalid"), Some(0xff));
-        assert_eq!(seed_of_call_id("term1-fz-0123456789abcdef-0-1@x"), Some(0x0123_4567_89ab_cdef));
-        assert_eq!(seed_of_call_id("fz-00ff-3-77@fuzz.invalid"), None);
-        assert_eq!(seed_of_call_id("plain@host"), None);
-    }
 
     fn info(content_type: &str, body: &[u8], headers: &[(&str, &str)]) -> GoalStep {
         GoalStep::InDialog {

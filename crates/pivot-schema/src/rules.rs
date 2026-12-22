@@ -14,14 +14,11 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The `version` this crate models.
-pub const RULE_FILE_VERSION: u32 = 0;
-
 /// A correlation rule file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RuleFile {
-    /// Always [`RULE_FILE_VERSION`].
+    /// The version of the rule format: 0.
     pub version: u32,
     /// The rules, tried in file order.
     pub rules: Vec<Rule>,
@@ -193,7 +190,7 @@ mod tests {
     #[test]
     fn all_six_kinds_decode_and_a_match_less_retry_is_legal() {
         let file = RuleFile::from_json(FILE).unwrap();
-        assert_eq!(file.version, RULE_FILE_VERSION);
+        assert_eq!(file.version, 0);
         assert_eq!(file.rules.len(), 7);
         assert!(file.violations().is_empty());
         let matchless = file.rules.iter().find(|r| r.name() == "reroute-reject").unwrap();

@@ -80,7 +80,6 @@ async fn absent_consumes_the_bodyless_reinvite() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -151,7 +150,6 @@ async fn a_body_expect_miss_records_a_divergence_and_the_case_completes() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let ctx = CallCtx::new();

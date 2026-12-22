@@ -57,7 +57,6 @@ async fn a_prack_refused_481_leaves_no_hole_in_the_sequence() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(call, Duration::from_secs(5)).await;
     assert!(verdict.is_ok(), "the call settles, got {verdict:?}");

@@ -66,7 +66,6 @@ async fn rejected_call_notes(name: &str, goals: Vec<Goal>, side_acts: SideActs) 
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let (ctx, obs) = (CallCtx::new(), ObservedState::new());
     let accepted = ("alice", Expect::one(Branch::rejected(486)));

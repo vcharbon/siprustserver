@@ -35,7 +35,6 @@ async fn a_bye_answered_481_ends_the_dialog() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(call, Duration::from_secs(5)).await;
     assert!(verdict.is_ok(), "the call tears down, got {verdict:?}");

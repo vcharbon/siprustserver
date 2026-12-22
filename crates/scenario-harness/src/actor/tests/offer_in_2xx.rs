@@ -97,7 +97,6 @@ async fn overtaken_ack(name: &str, bob_spec: impl FnOnce(&crate::Agent) -> Actor
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(10)).await;

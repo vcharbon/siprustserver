@@ -341,7 +341,7 @@ async fn a_wrapped_call_is_stamped_with_its_seed_and_recorded() {
         })
         .expect("the INVITE states a Call-ID");
     let seed = config.seed_of("tok-1");
-    assert_eq!(seed_of_call_id(&call_id), Some(seed));
+    assert!(call_id.starts_with(&format!("fz-{seed:016x}-")), "{call_id}");
     let drawn = drawn().lock().expect("registry").get("tok-1").cloned().expect("recorded");
     assert_eq!(drawn.seed, seed);
     assert_eq!(drawn.call_id, call_id);

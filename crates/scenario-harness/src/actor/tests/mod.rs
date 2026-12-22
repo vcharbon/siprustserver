@@ -2,7 +2,7 @@
 //! basics, forking (C1/E3), provisional trains, CANCEL×200 racing (C2/E5), renegotiation (C4/C5),
 //! deferred auth (§22.2), the dialog table's refusals, the ACK-body offer/answer decision, the Scripted
 //! disposition (replay, CANCEL machinery, flow ordering), accepted deltas
-//! (ADR-0024 §6), the reception-observation hook, the reception goals' body
+//! (ADR-0024 §6), the typed responses a leg retains, the reception goals' body
 //! expectation, the parked-request pick, and message templates.
 //! Shared plan/template builders live in [`testkit`].
 
@@ -33,7 +33,6 @@ mod outlives_call;
 mod prack_refused;
 mod rang;
 mod re_ring;
-mod reception_observer;
 mod refused_requests;
 mod reinvite_ack_body;
 mod reliable_give_up;
@@ -49,6 +48,7 @@ mod template_request;
 mod template_respond;
 mod testkit;
 mod trains;
+mod typed_retention;
 mod unknown_extension;
 mod unprocessable_body;
 mod unsent;

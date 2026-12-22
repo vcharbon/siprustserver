@@ -29,7 +29,6 @@ fn plan(alice: &Agent, bob: &Agent, goals: Vec<Goal>, answers: Option<Answers>) 
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     }
 }
 

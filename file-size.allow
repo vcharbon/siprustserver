@@ -29,11 +29,11 @@ crates/failover-harness/tests/it/fault_primitives.rs 801
 crates/failover-harness/tests/it/prack_takeover.rs 897
 crates/http-net-testkit/tests/it/scripted.rs 921
 crates/loadgen/tests/it/fake_net.rs 869
-crates/loadgen/tests/it/smoke.rs 2374
+crates/loadgen/tests/it/smoke.rs 2373
 crates/pivot-interpreter/src/plan.rs 1488
 crates/pivot-schema/tests/it/lint.rs 2584
 crates/rfc-rules/src/verdict/evidence.rs 1218
-crates/scenario-harness/src/actor/scenarios.rs 820
+crates/scenario-harness/src/actor/scenarios.rs 813
 crates/scenario-harness/tests/it/template_emission.rs 1006
 crates/seq-report/src/html.rs 994
 crates/sip-message/tests/it/generators.rs 1400

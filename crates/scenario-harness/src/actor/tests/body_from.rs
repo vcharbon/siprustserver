@@ -69,7 +69,6 @@ async fn an_in_dialog_body_built_as_the_goal_fires_echoes_what_the_actor_took() 
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let obs = ObservedState::new();
     let run = run_call_with(call, obs.clone(), &CallCtx::new(), STEP_TIMEOUT, None).await;

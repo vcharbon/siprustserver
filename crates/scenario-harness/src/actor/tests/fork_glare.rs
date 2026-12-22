@@ -98,7 +98,6 @@ async fn crossing_updates_on_two_forks_are_no_glare() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(call, Duration::from_secs(10)).await;
     assert!(verdict.is_ok(), "the forked call settles, got {verdict:?}");

@@ -58,7 +58,6 @@ async fn an_answer_that_never_comes_fails_the_call_64_t1_after_the_ring() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let start = Instant::now();
     let run = run_call_with(plan, ObservedState::new(), &CallCtx::new(), STEP_TIMEOUT, None).await;
@@ -109,7 +108,6 @@ async fn a_bye_that_draws_no_answer_fails_the_call_64_t1_after_it() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let start = Instant::now();
     let run = run_call_with(plan, ObservedState::new(), &CallCtx::new(), STEP_TIMEOUT, None).await;
@@ -171,7 +169,6 @@ async fn an_abandoned_talk_extends_no_wait() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let ctx = CallCtx::new();
     ctx.accept_clean_ends();

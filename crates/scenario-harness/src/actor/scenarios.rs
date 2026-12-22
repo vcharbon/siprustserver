@@ -199,7 +199,6 @@ impl ActorScenario for Refer {
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
-            reception_observer: None,
         })
     }
 }
@@ -339,7 +338,6 @@ impl ActorScenario for ReferCharlieReject {
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
-            reception_observer: None,
         })
     }
 }
@@ -464,7 +462,6 @@ impl ActorScenario for ReroutingPrack {
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
-            reception_observer: None,
         })
     }
 }
@@ -560,7 +557,6 @@ impl ActorScenario for PrackUpdate {
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
-            reception_observer: None,
         })
     }
 }
@@ -650,7 +646,6 @@ impl ActorScenario for Reinvite {
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
-            reception_observer: None,
         })
     }
 }
@@ -722,7 +717,6 @@ impl ActorScenario for InviteReject {
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
-            reception_observer: None,
         })
     }
 }
@@ -814,7 +808,6 @@ impl ActorScenario for AbandonRinging {
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
-            reception_observer: None,
         })
     }
 }

@@ -77,7 +77,6 @@ async fn a_prack_left_unanswered_is_retransmitted_until_its_final() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -138,7 +137,6 @@ async fn a_reinvite_left_unanswered_is_retransmitted_until_a_response() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -195,7 +193,6 @@ async fn a_2xx_left_unacked_is_retransmitted_until_its_ack() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -247,7 +244,6 @@ async fn bye_answered_late(h: &Harness, silenced: bool) -> crate::Agent {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(call, Duration::from_secs(5)).await;
     assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
@@ -330,7 +326,6 @@ async fn a_non_2xx_final_left_unacked_is_retransmitted_until_its_ack() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;

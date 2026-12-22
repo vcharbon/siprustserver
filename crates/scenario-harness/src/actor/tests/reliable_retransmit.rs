@@ -91,7 +91,6 @@ async fn a_lost_reliable_183_is_retransmitted_and_the_call_goes_on() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;

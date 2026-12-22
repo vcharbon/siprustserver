@@ -10,7 +10,6 @@ use super::delta::AcceptedDeltaPolicy;
 use super::ending::Expect;
 use super::endpoint::{Automatics, Disposition};
 use super::goals::GoalStep;
-use super::observe::ReceptionObserver;
 use super::state::{Observation, ObservedState, ReplayEntry};
 use super::verdict::{verdict, ScenarioVerdict};
 use super::{run_call_accepting, ActorSpec, BarrierPhase, CallPlan, CallVerdict, SettleBarrier};
@@ -38,11 +37,6 @@ pub struct ActorCall {
     pub ceiling: Option<std::time::Duration>,
     /// The plan's accepted-delta policy (ADR-0024 §6), riding the plan. `None` (the default) = hook absent, behavior unchanged.
     pub delta_policy: Option<AcceptedDeltaPolicy>,
-    /// The plan's reception observer, riding the plan like `delta_policy`:
-    /// invoked with the typed message each time a reception goal consumes
-    /// one, and unable to change the outcome. `None` (the default) = hook
-    /// absent, behavior unchanged.
-    pub reception_observer: Option<ReceptionObserver>,
 }
 
 impl ActorCall {
@@ -69,7 +63,6 @@ impl ActorCall {
             automatics: Automatics::default(),
             ceiling: None,
             delta_policy: None,
-            reception_observer: None,
         }
     }
 
@@ -156,16 +149,7 @@ async fn run_built_actor_call_observed(
     env: &CallEnv<'_>,
     ctx: &CallCtx,
 ) -> (ScenarioVerdict, ObservedState) {
-    let ActorCall {
-        actors,
-        plan,
-        settle,
-        expect,
-        automatics,
-        ceiling,
-        delta_policy,
-        reception_observer,
-    } = call;
+    let ActorCall { actors, plan, settle, expect, automatics, ceiling, delta_policy } = call;
     // The originating leg — the one the accepted endings are read on, keyed on
     // which actor's first goal originates the dialog.
     let caller = originating_role(&actors);
@@ -180,7 +164,7 @@ async fn run_built_actor_call_observed(
     // establishing INVITE from the call env — `None` on every current surface
     // (no CLI flag mints one yet), so a challenge classifies unchanged.
     let run = run_call_accepting(
-        CallPlan { actors, plan, settle, automatics, delta_policy, reception_observer },
+        CallPlan { actors, plan, settle, automatics, delta_policy },
         (caller, expect),
         obs.clone(),
         ctx,

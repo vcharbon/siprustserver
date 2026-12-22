@@ -33,7 +33,6 @@ use super::give_up;
 use super::goals::{GoalCursor, GoalStep, RequestKind};
 use super::held_acks::HeldAck;
 use super::ledger::ObligationKey;
-use super::observe::ReceptionObserver;
 use super::originate::{originate_reinvite, retry_update, wait_reinvite_retry, wait_update_retry};
 use super::react::{default_react, react_queued};
 use super::script::{goal_arm_enabled, requeue_parked};
@@ -246,11 +245,6 @@ pub struct ActorState<'c> {
     /// classifiable inbound, BEFORE the mismatch path. `None` = the hook is
     /// absent and behavior is unchanged.
     pub(super) delta_policy: Option<AcceptedDeltaPolicy>,
-    /// The plan's reception observer: invoked with the typed message each
-    /// time one of this actor's reception goals consumes one. Purely
-    /// observational — it cannot change the run's outcome. `None` = the hook
-    /// is absent and behavior (including message retention) is unchanged.
-    pub(super) reception_observer: Option<ReceptionObserver>,
     /// The early dialogs this UAS rang on its pending initial INVITE: the
     /// [`DialogSnapshot::early_dialog_count`] source, read only while an
     /// initial-INVITE target is still pending, and the instant a re-ring is
@@ -288,7 +282,6 @@ impl<'c> ActorState<'c> {
         challenge_responder: Option<Arc<dyn ChallengeResponder>>,
         automatics: Automatics,
         delta_policy: Option<AcceptedDeltaPolicy>,
-        reception_observer: Option<ReceptionObserver>,
     ) -> Self {
         let originates = spec.goals.first().is_some_and(|g| {
             matches!(g.step, GoalStep::Invite { .. } | GoalStep::InviteTemplate { .. })
@@ -361,7 +354,6 @@ impl<'c> ActorState<'c> {
             taken_invites: Default::default(),
             originates,
             delta_policy,
-            reception_observer,
             early_provisionals: EarlyProvisionals::default(),
             accepts: Expect::NONE,
             invite_goal: None,

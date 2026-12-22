@@ -37,7 +37,6 @@ fn plan(alice: &crate::Agent, bob: &crate::Agent, bob_actor: bool) -> CallPlan {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     }
 }
 

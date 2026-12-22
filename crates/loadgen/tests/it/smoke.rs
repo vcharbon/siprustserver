@@ -2080,7 +2080,6 @@ impl ActorScenario for NumberPlanRefer {
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
-            reception_observer: None,
         })
     }
 }

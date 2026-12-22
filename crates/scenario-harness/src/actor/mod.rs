@@ -66,7 +66,6 @@ mod ledger;
 mod lost_provisional;
 pub mod media_types;
 mod observation;
-mod observe;
 mod offer_rounds;
 mod offers;
 mod originate;
@@ -124,7 +123,6 @@ pub use goals::{
 };
 pub use ledger::{CseqStreamKey, ObligationKey, ObligationKind, ObligationLedger};
 pub use lost_provisional::provisional_lost;
-pub use observe::{ReceivedMessage, ReceptionContext, ReceptionObserver};
 pub use pacing::{Dwell, Pacing};
 pub use probe::{probe_mark, PROBE_HEADER};
 pub use session::{CodecChange, Codecs, OriginBreak, Reoffer, SessionChange, Stance, Video};
@@ -198,10 +196,6 @@ pub struct CallPlan {
     /// classifiable inbound. `None` (the default) = hook absent, behavior
     /// unchanged.
     pub delta_policy: Option<AcceptedDeltaPolicy>,
-    /// The plan's reception observer: invoked by every actor with the typed
-    /// message each time one of its reception goals consumes one. Purely
-    /// observational. `None` (the default) = hook absent, behavior unchanged.
-    pub reception_observer: Option<ReceptionObserver>,
 }
 
 /// The controller: owns the shared observed state, the barrier plan, the settle
@@ -367,7 +361,6 @@ pub(crate) async fn run_call_accepting(
             challenge_responder.clone(),
             automatics,
             call.delta_policy.clone(),
-            call.reception_observer.clone(),
         )
         .accepting(accepts);
         if let Some((inbox, handle)) = seat {
