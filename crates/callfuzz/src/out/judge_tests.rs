@@ -36,11 +36,16 @@ fn record(call_id: &str, verdict: &str) -> Value {
 /// The log lines of `call_id`, a call refused with 486 and ACKed.
 fn refused(call_id: &str) -> Vec<Value> {
     let line = |t_ms: u64, (src, dst): (&str, &str), first: &str| {
-        let method = first.split(' ').next().filter(|m| *m == "ACK").unwrap_or("INVITE");
+        let method = if first == ACK { "ACK" } else { "INVITE" };
+        let (to_tag, contact) = match first == INVITE {
+            true => ("", "Contact: <sip:alice@192.0.2.1:5060>\r\n"),
+            false => (";tag=b", ""),
+        };
         let raw = format!(
             "{first}\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-{call_id}\r\n\
-             From: <sip:alice@192.0.2.1>;tag=a\r\nTo: <sip:bob@192.0.2.5>;tag=b\r\n\
-             Call-ID: {call_id}\r\nCSeq: 1 {method}\r\nContent-Length: 0\r\n\r\n"
+             Max-Forwards: 70\r\nFrom: <sip:alice@192.0.2.1>;tag=a\r\n\
+             To: <sip:bob@192.0.2.5>{to_tag}\r\nCall-ID: {call_id}\r\nCSeq: 1 {method}\r\n\
+             {contact}Content-Length: 0\r\n\r\n"
         );
         json!({"t_ms": t_ms, "call_id": call_id, "leg": "caller", "src": src, "dst": dst,
                "fault": null, "raw": raw})
