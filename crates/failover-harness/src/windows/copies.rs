@@ -156,6 +156,16 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_that_repeated_the_dead_owners_2xx_then_refuses_keeps_the_finding() {
+        let mut trace = Trace::default();
+        trace.answer(DEAD, 100);
+        let [_, killed_at] = trace.answer(DEAD, 200);
+        trace.answer(COPY, 200);
+        let [_, refused] = trace.answer(COPY, 487);
+        assert!(!non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at as u64));
+    }
+
+    #[test]
     fn a_node_that_had_not_served_the_invite_at_the_kill_keeps_the_finding() {
         let mut trace = Trace::default();
         let [_, killed_at] = trace.answer(COPY, 100);

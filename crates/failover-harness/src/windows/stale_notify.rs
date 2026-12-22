@@ -91,6 +91,26 @@ mod tests {
     }
 
     #[test]
+    fn a_copys_notify_after_the_481_to_its_own_keeps_the_finding() {
+        let mut trace = Trace::default();
+        notify(&mut trace, DEAD, 3, "2", ENDED);
+        notify(&mut trace, COPY, 4, "2", "active;expires=60");
+        trace.peer_answers(COPY, "NOTIFY", 4, 481);
+        let again = notify(&mut trace, COPY, 5, "2", ENDED);
+        assert_eq!(declared(trace, again), [false, false]);
+    }
+
+    #[test]
+    fn a_copys_notify_after_a_final_that_ends_nothing_is_declared() {
+        let mut trace = Trace::default();
+        notify(&mut trace, DEAD, 3, "2", ENDED);
+        notify(&mut trace, COPY, 4, "2", "active;expires=60");
+        trace.peer_answers(COPY, "NOTIFY", 4, 500);
+        let again = notify(&mut trace, COPY, 5, "2", ENDED);
+        assert_eq!(declared(trace, again), [true, true]);
+    }
+
+    #[test]
     fn the_end_of_another_subscription_keeps_the_finding() {
         let mut trace = Trace::default();
         notify(&mut trace, DEAD, 3, "2", "active;expires=60");

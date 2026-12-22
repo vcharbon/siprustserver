@@ -33,16 +33,26 @@ pub(super) fn of_a_dialog_another_node_served(i: usize, capture: &CaptureIndex) 
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use scenario_harness::rfc_timers::SIXTY_FOUR_T1;
+
     use super::super::trace::{Trace, COPY, DEAD};
     use super::*;
 
-    /// Whether each hop of the BYE `node` writes after `answers`, each a node
-    /// and the status it answers the caller's INVITE with, is declared.
+    /// Whether each hop of the BYE `node` writes 64·T1 after `answers`, each a
+    /// node and the status it answers the caller's INVITE with, is declared.
     fn declared(answers: &[(&str, u16)], node: &str) -> [bool; 2] {
+        declared_after(SIXTY_FOUR_T1, answers, node)
+    }
+
+    /// [`declared`], the BYE `wait` after the last answer.
+    fn declared_after(wait: Duration, answers: &[(&str, u16)], node: &str) -> [bool; 2] {
         let mut trace = Trace::default();
         for (node, status) in answers {
             trace.answer(node, *status);
         }
+        trace.pass(wait);
         let bye = trace.request(node, "BYE", 2, "");
         let capture = trace.index();
         bye.map(|i| of_a_dialog_another_node_served(i, &capture))
@@ -59,6 +69,14 @@ mod tests {
         assert_eq!(declared(&[(COPY, 100), (COPY, 183), (COPY, 503)], COPY), [false, false]);
         assert_eq!(declared(&[(DEAD, 183), (COPY, 183)], COPY), [false, false], "not refused");
         assert_eq!(declared(&[(DEAD, 183), (DEAD, 503)], COPY), [false, false], "by another");
+    }
+
+    #[test]
+    fn a_bye_sooner_than_64_t1_after_the_refusal_keeps_the_finding() {
+        for wait in [Duration::ZERO, SIXTY_FOUR_T1 - Duration::from_secs(1)] {
+            let relayed = [(DEAD, 100), (COPY, 180), (COPY, 486)];
+            assert_eq!(declared_after(wait, &relayed, COPY), [false, false], "{wait:?} after it");
+        }
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Captures of a caller's dialog with a pair of nodes behind a proxy, for the
 //! unit tests of the window predicates.
 
+use std::time::Duration;
+
 use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
 
 pub(super) const PROXY: &str = "127.0.0.1:5080";
@@ -16,20 +18,29 @@ const NODE_TAG: &str = "n1";
 /// The far party's tag.
 const PEER_TAG: &str = "p1";
 
-/// A capture in the making, entry `i` captured at `seq` `i`.
+/// A capture in the making, entry `i` captured at `seq` `i`, 1 ms after the
+/// entry before it plus what [`pass`](Trace::pass) let go by.
 #[derive(Default)]
-pub(super) struct Trace(Vec<RecordedSipEntry>);
+pub(super) struct Trace {
+    entries: Vec<RecordedSipEntry>,
+    passed_ms: u64,
+}
 
 impl Trace {
+    /// Let `time` go by before the next entry.
+    pub(super) fn pass(&mut self, time: Duration) {
+        self.passed_ms += time.as_millis() as u64;
+    }
+
     /// `raw` on the hop `from` to `to`; its index.
     pub(super) fn hop(&mut self, from: &str, to: &str, raw: String) -> usize {
-        let at = self.0.len();
-        self.0.push(RecordedSipEntry {
+        let at = self.entries.len();
+        self.entries.push(RecordedSipEntry {
             seq: at as u64,
             from: from.parse().unwrap(),
             to: to.parse().unwrap(),
             raw: raw.into_bytes(),
-            sent_ms: at as u64,
+            sent_ms: at as u64 + self.passed_ms,
             received_ms: None,
             delivered: true,
             recv_note: None,
@@ -49,9 +60,7 @@ impl Trace {
         cseq: u32,
         extra: &str,
     ) -> [usize; 2] {
-        let id = format!("{}-{method}-{cseq}", node.replace(':', "-"));
-        let own = format!("Via: SIP/2.0/UDP {node};branch=z9hG4bK-{id}\r\n");
-        let relay = format!("Via: SIP/2.0/UDP {PROXY};branch=z9hG4bK-p-{id}\r\n");
+        let [relay, own] = request_vias(node, method, cseq);
         let of = |vias: String| {
             format!(
                 "{method} sip:peer@{PEER} SIP/2.0\r\n{vias}Max-Forwards: 70\r\n\
@@ -61,6 +70,21 @@ impl Trace {
         };
         let first = self.hop(node, PROXY, of(own.clone()));
         [first, self.hop(PROXY, PEER, of(relay + &own))]
+    }
+
+    /// The peer's final `status` to the [`request`](Self::request) `node`
+    /// wrote: its hop to the proxy, then the proxy's.
+    pub(super) fn peer_answers(&mut self, node: &str, method: &str, cseq: u32, status: u16) {
+        let [relay, own] = request_vias(node, method, cseq);
+        let of = |vias: String| {
+            format!(
+                "SIP/2.0 {status} Whatever\r\n{vias}\
+                 From: <sip:b@x>;tag={NODE_TAG}\r\nTo: <sip:a@x>;tag={PEER_TAG}\r\n\
+                 Call-ID: c1\r\nCSeq: {cseq} {method}\r\nContent-Length: 0\r\n\r\n"
+            )
+        };
+        self.hop(PEER, PROXY, of(relay + &own));
+        self.hop(PROXY, node, of(own));
     }
 
     /// The answer of `status` `node` writes to the peer's INVITE numbered 1,
@@ -81,8 +105,18 @@ impl Trace {
     }
 
     pub(super) fn index(self) -> CaptureIndex {
-        CaptureIndex::new(self.0)
+        CaptureIndex::new(self.entries)
     }
+}
+
+/// The Via rows of the request of `method` numbered `cseq` `node` writes: the
+/// proxy's on the last hop, then the node's own.
+fn request_vias(node: &str, method: &str, cseq: u32) -> [String; 2] {
+    let id = format!("{}-{method}-{cseq}", node.replace(':', "-"));
+    [
+        format!("Via: SIP/2.0/UDP {PROXY};branch=z9hG4bK-p-{id}\r\n"),
+        format!("Via: SIP/2.0/UDP {node};branch=z9hG4bK-{id}\r\n"),
+    ]
 }
 
 fn response(status: u16) -> String {
