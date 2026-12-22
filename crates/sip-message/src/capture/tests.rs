@@ -162,16 +162,49 @@ fn a_name_served_first_starves_no_other() {
         captured_headers(&headers, &names, &[HeaderName::Reason], limits(100, entry))
     };
     let long = "p".repeat(60);
-    assert_eq!(of(&long), [whole("Privacy", &long), cut("Reason", &"r".repeat(100))]);
-    assert_eq!(
-        of("id"),
-        [whole("Privacy", "id"), whole("Reason", &"r".repeat(100)), cut("Reason", &"r".repeat(20))]
-    );
+    let [two, three] = [31, 27].map(|bytes| cut("Reason", &"r".repeat(bytes)));
+    assert_eq!(of(&long), [whole("Privacy", &long), two.clone(), two]);
+    assert_eq!(of("id"), [whole("Privacy", "id"), three.clone(), three.clone(), three]);
+}
+
+/// Two causes, one with a text that fills a value's bound: the short one is
+/// whole and the long one keeps its cause, whichever line comes first.
+#[test]
+fn a_long_line_of_a_name_served_first_leaves_its_other_line_whole() {
+    let long = format!("SIP;cause=200;text=\"{}\"", "t".repeat(470));
+    let (sip, q850) = (line("Reason", &long), line("Reason", "Q.850;cause=16"));
+    let (sip_cut, q850_whole) = (cut("Reason", "SIP;cause=200"), whole("Reason", "Q.850;cause=16"));
+    for (sent, expected) in [
+        ([sip.clone(), q850.clone()], [sip_cut.clone(), q850_whole.clone()]),
+        ([q850, sip], [q850_whole, sip_cut]),
+    ] {
+        let mut headers = vec![line("Allow", &"a".repeat(1_500)); 8];
+        headers.extend(sent);
+        let names = [HeaderName::Allow, HeaderName::Reason];
+        let kept = captured_headers(&headers, &names, &[HeaderName::Reason], limits(512, 1_000));
+        let reasons: Vec<_> = kept.iter().filter(|h| h.name == "Reason").cloned().collect();
+        assert_eq!(reasons, expected);
+        assert!(charged(&kept) <= 1_000, "charged {}", charged(&kept));
+    }
+}
+
+/// A flood of lines under a name served first leaves out the later ones, and
+/// each line kept still reads as a cause.
+#[test]
+fn many_lines_of_a_name_served_first_keep_a_readable_start_each() {
+    let long = format!("Q.850;cause=16;text=\"{}\"", "t".repeat(100));
+    let headers = vec![line("Reason", &long); 100];
+    let names = [HeaderName::Reason];
+    let kept = captured_headers(&headers, &names, &names, limits(512, 38 + 512));
+    assert!(kept.len() >= 2, "{kept:?}");
+    assert!(kept.iter().all(|h| *h == cut("Reason", "Q.850;cause=16")), "{kept:?}");
+    assert!(charged(&kept) <= 38 + 512, "charged {}", charged(&kept));
 }
 
 /// A cut keeps the elements that end within the bound, so what is left never
 /// reads as another value; a separator in a quoted string or between angle
-/// brackets ends none.
+/// brackets ends none, but one behind a quote or a bracket that never closes
+/// does.
 #[test]
 fn a_cut_keeps_whole_elements_only() {
     let kept_of = |value: &str, bound: usize| {
@@ -191,6 +224,11 @@ fn a_cut_keeps_whole_elements_only() {
         ("SIP;text=\"a;b,c\\\";d\";cause=1", 21, "SIP;text=\"a;b,c\\\";d\""),
         ("<sip:a@h;user=phone>;x=1", 23, "<sip:a@h;user=phone>"),
         ("<sip:a@h;user=phone>;x=1", 19, ""),
+        ("Q.850;x=\"a;cause=127", 19, "Q.850;x=\"a"),
+        ("\"Q.850;cause=127", 15, "\"Q.850"),
+        ("SIP;x=\"a;b\";y=\"\\\";cause=127", 26, "SIP;x=\"a;b\";y=\"\\\""),
+        ("SIP;x=\"a;b\";y=\"\\\";cause=127", 10, "SIP"),
+        ("<sip:a@h;cause=127", 17, "<sip:a@h"),
         ("no-separator", 5, "no-se"),
     ] {
         assert_eq!(kept_of(value, bound), [kept], "{value} within {bound} B");
