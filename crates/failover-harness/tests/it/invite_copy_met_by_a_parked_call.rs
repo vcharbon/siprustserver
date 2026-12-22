@@ -87,7 +87,7 @@ async fn routed_and_parked(name: &str) -> (Scene, ClientInvite, String) {
 /// [`routed_and_parked`], and her copy draws nothing for `parked`, past which
 /// the primary's endpoint reads ready.
 async fn routed_parked_and_repeated(name: &str, parked: Duration) -> (Scene, ClientInvite, String) {
-    let (s, mut call, call_ref) = routed_and_parked(name).await;
+    let (mut s, call, call_ref) = routed_and_parked(name).await;
     let since = s.recorded();
     call.retransmit().await;
     s.fh.advance(parked).await;
@@ -136,7 +136,7 @@ async fn a_routed_call_armed_past_the_start_bound_of_a_caller_still_repeating_di
 #[tokio::test(start_paused = true)]
 async fn a_routed_call_armed_past_the_start_bound_with_no_copy_met_is_served() {
     let name = "routed-parked-call-past-the-start-bound";
-    let (s, call, call_ref) = routed_and_parked(name).await;
+    let (mut s, call, call_ref) = routed_and_parked(name).await;
     s.fh.advance(PARKED_PAST_THE_START_BOUND).await;
     s.fh.flap_ready(PRIMARY);
     served_whole(name, s, call, &call_ref).await;
