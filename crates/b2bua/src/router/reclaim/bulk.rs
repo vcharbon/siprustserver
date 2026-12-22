@@ -411,6 +411,8 @@ mod gate_tests;
 #[cfg(test)]
 mod park_ahead_tests;
 #[cfg(test)]
+mod parked_admit_number_tests;
+#[cfg(test)]
 mod parked_copy_tests;
 #[cfg(test)]
 mod tests;
