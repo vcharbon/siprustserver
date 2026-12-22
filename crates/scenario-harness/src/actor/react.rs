@@ -1,6 +1,6 @@
 //! The reactive answer policy — dispatch whatever arrives, whenever it
 //! arrives: the inbound-request answer table (re-INVITE→200+SDP, NOTIFY→200,
-//! BYE→200+terminate, CANCEL→200+487, ACK→absorb, a request on a dialog the
+//! REFER→405, BYE→200+terminate, CANCEL→200+487, ACK→absorb, a request on a dialog the
 //! party sent a BYE on→481) and the CANCEL automatic.
 //! Response folding does NOT live here — see [`super::response`]; the initial-
 //! INVITE disposition entry lives in [`super::answer`].
@@ -494,10 +494,8 @@ pub(super) async fn react_in_dialog_request(
         }
         // Boxed: its state stays off the reactor future's own.
         "PRACK" => Box::pin(super::prack_rx::react_prack(st, uas)).await?,
-        // An actor takes no transfer it has no script for: a 2xx would owe the
-        // NOTIFYs of the subscription it forms (RFC 3515 §2.4.4).
         "REFER" => {
-            super::refusal::refusal(&mut uas, 405, &[], None).try_send().await?;
+            refuse_transfer(&mut uas).await?;
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
         }
         // Any other in-dialog method: a plain 200 (dialog-neutral).
@@ -506,6 +504,12 @@ pub(super) async fn react_in_dialog_request(
         }
     }
     Ok(())
+}
+
+/// Refuse a REFER no goal scripts: a 2xx would owe the NOTIFYs of the
+/// subscription it forms (RFC 3515 §2.4.4).
+async fn refuse_transfer(uas: &mut ServerTxn) -> Result<(), StepError> {
+    super::refusal::refusal(uas, 405, &[], None).try_send().await
 }
 
 /// C5: release a [`Disposition::ReliableAnswerEarlyUpdate`] callee's HELD
