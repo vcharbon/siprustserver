@@ -5,14 +5,16 @@
 //! ([`count_refused`]), and the call it takes past the cap ends on a turn of
 //! its own ([`runaway_turn`]), behind that request's answer.
 
+use b2bua_sdk::event::CallEvent;
 use b2bua_sdk::failure_image::no_failure_image;
 use b2bua_sdk::model::RuleAction;
-use call::{Call, CallModelState, LegState, TerminationCause};
+use call::{Call, CallModelState, Direction, LegState, TerminationCause};
 
-use super::{settle_turn, Framework, TurnInput};
+use super::{settle_turn, Framework};
 use crate::caps::{Checked, Gauge, Tripped};
 use crate::config::B2buaConfig;
 use crate::effects::HandlerResult;
+use crate::owners::Owners;
 use crate::rules::lifecycle_delivery::TurnStart;
 use crate::rules::{ActionExecutor, RuleCall, RuleContext};
 use crate::turn_scope::TurnScope;
@@ -32,29 +34,42 @@ pub fn count_refused(config: &B2buaConfig, call: &mut Call) -> bool {
     past_cap(config, call)
 }
 
-/// The turn that tears `call` down past its message cap, `input` naming the
-/// refused request that took it there, held to the per-call caps as
-/// [`super::rule_chain_turn`] is.
+/// The topic of the event a [`runaway_turn`] runs on. No rule matches it.
+const RUNAWAY_TOPIC: &str = "message-cap-teardown";
+
+/// The turn that tears `call` down past its message cap, held to the per-call
+/// caps as [`super::rule_chain_turn`] is. It runs on an event of the stack's
+/// own: no peer asked for this teardown, so the request that took the call
+/// past its cap lends nothing to the BYE or CANCEL it sends (RFC 3261
+/// §8.1.1, RFC 3326 §2).
 pub fn runaway_turn(
     fw: &Framework<'_>,
     call: Call,
-    input: TurnInput<'_>,
+    owners: &Owners,
+    now_ms: i64,
     turn: &mut TurnScope,
 ) -> Result<HandlerResult, Tripped> {
-    let checked = Checked::of(&call, input.event);
+    let event = CallEvent::InternalEvent {
+        call_ref: call.call_ref.clone(),
+        topic: RUNAWAY_TOPIC.to_string(),
+        outcome: String::new(),
+        payload: serde_json::Value::Null,
+        body: Vec::new(),
+        incarnation: None,
+    };
+    let checked = Checked::of(&call, &event);
     let (gauge, start) = (Gauge::of(&call), TurnStart::of(&call));
-    let now_ms = input.now_ms;
-    let mut exec = ActionExecutor { config: fw.config, owners: &input.owners, turn, now_ms };
+    let mut exec = ActionExecutor { config: fw.config, owners, turn, now_ms };
     let ctx = RuleContext {
         call: RuleCall::new(&call),
-        call_ref: input.call_ref,
-        event: input.event,
-        source_leg_id: input.source_leg_id,
-        direction: input.direction,
+        call_ref: &call.call_ref,
+        event: &event,
+        source_leg_id: &call.a_leg.leg_id,
+        direction: Direction::FromA,
         now_ms,
         config: fw.config,
         discharged: None,
-        resolved: &input.resolved,
+        resolved: &call::helpers::UNRESOLVED,
     };
     let result = tear_down_runaway(fw, &mut exec, HandlerResult::new(call.clone()), &ctx);
     let result = settle_turn(fw, &start, result, &mut exec, now_ms);

@@ -234,8 +234,7 @@ pub(super) async fn process(
                     super::dialog_gate::note_in_order(&mut call, leg, r, event);
                 }
                 let in_order = in_order.is_some();
-                let direction = res.direction;
-                let refused = Refused { event, leg_id: leg, direction, answer, in_order };
+                let refused = Refused { event, leg_id: leg, answer, in_order };
                 Box::pin(refused_request::land(ctx, &call_ref, call, refused, now_ms, &mut turn))
                     .await;
                 return false;
@@ -270,7 +269,6 @@ pub(super) async fn process(
             let refused = Refused {
                 event,
                 leg_id: &res.source_leg_id,
-                direction: res.direction,
                 answer: Some(Box::new(answer)),
                 in_order: false,
             };

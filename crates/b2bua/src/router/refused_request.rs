@@ -9,10 +9,8 @@ use std::sync::Arc;
 
 use b2bua_core::message_ring::Ring;
 use b2bua_core::rule_chain::message_cap::{count_refused, runaway_turn};
-use b2bua_core::rule_chain::TurnInput;
 use b2bua_sdk::event::CallEvent;
-use call::helpers::Resolved;
-use call::{Call, CallModelState, Direction};
+use call::{Call, CallModelState};
 use sip_message::{SipMessage, SipRequest, SipResponse};
 
 use super::commit::commit_turn;
@@ -23,9 +21,8 @@ use crate::turn_scope::TurnScope;
 /// A request the router answers itself.
 pub(super) struct Refused<'a> {
     pub event: &'a CallEvent,
-    /// The leg it arrived on, and its direction.
+    /// The leg it arrived on.
     pub leg_id: &'a str,
-    pub direction: Direction,
     /// Its answer; none for an ACK, or where no response can echo its lines.
     pub answer: Option<Box<SipResponse>>,
     /// The dialog gate took it in order on its dialog, whose last CSeq `call`
@@ -38,7 +35,7 @@ pub(super) struct Refused<'a> {
 /// the change log only when the request was taken in order, a change its
 /// answer waits on (ADR-0055 §3); otherwise the live copy alone is replaced,
 /// and the next write carries it. A call past its message cap is then torn
-/// down on a turn of its own. The record-size cap is told no trigger, so a BYE
+/// down on a turn of its own, which reads nothing of `refused`. The record-size cap is told no trigger, so a BYE
 /// naming no dialog has no teardown's exemption. The caller holds the per-call
 /// lock.
 pub(super) async fn land(
@@ -51,7 +48,7 @@ pub(super) async fn land(
 ) {
     let config = ctx.ending_config_of(&call);
     let framework = ctx.framework_under(&config);
-    let Refused { event, leg_id, direction, answer, in_order } = refused;
+    let Refused { event, leg_id, answer, in_order } = refused;
     let runaway = count_refused(&config, &mut call);
     let ring = Ring::of(&config);
     let recorded = ring.is_some();
@@ -86,17 +83,7 @@ pub(super) async fn land(
         return;
     }
     let Some(call) = ctx.state.peek(call_ref) else { return };
-    let input = TurnInput {
-        event,
-        call_ref,
-        source_leg_id: leg_id,
-        direction,
-        resolved: Resolved::default(),
-        matched_client_txn: false,
-        now_ms,
-        owners: ctx.owners(call_ref),
-    };
-    match runaway_turn(&framework, call, input, turn) {
+    match runaway_turn(&framework, call, &ctx.owners(call_ref), now_ms, turn) {
         Ok(result) => {
             let label = &"the teardown of a call past its message cap";
             Box::pin(commit_turn(ctx, call_ref, result, now_ms, label, None, Some(turn))).await;
