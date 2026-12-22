@@ -44,8 +44,8 @@ fn a_plain_18x_from_a_second_uas_socket_charges_the_uas() {
 }
 
 /// `require-reliable-1xx-on-require`: the INVITE demanded the extension, so
-/// a plain 18x is neither half of §3's disjunction — and the 420 rejecting
-/// the extension discharges the transaction whenever on it it goes out.
+/// a plain 18x is neither half of §3's disjunction, whether or not a 420
+/// rejects the extension after it; the 420 discharges what follows it.
 #[test]
 fn a_plain_18x_against_require_100rel_charges_the_uas() {
     let msgs = vec![
@@ -71,15 +71,15 @@ fn a_plain_18x_against_require_100rel_charges_the_uas() {
         Decision::Compliant
     ));
 
-    let rejected = vec![
+    let around_the_420 = vec![
         invite_on(1_000_000, "Require: 100rel\r\n", None, false),
         inv_resp(1_100_000, 180, "", false),
         inv_resp(1_200_000, 420, "Unsupported: 100rel\r\n", false),
+        inv_resp(1_300_000, 183, "", false),
     ];
-    assert!(
-        decide(&RequireReliable1xxOnRequire, &rejected).iter().all(|f| !f.violated()),
-        "the 420 discharges the transaction",
-    );
+    let f = decide(&RequireReliable1xxOnRequire, &around_the_420);
+    let charged: Vec<(usize, bool)> = f.iter().map(|f| (f.anchor, f.violated())).collect();
+    assert_eq!(charged, [(1, true), (3, false)], "the 180 was out before the 420: {f:?}");
 }
 
 /// A request the strict reading refuses owes its 400, not the reliable

@@ -13,10 +13,10 @@ use super::reading::Reading;
 /// `RSeq`, or the INVITE is rejected `420` naming `100rel` in `Unsupported`.
 /// A plain 18x against that demand is neither.
 ///
-/// The occasion is ONE provisional the UAS sent on the demanding transaction.
-/// The 420 discharges the WHOLE transaction wherever on it it went out.
-/// Charges the UAS. A request the strict reading refuses
-/// ([`crate::Msg::refused`]) is no occasion.
+/// The occasion is ONE provisional the UAS sent on the demanding transaction. A
+/// 420 discharges the provisionals sent after it and none sent before: those
+/// were on the wire unreliable when it left. Charges the UAS. A request the
+/// strict reading refuses ([`crate::Msg::refused`]) is no occasion.
 pub struct RequireReliable1xxOnRequire;
 
 impl Obligation for RequireReliable1xxOnRequire {
@@ -29,7 +29,8 @@ impl Obligation for RequireReliable1xxOnRequire {
                 continue;
             }
             let answers = seen.answers_on(key);
-            let rejected = answers.iter().any(|a| a.status == 420 && a.rejects_100rel);
+            let rejected_at =
+                answers.iter().filter(|a| a.status == 420 && a.rejects_100rel).map(|a| a.msg).min();
             for a in answers.iter().filter(|a| a.answers("INVITE")) {
                 if !(101..200).contains(&a.status) {
                     continue;
@@ -43,7 +44,9 @@ impl Obligation for RequireReliable1xxOnRequire {
                     anchor: a.msg,
                     decision: if !a.readable {
                         Decision::Undecidable("the vantage recorded no headers for the response")
-                    } else if rejected || (a.requires_100rel && a.rseq.is_some()) {
+                    } else if rejected_at.is_some_and(|at| at < a.msg)
+                        || (a.requires_100rel && a.rseq.is_some())
+                    {
                         Decision::Compliant
                     } else {
                         Decision::Violated(Evidence::Unreliable1xx {
