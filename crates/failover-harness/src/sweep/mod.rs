@@ -53,7 +53,7 @@ use sip_net_testkit::RecordedSipEntry;
 pub use cell::{run_cell, CellReport, Cut, PRIMARY};
 pub use parties::{Parties, ALICE, BOB, BOB2, CHARLIE, MEDIA, MEDIA_ROLE};
 pub use ratchet::Ratchet;
-pub use service_deadline::{Gives, ServiceDeadline};
+pub use service_deadline::{ArmedAt, Gives, ServiceDeadline};
 pub use uncut::Observed;
 
 use crate::cluster::ClusterRecipe;

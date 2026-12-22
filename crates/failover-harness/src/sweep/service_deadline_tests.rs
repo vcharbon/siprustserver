@@ -8,7 +8,7 @@ const BOB: &str = "127.0.0.1:5070";
 
 /// A no-answer deadline: 5 s at the INVITE, which releases the caller.
 const NO_ANSWER: ServiceDeadline = ServiceDeadline {
-    armed_at: Method::Invite,
+    armed_at: ArmedAt::Dial,
     after: Duration::from_secs(5),
     gives: &[Gives::CallerFinal],
 };
@@ -251,7 +251,7 @@ fn a_request_the_survivor_sends_first_at_the_takeover_was_armed_before_the_strik
 
 #[test]
 fn an_in_dialog_deadline_is_armed_at_its_request() {
-    let info = ServiceDeadline { armed_at: Method::Info, ..NO_ANSWER };
+    let info = ServiceDeadline { armed_at: ArmedAt::InDialog(Method::Info), ..NO_ANSWER };
     let entries = vec![
         request(0, CALLER, "INVITE", "leg-1", ""),
         request(3_000, B1, "INFO", "leg-2", ";tag=m"),
@@ -260,6 +260,81 @@ fn an_in_dialog_deadline_is_armed_at_its_request() {
     ];
     assert!(judged_by(&info, entries.clone()), "the INFO's deadline");
     assert!(!judged(entries), "no INVITE starting a dialog");
+}
+
+/// A 2 s deadline on the answer to a re-INVITE of the caller, reported by a
+/// NOTIFY as the survivor ends another leg.
+const REALIGN: ServiceDeadline = ServiceDeadline {
+    armed_at: ArmedAt::ReInvite,
+    after: Duration::from_secs(2),
+    gives: &[Gives::Request(Method::Notify)],
+};
+
+/// The re-INVITE of the caller's dialog, sent by `from` at `sent_ms`.
+fn reinvite(sent_ms: u64, from: &str) -> RecordedSipEntry {
+    request(sent_ms, from, "INVITE", "leg-1", ";tag=b")
+}
+
+/// The primary's re-INVITE of the caller at `reinvited_ms`, when it left,
+/// the survivor's at the takeover, then `after`.
+fn realigned(reinvited_ms: Option<u64>, after: Vec<RecordedSipEntry>) -> Vec<RecordedSipEntry> {
+    let mut entries = dialled_at(1_000);
+    entries.truncate(2);
+    entries.extend(reinvited_ms.map(|at| reinvite(at, B1)));
+    entries.push(reinvite(TAKEOVER_MS, B2));
+    entries.extend(after);
+    entries
+}
+
+/// The survivor's BYE of `call_id` at the takeover.
+fn ends(call_id: &str) -> RecordedSipEntry {
+    request(TAKEOVER_MS, B2, "BYE", call_id, ";tag=b")
+}
+
+/// The survivor's NOTIFY on `leg-3` just after the takeover.
+fn reports() -> RecordedSipEntry {
+    request(TAKEOVER_MS + 2, B2, "NOTIFY", "leg-3", ";tag=c")
+}
+
+#[test]
+fn a_reinvite_deadline_is_reported_as_another_leg_ends() {
+    let given_up = || vec![ends("leg-2"), reports()];
+    assert!(judged_by(&REALIGN, realigned(Some(5_990), given_up())), "sent before the kill");
+    assert!(judged_by(&REALIGN, realigned(None, given_up())), "first sent at the takeover");
+    assert!(!judged_by(&REALIGN, realigned(Some(3_000), given_up())), "due before the kill");
+    let dial = ServiceDeadline { armed_at: ArmedAt::Dial, ..REALIGN };
+    assert!(!judged_by(&dial, realigned(Some(5_990), given_up())), "a re-INVITE dials no leg");
+    assert!(!judged_by(&REALIGN, dialled_at(5_990)), "a dialled INVITE is no re-INVITE");
+}
+
+#[test]
+fn a_report_with_no_other_leg_ended_is_not_the_reinvite_deadlines_own() {
+    let judged = |after| judged_by(&REALIGN, realigned(Some(5_990), after));
+    assert!(!judged(vec![reports()]), "no leg ended");
+    assert!(!judged(vec![ends("leg-3"), reports()]), "the reported leg released: a success");
+    assert!(!judged(vec![ends("leg-1"), reports()]), "the re-INVITEd leg ended");
+    let late = request(TAKEOVER_MS + 500, B2, "BYE", "leg-2", ";tag=b");
+    assert!(!judged(vec![reports(), late]), "a leg ended off the deadline's instant");
+}
+
+#[test]
+fn a_realign_done_at_the_takeover_whose_caller_is_released_later_expired_nothing() {
+    let done = vec![
+        response(TAKEOVER_MS + 1, PROXY, B2, 200, "leg-1"),
+        request(TAKEOVER_MS + 2, B2, "ACK", "leg-1", ";tag=b"),
+        reports(),
+        ends("leg-3"),
+        request(TAKEOVER_MS + 3_000, B2, "BYE", "leg-1", ";tag=b"),
+    ];
+    assert!(!judged_by(&REALIGN, realigned(Some(5_990), done)));
+}
+
+#[test]
+fn a_reinvite_answered_before_the_kill_never_expired() {
+    let mut entries = realigned(Some(5_000), vec![ends("leg-2"), reports()]);
+    entries.insert(3, answer(5_100, "leg-1", true));
+    entries.insert(4, request(5_101, B1, "ACK", "leg-1", ";tag=b"));
+    assert!(!judged_by(&REALIGN, entries));
 }
 
 #[test]
