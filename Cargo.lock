@@ -2929,7 +2929,7 @@ name = "metric-contract"
 version = "0.1.0"
 dependencies = [
  "b2bua-runner-kit",
- "call-limiter",
+ "call-limiter-runner",
  "cdr-consumer-runner",
  "loadgen",
  "metric-catalogue",

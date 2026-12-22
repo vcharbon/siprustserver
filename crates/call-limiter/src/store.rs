@@ -250,33 +250,12 @@ impl CallStore {
         if known_change(&inner, key).is_some_and(|known| change <= known) {
             return AdmitResult::Superseded { held: held_set(&inner, key) };
         }
-        // A key with no set and no fence lost the call's set (a lapse, a
-        // restart): re-create it as a refresh carrying `held` would, and
-        // check the change net of it.
         if reregisters(&inner, key, &held.entries) {
             reregister(&mut inner, key, held.change, &held.entries, now_ms + self.lease_ms());
             inner.admit_reregistered_calls += 1;
         }
 
-        let mut own_old: HashMap<&str, i64> = HashMap::new();
-        if let Some(set) = inner.calls.get(key) {
-            for e in &set.entries {
-                *own_old.entry(e.id.as_str()).or_insert(0) += 1;
-            }
-        }
-        let mut own_new: HashMap<&str, i64> = HashMap::new();
-        for e in entries {
-            *own_new.entry(e.id.as_str()).or_insert(0) += 1;
-        }
-
-        // Every entry is checked against its own cap with the whole list's
-        // effect on its id; only an id the call adds slots to can refuse.
-        let refused = entries.iter().find(|e| {
-            let old = own_old.get(e.id.as_str()).copied().unwrap_or(0);
-            let new = own_new[e.id.as_str()];
-            new > old && inner.counts.get(&e.id).copied().unwrap_or(0) - old + new > e.limit
-        });
-        if let Some(e) = refused {
+        if let Some(e) = refused_entry(&inner, key, entries) {
             let limiter_id = e.id.clone();
             if release_on_refusal {
                 drop_set(&mut inner, key);
@@ -325,7 +304,10 @@ impl CallStore {
     /// `change` (no cap check) when the store holds none and the key is not
     /// fenced.
     pub fn refresh(&self, key: &str, change: u64, entries: &[AdmitEntry]) -> Refreshed {
-        self.refresh_all([(key, change, entries)]).pop().expect("one call, one outcome")
+        let now_ms = self.now_ms();
+        let mut inner = crate::poison::locked(&self.inner);
+        sweep(&mut inner, now_ms);
+        refresh(&mut inner, key, change, entries, now_ms + self.lease_ms())
     }
 
     /// [`refresh`](Self::refresh) every call of `calls` in one step: one
@@ -403,6 +385,40 @@ impl CallStore {
             admits_refused_released: inner.admits_refused_released,
         }
     }
+}
+
+/// What replacing a call's set does to one id.
+#[derive(Default)]
+struct IdChange<'a> {
+    /// Slots the new list takes, less those the call's set holds.
+    added: i64,
+    /// The new list's entries naming the id, by position in the list.
+    named: Vec<(usize, &'a AdmitEntry)>,
+}
+
+/// The first of `entries` that refuses to replace `key`'s set: one naming an
+/// id the call adds slots to, whose live count, the whole list counted in,
+/// would pass the entry's own cap.
+fn refused_entry<'a>(
+    inner: &Inner,
+    key: &str,
+    entries: &'a [AdmitEntry],
+) -> Option<&'a AdmitEntry> {
+    let mut changes: HashMap<&str, IdChange<'a>> = HashMap::new();
+    for (position, e) in entries.iter().enumerate() {
+        let change = changes.entry(e.id.as_str()).or_default();
+        change.added += 1;
+        change.named.push((position, e));
+    }
+    for e in inner.calls.get(key).iter().flat_map(|set| &set.entries) {
+        changes.entry(e.id.as_str()).or_default().added -= 1;
+    }
+    let refusals =
+        changes.iter().filter(|(_, change)| change.added > 0).filter_map(|(id, change)| {
+            let count = inner.counts.get(*id).copied().unwrap_or(0) + change.added;
+            change.named.iter().find(|(_, e)| count > e.limit)
+        });
+    refusals.min_by_key(|(position, _)| *position).map(|(_, e)| *e)
 }
 
 /// Refresh one call: extend its lease to `lease_expires_at_ms`, or re-create

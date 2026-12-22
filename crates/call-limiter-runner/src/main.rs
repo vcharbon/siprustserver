@@ -15,60 +15,97 @@
 //!
 //! Configured from the env: [`env`](mod@env) states the grammar.
 
+// ADR-0051 §3
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable,
+        clippy::unwrap_used
+    )
+)]
+
 mod env;
 
+use std::future::Future;
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
 use call_limiter::{CallStore, LimiterConfig, LimiterMetrics, LimiterServer};
-use call_limiter_runner::janitor;
+use call_limiter_runner::{janitor, metrics_body};
 use http_net::{HttpTransport, RealHttpNetwork};
 use sip_clock::Clock;
 
-#[tokio::main]
-async fn main() {
-    // Subscriber first (ADR-0026); the guard drains the log writer at exit.
-    let _observe = match observe::init_production("call-limiter-runner") {
+fn main() -> ExitCode {
+    match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(runtime) => runtime.block_on(serve()),
+        Err(e) => {
+            eprintln!("call-limiter-runner FATAL: the tokio runtime did not build: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The limiter from boot to exit. A refused boot is logged once while the log
+/// writer runs, and exits 1 after the writer has drained.
+async fn serve() -> ExitCode {
+    let observe_guard = match observe::init_production("call-limiter-runner") {
         Ok(guard) => guard,
         Err(e) => {
             eprintln!("call-limiter-runner FATAL: {e}");
-            std::process::exit(1);
+            return ExitCode::FAILURE;
         }
     };
-    // Installed before anything else: as PID 1 an unhandled SIGTERM is lost.
-    let sigterm = sigterm();
+    let code = match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(refusal) => {
+            tracing::error!(error = %refusal, "refusing to start");
+            ExitCode::FAILURE
+        }
+    };
+    drop(observe_guard);
+    code
+}
 
-    let env = env::from_lookup(|key| std::env::var(key).ok())
-        .unwrap_or_else(|e| panic!("invalid call-limiter config: {e}"));
+/// Boot and serve until a signal; an `Err` is the refusal of a boot that
+/// cannot serve. The SIGTERM handler is installed before anything else: as
+/// PID 1 a signal with no handler is lost.
+async fn run() -> Result<(), String> {
+    let sigterm = sigterm()?;
+    let env = env::from_lookup(|key| std::env::var(key).ok())?;
     let cfg = LimiterConfig { lease_sec: env.lease_sec };
-    let (addr, janitor_secs) = (env.listen, env.janitor_sec);
 
     #[expect(
         clippy::disallowed_methods,
         reason = "the limiter process's one clock, anchored on the system's at its start"
     )]
-    let clock = match Clock::checked_system() {
-        Ok(clock) => clock,
-        Err(e) => {
-            eprintln!("call-limiter refusing to start: {e}");
-            std::process::exit(1);
-        }
-    };
+    let clock = Clock::checked_system().map_err(|e| e.to_string())?;
     let store = Arc::new(CallStore::new(cfg, clock));
-    let server = Arc::new(LimiterServer::new(store.clone(), LimiterMetrics::new()));
+    let server = LimiterServer::new(store.clone(), LimiterMetrics::new())
+        .with_appended_metrics(metrics_body::appended);
 
-    let net = RealHttpNetwork::new();
-    let handle =
-        net.serve(addr, server).await.unwrap_or_else(|e| panic!("failed to bind {addr}: {e}"));
+    let addr = env.listen;
+    let handle = RealHttpNetwork::new()
+        .serve(addr, Arc::new(server))
+        .await
+        .map_err(|e| format!("failed to bind {addr}: {e}"))?;
     tracing::info!(
         %addr,
         lease_sec = cfg.lease_sec,
-        janitor_sec = janitor_secs,
+        janitor_sec = env.janitor_sec,
         "call-limiter listening"
     );
 
-    let swept = store.clone();
-    janitor::spawn(Duration::from_secs(janitor_secs), move || swept.sweep_now());
+    janitor::spawn(Duration::from_secs(env.janitor_sec), move || store.sweep_now());
 
     let signal = tokio::select! {
         _ = tokio::signal::ctrl_c() => "SIGINT",
@@ -76,23 +113,24 @@ async fn main() {
     };
     drop(handle);
     tracing::info!(signal, "stopped serving; exiting");
+    Ok(())
 }
 
-/// The SIGTERM of a pod termination. A handler that cannot be installed is
-/// fatal: as PID 1 the signal would be ignored and the pod would serve on.
+/// The SIGTERM of a pod termination. A handler that cannot be installed
+/// refuses the boot: as PID 1 the signal would be ignored and the pod would
+/// serve on.
 #[cfg(unix)]
-fn sigterm() -> impl std::future::Future<Output = ()> {
+fn sigterm() -> Result<impl Future<Output = ()>, String> {
     use tokio::signal::unix::{signal, SignalKind};
-    let mut term = signal(SignalKind::terminate()).unwrap_or_else(|e| {
-        panic!("call-limiter-runner FATAL: cannot install the SIGTERM handler: {e}")
-    });
-    async move {
+    let mut term = signal(SignalKind::terminate())
+        .map_err(|e| format!("cannot install the SIGTERM handler: {e}"))?;
+    Ok(async move {
         term.recv().await;
-    }
+    })
 }
 
 /// Never resolves: only Ctrl-C drives shutdown off unix.
 #[cfg(not(unix))]
-fn sigterm() -> impl std::future::Future<Output = ()> {
-    std::future::pending::<()>()
+fn sigterm() -> Result<impl Future<Output = ()>, String> {
+    Ok(std::future::pending::<()>())
 }

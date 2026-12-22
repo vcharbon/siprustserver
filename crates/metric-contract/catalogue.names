@@ -451,6 +451,7 @@ call-limiter-runner trace_adoption_refused_total counter fixed {}
 call-limiter-runner panics_repeated_total counter fixed {}
 call-limiter-runner observe_poisoned_lock_recoveries_total counter fixed {lock}
 call-limiter-runner process_start_time_seconds gauge fixed {}
+call-limiter-runner limiter_task_restarts_total counter fixed {task}
 loadgen loadgen_calls_total counter semi_open {stream,shape,class}
 loadgen loadgen_branch_total counter semi_open {stream,shape,branch}
 loadgen loadgen_failed_step_total counter semi_open {stream,shape,step}

@@ -2,13 +2,21 @@
 //! and the store's own counters and gauges. Every series is `limiter_*`; no
 //! per-id label.
 
-use metric_catalogue::{Catalogue, Dim, Family, Labels};
+use metric_catalogue::{Dim, Family, Labels};
 
-/// An admit's answer, in slot order.
-pub const ADMIT_OUTCOMES: [&str; 4] = ["admitted", "rejected", "released", "superseded"];
+pub const ADMITTED: &str = "admitted";
+pub const REJECTED: &str = "rejected";
+pub const RELEASED: &str = "released";
+pub const SUPERSEDED: &str = "superseded";
+pub const EXTENDED: &str = "extended";
+pub const REREGISTERED: &str = "reregistered";
+pub const DROPPED: &str = "dropped";
 
-/// A refreshed call's answer, in slot order.
-pub const REFRESH_OUTCOMES: [&str; 4] = ["extended", "reregistered", "released", "dropped"];
+/// An admit's answers, in exposition order.
+const ADMIT_OUTCOMES: [&str; 4] = [ADMITTED, REJECTED, RELEASED, SUPERSEDED];
+
+/// A refreshed call's answers, in exposition order.
+const REFRESH_OUTCOMES: [&str; 4] = [EXTENDED, REREGISTERED, RELEASED, DROPPED];
 
 pub const ADMITS: Family = Family::counter(
     "limiter_admits_total",
@@ -94,9 +102,3 @@ pub const FAMILIES: &[Family] = &[
     CHANGE_MARKERS,
     ADMISSION_MAX,
 ];
-
-/// The `/metrics` catalogue of the limiter process.
-pub const CATALOGUE: Catalogue = Catalogue {
-    binary: "call-limiter-runner",
-    sections: &[FAMILIES, crate::poison::FAMILIES, observe::counters::FAMILIES],
-};

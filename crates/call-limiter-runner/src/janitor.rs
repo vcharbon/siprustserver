@@ -41,7 +41,7 @@ pub fn spawn<S>(period: Duration, sweep: S) -> JoinHandle<()>
 where
     S: Fn() -> u64 + Clone + Send + 'static,
 {
-    tokio::spawn(run(period, sweep))
+    task_restart::spawn_restarting(&RESTARTS, JANITOR, move || run(period, sweep.clone()))
 }
 
 async fn run(period: Duration, sweep: impl Fn() -> u64) {

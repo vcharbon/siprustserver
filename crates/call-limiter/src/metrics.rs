@@ -19,14 +19,29 @@ pub struct LimiterMetrics {
 
 #[derive(Debug, Default)]
 struct Inner {
-    /// Admits by outcome: admitted, rejected, released, superseded.
-    admits: [AtomicU64; 4],
+    admits: Admits,
     refresh_requests: AtomicU64,
-    /// Calls the refresh requests named, by outcome: extended,
-    /// reregistered, released, dropped.
-    refresh_calls: [AtomicU64; 4],
+    refresh_calls: RefreshCalls,
     release_requests: AtomicU64,
     release_calls: AtomicU64,
+}
+
+/// Admits by outcome.
+#[derive(Debug, Default)]
+struct Admits {
+    admitted: AtomicU64,
+    rejected: AtomicU64,
+    released: AtomicU64,
+    superseded: AtomicU64,
+}
+
+/// Calls the refresh requests named, by outcome.
+#[derive(Debug, Default)]
+struct RefreshCalls {
+    extended: AtomicU64,
+    reregistered: AtomicU64,
+    released: AtomicU64,
+    dropped: AtomicU64,
 }
 
 fn add(a: &AtomicU64, n: u64) {
@@ -45,26 +60,28 @@ impl LimiterMetrics {
 
     /// One admit request was answered `outcome`.
     pub fn on_admit(&self, outcome: &AdmitResult) {
-        let slot = match outcome {
-            AdmitResult::Admitted => 0,
-            AdmitResult::Rejected { .. } => 1,
-            AdmitResult::Released => 2,
-            AdmitResult::Superseded { .. } => 3,
+        let admits = &self.inner.admits;
+        let answered = match outcome {
+            AdmitResult::Admitted => &admits.admitted,
+            AdmitResult::Rejected { .. } => &admits.rejected,
+            AdmitResult::Released => &admits.released,
+            AdmitResult::Superseded { .. } => &admits.superseded,
         };
-        add(&self.inner.admits[slot], 1);
+        add(answered, 1);
     }
 
     /// One refresh request was answered with `outcomes`, one per call named.
     pub fn on_refresh<'a>(&self, outcomes: impl IntoIterator<Item = &'a RefreshResult>) {
         add(&self.inner.refresh_requests, 1);
+        let calls = &self.inner.refresh_calls;
         for outcome in outcomes {
-            let slot = match outcome {
-                RefreshResult::Extended => 0,
-                RefreshResult::Reregistered => 1,
-                RefreshResult::Released => 2,
-                RefreshResult::Dropped => 3,
+            let answered = match outcome {
+                RefreshResult::Extended => &calls.extended,
+                RefreshResult::Reregistered => &calls.reregistered,
+                RefreshResult::Released => &calls.released,
+                RefreshResult::Dropped => &calls.dropped,
             };
-            add(&self.inner.refresh_calls[slot], 1);
+            add(answered, 1);
         }
     }
 
@@ -74,17 +91,34 @@ impl LimiterMetrics {
         add(&self.inner.release_calls, calls as u64);
     }
 
-    /// Render the full Prometheus exposition: the request counters here, the
-    /// store's own counters and gauges, the lock recoveries
-    /// ([`crate::poison`]) and the process's observability
-    /// counters (`observe::counters`), every family of
-    /// [`crate::catalogue::CATALOGUE`].
+    /// Render the limiter's Prometheus exposition: the request counters here
+    /// and the store's own counters and gauges ([`crate::FAMILIES`]), the
+    /// lock recoveries ([`crate::poison`]) and the process's observability
+    /// counters (`observe::counters`).
     pub fn prometheus_text(&self, stats: StoreStats) -> String {
         use crate::catalogue as c;
         let mut s = String::with_capacity(2048);
-        c::ADMITS.render(&mut s, |series| get(&self.inner.admits[series.at(0)]));
+        let admits = &self.inner.admits;
+        c::ADMITS.render_rows(
+            &mut s,
+            [
+                ([c::ADMITTED], get(&admits.admitted)),
+                ([c::REJECTED], get(&admits.rejected)),
+                ([c::RELEASED], get(&admits.released)),
+                ([c::SUPERSEDED], get(&admits.superseded)),
+            ],
+        );
         c::REFRESH_REQUESTS.render_value(&mut s, get(&self.inner.refresh_requests));
-        c::REFRESH_CALLS.render(&mut s, |series| get(&self.inner.refresh_calls[series.at(0)]));
+        let calls = &self.inner.refresh_calls;
+        c::REFRESH_CALLS.render_rows(
+            &mut s,
+            [
+                ([c::EXTENDED], get(&calls.extended)),
+                ([c::REREGISTERED], get(&calls.reregistered)),
+                ([c::RELEASED], get(&calls.released)),
+                ([c::DROPPED], get(&calls.dropped)),
+            ],
+        );
         c::ADMIT_REREGISTERED_CALLS.render_value(&mut s, stats.admit_reregistered_calls);
         c::RELEASE_REQUESTS.render_value(&mut s, get(&self.inner.release_requests));
         c::RELEASE_CALLS.render_value(&mut s, get(&self.inner.release_calls));
@@ -121,21 +155,35 @@ mod tests {
             admits_refused_released: 6,
         };
         let metrics = LimiterMetrics::new();
-        metrics.on_admit(&AdmitResult::Released);
-        metrics.on_admit(&AdmitResult::Admitted);
-        metrics.on_refresh(&[RefreshResult::Extended, RefreshResult::Dropped]);
+        let held = crate::wire::HeldSet::default();
+        for (times, outcome) in [
+            (1, AdmitResult::Admitted),
+            (2, AdmitResult::Rejected { limiter_id: "trunk".into(), held: held.clone() }),
+            (3, AdmitResult::Released),
+            (4, AdmitResult::Superseded { held }),
+        ] {
+            (0..times).for_each(|_| metrics.on_admit(&outcome));
+        }
+        for (times, outcome) in [
+            (1, RefreshResult::Extended),
+            (2, RefreshResult::Reregistered),
+            (3, RefreshResult::Released),
+            (4, RefreshResult::Dropped),
+        ] {
+            metrics.on_refresh(&vec![outcome; times]);
+        }
         metrics.on_release(3);
         let text = metrics.prometheus_text(stats);
-        assert_eq!(crate::CATALOGUE.check(&text), Ok(()));
         for line in [
             "limiter_admits_total{outcome=\"admitted\"} 1",
-            "limiter_admits_total{outcome=\"rejected\"} 0",
-            "limiter_admits_total{outcome=\"released\"} 1",
-            "limiter_admits_total{outcome=\"superseded\"} 0",
-            "limiter_refresh_requests_total 1",
+            "limiter_admits_total{outcome=\"rejected\"} 2",
+            "limiter_admits_total{outcome=\"released\"} 3",
+            "limiter_admits_total{outcome=\"superseded\"} 4",
+            "limiter_refresh_requests_total 4",
             "limiter_refresh_calls_total{outcome=\"extended\"} 1",
-            "limiter_refresh_calls_total{outcome=\"dropped\"} 1",
-            "limiter_refresh_calls_total{outcome=\"reregistered\"} 0",
+            "limiter_refresh_calls_total{outcome=\"reregistered\"} 2",
+            "limiter_refresh_calls_total{outcome=\"released\"} 3",
+            "limiter_refresh_calls_total{outcome=\"dropped\"} 4",
             "limiter_admit_reregistered_calls_total 8",
             "limiter_release_requests_total 1",
             "limiter_release_calls_total 3",

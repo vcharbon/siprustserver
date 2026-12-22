@@ -13,10 +13,6 @@ crates/b2bua-runner-kit/src/cdr_rabbitmq/resolver.rs 2
 crates/b2bua-runner-kit/src/replication.rs 1
 crates/b2bua/src/node/samplers.rs 1
 crates/b2bua/src/overload/sampler.rs 2
-crates/call-limiter-runner/src/main.rs 5
-crates/call-limiter/src/metrics.rs 4
-crates/call-limiter/src/server.rs 1
-crates/call-limiter/src/store.rs 2
 crates/flamegraph-util/src/lib.rs 1
 crates/http-net/src/transport/receipt.rs 3
 crates/load-shed/src/retry_after.rs 1

@@ -16,6 +16,24 @@
 //! lease bounds live in `call-limiter-wire`, which the HTTP client in `b2bua`
 //! depends on alone; the client and its fail-open policy live in `b2bua`.
 
+// ADR-0051 §3
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable,
+        clippy::unwrap_used
+    )
+)]
+
 mod catalogue;
 mod metrics;
 pub mod poison;
@@ -24,7 +42,7 @@ mod store;
 
 pub use call_limiter_wire as wire;
 pub use call_limiter_wire::{DEFAULT_LEASE_SEC, MAX_LEASE_SEC};
-pub use catalogue::{CATALOGUE, FAMILIES};
+pub use catalogue::FAMILIES;
 pub use metrics::LimiterMetrics;
 pub use server::LimiterServer;
 pub use store::{AdmitResult, CallStore, LimiterConfig, RefreshResult, Refreshed, StoreStats};
