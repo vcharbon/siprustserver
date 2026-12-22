@@ -100,6 +100,35 @@ async fn rung_two_an_alt_commits_to_the_branch_that_arrived_and_discards_the_oth
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_later_send_names_the_branch_its_alt_committed_to() {
+    let scene = api_scene("pivot-alt-branch-named").await;
+    let mut case = fixture("alt-answered.v3.json");
+    case.document.case.id = "alt-branch-named".into();
+    let pivot_schema::flow::FlowNode::Alt(alt) =
+        case.document.flow.iter_mut().find(|node| node.id() == "a1").expect("the fixture's alt")
+    else {
+        panic!("a1 is the alt")
+    };
+    let answered = &mut alt.branches[0].steps;
+    let at = answered.iter().position(|step| step.id == "s8").expect("the BYE");
+    let mut hang_up = answered.split_off(at);
+    hang_up[0].delay.from = "step:a1".parse().expect("a1 is the alt's own id");
+    hang_up[0].msg.headers = serde_json::from_value(serde_json::json!([
+        { "name": "X-Ran", "value": "${step:a1.branch}" }
+    ]))
+    .expect("a header list");
+    case.document.flow.extend(
+        hang_up.into_iter().map(|step| pivot_schema::flow::FlowNode::Message(Box::new(step))),
+    );
+    let (outcome, dir) = replay_case(&scene, case, BTreeMap::new()).await;
+    assert_bundle_is_complete(&outcome, &dir);
+    let legs = outcome.recording.legs();
+    let sent = legs["A"].iter().find(|m| m.step.as_deref() == Some("s8")).expect("the BYE sent");
+    assert!(sent.text().contains("X-Ran: answered\r\n"), "{}", sent.text());
+    scene.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_claim_is_scoped_to_the_socket_the_invite_arrived_on() {
     // TWO calls, dialled at two different sockets, each callee leg claiming by
     // `ruri-pos` on its own endpoint. `ep-a-second` sorts FIRST, so offering an

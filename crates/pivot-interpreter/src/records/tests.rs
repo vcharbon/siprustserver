@@ -51,6 +51,21 @@ fn the_record_count_is_exact() {
 }
 
 #[test]
+fn a_finding_counts_every_record_and_quotes_the_first_ones() {
+    let claim = stated(r#"{"count":1}"#, "lane", None);
+    let records: Vec<_> = (0..807).map(|n| record(&[("n", &format!("r{n}"))])).collect();
+    let mut judged = verdict();
+    assert!(!judge(&claim, &records, &mut judged));
+    let [Failure::CdrMismatch { observed, .. }] = &judged.failures[..] else {
+        panic!("one record mismatch: {:?}", judged.failures)
+    };
+    assert_eq!(
+        observed,
+        "807 record(s): {n=\"r0\"} | {n=\"r1\"} | {n=\"r2\"} | {n=\"r3\"} | {n=\"r4\"} | … 802 more"
+    );
+}
+
+#[test]
 fn a_check_asserts_over_the_record_set_and_says_so_when_none_matches() {
     let claim = stated(
         r#"{"count":2,"checks":[{"field":"disposition","op":"regex","value":"^(ANSWERED|CANCELLED)$"}]}"#,

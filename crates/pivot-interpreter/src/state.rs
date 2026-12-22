@@ -148,7 +148,7 @@ impl RunState {
         self.steps.entry(id.to_string()).or_insert(outcome);
     }
 
-    #[cfg(test)]
+    /// The branch an `alt` committed to: what `${step:<alt-id>.branch}` reads.
     pub fn commit_branch(&mut self, alt: &str, branch: &str) {
         self.branches.insert(alt.to_string(), branch.to_string());
     }

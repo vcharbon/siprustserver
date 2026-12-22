@@ -127,22 +127,29 @@ pub fn judge(
     held
 }
 
-/// The records a run wrote, with the field a reader has to see to act on the
-/// failure. Bounded: a record is a handful of fields, and the whole point is
-/// that the verdict is diagnosable without a rerun.
+/// The records a finding quotes at most.
+const QUOTED_RECORDS: usize = 5;
+
+/// How many records a run wrote, and the first [`QUOTED_RECORDS`] of them with
+/// the fields a reader has to see to act on the failure.
 fn describe(records: &[BTreeMap<String, String>]) -> String {
     if records.is_empty() {
         return "no record was written".to_string();
     }
     let rendered: Vec<String> = records
         .iter()
+        .take(QUOTED_RECORDS)
         .map(|record| {
             let fields: Vec<String> =
                 record.iter().map(|(field, value)| format!("{field}={value:?}")).collect();
             format!("{{{}}}", fields.join(", "))
         })
         .collect();
-    format!("{} record(s): {}", records.len(), rendered.join(" | "))
+    let more = match records.len().saturating_sub(QUOTED_RECORDS) {
+        0 => String::new(),
+        n => format!(" | … {n} more"),
+    };
+    format!("{} record(s): {}{more}", records.len(), rendered.join(" | "))
 }
 
 /// One record, as a check source.
