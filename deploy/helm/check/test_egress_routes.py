@@ -72,7 +72,10 @@ class Rendered(unittest.TestCase):
         self.assertEqual(c["securityContext"]["capabilities"],
                          {"drop": ["ALL"], "add": ["NET_ADMIN"]})
         self.assertEqual(env(c), {"EXTERNAL_INTERFACE": "eth1",
-                                  "EXTERNAL_NEXT_HOPS": "192.168.60.1", "PERIOD": "1"})
+                                  "EXTERNAL_NEXT_HOPS": "192.168.60.1", "PERIOD": "1", **TIMERS})
+        init = env(container(proxy(), "vip-loopback"))
+        self.assertEqual({k: v for k, v in init.items() if k in TIMERS}, TIMERS,
+                         "the init step and the container state the same timers")
 
     def test_the_pod_is_not_ready_while_the_table_holds_no_next_hop(self) -> None:
         probe = container(proxy(), "egress-routes")["readinessProbe"]
@@ -117,11 +120,34 @@ class Rendered(unittest.TestCase):
         self.assertIn("internalCidrs", err)
 
 
+# The chart's neighbour settings, as both containers are given them.
+TIMERS = {"UNRES_QLEN_BYTES": "16384", "NEIGH_BASE_REACHABLE_TIME_MS": "4000",
+          "NEIGH_DELAY_FIRST_PROBE_S": "1", "NEIGH_UCAST_SOLICIT": "12",
+          "NEIGH_MCAST_SOLICIT": "12", "NEIGH_RETRANS_TIME_MS": "250"}
+
+
+def ntable(base: int, retrans: int, delay: int, queue: int, ucast: int, mcast: int) -> str:
+    """`ip -o ntable show` of one interface, iproute2 6.15's own text."""
+    return (f"inet arp_cache \\    dev eth1 \\    refcnt 1 reachable 21500 base_reachable {base} "
+            f"retrans {retrans} \\    gc_stale 60000 delay_probe {delay} queue {queue} \\    "
+            f"app_probes 0 ucast_probes {ucast} mcast_probes {mcast} \\    anycast_delay 1000 "
+            "proxy_delay 800 proxy_queue 64 locktime 1000 \\\n")
+
+
+KERNEL_TIMERS = ntable(30000, 1000, 5000, 101, 3, 3)
+CHART_TIMERS = ntable(4000, 250, 1000, 7, 12, 12)
+
 IP = """#!/bin/sh
 # Stand-in ip: the table in $STATE/routes, the interface's address in $STATE/addr.
 case "$*" in
   "-o route show table 5060 default") cat "$STATE/routes" ;;
   "-o -4 addr show dev eth1 up") cat "$STATE/addr" ;;
+  "-o ntable show dev eth1 name arp_cache") cat "$STATE/ntable" ;;
+  "ntable change name arp_cache dev eth1 "*)
+    echo "$*" >> "$STATE/timer_writes"
+    [ ! -e "$STATE/refuse_timers" ] || { echo "RTNETLINK answers: Operation not permitted" >&2; exit 2; }
+    cat "$STATE/ntable_set" > "$STATE/ntable"
+    ;;
   "route replace table 5060 default "*)
     echo "$*" >> "$STATE/writes"
     if [ -e "$STATE/refuse" ]; then echo "Nexthop has invalid gateway" >&2; exit 2; fi
@@ -153,7 +179,10 @@ class Turns(unittest.TestCase):
             tool.write_text(text)
             tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
 
-    def run_turns(self, routes: str, address: str, turns: int = 6, refuse: bool = False):
+    def run_turns(self, routes: str, address: str, turns: int = 6, refuse: bool = False,
+                  timers: str = CHART_TIMERS):
+        (self.state / "ntable").write_text(timers)
+        (self.state / "ntable_set").write_text(CHART_TIMERS)
         (self.state / "routes").write_text(routes)
         (self.state / "addr").write_text(address)
         (self.state / "turns").write_text(str(turns))
@@ -163,7 +192,7 @@ class Turns(unittest.TestCase):
             ["sh", str(SCRIPT)], capture_output=True, text=True, timeout=30,
             env={"PATH": f"{self.state}:{os.environ['PATH']}", "STATE": str(self.state),
                  "EXTERNAL_INTERFACE": "eth1", "EXTERNAL_NEXT_HOPS": "192.0.2.1 192.0.2.2",
-                 "PERIOD": "1"})
+                 "PERIOD": "1", **TIMERS})
         writes = self.state / "writes"
         return out, writes.read_text().splitlines() if writes.exists() else []
 
@@ -182,6 +211,30 @@ class Turns(unittest.TestCase):
         out, writes = self.run_turns(UNREACHABLE, "", turns=8)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertEqual(writes, [])
+
+    def timer_writes(self) -> list[str]:
+        writes = self.state / "timer_writes"
+        return writes.read_text().splitlines() if writes.exists() else []
+
+    def test_an_interface_on_the_kernels_timers_gets_the_charts_once(self) -> None:
+        out, _ = self.run_turns(UNREACHABLE + BOTH, "2: eth1 inet 192.0.2.5/24\n", timers=KERNEL_TIMERS)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(self.timer_writes(), [
+            "ntable change name arp_cache dev eth1 base_reachable 4000 retrans 250 delay_probe 1000 "
+            "queue 7 ucast_probes 12 mcast_probes 12"])
+
+    def test_timers_as_stated_and_an_interface_gone_draw_no_write(self) -> None:
+        for timers in (CHART_TIMERS, ""):
+            out, _ = self.run_turns(UNREACHABLE + BOTH, "", timers=timers)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertEqual(self.timer_writes(), [])
+
+    def test_a_refused_timer_write_is_said_and_never_ends_the_container(self) -> None:
+        (self.state / "refuse_timers").write_text("")
+        out, _ = self.run_turns(UNREACHABLE + BOTH, "2: eth1 inet 192.0.2.5/24\n", timers=KERNEL_TIMERS)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(len(self.timer_writes()), 6)
+        self.assertIn("neighbour timers refused: RTNETLINK answers", out.stdout)
 
     def test_the_third_refused_write_in_a_row_exits(self) -> None:
         out, writes = self.run_turns(UNREACHABLE, "2: eth1 inet 192.0.2.5/24\n", refuse=True)

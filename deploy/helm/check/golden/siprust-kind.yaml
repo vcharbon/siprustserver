@@ -599,32 +599,54 @@ spec:
       - args:
         - "#!/bin/sh\n# The proxy pod's egress-routes container, on the node's network\
           \ namespace\n# (hostNetwork), NET_ADMIN alone. Reads EXTERNAL_INTERFACE,\
-          \ EXTERNAL_NEXT_HOPS\n# (space-separated) and PERIOD from its env; the chart\
-          \ never rewrites this text.\n#\n# Keeps the external next hops in table\
-          \ 5060, the only table traffic from the\n# external VIP uses (vip-loopback.sh,\
-          \ ADR-0056 \xA711): the kernel drops a gateway\n# route when its interface\
-          \ goes, and they return here when it does. A turn writes\n# only on a difference,\
-          \ so the route and the entries cached from it are not\n# churned. An interface\
-          \ down or gone is the external face's verdict to read, not\n# a failure\
-          \ here; with the interface up and an address on it, a third write\n# failing\
-          \ in a row exits, so the pod reads not Ready and the node withdraws by the\n\
-          # slow path.\ntrap 'exit 0' TERM INT\n\n# The default routes of the table,\
-          \ one `next-hop@interface` per line.\ninstalled() {\n  prev=\"\"\n  hop=\"\
-          \"\n  for word in $(ip -o route show table 5060 default | grep -v '^unreachable');\
-          \ do\n    case \"$prev\" in\n      via) hop=\"$word\" ;;\n      dev) echo\
-          \ \"$hop@$word\" ;;\n    esac\n    prev=\"$word\"\n  done\n}\n\nroutes=\"\
-          \"\nfor hop in $EXTERNAL_NEXT_HOPS; do\n  routes=\"$routes nexthop via $hop\
-          \ dev $EXTERNAL_INTERFACE\"\ndone\nwanted=\"$(for hop in $EXTERNAL_NEXT_HOPS;\
-          \ do echo \"$hop@$EXTERNAL_INTERFACE\"; done | sort)\"\necho \"vip-egress-routes:\
-          \ keeping table 5060 on$routes (period ${PERIOD}s)\"\n\nfailures=0\nerr=\"\
-          \"\nwhile true; do\n  have=\"$(installed | sort)\"\n  if [ \"$have\" = \"\
-          $wanted\" ] || [ -z \"$(ip -o -4 addr show dev \"$EXTERNAL_INTERFACE\" up\
-          \ 2>/dev/null)\" ]; then\n    failures=0\n  elif err=\"$(ip route replace\
-          \ table 5060 default $routes 2>&1)\"; then\n    failures=0\n    echo \"\
-          vip-egress-routes: table 5060 installed on$routes\"\n  else\n    failures=$((failures\
-          \ + 1))\n    echo \"vip-egress-routes: write $failures failed: $err\"\n\
-          \    [ \"$failures\" -lt 3 ] || exit 1\n  fi\n  sleep \"$PERIOD\" &\n  wait\
-          \ $!\ndone\n"
+          \ EXTERNAL_NEXT_HOPS\n# (space-separated), PERIOD and the NEIGH_* timers\
+          \ from its env; the chart never rewrites this text.\n#\n# Keeps the external\
+          \ next hops in table 5060, the only table traffic from the\n# external VIP\
+          \ uses (vip-loopback.sh, ADR-0056 \xA711): the kernel drops a gateway\n\
+          # route when its interface goes, and they return here when it does. A turn\
+          \ writes\n# only on a difference, so the route and the entries cached from\
+          \ it are not\n# churned. An interface down or gone is the external face's\
+          \ verdict to read, not\n# a failure here; with the interface up and an address\
+          \ on it, a third write\n# failing in a row exits, so the pod reads not Ready\
+          \ and the node withdraws by the\n# slow path.\n#\n# Keeps the external interface's\
+          \ neighbour timers too: an interface created again\n# starts on the kernel's,\
+          \ and a dead next hop then reads failed in about 50 s. They\n# are set over\
+          \ netlink, /proc/sys being read-only here; UNRES_QLEN_BYTES becomes the\n\
+          # whole frames it holds. A refused write is said and tried again, never\
+          \ an exit: the\n# routes are what the pod's readiness follows.\ntrap 'exit\
+          \ 0' TERM INT\n\n# The default routes of the table, one `next-hop@interface`\
+          \ per line.\ninstalled() {\n  prev=\"\"\n  hop=\"\"\n  for word in $(ip\
+          \ -o route show table 5060 default | grep -v '^unreachable'); do\n    case\
+          \ \"$prev\" in\n      via) hop=\"$word\" ;;\n      dev) echo \"$hop@$word\"\
+          \ ;;\n    esac\n    prev=\"$word\"\n  done\n}\n\n# One frame's charge in\
+          \ the kernel's unresolved queue, a full Ethernet frame with its\n# sk_buff\
+          \ and shared info: ntable counts the queue in it.\nFRAME_CHARGE=2090\ntimers=\"\
+          base_reachable $NEIGH_BASE_REACHABLE_TIME_MS retrans $NEIGH_RETRANS_TIME_MS\"\
+          \ntimers=\"$timers delay_probe $((NEIGH_DELAY_FIRST_PROBE_S * 1000)) queue\
+          \ $((UNRES_QLEN_BYTES / FRAME_CHARGE))\"\ntimers=\"$timers ucast_probes\
+          \ $NEIGH_UCAST_SOLICIT mcast_probes $NEIGH_MCAST_SOLICIT\"\n\n# Whether\
+          \ the interface's timers differ from the stated ones; an interface that\
+          \ is\n# gone has none to set.\ntimers_differ() {\n  have_timers=\" $(ip\
+          \ -o ntable show dev \"$EXTERNAL_INTERFACE\" name arp_cache 2>/dev/null\
+          \ | tr -s ' \\\\\\t' ' ') \"\n  [ \"$have_timers\" != \"  \" ] || return\
+          \ 1\n  set -- $timers\n  while [ $# -gt 0 ]; do\n    case \"$have_timers\"\
+          \ in *\" $1 $2 \"*) ;; *) return 0 ;; esac\n    shift 2\n  done\n  return\
+          \ 1\n}\n\nroutes=\"\"\nfor hop in $EXTERNAL_NEXT_HOPS; do\n  routes=\"$routes\
+          \ nexthop via $hop dev $EXTERNAL_INTERFACE\"\ndone\nwanted=\"$(for hop in\
+          \ $EXTERNAL_NEXT_HOPS; do echo \"$hop@$EXTERNAL_INTERFACE\"; done | sort)\"\
+          \necho \"vip-egress-routes: keeping table 5060 on$routes (period ${PERIOD}s)\"\
+          \n\nfailures=0\nerr=\"\"\nwhile true; do\n  if timers_differ; then\n   \
+          \ if err=\"$(ip ntable change name arp_cache dev \"$EXTERNAL_INTERFACE\"\
+          \ $timers 2>&1)\"; then\n      echo \"vip-egress-routes: $EXTERNAL_INTERFACE's\
+          \ neighbour timers set: $timers\"\n    else\n      echo \"vip-egress-routes:\
+          \ $EXTERNAL_INTERFACE's neighbour timers refused: $err\"\n    fi\n  fi\n\
+          \  have=\"$(installed | sort)\"\n  if [ \"$have\" = \"$wanted\" ] || [ -z\
+          \ \"$(ip -o -4 addr show dev \"$EXTERNAL_INTERFACE\" up 2>/dev/null)\" ];\
+          \ then\n    failures=0\n  elif err=\"$(ip route replace table 5060 default\
+          \ $routes 2>&1)\"; then\n    failures=0\n    echo \"vip-egress-routes: table\
+          \ 5060 installed on$routes\"\n  else\n    failures=$((failures + 1))\n \
+          \   echo \"vip-egress-routes: write $failures failed: $err\"\n    [ \"$failures\"\
+          \ -lt 3 ] || exit 1\n  fi\n  sleep \"$PERIOD\" &\n  wait $!\ndone\n"
         command:
         - /bin/sh
         - -c
@@ -635,6 +657,18 @@ spec:
           value: 192.168.60.1
         - name: PERIOD
           value: '1'
+        - name: UNRES_QLEN_BYTES
+          value: '16384'
+        - name: NEIGH_BASE_REACHABLE_TIME_MS
+          value: '4000'
+        - name: NEIGH_DELAY_FIRST_PROBE_S
+          value: '1'
+        - name: NEIGH_UCAST_SOLICIT
+          value: '12'
+        - name: NEIGH_MCAST_SOLICIT
+          value: '12'
+        - name: NEIGH_RETRANS_TIME_MS
+          value: '250'
         image: siprustserver-nettools:dev
         imagePullPolicy: IfNotPresent
         name: egress-routes
@@ -806,10 +840,6 @@ spec:
           value: 'off'
         - name: UNRES_QLEN_BYTES
           value: '16384'
-        - name: REASM_TIMEOUT_S
-          value: '2'
-        - name: REASM_POOL_BYTES
-          value: '67108864'
         - name: NEIGH_BASE_REACHABLE_TIME_MS
           value: '4000'
         - name: NEIGH_DELAY_FIRST_PROBE_S
@@ -820,6 +850,10 @@ spec:
           value: '12'
         - name: NEIGH_RETRANS_TIME_MS
           value: '250'
+        - name: REASM_TIMEOUT_S
+          value: '2'
+        - name: REASM_POOL_BYTES
+          value: '67108864'
         - name: ROUTE_GUARD
           value: 'on'
         image: siprustserver-nettools:dev

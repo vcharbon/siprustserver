@@ -407,3 +407,15 @@ allowPrivilegeEscalation: false
 readOnlyRootFilesystem: true
 capabilities: { drop: ["ALL"], add: ["NET_ADMIN"] }
 {{- end }}
+
+{{/* The neighbour settings of the proxy node's interfaces, of proxy.neighbour and
+proxy.unresQlenBytes: the vip-loopback init step sets them on every interface, the
+egress-routes container keeps them on the external one. Takes .Values.proxy. */}}
+{{- define "siprust.neighbourEnv" -}}
+- { name: UNRES_QLEN_BYTES, value: {{ int .unresQlenBytes | toString | quote }} }
+- { name: NEIGH_BASE_REACHABLE_TIME_MS, value: {{ int .neighbour.baseReachableTimeMs | toString | quote }} }
+- { name: NEIGH_DELAY_FIRST_PROBE_S, value: {{ int .neighbour.delayFirstProbeSeconds | toString | quote }} }
+- { name: NEIGH_UCAST_SOLICIT, value: {{ int .neighbour.ucastSolicit | toString | quote }} }
+- { name: NEIGH_MCAST_SOLICIT, value: {{ int .neighbour.mcastSolicit | toString | quote }} }
+- { name: NEIGH_RETRANS_TIME_MS, value: {{ int .neighbour.retransTimeMs | toString | quote }} }
+{{- end -}}
