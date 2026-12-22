@@ -7,7 +7,9 @@
 //! answered call probes its dialog after the answer and after each episode
 //! ([`generator::probed_plan`]): the peer's own 2xx must answer it. Every call is judged
 //! as a cell is ([`super::call_shape_cells`]): its accepted ending, the RFC
-//! audit, the SUT's per-turn model invariants, the leak and reap checks.
+//! audit, the SUT's per-turn model invariants, the leak and reap checks; and
+//! no in-dialog request of a party may be refused in its peer's place
+//! ([`unrelayed`]).
 //!
 //! The fuzzer is random and runs only when asked: with `CALLFUZZ_CALLS`
 //! unset the test returns at once. `CALLFUZZ_SEED` is the run seed (default
@@ -52,12 +54,13 @@ mod output;
 mod overtaken;
 mod reattempt;
 mod strays;
+mod unrelayed;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use b2bua_harness::{model_gate, B2BUA_PORT};
@@ -131,8 +134,8 @@ impl Stage {
     /// The checks a call that reached this stage ran.
     fn judged(self) -> &'static [(Section, &'static str)] {
         match self {
-            Stage::Nets => &CHECKS[..4],
-            Stage::Reaped => &CHECKS[..5],
+            Stage::Nets => &CHECKS[..5],
+            Stage::Reaped => &CHECKS[..6],
             Stage::Audit => &CHECKS[..],
         }
     }
@@ -210,8 +213,8 @@ async fn run_call(
     let mut failed: Vec<Finding> =
         broken.iter().map(|b| findings::model(b.lines().next().unwrap_or_default())).collect();
     let events = scene.h.recording().channel().snapshot();
+    let overtaken = overtaken::overtaken_requests(&events);
     if let ScenarioVerdict::Failure { at, cause } = verdict {
-        let overtaken = overtaken::overtaken_requests(&events);
         let party = |role: &str| {
             [&scene.alice, &scene.bob, &charlie]
                 .into_iter()
@@ -232,6 +235,20 @@ async fn run_call(
     let (callee, transferee) = (scene.bob.addr(), charlie.addr());
     if let Err(mismatch) = identity::kept(&events, scene.b2bua.addr, callee, transferee) {
         failed.push(findings::identity(mismatch));
+    }
+    let drawn =
+        callfuzz::drawn().lock().unwrap_or_else(PoisonError::into_inner).get(token).cloned();
+    let refused = unrelayed::refused(
+        &events,
+        scene.b2bua.addr,
+        scene.alice.addr(),
+        drawn.as_ref(),
+        &overtaken,
+    );
+    if let Some(u) = refused {
+        let parties = reached.parties.borrow();
+        let name = parties.iter().find(|(a, _)| *a == u.party).map_or("?", |(_, n)| n.as_str());
+        failed.push(findings::unrelayed(name, &u));
     }
     if let Some(line) =
         reattempt::line(&events, scene.b2bua.addr, callee).filter(|_| config.log_draws)

@@ -1,6 +1,6 @@
 //! What each net of a fuzzed call found, as the run's findings
 //! ([`callfuzz::out::Finding`]): the scenario's failure, the caller's identity,
-//! the echo cap and the model invariants on the call itself, then the reap
+//! the refusals no peer gave, the echo cap and the model invariants on the call itself, then the reap
 //! and the RFC audit when it finishes. The check names and their sections
 //! are [`CHECKS`].
 
@@ -10,11 +10,15 @@ use scenario_harness::actor::FailedAt;
 use scenario_harness::StepError;
 
 use super::identity::Mismatch;
+use super::unrelayed::Unrelayed;
 
 /// The accepted ending: the scenario ran to an ending its call accepts.
 pub(super) const SCENARIO: &str = "scenario";
 /// Every leg carries the caller's identity ([`super::identity::kept`]).
 pub(super) const IDENTITY: &str = "identity";
+/// No in-dialog request of a party refused in its peer's place
+/// ([`super::unrelayed::refused`]).
+pub(super) const RELAY: &str = "relay";
 /// The B2BUA never draws an echo peer's copies past the cap.
 pub(super) const ECHO: &str = "echo";
 /// The RFC audit and the UAs' dialog tables over the finished call's wire.
@@ -25,9 +29,10 @@ pub(super) const MODEL: &str = "model";
 pub(super) const REAPED: &str = "reaped";
 
 /// Every check of a call, in the order it runs, with its section.
-pub(super) const CHECKS: [(Section, &str); 6] = [
+pub(super) const CHECKS: [(Section, &str); 7] = [
     (Section::BlackBox, SCENARIO),
     (Section::BlackBox, IDENTITY),
+    (Section::BlackBox, RELAY),
     (Section::BlackBox, ECHO),
     (Section::SutInternal, MODEL),
     (Section::SutInternal, REAPED),
@@ -94,6 +99,17 @@ fn step_error(cause: &StepError) -> (&'static str, Option<String>, Option<String
 /// A field a leg did not carry as the caller stated it.
 pub(super) fn identity(m: Mismatch) -> Finding {
     Finding { expected: Some(m.stated), observed: Some(m.carried), ..finding(IDENTITY, m.field) }
+}
+
+/// An in-dialog request of `party` the B2BUA refused of its own accord.
+pub(super) fn unrelayed(party: &str, u: &Unrelayed) -> Finding {
+    Finding {
+        step: Some(party.into()),
+        rule: Some(u.method.clone()),
+        expected: Some("the peer's own final".into()),
+        observed: Some(format!("{party}'s in-dialog {} drew {} from the B2BUA", u.method, u.code)),
+        ..finding(RELAY, "dialog_request")
+    }
 }
 
 /// The B2BUA looping with the echo peer `party` past the cap on `message`.

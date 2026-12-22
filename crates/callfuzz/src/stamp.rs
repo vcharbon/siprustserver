@@ -33,6 +33,22 @@ pub struct Drawn {
     pub final_within: Option<std::time::Duration>,
 }
 
+impl Drawn {
+    /// Whether the draw asks for a final of `code` to an in-dialog request of
+    /// `method` with a body of digest `body`, sent by the caller (`caller`)
+    /// or by a callee leg ([`Drawn::refusals`]).
+    pub fn refuses(&self, caller: bool, method: &str, code: u16, body: Option<u64>) -> bool {
+        self.refusals.iter().any(|(requester, m, c, of)| {
+            let side = match requester {
+                Requester::Caller => caller,
+                Requester::Callee => !caller,
+                Requester::Either => true,
+            };
+            side && *m == method && *c == code && (of.is_none() || *of == body)
+        })
+    }
+}
+
 /// One final a draw asks for, `(requester, method, code, body)`: `body`, the
 /// digest of the one request's body it answers ([`sip_message::body_digest`]),
 /// as the call record names it; `None` answers any of them.

@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::out::parse_seed;
-use crate::stamp::{Drawn, Refusal, Requester};
+use crate::stamp::Drawn;
 
 /// What one injected fault may add to a call's final past the bound its draw
 /// states: per copy the loss model dropped (its `faults.lost` in the record),
@@ -66,20 +66,15 @@ pub fn record_passed(record: &Value, draw: Option<&Drawn>, costs: FaultCosts) ->
 /// in-dialog requests [`Drawn::refusals`] names, each on the requester's
 /// side, of its method and code, and of its body when the refusal names one.
 pub fn unasked(record: &Value, draw: Option<&Drawn>) -> Vec<Value> {
-    let side = |f: &Value, r: Requester| match r {
-        Requester::Caller => f["leg"].is_null(),
-        Requester::Callee => !f["leg"].is_null(),
-        Requester::Either => true,
-    };
-    let meets = |f: &Value, (r, m, c, body): &Refusal| {
-        side(f, *r)
-            && f["method"] == *m
-            && f["code"] == *c
-            && body.is_none_or(|b| f["body"].as_str() == Some(format!("{b:016x}").as_str()))
-    };
     let asked = |f: &Value| {
-        f["kind"] == "dialog_request"
-            && draw.is_some_and(|d| d.refusals.iter().any(|r| meets(f, r)))
+        let text = |k: &str| f[k].as_str();
+        let body = text("body").and_then(|hex| u64::from_str_radix(hex, 16).ok());
+        let code = f["code"].as_u64().and_then(|c| u16::try_from(c).ok());
+        let refused = text("method").zip(code);
+        text("kind") == Some("dialog_request")
+            && refused.is_some_and(|(method, code)| {
+                draw.is_some_and(|d| d.refuses(f["leg"].is_null(), method, code, body))
+            })
     };
     let failures = record["failures"].as_array().into_iter().flatten();
     failures.filter(|f| !asked(f)).cloned().collect()
@@ -163,6 +158,7 @@ impl Joined {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stamp::Requester;
 
     fn draw(seed: u64, call_id: &str) -> Drawn {
         Drawn {
