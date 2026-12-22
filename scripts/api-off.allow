@@ -56,3 +56,9 @@ sip_message::header::Uri::user_without_password
 # The scene's canonical call, the entry of its media variant; without the
 # feature it is the signalling-only call.
 b2bua_harness::B2buaScene::call
+
+# The byte bounds on the headers a message-ring entry keeps, the lines a capture
+# returns under them and their configuration, in both builds.
+sip_message::capture
+b2bua_sdk::config::CaptureLimits
+b2bua_sdk::config::CdrConfig::capture_limits

@@ -23,13 +23,15 @@ pub struct CaptureLimits {
     /// The most bytes of one value.
     pub value_bytes: usize,
     /// The most bytes of all the lines together, each charged its value and
-    /// [`line_cost`](Self::line_cost).
+    /// [`line_cost`](Self::line_cost); the first line of every name asked for
+    /// is charged whether the message carries it or not.
     pub entry_bytes: usize,
 }
 
 impl CaptureLimits {
-    /// What a line costs beyond its name and its value: a floor on the price of
-    /// an empty line, above what any encoding frames one with.
+    /// What a line costs beyond its name and its value, so that lines with no
+    /// value count against the bound: above what the call record's encoding
+    /// frames one with.
     pub const LINE_OVERHEAD: usize = 32;
 
     /// What a line of `name` costs before its value.
