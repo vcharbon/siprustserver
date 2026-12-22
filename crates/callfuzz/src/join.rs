@@ -1,11 +1,12 @@
 //! The join of a run's `call-outcome.v1` records to what each call was drawn
 //! as, by the Call-ID the draw stamped.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::out::parse_seed;
 use crate::stamp::{Drawn, Refusal, Requester};
 
 /// What one injected fault may add to a call's final past the bound its draw
@@ -146,6 +147,16 @@ impl Joined {
     /// Every record joined to a draw and every draw recorded.
     pub fn complete(&self) -> bool {
         self.unjoined.is_empty() && self.undrawn.is_empty()
+    }
+
+    /// The seed of each call drawn, recorded or not, by its Call-ID.
+    pub fn seeds(&self) -> HashMap<String, u64> {
+        let of_line = |l: &Value| {
+            let call_id = l["record"]["call_id"].as_str()?.to_string();
+            Some((call_id, parse_seed(l["seed"].as_str()?)?))
+        };
+        let undrawn = self.undrawn.iter().map(|d| (d.call_id.clone(), d.seed));
+        self.lines.iter().filter_map(of_line).chain(undrawn).collect()
     }
 }
 

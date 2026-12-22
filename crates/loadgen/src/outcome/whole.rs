@@ -8,7 +8,8 @@
 //! `fault` is what the simulated network did: `dropped` for a copy lost
 //! either way, `late` for a held copy and `dup` for a duplicate, each at the
 //! instant it left, else null. A re-send of the retransmit engine and an
-//! arrival the engine absorbs are lines of their own, not marked. What the
+//! arrival the engine absorbs are lines of their own, which a reader tells by
+//! their bytes (`callfuzz::out` marks them `repeat`). What the
 //! mux answers for a call it no longer runs, and a datagram it matches to no
 //! call, cross no call's tap and have no line.
 

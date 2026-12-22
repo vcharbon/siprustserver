@@ -18,19 +18,21 @@
 //!   signature across calls and runs.
 //! - `messages.jsonl`, one [`Message`] per datagram of the calls [`Keep`]
 //!   keeps (every failing call, or every call): `seed`, `call_id`, `t_ms`,
-//!   `leg`, `src`, `dst`, `fault`
-//!   (`dup`, `late`, `dropped` or null), `kind`, `method`, `status`, `cseq`,
+//!   `leg`, `src`, `dst`, `fault` (`dup`, `late`, `dropped` or null),
+//!   `repeat` (the same bytes went from `src` to `dst` earlier in the call:
+//!   a retransmission, or the network's copy), `kind`, `method`, `status`, `cseq`,
 //!   `headers`, `body`, and the exact bytes as `raw` (or `head` and
 //!   `body_b64`, or `raw_b64`, for bytes that are no UTF-8).
 //! - `TRIAGE.md`, from the three: the run's line, the checks, a row per
 //!   signature, then per signature its first finding and its call's
 //!   [`ladder`].
 //!
-//! A seed is spelled `0x` and 16 hex digits everywhere ([`seed_text`]). The
-//! `callfuzz-out` binary reads a run back: a call's ladder, its pcapng, the
-//! signatures new against a baseline run, `TRIAGE.md` again, and the writer
-//! fed from JSON lines ([`ingest`]), a load generator's whole message log
-//! among them ([`read_log`]).
+//! A seed is spelled `0x` and 16 hex digits everywhere ([`seed_text`]); a call
+//! no seed drew is named by its Call-ID ([`RunFiles::messages_of`]). The
+//! `callfuzz-out` binary judges a load generator's run from its records, its
+//! draws and its whole message log ([`judge`]) and reads a run back: a call's
+//! ladder, its pcapng, the signatures new against a baseline run, `TRIAGE.md`
+//! again. It also feeds the writer from JSON lines ([`ingest`]).
 //!
 //! ```text
 //! # the failure modes of a round of runs, most frequent first
@@ -46,6 +48,7 @@
 mod baseline;
 mod finding;
 mod ingest;
+mod judge;
 mod ladder;
 mod log;
 mod message;
@@ -61,12 +64,13 @@ pub use finding::{
     parse_seed, seed_text, signature, signature_step, strip_counters, Finding, Section, TIMEOUT,
 };
 pub use ingest::ingest;
+pub use judge::{judge, MESSAGE_LOG, RECORDS};
 pub use ladder::ladder;
-pub use log::read_log;
+pub use log::{read_log, Logged};
 pub use message::{Datagram, Fault, Header, Message};
 pub use pcap::capture;
 pub use read::{RunFiles, FINDINGS, MESSAGES, TRIAGE, VERDICT};
-pub use record::{record_findings, OUTCOME};
+pub use record::{join_findings, record_findings, ACCOUNTING, OUTCOME};
 pub use triage::render as triage;
 pub use verdict::{Counts, Run, Signature, Verdict};
 pub use writer::{Call, Commands, Keep, Output};

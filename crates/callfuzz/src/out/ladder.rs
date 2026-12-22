@@ -1,7 +1,7 @@
 //! The text ladder of one call, read off its `messages.jsonl` lines: one line
 //! per datagram, time from the call's first, sender → receiver, method or
-//! status, CSeq, the headers a triage reads, a session description's summary
-//! and what the network did to it.
+//! status, CSeq, the headers a triage reads, a session description's summary,
+//! whether it repeats an earlier one and what the network did to it.
 
 use std::collections::HashMap;
 
@@ -47,7 +47,8 @@ pub fn ladder(messages: &[&Message], sut: Option<&str>) -> Vec<String> {
                 label(m),
                 m.cseq.as_deref().unwrap_or("-"),
             );
-            for part in [to_tag(m), key_headers(m), sdp_summary(m), fault_mark(m.fault)] {
+            let marks = [repeat_mark(m.repeat), fault_mark(m.fault)];
+            for part in [to_tag(m), key_headers(m), sdp_summary(m)].into_iter().chain(marks) {
                 if !part.is_empty() {
                     line.push_str("  ");
                     line.push_str(&part);
@@ -103,6 +104,10 @@ fn sdp_summary(m: &Message) -> String {
         })
         .collect();
     format!("sdp v{version} {}", streams.join(" | "))
+}
+
+fn repeat_mark(repeat: bool) -> String {
+    if repeat { "[REPEAT]" } else { "" }.into()
 }
 
 fn fault_mark(fault: Option<Fault>) -> String {

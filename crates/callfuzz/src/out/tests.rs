@@ -102,8 +102,10 @@ fn the_writer_keeps_the_failing_calls_alone() {
     let expected: Vec<String> = [1, 2].map(seed_text).into();
     assert_eq!(seeds(&files), expected);
     let first: Vec<(u64, Option<Fault>)> =
-        files.messages_of(1).iter().map(|m| (m.t_ms, m.fault)).collect();
+        files.messages_of("0x1").iter().map(|m| (m.t_ms, m.fault)).collect();
     assert_eq!(first, [(10, None), (20, Some(Fault::Late))]);
+    assert_eq!(files.messages_of("c1"), files.messages_of("1"), "by Call-ID, or by any spelling");
+    assert_eq!(files.messages_of("c10"), Vec::<&Message>::new(), "a call it did not keep");
     assert_eq!(verdict.sut_internal.as_ref().unwrap()["reaped"], Counts { judged: 1, failed: 1 });
     let triage = std::fs::read_to_string(dir.join(TRIAGE)).unwrap();
     assert!(triage.starts_with("# callfuzz run-1: FINDINGS\n"), "{triage}");

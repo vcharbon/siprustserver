@@ -13,6 +13,7 @@ const INVITE: &[u8] = b"INVITE sip:15550100@192.0.2.9 SIP/2.0\r\n\
 Via: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK1\r\n\
 Call-ID: a@192.0.2.1\r\n\
 CSeq: 1 INVITE\r\n\
+Contact: <sip:alice@192.0.2.1:5060>\r\n\
 Content-Type: multipart/mixed;boundary=bnd\r\n\
 \r\n\
 --bnd\r\n\
@@ -30,7 +31,8 @@ const RELAYED: &[u8] = b"INVITE sip:bob@192.0.2.2 SIP/2.0\r\n\
 Via: SIP/2.0/UDP 192.0.2.9;branch=z9hG4bK2\r\n\
 Call-ID: b@192.0.2.9\r\n\
 CSeq: 1 INVITE\r\n\
-Subject: \xe9t\xe9\r\n\
+Contact: <sip:192.0.2.9:5060>\r\n\
+Subject:\xe9t\xe9\r\n\
 Content-Length: 0\r\n\r\n";
 
 const RINGING: &[u8] = b"SIP/2.0 180 Ringing\r\n\

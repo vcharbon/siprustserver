@@ -4,10 +4,10 @@
 
 use std::fmt::Write as _;
 
-use super::finding::{parse_seed, Finding};
+use super::finding::Finding;
 use super::ladder::ladder;
 use super::read::RunFiles;
-use super::verdict::{Counts, Signature};
+use super::verdict::{call_of, Counts, Signature};
 
 /// The page of `files`.
 pub fn render(files: &RunFiles) -> String {
@@ -15,10 +15,11 @@ pub fn render(files: &RunFiles) -> String {
     let mut out = format!("# callfuzz {}: {}\n\n", v.run.run, v.verdict);
     let faults: Vec<String> = v.run.faults.iter().map(|(k, v)| fault(k, *v)).collect();
     let faults = if faults.is_empty() { "clean".to_string() } else { faults.join(" ") };
+    let seed = if v.run.seed.is_empty() { "none" } else { &v.run.seed };
     let _ = writeln!(
         out,
-        "lane `{}` · seed `{}` · faults {faults} · asked {} · placed {} · failed {} call(s) · wall {:.1} s",
-        v.run.lane, v.run.seed, v.run.asked, v.run.placed, v.failed, v.run.wall_s
+        "lane `{}` · seed `{seed}` · faults {faults} · asked {} · placed {} · failed {} call(s) · wall {:.1} s",
+        v.run.lane, v.run.asked, v.run.placed, v.failed, v.run.wall_s
     );
     if let Some(error) = &v.run.error {
         let _ = writeln!(out, "\n**ERROR**: {}", cell(error));
@@ -60,8 +61,8 @@ pub fn render(files: &RunFiles) -> String {
 /// call's messages the run kept (else its first), and that call's ladder.
 fn signature_section(out: &mut String, files: &RunFiles, s: &Signature) {
     let of_sig: Vec<&Finding> = files.findings.iter().filter(|f| f.sig == s.sig).collect();
-    let seed_of = |f: &Finding| f.seed.as_deref().and_then(parse_seed);
-    let kept = |f: &Finding| seed_of(f).is_some_and(|seed| !files.messages_of(seed).is_empty());
+    let messages_of = |f: &Finding| call_of(f).map(|c| files.messages_of(c)).unwrap_or_default();
+    let kept = |f: &Finding| !messages_of(f).is_empty();
     let Some(f) = of_sig.iter().copied().find(|f| kept(f)).or(of_sig.first().copied()) else {
         return;
     };
@@ -89,7 +90,7 @@ fn signature_section(out: &mut String, files: &RunFiles, s: &Signature) {
             let _ = writeln!(out, "- {k}: `{v}`");
         }
     }
-    let messages = seed_of(f).map(|seed| files.messages_of(seed)).unwrap_or_default();
+    let messages = messages_of(f);
     if messages.is_empty() {
         out.push_str("\n(no message of this finding's call was kept)\n");
         return;
@@ -106,10 +107,14 @@ fn cell(text: &str) -> String {
     text.replace('|', "\\|").replace(['\n', '\r'], " ")
 }
 
-/// One network fault as the page states it: a name ending in `_ms` is a bound
-/// in milliseconds, any other a rate in percent.
+/// One network fault as the page states it, in the unit its name says
+/// ([`super::Run::faults`]).
 fn fault(name: &str, value: u64) -> String {
-    let unit = if name.ends_with("_ms") { "ms" } else { "%" };
+    let unit = match name {
+        n if n.ends_with("_ms") => "ms",
+        n if n.ends_with("_copies") => "",
+        _ => "%",
+    };
     format!("{name}={value}{unit}")
 }
 
@@ -118,7 +123,8 @@ mod tests {
     use super::fault;
 
     #[test]
-    fn a_fault_reads_as_a_rate_or_a_bound() {
+    fn a_fault_reads_as_a_rate_a_bound_or_a_count() {
+        assert_eq!(fault("lost_copies", 3), "lost_copies=3");
         assert_eq!(fault("drop", 2), "drop=2%");
         assert_eq!(fault("late_max_ms", 2000), "late_max_ms=2000ms");
     }

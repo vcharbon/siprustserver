@@ -364,6 +364,38 @@ line without its newline is a write in progress. A call never placed writes
 no record and counts in `loadgen_not_placed_total{stream,shape,reason}`.
 `--list-shapes` prints the registered shape ids.
 
+### Reading each failing call
+
+`--message-records <file> --message-records-whole` logs every datagram of every
+call, whole: about 1 KB each, so for a run whose calls are read one by one.
+`callfuzz-out judge` joins that log to the records and keeps the failing calls'
+messages. From a checkout, the server under test at `192.0.2.5:5060`:
+
+```bash
+cargo build --release -p loadgen -p callfuzz
+
+# 1. The run. Its records and its message log land under ./run.
+./target/release/loadgen --target 192.0.2.5:5060 --bind-ip 192.0.2.1 \
+  --correlate to-user --scenario basic_call=1 --cps 5 --duration 60 \
+  --auto-retransmit --out-dir ./run \
+  --message-records ./run/message-log.jsonl --message-records-whole
+
+# 2. The verdict: ./run/{TRIAGE.md,verdict.json,findings.jsonl,messages.jsonl}.
+./target/release/callfuzz-out judge ./run
+
+# 3. TRIAGE.md first: a row per failure mode, one call's ladder for each. Then
+#    any other failing call, by the call_id (or the seed) of its finding.
+jq -r '[.call_id, .clause, .rule] | @tsv' ./run/findings.jsonl
+./target/release/callfuzz-out ladder ./run <call>
+./target/release/callfuzz-out pcap ./run <call> call.pcapng
+```
+
+The message log keeps that name, `message-log.jsonl`. Use a new `--out-dir` per
+run: the records and the log are appended to. A program that fuzzes its calls
+writes their draws to `./run/draws.jsonl` (`callfuzz::write_draws`), and each
+finding then names its call's seed. `callfuzz-out --help` explains a ladder
+line's marks.
+
 ---
 
 ## How it relates to the test suites

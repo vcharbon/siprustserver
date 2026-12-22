@@ -1,20 +1,28 @@
-//! `callfuzz-out`: reads a fuzz run's directory back (`callfuzz::out`): a
-//! call's ladder or capture, the signatures new against a baseline run,
-//! `TRIAGE.md` again, and the four files written from JSON lines.
+//! `callfuzz-out`: a run's directory judged into the four files of
+//! `callfuzz::out`, and read back: a call's ladder or capture, the signatures
+//! new against a baseline run, `TRIAGE.md` again.
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use callfuzz::out::{self, Message, RunFiles};
+use callfuzz::out::{self, Message, RunFiles, Verdict};
 
 const HELP: &str = "\
-callfuzz-out: a fuzz run's directory read back (verdict.json, findings.jsonl, messages.jsonl)
+callfuzz-out: the failing calls of a run, judged from its directory and read back
 
 USAGE
-  callfuzz-out ladder <run> <seed>     the text ladder of each call of <seed>
-  callfuzz-out pcap <run> <seed> [<file>]
-                                       its pcapng, <run>/<seed>.pcapng by default: a dropped
+  callfuzz-out judge <run>             write the four files of a loadgen run: TRIAGE.md (read
+                                       it first), verdict.json, findings.jsonl, messages.jsonl
+                                       (every datagram of each failing call). It reads, in <run>:
+                                         call-outcomes.jsonl  the records
+                                         message-log.jsonl    the --message-records-whole log
+                                         draws.jsonl          what a fuzzer drew each call as
+                                                              (callfuzz::write_draws), if any
+                                         load-result.json     the target's address, if there
+  callfuzz-out ladder <run> <call>     the text ladder of <call>
+  callfuzz-out pcap <run> <call> [<file>]
+                                       its pcapng, <run>/<call>.pcapng by default: a dropped
                                        datagram left out, a duplicated or late one commented
   callfuzz-out signatures <run> [--baseline <base>]
                                        one tab-separated row per signature: sig findings calls
@@ -23,15 +31,31 @@ USAGE
   callfuzz-out triage <run>            write <run>/TRIAGE.md again from the three files
   callfuzz-out write <run>             write the four files from JSON lines on stdin: a head
                                        line, then judged, finding, record (a joined
-                                       call-outcome line, its findings derived), call and log
-                                       ({\"log\": {\"file\": …}}, loadgen's
+                                       call-outcome line, its findings derived), call and,
+                                       last, log ({\"log\": {\"file\": …}}, loadgen's
                                        --message-records-whole file, the failing calls kept)
                                        lines (callfuzz::out::ingest)
-  A seed is decimal or 0x hex of any width.
+  <call> is a finding's seed (decimal or 0x hex) or its Call-ID, which every call has.
+
+A LADDER LINE
+  time, sender -> receiver, method or status, CSeq, then marks: [DROPPED] lost by the
+  generator's simulated network, [LATE] held back by it, [DUP] its extra copy, [REPEAT] the
+  same bytes crossed between the same two addresses before in the call (a retransmission,
+  or the network's copy). The pcapng leaves the dropped datagrams out.
+
+EXAMPLE, from a checkout, the server under test at 192.0.2.5:5060
+  cargo build --release -p loadgen -p callfuzz
+  ./target/release/loadgen --target 192.0.2.5:5060 --bind-ip 192.0.2.1 --correlate to-user \\
+    --scenario basic_call=1 --cps 5 --duration 60 --auto-retransmit --out-dir ./run \\
+    --message-records ./run/message-log.jsonl --message-records-whole
+  ./target/release/callfuzz-out judge ./run      prints the verdict and ./run/TRIAGE.md
+  jq -r .call_id ./run/findings.jsonl            the calls that failed
+  ./target/release/callfuzz-out ladder ./run <call>
+  ./target/release/callfuzz-out pcap ./run <call> call.pcapng
 
 EXIT
-  0 done; 1 no message of that seed was kept (keep every call: the lane's knob);
-  2 usage; 3 a file did not read or write, its path and line named";
+  0 done, whatever the verdict; 1 no message of <call> was kept (it did not fail, or the
+  log lost it); 2 usage; 3 a file did not read or write, its path and line named";
 
 /// Why a verb did not complete, and its exit code.
 struct Failure(u8, String);
@@ -55,12 +79,13 @@ fn run(args: &[&str]) -> Result<(), Failure> {
             println!("{HELP}");
             Ok(())
         }
-        ["ladder", dir, seed] => ladder(Path::new(dir), seed),
-        ["pcap", dir, seed] => {
-            let file = Path::new(dir).join(format!("{}.pcapng", out::seed_text(seed_of(seed)?)));
-            pcap(Path::new(dir), seed, &file)
+        ["judge", dir] => {
+            print_verdict(Path::new(dir), &out::judge(Path::new(dir)).map_err(unread)?);
+            Ok(())
         }
-        ["pcap", dir, seed, file] => pcap(Path::new(dir), seed, Path::new(file)),
+        ["ladder", dir, call] => ladder(Path::new(dir), call),
+        ["pcap", dir, call] => pcap(Path::new(dir), call, &Path::new(dir).join(pcap_name(call))),
+        ["pcap", dir, call, file] => pcap(Path::new(dir), call, Path::new(file)),
         ["signatures", dir] => signatures(Path::new(dir), None),
         ["signatures", dir, "--baseline", base] => {
             signatures(Path::new(dir), Some(Path::new(base)))
@@ -78,39 +103,49 @@ fn run(args: &[&str]) -> Result<(), Failure> {
     }
 }
 
-fn seed_of(text: &str) -> Result<u64, Failure> {
-    out::parse_seed(text).ok_or_else(|| Failure(2, format!("seed {text:?}: decimal or 0x hex")))
+/// The capture's file name for `call`: its seed spelled in full, or its
+/// Call-ID, which may hold a `/`.
+fn pcap_name(call: &str) -> String {
+    let name = out::parse_seed(call).map_or_else(|| call.replace('/', "_"), out::seed_text);
+    format!("{name}.pcapng")
+}
+
+fn unread(why: String) -> Failure {
+    Failure(3, why)
+}
+
+fn print_verdict(dir: &Path, verdict: &Verdict) {
+    println!("{} {}", verdict.verdict, dir.join(out::TRIAGE).display());
 }
 
 fn load(dir: &Path) -> Result<RunFiles, Failure> {
-    RunFiles::load(dir).map_err(|why| Failure(3, why))
+    RunFiles::load(dir).map_err(unread)
 }
 
 fn io(path: &Path, e: std::io::Error) -> Failure {
     Failure(3, format!("{}: {e}", path.display()))
 }
 
-/// The messages of `seed` in `files`, refused when the run kept none.
-fn kept<'a>(files: &'a RunFiles, dir: &Path, seed: u64) -> Result<Vec<&'a Message>, Failure> {
-    let messages = files.messages_of(seed);
+/// The messages of `call` in `files`, refused when the run kept none.
+fn kept<'a>(files: &'a RunFiles, dir: &Path, call: &str) -> Result<Vec<&'a Message>, Failure> {
+    let messages = files.messages_of(call);
     if messages.is_empty() {
-        let why = format!("no message of seed {} in {}", out::seed_text(seed), dir.display());
-        return Err(Failure(1, why));
+        return Err(Failure(1, format!("no message of call {call} in {}", dir.display())));
     }
     Ok(messages)
 }
 
-fn ladder(dir: &Path, seed: &str) -> Result<(), Failure> {
-    let seed = seed_of(seed)?;
+fn ladder(dir: &Path, call: &str) -> Result<(), Failure> {
     let files = load(dir)?;
-    let messages = kept(&files, dir, seed)?;
+    let messages = kept(&files, dir, call)?;
     let mut calls: Vec<&str> = messages.iter().map(|m| m.call_id.as_str()).collect();
     calls.dedup();
     let mut lines = Vec::new();
     for call in calls {
         let of_call: Vec<&Message> =
             messages.iter().copied().filter(|m| m.call_id == call).collect();
-        lines.push(format!("== seed {} call {call}", out::seed_text(seed)));
+        let seed = of_call.first().and_then(|m| m.seed.as_deref()).unwrap_or("none");
+        lines.push(format!("== seed {seed} call {call}"));
         lines.extend(out::ladder(&of_call, files.verdict.run.sut.as_deref()));
     }
     print_lines(lines);
@@ -127,10 +162,9 @@ fn print_lines(lines: impl IntoIterator<Item = String>) {
     }
 }
 
-fn pcap(dir: &Path, seed: &str, file: &Path) -> Result<(), Failure> {
-    let seed = seed_of(seed)?;
+fn pcap(dir: &Path, call: &str, file: &Path) -> Result<(), Failure> {
     let files = load(dir)?;
-    let bytes = out::capture(&kept(&files, dir, seed)?).map_err(|why| Failure(3, why))?;
+    let bytes = out::capture(&kept(&files, dir, call)?).map_err(unread)?;
     std::fs::write(file, bytes).map_err(|e| io(file, e))?;
     println!("{}", file.display());
     Ok(())
@@ -149,7 +183,6 @@ fn signatures(dir: &Path, baseline: Option<&Path>) -> Result<(), Failure> {
 fn write(dir: &Path) -> Result<(), Failure> {
     let mut lines = String::new();
     std::io::stdin().read_to_string(&mut lines).map_err(|e| io(&PathBuf::from("<stdin>"), e))?;
-    let verdict = out::ingest(dir, &lines).map_err(|why| Failure(3, why))?;
-    println!("{} {}", verdict.verdict, dir.join(out::TRIAGE).display());
+    print_verdict(dir, &out::ingest(dir, &lines).map_err(unread)?);
     Ok(())
 }

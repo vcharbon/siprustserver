@@ -172,8 +172,11 @@ pub struct Args {
     /// Log each datagram whole in `--message-records`, in place of its digest:
     /// its time, the Call-ID of its call's caller, leg, source, destination,
     /// the fault the simulated network made to it (`dropped`, `late`, `dup`)
-    /// and its exact bytes, a retransmission a line of its own, not marked.
-    /// About 1 KB a datagram: for a run whose calls are read one by one.
+    /// and its exact bytes, a retransmission a line of its own. About 1 KB a
+    /// datagram: for a run whose calls are read one by one. Named
+    /// `<out-dir>/message-log.jsonl`, it is what `callfuzz-out judge <out-dir>`
+    /// reads each failing call's ladder and capture from (that tool's
+    /// `--help`), the datagrams sent again marked.
     #[arg(long, requires = "message_records")]
     pub message_records_whole: bool,
     /// A VictoriaLogs base URL (`http://host:port`) the records are also pushed

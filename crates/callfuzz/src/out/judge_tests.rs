@@ -1,0 +1,134 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use super::*;
+use crate::out::{capture, seed_text, RunFiles, TRIAGE};
+use crate::stamp::Drawn;
+use crate::write_draws;
+
+const ALICE: &str = "192.0.2.1:5060";
+const SUT: &str = "192.0.2.5:5060";
+
+const INVITE: &str = "INVITE sip:bob@192.0.2.5 SIP/2.0";
+const BUSY: &str = "SIP/2.0 486 Busy Here";
+const ACK: &str = "ACK sip:bob@192.0.2.5 SIP/2.0";
+
+fn scratch(name: &str) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("callfuzz-judge-{}", std::process::id())).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn put(dir: &Path, name: &str, lines: &[Value]) {
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(dir.join(name), text).unwrap();
+}
+
+fn record(call_id: &str, verdict: &str) -> Value {
+    json!({"call_id": call_id, "source": "loadgen", "shape": "basic_call", "ending": "rejected",
+           "producer_verdict": verdict, "failures": [], "faults": {"lost": 1, "held": 0}})
+}
+
+/// The log lines of `call_id`, a call refused with 486 and ACKed.
+fn refused(call_id: &str) -> Vec<Value> {
+    let line = |t_ms: u64, (src, dst): (&str, &str), first: &str| {
+        let method = first.split(' ').next().filter(|m| *m == "ACK").unwrap_or("INVITE");
+        let raw = format!(
+            "{first}\r\nVia: SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-{call_id}\r\n\
+             From: <sip:alice@192.0.2.1>;tag=a\r\nTo: <sip:bob@192.0.2.5>;tag=b\r\n\
+             Call-ID: {call_id}\r\nCSeq: 1 {method}\r\nContent-Length: 0\r\n\r\n"
+        );
+        json!({"t_ms": t_ms, "call_id": call_id, "leg": "caller", "src": src, "dst": dst,
+               "fault": null, "raw": raw})
+    };
+    vec![line(10, (ALICE, SUT), INVITE), line(20, (SUT, ALICE), BUSY), line(21, (ALICE, SUT), ACK)]
+}
+
+fn draws(dir: &Path, drawn: &[(u64, &str)]) {
+    let drawn: BTreeMap<String, Drawn> = drawn
+        .iter()
+        .map(|(seed, call_id)| {
+            let draw = Drawn {
+                seed: *seed,
+                call_id: call_id.to_string(),
+                desc: "a draw".into(),
+                refusals: vec![],
+                final_within: None,
+            };
+            (call_id.to_string(), draw)
+        })
+        .collect();
+    write_draws(&dir.join(DRAWS), &drawn).unwrap();
+}
+
+/// A run no fuzzer drew, its records, its log and its report as loadgen
+/// writes them: the failing call alone is kept, by its Call-ID, its ladder on
+/// the page between the caller and the target, its capture whole.
+#[test]
+fn a_run_without_draws_keeps_its_failing_call_by_its_call_id() {
+    let dir = scratch("undrawn");
+    put(&dir, RECORDS, &[record("c1", "status_486"), record("c2", "ok:rejected")]);
+    put(&dir, MESSAGE_LOG, &[refused("c1"), refused("c2")].concat());
+    let meta = json!({"target": SUT, "startedMs": 1000, "finishedMs": 3500});
+    put(&dir, LOAD_RESULT, &[json!({"meta": meta})]);
+
+    let verdict = judge(&dir).unwrap();
+    assert_eq!((verdict.verdict.as_str(), verdict.failed), ("FINDINGS", 1));
+    let run = &verdict.run;
+    assert_eq!((run.lane.as_str(), run.asked, run.placed), ("loadgen", 2, 2));
+    assert_eq!((run.wall_s, &run.faults), (2.5, &[("lost_copies".to_string(), 2)].into()));
+    let files = RunFiles::load(&dir).unwrap();
+    let clauses: Vec<&str> = files.findings.iter().map(|f| f.clause.as_str()).collect();
+    assert_eq!(clauses, ["ending"], "a record without a draw is no finding of its own");
+    assert!(files.findings[0].ladder.as_deref().unwrap().ends_with(" c1"));
+    let kept = files.messages_of("c1");
+    assert_eq!((kept.len(), files.messages.len()), (3, 3), "the passing call is left out");
+    let triage = std::fs::read_to_string(dir.join(TRIAGE)).unwrap();
+    assert!(triage.contains("seed `none` · faults lost_copies=2 · asked 2"), "{triage}");
+    assert!(triage.contains("caller -> sut      INVITE"), "{triage}");
+    assert!(triage.contains("sut -> caller   486 Busy Here"), "{triage}");
+    let pcapng = capture(&kept).unwrap();
+    for first in [INVITE, BUSY, ACK] {
+        assert!(pcapng.windows(first.len()).any(|w| w == first.as_bytes()), "{first}");
+    }
+}
+
+/// A drawn run names each call's seed: a failing one's, and one's drawn,
+/// logged and never recorded, both with their messages.
+#[test]
+fn a_drawn_run_keeps_a_call_it_never_recorded() {
+    let dir = scratch("drawn");
+    put(&dir, RECORDS, &[record("c1", "status_486"), record("c2", "ok:rejected")]);
+    put(&dir, MESSAGE_LOG, &[refused("c1"), refused("c2"), refused("c3")].concat());
+    draws(&dir, &[(1, "c1"), (2, "c2"), (3, "c3")]);
+
+    let verdict = judge(&dir).unwrap();
+    assert_eq!((verdict.run.asked, verdict.run.placed, verdict.failed), (3, 2, 2));
+    let files = RunFiles::load(&dir).unwrap();
+    let found: Vec<(&str, &str)> = files
+        .findings
+        .iter()
+        .map(|f| (f.clause.as_str(), f.seed.as_deref().unwrap_or_default()))
+        .collect();
+    let (first, third) = (seed_text(1), seed_text(3));
+    assert_eq!(found, [("ending", first.as_str()), ("undrawn", third.as_str())]);
+    for (seed, call_id) in [(&first, "c1"), (&third, "c3")] {
+        let of_call = files.messages_of(seed);
+        assert_eq!(of_call.len(), 3, "{call_id}");
+        assert!(of_call.iter().all(|m| m.call_id == call_id));
+    }
+    assert!(files.messages_of("c2").is_empty(), "the passing call is left out");
+}
+
+/// A run without its message log is refused, the file named.
+#[test]
+fn a_run_without_its_message_log_is_refused() {
+    let dir = scratch("unlogged");
+    put(&dir, RECORDS, &[record("c1", "status_486")]);
+    let e = judge(&dir).unwrap_err();
+    assert!(e.contains(MESSAGE_LOG), "{e}");
+}

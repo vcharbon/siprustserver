@@ -398,7 +398,9 @@ async fn a_whole_message_log_reads_back_as_each_recorded_call() {
         ..CallTuning::default()
     };
     let (records, text) = logged(7870, MessageLog::whole, tuning).await;
-    let calls = read_log(text.as_bytes()).expect("the reader takes every line");
+    let logged = read_log(text.as_bytes()).expect("the reader takes every line");
+    assert_eq!(logged.lost, 0, "a closed log ends on a whole line");
+    let calls = logged.calls;
     let named: Vec<&str> = calls.keys().map(String::as_str).collect();
     let mut recorded: Vec<&str> = records.iter().filter_map(|r| r["call_id"].as_str()).collect();
     recorded.sort_unstable();
