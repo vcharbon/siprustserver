@@ -9,7 +9,7 @@ use sip_message::header::HeaderValue;
 use sip_message::{SipMessage, SipRequest};
 use sip_template::Mismatch;
 
-use crate::{EmitOpts, MatchOpts, MessageTemplate};
+use crate::{MatchOpts, MessageTemplate};
 
 use super::addressing::{next_hop, top_via_addr, top_via_branch};
 use super::client_txn::request_label;
@@ -138,17 +138,12 @@ impl ServerTxn {
     /// Contact, Content-Length) while every frozen header rides verbatim (value
     /// bytes, name casing, duplicate-header layout). The captured `Content-Type`
     /// is carried as a frozen header. Panics if the template is not a response.
-    /// See [`EmitOpts`] for the v1 header-order limitation.
-    pub fn respond_template<'t>(
-        &'t mut self,
-        tmpl: &MessageTemplate,
-        opts: EmitOpts,
-    ) -> Respond<'t> {
+    pub fn respond_template<'t>(&'t mut self, tmpl: &MessageTemplate) -> Respond<'t> {
         let (status, reason) = tmpl.status().unwrap_or_else(|| {
             panic!("respond_template requires a response template, got {:?}", tmpl.start())
         });
         let reason = reason.to_string();
-        self.respond(status, &reason).template(tmpl, opts)
+        self.respond(status, &reason).template(tmpl)
     }
 
     /// Assert the §17.1.1.3 hop ACK for THIS transaction's non-2xx final.
@@ -281,7 +276,6 @@ impl ServerTxn {
         &'t mut self,
         early_id: &str,
         tmpl: &MessageTemplate,
-        opts: EmitOpts,
     ) -> Respond<'t> {
         let status = tmpl.status().map(|(s, _)| s).unwrap_or(0);
         assert!(
@@ -290,7 +284,7 @@ impl ServerTxn {
         );
         self.emitted_early.insert(early_id.to_string());
         let tag = self.early_tag(early_id);
-        self.respond_template(tmpl, opts).with_to_tag(&tag)
+        self.respond_template(tmpl).with_to_tag(&tag)
     }
 
     /// Declare `early_id` the WINNER: adopt its To-tag as the sticky dialog tag

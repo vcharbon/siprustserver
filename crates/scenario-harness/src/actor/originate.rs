@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::{retry_after_seconds, HeaderName};
 use sip_message::{SipResponse, SipStr};
-use sip_template::{EmitOpts, MessageTemplate};
+use sip_template::MessageTemplate;
 
 use super::answer::discharge_on_teardown;
 use super::framing::CarriesBody;
@@ -80,7 +80,7 @@ pub(super) async fn originate_initial_invite(
     st: &mut ActorState<'_>,
     callee: &'static str,
     plan: Option<crate::realcall::InvitePlan>,
-    template: Option<(MessageTemplate, EmitOpts)>,
+    template: Option<MessageTemplate>,
 ) -> Result<(), StepError> {
     let target =
         st.invite_targets.get(callee).cloned().ok_or_else(|| StepError::UnexpectedKind {
@@ -107,8 +107,8 @@ pub(super) async fn originate_initial_invite(
     if let Some(delay) = st.ack_hold_for(ordinal) {
         builder = builder.delayed_ack(delay);
     }
-    if let Some((tmpl, opts)) = &template {
-        builder = builder.template(tmpl, *opts);
+    if let Some(tmpl) = &template {
+        builder = builder.template(tmpl);
     }
     builder = match &plan {
         // The owned realization of `CallEnv::outgoing_invite` (route,
@@ -127,7 +127,7 @@ pub(super) async fn originate_initial_invite(
         p.headers.iter().any(|(n, v)| {
             n.eq_ignore_ascii_case("supported") && v.to_ascii_lowercase().contains("100rel")
         })
-    }) || template.as_ref().is_some_and(|(t, _)| {
+    }) || template.as_ref().is_some_and(|t| {
         t.headers().iter().any(|h| {
             sip_message::header::HeaderName::Supported.matches(&h.name)
                 && h.value.to_ascii_lowercase().contains("100rel")
@@ -163,7 +163,6 @@ pub(super) async fn originate_initial_invite(
 pub(super) async fn send_request_template(
     st: &mut ActorState<'_>,
     template: &MessageTemplate,
-    opts: EmitOpts,
     early: bool,
 ) -> Result<(), StepError> {
     let now = Instant::now();
@@ -187,7 +186,7 @@ pub(super) async fn send_request_template(
             detail: "RequestTemplate{early} with no pending early dialog".to_string(),
         })?;
         let tag = inv.early_remote_tag().to_string();
-        let mut b = inv.send_request(method).template(template, opts);
+        let mut b = inv.send_request(method).template(template);
         if !tag.is_empty() {
             b = b.with_to_tag(&tag);
         }
@@ -199,7 +198,7 @@ pub(super) async fn send_request_template(
             detail: "RequestTemplate with no confirmed dialog".to_string(),
         })?;
         let (txn, req) =
-            dialog.send_request(method).template(template, opts).try_send_with_request().await?;
+            dialog.send_request(method).template(template).try_send_with_request().await?;
         (txn, req, Some(dialog.clone()))
     };
     let cseq = req.cseq().seq();

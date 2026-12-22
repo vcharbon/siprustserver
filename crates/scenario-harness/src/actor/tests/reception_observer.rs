@@ -3,7 +3,7 @@
 //! header list exactly as it arrived, and changes nothing when absent.
 
 use sip_message::Method;
-use sip_template::{EmitOpts, MessageTemplate, TemplateHeader};
+use sip_template::{MessageTemplate, TemplateHeader};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -89,12 +89,7 @@ fn folded_header_plan(
                 vec![
                     Goal::new(
                         Barrier::None,
-                        GoalStep::InviteTemplate {
-                            callee: "bob",
-                            plan: None,
-                            template: invite,
-                            opts: EmitOpts::default(),
-                        },
+                        GoalStep::InviteTemplate { callee: "bob", plan: None, template: invite },
                     ),
                     Goal::new(
                         Barrier::None,
@@ -125,17 +120,12 @@ fn folded_header_plan(
                     ),
                     Goal::new(
                         Barrier::None,
-                        GoalStep::RespondTemplate {
-                            template: ringing,
-                            opts: EmitOpts::default(),
-                            early: None,
-                        },
+                        GoalStep::RespondTemplate { template: ringing, early: None },
                     ),
                     Goal::new(
                         Barrier::None,
                         GoalStep::RespondTemplate {
                             template: response_template(200, "OK", true),
-                            opts: EmitOpts::default(),
                             early: None,
                         },
                     ),

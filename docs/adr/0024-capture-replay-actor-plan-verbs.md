@@ -29,8 +29,8 @@ body.
 ### 1. Template emission goals (`GoalStep` variants)
 
 `InviteTemplate`, `RequestTemplate` and `RespondTemplate` emit from a captured
-`MessageTemplate` with `EmitOpts`; `Respond { status }` answers by policy
-where a flow stops following the capture. Semantic goals stay. `100 Trying`,
+`MessageTemplate`; `Respond { status }` answers by policy where a flow stops
+following the capture. Semantic goals stay. `100 Trying`,
 ACK, CANCEL's 487 and PRACK are never templated: a frozen `RAck` cannot match
 the live dialog (RFC 3262 §7.2), so the reactor's auto-PRACK is the only
 PRACK emitter.

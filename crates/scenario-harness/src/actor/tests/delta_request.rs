@@ -1,4 +1,3 @@
-use sip_template::EmitOpts;
 use std::time::Duration;
 
 use super::testkit::*;
@@ -54,7 +53,6 @@ fn bye_expecting_cancel_plan(
                         Barrier::None,
                         GoalStep::RespondTemplate {
                             template: response_template(180, "Ringing", false),
-                            opts: EmitOpts::default(),
                             early: None,
                         },
                     ),
@@ -295,7 +293,6 @@ async fn forked_early_dialogs_decline_bye_for_cancel() {
     };
     let ring = |early: Option<EarlyId>| GoalStep::RespondTemplate {
         template: response_template(180, "Ringing", false),
-        opts: EmitOpts::default(),
         early,
     };
     let call = CallPlan {

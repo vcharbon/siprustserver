@@ -14,7 +14,7 @@ use sip_message::header::{HeaderName, HeaderValue, MediaType, RAck};
 use sip_message::{CseqDeviation, SipHeader, SipMessage, SipRequest, SipResponse, SipStr};
 use sip_template::{apply_name_forms, apply_remote_target_emits, emitted_wire};
 
-use crate::{shared_cseq_applier, CseqPattern, EmitOpts, MessageTemplate};
+use crate::{shared_cseq_applier, CseqPattern, MessageTemplate};
 
 use super::addressing::next_hop;
 use super::client_txn::{
@@ -184,8 +184,7 @@ impl Dialog {
     /// dialog's `local_cseq`). Carries an optional SDP answer (the delayed-offer
     /// case where the answer rides the ACK, RFC 3264 §4). Routed to the next hop
     /// like any in-dialog request; the B2BUA relays it end-to-end. The ACK is a
-    /// dedicated primitive: it takes no template in v1 (a captured ACK's
-    /// frozen-header quirks are not replayable yet).
+    /// dedicated primitive: it takes no template.
     pub async fn ack(&mut self, sdp: Option<&str>) {
         self.ack_for(self.dialog.local_cseq, sdp).await;
     }
@@ -243,10 +242,9 @@ impl Dialog {
     /// Call-ID / From-tag / To-tag, the next CSeq, Max-Forwards, Content-Length,
     /// Contact, Request-URI + Route set) while every frozen header rides verbatim.
     /// Panics if the template is not a request of an admissible in-dialog method:
-    /// ACK/CANCEL are dedicated primitives that take no template in v1 (their
-    /// captured frozen-header quirks are not replayable yet), and out-of-dialog-
-    /// only methods are rejected. See [`EmitOpts`] for the v1 header-order limitation.
-    pub async fn send_template(&mut self, tmpl: &MessageTemplate, opts: EmitOpts) -> InDialogTxn {
+    /// ACK/CANCEL are dedicated primitives that take no template, and
+    /// out-of-dialog-only methods are rejected.
+    pub async fn send_template(&mut self, tmpl: &MessageTemplate) -> InDialogTxn {
         let method =
             tmpl.method().and_then(|m| InDialogMethod::try_from(m).ok()).unwrap_or_else(|| {
                 panic!(
@@ -254,7 +252,7 @@ impl Dialog {
                     tmpl.start()
                 )
             });
-        self.send_request(method).template(tmpl, opts).send().await
+        self.send_request(method).template(tmpl).send().await
     }
 
     /// Send an in-dialog **re-INVITE** (optional SDP offer) and keep the
@@ -317,8 +315,7 @@ impl ClientReinvite {
     /// re-INVITE took. Returns a client transaction to `expect(200)` on; the matching `487 Request
     /// Terminated` for the re-INVITE arrives on this same UA via [`ClientReinvite::expect`]. Per
     /// §9, this ends only the renegotiation — the established dialog (and the call through a B2BUA)
-    /// must survive. CANCEL is a dedicated primitive: it takes no template in v1 (a captured
-    /// CANCEL's frozen-header quirks are not replayable yet).
+    /// must survive. CANCEL is a dedicated primitive: it takes no template.
     pub async fn cancel(&self) -> InDialogTxn {
         unwrap_step(try_send_cancel(&self.agent, &self.original_invite, self.wire_dst, &[]).await);
         InDialogTxn::new(
@@ -467,10 +464,7 @@ impl<'a> InDialogRequest<'a> {
     /// its body, leaving the stack to regenerate the dialog-critical fields. The
     /// captured `Content-Type` rides as a frozen header. See [`Dialog::send_template`]
     /// for the ergonomic method-deriving entry point.
-    pub fn template(mut self, tmpl: &MessageTemplate, opts: EmitOpts) -> Self {
-        // v1: casing + duplicate-header layout are always preserved for frozen
-        // headers; `preserve_order` requests nothing further yet (see EmitOpts).
-        let EmitOpts { preserve_order: _ } = opts;
+    pub fn template(mut self, tmpl: &MessageTemplate) -> Self {
         let frozen = tmpl.frozen_headers();
         // A replay emits the header block it captured: a template that states a
         // media type in ANY spelling keeps that line and the stack adds none, and

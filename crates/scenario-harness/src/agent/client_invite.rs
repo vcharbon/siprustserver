@@ -391,8 +391,7 @@ impl ClientInvite {
     /// CANCEL; the matching `487 Request
     /// Terminated` for the INVITE arrives on this same UA and is consumed via
     /// [`ClientInvite::expect`]. CANCEL is a dedicated primitive: it takes no
-    /// template in v1 (a captured CANCEL's frozen-header quirks are not
-    /// replayable yet).
+    /// template.
     pub async fn cancel(&self) -> InDialogTxn {
         self.cancel_stating(&[]).await
     }

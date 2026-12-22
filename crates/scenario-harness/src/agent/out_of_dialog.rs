@@ -9,9 +9,7 @@ use sip_message::generators::{
 };
 use sip_message::header::{HeaderName, MediaType};
 use sip_message::{SipHeader, SipMessage};
-use sip_template::{
-    apply_name_forms, apply_remote_target_emits, emitted_wire, EmitOpts, MessageTemplate,
-};
+use sip_template::{apply_name_forms, apply_remote_target_emits, emitted_wire, MessageTemplate};
 
 use super::client_txn::TxnKey;
 use super::dialog::InDialogTxn;
@@ -96,12 +94,8 @@ impl<'a> OutOfDialogRequest<'a> {
     /// and its body, leaving the stack to regenerate the mechanical fields (Via +
     /// branch, Call-ID, From-tag, CSeq, Max-Forwards, Content-Length, Contact).
     /// The template's request method must match this builder's method; the
-    /// captured `Content-Type` rides as a frozen header. See [`EmitOpts`] for the
-    /// v1 header-order limitation.
-    pub fn template(mut self, tmpl: &MessageTemplate, opts: EmitOpts) -> Self {
-        // v1: casing + duplicate-header layout are always preserved for frozen
-        // headers; `preserve_order` requests nothing further yet (see EmitOpts).
-        let EmitOpts { preserve_order: _ } = opts;
+    /// captured `Content-Type` rides as a frozen header.
+    pub fn template(mut self, tmpl: &MessageTemplate) -> Self {
         assert_eq!(
             tmpl.method().and_then(|m| OutOfDialogMethod::try_from(m).ok()),
             Some(self.method),

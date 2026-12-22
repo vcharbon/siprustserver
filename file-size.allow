@@ -34,7 +34,7 @@ crates/pivot-interpreter/src/plan.rs 1488
 crates/pivot-schema/tests/it/lint.rs 2584
 crates/rfc-rules/src/verdict/evidence.rs 1218
 crates/scenario-harness/src/actor/scenarios.rs 820
-crates/scenario-harness/tests/it/template_emission.rs 1012
+crates/scenario-harness/tests/it/template_emission.rs 1006
 crates/seq-report/src/html.rs 994
 crates/sip-message/tests/it/generators.rs 1400
 crates/sip-pcap/src/bin/sipflow.rs 890

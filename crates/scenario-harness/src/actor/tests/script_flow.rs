@@ -1,5 +1,5 @@
 use sip_message::Method;
-use sip_template::{EmitOpts, MessageTemplate, TemplateHeader};
+use sip_template::{MessageTemplate, TemplateHeader};
 use std::time::Duration;
 
 use super::testkit::*;
@@ -187,7 +187,6 @@ async fn forked_respond_template_early_ids_name_winner() {
     };
     let respond_180 = |id: EarlyId| GoalStep::RespondTemplate {
         template: response_template(180, "Ringing", false),
-        opts: EmitOpts::default(),
         early: Some(id),
     };
     let call = CallPlan {
@@ -213,7 +212,6 @@ async fn forked_respond_template_early_ids_name_winner() {
                         Barrier::None,
                         GoalStep::RespondTemplate {
                             template: response_template(200, "OK", true),
-                            opts: EmitOpts::default(),
                             early: Some("f2"),
                         },
                     ),
@@ -257,7 +255,6 @@ async fn scripted_originator_attribution_keys_on_first_goal() {
                     callee: "bob",
                     plan: None,
                     template: invite_template(&[]),
-                    opts: EmitOpts::default(),
                 },
             )],
             invite_targets: vec![("bob", bob.clone())],
@@ -391,7 +388,6 @@ async fn run_initial_matcher_case(name: &'static str, expect_value: &str) -> Cal
                             callee: "bob",
                             plan: None,
                             template: invite_template(&[("X-Cap", "v1")]),
-                            opts: EmitOpts::default(),
                         },
                     ),
                     Goal::new(Barrier::AllConfirmed(&["alice", "bob"]), GoalStep::Bye),

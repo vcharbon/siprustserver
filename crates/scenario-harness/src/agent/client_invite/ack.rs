@@ -9,8 +9,7 @@ impl ClientInvite {
     /// Generate and send the ACK for the 2xx (CSeq reused from the INVITE per
     /// RFC 3261 §13.2.2.4), then return the confirmed [`Dialog`]. With a route
     /// set the ACK carries Route headers and goes to the first hop (the proxy).
-    /// The ACK-to-2xx is a dedicated primitive: it takes no template in v1 — a
-    /// captured ACK's frozen-header quirks are not replayable yet.
+    /// The ACK-to-2xx is a dedicated primitive: it takes no template.
     pub async fn ack(&mut self) -> Dialog {
         self.ack_with(None).await
     }

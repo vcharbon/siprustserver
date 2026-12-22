@@ -1,5 +1,5 @@
 use sip_message::Method;
-use sip_template::{EmitOpts, MessageTemplate, TemplateHeader};
+use sip_template::{MessageTemplate, TemplateHeader};
 use std::time::Duration;
 
 use super::testkit::*;
@@ -35,11 +35,7 @@ async fn request_template_reinvite_completes_renegotiation() {
                     Goal::new(Barrier::None, GoalStep::Invite { callee: "bob", plan: None }),
                     Goal::new(
                         Barrier::AllConfirmed(&["alice", "bob"]),
-                        GoalStep::RequestTemplate {
-                            template: reinvite_tmpl,
-                            opts: EmitOpts::default(),
-                            early: false,
-                        },
+                        GoalStep::RequestTemplate { template: reinvite_tmpl, early: false },
                     ),
                     Goal::new(
                         Barrier::pred("reneg_done", |s| s.leg("alice").reneg_count() >= 1),
@@ -111,11 +107,7 @@ async fn request_template_bye_tears_down() {
                     Goal::new(Barrier::None, GoalStep::Invite { callee: "bob", plan: None }),
                     Goal::new(
                         Barrier::AllConfirmed(&["alice", "bob"]),
-                        GoalStep::RequestTemplate {
-                            template: bye_tmpl,
-                            opts: EmitOpts::default(),
-                            early: false,
-                        },
+                        GoalStep::RequestTemplate { template: bye_tmpl, early: false },
                     ),
                 ],
             ),
@@ -187,11 +179,7 @@ async fn request_template_early_update_rides_early_dialog() {
                     Goal::new(Barrier::None, GoalStep::Invite { callee: "bob", plan: Some(plan) }),
                     Goal::new(
                         Barrier::pred("early", |s| s.leg("alice").subflow(SUBFLOW_EARLY).is_some()),
-                        GoalStep::RequestTemplate {
-                            template: update_tmpl,
-                            opts: EmitOpts::default(),
-                            early: true,
-                        },
+                        GoalStep::RequestTemplate { template: update_tmpl, early: true },
                     ),
                     Goal::new(
                         Barrier::pred("confirmed", |s| {
@@ -272,11 +260,7 @@ async fn request_template_reinvite_glare_491_hop_acks_and_retries() {
                     Goal::new(Barrier::None, GoalStep::Invite { callee: "bob", plan: None }),
                     Goal::new(
                         both_confirmed.clone(),
-                        GoalStep::RequestTemplate {
-                            template: reinvite_tmpl,
-                            opts: EmitOpts::default(),
-                            early: false,
-                        },
+                        GoalStep::RequestTemplate { template: reinvite_tmpl, early: false },
                     ),
                     Goal::new(both_reneged.clone(), GoalStep::Bye),
                 ],

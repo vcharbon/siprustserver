@@ -7,7 +7,7 @@ pub mod template;
 pub mod template_match;
 
 pub use template::{
-    apply_name_forms, apply_remote_target_emits, emitted_wire, EmitOpts, MessageTemplate,
-    TemplateHeader, TemplateStart,
+    apply_name_forms, apply_remote_target_emits, emitted_wire, MessageTemplate, TemplateHeader,
+    TemplateStart,
 };
 pub use template_match::{MatchOpts, Mismatch};

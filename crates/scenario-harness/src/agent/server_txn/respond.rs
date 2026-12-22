@@ -9,7 +9,7 @@ use sip_message::header::{self, HeaderName, MediaType};
 use sip_message::{SipHeader, SipMessage};
 use sip_template::{apply_name_forms, apply_remote_target_emits, emitted_wire};
 
-use crate::{EmitOpts, MessageTemplate};
+use crate::MessageTemplate;
 
 use super::super::addressing::{top_via_addr, top_via_branch};
 use super::super::rr_fold::{fold_record_routes, RecordRouteFold};
@@ -137,10 +137,7 @@ impl<'a> Respond<'a> {
     /// still echoes/regenerates Via/From/To(+tag)/Call-ID/CSeq/Contact/
     /// Content-Length. Status and reason stay as given to [`ServerTxn::respond`]
     /// (see [`ServerTxn::respond_template`] to derive them from the template).
-    pub fn template(mut self, tmpl: &MessageTemplate, opts: EmitOpts) -> Self {
-        // v1: casing + duplicate-header layout are always preserved for frozen
-        // headers; `preserve_order` requests nothing further yet (see EmitOpts).
-        let EmitOpts { preserve_order: _ } = opts;
+    pub fn template(mut self, tmpl: &MessageTemplate) -> Self {
         let frozen = tmpl.frozen_headers();
         // A replay emits the header block it captured: a template that states a
         // media type in ANY spelling keeps that line and the stack adds none, and

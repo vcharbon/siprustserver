@@ -13,7 +13,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use sip_message::generators::InDialogMethod;
-use sip_template::{EmitOpts, MessageTemplate};
+use sip_template::MessageTemplate;
 
 pub use super::barrier::Barrier;
 use super::barrier::{await_paced, await_pred};
@@ -250,16 +250,11 @@ pub enum GoalStep {
     /// template twin of [`Invite`](Self::Invite): frozen headers/body ride
     /// verbatim, the stack regenerates the tier-1 fields, and `plan`/`via`
     /// route it exactly as a plain `Invite` goal's.
-    InviteTemplate {
-        callee: &'static str,
-        plan: Option<InvitePlan>,
-        template: MessageTemplate,
-        opts: EmitOpts,
-    },
+    InviteTemplate { callee: &'static str, plan: Option<InvitePlan>, template: MessageTemplate },
     /// Send an in-dialog (or, with `early`, early-dialog — RFC 3311 §5.1)
     /// request from a template; the method is read from the template. Opens the
     /// method's ledger obligation like its semantic twin would.
-    RequestTemplate { template: MessageTemplate, opts: EmitOpts, early: bool },
+    RequestTemplate { template: MessageTemplate, early: bool },
     /// Answer this actor's BOUND server transaction from a template (status and
     /// reason read from the template). The binding is the transaction the
     /// nearest preceding [`ExpectRequest`](Self::ExpectRequest) consumed, else
@@ -268,7 +263,7 @@ pub enum GoalStep {
     /// policy answer. `early` names the fork this response belongs to: each
     /// distinct id is a distinct To-tag on the SAME server transaction
     /// (RFC 3261 §12.1.2); the final's id names the winner.
-    RespondTemplate { template: MessageTemplate, opts: EmitOpts, early: Option<EarlyId> },
+    RespondTemplate { template: MessageTemplate, early: Option<EarlyId> },
     /// Answer the bound server transaction by POLICY — the completion verb for
     /// flows that stop following a capture. SDP answer from the actor's
     /// `MediaState`; same dialog/ACK bookkeeping as a disposition answer.

@@ -3,7 +3,7 @@
 //! 200 relayed in-dialog carries no body, never one typed by a default.
 
 use b2bua_harness::{settle_until, B2buaSut};
-use scenario_harness::{EmitOpts, Harness, MessageTemplate, WaiverScope};
+use scenario_harness::{Harness, MessageTemplate, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 use sip_message::Exemptions;
@@ -40,7 +40,7 @@ async fn an_untyped_options_200_body_is_not_relayed() {
 
     let mut options = dialog.send_request(InDialogMethod::Options).send().await;
     let untyped = MessageTemplate::response(200, "OK", Vec::new(), b"opaque".to_vec());
-    bob.receive("OPTIONS").await.respond(200, "OK").template(&untyped, EmitOpts::default()).await;
+    bob.receive("OPTIONS").await.respond(200, "OK").template(&untyped).await;
     let ok = options.expect(200).await;
     assert!(ok.body().is_empty(), "no body relayed: {:?}", String::from_utf8_lossy(ok.body()));
     assert_eq!(ok.raw(HeaderName::ContentType).next(), None, "no type invented");

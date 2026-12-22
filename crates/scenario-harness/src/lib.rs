@@ -61,9 +61,7 @@ pub use agent::{
 // so a `send_template`/`expect_template` caller reaches the harness and its
 // templates from one crate.
 pub use sip_message::{Automatic, CseqOp, CseqOpAt, CseqPattern, DelayedAutomatic, HeaderClass};
-pub use sip_template::{
-    EmitOpts, MatchOpts, MessageTemplate, Mismatch, TemplateHeader, TemplateStart,
-};
+pub use sip_template::{MatchOpts, MessageTemplate, Mismatch, TemplateHeader, TemplateStart};
 // Multi-callee routing: several logical agents on one bound socket, demuxed by
 // the shared R-URI leg-picker (the transfer Bob/Charlie/David fabric).
 pub use callee_group::{CalleeGroup, CalleeGroupBuilder};

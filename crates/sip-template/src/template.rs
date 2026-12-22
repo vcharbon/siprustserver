@@ -30,30 +30,24 @@
 //! compact names — for frozen headers AND for the tier-1 headers the stack
 //! regenerates. The parser canonicalizes `SipHeader.name` (so all matching stays
 //! canonical), and [`from_message`](MessageTemplate::from_message) recovers the
-//! captured wire form from the exact bytes. Templates from captures MUST be built
-//! via `from_message` over wire bytes; the raw-line constructors are for tests.
+//! captured wire form from the exact bytes; a template built by the raw-line
+//! constructors names every header as it was given.
 //! Header-name classification / canonicalization has ONE source of truth — the
 //! parser's compact-form table (`HeaderName::class_of` and the presence probes both
-//! expand through it). v1 boundary: a REGENERATED header captured in mixed
-//! name-forms across duplicate rows (`Via:` + `v:`) replays under one compact
-//! form — see [`MessageTemplate::regenerated_name_forms`].
+//! expand through it). A repeated REGENERATED header is written in one name form
+//! for every row, the captured compact form where a row had one — see
+//! [`MessageTemplate::regenerated_name_forms`].
 //!
-//! # Automatics are not template-overridable in v1
+//! # Automatics are not template-overridable
 //!
 //! Stack automatics and dedicated primitives — `100 Trying`, the `ACK` to a
-//! final, `CANCEL`, and the `487` a CANCEL triggers — cannot carry template
-//! headers in v1: they are emitted by the stack / their own primitives, which
-//! take no template. A captured ACK's or CANCEL's frozen-header quirks are not
-//! replayable yet.
+//! final, `CANCEL`, and the `487` a CANCEL triggers — take no template: they are
+//! emitted by the stack / their own primitives.
 //!
-//! # v1 emission limitation
+//! # Header order
 //!
-//! Header ORDER is canonical in v1: the stack emits its regenerated block first,
-//! then the frozen headers in their captured relative order. [`EmitOpts`] carries
-//! `preserve_order` so a caller can request original absolute ordering, but v1
-//! honours it only for casing + duplicate-header layout (always preserved for
-//! frozen headers regardless) — it does NOT yet restore the original interleaving
-//! of frozen and regenerated headers.
+//! The stack emits its regenerated block first, then the frozen headers in
+//! their captured relative order.
 
 pub use sip_message::header::HeaderClass;
 use sip_message::header::HeaderName;
@@ -79,9 +73,8 @@ pub struct TemplateHeader {
 }
 
 impl TemplateHeader {
-    /// A header classified by its name (the default tier model). No wire-form
-    /// override — for the raw-line (test) constructors; captures set the wire
-    /// form via [`MessageTemplate::from_message`].
+    /// A header classified by its name (the default tier model), with no
+    /// wire-form override: [`MessageTemplate::from_message`] sets the captured one.
     pub fn classified(name: impl Into<String>, value: impl Into<String>) -> Self {
         let name = name.into();
         let class = HeaderName::class_of(&name);
@@ -129,7 +122,7 @@ pub enum TemplateStart {
 /// line, an ordered list of classified headers (wire casing + duplicate layout
 /// preserved), and the raw body bytes. A template describes a message a UA
 /// deliberately emits; the stack automatics and dedicated primitives (`100`,
-/// `ACK`, `CANCEL`, `487`) take no template in v1 (module doc).
+/// `ACK`, `CANCEL`, `487`) take no template (module doc).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageTemplate {
     start: TemplateStart,
@@ -165,9 +158,7 @@ impl MessageTemplate {
     ///
     /// This is THE capture path: it reads the exact wire bytes (`SipRequest.raw`
     /// / `SipResponse.raw`). A message with no retained raw bytes (one the stack
-    /// generated rather than parsed) yields canonical names only. The raw-line
-    /// [`request`](Self::request) / [`response`](Self::response) constructors are
-    /// for tests.
+    /// generated rather than parsed) yields canonical names only.
     ///
     /// Scans under the default parser limits. If the message was parsed under
     /// laxer limits, the re-scan may fail and every header falls back to its
@@ -275,10 +266,8 @@ impl MessageTemplate {
     /// owned (the serializer enforces the value by the canonical name), so it
     /// always emits under the canonical name.
     ///
-    /// v1 boundary — mixed-form duplicate rows collapse: the map is keyed by
-    /// canonical name and [`apply_name_forms`] rewrites EVERY row of a matching
-    /// header, so a regenerated header captured in mixed forms across duplicate
-    /// rows (`Via:` + `v:`) replays entirely under the one compact form.
+    /// A repeated header is written in one form for every row: the captured
+    /// compact form where a row had one (`Via:` + `v:` replays as `v:` + `v:`).
     pub fn regenerated_name_forms(&self) -> Vec<(String, String)> {
         self.headers
             .iter()
@@ -312,17 +301,6 @@ impl MessageTemplate {
     }
 }
 
-/// Options controlling template emission.
-///
-/// `preserve_order` requests that the original absolute header ORDER be
-/// reproduced. See the module doc: v1 honours it only for casing +
-/// duplicate-header layout (always preserved for frozen headers), and does NOT
-/// yet restore the original interleaving of frozen and regenerated headers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct EmitOpts {
-    pub preserve_order: bool,
-}
-
 /// Render `msg` under the header block the template lane states for it — the
 /// captured wire names ([`apply_name_forms`]), the remote-target host:port
 /// rewrite ([`apply_remote_target_emits`]) and any §7.3.1 fold the replayed UA
@@ -345,7 +323,8 @@ pub fn emitted_wire(msg: &SipMessage, headers: &[SipHeader]) -> Vec<u8> {
 
 /// Rewrite each header whose canonical name matches a `(canonical, wire)` entry
 /// to the mapped wire name-form (compact-name replay of the stack-regenerated
-/// headers). Non-matching headers pass through unchanged; an empty map is the
+/// headers), every row of a repeated header alike. Non-matching headers pass
+/// through unchanged; an empty map is the
 /// identity (full names). Values are untouched. Used by the template
 /// emission path to write `v:`/`f:`/… for a capture that used compact names.
 pub fn apply_name_forms(headers: &[SipHeader], forms: &[(String, String)]) -> Vec<SipHeader> {

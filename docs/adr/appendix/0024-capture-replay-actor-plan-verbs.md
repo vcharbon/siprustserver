@@ -16,8 +16,8 @@ exact message sequence of a recorded call against a live SUT. Expressing it
 as an `ActorScenario` needs six things the semantic plan grammar lacks:
 
 1. **Template-driven emission.** A replayed message is built with
-   `MessageTemplate` + `EmitOpts` from exact captured bytes (frozen tier-3
-   headers, optional `preserve_order`). The emission API exists on
+   `MessageTemplate` from exact captured bytes (frozen tier-3 headers). The
+   emission API exists on
    `Invite`/`ServerTxn`/`Dialog` builders, but no `GoalStep` can carry a
    template — goals are semantic (`Reinvite`, `Bye`), not byte-shaped.
 2. **Scripted responses.** `Disposition` answers an initial INVITE by
@@ -58,11 +58,11 @@ class ADR-0021 removed.
 ```rust
 /// Originate the initial INVITE from a captured template.
 InviteTemplate { callee: &'static str, plan: Option<InvitePlan>,
-                 template: MessageTemplate, opts: EmitOpts },
+                 template: MessageTemplate },
 /// Send an in-dialog (or early-dialog) request from a template; the method
 /// is read from the template. `early: true` rides the still-pending
 /// INVITE's early dialog (RFC 3311 §5.1).
-RequestTemplate { template: MessageTemplate, opts: EmitOpts, early: bool },
+RequestTemplate { template: MessageTemplate, early: bool },
 /// Answer this actor's bound server transaction from a template; the
 /// status is read from the template. The bound transaction is the one the
 /// nearest preceding `ExpectRequest` consumed for this actor, or — absent
@@ -74,8 +74,7 @@ RequestTemplate { template: MessageTemplate, opts: EmitOpts, early: bool },
 /// distinct early id allocates its own To-tag on the SAME server
 /// transaction (RFC 3261 §12.1.2); the final's id names the winner and the
 /// engine settles the losers (the existing forked-UAS surface).
-RespondTemplate { template: MessageTemplate, opts: EmitOpts,
-                  early: Option<EarlyId> },
+RespondTemplate { template: MessageTemplate, early: Option<EarlyId> },
 /// Answer the bound server transaction by POLICY — the completion verb for
 /// flows that stop following a capture (a truncated variant has no
 /// captured template past the defect point). SDP answer from the actor's
@@ -84,8 +83,8 @@ Respond { status: u16 },
 ```
 
 Existing semantic goals stay untouched; template goals are additive.
-`EmitOpts::preserve_order` carries the verbatim-emission need (frozen header
-order/casing/duplicates).
+Frozen headers keep their captured relative order, casing and duplicates, after
+the regenerated block.
 
 **Never templated (stack automatics):** `100 Trying`, ACK, CANCEL's 487,
 and PRACK. PRACK's `RAck` binds the LIVE dialog's RSeq/CSeq (RFC 3262

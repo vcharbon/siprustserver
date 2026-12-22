@@ -1,4 +1,3 @@
-use sip_template::EmitOpts;
 use std::time::Duration;
 
 use super::testkit::*;
@@ -31,7 +30,6 @@ async fn scripted_template_replay_end_to_end() {
                             callee: "bob",
                             plan: None,
                             template: invite_template(&[("X-Replay", "cap-1")]),
-                            opts: EmitOpts::default(),
                         },
                     ),
                     Goal::new(Barrier::AllConfirmed(&["alice", "bob"]), GoalStep::Bye),
@@ -45,7 +43,6 @@ async fn scripted_template_replay_end_to_end() {
                         Barrier::None,
                         GoalStep::RespondTemplate {
                             template: response_template(180, "Ringing", false),
-                            opts: EmitOpts::default(),
                             early: None,
                         },
                     ),
@@ -53,7 +50,6 @@ async fn scripted_template_replay_end_to_end() {
                         Barrier::None,
                         GoalStep::RespondTemplate {
                             template: response_template(200, "OK", true),
-                            opts: EmitOpts::default(),
                             early: None,
                         },
                     ),

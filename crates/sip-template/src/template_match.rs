@@ -352,7 +352,7 @@ impl MessageTemplate {
         }
 
         // Body: byte-wise, symmetric — a bodiless template requires a bodiless
-        // inbound (no opt-out in v1).
+        // inbound.
         let tb = self.body();
         let ib = match msg {
             SipMessage::Request(r) => r.body(),
