@@ -115,12 +115,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_copys_non_2xx_after_a_2xx_in_flight_at_the_kill_is_declared() {
+    fn a_copys_non_2xx_after_the_dead_owners_2xx_is_declared() {
         let mut trace = Trace::default();
-        let killed_at = trace.answer_to_proxy(DEAD, 200) as u64;
-        trace.answer_to_peer(200);
+        let [_, killed_at] = trace.answer(DEAD, 100);
+        trace.answer(DEAD, 200);
+        let hops = trace.answer(COPY, 487);
+        let capture = trace.index();
+        let declared =
+            hops.map(|i| non_2xx_after_the_dead_owners_2xx(i, &capture, killed_at as u64));
+        assert_eq!(declared, [true, true], "its 2xx captured as the kill falls");
+    }
+
+    #[test]
+    fn a_node_that_had_not_served_the_invite_at_the_kill_keeps_the_finding() {
+        let mut trace = Trace::default();
+        let [_, killed_at] = trace.answer(COPY, 100);
+        trace.answer(DEAD, 200);
         let [_, refused] = trace.answer(COPY, 487);
-        assert!(non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at));
+        assert!(!non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at as u64));
     }
 
     #[test]
