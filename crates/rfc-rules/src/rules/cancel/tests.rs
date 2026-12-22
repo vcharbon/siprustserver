@@ -492,26 +492,33 @@ fn a_cancel_stating_another_path_is_violated() {
     assert_eq!(branch, "z9hG4bK-1");
 }
 
-/// The Route ROWS are compared in order: the same hops re-folded into one
-/// row, or listed the other way round, are a different path statement, and
-/// §9.1 asks the CANCEL for a copy.
+/// An INVITE through two proxies, one Route row each, and its CANCEL stating
+/// the Route rows `cancelled`.
+fn cancelled_through_two_proxies(cancelled: &str) -> Finding {
+    let mut f = routes(&[
+        sent(1_000, "INVITE", "z9hG4bK-1", &format!("{P1}{P2}")),
+        sent(4_000, "CANCEL", "z9hG4bK-1", cancelled),
+    ]);
+    assert_eq!(f.len(), 1, "one occasion, the CANCEL: {f:?}");
+    f.remove(0)
+}
+
+/// The same hops in the same order are the INVITE's route set, one per row or
+/// folded into one row (RFC 3261 §7.3.1).
 #[test]
-fn route_rows_are_compared_in_wire_order() {
-    let folded = routes(&[
-        sent(1_000, "INVITE", "z9hG4bK-1", &format!("{P1}{P2}")),
-        sent(4_000, "CANCEL", "z9hG4bK-1", "Route: <sip:p1@h;lr>, <sip:p2@h;lr>\r\n"),
-    ]);
-    assert!(folded[0].violated(), "{:?}", folded[0].decision);
-    let reversed = routes(&[
-        sent(1_000, "INVITE", "z9hG4bK-1", &format!("{P1}{P2}")),
-        sent(4_000, "CANCEL", "z9hG4bK-1", &format!("{P2}{P1}")),
-    ]);
-    assert!(reversed[0].violated(), "{:?}", reversed[0].decision);
-    let copied = routes(&[
-        sent(1_000, "INVITE", "z9hG4bK-1", &format!("{P1}{P2}")),
-        sent(4_000, "CANCEL", "z9hG4bK-1", &format!("{P1}{P2}")),
-    ]);
-    assert!(matches!(copied[0].decision, Decision::Compliant), "{:?}", copied[0].decision);
+fn a_cancel_folding_the_invites_route_is_compliant() {
+    let folded = cancelled_through_two_proxies("Route: <sip:p1@h;lr>, <sip:p2@h;lr>\r\n");
+    assert!(matches!(folded.decision, Decision::Compliant), "{:?}", folded.decision);
+}
+
+/// The hops in another order, or one of them missing, are another path, folded
+/// or not.
+#[test]
+fn a_cancel_reordering_or_shortening_the_invites_route_is_violated() {
+    for cancelled in [format!("{P2}{P1}").as_str(), "Route: <sip:p2@h;lr>, <sip:p1@h;lr>\r\n", P1] {
+        let f = cancelled_through_two_proxies(cancelled);
+        assert!(f.violated(), "{cancelled:?}: {:?}", f.decision);
+    }
 }
 
 /// A CANCEL routeless like its INVITE echoes it exactly — an empty set is a

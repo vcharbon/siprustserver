@@ -119,6 +119,56 @@ fn a_reliable_1xx_without_client_opt_in_charges_the_uas() {
     ));
 }
 
+/// The ACK or the CANCEL the UAC sends on the INVITE's own branch (RFC 3261
+/// §17.1.1.3, §9.1).
+fn on_the_invites_branch(at_us: u64, method: &str) -> Msg {
+    let head = format!(
+        "{method} sip:b@h SIP/2.0\r\nMax-Forwards: 70\r\nVia: SIP/2.0/UDP h;branch={INV_BRANCH}\r\n\
+             From: <sip:a@h>;tag=fa\r\nTo: <sip:b@h>;tag=tb\r\nCSeq: 1 {method}\r\n\
+             Content-Length: 0\r\n\r\n"
+    );
+    let mut m =
+        msg(at_us, UAC, UAS, Kind::Request { method: method.to_string() }, 1, Some("tb"), head);
+    m.cseq_method = method.to_string();
+    m.via_branch = Some(INV_BRANCH.to_string());
+    m
+}
+
+/// What the two rules that read the answered request say of `msgs`.
+fn negotiated(msgs: &[Msg]) -> Vec<crate::verdict::Finding> {
+    let mut found = decide(&ReliableNeedsClientOptIn, msgs);
+    found.extend(decide(&NoReliable1xxOnInDialog, msgs));
+    found
+}
+
+/// A capture that opens on the reliable provisional never carried its INVITE:
+/// the ACK of the failure, on the same branch, is not the request the
+/// provisional answers.
+#[test]
+fn the_ack_of_a_failure_is_not_the_request_a_provisional_answers() {
+    let f = negotiated(&[
+        inv_resp(1_000_000, 180, &reliable_rows(1), false),
+        inv_resp(1_100_000, 480, "", false),
+        on_the_invites_branch(1_200_000, "ACK"),
+    ]);
+    assert_eq!(f.len(), 2, "one occasion per rule, the 180: {f:?}");
+    assert!(f.iter().all(|x| matches!(x.decision, Decision::Undecidable(_))), "{f:?}");
+}
+
+/// The same with a CANCEL, which rides the INVITE's branch as a transaction
+/// of its own (RFC 3261 §9.1, §17.2.3).
+#[test]
+fn a_cancel_is_not_the_request_a_provisional_answers() {
+    let f = negotiated(&[
+        inv_resp(1_000_000, 180, &reliable_rows(1), false),
+        on_the_invites_branch(1_100_000, "CANCEL"),
+        inv_resp(1_200_000, 487, "", false),
+        on_the_invites_branch(1_300_000, "ACK"),
+    ]);
+    assert_eq!(f.len(), 2, "one occasion per rule, the 180: {f:?}");
+    assert!(f.iter().all(|x| matches!(x.decision, Decision::Undecidable(_))), "{f:?}");
+}
+
 /// Repeated `Supported` rows are one list (RFC 3261 §7.3.1), the compact `k`
 /// among them (§7.3.3): `100rel` on any of them opts the client in.
 #[test]

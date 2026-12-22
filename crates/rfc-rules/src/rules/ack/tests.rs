@@ -526,22 +526,38 @@ fn an_ack_dropping_the_invites_route_is_violated() {
     assert_eq!(branch, "z9hG4bK-i");
 }
 
-/// The Route ROWS are compared in order: the same hops re-folded into one
-/// row are a different path statement, and §17.1.1.3 asks for the
-/// INVITE's.
-#[test]
-fn ack_route_rows_are_compared_in_wire_order() {
+/// An INVITE through two proxies, one Route row each, and its non-2xx ACK
+/// stating the Route rows `acked`.
+fn acked_through_two_proxies(acked: &str) -> Finding {
     let two = "Route: <sip:p1@h;lr>\r\nRoute: <sip:p2@h;lr>\r\n";
-    let folded = routes(&[
+    let mut f = routes(&[
         on_branch(1_000, "INVITE", "z9hG4bK-i", two),
-        on_branch(3_000, "ACK", "z9hG4bK-i", "Route: <sip:p1@h;lr>, <sip:p2@h;lr>\r\n"),
+        on_branch(3_000, "ACK", "z9hG4bK-i", acked),
     ]);
-    assert!(folded[0].violated(), "{:?}", folded[0].decision);
-    let copied = routes(&[
-        on_branch(1_000, "INVITE", "z9hG4bK-i", two),
-        on_branch(3_000, "ACK", "z9hG4bK-i", two),
-    ]);
-    assert!(matches!(copied[0].decision, Decision::Compliant), "{:?}", copied[0].decision);
+    assert_eq!(f.len(), 1, "one occasion, the ACK: {f:?}");
+    f.remove(0)
+}
+
+/// The same hops in the same order are the INVITE's route set, one per row or
+/// folded into one row (RFC 3261 §7.3.1).
+#[test]
+fn an_ack_folding_the_invites_route_is_compliant() {
+    let folded = acked_through_two_proxies("Route: <sip:p1@h;lr>, <sip:p2@h;lr>\r\n");
+    assert!(matches!(folded.decision, Decision::Compliant), "{:?}", folded.decision);
+}
+
+/// The hops in another order, or one of them missing, are another path, folded
+/// or not.
+#[test]
+fn an_ack_reordering_or_shortening_the_invites_route_is_violated() {
+    for acked in [
+        "Route: <sip:p2@h;lr>\r\nRoute: <sip:p1@h;lr>\r\n",
+        "Route: <sip:p2@h;lr>, <sip:p1@h;lr>\r\n",
+        "Route: <sip:p1@h;lr>\r\n",
+    ] {
+        let f = acked_through_two_proxies(acked);
+        assert!(f.violated(), "{acked:?}: {:?}", f.decision);
+    }
 }
 
 // ── UnackedInviteNon2xxFinal (RFC 3261 §17.1.1.3) ───────────────────────

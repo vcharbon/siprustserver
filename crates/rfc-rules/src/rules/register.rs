@@ -382,4 +382,16 @@ mod tests {
         assert_eq!(f.len(), 2, "{f:?}");
         assert!(f[1].violated(), "{:?}", f[1].decision);
     }
+
+    /// The same Contacts folded into one row are the same binding (RFC 3261
+    /// §7.3.1).
+    #[test]
+    fn resending_the_same_contacts_folded_is_compliant() {
+        let f = serial(&[
+            register(1_000, "z9hG4bK-1", "<sip:a@1>\r\nContact: <sip:a@2>", ""),
+            register(2_000, "z9hG4bK-2", "<sip:a@1>, <sip:a@2>", ""),
+        ]);
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert!(f.iter().all(|x| matches!(x.decision, Decision::Compliant)), "{f:?}");
+    }
 }
