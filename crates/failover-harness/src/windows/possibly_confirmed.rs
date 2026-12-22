@@ -3,18 +3,22 @@
 //! dialog possibly confirmed, since the dead primary may have answered her,
 //! and BYEs it at 64·T1.
 
+use std::time::Duration;
+
+use scenario_harness::rfc_timers::SIXTY_FOUR_T1;
 use sip_message::Method;
 use sip_net_testkit::{CaptureIndex, Captured};
 
 use super::writer::{request_writer, response_writer};
 
 /// Whether the entry at index `i` of `capture` is a BYE whose writer had
-/// refused the INVITE that opened its dialog, one the BYE's target sent and
-/// another node had served before that refusal.
+/// refused, 64·T1 before it or more, the INVITE that opened its dialog, one
+/// the BYE's target sent and another node had served before that refusal.
 pub(super) fn of_a_dialog_another_node_served(i: usize, capture: &CaptureIndex) -> bool {
-    let Some(bye) = capture.message(i).filter(|m| m.method() == Some(&Method::Bye)) else {
+    let (Some(entry), Some(bye)) = (capture.entry(i), capture.message(i)) else { return false };
+    if bye.method() != Some(&Method::Bye) {
         return false;
-    };
+    }
     let node = request_writer(i, capture);
     let answers = |m: &Captured| {
         m.status().is_some()
@@ -25,18 +29,16 @@ pub(super) fn of_a_dialog_another_node_served(i: usize, capture: &CaptureIndex) 
     let refusal = capture.before(i).find(|(j, _, m)| {
         answers(m) && m.status() >= Some(300) && response_writer(*j, m, capture) == node
     });
-    let Some((refused_at, _, refusal)) = refusal else { return false };
-    capture.before(refused_at).any(|(j, _, m)| {
-        answers(m) && m.cseq == refusal.cseq && response_writer(j, m, capture) != node
-    })
+    let Some((refused_at, first_hop, refusal)) = refusal else { return false };
+    let held_ms = entry.sent_ms.saturating_sub(first_hop.sent_ms);
+    Duration::from_millis(held_ms) >= SIXTY_FOUR_T1
+        && capture.before(refused_at).any(|(j, _, m)| {
+            answers(m) && m.cseq == refusal.cseq && response_writer(j, m, capture) != node
+        })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use scenario_harness::rfc_timers::SIXTY_FOUR_T1;
-
     use super::super::trace::{Trace, COPY, DEAD};
     use super::*;
 

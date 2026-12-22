@@ -2,6 +2,7 @@
 //! re-runs the transfer the dead primary finished and reports it on the
 //! subscription the dead primary's NOTIFY ended (RFC 6665 §4.2.2).
 
+use rfc_rules::rules::ENDING_FINALS;
 use sip_message::sniff;
 use sip_message::Method;
 use sip_net_testkit::{CaptureIndex, Captured, DialogKey, RecordedSipEntry};
@@ -12,8 +13,9 @@ use super::writer::{request_writer, RequestId};
 pub(super) const RULE_AFTER_TERMINATED: &str = "no-notify-after-terminated";
 
 /// Whether the entry at index `i` of `capture` is a NOTIFY on a subscription
-/// that another node than its writer, and never its writer, had ended with a
-/// NOTIFY stating `terminated`.
+/// that another node than its writer had ended with a NOTIFY stating
+/// `terminated`, and that had not ended for its writer: no NOTIFY of its own
+/// stated `terminated` or drew a final ending the subscription.
 pub(super) fn on_a_subscription_another_node_ended(i: usize, capture: &CaptureIndex) -> bool {
     let (Some(entry), Some(message)) = (capture.entry(i), capture.message(i)) else { return false };
     let (Some(on), Some(this)) = (subscription(entry, message), RequestId::of(entry, message))
@@ -21,13 +23,26 @@ pub(super) fn on_a_subscription_another_node_ended(i: usize, capture: &CaptureIn
         return false;
     };
     let node = request_writer(i, capture);
-    let mut enders = capture
-        .before(i)
-        .filter(|(_, e, m)| subscription(e, m).as_ref() == Some(&on) && states_terminated(e))
-        .filter(|(_, e, m)| !this.names(e, m))
-        .map(|(j, _, _)| request_writer(j, capture))
-        .peekable();
-    enders.peek().is_some() && enders.all(|ender| ender != node)
+    let mut ended_by_another = false;
+    for (j, e, m) in capture.before(i) {
+        if subscription(e, m).as_ref() != Some(&on) || this.names(e, m) {
+            continue;
+        }
+        let terminated = states_terminated(e);
+        if request_writer(j, capture) != node {
+            ended_by_another |= terminated;
+        } else if terminated || drew_an_ending_final(m, i, capture) {
+            return false;
+        }
+    }
+    ended_by_another
+}
+
+/// Whether `notify` drew, before index `i` of `capture`, a final on which its
+/// notifier removes the subscription (RFC 6665 §4.2.2).
+fn drew_an_ending_final(notify: &Captured, i: usize, capture: &CaptureIndex) -> bool {
+    let ends = |r: &Captured| r.status().is_some_and(|s| ENDING_FINALS.contains(&s));
+    capture.before(i).any(|(_, _, r)| r.txn.is_some() && r.txn == notify.txn && ends(r))
 }
 
 /// The subscription a NOTIFY names: its dialog, Event package and `id` (RFC

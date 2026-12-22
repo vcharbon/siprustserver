@@ -1583,6 +1583,7 @@ dependencies = [
  "observe-testkit",
  "repl-net",
  "repl-net-testkit",
+ "rfc-rules",
  "scenario-harness",
  "seq-report",
  "serde_json",

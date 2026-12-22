@@ -27,6 +27,8 @@ pub mod subscription;
 pub mod via;
 pub mod wellformed;
 
+pub use subscription_reading::ENDING_FINALS;
+
 use crate::registry::Rule;
 use crate::verdict::Finding;
 use crate::wire::WireView;

@@ -989,7 +989,8 @@ the re-anchor deadband of each other.
     `off`, or past the cap: the copy runs again the transfer the dead primary
     had finished, and its NOTIFY goes on the subscription the dead primary's
     NOTIFY had ended (RFC 6665 §4.2.2); the peer answers it 481. A NOTIFY of
-    a node that itself ended the subscription keeps the finding;
+    a node that itself ended the subscription, or whose own NOTIFY drew that
+    481, keeps the finding;
   - `W-off-stale-reask`, off only, a kill of the primary or a stall past the
     cap then a kill, in a run where a node asked a routing decision again (a
     turn mark says so): the copy's
@@ -1000,8 +1001,8 @@ the re-anchor deadband of each other.
     leg the copy never dialled has it refuse the caller (§4), hold her dialog
     possibly confirmed, since the dead primary may have answered her, and BYE
     it at 64·T1, asking no decision again. The BYE's writer itself refused
-    the INVITE another node had served before it: any other BYE of an early
-    dialog keeps the finding;
+    the INVITE another node had served before it, 64·T1 before the BYE or
+    more: any other BYE of an early dialog keeps the finding;
   - `W-stale-after-final`, a kill of the primary, a stall past the cap then
     a kill, and a split, healed or not, in the Degraded tier: a copy's
     provisional or non-2xx after the final the other owner sent the caller,

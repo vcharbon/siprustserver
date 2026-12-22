@@ -29,6 +29,7 @@ call = { path = "../call" }
 sip-message = { path = "../sip-message", features = ["sniff"] }
 sip-net = { path = "../sip-net" }
 sip-net-testkit = { path = "../sip-net-testkit" }
+rfc-rules = { path = "../rfc-rules" }
 sip-txn = { path = "../sip-txn" }
 sip-clock = { path = "../sip-clock", features = ["testkit"] }
 scenario-harness = { path = "../scenario-harness" }

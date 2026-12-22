@@ -50,7 +50,8 @@ use super::sides::Sides;
 
 /// The finals to one of its NOTIFYs on which RFC 6665 §4.2.2 has the notifier
 /// remove the subscription.
-const ENDING_FINALS: [u16; 13] = [404, 405, 410, 416, 480, 481, 482, 483, 484, 485, 489, 501, 604];
+pub const ENDING_FINALS: [u16; 13] =
+    [404, 405, 410, 416, 480, 481, 482, 483, 484, 485, 489, 501, 604];
 
 /// The option tags of a REFER that asks for no implicit subscription (RFC
 /// 7614 §4.3, §5.3).
