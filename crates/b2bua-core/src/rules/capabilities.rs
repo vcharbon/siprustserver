@@ -40,7 +40,16 @@
 //! any other message is left out where the call's features are folded
 //! ([`can_advertise`], [`crate::rules::kinds_held`]), and so is a declared set
 //! naming a method the stack refuses or an option tag it withholds
-//! ([`unserved_in`]).
+//! ([`unserved_in`]). A media leg is no exception: its INVITE states the
+//! declared `Allow` and `Supported` (less `100rel` and `timer`), its requests
+//! of other methods state none. That INVITE states no `Accept`, neither the
+//! originator's nor a declared one, unless a header update states it
+//! (`create_leg.rs`).
+//!
+//! Where a face's declared `Supported` lacks `timer`, a relayed re-INVITE or
+//! UPDATE whose sender offers `timer` leaves with no `Session-Expires`
+//! (`relay_request.rs`, RFC 4028 §7.1). The stack runs no session timer of its
+//! own, so it adds no `timer` to a declared list.
 //!
 //! The halves resolve independently — an undeclared `Allow` is relayed while
 //! a declared `Supported` narrows the option tags, a kind's `Supported` stands

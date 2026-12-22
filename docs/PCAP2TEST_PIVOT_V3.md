@@ -230,7 +230,10 @@ dialog whose answering ACK states none is an error.
 **`in_dialog` and `early` are orthogonal.** `in_dialog` means CONFIRMED, so every early-dialog
 message (a reliable provisional, its PRACK, an UPDATE before the final) takes no marker, and
 `early` alone says which fork it rides. They co-occur on a further dialog of the leg: a later
-fork's own 2xx and the ACK for it.
+fork's own 2xx and the ACK for it. The ACK that confirms the first fork to answer names no fork.
+Its `expect` takes any ACK on a dialog the leg holds (§6.7f), so it tolerates a system that ACKs
+under the tag of a fork that rang and was not answered. The run's RFC audit (§11.1) still reads
+the answered fork's 2xx as un-ACKed.
 
 **An `early` id names one fork.** A response `send` answers under it, minting the fork's To-tag;
 an `expect` gates on it, so only the named fork's tag satisfies the step. A final to the INVITE
