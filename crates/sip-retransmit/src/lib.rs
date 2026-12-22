@@ -262,7 +262,7 @@ impl Schedule {
             Pacing::Rfc(class) => Some(class.interval(n)),
             #[cfg(feature = "authored")]
             Pacing::Exact(gaps) => {
-                n.checked_sub(1).and_then(|k| gaps.get(k as usize)).or_else(|| gaps.last()).copied()
+                gaps.get(n.saturating_sub(1) as usize).or_else(|| gaps.last()).copied()
             }
             #[cfg(feature = "authored")]
             Pacing::Once => None,

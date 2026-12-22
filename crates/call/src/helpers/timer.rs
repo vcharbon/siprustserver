@@ -43,7 +43,7 @@ pub fn cap_keepalive_fire_at(fire_at: i64, now_ms: i64, keepalive_interval_ms: i
 /// Arm `key` to fire at `fire_at` under the call's next generation,
 /// replacing the entry the key held and dropping its snooze count; the entry
 /// to schedule. The generation wraps past `u64::MAX` to `0`: a fire is matched
-/// on equality, so each arming still differs from the one before it.
+/// on equality, so each arming of one copy still differs from the one before it.
 pub fn arm_timer(call: &mut Call, key: TimerKey, fire_at: i64) -> TimerEntry {
     call.timer_generation = call.timer_generation.wrapping_add(1);
     let entry = TimerEntry { key, generation: call.timer_generation, fire_at };

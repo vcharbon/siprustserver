@@ -1,7 +1,7 @@
-//! A call's counters at the top of their type on a turn: a dialog's own
-//! CSeq at `i64::MAX` goes out at `u32::MAX`, the wire's clamp of the
-//! dialog's number, and stays there; a message count at `i64::MAX` stays
-//! there and trips the per-call message cap.
+//! A call's counters at the top of their type on a turn: none overflows. A
+//! dialog's own CSeq at `i64::MAX`, which no compliant dialog reaches (RFC
+//! 3261 §8.1.1.5), stays there and a relay writes it clamped; a message count
+//! at `i64::MAX` stays there and trips the per-call message cap.
 
 use b2bua_core::turn_driver::{Driver, Step};
 use sip_message::Method;
@@ -14,7 +14,7 @@ fn bob_dialog(call: &call::Call) -> &Dialog {
 }
 
 #[test]
-fn a_dialog_cseq_at_its_top_is_relayed_at_the_wire_clamp() {
+fn a_relay_on_a_dialog_cseq_at_its_top_does_not_overflow() {
     let driver = Driver::new();
     let mut session = crate::calls::bridged(&driver);
     let mut record = session.call().clone();

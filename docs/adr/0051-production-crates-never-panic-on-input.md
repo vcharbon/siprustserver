@@ -50,10 +50,10 @@ fails, whatever crate unified it in.
   reason and the checked alternative. The same list holds the parser's reading-role entries
   (ADR-0053 §6), counted beside the panic set.
 - `arithmetic_side_effects` crate-wide in every pure crate but `sip-message`, which denies it
-  per module: where protocol numbers are computed (sequence numbers, versions, lengths,
-  durations) and in the parser's cursor. Elsewhere its offset arithmetic moves into cursor
-  methods and checked access (`get`, `split_at_checked`, `strip_prefix`). Deadline arithmetic
-  saturates in place. Division by an input value is checked by hand. Detail: [appendix §2](appendix/0051-production-crates-never-panic-on-input.md#2-the-panic-set).
+  per module: on computed protocol numbers and in the parser's cursor. Its other offsets move
+  into cursor methods and checked access (`get`, `split_at_checked`, `strip_prefix`). In every
+  tier a number or `Duration` deadline saturates in place, an `Instant` one through the clock
+  crate's helpers. Division by an input value is checked by hand. Detail: [appendix §2](appendix/0051-production-crates-never-panic-on-input.md#2-the-panic-set).
 - `#[expect(clippy::…, reason = "…")]` only where an access is provably safe (a constant table),
   on the statement or item of that one site.
 

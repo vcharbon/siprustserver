@@ -317,9 +317,10 @@ impl Dialog {
         self.subscriptions.iter().filter_map(|s| s.notify.map(|n| n.cap_at_ms())).max()
     }
 
-    /// The CSeq this side's next request in the dialog carries, relayed or
-    /// its own (§12.2.1.1): one past [`Self::our_cseq`], saturating at
-    /// `i64::MAX`. The header written from it holds it to a `u32`.
+    /// The number this side's next request in the dialog takes (§12.2.1.1):
+    /// one past [`Self::our_cseq`], saturating at `i64::MAX`. A relayed
+    /// request carries it held to a `u32`; one whose generator numbers it is
+    /// not built above that. A compliant dialog stays far below (§8.1.1.5).
     pub fn next_cseq(&self) -> i64 {
         self.our_cseq.saturating_add(1)
     }
