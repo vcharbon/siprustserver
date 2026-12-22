@@ -45,6 +45,8 @@ pub struct Ring {
     names: Vec<HeaderName>,
     /// The names an INVITE final response's entry captures.
     final_names: Vec<HeaderName>,
+    /// The names whose lines an entry keeps ahead of the others'.
+    served_first: Vec<HeaderName>,
     limits: CaptureLimits,
 }
 
@@ -63,6 +65,7 @@ impl Ring {
             final_names: resolve(
                 cdr.final_response_headers.as_deref().unwrap_or(&cdr.captured_headers),
             ),
+            served_first: resolve(&cdr.served_first_headers),
             limits: cdr.capture_limits,
         })
     }
@@ -234,7 +237,7 @@ impl Ring {
     /// What an entry keeps of its message's header lines `headers`: those
     /// named in `names`, within the configured bounds.
     fn kept(&self, headers: &[SipHeader], names: &[HeaderName]) -> Vec<EntryHeader> {
-        captured_headers(headers, names, self.limits)
+        captured_headers(headers, names, &self.served_first, self.limits)
             .into_iter()
             .map(|h| EntryHeader { name: h.name, value: h.value, truncated: h.truncated })
             .collect()

@@ -69,6 +69,7 @@ impl Default for CaptureLimits {
 pub fn captured_headers(
     headers: &[SipHeader],
     names: &[HeaderName],
+    _served_first: &[HeaderName],
     limits: CaptureLimits,
 ) -> Vec<CapturedHeader> {
     let mut out: Vec<CapturedHeader> = Vec::new();

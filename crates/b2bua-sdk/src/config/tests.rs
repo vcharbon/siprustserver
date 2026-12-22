@@ -48,6 +48,7 @@ fn a_capture_bound_no_entry_can_keep_its_names_in_is_refused() {
             captured_headers: vec!["Allow".into()],
             final_response_headers: Some(vec!["Allow".into(), "Privacy".into()]),
             capture_limits: CaptureLimits { value_bytes, entry_bytes },
+            ..Default::default()
         };
         B2buaConfig { cdr, ..Default::default() }.validate()
     };

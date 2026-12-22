@@ -324,6 +324,7 @@ pub(crate) fn cdr_ring_from_lookup(
         },
         captured_headers: stated_list(lookup("B2BUA_CDR_CAPTURED_HEADERS")).unwrap_or_default(),
         final_response_headers: stated_list(lookup("B2BUA_CDR_FINAL_RESPONSE_HEADERS")),
+        served_first_headers: Vec::new(),
     })
 }
 

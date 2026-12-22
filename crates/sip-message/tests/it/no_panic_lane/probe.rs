@@ -415,7 +415,7 @@ fn helpers(msg: &SipMessage, d: &mut Digest) {
     }
     let wanted = [HeaderName::Via, HeaderName::Contact, HeaderName::from("X-Trace-Sample")];
     let unbounded = CaptureLimits { value_bytes: usize::MAX, entry_bytes: usize::MAX };
-    let captured: Vec<(String, String)> = captured_headers(msg.headers(), &wanted, unbounded)
+    let captured: Vec<(String, String)> = captured_headers(msg.headers(), &wanted, &[], unbounded)
         .into_iter()
         .map(|line| (line.name, line.value))
         .collect();

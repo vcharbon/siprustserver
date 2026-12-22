@@ -19,6 +19,10 @@ pub struct CdrConfig {
     /// way; `None` = `captured_headers`. Overridable via
     /// `B2BUA_CDR_FINAL_RESPONSE_HEADERS` (comma-separated).
     pub final_response_headers: Option<Vec<String>>,
+    /// The captured names an entry serves first when its bytes run short
+    /// ([`sip_message::capture::captured_headers`]), in either list; one in
+    /// neither does nothing. Empty by default, stated in code only.
+    pub served_first_headers: Vec<String>,
     /// The most bytes of header text one ring entry keeps, a value and all of
     /// them together; what is cut is marked. Overridable via
     /// `B2BUA_CDR_HEADER_VALUE_BYTES` and `B2BUA_CDR_HEADER_ENTRY_BYTES`.
