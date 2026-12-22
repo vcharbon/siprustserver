@@ -66,7 +66,7 @@ The probe sits ONLY on live-serving lookup sites. The HA replication/reclaim
 paths — reclaim discharge, the `(p,b)` reconciliation, `hydrate_from_replica`'s
 replica read, the terminate writer — change **no** behavior: they already ride
 the fallible `CallStore` seam and keep their existing error handling (ADR-0014:
-reclaim discharge never touches the SIP wire; ADR-0022 X5).
+reclaim discharge mints no final; ADR-0022 X5).
 
 ## Decision X4 — harness injection
 

@@ -31,7 +31,7 @@ pub struct SetupBudget {
 
 impl SetupBudget {
     /// The budget of a turn that is no setup: nothing to bound, nothing to read.
-    /// No consult runs under it: a copy of an INVITE is answered 482 unasked.
+    /// No consult runs under it: a copy of an INVITE asks no decision.
     pub const NONE: Self = Self { received: None, due: None, start_by: None };
 
     /// The budget running from `received`, `length` long, with no start bound.

@@ -94,15 +94,15 @@ headroom (ADR-0037 item 10). No call exists there for X1 or X2 to reach. A refus
 gets the bare X3 503 with a To-tag, through its server transaction,
 counted as a cap-shed new call. Detail: [appendix X6](appendix/0022-initial-invite-final-response-guarantee.md#decision-x6-the-per-call-cap-shed-a-new-invite-at-capacity-gets-a-503-not-a-silent-drop).
 
-## Decision X5: HA interaction: reclaim-discharge composes no message
+## Decision X5: HA interaction: reclaim-discharge mints no final
 
 The node that holds the live transaction answers. The node that merely holds terminal state
-composes nothing. The live-serving funnels (initial-INVITE, the rule chain, limiter-refresh,
+mints no final. The live-serving funnels (initial-INVITE, the rule chain, limiter-refresh,
 the reaper's `discharge_as_own`) pass `UnansweredCaller::Answer`.
 The off-wire endings (`Leave`) settle CDR and limiter obligations and propagate the delete,
 sending at most what the worker composed and may not have sent (ADR-0055 §3). A node that
 dies mid-setup leaves a live body, and whoever materialises it rebuilds the caller's server
-transaction and answers it 503 (ADR-0047 D4). Detail: [appendix X5](appendix/0022-initial-invite-final-response-guarantee.md#decision-x5-ha-interaction-reclaim-discharge-composes-no-message).
+transaction and answers it 503 (ADR-0047 D4). Detail: [appendix X5](appendix/0022-initial-invite-final-response-guarantee.md#decision-x5-ha-interaction-reclaim-discharge-mints-no-final).
 
 ## Consequences
 

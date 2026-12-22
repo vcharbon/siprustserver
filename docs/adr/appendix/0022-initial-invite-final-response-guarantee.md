@@ -189,7 +189,7 @@ is ever left silent, at any scale. Coverage:
 (cap = 1, one live call, next new INVITE → 503, no call born) and
 `new_invite_at_queue_cap.rs` (the 503's shape and counting).
 
-## Decision X5: HA interaction: reclaim-discharge composes no message
+## Decision X5: HA interaction: reclaim-discharge mints no final
 
 This is the critical HA design point. The X2 synthesis must fire for calls the
 **local node is actively serving** (its INVITE server txn is live and the caller
@@ -200,18 +200,18 @@ is waiting on *us*), and must **not** fire when a node discharges an
   the rule chain, limiter-refresh, and the reaper's `discharge_as_own` — here an
   unanswered a-leg means a caller is genuinely parked on our server txn. Answer.
 
-- **HA discharge paths (`UnansweredCaller::Leave`).**
-  `discharge_materialized_terminal` (reverse-flush reconcile, reboot
-  bulk/on-demand reclaim of a `Terminated` body) and `discharge_folded_terminal`
-  (a backup's deferred terminal folded into our live map). These bodies were
-  already carried to terminal by **whichever node served them** — that node
-  either already put the final on the wire, or its INVITE server transaction died
-  with it (a crash ≥ `reboot_budget` ago). A takeover/reclaiming node has **no
-  live server transaction for that a-leg**, and under ADR-0014 reactive-only
-  takeover, reclaim-discharge is **causal, never time-based, and composes nothing for
-  the SIP wire** — it settles obligations (CDR, limiter) and propagates the delete;
-  only what the worker composed and may not have sent leaves, ahead of it
-  (ADR-0055 §3). Synthesizing a 503 here would put a spurious final onto a wire
+- **HA discharge paths (`UnansweredCaller::Leave`).** `ended_body::pay` (an
+  ended body met with no live copy here: a departure, a reclaim, a reverse
+  flush, an expired deferred terminal) and `discharge_met_ending` (the other
+  owner's ended body, met by our live copy). Both discharge through
+  `off_wire::end` with `Caller::Leave`. These bodies were already carried to
+  terminal by **whichever node served them** — that node either already put the
+  final on the wire, or its INVITE server transaction died with it (a crash ≥
+  `reboot_budget` ago). A takeover/reclaiming node has **no live server
+  transaction for that a-leg**, and under ADR-0014 reactive-only takeover,
+  reclaim-discharge is **causal, never time-based, and mints no final** — it
+  settles obligations (CDR, limiter) and propagates the delete; only what the
+  worker composed and may not have sent leaves, ahead of it (ADR-0055 §3). Synthesizing a 503 here would put a spurious final onto a wire
   the reclaiming node does not own, toward a caller who is either long gone or
   already answered — re-introducing exactly the double-serve class ADR-0014
   structurally removed. So the off-wire endings pass `UnansweredCaller::Leave`.
@@ -220,7 +220,7 @@ The boundary is therefore the same one ADR-0020 X3 draws for the reaper (primary
 live-served + rehydrated calls in scope; acting-backup takeover copies out of
 scope) and ADR-0014 draws for reconciliation (`(p,b)`-causal, no clock): **the
 node that holds the live transaction answers; the node that merely holds terminal
-state composes nothing.** The decision deadline (X1) further guarantees the
+state mints no final.** The decision deadline (X1) further guarantees the
 live-serving node *reaches* that terminal state within 5 s instead of parking a
 limiter/txn slot until the 150 s `SetupTimeout` / crash. A node that dies mid-setup
 leaves a live body, not a terminal one: whoever materialises it with no message —

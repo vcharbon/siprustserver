@@ -163,8 +163,8 @@ INVITE answered, or not rebuilt yet, the call parked (ADR-0055 §8), the
 copy reaches the router and is left unanswered, its own transaction
 relinquished: the arming of a parked call rebuilds the one that answers.
 A copy whose parked call is gone by its turn draws the bare 503. An
-INVITE on the identity with another
-CSeq (a retry after a 401/407/422/3xx, §8.1.3.5) is judged as a new call;
+INVITE on the identity with another CSeq (a retry after a
+401/407/422/3xx, §8.1.3.5) is judged as a new call;
 if a call on the identity is still here when its turn runs it is answered
 the bare 500, and behind that call's queued release it
 waits for the release and is born on the call's next queue. A queue

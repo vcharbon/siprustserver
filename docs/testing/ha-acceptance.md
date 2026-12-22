@@ -109,11 +109,12 @@ is the endurance twin). It cannot reproduce a host clock stepping mid-run.
   `sanitize_restored_timers`), never in the timer driver (ADR-0014, "Keepalive
   smoothing under the two-stream model"). Performance only: no correctness
   role, no timing assumption.
-- **A discharge of a body already terminal stays off the caller's wire**
-  ([ADR-0022 X5](../adr/0022-initial-invite-final-response-guarantee.md)): those
-  funnels enforce with `UnansweredCaller::Leave`, and only a live-serving
-  funnel answers an unanswered caller (`Answer`). The node holds no server
-  transaction for her INVITE, and a final from it would serve her twice.
+- **A discharge of a body already terminal mints no final**
+  ([ADR-0022 X5](../adr/0022-initial-invite-final-response-guarantee.md)): it
+  enforces with `UnansweredCaller::Leave` and sends the caller only what the
+  worker composed and may not have sent (ADR-0055 §3). Only a live-serving
+  funnel answers an unanswered caller (`Answer`): a final minted here would
+  serve her twice.
 - **Pristine reboot.** A restarted node, a backup included, comes back with
   zero live calls before reclaim; the failover harness hard-asserts it.
 - **Only the paced sweep evicts expired replica bodies**
