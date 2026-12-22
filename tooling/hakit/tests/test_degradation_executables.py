@@ -359,24 +359,49 @@ def test_broker_alarm_refuses_an_unknown_resource(tmp_path: Path) -> None:
     failed(sb.run("inject"), "alarm 'cpu' is none of memory, disk")
 
 
-# ── cpu_hog: a noisy neighbour on the target's node ──────────────────────
+# ── cpu_hog: a noisy neighbour confined to the target's CPU set ──────────
 
-EVIDENCE = r"(?s)^docker exec n1 sh -c c=\"\$1\".* _ /sys/fs/cgroup/kubepods/pod1 111$"
-POD_LINE = "w-0 n1 /sys/fs/cgroup/kubepods/pod1 111 1000 2000 5000000 3 10 12\n"
+CG = "/sys/fs/cgroup/kubepods/pod1"
+EVIDENCE = rf"(?s)^docker exec n1 sh -c c=\"\$1\".* _ {CG} 111$"
+POD_LINE = f"w-0 n1 {CG} 111 1000 2000 5000000 3 10 12\n"
+# Eight CPUs, each core's two threads n and n+4.
+LAYOUT = "".join(f"{c} {c % 4},{c % 4 + 4}\n" for c in range(8))
+REQUEST = '{"spec": {"containers": [{"resources": {"requests": {"cpu": "3500m"}}}, {"resources": {}}]}}'
+RESTORE = rf"(?s)^docker exec n1 sh -c d=\"\$1\".* _ {CG} $"
 
 
-def test_cpu_hog_starts_its_share_of_the_nodes_cpus_after_reading_the_evidence(tmp_path: Path) -> None:
-    sb = Sandbox(tmp_path, "cpu_hog", share="0.95", nice="5")
-    sb.rules(WORKER, Rule(EVIDENCE, "1000 2000 5000000 3 10 12\n"), Rule(r"^docker exec n1 nproc$", "24\n"),
+def hog_inject(tmp_path: Path, *extra: Rule, **params: str) -> Sandbox:
+    sb = Sandbox(tmp_path, "cpu_hog", **params)
+    sb.rules(*extra, WORKER, Rule(EVIDENCE, "1000 2000 5000000 3 10 12\n"),
+             Rule(r"^kubectl --context kind-lab -n ns get pod w-0 -o json$", REQUEST),
+             Rule(r"(?s)^docker exec n1 sh -c for c in \$\(tr , ", LAYOUT),
+             Rule(rf"^docker exec n1 cat {CG}/cpuset\.cpus$", "\n"),
              Rule(r"(?s)^docker exec -d n1 sh -c "), Rule(LOOP_PROBE),
+             Rule(rf"(?s)^docker exec n1 sh -c set=\"\$1\".* _ 2-3,6-7 {CG}$"),
              *pod_rules("w-0", "n1", "u0"))
+    return sb
+
+
+def test_cpu_hog_confines_the_target_to_whole_cores_of_its_request_and_pins_its_share_there(tmp_path: Path) -> None:
+    sb = hog_inject(tmp_path, share="0.95", nice="5")
     f = facts(sb.run("inject"))
-    assert f["nodes"] == {"n1": {"workers": 23, "cpus": 24}} and f["nice"] == 5
+    assert f["sets"] == {"w-0": {"node": "n1", "cpus": "2-3,6-7", "workers": 4}} and f["pods"] == ["w-0"]
     (start,) = [c.argv for c in sb.calls() if c.argv[:3] == ["docker", "exec", "-d"]]
-    assert start[-4:] == ["_", "23", "5", "130"]
-    assert "timeout \"$max\" sh -c 'while :; do :; done'" in start[-5]
-    assert sb.index("sh -c c=") < sb.index("exec -d")
+    assert start[-6:] == ["_", CG, "2-3,6-7", "4", "5", "130"]
+    assert "taskset -c \"$set\" sh -c 'while :; do :; done'" in start[-7]
+    assert sb.index("sh -c c=") < sb.index("exec -d") < sb.index('sh -c set="$1"')
     assert (sb.event_dir / "pods").read_text() == POD_LINE
+    assert (sb.event_dir / "cpusets").read_text() == f"w-0 n1 {CG} -\n"
+
+
+def test_cpu_hog_takes_the_cpus_it_is_given_over_the_request(tmp_path: Path) -> None:
+    confined = Rule(rf"(?s)^docker exec n1 sh -c set=\"\$1\".* _ 3,7 {CG}$")
+    f = facts(hog_inject(tmp_path, confined, cpus="1", share="1").run("inject"))
+    assert f["sets"] == {"w-0": {"node": "n1", "cpus": "3,7", "workers": 2}}
+
+
+def test_cpu_hog_refuses_a_set_that_leaves_no_cpu_of_the_node_outside(tmp_path: Path) -> None:
+    failed(hog_inject(tmp_path, cpus="7").run("inject"), "would leave none of the node outside the sets")
 
 
 def test_cpu_hog_refuses_a_share_out_of_range(tmp_path: Path) -> None:
@@ -385,13 +410,24 @@ def test_cpu_hog_refuses_a_share_out_of_range(tmp_path: Path) -> None:
     failed(sb.run("inject"), "share 0 is not above 0 and at most 2")
 
 
-def hog_heal(tmp_path: Path, after: str) -> Sandbox:
+def hog_heal(tmp_path: Path, after: str, restored: int = 0) -> Sandbox:
     sb = Sandbox(tmp_path, "cpu_hog")
     sb.state("pods", POD_LINE)
-    sb.state("loops", "n1 /run/hakit-loop-r-1-001-cpu_hog-cpu.pid\n")
+    sb.state("cpusets", f"w-0 n1 {CG} -\n")
+    sb.state("loops", "n1 /run/hakit-loop-r-1-001-cpu_hog-cpu-0.pid\n")
     sb.rules(Rule(EVIDENCE, after), Rule(LOOP_STOP),
-             Rule(LOOP_STATE, "gone\n"))
+             Rule(LOOP_STATE, "gone\n"), Rule(RESTORE, rc=restored))
     return sb
+
+
+def test_cpu_hog_heal_puts_the_prior_cpuset_back_after_the_workers_stopped(tmp_path: Path) -> None:
+    sb = hog_heal(tmp_path, "1900 3000 5900000 3 410 412\n")
+    facts(sb.run("heal"))
+    assert -1 < sb.index("rm -f") < sb.index('sh -c d="$1"')
+
+
+def test_cpu_hog_heal_fails_while_the_cpuset_is_not_back(tmp_path: Path) -> None:
+    failed(hog_heal(tmp_path, "1900 3000 5900000 3 410 412\n", restored=1).run("heal"), "the cpuset of w-0 is not back to ''")
 
 
 def test_cpu_hog_heal_reads_the_evidence_before_the_stop_and_proves_the_starvation(tmp_path: Path) -> None:
@@ -415,6 +451,6 @@ def test_cpu_hog_with_no_stall_fails_its_probe_as_not_proven(tmp_path: Path) -> 
 def test_cpu_hog_heal_run_again_keeps_its_first_reading(tmp_path: Path) -> None:
     sb = hog_heal(tmp_path, "1900 3000 5900000 3 410 412\n")
     facts(sb.run("heal"))
-    sb.rules(Rule(LOOP_STOP), Rule(LOOP_STATE, "gone\n"))
+    sb.rules(Rule(LOOP_STOP), Rule(LOOP_STATE, "gone\n"), Rule(RESTORE))
     assert as_obj(as_obj(facts(sb.run("heal"))["pods"])["w-0"])["cpu_stall_ms"] == 900
     assert sb.index("sh -c c=") == -1

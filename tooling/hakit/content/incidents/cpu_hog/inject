@@ -1,52 +1,57 @@
 #!/usr/bin/env bash
-# Start the busy workers on the node of each target pod: one node loop
-# (node-loop.sh) per node, outside every pod's cgroup, its workers each under
-# their own `timeout` so none outlives the event even when the loop is killed.
-# The target's evidence is read first (cpu-evidence.sh) and kept in `pods`
-# for heal. Facts: the workers per node, the node's CPUs, the applied instant.
+# Confine each target pod to a CPU set of its own (cpu-sets.sh) and start its
+# busy workers on that set: one node loop (node-loop.sh) per target, outside
+# every pod's cgroup, each worker pinned to the set under its own `timeout` so
+# none outlives the event even when the loop is killed. The loop sets the
+# pod's cgroup cpuset itself and puts the prior one back when it stops, its
+# `timeout` included. The target's evidence is read first (cpu-evidence.sh)
+# and kept in `pods` for heal, the prior cpuset in `cpusets`. The pod's
+# cgroup and every container's are proven confined before inject returns.
+# Facts: per pod its node, CPU set and workers (`sets`); the targets; the
+# applied instant.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=node-loop.sh
 source "$HAKIT_LIB/node-loop.sh"
 # shellcheck source=cpu-evidence.sh
 source "$HAKIT_LIB/cpu-evidence.sh"
-share="$HAKIT_PARAM_SHARE" workers="$HAKIT_PARAM_WORKERS" nice="$HAKIT_PARAM_NICE"
+# shellcheck source=cpu-sets.sh
+source "$HAKIT_LIB/cpu-sets.sh"
+share="$HAKIT_PARAM_SHARE" workers="$HAKIT_PARAM_WORKERS" nice="$HAKIT_PARAM_NICE" cpus="$HAKIT_PARAM_CPUS"
 awk -v s="$share" 'BEGIN { exit !(s > 0 && s <= 2) }' || hk_die "share $share is not above 0 and at most 2"
 [ "$workers" -ge 0 ] || hk_die "workers $workers is below 0"
 [ "$nice" -ge 0 ] && [ "$nice" -le 19 ] || hk_die "nice $nice is not within 0..19"
+[ "$cpus" -ge 0 ] || hk_die "cpus $cpus is below 0"
 max=$((HAKIT_DURATION_S + 120))
-# The node's busy workers: each a `while :` under its own timeout, all killed
-# when the loop is stopped.
-read -r -d '' HOG <<'SH' || true
-n="$1"; nice="$2"; max="$3"; pids=""
-trap 'kill $pids 2>/dev/null; exit 0' TERM INT
-i=0
-while [ "$i" -lt "$n" ]; do
-  nice -n "$nice" timeout "$max" sh -c 'while :; do :; done' &
-  pids="$pids $!"
-  i=$((i + 1))
-done
-wait
-SH
 hk_pick_targets
 : > "$HAKIT_EVENT_DIR/pods"
-nodes=""
+: > "$HAKIT_EVENT_DIR/cpusets"
+taken="" sets="{}" i=0
 while read -r pod _ _; do
   [ -n "$pod" ] || continue
   sb="$(pf_pod_sandbox "$pod")" || hk_die "no sandbox for $pod"
   cg="$(pf_pod_cgroup "$pod")" || hk_die "no cgroup for $pod"
   node="${sb% *}" pid="${sb#* }" dir="${cg#* }"
+  k="$cpus"
+  [ "$k" -gt 0 ] || k="$(cs_request "$pod")" || hk_die "set cpus: the CPU request of $pod cannot give a set"
+  set="$(cs_layout "$node" | cs_pick "$k" "$taken")" || hk_die "no CPU set of $k for $pod on $node"
+  prior="$(docker exec "$node" cat "$dir/cpuset.cpus")" || hk_die "the cpuset of $pod cannot be read on $node"
   before="$(ce_read "$node" "$dir" "$pid")" || hk_die "the evidence of $pod cannot be read on $node"
   echo "$pod $node $dir $pid $before" >> "$HAKIT_EVENT_DIR/pods"
-  case " $nodes " in *" $node "*) ;; *) nodes="$nodes $node" ;; esac
-done <<<"$(hk_targets)"
-facts="{}"
-for node in $nodes; do
-  cpus="$(docker exec "$node" nproc)" || hk_die "the CPUs of $node cannot be read"
+  echo "$pod $node $dir ${prior:--}" >> "$HAKIT_EVENT_DIR/cpusets"
+  size="$(cs_expand "$set" | wc -l)"
   n="$workers"
-  [ "$n" -gt 0 ] || n="$(awk -v s="$share" -v c="$cpus" 'BEGIN { n = s * c; print (n == int(n)) ? n : int(n) + 1 }')"
-  hk_loop_start "$node" cpu "$max" "$HOG" "$n" "$nice" "$max" || hk_die "the workers did not start on $node"
-  facts="$(jq -c --arg n "$node" --argjson w "$n" --argjson c "$cpus" '. + {($n): {workers: $w, cpus: $c}}' <<<"$facts")"
-done
-jq -cn --argjson f "$facts" --argjson p "$(hk_target_pods_json)" --argjson nice "$nice" --argjson at "$(hk_now_ms)" \
-  '{nodes: $f, pods: $p, nice: $nice, applied_at_ms: $at}'
+  [ "$n" -gt 0 ] || n="$(awk -v s="$share" -v c="$size" 'BEGIN { n = s * c; print (n == int(n)) ? n : int(n) + 1 }')"
+  hk_loop_start "$node" "cpu-$i" "$max" "$CS_HOG" "$dir" "$set" "$n" "$nice" "$max" || hk_die "the workers did not start on $node"
+  confined=0
+  for _ in $(seq 1 50); do
+    if docker exec "$node" sh -c "$CS_CONFINED" _ "$set" "$dir" 2>/dev/null; then confined=1; break; fi
+    sleep 0.1
+  done
+  [ "$confined" = 1 ] || hk_die "$pod is not confined to CPUs $set on $node"
+  taken="$taken $(cs_expand "$set" | tr '\n' ' ')"
+  sets="$(jq -c --arg p "$pod" --arg n "$node" --arg s "$set" --argjson w "$n" '. + {($p): {node: $n, cpus: $s, workers: $w}}' <<<"$sets")"
+  i=$((i + 1))
+done <<<"$(hk_targets)"
+jq -cn --argjson s "$sets" --argjson p "$(hk_target_pods_json)" --argjson nice "$nice" --argjson at "$(hk_now_ms)" \
+  '{sets: $s, pods: $p, nice: $nice, applied_at_ms: $at}'

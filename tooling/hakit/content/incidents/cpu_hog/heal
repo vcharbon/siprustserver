@@ -3,7 +3,9 @@
 # again keeps the first reading), stop the workers and prove them gone, then
 # judge the starvation: proven when a target's CPU pressure stall over the
 # window reached proof_stall_ms. The verdict is kept in `proof` for the
-# probe. Facts: per pod the change in its evidence, the verdict. Idempotent.
+# probe. Each target's cgroup is proven back on its prior cpuset (a pod gone
+# since has none to restore). Facts: per pod the change in its evidence, the
+# verdict. Idempotent.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=node-loop.sh
@@ -22,6 +24,15 @@ fi
 hk_loops_stop 10 || hk_die "the workers could not be stopped"
 left="$(hk_loops_running)" || hk_die "a node cannot be read to prove the workers gone"
 [ "$left" = 0 ] || hk_die "$left node loop(s) still run after their stop"
+# shellcheck disable=SC2016  # expanded by the node's shell
+RESTORE='d="$1"; p="$2"; [ -d "$d" ] || exit 0
+  [ "$(cat "$d/cpuset.cpus")" = "$p" ] || echo "$p" > "$d/cpuset.cpus"
+  [ "$(cat "$d/cpuset.cpus")" = "$p" ]'
+while read -r pod node dir prior; do
+  [ -n "$pod" ] || continue
+  [ "$prior" != - ] || prior=""
+  docker exec "$node" sh -c "$RESTORE" _ "$dir" "$prior" || hk_die "the cpuset of $pod is not back to '$prior' on $node"
+done < <(hk_state cpusets)
 facts="{}"
 while read -r pod _ _ _ b1 b2 b3 b4 b5 b6; do
   [ -n "$pod" ] || continue
