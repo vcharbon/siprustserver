@@ -14,11 +14,18 @@
 //! either party. An author who offers `100rel` keeps it and answers in a PRACK
 //! of its own, and an INVITE that makes an offer carries what the decision
 //! states.
+//!
+//! An author whose own INVITE made an offer PRACKs with no answer: where the
+//! route drops that offer, the INVITE dialled states no `100rel` she only
+//! supports, and the ACK answers the callee's offer from her description. A
+//! `100rel` she requires is kept.
 
 use std::sync::Arc;
 
 use b2bua::decision::test_adapter::route_to;
-use b2bua::decision::{CallTreatment, NewCallResponse, RouteDecision, ScriptedDecisionEngine};
+use b2bua::decision::{
+    BodyUpdate, CallTreatment, NewCallResponse, RouteDecision, ScriptedDecisionEngine,
+};
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use call::features::{AdvertiseCapabilitiesFeature, AdvertisedCapabilities};
 use call::header_update::HeaderUpdate;
@@ -80,10 +87,18 @@ impl Stated {
 
 /// alice, bob and a stack routing every call to bob with `100rel` as `stated`.
 async fn scene(name: &str, stated: Stated) -> B2buaScene {
+    scene_routing(name, move |bob_port| stated.route(bob_port)).await
+}
+
+/// alice, bob and a stack routing every call by `route`, given bob's port.
+async fn scene_routing(
+    name: &str,
+    route: impl Fn(u16) -> RouteDecision + Copy + Send + Sync + 'static,
+) -> B2buaScene {
     B2buaScene::on_harness(Harness::with_transit_delay(name, 1), move |bob_port| {
         B2buaSut::builder(Arc::new(
             ScriptedDecisionEngine::builder()
-                .fallback(move |_req| NewCallResponse::Route(stated.route(bob_port)))
+                .fallback(move |_req| NewCallResponse::Route(route(bob_port)))
                 .build(),
         ))
     })
@@ -187,6 +202,69 @@ async fn an_offerless_invite_rerouted_on_failure_states_no_100rel_the_face_decla
     s.bob.receive("ACK").await;
     let mut dialog = offered_in_the_2xx(&mut call, &carol).await;
     end_with(s, &mut dialog, &carol).await;
+}
+
+/// alice's INVITE makes an offer and names `100rel` in each of `headers`; the
+/// route to bob drops her body. Returns the scene, her call and bob's INVITE,
+/// which makes no offer.
+async fn a_dropped_offer(name: &str, headers: &[&str]) -> (B2buaScene, ClientInvite, ServerTxn) {
+    let s = scene_routing(name, |bob_port| {
+        let mut route = Stated::Nowhere.route(bob_port);
+        route.update_body = BodyUpdate::Drop;
+        route
+    })
+    .await;
+    let mut invite = s.alice.invite(&s.bob).with_sdp(ALICE_V1);
+    for header in headers {
+        invite = invite.with_header(header, "100rel");
+    }
+    let call = invite.through(s.b2bua.addr).send().await;
+    let uas = s.bob.receive("INVITE").await;
+    assert!(uas.request().body().is_empty(), "the route drops alice's offer");
+    (s, call, uas)
+}
+
+/// bob offers in his 200 to the INVITE alice's offer was dropped from: her ACK
+/// is bare, and his answers his offer with the stream she receives on.
+async fn answered_from_her_description(s: B2buaScene, mut call: ClientInvite, mut uas: ServerTxn) {
+    uas.respond(200, "OK").with_sdp(BOB_V1).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    let ack = body_of(&s.bob.receive("ACK").await);
+    assert!(ack.contains("m=audio 10000 "), "the ACK answers bob with alice's stream: {ack:?}");
+    end(s, &mut dialog).await;
+}
+
+/// The route drops the offer of alice, who names `100rel` in `headers`: bob's
+/// INVITE solicits nothing reliable, and he sends an ordinary 183.
+async fn a_dropped_offer_solicits_nothing_reliable(name: &str, headers: &[&str]) {
+    let (s, mut call, mut uas) = a_dropped_offer(name, headers).await;
+    assert!(!offers_100rel(&uas), "bob is asked for a reliable offer alice's PRACK cannot answer");
+    assert_solicits_nothing_reliable(&uas);
+    uas.respond(183, "Session Progress").await;
+    call.expect(183).await;
+    answered_from_her_description(s, call, uas).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_offer_is_answered_from_her_description() {
+    a_dropped_offer_solicits_nothing_reliable("dropped-offer-100rel-nowhere", &[]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_offer_states_no_100rel_its_originator_supports() {
+    let headers = ["Supported"];
+    a_dropped_offer_solicits_nothing_reliable("dropped-offer-100rel-supported", &headers).await;
+}
+
+/// alice requires the `100rel` she supports: she draws no 420, and bob's
+/// INVITE states it though her offer is dropped.
+#[tokio::test(start_paused = true)]
+async fn a_dropped_offer_keeps_the_100rel_its_originator_requires() {
+    let headers = ["Supported", "Require"];
+    let (s, call, uas) = a_dropped_offer("dropped-offer-100rel-required", &headers).await;
+    assert!(offers_100rel(&uas), "the 100rel alice requires reaches bob");
+    answered_from_her_description(s, call, uas).await;
 }
 
 /// alice's call to bob, her INVITE making the offer, answered with no
