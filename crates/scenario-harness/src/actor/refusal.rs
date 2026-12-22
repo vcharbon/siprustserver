@@ -60,6 +60,7 @@ pub(super) fn reason(code: u16) -> &'static str {
         302 => "Moved Temporarily",
         401 => "Unauthorized",
         404 => "Not Found",
+        405 => "Method Not Allowed",
         407 => "Proxy Authentication Required",
         413 => "Request Entity Too Large",
         415 => "Unsupported Media Type",

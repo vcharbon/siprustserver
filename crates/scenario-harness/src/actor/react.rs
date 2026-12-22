@@ -494,6 +494,12 @@ pub(super) async fn react_in_dialog_request(
         }
         // Boxed: its state stays off the reactor future's own.
         "PRACK" => Box::pin(super::prack_rx::react_prack(st, uas)).await?,
+        // An actor takes no transfer it has no script for: a 2xx would owe the
+        // NOTIFYs of the subscription it forms (RFC 3515 §2.4.4).
+        "REFER" => {
+            super::refusal::refusal(&mut uas, 405, &[], None).try_send().await?;
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+        }
         // Any other in-dialog method: a plain 200 (dialog-neutral).
         _ => {
             uas.respond(200, "OK").try_send().await?;
