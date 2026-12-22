@@ -22,12 +22,14 @@
 //! stack states on its own behalf is an extension it exercises itself: an
 //! INVITE it originates under the `fake-prack` strategy offers `100rel`,
 //! because the stack — not the originator — acknowledges the reliable
-//! provisionals that offer solicits ([`offered_option_tags`]); and the one
-//! narrowing it makes on its own behalf is the twin of that offer: a strategy
-//! that acknowledges none withholds `100rel` from every leg it originates
-//! ([`withheld_by_strategy_in`]). The node's own set
-//! (`B2buaConfig::node_capabilities`) is stated on every 200 it answers to an
-//! OPTIONS, since that 200 describes this UA (RFC 3261 §11.2); on a relayed
+//! provisionals that offer solicits ([`offered_option_tags`]). It withholds
+//! `100rel`, whoever stated it, where a reliable provisional would find no
+//! party to acknowledge it: from every leg it originates under a strategy that
+//! acknowledges none ([`withheld_by_strategy_in`]), and from an INVITE that
+//! makes no offer, dialled or relayed in dialog toward either face, whose
+//! author offered no `100rel` ([`solicits_no_reliable_provisional`]). The
+//! node's own set (`B2buaConfig::node_capabilities`) is stated on every 200 it
+//! answers to an OPTIONS, since that 200 describes this UA (RFC 3261 §11.2); on a relayed
 //! one where `B2buaConfig::relayed_options_advertisement` names it, else that
 //! 200 carries the answerer's lines as they came; and on nothing else it
 //! relays. A
@@ -318,28 +320,44 @@ pub fn withheld_by_strategy_in(
     }
 }
 
-/// Every option tag withheld from an INVITE `call` originates toward a leg of
-/// `kind`: the call-scoped declaration (`features.withhold_option_tags`), the
-/// armed strategy's own ([`withheld_by_strategy_in`]) and, toward a media leg,
-/// `100rel` — a media leg's provisionals are shown to no one, so none is
-/// invited reliably (RFC 3262 §3) — and `100rel` toward any leg an INVITE
-/// offering nothing dials once the originator holds this stack's final: an
-/// offer a reliable provisional made would be owed its answer in the PRACK
-/// (RFC 3262 §5), which the answered originator has no transaction to give,
-/// so the offer comes in the 2xx (§3), answered in its ACK. That covers a
-/// release reroute's replacement leg and a transfer target's first INVITE
-/// alike. One set: what `build_b_leg` narrows the assembled
+/// Whether an INVITE sent on behalf of the party that sent `authored`, making
+/// an offer where `offers_sdp`, solicits no reliable provisional: it makes no
+/// offer and `authored` offers no `100rel`. A peer's offer in a reliable
+/// provisional is answered in the PRACK (RFC 3262 §5), and a party that offered
+/// no `100rel` is shown none to PRACK (§3): the peer offers in its 2xx, whose
+/// ACK carries that party's answer (RFC 3261 §13.2.1).
+pub fn solicits_no_reliable_provisional(authored: &SipRequest, offers_sdp: bool) -> bool {
+    !offers_sdp && !crate::rules::relay::offers_100rel(authored)
+}
+
+/// Every option tag withheld from the INVITE `call` originates toward a leg of
+/// `kind` on behalf of the originator, whose own is `originator_invite`: the
+/// call-scoped declaration (`features.withhold_option_tags`), the armed
+/// strategy's own ([`withheld_by_strategy_in`]), toward a media leg `100rel` —
+/// a media leg's provisionals are shown to no one, so none is invited reliably
+/// (RFC 3262 §3) — and toward any leg `100rel` where the INVITE makes no offer
+/// (`offers_sdp` false) and the originator has no PRACK to answer one in: she
+/// offered no `100rel` ([`solicits_no_reliable_provisional`]), or she holds
+/// this stack's final (a release reroute's replacement leg, a transfer
+/// target's first INVITE). One set: what `build_b_leg` narrows the assembled
 /// `Supported`/`Require` lines by.
-pub fn withheld_option_tags(call: &Call, kind: Option<LegKind>, offers_sdp: bool) -> Vec<String> {
+pub fn withheld_option_tags(
+    call: &Call,
+    kind: Option<LegKind>,
+    originator_invite: &SipRequest,
+    offers_sdp: bool,
+) -> Vec<String> {
     let mut withheld = withheld_option_tags_in(call.features.as_deref(), kind, offers_sdp);
     let answered = call.a_leg.invite_final_sent().is_some();
-    if !offers_sdp && answered && !withheld.iter().any(|t| t.eq_ignore_ascii_case("100rel")) {
+    let unanswerable = (!offers_sdp && answered)
+        || solicits_no_reliable_provisional(originator_invite, offers_sdp);
+    if unanswerable && !withheld.iter().any(|t| t.eq_ignore_ascii_case("100rel")) {
         withheld.push("100rel".to_string());
     }
     withheld
 }
 
-/// [`withheld_option_tags`] for the call-scoped `features`.
+/// The part of [`withheld_option_tags`] the call-scoped `features` decide.
 pub fn withheld_option_tags_in(
     features: Option<&FeatureActivations>,
     kind: Option<LegKind>,

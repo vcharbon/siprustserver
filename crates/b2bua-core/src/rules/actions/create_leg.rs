@@ -120,7 +120,7 @@ impl ActionExecutor<'_> {
             header_updates,
             &advertised,
             crate::rules::charging::minting_arm(call, &leg_id, kind),
-            &capabilities::withheld_option_tags(call, kind, offers_sdp),
+            &capabilities::withheld_option_tags(call, kind, &a_invite, offers_sdp),
             &capabilities::offered_option_tags(call, kind),
             kind,
             call.a_leg.invite_final_sent().is_none(),

@@ -394,13 +394,16 @@ fn bye_ended(call: &Call, leg_id: &str) -> bool {
 /// What a request relayed in dialog toward `target_leg` carries, and the
 /// capability set the generator stamps for that face. The source's end-to-end
 /// headers ride bar the halves the face declares and the advertisement headers
-/// the method does not admit. The call's withheld option
-/// tags govern the INVITEs the stack originates; on a relayed request the
-/// peers negotiate end to end (RFC 3262 per transaction), so only their
-/// `timer` half reaches it, toward a leg the call originated; and the session
-/// timer rides only to a leg dialled into it, as far as the leg offers it
-/// (`relay::settle_session_timer`). A `Timestamp` the source stated is
-/// restated with the turn's clock, `now_ms` (RFC 3261 §20.38).
+/// the method does not admit. The call's withheld option tags govern the
+/// INVITEs the stack originates; on a relayed request the peers negotiate end
+/// to end (RFC 3262 per transaction), so only their `timer` half reaches it,
+/// toward a leg the call originated, and a `100rel` its sender offers rides. An
+/// INVITE that solicits no reliable provisional
+/// ([`capabilities::solicits_no_reliable_provisional`]) states no `100rel` the
+/// face declares either. The session timer rides only to a leg dialled into
+/// it, as far as the leg offers it (`relay::settle_session_timer`). A
+/// `Timestamp` the source stated is restated with the turn's clock, `now_ms`
+/// (RFC 3261 §20.38).
 fn relayed_request_headers(
     call: &Call,
     req: &SipRequest,
@@ -415,22 +418,24 @@ fn relayed_request_headers(
     let stamp = generators::timestamp_value(now_ms);
     let scope = config.relay_scope(RelayScope::request(), situation).stamped(Some(&stamp));
     let mut headers = b2bua_sdk::in_dialog_relay::relayed_request_lines(req, &declared, scope);
-    let mut advertised = capabilities::advertised(call, face, sent);
     let leg = find_b_leg(call, target_leg);
-    let withheld = match (face, leg) {
-        // The offer state decides only `100rel`, which never reaches here.
+    let mut withheld: Vec<String> = match (face, leg) {
         (capabilities::Face::Originated, Some(leg)) => {
-            capabilities::withheld_option_tags(call, Some(leg_kind(leg)), true)
+            let kind = Some(leg_kind(leg));
+            capabilities::withheld_option_tags_in(call.features.as_deref(), kind, true)
                 .into_iter()
                 .filter(|tag| tag.eq_ignore_ascii_case(relay::TIMER))
                 .collect()
         }
         _ => Vec::new(),
     };
-    relay::apply_withheld_option_tags(&mut headers, &withheld);
-    for tag in &withheld {
-        advertised = advertised.without_option_tag(tag);
+    if *req.method() == Method::Invite
+        && capabilities::solicits_no_reliable_provisional(req, relay::carries_sdp(req))
+    {
+        withheld.push("100rel".to_string());
     }
+    relay::apply_withheld_option_tags(&mut headers, &withheld);
+    let advertised = capabilities::advertised(call, face, sent).withholding(&withheld);
     // The leg's part was fixed when it was dialled, the call's `timer` withhold
     // and the strategy's included.
     let takes_part = leg.and_then(|l| l.in_session_timer) != Some(false);

@@ -117,6 +117,19 @@ impl CapabilitySet {
         }
     }
 
+    /// This set as a message that withholds the option tags `withheld`
+    /// (case-insensitive) states it: `Supported` less those tags, and no line
+    /// where it named some and is left naming none. An unstated or empty half
+    /// stays as it is.
+    pub fn withholding(&self, withheld: &[String]) -> Self {
+        let kept = |tag: &str| !withheld.iter().any(|w| w.eq_ignore_ascii_case(tag));
+        Self {
+            supported: self.supported.as_ref().and_then(|s| narrowed(s, kept)),
+            allow: self.allow.clone(),
+            accept: self.accept.clone(),
+        }
+    }
+
     /// This set naming option tag `tag` too, last, for a face that serves an
     /// extension the stack's own set leaves out. A `Supported` this set does
     /// not state stays unstated.
@@ -333,6 +346,21 @@ mod tests {
         assert_eq!(caps.supported_text().as_deref(), Some(""));
         assert_eq!(caps.allow_text().as_deref(), Some(B2BUA_ALLOW));
         assert_eq!(CapabilitySet::silent().without_option_tag("100rel"), CapabilitySet::silent());
+    }
+
+    /// A withhold that empties `Supported` leaves no line, where one the set
+    /// states empty stays the empty set.
+    #[test]
+    fn withholding_states_no_line_for_a_set_it_empties() {
+        let withheld = ["100REL".to_string()];
+        let stating = |tags: &[&str]| {
+            CapabilitySet::new(Allow::of(["INVITE"]), Supported::of(tags.iter().copied()))
+                .withholding(&withheld)
+        };
+        assert_eq!(stating(&["100rel", "timer"]).supported_text().as_deref(), Some("timer"));
+        assert_eq!(stating(&["100rel"]).supported_text(), None);
+        assert_eq!(stating(&["100rel"]).allow_text().as_deref(), Some("INVITE"));
+        assert_eq!(stating(&[]).supported_text().as_deref(), Some(""));
     }
 
     /// The set is the barrier: a declared token carrying CRLF is dropped rather

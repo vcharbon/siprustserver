@@ -298,7 +298,7 @@ pub fn admitted(
     // Whether that INVITE carries an offer: the strategy's withhold and the
     // `fake-prack` delayed-offer fallback both read it.
     let offers_sdp = relay::mints_offer(a_invite, body_override.as_ref());
-    let withheld = capabilities::withheld_option_tags(&call, None, offers_sdp);
+    let withheld = capabilities::withheld_option_tags(&call, None, a_invite, offers_sdp);
     // A decision field that does not read has no destination behind it: refuse
     // the route rather than originate toward a fabricated address. The
     // caller gets a final (ADR-0022's guarantee holds) and the CDR names the
