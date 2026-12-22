@@ -12,14 +12,15 @@
  * Outside a workspace the page lists nothing: the inbox and its pcap root are
  * a workspace's.
  */
-import { Fingerprint } from "@sip/corpus"
 import * as Discover from "@sip/corpus/ingest/discover"
 import { Sources } from "@sip/store"
 import { Effect, Layer } from "effect"
 import * as Context from "effect/Context"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
+import type { SourcesUncomposed } from "./api.ts"
 import { ViewerConfig } from "./config.ts"
+import { Fingerprints } from "./fingerprints.ts"
 import type { Host } from "./host.ts"
 import { Inbox } from "./inbox.ts"
 import { PcapLanes } from "./pcap-lanes.ts"
@@ -57,7 +58,7 @@ export interface View {
 }
 
 export interface Interface {
-  readonly list: Effect.Effect<View>
+  readonly list: Effect.Effect<View, SourcesUncomposed>
 }
 
 export class Service extends Context.Service<Service, Interface>()("@sip/site/PcapList") {}
@@ -171,8 +172,7 @@ export const layer = Layer.effect(
         standings: "latest",
         limit: ROW_CAP,
         offset: 0,
-        extractorHash: yield* Fingerprint.extractorNow.pipe(Effect.provide(host), Effect.orDie),
-        cutFingerprint: yield* Fingerprint.cutNow.pipe(Effect.provide(host), Effect.orDie)
+        ...(yield* Fingerprints.current.pipe(Effect.provide(host)))
       }).pipe(Effect.orDie)).rows
       const byPath = newestByPath(rows)
       return {

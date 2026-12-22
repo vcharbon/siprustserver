@@ -373,7 +373,9 @@ export const layer = Layer.effect(
       // them to state. Beside a run's many cells they are other calls', and
       // neither the verdicts nor the ladder read them.
       const refused = caseId !== undefined || kept.length === 0 ? exclusionsOf(study.exclusions) : []
-      const laneRead = lane ?? config.triage?.lane
+      // The run's own lane: its row's, else its cells'; the asked or configured one names no run.
+      const laneRead = window.lane ?? session.cells.find((cell) => cell.lane !== undefined)?.lane ??
+        lane ?? config.triage?.lane
       const headers = oneCall || digits === undefined ? [] : yield* headerLines(Number(digits), laneRead)
 
       const identity = [
