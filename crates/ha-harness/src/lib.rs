@@ -17,8 +17,8 @@
 //! ## Entry points
 //! - [`HaCluster`] — owns the shared recording fabric + clock + node map; the
 //!   builder ([`HaCluster::new`] / [`HaCluster::with_clock`]), the fault controls
-//!   (`partition`/`heal`/`cut`/`delay`/`stall`/`resume`/`drop_on_overflow`/
-//!   `reconnect`), the `advance` driver, and `report`/`write_report`.
+//!   (`partition`/`heal`/`cut`/`delay`/`stall`/`resume`/`reconnect`), the
+//!   `advance` driver, and `report`/`write_report`.
 //! - [`HaNode`] — one node: `put`/`delete`/`crash`/`reboot` + introspection
 //!   (`get`/`call_gen`/`is_current`/`is_ready`/`watermark`).
 //! - [`ReplReport`] — the recording snapshot + the focused text/mermaid renderer.
