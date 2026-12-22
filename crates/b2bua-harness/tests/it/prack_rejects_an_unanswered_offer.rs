@@ -4,11 +4,12 @@
 //! rejecting every stream (RFC 3264 §6) — never a bodiless PRACK that leaves
 //! the offer unanswered. That answer opens the session its dialog carries:
 //! what another party describes there later continues it (RFC 3264 §8).
+//!
+//! An INVITE with no offer solicits a reliable provisional only where its
+//! originator offered `100rel`, so where she did not the callee that sends one
+//! breaks RFC 3262 §3: what this stack answers that callee is the target of
+//! those tests ([`waive_bobs_unasked_reliable_183`]).
 
-use std::sync::Arc;
-
-use b2bua::decision::test_adapter::route_to;
-use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::{Harness, WaiverScope};
 use sip_message::generators::InDialogMethod;
@@ -59,41 +60,30 @@ fn origin_at(body: &[u8], version: u64) -> String {
     )
 }
 
-/// A decision that DECLARES `Supported: 100rel` toward the originated face, so
-/// the callee answers reliably although the caller offered nothing.
-fn decision_offering_100rel_toward_bob(port: u16) -> Arc<ScriptedDecisionEngine> {
-    Arc::new(
-        ScriptedDecisionEngine::builder()
-            .fallback(move |_req| {
-                let mut r = route_to("127.0.0.1", port);
-                r.features.advertise_capabilities =
-                    Some(call::features::AdvertiseCapabilitiesFeature {
-                        toward_originator: None,
-                        toward_originated: Some(call::features::AdvertisedCapabilities {
-                            allow: None,
-                            supported: Some(vec!["100rel".to_string()]),
-                            accept: None,
-                        }),
-                        by_kind: Vec::new(),
-                    });
-                NewCallResponse::Route(r)
-            })
-            .build(),
-    )
+/// Bob answers an INVITE that offered no `100rel` with a reliable 183 carrying
+/// his offer, on purpose: the audit charges him alone.
+fn waive_bobs_unasked_reliable_183(h: &Harness) {
+    h.waive(
+        WaiverScope::rule(
+            "reliable-needs-client-opt-in",
+            "bob sends a reliable 183 nobody solicited: how this stack answers its offer is the subject",
+        )
+        .on_party("bob"),
+    );
 }
 
-/// The caller sends an offerless INVITE offering no `100rel`; the declaration
-/// offers it to bob, whose reliable 183 carries the offer. The caller is shown
-/// an ordinary 183 and PRACKs nothing; this stack's own PRACK answers bob's
-/// offer with every stream rejected.
+/// The caller sends an offerless INVITE offering no `100rel`; bob offers in a
+/// reliable 183 nobody solicited. The caller is shown an ordinary 183 and
+/// PRACKs nothing; this stack's own PRACK answers bob's offer with every stream
+/// rejected.
 #[tokio::test(start_paused = true)]
 async fn the_stacks_own_prack_answers_an_unshown_offer_rejecting_every_stream() {
     let h = Harness::with_transit_delay("b2bua-prack-rejects-unanswered-offer", 0);
+    waive_bobs_unasked_reliable_183(&h);
     let alice = h.agent("alice", "127.0.0.1:7570").await;
     let bob = h.agent("bob", "127.0.0.1:7571").await;
-    let b2bua = B2buaSut::builder(decision_offering_100rel_toward_bob(7571))
-        .start(&h, "b2bua", "127.0.0.1:7572")
-        .await;
+    let b2bua =
+        B2buaSut::route_all_to("127.0.0.1", 7571).start(&h, "b2bua", "127.0.0.1:7572").await;
 
     let mut call = alice.invite(&bob).through(b2bua.addr).send().await;
     let mut uas = bob.receive("INVITE").await;
@@ -125,11 +115,11 @@ async fn the_stacks_own_prack_answers_an_unshown_offer_rejecting_every_stream() 
 #[tokio::test(start_paused = true)]
 async fn a_later_offer_continues_the_session_the_stacks_own_prack_opened() {
     let h = Harness::with_transit_delay("b2bua-prack-answer-opens-the-session", 1);
+    waive_bobs_unasked_reliable_183(&h);
     let alice = h.agent("alice", "127.0.0.1:7580").await;
     let bob = h.agent("bob", "127.0.0.1:7581").await;
-    let b2bua = B2buaSut::builder(decision_offering_100rel_toward_bob(7581))
-        .start(&h, "b2bua", "127.0.0.1:7582")
-        .await;
+    let b2bua =
+        B2buaSut::route_all_to("127.0.0.1", 7581).start(&h, "b2bua", "127.0.0.1:7582").await;
 
     let mut call = alice.invite(&bob).through(b2bua.addr).send().await;
     let mut uas = bob.receive("INVITE").await;
@@ -169,18 +159,18 @@ async fn a_later_offer_continues_the_session_the_stacks_own_prack_opened() {
 }
 
 /// On an answered call the caller sends an offerless re-INVITE offering no
-/// `100rel`; bob's reliable 183 carries his offer, and this stack's own PRACK
-/// answers it on his confirmed dialog as the next version of the session that
-/// dialog carries, the caller's. Everything bob receives there afterwards,
-/// the caller's next offer included, continues that one session.
+/// `100rel`; bob offers in a reliable 183 nobody solicited, and this stack's
+/// own PRACK answers it on his confirmed dialog as the next version of the
+/// session that dialog carries, the caller's. Everything bob receives there
+/// afterwards, the caller's next offer included, continues that one session.
 #[tokio::test(start_paused = true)]
 async fn the_stacks_own_prack_continues_the_session_of_a_confirmed_dialog() {
     let h = Harness::with_transit_delay("b2bua-prack-answer-continues-the-session", 1);
+    waive_bobs_unasked_reliable_183(&h);
     let alice = h.agent("alice", "127.0.0.1:7590").await;
     let bob = h.agent("bob", "127.0.0.1:7591").await;
-    let b2bua = B2buaSut::builder(decision_offering_100rel_toward_bob(7591))
-        .start(&h, "b2bua", "127.0.0.1:7592")
-        .await;
+    let b2bua =
+        B2buaSut::route_all_to("127.0.0.1", 7591).start(&h, "b2bua", "127.0.0.1:7592").await;
 
     let mut call = alice.invite(&bob).with_sdp(ALICE_V1).through(b2bua.addr).send().await;
     let mut uas = bob.receive("INVITE").await;
