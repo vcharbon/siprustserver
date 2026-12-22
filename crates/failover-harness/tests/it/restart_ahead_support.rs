@@ -1,4 +1,4 @@
-//! What the cells of a primary restarted in place, ahead of any dead verdict,
+//! What the cells of a primary restarted in place or replaced, ahead of any dead verdict,
 //! share: the cluster, the call placed on the worker that dies, the restart,
 //! and the call's end everywhere.
 
@@ -10,7 +10,7 @@ use b2bua::store::{envelope, PartitionRole};
 use call::{Call, MsgpackCodec};
 use failover_harness::{
     assert_call_fully_over, FailoverHarness, HeldTurn, ProxySut, ReplicatedB2buaSut, TurnAt,
-    TurnPoint,
+    TurnPoint, WorkerHealth,
 };
 use scenario_harness::{Agent, ClientInvite, ServerTxn};
 use tokio::sync::oneshot;
@@ -93,6 +93,19 @@ impl Scene {
         self.primary.crash();
         self.fh.mark(PRIMARY, None, "reboot", "it restarts empty at the same address");
         self.primary.restart_in_place().await;
+    }
+
+    /// The primary's process dies with its memory and its replacement starts at
+    /// a new address, published to the proxy and the backup at once, before it
+    /// is ready; the proxy still reads the primary alive.
+    pub(crate) async fn replace_the_primary(&mut self) {
+        self.fh.mark(PRIMARY, None, "crash", "the process dies, told to no one");
+        self.primary.crash();
+        self.fh.mark(PRIMARY, None, "reboot", "its replacement starts at a new address");
+        let addr = self.primary.reboot().await;
+        self.fh.note_worker_rebound(PRIMARY, addr);
+        self.fh.readmit(PRIMARY, addr);
+        self.proxy.set_health(PRIMARY, WorkerHealth::Alive);
     }
 
     /// Run until the restarted primary reads ready, within `bound`.
