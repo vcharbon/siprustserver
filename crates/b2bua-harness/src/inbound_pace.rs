@@ -116,6 +116,9 @@ impl UdpEndpoint for PacedInbound {
     fn queue_wait(&self) -> Duration {
         self.inner.queue_wait()
     }
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        self.inner.arrival_age(arrival_ms)
+    }
     fn queue_max(&self) -> usize {
         self.inner.queue_max()
     }

@@ -34,15 +34,15 @@ deadline, never a switch. `B2buaConfig::validate` refuses `<= 0`, and the one re
 It bounds `new_call` and `call_failure`. `call_refer` passes through, bounded by the REFER
 subscription timers.
 
-One setup budget runs from the INVITE's receipt (`TransactionEvent::Message::opened_at`) to
-its final (`b2bua::setup_budget`). It covers the wait for the handler permits, the decision
-round trips with their retries, the limiter's admits and the failover chain they start.
+One setup budget runs from the INVITE's receipt (`TransactionEvent::Message::opened_at`, as
+ADR-0070 item 3 defines it) to its final (`b2bua::setup_budget`). It covers the waits in the
+inbound queue and for the handler permits, the decision round trips with their retries, the
+limiter's admits and the failover chain they start.
 
 - **At the permit.** A turn stops waiting at its start bound (ADR-0070) and runs holding no
   permit. A turn past it asks nothing: its caller gets the X3 503, counted `start_bound` on
   `b2bua_new_calls_total` (`setup_budget` once spent: a guard a valid config never meets).
-  A setup its caller CANCELed first ends cancelled. No ADR-0037 rung reads the budget, and an
-  emergency INVITE is held to it too.
+  No ADR-0037 rung reads the budget, and an emergency INVITE is held to it too.
 - **On the turn.** A consult is bounded by what is left of the budget, and each route's admit
   is cut there as an unavailable limiter. A route the budget ran out on ends `Refused`, its
   caller gets the bare 503 (ADR-0043 §10), and the record owes the release of any admit

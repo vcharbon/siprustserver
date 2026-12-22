@@ -119,6 +119,7 @@ impl SignalingNetwork for RealSignalingNetwork {
             counters,
             local,
             queue_max: opts.queue_max,
+            clock: opts.clock,
             task,
         }))
     }
@@ -264,6 +265,8 @@ struct RealEndpoint {
     counters: Arc<Counters>,
     local: SocketAddr,
     queue_max: usize,
+    /// The clock the pump stamps arrivals on.
+    clock: Clock,
     task: JoinHandle<()>,
 }
 
@@ -291,6 +294,10 @@ impl UdpEndpoint for RealEndpoint {
 
     fn queue_wait(&self) -> Duration {
         self.queue.wait()
+    }
+
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        crate::types::arrival_age(arrival_ms, &self.clock)
     }
 
     fn queue_max(&self) -> usize {

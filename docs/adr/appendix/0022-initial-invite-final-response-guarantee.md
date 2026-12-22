@@ -69,9 +69,10 @@ consult of a chain. The floor lets a backend that is well again reroute the call
 - **Once the caller is answered**, she waits behind no 100: a failure consult has the whole
   deadline and spends nothing.
 
-The bound assumes the message leaves the receive buffer inside the budget. One that
-waits there has no transaction and drew no 100, so its caller is still retransmitting
-under Timer A and gives up by its own Timer B (§17.1.1.2).
+The budget counts the wait in the worker's inbound queue, never the one in the kernel's
+socket buffer, which no stamp shows. A message that waits there has no transaction and drew
+no 100, so its caller is still retransmitting under Timer A and gives up by its own Timer B
+(§17.1.1.2).
 
 `b2bua_new_call_turn_wait_seconds` reads the time from the receipt to the turn's start,
 `b2bua_new_call_permit_hold_seconds` the time a turn holds its permits. Coverage:

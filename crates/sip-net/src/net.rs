@@ -66,6 +66,15 @@ pub trait UdpEndpoint: Send + Sync {
         std::time::Duration::ZERO
     }
 
+    /// How long ago a datagram of this endpoint stamped `arrival_ms`
+    /// ([`UdpPacket::arrival_ms`]) arrived, read now on the clock that stamped
+    /// it ([`arrival_age`](crate::types::arrival_age)). Zero for an endpoint
+    /// that stamps no arrival (a test double). A decorator forwards it.
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        let _ = arrival_ms;
+        Duration::ZERO
+    }
+
     /// The bind's configured `queue_max`.
     fn queue_max(&self) -> usize;
 
@@ -143,6 +152,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn queue_wait(&self) -> std::time::Duration {
         (**self).queue_wait()
+    }
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        (**self).arrival_age(arrival_ms)
     }
     fn queue_max(&self) -> usize {
         (**self).queue_max()

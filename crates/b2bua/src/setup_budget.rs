@@ -1,14 +1,16 @@
 //! One initial INVITE's setup budget (ADR-0022 X1): a worst-case bound on the
-//! time from the INVITE's receipt to its final, `call_control_timeout` long.
-//! It covers the wait for the turn's permits, the decision round trips and the
-//! limiter's admits of the failover chain; one check as the turn starts and one
-//! deadline for every await after it. A caller past her 100 sends nothing more
-//! (RFC 3261 §17.1.1.2), so when it runs out she gets the bare 503 of an
-//! unavailable decision. A new call's budget also holds its start bound
-//! (ADR-0070): the turn's wait for its permits ends there, and a turn that
-//! starts past it creates no call. A re-asked call's budget runs from the
-//! re-ask, its start bound from the receipt its record states. A value is
-//! `Copy`: every await of one turn reads the same deadline.
+//! time from the INVITE's receipt, its datagram's arrival at the worker's
+//! socket reader, to its final, `call_control_timeout` long. It covers the
+//! waits in the inbound queue, in the event queue and for the turn's permits,
+//! the decision round trips and the limiter's admits of the failover chain;
+//! one check as the turn starts and one deadline for every await after it. A
+//! caller past her 100 sends nothing more (RFC 3261 §17.1.1.2), so when it
+//! runs out she gets the bare 503 of an unavailable decision. A new call's
+//! budget also holds its start bound (ADR-0070): the turn's wait for its
+//! permits ends there, and a turn that starts past it creates no call. A
+//! re-asked call's budget runs from the re-ask, its start bound from the
+//! receipt its record states. A value is `Copy`: every await of one turn reads
+//! the same deadline.
 
 use std::future::Future;
 use std::time::Duration;

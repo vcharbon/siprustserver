@@ -241,6 +241,7 @@ impl Transaction {
     /// — a send, an admitted request, a seed — so the record's shape is written
     /// once. `lifetime` comes from `layer::lifetime`, which arms it.
     pub(super) fn new(head: NewTransaction, lifetime: Lifetime) -> Self {
+        let now = tokio::time::Instant::now();
         Self {
             hands_up_refusal_ack: false,
             id: head.id,
@@ -258,7 +259,8 @@ impl Transaction {
             state: head.state,
             destination: head.destination,
             home: head.home,
-            created_at: tokio::time::Instant::now(),
+            created_at: now,
+            arrived_at: now,
             uas_to_tag: None,
             final_to_tag: None,
             retransmit_key: None,
@@ -398,10 +400,14 @@ pub(super) struct Transaction {
     /// was sent on (ADR-0079). It does not key the transaction.
     pub(super) home: HomeId,
     /// The instant this transaction entered the map — its first send, its
-    /// admission or its seed: the origin the client INVITE bound is measured
-    /// from (`rearm_invite_bound`). When the transaction leaves is its
-    /// [`lifetime`](Self::lifetime)'s alone.
+    /// admission or its seed: the origin its timers are measured from, and
+    /// what a timer's fire tells it by from a later one on its key. When the
+    /// transaction leaves is its [`lifetime`](Self::lifetime)'s alone.
     pub(super) created_at: tokio::time::Instant,
+    /// On a server transaction a request opened: the instant that request's
+    /// datagram arrived, before [`created_at`](Self::created_at) by its wait
+    /// in the inbound queue. `created_at` on any other. No timer reads it.
+    pub(super) arrived_at: tokio::time::Instant,
     /// UAS To-tag pinned on the first >100 response (RFC 3261 §17.2.1): the
     /// tag a CANCEL answer and the layer's 487 carry while no final has bound
     /// one (§8.2.6.2, §9.2).

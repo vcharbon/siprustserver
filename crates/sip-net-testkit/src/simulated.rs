@@ -237,6 +237,7 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
             queue,
             counters,
             queue_max: opts.queue_max,
+            clock: opts.clock,
             shared: self.shared.clone(),
             send_tap: OnceLock::new(),
         }))
@@ -341,6 +342,8 @@ struct SimEndpoint {
     queue: Arc<PacketQueue>,
     counters: Arc<Counters>,
     queue_max: usize,
+    /// The clock this bind's arrivals are stamped on.
+    clock: Clock,
     shared: Arc<SimShared>,
     /// Told of each datagram of this endpoint the fabric loses.
     send_tap: OnceLock<SendTap>,
@@ -406,6 +409,10 @@ impl UdpEndpoint for SimEndpoint {
 
     fn queue_wait(&self) -> Duration {
         self.queue.wait()
+    }
+
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        sip_net::types::arrival_age(arrival_ms, &self.clock)
     }
 
     fn queue_max(&self) -> usize {
