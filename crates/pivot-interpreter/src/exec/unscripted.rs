@@ -192,8 +192,9 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// holds (none, or one that ended), so it is recorded, refused, taught to
     /// nothing, and, when `verdict` fails in run
     /// ([`DialogVerdict::fails_in_run`]), failed as the unexpected datagram
-    /// it is — mid-flow and during settle alike. `false` when the
-    /// 481 could not be sent.
+    /// it is — mid-flow and during settle alike; one crossing its dialog's end
+    /// fails on the rule it broke, named. `false` when the 481 could not be
+    /// sent.
     pub(super) async fn refuse_foreign_dialog(
         &mut self,
         actor: &str,
@@ -209,7 +210,10 @@ impl<'a, 'p> Runner<'a, 'p> {
             self.instance.fail(Failure::UnexpectedDatagram {
                 leg: leg.to_string(),
                 arrived: Inbound::of(message).arrived(),
-                detail: Some(FOREIGN_DIALOG.to_string()),
+                detail: Some(match verdict.kind {
+                    VerdictKind::Crossed { broke: Some(_), .. } => verdict.to_string(),
+                    _ => FOREIGN_DIALOG.to_string(),
+                }),
             });
         }
         let Some(agent) = self.lane.agents.get(actor).cloned() else { return true };
