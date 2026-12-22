@@ -1,5 +1,5 @@
-//! The event of a request that opened a server transaction states when it
-//! opened: the request's receipt, whatever the event then waited behind. A
+//! The event of a request that opened a server transaction states the
+//! request's receipt, whatever the event then waited behind. A
 //! retransmission the transaction absorbs (RFC 3261 §17.2.3) is no new receipt
 //! and draws no event.
 

@@ -43,7 +43,7 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
    cordoned, the start bound, the setup budget. A turn waiting for its permits stops waiting at
    its start bound.
 4. **The re-ask.** A call taken over before its first decision (ADR-0047 D4) is held to the
-   same start bound, counted from the INVITE's receipt its record states (`Call::received_at`),
+   same start bound, counted from the receipt (item 3) its record states (`Call::received_at`),
    never from the takeover. The node asking again cannot tell whether the caller heard a 100.
    Inside the bound, it sends her a 100 through the transaction the takeover seeded (her
    owner may have died before its 100 left), asks the decision again with a budget of its
