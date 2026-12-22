@@ -1,7 +1,8 @@
 //! A fault of the system or of the document is a named finding, and the flow
 //! runs to its end: an INVITE final under a CSeq number the leg never sent
-//! (RFC 3261 §13.2.2.4, §17.1.3) and an in-dialog request whose CSeq number
-//! goes backwards (§12.2.2).
+//! (RFC 3261 §13.2.2.4, §17.1.3), named at the scripted ACK step that
+//! acknowledges it, and an in-dialog request whose CSeq number goes backwards
+//! (§12.2.2), named as it arrives.
 //!
 //! The system side is a scripted agent, the document holds the caller's leg
 //! alone.

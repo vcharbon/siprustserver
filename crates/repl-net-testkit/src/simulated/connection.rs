@@ -130,12 +130,14 @@ impl ReplicationConnection for SimConnection {
     /// The next frame, decoded back from the bytes the sender moved: the sim
     /// moves encoded `Vec<u8>`, never a `Frame`. `None` is the end of the
     /// stream alone: bytes the codec refuses panic, naming its error and the
-    /// stream's two addresses.
+    /// stream's two addresses, and fail
+    /// [`assert_every_frame_decoded`](SimulatedReplicationNetwork::assert_every_frame_decoded).
     async fn recv(&self) -> Option<Frame> {
         let bytes = self.inbound.lock().await.recv().await?;
         self.release_window();
         let (peer, local) = (self.peer, self.local);
         Some(decode_frame(&bytes).unwrap_or_else(|e| {
+            self.shared.undecodable.fetch_add(1, Ordering::SeqCst);
             panic!("undecodable frame on the stream from {peer} to {local}: {e}")
         }))
     }

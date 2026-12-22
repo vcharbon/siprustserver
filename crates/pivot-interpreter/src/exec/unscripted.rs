@@ -41,11 +41,18 @@ fn scripts_a_bye_final(step: &CompiledStep) -> bool {
 
 /// Whether the run refuses the request of `verdict` before a policy or the flow
 /// reads it: one naming no dialog its leg holds, or one that ended. A CSeq that
-/// goes backwards is reported and the request dispatched, in place of the 500 of
-/// RFC 3261 §12.2.2.
+/// goes backwards on a live dialog, a loss explaining it or not, is reported and
+/// the request dispatched, in place of the 500 of RFC 3261 §12.2.2.
 pub(super) fn refuses(verdict: &DialogVerdict) -> bool {
-    let backwards = matches!(verdict.kind, VerdictKind::CseqBackwards { .. });
-    !backwards && verdict.kind.refusal().is_some()
+    !goes_backwards(&verdict.kind) && verdict.kind.refusal().is_some()
+}
+
+fn goes_backwards(kind: &VerdictKind) -> bool {
+    match kind {
+        VerdictKind::CseqBackwards { .. } => true,
+        VerdictKind::LossExplained { broke } => goes_backwards(broke),
+        _ => false,
+    }
 }
 
 impl<'a, 'p> Runner<'a, 'p> {
