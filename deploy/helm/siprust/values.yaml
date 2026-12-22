@@ -328,8 +328,8 @@ proxy:
     poolBytes: 67108864
   # The neighbour timers of every interface of the proxy node, set by the
   # vip-loopback init container, with net.ipv4.fib_multipath_use_neigh on, and kept on
-  # the external one by egress-routes: an interface created again (a bond, a NIC)
-  # starts on the kernel's. A next
+  # the external one by egress-routes: where the node's namespace has no default
+  # entry, an interface created again (a bond, a NIC) starts on the kernel's. A next
   # hop that dies with its carrier up reads FAILED within 1.5 ×
   # baseReachableTimeMs + delayFirstProbeSeconds + ucastSolicit × retransTimeMs
   # (10 s here, about 50 s at the kernel's defaults) + up to 1 s for the next packet, when multipath egress

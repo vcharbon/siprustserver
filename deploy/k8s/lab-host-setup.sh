@@ -19,7 +19,9 @@
 #     check (the host has no route to the pod network).
 # With ufw active, adds rules: BGP (tcp 179) and BFD (udp 3784-3785) in from
 # both bridges, and forwarding in and out of the same bridge. Forwarding
-# between the two bridges stays docker's to refuse (the plane isolation).
+# between the two bridges stays docker's to refuse (the plane isolation); what the
+# external bridge sends to the pod and service networks, the lab router's own rules
+# drop (deploy/k8s/tor/start.sh).
 #
 # Env: the bridge names of deploy/k8s/lib/net-env.sh (SIP_BRIDGE,
 # SIPEXT_BRIDGE); SYSCTL_FILE.

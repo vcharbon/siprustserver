@@ -136,6 +136,8 @@ def ntable(base: int, retrans: int, delay: int, queue: int, ucast: int, mcast: i
 
 KERNEL_TIMERS = ntable(30000, 1000, 5000, 101, 3, 3)
 CHART_TIMERS = ntable(4000, 250, 1000, 7, 12, 12)
+# The same on a kernel of 250 ticks a second.
+ROUNDED_TIMERS = ntable(4000, 252, 1000, 7, 12, 12)
 
 IP = """#!/bin/sh
 # Stand-in ip: the table in $STATE/routes, the interface's address in $STATE/addr.
@@ -180,9 +182,9 @@ class Turns(unittest.TestCase):
             tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
 
     def run_turns(self, routes: str, address: str, turns: int = 6, refuse: bool = False,
-                  timers: str = CHART_TIMERS):
+                  timers: str = CHART_TIMERS, read_back: str = CHART_TIMERS):
         (self.state / "ntable").write_text(timers)
-        (self.state / "ntable_set").write_text(CHART_TIMERS)
+        (self.state / "ntable_set").write_text(read_back)
         (self.state / "routes").write_text(routes)
         (self.state / "addr").write_text(address)
         (self.state / "turns").write_text(str(turns))
@@ -222,6 +224,12 @@ class Turns(unittest.TestCase):
         self.assertEqual(self.timer_writes(), [
             "ntable change name arp_cache dev eth1 base_reachable 4000 retrans 250 delay_probe 1000 "
             "queue 7 ucast_probes 12 mcast_probes 12"])
+
+    def test_timers_the_kernel_rounds_are_written_once(self) -> None:
+        out, _ = self.run_turns(UNREACHABLE + BOTH, "2: eth1 inet 192.0.2.5/24\n", timers=KERNEL_TIMERS,
+                                read_back=ROUNDED_TIMERS)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(len(self.timer_writes()), 1)
 
     def test_timers_as_stated_and_an_interface_gone_draw_no_write(self) -> None:
         for timers in (CHART_TIMERS, ""):
