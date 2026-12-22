@@ -24,7 +24,10 @@ pub struct CaptureLimits {
     pub value_bytes: usize,
     /// The most bytes of all the lines together, each charged its value and
     /// [`line_cost`](Self::line_cost); the first line of every name asked for
-    /// is charged whether the message carries it or not.
+    /// is charged whether the message carries it or not. What is left past
+    /// those charges and one [`value_bytes`](Self::value_bytes) for the names
+    /// served first, divided by the count of the other names, is what each of
+    /// these keeps whatever the others carry.
     pub entry_bytes: usize,
 }
 
@@ -60,50 +63,138 @@ impl Default for CaptureLimits {
 /// carry contributes nothing; a header line's value is kept as written, comma
 /// folds included. Name matching is casing- and compact-form-insensitive.
 ///
-/// The capture holds `limits`. A value past its bound, or past what is left of
-/// the entry's, keeps its start, cut on a character boundary, and is marked.
-/// The first line of every name is charged ahead, so a name the message
-/// carries always shows, its value empty when nothing is left for it; a later
-/// line the entry has no room for is left out with those after it, and the
-/// last line kept of that name is marked.
+/// The capture holds `limits`. What does not fit is cut and marked: a value
+/// keeps its start, whole elements only ([`start_of`]), and a name's lines
+/// past its part are left out, its last line kept being marked. Every name's
+/// first line is charged ahead, so a name the message carries always shows.
+/// The names in `served_first` then take what their lines ask for, up to one
+/// value's bound or what the others leave, whichever is more; the others share
+/// the rest equally, what one does not ask for going to those that do. So no
+/// name's lines take another's part.
 pub fn captured_headers(
     headers: &[SipHeader],
     names: &[HeaderName],
-    _served_first: &[HeaderName],
+    served_first: &[HeaderName],
     limits: CaptureLimits,
 ) -> Vec<CapturedHeader> {
-    let mut out: Vec<CapturedHeader> = Vec::new();
+    let is_first = |name: &HeaderName| served_first.iter().any(|f| f.matches(name.as_wire_str()));
+    let asks: Vec<(bool, usize)> = names
+        .iter()
+        .map(|name| (is_first(name), asked(headers, name, limits.value_bytes)))
+        .collect();
+    let of = |first: bool| asks.iter().filter(move |(f, _)| *f == first).map(|(_, ask)| *ask);
     let first_lines = names.iter().map(CaptureLimits::line_cost).fold(0, usize::saturating_add);
-    let mut room = limits.entry_bytes.saturating_sub(first_lines);
-    for name in names {
-        let lines = headers.iter().filter(|h| name.matches(&h.name));
-        for (nth, line) in lines.enumerate() {
-            if nth > 0 {
-                let Some(left) = room.checked_sub(CaptureLimits::line_cost(name)) else {
-                    if let Some(last) = out.last_mut() {
-                        last.truncated = true;
-                    }
-                    break;
-                };
-                room = left;
-            }
-            let written = line.value.as_str();
-            let value = start_of(written, limits.value_bytes.min(room));
-            room = room.saturating_sub(value.len());
-            out.push(CapturedHeader {
-                name: name.as_wire_str().to_string(),
-                value: value.to_string(),
-                truncated: value.len() < written.len(),
-            });
-        }
+    let room = limits.entry_bytes.saturating_sub(first_lines);
+    let left_by_others = room.saturating_sub(of(false).fold(0, usize::saturating_add));
+    let room_first = left_by_others.max(limits.value_bytes).min(room);
+    let taken_first = of(true).fold(0, usize::saturating_add).min(room_first);
+    let part_first = equal_part(of(true).collect(), room_first);
+    let part = equal_part(of(false).collect(), room.saturating_sub(taken_first));
+    let mut out = Vec::new();
+    for (name, (first, _)) in names.iter().zip(&asks) {
+        let part = if *first { part_first } else { part };
+        keep_lines(&mut out, headers, name, part, limits.value_bytes);
     }
     out
 }
 
-/// The longest start of `value` of at most `max` bytes that ends on a
-/// character boundary.
+/// The header lines of `name`, their values as written.
+fn values_of<'a>(headers: &'a [SipHeader], name: &'a HeaderName) -> impl Iterator<Item = &'a str> {
+    headers.iter().filter(|h| name.matches(&h.name)).map(|h| h.value.as_str())
+}
+
+/// What the lines of `name` ask for beside the first line's charge, each value
+/// counted up to `value_bytes`.
+fn asked(headers: &[SipHeader], name: &HeaderName, value_bytes: usize) -> usize {
+    let later_lines = values_of(headers, name).skip(1).map(|_| CaptureLimits::line_cost(name));
+    values_of(headers, name)
+        .map(|value| value.len().min(value_bytes))
+        .chain(later_lines)
+        .fold(0, usize::saturating_add)
+}
+
+/// The most each of `asks` may take of `room` when those that ask for less than
+/// an equal part leave the difference to the others: `usize::MAX` when all fit.
+fn equal_part(mut asks: Vec<usize>, room: usize) -> usize {
+    asks.sort_unstable();
+    let mut left = room;
+    for (ask, sharing) in asks.iter().zip((1..=asks.len()).rev()) {
+        let part = left.checked_div(sharing).unwrap_or(left);
+        if *ask > part {
+            return part;
+        }
+        left = left.saturating_sub(*ask);
+    }
+    usize::MAX
+}
+
+/// Append to `out` the lines of `name` that fit in `part` bytes, its first
+/// line's charge apart; the last one is marked when a later one does not fit.
+fn keep_lines(
+    out: &mut Vec<CapturedHeader>,
+    headers: &[SipHeader],
+    name: &HeaderName,
+    part: usize,
+    value_bytes: usize,
+) {
+    let mut left = part;
+    for (nth, written) in values_of(headers, name).enumerate() {
+        if nth > 0 {
+            let Some(after_charge) = left.checked_sub(CaptureLimits::line_cost(name)) else {
+                if let Some(last) = out.last_mut() {
+                    last.truncated = true;
+                }
+                return;
+            };
+            left = after_charge;
+        }
+        let value = start_of(written, value_bytes.min(left));
+        left = left.saturating_sub(value.len());
+        out.push(CapturedHeader {
+            name: name.as_wire_str().to_string(),
+            value: value.to_string(),
+            truncated: value.len() < written.len(),
+        });
+    }
+}
+
+/// The start of `value` within `max` bytes that reads as no other value: the
+/// elements a `;` or a `,` ends there, whole, or nothing when the first is
+/// longer. A separator in a quoted string or between angle brackets is data
+/// (RFC 3261 §25.1). A value with no separator is one element: its longest
+/// start on a character boundary, which its mark alone tells from a whole one.
 fn start_of(value: &str, max: usize) -> &str {
-    value.get(..value.floor_char_boundary(max)).unwrap_or(value)
+    if value.len() <= max {
+        return value;
+    }
+    let mut ends = separators(value).peekable();
+    if ends.peek().is_none() {
+        return value.get(..value.floor_char_boundary(max)).unwrap_or(value);
+    }
+    let end = ends.take_while(|at| *at <= max).last().unwrap_or(0);
+    value.get(..end).unwrap_or("")
+}
+
+/// The places of the `;` and `,` of `value` outside its quoted strings and
+/// angle brackets.
+fn separators(value: &str) -> impl Iterator<Item = usize> + '_ {
+    let (mut quoted, mut escaped, mut bracketed) = (false, false, false);
+    value.bytes().enumerate().filter_map(move |(at, byte)| {
+        if quoted {
+            let closes = byte == b'"' && !escaped;
+            escaped = byte == b'\\' && !escaped;
+            quoted = !closes;
+            return None;
+        }
+        match byte {
+            b'"' => quoted = true,
+            b'<' => bracketed = true,
+            b'>' => bracketed = false,
+            b';' | b',' if !bracketed => return Some(at),
+            _ => {}
+        }
+        None
+    })
 }
 
 #[cfg(test)]

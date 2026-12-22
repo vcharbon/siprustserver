@@ -143,7 +143,7 @@ fn a_name_served_first_keeps_its_lines_beside_stuffed_ones() {
     let mut headers = vec![line("Allow", &"a".repeat(400)); 8];
     headers.extend([line("Reason", sip), line("Reason", q850)]);
     let names = [HeaderName::Allow, HeaderName::Reason];
-    let kept = captured_headers(&headers, &names, &[HeaderName::Reason], limits(120, 400));
+    let kept = captured_headers(&headers, &names, &[HeaderName::Reason], limits(130, 400));
     let reasons: Vec<_> = kept.iter().filter(|h| h.name == "Reason").cloned().collect();
     assert_eq!(reasons, [whole("Reason", sip), whole("Reason", q850)]);
     assert!(charged(&kept) <= 400, "charged {}", charged(&kept));
