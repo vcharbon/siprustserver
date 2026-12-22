@@ -354,11 +354,6 @@ impl Uri {
         self.normalized()
     }
 
-    pub fn without_user(mut self) -> Self {
-        self.user = None;
-        self.normalized()
-    }
-
     pub fn with_port(mut self, port: u16) -> Self {
         self.authority = self.authority.with_port(port);
         self.normalized()

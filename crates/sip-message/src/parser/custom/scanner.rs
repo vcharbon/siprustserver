@@ -20,10 +20,6 @@ pub const CR: u8 = 0x0d; // \r
 pub const LF: u8 = 0x0a; // \n
 pub const COLON: u8 = 0x3a; // :
 
-pub fn is_digit(b: u8) -> bool {
-    b.is_ascii_digit()
-}
-
 /// SP or HTAB, the one whitespace of a header value (`crate::whitespace`).
 pub fn is_wsp(b: u8) -> bool {
     crate::whitespace::is_wsp(b)

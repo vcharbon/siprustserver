@@ -51,29 +51,9 @@ pub fn same_host(a: &str, b: &str) -> bool {
     }
 }
 
-/// `host` in one spelling: an IP literal as the address it names, written
-/// as [`IpAddr`] writes it (RFC 5952 for IPv6) without brackets, a name in
-/// lower case. Two hosts [`Uri::equivalent`](crate::header::Uri::equivalent)
-/// compares equal normalize to one text.
-pub fn normalized_host(host: &str) -> String {
-    ip_host(host).map_or_else(|| host.to_ascii_lowercase(), |address| address.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_host_normalizes_to_one_spelling() {
-        for (written, normal) in [
-            ("[2001:DB8:0:0:0:0:0:1]", "2001:db8::1"),
-            ("2001:0db8::0001", "2001:db8::1"),
-            ("192.0.2.1", "192.0.2.1"),
-            ("Proxy.EXAMPLE", "proxy.example"),
-        ] {
-            assert_eq!(normalized_host(written), normal, "{written}");
-        }
-    }
 
     #[test]
     fn hosts_compare_as_what_they_name() {

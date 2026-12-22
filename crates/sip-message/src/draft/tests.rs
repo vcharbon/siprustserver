@@ -34,10 +34,6 @@ fn invite() -> SipRequest {
     }
 }
 
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
-}
-
 #[test]
 fn a_blank_draft_names_every_header_it_still_needs() {
     let draft = RequestDraft::new(Method::Options, Uri::sip("biloxi.com"));
@@ -209,18 +205,6 @@ fn a_body_swap_restates_the_length_and_the_media_type() {
     assert_eq!(frozen.raw(HeaderName::ContentLength).next(), Some("23"));
     assert_eq!(frozen.body().len(), 23);
     assert_eq!(frozen.raw(HeaderName::ContentType).next(), Some("application/sdp"));
-}
-
-#[test]
-fn render_unchecked_emits_an_invalid_datagram_without_minting_a_message() {
-    let bytes = RequestDraft::new(Method::Invite, Uri::sip_user("bob", "biloxi.com"))
-        .push_raw(HeaderName::Via, "not a via at all")
-        .push_raw(HeaderName::CSeq, "one INVITE")
-        .render_unchecked();
-    let wire = text(&bytes);
-    assert!(wire.starts_with("INVITE sip:bob@biloxi.com SIP/2.0\r\n"), "{wire}");
-    assert!(wire.contains("Via: not a via at all\r\n"), "{wire}");
-    assert!(wire.contains("CSeq: one INVITE\r\n"), "{wire}");
 }
 
 #[test]

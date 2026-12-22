@@ -60,12 +60,6 @@ pub trait NameAddrKind: HeaderKind {
 /// bare `name-addr / addr-spec`.
 pub trait RichParams: NameAddrKind {}
 
-/// A name-addr header whose grammar has NO header parameters — the RFC 3325
-/// P-headers, whose value is a bare `name-addr / addr-spec`. Together with
-/// [`RichParams`] this covers every [`NameAddrKind`], so a conversion between
-/// kinds must state which side of the axis it lands on.
-pub trait NoParams: NameAddrKind {}
-
 /// A name-addr header carrying a dialog tag — From and To, and nothing else.
 pub trait TaggedKind: RichParams {}
 
@@ -131,13 +125,12 @@ macro_rules! kinds {
     };
 }
 
-/// The header-parameter axis of the name-addr kinds, every one on one side
-/// of it, and their count: the length a table with one row per name-addr
+/// The header-parameter axis of the name-addr kinds, those with parameters
+/// being [`RichParams`], and their count: the length a table with one row per name-addr
 /// kind is held to.
 macro_rules! parameter_axis {
     (with: $($rich:ident),+ ; without: $($bare:ident),+ $(,)?) => {
         $(impl RichParams for $rich {})+
-        $(impl NoParams for $bare {})+
 
         /// The count of the name-addr kinds.
         pub(crate) const NAME_ADDR_KINDS: usize =

@@ -46,10 +46,6 @@ impl<K: CredentialsKind> Credentials<K> {
         self.scheme.as_str()
     }
 
-    pub fn is_digest(&self) -> bool {
-        self.scheme.eq_ignore_ascii_case("Digest")
-    }
-
     pub fn params(&self) -> &Params {
         &self.params
     }
@@ -156,7 +152,7 @@ mod tests {
     fn a_challenge_reads_its_parameters() {
         let raw = r#"Digest realm="atlanta.com", nonce="ab34", qop="auth", algorithm=MD5"#;
         let c = WwwAuthenticate::parse(&SipStr::owned(raw)).unwrap();
-        assert!(c.is_digest());
+        assert_eq!(c.scheme(), "Digest");
         assert_eq!(c.value("realm"), Some("atlanta.com"));
         assert_eq!(c.value("ALGORITHM"), Some("MD5"));
         assert_eq!(c.to_wire(), raw);

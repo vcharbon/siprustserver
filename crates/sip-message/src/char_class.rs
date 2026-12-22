@@ -97,12 +97,6 @@ pub fn is_uri_char(b: u8) -> bool {
     is_reserved(b) || is_unreserved(b) || matches!(b, b'%' | b'[' | b']')
 }
 
-/// A byte of `UTF8-NONASCII`: the lead or continuation byte of a non-ASCII
-/// character.
-pub fn is_utf8_nonascii(b: u8) -> bool {
-    b >= 0x80
-}
-
 /// What a refusal of `text` adds when `text` holds non-ASCII: UTF-8 stands
 /// only where the grammar takes `UTF8-NONASCII` (ADR-0053 §3), and a reader of
 /// an ASCII class meeting it says so.
@@ -163,7 +157,6 @@ mod tests {
             assert!((0x00..0x20).all(|b| !class(b)), "no control byte");
             assert!(!class(b' ') && !class(0x7f));
         }
-        assert!((0x80..=0xff).all(is_utf8_nonascii));
     }
 
     #[test]

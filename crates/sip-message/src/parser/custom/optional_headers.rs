@@ -9,7 +9,7 @@ use crate::error::SipParseError;
 use crate::header::kind::{self, NameAddrKind};
 use crate::header::{HeaderValue, NameAddr, NameAddrHeader, RAck, ReferTo};
 use crate::sip_str::SipStr;
-use crate::types::{OptionalHeaders, SipHeader};
+use crate::types::OptionalHeaders;
 
 // ---------------------------------------------------------------------------
 // Optional header parsers (eager + non-fatal)
@@ -65,10 +65,4 @@ pub fn extract_optional_indexed(idx: &HeaderIndex) -> OptionalHeaders {
         rack: parse_rack_header(idx.rack.value),
         refer_to: parse_refer_to_header(idx.refer_to.value),
     }
-}
-
-/// Parse every optional structured header of a header list — the entry point
-/// for callers that hold no [`HeaderIndex`].
-pub fn extract_optional(headers: &[SipHeader]) -> OptionalHeaders {
-    extract_optional_indexed(&HeaderIndex::of_lines(headers))
 }

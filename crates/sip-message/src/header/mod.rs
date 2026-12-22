@@ -97,7 +97,7 @@ pub use sent_by::{SentBy, SentByRef};
 pub(crate) use single_valued::{first_repeated, second_line, Met};
 pub use single_valued::{is_single_valued, Listed, SingleValued, SINGLE_VALUED};
 pub use token_list::TokenListHeader;
-pub use token_params::{parse_token_params, TokenParamsHeader};
+pub use token_params::TokenParamsHeader;
 pub use uri::{HostPort, Uri, UriRole};
 pub use user_to_user::UserToUser;
 pub use value::{Folding, HeaderValue};

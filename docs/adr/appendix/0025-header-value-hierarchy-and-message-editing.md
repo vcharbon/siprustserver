@@ -135,7 +135,7 @@ impl<K: TaggedKind> NameAddrHeader<K> {         // tag API exists ONLY on From/T
 - **The kind axis extends beyond name-addr, and per-kind policy is part of
   it.** Kinds declare capabilities as marker traits: `TaggedKind` (From/To
   only); a params policy — `RichParams` for Contact (`q`, `expires`) and
-  Route/Record-Route (`lr`), `NoParams` for P-Asserted-Identity and
+  Route/Record-Route (`lr`), none for P-Asserted-Identity and
   P-Preferred-Identity, whose RFC 3325 grammar is bare `name-addr / addr-spec`
   with **no** header params, so `tag()`/`param()` accessors simply do not
   exist on them (today they are `Vec<NameAddr>` with a dead `tag` field);
@@ -231,7 +231,6 @@ impl RequestDraft {
     pub fn vias(self, f: impl FnOnce(HeaderList<Via>) -> HeaderList<Via>) -> Self;
     pub fn body(self, body: Bytes, ct: MediaType) -> Self;
     pub fn freeze(self) -> Result<SipRequest, IncompleteDraft>;
-    pub fn render_unchecked(self) -> Bytes;         // bytes from ANY state — test lanes
 }
 ```
 
@@ -274,18 +273,10 @@ impl RequestDraft {
   and the render engine are written once; `kind::Request` / `kind::Response`
   contribute only the start-line type and the mandatory-set check `freeze`
   runs. No request/response copy-paste in the construction layer.
-- **Deliberately invalid wire output is a distinct, loudly-named exit** —
-  `render_unchecked(self) -> Bytes`. It emits bytes from *any* draft state: a
-  missing From, a `push_raw` garbage Via, a stray tag on a P-Asserted-Identity
-  — no completeness check, no typed message produced. The core invariant
-  survives precisely because of the split: invalidity can leave the stack
-  only as bytes, never as a `SipRequest`/`SipResponse` value, so "a typed
-  message is always valid" holds while the test lanes (peer-side
-  `allow_violation` scenarios, the RFC compliance invalid corpus, the
-  `deviation` module's CSeq mutations) get structured
-  "valid-except-this-one-deviation" generation instead of hand-`format!`ed
-  whole datagrams. SUT code paths use `freeze` only; `render_unchecked` is
-  the reviewable grep target.
+- **A draft has no exit for invalid output.** `freeze` and `freeze_bytes`
+  both refuse a draft that is no valid message, so "a typed message is always
+  valid" holds and no SUT path emits an invalid datagram. A test lane that
+  sends one writes its bytes itself.
 - The mutation vocabulary sip-proxy had to build locally (prepend, upsert,
   remove-first, comma-aware entry pop, received/rport stamping, Record-Route
   composition) moves here — `sip-proxy/src/headers.rs` shrinks to pure policy

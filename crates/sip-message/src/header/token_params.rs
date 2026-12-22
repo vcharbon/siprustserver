@@ -73,16 +73,6 @@ impl<K: TokenParamsKind> TokenParamsHeader<K> {
     }
 }
 
-/// Parse a `token *(;param)` value with NO named header type — the shape a
-/// number of extension headers share (RFC 7315 §5.4 `P-Access-Network-Info`
-/// among them). Yields the leading token and the parameter list, the whole
-/// value read; the grammar's LWS freedom (`SWS ";" SWS`) is absorbed by the
-/// parse, so two spellings of one value compare equal through the parts.
-pub fn parse_token_params(raw: &SipStr) -> Result<(SipStr, Params), SipParseError> {
-    read_token_params(raw, Leading::Token, ParamReading::Strict)
-        .map_err(|reason| SipParseError::new(format!("{reason}: {:?}", raw.as_str())))
-}
-
 /// What leads a value of this family (RFC 3261 §25.1 unless stated).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Leading {

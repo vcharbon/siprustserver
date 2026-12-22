@@ -206,7 +206,7 @@ fn user_digits_are_absent_where_the_identity_has_no_digit() {
 fn functional_updates_compose() {
     let u = Uri::sip_user("bob", "biloxi.com").with_port(5070).with_flag("lr");
     assert_eq!(u.to_string(), "sip:bob@biloxi.com:5070;lr");
-    assert_eq!(u.without_param("lr").without_user().to_string(), "sip:biloxi.com:5070");
+    assert_eq!(u.without_param("lr").to_string(), "sip:bob@biloxi.com:5070");
 }
 
 // RFC 3261 §25.1: `user-unreserved` admits `;` and `=` in the user part, and
