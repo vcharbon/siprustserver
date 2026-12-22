@@ -1,7 +1,8 @@
-//! What the cells of a primary restarted in place or replaced, ahead of any dead verdict,
-//! share: the cluster, the call placed on the worker that dies, the restart,
-//! and the call's end everywhere.
+//! What the cells of a primary restarted in place or replaced share: the
+//! cluster, the call placed on the worker that dies, the restart, and the
+//! call's end everywhere.
 
+use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -13,6 +14,8 @@ use failover_harness::{
     TurnPoint, WorkerHealth,
 };
 use scenario_harness::{Agent, ClientInvite, ServerTxn};
+use sip_message::parser::custom::CustomParser;
+use sip_message::{Method, SipMessage, SipParser};
 use tokio::sync::oneshot;
 
 use crate::away_backup_support::{bring_up_limited, settle, Limiter, ALICE, BOB, OFFER};
@@ -122,6 +125,20 @@ impl Scene {
         entries[since..].iter().filter(|e| e.to == to).map(|e| e.start_line()).collect()
     }
 
+    /// The branches of the INVITEs that reached the callee: one per dial.
+    pub(crate) fn dialled(&self) -> BTreeSet<String> {
+        let parser = CustomParser::new();
+        let to_bob = self.fh.sip_entries().into_iter().filter(|e| e.to == self.bob.addr());
+        to_bob
+            .filter_map(|e| match parser.parse(&e.raw) {
+                Ok(SipMessage::Request(r)) if r.method() == Method::Invite => {
+                    r.top_via().branch().map(str::to_string)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// How many messages the run recorded so far.
     pub(crate) fn recorded(&self) -> usize {
         self.fh.sip_entries().len()
@@ -130,12 +147,22 @@ impl Scene {
     /// The call is over on both workers with one CDR, no dead verdict was
     /// taken, no copy served it on the backup, and the run holds to the RFCs.
     pub(crate) async fn ends(self, name: &str, call_ref: &str) {
+        self.ends_after_takeovers(name, call_ref, 0).await;
+    }
+
+    /// [`Scene::ends`] of a call one dead verdict had the backup take over
+    /// once.
+    pub(crate) async fn ends_taken_over_once(self, name: &str, call_ref: &str) {
+        self.ends_after_takeovers(name, call_ref, 1).await;
+    }
+
+    async fn ends_after_takeovers(self, name: &str, call_ref: &str, takeovers: u64) {
         let nodes = [&self.primary, &self.backup];
         settle(&self.fh, &nodes, &[call_ref], &[&self.alice, &self.bob]).await;
         assert_call_fully_over(&nodes, call_ref, &self.limiter.store).await;
         let metrics = self.backup.metrics();
-        assert_eq!(metrics.dead_verdicts_taken_total(), 0, "no dead verdict was taken");
-        assert_eq!(metrics.repl_takeover_hydrated_total(), 0, "the backup took nothing over");
+        assert_eq!(metrics.dead_verdicts_taken_total(), takeovers, "the dead verdicts taken");
+        assert_eq!(metrics.repl_takeover_hydrated_total(), takeovers, "the backup's takeovers");
         self.fh.assert_sip_rfc_clean(name);
         self.fh.tear_down().await;
     }

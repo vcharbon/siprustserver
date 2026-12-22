@@ -128,6 +128,7 @@ mod one_backup_on_every_leg;
 mod outbound_invite_after_the_departure;
 mod owed_ack_of_a_reinvite_2xx_at_the_kill;
 mod owed_ack_within_64t1;
+mod parked_call_dialled_by_its_backup;
 mod prack_repeat_takeover;
 mod prack_takeover;
 mod primary_dies_before_the_calls_turn;

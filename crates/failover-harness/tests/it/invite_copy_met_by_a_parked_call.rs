@@ -28,13 +28,10 @@
 //! Beyond the failover sweep: a primary restarted ahead of any dead verdict,
 //! its calls parked while its endpoint reads not ready.
 
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use failover_harness::{TurnAt, TurnPoint};
 use scenario_harness::ClientInvite;
-use sip_message::parser::custom::CustomParser;
-use sip_message::{Method, SipMessage, SipParser};
 
 use crate::away_backup_support::{caller_hangs_up, ANSWER};
 use crate::restart_ahead_support::{Scene, BACKUP, PRIMARY};
@@ -47,20 +44,6 @@ const RESTORED_WITHIN: Duration = Duration::from_secs(5);
 const PARKED_FOR: Duration = Duration::from_secs(1);
 /// Past the start bound, 4 s from the INVITE's receipt.
 const PARKED_PAST_THE_START_BOUND: Duration = Duration::from_secs(6);
-
-/// The branches of the INVITEs sent to the callee.
-fn dialled(s: &Scene) -> BTreeSet<String> {
-    let parser = CustomParser::new();
-    let to_bob = s.fh.sip_entries().into_iter().filter(|e| e.to == s.bob.addr());
-    to_bob
-        .filter_map(|e| match parser.parse(&e.raw) {
-            Ok(SipMessage::Request(r)) if r.method() == Method::Invite => {
-                r.top_via().branch().map(str::to_string)
-            }
-            _ => None,
-        })
-        .collect()
-}
 
 /// The caller's INVITE is routed, nothing of that turn left, and the restarted
 /// primary holds the call parked.
@@ -112,7 +95,7 @@ async fn served_whole(name: &str, s: Scene, mut call: ClientInvite, call_ref: &s
     let mut dialog = call.ack().await;
     s.bob.receive("ACK").await;
     s.fh.advance(Duration::from_millis(500)).await;
-    let branches = dialled(&s);
+    let branches = s.dialled();
     assert_eq!(branches.len(), 1, "the callee is dialled once: {branches:?}");
     caller_hangs_up(&mut dialog, &s.bob).await;
     s.ends(name, call_ref).await;
