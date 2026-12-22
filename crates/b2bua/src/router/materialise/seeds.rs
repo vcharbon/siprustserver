@@ -213,7 +213,8 @@ fn dialog_creating_seed(
 
 /// Whether the record of `leg` holds a provisional of the INVITE that dialled
 /// it, while that INVITE has no final: a dialog of the leg, early or ending on
-/// a CANCEL. A 100 opens none.
+/// a CANCEL. A 100 opens none, nor does a provisional without the To-tag RFC
+/// 3261 §8.2.6.2 requires.
 pub(super) fn drew_provisional(leg: &Leg) -> bool {
     !leg.dialogs.is_empty()
 }
