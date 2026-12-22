@@ -17,6 +17,8 @@ pub(crate) mod stall_cseq;
 pub(crate) mod stall_repeat;
 mod table;
 pub mod tier;
+#[cfg(test)]
+mod trace;
 pub(crate) mod two_servers;
 pub(crate) mod unseen_rseq;
 

@@ -122,3 +122,35 @@ fn answered_before(
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::trace::{Trace, COPY, DEAD};
+    use super::*;
+
+    #[test]
+    fn a_copys_non_2xx_after_a_2xx_in_flight_at_the_kill_is_declared() {
+        let mut trace = Trace::default();
+        let killed_at = trace.answer_to_proxy(DEAD, 200) as u64;
+        trace.answer_to_peer(200);
+        let [_, refused] = trace.answer(COPY, 487);
+        assert!(non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at));
+    }
+
+    #[test]
+    fn a_non_2xx_after_a_2xx_first_sent_after_the_kill_keeps_the_finding() {
+        let mut trace = Trace::default();
+        let [_, killed_at] = trace.answer(DEAD, 183);
+        trace.answer(COPY, 200);
+        let [_, refused] = trace.answer(COPY, 487);
+        assert!(!non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at as u64));
+    }
+
+    #[test]
+    fn a_non_2xx_after_a_2xx_that_never_reached_its_taker_keeps_the_finding() {
+        let mut trace = Trace::default();
+        let killed_at = trace.answer_to_proxy(DEAD, 200) as u64;
+        let [_, refused] = trace.answer(COPY, 487);
+        assert!(!non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at));
+    }
+}

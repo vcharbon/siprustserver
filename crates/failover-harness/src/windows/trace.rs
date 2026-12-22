@@ -1,0 +1,94 @@
+//! Captures of a caller's dialog with a pair of nodes behind a proxy, for the
+//! unit tests of the window predicates.
+
+use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
+
+pub(super) const PROXY: &str = "127.0.0.1:5080";
+/// The primary the incident kills.
+pub(super) const DEAD: &str = "127.0.0.1:5091";
+/// The backup that serves the call next.
+pub(super) const COPY: &str = "127.0.0.1:5092";
+/// The far party of the dialog.
+pub(super) const PEER: &str = "127.0.0.1:5060";
+
+/// The tag the nodes' side of the dialog carries.
+const NODE_TAG: &str = "n1";
+/// The far party's tag.
+const PEER_TAG: &str = "p1";
+
+/// A capture in the making, entry `i` captured at `seq` `i`.
+#[derive(Default)]
+pub(super) struct Trace(Vec<RecordedSipEntry>);
+
+impl Trace {
+    /// `raw` on the hop `from` to `to`; its index.
+    pub(super) fn hop(&mut self, from: &str, to: &str, raw: String) -> usize {
+        let at = self.0.len();
+        self.0.push(RecordedSipEntry {
+            seq: at as u64,
+            from: from.parse().unwrap(),
+            to: to.parse().unwrap(),
+            raw: raw.into_bytes(),
+            sent_ms: at as u64,
+            received_ms: None,
+            delivered: true,
+            recv_note: None,
+            reemit: None,
+            from_lane: None,
+            to_lane: None,
+        });
+        at
+    }
+
+    /// The request `node` writes to the peer: its hop to the proxy, then the
+    /// proxy's, under the proxy's Via. The indices of both.
+    pub(super) fn request(
+        &mut self,
+        node: &str,
+        method: &str,
+        cseq: u32,
+        extra: &str,
+    ) -> [usize; 2] {
+        let own = format!("Via: SIP/2.0/UDP {node};branch=z9hG4bK-{node}-{method}-{cseq}\r\n");
+        let relay = format!("Via: SIP/2.0/UDP {PROXY};branch=z9hG4bK-p-{node}-{method}-{cseq}\r\n");
+        let of = |vias: String| {
+            format!(
+                "{method} sip:peer@{PEER} SIP/2.0\r\n{vias}Max-Forwards: 70\r\n\
+                 From: <sip:b@x>;tag={NODE_TAG}\r\nTo: <sip:a@x>;tag={PEER_TAG}\r\n\
+                 Call-ID: c1\r\nCSeq: {cseq} {method}\r\n{extra}Content-Length: 0\r\n\r\n"
+            )
+        };
+        let first = self.hop(node, PROXY, of(own.clone()));
+        [first, self.hop(PROXY, PEER, of(relay + &own))]
+    }
+
+    /// The answer of `status` `node` writes to the peer's INVITE numbered 1,
+    /// untagged when it is a 100: its hop to the proxy, then the proxy's. The
+    /// indices of both.
+    pub(super) fn answer(&mut self, node: &str, status: u16) -> [usize; 2] {
+        [self.answer_to_proxy(node, status), self.answer_to_peer(status)]
+    }
+
+    /// The first hop of [`answer`](Self::answer).
+    pub(super) fn answer_to_proxy(&mut self, node: &str, status: u16) -> usize {
+        self.hop(node, PROXY, response(status))
+    }
+
+    /// The last hop of [`answer`](Self::answer).
+    pub(super) fn answer_to_peer(&mut self, status: u16) -> usize {
+        self.hop(PROXY, PEER, response(status))
+    }
+
+    pub(super) fn index(self) -> CaptureIndex {
+        CaptureIndex::new(self.0)
+    }
+}
+
+fn response(status: u16) -> String {
+    let tag = if status == 100 { String::new() } else { format!(";tag={NODE_TAG}") };
+    format!(
+        "SIP/2.0 {status} Whatever\r\nVia: SIP/2.0/UDP {PEER};branch=z9hG4bK-i1\r\n\
+         From: <sip:a@x>;tag={PEER_TAG}\r\nTo: <sip:b@x>{tag}\r\n\
+         Call-ID: c1\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n"
+    )
+}
