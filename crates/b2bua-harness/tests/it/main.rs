@@ -163,6 +163,7 @@ mod no_prack_after_invite_failure;
 mod non_carrying_leg_timeout;
 mod numbering_plan;
 mod offer_across_an_unanswered_offer;
+mod offerless_invite_solicits_no_reliable_offer;
 mod offerless_reinvite_relay;
 mod offerless_update_without_relay_peer;
 mod one_count_per_refusal;
