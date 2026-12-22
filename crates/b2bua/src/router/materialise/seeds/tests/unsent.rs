@@ -17,12 +17,11 @@ fn ended(mut call: Call) -> Call {
     call
 }
 
-/// The callee's INVITE dialled by `ordinal`, CANCELled or not, having drawn
-/// `provisional` or none, the call ended.
-fn dialled_by(ordinal: &str, provisional: Option<u16>, cancelled: bool) -> Call {
-    let mut leg = b_leg(LegState::Trying, Some(b_handle(B_BRANCH, 1)));
+/// The callee's INVITE dialled by `ordinal`, CANCELled or not, its leg in
+/// `state`, the call ended.
+fn dialled_by(ordinal: &str, state: LegState, cancelled: bool) -> Call {
+    let mut leg = b_leg(state, Some(b_handle(B_BRANCH, 1)));
     leg.invite.as_mut().expect("dialled").relayed_by = sent_by(ordinal);
-    leg.outbound_invite_mut().expect("dialled").last_provisional = provisional;
     let mut call = call_with(LegState::Terminated, leg);
     if cancelled {
         call::helpers::record_cancel_sent(&mut call, "b-1", None);
@@ -56,14 +55,17 @@ fn an_ended_call_leaves_its_primary_the_open_requests_it_sent_itself() {
 #[test]
 fn an_ended_call_leaves_the_cancel_of_a_callee_who_rang_and_no_invite() {
     let seeds = |call: &Call| unsent_seeds(call, "w0", ENDED_AT);
-    let rang = seeds(&dialled_by("w0", Some(180), true));
+    let rang = seeds(&dialled_by("w0", LegState::Early, true));
     assert!(
         matches!(&rang[..], [TxnSeed::ClientInvite { provisional: true, cancel: Some(_), .. }]),
         "a CANCEL alone: {rang:?}"
     );
-    assert!(seeds(&dialled_by("w0", None, true)).is_empty(), "no provisional on record");
-    assert!(seeds(&dialled_by("w0", Some(180), false)).is_empty(), "it has no CANCEL");
-    assert!(seeds(&dialled_by("w1", Some(180), true)).is_empty(), "the other owner's");
+    assert!(
+        seeds(&dialled_by("w0", LegState::Trying, true)).is_empty(),
+        "no provisional on record"
+    );
+    assert!(seeds(&dialled_by("w0", LegState::Early, false)).is_empty(), "it has no CANCEL");
+    assert!(seeds(&dialled_by("w1", LegState::Early, true)).is_empty(), "the other owner's");
 }
 
 /// A re-INVITE records no provisional: the callee's ringing for the dialling
@@ -71,8 +73,7 @@ fn an_ended_call_leaves_the_cancel_of_a_callee_who_rang_and_no_invite() {
 #[test]
 fn an_ended_call_leaves_no_cancel_of_a_reinvite() {
     let mut leg = b_leg(LegState::Confirmed, Some(b_handle(B_BRANCH, 1)));
-    let dialled = leg.outbound_invite_mut().expect("dialled");
-    (dialled.last_provisional, dialled.final_received) = (Some(180), Some(200));
+    leg.outbound_invite_mut().expect("dialled").final_received = Some(200);
     let mut round = own_reinvite(2, b_handle(REINVITE_BRANCH, 2));
     round.relayed_by = sent_by("w0");
     round.cancel_relayed = true;

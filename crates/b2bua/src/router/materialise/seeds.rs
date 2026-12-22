@@ -161,9 +161,13 @@ fn record_seeds(
 /// The seed of a leg's dialog-creating INVITE while it has no final: the
 /// caller's, this stack admitted, rebuilt from the call's snapshot of it; or
 /// the one this stack dialled, with the CANCEL the record says was sent for
-/// it while it had drawn no provisional (RFC 3261 §9.1). A record that does
-/// not rebuild the caller's INVITE is never served (ADR-0052 §11): it seeds
-/// none.
+/// it, held until a provisional (RFC 3261 §9.1). That record may be ahead of
+/// the wire, so the CANCEL may never have left, or behind it, so the INVITE may
+/// have its final: the seed opens as an INVITE that drew no provisional and
+/// sends it once, which the callee answers with its latest provisional,
+/// releasing the CANCEL, or with its final, which ends the transaction with the
+/// CANCEL unsent (§17.2.1). A record that does not rebuild the caller's INVITE
+/// is never served (ADR-0052 §11): it seeds none.
 fn dialog_creating_seed(
     call: &Call,
     leg: &Leg,
@@ -199,20 +203,19 @@ fn dialog_creating_seed(
     if dialled.final_received.is_some() {
         return None;
     }
-    // A dialog of the leg is the record of a provisional — early, or ending
-    // on a CANCEL — and a 100 leaves none. A CANCEL the record says was sent
-    // rides the seed, held until a provisional (RFC 3261 §9.1): the record may
-    // be ahead of the wire, so the CANCEL may never have left, or behind it,
-    // so the INVITE may have its final. The seed opens as an INVITE that drew
-    // no provisional and sends the INVITE once, which the callee answers with
-    // its latest provisional, releasing the CANCEL, or with its final, which
-    // ends the transaction with the CANCEL unsent (§17.2.1).
     let cancel = dialled.cancel_sent.then(|| match &dialled.cancel_image {
         Some(image) => HeldCancel::Sent(image),
         None => HeldCancel::Rebuilt,
     });
-    let provisional = !leg.dialogs.is_empty() && cancel.is_none();
+    let provisional = drew_provisional(leg) && cancel.is_none();
     client_seed(record.sent.as_ref()?, provisional, cancel, reads)
+}
+
+/// Whether the record of `leg` holds a provisional of the INVITE that dialled
+/// it, while that INVITE has no final: a dialog of the leg, early or ending on
+/// a CANCEL. A 100 opens none.
+pub(super) fn drew_provisional(leg: &Leg) -> bool {
+    !leg.dialogs.is_empty()
 }
 
 /// The seed of the caller's INVITE answered with the non-2xx final the record
@@ -265,7 +268,7 @@ fn sent_invite_seed(
         Some(image) => HeldCancel::Sent(image),
         None => HeldCancel::Rebuilt,
     });
-    let provisional = initial_in_flight && !leg.dialogs.is_empty() && cancel.is_none();
+    let provisional = initial_in_flight && drew_provisional(leg) && cancel.is_none();
     let mut seed = client_seed(sent, provisional, cancel, reads)?;
     if let TxnSeed::ClientInvite { ack_ahead, .. } = &mut seed {
         *ack_ahead = call::helpers::sent_exchange(dialog)

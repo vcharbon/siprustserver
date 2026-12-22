@@ -8,7 +8,7 @@ use call::Call;
 use sip_message::SipRequest;
 use sip_txn::TxnSeed;
 
-use super::seeds::{answered_seeds, seeds_for};
+use super::seeds::{answered_seeds, drew_provisional, seeds_for};
 
 /// The transactions the ended `call` leaves its primary, the worker
 /// `ordinal`, at `now_ms`:
@@ -36,14 +36,12 @@ pub(in crate::router) fn unsent_seeds(call: &Call, ordinal: &str, now_ms: i64) -
     let sent_here =
         |request: &SipRequest| request.top_via().branch().is_some_and(|b| branches.contains(&b));
     let rang = |invite: &SipRequest| {
-        call.b_legs.iter().any(|leg| {
-            leg.outbound_invite().is_some_and(|dialled| dialled.last_provisional.is_some())
-                && leg
-                    .invite
-                    .as_ref()
-                    .and_then(|record| record.sent.as_ref())
-                    .is_some_and(|sent| invite.top_via().branch() == Some(sent.branch.as_str()))
-        })
+        let mut dialled = call
+            .b_legs
+            .iter()
+            .filter(|leg| drew_provisional(leg))
+            .filter_map(|leg| leg.invite.as_ref()?.sent.as_ref());
+        dialled.any(|sent| invite.top_via().branch() == Some(sent.branch.as_str()))
     };
     let mut seeds = seeds_for(call, now_ms);
     seeds.retain_mut(|seed| match seed {
