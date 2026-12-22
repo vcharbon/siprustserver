@@ -91,11 +91,15 @@ async fn rings_answers_and_ends(
     s.ends_taken_over_once(name, &call_ref).await;
 }
 
+/// The callee has answered nothing yet when the call is armed, so the armed
+/// call repeats his INVITE to him (RFC 3261 §17.1.1.2), on the branch the
+/// backup's dial used.
 #[tokio::test(start_paused = true)]
 async fn a_call_dialled_by_its_backup_and_armed_late_by_its_endpoint_is_served() {
     let name = "backup-dialled-call-armed-late-by-its-endpoint";
     let mut parked = dialled_by_the_backup_then_parked(name).await;
     parked.0.fh.flap_ready(PRIMARY);
+    parked.0.bob.receive("INVITE").await;
     parked.0.fh.advance(A_WHILE).await;
     rings_answers_and_ends(name, parked).await;
 }
