@@ -84,13 +84,27 @@ class Instance:
     pod: str
     start_s: float
     last_s: float
-    # The first sample of the pod's next instance; infinite for its last one.
+    # The first sample of the pod's next instance to start later; infinite for
+    # its last one.
     successor_s: float
     rss: list[Point]
 
     def holds(self, t: float) -> bool:
-        """Whether a sample the pod exports at `t` is this instance's."""
+        """Whether `t` is in this instance's span."""
         return self.start_s <= t <= self.last_s and t < self.successor_s
+
+    def own(self, exported: list[Point], process_start: dict[float, float]) -> list[Point]:
+        """The samples of its pod's series `exported` that are this instance's:
+        those of its span but the ones stating another process start
+        (`process_start`, by instant) than most of them do. The span's edges
+        may read the process before or after it; a sample stating no start is
+        held by the span alone."""
+        held = [(t, v) for t, v in exported if self.holds(t)]
+        stated = [process_start[t] for t, _ in held if t in process_start]
+        if not stated:
+            return held
+        own_start = statistics.mode(stated)
+        return [(t, v) for t, v in held if process_start.get(t, own_start) == own_start]
 
 
 def _fit_doc(f: DriftFit | None) -> Json | None:
@@ -182,15 +196,18 @@ class Drift:
             self.chart(f"{metric}.svg", f"{title} (MiB, clean samples, dashed = fit)", series, fits, " MiB")
 
     def instances_of(self, container: str) -> list[Instance]:
-        """The instances of `container` in start order, split by the (pod, id) of
-        their RSS series."""
+        """The instances of `container` by first then last sample, split by the
+        (pod, id) of their RSS series, each under a label of its own."""
         res = self.range(f'max by (pod, id)(container_memory_rss{{{self.ns},container="{container}"}})')
-        res.sort(key=lambda lp: lp[1][0][0])
+        res.sort(key=lambda lp: (lp[1][0][0], lp[1][-1][0]))
         out: list[Instance] = []
         for i, (labels, pts) in enumerate(res):
             pod, start = labels.get("pod", "?"), pts[0][0]
-            successor = next((p[0][0] for later, p in res[i + 1 :] if later.get("pod", "?") == pod), math.inf)
+            later_starts = (p[0][0] for other, p in res[i + 1 :] if other.get("pod", "?") == pod and p[0][0] > start)
+            successor = next(later_starts, math.inf)
             label = f"{pod[-5:]}@+{int((start - self.view.load_start_s) / 60)}m"
+            twins = sum(o.label.split("#")[0] == label for o in out)
+            label += f"#{twins + 1}" if twins else ""
             out.append(Instance(label, pod, start, pts[-1][0], successor, pts))
         return out
 
@@ -200,31 +217,35 @@ class Drift:
         clean = [
             (i.label, [(t, v / MIB) for t, v in pts if self.clean(t) and t >= i.start_s + b.instance_warmup_s]) for i, pts in series
         ]
-        fits = {label: fit(cp) for label, cp in clean}
+        fits = [fit(cp) for _, cp in clean]
         if not any(pts for _, pts in series):
             self.check(name, "na", "no series in VictoriaMetrics")
         else:
             iv = judge_instances(
-                [(label, fits[label]) for label, _ in clean],
+                [(label, f) for (label, _), f in zip(clean, fits)],
                 b.instance_slope_pct_per_h,
                 b.instance_mib_per_h,
                 b.instance_late_span_s,
                 "MiB",
             )
-            per = [{"instance": i, "verdict": v, "detail": d, "fit": _fit_doc(fits[i])} for i, v, d in iv.per_instance]
+            per = [{"instance": i, "verdict": v, "detail": d, "fit": _fit_doc(f)} for (i, v, d), f in zip(iv.per_instance, fits)]
             self.check(name, iv.verdict, iv.detail, iv.counts, unit="MiB", instances=per)
-        self.chart(chart, f"{name} per instance (MiB)", clean[:6], fits, " MiB")
+        self.chart(chart, f"{name} per instance (MiB)", clean[:6], {label: f for (label, _), f in zip(clean, fits)}, " MiB")
 
     def instances(self) -> None:
         for container in self.spec.instance_containers:
             self.judge_per_instance(f"{container} RSS", f"rss-{container}.svg", [(i, i.rss) for i in self.instances_of(container)])
 
+    def exported(self, metric: str, container: str) -> dict[str, list[Point]]:
+        """The points of `metric` that `container` exports, by pod."""
+        res = self.range(f'max by (pod)({metric}{{{self.ns},container="{container}"}})')
+        return {labels.get("pod", "?"): pts for labels, pts in res}
+
     def instance_metrics(self) -> None:
         for container, metric, title in self.spec.instance_metrics:
-            exported = {
-                labels.get("pod", "?"): pts for labels, pts in self.range(f'max by (pod)({metric}{{{self.ns},container="{container}"}})')
-            }
-            series = [(i, [(t, v) for t, v in exported.get(i.pod, []) if i.holds(t)]) for i in self.instances_of(container)]
+            points = self.exported(metric, container)
+            process_starts = self.exported("process_start_time_seconds", container)
+            series = [(i, i.own(points.get(i.pod, []), dict(process_starts.get(i.pod, [])))) for i in self.instances_of(container)]
             self.judge_per_instance(title, f"{metric}-{container}.svg", series)
 
     def cpu_per_call(self) -> None:
