@@ -25,7 +25,7 @@ const MS: Duration = Duration::from_millis(1);
 
 /// Takes one from `left` when it is not zero.
 fn take(left: &AtomicUsize) -> bool {
-    left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok()
+    left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok()
 }
 
 /// Encodes every call as a few bytes; the encode numbered `panics_at`

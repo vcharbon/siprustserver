@@ -144,7 +144,7 @@ impl SampleAdmission {
     /// Claim one active-trace slot without exceeding the cap.
     fn take_slot(&self) -> bool {
         self.active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < self.max_active).then_some(n + 1)
             })
             .is_ok()

@@ -324,7 +324,7 @@ struct Exhausted {
 impl Incoming for Exhausted {
     async fn accept(&self) -> std::io::Result<TcpStream> {
         let failing =
-            self.failures.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            self.failures.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         match failing {
             Ok(_) => Err(std::io::Error::from_raw_os_error(EMFILE)),
             Err(_) => Incoming::accept(&self.listener).await,
