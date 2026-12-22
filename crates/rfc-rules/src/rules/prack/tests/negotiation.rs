@@ -119,6 +119,31 @@ fn a_reliable_1xx_without_client_opt_in_charges_the_uas() {
     ));
 }
 
+/// Repeated `Supported` rows are one list (RFC 3261 §7.3.1), the compact `k`
+/// among them (§7.3.3): `100rel` on any of them opts the client in.
+#[test]
+fn a_100rel_on_any_supported_row_opts_the_client_in() {
+    let decision = |rows: &str| {
+        let msgs = vec![
+            invite_on(1_000_000, rows, None, false),
+            inv_resp(1_100_000, 180, &reliable_rows(1), false),
+        ];
+        let mut found = decide(&ReliableNeedsClientOptIn, &msgs);
+        assert_eq!(found.len(), 1, "{rows:?}: {found:?}");
+        found.remove(0).decision
+    };
+    for opted in [
+        "Supported: resource-priority\r\nSupported: timer,replaces,100rel\r\n",
+        "Supported: timer\r\nk: 100rel\r\n",
+        "k: timer\r\nk: 100rel\r\n",
+    ] {
+        let d = decision(opted);
+        assert!(matches!(d, Decision::Compliant), "{opted:?}: {d:?}");
+    }
+    let d = decision("Supported: resource-priority\r\nSupported: timer\r\n");
+    assert!(matches!(d, Decision::Violated(_)), "no row lists 100rel: {d:?}");
+}
+
 /// `no-reliable-1xx-on-in-dialog`: the METHOD of the request it answers is
 /// what makes the provisional an offence (RFC 3262 §3 — "any method but
 /// INVITE"), so an UPDATE is charged and a re-INVITE is not.
