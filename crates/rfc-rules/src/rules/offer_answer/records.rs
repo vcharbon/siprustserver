@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sip_message::exchange::DialogId;
 
+use super::super::T1_64_US;
 use super::stream::SessionStreams;
 use super::update_faces::UpdateFaces;
 
@@ -89,9 +90,19 @@ pub(super) struct Round<'a> {
     /// and awaits no answer (RFC 3264 §4). On an offer the agent took, the
     /// failure final is its own.
     pub(super) rejected: bool,
+    /// When the request carrying the offer left, while no response to it was
+    /// seen: `None` once one was, and on an offer a response carried.
+    pub(super) silent_since: Option<u64>,
 }
 
 impl Round<'_> {
+    /// Whether the agent's own offer drew no response at all for 64·T1 by
+    /// `at_us`: its transaction timed out, which its sender takes as a 408 (RFC
+    /// 3261 §8.1.3.1, §17.1.1.2, §17.1.2.2).
+    pub(super) fn timed_out(&self, at_us: u64) -> bool {
+        self.offer_sent && self.silent_since.is_some_and(|sent| at_us >= sent + T1_64_US)
+    }
+
     /// Whether the offer was refused: a failure final ended its transaction
     /// on its own dialog (or on a fork of the request that created it) and no
     /// dialog answered it.

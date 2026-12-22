@@ -8,7 +8,8 @@ pub(super) const LIVE: &[Live] = &[
     // §16.4 is proxy behaviour.
     Live::emitter(RuleId::StrictRouteRewriteHandled, strict_route_rewrite_handled)
         .roles(&[UaRole::Proxy]),
-    // §16.7 binds proxies; a UAS answering an INVITE is under §8.2.6.
+    // A stateful proxy's 100 (§16.2); a UAS answering an INVITE is under §8.2.6. Advisory, the
+    // system under test included: a stateless proxy generates none (§16.11).
     Live::emitter(RuleId::Proxy100WithinGrace, proxy_100_within_grace)
         .roles(&[UaRole::Proxy])
         .advisory(),

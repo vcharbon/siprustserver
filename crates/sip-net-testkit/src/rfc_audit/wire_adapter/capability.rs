@@ -3,7 +3,8 @@
 use super::*;
 
 pub(super) const LIVE: &[Live] = &[
-    // Advisory: both clauses are SHOULDs.
+    // Advisory, the system under test included: both clauses are SHOULDs, and a B2BUA states only
+    // what its peer stated on a request it relays (ADR-0083).
     Live::taker(RuleId::AllowSupportedOnInvite, allow_supported_on_invite)
         .advisory()
         .skip(Skip::RelayLanes),

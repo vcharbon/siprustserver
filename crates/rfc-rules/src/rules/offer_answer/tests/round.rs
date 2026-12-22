@@ -1,6 +1,7 @@
 //! The §13.2 round: answered once, in the right message, never overtaken.
 
 use super::*;
+use crate::rules::T1_64_US;
 use crate::verdict::{AckBodyOnClosedRound, OfferLeftUnanswered, OfferWhilePending};
 
 // ---- ack-body-after-complete-offer-answer --------------------------
@@ -449,7 +450,7 @@ fn a_second_offer_over_an_unanswered_one_is_flagged() {
 fn an_offer_sent_over_one_taken_unanswered_is_flagged_until_refused() {
     let crossing = vec![
         req(1, BOB, ALICE, "INVITE", 7, Some("bt"), Some(AUDIO_OFFER)),
-        req(2, ALICE, BOB, "INVITE", 1, Some("bt"), Some(OFFER_1AUDIO)),
+        req(1_001, ALICE, BOB, "INVITE", 1, Some("bt"), Some(OFFER_1AUDIO)),
     ];
     let f = violations_at(&NoNewOfferWhileOfferPending, &crossing, ALICE);
     assert_eq!(f.len(), 1, "{f:?}");
@@ -460,6 +461,70 @@ fn an_offer_sent_over_one_taken_unanswered_is_flagged_until_refused() {
         req(3, ALICE, BOB, "INVITE", 1, Some("bt"), Some(OFFER_1AUDIO)),
     ];
     assert!(violations_at(&NoNewOfferWhileOfferPending, &refused, ALICE).is_empty());
+}
+
+/// An offer reaching the socket as the agent's own leaves may be unread there:
+/// the two crossed, and nothing is charged.
+#[test]
+fn an_offer_taken_as_the_senders_own_leaves_is_undecided() {
+    let crossing = vec![
+        req(1, BOB, ALICE, "UPDATE", 7, Some("bt"), Some(AUDIO_OFFER)),
+        req(1_000, ALICE, BOB, "UPDATE", 1, Some("bt"), Some(OFFER_1AUDIO)),
+        resp(1_001, ALICE, BOB, 491, 7, "UPDATE", None),
+    ];
+    let obs = Observation { own_socket: Some(ALICE.into()), ..Observation::default() };
+    let out = NoNewOfferWhileOfferPending.eval(&WireView { msgs: &crossing, obs: &obs });
+    let alice: Vec<_> = out.iter().filter(|f| f.emitter == ALICE).collect();
+    assert_eq!(alice.len(), 1, "{out:?}");
+    assert!(matches!(alice[0].decision, Decision::Undecidable(_)), "{out:?}");
+}
+
+/// An own offer that drew no response at all times out 64·T1 after it left, as
+/// a 408 would end it (RFC 3261 §8.1.3.1): the next offer overtakes nothing. One
+/// a provisional answered is still pending.
+#[test]
+fn an_offer_whose_request_timed_out_awaits_nothing() {
+    let invite =
+        |at_us, cseq| req(at_us, ALICE, BOB, "INVITE", cseq, Some("bt"), Some(OFFER_1AUDIO));
+    let after =
+        |second_at| violations(&NoNewOfferWhileOfferPending, &[invite(1, 2), invite(second_at, 3)]);
+    assert_eq!(after(T1_64_US).len(), 1, "Timer B has not fired yet");
+    assert!(after(1 + T1_64_US).is_empty());
+    let trying = resp(2, BOB, ALICE, 100, 2, "INVITE", None);
+    let heard = [invite(1, 2), trying, invite(1 + T1_64_US, 3)];
+    assert_eq!(violations(&NoNewOfferWhileOfferPending, &heard).len(), 1);
+}
+
+/// bob's 2xx restates the offer of his reliable 183 before alice's PRACK
+/// answers it (RFC 3262 §5): the one answer closes both, and her later offer
+/// overtakes nothing.
+#[test]
+fn a_prack_answers_the_offer_the_2xx_restated_before_it() {
+    let msgs = vec![
+        req(1, ALICE, BOB, "INVITE", 1, None, None),
+        reliable_1xx(2, 183, 1, Some(AUDIO_OFFER)),
+        resp(3, BOB, ALICE, 200, 1, "INVITE", Some(AUDIO_OFFER)),
+        prack_on(4, "bt", Some(AUDIO_ANSWER)),
+        req(5, ALICE, BOB, "ACK", 1, Some("bt"), None),
+        req(2_000, ALICE, BOB, "INVITE", 3, Some("bt"), Some(OFFER_1AUDIO)),
+    ];
+    assert!(violations_at(&NoNewOfferWhileOfferPending, &msgs, ALICE).is_empty());
+}
+
+/// Each early dialog of a fork walks its own rounds (RFC 3261 §13.1): an offer
+/// on one overtakes no offer pending on another, and does overtake one pending
+/// on its own.
+#[test]
+fn an_offer_on_one_early_dialog_overtakes_none_pending_on_another() {
+    let update = |at_us, cseq, fork: &str| {
+        req(at_us, ALICE, BOB, "UPDATE", cseq, Some(fork), Some(OFFER_1AUDIO))
+    };
+    let forks = vec![update(1, 2, "fork-a"), update(2, 2, "fork-b")];
+    let out = run(&NoNewOfferWhileOfferPending, &forks);
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert!(out.iter().all(|f| matches!(f.decision, Decision::Compliant)), "{out:?}");
+    let one = vec![update(1, 2, "fork-a"), update(2, 3, "fork-a")];
+    assert_eq!(violations(&NoNewOfferWhileOfferPending, &one).len(), 1);
 }
 
 /// Away from the sender's socket the capture may reorder what it took and

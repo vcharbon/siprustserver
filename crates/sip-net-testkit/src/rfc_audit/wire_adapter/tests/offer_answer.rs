@@ -385,8 +385,9 @@ fn a_2xx_to_an_update_over_a_pending_one_is_named_at_the_uas() {
 }
 
 #[test]
-fn a_second_offer_over_an_unanswered_one_is_advisory_at_either_end() {
+fn a_second_offer_over_an_unanswered_one_gates_the_sut_at_either_end() {
     assert!(live(RuleId::NoNewOfferWhileOfferPending).force_advisory());
+    assert!(crate::rfc_rule_gates_sut("no-new-offer-while-offer-pending"));
     assert!(live(RuleId::NoNewOfferWhileOfferPending).check(&t38_call(None, None)).is_empty());
 
     let glare = vec![

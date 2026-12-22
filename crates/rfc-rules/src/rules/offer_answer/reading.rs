@@ -177,10 +177,21 @@ impl<'a> Reading<'a> {
     /// The agent's own most recent offer still awaiting an answer, as of the
     /// point the walk has reached, else the most recent session offer it took
     /// and has neither answered nor refused — `None` where none is
-    /// outstanding. A taken offer of the CSeq `cseq` the new one rides is that
-    /// request, passed on by a hop: no offer of the hop's to answer.
-    fn pending_offer<'s>(state: &'s AgentState<'a>, cseq: u32) -> Option<&'s Round<'a>> {
-        let open = |r: &&Round<'a>| r.answered.is_empty() && !r.rejected;
+    /// outstanding. Only a round of the new offer's `dialog`, or one of the
+    /// request that creates it, counts: each fork's early dialog walks rounds of
+    /// its own (RFC 3261 §13.1). A taken offer of the CSeq `cseq` the new one
+    /// rides is that request, passed on by a hop: no offer of the hop's to
+    /// answer. An own offer whose transaction timed out by `at_us` awaits none.
+    fn pending_offer<'s>(
+        state: &'s AgentState<'a>,
+        cseq: u32,
+        dialog: Dialog<'a>,
+        at_us: u64,
+    ) -> Option<&'s Round<'a>> {
+        let open = |r: &&Round<'a>| {
+            let same = r.offer_dialog.is_none() || dialog.is_none() || r.offer_dialog == dialog;
+            same && r.answered.is_empty() && !r.rejected && !r.timed_out(at_us)
+        };
         let mut rounds = state.rounds.iter().rev();
         rounds.clone().filter(|r| r.offer_sent).find(open).or_else(|| {
             rounds.find(|r| !r.offer_sent && r.session && r.offer_cseq != cseq && open(r))
@@ -208,7 +219,7 @@ impl<'a> Reading<'a> {
         if !sent {
             return;
         }
-        let pending = Reading::pending_offer(state, msg.cseq);
+        let pending = Reading::pending_offer(state, msg.cseq, dialog_of(msg), msg.at_us);
         self.offer_steps.push(OfferStep {
             msg: mi,
             src: msg.src.as_str(),
@@ -287,15 +298,15 @@ impl<'a> Reading<'a> {
                     answered: BTreeMap::new(),
                     bound: BTreeMap::new(),
                     rejected: false,
+                    silent_since: Some(msg.at_us),
                 });
             }
             Kind::Response { status } => {
-                if *status >= 300 {
-                    if let Some(ri) =
-                        RoundKey::lookup(&state.round_at, msg.cseq, &msg.cseq_method, !sent, dialog)
-                    {
-                        state.rounds[ri].rejected = true;
-                    }
+                if let Some(ri) =
+                    RoundKey::lookup(&state.round_at, msg.cseq, &msg.cseq_method, !sent, dialog)
+                {
+                    state.rounds[ri].silent_since = None;
+                    state.rounds[ri].rejected |= *status >= 300;
                 }
                 if !(101..300).contains(status) {
                     return;
@@ -407,6 +418,7 @@ impl<'a> Reading<'a> {
                             answered: BTreeMap::new(),
                             bound: BTreeMap::new(),
                             rejected: false,
+                            silent_since: None,
                         });
                     }
                 }
@@ -455,7 +467,8 @@ impl<'a> Reading<'a> {
     /// Answer a reliable provisional's offer with the PRACK `msg` (RFC 3262
     /// §5): its `RAck` names that provisional's `RSeq` and the INVITE's CSeq,
     /// on the provisional's dialog, and the offer awaits its answer. The
-    /// PRACK's sender answers. A copy of the answering PRACK the view left
+    /// PRACK's sender answers. Where the INVITE's 2xx restated the offer first,
+    /// the PRACK answers it there too: that 2xx offered nothing new. A copy of the answering PRACK the view left
     /// unmarked answers nothing again. `false` where `msg` answers no such
     /// offer, and its description is an offer of its own.
     fn answer_in_prack(
@@ -479,6 +492,9 @@ impl<'a> Reading<'a> {
         match offer.answered_by {
             Some(prack) => return prack == msg.cseq,
             None => offer.answered_by = Some(msg.cseq),
+        }
+        if let Some(&ri) = state.delayed_at.get(&(cseq, sent, dialog)) {
+            state.rounds[ri].answered.insert(dialog, mi);
         }
         if sent {
             self.answers.push(Answered {

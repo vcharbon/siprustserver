@@ -293,7 +293,7 @@ fn repeats_an_early_exchange(seen: &Reading<'_>, msgs: &[Msg], r: &ReAnswer<'_>)
 }
 
 /// **RFC 3264 §5 — an agent holds ONE offer of its own outstanding at a time on
-/// a call.** An offer is answered before the next one goes out: the two ends
+/// a dialog.** An offer is answered before the next one goes out: the two ends
 /// agree on the media by walking rounds one at a time, and a second offer over
 /// an unanswered one (glare) leaves them applying different descriptions to the
 /// same session.
@@ -301,14 +301,17 @@ fn repeats_an_early_exchange(seen: &Reading<'_>, msgs: &[Msg], r: &ReAnswer<'_>)
 /// Charges the offer's SENDER, on every offer it sends. What discharges the
 /// prior offer is its answer — the first non-failure response on that
 /// transaction carrying a description, or (delayed offer, §13.2.1) the ACK;
-/// a failure final to it rejects it, and it awaits nothing.
+/// a failure final to it, or a timeout of the request that carried it with no
+/// response at all, ends it, and it awaits nothing.
 /// An offer the agent TOOK and has neither answered nor refused blocks its own
 /// next offer too (RFC 3311 §5.1: it "has generated answers for any offers it
 /// received"); the peer's overtaking offer is the peer's occasion, on the
 /// peer's slot. That taken offer is judged only where the view was recorded at
 /// the sender's own socket: elsewhere the capture may reorder or miss what the
 /// sender took and sent before its offer (two offers crossing in flight, an
-/// answer lost before the capture point), and the occasion is undecided. A reliable
+/// answer lost before the capture point), and the occasion is undecided. So is an
+/// offer sent within [`UNREAD_US`] of taking the other: the taken one may still
+/// have been unread in the socket. A reliable
 /// provisional's offer is no round, and it is judged by the PRACK and early
 /// UPDATE rules instead. An offer this vantage carried no body for opens no
 /// round and is no occasion; where the pending offer or the new one is a
@@ -317,6 +320,18 @@ pub struct NoNewOfferWhileOfferPending;
 
 const OFF_SOCKET: &str =
     "a taken offer is pending in a view not recorded at the sender's socket, whose order it may miss";
+
+/// How long a datagram the view stamps as taken may wait in the socket before
+/// its agent reads it.
+const UNREAD_US: u64 = 1_000;
+
+const UNREAD: &str = "the taken offer reached the sender's socket as its own offer left";
+
+/// Whether the offer `taken` reached the socket too late before `sent` left to
+/// know its agent had read it.
+fn unread(wire: &WireView<'_>, taken: usize, sent: usize) -> bool {
+    wire.msgs[sent].at_us.saturating_sub(wire.msgs[taken].at_us) < UNREAD_US
+}
 
 impl Obligation for NoNewOfferWhileOfferPending {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
@@ -330,6 +345,9 @@ impl Obligation for NoNewOfferWhileOfferPending {
                 }
                 Some(_) if s.pending_taken && !wire.obs.recorded_at(s.src) => {
                     Decision::Undecidable(OFF_SOCKET)
+                }
+                Some(pending) if s.pending_taken && unread(wire, pending, s.msg) => {
+                    Decision::Undecidable(UNREAD)
                 }
                 Some(pending) => {
                     Decision::Violated(Evidence::OfferWhilePending(OfferWhilePending {

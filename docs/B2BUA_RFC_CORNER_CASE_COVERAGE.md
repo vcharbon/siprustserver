@@ -182,7 +182,7 @@ Severity = operational risk if the behaviour is wrong.
 | OA-PLACE-4 | 3262 §5 | Offer in reliable 1xx → answer in PRACK | Answer rides PRACK | high | ✅ | prack, fake_prack; rfc-audit `prack-answers-1xx-offer` |
 | OA-PLACE-5 | 3262 §5 | Offer in PRACK → answer in 2xx-of-PRACK | Answer in PRACK 2xx | high | 🟡 | rfc-audit `prack-2xx-or-481`; relayed: `an_update_offer_crossing_a_relayed_prack_offer_draws_491`; the stack's own answer laid on the offer: `an_own_answer_to_a_prack_offer_is_laid_on_that_offer` (unit; no shipped rule answers a PRACK with a description); a PRACK offer the stack takes reaches no other leg, its version accounted: `a_prack_offer_answered_here_spends_a_version_no_other_leg_receives` |
 | OA-ANSWER-UNREL-1 | 3262 §5 | Answer in unreliable 18x | Forbidden; only reliable carriers | high | 🟡 | rfc-audit reliability rules; add negative test |
-| OA-NO-PENDING-1 | 3264 §4 | New offer while one outstanding (same leg) | Queue until answered | high | ✅ (advisory) | rfc-audit `no-new-offer-while-offer-pending` |
+| OA-NO-PENDING-1 | 3264 §4 | New offer while one outstanding (same leg) | Queue until answered | high | ✅ | rfc-audit `no-new-offer-while-offer-pending` (gates the system under test) |
 | OA-EMPTY-2XX-1 | 3264 §5 | 2xx to offered INVITE has empty body | Must answer | high | 🟡 | sdp_answer NoAliceSdp; add wire-level assert |
 
 ### 100rel negotiation & PRACK mechanics

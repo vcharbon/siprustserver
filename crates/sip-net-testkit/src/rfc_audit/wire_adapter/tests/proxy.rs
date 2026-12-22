@@ -50,11 +50,13 @@ fn strict_route_is_judged_only_on_a_declared_proxy_lane() {
     );
 }
 
-/// §16.7 stays ADVISORY and proxy-scoped: a paused test clock advances
-/// virtual time no real latency corresponds to.
+/// The 100 within the grace is a stateful proxy's (§16.2); a stateless one
+/// never generates it (§16.11), and a bind does not say which it is: the rule
+/// is proxy-scoped and gates no one, the system under test included.
 #[test]
 fn the_100_trying_grace_is_advisory_and_proxy_scoped() {
     assert!(live(RuleId::Proxy100WithinGrace).force_advisory());
+    assert!(!crate::rfc_rule_gates_sut("proxy-100-within-grace"));
     assert_eq!(live(RuleId::Proxy100WithinGrace).subject(), HashSet::from([UaRole::Proxy]));
 
     let silent = vec![recv(SUT, req("INVITE", "z9hG4bK-i", 1, None), ALICE, 0)];

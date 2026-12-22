@@ -30,6 +30,7 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::NoNewOfferWhileOfferPending, no_new_offer_while_offer_pending)
         .advisory()
+        .gating_the_sut()
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::EarlyUpdateOfferAfterReliableAnswer, early_update_offer)
         .skip(Skip::RelayLanes),
