@@ -45,6 +45,11 @@ class DriftSpec:
     )
     # Containers restarted by incidents, judged per instance.
     instance_containers: list[str] = field(default_factory=lambda: ["call-limiter", "rabbitmq", "cdr-consumer"])
+    # Gauges in bytes that such a container exports, each (container, metric,
+    # title), judged per instance as its RSS is.
+    instance_metrics: list[tuple[str, str, str]] = field(
+        default_factory=lambda: [("call-limiter", "jemalloc_allocated_bytes", "call-limiter jemalloc allocated")]
+    )
     # A completed call: the denominator of the worker's CPU per call.
     completed_calls: str = 'b2bua_call_removals_by_class_total{class="terminated"}'
     # Gauges that must read 0 after the drain, then gauges only reported.
@@ -110,6 +115,11 @@ def load_spec(path: Path | None) -> DriftSpec:
     memory = spec.memory_metrics
     if "memory_metrics" in d:
         memory = [(jv.string(m, "metric"), jv.string(m, "title")) for m in jv.objs(d, "memory_metrics")]
+    instance_metrics = spec.instance_metrics
+    if "instance_metrics" in d:
+        instance_metrics = [
+            (jv.string(m, "container"), jv.string(m, "metric"), jv.string(m, "title")) for m in jv.objs(d, "instance_metrics")
+        ]
     return replace(
         spec,
         namespace=jv.string(d, "namespace", spec.namespace),
@@ -118,6 +128,7 @@ def load_spec(path: Path | None) -> DriftSpec:
         expected_workers=jv.strings(d, "expected_workers") if "expected_workers" in d else spec.expected_workers,
         memory_metrics=memory,
         instance_containers=jv.strings(d, "instance_containers") if "instance_containers" in d else spec.instance_containers,
+        instance_metrics=instance_metrics,
         completed_calls=jv.string(d, "completed_calls", spec.completed_calls),
         drained_zero=jv.strings(d, "drained_zero") if "drained_zero" in d else spec.drained_zero,
         drained_report=jv.strings(d, "drained_report") if "drained_report" in d else spec.drained_report,

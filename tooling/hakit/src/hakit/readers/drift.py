@@ -8,7 +8,9 @@ outside every window of the verdict, and (for rates) at an offered load within
 judged on its fit (`drift_fit`). The checks:
 
 - worker memory series: relative late slope and growth;
-- restartable containers' RSS, per instance, judged only on a long late span;
+- restartable containers' RSS and the memory gauges they export, per
+  instance, judged only on a long late span: an RSS that grows over a flat
+  allocated figure is memory the allocator keeps, no leak;
 - worker CPU per completed call: relative;
 - setup latency per shape, from the records (window mean, p50, p95, p99), a
   setup measured across a generator stall left out: absolute;
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import bisect
 import json
+import math
 import statistics
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
@@ -71,6 +74,23 @@ class Check:
 
     def doc(self) -> Json:
         return {"name": self.name, "verdict": self.verdict, "detail": self.detail, "counts": self.counts, **self.extra}
+
+
+@dataclass(frozen=True)
+class Instance:
+    """One life of a container: a restart in place starts another in the same pod."""
+
+    label: str
+    pod: str
+    start_s: float
+    last_s: float
+    # The first sample of the pod's next instance; infinite for its last one.
+    successor_s: float
+    rss: list[Point]
+
+    def holds(self, t: float) -> bool:
+        """Whether a sample the pod exports at `t` is this instance's."""
+        return self.start_s <= t <= self.last_s and t < self.successor_s
 
 
 def _fit_doc(f: DriftFit | None) -> Json | None:
@@ -161,31 +181,51 @@ class Drift:
                 fits[pod] = f
             self.chart(f"{metric}.svg", f"{title} (MiB, clean samples, dashed = fit)", series, fits, " MiB")
 
-    def instances(self) -> None:
+    def instances_of(self, container: str) -> list[Instance]:
+        """The instances of `container` in start order, split by the (pod, id) of
+        their RSS series."""
+        res = self.range(f'max by (pod, id)(container_memory_rss{{{self.ns},container="{container}"}})')
+        res.sort(key=lambda lp: lp[1][0][0])
+        out: list[Instance] = []
+        for i, (labels, pts) in enumerate(res):
+            pod, start = labels.get("pod", "?"), pts[0][0]
+            successor = next((p[0][0] for later, p in res[i + 1 :] if later.get("pod", "?") == pod), math.inf)
+            label = f"{pod[-5:]}@+{int((start - self.view.load_start_s) / 60)}m"
+            out.append(Instance(label, pod, start, pts[-1][0], successor, pts))
+        return out
+
+    def judge_per_instance(self, name: str, chart: str, series: list[tuple[Instance, list[Point]]]) -> None:
+        """The check `name` over each instance's points in bytes, past its own warm-up."""
         b = self.spec.bounds
+        clean = [
+            (i.label, [(t, v / MIB) for t, v in pts if self.clean(t) and t >= i.start_s + b.instance_warmup_s]) for i, pts in series
+        ]
+        fits = {label: fit(cp) for label, cp in clean}
+        if not any(pts for _, pts in series):
+            self.check(name, "na", "no series in VictoriaMetrics")
+        else:
+            iv = judge_instances(
+                [(label, fits[label]) for label, _ in clean],
+                b.instance_slope_pct_per_h,
+                b.instance_mib_per_h,
+                b.instance_late_span_s,
+                "MiB",
+            )
+            per = [{"instance": i, "verdict": v, "detail": d, "fit": _fit_doc(fits[i])} for i, v, d in iv.per_instance]
+            self.check(name, iv.verdict, iv.detail, iv.counts, unit="MiB", instances=per)
+        self.chart(chart, f"{name} per instance (MiB)", clean[:6], fits, " MiB")
+
+    def instances(self) -> None:
         for container in self.spec.instance_containers:
-            res = self.range(f'max by (pod, id)(container_memory_rss{{{self.ns},container="{container}"}})')
-            series: list[tuple[str, list[Point]]] = []
-            fits: dict[str, DriftFit | None] = {}
-            for labels, pts in sorted(res, key=lambda lp: lp[1][0][0]):
-                start = pts[0][0]
-                cp = [(t, v / MIB) for t, v in pts if self.clean(t) and t >= start + b.instance_warmup_s]
-                label = f"{labels.get('pod', '?')[-5:]}@+{int((start - self.view.load_start_s) / 60)}m"
-                series.append((label, cp))
-                fits[label] = fit(cp)
-            if not res:
-                self.check(f"{container} RSS", "na", "no series in VictoriaMetrics")
-            else:
-                iv = judge_instances(
-                    [(label, fits[label]) for label, _ in series],
-                    b.instance_slope_pct_per_h,
-                    b.instance_mib_per_h,
-                    b.instance_late_span_s,
-                    "MiB",
-                )
-                per = [{"instance": i, "verdict": v, "detail": d, "fit": _fit_doc(fits[i])} for i, v, d in iv.per_instance]
-                self.check(f"{container} RSS", iv.verdict, iv.detail, iv.counts, unit="MiB", instances=per)
-            self.chart(f"rss-{container}.svg", f"{container} RSS per instance (MiB)", series[:6], fits, " MiB")
+            self.judge_per_instance(f"{container} RSS", f"rss-{container}.svg", [(i, i.rss) for i in self.instances_of(container)])
+
+    def instance_metrics(self) -> None:
+        for container, metric, title in self.spec.instance_metrics:
+            exported = {
+                labels.get("pod", "?"): pts for labels, pts in self.range(f'max by (pod)({metric}{{{self.ns},container="{container}"}})')
+            }
+            series = [(i, [(t, v) for t, v in exported.get(i.pod, []) if i.holds(t)]) for i in self.instances_of(container)]
+            self.judge_per_instance(title, f"{metric}-{container}.svg", series)
 
     def cpu_per_call(self) -> None:
         sp, w = self.spec, f"{self.spec.window_s}s"
@@ -353,6 +393,7 @@ class Drift:
         self.out.mkdir(parents=True, exist_ok=True)
         self.memory()
         self.instances()
+        self.instance_metrics()
         self.cpu_per_call()
         self.latency()
         self.drained()

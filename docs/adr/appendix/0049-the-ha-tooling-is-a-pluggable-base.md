@@ -926,7 +926,9 @@ made. A run profile joins the two.
    They are `hakit` subcommands over a run directory (`hakit/readers/`): what
    is a product's (pods, containers, bounds, series scopes) is a flag or a
    `--spec` YAML the product keeps in its own repository, never a search-path
-   family. `drift` judges memory, CPU per call, setup latency per shape (from
+   family. `drift` judges memory (a container the incidents restart, per
+   instance: its RSS, and the allocated bytes it exports, flat under a growing
+   RSS where the allocator keeps the memory), CPU per call, setup latency per shape (from
    the records, a setup measured across a generator stall left out), the
    gauges after the drain (at 0, or for a gauge traffic outside the load
    holds, such as a proxy's probe transactions, back to its median over the
