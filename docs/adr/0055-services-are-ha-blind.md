@@ -96,11 +96,11 @@ new field is compared. Copies diverge only behind a two-plane partition or a lat
 
 ### 8. The proxy routes on one rule
 
-Every leg's cookie names the call's primary and its backup, on every method. An in-dialog
-request, or a response to a leg's dialling INVITE, goes to the primary while it is alive, else
-to the other owner. A CANCEL's response goes to its sender; any other follows its Via, or the
-owner its sent-by names once moved. With none alive it is dropped. A returned worker parks its calls with nothing armed or
-sent, and arms them only while its endpoint reads ready.
+Every leg's cookie names the call's primary and backup, on every method. An in-dialog request or
+a response to a leg's dialling INVITE goes to the primary while alive, else to the other owner. A
+CANCEL's response goes to its sender; any other follows its Via, or its sent-by's owner once that
+one moved. With none alive it is dropped. A returned worker parks its calls, nothing armed or
+sent, until its endpoint reads ready.
 
 ### 9. Every instant in the call record carries its own anchor
 
