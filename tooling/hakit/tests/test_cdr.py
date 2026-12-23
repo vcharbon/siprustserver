@@ -625,3 +625,16 @@ def test_a_duplicate_cdr_of_a_call_no_fault_met_is_a_finding(tmp_path: Path) -> 
     )
     v = compute(d, SCHEMAS)
     assert [(u["reason"], u["count"], u["finding"]) for u in jv.objs(v, "unattributed")] == [("duplicate", 1, True)]
+
+
+def test_a_duplicate_cdr_after_two_faults_belongs_to_the_last_one_its_call_met(tmp_path: Path) -> None:
+    d = run_dir(
+        tmp_path,
+        [record("a", T0, ended=400_000)],
+        calls=1,
+        events=[*kill(1, T0 + 20_000), *kill(2, T0 + 200_000)],
+        profile={"cdr_join": True, "generator_stall_ms": 3_600_000},
+        cdrs=[cdr("a", T0, 100, 400_000, incarnation=f"w0|a#{n}") for n in (1, 2)],
+    )
+    windows = jv.objs(compute(d, SCHEMAS), "windows")
+    assert [[r["reason"] for r in jv.objs(w, "impacts") if r["class"] == "cdr_mismatch"] for w in windows] == [[], ["duplicate"]]

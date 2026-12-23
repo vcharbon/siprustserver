@@ -3,7 +3,7 @@
   "$id": "budget.v1.schema.json",
   "$comment": "minor 9",
   "title": "budget.v1",
-  "description": "A file `budgets/<name>.yaml`: the impact one incident window may cause. It never says how an incident is made. Every class or key it does not name allows 0. `dialog_request_failed`, `call_cut`, `call_stranded` and `protocol_anomaly` take a budget only through `in_dialog`; an `unexpected_ending` after answer (but a consult's contract refusal, below) and `unattributed` take none, so this schema has no place for them. ADR-0049.",
+  "description": "A file `budgets/<name>.yaml`: the impact one incident window may cause. It never says how an incident is made. Every class or key it does not name allows 0, `duplicate` CDRs apart. `dialog_request_failed`, `call_cut`, `call_stranded` and `protocol_anomaly` take a budget only through `in_dialog`; an `unexpected_ending` after answer (but a consult's contract refusal, below) and `unattributed` take none, so this schema has no place for them. ADR-0049.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "name", "description"],

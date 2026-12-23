@@ -131,6 +131,22 @@ def test_a_cdr_lost_unpublished_is_excused_only_for_a_call_whose_primary_was_str
     assert unpublished_row(tmp_path / "b", {"mine": ("w-1", "w-2")}) == (2, 2.0, False)
 
 
+def test_a_duplicate_cdr_of_a_call_the_struck_worker_did_not_own_is_no_impact(tmp_path: Path) -> None:
+    profile: Json = {"generator_stall_ms": 3_600_000, "cdr_join": True, "owner_check": {"incidents": ["kill_worker"]}}
+    cdrs = [cdr("theirs", AT - 25_000, 100, 30_000, incarnation=f"w-0|theirs#{n}") for n in (1, 2)]
+    d = run_dir(tmp_path, [record("theirs", AT - 25_000)], calls=1, events=kill(1, AT), profile=profile, cdrs=cdrs)
+    t = d / "events" / "001-kill_worker" / "kill_worker"
+    t.mkdir(parents=True)
+    (t / "targets").write_text("w-1 uid-1 node-a\n")
+    pcap = d / "pcap" / "windows" / "001-kill_worker" / "proxy"
+    pcap.mkdir(parents=True)
+    write(pcap / "sip.pcap0", RAW_LINK, [Packet(0, invite("theirs", "w-0", "w-2"))])
+    v = compute(d, SCHEMAS)
+    (w,) = jv.objs(v, "windows")
+    assert [(r["class"], r["count"], r["finding"]) for r in jv.objs(w, "impacts") if r["class"] != "recovery"] == [("cdr_mismatch", 1, False)]
+    assert (jv.obj(w, "owners")["impacted"], v["status"]) == (0, "pass")
+
+
 def test_the_pair_is_read_off_an_invite_alone() -> None:
     assert pair_of(invite("c1", "w-3", "w-4")) == ("c1", Pair("w-3", "w-4"))
     assert pair_of(b"SIP/2.0 200 OK\r\nCall-ID: c1\r\n\r\n") is None

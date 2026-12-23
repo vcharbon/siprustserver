@@ -15,7 +15,7 @@ description: >-
   or answer may lead the caller's by that much. A caller who heard a provisional
   and no final takes no allowance here or in any budget
   (`silent_after_provisional`). Every other failed setup, and any other CDR
-  mismatch, is a finding.
+  mismatch past the 9 duplicates every window allows, is a finding.
 setup_failed:
   - { stream: "*", code: 0, reason: timeout, max_seconds: 3 }
 setup_slow:

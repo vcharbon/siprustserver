@@ -10,7 +10,7 @@ description: >-
     each stream (one worker of two here: half), and inside the window;
   - a failed call ends at both parties, with its outcome record and its CDR:
     no stranded call, no unexpected ending, no CDR mismatch takes an
-    allowance;
+    allowance but the 9 duplicates every window has;
   - the system under test breaks no RFC rule: no protocol anomaly takes an
     allowance;
   - the in-dialog failures stay under the starved worker's in-dialog request

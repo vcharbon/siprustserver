@@ -250,8 +250,8 @@ made. A run profile joins the two.
    measurement the generator took while it stalled (§3.12).
 
 2. **Nothing is accepted by default.** A class or key a budget does not name
-   allows 0. A `setup_failed` or `unexpected_ending` code a budget does not
-   name is a finding: the code is never a wildcard, because a new failure
+   allows 0, `duplicate` CDRs apart (item 8). A `setup_failed` or
+   `unexpected_ending` code a budget does not name is a finding: the code is never a wildcard, because a new failure
    code is exactly what a run exists to show. The in-dialog classes
    (`dialog_request_failed`, `call_cut`, `call_stranded`,
    `protocol_anomaly`) and an `unexpected_ending` after answer take no budget
@@ -414,9 +414,9 @@ made. A run profile joins the two.
    before a window opened belongs to that window: its CDR was still in the
    sink when the fault hit; the value is stated from the system under test's
    publish and confirm timeouts, never fitted. A `duplicate` outside every
-   window belongs to the last window its call's lifetime overlapped. Any other mismatch outside
-   every window, of a call whose lifetime overlapped windows, takes no
-   budget: it is listed in `in_dialog` with those windows as candidates (the
+   window belongs to the last window its call's lifetime overlapped. Any other
+   mismatch outside every window, of a call whose lifetime overlapped windows,
+   takes no budget: it is listed in `in_dialog` with those windows as candidates (the
    window may have changed the CDR, the call ended after it). A `differs` whose caller
    answer or end instant fell in a generator stall of its stream was measured
    by the generator: it is listed in that stall's `generator_stall` finding,

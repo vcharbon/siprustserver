@@ -30,8 +30,8 @@ description: >-
   sooner; the retransmission past 3.6 s is the one at 7.5 s (RFC 3261, T1
   500 ms, T2 4 s). So a CDR's end or answer may lead the caller's by 7.5 s
   past the join's own 1 s tolerance. A force-deleted pod leaves the slice at
-  once: the same bound covers it, loosely. Any other CDR mismatch is a
-  finding. The same exception makes a final late: a callee's 2xx sent to the
+  once: the same bound covers it, loosely. Any other CDR mismatch, past
+  the 9 duplicates every window allows, is a finding. The same exception makes a final late: a callee's 2xx sent to the
   dead worker reaches the caller on its first retransmission sent past the
   dead verdict (3.6 s at the latest). A 2xx that left up to 2.1 s after the
   death is lost again at its 1.5 s retransmission and lands at its 3.5 s one
