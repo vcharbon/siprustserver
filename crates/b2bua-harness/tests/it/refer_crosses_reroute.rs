@@ -53,6 +53,8 @@ const CAP: Duration = Duration::from_secs(5);
 const LEAD: Duration = Duration::from_millis(300);
 /// The longest A's answer to C's offer is waited for: 60·T1.
 const ANSWER_BOUND: Duration = Duration::from_secs(30);
+/// The harness's transit delay.
+const HOP: Duration = Duration::from_millis(1);
 /// Past every round trip of one step, short of the first repeat at T1.
 const SETTLED: Duration = Duration::from_millis(50);
 
@@ -254,6 +256,25 @@ async fn a_replacement_answering_while_the_target_rings_ends_the_transfer() {
     t.charlie.receive("CANCEL").await.respond(200, "OK").await;
     ringing.respond(487, "Request Terminated").await;
     t.charlie.receive("ACK").await;
+    let (realign, bob) = (t.realign(1).await, t.bob.clone());
+    t.goes_on_with_dave(realign, ALICE_SECOND, &bob).await;
+}
+
+/// C's 200 crosses the CANCEL (RFC 3261 §9.1): it joins no one to A.
+#[tokio::test(start_paused = true)]
+async fn a_target_answering_across_its_cancel_is_released() {
+    let mut t = Capped::call("refer-target-answers-across-cancel").await;
+    t.transfer_opens("refer-allow-c").await;
+    let mut ringing = t.charlie.receive("INVITE").await;
+    ringing.respond(180, "Ringing").await;
+    t.replacement_rings().await.respond(200, "OK").with_sdp(DAVE_ANSWER).await;
+    t.h.advance(HOP).await;
+    ringing.respond(200, "OK").with_sdp(CHARLIE_ANSWER).await;
+    t.dave.receive("ACK").await;
+    t.referrer_told("487").await;
+    t.charlie.receive("CANCEL").await.respond(200, "OK").await;
+    t.charlie.receive("ACK").await;
+    t.charlie.receive("BYE").await.respond(200, "OK").await;
     let (realign, bob) = (t.realign(1).await, t.bob.clone());
     t.goes_on_with_dave(realign, ALICE_SECOND, &bob).await;
 }
