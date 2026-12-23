@@ -6,9 +6,10 @@
 //! (a session interval below its floor, RFC 4028 §8.1), each under the call's
 //! stated headers — and whether another owner served
 //! the call is read off this node's topology for the ACK the verdict asks it
-//! of. An ACK that proves nothing on a call no other owner served is counted,
-//! and so is a 2xx to an INVITE whose round ended; a 1xx to a leg's dialling
-//! INVITE past its non-2xx final is dropped uncounted.
+//! of. An ACK that proves nothing on a call no other owner served has a metric,
+//! and so has a 2xx to an INVITE whose round ended; a 1xx to a leg's dialling
+//! INVITE past its non-2xx final has none. Each is a message of the call's
+//! window all the same (ADR-0057 §1).
 
 use call::helpers::Resolved;
 use call::Call;

@@ -88,6 +88,9 @@ it:
 - a deferred park or arming: one for each reclaim of the call;
 - a self-release: one for each time the transactions of a takeover copy clear; a
   drop on the backup's delete, which ends the copy;
+- a re-send or re-ask notice that finds nothing to send or ask: one for each
+  time a node takes the call up; a relay session gone that names no live call
+  here: one for each report of the relay;
 - a fire the timer ledger no longer holds: one for each arm; a reaper's verdict
   that no longer applies: one for each sweep;
 - a message a seeded transaction takes when the call re-offers it: the layer
