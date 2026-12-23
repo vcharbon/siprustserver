@@ -98,9 +98,8 @@ new field is compared. Copies diverge only behind a two-plane partition or a lat
 
 Every leg's cookie names the call's primary and its backup, on every method. An in-dialog
 request, or a response to a leg's dialling INVITE, goes to the primary while it is alive, else
-to the other owner. The response to a CANCEL goes to the owner that sent it; any other follows
-its Via, or goes to the owner its sent-by names once that one has moved. With no owner
-alive the proxy drops the message. A returned worker parks its calls with nothing armed or
+to the other owner. A CANCEL's response goes to its sender; any other follows its Via, or the
+owner its sent-by names once moved. With none alive it is dropped. A returned worker parks its calls with nothing armed or
 sent, and arms them only while its endpoint reads ready.
 
 ### 9. Every instant in the call record carries its own anchor
