@@ -61,26 +61,8 @@ pub use crate::event::{SendOutcome, SignalingNetworkEvent};
 pub use crate::wire_stamp::WireStamp;
 
 pub use crate::audit_view::{audit_visible_event, cross_audit_event};
-
-/// The audit anomaly kinds this layer owns; the layer-close failure decision
-/// fails on any of these whose severity is non-advisory.
-fn is_audit_kind(kind: &str) -> bool {
-    matches!(kind, "signalingAudit" | "queueLeak" | "undeliverable" | "inFlightImbalance")
-}
-
-// ---------------------------------------------------------------------------
-// Failure shape
-// ---------------------------------------------------------------------------
-
-/// Surfaced by [`RecordingSignalingNetwork::close`] when a non-advisory audit
-/// finding is on the ledger.
-#[derive(Debug, Clone, thiserror::Error)]
-#[error("signaling audit [{check}]: {detail}")]
-pub struct SignalingAuditViolation {
-    pub check: String,
-    pub detail: String,
-    pub bind_key: Option<LaneKey>,
-}
+use crate::audit_violation::is_audit_kind;
+pub use crate::audit_violation::SignalingAuditViolation;
 
 pub use crate::audit_rules::{CrossMessageAuditRule, PeerAuditRule, PositionedFinding};
 
@@ -345,6 +327,15 @@ impl RecordingSignalingNetwork {
                     "queueLeak",
                     "A3_queueLeak",
                     format!("{depth} packets queued at layer close"),
+                    Some(lane_key(addr)),
+                );
+            }
+
+            for (addr, detail) in crate::stream_losses::found(inner.stream_counters()) {
+                self.push_layer_anomaly(
+                    "streamLoss",
+                    "A4_streamLoss",
+                    detail,
                     Some(lane_key(addr)),
                 );
             }

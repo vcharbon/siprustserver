@@ -28,10 +28,12 @@ paused-clock test stays in the default lane: cut its timer churn at the source
 `just test-connections [filterset]` runs the default lane of every crate that
 uses `scenario-harness` again with its SIP over connections
 (`SCENARIO_TRANSPORT=tcp`). It is part of `test-slow`, never of `test`. No
-test is listed: a run whose network loses, holds or fails datagrams, or whose
-caller lent the network, keeps UDP by itself and prints why. A test that needs
-datagrams for a reason its network cannot tell declares it:
-`SimulatedSignalingNetwork::datagrams_only(reason)`.
+test is listed: a harness whose network loses, holds or fails datagrams, or
+whose caller lent the network, keeps UDP by itself. A test that needs datagrams
+for a reason its network cannot tell declares it:
+`SimulatedSignalingNetwork::datagrams_only(reason)`. The lane ends with how many
+harnesses ran over connections and how many kept UDP, by reason: the failover
+crates all do. A test that binds a network without a `Harness` is not replayed.
 
 ## Compiling ([ADR-0029](../adr/0029-dev-build-cost.md))
 

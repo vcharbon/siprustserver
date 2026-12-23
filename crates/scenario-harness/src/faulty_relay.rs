@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_net::{
-    BindError, BindUdpOpts, RecvTap, SendError, SendTap, SignalingNetwork, SocketBuffers,
-    UdpEndpoint, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
+    BindError, BindUdpOpts, ConnectionId, RecvTap, SendError, SendTap, SignalingNetwork,
+    SocketBuffers, StreamCounters, UdpEndpoint, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 
 /// What a fault does to the datagrams of the relay's ports.
@@ -133,5 +133,20 @@ impl UdpEndpoint for FaultyEndpoint {
     }
     fn install_send_tap(&self, tap: SendTap) -> bool {
         self.inner.install_send_tap(tap)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        match self.fault.send(dst) {
+            Some(to) if to == dst => self.inner.send_on(buf, dst, connection).await,
+            Some(to) => self.inner.send_to(buf, to).await,
+            None => Ok(()),
+        }
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
     }
 }

@@ -59,7 +59,7 @@ test-slow *filter:
 # (docs/testing/lanes-and-build.md). Part of `test-slow`, under the same
 # optional filterset.
 test-connections *filter:
-    SCENARIO_TRANSPORT=tcp cargo nextest run --workspace --no-tests=pass --no-fail-fast -E {{ quote("rdeps(=scenario-harness)" + if filter == "" { "" } else { " & (" + filter + ")" }) }}
+    scripts/test-connections.sh {{ quote(filter) }}
 
 # The property lanes alone, in the test profile `test` builds, under the same
 # optional filterset: `just property-lanes 'package(=sip-message)'`. A

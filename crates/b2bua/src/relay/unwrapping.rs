@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_ids::SigningKey;
-use sip_net::{SendError, UdpEndpoint, UdpEndpointCounters, UdpPacket};
+use sip_net::{
+    ConnectionId, SendError, StreamCounters, UdpEndpoint, UdpEndpointCounters, UdpPacket,
+};
 
 use super::envelope::{open, Opened};
 use crate::metrics::B2buaMetrics;
@@ -107,6 +109,17 @@ impl UdpEndpoint for Unwrapping {
     }
     fn install_send_tap(&self, tap: sip_net::SendTap) -> bool {
         self.inner.install_send_tap(tap)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        self.inner.send_on(buf, dst, connection).await
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
     }
 }
 

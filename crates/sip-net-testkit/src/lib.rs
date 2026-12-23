@@ -26,6 +26,7 @@
 
 mod audit_rules;
 mod audit_view;
+mod audit_violation;
 pub mod contracts;
 mod event;
 pub mod flood;
@@ -39,6 +40,7 @@ pub mod repeat;
 pub mod report;
 pub mod rfc_audit;
 pub mod simulated;
+mod stream_losses;
 pub mod streams;
 mod wire_stamp;
 

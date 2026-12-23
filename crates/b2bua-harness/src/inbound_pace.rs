@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sip_net::{SendError, UdpEndpoint, UdpEndpointCounters, UdpPacket};
+use sip_net::{
+    ConnectionId, SendError, StreamCounters, UdpEndpoint, UdpEndpointCounters, UdpPacket,
+};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -133,6 +135,17 @@ impl UdpEndpoint for PacedInbound {
     }
     fn answer_options_after_release(&self, hold: Duration) -> bool {
         self.inner.answer_options_after_release(hold)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        self.inner.send_on(buf, dst, connection).await
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
     }
 }
 

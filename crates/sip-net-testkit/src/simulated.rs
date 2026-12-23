@@ -28,8 +28,8 @@ use async_trait::async_trait;
 use layer_harness::time::now_ms;
 use sip_clock::Clock;
 use sip_message::Bytes;
-use sip_net::stream::StreamEndpoint;
-use sip_net::{Arrival, BindStreamOpts};
+use sip_net::stream::{StreamEndpoint, StreamWatch};
+use sip_net::{Arrival, BindStreamOpts, StreamCounters};
 
 use crate::net::{Counters, SignalingNetwork, UdpEndpoint};
 use crate::queue::PacketQueue;
@@ -131,6 +131,7 @@ struct SimShared {
 pub struct SimulatedSignalingNetwork {
     shared: Arc<SimShared>,
     streams: SimulatedStreams,
+    stream_binds: Arc<Mutex<Vec<StreamWatch>>>,
 }
 
 impl SimulatedSignalingNetwork {
@@ -147,6 +148,7 @@ impl SimulatedSignalingNetwork {
         let transit_delay_ms = transit_delay_ms.max(1);
         Self {
             streams: SimulatedStreams::new(Duration::from_millis(transit_delay_ms)),
+            stream_binds: Arc::default(),
             shared: Arc::new(SimShared {
                 routing: Mutex::new(HashMap::new()),
                 undeliverable: Mutex::new(Vec::new()),
@@ -283,11 +285,26 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
 
     async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
         let streams = Arc::new(self.streams.clone());
-        Ok(Box::new(StreamEndpoint::bind(streams, opts).await?))
+        let endpoint = StreamEndpoint::bind(streams, opts).await?;
+        self.stream_binds.lock().unwrap().push(endpoint.watch());
+        Ok(Box::new(endpoint))
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
-        std::mem::take(&mut *self.shared.undeliverable.lock().unwrap())
+        let mut undeliverable = std::mem::take(&mut *self.shared.undeliverable.lock().unwrap());
+        let unserved = self.streams.take_unserved().into_iter();
+        undeliverable.extend(unserved.map(|(src, dst)| UndeliveredPacket {
+            raw: Vec::new(),
+            src,
+            dst,
+            timestamp_ms: now_ms(),
+        }));
+        undeliverable
+    }
+
+    fn stream_counters(&self) -> Vec<(SocketAddr, StreamCounters)> {
+        let binds = self.stream_binds.lock().unwrap();
+        binds.iter().map(|bind| (bind.local_addr(), bind.counters())).collect()
     }
 
     fn transit_delay_ms(&self) -> Option<u64> {
@@ -303,12 +320,15 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
     }
 
     fn queue_depths(&self) -> Vec<(SocketAddr, usize)> {
+        let binds = self.stream_binds.lock().unwrap();
+        let streams = binds.iter().map(|bind| (bind.local_addr(), bind.queue_depth()));
         self.shared
             .routing
             .lock()
             .unwrap()
             .iter()
             .flat_map(|(addr, route)| route.endpoints().map(|b| (*addr, b.queue.depth())))
+            .chain(streams)
             .collect()
     }
 

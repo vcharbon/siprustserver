@@ -133,6 +133,9 @@ async fn a_send_uses_the_peers_newest_connection_and_send_on_the_one_it_names() 
     bob.send_on(b"to the older", at(9), named).await.expect("sends");
     assert_eq!(read_text(&mut newer).await, "to the newest");
     assert_eq!(read_text(&mut older).await, "to the older");
+    bob.send_on(b" wherever it points", at(77), named).await.expect("sends");
+    assert_eq!(read_text(&mut older).await, " wherever it points");
+    assert_eq!(counts(&*bob).dialled, 0);
 
     drop(older);
     advance_settled(TRANSIT * 2).await;
@@ -358,4 +361,104 @@ async fn the_network_is_at_rest_once_every_byte_was_read_or_lost() {
     tokio::task::yield_now().await;
     assert_eq!(net.streams().reset(at(1), at(2)), 1);
     assert_eq!(net.in_flight(), 0, "what a reset lost is no longer on its way");
+}
+
+/// An endpoint whose peer has said one message and reads nothing yet, and the
+/// address that reaches it.
+async fn unread_peer(
+    net: &SimulatedSignalingNetwork,
+) -> (Box<dyn UdpEndpoint>, ByteStream, SocketAddr) {
+    let bob = bind(net, 2).await;
+    let mut peer = raw_peer(net, 2).await;
+    peer.write_all(&message(1, 0)).await.expect("writes");
+    let from = received(&*bob).await.src;
+    (bob, peer, from)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_its_peer_reads_carries_more_than_the_write_bound() {
+    let net = network();
+    let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+    for n in 0..2 * LIMITS.max_unwritten / 1_000 {
+        alice.send_to(&message(n, 1_000), at(2)).await.expect("sends");
+        assert_eq!(&received(&*bob).await.raw[..], &message(n, 1_000)[..]);
+    }
+    assert_eq!((counts(&*alice).dialled, counts(&*alice).open), (1, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_past_the_bound_of_a_connection_being_opened_is_refused_alone() {
+    let net = network();
+    let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+    let mut taken = 0;
+    while alice.send_to(&message(taken, 1_000), at(2)).await.is_ok() {
+        taken += 1;
+    }
+    for n in 0..taken {
+        assert_eq!(&received(&*bob).await.raw[..], &message(n, 1_000)[..]);
+    }
+    assert_eq!((counts(&*alice).open, counts(&*alice).unsent), (1, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_flood_of_pings_is_answered_once_a_turn() {
+    let net = network();
+    net.streams().cut(Cutting::Whole);
+    let bob = bind(&net, 2).await;
+    let mut peer = raw_peer(&net, 2).await;
+    peer.write_all(&b"\r\n\r\n".repeat(1_024)).await.expect("writes");
+    let answers = read_text(&mut peer).await.len() / 2;
+    assert_eq!(counts(&*bob).pings, 1_024);
+    assert!((1..=1_024 / 32 + 1).contains(&answers), "{answers} answers");
+    let whole_bound = vec![b'x'; LIMITS.max_unwritten];
+    bob.send_to(&whole_bound, at(9)).await.expect("an answer written waits no more");
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_message_not_wholly_written_is_unsent() {
+    let net = network();
+    let (bob, _peer, from) = unread_peer(&net).await;
+    let one = message(1, 1_000);
+    for _ in 0..100 {
+        bob.send_to(&one, from).await.expect("under the bound");
+    }
+    advance_settled(LIMITS.write_within).await;
+    let in_the_window = u64::try_from(65_536 / one.len()).expect("a count");
+    assert_eq!(counts(&*bob).unsent, 100 - in_the_window);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_endpoint_leaves_a_slow_reader_at_the_write_limit() {
+    let net = network();
+    let (bob, mut peer, from) = unread_peer(&net).await;
+    let one = message(1, 1_000);
+    for _ in 0..110 {
+        bob.send_to(&one, from).await.expect("under the bound");
+    }
+    drop(bob);
+    let dropped = Instant::now();
+    let mut buf = vec![0; one.len()];
+    while peer.write_all(b"\r\n").await.is_ok() && peer.read_exact(&mut buf).await.is_ok() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert!(dropped.elapsed() <= LIMITS.write_within + Duration::from_secs(2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_writes_to_a_dropped_endpoint_still_reads_all_that_waited() {
+    let net = network();
+    let (bob, mut peer, from) = unread_peer(&net).await;
+    let one = message(1, 1_000);
+    for _ in 0..100 {
+        bob.send_to(&one, from).await.expect("under the bound");
+    }
+    drop(bob);
+    advance_settled(TRANSIT).await;
+    peer.write_all(&message(2, 0)).await.expect("the connection still drains");
+    advance_settled(TRANSIT * 2).await;
+    let mut read = vec![0; one.len() * 100];
+    peer.read_exact(&mut read).await.expect("all that waited");
+    peer.write_all(&message(3, 0)).await.expect("the endpoint waits for its peer to close");
+    advance_settled(TRANSIT * 2).await;
+    assert_eq!(peer.read(&mut read).await.expect("a clean end"), 0);
 }

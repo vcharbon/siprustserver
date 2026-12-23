@@ -16,6 +16,8 @@ use sip_message::Bytes;
 
 use crate::net::UdpEndpoint;
 use crate::queue::PacketQueue;
+use sip_net::{ConnectionId, StreamCounters};
+
 use crate::types::{SendError, UdpEndpointCounters, UdpPacket};
 
 /// The handle of a flood over an endpoint ([`Flood::over`]). Clone-cheap.
@@ -151,5 +153,18 @@ impl UdpEndpoint for FloodedEndpoint {
     }
     fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
         self.inner.answer_options_after_release(hold)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        let entry = (self.flood.taken(), Bytes::copy_from_slice(buf));
+        self.flood.shared.sent.lock().unwrap_or_else(PoisonError::into_inner).push(entry);
+        self.inner.send_on(buf, dst, connection).await
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
     }
 }

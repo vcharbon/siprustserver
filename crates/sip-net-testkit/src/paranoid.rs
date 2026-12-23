@@ -38,23 +38,28 @@ impl ParanoidSignalingNetwork {
     }
 }
 
+fn check_queue_max(bind: &BindUdpOpts) {
+    if bind.queue_max == 0 {
+        panic!(
+            "{}",
+            ParanoidViolation::new(
+                "PA2_bindOpts_queueMax",
+                "a bind's queue_max must be a positive integer (got 0)",
+            )
+        );
+    }
+}
+
 #[async_trait]
 impl SignalingNetwork for ParanoidSignalingNetwork {
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
-        if opts.queue_max == 0 {
-            panic!(
-                "{}",
-                ParanoidViolation::new(
-                    "PA2_bindOpts_queueMax",
-                    "bind_udp queue_max must be a positive integer (got 0)",
-                )
-            );
-        }
+        check_queue_max(&opts);
         let endpoint = self.inner.bind_udp(opts).await?;
         Ok(Box::new(ParanoidEndpoint { inner: endpoint, max_message: None }))
     }
 
     async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        check_queue_max(&opts.bind);
         let max_message = Some(opts.limits.max_message);
         let endpoint = self.inner.bind_stream(opts).await?;
         Ok(Box::new(ParanoidEndpoint { inner: endpoint, max_message }))
@@ -71,6 +76,9 @@ impl SignalingNetwork for ParanoidSignalingNetwork {
     }
     fn bump_in_flight(&self, delta: i64) {
         self.inner.bump_in_flight(delta)
+    }
+    fn stream_counters(&self) -> Vec<(SocketAddr, StreamCounters)> {
+        self.inner.stream_counters()
     }
     fn queue_depths(&self) -> Vec<(SocketAddr, usize)> {
         self.inner.queue_depths()

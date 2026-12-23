@@ -161,6 +161,14 @@ fn a_head_that_never_ends_is_refused_at_the_bound() {
 }
 
 #[test]
+fn a_whole_head_past_the_bound_is_refused_for_its_length_however_it_is_cut() {
+    let long = message(&"Subject: x\r\n".repeat(MAX), "");
+    let refused = (vec![], Some(StreamError::TooLong));
+    assert_eq!(split(MAX, [long.as_bytes()]), refused);
+    assert_eq!(split(MAX, long.as_bytes().chunks(7)), refused);
+}
+
+#[test]
 fn a_message_is_under_way_from_its_first_byte_to_its_last() {
     let text = message("Content-Length: 5\r\n", "hello");
     let (last, start) = text.as_bytes().split_last().expect("bytes");

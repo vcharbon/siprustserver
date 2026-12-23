@@ -40,7 +40,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use layer_harness::NetworkTag;
 use sip_net::{
-    BindUdpOpts, PreIngressHook, SendError, UaRole, UdpEndpoint, UdpEndpointCounters, UdpPacket,
+    BindUdpOpts, ConnectionId, PreIngressHook, SendError, StreamCounters, UaRole, UdpEndpoint,
+    UdpEndpointCounters, UdpPacket,
 };
 
 use crate::agent::{decide_rr_fold, Agent, Harness};
@@ -225,6 +226,17 @@ impl UdpEndpoint for SubEndpoint {
 
     fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
         self.shared.answer_options_after_release(hold)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        self.shared.send_on(buf, dst, connection).await
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.shared.stream_counters()
     }
 }
 

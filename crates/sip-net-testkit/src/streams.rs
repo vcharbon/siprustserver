@@ -69,6 +69,8 @@ struct Fabric {
     dialling: Dialling,
     cutting: Option<Cutting>,
     timed_as_datagrams: bool,
+    /// Each dial that met no listener, from and to.
+    unserved: Vec<(SocketAddr, SocketAddr)>,
     opened: u16,
 }
 
@@ -115,6 +117,11 @@ impl SimulatedStreams {
     /// written has been read or lost.
     pub fn in_flight(&self) -> i64 {
         self.awaited.load(Ordering::Relaxed)
+    }
+
+    /// Takes each dial so far that met no listener, from and to.
+    pub(crate) fn take_unserved(&self) -> Vec<(SocketAddr, SocketAddr)> {
+        std::mem::take(&mut self.lock().unserved)
     }
 
     fn lock(&self) -> MutexGuard<'_, Fabric> {
@@ -202,7 +209,10 @@ impl SimulatedStreams {
     /// it is handed; `None` where nothing listens.
     fn open(&self, from: SocketAddr, to: SocketAddr) -> Option<ByteStream> {
         let mut fabric = self.lock();
-        let accepted = fabric.listeners.get(&to)?.clone();
+        let Some(accepted) = fabric.listeners.get(&to).cloned() else {
+            fabric.unserved.push((from, to));
+            return None;
+        };
         fabric.opened = fabric.opened.wrapping_add(1);
         let nth = fabric.opened;
         let from = match fabric.dialling {

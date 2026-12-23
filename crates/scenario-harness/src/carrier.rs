@@ -1,6 +1,8 @@
 //! What carries the SIP of a run: UDP, or connections when
 //! `SCENARIO_TRANSPORT=tcp` replays the scenarios over them.
 
+use std::io::Write;
+
 use sip_net::StreamLimits;
 use sip_net_testkit::SimulatedSignalingNetwork;
 
@@ -11,39 +13,80 @@ pub(crate) enum Carrier {
 }
 
 impl Carrier {
-    /// The carrier the environment asks for.
     fn asked() -> Self {
-        match std::env::var("SCENARIO_TRANSPORT").as_deref() {
-            Ok("tcp") => Self::Connections,
-            Ok("udp") | Err(_) => Self::Udp,
-            Ok(other) => panic!("SCENARIO_TRANSPORT is udp or tcp, not {other}"),
+        Self::named(std::env::var("SCENARIO_TRANSPORT").as_deref().unwrap_or("udp"))
+    }
+
+    fn named(transport: &str) -> Self {
+        match transport {
+            "udp" => Self::Udp,
+            "tcp" => Self::Connections,
+            other => panic!("SCENARIO_TRANSPORT is udp or tcp, not {other}"),
         }
     }
 
-    /// [`asked`](Self::asked), except that a run which needs datagrams keeps
-    /// UDP and says why.
+    /// The carrier the environment asks for, except that a run which needs
+    /// datagrams keeps UDP and says why.
     pub fn asked_over(net: &SimulatedSignalingNetwork) -> Self {
         Self::asked().unless(net.needs_datagrams())
     }
 
-    /// [`asked`](Self::asked), except on a network the harness did not make:
-    /// other sockets may be bound there, which reach UDP only.
+    /// The carrier the environment asks for, except on a network the harness
+    /// did not make: other sockets may be bound there, which reach UDP only.
     pub fn asked_on_lent_network() -> Self {
         Self::asked().unless(Some("its caller lent the network"))
     }
 
     fn unless(self, needs_datagrams: Option<&str>) -> Self {
-        match needs_datagrams {
-            Some(reason) if self == Self::Connections => {
-                eprintln!("[harness] this run is kept on UDP: {reason}");
-                Self::Udp
-            }
-            _ => self,
+        if self == Self::Udp {
+            return self;
         }
+        let Some(reason) = needs_datagrams else {
+            note("over connections");
+            return self;
+        };
+        eprintln!("[harness] this run is kept on UDP: {reason}");
+        note(&format!("kept on UDP: {reason}"));
+        Self::Udp
     }
 
     /// The bounds of every SIP listener of the run, `None` over UDP.
     pub fn stream_limits(self) -> Option<StreamLimits> {
         (self == Self::Connections).then(StreamLimits::default)
+    }
+}
+
+/// Adds a run to the census `SCENARIO_CARRIERS` names, one line each, which
+/// tells how much of a replay left UDP.
+fn note(carrier: &str) {
+    let Some(census) = std::env::var_os("SCENARIO_CARRIERS") else { return };
+    let mut census = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&census)
+        .unwrap_or_else(|e| panic!("the census {census:?}: {e}"));
+    census.write_all(format!("{carrier}\n").as_bytes()).expect("the census takes a line");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_leaves_udp_only_when_asked_and_free_to() {
+        assert_eq!(Carrier::named("udp").unless(None), Carrier::Udp);
+        assert_eq!(Carrier::named("tcp").unless(None), Carrier::Connections);
+        assert_eq!(Carrier::named("tcp").unless(Some("a test of it")), Carrier::Udp);
+    }
+
+    #[test]
+    fn a_network_that_faults_datagrams_or_is_declared_so_keeps_udp() {
+        let net = || SimulatedSignalingNetwork::new(1);
+        assert_eq!(net().needs_datagrams(), None);
+        assert!(net()
+            .with_send_fault(std::sync::Arc::new(|_, _| None))
+            .needs_datagrams()
+            .is_some());
+        assert_eq!(net().datagrams_only("a reason").needs_datagrams(), Some("a reason"));
     }
 }

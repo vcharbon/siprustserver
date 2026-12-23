@@ -21,7 +21,10 @@ use async_trait::async_trait;
 
 use crate::net::UdpEndpoint;
 use crate::pcapng;
-use crate::types::{RecvTap, SendError, SendTap, SocketBuffers, UdpEndpointCounters, UdpPacket};
+use crate::stream::StreamCounters;
+use crate::types::{
+    ConnectionId, RecvTap, SendError, SendTap, SocketBuffers, UdpEndpointCounters, UdpPacket,
+};
 
 /// An endpoint whose datagrams are appended to a capture file, every other
 /// call forwarded to the endpoint it wraps.
@@ -143,5 +146,17 @@ impl UdpEndpoint for CaptureEndpoint {
     }
     fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
         self.inner.answer_options_after_release(hold)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        self.record(self.inner.egress_local_addr(dst), dst, buf);
+        self.inner.send_on(buf, dst, connection).await
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
     }
 }

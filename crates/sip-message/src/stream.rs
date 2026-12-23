@@ -7,9 +7,10 @@
 //! connection is closed (RFC 4475 §3.1.2.3).
 //!
 //! The splitter reads the head's line ends and its `Content-Length`, nothing
-//! else. The parser reads that header again under [`Framing::Stream`] and
-//! refuses a message whose declared length is not the length it was split at,
-//! so a header the two would read apart never frames a message.
+//! else. A parser set to [`Framing::Stream`] reads that header again and refuses
+//! a message whose declared length is not the length it was split at: a reader
+//! of a connection's messages is given such a parser, so a header the two would
+//! read apart never frames a message.
 //!
 //! [`Framing::Stream`]: crate::parser::Framing::Stream
 #![deny(clippy::arithmetic_side_effects)]
@@ -191,11 +192,13 @@ impl StreamSplitter {
     }
 
     /// Reads on from where the last search stopped, and past the empty line
-    /// states the message's length.
+    /// states the message's length. It looks at no byte past the bound, so how
+    /// the stream is cut changes no refusal.
     fn read_head(&mut self, line: usize, searched: usize) -> Result<(), StreamError> {
         let rest = self.rest();
+        let rest = rest.get(..self.max_message).unwrap_or(rest);
         self.state = match head_end(rest, line, searched)? {
-            HeadEnd::Unfinished { .. } if rest.len() >= self.max_message => {
+            HeadEnd::Unfinished { .. } if rest.len() == self.max_message => {
                 return Err(StreamError::TooLong)
             }
             HeadEnd::Unfinished { line, searched } => State::Head { line, searched },

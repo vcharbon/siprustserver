@@ -169,7 +169,8 @@ impl Pipe {
 }
 
 /// One end of a connection. Dropped, its peer reads the end of the stream one
-/// transit later.
+/// transit later; dropped on bytes it did not read, or written to once dropped,
+/// its peer reads an error and loses what it had not read, as over TCP.
 pub(super) struct SimStream {
     reads: Arc<Pipe>,
     writes: Arc<Pipe>,
@@ -204,6 +205,9 @@ impl AsyncWrite for SimStream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        if self.writes.lock().unread {
+            self.reads.reset();
+        }
         self.writes.write(cx, buf)
     }
 
@@ -222,7 +226,12 @@ impl Drop for SimStream {
         self.finish();
         let mut state = self.reads.lock();
         state.unread = true;
+        let ignored = !state.arrived.is_empty() || !state.in_flight.is_empty();
         self.reads.await_none(&mut state);
         state.wake();
+        drop(state);
+        if ignored {
+            self.writes.reset();
+        }
     }
 }

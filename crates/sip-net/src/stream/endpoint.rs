@@ -51,7 +51,7 @@ impl Shared {
     fn forget(&self, connection: &Connection) {
         connection.outbox.finish();
         self.table.remove(connection);
-        let unsent = u64::try_from(connection.outbox.depth()).unwrap_or(u64::MAX);
+        let unsent = u64::try_from(connection.outbox.unwritten()).unwrap_or(u64::MAX);
         self.tally.unsent.fetch_add(unsent, Ordering::Relaxed);
     }
 
@@ -125,14 +125,53 @@ impl StreamEndpoint {
         Ok(Self { shared, accepting })
     }
 
-    fn put(connection: &Connection, message: &[u8]) -> Result<(), SendError> {
-        connection.outbox.push(Bytes::copy_from_slice(message)).map_err(|refused| SendError {
-            message: match refused {
-                Refused::Full => "the peer does not read".to_string(),
-                Refused::Ending => "the connection is ending".to_string(),
-            },
-            kind: SendErrorKind::WouldBlock,
-        })
+    /// Puts `message` on the most recent connection to `dst`, or on a new one.
+    fn put(&self, message: &Bytes, dst: SocketAddr) -> Result<(), Refused> {
+        let (connection, new) = self.shared.table.newest_or_new(dst);
+        let put = connection.outbox.push(message.clone());
+        if new {
+            let shared = self.shared.clone();
+            tokio::spawn(async move { shared.dial(&connection).await });
+        }
+        put
+    }
+
+    /// What tells of this endpoint once it is dropped.
+    pub fn watch(&self) -> StreamWatch {
+        StreamWatch(self.shared.clone())
+    }
+}
+
+fn refusal(refused: Refused) -> SendError {
+    SendError {
+        message: match refused {
+            Refused::Full => "the peer does not read".to_string(),
+            Refused::Ending => "the connection is ending".to_string(),
+        },
+        kind: SendErrorKind::WouldBlock,
+    }
+}
+
+/// A stream endpoint seen from outside, dropped or not.
+#[derive(Clone)]
+pub struct StreamWatch(Arc<Shared>);
+
+impl StreamWatch {
+    pub fn local_addr(&self) -> SocketAddr {
+        self.0.local
+    }
+
+    /// The messages queued for its reader; 0 once it is dropped.
+    pub fn queue_depth(&self) -> usize {
+        if self.0.table.is_released() {
+            0
+        } else {
+            self.0.queue.depth()
+        }
+    }
+
+    pub fn counters(&self) -> StreamCounters {
+        self.0.tally.read()
     }
 }
 
@@ -141,13 +180,12 @@ impl UdpEndpoint for StreamEndpoint {
     /// `Ok` says the message waits on a connection to `dst`, one being opened
     /// included.
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
-        let (connection, new) = self.shared.table.newest_or_new(dst);
-        let waits = Self::put(&connection, buf);
-        if new {
-            let shared = self.shared.clone();
-            tokio::spawn(async move { shared.dial(&connection).await });
-        }
-        waits
+        let message = Bytes::copy_from_slice(buf);
+        let put = match self.put(&message, dst) {
+            Err(Refused::Ending) => self.put(&message, dst),
+            put => put,
+        };
+        put.map_err(refusal)
     }
 
     async fn send_on(
@@ -156,9 +194,12 @@ impl UdpEndpoint for StreamEndpoint {
         dst: SocketAddr,
         connection: ConnectionId,
     ) -> Result<(), SendError> {
-        match self.shared.table.get(connection).filter(|c| c.peer == dst) {
-            Some(connection) => Self::put(&connection, buf),
-            None => self.send_to(buf, dst).await,
+        let Some(connection) = self.shared.table.get(connection) else {
+            return self.send_to(buf, dst).await;
+        };
+        match connection.outbox.push(Bytes::copy_from_slice(buf)) {
+            Err(Refused::Ending) => self.send_to(buf, dst).await,
+            put => put.map_err(refusal),
         }
     }
 
@@ -211,7 +252,7 @@ impl UdpEndpoint for StreamEndpoint {
 impl Drop for StreamEndpoint {
     fn drop(&mut self) {
         self.accepting.abort();
-        self.shared.queue.close();
         self.shared.table.release();
+        self.shared.queue.close();
     }
 }

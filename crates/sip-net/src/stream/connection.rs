@@ -24,22 +24,41 @@ const READ_BYTES: usize = 8_192;
 /// their turn.
 const ITEMS_PER_TURN: usize = 32;
 
-/// The answer to a keepalive (RFC 5626 §4.4.1).
-const PONG: Bytes = Bytes::from_static(b"\r\n");
-
-/// Serves `connection` over `stream` until it ends, and says why.
+/// Serves `connection` over `stream` until it ends, and says why. Asked to end,
+/// it has [`write_within`](super::StreamLimits::write_within) for all that
+/// waits, and as long again for its peer to close.
 pub(super) async fn serve(
     shared: &Shared,
     connection: &Connection,
     stream: ByteStream,
 ) -> CloseReason {
-    let (reader, writer) = tokio::io::split(stream);
-    tokio::select! {
+    let within = shared.limits.write_within;
+    let (mut reader, writer) = tokio::io::split(stream);
+    connection.outbox.open();
+    let reason = tokio::select! {
         biased;
         reason = connection.outbox.until_cut() => reason,
-        reason = write(connection, shared.limits.write_within, writer) => reason,
-        reason = read(shared, connection, reader) => reason,
+        reason = write(connection, within, writer) => reason,
+        () = overdue(connection, within) => CloseReason::NotReading,
+        reason = read(shared, connection, &mut reader) => reason,
+    };
+    if reason == CloseReason::Released {
+        let _ = timeout(within, discard(&mut reader)).await;
     }
+    reason
+}
+
+/// Ends `within` after the connection was asked to end.
+async fn overdue(connection: &Connection, within: Duration) {
+    connection.outbox.until_ending().await;
+    tokio::time::sleep(within).await;
+}
+
+/// Reads to the end of the stream: a socket closed on bytes unread is reset,
+/// and its peer loses what it had not read yet.
+async fn discard(reader: &mut (impl AsyncRead + Unpin)) {
+    let mut buf = vec![0_u8; READ_BYTES];
+    while reader.read(&mut buf).await.is_ok_and(|n| n > 0) {}
 }
 
 async fn write(
@@ -61,11 +80,12 @@ async fn write(
 async fn read(
     shared: &Shared,
     connection: &Connection,
-    mut reader: impl AsyncRead + Unpin,
+    reader: &mut (impl AsyncRead + Unpin),
 ) -> CloseReason {
     let mut splitter = StreamSplitter::new(shared.limits.max_message);
     let mut buf = vec![0_u8; READ_BYTES];
     let mut started: Option<Instant> = None;
+    let mut turn: usize = 0;
     loop {
         let read = match started {
             None => reader.read(&mut buf).await,
@@ -83,7 +103,7 @@ async fn read(
             Err(_) => return CloseReason::Broken,
         };
         splitter.push(bytes);
-        let messages = match hand_up(shared, connection, &mut splitter).await {
+        let messages = match hand_up(shared, connection, &mut splitter, &mut turn).await {
             Ok(messages) => messages,
             Err(reason) => return reason,
         };
@@ -95,28 +115,29 @@ async fn read(
     }
 }
 
-/// Takes every item `splitter` holds, and says how many were messages.
+/// Takes every item `splitter` holds, and says how many were messages. `turn`
+/// counts the items since the last yield, whatever number of reads they took.
 async fn hand_up(
     shared: &Shared,
     connection: &Connection,
     splitter: &mut StreamSplitter,
+    turn: &mut usize,
 ) -> Result<usize, CloseReason> {
     let mut messages: usize = 0;
-    let mut turn: usize = 0;
     while let Some(item) = splitter.next_item().map_err(|_| CloseReason::Framing)? {
         match item {
             StreamItem::Ping => {
                 bump(&shared.tally.pings);
-                let _ = connection.outbox.push(PONG);
+                connection.outbox.answer_ping();
             }
             StreamItem::Message(message) => {
                 messages = messages.saturating_add(1);
                 deliver(shared, connection, message)?;
             }
         }
-        turn = turn.saturating_add(1);
-        if turn == ITEMS_PER_TURN {
-            turn = 0;
+        *turn = turn.saturating_add(1);
+        if *turn == ITEMS_PER_TURN {
+            *turn = 0;
             tokio::task::yield_now().await;
         }
     }
@@ -147,6 +168,9 @@ fn deliver(shared: &Shared, connection: &Connection, message: Bytes) -> Result<(
             let mut packet = arrival.into_packet(connection.peer, arrival_ms);
             packet.connection = Some(connection.id);
             if !shared.queue.offer_as(&action, packet) {
+                if shared.table.is_released() {
+                    return Ok(());
+                }
                 counters.tail_dropped.fetch_add(1, Ordering::Relaxed);
                 return Err(CloseReason::InboundFull);
             }

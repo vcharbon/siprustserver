@@ -20,6 +20,6 @@ mod tcp;
 
 pub use bytes::{ByteDuplex, ByteListener, ByteStream, ByteStreams};
 pub use counters::{CloseReason, StreamCounters};
-pub use endpoint::StreamEndpoint;
+pub use endpoint::{StreamEndpoint, StreamWatch};
 pub use limits::{BindStreamOpts, StreamLimits};
 pub use tcp::TcpStreams;

@@ -33,8 +33,9 @@ pub trait UdpEndpoint: Send + Sync {
     /// simulated fabric's own bookkeeping, not for waiting on a socket.
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError>;
 
-    /// [`send_to`](Self::send_to) on `connection` while it is open and leads to
-    /// `dst`; as `send_to` chooses otherwise, and always over UDP.
+    /// Sends on `connection` while it is open, wherever `dst` points (RFC 3261
+    /// §18.2.2); as [`send_to`](Self::send_to) once it is gone, and always over
+    /// UDP. An endpoint that wraps another forwards it.
     async fn send_on(
         &self,
         buf: &[u8],
@@ -237,6 +238,12 @@ pub trait SignalingNetwork: Send + Sync {
     /// Live `(addr, depth)` for every bound endpoint (simulated only; real
     /// returns empty). Drives the layer-close queue-leak check.
     fn queue_depths(&self) -> Vec<(SocketAddr, usize)>;
+
+    /// The counters of every stream endpoint bound here, dropped ones included
+    /// (simulated only). Drives the layer-close check of what connections lost.
+    fn stream_counters(&self) -> Vec<(SocketAddr, StreamCounters)> {
+        Vec::new()
+    }
 
     /// Bounded wait until `in_flight` reaches 0 or `timeout` elapses. No-op on
     /// real (no in-memory transit to drain).

@@ -10,6 +10,9 @@ use tokio::sync::Notify;
 use super::counters::CloseReason;
 use crate::poison;
 
+/// The answer to a keepalive.
+const PONG: Bytes = Bytes::from_static(b"\r\n");
+
 /// How a connection was asked to end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ending {
@@ -22,15 +25,22 @@ enum Ending {
 #[derive(Debug, Default)]
 struct Waiting {
     messages: VecDeque<Bytes>,
-    /// The bytes of `messages` and of the one being written.
+    /// Whether the writer holds a message not wholly written.
+    in_hand: bool,
+    /// Whether a keepalive waits for its answer: one answers them all.
+    pong: bool,
+    /// The bytes of `messages`, of the answer and of what the writer holds.
     bytes: usize,
+    /// Whether the connection is open: until then a message past the bound is
+    /// refused alone.
+    opened: bool,
     ending: Option<Ending>,
 }
 
 /// Why a message was not taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Refused {
-    /// The bound is reached: the connection is cut.
+    /// The bound is reached: an open connection is cut.
     Full,
     /// The connection is ending.
     Ending,
@@ -43,12 +53,24 @@ pub(super) struct Outbox {
     changed: Notify,
     /// Woken for the connection's task, the one that waits for a cut.
     cut: Notify,
+    /// Woken for that task when the connection begins to end.
+    ended: Notify,
     max_bytes: usize,
 }
 
 impl Outbox {
     pub fn new(max_bytes: usize) -> Self {
-        Self { waiting: Mutex::default(), changed: Notify::new(), cut: Notify::new(), max_bytes }
+        Self {
+            waiting: Mutex::default(),
+            changed: Notify::new(),
+            cut: Notify::new(),
+            ended: Notify::new(),
+            max_bytes,
+        }
+    }
+
+    pub fn open(&self) {
+        poison::outbox(&self.waiting).opened = true;
     }
 
     pub fn push(&self, message: Bytes) -> Result<(), Refused> {
@@ -57,6 +79,9 @@ impl Outbox {
             return Err(Refused::Ending);
         }
         let bytes = waiting.bytes.saturating_add(message.len());
+        if bytes > self.max_bytes && !waiting.opened {
+            return Err(Refused::Full);
+        }
         if bytes > self.max_bytes {
             waiting.ending = Some(Ending::Cut(CloseReason::NotReading));
             drop(waiting);
@@ -70,19 +95,33 @@ impl Outbox {
         Ok(())
     }
 
+    /// Answers a keepalive (RFC 5626 §4.4.1), ahead of the messages that wait.
+    pub fn answer_ping(&self) {
+        let mut waiting = poison::outbox(&self.waiting);
+        if waiting.pong || waiting.ending.is_some() {
+            return;
+        }
+        waiting.pong = true;
+        waiting.bytes = waiting.bytes.saturating_add(PONG.len());
+        drop(waiting);
+        self.changed.notify_one();
+    }
+
     /// Take no more, and end once everything that waits is written.
     pub fn finish(&self) {
         poison::outbox(&self.waiting).ending.get_or_insert(Ending::Drained);
         self.changed.notify_one();
+        self.ended.notify_one();
     }
 
     pub fn is_ending(&self) -> bool {
         poison::outbox(&self.waiting).ending.is_some()
     }
 
-    /// The messages not taken by the writer.
-    pub fn depth(&self) -> usize {
-        poison::outbox(&self.waiting).messages.len()
+    /// The messages not wholly written.
+    pub fn unwritten(&self) -> usize {
+        let waiting = poison::outbox(&self.waiting);
+        waiting.messages.len().saturating_add(usize::from(waiting.in_hand))
     }
 
     /// The next message to write; `None` once the connection is ending and
@@ -91,7 +130,11 @@ impl Outbox {
         loop {
             {
                 let mut waiting = poison::outbox(&self.waiting);
+                if std::mem::take(&mut waiting.pong) {
+                    return Some(PONG);
+                }
                 if let Some(message) = waiting.messages.pop_front() {
+                    waiting.in_hand = true;
                     return Some(message);
                 }
                 if waiting.ending.is_some() {
@@ -102,10 +145,18 @@ impl Outbox {
         }
     }
 
-    /// A message of `len` bytes left.
+    /// What [`next`](Self::next) gave last left, `len` bytes of it.
     pub fn written(&self, len: usize) {
         let mut waiting = poison::outbox(&self.waiting);
         waiting.bytes = waiting.bytes.saturating_sub(len);
+        waiting.in_hand = false;
+    }
+
+    /// Waits until the connection begins to end.
+    pub async fn until_ending(&self) {
+        while !self.is_ending() {
+            self.ended.notified().await;
+        }
     }
 
     /// Waits for a cut, and answers its reason.

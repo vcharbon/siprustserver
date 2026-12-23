@@ -22,8 +22,25 @@ impl Harness {
         scenario_name: impl Into<String>,
         net: sip_net_testkit::SimulatedSignalingNetwork,
     ) -> Self {
-        net.streams().time_as_datagrams();
         let carrier = Carrier::asked_over(&net);
+        Self::on_simulated(scenario_name, net, carrier)
+    }
+
+    /// [`with_simulated_network`](Self::with_simulated_network), its SIP over
+    /// connections whatever the environment asks.
+    pub fn over_connections(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+    ) -> Self {
+        Self::on_simulated(scenario_name, net, Carrier::Connections)
+    }
+
+    fn on_simulated(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        carrier: Carrier,
+    ) -> Self {
+        net.streams().time_as_datagrams();
         let sim: Arc<dyn SignalingNetwork> = Arc::new(net);
         let clock = Clock::test_at(0);
         Self::build(scenario_name.into(), sim, carrier, clock, TransportKind::Fake, RECV_TIMEOUT)

@@ -11,7 +11,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sip_message::sniff::identity;
 use sip_net::{
-    RecvTap, SendError, SendTap, SocketBuffers, UdpEndpoint, UdpEndpointCounters, UdpPacket,
+    ConnectionId, RecvTap, SendError, SendTap, SocketBuffers, StreamCounters, UdpEndpoint,
+    UdpEndpointCounters, UdpPacket,
 };
 use tokio::time::Instant;
 
@@ -155,6 +156,18 @@ impl UdpEndpoint for EchoEndpoint {
     }
     fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
         self.inner.answer_options_after_release(hold)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        self.echoes.lock().expect("echoes").on_outbound(buf, dst);
+        self.inner.send_on(buf, dst, connection).await
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
     }
 }
 
