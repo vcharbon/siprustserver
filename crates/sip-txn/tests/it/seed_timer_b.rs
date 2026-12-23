@@ -82,6 +82,34 @@ async fn a_seed_past_timer_b_sends_only_the_cancel_a_late_provisional_releases()
     assert_eq!(requests(&stack.drain_peer()), ["ACK"]);
 }
 
+/// A late 200 goes up once, for the TU to ACK and BYE (RFC 3261 §13.2.2.4),
+/// and drops the CANCEL.
+#[tokio::test(start_paused = true)]
+async fn a_late_200_to_a_seed_past_timer_b_goes_up_and_drops_its_cancel() {
+    let mut stack = Stack::build(5, 64, 64).await;
+    let given_up = TxnSeed::ClientGivenUp {
+        invite: invite(),
+        dest: addr(PEER),
+        cancel: cancel(),
+        bound_ms: 9_000,
+    };
+    stack.txn.seed(CALL_REF, vec![given_up]).await.unwrap();
+    stack.inject(&response_bytes(200, "OK", "INVITE", BRANCH, CALL_ID, true)).await;
+    elapse_ms(20).await;
+    let taken = stack.drain_events().iter().filter(|e| takes_a_200(e)).count();
+    assert_eq!(taken, 1);
+    assert_eq!(requests(&stack.drain_peer()), [""; 0], "no CANCEL past the final");
+}
+
+fn takes_a_200(event: &TransactionEvent) -> bool {
+    match event {
+        TransactionEvent::Message { message, matched_client_txn: true, .. } => {
+            matches!(message.as_ref(), SipMessage::Response(r) if r.status() == 200)
+        }
+        _ => false,
+    }
+}
+
 /// A hop that stays silent leaves nothing past the hold.
 #[tokio::test(start_paused = true)]
 async fn a_seed_past_timer_b_is_gone_at_the_end_of_its_hold() {

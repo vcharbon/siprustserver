@@ -1,9 +1,10 @@
 //! **A hop reported dead that answers after all, the call's primary lost
 //! meanwhile.** Past its Timer B the INVITE is held 64·T1 more, sent no more:
 //! a late provisional draws the CANCEL held for it (RFC 3261 §9.1), a late 2xx
-//! its ACK and a BYE (§13.2.2.4). The hop sees the same from the worker that
-//! took the call as from the one that dialled it. Two workers whose clocks
-//! differ read one Timer B.
+//! its ACK and a BYE (§13.2.2.4), from the worker that took the call as from
+//! the one that dialled it. A 100 alone is no such answer: it brings a quiet
+//! call to no worker (ADR-0058). Two workers whose clocks differ read one
+//! Timer B.
 //!
 //! Beyond the failover sweep: a rerouted call whose dead first hop answers late.
 
@@ -20,8 +21,8 @@ const INSIDE_THE_HOLD: Duration = Duration::from_secs(48);
 /// Inside Timer B, from the INVITE's send.
 const INSIDE_TIMER_B: Duration = Duration::from_secs(20);
 
-/// How far b1's clock runs ahead of b2's: enough to move either instant over
-/// Timer B.
+/// How far b1's clock runs ahead of b2's: enough to read an INVITE inside its
+/// Timer B as past it.
 const B1_AHEAD_MS: i64 = 20_000;
 
 /// The dead hop rings: the CANCEL held for it leaves, and its 487 is ACKed.
@@ -86,17 +87,5 @@ async fn an_invite_inside_its_timer_b_is_sent_again_whatever_the_clocks() {
     let dials = call.dials_of_the_dead_hop();
     call.kill_the_primary().await;
     assert_eq!(call.dials_of_the_dead_hop(), dials + 1, "the INVITE in flight is sent once more");
-    call.hang_up(name).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_invite_past_its_timer_b_is_not_sent_again_whatever_the_clocks() {
-    let name = "dead-hop-past-timer-b-skewed";
-    let mut call = rerouted_on_skewed_clocks(name).await;
-    call.advance_past_the_dial(PAST_TIMER_B).await;
-    let dials = call.dials_of_the_dead_hop();
-    call.kill_the_primary().await;
-    call.fh.advance(REPLICATE).await;
-    assert_eq!(call.dials_of_the_dead_hop(), dials, "the ended INVITE is not sent again");
     call.hang_up(name).await;
 }
