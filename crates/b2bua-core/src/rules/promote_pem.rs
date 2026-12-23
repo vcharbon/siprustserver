@@ -62,6 +62,14 @@ fn promoted(ctx: &RuleContext) -> bool {
     ctx.call.promote_pem_promoted()
 }
 
+/// Alice holds the promoted 200 and no callee has answered: a response, a
+/// deadline or an ACK is the promoted call's. Once one has, a leg dialled
+/// beside the call, a transfer target's or a replacement's, answers to what
+/// dialled it.
+fn callee_awaited(ctx: &RuleContext) -> bool {
+    promote_pem_active(ctx) && promoted(ctx) && ctx.call.active_peer().is_none()
+}
+
 fn window_open(ctx: &RuleContext) -> bool {
     ctx.call.promote_pem_window_open()
 }
@@ -225,7 +233,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                 .method("INVITE")
                 .status_class(1)
                 .direction(Direction::FromB)
-                .filter(|ctx| promote_pem_active(ctx) && promoted(ctx)),
+                .filter(callee_awaited),
             |ctx| {
                 let resp = ctx.response()?;
                 ok(vec![RuleAction::AddCdrEvent {
@@ -245,7 +253,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                 .status_class(2)
                 .leg_states(&[LegState::Trying, LegState::Early])
                 .direction(Direction::FromB)
-                .filter(|ctx| promote_pem_active(ctx) && promoted(ctx)),
+                .filter(callee_awaited),
             |ctx| {
                 let resp = ctx.response()?;
                 let b = ctx.source_leg_id.to_string();
@@ -415,9 +423,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
         rule(
             "promote-absorb-a-ack",
             &[],
-            Match::request().method("ACK").direction(Direction::FromA).filter(|ctx| {
-                promote_pem_active(ctx) && promoted(ctx) && ctx.call.active_peer().is_none()
-            }),
+            Match::request().method("ACK").direction(Direction::FromA).filter(callee_awaited),
             |ctx| {
                 let mut actions = vec![RuleAction::AddCdrEvent {
                     event_type: CdrEventType::Provisional,
@@ -452,10 +458,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                 .direction(Direction::FromB)
                 .call_state(call::CallModelState::Active)
                 .filter(|ctx| {
-                    if !promote_pem_active(ctx) || !promoted(ctx) {
-                        return false;
-                    }
-                    ctx.response().map(|r| r.status() >= 300).unwrap_or(false)
+                    callee_awaited(ctx) && ctx.response().is_some_and(|r| r.status() >= 300)
                 }),
             |ctx| {
                 let resp = ctx.response()?;
@@ -493,9 +496,7 @@ fn promote_b_no_answer() -> RuleDefinition {
         Match::timer()
             .timer_type(TimerType::NoAnswer)
             .call_state(call::CallModelState::Active)
-            .filter(|ctx| {
-                promote_pem_active(ctx) && promoted(ctx) && ctx.call.active_peer().is_none()
-            }),
+            .filter(callee_awaited),
         |ctx| {
             let b = ctx.source_leg_id.to_string();
             ok(vec![
