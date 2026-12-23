@@ -177,12 +177,11 @@ pub(super) fn referrer_bye_in_realign() -> RuleDefinition {
     }
 }
 
-/// transfer-b-in-cre-are-reject — referrer B's in-dialog request during
-/// realigning → not now, 500 with `Retry-After`: his dialog lives until the
-/// merge's BYE, and a 481 would end it at his side (RFC 3261 §12.2.1.2). His
-/// BYE is `transfer-referrer-bye`'s; his ACK draws no response (§17.1.1.3) and
-/// is `relay-ack`'s; his PRACK is owed a 2xx or a 481 (RFC 3262 §3) and is
-/// `relay-prack`'s.
+/// transfer-b-in-cre-are-reject: referrer B's in-dialog request during
+/// realigning → 500 with `Retry-After`. Its dialog lives until the merge's
+/// BYE; a 481 would end it at B (RFC 3261 §12.2.1.2). Its BYE is
+/// `transfer-referrer-bye`'s, its ACK `relay-ack`'s (no response, §17.1.1.3),
+/// its PRACK `relay-prack`'s (a 2xx or a 481, RFC 3262 §3).
 pub(super) fn b_in_realign_reject() -> RuleDefinition {
     sm_rule! {
         id: "transfer-b-in-cre-are-reject",

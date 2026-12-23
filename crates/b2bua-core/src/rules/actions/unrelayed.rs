@@ -23,13 +23,11 @@ const NOT_NOW_RETRY_AFTER_SEC: u32 = 1;
 /// Why a request is answered here instead of relayed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Unrelayed {
-    /// Its own dialog lives on, but a service holds it off
-    /// ([`RuleAction::RefuseNotNow`](b2bua_sdk::model::RuleAction::RefuseNotNow))
-    /// or no dialog carries it now: no peer leg, a peer leg with no dialog yet
-    /// or with several and none named, or a peer dialog its party was never
-    /// shown or no longer live. 500 with `Retry-After` (RFC 3261 §14.2, RFC
-    /// 3311 §5.2): the sender may retry, and its dialog stays — a 481 would
-    /// end it (§12.2.1.2).
+    /// A service holds it off (`RuleAction::RefuseNotNow`), or no dialog
+    /// carries it now: no peer leg, no peer dialog yet or several and none
+    /// named, or one its party was never shown or no longer live. 500 with
+    /// `Retry-After` (RFC 3261 §14.2, RFC 3311 §5.2): the sender may retry on
+    /// its own dialog, which a 481 would end (§12.2.1.2).
     NotNow,
     /// The request's lines make no request toward the peer dialog: 500 with
     /// no `Retry-After` (RFC 3261 §21.5.1), since a retry carries the same
