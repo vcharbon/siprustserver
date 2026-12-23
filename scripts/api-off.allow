@@ -67,8 +67,20 @@ sip_message::SipMessage::captured_headers
 sip_message::SipRequest::captured_headers
 sip_message::SipResponse::captured_headers
 
-# A request refused before the rules counts toward the message cap, and the call
-# past it is torn down on a turn of its own, in both builds.
-b2bua_core::rule_chain::message_cap::count
-b2bua_core::rule_chain::message_cap::count_own
-b2bua_core::rule_chain::message_cap::runaway_turn
+# The two limits on what a call takes between two keepalives, their teardown,
+# what a turn notes of them and the metrics that show them, in both builds.
+b2bua_core::rule_chain::message_cap
+b2bua_core::turn_notes::TurnNotes::message_cap_terminated
+b2bua_core::turn_notes::TurnNotes::message_caps
+b2bua_core::turn_notes::TurnNotes::runaway
+b2bua_core::turn_notes::TurnNotes::runaways
+b2bua_core::turn_notes::TurnNotes::window_closed
+b2bua_core::turn_notes::TurnNotes::closed_window
+b2bua_sdk::B2buaConfig::max_events_per_call
+b2bua::metrics::catalogue::caps::CALL_WINDOW_EVENTS
+b2bua::metrics::catalogue::caps::CALL_WINDOW_MESSAGES
+b2bua::metrics::catalogue::caps::WINDOW_BUCKETS
+b2bua::metrics::catalogue::plain::EVENT_CAP_TERMINATED
+b2bua::B2buaMetrics::bump_event_cap_terminated
+b2bua::B2buaMetrics::event_cap_terminated_total
+b2bua::B2buaMetrics::observe_call_window
