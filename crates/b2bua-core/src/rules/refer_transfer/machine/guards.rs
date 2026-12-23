@@ -1,11 +1,12 @@
 //! Cross-phase guards + the overall-safety watchdog: a second REFER (491),
 //! glare re-INVITEs from C or A during realign (491), the referrer B's
 //! in-dialog requests during realign (its BYE ends its leg alone, its ACK is
-//! `relay-ack`'s, anything else 481), and the whole-transfer safety timeout
-//! (rollback).
+//! `relay-ack`'s, its PRACK `relay-prack`'s, anything else 500 with
+//! `Retry-After`), and the whole-transfer safety timeout (rollback).
 
 use b2bua_sdk::sm_rule;
 use call::{CdrEventType, Direction, TerminationCause, TimeoutKind};
+use sip_message::Method;
 
 use super::{state, Phase, TRANSFER_MACHINE};
 use crate::rules::refer_transfer::ok;
@@ -177,9 +178,11 @@ pub(super) fn referrer_bye_in_realign() -> RuleDefinition {
 }
 
 /// transfer-b-in-cre-are-reject — referrer B's in-dialog request during
-/// realigning → 481 (B's signalling is "dead" until merge). Its BYE is
-/// `transfer-referrer-bye`'s; its ACK draws no response (RFC 3261
-/// §17.1.1.3) and is `relay-ack`'s, relayed to A while her dialog awaits it.
+/// realigning → not now, 500 with `Retry-After`: his dialog lives until the
+/// merge's BYE, and a 481 would end it at his side (RFC 3261 §12.2.1.2). His
+/// BYE is `transfer-referrer-bye`'s; his ACK draws no response (§17.1.1.3) and
+/// is `relay-ack`'s; his PRACK is owed a 2xx or a 481 (RFC 3262 §3) and is
+/// `relay-prack`'s.
 pub(super) fn b_in_realign_reject() -> RuleDefinition {
     sm_rule! {
         id: "transfer-b-in-cre-are-reject",
@@ -187,25 +190,17 @@ pub(super) fn b_in_realign_reject() -> RuleDefinition {
         active: [ Phase::CRealigning, Phase::ARealigning ],
         transitions: [],
         effects: [
-            Effect::Respond { status: 481, label: "481 → B (referrer signalling dead until merge)" },
+            Effect::Respond { status: 500, label: "500 + Retry-After → B (held off until merge)" },
         ],
         matcher: Match::request()
             .direction(Direction::FromB)
             .filter(|ctx| {
-                let method_ok = ctx
+                let held_off = ctx
                     .request()
-                    .map(|r| r.method() != "BYE" && r.method() != "ACK")
-                    .unwrap_or(false);
-                method_ok
+                    .is_some_and(|r| !matches!(r.method(), Method::Bye | Method::Ack | Method::Prack));
+                held_off
                     && state(ctx).map(|s| s.referrer_leg_id.as_str()) == Some(ctx.source_leg_id)
             }),
-        handle: |_ctx| {
-            ok(vec![RuleAction::Respond {
-                status: 481,
-                reason: "Call/Transaction Does Not Exist".to_string(),
-                body: vec![],
-                content_type: None,
-            }])
-        },
+        handle: |_ctx| ok(vec![RuleAction::RefuseNotNow]),
     }
 }

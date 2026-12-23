@@ -105,6 +105,7 @@ A handler returns actions. These are the ones a service uses most.
 |---|---|
 | Relay the message that arrived | `RelayToPeer`, `RelayToLeg` |
 | Answer the request that arrived | `Respond` |
+| Refuse the request that arrived for now (500 with `Retry-After`) | `RefuseNotNow` |
 | Send a message of the service | `SendRequestToLeg`, `SendProvisionalToLeg`, `SendReinvite` |
 | Report the progress of a transfer | `SendNotify` |
 | Complete a dialog | `ConfirmDialog`, `AckLeg` |

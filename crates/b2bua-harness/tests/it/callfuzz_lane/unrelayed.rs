@@ -39,8 +39,8 @@ struct Sent<'a> {
 /// - a refusal `drawn` asks for, on the side of the call `caller` names;
 /// - a 500 behind a higher CSeq after a loss (`overtaken`, RFC 3261 §12.2.2);
 /// - a 481 or a 487 on a dialog that is over or never was ([`no_dialog`]);
-/// - a 481 to a transferor while the B2BUA joins the other two parties
-///   ([`transferred`]);
+/// - a 500 with a Retry-After to a transferor while the B2BUA joins the
+///   other two parties ([`transferred`]);
 /// - a 487 once a BYE or a CANCEL left on its own leg, or reached or left the
 ///   B2BUA on another while it awaited its final (§15.1.2, §21.4.25);
 /// - a 491, or a 500 with a Retry-After, to a re-INVITE or UPDATE while
@@ -74,14 +74,15 @@ pub(super) fn refused(
         let drawn = drawn.is_some_and(|d| d.refuses(answer.to == caller, method, code, body));
         let behind = code == 500 && overtaken.iter().any(|o| o.refused(method, answer.to));
         let over = matches!(code, 481 | 487) && no_dialog(&sent, at, request);
-        let transferred = code == 481 && transferred(&sent[..at], b2bua, request);
+        let retry_later = code == 500 && sniff::has_header(answer.raw, "Retry-After");
+        let transferred = retry_later && transferred(&sent[..at], b2bua, request);
         let terminated = code == 487
             && seen.iter().take_while(|m| m.at_ms <= answer.at_ms).any(|m| {
                 matches!(m.id.method, Some("BYE" | "CANCEL"))
                     && (m.id.call_id == request.id.call_id || m.at_ms >= request.at_ms)
             });
         let pending = matches!(method, "INVITE" | "UPDATE")
-            && (code == 491 || (code == 500 && sniff::has_header(answer.raw, "Retry-After")))
+            && (code == 491 || retry_later)
             && change_open(&seen, request, answer.at_ms);
         let caused = relayed || drawn || behind || over || transferred || terminated || pending;
         (!caused).then(|| Unrelayed { party: answer.to, method: method.to_string(), code })
@@ -113,8 +114,9 @@ fn no_dialog(sent: &[Sent<'_>], at: usize, request: &Sent<'_>) -> bool {
 
 /// Whether `request` comes from a transferor whose REFER the B2BUA at `b2bua`
 /// accepted on that dialog (RFC 3515 §2.4.4), and the B2BUA has since sent
-/// another party a re-INVITE: it is joining the other two, and gives the
-/// transferor's leg up. `sent` is what left before the final.
+/// another party a re-INVITE: it is joining the other two, and holds the
+/// transferor's requests off until its BYE. `sent` is what left before the
+/// final.
 fn transferred(sent: &[Sent<'_>], b2bua: SocketAddr, request: &Sent<'_>) -> bool {
     let accepted = sent.iter().position(|m| {
         m.from == b2bua

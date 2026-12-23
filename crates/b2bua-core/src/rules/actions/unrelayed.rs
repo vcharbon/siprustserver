@@ -1,7 +1,8 @@
-//! The final an in-dialog request draws when the relay it was given to has no
-//! dialog to carry it, or builds a copy that cannot leave ([`Unrelayed`]) or
-//! that would drop what the request requires (a 420): a relay never leaves its
-//! sender to run out Timer F (RFC 3261 §8.2, §17.2.2).
+//! The final an in-dialog request draws when a service holds it off, or when
+//! the relay it was given to has no dialog to carry it, or builds a copy that
+//! cannot leave ([`Unrelayed`]) or that would drop what the request requires
+//! (a 420): its sender is never left to run out Timer F (RFC 3261 §8.2,
+//! §17.2.2).
 
 use call::Call;
 use sip_message::datagram::max_udp_payload;
@@ -15,17 +16,20 @@ use b2bua_sdk::model::RuleContext;
 
 use super::ActionExecutor;
 
-/// The `Retry-After` a request no dialog carries yet states: one second.
+/// The `Retry-After` of a request refused for now ([`Unrelayed::NotNow`]):
+/// one second.
 const NOT_NOW_RETRY_AFTER_SEC: u32 = 1;
 
-/// Why a relayed request has no dialog to ride.
+/// Why a request is answered here instead of relayed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Unrelayed {
-    /// No dialog carries it now while its own dialog lives on: no peer leg,
-    /// a peer leg with no dialog yet or with several and none named, or a
-    /// peer dialog its party was never shown or no longer live. 500 with
-    /// `Retry-After` (RFC 3261 §14.2, RFC 3311 §5.2): the sender may retry,
-    /// and its dialog stays — a 481 would end it (§12.2.1.2).
+    /// Its own dialog lives on, but a service holds it off
+    /// ([`RuleAction::RefuseNotNow`](b2bua_sdk::model::RuleAction::RefuseNotNow))
+    /// or no dialog carries it now: no peer leg, a peer leg with no dialog yet
+    /// or with several and none named, or a peer dialog its party was never
+    /// shown or no longer live. 500 with `Retry-After` (RFC 3261 §14.2, RFC
+    /// 3311 §5.2): the sender may retry, and its dialog stays — a 481 would
+    /// end it (§12.2.1.2).
     NotNow,
     /// The request's lines make no request toward the peer dialog: 500 with
     /// no `Retry-After` (RFC 3261 §21.5.1), since a retry carries the same

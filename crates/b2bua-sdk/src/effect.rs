@@ -123,6 +123,7 @@ impl RuleAction {
             | RuleAction::Respond { .. }
             | RuleAction::AnswerHeld { .. }
             | RuleAction::RefuseGlare { .. }
+            | RuleAction::RefuseNotNow
             | RuleAction::AckLeg { .. }
             | RuleAction::AckLegAnswering { .. }
             | RuleAction::EndOnEvidence { .. }

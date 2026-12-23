@@ -195,7 +195,7 @@ Definitions: [dialog-model.md](docs/glossary/dialog-model.md).
 - **Outbound INVITE**: the dialog-creating INVITE a leg sent.
 - **Leg state**: read off the leg's dialogs and its INVITE's facts, never stored.
 - **Dialog gate**: the engine step resolving a message to its dialog before any rule.
-- **Not now**: a relayed request no dialog can carry yet while its own dialog lives: 500 with `Retry-After`.
+- **Not now**: a request on a live dialog, not relayable yet or held off by a service: 500 with `Retry-After`.
 - **Owned origin**: the `o=` identity the stack states on a dialog under `LegOrigin::Owned` (RFC 3264 §8). Avoid: SBC origin.
 
 ## Call reaper vocabulary

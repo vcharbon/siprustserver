@@ -88,6 +88,10 @@ pub enum RuleAction {
     RefuseGlare {
         refusal: GlareRefusal,
     },
+    /// Refuse the current request for now while its dialog lives on: 500 with
+    /// `Retry-After` (RFC 3261 §21.5.1), or its permanent final where the
+    /// stack relays its method in no dialog. An ACK draws nothing.
+    RefuseNotNow,
     /// ACK a leg's confirmed dialog. `body` rides the ACK (delayed-offer answer,
     /// RFC 3261 §13.2.2.4 / RFC 3264 §4) — `None` for the ordinary bare ACK,
     /// which carries no body and no Content-Type.

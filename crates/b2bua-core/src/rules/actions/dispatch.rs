@@ -121,6 +121,7 @@ impl ActionExecutor<'_> {
             RuleAction::RefuseGlare { refusal } => {
                 self.refuse_glare(call, fx, ctx, *refusal);
             }
+            RuleAction::RefuseNotNow => self.refuse_unrelayed(call, fx, ctx, Unrelayed::NotNow),
             RuleAction::AckLeg { leg_id, body } => self.ack_authored(call, fx, leg_id, body),
             RuleAction::AckLegAnswering { leg_id, answer } => {
                 self.ack_answering(call, fx, ctx, leg_id, answer)
