@@ -26,11 +26,11 @@ use call::TimerKey;
 /// makes the offer (the re-INVITE carried none, RFC 3264 §4), C's ACK waits
 /// for A's answer (RFC 3725 §4.1, flow I), and A's watchdog runs at most
 /// [`HELD_ACK_BOUND_MS`]; otherwise C is ACKed bare now. A 2xx withholding
-/// the offer is [`c_realign_200_without_offer`]'s. While an INVITE between A
-/// and B is in progress on A's dialog
-/// ([`pending_reinvite::her_dialog_is_held`]), the a-realign re-INVITE waits
-/// in the transfer state and leaves as that INVITE ends ([`a_realign_on_ack`],
-/// [`a_realign_on_final`]), under A's watchdog.
+/// the offer is [`c_realign_200_without_offer`]'s. While an INVITE is in
+/// progress on A's dialog ([`pending_reinvite::her_dialog_is_held`]), the
+/// a-realign re-INVITE waits in the transfer state and leaves as that INVITE
+/// ends ([`a_realign_on_ack`], [`a_realign_on_final`], or
+/// [`pending_reinvite::a_realign_freed_by_own_invite`]), under A's watchdog.
 ///
 /// [`RuleContext::answers_last_sent_invite`]: b2bua_sdk::model::RuleContext::answers_last_sent_invite
 pub(super) fn c_realign_200() -> RuleDefinition {
@@ -102,7 +102,7 @@ fn a_realign(body: Body) -> RuleAction {
 /// The re-INVITE parked in the transfer state leaves toward A, carrying C's
 /// description; `None` when none waits. It follows the action taking the
 /// message that freed her dialog (ADR-0064 §3).
-pub(super) fn parked_a_realign(ctx: &RuleContext) -> Option<[RuleAction; 2]> {
+pub(crate) fn parked_a_realign(ctx: &RuleContext) -> Option<[RuleAction; 2]> {
     let mut st = state(ctx)?.clone();
     let parked = *st.pending_a_realign.take()?;
     let leaving = a_realign(pending_reinvite::offer(parked));

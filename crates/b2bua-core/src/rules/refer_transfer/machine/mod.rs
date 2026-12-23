@@ -22,6 +22,8 @@ mod c_ringing;
 mod guards;
 mod realign;
 
+pub(crate) use realign::parked_a_realign;
+
 fn state<'a>(ctx: &'a RuleContext<'a>) -> Option<&'a TransferState> {
     ctx.call.transfer_state()
 }

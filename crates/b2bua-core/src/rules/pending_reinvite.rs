@@ -8,24 +8,28 @@ use call::helpers::InviteInProgress;
 use call::PendingResync;
 use sip_message::{SipHeader, SipStr};
 
-/// Whether an INVITE between A and her peer is in progress on A's dialog, so
-/// no re-INVITE of this stack's may leave there (RFC 3261 §14.1): hers, with
-/// no final yet, or whose 2xx or refusal (rule 2) awaits her ACK; or one
-/// relayed to her, with no final yet, or whose 2xx awaits her peer's ACK,
-/// which this stack relays on.
+use super::{refer_transfer, release_reroute};
+
+/// Whether an INVITE is in progress on A's dialog, so no other re-INVITE of
+/// this stack's may leave there (RFC 3261 §14.1): hers or her peer's relayed
+/// to her, with no final yet or its 2xx not ACKed; hers refused, that refusal
+/// not ACKed (rule 2); or this stack's own, waiting to be sent again after a
+/// refusal for now included.
 pub(crate) fn her_dialog_is_held(ctx: &RuleContext) -> bool {
+    ctx.call.refusal_unacknowledged("a").is_some() || ctx.call.invite_in_progress("a").is_some()
+}
+
+/// The a-realign re-INVITE of a transfer or a release reroute parked behind
+/// this stack's own INVITE on A's dialog, leaving in the turn that ACKs her
+/// 2xx to it. Empty where none waits, or where a refusal of her re-INVITE
+/// still awaits her ACK, which releases it (`*-a-realign-on-ack`).
+pub(crate) fn a_realign_freed_by_own_invite(ctx: &RuleContext) -> Vec<RuleAction> {
     if ctx.call.refusal_unacknowledged("a").is_some() {
-        return true;
+        return vec![];
     }
-    match ctx.call.invite_in_progress("a") {
-        Some(
-            InviteInProgress::PeerUnanswered | InviteInProgress::AnsweredUnacknowledged { .. },
-        ) => true,
-        Some(InviteInProgress::Sent { .. } | InviteInProgress::TakenUnacknowledged { .. }) => {
-            relayed_to_her(ctx)
-        }
-        Some(InviteInProgress::RetryWaits { .. }) | None => false,
-    }
+    refer_transfer::parked_a_realign(ctx)
+        .or_else(|| release_reroute::parked_a_realign(ctx))
+        .map_or_else(Vec::new, Vec::from)
 }
 
 /// Whether A's 2xx to the INVITE relayed to her has drawn no ACK: her peer's,
@@ -66,13 +70,13 @@ pub(crate) fn final_freeing_her_dialog(ctx: &RuleContext) -> Option<RuleAction> 
         .then(|| RuleAction::RelayToPeer { transform: MessageTransform::default() })
 }
 
-/// Whether `ctx`'s final answers this stack's own re-INVITE on A's dialog, the
-/// last INVITE sent there: a 2xx to it, or the refusal that closed it before
-/// the rules read it. Her final to an INVITE relayed to her, or a copy of an
-/// earlier one, answers none.
+/// Whether `ctx`'s final, A's, answers this stack's own re-INVITE on her
+/// dialog, the last INVITE sent there: a 2xx to it, or the refusal that closed
+/// it before the rules read it. Her final to an INVITE relayed to her, or a
+/// copy of an earlier one, answers none.
 pub(crate) fn answers_own_reinvite(ctx: &RuleContext) -> bool {
     let (Some(resp), Some(dialog)) = (ctx.response(), ctx.dialog()) else { return false };
-    if ctx.source_leg_id != "a" || ctx.relayed_pending().is_some() {
+    if ctx.relayed_pending().is_some() {
         return false;
     }
     if resp.status() < 300 {
@@ -84,11 +88,11 @@ pub(crate) fn answers_own_reinvite(ctx: &RuleContext) -> bool {
 }
 
 /// Whether `ctx`'s ACK frees A's dialog of the ACK it awaits
-/// ([`her_dialog_is_held`]) once relayed to its peer: her own, which
-/// discharged the 2xx this stack sent her, or confirmed its refusal of her
-/// re-INVITE, before any rule ran, or her
-/// peer's, owed on her dialog ([`call::helpers::relayed_ack_owed`]) and
-/// discharged by its relay to her this turn.
+/// ([`her_dialog_is_held`]) once relayed to its peer: her own, which before
+/// any rule ran discharged the 2xx this stack sent her or confirmed its
+/// refusal of her re-INVITE; or her peer's, owed on her dialog
+/// ([`call::helpers::relayed_ack_owed`]) and discharged by its relay to her
+/// this turn.
 pub(crate) fn ack_frees_her_dialog(ctx: &RuleContext) -> bool {
     let in_progress = ctx.call.invite_in_progress("a");
     if ctx.source_leg_id == "a" {
@@ -128,3 +132,6 @@ pub(crate) fn lines(pending: &PendingResync) -> Vec<SipHeader> {
         .map(|l| SipHeader { name: SipStr::owned(&l.name), value: SipStr::owned(&l.value) })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

@@ -86,7 +86,9 @@ fn a_ack_awaited(ctx: &RuleContext) -> bool {
 /// `first`, or a send of it again after a refusal for now (ADR-0075): the
 /// INVITE this stack last sent on Alice's dialog, numbered from `first` on,
 /// or, for a non-2xx, the round that final closed there. While the resync is
-/// outstanding no other INVITE leaves on her dialog (RFC 3261 §14.1).
+/// outstanding no other INVITE leaves on her dialog (RFC 3261 §14.1). The
+/// rules of a resync read the slice alone: the features a release reroute
+/// states in the meantime may name no promotion.
 fn answers_resync(ctx: &RuleContext, resp: &SipResponse, first: i64) -> bool {
     let cseq = i64::from(resp.cseq().seq());
     let closed =
@@ -328,8 +330,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
             "promote-resync-on-a-ack",
             &["relay-ack"],
             Match::request().method("ACK").direction(Direction::FromA).filter(|ctx| {
-                promote_pem_active(ctx)
-                    && ctx.call.promote_pem_state().is_some_and(|s| s.pending_resync.is_some())
+                ctx.call.promote_pem_state().is_some_and(|s| s.pending_resync.is_some())
             }),
             |ctx| {
                 let state = ctx.call.promote_pem_state()?.clone();
@@ -346,9 +347,6 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
             "promote-resync-reinvite-response",
             &[],
             Match::response().method("INVITE").direction(Direction::FromA).filter(|ctx| {
-                if !promote_pem_active(ctx) {
-                    return false;
-                }
                 let expected = ctx.call.promote_pem_state().and_then(|s| s.resync_reinvite_cseq);
                 match (ctx.response(), expected) {
                     (Some(r), Some(c)) => answers_resync(ctx, r, c),
@@ -362,7 +360,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                     return ok(vec![]);
                 }
                 if resp.status() < 300 {
-                    return ok(vec![
+                    let mut actions = vec![
                         RuleAction::AckLeg { leg_id: "a".to_string(), body: None },
                         RuleAction::AddCdrEvent {
                             event_type: CdrEventType::Answer,
@@ -371,7 +369,9 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                             reason: Some("promote-pem-to-200:resync-success".to_string()),
                         },
                         RuleAction::SetPromotePem { state: None },
-                    ]);
+                    ];
+                    actions.extend(pending_reinvite::a_realign_freed_by_own_invite(ctx));
+                    return ok(actions);
                 }
                 // 3xx-6xx — Alice and Bob disagree on SDP. BYE both with Reason.
                 let reason = reason_header(resp.status(), resp.reason());
@@ -449,6 +449,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
             },
         ),
         promote_b_no_answer(),
+        promote_b_invite_timeout(),
         // ── Rule 8: B fails post-promote → BYE A with Reason ─────────────────
         rule(
             "promote-b-fails-post-promote",
@@ -485,10 +486,9 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
 }
 
 /// `promote-b-no-answer` — the ring deadline of a callee whose promoted early
-/// media answered Alice and who never answered himself: he is CANCELled and
-/// Alice BYEd stating the 480 an unanswered caller is given, as his refusal
-/// after a promotion ends the call. No failover is consulted. Once a callee
-/// has answered, the fire is CORE `no-answer`'s, which does nothing.
+/// media answered Alice and who never answered himself ([`callee_unanswered`]).
+/// Once a callee has answered, the fire is CORE `no-answer`'s, which does
+/// nothing.
 fn promote_b_no_answer() -> RuleDefinition {
     rule(
         "promote-b-no-answer",
@@ -497,25 +497,45 @@ fn promote_b_no_answer() -> RuleDefinition {
             .timer_type(TimerType::NoAnswer)
             .call_state(call::CallModelState::Active)
             .filter(callee_awaited),
-        |ctx| {
-            let b = ctx.source_leg_id.to_string();
-            ok(vec![
-                RuleAction::AddCdrEvent {
-                    event_type: CdrEventType::Timeout,
-                    leg_id: b.clone(),
-                    status_code: None,
-                    reason: Some("no_answer_timeout".to_string()),
-                },
-                RuleAction::DestroyLeg { leg_id: b.clone(), headers: vec![] },
-                RuleAction::SetPromotePem { state: None },
-                RuleAction::BeginTermination {
-                    reason: Some(reason_header(480, "Temporarily Unavailable")),
-                    cause: TerminationCause::Timeout(TimeoutKind::NoAnswer),
-                    by_leg: Some(b),
-                },
-            ])
-        },
+        |ctx| callee_unanswered(ctx, "no_answer_timeout"),
     )
+}
+
+/// `promote-b-invite-timeout` — the INVITE of that callee gave up at its
+/// transaction's bound: the call ends as at his ring deadline. It displaces
+/// `handle-timeout`, whose reading of a pending leg is the setup's.
+fn promote_b_invite_timeout() -> RuleDefinition {
+    rule(
+        "promote-b-invite-timeout",
+        &["handle-timeout"],
+        Match::timeout()
+            .method("INVITE")
+            .call_state(call::CallModelState::Active)
+            .filter(callee_awaited),
+        |ctx| callee_unanswered(ctx, "transaction_timeout"),
+    )
+}
+
+/// The promoted callee gave no final: his silence recorded under `reason`, he
+/// is CANCELled and Alice BYEd stating the 480 an unanswered caller is given,
+/// as his refusal after a promotion ends the call. No failover is consulted.
+fn callee_unanswered(ctx: &RuleContext, reason: &str) -> Option<RuleHandleResult> {
+    let b = ctx.source_leg_id.to_string();
+    ok(vec![
+        RuleAction::AddCdrEvent {
+            event_type: CdrEventType::Timeout,
+            leg_id: b.clone(),
+            status_code: None,
+            reason: Some(reason.to_string()),
+        },
+        RuleAction::DestroyLeg { leg_id: b.clone(), headers: vec![] },
+        RuleAction::SetPromotePem { state: None },
+        RuleAction::BeginTermination {
+            reason: Some(reason_header(480, "Temporarily Unavailable")),
+            cause: TerminationCause::Timeout(TimeoutKind::NoAnswer),
+            by_leg: Some(b),
+        },
+    ])
 }
 
 fn keepalive_interval(ctx: &RuleContext) -> i64 {

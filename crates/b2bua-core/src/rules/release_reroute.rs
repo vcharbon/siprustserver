@@ -19,9 +19,9 @@
 //!     at once where it answers an offer; where the INVITE offered nothing
 //!     its 2xx makes the offer, and the ACK waits for A's 2xx and carries
 //!     her answer (RFC 3725 §4.1, flow I), at most 60·T1
-//!     (`held_ack::HELD_ACK_BOUND_MS`). While an INVITE between A and the
-//!     old b-leg is in progress on A's dialog, that re-INVITE waits in the
-//!     slice and leaves as that INVITE ends (ADR-0064 §3). The whole treatment is
+//!     (`held_ack::HELD_ACK_BOUND_MS`). While an INVITE is in progress on
+//!     A's dialog, that re-INVITE waits in the slice and leaves as that INVITE
+//!     ends (ADR-0064 §3). The whole treatment is
 //!     bounded by one overall guard timer (`release_reroute_guard_sec`).
 //!
 //! **Failure policy (documented choice):** any failure of the treatment — the
@@ -215,16 +215,19 @@ fn a_realign(body: Body) -> RuleAction {
 }
 
 /// The re-INVITE parked in the slice leaves toward A, carrying the description
-/// of the replacement leg's 2xx, once `taking` took the message that freed her
-/// dialog (ADR-0064 §3).
-fn parked_a_realign(ctx: &RuleContext, taking: RuleAction) -> Option<RuleHandleResult> {
+/// of the replacement leg's 2xx; `None` when none waits. It follows the action
+/// taking the message that freed her dialog (ADR-0064 §3).
+pub(crate) fn parked_a_realign(ctx: &RuleContext) -> Option<[RuleAction; 2]> {
     let mut st = ctx.call.reroute_state()?.clone();
     let parked = *st.pending_a_realign.take()?;
-    ok(vec![
-        taking,
-        a_realign(pending_reinvite::offer(parked)),
-        RuleAction::SetReroute { state: Some(st) },
-    ])
+    let leaving = a_realign(pending_reinvite::offer(parked));
+    Some([leaving, RuleAction::SetReroute { state: Some(st) }])
+}
+
+/// `taking`, then the re-INVITE it frees ([`parked_a_realign`]).
+fn release_a_realign(ctx: &RuleContext, taking: RuleAction) -> Option<RuleHandleResult> {
+    let [leaving, state] = parked_a_realign(ctx)?;
+    ok(vec![taking, leaving, state])
 }
 
 /// `reroute-a-realign-on-final` — A's final that ends the displaced b-leg's
@@ -238,7 +241,7 @@ fn a_realign_on_final() -> RuleDefinition {
             ctx.call.reroute_state().is_some_and(|r| r.pending_a_realign.is_some())
                 && pending_reinvite::final_freeing_her_dialog(ctx).is_some()
         }),
-        |ctx| parked_a_realign(ctx, pending_reinvite::final_freeing_her_dialog(ctx)?),
+        |ctx| release_a_realign(ctx, pending_reinvite::final_freeing_her_dialog(ctx)?),
     )
 }
 
@@ -259,7 +262,7 @@ fn a_realign_on_ack() -> RuleDefinition {
         }),
         |ctx| {
             let relay = RuleAction::RelayToPeer { transform: MessageTransform::default() };
-            parked_a_realign(ctx, relay)
+            release_a_realign(ctx, relay)
         },
     )
 }

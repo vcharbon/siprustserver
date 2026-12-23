@@ -60,7 +60,9 @@ ground. No built-in service does it.
   timeout claims the timeout itself (the announcement's play INFO, the REFER transfer's
   c-realign re-INVITE).
 - The dialling INVITE's timeout is claimed where more than the leg depends on it: the REFER
-  transfer fails and tells the referrer 408 (`transfer-c-invite-timeout`), the release reroute
-  fails and ends the call (`reroute-b-invite-timeout`).
+  transfer fails and tells the referrer 408, or ends the call of an originator with no peer
+  left (`transfer-c-invite-timeout`), the release reroute fails and ends the call
+  (`reroute-b-invite-timeout`), and a callee whose early media answered the originator ends it
+  as his ring deadline does (`promote-b-invite-timeout`).
 - A relayed in-dialog request a carrying peer never answers ends the call at the relay's
   Timer F, about when the originator's own Timer F would make it BYE.
