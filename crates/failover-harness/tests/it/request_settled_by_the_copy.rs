@@ -138,6 +138,20 @@ impl Scene {
         (s, dialog)
     }
 
+    /// The call this scene plays.
+    pub(crate) fn call_ref(&self) -> &str {
+        &self.call_ref
+    }
+
+    /// Each replication link between the two owners' current incarnations
+    /// takes `link` one way.
+    pub(crate) fn links_take(&mut self, link: Duration) {
+        let (primary, backup) = (&self.placement.primary, &self.placement.backup);
+        let ms = link.as_millis() as u64;
+        self.cluster.fh.delay(primary, backup, ms);
+        self.cluster.fh.delay(backup, primary, ms);
+    }
+
     /// The backup's write of the next turn, held where it is applied.
     pub(crate) fn next_relay(&self) -> impl Future<Output = HeldTurn> {
         let points = self.cluster.fh.turn_points();
@@ -180,10 +194,7 @@ impl Scene {
     pub(crate) async fn primary_back(&mut self, from: Fault) {
         let (primary, backup) = (self.placement.primary.clone(), self.placement.backup.clone());
         match from {
-            Fault::RestartInPlace => {
-                self.cluster.restart_in_place(&primary).await;
-                self.cluster.node(&backup).simulate_peer_added(&primary);
-            }
+            Fault::RestartInPlace => self.primary_restarts().await,
             Fault::CutOff => {
                 let at = self.cluster.node(&primary).sip_addr();
                 self.cluster.fh.restore_signalling(&primary, at);
@@ -191,7 +202,20 @@ impl Scene {
                 self.cluster.fh.advance(COPIES_MET_WITHIN).await;
             }
         }
-        let node = self.cluster.node(&primary);
+        self.primary_serves_again().await;
+    }
+
+    /// The primary's container restarts at its address, its peer hearing of it.
+    pub(crate) async fn primary_restarts(&mut self) {
+        self.cluster.restart_in_place(&self.placement.primary).await;
+        self.cluster.node(&self.placement.backup).simulate_peer_added(&self.placement.primary);
+    }
+
+    /// The returned primary reads ready and serves the call, and the proxy
+    /// reads it alive.
+    pub(crate) async fn primary_serves_again(&mut self) {
+        let primary = &self.placement.primary;
+        let node = self.cluster.node(primary);
         let ready = self
             .cluster
             .fh
@@ -200,7 +224,7 @@ impl Scene {
             })
             .await;
         assert!(ready, "the primary serves the call again");
-        self.cluster.proxy.set_health(&primary, WorkerHealth::Alive);
+        self.cluster.proxy.set_health(primary, WorkerHealth::Alive);
     }
 
     /// Past Timer F the cluster ended nothing: no BYE, no CANCEL.

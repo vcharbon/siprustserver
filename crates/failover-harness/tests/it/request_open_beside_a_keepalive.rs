@@ -19,7 +19,12 @@
 //! write, [`BEFORE_THE_KEEPALIVE`] ahead of the call's first keepalive; the
 //! primary restarted once the callee holds the OPTIONS; the callee's final to
 //! the request [`BOB_ANSWERS_AFTER`] the primary is back; his 200 to the
-//! OPTIONS right behind that final, or as soon as the primary is back.
+//! OPTIONS right behind that final, or as soon as the primary is back. In
+//! [`an_info_beside_a_keepalive_due_in_the_reclaim`] the backup also relayed a
+//! MESSAGE before the restart, and the keepalive falls due
+//! [`AFTER_THE_RESTART`], each replication link [`LINK`] long: past the
+//! primary's read of the copy, before its write of the call reaches the
+//! backup. Its own endpoint reads ready once it is up.
 //!
 //! Beyond the failover sweep: a restart at the same address with the copy's
 //! own OPTIONS open beside the caller's request.
@@ -27,7 +32,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use failover_harness::Incident;
+use call::TimerType;
+use failover_harness::{Incident, WorkerHealth};
 use scenario_harness::{Dialog, Inbound, ServerTxn};
 use sip_message::generators::InDialogMethod;
 use sip_message::{SipRequest, SipResponse};
@@ -50,6 +56,13 @@ const RUNGS_MS: [u64; 6] = [500, 1_500, 3_500, 7_500, 11_500, 15_500];
 const ONE_RETRANSMISSION: Duration = Duration::from_millis(4_500);
 /// How often the parties read their sockets.
 const STEP: Duration = Duration::from_millis(200);
+/// How often they read them while the primary reclaims the call.
+const FINE: Duration = Duration::from_millis(5);
+/// One way of the replication between the two owners, inside the bound of one
+/// round trip (`docs/guide/ha.md`, R1).
+const LINK: Duration = Duration::from_millis(20);
+/// From the primary's restart to the call's keepalive.
+const AFTER_THE_RESTART: Duration = Duration::from_millis(45);
 
 /// When the callee answers the keepalive OPTIONS he holds.
 #[derive(Clone, Copy, PartialEq)]
@@ -119,11 +132,54 @@ impl Exchange {
         let start = Instant::now();
         while !done(self) && start.elapsed() < bound {
             self.s.cluster.fh.advance(STEP).await;
-            self.alice_reads().await;
-            self.bob_reads().await;
-            self.repeats().await;
+            self.parties_play().await;
         }
         done(self)
+    }
+
+    /// Run for `span`, or until `done`, the parties reading every [`FINE`].
+    async fn finely(&mut self, span: Duration, done: impl Fn(&Self) -> bool) {
+        let end = Instant::now() + span;
+        while !done(self) && Instant::now() < end {
+            tokio::time::sleep(FINE.min(end - Instant::now())).await;
+            self.parties_play().await;
+        }
+    }
+
+    async fn parties_play(&mut self) {
+        self.alice_reads().await;
+        self.bob_reads().await;
+        self.repeats().await;
+    }
+
+    /// The caller's MESSAGE, relayed and answered through the copy: a write
+    /// of the backup the primary reads at its return.
+    async fn the_copy_relays_a_message(&mut self) {
+        let beside = &[self.method.as_str(), "OPTIONS"];
+        let mut message = self.dialog.request(InDialogMethod::Message, None).await;
+        self.s.bob.receive_tolerating("MESSAGE", beside).await.respond(200, "OK").await;
+        message.expect_tolerating(200, beside).await;
+    }
+
+    /// From now to the keepalive the backup's copy of the call has armed.
+    fn to_the_keepalive(&self) -> Duration {
+        let copy = self.s.cluster.node(&self.s.placement.backup).live_call(self.s.call_ref());
+        let timers = copy.expect("the backup serves the call").timers;
+        let keepalive = timers.iter().find(|t| *t.timer_type() == TimerType::Keepalive);
+        let due = keepalive.expect("the copy's keepalive is armed").fire_at;
+        Duration::from_millis((due - self.s.cluster.fh.clock().now_ms()) as u64)
+    }
+
+    /// Neither owner read the other's last write: the primary's reclaim of the
+    /// call, the copy's keepalive.
+    fn assert_writes_cross(&self) {
+        let version = |ordinal: &str| {
+            let held = self.s.cluster.node(ordinal).live_topology(self.s.call_ref());
+            held.expect("both owners hold the call").vector()
+        };
+        let (primary, copy) =
+            (version(&self.s.placement.primary), version(&self.s.placement.backup));
+        assert!(primary.0 > copy.0 && primary.1 < copy.1, "{primary:?} crosses {copy:?}");
     }
 
     async fn alice_reads(&mut self) {
@@ -208,7 +264,9 @@ impl Exchange {
     }
 }
 
-async fn answered_beside_a_keepalive(name: &str, method: InDialogMethod, when: OptionsAnswered) {
+/// The caller's `method` in flight on an answered call, sent to the callee by
+/// the copy its backup took over.
+async fn taken_over(name: &str, method: InDialogMethod) -> Exchange {
     let mut recipe = routed_to_bob();
     recipe.tune = Arc::new(|c| c.keepalive_interval_sec = KEEPALIVE.as_secs() as i64);
     let (s, dialog) = Scene::answered(name, &recipe).await;
@@ -222,10 +280,13 @@ async fn answered_beside_a_keepalive(name: &str, method: InDialogMethod, when: O
     held.release();
     let at_bob = x.until(BEFORE_THE_KEEPALIVE / 2, |x| x.at_bob.is_some()).await;
     assert!(at_bob, "the backup sends the {method:?}");
-    let options = x.until(BEFORE_THE_KEEPALIVE * 2, |x| x.options_at_bob.is_some()).await;
-    assert!(options, "the backup's keepalive falls due beside the {method:?}");
+    x
+}
 
-    x.s.primary_back(Fault::RestartInPlace).await;
+/// The primary is back beside the copy's open keepalive: the callee answers
+/// the request and, `when`, the OPTIONS; the caller has her final and the call
+/// goes on to her BYE.
+async fn answered_once_back(mut x: Exchange, when: OptionsAnswered) {
     if when == OptionsAnswered::OnThePrimarysReturn {
         x.bob_answers_the_options().await;
     }
@@ -240,7 +301,8 @@ async fn answered_beside_a_keepalive(name: &str, method: InDialogMethod, when: O
     assert_eq!(
         x.final_status,
         Some(200),
-        "alice's final to her {method:?}, one retransmission after bob's"
+        "alice's final to her {:?}, one retransmission after bob's",
+        x.method
     );
     if x.is_invite() {
         let acked = x.until(ONE_RETRANSMISSION, |x| x.acked).await;
@@ -248,6 +310,15 @@ async fn answered_beside_a_keepalive(name: &str, method: InDialogMethod, when: O
     }
     x.s.goes_on().await;
     x.s.ends(x.dialog).await;
+}
+
+async fn answered_beside_a_keepalive(name: &str, method: InDialogMethod, when: OptionsAnswered) {
+    let mut x = taken_over(name, method).await;
+    let options = x.until(BEFORE_THE_KEEPALIVE * 2, |x| x.options_at_bob.is_some()).await;
+    assert!(options, "the backup's keepalive falls due beside the {method:?}");
+
+    x.s.primary_back(Fault::RestartInPlace).await;
+    answered_once_back(x, when).await;
 }
 
 macro_rules! cell {
@@ -264,3 +335,28 @@ cell!(an_info_answered_beside_an_open_keepalive, Info, WithTheRequest);
 cell!(an_update_answered_beside_an_open_keepalive, Update, WithTheRequest);
 cell!(a_reinvite_answered_beside_an_open_keepalive, Invite, WithTheRequest);
 cell!(an_info_answered_after_the_keepalive, Info, OnThePrimarysReturn);
+
+/// The keepalive falls due at the copy between the primary's read of it and
+/// the arrival of the primary's write of the call, which the copy's write
+/// crosses.
+#[tokio::test(start_paused = true)]
+async fn an_info_beside_a_keepalive_due_in_the_reclaim() {
+    let name = "an_info_beside_a_keepalive_due_in_the_reclaim";
+    let mut x = taken_over(name, InDialogMethod::Info).await;
+    x.the_copy_relays_a_message().await;
+    x.finely(x.to_the_keepalive() - AFTER_THE_RESTART, |_| false).await;
+    assert!(x.options_at_bob.is_none(), "the keepalive is still to come");
+
+    let primary = x.s.placement.primary.clone();
+    x.s.cluster.fh.flap_not_ready(&primary);
+    x.s.primary_restarts().await;
+    x.s.links_take(LINK);
+    x.finely(AFTER_THE_RESTART * 2, |x| x.options_at_bob.is_some()).await;
+    x.assert_writes_cross();
+
+    x.finely(BOB_ANSWERS_AFTER, |x| x.s.cluster.node(&primary).is_ready()).await;
+    x.s.cluster.proxy.set_health(&primary, WorkerHealth::Alive);
+    x.s.cluster.fh.flap_ready(&primary);
+    x.s.primary_serves_again().await;
+    answered_once_back(x, OptionsAnswered::WithTheRequest).await;
+}
