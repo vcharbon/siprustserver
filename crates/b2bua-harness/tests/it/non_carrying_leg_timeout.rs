@@ -25,6 +25,8 @@ const ORDINAL: &str = "w0";
 const MEDIA_ADDR: &str = "127.0.0.1:5090";
 /// Past Timer F and Timer B (64·T1 = 32 s) of the service's request.
 const PAST_THE_TIMEOUT: Duration = Duration::from_secs(33);
+/// Past the first-response deadline (5 s) of an INVITE dialling a leg.
+const PAST_THE_FIRST_RESPONSE: Duration = Duration::from_secs(6);
 /// Past the bound an INVITE client transaction that drew a provisional gives
 /// up at.
 const PAST_THE_INVITE_BOUND: Duration =
@@ -159,7 +161,8 @@ fn decision() -> Arc<ScriptedDecisionEngine> {
 /// How the media server leaves the service's request, or the INVITE dialling it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Silence {
-    /// No response at all: Timer F or Timer B ends the transaction.
+    /// No response at all: Timer F or Timer B ends the transaction, the
+    /// first-response deadline a dialling INVITE's.
     NoResponse,
     /// A 180, then no final: the INVITE bound ends the transaction.
     AfterRinging,
@@ -311,7 +314,7 @@ async fn the_media_leg_dial_times_out(
     message.expect(200).await;
     let mut unanswered = media.receive("INVITE").await;
     let deadline = match silence {
-        Silence::NoResponse => PAST_THE_TIMEOUT,
+        Silence::NoResponse => PAST_THE_FIRST_RESPONSE,
         Silence::AfterRinging => {
             unanswered.respond(180, "Ringing").await;
             PAST_THE_INVITE_BOUND

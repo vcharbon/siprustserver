@@ -7,7 +7,7 @@
 //! ```text
 //!   the authorization hangs     the transfer's overall timeout
 //!   C rings and never answers   the transfer's overall timeout
-//!   C sends nothing at all      Timer B of C's INVITE (64·T1)
+//!   C sends nothing at all      the first-response deadline of C's INVITE
 //! ```
 
 use std::time::Duration;
@@ -20,12 +20,10 @@ use sip_message::header::SubscriptionState;
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\n";
 
-/// The transfer's overall timeout, short of the subscription's expiry (60 s)
-/// and of Timer B.
+/// The transfer's overall timeout, short of the subscription's expiry (60 s).
 const OVERALL: Duration = Duration::from_secs(10);
-/// 64·T1, the Timer B of an INVITE that draws no response (RFC 3261
-/// §17.1.1.2).
-const TIMER_B: Duration = Duration::from_secs(32);
+/// When the stack gives up on an INVITE that draws no response at all.
+const FIRST_RESPONSE: Duration = Duration::from_secs(5);
 /// Past every hop of what a deadline sends, short of its first repeat at T1.
 const SETTLED: Duration = Duration::from_millis(100);
 
@@ -140,14 +138,14 @@ async fn a_target_ringing_past_the_overall_timeout_is_cancelled_and_the_transfer
     t.the_session_stands().await;
 }
 
-/// C sends nothing at all: its INVITE's Timer B fails the transfer, long
-/// before the overall timeout.
+/// C sends nothing at all: the first-response deadline of its INVITE fails the
+/// transfer, long before the overall timeout.
 #[tokio::test(start_paused = true)]
-async fn a_silent_target_fails_the_transfer_at_its_invites_timer_b() {
+async fn a_silent_target_fails_the_transfer_at_the_first_response_deadline() {
     let name = "refer-target-silent";
     let t = Referred::until_accepted(name, Duration::from_secs(120), "refer-allow-c").await;
     t.charlie.receive("INVITE").await;
-    t.h.advance(TIMER_B + SETTLED).await;
+    t.h.advance(FIRST_RESPONSE + SETTLED).await;
     t.charlie.drain().await;
     t.the_session_stands().await;
 }

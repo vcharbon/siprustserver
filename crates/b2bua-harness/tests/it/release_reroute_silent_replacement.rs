@@ -1,9 +1,8 @@
 //! A release reroute whose replacement callee C sends nothing at all. The
 //! caller A and the displaced callee B are in a call at its maximum duration,
-//! the reroute dials C and C's INVITE times out at Timer B (RFC 3261
-//! §17.1.1.2). The reroute fails as it does when C rings unanswered: A and B
-//! are BYEd, and the setup's failure consult, meant for a caller with no
-//! answer, is never made.
+//! the reroute dials C and C's INVITE meets its first-response deadline. The
+//! reroute fails as it does when C rings unanswered: A and B are BYEd, and the
+//! setup's failure consult, meant for a caller with no answer, is never made.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -22,8 +21,8 @@ const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.
 
 /// The maximum duration of the A-B call.
 const CAP: Duration = Duration::from_secs(60);
-/// 64·T1, the Timer B of an INVITE that draws no response.
-const TIMER_B: Duration = Duration::from_secs(32);
+/// When the stack gives up on an INVITE that draws no response at all.
+const FIRST_RESPONSE: Duration = Duration::from_secs(5);
 /// Past every hop of what a deadline sends, short of its first repeat at T1.
 const SETTLED: Duration = Duration::from_millis(100);
 
@@ -69,7 +68,7 @@ async fn a_silent_replacement_fails_the_reroute_with_no_setup_consult() {
 
     h.advance(CAP).await;
     carol.receive("INVITE").await;
-    h.advance(TIMER_B + SETTLED).await;
+    h.advance(FIRST_RESPONSE + SETTLED).await;
     carol.drain().await;
     assert_eq!(consults.load(Ordering::SeqCst), 0, "no setup consult on an answered call");
     alice.receive("BYE").await.respond(200, "OK").await;
