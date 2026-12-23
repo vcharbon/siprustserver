@@ -51,13 +51,22 @@ differ in what is alerted (§7).
 The message caps are the peer caps that bound a peer's rate. They keep their own
 handling (ADR-0020): the per-window cap answers an unanswered caller `503` and
 tears the call down on the wire, the lifetime cap sends its `message-cap`
-verdict. The lifetime cap holds with the reaper's sweep on or off. Two timer
+verdict. The lifetime cap holds with the reaper's sweep on or off.
+
+A window, the time between two keepalive fires, has two limits. The messages
+limit (`max_messages_per_call`) counts the SIP messages that reach the call,
+what a trace of it shows. The events limit (`max_events_per_call`) counts every
+turn with no exemption, a message, a rung, a limiter refresh or a consult's
+answer alike: it is a defect cap, which ends a loop of the stack's own the
+messages limit never sees. Both end the call the same way, behind the event that
+passed them, a call past both for its messages. The record carries both counts;
+each closed window is observed once, by the node that serves the call. Two timer
 rules close the window's escapes:
 
 - a `Keepalive` is armed exactly one keepalive interval out, whoever arms it and
   whatever it asks for, so the window resets at most once per interval;
-- `Rung`, `NotifyAnswerCap` and `HeldAnswer`, which neither cap counts, are
-  framework-only types: a rule's arm of one is dropped as a defect, as an
+- `Rung`, `NotifyAnswerCap` and `HeldAnswer`, which the lifetime cap does not
+  count, are framework-only types: a rule's arm of one is dropped as a defect, as an
   undeclared lifecycle action is.
 
 A rule's other delay is held to `MAX_DELAY_MS` (`i32::MAX` ms, about 24.8 days),
@@ -90,12 +99,12 @@ backup. An undiverged takeover copy reads the same lengths and trips the same
 way; a union merge after a divergence may exceed a cap neither copy reached, and
 the merged call is torn down anyway. A route that fails at once is one attempt
 like any other; no wait is added between attempts. A consult that grants no leg
-(a refused REFER, a release consult) is bounded by the message caps.
+(a refused REFER, a release consult) is bounded by the window's limits.
 
 The header text a message-ring entry keeps is cut, never refused, at a bound per
 value and per entry (`B2BUA_CDR_HEADER_VALUE_BYTES`, `B2BUA_CDR_HEADER_ENTRY_BYTES`).
 Its tags are kept whole. A request refused before the rules (one naming no dialog,
-a stray CANCEL, an ACK) counts toward the message cap and its record is held to the
+a stray CANCEL, an ACK) counts toward both limits of the window and its record is held to the
 record-size cap, a BYE's too, since it ends no dialog; past either the call ends
 behind the answer that request is owed (`router/refused_request.rs`).
 

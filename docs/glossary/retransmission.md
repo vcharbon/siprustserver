@@ -154,7 +154,7 @@ probe unanswered by its own Timer F or answered with a dialog-terminating
 final; transaction); the stack's own
 refusal (**admission**: a limiter, the destination
 allow-list, a spent hop budget, a malformed INVITE, an unreadable or unanswered
-decision); the per-call message cap; the **message budget** of a Call-ID the
+decision); a limit of the **call window**; the **message budget** of a Call-ID the
 call holds (ADR-0063 §4); the **supervisor** (a reaper strike, a
 forced terminal). The record names the leg whose message or timer caused it
 (**by leg**: the caller for its BYE or CANCEL, the callee for its BYE, final
@@ -173,6 +173,14 @@ _Avoid_: "reason" for the cause (the free-text `reason` is a label the rules
 pass, an RFC 3326 value at most; the cause is typed); "snapshot" for the cut
 (the ring is whole; the cut is a `seq`).
 
+**Call window** (ADR-0057 §2, `b2bua_core::rule_chain::message_cap::Window`):
+What one call took since its last keepalive fire: its **messages**, the SIP
+requests and responses that reached the call, and its **events**, every turn it
+ran, a message, a timer fire or an answer to the stack's own work. Each has its
+limit, past which the call ends (`MessageCap`, `EventCap`). A keepalive fire
+closes the window, and is the first event of the next.
+_Avoid_: "message" for a timer fire or a consult's answer (they are events).
+
 **Message budget** (ADR-0063 §3, `sip_txn::CallIdBudget`):
 The datagrams one Call-ID may carry on a node, counted by the transaction
 layer: every one it sends, and every one it receives that matches a
@@ -182,7 +190,7 @@ what arrives dropped before dispatch) and every call holding it ends with the
 `MessageBudget` cause. The count runs while a transaction of the Call-ID
 lives and for 64·T1 after its last message; past that the Call-ID counts from
 zero. Node-local and never replicated: an ownership move counts from zero.
-_Avoid_: "message cap" (the per-call caps the call layer counts); "rate limit"
+_Avoid_: "message cap" (the caps the call layer counts); "rate limit"
 (it counts one window of activity, however long, with no refill).
 
 **Home** (ADR-0079, `sip_txn::HomeId`):

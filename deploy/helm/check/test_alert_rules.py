@@ -231,6 +231,12 @@ SERVICE = [
          {"5m": set(), "6m": {"SiprustDialogRepeatsGivenUp/info"}, "12m": set()}),
     Case("a call floods", {f"b2bua_txn_message_budget_trips_total{{{W0}}}": "0x20 1x60"},
          {"5m": set(), "6m": {"SiprustMessageBudgetTripped/warning"}, "12m": set()}),
+    *[Case(f"two windows in a thousand take over half of the {kind} limit, the bound stored as {half}",
+           histogram(f"b2bua_call_window_{kind}", W0, {half: "0+998x40", "+Inf": "0+1000x40"}),
+           {"5m": {f"SiprustCallsNearAWindowLimit/warning/b2bua_call_window_{kind}"}})
+      for kind, bound in (("messages", "100"), ("events", "500")) for half in (bound, f"{bound}.0")],
+    Case("a few calls take over half of the messages limit",
+         histogram("b2bua_call_window_messages", W0, {"100": "0x20 96x40", "+Inf": "0x20 100x40"}), {"30m": set()}),
     Case("one limiter request in a thousand fails, then one in twenty",
          {f'b2bua_limiter_failures_total{{{W0},op="admit",cause="timeout"}}': "0+1x20 20+50x20",
           f'b2bua_limiter_requests_total{{{W0},op="admit"}}': "0+1000x40"},

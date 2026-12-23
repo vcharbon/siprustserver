@@ -498,7 +498,7 @@ body as the rules read it. The rung that ceases the ladder, a spent fire, a give
 keepalive OPTIONS turn, a request refused into the message ring, a re-ACK a
 rule emits beside a BYE or a CDR event, a re-ACK on a terminating call and
 every other turn is a write and bumps. A transaction-level retransmission
-never reaches the call model. A turn that trips the per-call message cap is
+never reaches the call model. A turn that passes a limit of the call's window is
 the teardown, never quiet.
 
 **What the vector answers.** Two questions only: equality on the reader's own
@@ -515,8 +515,8 @@ state, and the flush carrying that body is on the wire. **It does not mean** a
 message was received or sent, that a rung was walked, that the call is further
 along than a copy with a lower count on the other axis, or that the cap
 counter moved: a rung of this node's own ladder never counts toward
-`max_messages_per_call`; a repeated inbound 2xx does, and its count rides in
-the next write.
+`max_messages_per_call`; a repeated inbound 2xx does. Both count toward
+`max_events_per_call`, and a quiet turn's counts ride in the next write.
 
 **A fold is not an increment.** A node that folds the other owner's body — the
 reverse reconcile, or a refused flush folded in either direction — moves
@@ -543,9 +543,9 @@ rung entry fired at once, then the schedule from that rung, bounded by the
 give-up deadline the replicated timer ledger carries. The caller sees a few
 tag-identical duplicates, within the retransmission schedule, sooner than the
 schedule would have paced them; the give-up fires at the deadline the ledger
-carried, not later. The message count a quiet re-ACK advanced is not
-replicated by that turn; it rides the next write, so a node restoring the
-call reads the last written count, not zero — a runaway callee's repeats
+carried, not later. The counts a quiet turn advanced are not
+replicated by that turn; they ride the next write, so a node restoring the
+call reads the last written counts, not zero — a runaway callee's repeats
 since that write are counted again from it, bounded by the keepalive reset.
 An alive
 primary that folds a dominating reverse flush restarts its ladder from the

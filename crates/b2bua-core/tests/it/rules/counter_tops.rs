@@ -27,10 +27,13 @@ fn a_relay_on_a_dialog_cseq_at_its_top_does_not_overflow() {
     assert_eq!(bob_dialog(session.call()).our_cseq, i64::MAX, "the dialog stays at its top");
 }
 
+/// One of a record's counts of its call's window.
+type CountOf = fn(&mut call::Call) -> &mut Option<i64>;
+
 #[test]
 fn a_count_of_the_window_at_its_top_stays_there_and_ends_the_call() {
     let driver = Driver::new();
-    let count: [(fn(&mut call::Call) -> &mut Option<i64>, _); 2] = [
+    let count: [(CountOf, _); 2] = [
         (|c| &mut c.message_count, TerminationCause::MessageCap),
         (|c| &mut c.event_count, TerminationCause::EventCap),
     ];

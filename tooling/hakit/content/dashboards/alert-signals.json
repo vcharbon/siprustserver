@@ -1763,7 +1763,7 @@
       "id": 37,
       "type": "timeseries",
       "title": "Calls that repeat or flood",
-      "description": "Alerts: SiprustDialogRepeatsGivenUp, SiprustMessageBudgetTripped, SiprustCallOverflowRefused.",
+      "description": "Alerts: SiprustDialogRepeatsGivenUp, SiprustMessageBudgetTripped, SiprustCallsNearAWindowLimit, SiprustCallOverflowRefused.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -1789,6 +1789,16 @@
           "expr": "sum by (pod) (increase(b2bua_dispatch_overflow_refused_total[$__rate_interval]))",
           "refId": "C",
           "legendFormat": "too much waiting work {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_call_window_messages_count[$__rate_interval])) - sum by (pod) (increase(b2bua_call_window_messages_bucket{le=~\"100([.]0)?\"}[$__rate_interval]))",
+          "refId": "D",
+          "legendFormat": "intervals over 100 messages {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(b2bua_call_window_events_count[$__rate_interval])) - sum by (pod) (increase(b2bua_call_window_events_bucket{le=~\"500([.]0)?\"}[$__rate_interval]))",
+          "refId": "E",
+          "legendFormat": "intervals over 500 events {{pod}}"
         }
       ],
       "fieldConfig": {

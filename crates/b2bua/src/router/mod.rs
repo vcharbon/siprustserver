@@ -95,6 +95,7 @@ mod record_cap;
 #[cfg(test)]
 mod record_cap_tests;
 mod refer_result;
+mod refresh;
 mod refused_request;
 mod release;
 mod reply_to;

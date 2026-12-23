@@ -255,12 +255,16 @@ These bounds stop a call that grows without end, by a fault of a peer or a defec
 | Bound | Default | When passed |
 |---|---|---|
 | Messages of one call between two keepalives | 200 | The call is ended. The BYE carries `Reason: SIP;cause=503;text="message-cap-exceeded"`. |
+| Events of one call between two keepalives: its messages, its timers, the answers to the requests of the worker | 1 000 | The same, with `text="event-cap-exceeded"`. |
 | Legs of one call | 1 200, plus 600 for each hour | The turn is cancelled and the call is ended. |
 | Timers of one call, open requests of one call | 400 each | The same. |
 | Dialogs of one leg | 100 | The same. |
 | Actions of one turn | 100 000 | The same. |
 | Size of the record of one call, encoded | 16 MiB | The same. The record is measured when the worker writes it, so the turn's record is not written and not sent to the backup. A BYE is never refused, so a BYE can leave a record above the bound. A worker with a lower bound can take over a record above its bound. In both cases the next write of the call ends it. |
 | Events queued for one call | 64 | See [What is never refused](#what-is-never-refused). |
+
+`SiprustCallsNearAWindowLimit` fires when more than one interval in a thousand takes over half of
+one of the first two bounds (100 messages, 500 events), before a call is ended for it.
 
 You can raise a bound. You cannot remove one. A worker refuses to start with a bound at zero, or
 with a record size above 32 MiB, half of the 64 MiB replication frame.

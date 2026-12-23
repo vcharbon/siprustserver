@@ -36,9 +36,10 @@ Definitions: [retransmission.md](docs/glossary/retransmission.md).
 - **Method table**: what differs by method for a request record when its dialog ends or its relay meets an ended leg.
 - **PRACK disposition**: what a received PRACK draws from the face its provisional was shown.
 - **Dialog owed answer**: the RFC 3264 answer this side still owes a dialog's responder.
-- **Message ring**: a leg's capped, replicated history of the distinct SIP messages it received or sent.
-- **Decision log**: every decision the decision layer returned and this stack applied, one mark each.
-- **Termination record**: who ended the call and why, written once by the first termination.
+- **Message ring**: a leg's capped, replicated history of its distinct SIP messages.
+- **Decision log**: every decision returned and applied, one mark each.
+- **Termination record**: who ended the call and why, written once.
+- **Call window**: what a call takes between two keepalives. ADR-0057.
 - **Message budget**: a Call-ID's datagram cap, then a mute. ADR-0063.
 - **Home**: one local address a transaction layer serves. ADR-0079.
 - **Leg's home**: the home a call's leg lives on and every send of the leg leaves from. ADR-0080.

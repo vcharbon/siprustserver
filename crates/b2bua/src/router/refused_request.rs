@@ -77,9 +77,7 @@ pub(super) async fn land(
         _ => ctx.state.update_quiet(call),
     }
     answer_after_the_write(ctx, call_ref, event, answer).await;
-    if let Some(cap) = passed {
-        super::runaway::end(ctx, call_ref, cap, now_ms, turn).await;
-    }
+    super::runaway::end_past(ctx, call_ref, passed, now_ms, turn).await;
 }
 
 /// The request `event` carries.

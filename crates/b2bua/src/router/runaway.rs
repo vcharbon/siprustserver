@@ -13,14 +13,16 @@ use super::RouterCtx;
 use crate::turn_scope::TurnScope;
 
 /// Tear the resident call `call_ref`, unless it is ending already, down past
-/// `cap`. The caller holds the per-call lock.
-pub(super) async fn end(
+/// the limit its landed turn `passed`, if any. The caller holds the per-call
+/// lock.
+pub(super) async fn end_past(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
-    cap: WindowCap,
+    passed: Option<WindowCap>,
     now_ms: i64,
     turn: &mut TurnScope,
 ) {
+    let Some(cap) = passed else { return };
     let resident = ctx.state.peek(call_ref);
     let Some(call) = resident.filter(|c| c.state == CallModelState::Active) else { return };
     let config = ctx.ending_config_of(&call);

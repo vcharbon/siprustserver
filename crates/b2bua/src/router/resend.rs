@@ -79,10 +79,8 @@ pub(super) async fn resend_turn(
     let now_ms = ctx.clock.now_ms();
     let turn = &"the re-send of the requests the call awaits";
     commit_turn(ctx, call_ref, result, now_ms, turn, None, None).await;
-    if let Some(cap) = passed {
-        let mut turn = TurnScope::of(ctx.id_gen.turn()).with_faults(ctx.wire_faults.snapshot());
-        super::runaway::end(ctx, call_ref, cap, now_ms, &mut turn).await;
-    }
+    let mut turn = TurnScope::of(ctx.id_gen.turn()).with_faults(ctx.wire_faults.snapshot());
+    super::runaway::end_past(ctx, call_ref, passed, now_ms, &mut turn).await;
 }
 
 #[cfg(test)]

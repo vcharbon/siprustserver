@@ -36,11 +36,10 @@ use super::RouterCtx;
 use crate::caps::Tripped;
 use crate::effects::HandlerResult;
 use crate::limiter::refresh_batch::RefreshAnswered;
-use crate::rule_chain::{enforced, fired, rule_chain_turn, TurnInput};
+use crate::rule_chain::{fired, rule_chain_turn, TurnInput};
 use crate::setup_budget::SetupBudget;
 use crate::store::CallGuard;
 use crate::turn_scope::TurnScope;
-use b2bua_core::rule_chain::message_cap::count;
 use b2bua_sdk::event::CallEvent;
 
 /// The per-call handler body: check the call out, run the handler, commit.
@@ -106,22 +105,14 @@ pub(super) async fn process(
         // A refresh answer applies to the resident call and never
         // materialises one: an ended call (or one that left this worker)
         // takes no answer, and the dispatch's per-call ephemera go.
-        let Some(mut call) = ctx.state.peek(&call_ref) else {
+        let Some(call) = ctx.state.peek(&call_ref) else {
             ctx.metrics.limiter().count_refresh_discarded(crate::metrics::RefreshDiscard::CallGone);
             return release_no_call(ctx, &call_ref, _guard).await;
         };
-        passed = count(&ctx.config, &mut call, event, &mut turn.notes);
-        let before = call.clone();
-        let Some(res) =
-            crate::limiter::refresh_turn::apply_answer(&ctx.metrics, call, &answer, now_ms)
-        else {
-            ctx.state.update_quiet(before);
-            if let Some(cap) = passed {
-                super::runaway::end(ctx, &call_ref, cap, now_ms, &mut turn).await;
-            }
-            return false;
-        };
-        Handled::Ran(Ok(enforced(&ctx.framework(), &before, res, now_ms, &mut turn.notes)))
+        let applied = super::refresh::answered(ctx, call, event, &answer, now_ms, &mut turn);
+        let Some((result, past)) = applied.await else { return false };
+        passed = past;
+        Handled::Ran(Ok(result))
     } else {
         if of_another_incarnation(ctx, event, &res, |stamp| {
             ctx.state.is_incarnation(&call_ref, stamp) == Some(false)
@@ -233,13 +224,9 @@ pub(super) async fn process(
                 Handled::Missing(Box::new(call))
             }
             _ if fired(event, &TimerType::LimiterRefresh) => {
-                let mut call = call;
-                passed = count(&ctx.config, &mut call, event, &mut turn.notes);
-                let before = call.clone();
-                let limiter = &ctx.limiter;
-                let res =
-                    crate::limiter::refresh_turn::on_refresh_due(limiter, call, &call_ref, now_ms);
-                Handled::Ran(Ok(enforced(&ctx.framework(), &before, res, now_ms, &mut turn.notes)))
+                let (result, past) = super::refresh::due(ctx, call, event, now_ms, &mut turn);
+                passed = past;
+                Handled::Ran(Ok(result))
             }
             config => {
                 let config = config.unwrap_or(TurnConfig::Node(&ctx.config));
@@ -302,9 +289,7 @@ pub(super) async fn process(
     let label = super::turn_label::EventSummary { call_ref: &call_ref, event };
     let taken =
         commit_turn(ctx, &call_ref, result, now_ms, &label, Some(event), Some(&mut turn)).await;
-    if let Some(cap) = passed {
-        super::runaway::end(ctx, &call_ref, cap, now_ms, &mut turn).await;
-    }
+    super::runaway::end_past(ctx, &call_ref, passed, now_ms, &mut turn).await;
     taken
 }
 

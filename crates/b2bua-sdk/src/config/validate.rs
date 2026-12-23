@@ -13,6 +13,7 @@ impl B2buaConfig {
     pub fn validate(&self) -> Result<(), String> {
         let mut out = Vec::new();
         self.check(&mut out);
+        self.check_message_limits(&mut out);
         self.check_capture_limits(&mut out);
         if out.is_empty() {
             Ok(())
@@ -85,6 +86,33 @@ impl B2buaConfig {
         }
     }
 
+    fn check_message_limits(&self, out: &mut Vec<String>) {
+        if self.max_events_per_call == 0 || self.max_events_per_call < self.max_messages_per_call {
+            out.push(format!(
+                "B2BUA_MAX_EVENTS_PER_CALL={} is 0 or < B2BUA_MAX_MESSAGES_PER_CALL ({}): every \
+                 message is an event, so the messages limit would never be reached, and the \
+                 bound has no off",
+                self.max_events_per_call, self.max_messages_per_call
+            ));
+        }
+        if self.max_messages_per_call_lifetime == 0 {
+            out.push(
+                "B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME=0: the per-call work bound has no off; \
+                 set it far above any healthy call"
+                    .to_string(),
+            );
+        }
+        let budget_floor = self.max_messages_per_call_lifetime.saturating_mul(100);
+        if self.max_messages_per_call_id == 0 || self.max_messages_per_call_id < budget_floor {
+            out.push(format!(
+                "B2BUA_CAP_MESSAGES_PER_CALL_ID={} < 100 x B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME \
+                 ({budget_floor}): a compliant call must reach its lifetime cap before its \
+                 Call-ID's message budget (ADR-0063 §3), and the budget has no off",
+                self.max_messages_per_call_id
+            ));
+        }
+    }
+
     fn check(&self, out: &mut Vec<String>) {
         if let Some((host, port)) = self.front.outbound_proxy() {
             if host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_err() {
@@ -145,30 +173,6 @@ impl B2buaConfig {
                 "LIMITER_RELEASE_QUEUE_CAP=0: the release queue needs room for one release"
                     .to_string(),
             );
-        }
-        if self.max_events_per_call == 0 || self.max_events_per_call < self.max_messages_per_call {
-            out.push(format!(
-                "B2BUA_MAX_EVENTS_PER_CALL={} is 0 or < B2BUA_MAX_MESSAGES_PER_CALL ({}): every \
-                 message is an event, so the messages limit would never be reached, and the \
-                 bound has no off",
-                self.max_events_per_call, self.max_messages_per_call
-            ));
-        }
-        if self.max_messages_per_call_lifetime == 0 {
-            out.push(
-                "B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME=0: the per-call work bound has no off; \
-                 set it far above any healthy call"
-                    .to_string(),
-            );
-        }
-        let budget_floor = self.max_messages_per_call_lifetime.saturating_mul(100);
-        if self.max_messages_per_call_id == 0 || self.max_messages_per_call_id < budget_floor {
-            out.push(format!(
-                "B2BUA_CAP_MESSAGES_PER_CALL_ID={} < 100 x B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME \
-                 ({budget_floor}): a compliant call must reach its lifetime cap before its \
-                 Call-ID's message budget (ADR-0063 §3), and the budget has no off",
-                self.max_messages_per_call_id
-            ));
         }
         // The floor also keeps the interval above the probe's own Timer F
         // (32 s), so a probe's deadline passes before the next probe leaves.
