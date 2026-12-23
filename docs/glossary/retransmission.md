@@ -174,9 +174,10 @@ pass, an RFC 3326 value at most; the cause is typed); "snapshot" for the cut
 (the ring is whole; the cut is a `seq`).
 
 **Call window** (ADR-0057 §2, `b2bua_core::rule_chain::message_cap::Window`):
-What one call took since its last keepalive fire: its **messages**, the SIP
-requests and responses that reached the call, and its **events**, every turn it
-ran, a message, a timer fire or an answer to the stack's own work. Each has its
+What one call took since its last keepalive fire, or since its INVITE before the
+first: its **messages**, the SIP requests and responses the transaction layer
+handed it, and its **events**, those messages, its timers' fires and the answers
+to the stack's own work. Each has its
 limit, past which the call ends (`MessageCap`, `EventCap`). A keepalive fire
 closes the window, and is the first event of the next.
 _Avoid_: "message" for a timer fire or a consult's answer (they are events).

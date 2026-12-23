@@ -142,7 +142,8 @@ pub enum TimerType {
 
 impl TimerType {
     /// Whether only the framework arms this type: a rule's arm of one is
-    /// dropped (ADR-0057 §1), since neither message cap counts its fire.
+    /// dropped (ADR-0057 §1). No rule reads its fire, an event of the call's
+    /// window as any other.
     pub fn is_framework_only(&self) -> bool {
         matches!(
             self,

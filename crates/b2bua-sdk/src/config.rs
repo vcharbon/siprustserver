@@ -80,16 +80,17 @@ pub struct B2buaConfig {
     /// [`new_call_queue_headroom`](Self::new_call_queue_headroom).
     pub new_call_queue_headroom_percent: u8,
     /// The SIP messages a call may take in one window, the time between two
-    /// keepalive fires: past them it ends. Every request, ACK and CANCEL
-    /// included, and every response that reaches the call counts; a message
-    /// the node sends, or one the transaction layer absorbs, does not. A rate:
-    /// a call of any length stays under it, a peer that never stops does not.
+    /// keepalive fires, the first from its INVITE: past them it ends. Each
+    /// request, ACK and CANCEL included, and each response the transaction
+    /// layer hands the call counts, one dropped unread too; what the node sends
+    /// or the layer absorbs (a 100, a retransmission) does not (ADR-0057 §1).
     pub max_messages_per_call: u64,
-    /// The events a call may handle in one window, whatever they are: its
-    /// messages, its timers' fires, its timeouts and the answers to the work
-    /// the node did for it. What ends a loop of the node's own. Never under
+    /// The events a call may handle in one window: its messages, its timers'
+    /// fires, its timeouts and the answers to the work the node did for it.
+    /// What ends a loop of the node's own. Never under
     /// [`max_messages_per_call`](Self::max_messages_per_call), whose limit it
-    /// would hide.
+    /// would hide, nor under twice the limiter refreshes of one keepalive
+    /// interval.
     pub max_events_per_call: u64,
     /// The work bound on a call over its whole life, in every state: past
     /// this many events offered for it — counted at dispatch, before any

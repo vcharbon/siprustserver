@@ -1,12 +1,15 @@
 //! The two limits on what a call takes in its window, the time between two
-//! keepalive fires, and the teardown of the call that passes one.
-//! `max_messages_per_call` bounds the SIP messages, what a trace of the call
-//! shows it received; `max_events_per_call` bounds every event, a message, a
-//! timer fire and an answer to the stack's own work alike, so a loop of the
-//! stack's own ends too. The event that passes a limit is served, then the
-//! call ends through the standard executor. An event the shell serves outside
-//! the rules counts as any other ([`count`], [`count_own`]), and the call it
-//! takes past a limit ends on a turn of its own ([`runaway_turn`]), behind it.
+//! keepalive fires, the first from its INVITE, and the teardown of the call
+//! that passes one. `max_messages_per_call` bounds the SIP messages the
+//! transaction layer hands the call: a packet trace also shows what the stack
+//! sent and what the layer absorbed (a 100, a retransmission, most ACKs to a
+//! refusal). `max_events_per_call` bounds every event, a message, a timer fire
+//! and an answer to the stack's own work alike, so a loop of the stack's own
+//! ends too. The event that passes a limit is served, then the call ends
+//! through the standard executor. An event the shell serves outside the rules,
+//! a response it drops unread among them, counts as any other ([`count`],
+//! [`count_own`]), and the call it takes past a limit ends on a turn of its own
+//! ([`runaway_turn`]), behind it. What neither limit counts: ADR-0057 §1.
 
 use b2bua_sdk::event::CallEvent;
 use b2bua_sdk::failure_image::no_failure_image;

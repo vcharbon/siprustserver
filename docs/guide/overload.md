@@ -264,7 +264,9 @@ These bounds stop a call that grows without end, by a fault of a peer or a defec
 | Events queued for one call | 64 | See [What is never refused](#what-is-never-refused). |
 
 `SiprustCallsNearAWindowLimit` fires when more than one interval in a thousand takes over half of
-one of the first two bounds (100 messages, 500 events), before a call is ended for it.
+one of the first two bounds (100 messages, 500 events), and at least five intervals did in 15
+minutes, before a call is ended for it. The first interval of a call starts at its INVITE and ends
+at its first keepalive.
 
 You can raise a bound. You cannot remove one. A worker refuses to start with a bound at zero, or
 with a record size above 32 MiB, half of the 64 MiB replication frame.

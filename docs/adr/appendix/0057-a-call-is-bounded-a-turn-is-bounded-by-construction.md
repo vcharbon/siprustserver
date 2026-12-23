@@ -53,21 +53,57 @@ handling (ADR-0020): the per-window cap answers an unanswered caller `503` and
 tears the call down on the wire, the lifetime cap sends its `message-cap`
 verdict. The lifetime cap holds with the reaper's sweep on or off.
 
-A window, the time between two keepalive fires, has two limits. The messages
-limit (`max_messages_per_call`) counts the SIP messages that reach the call,
-what a trace of it shows. The events limit (`max_events_per_call`) counts every
-turn with no exemption, a message, a rung, a limiter refresh or a consult's
-answer alike: it is a defect cap, which ends a loop of the stack's own the
-messages limit never sees. Both end the call the same way, behind the event that
-passed them, a call past both for its messages. The record carries both counts;
-each closed window is observed once, by the node that serves the call. Two timer
-rules close the window's escapes:
+A window is the time between two keepalive fires. A call's first runs from its
+INVITE to its first keepalive fire, one interval past the answer; its last ends
+with the call. A window has two limits:
+
+- The messages limit (`max_messages_per_call`) counts each SIP message the
+  transaction layer hands the call: every request, ACK and CANCEL included, and
+  every response, one the router answers or drops before the rules too (a stray,
+  a 2xx to an ended round, a 1xx past a rejection). A reader of a packet trace
+  leaves out what the stack sends, and what the layer absorbs: a 100, a
+  retransmission it answers itself, the ACK to a refusal, save that of a
+  re-INVITE the call waits on.
+- The events limit (`max_events_per_call`) counts each of those messages and
+  every other turn of the call: a timer's fire, a rung and a limiter refresh
+  among them, a timeout, the answer to the stack's own work. It is a defect cap,
+  which ends a loop of the stack's own the messages limit never sees.
+
+Both end the call the same way, behind the event that passed them, a call past
+both for its messages. The record carries both counts; each closed window is
+observed once, by the node that serves the call. After a takeover while the first
+node lives, a window may be observed twice, or its count carried into the next.
+
+The refresh of a counted call's limiter lease is an event, so the startup check
+refuses a `B2BUA_KEEPALIVE_SEC` whose refreshes, one each
+`LIMITER_REFRESH_SECONDS`, take over half of the events limit. A shorter period
+learnt from a short lease at run time is not refused.
+
+What reaches the call's queue and neither limit counts is bounded by what raises
+it:
+
+- a flush, a refused flush or a stand-down notice: one for each write of the
+  call's other owner, a counted turn there; a catch-up write, one for each time
+  this node catches up with its backup;
+- a deferred park or arming: one for each reclaim of the call;
+- a self-release: one for each time the transactions of a takeover copy clear; a
+  drop on the backup's delete, which ends the copy;
+- a fire the timer ledger no longer holds: one for each arm; a reaper's verdict
+  that no longer applies: one for each sweep;
+- a message a seeded transaction takes when the call re-offers it: the layer
+  absorbs it, or hands it to the call again, counted then;
+- a request refused `500` while the store fails (ADR-0023), which leaves the call
+  as it is: the lifetime cap counts it at dispatch.
+
+A message or notice of another incarnation of the call is not the call's.
+
+Two timer rules close the window's escapes:
 
 - a `Keepalive` is armed exactly one keepalive interval out, whoever arms it and
   whatever it asks for, so the window resets at most once per interval;
-- `Rung`, `NotifyAnswerCap` and `HeldAnswer`, which the lifetime cap does not
-  count, are framework-only types: a rule's arm of one is dropped as a defect, as an
-  undeclared lifecycle action is.
+- `Rung`, `NotifyAnswerCap`, `HeldAnswer` and `ReinviteRetry` are framework-only
+  types: a rule's arm of one is dropped as a defect, as an undeclared lifecycle
+  action is. The events limit counts their fires; the lifetime cap counts none.
 
 A rule's other delay is held to `MAX_DELAY_MS` (`i32::MAX` ms, about 24.8 days),
 a longer one armed at it and noted as a defect; a route's maximum call duration,
