@@ -43,7 +43,7 @@ use crate::inflight_resend::last_request_sent;
 
 /// What keeps the primary's request from the callee.
 #[derive(Clone, Copy, PartialEq)]
-enum Fault {
+pub(crate) enum Fault {
     /// The process dies and its container restarts at the same address.
     RestartInPlace,
     /// The primary is cut off both planes, and the cut heals.
@@ -79,12 +79,18 @@ enum Final {
     Cancelled,
 }
 
-struct Scene {
-    cluster: Cluster,
-    alice: Agent,
-    bob: Agent,
-    placement: Placement,
+/// The cluster, its two parties and the one call they hold.
+pub(crate) struct Scene {
+    pub(crate) cluster: Cluster,
+    pub(crate) alice: Agent,
+    pub(crate) bob: Agent,
+    pub(crate) placement: Placement,
     call_ref: String,
+}
+
+/// Every call routed to the callee.
+pub(crate) fn routed_to_bob() -> ClusterRecipe {
+    ClusterRecipe::routing_to(BOB.parse().unwrap())
 }
 
 /// The caller's open request: only a re-INVITE can be CANCELled.
@@ -103,10 +109,10 @@ impl Round {
 }
 
 impl Scene {
-    /// The cluster and its parties, the next call placed on `b1`.
-    async fn start(name: &str) -> Scene {
-        let recipe = ClusterRecipe::routing_to(BOB.parse().unwrap());
-        let cluster = Cluster::start(name, &recipe).await;
+    /// The cluster `recipe` builds and its parties, the next call placed on
+    /// `b1`.
+    async fn start(name: &str, recipe: &ClusterRecipe) -> Scene {
+        let cluster = Cluster::start(name, recipe).await;
         let alice = cluster.fh.agent("alice", ALICE).await;
         let bob = cluster.fh.agent("bob", BOB).await;
         let placement = cluster.place_next_call(&alice, "b1");
@@ -120,8 +126,8 @@ impl Scene {
     }
 
     /// An answered call placed on `b1`.
-    async fn answered(name: &str) -> (Scene, Dialog) {
-        let mut s = Self::start(name).await;
+    pub(crate) async fn answered(name: &str, recipe: &ClusterRecipe) -> (Scene, Dialog) {
+        let mut s = Self::start(name, recipe).await;
         let to = s.cluster.proxy.addr();
         let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(to).send().await;
         s.bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER).await;
@@ -133,7 +139,7 @@ impl Scene {
     }
 
     /// The backup's write of the next turn, held where it is applied.
-    fn next_relay(&self) -> impl Future<Output = HeldTurn> {
+    pub(crate) fn next_relay(&self) -> impl Future<Output = HeldTurn> {
         let points = self.cluster.fh.turn_points();
         let turn = points.turns(&self.call_ref).len() + 1;
         let reached = points.arm(TurnAt { turn, point: TurnPoint::Applied });
@@ -148,7 +154,7 @@ impl Scene {
     }
 
     /// The caller's last `method`, unanswered at the cut, goes again.
-    async fn caller_repeats(&self, method: InDialogMethod) {
+    pub(crate) async fn caller_repeats(&self, method: InDialogMethod) {
         let sent = Method::from(method.as_str());
         let (copy, to) = last_request_sent(&self.cluster.fh, self.alice.addr(), &sent);
         self.alice.try_send_datagram(&copy, to).await.expect("the caller's request goes again");
@@ -171,7 +177,7 @@ impl Scene {
     }
 
     /// The primary is back in the proxy's view, ready, the call its own.
-    async fn primary_back(&mut self, from: Fault) {
+    pub(crate) async fn primary_back(&mut self, from: Fault) {
         let (primary, backup) = (self.placement.primary.clone(), self.placement.backup.clone());
         match from {
             Fault::RestartInPlace => {
@@ -198,7 +204,7 @@ impl Scene {
     }
 
     /// Past Timer F the cluster ended nothing: no BYE, no CANCEL.
-    async fn goes_on(&self) {
+    pub(crate) async fn goes_on(&self) {
         let step = Duration::from_millis(100);
         for _ in 0..PAST_TIMER_F.as_millis() / step.as_millis() {
             self.cluster.fh.advance(step).await;
@@ -216,7 +222,7 @@ impl Scene {
     }
 
     /// The call ends on the caller's BYE, each INVITE of hers answered once.
-    async fn ends(self, mut dialog: Dialog) {
+    pub(crate) async fn ends(self, mut dialog: Dialog) {
         let mut bye = dialog.bye().await;
         self.bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
         bye.expect_tolerating(200, &["OPTIONS"]).await;
@@ -273,7 +279,7 @@ async fn settled_by_the_copy(
     when: Answered,
     end: Final,
 ) {
-    let (mut s, mut dialog) = Scene::answered(name).await;
+    let (mut s, mut dialog) = Scene::answered(name, &routed_to_bob()).await;
     let reached = s.next_relay();
     let mut round = match method {
         InDialogMethod::Invite => Round::Reinvite(dialog.reinvite(Some(OFFER)).await),
@@ -330,7 +336,7 @@ cell!(a_reinvite_cancelled_during_the_cut, Invite, CutOff, AtTheCopy, Cancelled)
 /// on past Timer F, and its callee answers.
 #[tokio::test(start_paused = true)]
 async fn a_prack_answered_during_the_cut() {
-    let mut s = Scene::start("a_prack_answered_during_the_cut").await;
+    let mut s = Scene::start("a_prack_answered_during_the_cut", &routed_to_bob()).await;
     let through = s.cluster.proxy.addr();
     let invite = s.alice.invite(&s.bob).with_header("Supported", "100rel");
     let mut call = invite.through(through).send().await;
