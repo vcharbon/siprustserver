@@ -366,10 +366,10 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
     tier_reads = kept_tiers(run_dir)
     findings = len(judged.in_dialog) + len(judged.unattributed) + len(limiters)
     # A second CDR says nothing of what the call's parties met.
-    cdr_touched = [i for i in cdr_impacts if i.reason != DUPLICATE]
+    touching = [i for i in cdr_impacts if i.reason != DUPLICATE]
     hurt = hurts(
         impacts,
-        cdr_touched + class_impacts,
+        touching + class_impacts,
         excused_in_window(windows, budgets, profile.cdr_in_flight_s * 1000, primary_struck(owners_of)),
     )
     for w in windows:
@@ -384,7 +384,7 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
         row = None if tier is None else tier_row(tier)
         if row is not None:
             rows.append(row)
-        owned = owner_check(w, windows, [*impacts, *cdr_touched], owners_of.get(w.event))
+        owned = owner_check(w, windows, [*impacts, *touching], owners_of.get(w.event))
         if owned is not None:
             rows += owned[1]
         healed = w.last("healed")
