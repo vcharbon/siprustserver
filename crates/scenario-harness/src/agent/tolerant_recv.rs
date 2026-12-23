@@ -1,6 +1,6 @@
 //! Method-filtered receive policies on [`Agent`]: *tolerate* (answer 200 OK,
-//! or 481 to a NOTIFY naming no subscription the UA holds, and keep
-//! waiting), *absorb* (drop silently and keep waiting), the ACK of
+//! 481 to a NOTIFY naming no subscription the UA holds, nothing to an ACK,
+//! and keep waiting), *absorb* (drop silently and keep waiting), the ACK of
 //! one CSeq past the ACKs of others, and the two
 //! bounded drain windows — the strict transfer-lane
 //! [`drain_expecting`](Agent::drain_expecting) and the failed-call
@@ -11,7 +11,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use sip_message::generators::{generate_response, GenerateResponseOpts};
-use sip_message::{SipMessage, SipRequest};
+use sip_message::{Method, SipMessage, SipRequest};
 
 use super::addressing::top_via_addr;
 use super::server_txn::ServerTxn;
@@ -154,7 +154,8 @@ impl Agent {
     }
 
     /// Non-blocking variant of [`receive_tolerating`](Agent::receive_tolerating):
-    /// drain (and 200-OK) any *currently queued* `tolerate` requests, and return
+    /// drain any *currently queued* `tolerate` requests, a 200 to each but an
+    /// ACK, which draws no response (RFC 3261 §17), and return
     /// `Some(txn)` for the first queued `method` request — or `None` if the queue
     /// is empty (no datagram pending) *without* waiting. Lets a caller poll-advance
     /// the paused clock toward an unknown timer deadline in sub-reap steps: advance
@@ -191,6 +192,9 @@ impl Agent {
                 continue; // txn-owned §17.1.1.3 hop ACK
             }
             if tolerate.iter().any(|t| txn.request.method() == *t) {
+                if txn.request.method() == Method::Ack {
+                    continue;
+                }
                 let (code, reason) = self.dialog_refusal(&txn.request).unwrap_or((200, "OK"));
                 txn.respond(code, reason).send().await;
                 continue;
@@ -281,8 +285,9 @@ impl Agent {
         }
     }
 
-    /// Like [`receive`](Agent::receive), but first drains (and 200-OKs) any
-    /// requests whose method is in `tolerate`. Under a paused clock an advance
+    /// Like [`receive`](Agent::receive), but first drains any requests whose
+    /// method is in `tolerate`, a 200 to each but an ACK, which draws no
+    /// response (RFC 3261 §17). Under a paused clock an advance
     /// that crosses a timer deadline emits a request whose 2xx round-trip races
     /// the txn-layer retransmit, so several identical copies queue before the
     /// awaited message (CLAUDE.md: tolerate retransmits, don't relax the
@@ -316,8 +321,9 @@ impl Agent {
                         continue; // txn-owned §17.1.1.3 hop ACK
                     }
                     if tolerate.iter().any(|t| r.method() == *t) {
-                        // Drain + answer the duplicate so the txn layer stops
-                        // retransmitting it, then keep waiting for `method`.
+                        if r.method() == Method::Ack {
+                            continue;
+                        }
                         let (code, reason) = self.dialog_refusal(&r).unwrap_or((200, "OK"));
                         let mut txn = ServerTxn::from_request(self.clone(), r);
                         txn.respond(code, reason).send().await;
