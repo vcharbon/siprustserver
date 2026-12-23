@@ -55,8 +55,9 @@ Automatic (you cannot opt out, only waive per-rule):
   [CLAUDE.md](../../CLAUDE.md), which forbid waiving a finding the SUT caused
   unless it is an accepted deviation.
   `failover-harness` also explains `response-destination` on a response the
-  proxy sends to an owner of its call past the Via (ADR-0055 §8), and nowhere
-  else. It adds one narrower scope for the **window table** of
+  proxy sends to an owner of its call past the Via (ADR-0055 §8) in two cases:
+  the proxy did not hold the owner the Via names when it sent the response, or
+  the response is a dialling INVITE's, bound for the primary. It adds one narrower scope for the **window table** of
   [ADR-0055](../adr/0055-services-are-ha-blind.md) §11, the only SUT-side
   deviations an incident may cause: a test strikes the incident it causes
   (`FailoverHarness::strike(incident)`), and the rows of that incident open

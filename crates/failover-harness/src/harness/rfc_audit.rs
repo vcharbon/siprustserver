@@ -37,7 +37,7 @@ impl FailoverHarness {
             &events,
             self.is_sut(),
             self.serving_changes(),
-            &self.views.sip_addrs_by_worker(),
+            &self.views.owner_facts(),
         );
         assert!(
             findings.is_empty(),
@@ -87,13 +87,13 @@ impl FailoverHarness {
     /// [`RfcAcceptance::partition`](crate::rfc_acceptance::RfcAcceptance::partition).
     pub(super) fn partition_rfc_findings(&self) -> Partitioned {
         let (events, scoped_out) = self.audited_events();
-        let workers = self.views.sip_addrs_by_worker();
+        let owners = self.views.owner_facts();
         self.rfc_acceptance.partition(
             &events,
             &scoped_out,
             self.is_sut(),
             self.serving_changes(),
-            &workers,
+            &owners,
         )
     }
 

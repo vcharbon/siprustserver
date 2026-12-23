@@ -11,6 +11,8 @@ use sip_proxy::strategies::rendezvous::{rendezvous_select, RendezvousCandidate};
 use sip_proxy::{ProxyAddr, ProxyMetrics};
 use tokio::task::JoinHandle;
 
+use crate::views::ViewLedger;
+
 /// A running load-balancing proxy SUT + its driver-side registry handle, so the
 /// scenario can flip a worker's health (dead on crash, alive+ready on recovery).
 pub struct ProxySut {
@@ -19,6 +21,8 @@ pub struct ProxySut {
     /// the classic single-face proxy.
     pub(super) ext_addr: Option<SocketAddr>,
     pub(super) registry: SimulatedWorkerRegistry,
+    /// Reads the registry around every change the scenario drives into it.
+    pub(super) views: Arc<ViewLedger>,
     pub(super) metrics: Arc<ProxyMetrics>,
     pub(super) task: JoinHandle<()>,
     /// The real OPTIONS health-probe loop (ADR-0012). `Some` when the proxy was
@@ -67,20 +71,28 @@ impl ProxySut {
         }
     }
 
+    /// Drive one `change` into the registry, as the proxy's node, read by the
+    /// views ledger just before and just after.
+    fn drive(&self, change: impl FnOnce(&SimulatedWorkerRegistry)) {
+        self.views.read_proxies();
+        self.node.enter(|| change(&self.registry));
+        self.views.read_proxies();
+    }
+
     /// Mark a worker's health (e.g. `Dead` on crash, `Alive` on recovery).
     pub fn set_health(&self, ordinal: &str, health: WorkerHealth) {
-        self.node.enter(|| self.registry.set_health(ordinal, health));
+        self.drive(|r| r.set_health(ordinal, health));
     }
 
     /// Mark a worker's acceptance of new calls (e.g. `Refuse` on a drain).
     pub fn set_acceptance(&self, ordinal: &str, acceptance: Acceptance) {
-        self.node.enter(|| self.registry.set_acceptance(ordinal, acceptance));
+        self.drive(|r| r.set_acceptance(ordinal, acceptance));
     }
 
     /// Show this proxy a worker's endpoint conditions: for a proxy beside the
     /// one the harness's membership verbs drive, which read the same slice.
     pub fn set_endpoint_conditions(&self, ordinal: &str, ready: bool, terminating: bool) {
-        self.node.enter(|| self.registry.set_conditions(ordinal, ready, terminating));
+        self.drive(|r| r.set_conditions(ordinal, ready, terminating));
     }
 
     /// The proxy's CURRENT acceptance view of a worker.
@@ -96,7 +108,7 @@ impl ProxySut {
     /// would target the dead address and be lost.
     pub fn set_address(&self, ordinal: &str, addr: SocketAddr) {
         let addr = ProxyAddr::new(addr.ip().to_string(), addr.port());
-        self.node.enter(|| self.registry.set_address(ordinal, addr));
+        self.drive(|r| r.set_address(ordinal, addr));
     }
 
     /// Publish `ordinal` at `addr` in the proxy's membership, health `Unknown`
@@ -110,7 +122,7 @@ impl ProxySut {
                 ProxyAddr::new(addr.ip().to_string(), addr.port()),
             )
         };
-        self.node.enter(|| self.registry.add(entry));
+        self.drive(|r| r.add(entry));
     }
 
     /// The health the proxy holds for the worker bound at `addr`, an address

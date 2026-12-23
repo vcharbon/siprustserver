@@ -42,6 +42,7 @@ mod harness;
 pub mod incident;
 pub mod keepalive_shift;
 pub mod oracle;
+pub mod proxy_reads;
 pub mod rfc_acceptance;
 pub mod roles;
 pub mod runner;

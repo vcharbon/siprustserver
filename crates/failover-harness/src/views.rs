@@ -42,7 +42,8 @@ use sip_proxy::registry::simulated::SimulatedWorkerRegistry;
 use sip_proxy::registry::{WorkerHealth, WorkerRegistry};
 use topology::SimulatedMembership;
 
-use crate::rfc_acceptance::WorkerAddrs;
+use crate::proxy_reads::{ProxyReads, WatchedProxies, WorkerAddrs};
+use crate::rfc_acceptance::OwnerFacts;
 
 /// What one observer holds true about one subject. The variants are the four
 /// vocabularies in play — an orchestrator's intent, the proxy registry's
@@ -198,6 +199,7 @@ struct Inner {
 /// record their own lifecycle into it.
 pub struct ViewLedger {
     inner: Mutex<Inner>,
+    proxies: Mutex<WatchedProxies>,
     clock: Clock,
     seq: Arc<EventSequencer>,
 }
@@ -215,6 +217,7 @@ impl ViewLedger {
                 proxy: None,
                 last: HashMap::new(),
             }),
+            proxies: Mutex::default(),
             clock,
             seq,
         })
@@ -223,6 +226,28 @@ impl ViewLedger {
     /// Attach the proxy's worker registry — the `proxy` observer's source.
     pub fn attach_proxy(&self, registry: SimulatedWorkerRegistry) {
         self.inner.lock().unwrap().proxy = Some(registry);
+    }
+
+    /// Read `registry`, the one of the front proxy on `lanes`, from now on
+    /// ([`proxy_reads`](Self::proxy_reads)).
+    pub fn watch_proxy(
+        &self,
+        lanes: impl IntoIterator<Item = String>,
+        registry: SimulatedWorkerRegistry,
+    ) {
+        self.proxies.lock().unwrap().watch(lanes, registry);
+        self.read_proxies();
+    }
+
+    /// Read every worker address in every front proxy's registry now.
+    pub fn read_proxies(&self) {
+        let workers = self.sip_addrs_by_worker();
+        self.proxies.lock().unwrap().read(&workers, self.seq.issued());
+    }
+
+    /// What each front proxy read of the workers' addresses so far.
+    pub fn proxy_reads(&self) -> Vec<ProxyReads> {
+        self.proxies.lock().unwrap().reads()
     }
 
     /// Register a freshly spawned incarnation and record its first self-belief.
@@ -247,8 +272,10 @@ impl ViewLedger {
         self.record(&key, &ordinal, Belief::Running { gen }, "spawn");
     }
 
-    /// Record a belief, unconditionally (a primitive stating what it just did).
+    /// Record a belief, unconditionally (a primitive stating what it just did),
+    /// and read the front proxies.
     pub fn record(&self, observer: &str, subject: &str, belief: Belief, signal: &str) {
+        self.read_proxies();
         let view = View {
             at_ms: self.clock.now_ms(),
             seq: self.seq.next(),
@@ -278,8 +305,10 @@ impl ViewLedger {
     }
 
     /// Read the LIVE components and record every belief that moved — the
-    /// harness runs this after each advance chunk (see the module docs).
+    /// harness runs this after each advance chunk (see the module docs) — and
+    /// the front proxies.
     pub fn sample(&self) {
+        self.read_proxies();
         let subjects: Vec<String> = {
             let inner = self.inner.lock().unwrap();
             let mut ords: Vec<String> = Vec::new();
@@ -478,6 +507,11 @@ impl ViewLedger {
             addrs.entry(i.ordinal.clone()).or_default().insert(i.sip_addr);
         }
         addrs
+    }
+
+    /// The facts that say which owner of a call a response is for.
+    pub fn owner_facts(&self) -> OwnerFacts {
+        OwnerFacts { workers: self.sip_addrs_by_worker(), proxies: self.proxy_reads() }
     }
 
     /// Whether any incarnation, live or dead, relayed a routed message to the
