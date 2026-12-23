@@ -53,7 +53,8 @@ fn bob() -> Lane {
     Lane::new(at(BOB), Some("bob"), Some("bob"))
 }
 
-/// The lines `told` makes the copy tap of one call write.
+/// The lines `told` makes the copy tap of one call write, every one stamped
+/// 42 under a paused runtime.
 fn lines_of(name: &str, told: impl FnOnce(&dyn CopyTap)) -> Vec<Value> {
     let name = format!("loadgen-whole-{name}-{}.jsonl", std::process::id());
     let file: PathBuf = std::env::temp_dir().join(name);
@@ -74,8 +75,8 @@ fn told(line: &Value) -> [Option<&str>; 4] {
 
 /// Every leg's line names the call by its caller's Call-ID, and gives back
 /// the exact bytes: a multipart body with a binary part, a head no UTF-8.
-#[test]
-fn each_leg_s_line_holds_the_exact_bytes_under_the_caller_s_call_id() {
+#[tokio::test(start_paused = true)]
+async fn each_leg_s_line_holds_the_exact_bytes_under_the_caller_s_call_id() {
     let lines = lines_of("bytes", |tap| {
         tap.sent(&caller(), &Datagram::sniff(INVITE), at(SUT), Fate::Delivered);
         tap.arrived(&bob(), &Datagram::sniff(RELAYED), at(SUT));
@@ -93,8 +94,8 @@ fn each_leg_s_line_holds_the_exact_bytes_under_the_caller_s_call_id() {
 
 /// A copy lost either way is `dropped`, a held one `late` as it leaves and
 /// not before, a second departure of the same bytes `dup`.
-#[test]
-fn the_network_s_faults_are_marked() {
+#[tokio::test(start_paused = true)]
+async fn the_network_s_faults_are_marked() {
     let lines = lines_of("faults", |tap| {
         let (invite, relayed) = (Datagram::sniff(INVITE), Datagram::sniff(RELAYED));
         let ringing = Datagram::sniff(RINGING);
