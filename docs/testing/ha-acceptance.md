@@ -56,15 +56,17 @@ Read a failure in this order:
    (`FailoverHarness::tear_down`): the limiter at zero once the calls are
    over, no set freed by its lease while a surviving copy knew the call
    ended, then, past the copy lifetime, nothing of any call on any worker.
-5. **Anything else is a SUT defect when one fault shows it**
-   ([guide/ha.md](../guide/ha.md#the-guarantee), "What is a defect"). Inside
-   R1's preconditions that is each departure. With another single fault it is
-   an outcome worse than the same fault with no HA, or what R3 forbids. A cell
-   whose incident is two faults (a stall then a kill, a call with no backup
-   then a kill) is first reduced to one: when neither fault alone shows the
-   departure, it is a limit of the design, and the ratchet lists the cell with
-   the ADR-0055 section that owns it. A call that ends cleanly once the incident
-   struck is a pass outside the Guaranteed tier (ADR-0055 §1, §4); a request
+5. **Anything else: count the faults**
+   ([guide/ha.md](../guide/ha.md#the-guarantee), "What is a defect").
+   - One fault: a SUT defect, when it departs from a rule inside R1's
+     preconditions, or ends worse than the same fault with no HA.
+   - Two faults (a stall then a kill, a call with no backup then a kill), when
+     neither alone shows it: a limit of the design. A sweep cell accepts it by
+     a row of the window table, through an amendment of ADR-0055 §11.
+   - What R3 forbids: a SUT defect, whatever the number of faults.
+
+   A call that ends cleanly once the incident struck is a pass outside the
+   Guaranteed tier (ADR-0055 §1, §4); a request
    left without its final, a dialog left open outside a lost call, a leak, or
    a CDR count outside §5 is not. A deviation no window covers is never given
    a new window, nor a departure from the uncut run a new exception, without

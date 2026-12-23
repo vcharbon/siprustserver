@@ -26,23 +26,26 @@ record (ADR) that holds it. The proxy side is in [proxy-integration.md](proxy-in
 
 HA makes two promises.
 
-1. **One worker is lost, and the other workers and the proxies reach each other: the parties see
-   no loss.** R1 lists the exceptions.
+1. **One worker is lost, inside R1's preconditions: the parties of an accepted call see no
+   loss.** R1 lists the exceptions. A new call that the loss meets fails fast (R6).
 2. **Any other single fault: HA does no harm.** On a worker that the proxies still reach, a call
-   does at least as well as with the same fault and no HA. R2 lists the exceptions. Such a fault
-   is a partition, a cut link, a freeze, or a worker that is slow or has no CPU.
+   does at least as well as with the same fault and no HA. R2 lists the exceptions.
 
-R1, R4, R5 and R6 state the first promise. R2 states the second. R3 bounds what a fault leaves
-behind.
+A fault is one worker or one proxy lost, a partition, a cut link, a freeze, or a worker that is
+slow or has no CPU. A replication delay inside R1's bound is not a fault. The behaviour of an
+endpoint is not a fault.
 
-**What is a defect.** Count the faults first. A replication delay inside R1's bound is not a
-fault.
+R1, R4, R5 and R6 state the first promise. R2 states the second. R3 bounds what any incident
+leaves behind.
+
+**What is a defect.** Count the faults first.
 
 - One worker lost, inside R1's preconditions: each departure from a rule is a defect.
-- Any other single fault: an outcome worse than the same fault with no HA is a defect, and so is
-  anything that R3 forbids.
+- One worker lost outside them, or any other single fault: an outcome worse than the same fault
+  with no HA is a defect, except for the exceptions of R2.
 - Two faults together, for example a stalled link and then a kill: a departure is a limit of the
   design, unless one of the two faults alone also shows it.
+- What R3 forbids is a defect, whatever the number of faults.
 
 ### What no design can do
 
@@ -52,11 +55,12 @@ Some deviations have a fix that makes a different fault worse. The design refuse
 |---|---|---|
 | A worker cannot tell a dead peer from a peer that it cannot reach. | Take a call over on one sign alone, for example the verdict of one proxy. | In a partition the peer still serves the call. Two owners act, and HA ends a call that works. |
 | A slow worker looks like a worker that is cut off. | Move the calls of a slow worker to their backups. | A partition gives the same sign. The calls leave a worker that serves them. |
-| After a crash, no worker knows if the last effect left. | Send a final response, or dial, on a guess. | The caller gets a final response while the callee rings. |
+| After a crash, no worker knows if the last effect left. | Refuse the caller on the guess that the callee was not dialled. | The callee can ring already, and answers a caller who is gone. |
 | Two copies that both changed in a split have no true order. | Merge them field by field, or let a clock select one. | The call continues in a state that neither party has. |
 | A primary cannot know when a slow backup will answer. | Wait for the backup with no limit, or refuse new calls until it answers. | One slow backup stops the calls of a healthy primary. |
 
-A deviation that only such a fix removes is a limit of the design, not a defect.
+A deviation that only such a fix removes is a limit of the design, not a defect. To repeat what
+the call record holds is not a guess: it is the design (R1, exceptions 3 and 4).
 
 ### R1. Losing one worker is transparent to an accepted call
 
@@ -119,6 +123,8 @@ Named exceptions:
 
 - at sync level `off` only, the callee may be dialled twice, when the routing decision died
   with the primary;
+- when both owners changed a call without each other, in a split or because the primary froze
+  until its backup took over, the call gets a clean end ([Split](#split));
 - a survivor above its admission ceilings after a takeover refuses new calls until its count
   falls ([overload.md](overload.md)).
 
@@ -355,7 +361,7 @@ All values are the defaults.
 | Worker slow, then restarted | Its first answer in time names a new identity: the proxy reads it dead. | As for a kill. | As for a kill. |
 | A CANCEL crosses to the other proxy while a worker is slow | That proxy holds no memo of the INVITE. It sends the CANCEL to the first worker in rank that serves dialogs, which can be the slow worker the INVITE went past. | The worker holding the INVITE does not get the CANCEL. | The call rings until its own timers end it. |
 | One proxy reads every worker slow, the other reads them alive | The proxy stays announced. | It answers the normal new calls of its flows 503. | The SBC retries those calls elsewhere. |
-| Worker alive, its answers later than 2 s | The proxy reads it dead, as a killed worker. Its backup still hears its stream. | Its requests inside a dialog go to the backup while it runs, until it exits or answers in time again. | Requests of its calls answered by the backup. |
+| Worker alive, its answers later than 2 s | The proxy reads it dead, as a killed worker. Its backup still hears its stream. | Its requests inside a dialog go to the backup, which relays them to it while it hears its stream (ADR-0047 D1), until the worker exits or answers in time again. | Slower answers from that worker. |
 | Every worker turns slow in the same probe round | From the last answer in time to the first late one, more than 2 s can pass: each proxy reads isolated meanwhile. | The route guards withdraw the POP. It returns after the first late answer and the guard's hold. | The SBC sends the POP's traffic to the other POPs for about 10 s. |
 | Worker restarted | It returns empty, with a new identity. | It takes its calls back from the backups. It reads ready when it holds them, or after 10 s if it cannot reach a peer (ADR-0014). | Nothing more than for the kill. |
 | Backup lost | The stream of the primary to it ends. | The primary continues. Its calls have no backup until the backup returns and completes its bootstrap. | Nothing (R5). |
