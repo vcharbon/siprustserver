@@ -484,8 +484,8 @@ no axis moves, nothing flushes. The quiet list is closed
    a taken 2xx (RFC 3261 §13.2.2.4), or a non-2xx of a round the record never
    held (§17.1.1.3),
 4. an inbound ACK the rules absorb: it discharges nothing this node awaits,
-   a refusal's ACK included (RFC 3261 §17.2.1), and no ACK is owed toward the
-   peer for it (§13.2.2.4),
+   neither a 2xx's ACK nor a refusal's (RFC 3261 §17.2.1), and no ACK is owed
+   toward the peer for it (§13.2.2.4),
 5. an inbound copy of such a final owed no re-ACK (ADR-0057 §10), or of a
    final no leg holds whose answer the shell's book absorbed (ADR-0063 §2).
 
