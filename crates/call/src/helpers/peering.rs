@@ -80,7 +80,7 @@ pub fn call_carrying_legs(call: &Call) -> Vec<&str> {
 }
 
 /// The leg the originator's leg is bridged to, while it is not going away.
-fn bridged_peer(call: &Call) -> Option<&str> {
+pub fn bridged_peer(call: &Call) -> Option<&str> {
     get_peer(call, &call.a_leg.leg_id)
         .filter(|id| find_leg(call, id).is_some_and(|l| !leg_is_going_away(call.state, l)))
 }

@@ -78,8 +78,10 @@ turn of the message that ends that INVITE:
 | this side's refusal of her re-INVITE (§5) | her ACK of it |
 | her peer's re-INVITE, relayed to her | her refusal, relayed to him; or his ACK of her 2xx, relayed to her |
 | the same, CANCELled as he left | her final; this side ACKs a 2xx |
+| the same, answered 2xx and un-ACKed as he left | his BYE; this side ACKs her 2xx (§13.2.2.4) |
 
-The rules are `*-a-realign-on-ack` and `*-a-realign-on-final`. Only her final to the a-realign
+The rules are `*-a-realign-on-ack` and `*-a-realign-on-final`, and `transfer-referrer-bye` for
+the last row: in the reroute a BYE of either party ends the call. Only her final to the a-realign
 itself answers it (`answers_own_reinvite`): her final to a relayed INVITE never completes nor
 fails the treatment. A refusal met later is a rule defect, ticketed on its own.
 

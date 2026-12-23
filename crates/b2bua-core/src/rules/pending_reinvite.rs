@@ -22,12 +22,24 @@ pub(crate) fn her_dialog_is_held(ctx: &RuleContext) -> bool {
             InviteInProgress::PeerUnanswered | InviteInProgress::AnsweredUnacknowledged { .. },
         ) => true,
         Some(InviteInProgress::Sent { .. } | InviteInProgress::TakenUnacknowledged { .. }) => {
-            call::helpers::carrying_dialog(ctx.call.a_leg())
-                .and_then(|d| d.sent_invite.as_ref())
-                .is_some_and(call::RequestRecord::is_relay)
+            relayed_to_her(ctx)
         }
         Some(InviteInProgress::RetryWaits { .. }) | None => false,
     }
+}
+
+/// Whether A's 2xx to the INVITE relayed to her has drawn no ACK: her peer's,
+/// or, once he leaves without it, this stack's own (RFC 3261 §13.2.2.4).
+pub(crate) fn her_2xx_unacknowledged(ctx: &RuleContext) -> bool {
+    let taken = ctx.call.invite_in_progress("a");
+    matches!(taken, Some(InviteInProgress::TakenUnacknowledged { .. })) && relayed_to_her(ctx)
+}
+
+/// Whether the last INVITE sent on A's dialog is one relayed to her.
+fn relayed_to_her(ctx: &RuleContext) -> bool {
+    call::helpers::carrying_dialog(ctx.call.a_leg())
+        .and_then(|d| d.sent_invite.as_ref())
+        .is_some_and(call::RequestRecord::is_relay)
 }
 
 /// How this stack takes `ctx`'s final where it frees A's dialog of the INVITE

@@ -14,7 +14,7 @@
 //! | any other non-INVITE | the call | the leg | own: the leg's end; relayed: nothing |
 //! | the same, on one early fork among several | the transaction only | the leg | as above |
 //! | re-INVITE, own or relayed | the call | the leg | the leg's end |
-//! | a pending leg's dialling INVITE | the setup's failure reading | the same | the leg's end |
+//! | a pending leg's dialling INVITE | the setup's failure reading | the leg; with no live bridge, the setup's | the leg's end |
 //!
 //! A relayed request's originator is sent no 408 (RFC 4320 §4.2). A service
 //! rule outranks this default for a request of its own
@@ -153,7 +153,9 @@ fn end_the_leg(ctx: &RuleContext) -> Vec<RuleAction> {
 }
 
 /// A pending b-leg's dialling INVITE gave up (Timer B, or the INVITE bound
-/// after a provisional): the setup's failure reading. On a failover-capable
+/// after a provisional). A leg dialled beside a live bridge ends alone
+/// ([`end_the_leg`]). Any other is the setup's failure, a media leg serving a
+/// caller bridged to no one included. On a failover-capable
 /// call the decision backend gets its shot (the dead-gateway reroute): the
 /// timeout recorded, the failed leg destroyed (its CANCEL meets the
 /// transaction still open: sent if the callee answered a provisional, held
@@ -173,6 +175,9 @@ fn pending_leg_invite_timeout(ctx: &RuleContext) -> Option<Vec<RuleAction>> {
     });
     if !(timed_out_invite && pending_b_leg) {
         return None;
+    }
+    if ctx.call.bridged_peer().is_some_and(|peer| peer != ctx.source_leg_id) {
+        return Some(end_the_leg(ctx));
     }
     let response_timeout = ctx.timeout_kind() == Some(TxnTimeoutKind::Response);
     let Some(cbctx) = ctx.call.callback_context() else {

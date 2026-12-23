@@ -161,10 +161,15 @@ impl<'a> RuleCall<'a> {
     }
     /// Whether `leg_id` carries the call ([`call::helpers::carries_call`]): an
     /// in-dialog transaction timeout there ends the call, one on any other leg
-    /// that leg alone (ADR-0068). A dialling INVITE's timeout keeps the setup's
-    /// failure reading.
+    /// that leg alone (ADR-0068).
     pub fn carries_call(&self, leg_id: &str) -> bool {
         call::helpers::carries_call(self.0, leg_id)
+    }
+    /// The leg the originator's is bridged to, while it is not going away
+    /// ([`call::helpers::bridged_peer`]). A leg dialled beside it is no part of
+    /// the setup.
+    pub fn bridged_peer(&self) -> Option<&'a str> {
+        call::helpers::bridged_peer(self.0)
     }
     /// The legs that carry the call ([`call::helpers::call_carrying_legs`]),
     /// the originator's first.

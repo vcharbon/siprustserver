@@ -169,6 +169,23 @@ fn fail_teardown(ctx: &RuleContext, reason: &'static str) -> Vec<RuleAction> {
     ]
 }
 
+/// The replacement leg gave no final: its silence recorded and the leg
+/// CANCELled, the reroute fails ([`fail_teardown`]).
+fn replacement_unanswered(ctx: &RuleContext) -> Option<RuleHandleResult> {
+    let new_leg_id = ctx.call.reroute_state()?.new_leg_id.clone();
+    let mut actions = vec![
+        RuleAction::AddCdrEvent {
+            event_type: CdrEventType::Timeout,
+            leg_id: new_leg_id.clone(),
+            status_code: None,
+            reason: Some("release-reroute-failed".into()),
+        },
+        RuleAction::DestroyLeg { leg_id: new_leg_id, headers: vec![] },
+    ];
+    actions.extend(fail_teardown(ctx, "release-reroute-failed"));
+    ok(actions)
+}
+
 /// What ended the call when a release consult folds `release`: the decision
 /// layer's release, or a route it answered that the limiter refused — the
 /// layer ended the call either way; an unanswered consult (engine error,
@@ -244,6 +261,38 @@ fn a_realign_on_ack() -> RuleDefinition {
             let relay = RuleAction::RelayToPeer { transform: MessageTransform::default() };
             parked_a_realign(ctx, relay)
         },
+    )
+}
+
+/// `reroute-b-no-answer` — the replacement leg rings past its route's ring
+/// deadline: the reroute fails ([`replacement_unanswered`]). It displaces
+/// `no-answer`, whose `/call/failure` consult is the setup's.
+fn b_no_answer() -> RuleDefinition {
+    rule(
+        "reroute-b-no-answer",
+        &["no-answer"],
+        Match::timer().timer_type(TimerType::NoAnswer).filter(|ctx| {
+            let timer_leg = ctx.timer_key().and_then(TimerKey::leg_id);
+            ctx.call.reroute_state().is_some_and(|r| Some(r.new_leg_id.as_str()) == timer_leg)
+        }),
+        replacement_unanswered,
+    )
+}
+
+/// `reroute-b-invite-timeout` — the INVITE dialling the replacement leg gave
+/// up: the reroute fails as [`b_no_answer`] fails it. It displaces
+/// `handle-timeout`, which would end that leg alone and leave the call past
+/// its cap until the guard.
+fn b_invite_timeout() -> RuleDefinition {
+    rule(
+        "reroute-b-invite-timeout",
+        &["handle-timeout"],
+        Match::timeout().method("INVITE").filter(|ctx| {
+            let dialling =
+                ctx.call.reroute_state().is_some_and(|r| r.phase == ReroutePhase::BLegDialing);
+            dialling && is_new_leg(ctx)
+        }),
+        replacement_unanswered,
     )
 }
 
@@ -436,31 +485,8 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                 ok(actions)
             },
         ),
-        // ── replacement leg rings unanswered (its route's NoAnswer fires) →
-        // the fail-teardown, displacing the CORE `no-answer` rule whose
-        // `/call/failure` consult belongs to the setup path.
-        rule(
-            "reroute-b-no-answer",
-            &["no-answer"],
-            Match::timer().timer_type(TimerType::NoAnswer).filter(|ctx| {
-                let timer_leg = ctx.timer_key().and_then(TimerKey::leg_id);
-                ctx.call.reroute_state().is_some_and(|r| Some(r.new_leg_id.as_str()) == timer_leg)
-            }),
-            |ctx| {
-                let st = ctx.call.reroute_state()?.clone();
-                let mut actions = vec![
-                    RuleAction::AddCdrEvent {
-                        event_type: CdrEventType::Timeout,
-                        leg_id: st.new_leg_id.clone(),
-                        status_code: None,
-                        reason: Some("release-reroute-failed".into()),
-                    },
-                    RuleAction::DestroyLeg { leg_id: st.new_leg_id.clone(), headers: vec![] },
-                ];
-                actions.extend(fail_teardown(ctx, "release-reroute-failed"));
-                ok(actions)
-            },
-        ),
+        b_no_answer(),
+        b_invite_timeout(),
         // ── A answers the realign re-INVITE → bridge complete: ACK A,
         // merge(a, new), BYE the old b-leg, clear the slice. The call
         // continues A↔new under the route's re-armed cap; a later hangup

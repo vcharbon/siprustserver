@@ -13,7 +13,8 @@
 
 use call::features::{FeatureActivations, RelayFirst18xStrategy};
 use call::{
-    CdrEventType, Direction, LegState, PromotePemState, TerminationCause, TimerKey, TimerType,
+    CdrEventType, Direction, LegState, PromotePemState, TerminationCause, TimeoutKind, TimerKey,
+    TimerType,
 };
 use sip_message::draft::Entry;
 use sip_message::header::HeaderName;
@@ -441,6 +442,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                 ok(actions)
             },
         ),
+        promote_b_no_answer(),
         // ── Rule 8: B fails post-promote → BYE A with Reason ─────────────────
         rule(
             "promote-b-fails-post-promote",
@@ -477,6 +479,42 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
             },
         ),
     ]
+}
+
+/// `promote-b-no-answer` — the ring deadline of a callee whose promoted early
+/// media answered Alice and who never answered himself: he is CANCELled and
+/// Alice BYEd stating the 480 an unanswered caller is given, as his refusal
+/// after a promotion ends the call. No failover is consulted. Once a callee
+/// has answered, the fire is CORE `no-answer`'s, which does nothing.
+fn promote_b_no_answer() -> RuleDefinition {
+    rule(
+        "promote-b-no-answer",
+        &["no-answer"],
+        Match::timer()
+            .timer_type(TimerType::NoAnswer)
+            .call_state(call::CallModelState::Active)
+            .filter(|ctx| {
+                promote_pem_active(ctx) && promoted(ctx) && ctx.call.active_peer().is_none()
+            }),
+        |ctx| {
+            let b = ctx.source_leg_id.to_string();
+            ok(vec![
+                RuleAction::AddCdrEvent {
+                    event_type: CdrEventType::Timeout,
+                    leg_id: b.clone(),
+                    status_code: None,
+                    reason: Some("no_answer_timeout".to_string()),
+                },
+                RuleAction::DestroyLeg { leg_id: b.clone(), headers: vec![] },
+                RuleAction::SetPromotePem { state: None },
+                RuleAction::BeginTermination {
+                    reason: Some(reason_header(480, "Temporarily Unavailable")),
+                    cause: TerminationCause::Timeout(TimeoutKind::NoAnswer),
+                    by_leg: Some(b),
+                },
+            ])
+        },
+    )
 }
 
 fn keepalive_interval(ctx: &RuleContext) -> i64 {

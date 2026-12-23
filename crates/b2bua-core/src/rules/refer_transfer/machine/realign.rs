@@ -100,19 +100,22 @@ fn a_realign(body: Body) -> RuleAction {
 }
 
 /// The re-INVITE parked in the transfer state leaves toward A, carrying C's
-/// description, once `taking` took the message that freed her dialog
-/// (ADR-0064 §3).
-fn parked_a_realign(
+/// description; `None` when none waits. It follows the action taking the
+/// message that freed her dialog (ADR-0064 §3).
+pub(super) fn parked_a_realign(ctx: &RuleContext) -> Option<[RuleAction; 2]> {
+    let mut st = state(ctx)?.clone();
+    let parked = *st.pending_a_realign.take()?;
+    let leaving = a_realign(pending_reinvite::offer(parked));
+    Some([leaving, RuleAction::SetTransfer { state: Some(st) }])
+}
+
+/// `taking`, then the re-INVITE it frees ([`parked_a_realign`]).
+fn release_a_realign(
     ctx: &RuleContext,
     taking: RuleAction,
 ) -> Option<b2bua_sdk::model::RuleHandleResult> {
-    let mut st = state(ctx)?.clone();
-    let parked = *st.pending_a_realign.take()?;
-    ok(vec![
-        taking,
-        a_realign(pending_reinvite::offer(parked)),
-        RuleAction::SetTransfer { state: Some(st) },
-    ])
+    let [leaving, state] = parked_a_realign(ctx)?;
+    ok(vec![taking, leaving, state])
 }
 
 /// transfer-a-realign-on-ack — the ACK the a-realign re-INVITE waits for
@@ -140,7 +143,7 @@ pub(super) fn a_realign_on_ack() -> RuleDefinition {
             }),
         handle: |ctx| {
             let relay = RuleAction::RelayToPeer { transform: MessageTransform::default() };
-            parked_a_realign(ctx, relay)
+            release_a_realign(ctx, relay)
         },
     }
 }
@@ -164,7 +167,7 @@ pub(super) fn a_realign_on_final() -> RuleDefinition {
             state(ctx).is_some_and(|s| s.pending_a_realign.is_some())
                 && pending_reinvite::final_freeing_her_dialog(ctx).is_some()
         }),
-        handle: |ctx| parked_a_realign(ctx, pending_reinvite::final_freeing_her_dialog(ctx)?),
+        handle: |ctx| release_a_realign(ctx, pending_reinvite::final_freeing_her_dialog(ctx)?),
     }
 }
 

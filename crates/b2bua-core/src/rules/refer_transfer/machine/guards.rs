@@ -3,14 +3,17 @@
 //! in-dialog requests during realign (its BYE ends its leg alone, its ACK is
 //! `relay-ack`'s, its PRACK `relay-prack`'s, any other 500 with
 //! `Retry-After`, or its permanent final where no relay carries its method),
-//! and the whole-transfer safety timeout (rollback).
+//! and the whole-transfer safety timeout (the transfer fails alone while C has
+//! not answered, a rollback after).
 
 use b2bua_sdk::sm_rule;
 use call::{CdrEventType, Direction, TerminationCause, TimeoutKind};
 use sip_message::Method;
 
-use super::{state, Phase, TRANSFER_MACHINE};
+use super::c_ringing::target_unanswered;
+use super::{realign, state, Phase, TRANSFER_MACHINE};
 use crate::rules::refer_transfer::ok;
+use crate::rules::{pending_reinvite, Terminal};
 use b2bua_sdk::model::{Effect, LegEnd, Match, RuleAction, RuleDefinition};
 use call::TimerKey;
 
@@ -91,14 +94,36 @@ pub(super) fn a_glare_reinvite() -> RuleDefinition {
     }
 }
 
-/// transfer-overall-timeout — the overall-safety watchdog fired in any of the
-/// four phases → rollback. Cancel the sub-expiry + both possible
-/// `refer_reinvite_answer` ids (C's and A's), CDR timeout, begin-termination.
+/// transfer-overall-timeout-before-answer — the overall-safety watchdog fired
+/// before C answered. A and B still have their session, so the transfer alone
+/// fails, as C's own silence fails it ([`target_unanswered`]).
+pub(super) fn overall_timeout_before_answer() -> RuleDefinition {
+    sm_rule! {
+        id: "transfer-overall-timeout-before-answer",
+        machine: TRANSFER_MACHINE,
+        active: [ Phase::ReferAuthorizing, Phase::CRinging ],
+        transitions: [ Phase::ReferAuthorizing => Terminal, Phase::CRinging => Terminal ],
+        effects: [
+            Effect::Originate { method: Method::Notify, label: "NOTIFY terminated (408) → referrer" },
+            Effect::Originate { method: Method::Cancel, label: "CANCEL → C (where it was dialled)" },
+            Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
+            Effect::GuardTimer { timer: call::TimerType::ReferOverallSafety, scope: call::TimerScopeKind::Call, label: "clear overall" },
+        ],
+        matcher: Match::timer()
+            .timer_type(call::TimerType::ReferOverallSafety),
+        handle: |ctx| target_unanswered(ctx, "transfer-overall-timeout"),
+    }
+}
+
+/// transfer-overall-timeout — the overall-safety watchdog fired once C had
+/// answered and the referrer was told so → rollback. Cancel the sub-expiry +
+/// both possible `refer_reinvite_answer` ids (C's and A's), CDR timeout,
+/// begin-termination.
 pub(super) fn overall_timeout() -> RuleDefinition {
     sm_rule! {
         id: "transfer-overall-timeout",
         machine: TRANSFER_MACHINE,
-        active: [ Phase::ReferAuthorizing, Phase::CRinging, Phase::CRealigning, Phase::ARealigning ],
+        active: [ Phase::CRealigning, Phase::ARealigning ],
         transitions: [],
         effects: [
             Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
@@ -141,7 +166,10 @@ pub(super) fn overall_timeout() -> RuleDefinition {
 /// transfer-referrer-bye — referrer B's BYE during realigning. C has answered
 /// and the success NOTIFY (sipfrag 200) is issued, so B is no longer a party
 /// of the session (RFC 5589 §6.1): its BYE is answered 200 and ends B's leg
-/// alone; the transfer goes on to merge A↔C.
+/// alone; the transfer goes on to merge A↔C. Where B leaves without ACKing A's
+/// 2xx to its re-INVITE ([`pending_reinvite::her_2xx_unacknowledged`]), this
+/// stack ACKs it (RFC 3261 §13.2.2.4), and an a-realign re-INVITE waiting for
+/// that ACK leaves (ADR-0064 §3).
 pub(super) fn referrer_bye_in_realign() -> RuleDefinition {
     sm_rule! {
         id: "transfer-referrer-bye",
@@ -150,6 +178,8 @@ pub(super) fn referrer_bye_in_realign() -> RuleDefinition {
         transitions: [],
         effects: [
             Effect::Respond { status: 200, label: "200 → B (the referrer leaves; the transfer goes on)" },
+            Effect::Originate { method: Method::Ack, label: "ACK → A (her 2xx he left un-ACKed)" },
+            Effect::Originate { method: Method::Invite, label: "re-INVITE → A (the parked a-realign, once her dialog is free)" },
         ],
         matcher: Match::request()
             .method("BYE")
@@ -159,7 +189,7 @@ pub(super) fn referrer_bye_in_realign() -> RuleDefinition {
             }),
         handle: |ctx| {
             let referrer = ctx.source_leg_id.to_string();
-            ok(vec![
+            let mut actions = vec![
                 RuleAction::Respond {
                     status: 200,
                     reason: "OK".to_string(),
@@ -173,7 +203,14 @@ pub(super) fn referrer_bye_in_realign() -> RuleDefinition {
                     status_code: None,
                     reason: None,
                 },
-            ])
+            ];
+            if pending_reinvite::her_2xx_unacknowledged(ctx) {
+                actions.push(RuleAction::AckLeg { leg_id: "a".to_string(), body: None });
+                if ctx.call.refusal_unacknowledged("a").is_none() {
+                    actions.extend(realign::parked_a_realign(ctx).into_iter().flatten());
+                }
+            }
+            ok(actions)
         },
     }
 }

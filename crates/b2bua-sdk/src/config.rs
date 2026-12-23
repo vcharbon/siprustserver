@@ -118,7 +118,9 @@ pub struct B2buaConfig {
     /// answer, her watchdog runs at most 60·T1 (30 s), so the rollback's ACK
     /// reaches the target inside its 64·T1 give-up (RFC 3261 §13.3.1.4).
     pub refer_reinvite_answer_sec: i64,
-    /// Overall REFER safety timer covering the whole transfer FSM, seconds. Default 120.
+    /// Overall REFER safety timer covering the whole transfer FSM, seconds:
+    /// before the target answered it fails the transfer alone, after it ends
+    /// the call. Default 120.
     pub refer_overall_safety_sec: i64,
     /// Overall safety timer covering the whole **established-call reroute**
     /// (a `Route`-shaped `call_release` decision): replacement

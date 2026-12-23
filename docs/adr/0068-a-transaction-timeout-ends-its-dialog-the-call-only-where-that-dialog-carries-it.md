@@ -31,9 +31,15 @@ A timeout terminates what its request belongs to: a PRACK's transaction; a NOTIF
 SUBSCRIBE's or REFER's subscription usage; any other request's dialog. A dialog that carries
 the call ends the call (BYE on every leg). Any other dialog is ended alone (`DestroyLeg`: BYE,
 or CANCEL while early), and the call stands. The service that owns that leg reads the timeout
-first, its rule outranking the default, or hears the leg's `LegEnded` after. A pending leg's
-dialling INVITE keeps the setup's failure reading. A leg already going away is resolved where
-it stands. The full table is the module doc of `request_timeouts.rs`.
+first, its rule outranking the default, or hears the leg's `LegEnded` after. A leg already
+going away is resolved where it stands. The full table is the module doc of
+`request_timeouts.rs`.
+
+The INVITE that dials a pending leg is read by the bridge. Beside a live one, the leg is no part
+of the setup: it ends alone, and no failure consult is made for a caller who has her answer.
+With no live bridge the timeout is the setup's failure (the failover consult, or the caller's
+final), whatever the leg: the first dial, the hunt, a redial after the bridged peer left, and a
+media leg serving a caller who has no answer yet.
 
 ### §3 A relayed request reads the same
 
@@ -53,5 +59,8 @@ ground. No built-in service does it.
   that leg, not the call. A service that relied on the default ending its call on such a
   timeout claims the timeout itself (the announcement's play INFO, the REFER transfer's
   c-realign re-INVITE).
+- The dialling INVITE's timeout is claimed where more than the leg depends on it: the REFER
+  transfer fails and tells the referrer 408 (`transfer-c-invite-timeout`), the release reroute
+  fails and ends the call (`reroute-b-invite-timeout`).
 - A relayed in-dialog request a carrying peer never answers ends the call at the relay's
   Timer F, about when the originator's own Timer F would make it BYE.
