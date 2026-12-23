@@ -170,6 +170,7 @@ mod reoffer_on_the_backup;
 mod replica_of_a_lost_member;
 mod replication_hold;
 mod replication_round_trip;
+mod request_settled_by_the_copy;
 mod response_across_two_proxies;
 mod restart_ahead_support;
 mod restart_bound_of_a_quiet_call;
