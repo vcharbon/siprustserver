@@ -128,7 +128,10 @@ async fn answer_from(
     req: &SipRequest,
     (src, home): (SocketAddr, u8),
 ) {
-    let _ = ctx.txn.send_response_on(answer, reply_to(req, src), HomeId::new(home)).await;
+    let _ = ctx
+        .txn
+        .send_response_on(answer, reply_to(&ctx.txn, req, (src, home)), HomeId::new(home))
+        .await;
 }
 
 /// A request for a vanished call draws the 200 of a PRACK its released call
@@ -194,7 +197,7 @@ async fn send_no_call_answer(
     if reinvite && ctx.takeover_window.open() {
         answer_from(ctx, answer, req, (src, home)).await;
     } else {
-        let dest = reply_to(req, src);
+        let dest = reply_to(&ctx.txn, req, (src, home));
         let _ = ctx.txn.send_stateless_response_on(answer, dest, HomeId::new(home)).await;
     }
 }

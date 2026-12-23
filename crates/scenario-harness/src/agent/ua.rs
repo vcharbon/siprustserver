@@ -443,7 +443,7 @@ impl Agent {
         }
     }
 
-    fn parse(&self, raw: &[u8]) -> Result<SipMessage, StepError> {
+    pub(super) fn parse(&self, raw: &[u8]) -> Result<SipMessage, StepError> {
         self.txn
             .read(raw)
             .map_err(|e| StepError::Unparseable { who: self.name.clone(), detail: e.to_string() })
@@ -638,30 +638,6 @@ impl Agent {
             held if held.is_empty() => format!("a {method} request (holds no dialog)"),
             held => format!("a {method} request in one of its dialogs: {}", held.join("; ")),
         }
-    }
-
-    /// **Best-effort socket drain** — read (and discard) every datagram *currently
-    /// queued* at this UA without waiting, asserting nothing about them. Each read
-    /// goes through the recording layer, so a message the scenario delivered but
-    /// never explicitly `receive`d (a relayed final response the test didn't await,
-    /// a retransmit toward a deliberately-silent peer) is recorded as **received**
-    /// rather than surfacing as "lost in transit" / a `queueLeak` at bind close.
-    ///
-    /// This models a real always-on UA: its kernel keeps reading the socket even
-    /// after the application is done driving the call. Pair it with a clock pump
-    /// (e.g. `FailoverHarness::linger_peers`) so in-flight datagrams first land in
-    /// the queue, then drain. Returns the number of datagrams drained. Each
-    /// meets this UA's dialog table, which records its verdict; the §17.2
-    /// view does not see it, so a later retransmission still surfaces.
-    pub async fn drain(&self) -> usize {
-        let mut n = 0;
-        while let Some(pkt) = self.ep.try_recv() {
-            if let Ok(msg) = self.parse(&pkt.raw) {
-                self.sight(&msg, Sender::of(&pkt));
-            }
-            n += 1;
-        }
-        n
     }
 
     /// Every TU-visible datagram already queued at this UA, pulled without

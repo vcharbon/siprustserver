@@ -642,7 +642,7 @@ async fn a_losing_forks_delayed_offer_is_pracked_at_the_2xx_and_the_winners_ack_
 #[tokio::test(start_paused = true)]
 async fn a_deferred_offer_is_pracked_before_a_teardown_that_comes_before_the_ack() {
     const ACK_TIMEOUT_SEC: u64 = 6;
-    let h = Harness::with_transit_delay("b2bua-prack-owed-at-final-deferred-teardown", 0);
+    let h = Harness::with_hop_resends("b2bua-prack-owed-at-final-deferred-teardown", 0);
     h.waive(
         WaiverScope::rule(
             "no-ack-to-dialog-creating-2xx",

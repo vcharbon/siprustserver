@@ -435,6 +435,8 @@ pub enum SendErrorKind {
     /// would have suspended the sender. The datagram is dropped instead — an
     /// endpoint never waits on the transport (see `docs/adr/0031`).
     WouldBlock,
+    /// No connection is open with the peer, and the send may not open one.
+    NotConnected,
     /// Everything else — buffer exhaustion, a filter's `EPERM`, a closed fd.
     #[default]
     Other,
@@ -464,6 +466,7 @@ impl SendErrorKind {
             SendErrorKind::MessageTooLong => "message_too_long",
             SendErrorKind::Unreachable => "unreachable",
             SendErrorKind::WouldBlock => "would_block",
+            SendErrorKind::NotConnected => "not_connected",
             SendErrorKind::Other => "other",
         }
     }

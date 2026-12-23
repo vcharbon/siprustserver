@@ -346,7 +346,7 @@ impl sip_proxy::registry::control::WorkerRegistryControl for RecordingControl {
 /// never marked `Dead`, even at a miss threshold of one.
 #[tokio::test(start_paused = true)]
 async fn single_packet_loss_is_absorbed_by_timer_e_retransmit() {
-    let h = Harness::with_transit_delay("options-retransmit", 0);
+    let h = Harness::with_hop_resends("options-retransmit", 0);
     let worker_addr = "127.0.0.1:5072";
     let (worker_ep, worker_sock) = h.bind_peer("b2b-rtx", worker_addr).await;
 

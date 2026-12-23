@@ -29,7 +29,7 @@ const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0
 /// the call stays up, and her own BYE then ends it.
 #[tokio::test(start_paused = true)]
 async fn a_481_from_a_released_leg_leaves_the_caller_up() {
-    let h = Harness::with_transit_delay("ended-leg-481", 1);
+    let h = Harness::with_hop_resends("ended-leg-481", 1);
     h.waive(
         WaiverScope::rule(
             DIALOG_CSEQ_SKIP,

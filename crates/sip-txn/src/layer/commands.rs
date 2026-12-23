@@ -25,6 +25,7 @@ impl Owner {
                 let _ = reply.send(sent);
             }
             Command::SendRaw { call_id, buf, dest, home, reply } => {
+                let dest = self.repeated_at(&buf, dest, home);
                 self.send_buffer((homes, home), &call_id, &buf, dest).await;
                 let _ = reply.send(());
             }

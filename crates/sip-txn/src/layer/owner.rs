@@ -31,6 +31,7 @@ use super::key::{ServerTxnId, ServerTxnIdentity, ServerTxnKey};
 use super::new_call_gate::NewCallGate;
 use super::parse_refusal::ParseRefusals;
 use super::refusals::InviteRefusals;
+use super::reliable::Reliable;
 use super::self_release::SelfReleaseWatch;
 use super::shrink::{shrink_idle, SHRINK_MIN_CAPACITY};
 use super::stream_gate::{Queued, StreamGate};
@@ -68,6 +69,8 @@ pub(super) struct Owner {
     pub(super) events_tx: mpsc::Sender<Queued>,
     /// What the events raised by connections hold of `events_tx`'s queue.
     pub(super) stream_gate: StreamGate,
+    /// Which homes receive on connections.
+    pub(super) reliable: Reliable,
     /// Whether the packet this turn handles came on a connection.
     pub(super) on_stream: bool,
     /// The entry stamps of the events in `events_tx`'s queue.
@@ -187,6 +190,7 @@ impl Owner {
             Option<mpsc::Sender<TransactionEvent>>,
         ),
         metrics: Arc<MetricsInner>,
+        reliable: Reliable,
         config: TransactionConfig,
     ) -> Self {
         let judges = config.deferred_bound.is_some() || config.new_call_gate.is_some();
@@ -204,6 +208,7 @@ impl Owner {
             parser,
             events_tx,
             stream_gate: StreamGate::new(config.stream_event_capacity()),
+            reliable,
             on_stream: false,
             event_ages,
             keepalive_tx,

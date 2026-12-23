@@ -78,6 +78,12 @@ impl Node {
         Self::spawn_over(harness, config, |first| first).await
     }
 
+    /// [`spawn_with`](Self::spawn_with) for a scenario that reads a resend.
+    pub async fn spawn_resending(scenario: &str, config: TransactionConfig) -> Node {
+        let harness = Harness::with_hop_resends(scenario, TRANSIT);
+        Self::spawn_over(harness, config, |first| first).await
+    }
+
     /// [`spawn_with`](Self::spawn_with) on `harness`, the first home's endpoint
     /// as `over` wraps it.
     pub async fn spawn_over(

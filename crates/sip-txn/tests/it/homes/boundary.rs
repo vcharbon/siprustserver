@@ -155,7 +155,7 @@ async fn a_cancel_from_the_other_network_while_the_answers_are_held_is_a_stray_t
 
 #[tokio::test(start_paused = true)]
 async fn an_ack_from_the_other_network_confirms_nothing_and_timer_g_runs_on() {
-    let mut node = Node::spawn("homes-foreign-ack").await;
+    let mut node = Node::spawn_resending("homes-foreign-ack", config()).await;
     let call = ("z9hG4bK-in-foreign-ack", "in-foreign-ack@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(50).await;

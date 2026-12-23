@@ -26,6 +26,7 @@ use super::home::{Home, HomeId, HomeSendError, Homes, SpawnError};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::orphan::OrphanOrigin;
 use super::owner::Owner;
+use super::reliable::Reliable;
 use super::run::run;
 use super::stream_gate::Queued;
 
@@ -62,9 +63,9 @@ pub struct TransactionLayer {
     /// The owner loop's pulse: stamped from the instant a turn takes work
     /// until it waits again.
     owner_pulse: Arc<LoopPulse>,
-    /// How many homes the layer serves: a send naming another is refused
-    /// before it reaches the owner.
-    homes: usize,
+    /// The homes the layer serves: a send naming another is refused before it
+    /// reaches the owner.
+    homes: Reliable,
 }
 
 impl TransactionLayer {
@@ -134,7 +135,7 @@ impl TransactionLayer {
         let (forget_tx, forget_rx) = mpsc::unbounded_channel::<Forget>();
 
         let metrics_inner = Arc::new(MetricsInner::new());
-        let served = homes.count();
+        let served = Reliable::of(&homes);
         let metrics = TransactionMetrics::new(
             metrics_inner.clone(),
             events_tx.clone(),
@@ -145,7 +146,8 @@ impl TransactionLayer {
             TransactionEvents::new(events_rx, (keepalive_rx, unattributed_rx), ages.clone());
 
         let lanes = (keepalive_tx, unattributed_tx);
-        let owner = Owner::new(parser, (events_tx, ages), lanes, metrics_inner, config);
+        let owner =
+            Owner::new(parser, (events_tx, ages), lanes, metrics_inner, served.clone(), config);
         let owner_pulse = Arc::new(LoopPulse::new());
         let owner_abort =
             tokio::spawn(run(owner, homes, cmd_rx, forget_rx, owner_pulse.clone())).abort_handle();
@@ -155,11 +157,15 @@ impl TransactionLayer {
 
     /// `Ok` when the layer serves `home`.
     fn serving(&self, home: HomeId) -> Result<(), HomeSendError> {
-        if usize::from(home.index()) < self.homes {
-            Ok(())
-        } else {
-            Err(HomeSendError::Unserved(home))
-        }
+        self.homes.serves(home).map(drop).ok_or(HomeSendError::Unserved(home))
+    }
+
+    /// Where every answer to `req`, received from `src` on `home`, goes (RFC
+    /// 3261 §18.2.2): the address its server transaction answers. Over UDP the
+    /// response target of its top Via as stamped from `src` (RFC 3581 §4),
+    /// whether or not the layer could write the stamp; on a connection `src`.
+    pub fn answered_at(&self, req: &SipRequest, src: SocketAddr, home: HomeId) -> SocketAddr {
+        self.homes.answered_at(req.top_via(), src, home)
     }
 
     pub fn metrics(&self) -> &TransactionMetrics {

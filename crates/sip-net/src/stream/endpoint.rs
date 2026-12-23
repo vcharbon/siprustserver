@@ -199,6 +199,17 @@ impl UdpEndpoint for StreamEndpoint {
         }
     }
 
+    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
+        let put = |c: Arc<Connection>| c.outbox.push(Bytes::copy_from_slice(buf));
+        match self.shared.table.newest(peer).map_or(Err(Refused::Ending), put) {
+            Err(Refused::Ending) => Err(SendError {
+                message: "no connection is open with the peer".to_string(),
+                kind: SendErrorKind::NotConnected,
+            }),
+            put => put.map_err(refusal),
+        }
+    }
+
     async fn recv(&self) -> Option<UdpPacket> {
         self.shared.inbound.take().await
     }

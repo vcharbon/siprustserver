@@ -90,6 +90,9 @@ impl Owner {
         dest: SocketAddr,
     ) {
         match homes.get(home) {
+            Some(served) if served.is_over_streams() => {
+                self.metrics.count_send(self.send_on_connection(served, buf, dest).await)
+            }
             Some(served) => self.metrics.count_send(served.endpoint().send_to(buf, dest).await),
             None => self.metrics.count_unserved_send(),
         }

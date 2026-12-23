@@ -47,6 +47,7 @@ mod parse_refusal;
 mod parser_panic;
 mod provisional_after_non_2xx_final;
 mod refusal_ack;
+mod reliable;
 mod relinquish;
 mod relinquish_unanswered;
 mod request_back_to_sender;

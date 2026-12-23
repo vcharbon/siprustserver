@@ -14,13 +14,13 @@ use bytes::Bytes;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::header::ParamValue;
 use sip_message::param_codec::decode_param;
-use sip_message::received::{stamp_received, stamped_destination, Received, Stamp};
+use sip_message::received::{Received, Stamp};
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
 use tokio::time::Instant;
 
 use crate::event::TransactionEvent;
 use call::TxnKind;
-use sip_retransmit::{Class, Ladder, Schedule};
+use sip_retransmit::{Class, Schedule};
 
 use super::backlog::NewInvite;
 use super::call_id_budget::Retired;
@@ -188,9 +188,9 @@ impl Owner {
             },
         );
         let arm_timer_g = matches!(kind, TxnKind::Invite) && status >= 300;
-        let armed = arm_timer_g
-            .then(|| Ladder::armed(Schedule::rfc(Class::InviteServerFinal)))
-            .flatten()
+        let home = self.server(id).map(|t| t.home).filter(|_| arm_timer_g);
+        let armed = home
+            .and_then(|home| self.ladder_on(home, Schedule::rfc(Class::InviteServerFinal)))
             .map(|(ladder, first)| (ladder, self.arm(Timer::ServerRetransmit(id.to_key()), first)));
         if let Some((ladder, g_key)) = armed {
             if let Some(txn) = self.server_mut(id) {
@@ -279,7 +279,7 @@ impl Owner {
 
         // ── CANCEL ─────────────────────────────────────────────────────────────
         if req.method() == Method::Cancel {
-            let cancel = self.stamp(req, src).request;
+            let cancel = self.stamp(req, src, home).request;
             self.handle_cancel(homes, cancel, (src, home), Some(datagram)).await;
             return;
         }
@@ -321,7 +321,7 @@ impl Owner {
         let is_invite = matches!(kind, TxnKind::Invite);
         // Every response of the transaction leaves to one address: its
         // request's stamped response target (§18.2.2), fixed now.
-        let Received { request: req, destination, .. } = self.stamp(req, src);
+        let Received { request: req, destination, .. } = self.stamp(req, src, home);
         let Some(id) = ServerTxnId::of_request(&req) else { return };
         let continued = matches!(retired, Retired::Reopens(_));
         let copies = opening_copies(req.method(), retired);
@@ -409,10 +409,11 @@ impl Owner {
         }
     }
 
-    /// `req`, received from `src`, stamped on receipt ([`stamp_received`]);
+    /// `req`, received from `src` on `home`, stamped on receipt
+    /// ([`received`](Self::received));
     /// a stamp the render cannot write is counted.
-    fn stamp(&self, req: SipRequest, src: SocketAddr) -> Received {
-        let received = stamp_received(req, src);
+    fn stamp(&self, req: SipRequest, src: SocketAddr, home: HomeId) -> Received {
+        let received = self.received(req, src, home);
         if received.stamp == Stamp::Unwritten {
             self.metrics.via_stamps_unwritten.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -431,7 +432,7 @@ impl Owner {
     /// The event passing `req`, received from `src` on `home` as `datagram`,
     /// up to the consumer, its top Via stamped (RFC 3261 §18.2.1).
     fn upward(&self, req: SipRequest, (src, home): Arrival, datagram: Bytes) -> TransactionEvent {
-        let req = self.stamp(req, src).request;
+        let req = self.stamp(req, src, home).request;
         TransactionEvent::Message {
             message: Box::new(SipMessage::Request(req)),
             src,
@@ -495,8 +496,9 @@ impl Owner {
             .map(|(cached, status)| (cached, status, existing.method.clone()));
         let owes_trying =
             existing.kind == TxnKind::Invite && existing.state == TxnState::Proceeding;
-        let dest = existing.destination.unwrap_or_else(|| stamped_destination(req.top_via(), src));
         let homed = (homes, existing.home);
+        let held = existing.destination;
+        let dest = held.unwrap_or_else(|| self.answered_at(req.top_via(), src, home));
         match replay {
             Some((cached, status, method)) => {
                 self.send_buffer(homed, req.call_id().as_str(), &cached, dest).await;
@@ -505,7 +507,7 @@ impl Owner {
             None if owes_trying => {
                 // The 100 answers the copy (its Timestamp, §8.2.6.1), stamped
                 // on receipt.
-                let request = self.stamp(req.clone(), src).request;
+                let request = self.stamp(req.clone(), src, home).request;
                 let opts = GenerateResponseOpts::default();
                 let Ok(trying) = generate_response(&request, 100, "Trying", &opts) else {
                     return true;

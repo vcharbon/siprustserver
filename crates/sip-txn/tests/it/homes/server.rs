@@ -9,7 +9,7 @@ use crate::common::{addr, elapse_ms};
 
 #[tokio::test(start_paused = true)]
 async fn an_invite_on_the_second_home_is_answered_and_retransmitted_from_it() {
-    let mut node = Node::spawn("homes-server-invite").await;
+    let mut node = Node::spawn_resending("homes-server-invite", config()).await;
     let call = ("z9hG4bK-in-final", "in-final@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(250).await;
@@ -35,7 +35,7 @@ async fn an_invite_on_the_second_home_is_answered_and_retransmitted_from_it() {
 
 #[tokio::test(start_paused = true)]
 async fn a_cancel_on_the_second_home_is_answered_200_and_487_from_it() {
-    let mut node = Node::spawn("homes-server-cancel").await;
+    let mut node = Node::spawn_resending("homes-server-cancel", config()).await;
     let call = ("z9hG4bK-in-cancel", "in-cancel@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(50).await;

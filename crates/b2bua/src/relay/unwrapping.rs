@@ -118,6 +118,9 @@ impl UdpEndpoint for Unwrapping {
     ) -> Result<(), SendError> {
         self.inner.send_on(buf, dst, connection).await
     }
+    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
+        self.inner.send_open(buf, peer).await
+    }
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()
     }

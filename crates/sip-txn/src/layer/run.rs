@@ -12,7 +12,7 @@ use crate::pulse::LoopPulse;
 use crate::timers::{ms, TXN_SWEEP_INTERVAL};
 
 use super::handle::{Command, Forget};
-use super::home::{HomeId, Homes, Served};
+use super::home::{HomeId, Homes};
 use super::owner::Owner;
 use super::stream_gate::Intake;
 use super::txn::Timer;
@@ -87,7 +87,7 @@ pub(super) async fn run(
             Work::Timer(t) => owner.fire_timer(&homes, t).await,
             Work::Sweep => owner.sweep(),
             Work::Packet(p, home) => {
-                owner.on_stream = homes.get(home).is_some_and(Served::is_over_streams);
+                owner.on_stream = owner.is_reliable(home);
                 owner.handle_packet(&homes, p, home).await;
                 owner.on_stream = false;
             }

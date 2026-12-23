@@ -51,14 +51,14 @@ impl Owner {
     /// fresh ladder even after a ceiling).
     pub(super) fn arm_cancel_timers(&mut self, branch: &str) {
         self.bound_after_cancel(branch);
+        let Some(home) = self.clients.get(branch).map(|t| t.home) else { return };
+        let armed = self.ladder_on(home, Schedule::rfc(Class::CancelClient));
         let Some(txn) = self.clients.get_mut(branch) else { return };
         if txn.cancel_retransmit_key.is_some() {
             return;
         }
         let Some(h) = txn.held_cancel.as_mut() else { return };
-        let Some((ladder, first)) = Ladder::armed(Schedule::rfc(Class::CancelClient)) else {
-            return;
-        };
+        let Some((ladder, first)) = armed else { return };
         h.ladder = Some(ladder);
         let timer = Timer::CancelRetransmit(branch.to_string());
         txn.cancel_retransmit_key = Some(delay_queue::insert(&mut self.timers, timer, first));

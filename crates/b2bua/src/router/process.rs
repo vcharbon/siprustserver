@@ -467,7 +467,7 @@ pub(super) async fn answer_after_the_write(
         return;
     };
     let dest = match message.as_ref() {
-        SipMessage::Request(req) => super::reply_to::reply_to(req, *src),
+        SipMessage::Request(req) => super::reply_to::reply_to(&ctx.txn, req, (*src, *home)),
         SipMessage::Response(_) => *src,
     };
     let home = sip_txn::HomeId::new(*home);

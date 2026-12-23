@@ -339,7 +339,7 @@ async fn answer_keepalive(ctx: &Arc<RouterCtx>, req: &SipRequest, (src, home): (
         ),
     };
     if let Ok(resp) = resp {
-        let dest = super::reply_to::reply_to(req, src);
+        let dest = super::reply_to::reply_to(&ctx.txn, req, (src, home));
         let _ = ctx.txn.send_response_on(resp, dest, sip_txn::HomeId::new(home)).await;
     }
     if refused.is_none() {

@@ -70,6 +70,11 @@ impl Table {
         }
     }
 
+    /// The most recent connection of `peer` that still takes messages.
+    pub fn newest(&self, peer: SocketAddr) -> Option<Arc<Connection>> {
+        poison::table(&self.held).newest(peer).cloned()
+    }
+
     /// The connection `id`, while it takes messages.
     pub fn get(&self, id: ConnectionId) -> Option<Arc<Connection>> {
         let held = poison::table(&self.held);

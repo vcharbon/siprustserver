@@ -295,7 +295,7 @@ pub(super) async fn send(
     req: &SipRequest,
     (src, home): (SocketAddr, u8),
 ) {
-    let dest = super::reply_to::reply_to(req, src);
+    let dest = super::reply_to::reply_to(txn, req, (src, home));
     let _ = txn.send_response_on(resp, dest, sip_txn::HomeId::new(home)).await;
 }
 

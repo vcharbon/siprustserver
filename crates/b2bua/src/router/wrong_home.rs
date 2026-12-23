@@ -136,7 +136,10 @@ pub(super) async fn refused(
 async fn answer_481(ctx: &RouterCtx, req: &SipRequest, (src, home): (std::net::SocketAddr, u8)) {
     let tag = req.to().tag().is_none().then(|| ctx.stateless_tagger.for_request(req));
     if let Ok(answer) = build_481(req, tag.as_deref()) {
-        let _ = ctx.txn.send_response_on(answer, reply_to(req, src), HomeId::new(home)).await;
+        let _ = ctx
+            .txn
+            .send_response_on(answer, reply_to(&ctx.txn, req, (src, home)), HomeId::new(home))
+            .await;
     }
 }
 

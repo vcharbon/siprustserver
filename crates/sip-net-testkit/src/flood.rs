@@ -164,6 +164,11 @@ impl UdpEndpoint for FloodedEndpoint {
         self.flood.shared.sent.lock().unwrap_or_else(PoisonError::into_inner).push(entry);
         self.inner.send_on(buf, dst, connection).await
     }
+    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
+        let entry = (self.flood.taken(), Bytes::copy_from_slice(buf));
+        self.flood.shared.sent.lock().unwrap_or_else(PoisonError::into_inner).push(entry);
+        self.inner.send_open(buf, peer).await
+    }
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()
     }

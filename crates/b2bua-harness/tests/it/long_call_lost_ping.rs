@@ -14,12 +14,12 @@ use scenario_harness::actor::{
     ActorCall, ActorScenario, GoalStep, Observation, ObservedState, ResponseFact,
 };
 use scenario_harness::realcall::{run_actor_asserting, CallEnv};
-use scenario_harness::Harness;
+use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
 use sip_net::{Arrival, PreIngressAction};
 
 #[tokio::test(start_paused = true)]
 async fn a_lost_relayed_ping_is_answered_before_the_bye() {
-    let h = Harness::new("long-call-lost-ping");
+    let h = Harness::with_hop_resends("long-call-lost-ping", SIMULATED_TRANSIT_DELAY_MS);
     let alice = h.agent_auto("alice").await;
     let copies = Arc::new(AtomicUsize::new(0));
     let counter = copies.clone();

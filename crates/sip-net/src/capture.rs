@@ -156,6 +156,10 @@ impl UdpEndpoint for CaptureEndpoint {
         self.record(self.inner.egress_local_addr(dst), dst, buf);
         self.inner.send_on(buf, dst, connection).await
     }
+    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
+        self.record(self.inner.egress_local_addr(peer), peer, buf);
+        self.inner.send_open(buf, peer).await
+    }
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()
     }

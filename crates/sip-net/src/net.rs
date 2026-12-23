@@ -46,6 +46,14 @@ pub trait UdpEndpoint: Send + Sync {
         self.send_to(buf, dst).await
     }
 
+    /// Sends on the most recent connection open with `peer` and opens none:
+    /// [`SendErrorKind::NotConnected`](crate::types::SendErrorKind::NotConnected)
+    /// without one. As [`send_to`](Self::send_to) over UDP. An endpoint that
+    /// wraps another forwards it.
+    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
+        self.send_to(buf, peer).await
+    }
+
     /// Await the next inbound packet. `None` once the
     /// endpoint's queue is closed and drained.
     async fn recv(&self) -> Option<UdpPacket>;
@@ -159,6 +167,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
         connection: ConnectionId,
     ) -> Result<(), SendError> {
         (**self).send_on(buf, dst, connection).await
+    }
+    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
+        (**self).send_open(buf, peer).await
     }
     async fn recv(&self) -> Option<UdpPacket> {
         (**self).recv().await

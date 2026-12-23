@@ -235,6 +235,9 @@ impl UdpEndpoint for SubEndpoint {
     ) -> Result<(), SendError> {
         self.shared.send_on(buf, dst, connection).await
     }
+    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
+        self.shared.send_open(buf, peer).await
+    }
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.shared.stream_counters()
     }

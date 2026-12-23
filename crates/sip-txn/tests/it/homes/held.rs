@@ -19,7 +19,7 @@ enum Leaving {
 
 #[tokio::test(start_paused = true)]
 async fn a_cancel_held_for_the_first_provisional_and_its_ladder_leave_from_the_invites_home() {
-    let mut node = Node::spawn_with("homes-held-client-cancel", held()).await;
+    let mut node = Node::spawn_resending("homes-held-client-cancel", held()).await;
     let call = ("z9hG4bK-out-held-cancel", "out-held-cancel@192.0.2.2");
     let invite = node_request("INVITE", call);
     node.txn.send_request_on(invite, addr(PEER), TxnKind::Invite, ON_SECOND).await.unwrap();

@@ -12,7 +12,6 @@ use std::net::SocketAddr;
 use bytes::Bytes;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::header::Via;
-use sip_message::received::stamped_destination;
 use sip_message::{Method, SipMessage, SipRequest};
 
 use crate::event::TransactionEvent;
@@ -61,7 +60,7 @@ impl Owner {
         (src, home): Arrival,
         datagram: Option<Bytes>,
     ) -> bool {
-        let cancel_dest = stamped_destination(req.top_via(), src);
+        let cancel_dest = self.answered_at(req.top_via(), src, home);
         let call_id = req.call_id();
         let from = req.from();
         let from_tag = from.tag().unwrap_or_default();
@@ -293,7 +292,7 @@ impl Owner {
         match retired {
             Retired::Absorbed => return,
             Retired::Answered(to_tag) => {
-                let dest = stamped_destination(req.top_via(), src);
+                let dest = self.answered_at(req.top_via(), src, home);
                 self.send_cancel_ok((homes, home), &req, Some(to_tag), dest).await;
                 return;
             }
@@ -312,7 +311,7 @@ impl Owner {
             leg_id: None,
             incarnation_mark: None,
             state: TxnState::Trying,
-            destination: Some(stamped_destination(req.top_via(), src)),
+            destination: Some(self.answered_at(req.top_via(), src, home)),
             home,
         };
         let continued = matches!(retired, Retired::Reopens(_));

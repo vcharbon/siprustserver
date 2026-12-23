@@ -53,7 +53,11 @@ impl Owner {
         match refuse(error, src, &refusals.tagger, agent, || cap.try_take(now)) {
             ParseRefusal::Answer(response) => {
                 // §18.2.2: the stamped top Via's response target.
-                let dest = response_destination(response.top_via()).unwrap_or(src);
+                let dest = if served.is_over_streams() {
+                    src
+                } else {
+                    response_destination(response.top_via()).unwrap_or(src)
+                };
                 self.send_uncounted((homes, home), response.image(), dest).await;
                 self.metrics.parse_refusals_answered.fetch_add(1, Relaxed);
             }

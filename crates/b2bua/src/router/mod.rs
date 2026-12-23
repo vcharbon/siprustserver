@@ -387,7 +387,7 @@ impl RouterCtx {
         }
         let Some(leg_id) = crate::rules::stated_headers::answering_leg(call, req) else { return };
         let config = self.ending_config_of(call);
-        let to = reply_to::reply_to(req, src);
+        let to = sip_message::received::stamped_destination(req.top_via(), src);
         let toward = (to.ip().to_string(), to.port());
         for noted in crate::rewrite::rewrite_answer(call, &config, leg_id, answer, &toward) {
             self.note_rewrite(noted);

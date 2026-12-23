@@ -8,7 +8,11 @@ use super::*;
 /// bundle — noted as absorbed — and it still never reaches an expect.
 #[tokio::test(start_paused = true)]
 async fn an_absorbed_retransmission_is_recorded_and_never_reaches_an_expect() {
-    let scene = api_scene("pivot-retransmit-absorbed").await;
+    let scene = api_scene_on(Harness::with_hop_resends(
+        "pivot-retransmit-absorbed",
+        SIMULATED_TRANSIT_DELAY_MS,
+    ))
+    .await;
     let (outcome, dir) = replay(&scene, "retransmit-absorbed.v3.json").await;
     assert_bundle_is_complete(&outcome, &dir);
 
@@ -310,7 +314,11 @@ async fn a_held_ack_s_count_is_drawn_by_the_repeats_of_the_final_its_transaction
 /// a loop that cannot hear it until the last rung is out.
 #[tokio::test(start_paused = true)]
 async fn a_ladder_paces_its_own_leg_and_parks_no_other() {
-    let scene = api_scene("pivot-ladder-beside-the-loop").await;
+    let scene = api_scene_on(Harness::with_hop_resends(
+        "pivot-ladder-beside-the-loop",
+        SIMULATED_TRANSIT_DELAY_MS,
+    ))
+    .await;
     let (outcome, dir) = replay(&scene, "ladder-beside-the-loop.v3.json").await;
     assert_bundle_is_complete(&outcome, &dir);
 

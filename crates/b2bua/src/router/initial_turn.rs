@@ -135,7 +135,10 @@ async fn initial_invite_turn(
         let resp = build_unborn_500(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
         if let Ok(mut resp) = resp {
             ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
-            let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
+            let _ = ctx
+                .txn
+                .send_response_on(resp, reply_to(&ctx.txn, req, (src, home)), HomeId::new(home))
+                .await;
         }
         ctx.metrics.bump_store_fault_rejected();
         if copy {
@@ -162,7 +165,10 @@ async fn initial_invite_turn(
         let merged = build_merged_482(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
         if let Ok(mut merged) = merged {
             ctx.rewrite_resident_answer(call_ref, req, src, &mut merged);
-            let _ = ctx.txn.send_response_on(merged, reply_to(req, src), HomeId::new(home)).await;
+            let _ = ctx
+                .txn
+                .send_response_on(merged, reply_to(&ctx.txn, req, (src, home)), HomeId::new(home))
+                .await;
         }
         ctx.metrics.new_calls().refuse_copy();
         return if resident { Turn::Consumed } else { Turn::Shed };
@@ -188,7 +194,10 @@ async fn initial_invite_turn(
     let Ok(caller) = crate::rules::relay::rebuild_a_leg_invite(&call.a_leg_invite) else {
         let resp = build_unborn_500(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
         if let Ok(resp) = resp {
-            let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
+            let _ = ctx
+                .txn
+                .send_response_on(resp, reply_to(&ctx.txn, req, (src, home)), HomeId::new(home))
+                .await;
         }
         ctx.metrics.new_calls().reject(Refusal::Unrecoverable, class);
         ctx.state.clear_setup_cancelled(call_ref, cseq);
@@ -399,7 +408,10 @@ pub(super) async fn refuse_identity_in_use(
         if let Some(call_ref) = rewritten_on {
             ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
         }
-        let _ = ctx.txn.send_response_on(resp, reply_to(req, src), HomeId::new(home)).await;
+        let _ = ctx
+            .txn
+            .send_response_on(resp, reply_to(&ctx.txn, req, (src, home)), HomeId::new(home))
+            .await;
     }
     ctx.metrics.new_calls().reject(Refusal::IdentityInUse, class_of(req));
 }

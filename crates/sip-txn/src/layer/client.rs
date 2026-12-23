@@ -229,9 +229,9 @@ impl Owner {
         max_ms: u64,
         timeout_kind: TxnTimeoutKind,
     ) {
-        let Some(class) = self.clients.get(branch).map(|t| match t.kind {
-            TxnKind::Invite => Class::InviteClient,
-            TxnKind::NonInvite => Class::NonInviteClient,
+        let Some((class, home)) = self.clients.get(branch).map(|t| match t.kind {
+            TxnKind::Invite => (Class::InviteClient, t.home),
+            TxnKind::NonInvite => (Class::NonInviteClient, t.home),
         }) else {
             return;
         };
@@ -240,14 +240,14 @@ impl Owner {
         // initial-INVITE bound extends the wait for a response, never the
         // retransmit storm.
         let schedule = Schedule::rfc(class).with_give_up(ms(max_ms.min(TIMER_B)));
-        let Some((ladder, first)) = Ladder::armed(schedule) else { return };
-        let r_key = self.arm(Timer::ClientRetransmit(branch.to_string()), first);
+        let (ladder, first) = self.ladder_on(home, schedule).unzip();
+        let r_key = first.map(|at| self.arm(Timer::ClientRetransmit(branch.to_string()), at));
         let t_key = self.arm(Timer::ClientTimeout(branch.to_string()), ms(max_ms));
         if let Some(txn) = self.clients.get_mut(branch) {
-            txn.retransmit_key = Some(r_key);
+            txn.retransmit_key = r_key;
             txn.timeout_key = Some(t_key);
             txn.retransmit_buf = Some(buf);
-            txn.ladder = Some(ladder);
+            txn.ladder = ladder;
             txn.timeout_kind = timeout_kind;
             txn.destination = Some(dest);
         }

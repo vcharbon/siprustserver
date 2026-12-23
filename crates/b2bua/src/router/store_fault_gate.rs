@@ -110,7 +110,7 @@ pub(super) async fn refuse_on_store_fault(
             }
             ctx.rewrite_answer(call, req, src, &mut resp);
         }
-        let dest = super::reply_to::reply_to(req, src);
+        let dest = super::reply_to::reply_to(&ctx.txn, req, (src, home));
         let _ = ctx.txn.send_response_on(resp, dest, sip_txn::HomeId::new(home)).await;
     }
     ctx.metrics.bump_store_fault_rejected();

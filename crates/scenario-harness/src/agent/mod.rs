@@ -87,6 +87,7 @@ mod cseq_applier;
 mod dialog;
 pub(crate) mod dialog_gate;
 mod dialog_views;
+mod drain;
 pub mod echo;
 mod failure_dump;
 mod harness;

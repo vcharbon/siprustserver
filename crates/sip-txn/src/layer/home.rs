@@ -179,6 +179,10 @@ impl Homes {
         self.served.get(usize::from(home.0))
     }
 
+    pub(super) fn iter(&self) -> impl Iterator<Item = &Served> {
+        self.served.iter()
+    }
+
     /// How many homes the layer serves.
     pub(super) fn count(&self) -> usize {
         self.served.len()
