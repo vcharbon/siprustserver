@@ -329,6 +329,16 @@ const rangUnder = (...contacts: ReadonlyArray<string>): RfcFacts =>
     }
   })
 
+const contactOnNotifyAnswer = headerProbe({ name: "Contact", step: "s10", scope: answering(200, "NOTIFY"), replayed: ["<sip:198.51.100.20:5090>"] })
+
+/** Leg A's confirmed dialog, the replay's tag `t1`: `before` as she received it, then the replay's 2xx to her NOTIFY at s10. */
+const notifiedAfter = (...before: ReadonlyArray<Classifier.Reception>): RfcFacts =>
+  ranWith({ s10: "A" }, {
+    receptions: { A: [...before, { step: "s10", status: 200, cseqMethod: "NOTIFY", toTag: "t1", contact: "<sip:198.51.100.20:5090>" }] }
+  })
+
+const answeredUnder = (contact: string, toTag = "t1"): Classifier.Reception => ({ status: 200, cseqMethod: "INVITE", toTag, contact })
+
 const RELAYED_SET = "INVITE, ACK, PRACK, CANCEL, BYE"
 
 /** The peer's Allow the replay alone carries on a 200 to a NOTIFY at `step`, handed in and driven. */
@@ -670,7 +680,12 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
     named: [
       { probe: headerProbe({ name: "Contact", scope: on200Bye, replayed: ["<sip:198.51.100.20:5090>"] }) },
       { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.20:5090>") },
-      { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.21:5090>", "<sip:198.51.100.20:5090>") }
+      { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.21:5090>", "<sip:198.51.100.20:5090>") },
+      { probe: contactOnNotifyAnswer, facts: notifiedAfter(answeredUnder("<sip:198.51.100.20:5090>")) },
+      {
+        probe: contactOnNotifyAnswer,
+        facts: notifiedAfter({ method: "INVITE", cseqMethod: "INVITE", from: "<sip:bob@198.51.100.20>;tag=t1", contact: "<sip:198.51.100.20:5090>" })
+      }
     ],
     visible: [
       {
@@ -689,6 +704,18 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
         leftTo: undefined,
         probe: contactOnPrackAnswer,
         facts: rangUnder("<sip:198.51.100.20:5090>", "<sip:198.51.100.21:5090>")
+      },
+      {
+        defect: "a Contact on a 2xx to NOTIFY that moves the dialog's target (RFC 3261 §12.2.1.2)",
+        leftTo: undefined,
+        probe: contactOnNotifyAnswer,
+        facts: notifiedAfter(answeredUnder("<sip:198.51.100.20:5090>"), answeredUnder("<sip:198.51.100.21:5090>"))
+      },
+      {
+        defect: "a Contact on a 2xx to NOTIFY the replay stated on another dialog of the leg alone",
+        leftTo: undefined,
+        probe: contactOnNotifyAnswer,
+        facts: notifiedAfter(answeredUnder("<sip:198.51.100.20:5090>", "t2"))
       },
       {
         defect: "a Contact the replay adds on a 2xx to UPDATE: a target refresh (RFC 3261 §12.2)",

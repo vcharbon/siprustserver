@@ -17,7 +17,7 @@ import {
   sessIdAlone,
   sessIdOf
 } from "@sip/delta-rules/value-forms"
-import type { Probe } from "@sip/pipeline"
+import { type Classifier, Fold, type Probe } from "@sip/pipeline"
 import type { RfcRow } from "./row.js"
 
 /** The replay carries the header: a message it sent without one stays a finding. */
@@ -160,20 +160,41 @@ const restatesEarlyDialogContact = (h: Probe.HeaderProbe, facts: RunFacts): bool
   return stated !== undefined && ringing?.contact === stated
 }
 
+/** The SUT's own tag on a datagram it sent: a response's To, a request's From (RFC 3261 §12.1). */
+const ownTag = (r: Classifier.Reception): string | undefined =>
+  r.method === undefined ? r.toTag : r.from === undefined ? undefined : Fold.parseNameAddr(r.from)?.params.get("tag")
+
+/**
+ * Whether the one Contact `h` states on a 2xx to NOTIFY is the last one the
+ * SUT stated before it on that dialog, on the leg the step rides, in the wire
+ * order the run received both: the target the peer already holds.
+ */
+const restatesDialogContact = (h: Probe.HeaderProbe, facts: RunFacts): boolean => {
+  const stated = single(h, "replayed")
+  const received = legRunFacts(facts, h.step)?.received ?? []
+  const at = received.findIndex((r) => r.step === h.step && r.cseqMethod === "NOTIFY" && inStatuses(r.status, "2xx"))
+  const tag = received[at]?.toTag
+  const held = tag === undefined ? undefined : received.slice(0, at).findLast((r) => r.contact !== undefined && ownTag(r) === tag)
+  return stated !== undefined && held?.contact === stated
+}
+
 export const contactAdvertisedOnLocallyAnswered: RfcRow = {
   id: "contact-advertised-on-locally-answered",
-  on: { kind: "header", family: ["contact"], scope: ["BYE", "CANCEL", "PRACK", "INVITE", "ACK"] },
-  rfc: "RFC 3261 §20.10",
+  on: { kind: "header", family: ["contact"], scope: ["BYE", "CANCEL", "PRACK", "NOTIFY", "INVITE", "ACK"] },
+  rfc: "RFC 3261 §20.10, §12.2.1.2",
   why:
     "A Contact only the stack states on a 2xx to BYE or CANCEL, a 4xx-6xx INVITE final, an ACK, " +
-    "or a 2xx to PRACK restating its early dialog's 18x Contact: RFC 3261 §20.10 neither requires " +
-    "nor forbids it. A 3xx's redirect targets and a 2xx to INVITE or UPDATE (§12.2) stay out.",
+    "or restated: its early dialog's 18x Contact on a 2xx to PRACK, the dialog's last on a 2xx to " +
+    "NOTIFY. RFC 3261 §20.10 neither requires nor forbids it. A 3xx's targets and a 2xx to " +
+    "INVITE or UPDATE stay out.",
   header: (h, facts) => {
     if (!onlyReplayed(h)) return false
     if (h.scope.kind !== "response") return isRequest(h.scope, "ACK")
     const { cseqMethod, status } = h.scope
     if (inStatuses(status, "2xx")) {
-      return cseqMethod === "BYE" || cseqMethod === "CANCEL" || (cseqMethod === "PRACK" && restatesEarlyDialogContact(h, facts.facts))
+      return cseqMethod === "BYE" || cseqMethod === "CANCEL" ||
+        (cseqMethod === "PRACK" && restatesEarlyDialogContact(h, facts.facts)) ||
+        (cseqMethod === "NOTIFY" && restatesDialogContact(h, facts.facts))
     }
     return status >= 400 && cseqMethod === "INVITE"
   }
