@@ -1,8 +1,9 @@
 //! Cross-phase guards + the overall-safety watchdog: a second REFER (491),
 //! glare re-INVITEs from C or A during realign (491), the referrer B's
 //! in-dialog requests during realign (its BYE ends its leg alone, its ACK is
-//! `relay-ack`'s, its PRACK `relay-prack`'s, anything else 500 with
-//! `Retry-After`), and the whole-transfer safety timeout (rollback).
+//! `relay-ack`'s, its PRACK `relay-prack`'s, any other 500 with
+//! `Retry-After`, or its permanent final where no relay carries its method),
+//! and the whole-transfer safety timeout (rollback).
 
 use b2bua_sdk::sm_rule;
 use call::{CdrEventType, Direction, TerminationCause, TimeoutKind};
@@ -178,7 +179,8 @@ pub(super) fn referrer_bye_in_realign() -> RuleDefinition {
 }
 
 /// transfer-b-in-cre-are-reject: referrer B's in-dialog request during
-/// realigning → 500 with `Retry-After`. Its dialog lives until the merge's
+/// realigning → 500 with `Retry-After`, or the permanent final of a method
+/// relayed in no dialog (489 to a SUBSCRIBE). Its dialog lives until the merge's
 /// BYE; a 481 would end it at B (RFC 3261 §12.2.1.2). Its BYE is
 /// `transfer-referrer-bye`'s, its ACK `relay-ack`'s (no response, §17.1.1.3),
 /// its PRACK `relay-prack`'s (a 2xx or a 481, RFC 3262 §3).

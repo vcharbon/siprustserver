@@ -113,10 +113,10 @@ fn no_dialog(sent: &[Sent<'_>], at: usize, request: &Sent<'_>) -> bool {
 }
 
 /// Whether `request` comes from a transferor whose REFER the B2BUA at `b2bua`
-/// accepted on that dialog (RFC 3515 §2.4.4), and the B2BUA has since sent
-/// another party a re-INVITE: it is joining the other two, and holds the
-/// transferor's requests off until its BYE. `sent` is what left before the
-/// final.
+/// accepted on that dialog (RFC 3515 §2.4.4), and the B2BUA has since invited
+/// a party and re-INVITEd it: it is joining the transfer's target and the
+/// other party, and holds the transferor's requests off until its BYE. `sent`
+/// is what left before the final.
 fn transferred(sent: &[Sent<'_>], b2bua: SocketAddr, request: &Sent<'_>) -> bool {
     let accepted = sent.iter().position(|m| {
         m.from == b2bua
@@ -126,11 +126,10 @@ fn transferred(sent: &[Sent<'_>], b2bua: SocketAddr, request: &Sent<'_>) -> bool
             && m.id.status.is_some_and(|s| (200..300).contains(&s))
     });
     accepted.is_some_and(|at| {
-        sent[at..].iter().any(|m| {
-            m.from == b2bua
-                && m.to != request.from
-                && m.id.method == Some("INVITE")
-                && m.id.to_tag.is_some()
+        let invites =
+            || sent[at..].iter().filter(|m| m.from == b2bua && m.id.method == Some("INVITE"));
+        invites().filter(|first| first.id.to_tag.is_none()).any(|first| {
+            invites().any(|m| m.id.to_tag.is_some() && m.id.call_id == first.id.call_id)
         })
     })
 }

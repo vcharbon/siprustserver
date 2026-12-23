@@ -15,6 +15,8 @@ use super::{refused, Unrelayed};
 const A: &str = "192.0.2.1:5060";
 const B2BUA: &str = "192.0.2.2:5060";
 const C: &str = "192.0.2.3:5060";
+/// The target of a transfer.
+const D: &str = "192.0.2.4:5060";
 
 /// `start` sent from `src` to `dst` on the leg `leg`, whose From tag is `f`
 /// and To tag `t`, in the transaction `cseq`, with the rows `rows`.
@@ -219,27 +221,41 @@ fn a_session_change_refused_over_none_is_charged() {
 }
 
 /// A transferor's request may draw a 500 with a Retry-After once the B2BUA
-/// re-INVITEs another party for its accepted REFER, and no other refusal: the
-/// B2BUA's BYE is still to come on that dialog. Before that re-INVITE, or from
-/// the other party, the 500 is charged.
+/// re-INVITEs the target of its accepted REFER, and no other refusal: the
+/// B2BUA's BYE is still to come on that dialog. Before that re-INVITE, one
+/// relayed to the other party included, or from the other party, the 500 is
+/// charged.
 #[test]
 fn a_transferor_s_request_may_be_held_off_while_the_others_are_joined() {
     let on = ("c", "ct");
     let later = "Retry-After: 1\r\n";
-    let transfer = |joined: bool, (party, leg): (&str, (&str, &str)), status: u16, rows: &str| {
+    let relayed = || vec![request(B2BUA, A, ("a", "at"), "7 INVITE")];
+    let invited = || {
+        vec![
+            request(B2BUA, D, ("d", ""), "1 INVITE"),
+            answer(D, B2BUA, 200, ("d", "dt"), "1 INVITE"),
+        ]
+    };
+    let joined = || [invited(), vec![request(B2BUA, D, ("d", "dt"), "2 INVITE")]].concat();
+    let transfer = |since: Vec<Step>,
+                    (party, leg): (&str, (&str, &str)),
+                    status: u16,
+                    rows: &str| {
         let mut steps =
             with([request(C, B2BUA, on, "2 REFER"), answer(B2BUA, C, 202, on, "2 REFER")]);
-        steps.extend(joined.then(|| request(B2BUA, A, ("a", "at"), "7 INVITE")));
+        steps.extend(since);
         steps.push(request(party, B2BUA, leg, "3 INFO"));
         steps.push(sent(B2BUA, party, &format!("SIP/2.0 {status} Reason"), leg, "3 INFO", rows));
         judged(steps, None)
     };
-    assert_eq!(transfer(true, (C, on), 500, later), None);
-    assert!(transfer(true, (C, on), 500, "").is_some());
-    assert!(transfer(true, (C, on), 481, "").is_some());
-    assert!(transfer(true, (C, on), 481, later).is_some());
-    assert!(transfer(false, (C, on), 500, later).is_some());
-    assert!(transfer(true, (A, ("a", "at")), 500, later).is_some());
+    assert_eq!(transfer(joined(), (C, on), 500, later), None);
+    assert!(transfer(joined(), (C, on), 500, "").is_some());
+    assert!(transfer(joined(), (C, on), 481, "").is_some());
+    assert!(transfer(joined(), (C, on), 481, later).is_some());
+    assert!(transfer(vec![], (C, on), 500, later).is_some());
+    assert!(transfer(relayed(), (C, on), 500, later).is_some());
+    assert!(transfer(invited(), (C, on), 500, later).is_some());
+    assert!(transfer(joined(), (A, ("a", "at")), 500, later).is_some());
 }
 
 /// A BYE of another leg that came before the request left does not excuse
