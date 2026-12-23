@@ -15,7 +15,7 @@ pub fn stored_images(call: &Call) -> Vec<&[u8]> {
             record_images(record, &mut images);
         }
     }
-    images.extend(call.answered.iter().map(|a| a.response.wire().0));
+    images.extend(call.answered.iter().filter_map(|a| a.response.as_ref()).map(|r| r.wire().0));
     let shown = call.provisionals.iter().filter_map(|p| p.shown.as_ref());
     images.extend(shown.filter_map(|s| match &s.ladder {
         Ladder::Repeating(emission) => Some(emission.wire().0),

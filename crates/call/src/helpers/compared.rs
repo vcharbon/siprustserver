@@ -16,8 +16,8 @@
 //! - the container's value stands: the keepalive request records, the
 //!   keepalive and limiter-refresh ledger entries, the ladder rungs a quiet
 //!   turn moves (none changes a dialog), the trace fields, the leg-id space
-//!   the node acting on the call mints from, the finals of the answered
-//!   non-INVITE requests a copy of one draws again.
+//!   the node acting on the call mints from, the answered requests a copy of
+//!   one is recognised by, with their finals.
 
 use std::collections::BTreeSet;
 

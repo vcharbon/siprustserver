@@ -311,8 +311,8 @@ async fn answer_keepalive(ctx: &Arc<RouterCtx>, req: &SipRequest, (src, home): (
     }
 }
 
-/// Relinquish the server transaction the layer opened for the initial INVITE
-/// `event` carries, sending nothing: another transaction answers it.
+/// Relinquish the server transaction the layer opened for the INVITE `event`
+/// carries, sending nothing: another transaction answers it, or answered it.
 pub(super) async fn relinquish_arrival(ctx: &RouterCtx, event: &CallEvent) {
     let CallEvent::Sip { message, .. } = event else { return };
     let SipMessage::Request(req) = message.as_ref() else { return };

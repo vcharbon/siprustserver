@@ -41,14 +41,13 @@ fn turn_sending(responses: Vec<SipResponse>) -> HandlerResult {
 }
 
 /// A non-INVITE final is kept, keyed by its transaction, until Timer J; a
-/// provisional, an INVITE's final and a CANCEL's are not.
+/// provisional and a CANCEL's final are not.
 #[test]
 fn a_non_invite_final_is_kept_until_timer_j() {
     let result = retain(
         turn_sending(vec![
             response(200, "INFO", "z9hG4bK-info"),
             response(100, "REFER", "z9hG4bK-trying"),
-            response(200, "INVITE", "z9hG4bK-invite"),
             response(200, "CANCEL", "z9hG4bK-cancel"),
         ]),
         1_000,
@@ -61,6 +60,28 @@ fn a_non_invite_final_is_kept_until_timer_j() {
     let later = HandlerResult { call: result.call, effects: HandlerEffects::new() };
     let later = retain(later, 1_000 + AnsweredRequest::TIMER_J_MS);
     assert!(later.call.answered.is_empty(), "Timer J drops it");
+}
+
+/// A re-INVITE is kept whatever its final, a refusal with the bytes a copy
+/// draws and an acceptance with none; the caller's initial INVITE is not.
+#[test]
+fn a_re_invite_is_kept_with_its_refusal_alone() {
+    let refusal = response(488, "INVITE", "z9hG4bK-refused");
+    let image = refusal.image().to_vec();
+    let mut turn = turn_sending(vec![
+        refusal,
+        response(200, "INVITE", "z9hG4bK-accepted"),
+        response(180, "INVITE", "z9hG4bK-ringing"),
+    ]);
+    turn.call.a_leg_invite.cseq = 1;
+    let kept = retain(turn, 0).call.answered;
+    let kept: Vec<_> =
+        kept.iter().map(|a| (a.branch.as_str(), a.response.as_ref().map(|r| r.wire().0))).collect();
+    assert_eq!(kept, [("z9hG4bK-refused", Some(image.as_slice())), ("z9hG4bK-accepted", None)]);
+
+    let mut initial = turn_sending(vec![response(200, "INVITE", "z9hG4bK-initial")]);
+    initial.call.a_leg_invite.cseq = 2;
+    assert!(retain(initial, 0).call.answered.is_empty(), "the initial INVITE's is on its leg");
 }
 
 /// A turn that ends the call keeps nothing.

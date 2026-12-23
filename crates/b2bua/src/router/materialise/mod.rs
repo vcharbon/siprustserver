@@ -75,6 +75,7 @@ mod received_request;
 mod rejected_dialled;
 mod seed_images;
 mod seeds;
+mod settled_reinvite;
 mod trigger;
 mod unsent;
 pub(in crate::router) use met_seeds::{answered_invite_seeds, dialled_invite_seeds};
@@ -399,11 +400,12 @@ pub(super) async fn arm(
 /// INVITE a peer already admitted or an INVITE whose 2xx it retains
 /// ([`seeds::names_server_branch`]: a copy the seeded transaction absorbs, so
 /// the rules never take it for a new request, never mint a second relay for
-/// the round nor refuse its copy as glare); a non-INVITE
+/// the round nor refuse its copy as glare); one it names answered otherwise is
+/// answered from the record ([`settled_reinvite`]); a non-INVITE
 /// request only when the record names its branch as a request it relayed or
 /// holds ([`seeds::names_received_branch`]: a copy of it is absorbed, never
 /// relayed a second time) or answered while its server transaction is
-/// Completed ([`seeds::names_answered_branch`]: a copy draws the final the
+/// Completed ([`named_requests::answered_on`]: a copy draws the final the
 /// record holds) — a relay whose client transaction this node does
 /// not hold is superseded instead: dropped from the record, and the copy
 /// relayed afresh; any other request, a response a transaction here already
@@ -423,7 +425,12 @@ pub(super) async fn reoffer_trigger(
         SipMessage::Response(_) => !matched_client_txn,
         SipMessage::Request(req) if req.method() == Method::Cancel => true,
         SipMessage::Request(req) if req.method() == Method::Invite => {
-            seeds::names_server_branch(&call, req.top_via().branch().unwrap_or_default())
+            let named =
+                seeds::names_server_branch(&call, req.top_via().branch().unwrap_or_default());
+            if !named && Box::pin(settled_reinvite::answer_copy(ctx, &call, req, event)).await {
+                return Offered::Absorbed;
+            }
+            named
         }
         SipMessage::Request(req) if req.method() == Method::Ack => false,
         SipMessage::Request(req) => {
@@ -431,12 +438,8 @@ pub(super) async fn reoffer_trigger(
             match named_requests::received_record(&call, branch) {
                 None => {
                     let now_ms = ctx.clock.now_ms();
-                    named_requests::names_answered_branch(
-                        &call,
-                        branch,
-                        req.method().as_str(),
-                        now_ms,
-                    )
+                    let method = req.method().as_str();
+                    named_requests::answered_on(&call, branch, method, now_ms).is_some()
                 }
                 Some(record) => match record.branch() {
                     // A relay whose client transaction is another node's:

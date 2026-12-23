@@ -502,11 +502,11 @@ async fn an_unreadable_image_no_seed_names_does_not_discharge_the_call() {
     call.answered.push(call::AnsweredRequest {
         method: "INFO".into(),
         branch: "z9hG4bK-stale".into(),
-        response: call::RetainedEmission::on_trigger(
+        response: Some(call::RetainedEmission::on_trigger(
             b"\xffnot a message".to_vec(),
             ("192.0.2.77".to_string(), 5070),
             call::Repeated::response("INFO", 200),
-        ),
+        )),
         until_ms: n.clock.now_ms() - 1,
     });
     put(&n.store, BAK, "w0", &call).await;
@@ -514,6 +514,47 @@ async fn an_unreadable_image_no_seed_names_does_not_discharge_the_call() {
     let _guard = ctx.state.lock(&call.call_ref).await;
     served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
     assert_eq!(n.metrics.unrecoverable_calls_total(), 0);
+}
+
+/// A takeover sends the final its record keeps of a non-INVITE request, and
+/// not the one it keeps of a refused re-INVITE: that one's ACK may have come
+/// (RFC 3261 §17.2.1), so only a copy of the re-INVITE draws it.
+#[tokio::test(start_paused = true)]
+async fn a_takeover_sends_no_kept_reinvite_final_of_its_own() {
+    let net = SimulatedSignalingNetwork::new(1);
+    let n = node_on(&net, "w1", |_| {}, Vec::new()).await;
+    let ctx = n.core.router_ctx();
+    let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.expect("the caller");
+
+    let mut call = call_in("w0", "w1", "cid-kept", CallModelState::Active, &n.clock);
+    for (method, status) in [("INVITE", 488), ("INFO", 200)] {
+        let branch = format!("z9hG4bK-{method}");
+        let image = format!(
+            "SIP/2.0 {status} Kept\r\nVia: SIP/2.0/UDP {};branch={branch}\r\n\
+             From: <sip:alice@example.com>;tag=atag\r\nTo: <sip:bob@example.com>;tag=own\r\n\
+             Call-ID: cid-kept\r\nCSeq: 2 {method}\r\nContent-Length: 0\r\n\r\n",
+            src()
+        );
+        let kept = call::RetainedEmission::on_trigger(
+            image.into_bytes(),
+            (src().ip().to_string(), src().port()),
+            call::Repeated::response(method, status),
+        );
+        let now_ms = n.clock.now_ms();
+        call.answered.push(call::AnsweredRequest::new(method, &branch, Some(kept), now_ms));
+    }
+    put(&n.store, BAK, "w0", &call).await;
+
+    let _guard = ctx.state.lock(&call.call_ref).await;
+    served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
+    tokio::time::advance(std::time::Duration::from_secs(5)).await;
+    sip_clock::testkit::settle().await;
+    let mut finals = Vec::new();
+    while let Some(packet) = caller.try_recv() {
+        let sent = String::from_utf8_lossy(&packet.raw).to_string();
+        finals.extend(sent.lines().find(|l| l.starts_with("CSeq:")).map(str::to_string));
+    }
+    assert_eq!(finals, ["CSeq: 2 INFO"], "the refusal waits for a copy");
 }
 
 /// Every reclaim miss is typed: a ref this node backs up, a ref with no body.

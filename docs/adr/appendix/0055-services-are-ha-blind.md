@@ -191,7 +191,11 @@ the final (§17.2.2), and seeded Completed on it, the final sent once at the
 seed: the record may hold it before the wire saw it, and a copy of the
 request that reaches the node serving the call draws it again, so the rules
 never read the copy as a new request (a second relay, a REFER read as
-glare). A CANCEL the
+glare). A re-INVITE answered with a final is kept as long, 64·T1, and never
+seeded: its ACK may have come. A copy of a refused one draws that refusal on
+the transaction it opened, on Timer G until the ACK (§17.2.1); a copy of an
+accepted one, its 2xx ACKed, is absorbed and that transaction dropped; neither
+is relayed, whichever owner settled it. A CANCEL the
 record holds as sent for a dialled INVITE rides that INVITE's seed, held
 until a provisional: the seed sends the INVITE once, which the callee answers
 with its latest provisional, releasing the CANCEL, or with its final, which

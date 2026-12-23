@@ -99,11 +99,11 @@ fn every_seed_forms_from_an_image_the_strict_parser_refuses() {
     call.answered.push(call::AnsweredRequest {
         method: "INFO".into(),
         branch: "z9hG4bK-info".into(),
-        response: call::RetainedEmission::on_trigger(
+        response: Some(call::RetainedEmission::on_trigger(
             holding_refused_lines(info_200.as_bytes()),
             ("10.0.0.2".to_string(), 5070),
             call::Repeated::response("INFO", 200),
-        ),
+        )),
         until_ms: 30_000,
     });
     let seeds = seeds_for(&call, 0);

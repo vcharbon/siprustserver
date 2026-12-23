@@ -75,8 +75,7 @@ async fn dies_before_the_report(s: &mut Scene, held: HeldTurn, since: usize) {
 /// Whether `call`'s record holds, as they left it or were to leave it, the
 /// final of the BYE it took and the BYE it sends its other leg.
 fn holds_both_sides_of_the_hangup(call: &Call) -> bool {
-    let answered =
-        call.answered.iter().any(|a| a.method == "BYE" && !a.response.wire().0.is_empty());
+    let answered = call.answered.iter().any(|a| a.method == "BYE" && a.response.is_some());
     let sent = call::helpers::every_record(call)
         .any(|(_, _, r)| r.method == "BYE" && r.sent.as_ref().is_some_and(|s| !s.image.is_empty()));
     answered && sent

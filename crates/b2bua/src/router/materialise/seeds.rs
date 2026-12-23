@@ -46,10 +46,12 @@
 //!   request (§17.2.2).
 
 use std::collections::HashSet;
+use std::net::SocketAddr;
 
 use b2bua_sdk::event::CallEvent;
 use call::{
-    Call, Dialog, Leg, OutboundInvite, RequestRecord, RetainedEmission, SentRequest, Unacked2xx,
+    AnsweredRequest, Call, Dialog, Leg, OutboundInvite, RequestRecord, RetainedEmission,
+    SentRequest, Unacked2xx,
 };
 use sip_message::generators::{generate_cancel, InviteClientTransactionHandle};
 use sip_message::header::{same_branch, SentBy, Via};
@@ -325,7 +327,9 @@ pub(super) fn invite_record(record: &RequestRecord) -> bool {
 /// The seeds of the received non-INVITE requests `call` answered whose
 /// server transactions are Completed at `now_ms`: each final, as it left,
 /// sent once at the seed — the record may hold it before the wire saw it —
-/// and drawn by each copy of its request (RFC 3261 §17.2.2).
+/// and drawn by each copy of its request (RFC 3261 §17.2.2). A re-INVITE
+/// answered has none: its ACK may have come, so only a copy of it draws its
+/// refusal ([`refusal_seed`]).
 pub(super) fn answered_seeds(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
     answered_reading(call, now_ms, &ImageReads::default())
 }
@@ -334,15 +338,35 @@ pub(super) fn answered_seeds(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
 pub(super) fn answered_reading(call: &Call, now_ms: i64, reads: &ImageReads) -> Vec<TxnSeed> {
     call.answered
         .iter()
-        .filter(|a| a.completed_at(now_ms))
+        .filter(|a| a.method != "INVITE" && a.completed_at(now_ms))
         .filter_map(|a| {
-            let response = parse_emitted_response(&a.response, reads)?;
-            let (_, (host, port)) = a.response.wire();
-            let dest = sip_net::ip_socket_addr(host, port)?;
-            let bound_ms = u64::try_from(a.until_ms.saturating_sub(now_ms)).ok()?;
+            let (response, dest, bound_ms) = kept_final(a, now_ms, reads)?;
             Some(TxnSeed::ServerNonInviteAnswered { response, dest, bound_ms, leg_id: None })
         })
         .collect()
+}
+
+/// The seed a copy of the refused re-INVITE `answered` draws at `now_ms`: the
+/// refusal, sent on the transaction the copy opened and held for what is left
+/// of its Timer H (RFC 3261 §17.2.1). `None` for an accepted one.
+pub(super) fn refusal_seed(answered: &AnsweredRequest, now_ms: i64) -> Option<TxnSeed> {
+    let (response, dest, left) = kept_final(answered, now_ms, &ImageReads::default())?;
+    Some(TxnSeed::ServerRejected { response, dest, leg_id: None, bound_ms: Some(left) })
+}
+
+/// The final `answered` keeps, where it went and what is left at `now_ms` of
+/// the time a copy draws it.
+fn kept_final(
+    answered: &AnsweredRequest,
+    now_ms: i64,
+    reads: &ImageReads,
+) -> Option<(SipResponse, SocketAddr, u64)> {
+    let kept = answered.response.as_ref()?;
+    let response = parse_emitted_response(kept, reads)?;
+    let (_, (host, port)) = kept.wire();
+    let dest = sip_net::ip_socket_addr(host, port)?;
+    let left = u64::try_from(answered.until_ms.saturating_sub(now_ms)).ok()?;
+    Some((response, dest, left))
 }
 
 /// The client seed of a sent non-INVITE request: the request as it left and
