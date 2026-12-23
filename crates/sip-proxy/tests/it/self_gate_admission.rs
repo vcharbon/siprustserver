@@ -127,7 +127,7 @@ impl ProxySelfGate for ForceRejectGate {
 /// Drive a single new-dialog external INVITE through a gate that rejects for
 /// the given reason and assert the on-wire 503 the source receives.
 async fn assert_wire_503(name: &str, gate_reason: ShedReason) {
-    let h = Harness::with_transit_delay(name, 0);
+    let h = Harness::with_transit_delay(name, 1);
     let (bob_ep, _bob_addr) = h.bind_peer("bob", BOB).await;
     let (strategy, registry) = forward_all_with_worker();
     let gate = ForceRejectGate::new(gate_reason);
@@ -145,7 +145,7 @@ async fn assert_wire_503(name: &str, gate_reason: ShedReason) {
 
     client.send_to(&ack_for_reject(ALICE, "z9hG4bK-rej", &resp), proxy.addr()).await.unwrap();
 
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    h.advance(std::time::Duration::from_millis(50)).await;
     assert!(bob_ep.try_recv().is_none(), "a shed INVITE must not reach the backend");
     let _ = h.finish().await;
 }
@@ -168,12 +168,12 @@ Content-Length: 0\r\n\r\n",
     .into_bytes()
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_cps_refusal_returns_the_bare_503() {
     assert_wire_503("self-gate-503-cps", ShedReason::Cps).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_intake_age_refusal_returns_the_bare_503() {
     assert_wire_503("self-gate-503-intake-age", ShedReason::IntakeAge).await;
 }
@@ -291,9 +291,9 @@ impl ProxySelfGate for BypassProbeGate {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn emergency_new_dialog_invite_bypasses_the_gate() {
-    let h = Harness::with_transit_delay("self-gate-bypass-emergency", 0);
+    let h = Harness::with_transit_delay("self-gate-bypass-emergency", 1);
     let (bob_ep, _bob_addr) = h.bind_peer("bob", BOB).await;
     let (strategy, registry) = forward_all_with_worker();
     let gate = BypassProbeGate::new();
@@ -303,7 +303,7 @@ async fn emergency_new_dialog_invite_bypasses_the_gate() {
     let invite = new_invite(ALICE, "z9hG4bK-emg", Some("esnet.0"));
     client.send_to(&invite, proxy.addr()).await.unwrap();
 
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    h.advance(std::time::Duration::from_millis(50)).await;
     let forward =
         bob_ep.try_recv().expect("an emergency INVITE must bypass the gate and reach bob");
     assert!(client.try_recv().is_none(), "an emergency INVITE must NOT be 503'd");
@@ -314,9 +314,9 @@ async fn emergency_new_dialog_invite_bypasses_the_gate() {
     let _ = h.finish().await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn worker_outbound_new_dialog_invite_bypasses_the_gate() {
-    let h = Harness::with_transit_delay("self-gate-bypass-internal", 0);
+    let h = Harness::with_transit_delay("self-gate-bypass-internal", 1);
     let (bob_ep, _bob_addr) = h.bind_peer("bob", BOB).await;
     let (strategy, registry) = forward_all_with_worker();
     let gate = BypassProbeGate::new();
@@ -326,7 +326,7 @@ async fn worker_outbound_new_dialog_invite_bypasses_the_gate() {
     let invite = new_invite(WORKER, "z9hG4bK-int", None);
     worker_client.send_to(&invite, proxy.addr()).await.unwrap();
 
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    h.advance(std::time::Duration::from_millis(50)).await;
     let forward =
         bob_ep.try_recv().expect("a worker-outbound INVITE must bypass the gate and reach bob");
     assert!(worker_client.try_recv().is_none(), "a worker-outbound INVITE must NOT be 503'd");
