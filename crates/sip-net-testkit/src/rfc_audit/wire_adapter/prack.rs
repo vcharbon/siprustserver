@@ -1,8 +1,9 @@
 //! The live surfacing of the RFC 3262 family rules.
 //!
 //! `prack-after-invite-failure` gates from the emitter's own ACK of the failure
-//! on: a PRACK before it may have crossed the final, and a lane forwarding a
-//! PRACK never ACKed that final itself.
+//! on: a PRACK before it may have crossed the final, one of a provisional that
+//! came in the final's instant may have waited behind that ACK, and a lane
+//! forwarding a PRACK never ACKed that final itself.
 
 use super::*;
 

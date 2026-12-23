@@ -8,6 +8,7 @@ use sip_message::{sniff, SipStr};
 use crate::rules::branch::BranchName;
 use crate::rules::correlation::Parties;
 use crate::rules::sides::Sides;
+use crate::rules::SAME_INSTANT_US;
 
 use crate::wire::{Kind, Msg};
 
@@ -71,6 +72,8 @@ pub(super) struct Reading<'a> {
     pub(super) final_at: BTreeMap<(&'a str, &'a str, u32), u64>,
     /// The same key → the status of that first final.
     pub(super) final_status: BTreeMap<(&'a str, &'a str, u32), u16>,
+    /// The same key → that first final's index in the view.
+    final_msg: BTreeMap<(&'a str, &'a str, u32), usize>,
     /// (UAC's user agent, Call-ID, INVITE CSeq number) → when that agent first
     /// SENT a CANCEL of the INVITE (RFC 3261 §9.1: the CANCEL's CSeq number is
     /// the INVITE's).
@@ -246,7 +249,12 @@ impl<'a> Reading<'a> {
                 return;
             }
             if status >= 200 {
-                self.answered_finally((taker, msg.call_id.as_str(), msg.cseq), msg.at_us, status);
+                self.answered_finally(
+                    (taker, msg.call_id.as_str(), msg.cseq),
+                    mi,
+                    msg.at_us,
+                    status,
+                );
                 return;
             }
             let Some(head) = head else { return };
@@ -426,10 +434,17 @@ impl<'a> Reading<'a> {
         [to, by].into_iter().flatten().any(|at| *at > after && *at < before)
     }
 
-    fn answered_finally(&mut self, key: (&'a str, &'a str, u32), ts_us: u64, status: u16) {
+    fn answered_finally(
+        &mut self,
+        key: (&'a str, &'a str, u32),
+        msg: usize,
+        ts_us: u64,
+        status: u16,
+    ) {
         if self.final_at.get(&key).is_none_or(|at| ts_us < *at) {
             self.final_at.insert(key, ts_us);
             self.final_status.insert(key, status);
+            self.final_msg.insert(key, msg);
         }
     }
 
@@ -455,6 +470,23 @@ impl<'a> Reading<'a> {
         let branch = self.invite_branch.get(&invite)?;
         let final_us = self.final_at.get(&invite)?;
         self.acked_on.get(&(uac, call, *branch)).copied().filter(|(_, at)| at >= final_us)
+    }
+
+    /// Whether the provisional `p` names reached its sender ahead of the first
+    /// final to the INVITE `p` names, less than [`SAME_INSTANT_US`] before it:
+    /// the provisional may still wait for the sender's transaction user when
+    /// its transaction layer ACKs that final (RFC 3261 §17.1.1.3).
+    pub(super) fn provisional_came_with_the_final(&self, p: &Prack<'a>) -> bool {
+        let Some((rseq, cseq)) = p.rack else { return false };
+        let (uac, call) = (p.src_agent, p.call_id);
+        let named = ObligationKey { uac, call, cseq, dialog: p.dialog, rseq };
+        let invite = (uac, call, cseq);
+        let (Some(provisional), Some(final_us), Some(final_msg)) =
+            (self.owed.get(&named), self.final_at.get(&invite), self.final_msg.get(&invite))
+        else {
+            return false;
+        };
+        provisional.msg < *final_msg && final_us.saturating_sub(provisional.ts_us) < SAME_INSTANT_US
     }
 
     /// When the transaction `p` rides, its Via `branch`, was first sighted at

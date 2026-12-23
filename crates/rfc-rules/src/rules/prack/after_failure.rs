@@ -1,7 +1,7 @@
 //! RFC 3261 §12.3, §13.2.2.3 with RFC 3262 §4: no PRACK into an early dialog
 //! the failure of its INVITE ended.
 
-use crate::rules::Obligation;
+use crate::rules::{Obligation, SAME_INSTANT_US};
 use crate::verdict::{Decision, Evidence, Finding, PrackAfterFailure, RuleId};
 use crate::wire::WireView;
 
@@ -20,6 +20,13 @@ use super::reading::Reading;
 /// sent after it is charged. A retransmission of a PRACK transaction opened
 /// before it is not (§17.1.2.2), but a new PRACK naming the same provisional
 /// is. A UAC whose ACK this view did not carry is never charged.
+///
+/// **That ACK is the transaction layer's** (§17.1.1.3): it leaves before the
+/// transaction user has read the final. A provisional that reached the UAC
+/// less than [`SAME_INSTANT_US`] ahead of the final may still have been queued
+/// to that user, and its PRACK, first sent within [`SAME_INSTANT_US`] of the
+/// ACK, is undecidable. A provisional the UAC had longer, or one that came behind the
+/// final, leaves the PRACK charged however close to the ACK.
 ///
 /// A 2xx, and a re-INVITE's final, end no dialog: neither is an occasion.
 /// A PRACK the sender took and passed on is undecidable: a hop is not a UAC.
@@ -52,18 +59,22 @@ impl Obligation for PrackAfterInviteFailure {
                 out.push(head(Decision::Compliant));
                 continue;
             };
-            if relayed {
-                out.push(head(Decision::Undecidable(
-                    "the endpoint passed the PRACK on (a hop is not a UAC)",
-                )));
-            } else if wire
+            let opened = wire
                 .msgs
                 .get(p.msg)
                 .and_then(|m| m.via_branch.as_deref())
                 .and_then(|branch| seen.prack_txn_opened(p, branch))
-                .is_some_and(|opened| opened < ack_us)
-            {
+                .unwrap_or(p.ts_us);
+            if relayed {
+                out.push(head(Decision::Undecidable(
+                    "the endpoint passed the PRACK on (a hop is not a UAC)",
+                )));
+            } else if opened < ack_us {
                 out.push(head(Decision::Compliant));
+            } else if opened - ack_us < SAME_INSTANT_US && seen.provisional_came_with_the_final(p) {
+                out.push(head(Decision::Undecidable(
+                    "the provisional reached the UAC within one tick of the failure (its PRACK may have waited behind the ACK)",
+                )));
             } else {
                 out.push(head(Decision::Violated(Evidence::PrackAfterFailure(
                     PrackAfterFailure {

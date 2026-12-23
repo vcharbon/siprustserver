@@ -109,7 +109,7 @@ crate::registry::rules! {
     PrackAnswers1xxOffer = "prack-answers-1xx-offer";
     /// RFC 3261 §12.3, §13.2.2.3, RFC 3262 §4: a UAC sends no PRACK into an early dialog a 3xx–6xx
     /// final to its dialog-creating INVITE ended, once it has ACKed that final. Charges the PRACK's
-    /// sender.
+    /// sender; undecidable where the provisional came in the final's own instant.
     PrackAfterInviteFailure = "prack-after-invite-failure";
 }
 

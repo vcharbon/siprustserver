@@ -277,6 +277,17 @@ fn a_prack_of_a_provisional_that_came_with_the_failure_is_undecidable() {
     }
 }
 
+/// A copy of that PRACK, on its branch, not marked a repeat and past the
+/// instant, retransmits it (RFC 3261 §17.1.2.2): undecidable as it is.
+#[test]
+fn a_retransmission_of_an_undecidable_prack_is_undecidable() {
+    let mut msgs = failed_soon_after_the_183(0, 1_201_500);
+    msgs.push(via(prack(1_701_500, UAC, UAS, 2, 5, 1, "tb"), "z9hG4bK-p0", UAC));
+    let f = decide(&PrackAfterInviteFailure, &msgs);
+    assert_eq!(f.len(), 2, "{f:?}");
+    assert!(f.iter().all(|f| matches!(f.decision, Decision::Undecidable(_))), "{f:?}");
+}
+
 /// The UAC had read the 183 before the 486 came: the PRACK it sends in the
 /// instant of its ACK answers the failure, and is charged.
 #[test]
