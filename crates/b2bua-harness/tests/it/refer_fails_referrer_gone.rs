@@ -159,7 +159,7 @@ impl Released {
         let bob = h.agent_auto("bob").await;
         let charlie = h.agent_auto("charlie").await.transfer_target();
         let b = bob.addr();
-        let routes = ScriptedDecisionEngine::route_all_with_refer(&b.ip().to_string(), b.port());
+        let routes = ScriptedDecisionEngine::route_all_with_refer(b.ip().to_string(), b.port());
         let (overall, expiry) = (asked.overall, asked.expiry);
         let b2bua = B2buaSut::builder(Arc::new(LateRefer(routes, asked.late)))
             .services(vec![releasing::service()])
