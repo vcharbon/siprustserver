@@ -199,7 +199,9 @@ own non-2xx. The seed hands that ACK up. Past the ACK only a copy of the
 re-INVITE draws the refusal; a copy of an accepted one, its 2xx ACKed, is
 absorbed. A copy of a kept request is judged by its branch, before the dialog's
 CSeq order (§12.2.2): it is never relayed nor answered 500, whichever owner
-settled it and whatever followed it. A CANCEL the
+settled it and whatever followed it. An accepted re-INVITE whose 2xx awaits its
+ACK is judged after that order: its copy is the seeded transaction's, and draws
+500 behind a later request. A CANCEL the
 record holds as sent for a dialled INVITE rides that INVITE's seed, held
 until a provisional: the seed sends the INVITE once, which the callee answers
 with its latest provisional, releasing the CANCEL, or with its final, which

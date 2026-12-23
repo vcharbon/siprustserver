@@ -5,8 +5,8 @@
 //! Timer A (RFC 3261 §17.1.1.2), sent here by hand as the backup takes the
 //! call over. The record holds the INVITE refused, so the backup answers the
 //! repeat with that 488 (§17.2.1), asks the callee nothing, and relays her ACK
-//! to no one, which ends the 488's Timer G. The callee's own 488, repeated on his Timer G, is
-//! ACKed there too. The call goes on to her BYE.
+//! to no one, which ends the 488's Timer G. The callee's own 488, repeated on
+//! his Timer G, is ACKed there too. The call goes on to her BYE.
 //!
 //! ```text
 //!   alice ─re-INVITE─▶ b1 ─re-INVITE─▶ bob ─488─▶ b1; the write applied at b2

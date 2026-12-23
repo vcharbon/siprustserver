@@ -1,8 +1,9 @@
 //! A copy of a request the record holds answered (RFC 3261 §17.2.1, §17.2.2):
 //! the node that reads it answers it from the record and relays nothing,
 //! whichever node answered the request, and however far the dialog's CSeq went
-//! since. The layer opened a transaction for the copy; none is left there to
-//! draw a second final at the call's release.
+//! since, save an accepted re-INVITE whose 2xx awaits its ACK. The layer opened
+//! a transaction for the copy; none is left there to draw a second final at the
+//! call's release.
 
 use b2bua_sdk::event::CallEvent;
 use call::Call;
