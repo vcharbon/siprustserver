@@ -75,7 +75,6 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
   `Timestamp`, or since its seeding at a takeover. §9.2: a CANCEL before any 100
   still draws 200 and 487.
 - §9.1 is the client's: a caller with no provisional does not CANCEL; its give-up is silent.
-  The start bound keeps a late turn from ringing anyone.
 - The audit's `proxy-100-within-grace` rule is advisory and charged to the front proxy; no
   rule of the SUT's own output fires on the withheld 100.
 - §17.1.1.2: a caller whose owner's 100 left takes a second one from the node asking again,
@@ -103,7 +102,8 @@ that the hop's own timer (Timer B, or an SBC's reroute timer) sends the call els
   the re-ask starts past the start bound (item 4).
 - Residuals: a call ended with `Caller::Leave` (the stuck-poll discharge, an unrecoverable
   record, an ended body, a reclaim's ending); an unbacked call whose worker dies after its
-  100; a consult that blocks its poll after the 100. An SBC retry on the same Call-ID meets the
+  100; a consult that blocks its poll after the 100; a call decided before a kill, dialled
+  past the bound. An SBC retry on the same Call-ID meets the
   merged-copy 482 (same CSeq) or the bare identity-in-use 500 (next CSeq).
 
 ## Rejected

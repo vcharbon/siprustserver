@@ -1,8 +1,8 @@
 # High availability: guarantees and constraints
 
 This page tells you what the worker pool keeps when a worker is lost, and on which conditions.
-The guarantee is six rules, R1 to R6, below. The rest of the page explains the mechanism behind
-them and what the pool does when a condition does not hold. Each statement names the decision
+The guarantee is two promises, and six rules, R1 to R6, that state them. The rest of the page
+explains the mechanism behind them and what the pool does when a condition does not hold. Each statement names the decision
 record (ADR) that holds it. The proxy side is in [proxy-integration.md](proxy-integration.md).
 
 ## Terms
@@ -24,8 +24,39 @@ record (ADR) that holds it. The proxy side is in [proxy-integration.md](proxy-in
 
 ## The guarantee
 
-Six rules state what HA promises. Each has its preconditions and a closed list of exceptions.
-Nothing outside a list is accepted: a departure is a defect.
+HA makes two promises.
+
+1. **One worker is lost, and the other workers and the proxies reach each other: the parties see
+   no loss.** R1 lists the exceptions.
+2. **Any other single fault: HA does no harm.** On a worker that the proxies still reach, a call
+   does at least as well as with the same fault and no HA. R2 lists the exceptions. Such a fault
+   is a partition, a cut link, a freeze, or a worker that is slow or has no CPU.
+
+R1, R4, R5 and R6 state the first promise. R2 states the second. R3 bounds what a fault leaves
+behind.
+
+**What is a defect.** Count the faults first. A replication delay inside R1's bound is not a
+fault.
+
+- One worker lost, inside R1's preconditions: each departure from a rule is a defect.
+- Any other single fault: an outcome worse than the same fault with no HA is a defect, and so is
+  anything that R3 forbids.
+- Two faults together, for example a stalled link and then a kill: a departure is a limit of the
+  design, unless one of the two faults alone also shows it.
+
+### What no design can do
+
+Some deviations have a fix that makes a different fault worse. The design refuses these fixes.
+
+| Limit | The fix to refuse | What the fix breaks |
+|---|---|---|
+| A worker cannot tell a dead peer from a peer that it cannot reach. | Take a call over on one sign alone, for example the verdict of one proxy. | In a partition the peer still serves the call. Two owners act, and HA ends a call that works. |
+| A slow worker looks like a worker that is cut off. | Move the calls of a slow worker to their backups. | A partition gives the same sign. The calls leave a worker that serves them. |
+| After a crash, no worker knows if the last effect left. | Send a final response, or dial, on a guess. | The caller gets a final response while the callee rings. |
+| Two copies that both changed in a split have no true order. | Merge them field by field, or let a clock select one. | The call continues in a state that neither party has. |
+| A primary cannot know when a slow backup will answer. | Wait for the backup with no limit, or refuse new calls until it answers. | One slow backup stops the calls of a healthy primary. |
+
+A deviation that only such a fix removes is a limit of the design, not a defect.
 
 ### R1. Losing one worker is transparent to an accepted call
 
@@ -285,7 +316,6 @@ stops immediately (ADR-0055 §6).
 
 | Case | Result |
 |---|---|
-| The two owners of a call are lost together | The call is lost. The endpoints end their dialogs with their own timers (R4). |
 | The two proxies are lost together | The service address is unreachable until one proxy returns. |
 | A primary stays down past R1's restart bound, and the copy of a quiet call reaches its lifetime before a request arrives for the call | The backup ends its copy of that call and writes the CDR if the primary left the slice, or if the backup reads it dead and its endpoint reads not ready (ADR-0055 §5). The CDR ends at that instant, not at the real end of the call. A later request for the call gets 481. |
 | The backup reads a primary dead, and the endpoint of the primary reads ready when the lifetime of a copy ends | The backup drops its copy with no CDR: the primary can still serve the call. If the backup ended the call for the primary in that time, that CDR is lost (ADR-0047 D8). |

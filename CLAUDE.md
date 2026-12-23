@@ -98,8 +98,9 @@ never change `profile.dev`'s codegen backend, and keep profile settings in `Carg
 
 ## HA
 
-Services are HA-blind (ADR-0055 §1): HA lives only in the aware crates. What an incident may
-cost is ADR-0055 §11 and nothing else. A deviation no window declares is a SUT defect. Never
+Services are HA-blind (ADR-0055 §1): HA lives only in the aware crates. Inside R1's
+preconditions (docs/guide/ha.md), a deviation no ADR-0055 §11 window declares is a defect;
+outside, ha-acceptance.md decides. Never
 reintroduce: a time-based settle or handback, smoothing or skew re-anchoring inside the timer
 driver, a discharge of an already-terminal body answering the caller, a non-pristine reboot.
 
