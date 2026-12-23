@@ -14,6 +14,7 @@ impl B2buaConfig {
         let mut out = Vec::new();
         self.check(&mut out);
         self.check_message_limits(&mut out);
+        self.check_refreshes_of_a_window(&mut out);
         self.check_capture_limits(&mut out);
         if out.is_empty() {
             Ok(())
@@ -82,6 +83,22 @@ impl B2buaConfig {
                 "B2BUA_CDR_HEADER_ENTRY_BYTES={} below {least}: a ring entry holds a line of \
                  every captured name and one value of B2BUA_CDR_HEADER_VALUE_BYTES={}",
                 limits.entry_bytes, limits.value_bytes
+            ));
+        }
+    }
+
+    /// A window long enough for the limiter refreshes of a quiet call to take
+    /// over half of its events. The window is the keepalive interval, which no
+    /// setting turns off ([`MIN_KEEPALIVE_SEC`](Self::MIN_KEEPALIVE_SEC)).
+    fn check_refreshes_of_a_window(&self, out: &mut Vec<String>) {
+        let events = i64::try_from(self.max_events_per_call).unwrap_or(i64::MAX);
+        let twice_the_window = self.keepalive_interval_sec.saturating_mul(2);
+        if twice_the_window > self.limiter_refresh_sec.saturating_mul(events) {
+            out.push(format!(
+                "B2BUA_KEEPALIVE_SEC={} over LIMITER_REFRESH_SECONDS={} is more than half of \
+                 B2BUA_MAX_EVENTS_PER_CALL={}: each limiter refresh is an event of the call, so \
+                 a quiet call would near the limit on its refreshes alone (ADR-0057 §1)",
+                self.keepalive_interval_sec, self.limiter_refresh_sec, self.max_events_per_call
             ));
         }
     }
