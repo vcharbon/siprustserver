@@ -121,7 +121,7 @@ impl<'a> OwedAnswer<'a> {
         }
         let _ = self
             .txn
-            .send_response_on(resp, reply_to(&self.txn, req, (src, home)), HomeId::new(home))
+            .send_response_on(resp, reply_to(self.txn, req, (src, home)), HomeId::new(home))
             .await;
     }
 
