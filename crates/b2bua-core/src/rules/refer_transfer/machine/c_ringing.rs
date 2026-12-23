@@ -167,9 +167,10 @@ pub(super) fn c_fail_initial() -> RuleDefinition {
 }
 
 /// The transfer ends with no final of C's, C's silence recorded under
-/// `reason`. While A has a live peer the transfer alone fails: the referrer
-/// hears 408, C's leg, where one was dialled, is ended as its state asks and
-/// the slice clears. With none, A would be left up alone: the call ends as
+/// `reason`. While A has a live peer other than C, B or the leg a reroute
+/// bridged her to, the transfer alone fails: the referrer hears 408, C's leg,
+/// where one was dialled, is ended as its state asks and the slice clears.
+/// With none, A would be left up alone: the call ends as
 /// `transfer-overall-timeout` ends it.
 pub(super) fn target_unanswered(ctx: &RuleContext, reason: &str) -> Option<RuleHandleResult> {
     let st = state(ctx)?;
@@ -183,7 +184,8 @@ pub(super) fn target_unanswered(ctx: &RuleContext, reason: &str) -> Option<RuleH
         RuleAction::cancel(TimerKey::call(call::TimerType::ReferSubscriptionExpiry)),
         RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),
     ];
-    if ctx.call.bridged_peer().is_none() {
+    let peer = ctx.call.bridged_peer().filter(|peer| st.c_leg_id.as_deref() != Some(*peer));
+    if peer.is_none() {
         actions.push(RuleAction::BeginTermination {
             reason: None,
             cause: TerminationCause::Timeout(TimeoutKind::Setup),
@@ -246,3 +248,6 @@ pub(super) fn c_invite_timeout() -> RuleDefinition {
         handle: |ctx| target_unanswered(ctx, "transaction_timeout"),
     }
 }
+
+#[cfg(test)]
+mod tests;

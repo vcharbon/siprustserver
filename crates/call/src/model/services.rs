@@ -54,10 +54,9 @@ pub struct TransferState {
     pub started_at_ms: i64,
     /// Last 1xx status C sent: a repeat of it is accounted no second time.
     pub last_c_leg_provisional_status: Option<u16>,
-    /// The a-realign re-INVITE C's c-realign 2xx called for while A's dialog
-    /// awaited an ACK, hers of a 2xx this stack sent her or B's of hers: it
-    /// leaves on that ACK (RFC 3261 §14.1). Boxed: every turn future holding
-    /// a call carries its size.
+    /// The a-realign re-INVITE C's c-realign 2xx called for while an INVITE
+    /// was in progress on A's dialog: it leaves as that INVITE ends (RFC 3261
+    /// §14.1). Boxed: every turn future holding a call carries its size.
     #[serde(default)]
     pub pending_a_realign: Option<Box<PendingResync>>,
 }
@@ -85,7 +84,7 @@ pub enum ReroutePhase {
     /// Replacement b-leg INVITE sent, awaiting its final response.
     BLegDialing,
     /// Re-INVITE toward A with the replacement leg's answer SDP in flight, or
-    /// parked until the ACK A's dialog awaits
+    /// parked until the INVITE in progress on A's dialog ends
     /// ([`RerouteState::pending_a_realign`]).
     ARealigning,
 }
@@ -105,10 +104,10 @@ pub struct RerouteState {
     pub old_leg_id: Option<String>,
     /// Wall-clock ms when the reroute was applied.
     pub started_at_ms: i64,
-    /// The a-realign re-INVITE the replacement leg's 2xx called for while A's
-    /// dialog awaited an ACK, hers of a 2xx this stack sent her or the old
-    /// b-leg's of hers: it leaves on that ACK (RFC 3261 §14.1). Boxed: every
-    /// turn future holding a call carries its size.
+    /// The a-realign re-INVITE the replacement leg's 2xx called for while an
+    /// INVITE was in progress on A's dialog: it leaves as that INVITE ends
+    /// (RFC 3261 §14.1). Boxed: every turn future holding a call carries its
+    /// size.
     #[serde(default)]
     pub pending_a_realign: Option<Box<PendingResync>>,
 }

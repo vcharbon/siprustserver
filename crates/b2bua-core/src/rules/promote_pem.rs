@@ -457,6 +457,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
             Match::response()
                 .method("INVITE")
                 .direction(Direction::FromB)
+                .leg_states(&[LegState::Trying, LegState::Early])
                 .call_state(call::CallModelState::Active)
                 .filter(|ctx| {
                     callee_awaited(ctx) && ctx.response().is_some_and(|r| r.status() >= 300)
@@ -503,13 +504,15 @@ fn promote_b_no_answer() -> RuleDefinition {
 
 /// `promote-b-invite-timeout` — the INVITE of that callee gave up at its
 /// transaction's bound: the call ends as at his ring deadline. It displaces
-/// `handle-timeout`, whose reading of a pending leg is the setup's.
+/// `handle-timeout`, whose reading of a pending leg is the setup's. The
+/// INVITE of a callee CANCELled earlier is `handle-timeout`'s.
 fn promote_b_invite_timeout() -> RuleDefinition {
     rule(
         "promote-b-invite-timeout",
         &["handle-timeout"],
         Match::timeout()
             .method("INVITE")
+            .leg_states(&[LegState::Trying, LegState::Early])
             .call_state(call::CallModelState::Active)
             .filter(callee_awaited),
         |ctx| callee_unanswered(ctx, "transaction_timeout"),
