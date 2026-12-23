@@ -277,6 +277,50 @@ fn a_prack_of_a_provisional_that_came_with_the_failure_is_undecidable() {
     }
 }
 
+/// The UAC CANCELled the INVITE between the 183 and the final a tick later: it
+/// had acted on the 183, and the PRACK it sends with its ACK is charged.
+#[test]
+fn a_cancel_between_the_provisional_and_the_failure_keeps_the_prack_charged() {
+    let mut msgs = failed_soon_after_the_183(4_000, 1_201_500);
+    msgs.insert(2, cancel(1_197_000, 1));
+    let f = decide(&PrackAfterInviteFailure, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].violated(), "{:?}", f[0].decision);
+}
+
+/// [`relayed_then_failed`], the B2BUA ACKing the 486 0.5 ms after it came and
+/// PRACKing the callee's 183 0.3 ms later: what the audit makes of that PRACK.
+fn relayed_prack_behind_the_ack(caller_prack_us: Option<u64>) -> Decision {
+    let mut msgs = relayed_then_failed(caller_prack_us);
+    let invite = msgs.iter().position(|m| m.call_id == "b").expect("the B2BUA's INVITE");
+    msgs[invite] = via(msgs[invite].clone(), INVITE_BRANCH, B2B);
+    msgs.push(on(ack(1_200_500, B2B, UAS, 1, INVITE_BRANCH), "b", B2B, UAS));
+    let late = prack(1_200_800, B2B, UAS, 2, 5, 1, "tb");
+    msgs.push(on(via(late, "z9hG4bK-late", B2B), "b", B2B, UAS));
+    let [f] = &decide(&PrackAfterInviteFailure, &msgs)[..] else { panic!("one PRACK on b") };
+    assert_eq!(f.emitter, B2B);
+    f.decision.clone()
+}
+
+/// The caller's PRACK reaches a B2BUA in the instant of the callee's 486, a
+/// tenth of a second after the 183 it relays the PRACK of: it may still wait
+/// for the B2BUA's transaction user behind the ACK. Undecidable.
+#[test]
+fn a_prack_relayed_for_a_caller_whose_prack_came_with_the_failure_is_undecidable() {
+    let decision = relayed_prack_behind_the_ack(Some(1_199_500));
+    assert!(matches!(decision, Decision::Undecidable(_)), "{decision:?}");
+}
+
+/// The caller PRACKed well before the 486, after it, or never: nothing the
+/// B2BUA had queued at the 486 calls for its PRACK, which is charged.
+#[test]
+fn a_prack_no_queued_caller_prack_calls_for_is_charged() {
+    for caller_prack_us in [None, Some(1_150_000), Some(1_200_200)] {
+        let decision = relayed_prack_behind_the_ack(caller_prack_us);
+        assert!(matches!(decision, Decision::Violated(_)), "{caller_prack_us:?}: {decision:?}");
+    }
+}
+
 /// A copy of that PRACK, on its branch, not marked a repeat and past the
 /// instant, retransmits it (RFC 3261 §17.1.2.2): undecidable as it is.
 #[test]
