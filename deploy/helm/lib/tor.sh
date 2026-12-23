@@ -46,23 +46,34 @@ tor_up() {
 
 tor_down() { docker rm -f "$TOR_NAME" >/dev/null 2>&1 || true; }
 
-# The next hops of `vip` in the host's table, one address per line, sorted;
+# The next hops of `vip` in the host's table, one address per line, sorted: the
+# announcing node of the lowest rank (ADR-0084), several on equal ranks,
 # nothing when no node announces it (its blackhole route has no gateway).
 tor_next_hops() { # vip
   ip -j route show "$1/32" 2>/dev/null \
     | jq -r '.[] | (.gateway // empty), (.nexthops[]?.gateway // empty)' | sort
 }
 
-# Wait up to `timeout_s` for `vip` to be routed over exactly `want` (the
-# sorted, space-separated next hops); fails naming what the table holds.
-tor_wait_next_hops() { # vip want timeout_s
-  local vip="$1" want="$2" deadline have
-  deadline=$(( $(date +%s) + $3 ))
+# The nodes that announce `vip` to the lab router, whatever their rank: one
+# address per line, sorted.
+tor_announced() { # vip
+  docker exec "$TOR_NAME" vtysh -c "show bgp ipv4 unicast $1/32 json" 2>/dev/null \
+    | jq -r '.paths[]?.nexthops[0].ip // empty' | sort
+}
+
+# Wait up to `timeout_s` for `vip` to be routed over, or announced by, exactly
+# `want` (sorted, space-separated addresses); fails naming what it read.
+tor_wait_next_hops() { tor_wait tor_next_hops "is routed over" "$@"; } # vip want timeout_s
+tor_wait_announced() { tor_wait tor_announced "is announced by" "$@"; } # vip want timeout_s
+
+tor_wait() { # read what vip want timeout_s
+  local read="$1" what="$2" vip="$3" want="$4" deadline have
+  deadline=$(( $(date +%s) + $5 ))
   while :; do
-    have="$(tor_next_hops "$vip" | tr '\n' ' ' | sed 's/ $//')"
+    have="$("$read" "$vip" | tr '\n' ' ' | sed 's/ $//')"
     [ "$have" = "$want" ] && return 0
     [ "$(date +%s)" -lt "$deadline" ] || {
-      log "tor: $vip is routed over '${have:-nothing}', want '$want'"
+      log "tor: $vip $what '${have:-nothing}', want '$want'"
       return 1
     }
     sleep 1

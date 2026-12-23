@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Freeze each target proxy's container, one after the other, then wait until every
-# target's node left both VIPs' next hops. Facts as pod_freeze's, the instant that of
+# target's node stopped announcing both VIPs. Facts as pod_freeze's, the instant that of
 # the last freeze, plus the nodes and, per "vip addr", the withdrawal in ms after it.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
@@ -8,7 +8,7 @@ source "$HAKIT_LIB/incident.sh"
 source "$HAKIT_LIB/timed.sh"
 # shellcheck source=route.sh
 source "$HAKIT_LIB/route.sh"
-hk_pick_targets
+hk_pick_proxies
 mapfile -t nodes < <(hk_target_nodes)
 node="${nodes[*]}"
 pairs="$(hk_route_pairs "${nodes[@]}")" || hk_die "the addresses of $node cannot be read"

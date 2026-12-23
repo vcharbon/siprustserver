@@ -7,7 +7,7 @@ description: >-
   `pick: all` is the blip every proxy sees. Inject then watches the host's
   table for observe_s from the blip: per VIP, when it first lost a next hop,
   how long it had none, and when it had them all again (null: it never lost
-  one, or is not back). The probe wants both VIPs routed over every live
+  one, or is not back). The probe wants both VIPs announced by every live
   proxy's node, the targets' among them.
 kind: fault
 target:

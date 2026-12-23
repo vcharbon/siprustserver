@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Delete, with their grace period, the speaker pods on the node of one front
-# proxy, then watch the node's next hops. Facts: the node, the pods deleted,
+# proxy, then watch the node's announcements. Facts: the node, the pods deleted,
 # the instant, and per VIP the withdrawal in ms after the delete, or null.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=route.sh
 source "$HAKIT_LIB/route.sh"
-hk_pick_targets
+hk_pick_proxies
 read -r _ _ node <<<"$(hk_targets)"
 pairs="$(hk_route_pairs "$node")" || hk_die "the addresses of $node cannot be read"
 speakers="$(kubectl -n "$HAKIT_PARAM_POD_NAMESPACE" get pods -l "$HAKIT_PARAM_POD_SELECTOR" \

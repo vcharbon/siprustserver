@@ -7,9 +7,9 @@ description: >-
   none of them. Every front proxy
   reads every worker dead, turns not ready, and its node withdraws both VIPs:
   the callers see an unreachable address, not a refusal. Inject measures,
-  from the freeze, when every proxy node left each VIP's next hops in the
-  host's table; heal thaws the workers; the probe wants both VIPs routed over
-  every live proxy's node again.
+  from the freeze, when every proxy node stopped announcing each VIP to the router; heal
+  thaws the workers; the probe wants both VIPs announced by every live proxy's node
+  again.
 kind: fault
 target:
   selector: app=b2bua-worker
@@ -34,7 +34,7 @@ params:
   withdraw_timeout_s:
     type: integer
     default: 30
-    description: How long inject waits for every proxy node to leave both VIPs' next hops.
+    description: How long inject waits for every proxy node to stop announcing both VIPs.
 duration_s: 20
 timeouts:
   inject_s: 90

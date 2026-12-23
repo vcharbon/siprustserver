@@ -8,9 +8,9 @@ description: >-
   address across the restart: inject records each node's, and heal sets it
   back if the start changed it and waits for the node Ready at it. The probe waits until every
   pod bound to it is Ready again. With internal_vip set (the targets are front
-  proxies), inject also measures, from the stop, when the stopped nodes left
-  each VIP's next hops in the host's table (a router reads a node dead by
-  BFD), and the probe also wants both VIPs routed over every live target's
+  proxies), inject also measures, from the stop, when the stopped nodes stopped
+  announcing each VIP to the router (a router reads a node dead by
+  BFD), and the probe also wants both VIPs announced by every live target's
   node again.
 kind: fault
 target:
@@ -36,7 +36,7 @@ params:
   withdraw_timeout_s:
     type: integer
     default: 15
-    description: How long inject waits for the stopped nodes to leave both VIPs' next hops.
+    description: How long inject waits for the stopped nodes to stop announcing both VIPs.
   ready_timeout_s:
     type: integer
     default: 240

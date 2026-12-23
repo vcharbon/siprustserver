@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Recovered when the crashed proxy's containers restarted with no overlap, it
-# is Ready again, and both VIPs are routed over every live proxy's node. Exit
+# is Ready again, and both VIPs are announced by every live proxy's node. Exit
 # 75 while not yet, or while a read fails. Facts: the crash's restart
-# timings, the next hops.
+# timings, the announcing nodes.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=route.sh

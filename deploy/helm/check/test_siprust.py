@@ -638,8 +638,11 @@ class Backends(unittest.TestCase):
                                    ("BFDProfile", "sip-test-sip-front-proxy"),
                                    ("IPAddressPool", "sip-test-sip-front-proxy-internal"),
                                    ("IPAddressPool", "sip-test-sip-front-proxy-external"),
-                                   ("BGPAdvertisement", "sip-test-sip-front-proxy-internal"),
-                                   ("BGPAdvertisement", "sip-test-sip-front-proxy-external"),
+                                   *(("BGPAdvertisement", f"sip-test-sip-front-proxy-{face}-{node}")
+                                     for face in ("internal", "external")
+                                     for node in ("sip-e2e-worker", "sip-e2e-worker2")),
+                                   ("Role", "sip-test-sip-front-proxy-route-rank"),
+                                   ("RoleBinding", "sip-test-sip-front-proxy-route-rank"),
                                    ("BGPPeer", "sip-test-sip-front-proxy-tor-internal"),
                                    ("BGPPeer", "sip-test-sip-front-proxy-tor-external"),
                                    ("Secret", "sip-front-proxy-hmac"),
@@ -655,10 +658,11 @@ class Backends(unittest.TestCase):
         docs = render(SIPRUST, *KIND, namespace="lab-b")
         w = env(container(find(docs, "StatefulSet", "b2bua-worker"), "b2bua-worker"))
         self.assertEqual(w["LIMITER_URL"], "call-limiter.lab-b.svc.cluster.local:8080")
-        metallb = {d["metadata"]["name"] for d in docs if d["apiVersion"].startswith("metallb.io/")}
+        there = [d for d in docs if d["metadata"]["namespace"] == "metallb-system"]
+        self.assertTrue(any(d["kind"] == "Role" for d in there))
+        metallb = {d["metadata"]["name"] for d in there}
         self.assertTrue(metallb and all(n.startswith("lab-b-") for n in metallb), metallb)
-        self.assertEqual({d["metadata"]["namespace"] for d in docs
-                          if not d["apiVersion"].startswith("metallb.io/")}, {"lab-b"})
+        self.assertEqual({d["metadata"]["namespace"] for d in docs if d not in there}, {"lab-b"})
         self.assertEqual({d["metadata"]["namespace"] for d in docs
                           if d["apiVersion"].startswith("metallb.io/")}, {"metallb-system"})
 

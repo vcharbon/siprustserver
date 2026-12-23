@@ -2,13 +2,13 @@ schema: incident.v1
 name: freeze_proxy
 description: >-
   Hang the target front proxies for duration_s, and at least until their nodes
-  left the VIPs' next hops: the cgroup of each one's proxy container is
+  stopped announcing the VIPs: the cgroup of each one's proxy container is
   frozen (its sockets stay open, nothing answers) while every other container
-  of the pod runs on. A node leaves both VIPs' next hops once the proxy
+  of the pod runs on. A node stops announcing both VIPs once the proxy
   stops answering the node's route guard. Inject measures, from the freeze,
-  when the node left each VIP's next hops in the host's table; heal thaws it
+  when the node stopped announcing each VIP to the router; heal thaws it
   and reports a restart the liveness probe made; the probe wants both VIPs
-  routed over every live proxy's node again.
+  announced by every live proxy's node again.
 kind: fault
 target:
   selector: app=sip-front-proxy
@@ -33,7 +33,7 @@ params:
   withdraw_timeout_s:
     type: integer
     default: 30
-    description: How long inject waits for the node to leave both VIPs' next hops.
+    description: How long inject waits for the node to stop announcing both VIPs.
 duration_s: 10
 timeouts:
   inject_s: 60

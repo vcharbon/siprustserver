@@ -3,8 +3,8 @@
 ! each placeholder between at-signs replaced by the variable it names). eBGP with the edge nodes' MetalLB
 ! speakers on both bridges: the internal VIP is accepted from the internal
 ! bridge only and the external VIP from the external bridge only, so neither
-! VIP is ever routed onto the other plane. Multipath over every node that
-! announces a VIP; zebra installs the /32s into the host's table. BFD drops a
+! VIP is ever routed onto the other plane. A VIP is routed over the node of the
+! shortest AS path, over several on equal ones; zebra installs the /32s into the host's table. BFD drops a
 ! node's routes within detect-multiplier x receive-interval of its death. The
 ! router advertises nothing. Each VIP also has a blackhole route at distance
 ! 250, below any BGP route: a VIP no node announces is unreachable, never

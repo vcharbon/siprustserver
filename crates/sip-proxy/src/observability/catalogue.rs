@@ -305,6 +305,18 @@ pub const EXTERNAL_FACE_USABLE: Family = Family::gauge(
     "1 while the external interface is up and one of its next hops is not FAILED in the neighbour table, or no face check is set; 0 flips /readyz and withdraws the node's announcements.",
 );
 
+pub const ROUTE_RANK: Family = Family::gauge(
+    "sip_proxy_route_rank",
+    Labels::None,
+    "The rank last written on this node's BGP advertisements (AS-path prepends): the routers use the lowest of the proxies'. 0 before the first write, and where the proxy writes none.",
+);
+
+pub const ROUTE_RANK_WRITE_FAILURES: Family = Family::counter(
+    "sip_proxy_route_rank_write_failures_total",
+    Labels::None,
+    "Writes of the route rank that failed or were not kept by the object; each is tried again and the routes keep the rank they have.",
+);
+
 pub const ROUTING_ON_ANSWERS: Family = Family::gauge(
     "sip_proxy_routing_on_answers",
     Labels::None,
@@ -453,6 +465,8 @@ pub const PROXY: &[Family] = &[
     INTAKE_UNANSWERABLE,
     RECV_SHARDS_STALLED,
     EXTERNAL_FACE_USABLE,
+    ROUTE_RANK,
+    ROUTE_RANK_WRITE_FAILURES,
     ROUTING_ON_ANSWERS,
     WORKER_POOL_EMPTY,
     DISCOVERY_NO_CLIENT,

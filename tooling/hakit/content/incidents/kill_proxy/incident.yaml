@@ -1,16 +1,16 @@
 schema: incident.v1
 name: kill_proxy
 description: >-
-  Crash one front proxy of the active-active pair: every container process of
+  Crash the front proxy that carries the traffic: every container process of
   the pod is killed with SIGKILL and proven dead; the kubelet restarts them.
   The node's route guard withdraws both VIPs (its last refresh runs out) and
   the routers move the node's flows to the peer. Inject measures, from the
-  kill, when the node left each VIP's next hops in the host's table; when the
+  kill, when the node stopped announcing each VIP to the router; when the
   restarted guard found the restarted proxy fit before the routers' BFD could
   declare the node down, it keeps the node in and inject records that instead,
   with any later withdrawal through readiness apart. The probe waits for the
-  restart, proves no incarnation overlap, and wants both VIPs routed over
-  every live proxy's node again.
+  restart, proves no incarnation overlap, and wants both VIPs announced by every live
+  proxy's node again.
 kind: fault
 target:
   selector: app=sip-front-proxy
@@ -31,7 +31,7 @@ params:
   withdraw_timeout_s:
     type: integer
     default: 30
-    description: How long inject waits for the node to leave both VIPs' next hops.
+    description: How long inject waits for the node to stop announcing both VIPs.
   guard_window_s:
     type: integer
     default: 4

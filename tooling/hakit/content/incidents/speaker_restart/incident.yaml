@@ -6,9 +6,9 @@ description: >-
   and its frr-k8s router) deleted with its grace period. With no graceful
   restart the node's sessions end, the routers withdraw its routes and the
   peer carries its flows until the replacements announce again. Inject
-  records, from the delete, when the node left each VIP's next hops (null
+  records, from the delete, when the node stopped announcing each VIP (null
   when it never did within withdraw_timeout_s). The probe wants the
-  replacements Ready and both VIPs routed over every live proxy's node.
+  replacements Ready and both VIPs announced by every live proxy's node.
 kind: fault
 target:
   selector: app=sip-front-proxy

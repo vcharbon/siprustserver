@@ -25,6 +25,7 @@ pub mod health_sampler;
 pub mod listening;
 pub mod metrics_body;
 pub mod readiness;
+pub mod route_rank;
 pub mod runtime;
 pub mod shards;
 pub mod signal;

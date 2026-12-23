@@ -517,6 +517,20 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "nodes": {
+                  "type": "array",
+                  "maxItems": 10,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "rankHoldMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 600000
+                },
                 "myASN": {
                   "$ref": "#/definitions/asn"
                 },

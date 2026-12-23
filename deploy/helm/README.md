@@ -4,7 +4,7 @@ Two charts deploy a cluster:
 
 | Chart | Deploys | Namespace |
 |---|---|---|
-| `siprust/` | the front proxy pair (active-active, its VIPs announced by BGP through MetalLB, dual-faced), the B2BUA worker pool and its ingress NetworkPolicy, the call limiter, the CDR broker and consumer, and on kind the `masq-exempt` DaemonSet | `sip-test` on the lab |
+| `siprust/` | the front proxy pair (one carries the traffic, its VIPs announced by BGP through MetalLB, dual-faced), the B2BUA worker pool and its ingress NetworkPolicy, the call limiter, the CDR broker and consumer, and on kind the `masq-exempt` DaemonSet | `sip-test` on the lab |
 | `siprust-observability/` | the in-cluster collectors: vmagent, kube-state-metrics, node-exporter, fluent-bit, writing to a VictoriaMetrics / VictoriaLogs pair outside the cluster | `observability` |
 
 The stores and Grafana stay outside the cluster (`deploy/observability/stack`,

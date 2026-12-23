@@ -81,6 +81,8 @@ proxy:
   announce:
     metallb:
       enabled: true
+      # The edge nodes of the cluster `sip-e2e` (deploy/k8s/cluster.yaml).
+      nodes: [sip-e2e-worker, sip-e2e-worker2]
       myASN: 64513
       peers:
         internal: [{ name: tor-internal, address: 172.20.0.1, asn: 64512 }]

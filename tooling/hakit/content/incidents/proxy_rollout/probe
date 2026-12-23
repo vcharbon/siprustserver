@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Recovered when the Deployment's rollout is complete, as many proxies are
-# live as before, and both VIPs are routed over every live proxy's node.
+# live as before, and both VIPs are announced by every live proxy's node.
 # Exit 75 while not yet, or while a read fails.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"

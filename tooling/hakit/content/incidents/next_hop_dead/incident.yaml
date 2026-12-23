@@ -12,7 +12,7 @@ description: >-
   session is down) with a duration_s past the router's own ARP window: for
   about 100 s after the death its retransmissions on the session it closed
   make it ARP for the node, which would answer for the solicit. The probe
-  wants both VIPs routed over every live proxy's node. `pick: all` takes the
+  wants both VIPs announced by every live proxy's node. `pick: all` takes the
   VIPs away altogether until the heal.
 kind: fault
 target:
@@ -42,7 +42,7 @@ params:
   withdraw_timeout_s:
     type: integer
     default: 90
-    description: How long inject waits for each node to leave both VIPs' next hops and its proxy to read unfit.
+    description: How long inject waits for each node to stop announcing both VIPs and its proxy to read unfit.
 duration_s: 120
 timeouts:
   inject_s: 120

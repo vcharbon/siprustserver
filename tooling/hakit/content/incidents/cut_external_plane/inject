@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Disconnect the node of one front proxy from the callers' docker network,
-# then wait until it left both VIPs' next hops. The node's address on that
+# then wait until it stopped announcing both VIPs. The node's address on that
 # network is kept in `cut` for heal, the pod's restart count in `restarts` for
 # the probe. Facts: the pod, its node and address, the
 # instant, and the withdrawal of each VIP in ms after the cut.
@@ -8,7 +8,7 @@
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=route.sh
 source "$HAKIT_LIB/route.sh"
-hk_pick_targets
+hk_pick_proxies
 read -r pod _ node <<<"$(hk_targets)"
 pairs="$(hk_route_pairs "$node")" || hk_die "the addresses of $node cannot be read"
 ip="$(hk_plane_addr "$node" "$HAKIT_PARAM_EXTERNAL_VIP")" || hk_die "$node has no address on $HAKIT_PARAM_NETWORK"

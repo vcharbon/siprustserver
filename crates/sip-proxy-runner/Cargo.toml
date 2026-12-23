@@ -55,6 +55,7 @@ kube = { version = "4.2.0", default-features = false, features = ["client", "rus
 # feature is enabled; install one before the first TLS handshake (mirrors the
 # b2bua-runner) or the kube client panics.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+serde_json = { workspace = true }
 tokio = { workspace = true }
 # Process subscriber + lifecycle logging (ADR-0026).
 observe = { path = "../observe", features = ["otlp"] }
@@ -77,7 +78,6 @@ http-body = "1"
 http-body-util = "0.1"
 bytes = { workspace = true }
 futures = "0.3"
-serde_json = { workspace = true }
 
 # jemalloc global allocator and its stats probe (ADR-0065 §4); unix-only
 # (jemalloc has no MSVC target).

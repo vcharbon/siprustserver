@@ -375,7 +375,7 @@ proxy:
     propagationMs: 5000
     # The MetalLB objects of the announcement, rendered into MetalLB's
     # namespace: an IPAddressPool per VIP (autoAssign off), a BGPAdvertisement
-    # per pool to that face's peers only, a BGPPeer per router from the proxy
+    # per pool and node to that face's peers only, a BGPPeer per router from the proxy
     # nodes (proxy.nodeSelector), one BFDProfile, no graceful restart. Off
     # leaves them to the cluster's operator. On needs MetalLB's CRDs in the
     # cluster (helm template: --api-versions metallb.io/v1beta1
@@ -383,6 +383,18 @@ proxy:
     metallb:
       enabled: false
       namespace: metallb-system
+      # The proxy nodes by name (their kubernetes.io/hostname label), the
+      # preferred one first; required when enabled, at least proxy.replicas of
+      # them, and the proxies run on no other node. The routers send the traffic to the
+      # proxy that sees more workers, to the first of this list on a tie: each
+      # proxy patches the AS-path prepend of its node's advertisements
+      # (ADR-0084; MetalLB 0.16.2 or later).
+      nodes: []
+      # The least time between the rank changes of two neighbours in `nodes`,
+      # ms (PROXY_RANK_HOLD_MS): above the time between two proxies' readings
+      # of one worker plus the spread of a rank's way to the routers, so a
+      # worker they all lose never moves the traffic.
+      rankHoldMs: 5000
       # The proxy nodes' AS number.
       myASN: 64513
       # The routers of each plane, each `{name, address, asn}`; required when

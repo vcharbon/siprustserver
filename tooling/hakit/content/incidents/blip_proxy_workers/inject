@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Drop the workers' packets on every target node at once, each drop an nft set
-# whose elements time out, then watch the VIPs' next hops. Facts: the pods, the
+# whose elements time out, then watch the nodes that announce the VIPs. Facts: the pods, the
 # workers' addresses, each node's own instant, and per VIP the ms from the first
-# of them to its first lost next hop and to its next hops whole again, with the
+# of them to its first lost node and to all of them announcing it again, with the
 # ms it had none.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
@@ -16,8 +16,8 @@ mapfile -t workers < <(awk NF <<<"$ips")
 [ "${#workers[@]}" -gt 0 ] || hk_die "no pod address for $HAKIT_PARAM_WORKER_SELECTOR"
 declare -A whole lost back none
 for vip in "$HAKIT_PARAM_INTERNAL_VIP" "$HAKIT_PARAM_EXTERNAL_VIP"; do
-  whole[$vip]="$(hk_next_hops "$vip" | hk_count)" || hk_die "the next hops of $vip cannot be read"
-  [ "${whole[$vip]}" -gt 0 ] || hk_die "$vip has no next hop before the blip"
+  whole[$vip]="$(hk_announcing "$vip" | hk_count)" || hk_die "the nodes announcing $vip cannot be read"
+  [ "${whole[$vip]}" -gt 0 ] || hk_die "$vip has no announcing node before the blip"
   lost[$vip]=null back[$vip]=null none[$vip]=0
 done
 elements="$(printf "%s timeout ${HAKIT_PARAM_BLIP_MS}ms, " "${workers[@]}")"
@@ -41,7 +41,7 @@ while [ "$last" -lt $(( at + HAKIT_PARAM_OBSERVE_S * 1000 )) ]; do
   sleep "$(awk -v ms="${HK_ROUTE_POLL_MS:-100}" 'BEGIN { printf "%.3f", ms / 1000 }')"
   now="$(hk_now_ms)"
   for vip in "${!whole[@]}"; do
-    n="$(hk_next_hops "$vip" | hk_count)" || hk_die "the next hops of $vip cannot be read"
+    n="$(hk_announcing "$vip" | hk_count)" || hk_die "the nodes announcing $vip cannot be read"
     [ "$n" -gt 0 ] || none[$vip]=$(( none[$vip] + now - last ))
     if [ "$n" -lt "${whole[$vip]}" ]; then
       [ "${lost[$vip]}" != null ] || lost[$vip]=$(( now - at ))

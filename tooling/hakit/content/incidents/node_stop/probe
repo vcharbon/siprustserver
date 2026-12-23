@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Recovered when every pod of the namespace bound to a stopped node is Ready
 # again and as many target pods are live as before, and with internal_vip set
-# both VIPs are routed over every live target's node. Exit 75 while not yet,
+# both VIPs are announced by every live target's node. Exit 75 while not yet,
 # or while the pods cannot be read.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"

@@ -2,12 +2,15 @@
 {{- /*
 The MetalLB objects of the proxy's announcement (ADR-0056), in MetalLB's own
 namespace, where MetalLB reads them: one address pool per VIP (its
-/32, never auto-assigned), one BGP advertisement per pool to that face's routers only,
+/32, never auto-assigned), one BGP advertisement per pool and proxy node to that face's routers only,
 one peer per router from the proxy's nodes, all under one BFD profile. No
 BGP graceful restart: a dead node's routes go with its BFD session. Each
 peer's connect retry is connectTimeSeconds, so a node its route guard lets
 out again re-establishes its sessions within it. The
 names carry the release namespace, so two releases never share an object.
+An advertisement states no asPathPrepend: its node's proxy writes it
+(ADR-0084), and an upgrade that stated one would reset it, or be refused
+the field.
 */}}
 {{- range $api := list "metallb.io/v1beta1" "metallb.io/v1beta2" }}
 {{- if not ($.Capabilities.APIVersions.Has $api) }}
@@ -46,21 +49,26 @@ spec:
   addresses:
     - {{ include "siprust.vipCidr" (dict "root" $ "key" $key) }}
   autoAssign: false
+{{- range $node := $m.nodes }}
 ---
 apiVersion: metallb.io/v1beta1
 kind: BGPAdvertisement
 metadata:
-  name: {{ $prefix }}-{{ $face }}
+  name: {{ $prefix }}-{{ $face }}-{{ $node }}
   namespace: {{ $m.namespace }}
   labels:
     {{- include "siprust.labels" (dict "root" $ "app" "sip-front-proxy") | nindent 4 }}
 spec:
   ipAddressPools: [{{ $prefix }}-{{ $face }}]
   aggregationLength: 32
+  nodeSelectors:
+    - matchLabels:
+        kubernetes.io/hostname: {{ $node | quote }}
   peers:
     {{- range $peers }}
     - {{ $prefix }}-{{ .name }}
     {{- end }}
+{{- end }}
 {{- range $peers }}
 ---
 apiVersion: metallb.io/v1beta2

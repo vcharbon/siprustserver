@@ -335,3 +335,38 @@ fn a_configured_ipv6_address_is_read_bracketed_only() {
     refused(&[("PROXY_ADVERTISE", "2001:db8::1:5060")], "PROXY_ADVERTISE");
     refused(&[("PROXY_RESOLVER_PREWARM", "2001:db8::9:5070")], "PROXY_RESOLVER_PREWARM");
 }
+
+const RANKED: [(&str, &str); 5] = [
+    ("PROXY_RANK_NODES", "n1, n2"),
+    ("PROXY_NODE_NAME", "n2"),
+    ("PROXY_RANK_ADVERTISEMENTS", "vip-in,vip-out"),
+    ("PROXY_RANK_NAMESPACE", "lb"),
+    ("PROXY_RANK_WORKERS", "3"),
+];
+
+#[test]
+fn the_route_rank_is_read_from_the_nodes_order() {
+    assert_eq!(boot(&[]).expect("valid").route_rank, None);
+    let rank = boot(&RANKED).expect("valid").route_rank.expect("ranked");
+    assert_eq!(rank.namespace, "lb");
+    assert_eq!(rank.advertisements, ["vip-in-n2", "vip-out-n2"]);
+    let rule = rank.rule;
+    assert_eq!((rule.index, rule.nodes, rule.workers), (1, 2, 3));
+    assert_eq!(rule.hold, Duration::from_secs(5));
+}
+
+/// Each variable the nodes' list needs is refused by name when missing, and
+/// so is a list that does not name this node.
+#[test]
+fn an_incomplete_route_rank_is_refused() {
+    for (missing, _) in &RANKED[1..] {
+        let rest: Vec<_> = RANKED.iter().copied().filter(|(k, _)| k != missing).collect();
+        let errors = boot(&rest).expect_err(missing);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains(missing), "{errors:?}");
+    }
+    let mut other = RANKED;
+    other[1].1 = "n3";
+    let errors = boot(&other).expect_err("another node");
+    assert!(errors[0].contains("n3") && errors[0].contains("n1"), "{errors:?}");
+}

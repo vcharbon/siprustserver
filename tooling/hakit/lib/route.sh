@@ -1,21 +1,46 @@
 # shellcheck shell=bash
-# The routes of the front proxy's VIPs in the host's table (sourced after
-# incident.sh): the lab's router installs, per VIP, one next hop per node
-# that announces it, so a node withdrawn is a next hop gone. The internal VIP
-# is reached over a node's internal address, the external VIP over its
-# address on the callers' docker network. Every read checks itself: a failed
-# read is no answer.
+# The routes of the front proxy's VIPs (sourced after incident.sh). Every node
+# whose proxy can serve announces both VIPs to the lab's router, which routes
+# each over the node of the lowest rank (ADR-0084): the router's BGP table says
+# which nodes are in, the host's table which one carries the traffic. The
+# internal VIP is reached over a node's internal address, the external VIP over
+# its address on the callers' docker network. Every read checks itself: a
+# failed read is no answer.
 #
 # Params read: HAKIT_PARAM_INTERNAL_VIP, HAKIT_PARAM_EXTERNAL_VIP,
 # HAKIT_PARAM_NETWORK (the callers' docker network); HK_ROUTE_POLL_MS (100)
-# is the polling period of a wait.
+# is the polling period of a wait, TOR_NAME (sip-tor) the router's container.
 
-# The next hops of `vip` in the host's table, sorted, one a line; nothing
-# when the VIP has no route of its own.
+# The addresses of the nodes that announce `vip`, sorted, one a line; nothing
+# when none does.
+hk_announcing() { # vip
+  local json
+  json="$(docker exec "${TOR_NAME:-sip-tor}" vtysh -c "show bgp ipv4 unicast $1/32 json")" || return 1
+  jq -r '.paths[]? | select(.valid) | .nexthops[0].ip' <<<"${json:-{\}}" | sort
+}
+
+# The next hops of `vip` in the host's table, sorted, one a line: the node that
+# carries its traffic, nothing when the VIP has no route of its own.
 hk_next_hops() { # vip
   local json
   json="$(ip -j route show "$1/32")" || return 1
   jq -r '.[] | (.gateway // empty), (.nexthops[]?.gateway // empty)' <<<"${json:-[]}" | sort
+}
+
+# hk_pick_targets for front proxies: `one` is the proxy that carries the
+# internal VIP's traffic, or one at random while the host's table does not
+# name one live proxy's node.
+hk_pick_proxies() {
+  local serving live pod uid node addr
+  hk_pick_targets
+  [ "$HAKIT_TARGET_PICK" != all ] || return 0
+  serving="$(hk_next_hops "$HAKIT_PARAM_INTERNAL_VIP")" || hk_die "the next hops of $HAKIT_PARAM_INTERNAL_VIP cannot be read"
+  live="$(hk_live_pods)" || hk_die "the pods of $HAKIT_TARGET_SELECTOR cannot be read"
+  while read -r pod uid node; do
+    [ -n "$pod" ] || continue
+    addr="$(hk_plane_addr "$node" "$HAKIT_PARAM_INTERNAL_VIP")" || hk_die "the address of $node cannot be read"
+    if [ "$addr" = "$serving" ]; then echo "$pod $uid $node" > "$HAKIT_EVENT_DIR/targets"; fi
+  done <<<"$live"
 }
 
 # The node's address on the plane of `vip`: its InternalIP for the internal
@@ -42,11 +67,11 @@ hk_route_pairs() { # node…
   done
 }
 
-# Whether `addr` is a next hop of `vip` now.
-hk_routed_via() { # vip addr
-  local hops
-  hops="$(hk_next_hops "$1")" || return 2
-  grep -qxF "$2" <<<"$hops"
+# Whether the node at `addr` announces `vip` now.
+hk_announced_by() { # vip addr
+  local nodes
+  nodes="$(hk_announcing "$1")" || return 2
+  grep -qxF "$2" <<<"$nodes"
 }
 
 # Wait until every "vip addr" pair of `pairs` is gone (`want` absent) or
@@ -61,7 +86,7 @@ hk_route_wait() { # want since_ms timeout_s pairs
     while read -r vip addr; do
       [ -n "$vip" ] || continue
       jq -e --arg k "$vip $addr" 'has($k)' <<<"$out" >/dev/null && continue
-      hk_routed_via "$vip" "$addr" && rc=0 || rc=$?
+      hk_announced_by "$vip" "$addr" && rc=0 || rc=$?
       [ "$rc" -le 1 ] || return 1
       now="$(hk_now_ms)"
       if { [ "$want" = absent ] && [ "$rc" -eq 1 ]; } || { [ "$want" = present ] && [ "$rc" -eq 0 ]; }; then
@@ -76,10 +101,10 @@ hk_route_wait() { # want since_ms timeout_s pairs
   done
 }
 
-# Exit 75 (not yet) unless every VIP is routed over exactly the nodes of the
+# Exit 75 (not yet) unless every VIP is announced by exactly the nodes of the
 # live pods of `selector`, each `faulted` node among them: a node whose proxy is
-# not Ready yet is not live, and its peer's routes alone would pass for the
-# recovery. Prints {"<vip>": [next hops]}.
+# not Ready yet is not live, and its peer's announcement alone would pass for the
+# recovery. Prints {"<vip>": [their addresses]}.
 hk_probe_routed_over_live() { # selector [faulted node…]
   local live live_nodes=() node vip want have addr out="{}"
   live="$(hk_live_pods "$1")" || exit "$HK_NOT_YET"
@@ -97,7 +122,7 @@ hk_probe_routed_over_live() { # selector [faulted node…]
       want="$want$addr"$'\n'
     done
     want="$(sort <<<"$want" | awk NF)"
-    have="$(hk_next_hops "$vip")" || exit "$HK_NOT_YET"
+    have="$(hk_announcing "$vip")" || exit "$HK_NOT_YET"
     [ "$have" = "$want" ] || exit "$HK_NOT_YET"
     out="$(jq -c --arg v "$vip" --arg h "$have" '. + {($v): ($h | split("\n"))}' <<<"$out")"
   done

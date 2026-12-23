@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Crash one front proxy: SIGKILL every container of the pod from its node and
-# prove them dead, then time its node's withdrawal from both VIPs' next hops.
+# prove them dead, then time its node's withdrawal of both VIPs.
 # The route guard withdraws it within guard_window_s, unless the restarted
 # guard found the restarted proxy fit before the routers could withdraw the
 # node (dead_ms plus bfd_detect_ms after the kill, read from its "route guard
@@ -14,11 +14,11 @@ source "$HAKIT_LIB/incident.sh"
 source "$HAKIT_LIB/route.sh"
 # shellcheck source=crash.sh
 source "$HAKIT_LIB/crash.sh"
-hk_pick_targets
+hk_pick_proxies
 read -r _ _ node <<<"$(hk_targets)"
 pairs="$(hk_route_pairs "$node")" || hk_die "the addresses of $node cannot be read"
 while read -r vip addr; do
-  hk_routed_via "$vip" "$addr" || hk_die "$vip is not routed via $node ($addr) before the kill"
+  hk_announced_by "$vip" "$addr" || hk_die "$vip is not announced by $node ($addr) before the kill"
 done <<<"$pairs"
 hk_crash_prepare
 crashed="$(hk_crash_kill)"

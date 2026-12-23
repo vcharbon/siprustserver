@@ -1,7 +1,7 @@
 schema: budget.v1
 name: proxy-failover
 description: >-
-  One front proxy of the active-active pair lost (crashed, hung, or its node
+  One front proxy of the pair lost (crashed, hung, or its node
   stopped): its node's routes are withdrawn and the routers move its flows
   to the peer (ADR-0056). Until the withdrawal a datagram routed to the lost
   node is lost and its sender's retransmission repairs it once the route is

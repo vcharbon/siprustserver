@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The call-path smokes of a lab running the front proxy (kind-lab.sh deploy,
 # through lib/sut.sh): the images' nft writes on the edge nodes, the lab
-# router routes both VIPs over both edge nodes,
+# router has both VIPs from both edge nodes and routes them over the first,
 # the external VIP answers SIP from the callers' plane, only the proxy bridges
 # the two planes, and the workers' NetworkPolicy keeps other pods out. Sourced
 # after lib/cluster.sh (log, die, kubectl on the lab's context, the network
@@ -33,19 +33,29 @@ nft_smoke() {
   log "nft-smoke: the route guard and the network tools write nftables on every edge node"
 }
 
-# Both VIPs routed over both edge nodes in the host's table (the lab
-# router's FIB), within ROUTE_SMOKE_TIMEOUT (120 s): each node announces once
-# its proxy is Ready (ADR-0056).
+# Both VIPs announced by both edge nodes and routed over the first node of the
+# chart's order alone (ADR-0084), within ROUTE_SMOKE_TIMEOUT (120 s): each node
+# announces once its proxy is Ready (ADR-0056).
 route_smoke() {
-  local timeout="${ROUTE_SMOKE_TIMEOUT:-120}" internal external
+  local timeout="${ROUTE_SMOKE_TIMEOUT:-120}" internal external first first_in first_ext edges
   internal="$(edge_internal_addrs | tr '\n' ' ' | sed 's/ $//')"
   external="$(printf '%s\n' "$SIPEXT_EDGE1_IP" "$SIPEXT_EDGE2_IP" | sort | tr '\n' ' ' | sed 's/ $//')"
-  log "route-smoke: $PROXY_VIP over '$internal', $SIPEXT_VIP over '$external' (<=${timeout}s)"
-  tor_wait_next_hops "$PROXY_VIP" "$internal" "$timeout" \
-    || die "route-smoke: the internal VIP is not routed over both edge nodes (ip route show $PROXY_VIP; docker exec $TOR_NAME vtysh -c 'show bgp summary')"
-  tor_wait_next_hops "$SIPEXT_VIP" "$external" "$timeout" \
-    || die "route-smoke: the external VIP is not routed over both edge nodes (ip route show $SIPEXT_VIP; docker exec $TOR_NAME vtysh -c 'show bgp summary')"
-  log "route-smoke: both VIPs routed over both edge nodes"
+  first="$(kubectl -n "$NS" get deploy sip-front-proxy \
+    -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="PROXY_RANK_NODES")].value}' | cut -d, -f1)"
+  [ -n "$first" ] || die "route-smoke: the front proxy states no PROXY_RANK_NODES"
+  first_in="$(kubectl get node "$first" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')"
+  edges="$(kubectl get nodes -l tier=edge -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort)"
+  if [ "$first" = "$(head -1 <<<"$edges")" ]; then first_ext="$SIPEXT_EDGE1_IP"; else first_ext="$SIPEXT_EDGE2_IP"; fi
+  log "route-smoke: $PROXY_VIP by '$internal' over $first_in, $SIPEXT_VIP by '$external' over $first_ext (<=${timeout}s)"
+  tor_wait_announced "$PROXY_VIP" "$internal" "$timeout" \
+    || die "route-smoke: the internal VIP is not announced by both edge nodes (docker exec $TOR_NAME vtysh -c 'show bgp summary')"
+  tor_wait_announced "$SIPEXT_VIP" "$external" "$timeout" \
+    || die "route-smoke: the external VIP is not announced by both edge nodes (docker exec $TOR_NAME vtysh -c 'show bgp summary')"
+  tor_wait_next_hops "$PROXY_VIP" "$first_in" "$timeout" \
+    || die "route-smoke: the internal VIP is not routed over $first alone (docker exec $TOR_NAME vtysh -c 'show bgp ipv4 unicast')"
+  tor_wait_next_hops "$SIPEXT_VIP" "$first_ext" "$timeout" \
+    || die "route-smoke: the external VIP is not routed over $first alone (docker exec $TOR_NAME vtysh -c 'show bgp ipv4 unicast')"
+  log "route-smoke: both VIPs announced by both edge nodes, routed over $first"
 }
 
 # An OPTIONS to SIPEXT_VIP:SIP_PORT from a one-shot container on sipext, the

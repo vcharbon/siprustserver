@@ -1,11 +1,11 @@
 {{- if .Values.proxy.enabled }}
 {{- /*
-SIP front proxy and load balancer, an active-active pair on the nodes of
-both SIP planes (ADR-0056). Each pod binds the internal VIP (worker-facing)
+SIP front proxy and load balancer, a pair on the nodes of both SIP planes,
+one carrying the traffic (ADR-0056, ADR-0084). Each pod binds the internal VIP (worker-facing)
 and the external VIP (caller-facing) on its node's lo; the node announces
 both to the routers through the announce-only Services (proxy-announce.yaml)
-exactly while the pod is Ready, and the routers spread flows over the
-announcing nodes. The proxy advertises the VIPs in Via and Record-Route,
+exactly while the pod is Ready, and the routers use the node whose proxy
+sees more workers. The proxy advertises the VIPs in Via and Record-Route,
 the same from either pod; the HMAC stickiness cookie and worker replication
 keep in-dialog routing correct from either pod (ADR-0009 X7). Workers are
 discovered from the EndpointSlices of the headless b2bua-worker Service
@@ -30,6 +30,15 @@ discovered from the EndpointSlices of the headless b2bua-worker Service
   "SIP_TRACE_HEADER" (include "siprust.traceHeader" .)
 }}
 {{- $_ := set $env "PROXY_EXT_NEXT_HOPS" (join "," .Values.network.externalNextHops) }}
+{{- $m := $p.announce.metallb }}
+{{- if $m.enabled }}
+{{- $prefix := printf "%s-sip-front-proxy" .Release.Namespace }}
+{{- $_ := set $env "PROXY_RANK_NODES" (join "," $m.nodes) }}
+{{- $_ := set $env "PROXY_RANK_ADVERTISEMENTS" (printf "%s-internal,%s-external" $prefix $prefix) }}
+{{- $_ := set $env "PROXY_RANK_NAMESPACE" $m.namespace }}
+{{- $_ := set $env "PROXY_RANK_WORKERS" (toString (int .Values.worker.replicas)) }}
+{{- $_ := set $env "PROXY_RANK_HOLD_MS" (toString (int $m.rankHoldMs)) }}
+{{- end }}
 {{- if not (kindIs "invalid" .Values.inviteTxnTimeoutSec) }}
 {{- $_ := set $env "PROXY_INVITE_TXN_TIMEOUT_SEC" (toString (int .Values.inviteTxnTimeoutSec)) }}
 {{- end }}
@@ -98,6 +107,14 @@ spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       affinity:
+        {{- if $m.enabled }}
+        # Only a node of announce.metallb.nodes has advertisements.
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - { key: kubernetes.io/hostname, operator: In, values: {{ toJson $m.nodes }} }
+        {{- end }}
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             - labelSelector: { matchLabels: { app: sip-front-proxy } }
@@ -155,6 +172,8 @@ spec:
           env:
             - name: POD_NAMESPACE
               valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: PROXY_NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
             # The node's address the scrape listener binds by default
             # (httpBinds in values.yaml).
             {{- include "siprust.hostIpEnv" . | nindent 12 }}

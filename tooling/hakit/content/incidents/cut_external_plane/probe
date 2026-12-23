@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Recovered when the cut node has its interface back under its name, the table
 # of the external VIP's traffic holds its next hops again with no container of
-# the pod restarted, and both VIPs are routed over every live proxy's node, the
+# the pod restarted, and both VIPs are announced by every live proxy's node, the
 # reconnected one among them. Exit 75 while not yet, or while a read fails.
-# Facts: the next hops and the instant.
+# Facts: the announcing nodes and the instant.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=route.sh

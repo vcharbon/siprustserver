@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Drop every frame to or from the next hop's MAC on each target node's external
-# interface, then wait until each node left both VIPs' next hops and its proxy
+# interface, then wait until each node stopped announcing both VIPs and its proxy
 # read its external face unfit. Facts: the targets, the instant, and in ms after
 # it each VIP's withdrawal and each proxy's first such reading, polled per node
 # from the moment the frames drop, beside the wait for the routes.
@@ -8,7 +8,7 @@
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=route.sh
 source "$HAKIT_LIB/route.sh"
-hk_pick_targets
+hk_pick_proxies
 nodes="$(hk_targets | awk '{ print $3 }')"
 pairs="$(for node in $nodes; do hk_route_pairs "$node" || exit 1; done)" || hk_die "the addresses of $nodes cannot be read"
 declare -A fitz_at

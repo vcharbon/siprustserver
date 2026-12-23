@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Recovered when every silenced node's proxy is Ready again and both VIPs are
-# routed over every live proxy's node, with no traffic from outside. Exit 75
-# while not yet, or while a read fails. Facts: the next hops and the instant.
+# announced by every live proxy's node, with no traffic from outside. Exit 75
+# while not yet, or while a read fails. Facts: the announcing nodes and the instant.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=route.sh

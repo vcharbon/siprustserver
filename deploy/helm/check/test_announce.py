@@ -11,17 +11,50 @@ KIND_VALUES = ["-f", str(SIPRUST / "values-kind.yaml")]
 
 
 class MetallbObjects(unittest.TestCase):
-    def test_one_pool_and_one_advertisement_per_face_to_that_faces_routers(self) -> None:
+    def test_one_pool_per_face_and_one_advertisement_per_node_to_that_faces_routers(self) -> None:
         docs = render(SIPRUST, *KIND)
+        self.assertEqual(sum(d["kind"] == "BGPAdvertisement" for d in docs), 4)
         for face, vip, peer in (("internal", "172.20.255.250", "tor-internal"),
                                 ("external", "192.168.60.250", "tor-external")):
             name = f"sip-test-sip-front-proxy-{face}"
             pool = find(docs, "IPAddressPool", name)
             self.assertEqual(pool["metadata"]["namespace"], "metallb-system")
             self.assertEqual(pool["spec"], {"addresses": [f"{vip}/32"], "autoAssign": False})
-            adv = find(docs, "BGPAdvertisement", name)["spec"]
-            self.assertEqual(adv, {"ipAddressPools": [name], "aggregationLength": 32,
-                                   "peers": [f"sip-test-sip-front-proxy-{peer}"]})
+            for node in ("sip-e2e-worker", "sip-e2e-worker2"):
+                adv = find(docs, "BGPAdvertisement", f"{name}-{node}")["spec"]
+                self.assertEqual(adv, {
+                    "ipAddressPools": [name], "aggregationLength": 32,
+                    "nodeSelectors": [{"matchLabels": {"kubernetes.io/hostname": node}}],
+                    "peers": [f"sip-test-sip-front-proxy-{peer}"]})
+
+    def test_a_proxy_may_patch_the_advertisements_its_env_names_and_nothing_else(self) -> None:
+        docs = render(SIPRUST, *KIND, "--set", "worker.replicas=3")
+        name = "sip-test-sip-front-proxy-route-rank"
+        role = find(docs, "Role", name)
+        self.assertEqual(role["metadata"]["namespace"], "metallb-system")
+        [rule] = role["rules"]
+        self.assertEqual((rule["apiGroups"], rule["resources"], rule["verbs"]),
+                         (["metallb.io"], ["bgpadvertisements"], ["patch"]))
+        self.assertEqual(find(docs, "RoleBinding", name)["subjects"], [
+            {"kind": "ServiceAccount", "name": "sip-front-proxy", "namespace": "sip-test"}])
+        spec = find(docs, "Deployment", "sip-front-proxy")["spec"]["template"]["spec"]
+        entries = {e["name"]: e for e in spec["containers"][0]["env"]}
+        env = {k: e.get("value") for k, e in entries.items()}
+        nodes = env["PROXY_RANK_NODES"].split(",")
+        self.assertEqual(nodes, ["sip-e2e-worker", "sip-e2e-worker2"])
+        written = {f"{adv}-{node}" for adv in env["PROXY_RANK_ADVERTISEMENTS"].split(",") for node in nodes}
+        self.assertEqual(written, set(rule["resourceNames"]))
+        self.assertEqual(written, {d["metadata"]["name"] for d in docs if d["kind"] == "BGPAdvertisement"})
+        self.assertEqual((env["PROXY_RANK_NAMESPACE"], env["PROXY_RANK_WORKERS"]), ("metallb-system", "3"))
+        self.assertEqual(entries["PROXY_NODE_NAME"]["valueFrom"], {"fieldRef": {"fieldPath": "spec.nodeName"}})
+        [term] = spec["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
+        self.assertEqual(term["matchExpressions"], [
+            {"key": "kubernetes.io/hostname", "operator": "In", "values": nodes}])
+
+    def test_fewer_ordered_nodes_than_proxies_are_refused(self) -> None:
+        err = render_error(SIPRUST, *KIND, "--set", "proxy.announce.metallb.nodes={sip-e2e-worker}")
+        self.assertIn("proxy.announce.metallb.nodes=[sip-e2e-worker]", err)
+        self.assertIn("proxy.replicas=2", err)
 
     def test_peers_from_the_proxy_nodes_with_bfd_and_no_graceful_restart(self) -> None:
         docs = render(SIPRUST, *KIND)
@@ -42,6 +75,8 @@ class MetallbObjects(unittest.TestCase):
         self.assertFalse([d for d in docs if d["apiVersion"].startswith("metallb.io/")])
         find(docs, "Service", "sip-front-proxy-internal")
         find(docs, "Service", "sip-front-proxy-external")
+        self.assertFalse([d for d in docs if d["metadata"].get("namespace") == "metallb-system"])
+        self.assertNotIn("PROXY_RANK_NODES", str(find(docs, "Deployment", "sip-front-proxy")))
 
     def test_a_cluster_without_metallb_is_refused(self) -> None:
         self.assertIn("needs MetalLB's metallb.io/v1beta1 API", render_error(SIPRUST, *KIND_VALUES))

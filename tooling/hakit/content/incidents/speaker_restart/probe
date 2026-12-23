@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Recovered when as many speaker pods run Ready on the node as before the
-# delete and both VIPs are routed over every live proxy's node. Exit 75 while
+# delete and both VIPs are announced by every live proxy's node. Exit 75 while
 # not yet, or while a read fails.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"

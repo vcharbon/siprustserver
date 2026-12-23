@@ -11,10 +11,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from hakit.jsonval import Json, as_obj, number, objs
 
 from exe_kit import (Rule, Sandbox, crash_rules, facts, failed, keep_ip_rule, kubelet_ip_rule, live, plane_rules,
-                     pod_rules, route_rule)
+                     pod_rules, route_rule, serving_rule)
 
 WORKERS = live("app=b2bua-worker", "w-0 u0 n1 True\n")
 PARK = (
@@ -180,7 +182,8 @@ def withdrawn(f: Json) -> set[str]:
 
 IVIP, EVIP = "172.20.255.250", "192.168.60.250"
 PROXIES = live("app=sip-front-proxy", "p-0 u0 e1 True\np-1 u1 e2 True\n")
-PLANES = [*plane_rules("e1", "172.20.0.3", "192.168.60.11"), *plane_rules("e2", "172.20.0.4", "192.168.60.12")]
+NODES = [*plane_rules("e1", "172.20.0.3", "192.168.60.11"), *plane_rules("e2", "172.20.0.4", "192.168.60.12")]
+PLANES = [*NODES, serving_rule(IVIP, "172.20.0.4")]
 BOTH = [route_rule(IVIP, "172.20.0.3", "172.20.0.4"), route_rule(EVIP, "192.168.60.11", "192.168.60.12")]
 E1_ONLY = [route_rule(IVIP, "172.20.0.3"), route_rule(EVIP, "192.168.60.11")]
 ONE_PROXY = live("app=sip-front-proxy", "p-1 u1 e2 True\n")
@@ -197,13 +200,24 @@ def test_kill_proxy_crashes_one_proxy_and_times_its_nodes_withdrawal(tmp_path: P
     assert (f["pods"], f["node"], f["live_before"]) == (["p-1"], "e2", 1)
     assert withdrawn(f) == {f"{IVIP} 172.20.0.4", f"{EVIP} 192.168.60.12"}
     assert (f["guard_restarted_at_ms"], f["readiness_withdrawn_ms"]) == (None, None)
-    assert sb.index("ip -j route show") < sb.index("task kill")
+    assert sb.index("show bgp") < sb.index("task kill")
+
+
+@pytest.mark.parametrize(("hops", "picked"), [
+    (["172.20.0.3"], {"p-0"}), (["172.20.0.4"], {"p-1"}), (["172.20.0.3", "172.20.0.4"], {"p-0", "p-1"})])
+def test_an_incident_on_one_proxy_takes_the_one_that_carries_the_traffic(
+        tmp_path: Path, hops: list[str], picked: set[str]) -> None:
+    for i in range(4):
+        sb = Sandbox(tmp_path / str(i), "kill_proxy")
+        sb.rules(PROXIES, *NODES, serving_rule(IVIP, *hops), route_rule(IVIP), route_rule(EVIP))
+        failed(sb.run("inject"), "is not announced by")
+        assert (sb.event_dir / "targets").read_text().split()[0] in picked
 
 
 def test_kill_proxy_refuses_a_node_that_announces_nothing_before_the_kill(tmp_path: Path) -> None:
     sb = Sandbox(tmp_path, "kill_proxy")
     sb.rules(ONE_PROXY, *PLANES, *E1_ONLY)
-    failed(sb.run("inject"), "is not routed via e2")
+    failed(sb.run("inject"), "is not announced by e2")
     assert sb.index("task kill") == -1
 
 
@@ -271,7 +285,7 @@ def test_cut_external_plane_disconnects_one_proxy_node_and_times_both_withdrawal
     sb = Sandbox(tmp_path, "cut_external_plane")
     sb.rules(ONE_PROXY, *PLANES, CUT_RESTARTS_0, Rule(r"docker network disconnect sipext e2$"), *E1_ONLY)
     f = facts(sb.run("inject"))
-    assert sb.index("docker network disconnect sipext e2") < sb.index("ip -j route show")
+    assert sb.index("docker network disconnect sipext e2") < sb.index("show bgp")
     assert (sb.event_dir / "cut").read_text().split() == ["e2", "192.168.60.12"]
     assert (sb.event_dir / "restarts").read_text().split() == ["p-1", "0"]
     assert (f["node"], f["address"]) == ("e2", "192.168.60.12")
@@ -358,7 +372,7 @@ def test_next_hop_dead_silences_the_hop_below_ip_and_arp_and_waits_for_the_proxy
     sb.rules(ONE_PROXY, *PLANES, NEIGHBOUR, SILENCE, *E1_ONLY,
              Rule(FITZ, "fit", once=True), Rule(FITZ, "unfit external-face"))
     f = facts(sb.run("inject"))
-    assert sb.index("neigh show") < sb.index("nft -f -") < sb.index("ip -j route show")
+    assert sb.index("neigh show") < sb.index("nft -f -") < sb.index("show bgp")
     assert withdrawn(f) == {f"{IVIP} 172.20.0.4", f"{EVIP} 192.168.60.12"}
     assert set(as_obj(f["unfit_ms"])) == {"e2"}
     assert (sb.event_dir / "silenced").read_text().split() == ["e2"]
@@ -450,7 +464,7 @@ def test_proxy_rollout_times_each_pods_drain_withdrawal_and_return(tmp_path: Pat
              *rollout_routes(IVIP, "172.20.0.3", "172.20.0.4"),
              *rollout_routes(EVIP, "192.168.60.11", "192.168.60.12"))
     f = facts(sb.run("inject"))
-    assert sb.index("rollout restart") < sb.index("ip -j route show")
+    assert sb.index("rollout restart") < sb.index("show bgp")
     rows = {(str(r["pod"]), str(r["vip"])): r for r in objs(f, "routes")}
     assert set(rows) == {(p, v) for p in ("p-0", "p-1") for v in (IVIP, EVIP)}
     for r in rows.values():
@@ -590,7 +604,7 @@ def test_node_stop_of_a_proxy_node_times_its_withdrawal(tmp_path: Path) -> None:
              kubelet_ip_rule("e2", "172.20.0.4"), keep_ip_rule("e2"),
              Rule(r"^docker stop -t 0 e2$"), *E1_ONLY)
     f = facts(sb.run("inject"))
-    assert sb.index("docker stop") < sb.index("ip -j route show")
+    assert sb.index("docker stop") < sb.index("show bgp")
     assert withdrawn(f) == {f"{IVIP} 172.20.0.4", f"{EVIP} 192.168.60.12"}
 
 
@@ -602,7 +616,7 @@ def test_node_stop_without_a_vip_reads_no_route(tmp_path: Path) -> None:
              kubelet_ip_rule("i1", "172.20.0.5"), keep_ip_rule("i1"),
              Rule(r"^docker stop -t 0 i1$"))
     assert facts(sb.run("inject"))["withdrawn_ms"] is None
-    assert sb.index("ip -j route") == -1
+    assert sb.index("show bgp") == -1
 
 
 def test_cut_heal_fails_when_the_node_is_not_back_at_its_address(tmp_path: Path) -> None:
@@ -622,7 +636,7 @@ def test_freeze_proxy_freezes_the_proxy_container_and_times_its_nodes_withdrawal
              Rule(r"docker exec e2 cat /sys/fs/cgroup/kubepods/pod1/c9/cgroup\.freeze$", "1"),
              *pod_rules("p-1", "e2", "u1", containers_frozen="0\n1\n", host_network="true"), *E1_ONLY)
     f = facts(sb.run("inject"))
-    assert sb.index("c9/cgroup.freeze") < sb.index("ip -j route show")
+    assert sb.index("c9/cgroup.freeze") < sb.index("show bgp")
     assert sb.index("pod1/cgroup.freeze'") == -1, "the pod's other containers run on"
     assert (f["pods"], f["node"]) == (["p-1"], "e2")
     assert withdrawn(f) == {f"{IVIP} 172.20.0.4", f"{EVIP} 192.168.60.12"}
@@ -713,4 +727,4 @@ def test_cut_proxy_workers_from_one_worker_leaves_the_routes_unwatched(tmp_path:
     f = facts(sb.run("inject"))
     assert len(sb.lines("iptables -I INPUT")) == 1
     assert (f["node"], f["workers"], f["withdrawn_ms"]) == ("e2", ["10.244.2.7"], None)
-    assert sb.index("route show") == -1
+    assert sb.index("show bgp") == -1

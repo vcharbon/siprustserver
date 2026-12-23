@@ -8,9 +8,9 @@ description: >-
   worker, the proxy reads them all dead, turns not ready, and its node
   withdraws both VIPs; the peer carries every flow. Cut off some, it stays fit
   and announced, reading those dead while the peer reads them alive. With
-  withdraw, inject measures, from the cut, when the node left each VIP's next
-  hops in the host's table; heal deletes the rules; the probe wants both VIPs
-  routed over every live proxy's node again.
+  withdraw, inject measures, from the cut, when the node stopped announcing each VIP to
+  the router; heal deletes the rules; the probe wants both VIPs
+  announced by every live proxy's node again.
 kind: fault
 target:
   selector: app=sip-front-proxy
@@ -24,7 +24,7 @@ params:
     type: boolean
     default: true
     description: >-
-      Wait for the node to leave both VIPs' next hops. A cut from some workers
+      Wait for the node to stop announcing both VIPs. A cut from some workers
       only leaves the proxy fit and its routes in place: false skips the wait.
   internal_vip:
     type: string
@@ -41,7 +41,7 @@ params:
   withdraw_timeout_s:
     type: integer
     default: 30
-    description: How long inject waits for the node to leave both VIPs' next hops.
+    description: How long inject waits for the node to stop announcing both VIPs.
 duration_s: 30
 timeouts:
   inject_s: 90

@@ -25,12 +25,15 @@ metadata:
     app.kubernetes.io/name: sip-front-proxy
     app.kubernetes.io/part-of: siprust
     helm.sh/chart: siprust-0.1.0
-  name: sip-test-sip-front-proxy-external
+  name: sip-test-sip-front-proxy-external-sip-e2e-worker
   namespace: metallb-system
 spec:
   aggregationLength: 32
   ipAddressPools:
   - sip-test-sip-front-proxy-external
+  nodeSelectors:
+  - matchLabels:
+      kubernetes.io/hostname: sip-e2e-worker
   peers:
   - sip-test-sip-front-proxy-tor-external
 ---
@@ -44,12 +47,59 @@ metadata:
     app.kubernetes.io/name: sip-front-proxy
     app.kubernetes.io/part-of: siprust
     helm.sh/chart: siprust-0.1.0
-  name: sip-test-sip-front-proxy-internal
+  name: sip-test-sip-front-proxy-external-sip-e2e-worker2
+  namespace: metallb-system
+spec:
+  aggregationLength: 32
+  ipAddressPools:
+  - sip-test-sip-front-proxy-external
+  nodeSelectors:
+  - matchLabels:
+      kubernetes.io/hostname: sip-e2e-worker2
+  peers:
+  - sip-test-sip-front-proxy-tor-external
+---
+apiVersion: metallb.io/v1beta1
+kind: BGPAdvertisement
+metadata:
+  labels:
+    app: sip-front-proxy
+    app.kubernetes.io/instance: rel
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: sip-front-proxy
+    app.kubernetes.io/part-of: siprust
+    helm.sh/chart: siprust-0.1.0
+  name: sip-test-sip-front-proxy-internal-sip-e2e-worker
   namespace: metallb-system
 spec:
   aggregationLength: 32
   ipAddressPools:
   - sip-test-sip-front-proxy-internal
+  nodeSelectors:
+  - matchLabels:
+      kubernetes.io/hostname: sip-e2e-worker
+  peers:
+  - sip-test-sip-front-proxy-tor-internal
+---
+apiVersion: metallb.io/v1beta1
+kind: BGPAdvertisement
+metadata:
+  labels:
+    app: sip-front-proxy
+    app.kubernetes.io/instance: rel
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: sip-front-proxy
+    app.kubernetes.io/part-of: siprust
+    helm.sh/chart: siprust-0.1.0
+  name: sip-test-sip-front-proxy-internal-sip-e2e-worker2
+  namespace: metallb-system
+spec:
+  aggregationLength: 32
+  ipAddressPools:
+  - sip-test-sip-front-proxy-internal
+  nodeSelectors:
+  - matchLabels:
+      kubernetes.io/hostname: sip-e2e-worker2
   peers:
   - sip-test-sip-front-proxy-tor-internal
 ---
@@ -442,6 +492,15 @@ spec:
         app: sip-front-proxy
     spec:
       affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                - sip-e2e-worker
+                - sip-e2e-worker2
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
           - labelSelector:
@@ -460,6 +519,10 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
+        - name: PROXY_NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
         - name: HOST_IP
           valueFrom:
             fieldRef:
@@ -497,6 +560,16 @@ spec:
           value: 192.168.60.250:5060
         - name: PROXY_METRICS
           value: $(HOST_IP):9090
+        - name: PROXY_RANK_ADVERTISEMENTS
+          value: sip-test-sip-front-proxy-internal,sip-test-sip-front-proxy-external
+        - name: PROXY_RANK_HOLD_MS
+          value: '5000'
+        - name: PROXY_RANK_NAMESPACE
+          value: metallb-system
+        - name: PROXY_RANK_NODES
+          value: sip-e2e-worker,sip-e2e-worker2
+        - name: PROXY_RANK_WORKERS
+          value: '2'
         - name: PROXY_UDP_RCVBUF
           value: '4194304'
         - name: PROXY_UDP_SNDBUF
@@ -1011,6 +1084,31 @@ rules:
   - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app: sip-front-proxy
+    app.kubernetes.io/instance: rel
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: sip-front-proxy
+    app.kubernetes.io/part-of: siprust
+    helm.sh/chart: siprust-0.1.0
+  name: sip-test-sip-front-proxy-route-rank
+  namespace: metallb-system
+rules:
+- apiGroups:
+  - metallb.io
+  resourceNames:
+  - sip-test-sip-front-proxy-internal-sip-e2e-worker
+  - sip-test-sip-front-proxy-internal-sip-e2e-worker2
+  - sip-test-sip-front-proxy-external-sip-e2e-worker
+  - sip-test-sip-front-proxy-external-sip-e2e-worker2
+  resources:
+  - bgpadvertisements
+  verbs:
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   labels:
@@ -1047,6 +1145,27 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: b2bua-endpointslice-reader
+subjects:
+- kind: ServiceAccount
+  name: sip-front-proxy
+  namespace: sip-test
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app: sip-front-proxy
+    app.kubernetes.io/instance: rel
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: sip-front-proxy
+    app.kubernetes.io/part-of: siprust
+    helm.sh/chart: siprust-0.1.0
+  name: sip-test-sip-front-proxy-route-rank
+  namespace: metallb-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sip-test-sip-front-proxy-route-rank
 subjects:
 - kind: ServiceAccount
   name: sip-front-proxy

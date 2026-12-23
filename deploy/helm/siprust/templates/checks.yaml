@@ -27,6 +27,7 @@ each runner's startup check.
 | `proxy.nodeSelector` set | the workers' node affinity keeps them off every node it names: a node that runs or ran a proxy keeps the VIPs on lo (ADR-0056 §7) |
 | `network.externalNextHops` set | traffic from the external VIP leaves only through the table these next hops fill (ADR-0056 §11): with none, nothing reaches a caller |
 | `proxy.egressRoutes.periodSeconds` × 1000 < `routeGuard.holdMs` (route guard on) | the table's next hops are installed before the guard lets the node out |
+| `proxy.announce.metallb.nodes` names at least `proxy.replicas` nodes (MetalLB objects rendered) | each node's advertisements carry its rank; a node outside the list is announced to no router (ADR-0084) |
 | `network.externalNextHops` = the addresses of `proxy.announce.metallb.peers.external` (MetalLB objects rendered) | the face check reads next hops whose BFD and keepalive traffic keeps them resolved |
 | every `worker.tolerations` entry names a key other than `node.kubernetes.io/out-of-service`; one of `node.kubernetes.io/unreachable` or `node.kubernetes.io/not-ready` takes effect `NoExecute` and no `tolerationSeconds` | the chart tolerates those two forever with `NoExecute`, ahead of the list (siprust.workerTaintTolerations); a key-less entry or one of out-of-service keeps the pod of a lost node from ever being deleted; another effect also tolerates the `NoSchedule` taint, so a worker binds to a lost node; the taint manager reads the first toleration matching each taint, so a `tolerationSeconds` would evict a worker that still serves once a reorder put it first |
 | `worker.replication.enabled` ⇒ `worker.replicas` ≥ 2 | a backup lives on another worker |
@@ -177,6 +178,9 @@ refusal aside: a value set there is the operator's to keep consistent.
 {{- fail (printf "proxy.egressRoutes.periodSeconds=%d s must stay below proxy.routeGuard.holdMs=%d ms: the guard would let the node out before the external VIP's table holds its next hops" (int64 $p.egressRoutes.periodSeconds) (int64 $p.routeGuard.holdMs)) }}
 {{- end }}
 {{- if $p.announce.metallb.enabled }}
+{{- if lt (len $p.announce.metallb.nodes) (int $p.replicas) }}
+{{- fail (printf "proxy.announce.metallb.nodes=[%s] must name at least proxy.replicas=%d proxy nodes, the preferred one first: a proxy on any other node is announced to no router" (join "," $p.announce.metallb.nodes) (int $p.replicas)) }}
+{{- end }}
 {{- $peers := list }}
 {{- range $p.announce.metallb.peers.external | default list }}{{- $peers = append $peers (toString .address) }}{{- end }}
 {{- $hops := list }}

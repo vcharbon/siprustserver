@@ -8,8 +8,8 @@
 # by default): every route change waits it out, so it is cut to 500, a few
 # reload times (~150 ms), still one reload for a burst of changes.
 #
-# Env: METALLB_VERSION=0.16.1 METALLB_NS=metallb-system METALLB_FRR_DEBOUNCE_MS=500
-METALLB_VERSION="${METALLB_VERSION:-0.16.1}"
+# Env: METALLB_VERSION=0.16.2 METALLB_NS=metallb-system METALLB_FRR_DEBOUNCE_MS=500
+METALLB_VERSION="${METALLB_VERSION:-0.16.2}"
 METALLB_NS="${METALLB_NS:-metallb-system}"
 METALLB_FRR_DEBOUNCE_MS="${METALLB_FRR_DEBOUNCE_MS:-500}"
 
