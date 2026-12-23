@@ -11,9 +11,9 @@
 //!   - [`StrictRouteRewriteHandled`] (§16.4, §16.6 step 6) charges the proxy
 //!     that took a strict-routed request and forwarded it without the
 //!     Request-URI rewrite.
-//!   - [`StrictRouteShuffleOnSend`] (§16.6 step 6) charges the hop whose own
-//!     outbound request still states a strict route at the top of its Route
-//!     set — the send-side twin of the rule above.
+//!   - [`StrictRouteShuffleOnSend`] (§16.6 step 6) charges the hop that
+//!     forwarded a request with a strict route still at the top of its Route
+//!     set and no swap run — the send-side twin of the rule above.
 //!
 //! **The 100-budget occasion is an INVITE TRANSACTION the endpoint opened**,
 //! keyed `(Call-ID, CSeq number)`: the count of 100s it took is only meaningful
@@ -58,8 +58,7 @@ crate::registry::rules! {
     /// grace window. Charges the endpoint that took the INVITE.
     Proxy100WithinGrace = "proxy-100-within-grace";
     /// RFC 3261 §16.6 step 6: a request forwarded through a strict-route next hop has had the
-    /// Request-URI / Route swap applied, so its topmost Route is no longer a strict one. Charges
-    /// the forwarding hop.
+    /// Request-URI / Route swap applied to the request the hop took. Charges the forwarding hop.
     StrictRouteShuffleOnSend = "strict-route-shuffle-on-send";
 }
 
@@ -319,21 +318,26 @@ impl<'a> Reading<'a> {
 
 /// **§16.6 step 6 — the strict-route swap runs BEFORE the request goes out.**
 /// Where the route set's first URI carries no `;lr` it is a strict route, and
-/// step 6.b has the forwarding element push the current Request-URI to the
+/// step 6 has the forwarding element push the current Request-URI to the
 /// bottom of the Route list and lift that first Route URI into the
-/// Request-URI. After the swap the topmost Route may still lack `;lr` — the
-/// Request-URI it pushed down is typically a Contact — so a strict topmost
-/// Route is judged against the request the hop forwarded, when this vantage
-/// carried it (the received top-Via branch in the sent Via stack): the swap
-/// ran when the sent Request-URI is the one that request owed — the first
-/// strict Route left once §16.4 processed it.
-/// Otherwise the sender, the party that would have run the swap, is charged.
+/// Request-URI. After the swap the topmost Route may still lack `;lr` (the
+/// Request-URI it pushed down is typically a Contact), so a strict topmost
+/// Route is judged against the request the hop forwarded: the one it took
+/// whose top-Via branch rides in the sent Via stack.
+///
+/// - `Compliant`: the sent Request-URI is the one that request owed, the first
+///   strict Route left once §16.4 processed it.
+/// - `Violated`: it is another one, or, where that request owed no swap this
+///   view can name, its own Request-URI unchanged under a strict Route.
+/// - `Undecidable`: the request it forwarded is not in view or does not read,
+///   or it owed no swap and its Request-URI changed: a Route the hop added
+///   itself may have been lifted.
 ///
 /// The occasion is one fresh request the endpoint SENT that states a Route set
-/// at all — a request with none is not routed through anything.
-///
-/// A Route row no reader accepts opens NO occasion: nothing can say what the
-/// route set was, and the grammar rules own the malformed row.
+/// at all: a request with none is not routed through anything. A Route row no
+/// reader accepts opens NO occasion: nothing can say what the route set was,
+/// and the grammar rules own the malformed row. Charges the sender, the party
+/// that would have run the swap.
 pub struct StrictRouteShuffleOnSend;
 
 impl Obligation for StrictRouteShuffleOnSend {
@@ -348,10 +352,11 @@ impl Obligation for StrictRouteShuffleOnSend {
             let Some(head) = msg.head.as_deref() else { continue };
             let Some(routes) = sniff::route_uris(head, "Route") else { continue };
             let Some(first) = routes.first() else { continue };
-            let decision = if first.loose || swapped(wire.msgs, &parties, mi, head) {
-                Decision::Compliant
-            } else {
-                Decision::Violated(Evidence::HeaderValueRejected {
+            let swap = if first.loose { Swap::Shown } else { swap(wire.msgs, &parties, mi, head) };
+            let decision = match swap {
+                Swap::Shown => Decision::Compliant,
+                Swap::Unseen(why) => Decision::Undecidable(why),
+                Swap::Missing => Decision::Violated(Evidence::HeaderValueRejected {
                     rejected_msg: mi,
                     rejected_hop: msg.hop,
                     rejected_ts_us: msg.at_us,
@@ -361,7 +366,7 @@ impl Obligation for StrictRouteShuffleOnSend {
                     expected: "a loose route (';lr') — the §16.6 step 6 swap lifts a strict one \
                                into the Request-URI"
                         .to_string(),
-                })
+                }),
             };
             out.push(Finding {
                 rule: RuleId::StrictRouteShuffleOnSend,
@@ -377,13 +382,22 @@ impl Obligation for StrictRouteShuffleOnSend {
     }
 }
 
+/// What a view says of the §16.6 step 6 swap on a request that still states a
+/// strict topmost Route.
+enum Swap {
+    Shown,
+    Missing,
+    Unseen(&'static str),
+}
+
 /// Whether the request at `mi` (header block `head`) is the §16.6 step 6 swap
-/// of a request its sender took at a socket of its user agent ([`Parties`]):
+/// of the request its sender took at a socket of its user agent ([`Parties`]):
 /// that request rides below the sender's own Via, and the sent Request-URI is
 /// the one [`owed_request_uri`] names for it.
-fn swapped(msgs: &[Msg], parties: &Parties, mi: usize, head: &[u8]) -> bool {
+fn swap(msgs: &[Msg], parties: &Parties, mi: usize, head: &[u8]) -> Swap {
+    const UNREAD: Swap = Swap::Unseen("the request forwarded, or its copy, does not read");
     let sent = &msgs[mi];
-    let Some(request_uri) = sniff::request_uri_facts(head) else { return false };
+    let Some(sent_uri) = sniff::request_uri_facts(head) else { return UNREAD };
     let below = sniff::via_branches(head);
     let below = below.get(1..).unwrap_or_default();
     let taken = msgs[..mi].iter().rev().find(|taken| {
@@ -394,11 +408,21 @@ fn swapped(msgs: &[Msg], parties: &Parties, mi: usize, head: &[u8]) -> bool {
                 (Kind::Request { method: a }, Kind::Request { method: b }) if a.eq_ignore_ascii_case(b))
             && taken.via_branch.as_deref().is_some_and(|b| below.iter().any(|v| v == b))
     });
-    let Some(taken) = taken else { return false };
-    let Some(taken_head) = taken.head.as_deref() else { return false };
-    let Some(routes) = sniff::route_uris(taken_head, "Route") else { return false };
-    owed_request_uri(taken_head, &routes, taken.dst.as_str())
-        .is_some_and(|owed| owed == request_uri.uri)
+    let Some(taken) = taken else {
+        return Swap::Unseen("no request the sender took and forwarded here is in view");
+    };
+    let Some(taken_head) = taken.head.as_deref() else { return UNREAD };
+    let (Some(routes), Some(taken_uri)) =
+        (sniff::route_uris(taken_head, "Route"), sniff::request_uri_facts(taken_head))
+    else {
+        return UNREAD;
+    };
+    match owed_request_uri(taken_head, &routes, taken.dst.as_str()) {
+        Some(owed) if owed == sent_uri.uri => Swap::Shown,
+        Some(_) => Swap::Missing,
+        None if taken_uri.uri == sent_uri.uri => Swap::Missing,
+        None => Swap::Unseen("the request forwarded owed no swap, and its Request-URI changed"),
+    }
 }
 
 #[cfg(test)]
