@@ -12,14 +12,14 @@
 //! dialog gate drops them: the dialog notes the rejected re-INVITE untaken.
 //! Each counts what it drops.
 
-use std::net::SocketAddr;
 use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::{Harness, WaiverScope};
 
 use crate::common::late_2xx::{
-    assert_legs_unchanged, legs, reading_every_message, repeat_on_ladder, sent_to, LADDER_MS,
+    assert_legs_unchanged, late_200, legs, reading_every_message, repeat_on_ladder, sent_to,
+    LADDER_MS,
 };
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -27,39 +27,6 @@ const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.
 const ALICE_V2: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\n";
 const ALICE_V3: &str = "v=0\r\no=alice 1 3 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10004 RTP/AVP 0\r\n";
 const BOB_V2: &str = "v=0\r\no=bob 1 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20002 RTP/AVP 0\r\n";
-
-/// The line of `raw` starting with `name`.
-fn line<'a>(raw: &'a str, name: &str) -> &'a str {
-    raw.split("\r\n").find(|l| l.starts_with(name)).expect("the line")
-}
-
-/// The 200 bob would have sent the INVITE the SUT at `b2bua` sent him `nth`
-/// (0 the initial one): his 200 to the `answered`th INVITE, re-addressed to
-/// that INVITE's transaction (its top Via and CSeq).
-fn late_200(
-    h: &Harness,
-    b2bua: SocketAddr,
-    bob: SocketAddr,
-    nth: usize,
-    answered: usize,
-) -> Vec<u8> {
-    let entries = h.wire_entries();
-    let invites: Vec<String> = entries
-        .iter()
-        .filter(|e| e.from == b2bua && e.to == bob && e.raw.starts_with(b"INVITE "))
-        .map(|e| String::from_utf8_lossy(&e.raw).to_string())
-        .collect();
-    let (late, answered) = (&invites[nth], &invites[answered]);
-    let ok = entries
-        .iter()
-        .filter(|e| e.from == bob && e.to == b2bua && e.raw.starts_with(b"SIP/2.0 200 "))
-        .map(|e| String::from_utf8_lossy(&e.raw).to_string())
-        .find(|r| line(r, "CSeq:") == line(answered, "CSeq:"))
-        .expect("bob's 200 to the answered INVITE");
-    ok.replace(line(answered, "Via:"), line(late, "Via:"))
-        .replace(line(answered, "CSeq:"), line(late, "CSeq:"))
-        .into_bytes()
-}
 
 /// Which part of the stack drops the late 200 and its copies, each counting
 /// what it drops.

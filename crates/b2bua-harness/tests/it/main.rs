@@ -77,6 +77,7 @@ mod dialog_gate;
 mod dialog_states;
 mod discarded_invite_and_cancel;
 mod discarded_request_readmitted;
+mod dropped_responses_meet_the_limits;
 mod duplicate_ack_absorbed;
 mod early_dialog_bye;
 mod early_fork_bye;
