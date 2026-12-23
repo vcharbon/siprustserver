@@ -26,6 +26,7 @@ use super::reclaim::discharge_as_own;
 use super::refused_request::{self, Refused};
 use super::release::{release_call, ReleaseKind};
 use super::resolve::Resolution;
+use super::runaway::{count_dropped, end_past};
 #[cfg(feature = "media")]
 use super::session_gone_gate::gate as session_gone_gate;
 use super::stray_cancel::reject_stray_cancel;
@@ -110,7 +111,7 @@ pub(super) async fn process(
             return release_no_call(ctx, &call_ref, _guard).await;
         };
         let applied = super::refresh::answered(ctx, call, event, &answer, now_ms, &mut turn);
-        let Some((result, past)) = applied.await else { return false };
+        let Some((result, past)) = Box::pin(applied).await else { return false };
         passed = past;
         Handled::Ran(Ok(result))
     } else {
@@ -186,9 +187,13 @@ pub(super) async fn process(
             super::dialog_gate::Gate::Dropped => {
                 super::unheld::answer_unheld_final(ctx, event, matched_client_txn, &mut turn.ids)
                     .await;
+                Box::pin(count_dropped(ctx, call, event, now_ms, &mut turn)).await;
                 return false;
             }
-            super::dialog_gate::Gate::Absorbed => return false,
+            super::dialog_gate::Gate::Absorbed => {
+                Box::pin(count_dropped(ctx, call, event, now_ms, &mut turn)).await;
+                return false;
+            }
         };
         super::dialog_gate::note_in_order(&mut call, &res.source_leg_id, &resolved, event);
         probe_failed = probe_timed_out(event, &call, &res.source_leg_id);
@@ -289,7 +294,7 @@ pub(super) async fn process(
     let label = super::turn_label::EventSummary { call_ref: &call_ref, event };
     let taken =
         commit_turn(ctx, &call_ref, result, now_ms, &label, Some(event), Some(&mut turn)).await;
-    super::runaway::end_past(ctx, &call_ref, passed, now_ms, &mut turn).await;
+    end_past(ctx, &call_ref, passed, now_ms, &mut turn).await;
     taken
 }
 

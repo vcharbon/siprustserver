@@ -52,8 +52,6 @@ pub(super) async fn answered(
             passed,
         ));
     }
-    let call_ref = before.call_ref.clone();
-    ctx.state.update_quiet(before);
-    super::runaway::end_past(ctx, &call_ref, passed, now_ms, turn).await;
+    super::runaway::land_counts(ctx, before, passed, now_ms, turn).await;
     None
 }
