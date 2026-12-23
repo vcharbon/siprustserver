@@ -74,8 +74,10 @@ pub enum DispatchClass {
     /// A provisional, or a final no client transaction matched (a 2xx its
     /// UAS repeats until ACKed, RFC 3261 §13.3.1.4, or a stray).
     Response,
-    /// A BYE, a PRACK or a CANCEL received on a connection: a refused one
-    /// leaves open the dialog, the reliable provisional or the INVITE it ends.
+    /// A BYE, a PRACK or a CANCEL received on a connection for a call that has
+    /// a queue: a refused one leaves open the dialog, the reliable provisional
+    /// or the INVITE it ends. With no queue it keeps its class, so no peer
+    /// opens one past the global cap.
     EndingOnce,
     /// A client transaction's outcome, which the layer delivers once: a final
     /// it matched to the transaction, or its `Timeout`.

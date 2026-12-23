@@ -48,11 +48,6 @@ impl Owner {
         self.offer(event, true);
     }
 
-    /// Whether the keepalive lane has no room for the next probe.
-    pub(super) fn keepalive_lane_is_full(&self) -> bool {
-        self.keepalive_tx.as_ref().is_some_and(|lane| lane.capacity() == 0)
-    }
-
     /// Offer an out-of-dialog OPTIONS to the keepalive lane when the layer
     /// runs one, else to the event queue as an ordinary event. A full lane
     /// drops the newest and counts it: the prober repeats.
@@ -114,7 +109,7 @@ impl Owner {
         self.arm_event_retry();
     }
 
-    fn arm_event_retry(&mut self) {
+    pub(super) fn arm_event_retry(&mut self) {
         if !self.event_retry_armed {
             self.arm(Timer::EventRetry, ms(EVENT_RETRY_MS));
             self.event_retry_armed = true;
@@ -139,7 +134,7 @@ impl Owner {
                 }
             }
         }
-        if self.deferred_events.is_empty() {
+        if self.flush_deferred_unattributed() && self.deferred_events.is_empty() {
             self.event_retry_armed = false;
         } else {
             self.arm_event_retry();

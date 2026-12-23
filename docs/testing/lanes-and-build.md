@@ -31,7 +31,7 @@ uses `scenario-harness` again with its SIP over connections
 test is listed: a harness whose network loses, holds or fails datagrams, or
 whose caller lent the network, keeps UDP by itself. A test that needs datagrams
 for a reason its network cannot tell declares it:
-`Harness::with_hop_resends` where the scenario needs a message sent twice hop by
+`Harness::with_hop_resends` where the scenario counts on a message sent twice hop by
 hop, which nothing is over connections, else
 `SimulatedSignalingNetwork::datagrams_only(reason)`. The lane ends with how many
 harnesses ran over connections and how many kept UDP, by reason: the failover

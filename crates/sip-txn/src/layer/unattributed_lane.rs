@@ -64,16 +64,34 @@ impl Owner {
     }
 
     /// Offer a critical `event` to `lane`: [`emit_critical`](Self::emit_critical)
-    /// on the event queue; on the unattributed lane, whose room the caller
-    /// read with [`lane_has_room`](Self::lane_has_room) before it made any
-    /// state, taken.
+    /// on the event queue; on the unattributed lane, taken, or deferred when
+    /// the lane is full, so it stays behind the request it follows.
     pub(super) fn emit_critical_on(&mut self, lane: Lane, event: TransactionEvent) {
         match lane {
             Lane::Events => self.emit_critical(event),
             Lane::Unattributed => {
-                self.emit_on(lane, event);
+                self.deferred_unattributed.push_back(event);
+                self.flush_deferred_unattributed();
             }
         }
+    }
+
+    /// Hand the lane the events deferred for want of its room, in order;
+    /// `true` when none is left. A closed lane takes no more.
+    pub(super) fn flush_deferred_unattributed(&mut self) -> bool {
+        let Some(tx) = self.unattributed_tx.as_ref() else { return true };
+        while let Some(event) = self.deferred_unattributed.pop_front() {
+            match tx.try_send(event) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Full(event)) => {
+                    self.deferred_unattributed.push_front(event);
+                    self.arm_event_retry();
+                    return false;
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => self.deferred_unattributed.clear(),
+            }
+        }
+        true
     }
 
     /// Offer an ordinary `event` to `lane`: [`emit`](Self::emit) on the

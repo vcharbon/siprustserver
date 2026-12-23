@@ -26,12 +26,12 @@ impl Harness {
         Self::on_simulated(scenario_name, net, carrier)
     }
 
-    /// [`with_transit_delay`](Self::with_transit_delay) for a scenario that needs
-    /// a message sent twice hop by hop, which nothing is over connections (RFC
-    /// 3261 §17): it keeps UDP.
+    /// [`with_transit_delay`](Self::with_transit_delay) for a scenario that counts
+    /// on a hop-by-hop resend, which nothing is over connections (RFC 3261
+    /// §17): it keeps UDP.
     pub fn with_hop_resends(scenario_name: impl Into<String>, transit_delay_ms: u64) -> Self {
         let net = sip_net_testkit::SimulatedSignalingNetwork::new(transit_delay_ms.max(1));
-        let net = net.datagrams_only("its scenario needs a message sent twice");
+        let net = net.datagrams_only("its scenario counts on a resend");
         Self::with_simulated_network(scenario_name, net)
     }
 

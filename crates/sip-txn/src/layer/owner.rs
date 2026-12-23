@@ -109,6 +109,9 @@ pub(super) struct Owner {
     /// them, and a server transaction leaving `Active` unanswered, at its
     /// backstop, takes its deferred requests with it.
     pub(super) deferred_events: VecDeque<TransactionEvent>,
+    /// Critical events waiting for room on the unattributed lane, in order: at
+    /// most one per INVITE transaction (`layer::unattributed_lane`).
+    pub(super) deferred_unattributed: VecDeque<TransactionEvent>,
     /// [`TransactionConfig::deferred_bound`](crate::TransactionConfig).
     pub(super) deferred_bound: Option<DeferredBound>,
     /// [`TransactionConfig::invite_refusals`](crate::TransactionConfig).
@@ -220,6 +223,7 @@ impl Owner {
             txn_index: HashMap::new(),
             unattributed: Unattributed::default(),
             deferred_events: VecDeque::new(),
+            deferred_unattributed: VecDeque::new(),
             deferred_bound: config.deferred_bound,
             refusals: config.invite_refusals,
             new_call_gate: config.new_call_gate,

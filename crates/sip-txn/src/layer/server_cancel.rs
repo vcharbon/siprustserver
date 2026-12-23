@@ -52,8 +52,8 @@ impl Owner {
     /// to no call rides the unattributed lane behind that INVITE
     /// ([`cancelled_lane`](Self::cancelled_lane)): one that finds that lane
     /// full is dropped before it is answered, `false`, and its copy judged
-    /// afresh; on a connection it is answered and its event alone lost, the
-    /// INVITE it ends naming no call. A re-offer's rides the event queue: its consumer took the
+    /// afresh; on a connection it is answered, its event waiting for the lane's
+    /// room. A re-offer's rides the event queue: its consumer took the
     /// INVITE.
     pub(super) async fn handle_cancel(
         &mut self,

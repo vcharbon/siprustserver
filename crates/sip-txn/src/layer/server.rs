@@ -292,11 +292,7 @@ impl Owner {
 
         // ── Out-of-dialog OPTIONS, stateless (RFC 3261 §8.2.7) ─────────────────
         if self.rides_keepalive_lane(&req) {
-            if self.keepalive_lane_is_full() {
-                self.owe_refusal(&req, (src, home), Dropped::NoRoom);
-            }
-            let event = self.upward(req, (src, home), datagram);
-            self.emit_keepalive(event);
+            self.hand_up_or_refuse(req, (src, home), datagram, Self::emit_keepalive);
             return;
         }
 
@@ -306,8 +302,8 @@ impl Owner {
             return;
         }
         if self.answers_statelessly(req.method(), req.to().tag().is_none()) {
-            let event = self.upward(req, (src, home), datagram);
-            self.emit_on(lane, event);
+            let on_lane = |owner: &mut Self, event| owner.emit_on(lane, event);
+            self.hand_up_or_refuse(req, (src, home), datagram, on_lane);
             return;
         }
         let retired = self.retired_copy(&req, home);
@@ -433,6 +429,25 @@ impl Owner {
         let lane = self.lane_of(&req);
         let event = self.upward(req, arrival, datagram);
         self.emit_on(lane, event)
+    }
+
+    /// Hand `req`, received as `datagram` where `arrival` says, to the TU with
+    /// no transaction, through `offer`; one that came on a connection and that
+    /// `offer` drops is refused.
+    fn hand_up_or_refuse(
+        &mut self,
+        req: SipRequest,
+        arrival: Arrival,
+        datagram: Bytes,
+        offer: impl FnOnce(&mut Self, TransactionEvent) -> bool,
+    ) {
+        let unrepeated = self.is_reliable(arrival.1).then(|| req.clone());
+        let event = self.upward(req, arrival, datagram);
+        if !offer(self, event) {
+            if let Some(req) = unrepeated {
+                self.owe_refusal(&req, arrival, Dropped::NoRoom);
+            }
+        }
     }
 
     /// The event passing `req`, received from `src` on `home` as `datagram`,

@@ -24,7 +24,8 @@ use crate::timers::{ms, T1};
 pub(super) enum Dropped {
     /// No room is left where it goes.
     NoRoom,
-    /// Its consumer discarded it.
+    /// Its consumer discarded it: a BYE, a PRACK or a CANCEL only once what it
+    /// ends is over.
     Discarded,
     /// The call it belongs to is over here.
     CallOver,
@@ -33,7 +34,8 @@ pub(super) enum Dropped {
 impl Dropped {
     fn refusal(self, method: &Method) -> (u16, &'static str) {
         match (self, method) {
-            (Dropped::CallOver, _) | (Dropped::Discarded, Method::Cancel) => {
+            (Dropped::CallOver, _)
+            | (Dropped::Discarded, Method::Bye | Method::Prack | Method::Cancel) => {
                 (481, "Call/Transaction Does Not Exist")
             }
             (Dropped::NoRoom, _) => (503, "Service Unavailable"),

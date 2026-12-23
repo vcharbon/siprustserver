@@ -23,7 +23,6 @@ use call::ReleaseEventKind;
 use http_net::{HttpRequest, HttpResponse, HttpServerHandle, HttpService, HttpTransport};
 use http_net_testkit::SimulatedHttpNetwork;
 use scenario_harness::callflow::OFFER_SDP;
-use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
 use sip_message::generators::InDialogMethod;
 
 use crate::common::unrun::{establish_keeping_answer, DialogIds};
@@ -267,8 +266,7 @@ async fn answers_landing_on_a_full_queue_still_reach_the_call() {
     let http = SimulatedHttpNetwork::new();
     let _backend: Box<dyn HttpServerHandle> =
         http.serve(http_addr(), Arc::new(SlowBackend)).await.unwrap();
-    let h = Harness::with_hop_resends("b2bua-own-answer-queue-full", SIMULATED_TRANSIT_DELAY_MS);
-    let s = B2buaScene::on_harness(h, |bob_port| {
+    let s = B2buaScene::with_b2bua("b2bua-own-answer-queue-full", |bob_port| {
         B2buaSut::builder(Arc::new(SlowConsults::to(bob_port)))
             .services(vec![slowprobe::service_def()])
             .adaptation_http(AdaptationHttpPort::addressed(
@@ -304,6 +302,7 @@ async fn answers_landing_on_a_full_queue_still_reach_the_call() {
     s.h.advance(Duration::from_millis(200)).await;
     assert_eq!(s.b2bua.metrics().queue_drops_total(), 1, "a peer's request keeps its bound");
     assert_eq!(s.b2bua.txn_metrics().unanswered_forgotten(), 1, "its transaction is forgotten");
+    s.alice.drain().await;
 
     // Both answers land on the full queue and wait past it.
     let waiting = s.b2bua.metrics().past_bound_total();

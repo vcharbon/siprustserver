@@ -8,7 +8,7 @@ use call::TxnKind;
 use sip_message::SipMessage;
 use sip_txn::parse_refusal::PARSE_REFUSAL_BURST;
 use sip_txn::timers::T1;
-use sip_txn::{CallIdBudget, ServerTxnKey, TransactionConfig};
+use sip_txn::{CallIdBudget, ServerTxnKey, TransactionConfig, TransactionEvent};
 
 /// The finals the peer received, each its status and the method it answers.
 fn finals(stack: &Stack) -> Vec<(u16, String)> {
@@ -47,17 +47,24 @@ async fn a_request_that_finds_the_unattributed_lane_full_draws_a_503() {
     assert_eq!(stack.txn.metrics().active_transactions(), 2);
 }
 
-/// The INVITE names no call, so its consumer refuses it: the CANCEL loses only
-/// the event it would raise.
+/// The INVITE may belong to a call its consumer knows by its dialog: the event
+/// of its CANCEL waits for the lane's room, behind it.
 #[tokio::test(start_paused = true)]
-async fn a_cancel_is_answered_with_the_unattributed_lane_full() {
+async fn a_cancel_that_finds_the_unattributed_lane_full_is_answered_and_told() {
     let config = TransactionConfig { unattributed_lane: Some(1), ..config() };
-    let stack = Stack::over_connections(PEER, config).await;
+    let mut stack = Stack::over_connections(PEER, config).await;
+    let mut lane = stack.events.take_unattributed_lane().expect("the layer runs a lane");
     sent(&stack, &stray("INVITE", 0)).await;
     assert!(finals(&stack).is_empty());
     sent(&stack, &stray("CANCEL", 0)).await;
     let answered = finals(&stack);
     assert_eq!(answered, [(200, "CANCEL".to_string()), (487, "INVITE".to_string())]);
+
+    assert!(matches!(lane.try_recv(), Ok(TransactionEvent::Message { .. })));
+    assert!(lane.try_recv().is_err(), "the lane held the INVITE alone");
+    elapse_ms(200).await;
+    assert!(matches!(lane.try_recv(), Ok(TransactionEvent::Cancelled { .. })));
+    assert!(stack.drain_events().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
