@@ -6,13 +6,41 @@
 
 use std::sync::Arc;
 
-use b2bua_core::rule_chain::message_cap::{count, runaway_turn, WindowCap};
+use b2bua_core::rule_chain::message_cap::{count, count_own, runaway_turn, WindowCap};
 use b2bua_sdk::event::CallEvent;
 use call::{Call, CallModelState};
 
 use super::commit::commit_turn;
 use super::RouterCtx;
+use crate::effects::HandlerResult;
 use crate::turn_scope::TurnScope;
+
+/// A turn's result, and the limit it took the call past, if any.
+pub(super) type Counted = (HandlerResult, Option<WindowCap>);
+
+/// `result`, the outcome of a turn of the stack's own, that turn counted in its
+/// call's window.
+pub(super) fn counted_own(ctx: &RouterCtx, mut result: HandlerResult) -> Counted {
+    let passed = count_own(&ctx.config, &mut result.call);
+    (result, passed)
+}
+
+/// Commit the turn of `event` that `counted` states, as [`commit_turn`] does
+/// and returns, and end the call behind it past its limit ([`end_past`]). The
+/// caller holds the per-call lock.
+pub(super) async fn commit_counted(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    (result, passed): Counted,
+    now_ms: i64,
+    label: &(dyn std::fmt::Display + Sync),
+    event: Option<&CallEvent>,
+    turn: &mut TurnScope,
+) -> bool {
+    let taken = commit_turn(ctx, call_ref, result, now_ms, label, event, Some(turn)).await;
+    end_past(ctx, call_ref, passed, now_ms, turn).await;
+    taken
+}
 
 /// Count `event`, a response the dialog gate dropped unread, in the window of
 /// `call`, and change nothing else of it: the live copy takes the counts, which

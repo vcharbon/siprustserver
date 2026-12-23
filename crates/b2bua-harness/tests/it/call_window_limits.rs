@@ -165,6 +165,27 @@ async fn a_call_past_both_limits_is_ended_for_its_messages() {
     ended_past(s, TerminationCause::MessageCap).await;
 }
 
+/// alice CANCELs her ringing call, a CANCEL the transaction layer answers
+/// (RFC 3261 §9.2). The one window of the call holds her INVITE, his 180, her
+/// CANCEL and his two finals, to the CANCEL sent him and to his INVITE.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_is_a_message_of_the_window() {
+    let s = B2buaScene::new("window-cancel").await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+    let mut ringing = s.bob.receive("INVITE").await;
+    ringing.respond(180, "Ringing").await;
+    call.expect(180).await;
+    call.cancel().await.expect(200).await;
+    call.expect(487).await;
+    s.bob.receive("CANCEL").await.respond(200, "OK").await;
+    ringing.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    settle_until(|| s.b2bua.is_reaped()).await;
+    let (closed, messages, _) = windows(&s);
+    assert_eq!((closed, messages), (1, 5));
+    s.finish().await;
+}
+
 /// Over four keepalive intervals of 30 s, a call refreshing every second
 /// handles three times its events limit of 45 and goes on: each keepalive
 /// opens a new window. Five windows are observed, the last at its hang-up,

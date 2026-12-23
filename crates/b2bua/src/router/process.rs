@@ -14,7 +14,7 @@ use call::{Call, CallModelState, TimerType};
 use sip_message::SipMessage;
 
 use super::admit::UnbornCall;
-use super::commit::{behind_the_write, commit_turn, Rider};
+use super::commit::{behind_the_write, Rider};
 use super::incarnation_gate::of_another_incarnation;
 
 use super::materialise::{
@@ -26,7 +26,7 @@ use super::reclaim::discharge_as_own;
 use super::refused_request::{self, Refused};
 use super::release::{release_call, ReleaseKind};
 use super::resolve::Resolution;
-use super::runaway::{count_dropped, end_past};
+use super::runaway::{commit_counted, count_dropped};
 #[cfg(feature = "media")]
 use super::session_gone_gate::gate as session_gone_gate;
 use super::stray_cancel::reject_stray_cancel;
@@ -292,10 +292,8 @@ pub(super) async fn process(
     }
 
     let label = super::turn_label::EventSummary { call_ref: &call_ref, event };
-    let taken =
-        commit_turn(ctx, &call_ref, result, now_ms, &label, Some(event), Some(&mut turn)).await;
-    end_past(ctx, &call_ref, passed, now_ms, &mut turn).await;
-    taken
+    let counted = (result, passed);
+    commit_counted(ctx, &call_ref, counted, now_ms, &label, Some(event), &mut turn).await
 }
 
 /// What a turn's handler came to.

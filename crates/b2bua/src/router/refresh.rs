@@ -6,19 +6,16 @@
 
 use std::sync::Arc;
 
-use b2bua_core::rule_chain::message_cap::{count, WindowCap};
+use b2bua_core::rule_chain::message_cap::count;
 use b2bua_sdk::event::CallEvent;
 use call::Call;
 
+use super::runaway::Counted;
 use super::RouterCtx;
-use crate::effects::HandlerResult;
 use crate::limiter::refresh_batch::RefreshAnswered;
 use crate::limiter::refresh_turn::{apply_answer, on_refresh_due};
 use crate::rule_chain::enforced;
 use crate::turn_scope::TurnScope;
-
-/// A turn's result, and the limit it took the call past.
-type Counted = (HandlerResult, Option<WindowCap>);
 
 /// The turn of the refresh `event` finds due.
 pub(super) fn due(
