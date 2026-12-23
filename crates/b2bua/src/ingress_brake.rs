@@ -49,7 +49,9 @@
 //!     nor a CANCEL) → drop, counted
 //!     ([`IngressBrakeCounters::unattributed_dropped`]): it takes none of the
 //!     room the requests of calls need in the queue, and its sender
-//!     retransmits it (ADR-0050 §13). An ACK passes: the ACK of a non-2xx
+//!     retransmits it (ADR-0050 §13). One read from a connection is accepted:
+//!     its connection alone waits, and the transaction layer refuses it when
+//!     its lane is full. An ACK passes: the ACK of a non-2xx
 //!     final states its INVITE's Request-URI and ends that INVITE's
 //!     transaction (RFC 3261 §17.2.1);
 //!   - a response, any other request but an INVITE → accept;
@@ -245,6 +247,7 @@ pub fn build_ingress_brake_hook(
         let depth = load.depth;
         let engaged = gate_refusing || depth >= threshold;
         let options = arrival.raw().starts_with(OPTIONS_LINE);
+        let came_once = arrival.came_once();
         if !engaged && !options && !memo.remembers() {
             return PreIngressAction::Accept;
         }
@@ -256,7 +259,7 @@ pub fn build_ingress_brake_hook(
         if sip_txn::is_probe(req, probe_key.as_ref()) {
             return PreIngressAction::AcceptAhead;
         }
-        if engaged && *req.method() != Method::Ack && sip_txn::names_no_call(req) {
+        if engaged && !came_once && *req.method() != Method::Ack && sip_txn::names_no_call(req) {
             counters.unattributed_dropped.fetch_add(1, Ordering::Relaxed);
             return PreIngressAction::Drop;
         }

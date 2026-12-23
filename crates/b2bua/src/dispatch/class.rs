@@ -19,6 +19,7 @@
 //! | `OtherRequest` | B | S | C | yes | no | forget the transaction | BYE 200, other 481 |
 //! | `StrayCancel` | B | S | C | yes | no | nothing | 481 stateless |
 //! | `Response` | B | S | C | yes | yes | nothing | — |
+//! | `EndingOnce` | PB | S | C | yes | no | forget | capped refusal |
 //! | `TxnOutcome` | A | S | C | yes | yes | nothing | — |
 //! | `Cancelled` | PB | S | C | yes | yes | nothing | — |
 //! | `Timer` | A | S | C | no | yes | nothing | — |
@@ -32,6 +33,10 @@
 //! only below its threshold, so a normal new INVITE leaves the last queues to
 //! the in-dialog requests of calls taken over here and to emergency calls; the
 //! other rooms open a queue past the cap (ADR-0037).
+//!
+//! `EndingOnce` is what ends something on a connection, where no copy follows a
+//! discard: it waits past the bounds. Any other request forgotten there draws
+//! its refusal from the transaction layer.
 //!
 //! A new INVITE, and every event after it, is never discarded behind its
 //! call's release: it waits for the call's next queue ([`super::queue`]). A
@@ -69,6 +74,9 @@ pub enum DispatchClass {
     /// A provisional, or a final no client transaction matched (a 2xx its
     /// UAS repeats until ACKed, RFC 3261 §13.3.1.4, or a stray).
     Response,
+    /// A BYE, a PRACK or a CANCEL received on a connection: a refused one
+    /// leaves open the dialog, the reliable provisional or the INVITE it ends.
+    EndingOnce,
     /// A client transaction's outcome, which the layer delivers once: a final
     /// it matched to the transaction, or its `Timeout`.
     TxnOutcome,
@@ -87,7 +95,7 @@ pub enum DispatchClass {
 
 impl DispatchClass {
     /// Every class, in table order.
-    pub const ALL: [DispatchClass; 11] = [
+    pub const ALL: [DispatchClass; 12] = [
         DispatchClass::InitialInvite,
         DispatchClass::EmergencyInvite,
         DispatchClass::InDialogInvite,
@@ -95,6 +103,7 @@ impl DispatchClass {
         DispatchClass::OtherRequest,
         DispatchClass::StrayCancel,
         DispatchClass::Response,
+        DispatchClass::EndingOnce,
         DispatchClass::TxnOutcome,
         DispatchClass::Cancelled,
         DispatchClass::Timer,
@@ -128,6 +137,17 @@ impl DispatchClass {
             CallEvent::InternalEvent { .. } => DispatchClass::Internal,
             CallEvent::Lifecycle(_) => return None,
         })
+    }
+
+    /// The class of `event`, of this class over UDP, when it came on a
+    /// connection.
+    pub fn received_once(self, event: &CallEvent) -> Self {
+        let CallEvent::Sip { message, .. } = event else { return self };
+        let SipMessage::Request(req) = message.as_ref() else { return self };
+        match req.method() {
+            Method::Bye | Method::Prack | Method::Cancel => DispatchClass::EndingOnce,
+            _ => self,
+        }
     }
 
     /// A new initial INVITE, normal or emergency: its admission is counted
@@ -173,6 +193,9 @@ impl DispatchClass {
             // and no more.
             DispatchClass::Response => {
                 Row { past_lifetime_cap: true, ..Row::bounded(Nothing, Nothing, Nothing) }
+            }
+            DispatchClass::EndingOnce => {
+                Row { room: Room::PastBounds, ..DispatchClass::OtherRequest.row() }
             }
             // At most three per transaction the call sent (a `Timeout` may
             // precede the final a CANCEL provokes, RFC 3261 §9.1, and a 2xx

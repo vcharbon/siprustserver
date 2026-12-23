@@ -132,6 +132,11 @@ pub(super) enum Timer {
     /// leaves then if its consumer released none. Its key is never stored;
     /// the fire reads the transaction.
     AckBound(String, tokio::time::Instant),
+    /// The bound of the server non-INVITE transaction opened at the instant it
+    /// carries on its answer once its call was released
+    /// (`layer::unrepeated`): its request is refused then if nothing answered
+    /// it. Its key is never stored; the fire reads the transaction.
+    CallOver(ServerTxnKey, tokio::time::Instant),
     /// The bound of the server INVITE transaction opened at the instant it
     /// carries on the answers to a CANCEL of it (`layer::held_cancel`): the
     /// 200 and the 487 leave then if its consumer released none. Its key is
@@ -377,8 +382,10 @@ pub(super) struct Transaction {
     /// its image instead ([`retransmit_buf`](Self::retransmit_buf)). The
     /// CANCEL a stray CANCEL's own server transaction is for, whose To binds
     /// its answer (`layer::bind`), until that transaction takes its final.
-    /// Boxed: a parsed request is most of a record's size, and any other
-    /// non-INVITE has none.
+    /// The request of any server transaction opened on a connection, until its
+    /// final: what refuses it if it is dropped (`layer::unrepeated`). Boxed: a
+    /// parsed request is most of a record's size, and any other non-INVITE has
+    /// none.
     pub(super) original_request: Option<Box<SipRequest>>,
     /// The datagram replayed on a request retransmit. Refcounted, so caching a
     /// freshly built message keeps its rendered image instead of copying it, and

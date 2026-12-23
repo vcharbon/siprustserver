@@ -58,6 +58,17 @@ pub struct Stack {
 }
 
 impl Stack {
+    /// The layer under `config` and the party at `at`, both on connections.
+    pub async fn over_connections(at: &str, config: TransactionConfig) -> Self {
+        let net = SimulatedSignalingNetwork::new(1);
+        let listen =
+            |at: &str| sip_net::BindStreamOpts::new(sip_net::BindUdpOpts::new(addr(at), 1_024));
+        let layer = net.bind_stream(listen(B2BUA)).await.expect("binds");
+        let (txn, events) = TransactionLayer::spawn(layer, Arc::new(CustomParser::new()), config);
+        let peer = net.bind_stream(listen(at)).await.expect("binds");
+        Self { txn, events, peer, net }
+    }
+
     /// `transit_ms` = simulated per-hop delay; `udp_queue_max` sizes the event
     /// queue (`max(64, ×4)`); `b2bua_queue` sizes the b2bua recv queue.
     pub async fn build(transit_ms: u64, udp_queue_max: usize, b2bua_queue: usize) -> Stack {

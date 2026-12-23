@@ -227,6 +227,12 @@ pub(super) async fn judge(
     }
 
     let Some(class) = DispatchClass::of(event, matched_client_txn) else { return };
+    let class = match event {
+        CallEvent::Sip { home, .. } if ctx.txn.is_over_connections(sip_txn::HomeId::new(*home)) => {
+            class.received_once(event)
+        }
+        _ => class,
+    };
     // A copy of a replicated call's INVITE opens no call: it queues as a
     // request of that call.
     let class = if class.is_new_call() && !res.initial_invite {

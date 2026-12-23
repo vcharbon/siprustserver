@@ -17,12 +17,24 @@ use crate::types::UdpPacket;
 pub struct Arrival {
     raw: Bytes,
     parsed: Option<Box<ParseOutcome>>,
+    on_connection: bool,
 }
 
 impl Arrival {
     /// The datagram `raw`, not parsed yet.
     pub fn new(raw: Bytes) -> Self {
-        Self { raw, parsed: None }
+        Self { raw, parsed: None, on_connection: false }
+    }
+
+    /// The message `raw` read from a connection, not parsed yet.
+    pub fn on_connection(raw: Bytes) -> Self {
+        Self { on_connection: true, ..Self::new(raw) }
+    }
+
+    /// Whether it came on a connection: its sender sends no copy, and it waits
+    /// where it is instead of being lost at a full queue.
+    pub fn came_once(&self) -> bool {
+        self.on_connection
     }
 
     /// The datagram's bytes.

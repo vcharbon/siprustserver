@@ -31,6 +31,7 @@ use super::lifetime::Hold;
 use super::owner::Owner;
 use super::txn::{NewTransaction, Timer, TxnId, TxnRef, TxnState};
 use super::unattributed_lane::Lane;
+use super::unrepeated::Dropped;
 
 impl Owner {
     /// Send a TU response through its server transaction and return the
@@ -291,6 +292,9 @@ impl Owner {
 
         // ── Out-of-dialog OPTIONS, stateless (RFC 3261 §8.2.7) ─────────────────
         if self.rides_keepalive_lane(&req) {
+            if self.keepalive_lane_is_full() {
+                self.owe_refusal(&req, (src, home), Dropped::NoRoom);
+            }
             let event = self.upward(req, (src, home), datagram);
             self.emit_keepalive(event);
             return;
@@ -298,6 +302,7 @@ impl Owner {
 
         let lane = self.lane_of(&req);
         if !self.lane_has_room(lane) {
+            self.owe_refusal(&req, (src, home), Dropped::NoRoom);
             return;
         }
         if self.answers_statelessly(req.method(), req.to().tag().is_none()) {
@@ -347,7 +352,7 @@ impl Owner {
             cseq: req.cseq().seq(),
             call_id: req.call_id().as_str().to_string(),
             from_tag: req.from().tag().unwrap_or_default().to_string(),
-            original_request: is_invite.then(|| req.clone()),
+            original_request: (is_invite || self.is_reliable(home)).then(|| req.clone()),
             call_ref,
             leg_id: None,
             incarnation_mark: None,
@@ -386,8 +391,8 @@ impl Owner {
     /// Hand the request a new server transaction opened on up as `event`, on
     /// `lane`. `forgettable` names a transaction whose event may be lost: one
     /// the lane drops is not admitted but forgotten, so the UAC's copy (Timer
-    /// E, §17.1.2.2, or Timer A, §17.1.1.2; UDP-only, ADR-0027) is admitted
-    /// afresh rather than absorbed unanswered. That is a non-INVITE's, and an
+    /// E, §17.1.2.2, or Timer A, §17.1.1.2) is admitted afresh rather than
+    /// absorbed unanswered, and on a connection refused. That is a non-INVITE's, and an
     /// INVITE's on the unattributed lane, which found room before its
     /// transaction opened. An INVITE's on the event queue (`None`) is never
     /// dropped: its transaction absorbs its copies, so it is the consumer's
@@ -403,6 +408,7 @@ impl Owner {
             None => self.emit_critical(event),
             Some(key) => {
                 if !self.emit_on(lane, event) {
+                    self.owe_refusal_of(key.id(), Dropped::NoRoom);
                     self.forget_unqueued(key.id(), continued);
                 }
             }

@@ -7,32 +7,15 @@ use crate::common;
 use common::*;
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use call::TxnKind;
-use sip_message::{CustomParser, SipMessage};
+use sip_message::SipMessage;
 use sip_net::stream::{ByteStream, ByteStreams};
-use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork, UdpEndpoint};
-use sip_net_testkit::SimulatedSignalingNetwork;
 use sip_txn::timers::{TIMER_B, TIMER_H};
-use sip_txn::{HomeId, TransactionEvent, TransactionLayer};
+use sip_txn::{HomeId, TransactionEvent};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const CALLEE: &str = "192.0.2.20:5060";
-
-async fn listener(net: &SimulatedSignalingNetwork, at: &str) -> Box<dyn UdpEndpoint> {
-    let bind = BindUdpOpts::new(addr(at), 1_024);
-    net.bind_stream(BindStreamOpts::new(bind)).await.expect("binds")
-}
-
-/// The layer under test and the party at `at`, both on connections.
-async fn stack_with(at: &str) -> Stack {
-    let net = SimulatedSignalingNetwork::new(1);
-    let layer = listener(&net, B2BUA).await;
-    let (txn, events) = TransactionLayer::spawn(layer, Arc::new(CustomParser::new()), config());
-    let peer = listener(&net, at).await;
-    Stack { txn, events, peer, net }
-}
 
 fn timeouts(events: &[TransactionEvent]) -> usize {
     events.iter().filter(|e| matches!(e, TransactionEvent::Timeout { .. })).count()
@@ -44,7 +27,7 @@ async fn a_request_leaves_once_and_times_out_as_over_datagrams() {
         (outbound_reinvite("z9hG4bK-once-i"), "INVITE", TxnKind::Invite),
         (outbound_request("BYE", "z9hG4bK-once-b"), "BYE", TxnKind::NonInvite),
     ] {
-        let mut stack = stack_with(CALLEE).await;
+        let mut stack = Stack::over_connections(CALLEE, config()).await;
         stack.txn.send_request(request, addr(CALLEE), kind).await.expect("sent");
         elapse_ms(TIMER_B - 100).await;
         assert_eq!(count_requests(&stack.drain_peer(), method), 1);
@@ -57,7 +40,7 @@ async fn a_request_leaves_once_and_times_out_as_over_datagrams() {
 
 #[tokio::test(start_paused = true)]
 async fn a_refusal_leaves_once_and_waits_for_its_ack() {
-    let mut stack = stack_with(PEER).await;
+    let mut stack = Stack::over_connections(PEER, config()).await;
     stack.inject(&inbound_request("INVITE", "z9hG4bK-busy", "busy@unit", None)).await;
     elapse_ms(20).await;
     let busy =
@@ -74,7 +57,7 @@ async fn a_refusal_leaves_once_and_waits_for_its_ack() {
 #[tokio::test(start_paused = true)]
 async fn a_cancel_leaves_once() {
     let branch = "z9hG4bK-cancelled";
-    let stack = stack_with(CALLEE).await;
+    let stack = Stack::over_connections(CALLEE, config()).await;
     let invite = outbound_reinvite(branch);
     stack.txn.send_request(invite, addr(CALLEE), TxnKind::Invite).await.expect("sent");
     elapse_ms(20).await;
@@ -121,7 +104,7 @@ fn answer(status: u16, method: &str, call: &str) -> Vec<u8> {
 
 #[tokio::test(start_paused = true)]
 async fn an_answer_goes_on_the_connection_whatever_port_the_via_names() {
-    let mut stack = stack_with(PEER).await;
+    let mut stack = Stack::over_connections(PEER, config()).await;
     let mut caller = caller(&stack).await;
     invited(&stack, &mut caller, "nat").await;
 
@@ -149,7 +132,7 @@ async fn an_answer_goes_on_the_connection_whatever_port_the_via_names() {
 /// answers with no transaction held at the address the layer tells.
 #[tokio::test(start_paused = true)]
 async fn a_raw_repeat_and_a_stateless_answer_go_on_the_connection() {
-    let mut stack = stack_with(PEER).await;
+    let mut stack = Stack::over_connections(PEER, config()).await;
     let mut caller = caller(&stack).await;
     invited(&stack, &mut caller, "ok").await;
     let ok = answer(200, "INVITE", "ok");
@@ -169,7 +152,7 @@ async fn a_raw_repeat_and_a_stateless_answer_go_on_the_connection() {
 
 #[tokio::test(start_paused = true)]
 async fn an_answer_whose_connection_closed_opens_one_to_where_the_via_listens() {
-    let mut stack = stack_with(PEER).await;
+    let mut stack = Stack::over_connections(PEER, config()).await;
     let mut caller = caller(&stack).await;
     invited(&stack, &mut caller, "closed").await;
     drop(caller);

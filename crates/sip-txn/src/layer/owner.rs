@@ -336,7 +336,7 @@ impl Owner {
     /// Remove `id` from `call_ref`'s live transactions, in lockstep with a
     /// map remove; the entry is dropped when it empties so `has_txns_for` is a
     /// plain `contains_key`.
-    fn untrack_call_ref(&mut self, call_ref: &Option<String>, id: TxnRef<'_>) {
+    pub(super) fn untrack_call_ref(&mut self, call_ref: &Option<String>, id: TxnRef<'_>) {
         let Some(cr) = call_ref else { return };
         let Some(txns) = self.txn_index.get_mut(cr) else { return };
         match id {
@@ -509,6 +509,7 @@ impl Owner {
             }
             Timer::FirstResponse(branch) => self.fire_first_response(&branch),
             Timer::Trying(key, opened) => self.fire_trying(homes, &key, opened).await,
+            Timer::CallOver(key, opened) => self.fire_call_over(homes, &key, opened).await,
             Timer::AckBound(branch, opened) => self.fire_ack_bound(homes, &branch, opened).await,
             Timer::CancelBound(key, opened) => self.fire_cancel_bound(homes, &key, opened).await,
             Timer::Cleanup(id) => {

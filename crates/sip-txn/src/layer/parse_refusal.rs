@@ -16,7 +16,7 @@ use crate::StatelessTagger;
 use super::home::{Arrival, Homes};
 use super::owner::Owner;
 
-/// The owner's cap on its answers to refused requests, on a timeline starting
+/// The owner's cap on its answers to refused requests that came by datagram, on a timeline starting
 /// at `origin`; and the tagger deriving each answer's To-tag from the refused
 /// request, so every copy draws the same tag (RFC 3261 §8.2.6.2).
 pub(super) struct ParseRefusals {
@@ -32,6 +32,11 @@ impl ParseRefusals {
             origin: Instant::now(),
             tagger: StatelessTagger::from_id_gen(id_gen),
         }
+    }
+
+    /// The To-tag of a stateless answer to `req`, which its ACK is known by.
+    pub(super) fn tag_for(&self, req: &SipRequest) -> String {
+        self.tagger.for_request(req)
     }
 }
 
@@ -50,7 +55,9 @@ impl Owner {
         let now = refusals.origin.elapsed();
         let agent = || served.agent(src);
         let cap = &mut refusals.cap;
-        match refuse(error, src, &refusals.tagger, agent, || cap.try_take(now)) {
+        match refuse(error, src, &refusals.tagger, agent, || {
+            served.is_over_streams() || cap.try_take(now)
+        }) {
             ParseRefusal::Answer(response) => {
                 // §18.2.2: the stamped top Via's response target.
                 let dest = if served.is_over_streams() {

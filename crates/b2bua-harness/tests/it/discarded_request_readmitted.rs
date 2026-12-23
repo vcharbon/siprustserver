@@ -7,13 +7,27 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use b2bua_harness::{establish, settle_until, B2buaScene, B2buaSut};
+use b2bua_harness::{establish, settle_until, B2buaScene, B2buaSut, B2buaSutBuilder};
 use scenario_harness::callflow::OFFER_SDP;
-use scenario_harness::{Agent, Harness};
+use scenario_harness::{Agent, Harness, SIMULATED_TRANSIT_DELAY_MS};
 use sip_message::generators::InDialogMethod;
 use sip_message::SipMessage;
+use sip_net_testkit::SimulatedSignalingNetwork;
 
 use crate::common::unrun::{establish_keeping_answer, DialogIds, RouteFirstThenHang};
+
+fn resending(name: &str) -> Harness {
+    Harness::with_hop_resends(name, SIMULATED_TRANSIT_DELAY_MS)
+}
+
+/// One handler permit and a per-call queue one deep, new calls after the first
+/// parked on their decision.
+fn one_deep(bob_port: u16) -> B2buaSutBuilder {
+    B2buaSut::builder(Arc::new(RouteFirstThenHang::to("127.0.0.1", bob_port))).tune(|c| {
+        c.event_dispatch_concurrency = 1;
+        c.per_call_queue_depth = 1;
+    })
+}
 
 /// The final responses to a BYE queued at `agent` after `wait`.
 async fn bye_finals(h: &Harness, agent: &Agent, wait: Duration) -> Vec<u16> {
@@ -35,13 +49,7 @@ async fn bye_finals(h: &Harness, agent: &Agent, wait: Duration) -> Vec<u16> {
 /// permit frees is processed: the BYE is answered and relayed, the call ends.
 #[tokio::test(start_paused = true)]
 async fn a_bye_the_full_per_call_queue_dropped_is_answered_on_its_retransmission() {
-    let s = B2buaScene::with_b2bua("b2bua-bye-dropped-queue-full", |bob_port| {
-        B2buaSut::builder(Arc::new(RouteFirstThenHang::to("127.0.0.1", bob_port))).tune(|c| {
-            c.event_dispatch_concurrency = 1;
-            c.per_call_queue_depth = 1;
-        })
-    })
-    .await;
+    let s = B2buaScene::on_harness(resending("b2bua-bye-dropped-queue-full"), one_deep).await;
     let carol = s.h.agent("carol", "127.0.0.1:5062").await;
     let (mut dialog, answer) = establish_keeping_answer(&s.alice, &s.bob, s.b2bua.addr).await;
     let ids = DialogIds::of(&answer);
@@ -90,13 +98,46 @@ async fn a_bye_the_full_per_call_queue_dropped_is_answered_on_its_retransmission
     let _ = s.finish().await;
 }
 
+/// The same full queue, on connections, where no copy comes: the BYE waits past
+/// it and is answered once the call runs, and an INFO is refused at once.
+#[tokio::test(start_paused = true)]
+async fn on_a_connection_a_bye_waits_past_the_full_queue_and_an_info_is_refused() {
+    let net = SimulatedSignalingNetwork::new(SIMULATED_TRANSIT_DELAY_MS);
+    let h = Harness::over_connections("b2bua-full-queue-on-a-connection", net);
+    let s = B2buaScene::on_harness(h, one_deep).await;
+    let carol = s.h.agent("carol", "127.0.0.1:5062").await;
+    let mut dialog = s.establish().await;
+    let mut parked = carol.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+    s.h.advance(Duration::from_millis(300)).await;
+
+    let mut waiting = Vec::new();
+    for _ in 0..2 {
+        waiting.push(dialog.send_request(InDialogMethod::Info).send().await);
+        s.h.advance(Duration::from_millis(300)).await;
+    }
+    dialog.send_request(InDialogMethod::Info).send().await.expect(500).await;
+    let mut bye = dialog.bye().await;
+    s.h.advance(Duration::from_millis(300)).await;
+    assert_eq!(s.b2bua.metrics().queue_drops_total(), 1, "the third INFO alone");
+
+    parked.expect(503).await;
+    for info in &mut waiting {
+        s.bob.receive("INFO").await.respond(200, "OK").await;
+        info.expect(200).await;
+    }
+    bye.expect(200).await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    settle_until(|| s.b2bua.is_reaped()).await;
+    let _ = s.finish().await;
+}
+
 /// The call cap is one. A late BYE for a call that has ended finds no queue
 /// while another call holds the cap, and is dropped at dispatch. Once that
 /// call ends, the BYE's retransmission reaches the orphan path and draws 481
 /// (RFC 3261 §15.1.2).
 #[tokio::test(start_paused = true)]
 async fn a_late_bye_dropped_at_the_call_cap_draws_481_once_the_cap_frees() {
-    let s = B2buaScene::with_b2bua("b2bua-bye-dropped-at-cap", |bob_port| {
+    let s = B2buaScene::on_harness(resending("b2bua-bye-dropped-at-cap"), |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| c.per_call_queue_cap = 1)
     })
     .await;

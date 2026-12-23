@@ -204,7 +204,7 @@ async fn deliver<'a>(
         return Ok(());
     }
     let counters = &shared.counters;
-    let mut arrival = Arrival::new(message);
+    let mut arrival = Arrival::on_connection(message);
     let load = shared.inbound.load();
     let hook = shared.pre_ingress.as_ref();
     match pre_ingress::judge(hook, &mut arrival, connection.peer, load, counters) {

@@ -160,6 +160,12 @@ impl TransactionLayer {
         self.homes.serves(home).map(drop).ok_or(HomeSendError::Unserved(home))
     }
 
+    /// Whether what `home` receives comes on connections, whose peers send
+    /// nothing twice hop by hop; `false` for a home the layer does not serve.
+    pub fn is_over_connections(&self, home: HomeId) -> bool {
+        self.homes.serves(home).unwrap_or_default()
+    }
+
     /// Where every answer to `req`, received from `src` on `home`, goes (RFC
     /// 3261 §18.2.2): the address its server transaction answers. Over UDP the
     /// response target of its top Via as stamped from `src` (RFC 3581 §4),
@@ -562,8 +568,9 @@ impl TransactionLayer {
     /// answer to one of them has no transaction to ride unless a copy of its
     /// request reopened it. The UAC's retransmission
     /// (RFC 3261 §17.1.2.2) is admitted afresh — and meets no call — instead
-    /// of being absorbed until its Timer F. INVITE transactions are kept.
-    /// Returns how many were forgotten.
+    /// of being absorbed until its Timer F. On a connection no retransmission
+    /// comes: the transaction waits T1 for an answer, then sends 481. INVITE
+    /// transactions are kept. Returns how many were forgotten.
     pub async fn forget_unanswered_of_call(
         &self,
         call_ref: &str,

@@ -117,6 +117,7 @@ const FINALS: &[Row] = &[
     ("b2bua/src/trace/intake.rs", "code", OtherRequest),
     ("sip-txn/src/layer/server_cancel.rs", "487", Rfc3261),
     ("sip-txn/src/layer/unanswered.rs", "status", OtherRequest),
+    ("sip-txn/src/layer/unrepeated.rs", "status", OtherRequest),
 ];
 
 /// A call that builds a final, and which of its arguments states the status.

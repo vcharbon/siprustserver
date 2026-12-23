@@ -48,6 +48,11 @@ impl Owner {
         self.offer(event, true);
     }
 
+    /// Whether the keepalive lane has no room for the next probe.
+    pub(super) fn keepalive_lane_is_full(&self) -> bool {
+        self.keepalive_tx.as_ref().is_some_and(|lane| lane.capacity() == 0)
+    }
+
     /// Offer an out-of-dialog OPTIONS to the keepalive lane when the layer
     /// runs one, else to the event queue as an ordinary event. A full lane
     /// drops the newest and counts it: the prober repeats.

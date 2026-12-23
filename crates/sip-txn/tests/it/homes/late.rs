@@ -38,7 +38,7 @@ fn assert_481_under_the_tus_tag(out: &[(SocketAddr, SipMessage)]) {
 
 #[tokio::test(start_paused = true)]
 async fn a_late_481_on_the_first_home_takes_no_tag_of_the_second_homes_invite() {
-    let mut node = Node::spawn("homes-late-481").await;
+    let mut node = Node::spawn_resending("homes-late-481", config()).await;
     let call = ("z9hG4bK-in-late-481", "in-late-481@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(20).await;

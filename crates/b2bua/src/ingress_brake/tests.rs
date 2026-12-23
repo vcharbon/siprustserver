@@ -352,6 +352,25 @@ fn an_engaged_brake_drops_the_requests_that_name_no_call() {
     assert_eq!(answered(&counters), 0, "nothing answered");
 }
 
+/// What came on a connection waits in the connection's own queue and is never
+/// sent again: the engaged brake drops none of it.
+#[test]
+fn an_engaged_brake_drops_nothing_that_came_on_a_connection() {
+    let counters = IngressBrakeCounters::new();
+    let hook = build_ingress_brake_hook(
+        IngressBrakeConfig::by_depth(5, 40),
+        counters.clone(),
+        refusals(),
+        CustomParser::new(),
+        Some(probe_key()),
+    );
+    let bye = sip_message::Bytes::from(in_dialog_buf("BYE", 1));
+    let judge = |mut arrival: Arrival| hook(&mut arrival, src(), QueueLoad::at_depth(2));
+    assert_eq!(judge(Arrival::on_connection(bye.clone())), PreIngressAction::Accept);
+    assert_eq!(counters.unattributed_dropped(), 0);
+    assert_eq!(judge(Arrival::new(bye)), PreIngressAction::Drop);
+}
+
 /// An out-of-dialog OPTIONS signed with no key the worker holds is no probe:
 /// below the threshold it waits its turn, and an engaged brake drops it as a
 /// request naming no call.

@@ -24,6 +24,7 @@ use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
 use super::txn::{NewTransaction, Transaction, TxnId, TxnState, UnsentCancel};
 use super::unattributed_lane::Lane;
+use super::unrepeated::Dropped;
 
 impl Owner {
     /// RFC 3261 §9.2 at this layer: a CANCEL matching an active INVITE server
@@ -51,7 +52,8 @@ impl Owner {
     /// to no call rides the unattributed lane behind that INVITE
     /// ([`cancelled_lane`](Self::cancelled_lane)): one that finds that lane
     /// full is dropped before it is answered, `false`, and its copy judged
-    /// afresh. A re-offer's rides the event queue: its consumer took the
+    /// afresh; on a connection it is answered and its event alone lost, the
+    /// INVITE it ends naming no call. A re-offer's rides the event queue: its consumer took the
     /// INVITE.
     pub(super) async fn handle_cancel(
         &mut self,
@@ -144,7 +146,7 @@ impl Owner {
             return self.answer_cancel_copy(homed, &req, id, cancel_dest).await;
         }
         let lane = if datagram.is_some() { self.cancelled_lane(id) } else { Lane::Events };
-        if !self.lane_has_room(lane) {
+        if !self.is_reliable(home) && !self.lane_has_room(lane) {
             return false;
         }
 
@@ -326,6 +328,7 @@ impl Owner {
             opened_at: None,
         };
         if !self.emit(event) {
+            self.owe_refusal_of(key.id(), Dropped::NoRoom);
             self.forget_unqueued(key.id(), continued);
         }
     }

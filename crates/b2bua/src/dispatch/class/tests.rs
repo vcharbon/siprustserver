@@ -192,3 +192,24 @@ fn only_an_invite_is_answered_where_there_is_no_room() {
         assert_eq!(answered_unrun, invite, "{class:?}");
     }
 }
+
+/// On a connection no copy follows a discard: what ends something waits past
+/// the bounds, and the rest keeps its class.
+#[test]
+fn on_a_connection_what_ends_something_waits_past_the_bounds() {
+    for (event, ends) in [
+        (request("BYE", true), true),
+        (request("PRACK", true), true),
+        (request("CANCEL", false), true),
+        (request("INFO", true), false),
+        (request("ACK", true), false),
+        (request("INVITE", true), false),
+        (request("INVITE", false), false),
+        (invite_response(180), false),
+    ] {
+        let of_udp = DispatchClass::of(&event, false).expect("classed");
+        let expected = if ends { DispatchClass::EndingOnce } else { of_udp };
+        assert_eq!(of_udp.received_once(&event), expected);
+    }
+    assert_eq!(DispatchClass::EndingOnce.row().room, Room::PastBounds);
+}
