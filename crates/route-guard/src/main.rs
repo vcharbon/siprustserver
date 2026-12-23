@@ -47,8 +47,16 @@ const CHECK_ARG: &str = "--check";
 /// How many dead bounds the loop may miss before `/healthz` fails.
 const LIVENESS_DEAD_BOUNDS: u32 = 5;
 
+/// The stack of every runtime thread (ADR-0051 §4).
+const THREAD_STACK_BYTES: usize = 4 * 1024 * 1024;
+
 fn main() -> ExitCode {
-    match tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .thread_stack_size(THREAD_STACK_BYTES)
+        .build();
+    match runtime {
         Ok(runtime) => runtime.block_on(serve()),
         Err(e) => {
             eprintln!("route-guard: the tokio runtime did not build: {e}");
