@@ -29,9 +29,7 @@ const ran = (
   sent: ReadonlyArray<Classifier.Reception>,
   received: ReadonlyArray<Classifier.Reception> = []
 ): Classifier.RunShape => ({
-  messages: sent.length + received.length,
   legs: 1,
-  legsTornDownBySystem: 0,
   openers: new Map(),
   receptions: new Map([[leg, received]]),
   sent: new Map([[leg, sent]]),

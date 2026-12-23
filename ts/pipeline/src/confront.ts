@@ -124,7 +124,7 @@ export const confront = (input: ConfrontInput): Confronted => {
     probes,
     compared: headers.compared,
     unreferenced: headers.unreferenced,
-    context: caseContextOf(input.pivot, runShape(input.verdict, input.recordings), input.packOf)
+    context: caseContextOf(input.pivot, runShape(input.recordings), input.packOf)
   }
 }
 
@@ -148,7 +148,7 @@ export const confrontShapes = (input: Pick<ConfrontInput, "pivot" | "verdict" | 
       ...shapeProbes(input.verdict, steps, input.recordings),
       ...retransmissionProbes(input.pivot.deviations ?? [], input.recordings)
     ].map(placerOf(input.pivot, steps)),
-    context: caseContextOf(input.pivot, runShape(input.verdict, input.recordings), input.packOf)
+    context: caseContextOf(input.pivot, runShape(input.recordings), input.packOf)
   }
 }
 
@@ -259,38 +259,21 @@ const statesReliable = (msg: Flow.Step["msg"]): boolean =>
       (h.name.toLowerCase() === "require" && /\b100rel\b/i.test(h.value))
   )
 
-/** Whether a recorded datagram is a BYE request. */
-const isBye = (message: Bundle.RecordedMessage): boolean => {
-  const line = startLineOf(headText(message))
-  return line !== undefined && line.kind === "request" && line.method === "BYE"
-}
-
-/**
- * The run's own shape, counted off the verdict and the recording. `in` is the
- * direction the scripted actor RECEIVED on, so a BYE there is one the SYSTEM
- * sent — the only teardown a leg's own recording can attribute.
- */
+/** The run's own shape, read off the recording. */
 const runShape = (
-  verdict: Bundle.RunVerdict,
   recordings: ReadonlyMap<string, ReadonlyArray<Bundle.RecordedMessage>>
-): CaseContext["run"] => {
-  const legs = [...recordings.values()]
-  return {
-    ...(verdict.abandoned?.step === undefined ? {} : { abandonedAt: verdict.abandoned.step }),
-    messages: legs.reduce((total, leg) => total + leg.length, 0),
-    legs: legs.length,
-    legsTornDownBySystem: legs.filter((leg) => leg.some((m) => m.dir === "in" && isBye(m))).length,
-    openers: new Map(
-      [...recordings].flatMap(([leg, recording]) => {
-        const opener = recording.find((m) => m.repeat_of === undefined && scopeOf(m)?.kind === "initial-invite")
-        return opener === undefined ? [] : [[leg, headersInOrder(opener)] as const]
-      })
-    ),
-    receptions: receptionsOf(recordings),
-    sent: sentOf(recordings),
-    byeAheadOfInviteFinal: byeAheadOfInviteFinal(recordings)
-  }
-}
+): CaseContext["run"] => ({
+  legs: recordings.size,
+  openers: new Map(
+    [...recordings].flatMap(([leg, recording]) => {
+      const opener = recording.find((m) => m.repeat_of === undefined && scopeOf(m)?.kind === "initial-invite")
+      return opener === undefined ? [] : [[leg, headersInOrder(opener)] as const]
+    })
+  ),
+  receptions: receptionsOf(recordings),
+  sent: sentOf(recordings),
+  byeAheadOfInviteFinal: byeAheadOfInviteFinal(recordings)
+})
 
 /** One classified row, ready for `confrontation.ndjson`. */
 export const recordOf = (

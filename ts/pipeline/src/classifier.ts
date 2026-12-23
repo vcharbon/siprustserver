@@ -138,23 +138,15 @@ export interface UnackedFinal {
 }
 
 /**
- * What the run DID, in counts and start lines: a classifier reads the
- * confrontation of one message, and some differences are only legible against
- * the run around it — a teardown mid-flow says nothing until you know the run
- * stopped there and how much traffic it had already carried.
+ * What the run DID, leg by leg: a classifier reads the confrontation of one
+ * message, and some differences are only legible against the run around it.
  *
  * Descriptive on purpose. Whether any of it excuses anything is a deployment's
  * call, made in its own rule registry; nothing here names a policy or a limit.
  */
 export interface RunShape {
-  /** The step an abandoned script stopped at; absent where the flow ran out. */
-  readonly abandonedAt?: string
-  /** Datagrams the run recorded, across every leg. */
-  readonly messages: number
   /** Legs the recording holds. */
   readonly legs: number
-  /** Legs carrying a BYE the SYSTEM sent — legs it tore down itself. */
-  readonly legsTornDownBySystem: number
   /**
    * By leg, the headers of the dialog-creating INVITE the recording holds on
    * that leg, either direction, as it crossed the wire: the address a dialog's
