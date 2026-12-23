@@ -191,8 +191,8 @@ fn tear_down_on_own_event(
     settle_turn(fw, &start, result, exec, ctx.now_ms)
 }
 
-/// Tear the runaway call `result` leaves down past `cap`, `turn` being the context the
-/// rules read. Per-leg BYE/CANCEL, dialog-tag ownership and the safety-timer
+/// Tear the runaway call `result` leaves down past `cap`, `turn` being the
+/// context the rules read. Per-leg BYE/CANCEL, dialog-tag ownership and the safety-timer
 /// contract apply exactly as a rule-driven termination would, and the turn
 /// closes with the terminal invariants as a rule-driven termination does: a
 /// call whose legs are all resolved here is `Terminated` — CDR written,

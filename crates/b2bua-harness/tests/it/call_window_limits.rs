@@ -213,11 +213,12 @@ async fn held_through_a_window(name: &str, lease_sec: i64) -> (u64, u64) {
     (messages, events)
 }
 
-/// The refresh of a quiet call fits the default events limit: a few events at
-/// the default period of 40 s, and most of the limit at the shortest lease a
-/// limiter may state, 1 s, refreshed three times in it.
+/// The refresh of a quiet call fits the default events limit over the default
+/// keepalive interval: a few events at the default period of 40 s, and most of
+/// the limit at the shortest lease a limiter may state, 1 s, refreshed three
+/// times in it, which leaves a busy call under a tenth of the limit.
 #[tokio::test(start_paused = true)]
-async fn a_quiet_call_refreshing_at_any_lease_stays_under_the_default_events_limit() {
+async fn a_quiet_call_s_refresh_stays_under_the_default_events_limit_down_to_a_one_second_lease() {
     for (name, lease_sec, most) in [("window-lease-day", 86_400, 20), ("window-lease-1s", 1, 920)] {
         let (messages, events) = held_through_a_window(name, lease_sec).await;
         assert_eq!(messages, SETUP);
