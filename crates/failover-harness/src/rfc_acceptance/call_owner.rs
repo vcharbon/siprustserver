@@ -132,7 +132,7 @@ fn lane(recorded: &Option<String>, at: SocketAddr) -> String {
 /// The Vias of the response `entry` carries, topmost first; none of a request
 /// or an unreadable message.
 fn vias_of(entry: &RecordedSipEntry) -> Vec<Via> {
-    match CustomParser::new().parse(&entry.raw) {
+    match CustomParser::built().parse(&entry.raw) {
         Ok(SipMessage::Response(resp)) => resp.via().iter().cloned().collect(),
         _ => Vec::new(),
     }

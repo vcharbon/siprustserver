@@ -214,10 +214,10 @@ impl RfcAcceptance {
         })
     }
 
-    /// The full-suite findings of `events` that gate: judged ([`judged`]),
+    /// The full-suite findings of `events` that gate: judged (`judged`),
     /// not waived for the run, taken by no window, not informative inside the
     /// system under test (`is_sut` holding both ends of the hop), and
-    /// explained by no promise ([`promise`]) in a run that did what `run` and
+    /// explained by no promise (`promise`) in a run that did what `run` and
     /// `owners` state — the same classification [`partition`](Self::partition) applies.
     pub fn full_suite_gating(
         &self,
@@ -240,13 +240,13 @@ impl RfcAcceptance {
     }
 
     /// Run the cross-message audit over `audited` and classify the findings it
-    /// judges ([`judged`]). A rule decided at one node reads every bind's
+    /// judges (`judged`). A rule decided at one node reads every bind's
     /// events; every other one those of the endpoints, what a scoped-out bind
     /// sent not judged at its taker.
     ///
     /// A finding is accepted, by the row of the first window taking it, when
     /// its OFFENDING message was captured inside a window for its rule; else
-    /// explained by the promise ([`promise`]) that covers it in a run that did
+    /// explained by the promise (`promise`) that covers it in a run that did
     /// what `run` and `owners` state; else informative when its rule is
     /// informative inside the system under test and `is_sut` holds both ends of
     /// its hop ([`sip_net_testkit::rfc_finding_inside_sut`]); else it gates. A
