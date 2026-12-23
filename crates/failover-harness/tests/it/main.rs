@@ -149,6 +149,7 @@ mod reclaim_takes_the_copys_dialled_invite;
 mod reclaim_waits_for_a_routable_endpoint;
 mod record_size_cap_trip;
 mod refer_subscription_across_a_split;
+mod refused_reinvite_acked_before_the_kill;
 mod refused_reinvite_never_sent_by_the_dead_primary;
 mod refused_reinvite_repeated_at_the_takeover;
 mod reinvite_2xx_acked_through_the_primary;
