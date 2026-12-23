@@ -44,9 +44,12 @@
 //! cell an echo peer at a drawn pace ([`Harness::echo_party`]), with or
 //! without the lossy network. The B2BUA drawing an echo peer's copies of one
 //! message past [`ECHO_CAP`](scenario_harness::echo::ECHO_CAP) fails the call.
+//! That alone judges a loop there: the per-interval message cap, which the
+//! peer's repeats count toward, is out of their reach ([`scene_on`]).
 //! `CALLFUZZ_CLEAN=1` sets all three to 0 and refuses a rate stated beside it;
 //! a seed a clean run failed replays with it.
 
+mod echoed;
 mod faults;
 mod findings;
 mod identity;
@@ -63,7 +66,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use b2bua_harness::{model_gate, B2BUA_PORT};
+use b2bua_harness::{model_gate, B2buaScene, B2BUA_PORT};
 use callfuzz::out::{seed_text, Call, Finding, Keep, Output, Run, Section};
 use callfuzz::{Dim, FuzzConfig, FuzzWrap, Policy, Rng};
 use callshapes::generator;
@@ -75,7 +78,7 @@ use scenario_harness::actor::{
 use scenario_harness::echo::ECHO_PACES;
 use scenario_harness::panic_site;
 use scenario_harness::realcall::{CallCtx, CallEnv};
-use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
+use scenario_harness::{Agent, Harness, SIMULATED_TRANSIT_DELAY_MS};
 
 use faults::{fate_of, Faults, Tally};
 use findings::{CallFailure, CHECKS};
@@ -150,6 +153,19 @@ struct Reached {
     parties: RefCell<Vec<(SocketAddr, String)>>,
 }
 
+/// The lane's scene on `net`. With an echo party (`echoes`) the B2BUA's
+/// per-interval message cap is its lifetime cap, far above what
+/// [`ECHO_CAP`](scenario_harness::echo::ECHO_CAP) lets the party's repeats
+/// add; without one it is the default.
+async fn scene_on(net: Harness, echoes: bool) -> (B2buaScene, Agent) {
+    super::call_shape_cells::refer_scene_tuned(net, move |config| {
+        if echoes {
+            config.max_messages_per_call = config.max_messages_per_call_lifetime;
+        }
+    })
+    .await
+}
+
 /// Drive the call of `token` to its end and run every net over it, the
 /// caller's identity on every leg included ([`identity::kept`]); nets that
 /// fail panic with their findings ([`CallFailure`]), the model invariant a
@@ -182,7 +198,7 @@ async fn run_call(
         config: FuzzConfig { refuse, ..config },
     };
     let since = model_gate::Mark::now();
-    let (scene, charlie) = super::call_shape_cells::refer_scene_on(net).await;
+    let (scene, charlie) = scene_on(net, config.echoes).await;
     scene.h.quiet_failure_dump();
     assert_eq!(scene.b2bua.addr.port(), B2BUA_PORT, "the fault model reads this port as the SUT");
     reached.sut.set(Some(scene.b2bua.addr));

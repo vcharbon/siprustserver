@@ -10,6 +10,7 @@
 
 use std::panic::AssertUnwindSafe;
 
+use b2bua::config::B2buaConfig;
 use b2bua_harness::{model_gate, B2buaScene, B2buaSut};
 use callshapes::generator::{self, Cell, Ending, Winner};
 use callshapes::shapes::default_binder;
@@ -31,9 +32,18 @@ pub(crate) async fn refer_scene(name: &str) -> (B2buaScene, scenario_harness::Ag
 pub(crate) async fn refer_scene_on(
     h: scenario_harness::Harness,
 ) -> (B2buaScene, scenario_harness::Agent) {
-    let scene =
-        B2buaScene::on_harness(h, |bob_port| B2buaSut::route_all_with_refer("127.0.0.1", bob_port))
-            .await;
+    refer_scene_tuned(h, |_| {}).await
+}
+
+/// [`refer_scene_on`] with the B2BUA's config as `tune` leaves it.
+pub(crate) async fn refer_scene_tuned(
+    h: scenario_harness::Harness,
+    tune: impl FnOnce(&mut B2buaConfig) + 'static,
+) -> (B2buaScene, scenario_harness::Agent) {
+    let scene = B2buaScene::on_harness(h, |bob_port| {
+        B2buaSut::route_all_with_refer("127.0.0.1", bob_port).tune(tune)
+    })
+    .await;
     let charlie =
         scene.h.agent("charlie", &format!("127.0.0.1:{CHARLIE_PORT}")).await.transfer_target();
     (scene, charlie)
