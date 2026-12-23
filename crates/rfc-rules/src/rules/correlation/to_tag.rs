@@ -1,5 +1,4 @@
-//! The To-tag of a request an endpoint sends: absent outside a dialog, present
-//! inside one.
+//! The To-tag of a request an endpoint sends inside a dialog: present.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -11,70 +10,12 @@ use crate::rules::Obligation;
 
 use super::parties::Parties;
 
-/// Methods that can legitimately OPEN a transaction outside a dialog. Every
-/// other verb (BYE, ACK, UPDATE, INFO, PRACK, CANCEL) is intrinsically
-/// in-dialog, where a To-tag is what the request owes rather than what it may
-/// not state.
-const DIALOG_INITIATING_METHODS: &[&str] =
-    &["INVITE", "REGISTER", "SUBSCRIBE", "OPTIONS", "REFER", "MESSAGE", "PUBLISH", "NOTIFY"];
-
-/// **§8.1.1.2 — a request outside any dialog states no To-tag.** The To-tag is
-/// the peer's half of the §12 dialog identifier, and a dialog-initiating request
-/// has no peer yet: a tag on one names a dialog that does not exist, and a
-/// strict UAS answers 481 rather than creating it.
-///
-/// **The occasion is the FIRST message an endpoint puts on a Call-ID, in either
-/// direction** — that is the point at which nothing yet names a dialog from
-/// that endpoint's seat. Once ANY traffic for the Call-ID has crossed, later
-/// same-Call-ID requests are no occasion; CANCEL and the other intrinsically
-/// in-dialog verbs are no occasion at any point, CANCEL's tag semantics
-/// belonging to the §9.1 rules that pair it with its INVITE.
-///
-/// Every fact is a wire-model one, so the occasion is always DECIDED. Charges
-/// the endpoint that sent the request.
-pub struct NoToTagOnInitialRequest;
-
-impl Obligation for NoToTagOnInitialRequest {
-    fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let parties = Parties::of(wire.msgs);
-        let mut carried: HashMap<(String, String), ()> = HashMap::new();
-        let mut out = Vec::new();
-        for (mi, msg) in wire.msgs.iter().enumerate() {
-            if msg.call_id.is_empty() {
-                continue;
-            }
-            let first_for_sender = carried.insert(parties.sender(msg), ()).is_none();
-            carried.insert(parties.taker(msg), ());
-            if msg.repeat || !first_for_sender {
-                continue;
-            }
-            let Kind::Request { method } = &msg.kind else { continue };
-            if !DIALOG_INITIATING_METHODS.iter().any(|m| method.eq_ignore_ascii_case(m)) {
-                continue;
-            }
-            let decision = match msg.to_tag.as_deref().filter(|t| !t.is_empty()) {
-                None => Decision::Compliant,
-                Some(tag) => Decision::Violated(Evidence::ForbiddenHeaderPresent {
-                    forbidden_msg: mi,
-                    forbidden_hop: msg.hop,
-                    forbidden_ts_us: msg.at_us,
-                    on: method.clone(),
-                    header: "To;tag".to_string(),
-                    value: tag.to_string(),
-                }),
-            };
-            out.push(charge(RuleId::NoToTagOnInitialRequest, msg, mi, decision));
-        }
-        out
-    }
-}
-
 /// A dialog's two tags, unordered: the caller's and the callee's request name
 /// the same dialog with From and To swapped.
-type TagPair = (String, String);
+pub(super) type TagPair = (String, String);
 
 /// The tag pair `msg` names, or `None` where it carries no To-tag.
-fn tag_pair(msg: &Msg) -> Option<TagPair> {
+pub(super) fn tag_pair(msg: &Msg) -> Option<TagPair> {
     let to = msg.to_tag.as_deref().filter(|t| !t.is_empty())?;
     let from = msg.from_tag.as_deref().unwrap_or_default();
     Some(if from <= to {
@@ -253,7 +194,7 @@ impl DialogWitness {
 /// the ACK of a non-2xx final copies that response (§17.1.1.3, correlated by
 /// the INVITE branch they share); a retransmission of the dialog-establishing
 /// INVITE (same branch) is still the tag-less initial request
-/// [`NoToTagOnInitialRequest`] governs; and a relay forwarding a peer's headers
+/// [`NoToTagOnInitialRequest`](super::NoToTagOnInitialRequest) governs; and a relay forwarding a peer's headers
 /// unchanged states nothing, so the finding lands on the UA that wrote the
 /// header.
 ///

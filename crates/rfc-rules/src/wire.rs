@@ -137,8 +137,10 @@ pub struct Observation {
     /// Per endpoint: the last timestamp the observation carries that
     /// endpoint's own traffic — evidence about the vantage, never a gate.
     pub endpoint_last_us: BTreeMap<Endpoint, u64>,
-    /// End-of-stream is end-of-world: nothing was left in flight when the
-    /// observation stopped, so absence needs no window.
+    /// The stream is the whole world, both ends: the recording began before
+    /// the first message crossed, and nothing was left in flight when it
+    /// stopped, so absence needs no window. An open one may have joined a call
+    /// under way.
     pub closed: bool,
     /// The endpoint whose own socket recorded this stream: a live bind's
     /// view. `None` on a capture, whose tap is no endpoint's socket, and on a

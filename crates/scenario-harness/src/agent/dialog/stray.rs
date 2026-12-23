@@ -58,8 +58,8 @@ impl StrayMethod {
 
     /// The rules a stray of this method breaks by being one: tags naming no
     /// dialog (RFC 3261 §12.2.1.1); a CSeq continuing no dialog's run
-    /// (§12.2.1.1), ACK and CANCEL aside; a NOTIFY's To tag on a Call-ID it
-    /// opens (§8.1.1.2, the one dialog-initiating method among them); an ACK
+    /// (§12.2.1.1), ACK and CANCEL aside; a NOTIFY's To tag naming no dialog
+    /// (§8.1.1.2, the one dialog-initiating method among them); an ACK
     /// answering no INVITE (§13.2.2.4), a CANCEL whose branch no INVITE
     /// carried (§9.1), a PRACK naming none (RFC 3262 §7.2).
     pub fn broken_rules(self) -> &'static [RuleId] {

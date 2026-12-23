@@ -315,8 +315,8 @@
     "no-to-tag-on-initial-request": {
       "hits": 0,
       "documents": 0,
-      "occasions": 3,
-      "decided": 3,
+      "occasions": 4,
+      "decided": 4,
       "by_role": {},
       "relayed": 0,
       "buckets": {}

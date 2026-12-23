@@ -47,13 +47,12 @@ fn bob_until(
 
 /// alice calls the actor bob, sends an OPTIONS under a To-tag bob never
 /// minted, and expects bob's own 481; then she hangs up. The forged request
-/// spends nothing of her dialog's CSeq space (§12.2.1.1); the audit's charge
-/// to alice for it is waived, being the stimulus.
+/// spends nothing of her dialog's CSeq space (§12.2.1.1); the audit's two
+/// charges to alice for it are waived, being the stimulus.
 async fn forged_options_drawn_481(h: &Harness) {
-    h.waive(
-        WaiverScope::rule("mid-dialog-tags", "alice forges the To-tag on purpose")
-            .on_party("alice"),
-    );
+    for rule in ["mid-dialog-tags", "no-to-tag-on-initial-request"] {
+        h.waive(WaiverScope::rule(rule, "alice forges the To-tag on purpose").on_party("alice"));
+    }
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
     let alice_task = {
