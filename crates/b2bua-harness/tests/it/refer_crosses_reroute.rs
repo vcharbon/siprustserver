@@ -85,7 +85,8 @@ impl Capped {
             })
             .on_refer(default_call_refer)
             .on_release(move |_req| {
-                let to_d = route_to(&d.ip().to_string(), d.port());
+                let mut to_d = route_to(&d.ip().to_string(), d.port());
+                to_d.features.refer = Some(ReferFeature::default());
                 ReleaseOutcome::Respond(CallReleaseResponse::Route(to_d))
             })
             .build();
