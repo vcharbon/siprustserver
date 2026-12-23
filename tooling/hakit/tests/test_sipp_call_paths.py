@@ -238,6 +238,13 @@ def test_a_pairing_names_a_peer_killed_by_a_signal() -> None:
     assert exit_note(1, 4242) == "exited 1"
 
 
+def test_a_failed_peer_names_the_call_it_aborted() -> None:
+    """The abort is named whatever SIPp logs after it, a multi-line warning included."""
+    log = "Call-Id: 7@127.0.0.1, receive timeout: aborting call\nDead call 6@127.0.0.1, received 'BYE sip:x SIP/2.0\n'\n"
+    assert Pairing([], 0, 1, {}, peer_errors=log).peer_exit == "exited 1: Call-Id: 7@127.0.0.1, receive timeout: aborting call"
+    assert Pairing([], 0, 0, {}, peer_errors=log).peer_exit == "exited 0"
+
+
 @pytest.mark.parametrize(
     ("peer", "keys", "peer_keys", "ruri"),
     [

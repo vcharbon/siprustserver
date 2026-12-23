@@ -48,6 +48,7 @@
   <recv request="ACK" crlf="true"/>
   <!-- The caller's hold may run out first: its BYE ends the call here. -->
   <recv request="BYE" crlf="true" timeout="2000" ontimeout="probe" next="bye_first"/>
+  <nop/>
   <label id="probe"/>
   <send>
     <![CDATA[

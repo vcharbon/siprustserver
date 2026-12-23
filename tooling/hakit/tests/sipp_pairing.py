@@ -11,6 +11,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -40,9 +41,11 @@ UAC_KEYS = {"run": "loopback", "stream": "basic", "shape": "basic", "hold_ms": "
 
 # The error log of a pairing's peer, beside the UAC's own `*_errors.log`.
 PEER_ERRORS = "peer-errors.log"
+# SIPp's words for a call it ends as failed.
+ABORTED = re.compile("abort(ing|ed) call", re.IGNORECASE)
 
 # Holds what a side that a loaded box stalls for seconds has yet to read, which
-# SIPp's own 64 KiB buffer drops.
+# SIPp's own 64 KiB buffer drops; the host caps it at its `net.core.rmem_max`.
 SOCKET_BUFFER = ("-buff_size", str(4 * 1024 * 1024))
 
 
@@ -102,10 +105,10 @@ class Pairing:
 
     @property
     def peer_exit(self) -> str:
-        """How the peer ended, with the last line it logged when it failed."""
+        """How the peer ended, with the last call it logged as aborted when it failed."""
         note = exit_note(self.peer_rc, self.peer_pid)
-        logged = self.peer_errors.splitlines()
-        return f"{note}: {logged[-1]}" if self.peer_rc and logged else note
+        aborted = [line for line in self.peer_errors.splitlines() if ABORTED.search(line)]
+        return f"{note}: {aborted[-1]}" if self.peer_rc and aborted else note
 
 
 def _last_stats(path: Path) -> dict[str, str]:
