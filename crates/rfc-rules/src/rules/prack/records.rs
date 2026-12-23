@@ -130,6 +130,8 @@ pub(super) struct Invite {
     /// It carried no To tag: the INVITE whose provisionals create early
     /// dialogs (RFC 3261 §12.1), not a re-INVITE inside one.
     pub(super) dialog_creating: bool,
+    /// Its index in the view's `msgs`.
+    pub(super) msg: usize,
 }
 
 /// One reliable provisional as this view carried it.

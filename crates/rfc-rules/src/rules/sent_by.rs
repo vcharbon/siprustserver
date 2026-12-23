@@ -59,7 +59,7 @@ impl<'m> SentBys<'m> {
 }
 
 /// The sent-by of `msg`'s own top Via.
-fn own_sent_by(msg: &Msg) -> Option<SentByKey> {
+pub(crate) fn own_sent_by(msg: &Msg) -> Option<SentByKey> {
     let via = sniff::top_via(msg.head.as_deref()?)?;
     Some(SentByKey::from(&SentBy::of(&via)))
 }

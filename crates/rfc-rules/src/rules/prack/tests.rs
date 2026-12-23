@@ -23,6 +23,7 @@ mod calls;
 mod failure;
 mod negotiation;
 mod offer;
+mod opener;
 mod sequence;
 
 const UAC: &str = "10.0.0.1:5060";

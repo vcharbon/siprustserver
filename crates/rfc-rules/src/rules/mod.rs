@@ -1,9 +1,10 @@
 //! The rule bodies. One file per obligation family; a family's rules share
 //! one wire walk and are consumed side by side. A walk more than one FAMILY
-//! reads lives in its own module (`branch`, `sent_by`, `sides`,
-//! `subscription_reading`)
+//! reads lives in its own module (`authorship`, `branch`, `sent_by`,
+//! `sides`, `subscription_reading`)
 //! rather than in one family's file — no rule file owns another's reading.
 
+mod authorship;
 mod branch;
 mod charge;
 mod sent_by;

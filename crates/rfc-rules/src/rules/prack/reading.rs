@@ -197,6 +197,7 @@ impl<'a> Reading<'a> {
             self.invite.entry((sender, call, msg.cseq)).or_insert(Invite {
                 offers_100rel: head.is_some_and(offers_100rel),
                 dialog_creating,
+                msg: mi,
             });
             if dialog_creating {
                 self.invite_taken.entry((msg.dst.as_str(), call)).or_insert(msg.at_us);

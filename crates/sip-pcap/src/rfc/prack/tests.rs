@@ -402,13 +402,12 @@ fn the_uac_behind_a_relaying_hop_is_the_one_charged() {
     assert_eq!((rseq, window_us), (887_672_120, 7_362_000));
 }
 
-/// The corpus's second hop shape, and the reason the obligation is keyed on
-/// the DIALOG: the vantage carries the proxy's downstream wire and the
-/// UAC's direct in-dialog wire, but not the hop between UAC and proxy. So
-/// the proxy LOOKS like the endpoint that opened the INVITE, and the only
-/// thing that says otherwise is the PRACK — sent by a third socket, naming
-/// the exact RSeq, on the same leg.
-fn past_the_proxy(call: &str, prack: bool) -> Vec<crate::Datagram> {
+/// A second hop shape: the vantage carries the proxy's downstream wire and the
+/// UAC's direct in-dialog wire, but not the hop between UAC and proxy, so the
+/// proxy LOOKS like the endpoint that opened the INVITE. The requests a third
+/// socket sends on the same dialog, `after` the answer or as the PRACK naming
+/// the exact RSeq, say otherwise.
+fn past_the_proxy(call: &str, prack: bool, after: &str) -> Vec<crate::Datagram> {
     let rel = "Require: 100rel\r\nRSeq: 604864145\r\n";
     let mut out = vec![
         dg(0, P, B, request_hdr("INVITE", 1, call, "fa", None, OFFER)),
@@ -426,16 +425,16 @@ fn past_the_proxy(call: &str, prack: bool) -> Vec<crate::Datagram> {
     }
     out.extend([
         dg(1_878_000, B, P, response(200, "OK", 1, "INVITE", call, "fa", Some("tb"))),
-        dg(1_901_000, A, B, request("ACK", 1, call, "fa", Some("tb"))),
-        dg(50_098_000, A, B, request("BYE", 9, call, "fa", Some("tb"))),
-        dg(50_114_000, B, A, response(200, "OK", 9, "BYE", call, "fa", Some("tb"))),
+        dg(1_901_000, after, B, request("ACK", 1, call, "fa", Some("tb"))),
+        dg(50_098_000, after, B, request("BYE", 9, call, "fa", Some("tb"))),
+        dg(50_114_000, B, after, response(200, "OK", 9, "BYE", call, "fa", Some("tb"))),
     ]);
     out
 }
 
 #[test]
 fn an_rseq_another_socket_pracked_on_the_leg_is_answered() {
-    let scanned = scan(&doc_of(past_the_proxy("vx", true)));
+    let scanned = scan(&doc_of(past_the_proxy("vx", true, A)));
     assert!(
         scanned.hits.is_empty(),
         "the RSeq was acknowledged on this dialog: {:?}",
@@ -443,10 +442,23 @@ fn an_rseq_another_socket_pracked_on_the_leg_is_answered() {
     );
 }
 
+/// With the PRACK missing, the ACK and BYE `A` sends straight to the UAS show
+/// the opener in view is a hop: nothing says the UAC, off this vantage, did not
+/// PRACK.
 #[test]
-fn without_the_prack_the_only_visible_opener_is_charged() {
-    let hits = detect(&doc_of(past_the_proxy("vy", false)));
-    assert_eq!(hits.len(), 1, "one taker, and nothing says it is a hop: {hits:?}");
+fn an_opener_the_dialogs_requests_bypass_is_undecided() {
+    let scanned = scan(&doc_of(past_the_proxy("vy", false, A)));
+    assert!(scanned.hits.is_empty(), "a hop owes no PRACK: {:?}", scanned.hits);
+    let p = scanned.population["unacked-reliable-provisional"];
+    assert_eq!((p.occasions, p.decided), (1, 0));
+}
+
+/// The SAME ladder with the ACK and BYE sent by the opener itself: it is the
+/// UAC, and it is charged.
+#[test]
+fn an_opener_that_sends_the_dialogs_requests_is_charged() {
+    let hits = detect(&doc_of(past_the_proxy("vz", false, P)));
+    assert_eq!(hits.len(), 1, "one taker, the UAC: {hits:?}");
     assert_eq!(hits[0].emitter, P);
 }
 

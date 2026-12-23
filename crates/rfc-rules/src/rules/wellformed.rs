@@ -37,12 +37,12 @@
 //! arises at all (did this message carry a body? is this a response above 100?)
 //! there is no occasion to state.
 
-use sip_message::ip_literal::ip_host;
 use sip_message::sniff;
 
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
-use crate::wire::{endpoint_addr, Kind, Msg, WireView};
+use crate::wire::{Kind, Msg, WireView};
 
+use super::authorship::{authorship, Authorship};
 use super::charge::charge;
 use super::Obligation;
 
@@ -497,7 +497,7 @@ impl Obligation for NoRecordRouteFromUa {
                 out.push(finding(Decision::Compliant));
                 continue;
             };
-            out.push(finding(match authorship(msg, head) {
+            out.push(finding(match authorship(msg) {
                 Authorship::Forwarded => Decision::Compliant,
                 Authorship::Unknown(why) => Decision::Undecidable(why),
                 Authorship::Originated => Decision::Violated(Evidence::ForbiddenHeaderPresent {
@@ -511,36 +511,6 @@ impl Obligation for NoRecordRouteFromUa {
             }));
         }
         out
-    }
-}
-
-/// Whether the UA that wrote a request is the endpoint that sent it.
-enum Authorship {
-    /// The sender's Via stands alone: no element forwarded the request.
-    Originated,
-    /// The sender pushed its Via above another's (§16.6 step 8).
-    Forwarded,
-    Unknown(&'static str),
-}
-
-/// Who wrote the request `msg`, header block `head`, read off its Via stack.
-fn authorship(msg: &Msg, head: &[u8]) -> Authorship {
-    let Some(origin) = sniff::bottom_via(head) else {
-        return Authorship::Unknown("no Via stack a reader accepts");
-    };
-    if origin.depth > 1 {
-        return Authorship::Forwarded;
-    }
-    if msg.is_request("CANCEL") || msg.is_request("ACK") {
-        return Authorship::Unknown("a proxy originates a CANCEL and an ACK with one Via too");
-    }
-    let sent_by = ip_host(origin.sent_by.as_borrowed().host());
-    let source = endpoint_addr(&msg.src).map(|at| at.ip());
-    match (sent_by, source) {
-        (Some(via), Some(src)) if via.to_canonical() != src.to_canonical() => {
-            Authorship::Unknown("the only Via names another address than the sender's")
-        }
-        _ => Authorship::Originated,
     }
 }
 

@@ -8,6 +8,7 @@ use crate::wire::WireView;
 
 use crate::rules::Obligation;
 
+use super::opener;
 use super::reading::Reading;
 use super::records::{ObligationKey, Reliable};
 
@@ -30,6 +31,12 @@ pub const PRACK_WINDOW_US: u64 = 1_000_000;
 /// whose `RAck` will not parse contaminates its sender's obligations, and an
 /// open observation with no final must run [`PRACK_WINDOW_US`] past the
 /// provisional.
+///
+/// The endpoint that opened the INVITE in view is its UAC unless the wire shows
+/// it a hop, which owes nothing: its INVITE carries another element's Via under
+/// its own, or another user agent ([`Parties`](crate::rules::correlation::Parties))
+/// sends requests of the INVITE's From tag inside the dialog straight to the
+/// UAS.
 ///
 /// **The rule, one for every observation.** The occasion is a reliable
 /// provisional taken while the INVITE awaits its final; a CANCEL ends nothing
@@ -117,8 +124,6 @@ impl Obligation for UnackedReliableProvisional {
             }
             let alive_until = final_us.unwrap_or(seen.last_ts_us).min(seen.last_ts_us);
             let window_us = alive_until - p.ts_us.min(alive_until);
-            // The two hop tests, each the other's blind spot: an INVITE this
-            // endpoint did not open, and a provisional it passed on.
             let from_tag = wire.msgs[p.msg].from_tag.as_deref().unwrap_or_default();
             let opened_it = seen
                 .opened
@@ -137,7 +142,10 @@ impl Obligation for UnackedReliableProvisional {
             let caller_unseen = caller == Some(None)
                 && !failed_at.is_some_and(cancelled_before)
                 && at_another_socket;
-            let undecidable = if !opened_it {
+            let opener_is_a_hop = seen.invite.get(&(uac, call, cseq)).is_some_and(|i| {
+                opener::forwarded(wire.msgs, &seen.parties, &wire.msgs[i.msg], p.peer)
+            });
+            let undecidable = if !opened_it || opener_is_a_hop {
                 Some("the charged endpoint did not open the INVITE (a hop is not a UAC)")
             } else if forwarded_it {
                 Some("the endpoint passed the provisional on (a hop is not a UAC)")

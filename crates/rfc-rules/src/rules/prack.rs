@@ -44,6 +44,7 @@ mod after_failure;
 mod answering;
 mod negotiation;
 mod offer;
+mod opener;
 mod reading;
 mod records;
 mod sequence;
