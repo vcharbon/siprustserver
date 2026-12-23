@@ -23,6 +23,8 @@ const MRF_SDP: &str = "v=0\r\no=mrf 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.
 const DEST_SDP: &str = "v=0\r\no=dest 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
 const MRF_PORT: u16 = 5670;
+/// Past Timer B (64·T1 = 32 s) of the INVITE dialling the media server.
+const PAST_THE_DIAL_TIMER_B: Duration = Duration::from_secs(33);
 /// Past Timer F (64·T1 = 32 s) of the MSCML `<play>` INFO.
 const PAST_THE_PLAY_TIMER_F: Duration = Duration::from_secs(33);
 const DEST_PORT: u16 = 5950;
@@ -434,6 +436,30 @@ async fn announcement_play_info_unanswered_rejects_the_caller() {
     let _retransmissions = mrf.drain().await;
     call.expect(504).await;
     mrf.receive("BYE").await.respond(200, "OK").await;
+
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    let _ = h.finish().await;
+}
+
+/// The MRF sends nothing at all. The caller has no answer and is bridged to
+/// no one, so the media leg's INVITE timing out (Timer B, 64·T1) is her
+/// setup's failure: she is answered 480 and the call ends.
+#[tokio::test(start_paused = true)]
+async fn announcement_media_server_silent_answers_the_caller() {
+    let h = Harness::new("announcement-media-server-silent");
+    let alice = h.agent("alice", "127.0.0.1:5907").await;
+    let mrf = h.agent("mrf", &format!("127.0.0.1:{MRF_PORT}")).await;
+    let b2bua = B2buaSut::builder(announcement_decision())
+        .services(vec![announcement::service()])
+        .start(&h, "b2bua", "127.0.0.1:5927")
+        .await;
+
+    let mut call = alice.invite(&mrf).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let _unanswered = mrf.receive("INVITE").await;
+    h.advance(PAST_THE_DIAL_TIMER_B).await;
+    let _retransmissions = mrf.drain().await;
+    call.expect(480).await;
 
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
