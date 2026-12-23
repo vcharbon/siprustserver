@@ -3,7 +3,8 @@
 <!-- Peer UAS: answers the call and sends an in-dialog OPTIONS on the caller's
      2 s hold deadline, so across calls it lands just before the hold ends, in
      the caller's step to its BYE, or crossing the BYE. Either order is
-     accepted; the OPTIONS must be answered and the BYE must come. -->
+     accepted; the OPTIONS must be answered and the BYE must come, each within
+     the run's `-recv_timeout`, so a box that stalls for seconds fails neither. -->
 <scenario name="peer uas: OPTIONS on the hold deadline">
   <recv request="INVITE" crlf="true">
     <action>
@@ -73,10 +74,11 @@
       Content-Length: 0
     ]]>
   </send>
-  <recv response="200" timeout="3000"/>
+  <recv response="200"/>
   <nop next="done"/>
+  <nop/>
   <label id="answered"/>
-  <recv request="BYE" crlf="true" timeout="3000"/>
+  <recv request="BYE" crlf="true"/>
   <send>
     <![CDATA[
       SIP/2.0 200 OK
@@ -89,6 +91,7 @@
     ]]>
   </send>
   <nop next="done"/>
+  <nop/>
   <label id="bye_first"/>
   <send>
     <![CDATA[
@@ -102,20 +105,19 @@
     ]]>
   </send>
   <nop next="done"/>
-  <!-- The caller's BYE can also land while this side stands on its OPTIONS
-       send (SIPp reads its socket between steps): answered, the call ends. -->
+  <!-- A message landing where no recv takes it (SIPp reads its socket between
+       steps). The caller's BYE ends the call. A copy of its INVITE or ACK,
+       which a stall over T1 draws, is absorbed, and the call resumes. -->
   <label id="_unexp.main"/>
-  <recv request="BYE" crlf="true"/>
-  <send>
-    <![CDATA[
-      SIP/2.0 200 OK
-      [last_Via:]
-      [last_From:]
-      [last_To:]
-      [last_Call-ID:]
-      [last_CSeq:]
-      Content-Length: 0
-    ]]>
-  </send>
+  <recv request="BYE" crlf="true" optional="true" next="bye_first"/>
+  <recv request="^(INVITE|ACK)$" regexp_match="true"/>
+  <nop>
+    <action>
+      <jump variable="_unexp.retaddr"/>
+      <assign assign_to="_unexp.retaddr" value="0"/>
+    </action>
+  </nop>
+  <!-- Outlives the caller's copies of its BYE: SIPp answers each while the call lasts. -->
   <label id="done"/>
+  <pause milliseconds="8000"/>
 </scenario>

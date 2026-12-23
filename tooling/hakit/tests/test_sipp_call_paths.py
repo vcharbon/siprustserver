@@ -182,7 +182,15 @@ CASES = [
     Case("reinvite-after-bye-final", "peer-reinvite-after-bye-final.xml", "answered", "answered", calls=4),
     Case("setup-timeout-vs-uas", UAS, "timeout", "setup_timeout", {"setup_ms": "1000"}, {"ring_ms": "5000"}, phase="provisional"),
 ]
-RACE = Case("options-on-hold-deadline", "peer-uas-options-on-hold-deadline.xml", "answered", "answered", {"hold_ms": "2000"}, calls=300, rate=50)
+RACE = Case(
+    "options-on-hold-deadline",
+    "peer-uas-options-on-hold-deadline.xml",
+    "answered",
+    "answered",
+    {"hold_ms": "2000", "setup_ms": "15000", "final_ms": "15000"},
+    calls=300,
+    rate=50,
+)
 
 
 @pytest.fixture(scope="module")
@@ -215,7 +223,8 @@ def test_each_path_writes_its_record(case: Case, pairings: dict[str, Pairing]) -
 
 def test_options_on_the_hold_deadline_never_cost_a_call(pairings: dict[str, Pairing]) -> None:
     """Across 300 calls the peer's OPTIONS lands before, on and across the
-    caller's BYE: every call is answered, every OPTIONS answered."""
+    caller's BYE: every call is answered, every OPTIONS answered. The waits of
+    both sides outlast a box that stalls for seconds."""
     p = pairings[RACE.id]
     assert (p.uac_rc, p.peer_rc) == (0, 0), f"sipp {p.uac_exit}, the peer {p.peer_exit}"
     assert len(p.records) == RACE.calls

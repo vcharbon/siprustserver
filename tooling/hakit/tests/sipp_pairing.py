@@ -38,6 +38,13 @@ SIPP_CONTEXT = REPO_ROOT / "deploy" / "k8s" / "sipp"
 # The keys every UAC pairing passes: a 3 s setup deadline and final wait, a 1.5 s hold.
 UAC_KEYS = {"run": "loopback", "stream": "basic", "shape": "basic", "hold_ms": "1500", "setup_ms": "3000", "final_ms": "3000"}
 
+# The error log of a pairing's peer, beside the UAC's own `*_errors.log`.
+PEER_ERRORS = "peer-errors.log"
+
+# Holds what a side that a loaded box stalls for seconds has yet to read, which
+# SIPp's own 64 KiB buffer drops.
+SOCKET_BUFFER = ("-buff_size", str(4 * 1024 * 1024))
+
 
 def sipp_image() -> str:
     """The tag of the SIPp image built from this checkout's build context, named
@@ -84,6 +91,7 @@ class Pairing:
     peer_pid: int = 0
     messages: str = ""
     errors: str = ""
+    peer_errors: str = ""
 
     def counter(self, column: str) -> int:
         return int(self.stats.get(column, "0") or 0)
@@ -94,7 +102,10 @@ class Pairing:
 
     @property
     def peer_exit(self) -> str:
-        return exit_note(self.peer_rc, self.peer_pid)
+        """How the peer ended, with the last line it logged when it failed."""
+        note = exit_note(self.peer_rc, self.peer_pid)
+        logged = self.peer_errors.splitlines()
+        return f"{note}: {logged[-1]}" if self.peer_rc and logged else note
 
 
 def _last_stats(path: Path) -> dict[str, str]:
@@ -143,12 +154,12 @@ def run_pair(
     d = Path(tempfile.mkdtemp(prefix=f"{scenario.stem}-{peer_path.stem}-{calls}-", dir=work))
     sipp = _sipp_argv(image, d, peer_path.parent, scenario.parent)
     (d / "inject.csv").write_text(f"SEQUENTIAL\n{ruri_user};X-Test: loopback;;;\n")
-    common = ["-i", "127.0.0.1", "-m", str(calls), "-nostdin", "-max_invite_retrans", "3", "-max_non_invite_retrans", "3"]
+    common = ["-i", "127.0.0.1", "-m", str(calls), "-nostdin", "-max_invite_retrans", "3", "-max_non_invite_retrans", "3", *SOCKET_BUFFER]
     with reserved_port_pair() as caller:
         callee = caller + 1
         proc = subprocess.Popen(
             [*sipp, "-sf", str(peer_path), "-p", str(callee), *common, *key_args(peer_path, peer_keys or {})]
-            + ["-recv_timeout", "15000"],
+            + ["-recv_timeout", "15000", "-trace_err", "-error_file", PEER_ERRORS],
             cwd=d,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -212,6 +223,7 @@ def _pairing(d: Path, uac: subprocess.Popen[bytes], uac_rc: int | None, peer_rc:
         peer_pid,
         _read(d / "messages.log"),
         "".join(_read(f) for f in sorted(d.glob("*_errors.log"))),
+        _read(d / PEER_ERRORS),
     )
 
 
