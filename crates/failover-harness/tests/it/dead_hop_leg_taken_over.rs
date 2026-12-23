@@ -19,6 +19,7 @@ use failover_harness::{
     total_cdrs_for, worker_ordinals, FailoverHarness, ProxySut, ReplicatedB2buaSut, WorkerHealth,
 };
 use scenario_harness::agent::{Agent, Dialog};
+use scenario_harness::ServerTxn;
 
 use crate::departure_support::{bring_up_deciding, kill_announced, placed, CountedDecision};
 use crate::inflight_resend::{
@@ -26,7 +27,7 @@ use crate::inflight_resend::{
 };
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
-const ANSWER: &str = "v=0\r\no=carol 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
+pub(crate) const ANSWER: &str = "v=0\r\no=carol 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 
 const ALICE: &str = "127.0.0.1:5060";
 const BOB: &str = "127.0.0.1:5070";
@@ -112,16 +113,16 @@ async fn a_taken_over_call_whose_first_hop_was_dead_is_released_when_it_ends() {
 
 /// Between two instants of the dead hop's INVITE no timer shares: its Timer B
 /// is 64·T1 from its send (RFC 3261 §17.1.1.2), the give-up's hold 64·T1 more.
-const PAST_TIMER_B: Duration = Duration::from_secs(36);
+pub(crate) const PAST_TIMER_B: Duration = Duration::from_secs(36);
 
 /// Past Timer B and the give-up's hold, counted from the INVITE's send.
 const PAST_THE_HOLD: Duration = Duration::from_secs(66);
 
 /// A call answered by carol after bob's hop drew nothing, on its primary.
-struct Rerouted {
-    fh: FailoverHarness,
+pub(crate) struct Rerouted {
+    pub(crate) fh: FailoverHarness,
     alice: Agent,
-    bob: Agent,
+    pub(crate) bob: Agent,
     carol: Agent,
     proxy: ProxySut,
     w_b1: ReplicatedB2buaSut,
@@ -130,11 +131,16 @@ struct Rerouted {
     pri_ord: String,
     call_ref: String,
     dialled_at_ms: i64,
+    /// The INVITE the dead hop took and never answered.
+    pub(crate) at_the_dead_hop: ServerTxn,
 }
 
 impl Rerouted {
-    async fn answered_by_carol(name: &str) -> Self {
-        let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
+    pub(crate) async fn answered_by_carol(name: &str) -> Self {
+        Self::answered_by_carol_on(FailoverHarness::new(name, &["b1", "b2"])).await
+    }
+
+    pub(crate) async fn answered_by_carol_on(mut fh: FailoverHarness) -> Self {
         let alice = fh.agent("alice", ALICE).await;
         let bob = fh.agent("bob", BOB).await;
         let carol = fh.agent("carol", CAROL).await;
@@ -154,22 +160,35 @@ impl Rerouted {
         fh.advance(REPLICATE).await;
         let call_ref = survivor_of(&pri_ord, &w_b1, &w_b2).scan_one_backed_up(&pri_ord).await;
         let call_ref = call_ref.expect("the rerouted call replicated");
-        Self { fh, alice, bob, carol, proxy, w_b1, w_b2, dialog, pri_ord, call_ref, dialled_at_ms }
+        Self {
+            fh,
+            alice,
+            bob,
+            carol,
+            proxy,
+            w_b1,
+            w_b2,
+            dialog,
+            pri_ord,
+            call_ref,
+            dialled_at_ms,
+            at_the_dead_hop: dead,
+        }
     }
 
     /// Move the clock to `after` the send of the dead hop's INVITE.
-    async fn advance_past_the_dial(&self, after: Duration) {
+    pub(crate) async fn advance_past_the_dial(&self, after: Duration) {
         let at = self.dialled_at_ms + i64::try_from(after.as_millis()).expect("a short span");
         let left = u64::try_from(at - self.fh.now_ms()).expect("an instant to come");
         self.fh.advance(Duration::from_millis(left)).await;
     }
 
-    async fn kill_the_primary(&mut self) -> u64 {
+    pub(crate) async fn kill_the_primary(&mut self) -> u64 {
         let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
         kill_announced(&mut self.fh, primary, survivor, &self.pri_ord, &self.proxy).await
     }
 
-    async fn primary_restarts_before_any_verdict(&mut self) {
+    pub(crate) async fn primary_restarts_before_any_verdict(&mut self) {
         let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
         crash_serving_node(&mut self.fh, primary, survivor, &self.pri_ord);
         self.primary_returns().await;
@@ -185,7 +204,7 @@ impl Rerouted {
     }
 
     /// How many INVITEs were sent to the dead hop so far.
-    fn dials_of_the_dead_hop(&self) -> usize {
+    pub(crate) fn dials_of_the_dead_hop(&self) -> usize {
         let bob = self.bob.addr();
         self.fh
             .sip_entries()
@@ -195,7 +214,7 @@ impl Rerouted {
     }
 
     /// The caller hangs up on carol; one CDR, nothing left on any node.
-    async fn hang_up(mut self, name: &str) {
+    pub(crate) async fn hang_up(mut self, name: &str) {
         scenario_harness::callflow::hangup(&mut self.dialog, &self.carol).await;
         self.fh.advance(TXN_OVER).await;
         let peers = [&self.alice, &self.bob, &self.carol];
@@ -261,7 +280,7 @@ async fn a_copys_invite_past_its_timer_b_is_not_sent_again_by_the_returned_prima
     let (pri_ord, call_ref) = placed(&fh, &w_b1, &w_b2).await;
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     kill_announced(&mut fh, primary, survivor, &pri_ord, &proxy).await;
-    bob.receive("INVITE").await;
+    let at_the_dead_hop = bob.receive("INVITE").await;
     let dialled_at_ms = fh.now_ms();
     fh.advance(DEAD_HOP).await;
     let mut uas = carol.receive("INVITE").await;
@@ -281,6 +300,7 @@ async fn a_copys_invite_past_its_timer_b_is_not_sent_again_by_the_returned_prima
         pri_ord,
         call_ref,
         dialled_at_ms,
+        at_the_dead_hop,
     };
     call.advance_past_the_dial(PAST_TIMER_B).await;
     let dials = call.dials_of_the_dead_hop();
