@@ -1,7 +1,8 @@
 //! The response a front proxy sends past its Via, to one of the call's two
 //! owners (ADR-0055 §8). The proxy and the workers are one system on that hop;
 //! RFC 3261 §18.2.2 holds at its border. The failover audit records it as
-//! explained by [`PROMISE`], never gating, in two cases:
+//! explained by [`PROMISE`], never gating, whether `response-destination` or
+//! `rport-echo` meets it, in two cases:
 //!
 //! - the proxy did not hold the owner its Via names, `Alive` or `Slow` at that
 //!   address, when it sent the response ([`ProxyReads`], in capture order);

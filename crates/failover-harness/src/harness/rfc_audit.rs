@@ -1,5 +1,5 @@
-//! The RFC audit gates of a [`FailoverHarness`] run: the endpoint-scoped
-//! cross-message audit every cell runs, and the full per-bind suite a via-LB
+//! The RFC audit gates of a [`FailoverHarness`] run: the cross-message audit
+//! every cell runs over the views [`AuditedEvents`] holds, and the full per-bind suite a via-LB
 //! test opts into. A deviation an incident causes is accepted only by the
 //! window a strike opened ([`FailoverHarness::strike`]).
 
@@ -82,7 +82,7 @@ impl FailoverHarness {
         lane_details(self.partition_rfc_findings().gating)
     }
 
-    /// Classify the endpoint-scoped cross-message audit — see
+    /// Classify the cross-message audit of the run — see
     /// [`RfcAcceptance::partition`](crate::rfc_acceptance::RfcAcceptance::partition).
     pub(super) fn partition_rfc_findings(&self) -> Partitioned {
         self.rfc_acceptance.partition(

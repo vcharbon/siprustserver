@@ -999,7 +999,7 @@ impl FailoverHarness {
 
     /// Record a rebooted worker's NEW SIP address into the RFC-audit exclusion
     /// set — the PRE-reboot incarnation's bind must stay excluded too, else the
-    /// endpoint-scoped audit would mistake the worker's internal per-leg CSeq
+    /// rules that read a whole dialog would mistake the worker's internal per-leg CSeq
     /// stream (split across incarnations) for an endpoint skip, or read its
     /// reclaimed in-dialog keepalive as a request outside any dialog. The
     /// report's own column follows the views ledger's incarnation registry, so
