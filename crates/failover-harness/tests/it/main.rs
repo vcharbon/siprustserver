@@ -196,6 +196,7 @@ mod routed_request_while_the_stream_hears_the_primary;
 mod router_age_on_a_live_stream;
 mod served_across_a_sip_plane_cut;
 mod service_answer_deadline;
+mod settled_copies_behind_a_later_request;
 mod setup_cancelled_during_its_decision;
 mod silent_replication_stream;
 mod slow_primary;

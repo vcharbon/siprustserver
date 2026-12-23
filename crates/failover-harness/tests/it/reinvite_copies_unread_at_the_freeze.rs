@@ -65,7 +65,7 @@ enum Originator {
 }
 
 /// The primary stops whole: its socket is read by nobody.
-fn freeze(s: &mut Scene, socket: &InboundPace) {
+pub(crate) fn freeze(s: &mut Scene, socket: &InboundPace) {
     let (primary, backup) = (s.placement.primary.clone(), s.placement.backup.clone());
     s.cluster.fh.mark(&primary, None, "freeze", "the primary stops; its streams stall both ways");
     socket.hold();
@@ -76,7 +76,7 @@ fn freeze(s: &mut Scene, socket: &InboundPace) {
 }
 
 /// The primary runs again, its streams back, and the proxy reads it alive.
-fn thaw(s: &mut Scene, socket: &InboundPace) {
+pub(crate) fn thaw(s: &mut Scene, socket: &InboundPace) {
     let (primary, backup) = (s.placement.primary.clone(), s.placement.backup.clone());
     s.cluster.fh.mark(&primary, None, "thaw", "the primary runs again with the copies unread");
     s.cluster.fh.heal(&primary, &backup);
