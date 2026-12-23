@@ -170,21 +170,32 @@ pub fn seal_bounded(
         None => desc,
     };
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    let mut used = format!("{STAMP_PREFIX}{seed:016x}-{n}-{}@fuzz.invalid", run_nonce());
-    for g in call.actors.iter_mut().flat_map(|a| a.goals.iter_mut()) {
-        if let GoalStep::Invite { plan: Some(plan), .. } = &mut g.step {
-            match &plan.call_id {
-                None => plan.call_id = Some(used.clone()),
-                Some(stamped) => used = stamped.clone(),
-            }
-        }
-    }
+    let unique = format!("{STAMP_PREFIX}{seed:016x}-{n}-{}@fuzz.invalid", run_nonce());
+    let used = state_call_id(call, &unique);
     if log {
         let id = used.split('@').next().unwrap_or(&used);
         eprintln!("FUZZ-DRAW {id} seed={seed:#018x} {desc}");
     }
     let draw = Drawn { seed, call_id: used, desc, refusals: refusals(call), final_within };
     drawn().lock().unwrap_or_else(PoisonError::into_inner).insert(token.to_string(), draw);
+}
+
+/// The Call-ID of the call of `seed` on every replay: `fz-<seed>@fuzz.invalid`.
+pub(crate) fn replayed_call_id(seed: u64) -> String {
+    format!("{STAMP_PREFIX}{seed:016x}@fuzz.invalid")
+}
+
+/// State on every INVITE of `call` that states no Call-ID the one before it
+/// carries, `call_id` on the first; the last one's Call-ID, `call_id` when
+/// the call sends no INVITE.
+pub(crate) fn state_call_id(call: &mut ActorCall, call_id: &str) -> String {
+    let mut used = call_id.to_string();
+    for g in call.actors.iter_mut().flat_map(|a| a.goals.iter_mut()) {
+        if let GoalStep::Invite { plan: Some(plan), .. } = &mut g.step {
+            used.clone_from(plan.call_id.get_or_insert(used.clone()));
+        }
+    }
+    used
 }
 
 /// Whether `step` is an in-dialog request whose body the peer's UA refuses

@@ -24,6 +24,10 @@
 //! waives the waivers each party's declared deviations need, on this call
 //! alone.
 //!
+//! A call is its seed's alone ([`fuzz_one`]): on one build, under the same
+//! rates, a replay sends the same datagrams at the same instants, and so does
+//! the batch that drew the seed ([`replayed`]).
+//!
 //! The run writes `verdict.json`, `findings.jsonl`, `messages.jsonl` and
 //! `TRIAGE.md` ([`callfuzz::out`]) under `CALLFUZZ_OUT`, or a directory of
 //! its own per batch ([`output::run_dir`]), prints that directory on one
@@ -56,6 +60,7 @@ mod identity;
 mod output;
 mod overtaken;
 mod reattempt;
+mod replayed;
 mod strays;
 mod unrelayed;
 
@@ -338,10 +343,28 @@ fn panic_findings(payload: Box<dyn std::any::Any + Send>, stage: Stage) -> Vec<F
     vec![finding]
 }
 
-/// Run call `i` and judge it.
-async fn fuzz_one(config: FuzzConfig, faults: Faults, echo: u64, i: u64) -> Judged {
-    let token = format!("fz-{i}");
-    let seed = config.seed_of(&token);
+/// The paused current-thread runtime of the call of `seed`, its random source
+/// seeded by it: every unbiased `select!` draws alike on every replay, and
+/// the call's tasks die with it.
+fn runtime_of(seed: u64) -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .rng_seed(tokio::runtime::RngSeed::from_bytes(&seed.to_le_bytes()))
+        .build()
+        .expect("a paused runtime")
+}
+
+/// Run the call of `seed` on a runtime of its own ([`runtime_of`]), driven on
+/// the calling thread, and judge it.
+fn fuzz_one(config: FuzzConfig, faults: Faults, echo: u64, seed: u64) -> Judged {
+    runtime_of(seed).block_on(Box::pin(fuzzed(config, faults, echo, seed)))
+}
+
+/// Run the call of `seed` and judge it. Its token names the seed, never its
+/// place in a run.
+async fn fuzzed(config: FuzzConfig, faults: Faults, echo: u64, seed: u64) -> Judged {
+    let token = format!("fz-{seed:016x}");
     let cell = cell_of(seed);
     let label = cell.to_string();
     let name = format!("callfuzz {token}");
@@ -357,14 +380,20 @@ async fn fuzz_one(config: FuzzConfig, faults: Faults, echo: u64, i: u64) -> Judg
         net.echo_party(party, pace);
     }
     let recording = net.recording();
-    let config = FuzzConfig { echoes: echoing.is_some(), ..config };
+    let config = FuzzConfig {
+        call_seed: Some(seed),
+        replayed_call_id: true,
+        echoes: echoing.is_some(),
+        lossy: faults.any(),
+        ..config
+    };
     let reached = Reached::default();
     panic_site::install();
     let outcome =
         AssertUnwindSafe(run_call(config, &token, cell, net, &reached)).catch_unwind().await;
-    let drawn = callfuzz::take_drawn();
-    let call_id = drawn.values().next().map_or(token.clone(), |d| d.call_id.clone());
-    let draw = drawn.into_values().map(|d| d.desc).collect::<Vec<_>>().join(" ")
+    let drawn = callfuzz::drawn().lock().unwrap_or_else(PoisonError::into_inner).remove(&token);
+    let (call_id, desc) = drawn.map_or((token, String::new()), |d| (d.call_id, d.desc));
+    let draw = desc
         + &tally.note()
         + &echoing
             .map(|(p, pace)| format!(" echo({p}, {}ms)", pace.as_millis()))
@@ -401,23 +430,28 @@ const LANE_RATES: [(Dim, u64); 2] = [(Dim::Copy, 4), (Dim::Reattempt, 5)];
 const IDENTITY_MEMORY: Duration =
     Duration::from_millis(b2bua::repl::RESURRECTION_TOMBSTONE_MS.unsigned_abs());
 
-/// `CALLFUZZ_CALLS` fuzzed calls, each through a fresh B2BUA, written as one
-/// run's output.
-#[tokio::test(start_paused = true)]
-async fn fuzzed_calls_through_the_b2bua() {
-    let Some(calls) = knob("CALLFUZZ_CALLS") else { return };
-    let mut config = FuzzConfig {
-        run_seed: knob("CALLFUZZ_SEED").unwrap_or(1),
-        call_seed: knob("CALLFUZZ_CALL_SEED"),
+/// What this lane draws from `run_seed`: provisional trains, its own rates.
+fn lane_config(run_seed: u64) -> FuzzConfig {
+    let config = FuzzConfig {
+        run_seed,
         train: true,
-        all_chars: knob("CALLFUZZ_ALL_CHARS") == Some(1),
-        log_draws: knob("CALLFUZZ_LOG_DRAWS") == Some(1),
         identity_memory: IDENTITY_MEMORY,
         ..FuzzConfig::default()
     };
-    for (dim, pct) in LANE_RATES {
-        config.rates.set(dim, pct);
-    }
+    LANE_RATES.into_iter().fold(config, |c, (dim, pct)| c.with(dim, pct))
+}
+
+/// `CALLFUZZ_CALLS` fuzzed calls, each through a fresh B2BUA, written as one
+/// run's output.
+#[test]
+fn fuzzed_calls_through_the_b2bua() {
+    let Some(calls) = knob("CALLFUZZ_CALLS") else { return };
+    let mut config = FuzzConfig {
+        call_seed: knob("CALLFUZZ_CALL_SEED"),
+        all_chars: knob("CALLFUZZ_ALL_CHARS") == Some(1),
+        log_draws: knob("CALLFUZZ_LOG_DRAWS") == Some(1),
+        ..lane_config(knob("CALLFUZZ_SEED").unwrap_or(1))
+    };
     for row in &callfuzz::dims::TABLE {
         if let Some(pct) = knob(&row.dim.knob("CALLFUZZ_", "")) {
             config.rates.set(row.dim, pct);
@@ -429,8 +463,6 @@ async fn fuzzed_calls_through_the_b2bua() {
     let faults =
         Faults { drop: fault("CALLFUZZ_DROP", 2, clean), late: fault("CALLFUZZ_LATE", 2, clean) };
     let echo = fault("CALLFUZZ_ECHO", 5, clean);
-    let lossy = faults.drop > 0 || faults.late > 0;
-    let config = FuzzConfig { lossy, ..config };
     let rates = BTreeMap::from([
         ("drop".to_string(), faults.drop),
         ("late".to_string(), faults.late),
@@ -456,7 +488,7 @@ async fn fuzzed_calls_through_the_b2bua() {
     }
     let wall = std::time::Instant::now();
     for i in from..from + calls {
-        let judged = fuzz_one(config, faults, echo, i).await;
+        let judged = fuzz_one(config, faults, echo, config.seed_of(&format!("fz-{i}")));
         for (section, check) in judged.stage.judged() {
             out.judged(*section, check, 1);
         }

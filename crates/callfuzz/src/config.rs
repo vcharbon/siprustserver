@@ -11,6 +11,10 @@ pub struct FuzzConfig {
     pub run_seed: u64,
     /// Replay one call: every call draws this seed instead of its own.
     pub call_seed: Option<u64>,
+    /// A wrapped call's Call-ID is its seed's alone, the same on every replay:
+    /// for a caller that gives each call a system under test of its own, since
+    /// two calls of one seed share it.
+    pub replayed_call_id: bool,
     /// The rate of each dimension of the draw ([`crate::dims`]).
     pub rates: Rates,
     /// Percent of odd INFOs requiring an extension no party implements: of
@@ -125,8 +129,8 @@ impl Targets {
 }
 
 impl Default for FuzzConfig {
-    /// Run seed 1, each dimension at its table default ([`crate::dims::TABLE`]),
-    /// a 6000-byte header budget, legal messages only, no trains unless asked
+    /// Run seed 1, a Call-ID unique to each call, each dimension at its table
+    /// default ([`crate::dims::TABLE`]), a 6000-byte header budget, legal messages only, no trains unless asked
     /// (30 at most), every target, `P-Asserted-Identity` as the name-addr
     /// header, no free-text header, no all-chars values, hand-framed multipart
     /// bodies, odd header blocks, every party free to send an odd INFO, strays
@@ -137,6 +141,7 @@ impl Default for FuzzConfig {
         FuzzConfig {
             run_seed: 1,
             call_seed: None,
+            replayed_call_id: false,
             rates: Rates::DEFAULT,
             unknown_require_pct: 25,
             unprocessable_pct: 20,

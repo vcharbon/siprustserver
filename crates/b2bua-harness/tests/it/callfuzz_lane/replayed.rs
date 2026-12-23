@@ -1,0 +1,56 @@
+//! A call seed names one wire: its replays send the same datagrams at the
+//! same instants, whatever calls the process ran before.
+
+use std::future::ready;
+
+use callfuzz::out::{Datagram, Fault};
+
+use super::faults::Faults;
+use super::{fuzz_one, lane_config, runtime_of};
+
+/// A call whose callee rings reliably on two forks.
+const FORKED: u64 = 0x703d_81c9_3c06_df23;
+
+/// A network that loses one datagram of [`FORKED`] and holds one back.
+const LOSSY: Faults = Faults { drop: 10, late: 10 };
+
+/// The datagrams of the call [`FORKED`] on [`LOSSY`] in a run of `run_seed`,
+/// every net passed.
+fn wire(run_seed: u64) -> Vec<Datagram> {
+    let judged = fuzz_one(lane_config(run_seed), LOSSY, 0, FORKED);
+    assert!(judged.findings.is_empty(), "{:?}", judged.findings);
+    judged.call.datagrams
+}
+
+/// Run again under another run seed, as a replay is, the call finds the
+/// process as its first run left it, as a batch's calls do.
+#[test]
+fn a_call_seed_replays_to_the_same_datagrams_at_the_same_instants() {
+    let first = wire(44);
+    let met = |fault| first.iter().any(|d| d.fault == Some(fault));
+    assert!(met(Fault::Dropped) && met(Fault::Late), "both faults: {first:?}");
+    assert_eq!(first, wire(1));
+}
+
+/// Which of two ready branches each of 64 unbiased `select!`s takes on the
+/// runtime of `seed`.
+fn picks(seed: u64) -> Vec<bool> {
+    runtime_of(seed).block_on(async {
+        let mut picks = Vec::new();
+        for _ in 0..64 {
+            picks.push(tokio::select! {
+                pick = ready(false) => pick,
+                pick = ready(true) => pick,
+            });
+        }
+        picks
+    })
+}
+
+/// Two events due in one instant race alike on every replay of a seed, and
+/// another seed orders them otherwise.
+#[test]
+fn the_seed_orders_the_events_of_one_instant() {
+    assert_eq!(picks(1), picks(1));
+    assert_ne!(picks(1), picks(2));
+}

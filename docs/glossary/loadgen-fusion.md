@@ -119,7 +119,7 @@ perturbation (hostile headers, drawn identity fields and header name
 spellings, every character of a grammar slot when `all_chars` is on) drawn
 from the call's seed (`callfuzz::call_seed`: the run seed
 hashed with the call's token, or the one seed replayed, stamped into the
-Call-ID as `fz-<16 hex>-…` so a call-outcome record names its draw). A call
+Call-ID as `fz-<16 hex>…` so a call-outcome record names its draw). A call
 that drew a CANCEL accepts the CANCEL races the policy states; any other
 keeps the load body's own endings.
 _Avoid_: mutant (a fuzzed call stays legal unless illegal bodies are asked

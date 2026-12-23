@@ -16,6 +16,7 @@ use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::StepError;
 
 use crate::dims::Dim;
+use crate::stamp::{replayed_call_id, state_call_id};
 use crate::{draw_trains, hold_callees, offer_100rel, perturb, seal};
 use crate::{FuzzConfig, Rng};
 
@@ -81,6 +82,9 @@ impl ActorScenario for FuzzWrap {
             if caller_cancels(&call) {
                 call.expect = Expect::of(endings);
             }
+        }
+        if self.config.replayed_call_id {
+            state_call_id(&mut call, &replayed_call_id(seed));
         }
         let desc = format!("Wrap | {}", notes.join(" "));
         seal(&mut call, seed, &env.token, desc, self.config.log_draws);
