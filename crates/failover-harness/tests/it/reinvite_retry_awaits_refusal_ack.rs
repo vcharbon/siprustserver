@@ -10,8 +10,10 @@
 //!   it never arrives      the retry leaves at Timer H (§17.2.1)
 //!   it arrives before     the retry leaves at the end of its own wait
 //!   the retry is due
-//!   the node that took    the survivor, which never read it, sends the
-//!   it is lost            retry at Timer H
+//!   the node that took    the survivor has it from the record: the retry
+//!   it is lost            leaves at the end of its own wait
+//!   the node is lost      the survivor sends the refusal again, and the
+//!   before it arrives     retry leaves in the turn of the ACK that draws
 //! ```
 
 use std::net::SocketAddr;
@@ -135,12 +137,6 @@ impl Waiting {
         gen.expect("the primary holds the call")
     }
 
-    /// The turns of the call the survivor saved as its copy's owner so far.
-    fn saved_by_the_survivor(&self) -> i64 {
-        let gen = self.survivor().call_bgen(PartitionRole::Backup, &self.primary, &self.call_ref);
-        gen.expect("the survivor holds the call")
-    }
-
     /// When each datagram `from` sent since `since` ms left whose start line
     /// begins `start`.
     fn sent_ms(&self, from: SocketAddr, start: &str, since: u64) -> Vec<u64> {
@@ -167,6 +163,22 @@ impl Waiting {
         assert_eq!(retry.request().cseq().seq(), refused.cseq().seq() + 1, "one CSeq up");
         assert_eq!(retry.request().body(), refused.body(), "it offers what the resync offered");
         (retry, self.retries_ms()[0])
+    }
+
+    /// The primary is lost, and the survivor takes the call over on alice's
+    /// OPTIONS.
+    async fn taken_over(&mut self) {
+        self.fh.mark(&self.primary.clone(), None, "crash", "primary down");
+        if self.primary == "b1" {
+            self.b1.crash();
+        } else {
+            self.b2.crash();
+        }
+        self.proxy.set_health(&self.primary, WorkerHealth::Dead);
+        self.fh.advance(Duration::from_millis(100)).await;
+        let mut options = self.dialog.request(InDialogMethod::Options, None).await;
+        self.bob.receive("OPTIONS").await.respond(200, "OK").await;
+        options.expect(200).await;
     }
 
     /// Alice answers the retry, hangs up, and the call is released on both
@@ -264,34 +276,35 @@ async fn an_ack_before_the_retry_is_due_releases_nothing() {
     t.ends(retry, false).await;
 }
 
-/// The primary took her ACK before the retry was due, a turn it saves
-/// nowhere, and is lost. The survivor takes the call over on her
-/// OPTIONS, still awaiting that ACK: the retry leaves at Timer H, and no turn is saved in the
-/// wait.
+/// The primary took her ACK before the retry was due and is lost: the
+/// survivor awaits no ACK, and the retry leaves at the end of its own wait.
 #[tokio::test(start_paused = true)]
-async fn a_survivor_that_never_read_the_ack_sends_the_retry_at_timer_h() {
+async fn an_ack_the_lost_node_took_holds_no_retry_at_the_survivor() {
     let mut t = Waiting::refused("reinvite-retry-ack-at-the-lost-node", 1, Duration::ZERO).await;
     t.fh.advance(Duration::from_millis(100)).await;
-    t.fh.mark(&t.primary.clone(), None, "crash", "primary down after her ACK");
-    if t.primary == "b1" {
-        t.b1.crash();
-    } else {
-        t.b2.crash();
-    }
-    t.proxy.set_health(&t.primary, WorkerHealth::Dead);
-    t.fh.advance(Duration::from_millis(100)).await;
-    let mut options = t.dialog.request(InDialogMethod::Options, None).await;
-    t.bob.receive("OPTIONS").await.respond(200, "OK").await;
-    options.expect(200).await;
-
+    t.taken_over().await;
     t.fh.advance(Duration::from_secs(2)).await;
-    let waiting = t.saved_by_the_survivor();
-    t.fh.advance(Duration::from_secs(28)).await;
-    assert!(t.retries_ms().is_empty(), "no retry leaves before Timer H");
-    assert_eq!(t.saved_by_the_survivor() - waiting, 0, "turns saved while the wait lasts");
-    t.fh.advance(Duration::from_secs(3)).await;
     let (retry, left) = t.retry().await;
-    let timer_h = t.refused_at_ms() + TIMER_H_MS;
-    assert!(left.abs_diff(timer_h) <= HOPS_MS, "the retry leaves at Timer H: {left}, {timer_h} ms");
+    let due = t.refused_at_ms() + 1_000;
+    assert!(left.abs_diff(due) <= HOPS_MS, "the retry leaves as its wait ends: {left}, {due} ms");
+    t.ends(retry, true).await;
+}
+
+/// The primary is lost with the retry due and her ACK not arrived: the
+/// survivor sends the refusal again, and the retry leaves in the turn of the
+/// ACK it draws.
+#[tokio::test(start_paused = true)]
+async fn the_ack_the_survivor_draws_releases_the_retry() {
+    let late = Duration::from_secs(40);
+    let mut t = Waiting::refused("reinvite-retry-ack-drawn-by-the-survivor", 1, late).await;
+    t.fh.advance(Duration::from_millis(1_100)).await;
+    assert!(t.retries_ms().is_empty(), "no retry leaves while her ACK is awaited");
+    t.taken_over().await;
+    t.fh.advance(Duration::from_secs(1)).await;
+    let refusals = t.sent_ms(t.proxy.addr(), "SIP/2.0 491 ", 0);
+    assert!(refusals.len() > 1, "the survivor sends the refusal again: {refusals:?}");
+    let (retry, left) = t.retry().await;
+    let acked = *t.sent_ms(t.proxy.addr(), "ACK ", refusals[1]).last().expect("her ACK arrives");
+    assert!((acked..=acked + HOPS_MS).contains(&left), "in the ACK's turn: {left}, {acked} ms");
     t.ends(retry, true).await;
 }
