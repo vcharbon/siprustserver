@@ -1,6 +1,7 @@
 //! The families of the per-call caps (ADR-0057 §7, §9): each trip by cap and
 //! kind, each crossing of half a cap, the largest reading of each cap a
-//! landed turn left, and the size of each record the record-size cap held.
+//! landed turn left, the size of each record the record-size cap held, and
+//! what each window of a call took against its two limits.
 
 use metric_catalogue::{Dim, Family, Labels};
 
@@ -42,6 +43,14 @@ const NEAR_CAPS: [&str; 8] = [
 pub const RECORD_BYTES_BUCKETS: [f64; 8] =
     [4_096.0, 16_384.0, 65_536.0, 262_144.0, 1_048_576.0, 4_194_304.0, 16_777_216.0, 67_108_864.0];
 
+/// The upper bounds of the buckets of `b2bua_call_window_messages` and
+/// `b2bua_call_window_events`, ascending: 10 apart up to the default messages
+/// limit, then wider up to the default events limit.
+pub const WINDOW_BUCKETS: [f64; 25] = [
+    10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0, 120.0, 130.0, 140.0, 150.0,
+    160.0, 170.0, 180.0, 190.0, 200.0, 300.0, 400.0, 500.0, 750.0, 1_000.0,
+];
+
 /// The `cap` of a call a Call-ID's message budget ended (ADR-0063 §6): a
 /// node-wide bound, not one of the per-call caps.
 pub const MESSAGE_BUDGET_CAP: &str = "messages_per_call_id";
@@ -80,6 +89,18 @@ pub const CALL_RECORD_BYTES: Family = Family::histogram(
     "b2bua_call_record_bytes",
     Labels::None,
     "the call record's encoded body, in bytes, at each write of a live call the record-size cap holds (B2BUA_CAP_RECORD_BYTES, ADR-0057): how large live calls grow against the cap. A tripped turn's record is not observed",
+);
+
+pub const CALL_WINDOW_MESSAGES: Family = Family::histogram(
+    "b2bua_call_window_messages",
+    Labels::None,
+    "the SIP messages one call took in one window, the time between two of its keepalives, against B2BUA_MAX_MESSAGES_PER_CALL: every request, ACK and CANCEL included, and every response that reached the call, not what the worker sent. One observation is one window, not one call: one at each keepalive of the call, one at its end",
+);
+
+pub const CALL_WINDOW_EVENTS: Family = Family::histogram(
+    "b2bua_call_window_events",
+    Labels::None,
+    "the events one call handled in one window, the time between two of its keepalives, against B2BUA_MAX_EVENTS_PER_CALL: its SIP messages, its timers' fires, its timeouts and the answers to the worker's own requests for it. Far above b2bua_call_window_messages, the worker's own work drives the call. One observation is one window, not one call: one at each keepalive of the call, one at its end",
 );
 
 #[cfg(test)]

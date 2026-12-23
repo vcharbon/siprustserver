@@ -50,8 +50,9 @@
 //! cell an echo peer at a drawn pace ([`Harness::echo_party`]), with or
 //! without the lossy network. The B2BUA drawing an echo peer's copies of one
 //! message past [`ECHO_CAP`](scenario_harness::echo::ECHO_CAP) fails the call.
-//! That alone judges a loop there: the per-interval message cap, which the
-//! peer's repeats count toward, is out of their reach ([`scene_on`]).
+//! That alone judges a loop there: the limits on one interval's messages and
+//! events, which the peer's repeats count toward, are out of their reach
+//! ([`scene_on`]).
 //! `CALLFUZZ_CLEAN=1` sets all three to 0 and refuses a rate stated beside it;
 //! a seed a clean run failed replays with it.
 
@@ -160,14 +161,15 @@ struct Reached {
     parties: RefCell<Vec<(SocketAddr, String)>>,
 }
 
-/// The lane's scene on `net`. With an echo party (`echoes`) the B2BUA's
-/// per-interval message cap is its lifetime cap, and
+/// The lane's scene on `net`. With an echo party (`echoes`) both limits on what
+/// the B2BUA's call takes in one interval are its lifetime cap, and
 /// [`ECHO_CAP`](scenario_harness::echo::ECHO_CAP), the bound on the echoes of
 /// one message, judges a loop; without one it is the default.
 async fn scene_on(net: Harness, echoes: bool) -> (B2buaScene, Agent) {
     super::call_shape_cells::refer_scene_tuned(net, move |config| {
         if echoes {
             config.max_messages_per_call = config.max_messages_per_call_lifetime;
+            config.max_events_per_call = config.max_messages_per_call_lifetime;
         }
     })
     .await

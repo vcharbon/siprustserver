@@ -1,54 +1,24 @@
 //! The size of each call record the record-size cap held (ADR-0057 §9), the
 //! histogram `b2bua_call_record_bytes`.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use metric_catalogue::HistogramValue;
-
 use super::catalogue::caps::{CALL_RECORD_BYTES, RECORD_BYTES_BUCKETS};
-use super::{cells, B2buaMetrics};
+use super::whole_histogram::WholeHistogram;
+use super::B2buaMetrics;
 
-/// The cumulative counts by `le` in bytes, the sum and the observation count.
-#[derive(Debug)]
-pub(super) struct RecordSizes {
-    buckets: [AtomicU64; RECORD_BYTES_BUCKETS.len()],
-    sum: AtomicU64,
-    count: AtomicU64,
-}
-
-impl Default for RecordSizes {
-    fn default() -> Self {
-        Self {
-            buckets: std::array::from_fn(|_| AtomicU64::new(0)),
-            sum: AtomicU64::new(0),
-            count: AtomicU64::new(0),
-        }
-    }
-}
+#[derive(Debug, Default)]
+pub(super) struct RecordSizes(WholeHistogram<{ RECORD_BYTES_BUCKETS.len() }>);
 
 impl RecordSizes {
     /// Write the histogram.
     pub(super) fn render(&self, s: &mut String) {
-        CALL_RECORD_BYTES.render_histogram(s, |_| HistogramValue {
-            buckets: RECORD_BYTES_BUCKETS
-                .iter()
-                .zip(&self.buckets)
-                .map(|(le, n)| (*le, cells::get(n)))
-                .collect(),
-            sum: self.sum.load(Ordering::Relaxed) as f64,
-            count: self.count.load(Ordering::Relaxed),
-        });
+        self.0.render(&CALL_RECORD_BYTES, &RECORD_BYTES_BUCKETS, s);
     }
 }
 
 impl B2buaMetrics {
     /// A held write's record encoded to a body of `bytes`.
     pub fn observe_call_record_bytes(&self, bytes: u64) {
-        let sizes = &self.inner.record_sizes;
-        let at_or_above = RECORD_BYTES_BUCKETS.iter().zip(&sizes.buckets);
-        at_or_above.filter(|(le, _)| bytes as f64 <= **le).for_each(|(_, n)| cells::add(n, 1));
-        cells::add(&sizes.sum, bytes);
-        cells::add(&sizes.count, 1);
+        self.inner.record_sizes.0.observe(&RECORD_BYTES_BUCKETS, bytes);
     }
 }
 

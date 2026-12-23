@@ -72,13 +72,14 @@ plain_counters! {
         "b2bua_dispatch_capped_request_answered_total",
         "non-INVITE requests refused on a call past its lifetime cap and answered where refused: BYE 200, any other 481",
     ) => capped_request_answered, bump_capped_request_answered, capped_request_answered_total;
-    // MAX_MESSAGES_PER_CALL cap-defense: calls torn down for crossing the
-    // per-call message cap (a runaway re-INVITE/OPTIONS storm or glare loop),
-    // so no call processes unbounded in-dialog events.
     MESSAGE_CAP_TERMINATED = (
         "b2bua_message_cap_terminated_total",
-        "calls terminated for exceeding max_messages_per_call (cap-defense; a climbing rate names a runaway-traffic call class)",
+        "calls ended for taking more SIP messages than B2BUA_MAX_MESSAGES_PER_CALL between two keepalives: a party that never stops sending, or two that answer each other for ever",
     ) => message_cap_terminated, bump_message_cap_terminated, message_cap_terminated_total;
+    EVENT_CAP_TERMINATED = (
+        "b2bua_event_cap_terminated_total",
+        "calls ended for handling more events than B2BUA_MAX_EVENTS_PER_CALL between two keepalives, messages, timer fires and answers together, their messages under their own limit: a loop of the node's own, a defect of the B2BUA or of a service",
+    ) => event_cap_terminated, bump_event_cap_terminated, event_cap_terminated_total;
     DISPATCH_QUEUE_DROPS = (
         "b2bua_dispatch_queue_drops_total",
         "events dropped: per-call queue full (a non-INVITE request's transaction is forgotten so its retransmission is admitted again; an in-dialog INVITE is answered with a Retry-After); a new INVITE is counted on b2bua_new_calls_total instead",

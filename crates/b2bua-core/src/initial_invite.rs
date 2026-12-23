@@ -153,6 +153,7 @@ pub fn build_initial_call_on(
         active_rules: None,
         ext: None,
         message_count: Some(1),
+        event_count: Some(1),
         terminating_refresh_legs: None,
         relay_first_18x: None,
         promote_pem: None,

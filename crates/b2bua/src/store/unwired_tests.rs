@@ -77,6 +77,7 @@ fn a_write_stamps_the_vector_only_when_it_changes_a_compared_field() {
 
     let mut exempt = state.peek(&call_ref).expect("resident");
     exempt.message_count = Some(7);
+    exempt.event_count = Some(9);
     exempt.timer_generation += 3;
     state.update(exempt);
     let (vector, stamp) = versions();

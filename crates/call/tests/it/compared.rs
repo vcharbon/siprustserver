@@ -90,6 +90,7 @@ fn a_keepalive_round_changes_no_compared_field() {
     after.message_seq = 7;
     after.message_turn += 1;
     after.message_count = Some(3);
+    after.event_count = Some(5);
     after.cdr_events.push(bye_event("a"));
     after.trace_id = Some("trace".into());
     assert!(same_state(&before, &after));
@@ -216,6 +217,24 @@ fn a_2xx_copy_count_is_exempt_and_merges_to_the_higher() {
         2,
         "another INVITE's count is not this one's"
     );
+}
+
+/// What a call took in its window is exempt, and a merge keeps the higher of
+/// the two copies' own: the copy of a node that served it last goes on from
+/// what each counted.
+#[test]
+fn a_merge_keeps_the_higher_count_of_the_window() {
+    let counted = |messages, events| {
+        let mut c = call();
+        (c.message_count, c.event_count) = (messages, events);
+        c
+    };
+    let (behind, ahead) = (counted(Some(4), Some(90)), counted(Some(6), Some(30)));
+    assert!(same_state(&behind, &ahead));
+    let merged = merge_exempt(behind.clone(), &ahead);
+    assert_eq!((merged.message_count, merged.event_count), (Some(6), Some(90)));
+    let merged = merge_exempt(counted(None, None), &behind);
+    assert_eq!((merged.message_count, merged.event_count), (Some(4), Some(90)));
 }
 
 /// The last re-ACKed copy of a taken 2xx is exempt, and a merge keeps the

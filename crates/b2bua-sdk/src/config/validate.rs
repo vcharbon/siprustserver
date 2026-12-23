@@ -146,6 +146,14 @@ impl B2buaConfig {
                     .to_string(),
             );
         }
+        if self.max_events_per_call == 0 || self.max_events_per_call < self.max_messages_per_call {
+            out.push(format!(
+                "B2BUA_MAX_EVENTS_PER_CALL={} is 0 or < B2BUA_MAX_MESSAGES_PER_CALL ({}): every \
+                 message is an event, so the messages limit would never be reached, and the \
+                 bound has no off",
+                self.max_events_per_call, self.max_messages_per_call
+            ));
+        }
         if self.max_messages_per_call_lifetime == 0 {
             out.push(
                 "B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME=0: the per-call work bound has no off; \

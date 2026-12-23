@@ -102,9 +102,13 @@ pub struct RunnerEnv {
     /// `B2BUA_NEW_CALL_QUEUE_HEADROOM_PCT` — share of the call cap kept back
     /// from normal new INVITEs, percent (default 5).
     pub new_call_queue_headroom_percent: u8,
-    /// `B2BUA_MAX_MESSAGES_PER_CALL` — loop/runaway cap-defense (default 200:
-    /// headroom for a multi-hour keepalive-held call).
+    /// `B2BUA_MAX_MESSAGES_PER_CALL` — the SIP messages a call may take
+    /// between two keepalives (default 200).
     pub max_messages_per_call: u64,
+    /// `B2BUA_MAX_EVENTS_PER_CALL` — the events a call may handle between two
+    /// keepalives, its messages among them (default 1000; 0 and less than
+    /// `B2BUA_MAX_MESSAGES_PER_CALL` are refused).
+    pub max_events_per_call: u64,
     /// `B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME` — the per-call work bound over
     /// the call's life (default 100_000; 0 is refused).
     pub max_messages_per_call_lifetime: u64,
@@ -418,6 +422,7 @@ impl RunnerEnv {
                 "5",
             )?,
             max_messages_per_call: knob(lookup, "B2BUA_MAX_MESSAGES_PER_CALL", "200")?,
+            max_events_per_call: knob(lookup, "B2BUA_MAX_EVENTS_PER_CALL", "1000")?,
             max_messages_per_call_lifetime: knob(
                 lookup,
                 "B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME",

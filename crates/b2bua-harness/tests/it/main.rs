@@ -34,6 +34,7 @@ mod bye_reinvite_2xx_ack_cross;
 mod call_id_message_budget;
 mod call_keyed_holds;
 mod call_shape_cells;
+mod call_window_limits;
 mod caller_facing_early_dialogs;
 mod callfuzz_lane;
 mod cancel_200_crossing;

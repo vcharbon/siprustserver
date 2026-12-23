@@ -79,12 +79,18 @@ pub struct B2buaConfig {
     /// open one up to the full cap. See
     /// [`new_call_queue_headroom`](Self::new_call_queue_headroom).
     pub new_call_queue_headroom_percent: u8,
-    /// Auto-terminate a call whose in-dialog event count exceeds this WITHIN
-    /// one keepalive interval (loop guard). The keepalive tick resets the
-    /// counter, so the budget is a rate: a runaway dialog lands >cap events
-    /// inside one window and is torn down, while a healthy call outlasting any
-    /// number of intervals never consumes the defense.
+    /// The SIP messages a call may take in one window, the time between two
+    /// keepalive fires: past them it ends. Every request, ACK and CANCEL
+    /// included, and every response that reaches the call counts; a message
+    /// the node sends, or one the transaction layer absorbs, does not. A rate:
+    /// a call of any length stays under it, a peer that never stops does not.
     pub max_messages_per_call: u64,
+    /// The events a call may handle in one window, whatever they are: its
+    /// messages, its timers' fires, its timeouts and the answers to the work
+    /// the node did for it. What ends a loop of the node's own. Never under
+    /// [`max_messages_per_call`](Self::max_messages_per_call), whose limit it
+    /// would hide.
+    pub max_events_per_call: u64,
     /// The work bound on a call over its whole life, in every state: past
     /// this many events offered for it — counted at dispatch, before any
     /// queue bound, so a stuck handler or a full queue hides none — the call

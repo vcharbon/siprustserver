@@ -20,6 +20,7 @@ mod turn_entry;
 
 use std::sync::Arc;
 
+use b2bua_core::rule_chain::message_cap::Window;
 use b2bua_sdk::event::CallEvent;
 use call::{Call, CallModelState};
 use sip_message::{Method, SipMessage, SipRequest};
@@ -423,6 +424,7 @@ async fn write_and_send(
     }
     if commit.removes() {
         ctx.late_pracks.remember(&call, now_ms);
+        ctx.metrics.observe_call_window(Window::of(&call));
     }
     let incarnation = call.incarnation().to_string();
     let (reentries, callouts): (Vec<_>, Vec<_>) = effects

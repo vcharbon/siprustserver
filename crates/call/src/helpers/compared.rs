@@ -58,6 +58,7 @@ pub fn same_state(a: &Call, b: &Call) -> bool {
         active_rules,
         ext,
         message_count: _,
+        event_count: _,
         terminating_refresh_legs,
         relay_first_18x,
         promote_pem,
@@ -373,10 +374,8 @@ pub fn merge_exempt(container: Call, other: &Call) -> Call {
     merged.limiter.merge_change(&other.limiter);
     merged.message_seq = merged.message_seq.max(other.message_seq);
     merged.message_turn = merged.message_turn.max(other.message_turn);
-    merged.message_count = match (merged.message_count, other.message_count) {
-        (Some(m), Some(o)) => Some(m.max(o)),
-        (m, o) => m.or(o),
-    };
+    merged.message_count = merged.message_count.max(other.message_count);
+    merged.event_count = merged.event_count.max(other.event_count);
     merged.cdr_events =
         union_one_for_one(&merged.cdr_events, &other.cdr_events, same_event, |e| e.timestamp);
     let theirs = |leg_id: &str| super::leg::find_leg(other, leg_id).map(|l| &l.messages);

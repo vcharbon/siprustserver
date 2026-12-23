@@ -159,6 +159,7 @@ fn arb_termination_cause() -> impl Strategy<Value = TerminationCause> {
         timeout.prop_map(TerminationCause::Timeout),
         Just(TerminationCause::Admission),
         Just(TerminationCause::MessageCap),
+        Just(TerminationCause::EventCap),
         Just(TerminationCause::Supervisor),
         Just(TerminationCause::OperatorRelease),
     ]

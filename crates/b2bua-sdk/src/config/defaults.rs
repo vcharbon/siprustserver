@@ -17,11 +17,8 @@ impl Default for B2buaConfig {
             per_call_queue_cap: 200_000,
             new_call_permit_share_percent: 50,
             new_call_queue_headroom_percent: 5,
-            // Loop/runaway guard, per keepalive interval (the tick resets the
-            // counter — see the field doc): 200, so a legitimate per-interval
-            // burst stays well under it while a flood/glare loop is still capped
-            // inside one window. Override with `B2BUA_MAX_MESSAGES_PER_CALL`.
             max_messages_per_call: 200,
+            max_events_per_call: 1_000,
             max_messages_per_call_lifetime: 100_000,
             max_messages_per_call_id: 10_000_000,
             refer_subscription_expiry_sec: 60,

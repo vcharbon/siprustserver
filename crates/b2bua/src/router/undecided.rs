@@ -32,6 +32,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use b2bua_core::rule_chain::message_cap::count_own;
 use call::{Call, CallModelState};
 use sip_message::SipRequest;
 use tokio::time::Instant;
@@ -288,8 +289,12 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
         };
     // A decision another node may have asked.
     result.effects.reasked = !refused;
+    let passed = count_own(&ctx.config, &mut result.call);
     let turn_label = &"the re-ask of an undecided call's decision";
     commit_turn(ctx, call_ref, result, now_ms, turn_label, None, Some(&mut turn)).await;
+    if let Some(cap) = passed {
+        super::runaway::end(ctx, call_ref, cap, now_ms, &mut turn).await;
+    }
 }
 
 /// Report at the turn-point seam the re-ask turn of `call_ref` that asked

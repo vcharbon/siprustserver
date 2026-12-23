@@ -26,6 +26,7 @@ use crate::lifecycle::RouteAnswer;
 /// Hidden by design (the framework-internal fields — do not add accessors for
 /// these): `worker_index`,
 /// `sampled`/`trace_id`/`root_span_id` (observability), `message_count`,
+/// `event_count`,
 /// `terminating_refresh_legs`, `a_leg_pending_vias`/`a_leg_pending_cseq`
 /// (relay frame state), `limiter` (but its held and target sets), `timers`, `active_rules`,
 /// `policy_update_headers`/`policy_update_body`, `billing_context`,

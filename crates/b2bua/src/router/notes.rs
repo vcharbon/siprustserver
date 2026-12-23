@@ -3,6 +3,8 @@
 //! trace, its counts the metrics, and its defects the model oracle
 //! (ADR-0052 §8), in the order the turn met them.
 
+use b2bua_core::rule_chain::message_cap::WindowCap;
+
 use super::RouterCtx;
 use crate::turn_scope::TurnScope;
 
@@ -18,8 +20,14 @@ pub(super) fn drain(ctx: &RouterCtx, call_ref: &str, turn: &mut TurnScope) {
     for kind in notes.copies_past_schedule() {
         ctx.metrics.record_copy_past_schedule(kind);
     }
-    for _ in 0..notes.message_caps() {
-        ctx.metrics.bump_message_cap_terminated();
+    for cap in notes.runaways() {
+        match cap {
+            WindowCap::Messages => ctx.metrics.bump_message_cap_terminated(),
+            WindowCap::Events => ctx.metrics.bump_event_cap_terminated(),
+        }
+    }
+    if let Some(window) = notes.closed_window() {
+        ctx.metrics.observe_call_window(window);
     }
     for cap in notes.caps_near() {
         ctx.metrics.record_cap_near(*cap);

@@ -14,7 +14,7 @@
 //!
 //! Each scenario pins a cap small enough that the rungs alone would cross it
 //! and large enough that the call's own signalling never does. The count opens
-//! at 1 on the INVITE and every in-dialog turn adds one. What the version
+//! at 1 on the INVITE and every message of a peer's adds one. What the version
 //! vector and the replication stream do on such a turn is not observable on a
 //! single node (a `bak`-less call never flushes); the failover-harness twin
 //! `retransmission_turn_is_quiet.rs` pins that half.

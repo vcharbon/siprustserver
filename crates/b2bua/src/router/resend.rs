@@ -10,11 +10,13 @@
 
 use std::sync::Arc;
 
+use b2bua_core::rule_chain::message_cap::count_own;
 use call::{Call, OffTurnRequest};
 
 use super::commit::commit_turn;
 use super::RouterCtx;
 use crate::off_turn::resend;
+use crate::turn_scope::TurnScope;
 use b2bua_sdk::event::CallEvent;
 
 /// The topic of the re-send notice, an internal event the router raises
@@ -65,7 +67,8 @@ pub(super) async fn resend_turn(
     only: Option<Vec<OffTurnRequest>>,
 ) {
     let _guard = ctx.state.lock(call_ref).await;
-    let Some(call) = ctx.state.peek(call_ref) else { return };
+    let Some(mut call) = ctx.state.peek(call_ref) else { return };
+    let passed = count_own(&ctx.config, &mut call);
     let Some(result) = resend::fold(call, only.as_deref()) else { return };
     tracing::info!(
         node = observe::node(),
@@ -76,6 +79,10 @@ pub(super) async fn resend_turn(
     let now_ms = ctx.clock.now_ms();
     let turn = &"the re-send of the requests the call awaits";
     commit_turn(ctx, call_ref, result, now_ms, turn, None, None).await;
+    if let Some(cap) = passed {
+        let mut turn = TurnScope::of(ctx.id_gen.turn()).with_faults(ctx.wire_faults.snapshot());
+        super::runaway::end(ctx, call_ref, cap, now_ms, &mut turn).await;
+    }
 }
 
 #[cfg(test)]

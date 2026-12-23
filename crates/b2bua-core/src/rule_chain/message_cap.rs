@@ -1,82 +1,197 @@
-//! The message cap's teardown of a runaway call: a turn that pushes the call's
-//! per-interval message count past `max_messages_per_call` ends the call
-//! through the standard executor, after the turn's own event was serviced. A
-//! request the shell refused before the rules counts as any event does
-//! ([`count_refused`]), and the call it takes past the cap ends on a turn of
-//! its own ([`runaway_turn`]), behind that request's answer.
+//! The two limits on what a call takes in its window, the time between two
+//! keepalive fires, and the teardown of the call that passes one.
+//! `max_messages_per_call` bounds the SIP messages, what a trace of the call
+//! shows it received; `max_events_per_call` bounds every event, a message, a
+//! timer fire and an answer to the stack's own work alike, so a loop of the
+//! stack's own ends too. The event that passes a limit is served, then the
+//! call ends through the standard executor. An event the shell serves outside
+//! the rules counts as any other ([`count`], [`count_own`]), and the call it
+//! takes past a limit ends on a turn of its own ([`runaway_turn`]), behind it.
 
 use b2bua_sdk::event::CallEvent;
 use b2bua_sdk::failure_image::no_failure_image;
 use b2bua_sdk::model::RuleAction;
-use call::{Call, CallModelState, Direction, LegState, TerminationCause};
+use call::{Call, CallModelState, Direction, LegState, TerminationCause, TimerType};
 
-use super::{settle_turn, Framework};
+use super::{enforced, fired, settle_turn, Framework};
 use crate::caps::{Checked, Gauge, Tripped};
 use crate::config::B2buaConfig;
 use crate::effects::HandlerResult;
 use crate::owners::Owners;
 use crate::rules::lifecycle_delivery::TurnStart;
 use crate::rules::{ActionExecutor, RuleCall, RuleContext};
+use crate::turn_notes::TurnNotes;
 use crate::turn_scope::TurnScope;
 
-/// Whether `call`, still live, counts more messages in its liveness interval
-/// than `config` allows a call.
-pub(super) fn past_cap(config: &B2buaConfig, call: &Call) -> bool {
-    let counted = call.message_count.unwrap_or(0);
-    i64::try_from(config.max_messages_per_call).is_ok_and(|cap| counted > cap)
-        && !matches!(call.state, CallModelState::Terminating | CallModelState::Terminated)
+/// A limit on what a call takes in its window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowCap {
+    Messages,
+    Events,
 }
 
-/// Count on `call` a request the shell refused before the rules, one message
-/// as every in-dialog event is; whether it takes the call past its cap.
-pub fn count_refused(config: &B2buaConfig, call: &mut Call) -> bool {
-    call.message_count = Some(call.message_count.unwrap_or(0).saturating_add(1));
+impl WindowCap {
+    /// The `Reason` of the BYEs that end a call past this limit (RFC 3326 §2).
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Messages => "SIP;cause=503;text=\"message-cap-exceeded\"",
+            Self::Events => "SIP;cause=503;text=\"event-cap-exceeded\"",
+        }
+    }
+
+    fn cause(self) -> TerminationCause {
+        match self {
+            Self::Messages => TerminationCause::MessageCap,
+            Self::Events => TerminationCause::EventCap,
+        }
+    }
+}
+
+/// What a call took in one window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Window {
+    pub messages: u64,
+    pub events: u64,
+}
+
+impl Window {
+    /// `call`'s window as it stands.
+    pub fn of(call: &Call) -> Self {
+        let counted = |n: Option<i64>| n.and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+        Self { messages: counted(call.message_count), events: counted(call.event_count) }
+    }
+}
+
+/// Count `event` in `call`'s window, a SIP message in both its counts and any
+/// other event in its events alone; the limit of `config` the live call is
+/// then past, if any. A CANCEL the transaction layer matched is a message as
+/// any other. A keepalive fire closes the window, reported on `notes`, and is
+/// the first event of the next: a limit is a rate, which a healthy call of any
+/// length stays under.
+pub fn count(
+    config: &B2buaConfig,
+    call: &mut Call,
+    event: &CallEvent,
+    notes: &mut TurnNotes,
+) -> Option<WindowCap> {
+    if fired(event, &TimerType::Keepalive) {
+        notes.window_closed(Window::of(call));
+        call.message_count = Some(0);
+        call.event_count = Some(0);
+    }
+    if matches!(event, CallEvent::Sip { .. } | CallEvent::Cancelled { .. }) {
+        call.message_count = Some(one_more(call.message_count));
+    }
+    count_own(config, call)
+}
+
+/// Count on `call` one event of the stack's own; the limit of `config` the
+/// live call is then past, if any.
+pub fn count_own(config: &B2buaConfig, call: &mut Call) -> Option<WindowCap> {
+    call.event_count = Some(one_more(call.event_count));
     past_cap(config, call)
 }
 
-/// The topic of the event a [`runaway_turn`] runs on. No rule matches it.
-const RUNAWAY_TOPIC: &str = "message-cap-teardown";
+fn one_more(count: Option<i64>) -> i64 {
+    count.unwrap_or(0).saturating_add(1)
+}
 
-/// The turn that tears `call` down past its message cap, held to the per-call
-/// caps as [`super::rule_chain_turn`] is. It runs on an event of the stack's
-/// own: no peer asked for this teardown, so the request that took the call
-/// past its cap lends nothing to the BYE or CANCEL it sends (RFC 3261
-/// §8.1.1, RFC 3326 §2).
+/// The limit of `config` the window of `call`, still live, is past: the
+/// messages' where it is past both.
+fn past_cap(config: &B2buaConfig, call: &Call) -> Option<WindowCap> {
+    let Window { messages, events } = Window::of(call);
+    if !is_live(call) {
+        None
+    } else if messages > config.max_messages_per_call {
+        Some(WindowCap::Messages)
+    } else {
+        (events > config.max_events_per_call).then_some(WindowCap::Events)
+    }
+}
+
+/// Whether `call` is not ending yet: what a limit of its window ends.
+pub(super) fn is_live(call: &Call) -> bool {
+    !matches!(call.state, CallModelState::Terminating | CallModelState::Terminated)
+}
+
+/// The end of a turn the framework served itself, no rule having read its
+/// event: `result`, its outcome on `before`, enforced, and the call torn down
+/// behind it when the turn took it past `passed`.
+pub(super) fn served(
+    fw: &Framework<'_>,
+    before: &Call,
+    result: HandlerResult,
+    passed: Option<WindowCap>,
+    exec: &mut ActionExecutor,
+) -> HandlerResult {
+    let result = enforced(fw, before, result, exec.now_ms, &mut exec.turn.notes);
+    match passed {
+        Some(cap) if is_live(&result.call) => tear_down_on_own_event(fw, exec, result, cap),
+        _ => result,
+    }
+}
+
+/// The topic of the event [`tear_down_on_own_event`] runs on. No rule matches
+/// it.
+const RUNAWAY_TOPIC: &str = "runaway-teardown";
+
+/// The turn that tears `call` down past `cap`, held to the per-call caps as
+/// [`super::rule_chain_turn`] is.
 pub fn runaway_turn(
     fw: &Framework<'_>,
     call: Call,
+    cap: WindowCap,
     owners: &Owners,
     now_ms: i64,
     turn: &mut TurnScope,
 ) -> Result<HandlerResult, Tripped> {
-    let event = CallEvent::InternalEvent {
+    let checked = Checked::of(&call, &own_event(&call));
+    let gauge = Gauge::of(&call);
+    let mut exec = ActionExecutor { config: fw.config, owners, turn, now_ms };
+    let result = tear_down_on_own_event(fw, &mut exec, HandlerResult::new(call), cap);
+    crate::caps::hold(&fw.config.caps, &gauge, checked, turn, result)
+}
+
+/// The event of the stack's own a runaway `call` is torn down on.
+fn own_event(call: &Call) -> CallEvent {
+    CallEvent::InternalEvent {
         call_ref: call.call_ref.clone(),
         topic: RUNAWAY_TOPIC.to_string(),
         outcome: String::new(),
         payload: serde_json::Value::Null,
         body: Vec::new(),
         incarnation: None,
-    };
-    let checked = Checked::of(&call, &event);
-    let (gauge, start) = (Gauge::of(&call), TurnStart::of(&call));
-    let mut exec = ActionExecutor { config: fw.config, owners, turn, now_ms };
+    }
+}
+
+/// Tear down past `cap` the call `result` leaves, on an event of the stack's
+/// own: no peer asked for this teardown, so the message that took the call
+/// past its limit lends nothing to the BYE or CANCEL it sends (RFC 3261
+/// §8.1.1, RFC 3326 §2).
+fn tear_down_on_own_event(
+    fw: &Framework<'_>,
+    exec: &mut ActionExecutor,
+    result: HandlerResult,
+    cap: WindowCap,
+) -> HandlerResult {
+    let call = result.call.clone();
+    let (event, start) = (own_event(&call), TurnStart::of(&call));
     let ctx = RuleContext {
         call: RuleCall::new(&call),
         call_ref: &call.call_ref,
         event: &event,
         source_leg_id: &call.a_leg.leg_id,
         direction: Direction::FromA,
-        now_ms,
+        now_ms: exec.now_ms,
         config: fw.config,
         discharged: None,
         resolved: &call::helpers::UNRESOLVED,
     };
-    let result = tear_down_runaway(fw, &mut exec, HandlerResult::new(call.clone()), &ctx);
-    let result = settle_turn(fw, &start, result, &mut exec, now_ms);
-    crate::caps::hold(&fw.config.caps, &gauge, checked, turn, result)
+    let result = tear_down_runaway(fw, exec, result, &ctx, cap);
+    settle_turn(fw, &start, result, exec, ctx.now_ms)
 }
 
-/// Tear the runaway call `result` leaves down, `turn` being the context the
+/// Tear the runaway call `result` leaves down past `cap`, `turn` being the context the
 /// rules read. Per-leg BYE/CANCEL, dialog-tag ownership and the safety-timer
 /// contract apply exactly as a rule-driven termination would, and the turn
 /// closes with the terminal invariants as a rule-driven termination does: a
@@ -90,6 +205,7 @@ pub(super) fn tear_down_runaway(
     exec: &mut ActionExecutor,
     mut result: HandlerResult,
     turn: &RuleContext<'_>,
+    cap: WindowCap,
 ) -> HandlerResult {
     let cap_ctx = RuleContext {
         call: RuleCall::new(&result.call),
@@ -123,19 +239,19 @@ pub(super) fn tear_down_runaway(
         });
     }
     cap_actions.push(RuleAction::BeginTermination {
-        reason: Some("SIP;cause=503;text=\"message-cap-exceeded\"".into()),
-        cause: TerminationCause::MessageCap,
+        reason: Some(cap.reason().into()),
+        cause: cap.cause(),
         by_leg: None,
     });
     let before = result.call.clone();
-    let cap = exec.execute(&cap_actions, &result.call, &cap_ctx);
-    result.call = cap.call;
-    result.effects.critical.extend(cap.effects.critical);
-    result.effects.outbound.extend(cap.effects.outbound);
-    result.effects.soft.extend(cap.effects.soft);
-    result.effects.buffered.extend(cap.effects.buffered);
-    result.effects.fire_and_forget.extend(cap.effects.fire_and_forget);
-    exec.turn.notes.message_cap_terminated();
+    let ended = exec.execute(&cap_actions, &result.call, &cap_ctx);
+    result.call = ended.call;
+    result.effects.critical.extend(ended.effects.critical);
+    result.effects.outbound.extend(ended.effects.outbound);
+    result.effects.soft.extend(ended.effects.soft);
+    result.effects.buffered.extend(ended.effects.buffered);
+    result.effects.fire_and_forget.extend(ended.effects.fire_and_forget);
+    exec.turn.notes.runaway(cap);
     result = crate::rules::invariants::enforce(
         fw.obligations,
         &before,

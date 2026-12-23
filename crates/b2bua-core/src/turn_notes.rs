@@ -5,6 +5,8 @@
 use b2bua_sdk::config::Cap;
 use call::Call;
 
+use crate::rule_chain::message_cap::{Window, WindowCap};
+
 /// Whether this call is traced. The ONE guard every trace fact and emission
 /// site uses (ADR-0026).
 #[inline]
@@ -108,7 +110,8 @@ pub struct TurnNotes {
     trace: Vec<TraceFact>,
     repeat_give_ups: Vec<&'static str>,
     copies_past_schedule: Vec<&'static str>,
-    message_caps: u32,
+    runaways: Vec<WindowCap>,
+    closed_window: Option<Window>,
     caps_near: Vec<Cap>,
     cap_readings: CapReadings,
     defects: Vec<Defect>,
@@ -169,9 +172,14 @@ impl TurnNotes {
         self.copies_past_schedule.push(kind);
     }
 
-    /// The message cap tore a runaway call down.
-    pub fn message_cap_terminated(&mut self) {
-        self.message_caps = self.message_caps.saturating_add(1);
+    /// The call was torn down past `cap`.
+    pub fn runaway(&mut self, cap: WindowCap) {
+        self.runaways.push(cap);
+    }
+
+    /// The turn's keepalive fire closed `window`.
+    pub fn window_closed(&mut self, window: Window) {
+        self.closed_window = Some(window);
     }
 
     /// The turn grew the collection `cap` bounds across half its cap.
@@ -216,9 +224,14 @@ impl TurnNotes {
         &self.copies_past_schedule
     }
 
-    /// How many runaway calls the message cap tore down.
-    pub fn message_caps(&self) -> u32 {
-        self.message_caps
+    /// The limit of its window each runaway call was torn down past.
+    pub fn runaways(&self) -> &[WindowCap] {
+        &self.runaways
+    }
+
+    /// The window the turn's keepalive fire closed.
+    pub fn closed_window(&self) -> Option<Window> {
+        self.closed_window
     }
 
     /// The caps whose half the turn crossed, one per crossing.

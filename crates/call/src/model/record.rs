@@ -133,8 +133,12 @@ pub struct Call {
     /// Per-service opaque extension slot (ADR-0016); key presence activates the
     /// owning service.
     pub ext: Option<ExtMap>,
-    /// Per-call message counter for cap-defense (defaults to 0).
+    /// The SIP messages the call took in its window, the time since its last
+    /// keepalive fire (none: 0).
     pub message_count: Option<i64>,
+    /// The events the call handled in its window, its messages among them
+    /// (none: 0).
+    pub event_count: Option<i64>,
     /// Leg IDs that already triggered one safety-timer refresh while terminating.
     pub terminating_refresh_legs: Option<Vec<String>>,
     /// Per-call runtime state for the `relayFirst18xTo180` service (typed slice;

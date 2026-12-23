@@ -3,7 +3,9 @@
 //! the copy holds as its primary wrote them: the copy's turn on alice's INFO
 //! trips the requests' cap as the primary's would, the INFO is answered 500,
 //! and the copy's verdict tears the call down on the wire. The CDR is written
-//! once, by the primary's reclaim.
+//! once, by the primary's reclaim. The counts of the call's window are in the
+//! record too: the copy goes on from what the primary counted, and the window
+//! is observed once over the two nodes, where the call ends.
 //!
 //! ```text
 //!   alice ═ b1 ═ bob               (answered, replicated to b2)
@@ -13,7 +15,7 @@
 //! ```
 
 use b2bua::config::Cap;
-use failover_harness::FailoverHarness;
+use failover_harness::{FailoverHarness, ReplicatedB2buaSut};
 use sip_message::generators::InDialogMethod;
 
 use crate::departure_support::{bring_up_reactive, placed};
@@ -53,6 +55,48 @@ async fn a_takeover_copy_past_a_cap_answers_500_and_byes_both_legs() {
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    fh.assert_sip_rfc_clean(name);
+    fh.tear_down().await;
+    drop(proxy);
+}
+
+/// The windows `node` observed.
+fn windows_observed(node: &ReplicatedB2buaSut) -> u64 {
+    let text = node.metrics().prometheus_text();
+    let count = text.lines().find_map(|l| l.strip_prefix("b2bua_call_window_messages_count "));
+    count.and_then(|n| n.parse().ok()).expect("the histogram's count")
+}
+
+/// The primary's record states the four messages of the setup: alice's INFO
+/// and its answer, the copy's first two, take the call past a limit of five.
+#[tokio::test(start_paused = true)]
+async fn a_takeover_copy_goes_on_from_its_primarys_count_of_the_window() {
+    let name = "window-count-on-a-takeover-copy";
+    let mut fh = FailoverHarness::new(name, &["b1", "b2"]).with_worker_tune(|c| {
+        c.max_messages_per_call = 5;
+    });
+    let alice = fh.agent("alice", "127.0.0.1:5060").await;
+    let bob = fh.agent("bob", "127.0.0.1:5070").await;
+    let (proxy, mut w_b1, mut w_b2) = bring_up_reactive(&mut fh).await;
+
+    let mut dialog = scenario_harness::callflow::establish(&alice, &bob, proxy.addr()).await;
+    let (pri_ord, call_ref) = placed(&fh, &w_b1, &w_b2).await;
+    fh.advance(REPLICATE).await;
+    let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
+    kill_serving_node(&mut fh, primary, survivor, &pri_ord, &proxy).await;
+
+    let mut info = dialog.request(InDialogMethod::Info, None).await;
+    bob.receive("INFO").await.respond(200, "OK").await;
+    info.expect(200).await;
+    alice.receive("BYE").await.respond(200, "OK").await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    let survivor = survivor_of(&pri_ord, &w_b1, &w_b2);
+    assert_eq!(survivor.metrics().message_cap_terminated_total(), 1, "the copy ended it");
+
+    let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
+    reboot_and_reclaim(&mut fh, primary, survivor, &pri_ord, &proxy).await;
+    settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &call_ref).await;
+    assert_eq!(windows_observed(&w_b1) + windows_observed(&w_b2), 1, "one window, one observation");
     fh.assert_sip_rfc_clean(name);
     fh.tear_down().await;
     drop(proxy);

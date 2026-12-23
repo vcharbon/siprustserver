@@ -1,19 +1,18 @@
 //! A request of a live call the router answers without running the rules: one
 //! the dialog gate refused or answered on an ending dialog (RFC 3261
 //! §12.2.2), a CANCEL matching no transaction (§9.2). It is a message of the
-//! call's as any other: it counts toward the message cap, and the record that
-//! keeps it is held to the record-size cap (ADR-0057). Past either the call
-//! ends as that cap ends it, behind the answer this request is owed.
+//! call's as any other: it counts in the call's window, and the record that
+//! keeps it is held to the record-size cap (ADR-0057). Past a limit the call
+//! ends as that limit ends it, behind the answer this request is owed.
 
 use std::sync::Arc;
 
 use b2bua_core::message_ring::Ring;
-use b2bua_core::rule_chain::message_cap::{count_refused, runaway_turn};
+use b2bua_core::rule_chain::message_cap::count;
 use b2bua_sdk::event::CallEvent;
 use call::{Call, CallModelState};
 use sip_message::{SipMessage, SipRequest, SipResponse};
 
-use super::commit::commit_turn;
 use super::process::answer_after_the_write;
 use super::RouterCtx;
 use crate::turn_scope::TurnScope;
@@ -34,10 +33,10 @@ pub(super) struct Refused<'a> {
 /// records it and its answer as a turn of their own. The record is written to
 /// the change log only when the request was taken in order, a change its
 /// answer waits on (ADR-0055 §3); otherwise the live copy alone is replaced,
-/// and the next write carries it. A call past its message cap is then torn
-/// down on a turn of its own, which reads nothing of `refused`. The record-size cap is told no trigger, so a BYE
-/// naming no dialog has no teardown's exemption. The caller holds the per-call
-/// lock.
+/// and the next write carries it. A call past a limit of its window is then
+/// torn down on a turn of its own ([`super::runaway`]), which reads nothing of
+/// `refused`. The record-size cap is told no trigger, so a BYE naming no
+/// dialog has no teardown's exemption. The caller holds the per-call lock.
 pub(super) async fn land(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -47,9 +46,8 @@ pub(super) async fn land(
     turn: &mut TurnScope,
 ) {
     let config = ctx.ending_config_of(&call);
-    let framework = ctx.framework_under(&config);
     let Refused { event, leg_id, answer, in_order } = refused;
-    let runaway = count_refused(&config, &mut call);
+    let passed = count(&config, &mut call, event, &mut turn.notes);
     let ring = Ring::of(&config);
     let recorded = ring.is_some();
     if let (Some(ring), Some(req)) = (ring, request_of(event)) {
@@ -79,21 +77,8 @@ pub(super) async fn land(
         _ => ctx.state.update_quiet(call),
     }
     answer_after_the_write(ctx, call_ref, event, answer).await;
-    if !runaway {
-        return;
-    }
-    let Some(call) = ctx.state.peek(call_ref) else { return };
-    match runaway_turn(&framework, call, &ctx.owners(call_ref), now_ms, turn) {
-        Ok(result) => {
-            let label = &"the teardown of a call past its message cap";
-            Box::pin(commit_turn(ctx, call_ref, result, now_ms, label, None, Some(turn))).await;
-        }
-        Err(tripped) => {
-            super::notes::drain_discarded(ctx, turn);
-            let safepoint = ctx.state.peek(call_ref);
-            let fail = super::tripped::fail_turn(ctx, call_ref, None, tripped, safepoint, now_ms);
-            Box::pin(fail).await;
-        }
+    if let Some(cap) = passed {
+        super::runaway::end(ctx, call_ref, cap, now_ms, turn).await;
     }
 }
 

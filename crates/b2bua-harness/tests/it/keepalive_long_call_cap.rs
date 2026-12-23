@@ -10,7 +10,7 @@
 //!
 //! The contract pinned here: the cap budget is a PER-LIVENESS-INTERVAL rate —
 //! each keepalive tick opens a fresh window — so a call outlasting any number
-//! of intervals never trips it, while `>cap` events INSIDE one window (the
+//! of intervals never trips it, while `>cap` messages INSIDE one window (the
 //! storm tests in `limit_cases.rs`) still do.
 
 use std::sync::Arc;
@@ -30,11 +30,10 @@ const INTERVAL_SEC: i64 = 120;
 const ROUNDS: usize = 28;
 
 /// A cap the accumulated liveness traffic EXCEEDS across the call while no
-/// single interval comes near it: each round costs the rule chain about three
-/// in-dialog events (the tick and both OPTIONS `200`s), so 28 rounds ≈ 84
-/// lifetime events against ≤ 3 per interval. A lifetime reading trips mid-call;
-/// the per-interval rate contract never does.
-const CAP: u64 = 60;
+/// single interval comes near it: each round brings both OPTIONS `200`s, so 28
+/// rounds make 56 messages against 2 per interval. A lifetime reading trips
+/// mid-call; the per-interval rate contract never does.
+const CAP: u64 = 40;
 
 #[tokio::test(start_paused = true)]
 async fn a_long_call_with_keepalives_never_trips_the_message_cap() {

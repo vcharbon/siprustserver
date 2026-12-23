@@ -413,6 +413,19 @@ fn an_emergency_ceiling_below_the_normal_one_is_refused() {
 }
 
 #[test]
+fn an_events_limit_of_zero_or_under_the_messages_limit_is_refused() {
+    let limits = |messages, events| {
+        let (max_messages_per_call, max_events_per_call) = (messages, events);
+        B2buaConfig { max_messages_per_call, max_events_per_call, ..Default::default() }.validate()
+    };
+    assert!(limits(300, 300).is_ok(), "the messages limit is the floor");
+    for (messages, events) in [(300, 299), (0, 0)] {
+        let err = limits(messages, events).unwrap_err();
+        assert!(err.contains(&format!("B2BUA_MAX_EVENTS_PER_CALL={events}")), "{err}");
+    }
+}
+
+#[test]
 fn a_lifetime_message_cap_of_zero_is_refused() {
     let c = B2buaConfig { max_messages_per_call_lifetime: 0, ..Default::default() };
     let err = c.validate().unwrap_err();

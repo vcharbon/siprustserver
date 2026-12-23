@@ -1,8 +1,8 @@
 //! The rule chain's turn on one in-dialog event: the framework's ladders and
 //! screens before the rules, the rules, and the passes after them, with the
-//! message-cap defense wrapped around the whole. A turn reads the per-process
-//! values it is handed ([`Framework`]) and the event as the shell resolved it
-//! ([`TurnInput`]), and nothing else (ADR-0052 §2).
+//! limits of the call's window wrapped around the whole. A turn reads the
+//! per-process values it is handed ([`Framework`]) and the event as the shell
+//! resolved it ([`TurnInput`]), and nothing else (ADR-0052 §2).
 
 mod dead_hop;
 pub mod message_cap;
@@ -13,7 +13,7 @@ pub mod timer_screen;
 mod unheld_final;
 
 use call::helpers::{Arrival, Resolved};
-use call::{Call, CallModelState, Direction, Obligation, TimerType};
+use call::{Call, Direction, Obligation, TimerType};
 use sip_message::{Method, SipMessage};
 
 use crate::answer_deadline::Screened;
@@ -75,24 +75,12 @@ pub fn rule_chain_turn(
     crate::caps::hold(&fw.config.caps, &start, checked, turn, result)
 }
 
-/// The rule chain's turn for one in-dialog event, with the
-/// MAX_MESSAGES_PER_CALL cap-defense wrapped around it.
-///
-/// The count opens at 1 on the initial INVITE (`initial_invite`) and every
-/// in-dialog rule-chain event adds one, except a rung of this node's own
-/// ladder: a rung repeats retained bytes on this node's clock and is no
-/// message of the peer's, so a deaf peer under a lossy path is not a runaway
-/// dialog. A repeated inbound 2xx is the peer's message and counts. If the
-/// bump crosses `max_messages_per_call` and the handler did not itself
-/// terminate the call, append a begin-termination so a runaway dialog
-/// (re-INVITE/OPTIONS storm, glare loop, a peer that never stops) is torn down
-/// instead of processing unbounded in-dialog events forever — each of which
-/// allocates a txn (`set_txn`), a working `Call` clone, and a store body. The
-/// async limiter-refresh does not count. The bump rides the turn's own write;
-/// on a quiet turn (`QuietTurn`) it rides the next write. Order: bump +
-/// capture `cap_exceeded` BEFORE the handler runs, terminate AFTER, so the
-/// in-flight event (e.g. relaying this re-INVITE's response) is still serviced
-/// before teardown; a turn that trips the cap is the teardown, never quiet.
+/// The rule chain's turn for one in-dialog event, counted first and held last
+/// to the limits of the call's window ([`message_cap`]): the event is served
+/// before the call it takes past one is torn down, so a re-INVITE's answer in
+/// flight is relayed still. The counts ride the turn's own write; on a quiet
+/// turn (`QuietTurn`) they ride the next one. A turn past a limit is the
+/// teardown, never quiet.
 fn chain_turn(
     fw: &Framework<'_>,
     mut call: Call,
@@ -109,26 +97,7 @@ fn chain_turn(
         now_ms,
         owners,
     } = input;
-    // The cap budget is a PER-LIVENESS-INTERVAL rate, not a lifetime total: the
-    // keepalive tick RESETS the counter, opening a fresh window. A runaway
-    // dialog still lands >cap events inside one window and is torn down; a
-    // healthy long call — whose per-interval traffic is its own self-paced
-    // probes plus a bounded trickle — never consumes the defense meant for
-    // runaway peers. A lifetime reading tore down every hour-long keepalive
-    // call around message 200, BYEing a healthy dialog mid-call.
-    let bumped = if fired(event, &TimerType::Keepalive) {
-        0
-    } else if fired(event, &TimerType::Rung)
-        || fired(event, &TimerType::NotifyAnswerCap)
-        || fired(event, &TimerType::HeldAnswer)
-        || fired(event, &TimerType::ReinviteRetry)
-    {
-        call.message_count.unwrap_or(0)
-    } else {
-        call.message_count.unwrap_or(0).saturating_add(1)
-    };
-    call.message_count = Some(bumped);
-    let cap_exceeded = message_cap::past_cap(fw.config, &call);
+    let passed = message_cap::count(fw.config, &mut call, event, &mut turn.notes);
     let mut exec = ActionExecutor { config: fw.config, owners: &owners, turn, now_ms };
     // The dialog-level ladders are the framework's (ADR-0032 X4): a rung is
     // repeated here and never reaches a rule; the discharging ACK or PRACK
@@ -161,7 +130,7 @@ fn chain_turn(
         exec.repeat(&mut call, &mut ladder_fx, obligation);
         ladder_fx.quiet = Some(QuietTurn::OwnRung);
         let repeated = HandlerResult { call, effects: ladder_fx };
-        return enforced(fw, &before, repeated, now_ms, &mut exec.turn.notes);
+        return message_cap::served(fw, &before, repeated, passed, &mut exec);
     }
     // The end of the wait behind this stack's own NOTIFY is the framework's:
     // the requests held there leave, and no rule sees the fire.
@@ -169,7 +138,7 @@ fn chain_turn(
         let before = call.clone();
         exec.release_at_cap(&mut call, &mut ladder_fx);
         let released = HandlerResult { call, effects: ladder_fx };
-        return enforced(fw, &before, released, now_ms, &mut exec.turn.notes);
+        return message_cap::served(fw, &before, released, passed, &mut exec);
     }
     // A caller dialog held possibly confirmed is the framework's: its hold
     // ends with her ACK naming it or at its deadline, its BYE leaves, and no
@@ -178,7 +147,7 @@ fn chain_turn(
         let before = call.clone();
         exec.release_possibly_confirmed(&mut call, &mut ladder_fx, &tag);
         let released = HandlerResult { call, effects: ladder_fx };
-        return enforced(fw, &before, released, now_ms, &mut exec.turn.notes);
+        return message_cap::served(fw, &before, released, passed, &mut exec);
     }
     // The deadline of a request held for a service's final is the
     // framework's: the platform answers it, and no rule sees the fire.
@@ -186,14 +155,14 @@ fn chain_turn(
         let before = call.clone();
         exec.answer_overdue_held(&mut call, &mut ladder_fx);
         let answered = HandlerResult { call, effects: ladder_fx };
-        return enforced(fw, &before, answered, now_ms, &mut exec.turn.notes);
+        return message_cap::served(fw, &before, answered, passed, &mut exec);
     }
     if let CallEvent::Timer { key, .. } = event {
         if key.timer_type == TimerType::ReinviteRetry {
             let before = call.clone();
             exec.retry_reinvite(&mut call, &mut ladder_fx, key);
             let retried = HandlerResult { call, effects: ladder_fx };
-            return enforced(fw, &before, retried, now_ms, &mut exec.turn.notes);
+            return message_cap::served(fw, &before, retried, passed, &mut exec);
         }
     }
     let start = TurnStart::of(&call);
@@ -353,10 +322,8 @@ fn chain_turn(
         let settled = exec.settle_give_up(result, obligation, &rule_ctx);
         result = enforced(fw, &before, settled, now_ms, &mut exec.turn.notes);
     }
-    if cap_exceeded
-        && !matches!(result.call.state, CallModelState::Terminating | CallModelState::Terminated)
-    {
-        result = message_cap::tear_down_runaway(fw, &mut exec, result, &rule_ctx);
+    if let Some(cap) = passed.filter(|_| message_cap::is_live(&result.call)) {
+        result = message_cap::tear_down_runaway(fw, &mut exec, result, &rule_ctx, cap);
     }
     settle_turn(fw, &start, result, &mut exec, now_ms)
 }

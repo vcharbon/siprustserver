@@ -9,6 +9,7 @@ use crate::dispatch::{Discard, PastBound};
 use crate::drain::DrainExit;
 use catalogue::worker::{DRAIN_BUCKETS, PAST_BOUND, REMOVAL_CLASS};
 
+mod call_windows;
 pub mod catalogue;
 mod cdr;
 mod cells;
@@ -28,6 +29,7 @@ pub mod shell;
 mod turn_counts;
 mod udp_transport;
 mod unbacked_calls;
+mod whole_histogram;
 mod wire_drops;
 
 pub(crate) use dispatch_labels::{discard_label, past_bound_label, DISCARD_SITES, PAST_BOUNDS};
@@ -63,6 +65,8 @@ struct Inner {
     setup_times: setup_times::SetupTimes,
     /// The size of each record the record-size cap held (ADR-0057).
     record_sizes: record_sizes::RecordSizes,
+    /// What each window of a call took, against its two limits (ADR-0057).
+    call_windows: call_windows::CallWindows,
     // What every operator release-all reached, by kind (ADR-0050 §10).
     operator_releases: operator::OperatorReleases,
     // The worker's view of its call limiter (ADR-0040).

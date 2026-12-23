@@ -69,5 +69,6 @@ sip_message::SipResponse::captured_headers
 
 # A request refused before the rules counts toward the message cap, and the call
 # past it is torn down on a turn of its own, in both builds.
-b2bua_core::rule_chain::message_cap::count_refused
+b2bua_core::rule_chain::message_cap::count
+b2bua_core::rule_chain::message_cap::count_own
 b2bua_core::rule_chain::message_cap::runaway_turn
