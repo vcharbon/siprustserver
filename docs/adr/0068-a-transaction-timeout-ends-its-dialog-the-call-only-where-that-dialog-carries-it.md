@@ -37,9 +37,9 @@ going away is resolved where it stands. The full table is the module doc of
 
 The INVITE that dials a pending leg is read by the bridge. Beside a live one, the leg is no part
 of the setup: it ends alone, and no failure consult is made for a caller who has her answer.
-With no live bridge the timeout is the setup's failure (the failover consult, or the caller's
-final), whatever the leg: the first dial, the hunt, a redial after the bridged peer left, and a
-media leg serving a caller who has no answer yet.
+With no live bridge the timeout is the setup's failure, whatever the leg: the first dial, the
+hunt, or a media leg serving a caller who has no answer yet. The failover is consulted; without
+one the call ends, the caller given its final where she has had none.
 
 ### §3 A relayed request reads the same
 
