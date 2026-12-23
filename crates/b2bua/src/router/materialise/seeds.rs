@@ -348,7 +348,8 @@ pub(super) fn answered_reading(call: &Call, now_ms: i64, reads: &ImageReads) -> 
 
 /// The seed a copy of the refused re-INVITE `answered` draws at `now_ms`: the
 /// refusal, sent on the transaction the copy opened and held for what is left
-/// of its Timer H (RFC 3261 §17.2.1). `None` for an accepted one.
+/// of its Timer H (RFC 3261 §17.2.1). `None` for an accepted one, and for a
+/// refusal that does not read back.
 pub(super) fn refusal_seed(answered: &AnsweredRequest, now_ms: i64) -> Option<TxnSeed> {
     let (response, dest, left) = kept_final(answered, now_ms, &ImageReads::default())?;
     Some(TxnSeed::ServerRejected { response, dest, leg_id: None, bound_ms: Some(left) })
