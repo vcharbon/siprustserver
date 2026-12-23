@@ -142,9 +142,10 @@ impl Obligation for UnackedReliableProvisional {
             let caller_unseen = caller == Some(None)
                 && !failed_at.is_some_and(cancelled_before)
                 && at_another_socket;
-            let opener_is_a_hop = seen.invite.get(&(uac, call, cseq)).is_some_and(|i| {
-                opener::forwarded(wire.msgs, &seen.parties, &wire.msgs[i.msg], p.peer)
-            });
+            let opener_is_a_hop = !wire.obs.recorded_at(p.peer)
+                && seen.invite.get(&(uac, call, cseq)).is_some_and(|i| {
+                    opener::forwarded(wire.msgs, &seen.parties, &wire.msgs[i.msg], p.peer)
+                });
             let undecidable = if !opened_it || opener_is_a_hop {
                 Some("the charged endpoint did not open the INVITE (a hop is not a UAC)")
             } else if forwarded_it {

@@ -68,9 +68,10 @@ crate::registry::rules! {
 /// matches the server transaction whose INVITE carried its top-Via branch and
 /// sent-by (§9.2, §17.2.3), and the UAS's 2xx echoes that Via; an INVITE
 /// re-offered on the same Call-ID and CSeq number under a new branch, or
-/// another client's under the same one, is a transaction no CANCEL touched. The call keeps two calls' branches apart on a view carrying
-/// many, and direction measures an endpoint only against the INVITEs it TOOK
-/// and the responses it EMITTED.
+/// another client's under the same one, is a transaction no CANCEL touched. The
+/// call keeps two calls' branches apart on a view carrying many, and direction
+/// measures an endpoint only against the INVITEs it TOOK and the responses it
+/// EMITTED.
 ///
 /// **A 2xx emitted BEFORE the CANCEL arrived is a crossing, not a violation:**
 /// the two messages passed each other in flight and the UAS answered an INVITE

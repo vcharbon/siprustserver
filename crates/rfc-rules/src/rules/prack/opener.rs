@@ -1,6 +1,7 @@
 //! Whether the endpoint that opened an INVITE in view is a hop: RFC 3262 §4
 //! has the UAC PRACK, and a proxy that forwarded the INVITE from a wire the
-//! view does not hold looks like the one that opened it.
+//! view does not hold looks like the one that opened it. At the UAS's own
+//! socket the question does not arise: a PRACK from anyone arrives there.
 
 use crate::rules::authorship::{authorship, Authorship};
 use crate::rules::correlation::Parties;

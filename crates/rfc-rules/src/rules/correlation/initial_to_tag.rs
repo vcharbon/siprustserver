@@ -6,7 +6,7 @@ use crate::rules::authorship::{authorship, Authorship};
 use crate::rules::charge::charge;
 use crate::rules::Obligation;
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
-use crate::wire::{Kind, Msg, WireView};
+use crate::wire::{Kind, Msg, Observation, WireView};
 
 use super::parties::Parties;
 use super::to_tag::{tag_pair, TagPair};
@@ -28,16 +28,18 @@ const DIALOGLESS_METHODS: &[&str] = &["REGISTER", "OPTIONS", "MESSAGE", "PUBLISH
 ///
 /// **The occasion is one fresh dialog-initiating request that carries no
 /// To-tag, or one whose tag pair names no dialog its sender ever saw stated on
-/// that Call-ID** ([`Stated`]), the first request there or a later one. A
+/// that Call-ID**, the first request there or a later one. A
 /// request naming a dialog the sender saw, ended or not, is no occasion.
 /// CANCEL and the other intrinsically in-dialog verbs are none at any point,
 /// CANCEL's tag semantics belonging to the §9.1 rules that pair it with its
 /// INVITE.
 ///
 /// Undecidable, a To-tag no message named to the sender where:
-/// - the sender forwarded the request: the tag is its author's;
-/// - another party stated that dialog in view, or the sender itself did in an
-///   open observation: what named it to the sender crossed elsewhere;
+/// - the sender forwarded the request, in a view not recorded at its taker's
+///   own socket: the tag is its author's, who may hold a dialog the view lacks;
+/// - another party stated that dialog in view, or the sender itself did in a
+///   view not recorded at its own socket: what named it to the sender crossed
+///   elsewhere;
 /// - the view does not hold the Call-ID from its start: the dialog may predate
 ///   it. A closed observation holds every call from its start, an open one a
 ///   call whose first message is a dialog-initiating request with no To-tag.
@@ -60,7 +62,7 @@ impl Obligation for NoToTagOnInitialRequest {
                 ..Call::default()
             });
             if !msg.repeat && initiates(msg) {
-                if let Some(d) = call.decision(wire.obs.closed, sender, msg, mi) {
+                if let Some(d) = call.decision(wire.obs, sender, msg, mi) {
                     let charged = matches!(d, Decision::Violated(_));
                     out.push(charge(RuleId::NoToTagOnInitialRequest, msg, mi, d));
                     if charged {
@@ -148,16 +150,17 @@ struct Call<'a> {
 impl Call<'_> {
     /// The verdict on the dialog-initiating request `msg`, at `mi`, as `sender`
     /// sent it: `None` where it names a dialog `sender` saw stated.
-    fn decision(&self, closed: bool, sender: &str, msg: &Msg, mi: usize) -> Option<Decision> {
+    fn decision(&self, obs: &Observation, sender: &str, msg: &Msg, mi: usize) -> Option<Decision> {
         let Some(pair) = tag_pair(msg) else { return Some(Decision::Compliant) };
         if self.heard.get(sender).is_some_and(|stated| stated.holds(msg, &pair)) {
             return None;
         }
-        let named_in_view = self
-            .said
-            .iter()
-            .any(|(party, stated)| (!closed || *party != sender) && stated.holds(msg, &pair));
-        Some(if authorship(msg) == Authorship::Forwarded {
+        let at_the_sender = obs.recorded_at(&msg.src);
+        let named_in_view = self.said.iter().any(|(party, stated)| {
+            !(at_the_sender && *party == sender) && stated.holds(msg, &pair)
+        });
+        let forwarded = authorship(msg) == Authorship::Forwarded && !obs.recorded_at(&msg.dst);
+        Some(if forwarded {
             Decision::Undecidable("the sender forwarded the request: its To-tag is another's")
         } else if named_in_view {
             Decision::Undecidable("the dialog is stated in view, on no message its sender took")

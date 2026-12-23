@@ -193,6 +193,18 @@ fn a_to_tag_in_a_view_that_may_have_joined_mid_call_is_undecidable() {
 
 /// `C` names the dialog `A` and `B` stated to each other: it is real, and what
 /// told `C` of it is not in view.
+/// The view lacks the response that named the dialog to the sender: its own ACK
+/// is the only word of it.
+#[test]
+fn a_to_tag_its_sender_alone_stated_elsewhere_is_undecidable() {
+    let msgs = [
+        sent(1_000, A, B, "INVITE", "at", None),
+        sent(2_000, A, B, "ACK", "at", Some("bt")),
+        sent(3_000, A, B, "INVITE", "at", Some("bt")),
+    ];
+    assert!(undecidable(&last(&msgs, false)));
+}
+
 #[test]
 fn a_dialog_stated_only_between_others_is_undecidable() {
     const C: &str = "10.0.0.3:5060";
