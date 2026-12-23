@@ -14,6 +14,8 @@
 //! ```
 //!
 //! It leaves once her 200 to the resync is ACKed, and the transfer completes.
+//! Where a refusal of a re-INVITE of hers awaits her ACK by then, it leaves at
+//! that refusal's Timer H (RFC 3261 §17.2.1).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -23,7 +25,7 @@ use b2bua::decision::test_adapter::{default_call_refer, route_to_with_18x};
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{settle_until, B2buaSut};
 use call::features::{ReferFeature, RelayFirst18xStrategy};
-use scenario_harness::{Agent, ClientInvite, Dialog, Harness, ServerTxn};
+use scenario_harness::{Agent, ClientInvite, Dialog, Harness, ServerTxn, WaiverScope};
 use sip_message::generators::InDialogMethod;
 
 use crate::common::reinvite_retry::{retry_after, retry_of};
@@ -46,6 +48,14 @@ const ALICE_REALIGNED: &str = "v=0\r\no=alice 1 3 IN IP4 192.0.2.10\r\ns=-\r\nc=
 /// Past every round trip of the transfer on the harness's 1 ms hops, short of
 /// the first repeat of a 2xx (T1).
 const SETTLED: Duration = Duration::from_millis(50);
+/// How long C rings where A never ACKs a refusal: C's offer, whose ACK waits
+/// 30 s for her answer, outlives that refusal's Timer H.
+const RINGING: Duration = Duration::from_secs(10);
+/// Timer H of a refusal (64·T1, RFC 3261 §17.2.1).
+const TIMER_H: Duration = Duration::from_secs(32);
+/// Between the refusal's last repeat (31.5 s) and its Timer H, past the round
+/// trips of C's offer.
+const SHORT_OF_TIMER_H: Duration = Duration::from_millis(300);
 /// The wait A's 500 to the resync asks for.
 const RETRY_AFTER_SEC: u32 = 5;
 
@@ -235,6 +245,31 @@ async fn the_realign_leaves_after_the_resync_her_ack_releases() {
     t.alice_dialog = Some(t.call.ack().await);
     let mut resync = t.resync().await;
     t.she_is_resynced(&mut resync).await;
+    t.completes().await;
+}
+
+/// A's own re-INVITE crosses the resync and is refused 491, which she never
+/// ACKs. She answers the resync after C offered.
+#[tokio::test(start_paused = true)]
+async fn the_realign_leaves_at_timer_h_of_a_refusal_she_never_acks() {
+    let mut t = until_c_is_dialled("refer-realign-awaits-refusal-timer-h", true).await;
+    let never_acks = "alice never ACKs the refusal of her crossing re-INVITE: the wait under test";
+    t.h.waive(
+        WaiverScope::rule("unacked-invite-non-2xx-final", never_acks).on_party(t.alice.name()),
+    );
+    let mut resync = t.resync().await;
+    resync.respond(100, "Trying").await;
+    let mut dialog = t.alice_dialog.take().expect("she ACKed her 200");
+    let _never_acked = dialog.request(InDialogMethod::Invite, Some(ALICE_RESYNCED)).await;
+    t.alice_dialog = Some(dialog);
+    t.dialling_c.respond(180, "Ringing").await;
+    t.h.advance(RINGING).await;
+    t.c_offers().await;
+    resync.respond(200, "OK").with_sdp(ALICE_RESYNCED).await;
+    t.h.advance(TIMER_H - RINGING - SHORT_OF_TIMER_H).await;
+    assert_eq!((t.refused(), t.invites_to_alice()), (vec![], 1), "it waits for her ACK");
+    t.alice.drain().await;
+    t.h.advance(SHORT_OF_TIMER_H).await;
     t.completes().await;
 }
 
