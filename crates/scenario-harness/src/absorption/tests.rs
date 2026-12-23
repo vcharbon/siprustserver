@@ -470,3 +470,32 @@ async fn a_sent_request_is_due_again_until_its_final() {
     let info = GivenUp::Request { method: "INFO".to_string(), out_of_dialog: false };
     assert_eq!(unanswered.given_up(), vec![info], "and kept as given up");
 }
+
+/// The datagrams due in one instant go in the order of their keys, whatever
+/// order they were first sent in: finals by To-tag, requests by branch, the
+/// reliable provisionals of an INVITE still unanswered by To-tag.
+#[tokio::test(start_paused = true)]
+async fn datagrams_due_in_one_instant_go_in_the_order_of_their_keys() {
+    let dst: SocketAddr = "10.0.0.1:5060".parse().unwrap();
+    let of_key = |n: u32| {
+        [
+            BUSY.replace("tag=b1", &format!("tag=b{n}")),
+            INFO.replace("branch=z9hG4bK-", &format!("branch=z9hG4bK-{n}-")),
+            RELIABLE_183
+                .replace("tag=b1", &format!("tag=b{n}"))
+                .replace("Call-ID: c1", "Call-ID: c2"),
+        ]
+    };
+    let a = Absorption::transaction_view();
+    for n in [5, 2, 7, 0, 3, 6, 1, 4] {
+        for wire in of_key(n) {
+            a.note_sent(&parse(&wire), wire.as_bytes(), dst, 0);
+        }
+    }
+    let due = a.take_due(a.next_due().expect("all due at T1"));
+    let due: Vec<String> =
+        due.into_iter().map(|(wire, _)| String::from_utf8(wire).unwrap()).collect();
+    let in_order: Vec<String> =
+        (0..3).flat_map(|kind| (0..8).map(move |n| of_key(n)[kind].clone())).collect();
+    assert_eq!(due, in_order);
+}

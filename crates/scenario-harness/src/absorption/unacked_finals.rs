@@ -3,7 +3,7 @@
 //! the UAS core (RFC 3261 §13.3.1.4), a non-2xx by the INVITE server
 //! transaction on Timer G until Timer H (§17.2.1).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -30,7 +30,7 @@ struct Pending {
 /// The per-endpoint table of INVITE finals awaiting their ACK.
 #[derive(Default)]
 pub(super) struct UnackedFinals {
-    pending: Mutex<HashMap<Key, Pending>>,
+    pending: Mutex<BTreeMap<Key, Pending>>,
 }
 
 impl UnackedFinals {
@@ -88,8 +88,8 @@ impl UnackedFinals {
         self.pending.lock().unwrap().values().map(|p| p.next).min()
     }
 
-    /// The finals due again at `now`, each with its destination; a final
-    /// past 64·T1 is given up, onto `given_up`.
+    /// The finals due again at `now`, in the order of their keys, each with its
+    /// destination; a final past 64·T1 is given up, onto `given_up`.
     pub(super) fn take_due(&self, now: Instant, given_up: &GivenUps) -> Vec<(Vec<u8>, SocketAddr)> {
         let mut pending = self.pending.lock().unwrap();
         pending.retain(|_, p| {

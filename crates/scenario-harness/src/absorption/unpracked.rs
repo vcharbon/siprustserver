@@ -5,7 +5,7 @@
 //! transaction, which passes no provisional on once it answered (RFC 3261
 //! §17.2.1).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -32,7 +32,7 @@ struct Pending {
 /// The per-endpoint table of reliable provisionals awaiting their PRACK.
 #[derive(Default)]
 pub(super) struct Unpracked {
-    pending: Mutex<HashMap<Key, Pending>>,
+    pending: Mutex<BTreeMap<Key, Pending>>,
 }
 
 impl Unpracked {
@@ -82,8 +82,8 @@ impl Unpracked {
         self.pending.lock().unwrap().values().map(|p| p.next).min()
     }
 
-    /// The provisionals due again at `now`, each with its destination; one
-    /// past 64·T1 is given up.
+    /// The provisionals due again at `now`, in the order of their keys, each
+    /// with its destination; one past 64·T1 is given up.
     pub(super) fn take_due(&self, now: Instant) -> Vec<(Vec<u8>, SocketAddr)> {
         let mut pending = self.pending.lock().unwrap();
         pending.retain(|_, p| p.until > now);
