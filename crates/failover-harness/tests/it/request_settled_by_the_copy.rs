@@ -6,7 +6,8 @@
 //! `received` and its final reaches the backup, however often the primary
 //! repeats the request (RFC 3261 §17.2.2, §18.2.2). The primary reads that the
 //! request is settled when it meets the copy's write (ADR-0055 §7), and the
-//! call goes on: its own transaction of the request never times out.
+//! call goes on: its own transaction of the request never times out, and its
+//! server transaction of a re-INVITE the copy answered answers nothing more.
 //!
 //! ```text
 //!   alice ─INFO─▶ P writes it · S applies it · P dies, or is cut off
@@ -16,19 +17,26 @@
 //! ```
 //!
 //! Timing axes: the fault at the instant the backup applied the request's
-//! write; the primary back before the callee answers, or after.
+//! write; the primary back before the callee answers, or after. A ringing
+//! call takes the same cut at its PRACK, and one before its callee answers.
 //!
 //! Beyond the failover sweep: a restart at the same address and a healed
 //! two-plane cut, each with a request the primary never got out.
 
+use std::future::Future;
 use std::time::Duration;
 
 use failover_harness::cluster::{Cluster, ClusterRecipe};
 use failover_harness::roles::Placement;
 use failover_harness::sweep::{ALICE, BOB};
-use failover_harness::{assert_call_fully_over, Incident, TurnAt, TurnPoint, WorkerHealth};
-use scenario_harness::{Agent, Dialog, Inbound, ServerTxn};
+use failover_harness::{
+    assert_call_fully_over, HeldTurn, Incident, TurnAt, TurnPoint, WorkerHealth,
+};
+use scenario_harness::{Agent, ClientReinvite, Dialog, InDialogTxn, Inbound, ServerTxn};
 use sip_message::generators::InDialogMethod;
+use sip_message::header::RSeq;
+use sip_message::parser::custom::CustomParser;
+use sip_message::{Method, SipMessage, SipParser};
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
 use crate::inflight_resend::last_request_sent;
@@ -61,32 +69,75 @@ const COPIES_MET_WITHIN: Duration = Duration::from_secs(3);
 /// Past Timer F (RFC 3261 §17.1.2.2) of every request open at the fault.
 const PAST_TIMER_F: Duration = Duration::from_secs(40);
 
+/// What the callee answers the request.
+#[derive(Clone, Copy, PartialEq)]
+enum Final {
+    Accepted,
+    /// 488 to a re-INVITE.
+    Refused,
+    /// 487 to a re-INVITE its originator CANCELled.
+    Cancelled,
+}
+
 struct Scene {
     cluster: Cluster,
     alice: Agent,
     bob: Agent,
     placement: Placement,
-    dialog: Dialog,
     call_ref: String,
 }
 
+/// The caller's open request: only a re-INVITE can be CANCELled.
+enum Round {
+    Plain(InDialogTxn),
+    Reinvite(ClientReinvite),
+}
+
+impl Round {
+    async fn expect(&mut self, status: u16) {
+        match self {
+            Round::Plain(txn) => txn.expect(status).await,
+            Round::Reinvite(txn) => txn.expect(status).await,
+        };
+    }
+}
+
 impl Scene {
-    /// An answered call placed on `b1`.
-    async fn answered(name: &str) -> Scene {
+    /// The cluster and its parties, the next call placed on `b1`.
+    async fn start(name: &str) -> Scene {
         let recipe = ClusterRecipe::routing_to(BOB.parse().unwrap());
         let cluster = Cluster::start(name, &recipe).await;
         let alice = cluster.fh.agent("alice", ALICE).await;
         let bob = cluster.fh.agent("bob", BOB).await;
         let placement = cluster.place_next_call(&alice, "b1");
-        let mut call =
-            alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr()).send().await;
-        bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER).await;
+        Scene { cluster, alice, bob, placement, call_ref: String::new() }
+    }
+
+    /// The call is written, and nothing of it is in flight.
+    async fn settled(&mut self) {
+        self.cluster.fh.advance(Duration::from_millis(400)).await;
+        self.call_ref = self.cluster.fh.turn_points().first_call().expect("a call").0;
+    }
+
+    /// An answered call placed on `b1`.
+    async fn answered(name: &str) -> (Scene, Dialog) {
+        let mut s = Self::start(name).await;
+        let to = s.cluster.proxy.addr();
+        let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(to).send().await;
+        s.bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER).await;
         call.expect(200).await;
         let dialog = call.ack().await;
-        bob.receive("ACK").await;
-        cluster.fh.advance(Duration::from_millis(500)).await;
-        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
-        Scene { cluster, alice, bob, placement, dialog, call_ref }
+        s.bob.receive("ACK").await;
+        s.settled().await;
+        (s, dialog)
+    }
+
+    /// The backup's write of the next turn, held where it is applied.
+    fn next_relay(&self) -> impl Future<Output = HeldTurn> {
+        let points = self.cluster.fh.turn_points();
+        let turn = points.turns(&self.call_ref).len() + 1;
+        let reached = points.arm(TurnAt { turn, point: TurnPoint::Applied });
+        async move { reached.await.expect("the backup applies the request's write") }
     }
 
     async fn cut_off_the_primary(&mut self) {
@@ -94,6 +145,29 @@ impl Scene {
         self.cluster.fh.strike(Incident::Split);
         self.cluster.fh.cut_signalling(&self.placement.primary, at);
         self.cluster.split(&self.placement);
+    }
+
+    /// The caller's last `method`, unanswered at the cut, goes again.
+    async fn caller_repeats(&self, method: InDialogMethod) {
+        let sent = Method::from(method.as_str());
+        let (copy, to) = last_request_sent(&self.cluster.fh, self.alice.addr(), &sent);
+        self.alice.try_send_datagram(&copy, to).await.expect("the caller's request goes again");
+    }
+
+    /// Each INVITE of the caller drew one final status (RFC 3261 §17.2.1).
+    fn assert_one_final_per_invite(&self) {
+        let parser = CustomParser::new();
+        let mut finals = std::collections::BTreeMap::<u32, Vec<u16>>::new();
+        for sent in self.cluster.fh.sip_entries().iter().filter(|e| e.to == self.alice.addr()) {
+            let Ok(SipMessage::Response(r)) = parser.parse(&sent.raw) else { continue };
+            if *r.cseq().method() == Method::Invite && r.status() >= 200 {
+                finals.entry(r.cseq().seq()).or_default().push(r.status());
+            }
+        }
+        for (cseq, mut statuses) in finals {
+            statuses.dedup();
+            assert_eq!(statuses.len(), 1, "finals of the caller's INVITE {cseq}: {statuses:?}");
+        }
     }
 
     /// The primary is back in the proxy's view, ready, the call its own.
@@ -123,8 +197,8 @@ impl Scene {
         self.cluster.proxy.set_health(&primary, WorkerHealth::Alive);
     }
 
-    /// The call goes on past Timer F with no BYE, then ends on the caller's.
-    async fn goes_on_and_ends(mut self) {
+    /// Past Timer F the cluster ended nothing: no BYE, no CANCEL.
+    async fn goes_on(&self) {
         let step = Duration::from_millis(100);
         for _ in 0..PAST_TIMER_F.as_millis() / step.as_millis() {
             self.cluster.fh.advance(step).await;
@@ -133,13 +207,17 @@ impl Scene {
                     let Inbound::Request(mut txn) = inbound else { continue };
                     match txn.request().method().as_str() {
                         "OPTIONS" => txn.respond(200, "OK").await,
-                        "BYE" => panic!("the cluster hung up on {}", party.addr()),
+                        "BYE" | "CANCEL" => panic!("the cluster hung up on {}", party.addr()),
                         _ => {}
                     }
                 }
             }
         }
-        let mut bye = self.dialog.bye().await;
+    }
+
+    /// The call ends on the caller's BYE, each INVITE of hers answered once.
+    async fn ends(self, mut dialog: Dialog) {
+        let mut bye = dialog.bye().await;
         self.bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
         bye.expect_tolerating(200, &["OPTIONS"]).await;
         let cluster = &self.cluster;
@@ -147,27 +225,61 @@ impl Scene {
             cluster.fh.settle_terminal(async || cluster.is_clear_of(&self.call_ref).await).await;
         assert!(drained, "the cluster forgets the call");
         cluster.fh.linger_peers(&[&self.alice, &self.bob], Duration::from_secs(3)).await;
+        self.assert_one_final_per_invite();
         assert_call_fully_over(&cluster.nodes(), &self.call_ref, &cluster.limiter).await;
         self.cluster.fh.tear_down().await;
     }
 }
 
-/// Bob's 200 to the request he holds, with an answer to a re-INVITE.
-async fn accept(at_bob: &mut ServerTxn, method: InDialogMethod) {
-    match method {
-        InDialogMethod::Invite => at_bob.respond(200, "OK").with_sdp(ANSWER).await,
-        _ => at_bob.respond(200, "OK").await,
+/// Bob answers the request he holds as `end` says; alice takes the final and
+/// ACKs a 2xx to her re-INVITE.
+async fn answer(
+    (s, dialog): (&Scene, &mut Dialog),
+    round: &mut Round,
+    at_bob: &mut ServerTxn,
+    end: Final,
+) {
+    match end {
+        Final::Accepted if matches!(round, Round::Reinvite(_)) => {
+            at_bob.respond(200, "OK").with_sdp(ANSWER).await;
+            round.expect(200).await;
+            dialog.ack(None).await;
+            s.bob.receive_ack_of(at_bob.request().cseq().seq()).await;
+        }
+        Final::Accepted => {
+            at_bob.respond(200, "OK").await;
+            round.expect(200).await;
+        }
+        Final::Refused => {
+            at_bob.respond(488, "Not Acceptable Here").await;
+            round.expect(488).await;
+        }
+        Final::Cancelled => {
+            at_bob.respond(180, "Ringing").await;
+            round.expect(180).await;
+            let Round::Reinvite(invite) = round else { panic!("only a re-INVITE is CANCELled") };
+            invite.cancel().await.expect(200).await;
+            s.bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
+            at_bob.respond(487, "Request Terminated").await;
+            round.expect(487).await;
+        }
     }
 }
 
-async fn settled_by_the_copy(name: &str, method: InDialogMethod, fault: Fault, when: Answered) {
-    let mut s = Scene::answered(name).await;
-    let points = s.cluster.fh.turn_points();
-    let relay = TurnAt { turn: points.turns(&s.call_ref).len() + 1, point: TurnPoint::Applied };
-    let reached = points.arm(relay);
-    let reinvite = matches!(method, InDialogMethod::Invite);
-    let mut round = s.dialog.request(method, reinvite.then_some(OFFER)).await;
-    let held = reached.await.expect("the backup applies the request's write");
+async fn settled_by_the_copy(
+    name: &str,
+    method: InDialogMethod,
+    fault: Fault,
+    when: Answered,
+    end: Final,
+) {
+    let (mut s, mut dialog) = Scene::answered(name).await;
+    let reached = s.next_relay();
+    let mut round = match method {
+        InDialogMethod::Invite => Round::Reinvite(dialog.reinvite(Some(OFFER)).await),
+        _ => Round::Plain(dialog.request(method, None).await),
+    };
+    let held = reached.await;
     match fault {
         Fault::RestartInPlace => {
             s.cluster.fh.strike(Incident::PrimaryKilled);
@@ -178,9 +290,7 @@ async fn settled_by_the_copy(name: &str, method: InDialogMethod, fault: Fault, w
     held.release();
     if fault == Fault::CutOff {
         s.cluster.fh.advance(TAKEN_OVER_WITHIN).await;
-        let sent = sip_message::Method::from(method.as_str());
-        let (copy, to) = last_request_sent(&s.cluster.fh, s.alice.addr(), &sent);
-        s.alice.try_send_datagram(&copy, to).await.expect("the caller's request goes again");
+        s.caller_repeats(method).await;
     }
     let mut at_bob = s.bob.receive_tolerating(method.as_str(), &["OPTIONS"]).await;
     assert!(s.cluster.node(&s.placement.backup).serves(&s.call_ref), "the backup took it over");
@@ -188,32 +298,67 @@ async fn settled_by_the_copy(name: &str, method: InDialogMethod, fault: Fault, w
     if when == Answered::Later {
         s.primary_back(fault).await;
     }
-    accept(&mut at_bob, method).await;
-    round.expect_tolerating(200, &["OPTIONS"]).await;
-    if reinvite {
-        s.dialog.ack(None).await;
-        s.bob.receive_ack_of(at_bob.request().cseq().seq()).await;
-    }
+    answer((&s, &mut dialog), &mut round, &mut at_bob, end).await;
     if when == Answered::AtTheCopy {
         s.primary_back(fault).await;
     }
-    s.goes_on_and_ends().await;
+    s.goes_on().await;
+    s.ends(dialog).await;
 }
 
 macro_rules! cell {
-    ($name:ident, $method:ident, $fault:ident, $when:ident) => {
+    ($name:ident, $method:ident, $fault:ident, $when:ident, $end:ident) => {
         #[tokio::test(start_paused = true)]
         async fn $name() {
-            let name = stringify!($name);
-            settled_by_the_copy(name, InDialogMethod::$method, Fault::$fault, Answered::$when)
+            let (method, fault) = (InDialogMethod::$method, Fault::$fault);
+            settled_by_the_copy(stringify!($name), method, fault, Answered::$when, Final::$end)
                 .await;
         }
     };
 }
 
-cell!(an_info_answered_after_a_restart_in_place, Info, RestartInPlace, Later);
-cell!(an_update_answered_after_a_restart_in_place, Update, RestartInPlace, Later);
-cell!(an_info_answered_during_the_cut, Info, CutOff, AtTheCopy);
-cell!(an_info_answered_after_the_cut, Info, CutOff, Later);
-cell!(an_update_answered_during_the_cut, Update, CutOff, AtTheCopy);
-cell!(a_reinvite_answered_during_the_cut, Invite, CutOff, AtTheCopy);
+cell!(an_info_answered_after_a_restart_in_place, Info, RestartInPlace, Later, Accepted);
+cell!(an_update_answered_after_a_restart_in_place, Update, RestartInPlace, Later, Accepted);
+cell!(an_info_answered_during_the_cut, Info, CutOff, AtTheCopy, Accepted);
+cell!(an_info_answered_after_the_cut, Info, CutOff, Later, Accepted);
+cell!(an_update_answered_during_the_cut, Update, CutOff, AtTheCopy, Accepted);
+cell!(a_reinvite_answered_during_the_cut, Invite, CutOff, AtTheCopy, Accepted);
+cell!(a_reinvite_refused_during_the_cut, Invite, CutOff, AtTheCopy, Refused);
+cell!(a_reinvite_cancelled_during_the_cut, Invite, CutOff, AtTheCopy, Cancelled);
+
+/// A PRACK the copy settled across a cut leaves the ringing call up: it goes
+/// on past Timer F, and its callee answers.
+#[tokio::test(start_paused = true)]
+async fn a_prack_answered_during_the_cut() {
+    let mut s = Scene::start("a_prack_answered_during_the_cut").await;
+    let through = s.cluster.proxy.addr();
+    let invite = s.alice.invite(&s.bob).with_header("Supported", "100rel");
+    let mut call = invite.through(through).send().await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    let progress = at_bob.respond(183, "Session Progress").with_header("Require", "100rel");
+    progress.with_header("RSeq", "1").with_sdp(OFFER).await;
+    let shown = call.expect(183).await;
+    let tag = shown.to().tag().expect("an early dialog").to_string();
+    let rseq = shown.header::<RSeq>().expect("an RSeq").expect("a readable RSeq").value();
+    let rack = format!("{rseq} {} INVITE", shown.cseq().seq());
+    s.settled().await;
+
+    let reached = s.next_relay();
+    let prack = call.send_request(InDialogMethod::Prack).with_to_tag(&tag).with_rack(&rack);
+    let mut prack = prack.with_sdp(ANSWER).send().await;
+    let held = reached.await;
+    s.cut_off_the_primary().await;
+    held.release();
+    s.cluster.fh.advance(TAKEN_OVER_WITHIN).await;
+    s.caller_repeats(InDialogMethod::Prack).await;
+    s.bob.receive("PRACK").await.respond(200, "OK").await;
+    prack.expect(200).await;
+    s.primary_back(Fault::CutOff).await;
+    s.goes_on().await;
+
+    at_bob.respond(200, "OK").await;
+    call.expect(200).await;
+    let dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    s.ends(dialog).await;
+}
