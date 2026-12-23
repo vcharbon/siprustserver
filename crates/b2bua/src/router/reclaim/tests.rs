@@ -5,13 +5,17 @@
 //! the call cleanly; a meeting is not this node's write (ADR-0014). The
 //! replica reap's release of deferred terminals: [`deferred_terminals`].
 
+use std::time::Duration;
+
 use call::{Call, CallModelState, LegState, MsgpackCodec, TerminationCause};
+use sip_net::{BindUdpOpts, SignalingNetwork};
+use sip_net_testkit::SimulatedSignalingNetwork;
 
 use super::parked_probe_tests::backups_probe;
 use super::{meet_refused_flush, reconcile_reverse_flush, FlushDirection};
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
-use crate::router::test_support::{invite, node, src, Node};
+use crate::router::test_support::{heard, invite, node, node_on, src, Node};
 use crate::store::PutOpts;
 use crate::store::{
     envelope, CallStore, CallTopology, Enveloped, MaterialiseOrigin, PartitionRole,
@@ -105,8 +109,10 @@ async fn meet(
 
 /// **A copy the record contains brings its exempt fields, and nothing
 /// else.** The backup sent a request to the caller since it read the
-/// record's last compared write: the record keeps its own content and takes
-/// the higher sequence and both counters, its stamp its own.
+/// record's last compared write, a keepalive: the record keeps its own content
+/// and takes the higher sequence and both counters, its stamp its own. It is
+/// written once at that sequence, for the backup to stand down on; the same
+/// copy met again draws no write.
 #[tokio::test(start_paused = true)]
 async fn a_copy_the_record_contains_brings_its_exempt_fields_alone() {
     let n = node("w0").await;
@@ -118,8 +124,11 @@ async fn a_copy_the_record_contains_brings_its_exempt_fields_alone() {
     let after = n.core.router_ctx().state.peek(&live.call.call_ref).expect("the call plays on");
     assert_eq!(callers_sequence(&after), callers_sequence(&copy.call), "the backup's request");
     assert_eq!(after.callback_context, live.call.callback_context, "the record's own content");
-    assert_eq!(live_versions(&n, &live.call.call_ref), ((6, 2), (6, 1)));
+    assert_eq!(live_versions(&n, &live.call.call_ref), ((7, 2), (6, 1)), "written once");
     assert_eq!(n.metrics.repl_reverse_flush_refused_total(), 1, "the record kept its copy");
+    let (ctx, again) = (n.core.router_ctx(), body(&copy));
+    meet_refused_flush(ctx, FlushDirection::Reverse, &live.call.call_ref, &again, 0).await;
+    assert_eq!(live_versions(&n, &live.call.call_ref), ((7, 2), (6, 1)), "and no more");
     assert_eq!(n.metrics.repl_copies_diverged_total(), 0);
 }
 
@@ -520,9 +529,14 @@ async fn a_copy_plays_on_from_its_primarys_ending_over_its_own_request() {
 /// leaves the call to it, sends nothing and writes no CDR.
 #[tokio::test(start_paused = true)]
 async fn a_copy_stands_down_on_its_primarys_ending_over_its_own_probe() {
-    let n = node("w1").await;
+    let net = SimulatedSignalingNetwork::new(1);
+    let n = node_on(&net, "w1", |_| {}, Vec::new()).await;
+    let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.unwrap();
     let by = n.core.router_ctx().relay_owner.clone();
-    let copy = requesting(answered(4, 2, CallModelState::Active), by, backups_probe(2, 32_000));
+    let mut held = answered(4, 2, CallModelState::Active);
+    let d = held.call.a_leg.dialogs.confirmed_mut().expect("the caller's dialog");
+    d.remote_target = format!("sip:alice@{}", src());
+    let copy = requesting(held, by, backups_probe(2, 32_000));
     let ending = raised_to(answered(6, 2, CallModelState::Terminating), &copy.call);
     meet(&n, &copy, &ending, FlushDirection::Forward, MaterialiseOrigin::Takeover).await;
 
@@ -530,6 +544,11 @@ async fn a_copy_stands_down_on_its_primarys_ending_over_its_own_probe() {
     assert!(ctx.state.peek(&copy.call.call_ref).is_none(), "the copy stood down");
     assert_eq!(n.metrics.repl_stand_down_total(), 1, "counted as a stand-down");
     assert_eq!(n.metrics.repl_copies_diverged_total(), 0, "no divergence");
+    let sent = heard(&*caller, Duration::from_secs(40)).await;
+    assert!(
+        sent.is_empty(),
+        "nothing leaves toward the caller, past the probe's Timer F: {sent:?}"
+    );
     assert!(n.cdr.snapshot().is_empty(), "the copy writes no CDR");
 }
 

@@ -688,7 +688,10 @@ non-INVITE request of its own open, plays on until a later write of the
 worker covers it. Its open keepalive OPTIONS alone keeps no copy: once the
 worker's record reached that CSeq and holds no other request there, the
 OPTIONS' final is a stray to the worker (§4), which probes again on its
-interval (`request_open_beside_a_keepalive.rs`). A message the proxy routes to the backup
+interval. An OPTIONS sent between the worker's pull and the arrival of its
+write lies past that write: the worker, met by the copy's write carrying that
+CSeq, writes the call once more, and the copy stands down
+(`request_open_beside_a_keepalive.rs`). A message the proxy routes to the backup
 meanwhile takes the call over afresh there; a final the copy takes that way is
 met by the worker, which writes the call once so the copy stands down again,
 and a 2xx it takes from the copy goes on along the copy's §13.3.1.4 ladder,

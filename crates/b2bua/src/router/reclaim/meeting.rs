@@ -4,15 +4,16 @@
 //! cleanly ([`super::diverged`]). A meeting is not this node's write: the
 //! live copy is replaced without a bump of this node's axis
 //! ([`CallState::update_quiet`](crate::store::CallState::update_quiet)) and
-//! without a flush. The one exception is a taken copy that carries a leg's
-//! dialling INVITE, or its final, the other node took as a takeover copy
-//! while this node was not routable or read dead: the primary takes that
-//! INVITE's client transaction over and writes once so the copy stands down
-//! (ADR-0047 D7).
+//! without a flush. In two meetings the primary writes the call once, so the
+//! takeover copy it met stands down (ADR-0047 D7): it takes a copy that
+//! carries a leg's dialling INVITE, or its final, the other node took while
+//! this node was not routable or read dead, whose client transaction it takes
+//! over; and it keeps its record over a copy that sent a keepalive probe past
+//! it, one write per copy that did.
 
 use std::sync::Arc;
 
-use call::helpers::{lifecycle_behind, settled_in, with_own_running};
+use call::helpers::{lifecycle_behind, sent_past, settled_in, with_own_running};
 use call::{Call, CallModelState};
 
 use super::super::materialise::{answered_invite_seeds, dialled_invite_seeds, relayed_server_key};
@@ -38,10 +39,13 @@ use crate::store::Enveloped;
 ///   ([`discharge_met_ending`]); `Terminating`, its `Terminated` write is
 ///   awaited. Otherwise the copy that contains the other stands: the copy
 ///   taken whole is the call's new record, its answered INVITEs seeded in
-///   the layer ([`answered_invite_seeds`]).
+///   the layer ([`answered_invite_seeds`]). A record that stands below the
+///   CSeq of a request the copy sent, a keepalive probe (any other request is
+///   a compared write), is written once at that CSeq ([`announce_reclaim`]):
+///   the copy plays on from a write that had not reached it ([`covers`]).
 /// - A **forward** copy is the primary's, reaching a takeover copy. A primary
-///   that contains the copy and holds every request record it keeps open,
-///   its keepalive probe by its CSeq alone, stands it down ([`covers`]). A copy never plays on from an ending over
+///   that contains the copy and holds every request record it keeps open
+///   stands it down ([`covers`]). A copy never plays on from an ending over
 ///   what only it can end: an ending primary's copy that leaves this copy a
 ///   request it relays or holds open, or a callee dialog further along, ends
 ///   the call over both, this copy's teardown answering its own
@@ -106,10 +110,16 @@ pub(in crate::router) async fn meet_live(
     let by = &ctx.relay_owner;
     match met {
         Met::Held(kept) => {
-            if let FlushDirection::Reverse = direction {
+            let reverse = matches!(direction, FlushDirection::Reverse);
+            if reverse {
                 ctx.metrics.bump_repl_reverse_flush_refused();
             }
+            let probed = reverse && sent_past(&live.call, &incoming.call);
+            let record = probed.then(|| kept.call.clone());
             keep(ctx, live, kept);
+            if let Some(record) = record {
+                announce_reclaim(ctx, record);
+            }
         }
         Met::Incoming(taken) => match direction {
             FlushDirection::Reverse => {

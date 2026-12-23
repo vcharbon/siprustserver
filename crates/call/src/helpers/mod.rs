@@ -136,7 +136,9 @@ pub use request_records::{
     RecordHolder,
 };
 pub use resolved::{response_origin, Resolved, ResponseFacts, ResponseOrigin, UNRESOLVED};
-pub use sequence::{holds_records_of, keep_dialogs, raise_sequences, settled_in, union_refers};
+pub use sequence::{
+    holds_records_of, keep_dialogs, raise_sequences, sent_past, settled_in, union_refers,
+};
 pub use services::{
     promote_pem_promoted, promote_pem_state, promote_pem_window_open, record_relay_first_18x_value,
     refer_processed_locally, relay_first_18x_first_relayed, relay_first_18x_messages,

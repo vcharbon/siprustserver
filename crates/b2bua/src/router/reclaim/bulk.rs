@@ -354,7 +354,8 @@ pub(super) async fn reclaim_into_live(ctx: &Arc<RouterCtx>, call_ref: &str) -> b
 /// the change the write records, one `p` increment, and it reaches the
 /// backup's Element as the primary's write, where a takeover copy of the call
 /// stands down on it (ADR-0047 D7). Every reclaim path writes it, the bulk
-/// pass, a straggler and an on-demand reclaim alike. A quiet call the backup
+/// pass, a straggler and an on-demand reclaim alike, and a meeting that finds
+/// the copy beside the reclaimed call ([`super::meet_live`]). A quiet call the backup
 /// never wrote has no copy and is not written, so the reclaim of a large
 /// partition stays write-free for those. Whether it wrote.
 pub(in crate::router) fn announce_reclaim(ctx: &Arc<RouterCtx>, call: Call) -> bool {

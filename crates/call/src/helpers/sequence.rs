@@ -131,6 +131,16 @@ pub fn raise_sequences(mut held: Call, incoming: &Call) -> Call {
     held
 }
 
+/// Whether `other` sent a request on a dialog both hold past the last one
+/// `held` counts there: `held`'s own sequence rises in [`raise_sequences`].
+pub fn sent_past(held: &Call, other: &Call) -> bool {
+    every_leg(other).any(|leg| {
+        let Some(ours) = find_leg(held, &leg.leg_id) else { return false };
+        let counts = |d: &Dialog| ours.dialogs.by_tags(&d.our_tag, &d.peer_tag);
+        leg.dialogs.iter().any(|d| counts(d).is_some_and(|o| d.our_cseq > o.our_cseq))
+    })
+}
+
 fn raise_leg(leg: &mut Leg, incoming: &Call) {
     let Some(theirs) = find_leg(incoming, &leg.leg_id) else { return };
     for d in leg.dialogs.iter_mut() {
