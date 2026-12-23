@@ -5,7 +5,8 @@
 //! the endpoint. A connection without one is not read, so its transport slows
 //! its peer, and no other connection waits for it. What such a peer sent waits
 //! out of sight, so each of its messages tells how long the connection has been
-//! [`Behind`]; the queue's own delay is that of what waits here.
+//! [`Behind`]. The queue's own delay is that of the connections that are not: a
+//! peer that sends more than is taken keeps its messages waiting, not others.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -51,18 +52,49 @@ impl Lane {
 }
 
 /// The place of one message, given back when dropped.
+#[derive(Debug)]
 pub(super) struct Place {
     _message: OwnedSemaphorePermit,
     _bytes: OwnedSemaphorePermit,
     _endpoint: OwnedSemaphorePermit,
 }
 
+/// The place a taken message still has in its connection's queue, until it and
+/// what [`shares`](Self::share) it are dropped: a consumer keeps it for as long
+/// as what the message raised waits in a queue of its own, so one connection's
+/// part of that queue is bounded too. A clone holds none: a packet that is
+/// recorded or peeked at never stops its connection.
+#[derive(Debug, Default)]
+pub struct QueuePlace(Option<Arc<Place>>);
+
+impl QueuePlace {
+    /// The same place, held once more.
+    pub fn share(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl Clone for QueuePlace {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+/// Alike whatever they hold: a place is no part of what was received.
+impl PartialEq for QueuePlace {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for QueuePlace {}
+
 struct Waiting {
     entered: Instant,
     /// Since when its connection was behind when it entered.
     behind: Option<Instant>,
     packet: UdpPacket,
-    _place: Place,
+    place: Place,
 }
 
 #[derive(Default)]
@@ -79,13 +111,12 @@ struct Held {
 }
 
 impl Held {
-    /// How long the next message taken has waited.
+    /// How long the next message of a connection that is not behind has waited.
     fn wait(&self) -> Duration {
-        self.next().map_or(Duration::ZERO, |next| next.entered.elapsed())
-    }
-
-    fn next(&self) -> Option<&Waiting> {
-        self.lanes.get(self.turns.front()?)?.front()
+        let mut heads =
+            self.turns.iter().filter_map(|connection| self.lanes.get(connection)?.front());
+        let next = heads.find(|head| head.behind.is_none());
+        next.map_or(Duration::ZERO, |next| next.entered.elapsed())
     }
 
     fn push(&mut self, connection: ConnectionId, waiting: Waiting) {
@@ -108,7 +139,8 @@ impl Held {
         }
         self.depth = self.depth.saturating_sub(1);
         let behind = waiting.behind.map_or(Duration::ZERO, |since| since.elapsed());
-        Some(UdpPacket { behind, ..waiting.packet })
+        let queued = QueuePlace(Some(Arc::new(waiting.place)));
+        Some(UdpPacket { behind, queued, ..waiting.packet })
     }
 }
 
@@ -194,7 +226,7 @@ impl Inbound {
             tap(&packet, RecvDisposition::Delivered);
         }
         let behind = held.behind.get(&connection).copied();
-        held.push(connection, Waiting { entered: Instant::now(), behind, packet, _place: place });
+        held.push(connection, Waiting { entered: Instant::now(), behind, packet, place });
         drop(held);
         self.filled.notify_one();
         true
@@ -239,7 +271,8 @@ impl Inbound {
         lanes.flatten().map(|waiting| waiting.packet.clone()).collect()
     }
 
-    /// How many messages wait here, and how long the next one taken has.
+    /// How many messages wait here, and how long the next one of a connection
+    /// that is not behind has.
     pub fn load(&self) -> QueueLoad {
         let held = self.lock();
         QueueLoad { depth: held.depth, wait: held.wait() }

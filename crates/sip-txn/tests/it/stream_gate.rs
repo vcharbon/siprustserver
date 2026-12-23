@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::{CustomParser, SipMessage, SipParser};
-use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork, UdpEndpoint};
+use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork, StreamLimits, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use sip_txn::{
     EventQueueClass, Home, InviteClass, InviteRefusals, NewCallGate, TransactionConfig,
@@ -26,22 +26,34 @@ struct Node {
     events: TransactionEvents,
     datagrams: Box<dyn UdpEndpoint>,
     connection: Box<dyn UdpEndpoint>,
-    _net: SimulatedSignalingNetwork,
+    net: SimulatedSignalingNetwork,
 }
 
-async fn listener(net: &SimulatedSignalingNetwork, at: &str) -> Box<dyn UdpEndpoint> {
+/// A listener whose every connection has `max_queued` places.
+async fn listener(
+    net: &SimulatedSignalingNetwork,
+    at: &str,
+    max_queued: usize,
+) -> Box<dyn UdpEndpoint> {
+    let limits = StreamLimits { max_queued, ..StreamLimits::default() };
     let bind = BindUdpOpts::new(addr(at), 1_024);
-    net.bind_stream(BindStreamOpts::new(bind)).await.expect("binds")
+    net.bind_stream(BindStreamOpts::new(bind).with_limits(limits)).await.expect("binds")
 }
 
 impl Node {
     /// A layer on one address by datagrams and, unless `alone`, one on
     /// connections first.
     async fn spawn(config: TransactionConfig, alone: bool) -> Self {
+        Self::bounded(config, alone, 1_024).await
+    }
+
+    /// [`spawn`](Self::spawn), each connection to the layer with `max_queued`
+    /// places.
+    async fn bounded(config: TransactionConfig, alone: bool, max_queued: usize) -> Self {
         let net = SimulatedSignalingNetwork::new(1);
         let bind = |at: &str| BindUdpOpts::new(addr(at), 1_024);
         let home = |endpoint| Home { endpoint, advertised: None };
-        let mut homes = vec![home(listener(&net, B2BUA).await)];
+        let mut homes = vec![home(listener(&net, B2BUA, max_queued).await)];
         if !alone {
             homes.push(home(net.bind_udp(bind(B2BUA)).await.expect("binds")));
         }
@@ -51,8 +63,8 @@ impl Node {
                 .expect("the homes are served");
         assert_eq!(txn.metrics().event_queue_capacity(), QUEUE);
         let datagrams = net.bind_udp(bind(PEER)).await.expect("binds");
-        let connection = listener(&net, PEER).await;
-        Self { txn, events, datagrams, connection, _net: net }
+        let connection = listener(&net, PEER, 1_024).await;
+        Self { txn, events, datagrams, connection, net }
     }
 
     async fn both() -> Self {
@@ -219,4 +231,42 @@ async fn new_calls_of_connections_are_refused_before_their_share_is_full() {
 
     while node.events.try_recv().is_ok() {}
     assert!(!is_refused(&*node.connection, "after", None).await, "room again: admitted");
+}
+
+/// A connection's events are bounded as its messages are: the share stays with
+/// the others.
+#[tokio::test(start_paused = true)]
+async fn one_connection_never_holds_the_share_of_all() {
+    let mut node = Node::bounded(refusing(), false, 4).await;
+    let sent = names("connection", 100);
+    send_infos(&*node.connection, &sent).await;
+    assert_eq!(node.depth(), 4);
+    let other = listener(&node.net, "192.0.2.77:5060", 4).await;
+    assert!(!is_refused(&*other, "of-another", None).await);
+    assert_eq!(node.depth(), 5);
+    let taken = node.taken().await;
+    let came: Vec<_> = taken.iter().filter(|id| id.starts_with("connection")).collect();
+    assert_eq!(came, sent.iter().collect::<Vec<_>>(), "none dropped, in order");
+}
+
+/// A new call that waited behind its connection's unread messages is refused
+/// from the age at which the queue refuses, and not before.
+#[tokio::test(start_paused = true)]
+async fn a_call_that_waited_unread_is_refused_from_the_age() {
+    for (unread_ms, refused) in [(400, false), (500, true)] {
+        let config = refusing();
+        let age = std::time::Duration::from_millis(450);
+        let gate = config.new_call_gate.clone().map(|gate| gate.refusing_at_age(age));
+        let config = TransactionConfig { new_call_gate: gate, ..config };
+        let mut node = Node::bounded(config, false, 2).await;
+        send_infos(&*node.connection, &names("connection", 3)).await;
+        assert!(!is_refused(&*node.connection, "waits", None).await, "unread yet");
+        elapse_ms(unread_ms - 70).await;
+        assert_eq!(node.depth(), 2);
+        while node.events.try_recv().is_ok() {}
+        elapse_ms(10).await;
+        assert_eq!(node.depth(), 2 - usize::from(refused), "after {unread_ms} ms");
+        let count = node.txn.metrics().new_call_gate_refused(InviteClass::Normal);
+        assert_eq!(count, u64::from(refused), "after {unread_ms} ms");
+    }
 }

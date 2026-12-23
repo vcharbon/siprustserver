@@ -15,7 +15,7 @@ use crate::timers::{ms, TXN_SWEEP_INTERVAL};
 use super::handle::{Command, Forget};
 use super::home::{HomeId, Homes};
 use super::owner::Owner;
-use super::stream_gate::Intake;
+use super::stream_gate::{Intake, OnStream};
 use super::txn::Timer;
 use super::unreached::Unreached;
 
@@ -92,8 +92,10 @@ pub(super) async fn run(
             Work::Command(c) => owner.handle_command(&homes, c).await,
             Work::Timer(t) => owner.fire_timer(&homes, t).await,
             Work::Sweep => owner.sweep(),
-            Work::Packet(p, home) => {
-                owner.on_stream = owner.is_reliable(home).then_some(p.behind);
+            Work::Packet(mut p, home) => {
+                let place = std::mem::take(&mut p.queued);
+                let carried = OnStream { behind: p.behind, place };
+                owner.on_stream = owner.is_reliable(home).then_some(carried);
                 owner.handle_packet(&homes, p, home).await;
                 owner.on_stream = None;
             }

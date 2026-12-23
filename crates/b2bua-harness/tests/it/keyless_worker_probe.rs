@@ -17,7 +17,8 @@ use std::time::Duration;
 use b2bua::ingress_brake::IngressBrakeConfig;
 use b2bua::TurnProbes;
 use b2bua_harness::{
-    send_backlog, settle_until, B2buaScene, B2buaSut, BurstAnswers, InboundPace, Pace, RouterPace,
+    backlog_harness, send_backlog, settle_until, B2buaScene, B2buaSut, BurstAnswers, InboundPace,
+    Pace, RouterPace,
 };
 use scenario_harness::Agent;
 use sip_message::generators::OutOfDialogMethod;
@@ -66,12 +67,15 @@ async fn refused_all(s: &B2buaScene, answers: &BurstAnswers, count: usize, step:
 async fn an_engaged_brake_answers_a_keyless_workers_unsigned_probe_ahead_of_the_backlog() {
     let pace = InboundPace::new();
     let inbound = pace.clone();
-    let s = B2buaScene::with_b2bua("keyless-probe-behind-the-brake", move |bob_port| {
-        B2buaSut::route_all_to("127.0.0.1", bob_port)
-            .inbound_pace(inbound)
-            .ingress_brake(IngressBrakeConfig::by_depth(256, 100))
-            .tune(|c| c.cluster_key = None)
-    })
+    let s = B2buaScene::on_harness(
+        backlog_harness("keyless-probe-behind-the-brake"),
+        move |bob_port| {
+            B2buaSut::route_all_to("127.0.0.1", bob_port)
+                .inbound_pace(inbound)
+                .ingress_brake(IngressBrakeConfig::by_depth(256, 100))
+                .tune(|c| c.cluster_key = None)
+        },
+    )
     .await;
     let answers = BurstAnswers::default();
     let carol = s.h.agent_with_pre_ingress("carol", "127.0.0.1:5062", answers.hook()).await;
@@ -116,11 +120,14 @@ async fn an_engaged_brake_answers_a_keyless_workers_unsigned_probe_ahead_of_the_
 async fn a_keyless_workers_unsigned_probe_behind_a_router_backlog_is_answered_in_its_window() {
     let pace = RouterPace::new();
     let probe = TurnProbes::new(pace.clone());
-    let s = B2buaScene::with_b2bua("keyless-probe-behind-the-router", move |bob_port| {
-        B2buaSut::route_all_to("127.0.0.1", bob_port)
-            .turn_probe(probe)
-            .tune(|c| c.cluster_key = None)
-    })
+    let s = B2buaScene::on_harness(
+        backlog_harness("keyless-probe-behind-the-router"),
+        move |bob_port| {
+            B2buaSut::route_all_to("127.0.0.1", bob_port)
+                .turn_probe(probe)
+                .tune(|c| c.cluster_key = None)
+        },
+    )
     .await;
     let answers = BurstAnswers::default();
     let carol = s.h.agent_with_pre_ingress("carol", "127.0.0.1:5062", answers.hook()).await;

@@ -54,8 +54,9 @@ peer ended after a stuck poll, for 212 s, normal or emergency. This is not a loa
 On a home over TCP, the messages of all connections hold at most half of the events of check 7 (256
 by default). At that limit, the worker reads no more from the connections, and TCP slows the
 peers. The worker refuses new calls from connections at three quarters of that limit (192). It
-also refuses the new calls of a connection whose messages waited 450 ms or more to be read. The
-calls of other connections and of UDP peers pass.
+also refuses the new calls of a connection that sends more than the worker reads, when this
+continues for 450 ms or more. One connection holds at most 32 messages in the worker, so the calls
+of other connections and of UDP peers pass.
 
 The proxy has two gates of its own before these. It refuses new calls when its own CPU use is
 above 0.8 or its rate bucket is empty. It also sends new calls away from a worker that reports a

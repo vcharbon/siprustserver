@@ -10,8 +10,7 @@ use std::sync::Arc;
 
 use sip_message::header::Via;
 use sip_message::received::{reopened_destination, stamp_received, stamped_destination, Received};
-use sip_message::sniff::is_response;
-use sip_message::{SipMessage, SipRequest, SipResponse};
+use sip_message::{is_written_response, SipMessage, SipRequest, SipResponse};
 use sip_net::{SendError, SendErrorKind};
 use sip_retransmit::{Ladder, Schedule};
 
@@ -105,7 +104,7 @@ impl Owner {
         dest: SocketAddr,
     ) -> Result<(), SendError> {
         let endpoint = served.endpoint();
-        if !is_response(buf) {
+        if !is_written_response(buf) {
             return endpoint.send_to(buf, dest).await;
         }
         match endpoint.send_open(buf, dest).await {

@@ -5,7 +5,9 @@
 //! room for what it raises.
 
 use std::sync::Arc;
+use std::time::Duration;
 
+use sip_net::stream::QueuePlace;
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 use crate::event::TransactionEvent;
@@ -15,6 +17,17 @@ use crate::event::TransactionEvent;
 pub(crate) struct Queued {
     pub event: TransactionEvent,
     pub _place: Option<OwnedSemaphorePermit>,
+    /// The place of that message in its connection's own queue.
+    pub _queued: QueuePlace,
+}
+
+/// The connection the packet of a turn came on.
+pub(super) struct OnStream {
+    /// How long it had been behind.
+    pub behind: Duration,
+    /// The packet's place in its queue, kept by each event the packet raises:
+    /// one connection's events are bounded as its messages are.
+    pub place: QueuePlace,
 }
 
 /// The places of the events that connections raised.

@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use b2bua::TurnProbes;
 use b2bua_harness::{
-    send_backlog, signed_probe, B2buaScene, B2buaSut, BurstAnswers, Pace, RouterPace,
+    backlog_harness, send_backlog, signed_probe, B2buaScene, B2buaSut, BurstAnswers, Pace,
+    RouterPace,
 };
 use tokio::time::Instant;
 
@@ -27,10 +28,11 @@ const REPLY_WINDOW: Duration = Duration::from_millis(1500);
 async fn an_options_behind_a_backlog_is_answered_within_the_probe_reply_window() {
     let pace = RouterPace::new();
     let probe = TurnProbes::new(pace.clone());
-    let s = B2buaScene::with_b2bua("options-answer-under-backlog", move |bob_port| {
-        B2buaSut::route_all_to("127.0.0.1", bob_port).turn_probe(probe)
-    })
-    .await;
+    let s =
+        B2buaScene::on_harness(backlog_harness("options-answer-under-backlog"), move |bob_port| {
+            B2buaSut::route_all_to("127.0.0.1", bob_port).turn_probe(probe)
+        })
+        .await;
     let answers = BurstAnswers::default();
     let carol = s.h.agent_with_pre_ingress("carol", "127.0.0.1:5062", answers.hook()).await;
     let mut dialog = s.establish().await;

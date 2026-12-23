@@ -34,7 +34,7 @@ use super::refusals::InviteRefusals;
 use super::reliable::Reliable;
 use super::self_release::SelfReleaseWatch;
 use super::shrink::{shrink_idle, SHRINK_MIN_CAPACITY};
-use super::stream_gate::{Queued, StreamGate};
+use super::stream_gate::{OnStream, Queued, StreamGate};
 use super::txn::{CancelWire, HeldAs, Timer, Transaction, TxnId, TxnRef, TxnRole};
 use super::unattributed::Unattributed;
 
@@ -71,9 +71,9 @@ pub(super) struct Owner {
     pub(super) stream_gate: StreamGate,
     /// Which homes receive on connections.
     pub(super) reliable: Reliable,
-    /// How long the connection the packet of this turn came on had been behind;
-    /// `None` for a datagram, and out of such a turn.
-    pub(super) on_stream: Option<std::time::Duration>,
+    /// The connection the packet of this turn came on; `None` for a datagram, and
+    /// out of such a turn.
+    pub(super) on_stream: Option<OnStream>,
     /// The entry stamps of the events in `events_tx`'s queue.
     pub(super) event_ages: Arc<EventAges>,
     /// The keepalive lane ([`TransactionConfig::keepalive_lane`](crate::TransactionConfig)),

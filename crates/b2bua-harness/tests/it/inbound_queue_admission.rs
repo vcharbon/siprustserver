@@ -18,10 +18,11 @@ use b2bua::admission::Class;
 use b2bua::ingress_brake::IngressBrakeConfig;
 use b2bua::new_calls::Refusal;
 use b2bua_harness::{
-    send_backlog, settle_until, signed_probe, B2buaScene, B2buaSut, BurstAnswers, InboundPace,
+    backlog_harness, send_backlog, settle_until, signed_probe, B2buaScene, B2buaSut, BurstAnswers,
+    InboundPace,
 };
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
-use scenario_harness::{Agent, Dialog, Harness, SIMULATED_TRANSIT_DELAY_MS};
+use scenario_harness::{Agent, Dialog};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::{Reason, RetryAfter};
 use sip_message::worker_report::{self, Readiness};
@@ -45,10 +46,10 @@ const REOFFER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 12
 /// A scene whose worker takes its datagrams at the returned pace, with the
 /// ingress brake on the wait alone when `brake`, and carol, the backlog
 /// sender.
-async fn paced_scene(h: Harness, brake: bool) -> (B2buaScene, InboundPace, Agent, BurstAnswers) {
+async fn paced_scene(name: &str, brake: bool) -> (B2buaScene, InboundPace, Agent, BurstAnswers) {
     let pace = InboundPace::new();
     let inbound = pace.clone();
-    let s = B2buaScene::on_harness(h, move |bob_port| {
+    let s = B2buaScene::on_harness(backlog_harness(name), move |bob_port| {
         let sut = B2buaSut::route_all_to("127.0.0.1", bob_port).inbound_pace(inbound);
         if brake {
             sut.ingress_brake(IngressBrakeConfig::by_depth(256, 100))
@@ -145,12 +146,7 @@ async fn readiness(s: &B2buaScene) -> Option<Readiness> {
 /// is admitted.
 #[tokio::test(start_paused = true)]
 async fn a_backlog_in_the_inbound_queue_trips_the_gate_and_the_brake_refuses_on_arrival() {
-    let h = Harness::over_datagrams(
-        "inbound-queue-admission-brake",
-        SIMULATED_TRANSIT_DELAY_MS,
-        "one sender's whole backlog waits in the inbound queue",
-    );
-    let (s, pace, carol, answers) = paced_scene(h, true).await;
+    let (s, pace, carol, answers) = paced_scene("inbound-queue-admission-brake", true).await;
     let mut held = s.establish().await;
 
     pace.set(PER_TAKE);
@@ -213,8 +209,7 @@ async fn a_backlog_in_the_inbound_queue_trips_the_gate_and_the_brake_refuses_on_
 /// event-queue reason: the gate tripped on the queue's wait and refuses.
 #[tokio::test(start_paused = true)]
 async fn with_no_brake_the_transaction_layer_refuses_while_the_gate_does() {
-    let h = Harness::new("inbound-queue-admission-no-brake");
-    let (s, pace, carol, answers) = paced_scene(h, false).await;
+    let (s, pace, carol, answers) = paced_scene("inbound-queue-admission-no-brake", false).await;
     let mut held = s.establish().await;
 
     pace.set(PER_TAKE);

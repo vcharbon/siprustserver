@@ -152,6 +152,12 @@ fn parse_status_line(
     Ok(StatusLine { version, status, reason })
 }
 
+/// Whether `raw`, a message this stack wrote, is a response: its first bytes
+/// are a status line's version (RFC 3261 §7.2).
+pub fn is_written_response(raw: &[u8]) -> bool {
+    raw.starts_with(b"SIP/2.0 ")
+}
+
 /// Whether `version` is SIP/2.0, compared ignoring ASCII case (RFC 3261 §7.1).
 pub(crate) fn is_sip_2_0(version: &str) -> bool {
     version.eq_ignore_ascii_case(crate::draft::SIP_VERSION)

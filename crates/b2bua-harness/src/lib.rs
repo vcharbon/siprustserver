@@ -53,7 +53,7 @@ pub mod terminated;
 mod wire_reads;
 pub mod witness;
 
-pub use backlog::{send_backlog, send_strays, BurstAnswers, BACKLOG_METHOD};
+pub use backlog::{backlog_harness, send_backlog, send_strays, BurstAnswers, BACKLOG_METHOD};
 pub use builder_seams::DEFAULT_ID_SEED;
 pub use home_routes::HomeRoutes;
 pub use inbound_pace::{InboundPace, PacedInbound};

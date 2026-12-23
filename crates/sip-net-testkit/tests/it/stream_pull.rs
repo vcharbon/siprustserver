@@ -192,6 +192,25 @@ async fn a_message_tells_how_long_its_connection_has_been_behind() {
     assert_eq!(caught_up.behind, Duration::ZERO);
 }
 
+/// A message keeps its place while its taker holds it, and a copy of it does not.
+#[tokio::test(start_paused = true)]
+async fn a_place_is_given_back_once_the_message_is_dropped_whatever_copies_remain() {
+    let pulled = Pulled::of(64).await;
+    let mut peer = pulled.peer(1).await;
+    send(&mut peer, &["m0", "m1", "m2", "m3"]).await;
+    let first = pulled.listener.recv().await.expect("a message");
+    let (copy, shared) = (first.clone(), first.queued.share());
+    advance_settled(20 * MS).await;
+    assert_eq!((pulled.listener.queue_depth(), pulled.counts().unread), (2, 1));
+    drop(first);
+    advance_settled(20 * MS).await;
+    assert_eq!(pulled.listener.queue_depth(), 2, "shared: held still");
+    drop(shared);
+    advance_settled(20 * MS).await;
+    assert_eq!((pulled.listener.queue_depth(), pulled.counts().unread), (3, 0));
+    drop(copy);
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_endpoint_dropped_ends_a_connection_it_does_not_read() {
     let pulled = Pulled::of(64).await;

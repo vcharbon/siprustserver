@@ -51,14 +51,16 @@ connection.
 
 ### 5. A connection is pulled
 
-Each connection has a queue of its own, and connections are taken in turn, one message each. The
+Each connection has 32 places, and connections are taken in turn, one message each. A message
+keeps its place until the call engine takes what it raised, so no connection fills the queue all
+of them share. The
 transaction layer takes a message only while the events that connections raised hold less than
 their share of the event queue (`TransactionConfig::stream_events`; the B2BUA gives them half the
 depth at which it refuses every new call). A connection past its places is not read, so its peer
 is slowed by the transport and no message is dropped. New calls on connections draw 503 from
 three quarters of that share, and those of one connection that waited behind for the age at which
 the event queue refuses. What a connection holds back counts against that connection
-alone: the node's own gate reads only what waits in its queues. A connection left unread for 8 s
+alone: the node's own gate leaves out the messages that waited behind. A connection left unread for 8 s
 is closed. Datagrams are taken as if there were no connections.
 
 ### 6. Nothing is sent twice, so nothing is dropped in silence
@@ -96,8 +98,10 @@ twice.
 - TLS is stated as a transport and served by no endpoint: a node stating it is refused.
 - A relayed in-dialog request, and a rewritten message, stay within a datagram on every transport
   (513 past it), a few bytes short of the longest message a connection takes here.
-- A node slow enough that one connection's queued messages wait past the gate's delay refuses
-  every new call: it is overloaded whoever calls.
+- A busy connection's 32 events delay the others in the event queue. A node that spends 9 ms on
+  each refuses every new call for them, and one that spends 1.6 ms keeps a refusal it began.
+- The time a connection has been behind stands for its messages' own wait, which nobody can read:
+  a peer never caught up is refused its new calls though the last one just left it.
 - Nothing bounds how many connections one peer opens, and an idle one is kept.
 - The connection counters (`StreamCounters`) are on no metrics page.
 - Homes over connections serve a standalone node: the front proxy speaks UDP, and ADR-0080's

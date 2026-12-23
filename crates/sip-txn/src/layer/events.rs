@@ -76,8 +76,13 @@ impl Owner {
         }
         let class = EventQueueClass::of(&event);
         let place = self.event_ages.stamp();
-        let held = if self.on_stream.is_some() { self.stream_gate.place() } else { None };
-        match self.events_tx.try_send(Queued { event, _place: held }) {
+        let on = self.on_stream.as_ref();
+        let queued = Queued {
+            event,
+            _place: on.and_then(|_| self.stream_gate.place()),
+            _queued: on.map_or_else(Default::default, |on| on.place.share()),
+        };
+        match self.events_tx.try_send(queued) {
             Ok(()) => {
                 self.event_ages.entered(place);
                 true
@@ -121,7 +126,11 @@ impl Owner {
     pub(super) fn flush_deferred(&mut self) {
         while let Some(ev) = self.deferred_events.pop_front() {
             let place = self.event_ages.stamp();
-            match self.events_tx.try_send(Queued { event: ev, _place: None }) {
+            match self.events_tx.try_send(Queued {
+                event: ev,
+                _place: None,
+                _queued: Default::default(),
+            }) {
                 Ok(()) => self.event_ages.entered(place),
                 Err(mpsc::error::TrySendError::Full(refused)) => {
                     self.deferred_events.push_front(refused.event);

@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use scenario_harness::Agent;
+use scenario_harness::{Agent, Harness, SIMULATED_TRANSIT_DELAY_MS};
 use sip_net::{PreIngressAction, PreIngressHook};
 
 /// The method of a backlog request: outside every worker's `Allow`.
@@ -21,6 +21,14 @@ pub const BACKLOG_METHOD: &str = "PUBLISH";
 
 /// Requests sent at one instant: half a SUT bind's inbound queue.
 const BATCH: usize = 128;
+
+/// A session whose subject is a backlog one sender builds in the SUT's queues:
+/// it keeps UDP, since a connection is read no further than its own places
+/// (ADR-0085 §5).
+pub fn backlog_harness(scenario_name: &str) -> Harness {
+    let reason = "one sender's backlog waits in the SUT's queues";
+    Harness::over_datagrams(scenario_name, SIMULATED_TRANSIT_DELAY_MS, reason)
+}
 
 /// Send `n` out-of-dialog [`BACKLOG_METHOD`] requests from `from` to `to`,
 /// each its own transaction naming a call `to` never had, over `n / BATCH`

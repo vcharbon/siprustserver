@@ -86,9 +86,10 @@ impl Owner {
         let gate = match backlog {
             Some(_) => None,
             None => {
-                let on = self
-                    .on_stream
-                    .map(|behind| Carried { behind, crowded: self.stream_gate.is_crowded() });
+                let on = self.on_stream.as_ref().map(|on| Carried {
+                    behind: on.behind,
+                    crowded: self.stream_gate.is_crowded(),
+                });
                 self.new_call_gate.as_ref().and_then(|g| g.refuses(req, &self.event_ages, on))
             }
         };

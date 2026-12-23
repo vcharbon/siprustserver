@@ -16,6 +16,7 @@ use sip_message::Bytes;
 use crate::arrival::Arrival;
 use crate::parse_guard::ParseOutcome;
 pub use crate::queue::QueueLoad;
+use crate::stream::QueuePlace;
 
 /// One connection of a stream endpoint, by a number no other connection of that
 /// endpoint ever has.
@@ -61,6 +62,9 @@ pub struct UdpPacket {
     /// message waited that long at most, unread and then queued. Zero over UDP
     /// and for one that entered the queue while its connection was not behind.
     pub behind: Duration,
+    /// The place it keeps in its connection's queue, none over UDP and in a
+    /// clone. Once dropped, the connection may send one more.
+    pub queued: QueuePlace,
 }
 
 impl UdpPacket {
@@ -75,6 +79,7 @@ impl UdpPacket {
             place: None,
             connection: None,
             behind: Duration::ZERO,
+            queued: QueuePlace::default(),
         }
     }
 }
