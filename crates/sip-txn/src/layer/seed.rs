@@ -90,8 +90,8 @@ impl Owner {
                 TxnSeed::ServerAccepted { response, leg_id } => {
                     self.seed_accepted(homes, call_ref, response, leg_id).await
                 }
-                TxnSeed::ServerRejected { response, dest, leg_id, bound_ms } => {
-                    let seed = (response, dest, leg_id, bound_ms);
+                TxnSeed::ServerRejected { response, dest, leg_id, bound_ms, awaits_ack } => {
+                    let seed = (response, dest, leg_id, bound_ms, awaits_ack);
                     self.seed_rejected(homes, call_ref, seed).await
                 }
                 TxnSeed::ClientNonInvite { request, dest, bound_ms } => {
@@ -236,7 +236,7 @@ impl Owner {
     /// A server INVITE Completed on the non-2xx `response` (RFC 3261 §17.2.1),
     /// keyed by its top Via, the final sent toward that Via's response target
     /// (RFC 3261 §18.2.2; `dest` where it names none) on Timer G from now
-    /// until the ACK or Timer H. An occupant that has sent no final takes
+    /// until the ACK, handed up when the seed awaits it, or Timer H. An occupant that has sent no final takes
     /// `response` as its final and sends it to its own destination, now and
     /// on Timer G.
     /// `false` when the response names no branch or its identity holds a
@@ -245,7 +245,13 @@ impl Owner {
         &mut self,
         homes: &Homes,
         call_ref: &str,
-        (response, dest, leg_id, bound_ms): (SipResponse, SocketAddr, Option<String>, Option<u64>),
+        (response, dest, leg_id, bound_ms, awaits_ack): (
+            SipResponse,
+            SocketAddr,
+            Option<String>,
+            Option<u64>,
+            bool,
+        ),
     ) -> bool {
         let Some(key) = ServerTxnId::of_response(&response).map(ServerTxnId::to_key) else {
             return false;
@@ -287,6 +293,9 @@ impl Owner {
         }
         if let (Some((source, _)), Some(txn)) = (occupant, self.server_mut(key.id())) {
             txn.destination = Some(source);
+        }
+        if awaits_ack {
+            self.await_refusal_ack(&response);
         }
         self.arm_final_hold(key.id(), TxnKind::Invite, response.status());
         if let Some(left) = bound_ms {

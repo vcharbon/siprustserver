@@ -42,8 +42,9 @@ fn owed_finals(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
     let Some(left) = timer_h_left(call, now_ms) else { return Vec::new() };
     let mut seeds: Vec<TxnSeed> = rejected_seed(&call.a_leg)
         .map(|seed| match seed {
-            TxnSeed::ServerRejected { response, dest, leg_id, .. } => {
-                TxnSeed::ServerRejected { response, dest, leg_id, bound_ms: Some(left) }
+            TxnSeed::ServerRejected { response, dest, leg_id, awaits_ack, .. } => {
+                let bound_ms = Some(left);
+                TxnSeed::ServerRejected { response, dest, leg_id, bound_ms, awaits_ack }
             }
             other => other,
         })

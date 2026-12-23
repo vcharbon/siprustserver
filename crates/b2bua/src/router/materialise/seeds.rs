@@ -26,7 +26,8 @@
 //! - a **server INVITE** this stack answered non-2xx: the a-leg's
 //!   dialog-creating INVITE whose final the record keeps, Completed on it, the
 //!   final repeated on Timer G until her ACK — the record may be ahead of the
-//!   wire.
+//!   wire. And a re-INVITE a dialog refused and still awaits the ACK for
+//!   ([`awaited_refusals`]), likewise.
 //! - a **server INVITE** this stack answered 2xx and still awaits the ACK for:
 //!   a dialog's answered INVITE, seeded in RFC 6026 Accepted with that 2xx, so
 //!   a copy of its INVITE draws the 2xx and never reaches the rules.
@@ -106,6 +107,7 @@ pub(super) fn seeds_reading(call: &Call, now_ms: i64, reads: &ImageReads) -> Vec
             }
         }
     }
+    seeds.extend(awaited_refusals(call, now_ms));
     seeds
 }
 
@@ -269,6 +271,7 @@ fn rejected_seed_reading(leg: &Leg, reads: &ImageReads) -> Option<TxnSeed> {
         dest,
         leg_id: Some(leg.leg_id.clone()),
         bound_ms: None,
+        awaits_ack: false,
     })
 }
 
@@ -327,9 +330,8 @@ pub(super) fn invite_record(record: &RequestRecord) -> bool {
 /// The seeds of the received non-INVITE requests `call` answered whose
 /// server transactions are Completed at `now_ms`: each final, as it left,
 /// sent once at the seed — the record may hold it before the wire saw it —
-/// and drawn by each copy of its request (RFC 3261 §17.2.2). A re-INVITE
-/// answered has none: its ACK may have come, so only a copy of it draws its
-/// refusal ([`refusal_seed`]).
+/// and drawn by each copy of its request (RFC 3261 §17.2.2). A re-INVITE's
+/// are [`awaited_refusals`].
 pub(super) fn answered_seeds(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
     answered_reading(call, now_ms, &ImageReads::default())
 }
@@ -339,20 +341,57 @@ pub(super) fn answered_reading(call: &Call, now_ms: i64, reads: &ImageReads) -> 
     call.answered
         .iter()
         .filter(|a| a.method != "INVITE" && a.completed_at(now_ms))
-        .filter_map(|a| {
-            let (response, dest, bound_ms) = kept_final(a, now_ms, reads)?;
-            Some(TxnSeed::ServerNonInviteAnswered { response, dest, bound_ms, leg_id: None })
-        })
+        .filter_map(|a| kept_final(a, now_ms, reads).map(non_invite_seed))
         .collect()
 }
 
-/// The seed a copy of the refused re-INVITE `answered` draws at `now_ms`: the
-/// refusal, sent on the transaction the copy opened and held for what is left
-/// of its Timer H (RFC 3261 §17.2.1). `None` for an accepted one, and for a
-/// refusal that does not read back.
-pub(super) fn refusal_seed(answered: &AnsweredRequest, now_ms: i64) -> Option<TxnSeed> {
-    let (response, dest, left) = kept_final(answered, now_ms, &ImageReads::default())?;
-    Some(TxnSeed::ServerRejected { response, dest, leg_id: None, bound_ms: Some(left) })
+/// The refusal of each re-INVITE whose ACK a dialog of `call` still awaits at
+/// `now_ms`: the record may be ahead of the wire, so its originator, past its
+/// Timer A on a provisional, may hold no final and ask for none. A refusal
+/// whose ACK came is no seed, only what a copy of its re-INVITE draws. Nor is
+/// one that does not read back, which costs the call nothing more.
+fn awaited_refusals(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
+    if !dialogs(call).any(|d| d.refused_invite.is_some()) {
+        return Vec::new();
+    }
+    call.answered
+        .iter()
+        .filter(|a| a.method == "INVITE" && a.completed_at(now_ms))
+        .filter_map(|a| repeat_seed(call, a, now_ms))
+        .filter(|seed| matches!(seed, TxnSeed::ServerRejected { awaits_ack: true, .. }))
+        .collect()
+}
+
+fn dialogs(call: &Call) -> impl Iterator<Item = &Dialog> {
+    std::iter::once(&call.a_leg).chain(&call.b_legs).flat_map(|l| l.dialogs.iter())
+}
+
+/// Whether a dialog of `call` still awaits the ACK of `refusal`, its final to
+/// a re-INVITE ([`Dialog::refused_invite`]).
+fn awaits_ack_of(call: &Call, refusal: &SipResponse) -> bool {
+    let (ours, peers) = (refusal.to().tag(), refusal.from().tag());
+    let cseq = i64::from(refusal.cseq().seq());
+    dialogs(call)
+        .filter(|d| ours == Some(d.our_tag.as_str()) && peers == Some(d.peer_tag.as_str()))
+        .any(|d| d.refused_invite.is_some_and(|r| r.cseq == cseq))
+}
+
+fn non_invite_seed((response, dest, bound_ms): (SipResponse, SocketAddr, u64)) -> TxnSeed {
+    TxnSeed::ServerNonInviteAnswered { response, dest, bound_ms, leg_id: None }
+}
+
+/// The seed a copy of the request `call` holds `answered` draws at `now_ms`:
+/// its final, sent on the transaction the copy opened and held for what is
+/// left of its Timer H or J (RFC 3261 §17.2.1, §17.2.2). `None` for an
+/// accepted re-INVITE, and for a final that does not read back.
+pub(super) fn repeat_seed(call: &Call, answered: &AnsweredRequest, now_ms: i64) -> Option<TxnSeed> {
+    let kept = kept_final(answered, now_ms, &ImageReads::default())?;
+    if answered.method != "INVITE" {
+        return Some(non_invite_seed(kept));
+    }
+    let (response, dest, left) = kept;
+    let awaits_ack = awaits_ack_of(call, &response);
+    Some(TxnSeed::ServerRejected { response, dest, leg_id: None, bound_ms: Some(left), awaits_ack })
 }
 
 /// The final `answered` keeps, where it went and what is left at `now_ms` of
@@ -452,15 +491,13 @@ pub(in crate::router) fn names_server_branch(call: &Call, branch: &str) -> bool 
     if names_unanswered_caller_invite(call, branch) {
         return true;
     }
-    let dialogs =
-        || std::iter::once(&call.a_leg).chain(&call.b_legs).flat_map(|l| l.dialogs.iter());
-    let relayed = dialogs()
+    let relayed = dialogs(call)
         .filter(|d| call::helpers::relayed_invite_pending(d))
         .filter_map(|d| d.sent_invite.as_ref())
         .filter_map(pending_via)
         .any(|v| v.branch().is_some_and(|b| same_branch(b, branch)));
     relayed
-        || dialogs()
+        || dialogs(call)
             .filter_map(call::helpers::answered_2xx)
             .filter_map(|retained| parse_response(retained, &ImageReads::default()))
             .any(|r| r.top_via().branch().is_some_and(|b| same_branch(b, branch)))

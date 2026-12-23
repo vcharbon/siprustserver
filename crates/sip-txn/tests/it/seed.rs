@@ -339,40 +339,6 @@ async fn an_accepted_seed_answers_the_first_copy_of_its_invite_with_its_2xx() {
     assert_eq!(active(&stack), 0, "Timer L from the seed ends it");
 }
 
-/// A non-2xx seeded Completed (RFC 3261 §17.2.1) sends its final on Timer G
-/// from the seed — the record may be ahead of the wire — answers a copy of
-/// its INVITE with it, and stops at the ACK, which it absorbs.
-#[tokio::test(start_paused = true)]
-async fn a_rejected_seed_sends_its_final_until_the_ack() {
-    let mut stack = Stack::build(TRANSIT, 64, 64).await;
-    let (branch, call_id) = ("z9hG4bK-seed-rejected", "seed-rejected");
-    let response =
-        parse_response(&response_bytes(486, "Busy Here", "INVITE", branch, call_id, true));
-    let seed = TxnSeed::ServerRejected {
-        response,
-        dest: addr(PEER),
-        leg_id: Some("a".to_string()),
-        bound_ms: None,
-    };
-    assert_eq!(stack.txn.seed(CALL_REF, vec![seed]).await.unwrap(), 1);
-    elapse_ms(20).await;
-    assert!(stack.drain_peer().is_empty(), "nothing at the seed");
-    elapse_ms(600).await;
-    assert_eq!(count_responses(&stack.drain_peer(), 486), 1, "Timer G sends it");
-
-    stack.inject(&inbound_request("INVITE", branch, call_id, None)).await;
-    elapse_ms(20).await;
-    assert_eq!(count_responses(&stack.drain_peer(), 486), 1, "a copy of the INVITE draws it");
-    assert!(stack.drain_events().is_empty(), "the copy is not handed up");
-
-    stack.inject(&inbound_request("ACK", branch, call_id, Some("peer-tag"))).await;
-    elapse_ms(20).await;
-    assert!(stack.drain_events().is_empty(), "the ACK is absorbed");
-    elapse_ms(10_000).await;
-    assert_eq!(count_responses(&stack.drain_peer(), 486), 0, "the ACK stopped Timer G");
-    assert_eq!(stack.txn.active_txn_count_for_call(CALL_REF, &[]).await.unwrap(), 0);
-}
-
 // ── Occupancy and the unseen branch ─────────────────────────────────────────
 
 /// A seed whose branch already holds a transaction is skipped and counted; the

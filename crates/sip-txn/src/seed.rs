@@ -95,18 +95,22 @@ pub enum TxnSeed {
     /// top-Via branch and sent-by (RFC 3261 §17.2.3). It runs in Completed
     /// from the seed and sends `response` toward its top Via's response target
     /// (RFC 3261 §18.2.2; `dest` where that names no IP) on Timer G until the
-    /// ACK, which it absorbs, or Timer H (§17.2.1): the record may be ahead of
+    /// ACK, or Timer H (§17.2.1): the record may be ahead of
     /// the wire, so the first copy may never have left, and one that did drew
     /// its ACK toward the node that sent it. A copy of the INVITE draws
     /// `response` again. A transaction already on its key that has sent no
     /// final takes `response` as its final and sends it. `bound_ms` is what
     /// is left of the Timer H the final started when the seeding node knows
-    /// it; `None` holds a whole Timer H from the seed.
+    /// it; `None` holds a whole Timer H from the seed. `awaits_ack`: the
+    /// consumer awaits the ACK of a re-INVITE's refusal before it sends an
+    /// INVITE of its own on the dialog (§14.1), so that ACK is handed up;
+    /// otherwise it is absorbed.
     ServerRejected {
         response: SipResponse,
         dest: SocketAddr,
         leg_id: Option<String>,
         bound_ms: Option<u64>,
+        awaits_ack: bool,
     },
     /// A client non-INVITE this side sent toward `dest`, still awaiting its
     /// final: `request` as it left, keyed by its top-Via branch and attributed

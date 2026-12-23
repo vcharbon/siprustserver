@@ -111,10 +111,10 @@ resync are snoozed 100 ms at a time, the note dropped on each snooze past Timer 
 on the first snooze after the ACK or Timer H. The transfer's and the release reroute's
 a-realign wait for that ACK in their own state (§3), and so does a service's re-INVITE.
 
-A node lost after the ACK reached it and before its turn replicated leaves the note to Timer H
-on the node taking over, which has no transaction to repeat the refusal. A re-INVITE waiting
-on `ReinviteRetry` then leaves at Timer H; one waiting in a rule's state for an ACK that never
-comes is ended by what ends that rule's treatment: the transfer's a-realign by its re-INVITE
+A node lost with the note standing, the ACK unread or its turn not replicated, leaves it to the
+node taking over, which sends the refusal again from the record and hands up the ACK it draws
+(ADR-0055 §2). When no ACK comes, a re-INVITE waiting on `ReinviteRetry` leaves at Timer H; one
+waiting in a rule's state is ended by what ends that rule's treatment: the transfer's a-realign by its re-INVITE
 watchdog, the release reroute's by its guard, a service's by its own.
 
 ## Consequences

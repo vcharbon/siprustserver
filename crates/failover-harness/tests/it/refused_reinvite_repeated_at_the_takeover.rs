@@ -2,10 +2,10 @@
 //! backup.** The callee refuses the caller's re-INVITE; the backup applies the
 //! turn that relays the 488 and the primary dies before the 488 leaves. The
 //! caller heard nothing of her INVITE, its 100 lost, so she repeats it on
-//! Timer A (RFC 3261 §17.1.1.2), sent here by hand. The repeat takes the call
-//! over: the record holds the INVITE refused, so the backup answers it with
-//! that 488 (§17.2.1), asks the callee nothing, and absorbs her ACK, which
-//! ends the 488's Timer G. The callee's own 488, repeated on his Timer G, is
+//! Timer A (RFC 3261 §17.1.1.2), sent here by hand as the backup takes the
+//! call over. The record holds the INVITE refused, so the backup answers the
+//! repeat with that 488 (§17.2.1), asks the callee nothing, and relays her ACK
+//! to no one, which ends the 488's Timer G. The callee's own 488, repeated on his Timer G, is
 //! ACKed there too. The call goes on to her BYE.
 //!
 //! ```text
@@ -68,16 +68,15 @@ async fn the_backup_repeats_the_relayed_488_the_dead_primary_never_sent() {
     assert_eq!(held.node, placement.backup, "held where the backup applied the write");
     cluster.kill(&placement.primary, &placement.backup);
     held.release();
-    cluster.fh.restore_signalling("alice", alice.addr());
-
-    cluster.fh.advance(T1).await;
     assert_eq!(refusals_to(&cluster.fh, alice.addr()), 0, "the primary's 488 never left");
+    cluster.fh.restore_signalling("alice", alice.addr());
     let (wire, dst) = last_request_sent(&cluster.fh, alice.addr(), &Method::Invite);
     alice.try_send_datagram(&wire, dst).await.expect("the caller's re-INVITE goes again");
     cluster.fh.advance(Duration::from_millis(200)).await;
     let asked = requests_to(&cluster.fh, bob.addr(), "INVITE") - invited;
     assert_eq!(asked, 1, "the refused re-INVITE is not relayed to the callee again");
     reinvite.expect(488).await;
+    cluster.fh.advance(T1).await;
     assert!(bob.repeat_unacked_finals().await, "the primary died with the 488's ACK unsent");
     bob.receive("ACK").await;
 
@@ -85,7 +84,7 @@ async fn the_backup_repeats_the_relayed_488_the_dead_primary_never_sent() {
         (refusals_to(&cluster.fh, alice.addr()), requests_to(&cluster.fh, bob.addr(), "ACK"));
     cluster.fh.advance(PAST_TIMER_G_RUNGS).await;
     assert_eq!(refusals_to(&cluster.fh, alice.addr()), refusals, "her ACK ends Timer G");
-    assert_eq!(requests_to(&cluster.fh, bob.addr(), "ACK"), acks, "her ACK is absorbed");
+    assert_eq!(requests_to(&cluster.fh, bob.addr(), "ACK"), acks, "her ACK is relayed to no one");
 
     let mut bye = dialog.bye().await;
     bob.receive_tolerating("BYE", &["OPTIONS", "ACK"]).await.respond(200, "OK").await;

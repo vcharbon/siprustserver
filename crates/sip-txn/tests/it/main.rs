@@ -56,6 +56,7 @@ mod seed;
 mod seed_non_invite;
 mod seed_occupant;
 mod seed_provisional;
+mod seed_rejected;
 mod seed_timer_b;
 mod shared_refusals;
 mod stateless_answer;

@@ -4,7 +4,8 @@
 //! the one-owner gate ([`super::one_owner`]: a routed message takes another
 //! live worker's call nowhere), the in-dialog lookup (resident, or
 //! materialised as a takeover / on-demand
-//! reclaim), the re-offer of an unmatched datagram to the transactions the
+//! reclaim), the copy of a request the record holds answered
+//! ([`super::materialise::answer_copy`]), the re-offer of an unmatched datagram to the transactions the
 //! call seeded, the CANCEL the layer matched nothing for, then the rule chain
 //! ([`super::rule_chain`]).
 
@@ -18,7 +19,8 @@ use super::commit::{behind_the_write, Rider};
 use super::incarnation_gate::of_another_incarnation;
 
 use super::materialise::{
-    materialise, materialise_after, reoffer_trigger, Materialised, Offered, Origin, Reason, Trigger,
+    answer_copy, materialise, materialise_after, reoffer_trigger, Materialised, Offered, Origin,
+    Reason, Trigger,
 };
 use super::peer_metrics::{probe_timed_out, record_keepalive_failure_peer};
 use super::pinned::{Missing, TurnConfig};
@@ -168,6 +170,9 @@ pub(super) async fn process(
             if crate::trace::sampled(&call) {
                 crate::trace::emit::sip_in(&call, now_ms, *src, datagram);
             }
+        }
+        if Box::pin(answer_copy(ctx, &call, event)).await {
+            return false;
         }
         // The message is resolved to the dialog it names, or refused, before
         // any of the machinery below reads it (RFC 3261 §12.2.2, ADR-0041).

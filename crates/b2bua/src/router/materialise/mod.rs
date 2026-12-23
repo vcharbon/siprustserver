@@ -42,8 +42,9 @@
 //!    takeover copy sent (ADR-0055 §8), and a later copy of the 2xx draws the
 //!    rules' re-ACK (RFC 3261 §13.2.2.4);
 //! 8. **seed** — the in-flight transactions the record names, the answered
-//!    INVITEs whose 2xx it retains, every non-INVITE request record's client
-//!    and server halves ([`seeds::seeds_for`]) and every answered non-INVITE
+//!    INVITEs whose 2xx it retains, the re-INVITE refusals whose ACK it
+//!    awaits, every non-INVITE request record's client and server halves
+//!    ([`seeds::seeds_for`]) and every answered non-INVITE
 //!    request still Completed ([`seeds::answered_seeds`]), and the INVITEs a
 //!    dead hop left past Timer B ([`given_up_dialled`]), are rebuilt in the
 //!    transaction layer, on every origin, so the layer owns their ACKs, their
@@ -75,7 +76,7 @@ mod received_request;
 mod rejected_dialled;
 mod seed_images;
 mod seeds;
-mod settled_reinvite;
+mod settled_request;
 mod trigger;
 mod unsent;
 pub(in crate::router) use met_seeds::{answered_invite_seeds, dialled_invite_seeds};
@@ -86,6 +87,7 @@ pub(in crate::router) use seeds::{
     caller_invite_key, names_caller_invite, names_server_branch, names_unanswered_caller_invite,
     rejected_seed, relayed_server_key,
 };
+pub(in crate::router) use settled_request::answer_copy;
 pub(in crate::router) use trigger::Trigger;
 pub(in crate::router) use unsent::unsent_seeds;
 #[cfg(test)]
@@ -400,13 +402,10 @@ pub(super) async fn arm(
 /// INVITE a peer already admitted or an INVITE whose 2xx it retains
 /// ([`seeds::names_server_branch`]: a copy the seeded transaction absorbs, so
 /// the rules never take it for a new request, never mint a second relay for
-/// the round nor refuse its copy as glare); one it names answered otherwise is
-/// answered from the record ([`settled_reinvite`]); a non-INVITE
+/// the round nor refuse its copy as glare); a non-INVITE
 /// request only when the record names its branch as a request it relayed or
-/// holds ([`seeds::names_received_branch`]: a copy of it is absorbed, never
-/// relayed a second time) or answered while its server transaction is
-/// Completed ([`named_requests::answered_on`]: a copy draws the final the
-/// record holds) — a relay whose client transaction this node does
+/// holds ([`named_requests::received_record`]: a copy of it is absorbed, never
+/// relayed a second time) — a relay whose client transaction this node does
 /// not hold is superseded instead: dropped from the record, and the copy
 /// relayed afresh; any other request, a response a transaction here already
 /// took, and any non-SIP event are the turn's to process. `Matched`: the layer re-emitted
@@ -425,22 +424,13 @@ pub(super) async fn reoffer_trigger(
         SipMessage::Response(_) => !matched_client_txn,
         SipMessage::Request(req) if req.method() == Method::Cancel => true,
         SipMessage::Request(req) if req.method() == Method::Invite => {
-            let named =
-                seeds::names_server_branch(&call, req.top_via().branch().unwrap_or_default());
-            if !named && Box::pin(settled_reinvite::answer_copy(ctx, &call, req, event)).await {
-                return Offered::Absorbed;
-            }
-            named
+            seeds::names_server_branch(&call, req.top_via().branch().unwrap_or_default())
         }
         SipMessage::Request(req) if req.method() == Method::Ack => false,
         SipMessage::Request(req) => {
             let branch = req.top_via().branch().unwrap_or_default();
             match named_requests::received_record(&call, branch) {
-                None => {
-                    let now_ms = ctx.clock.now_ms();
-                    let method = req.method().as_str();
-                    named_requests::answered_on(&call, branch, method, now_ms).is_some()
-                }
+                None => false,
                 Some(record) => match record.branch() {
                     // A relay whose client transaction is another node's:
                     // its final follows that relay's Via there, so its
@@ -477,7 +467,8 @@ pub(super) enum Offered {
 /// `now_ms` — one a materialisation would seed ([`seeds::seeds_for`]): an
 /// INVITE awaiting its final, whose bound and finals the copy owns, a 2xx
 /// awaiting its ACK, whose retransmission ladder the copy resumes (RFC 3261
-/// §13.3.1.4), or the caller's non-2xx, repeated until her ACK (§17.2.1).
+/// §13.3.1.4), or a non-2xx, the caller's or a re-INVITE's, repeated until its
+/// ACK (§17.2.1).
 pub(super) fn has_invite_to_serve(call: &Call, now_ms: i64) -> bool {
     seeds::seeds_for(call, now_ms).iter().any(|s| {
         matches!(

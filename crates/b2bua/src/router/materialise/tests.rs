@@ -13,7 +13,9 @@ use super::{materialise, Materialised, Origin, Reason};
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::repl::ReplicatingCallStore;
-use crate::router::test_support::{invite, node, node_on, src};
+use crate::router::test_support::{
+    answered, heard, invite, node, node_on, put_body, src, NODE_SIP_ADDR,
+};
 use crate::store::{CallStore, PartitionRole, PutOpts};
 
 const PRI: PartitionRole = PartitionRole::Primary;
@@ -491,71 +493,123 @@ async fn a_body_holding_an_unreadable_image_is_discharged_with_nothing_sent() {
     assert_eq!(n.metrics.unrecoverable_calls_total(), 1);
 }
 
-/// An image no seed names costs a live call nothing: a final whose Completed
-/// state ended holds no seed, nor does a re-INVITE's refusal, so a takeover
-/// serves the call whatever those images hold.
+/// `call` keeps `image`, its answer `status` to the caller's `method` request
+/// on the branch `z9hG4bK-<method>`, until `until_ms`.
+fn keeps(call: &mut Call, (method, status): (&str, u16), image: Vec<u8>, until_ms: i64) {
+    let to = (src().ip().to_string(), src().port());
+    let repeated = call::Repeated::response(method, status);
+    call.answered.push(call::AnsweredRequest {
+        method: method.into(),
+        branch: format!("z9hG4bK-{method}"),
+        response: Some(call::RetainedEmission::on_trigger(image, to, repeated)),
+        until_ms,
+    });
+}
+
+/// The answer `status` to the request numbered 2 of the caller of an
+/// [`answered`] call, on the branch [`keeps`] names.
+fn answer_of(call: &Call, (method, status): (&str, u16)) -> Vec<u8> {
+    let image = format!(
+        "SIP/2.0 {status} Kept\r\nVia: SIP/2.0/UDP {};branch=z9hG4bK-{method}\r\n\
+         From: <sip:alice@example.com>;tag=alicetag\r\nTo: <sip:bob@example.com>;tag=b2b-tag\r\n\
+         Call-ID: {}\r\nCSeq: 2 {method}\r\nContent-Length: 0\r\n\r\n",
+        src(),
+        call.a_leg.call_id
+    );
+    image.into_bytes()
+}
+
+/// The caller's dialog awaits the ACK of the refusal of her INVITE numbered 2.
+fn awaits_her_ack(call: &mut Call, timer_h_at_ms: i64) {
+    let dialog = call.a_leg.dialogs.confirmed_mut().expect("the caller's dialog");
+    dialog.refused_invite = Some(call::model::RefusedInvite { cseq: 2, timer_h_at_ms });
+}
+
+/// An image no seed reads costs a live call nothing: a final whose Completed
+/// state ended holds no seed, and a re-INVITE's refusal that does not read
+/// back names none, its ACK awaited or not, so a takeover serves the call.
 #[tokio::test(start_paused = true)]
 async fn an_unreadable_image_no_seed_names_does_not_discharge_the_call() {
-    let n = node("w1").await;
-    let ctx = n.core.router_ctx();
-    let mut call = call_in("w0", "w1", "cid-stale", CallModelState::Active, &n.clock);
-    for (method, status, left_ms) in [("INFO", 200, -1), ("INVITE", 488, 10_000)] {
-        call.answered.push(call::AnsweredRequest {
-            method: method.into(),
-            branch: format!("z9hG4bK-{method}"),
-            response: Some(call::RetainedEmission::on_trigger(
-                b"\xffnot a message".to_vec(),
-                ("192.0.2.77".to_string(), 5070),
-                call::Repeated::response(method, status),
-            )),
-            until_ms: n.clock.now_ms() + left_ms,
-        });
-    }
-    put(&n.store, BAK, "w0", &call).await;
+    for awaited in [false, true] {
+        let n = node("w1").await;
+        let ctx = n.core.router_ctx();
+        let mut call = answered("w0", "w1", "cid-stale");
+        let now_ms = n.clock.now_ms();
+        keeps(&mut call, ("INFO", 200), b"\xffnot a message".to_vec(), now_ms - 1);
+        keeps(&mut call, ("INVITE", 488), b"\xffnot a message".to_vec(), now_ms + 10_000);
+        if awaited {
+            awaits_her_ack(&mut call, now_ms + 10_000);
+        }
+        put(&n.store, BAK, "w0", &call).await;
 
-    let _guard = ctx.state.lock(&call.call_ref).await;
-    served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
-    assert_eq!(n.metrics.unrecoverable_calls_total(), 0);
+        let _guard = ctx.state.lock(&call.call_ref).await;
+        served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
+        assert_eq!(n.metrics.unrecoverable_calls_total(), 0, "awaited: {awaited}");
+    }
 }
 
 /// A takeover sends the final its record keeps of a non-INVITE request, and
-/// not the one it keeps of a refused re-INVITE: that one's ACK may have come
-/// (RFC 3261 §17.2.1), so only a copy of the re-INVITE draws it.
+/// the one it keeps of a refused re-INVITE only while the record awaits its
+/// ACK (RFC 3261 §17.2.1): past that ACK only a copy of the re-INVITE draws it.
 #[tokio::test(start_paused = true)]
-async fn a_takeover_sends_no_kept_reinvite_final_of_its_own() {
+async fn a_takeover_sends_a_reinvites_refusal_while_its_ack_is_awaited() {
+    for awaited in [false, true] {
+        let net = SimulatedSignalingNetwork::new(1);
+        let n = node_on(&net, "w1", |_| {}, Vec::new()).await;
+        let ctx = n.core.router_ctx();
+        let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.expect("the caller");
+        let mut call = answered("w0", "w1", "cid-kept");
+        let until_ms = n.clock.now_ms() + 32_000;
+        for kept in [("INVITE", 488), ("INFO", 200)] {
+            let image = answer_of(&call, kept);
+            keeps(&mut call, kept, image, until_ms);
+        }
+        if awaited {
+            awaits_her_ack(&mut call, until_ms);
+        }
+        put(&n.store, BAK, "w0", &call).await;
+
+        let guard = ctx.state.lock(&call.call_ref).await;
+        served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
+        drop(guard);
+        let mut finals = heard(&*caller, std::time::Duration::from_secs(5)).await;
+        finals.sort();
+        finals.dedup();
+        let info = "SIP/2.0 200 Kept".to_string();
+        let owed = awaited.then(|| "SIP/2.0 488 Kept".to_string());
+        assert_eq!(finals, std::iter::once(info).chain(owed).collect::<Vec<_>>());
+    }
+}
+
+/// A copy of a refused re-INVITE whose refusal does not read back is left
+/// unanswered and relayed to no one, and the call goes on: her Timer B ends
+/// the re-INVITE alone (RFC 3261 §17.1.1.2).
+#[tokio::test(start_paused = true)]
+async fn a_copy_of_a_reinvite_whose_refusal_does_not_read_back_draws_nothing() {
     let net = SimulatedSignalingNetwork::new(1);
     let n = node_on(&net, "w1", |_| {}, Vec::new()).await;
-    let ctx = n.core.router_ctx();
     let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.expect("the caller");
+    let mut call = answered("w0", "w1", "cid-unread");
+    keeps(&mut call, ("INVITE", 488), b"\xffnot a message".to_vec(), n.clock.now_ms() + 32_000);
+    put_body(&n.store, BAK, "w0", &call).await;
 
-    let mut call = call_in("w0", "w1", "cid-kept", CallModelState::Active, &n.clock);
-    for (method, status) in [("INVITE", 488), ("INFO", 200)] {
-        let branch = format!("z9hG4bK-{method}");
-        let image = format!(
-            "SIP/2.0 {status} Kept\r\nVia: SIP/2.0/UDP {};branch={branch}\r\n\
-             From: <sip:alice@example.com>;tag=atag\r\nTo: <sip:bob@example.com>;tag=own\r\n\
-             Call-ID: cid-kept\r\nCSeq: 2 {method}\r\nContent-Length: 0\r\n\r\n",
-            src()
-        );
-        let kept = call::RetainedEmission::on_trigger(
-            image.into_bytes(),
-            (src().ip().to_string(), src().port()),
-            call::Repeated::response(method, status),
-        );
-        let now_ms = n.clock.now_ms();
-        call.answered.push(call::AnsweredRequest::new(method, &branch, Some(kept), now_ms));
+    let copy = format!(
+        "INVITE sip:b2bua@127.0.0.2:5080 SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {};branch=z9hG4bK-INVITE\r\nMax-Forwards: 70\r\n\
+         From: <sip:alice@example.com>;tag=alicetag\r\nTo: <sip:bob@example.com>;tag=b2b-tag\r\n\
+         Call-ID: {}\r\nCSeq: 2 INVITE\r\nContact: <sip:alice@10.0.0.9:5060>\r\n\
+         Content-Length: 0\r\n\r\n",
+        src(),
+        call.a_leg.call_id
+    );
+    for _ in 0..2 {
+        caller.send_to(copy.as_bytes(), NODE_SIP_ADDR.into()).await.expect("the copy leaves");
+        let drawn = heard(&*caller, std::time::Duration::from_secs(2)).await;
+        assert_eq!(drawn, Vec::<String>::new());
     }
-    put(&n.store, BAK, "w0", &call).await;
-
-    let _guard = ctx.state.lock(&call.call_ref).await;
-    served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
-    sip_clock::testkit::advance_settled(std::time::Duration::from_secs(5)).await;
-    let mut finals = Vec::new();
-    while let Some(packet) = caller.try_recv() {
-        let sent = String::from_utf8_lossy(&packet.raw).to_string();
-        finals.extend(sent.lines().find(|l| l.starts_with("CSeq:")).map(str::to_string));
-    }
-    assert_eq!(finals, ["CSeq: 2 INFO"], "the refusal waits for a copy");
+    assert!(n.metrics.repl_takeover_hydrated_total() > 0, "the copy reached the call");
+    let kept = n.store.get_call(BAK, "w0", &call.call_ref).await.expect("the store answers");
+    assert!(kept.is_some(), "the call goes on");
 }
 
 /// Every reclaim miss is typed: a ref this node backs up, a ref with no body.
