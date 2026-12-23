@@ -19,7 +19,7 @@ call, a different worker continues the call.
 
 ```mermaid
 flowchart TB
-    carriers([Carriers and SBCs]) --> R[Routers with ECMP]
+    carriers([Carriers and SBCs]) --> R[Routers]
     R --> P1[Front proxy]
     R --> P2[Front proxy]
     subgraph pool ["Worker pool"]
@@ -103,8 +103,8 @@ Two pages are required reading:
 - [High availability: guarantees and constraints](docs/guide/ha.md) states each condition, how
   the platform degrades, what it does not cover and what your site must provide.
 - [Front proxy: how to integrate it](docs/guide/proxy-integration.md) gives the recommended
-  network design. BGP announces two virtual addresses, and your routers share the traffic with
-  ECMP. BFD and a route guard remove a dead or sick proxy in less than 3.4 s. The page lists
+  network design. BGP announces two virtual addresses, and your routers send
+  the traffic to the proxy that sees more workers. BFD and a route guard remove a dead or sick proxy in less than 3.4 s. The page lists
   the two failures that take longer.
 
 ## Components

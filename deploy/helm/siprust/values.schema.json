@@ -519,7 +519,7 @@
                 },
                 "nodes": {
                   "type": "array",
-                  "maxItems": 10,
+                  "maxItems": 5,
                   "uniqueItems": true,
                   "items": {
                     "type": "string",

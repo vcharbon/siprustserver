@@ -563,7 +563,7 @@ spec:
         - name: PROXY_RANK_ADVERTISEMENTS
           value: sip-test-sip-front-proxy-internal,sip-test-sip-front-proxy-external
         - name: PROXY_RANK_HOLD_MS
-          value: '5000'
+          value: '8000'
         - name: PROXY_RANK_NAMESPACE
           value: metallb-system
         - name: PROXY_RANK_NODES

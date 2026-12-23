@@ -8,4 +8,4 @@ source "$HAKIT_LIB/incident.sh"
 source "$HAKIT_LIB/route.sh"
 # shellcheck disable=SC2046
 routes="$(hk_probe_routed_over_live "$HAKIT_TARGET_SELECTOR" $(hk_state silenced))"
-jq -cn --argjson r "$routes" --argjson at "$(hk_now_ms)" '{next_hops: $r, announced_at_ms: $at}'
+jq -cn --argjson r "$routes" --argjson at "$(hk_now_ms)" '{announced_by: $r, announced_at_ms: $at}'

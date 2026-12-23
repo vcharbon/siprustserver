@@ -25,6 +25,10 @@ pub use writer::{spawn, Advertisements, RankSources};
 /// The highest value MetalLB takes as `asPathPrepend`.
 pub const MAX_RANK: u8 = 10;
 
+/// The most nodes a list names: past it a missing worker no longer fits under
+/// [`MAX_RANK`] and the place in the list alone would decide.
+pub const MAX_NODES: u8 = 5;
+
 /// How often an unchanged rank is written again: a write that changes nothing
 /// is no event for MetalLB, and one lost to an edit of the object is repaired.
 pub const REAPPLY_EVERY: Duration = Duration::from_secs(10);
@@ -44,7 +48,7 @@ pub struct RankConfig {
 pub struct RankRule {
     /// The place of this node in the list, 0 the preferred one.
     pub index: u8,
-    /// How many nodes the list names, 1..=[`MAX_RANK`].
+    /// How many nodes the list names, 1..=[`MAX_NODES`].
     pub nodes: u8,
     /// The workers of the deployment, the same number for every proxy.
     pub workers: usize,
@@ -54,7 +58,8 @@ pub struct RankRule {
 
 impl RankRule {
     /// The rank of a node that sees `serving` workers. Missing workers past
-    /// what [`MAX_RANK`] can hold count as the last it can.
+    /// what [`MAX_RANK`] can hold count as the last it can: between two
+    /// proxies past it, the place in the list decides.
     pub fn rank(&self, serving: usize) -> u8 {
         let nodes = self.nodes.max(1);
         let most = MAX_RANK.saturating_sub(nodes.saturating_sub(1)) / nodes;
@@ -78,46 +83,52 @@ impl RankRule {
 pub struct RouteRank {
     rule: RankRule,
     written: Option<(u8, Instant)>,
-    /// Since when the rank reads worse (`true`) or better than the written
-    /// one, without a break.
-    since: Option<(bool, Instant)>,
+    /// The changed rank and since when it is the one wanted, without a break.
+    waiting: Option<(u8, Instant)>,
+    /// A write failed since `written`: the faces may differ.
+    unsure: bool,
 }
 
 impl RouteRank {
     pub fn new(rule: RankRule) -> Self {
-        Self { rule, written: None, since: None }
+        Self { rule, written: None, waiting: None, unsure: false }
     }
 
     /// The rank to write at `now` for a proxy that sees `serving` workers:
     /// the first at once, a changed one once it held for its wait, the written
-    /// one again every [`REAPPLY_EVERY`].
+    /// one again every [`REAPPLY_EVERY`] and after a failed write.
     pub fn on_view(&mut self, now: Instant, serving: usize) -> Option<u8> {
         let wanted = self.rule.rank(serving);
         let Some((written, at)) = self.written else { return Some(wanted) };
         if wanted == written {
-            self.since = None;
+            self.waiting = None;
         } else {
-            let worse = wanted > written;
-            let since = match self.since {
-                Some((was_worse, since)) if was_worse == worse => since,
+            let since = match self.waiting {
+                Some((rank, since)) if rank == wanted => since,
                 _ => now,
             };
-            self.since = Some((worse, since));
+            self.waiting = Some((wanted, since));
             if now.duration_since(since) >= self.rule.wait(written, wanted) {
                 return Some(wanted);
             }
         }
-        (now.duration_since(at) >= REAPPLY_EVERY).then_some(written)
+        (self.unsure || now.duration_since(at) >= REAPPLY_EVERY).then_some(written)
     }
 
     /// `rank` was written at `now`. Returns whether it is a change.
     pub fn written(&mut self, now: Instant, rank: u8) -> bool {
         let changed = self.written.is_none_or(|(before, _)| before != rank);
         self.written = Some((rank, now));
+        self.unsure = false;
         if changed {
-            self.since = None;
+            self.waiting = None;
         }
         changed
+    }
+
+    /// A write failed: one face may hold its rank and the other not.
+    pub fn failed(&mut self) {
+        self.unsure = true;
     }
 }
 

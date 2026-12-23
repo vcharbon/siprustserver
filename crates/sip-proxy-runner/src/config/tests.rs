@@ -352,7 +352,7 @@ fn the_route_rank_is_read_from_the_nodes_order() {
     assert_eq!(rank.advertisements, ["vip-in-n2", "vip-out-n2"]);
     let rule = rank.rule;
     assert_eq!((rule.index, rule.nodes, rule.workers), (1, 2, 3));
-    assert_eq!(rule.hold, Duration::from_secs(5));
+    assert_eq!(rule.hold, Duration::from_secs(8));
 }
 
 /// Each variable the nodes' list needs is refused by name when missing, and

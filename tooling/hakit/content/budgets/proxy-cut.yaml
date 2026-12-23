@@ -8,10 +8,8 @@ description: >-
   (proxy.routeGuard.withdrawWithinMs, 3.4 s, checked at render): detection
   (the worker cut's isolation verdict, HEALTH_ISOLATION_MS 2 s; the external
   cut's face check, 0.5 s, the interface being removed) + one poll (0.1 s) + the routers' BFD detection
-  (3 × 300 ms). Until then every datagram of a flow that hashes to the cut
-  node is lost; one peer address and port is one flow, so a single-flow peer
-  (a caller, a worker, a callee) has all its traffic on one node or none
-  (ADR-0056 §8). W is below o = 3.5 s, the last retransmission (0, 0.5, 1.5,
+  (3 × 300 ms). The cut proxy carries all the traffic (ADR-0084), so until
+  then every datagram toward it is lost. W is below o = 3.5 s, the last retransmission (0, 0.5, 1.5,
   3.5 s, RFC 3261 §17.1.1.2, §13.3.1.4, T1 500 ms) that can still answer a
   call whose callee answers Ra = 5 s after the INVITE within the caller's
   10 s deadline, so every request or 2xx first sent in the window reaches

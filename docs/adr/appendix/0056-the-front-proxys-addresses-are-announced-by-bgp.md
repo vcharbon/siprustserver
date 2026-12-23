@@ -118,7 +118,7 @@ unreachable sourced from the VIPs.
 Each peer session runs BFD (300 ms × 3 by default), so a
 node's death is withdrawn within about a second. Graceful restart would keep a dead node's
 routes after its BFD session went down; it stays off. A restart of the speaker or of frr-k8s
-on a node ends its sessions, withdraws the node and rehashes its flows.
+on a node ends its sessions, withdraws the node and moves its flows.
 
 ## 7. No worker runs on a node that runs or ran a proxy
 
@@ -182,7 +182,7 @@ stays down.
   (`fib_multipath_use_neigh`, set by the same step, over the table of §11), so a worker's retransmitted final reaches its caller inside Timer
   H. With no next hop left two face readings latch the face, up to 1 s: the proxy reads unfit
   from about 4 s to about 12 s after the death. The guard's two readings and the BFD detection
-  then take the node out of the routers' ECMP, 13.1 s at most. The render checks that chain
+  then take the node out of the routers' routes, 13.1 s at most. The render checks that chain
   against 32 s, without the guard's terms when the guard is off. The timers rest on the solicit
   (§3): without it a shorter cycle reaches a latch nothing clears sooner. Measured on the lab
   (`next_hop_dead`, one next hop, kernel 7.2): the proxy unfit 6.0 to 8.0 s after the death, the

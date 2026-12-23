@@ -930,7 +930,7 @@
       "id": 21,
       "type": "timeseries",
       "title": "The proxies' own faults",
-      "description": "Alerts: SiprustRouteGuardWriteFailed, SiprustBranchMemoEvicting, SiprustDiscoveryBroken.",
+      "description": "Alerts: SiprustRouteGuardWriteFailed, SiprustRouteRankWriteFailed, SiprustBranchMemoEvicting, SiprustDiscoveryBroken.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -956,6 +956,11 @@
           "expr": "max by (pod) (sip_proxy_discovery_no_client)",
           "refId": "C",
           "legendFormat": "no Kubernetes client {{pod}}"
+        },
+        {
+          "expr": "sum by (pod) (increase(sip_proxy_route_rank_write_failures_total[$__rate_interval]))",
+          "refId": "D",
+          "legendFormat": "route rank writes {{pod}}"
         }
       ],
       "fieldConfig": {

@@ -89,6 +89,13 @@ groups:
         annotations:
           summary: "The route guard of {{ $labels.pod }} cannot write its rules"
           description: "It can no longer keep an unfit proxy out of the routers' tables."
+      - alert: SiprustRouteRankWriteFailed
+        expr: increase(sip_proxy_route_rank_write_failures_total[2m]) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "The front proxy {{ $labels.pod }} cannot write the rank of its routes"
+          description: "The routers keep the rank they have, whatever workers this proxy sees. If it never wrote one, both proxies carry traffic. Its log gives the refusal: the API server, the Role, or MetalLB older than 0.16.2."
       - alert: SiprustDiscoveryBroken
         expr: sip_proxy_discovery_watch_broken_since_seconds > 0 or sip_proxy_discovery_no_client > 0
         for: 2m

@@ -13,4 +13,4 @@ rows="$(kubectl -n "$HAKIT_PARAM_POD_NAMESPACE" get pods -l "$HAKIT_PARAM_POD_SE
 ready="$(awk 'NF == 2 && $2 == "True"' <<<"$rows" | hk_count)"
 [ "$ready" -ge "$(cat "$HAKIT_EVENT_DIR/speakers_before")" ] || exit "$HK_NOT_YET"
 routes="$(hk_probe_routed_over_live "$HAKIT_TARGET_SELECTOR")"
-jq -cn --argjson r "$routes" --argjson at "$(hk_now_ms)" '{next_hops: $r, announced_at_ms: $at}'
+jq -cn --argjson r "$routes" --argjson at "$(hk_now_ms)" '{announced_by: $r, announced_at_ms: $at}'

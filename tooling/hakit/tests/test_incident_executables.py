@@ -183,7 +183,9 @@ def withdrawn(f: Json) -> set[str]:
 IVIP, EVIP = "172.20.255.250", "192.168.60.250"
 PROXIES = live("app=sip-front-proxy", "p-0 u0 e1 True\np-1 u1 e2 True\n")
 NODES = [*plane_rules("e1", "172.20.0.3", "192.168.60.11"), *plane_rules("e2", "172.20.0.4", "192.168.60.12")]
-PLANES = [*NODES, serving_rule(IVIP, "172.20.0.4")]
+# The list names e2 first: p-1 on it carries the traffic.
+ORDER = Rule(r"get pods -l app=sip-front-proxy -o jsonpath=.*PROXY_RANK_NODES", "e2,e1")
+PLANES = [*NODES, ORDER, serving_rule(IVIP, "172.20.0.4"), serving_rule(EVIP, "192.168.60.12")]
 BOTH = [route_rule(IVIP, "172.20.0.3", "172.20.0.4"), route_rule(EVIP, "192.168.60.11", "192.168.60.12")]
 E1_ONLY = [route_rule(IVIP, "172.20.0.3"), route_rule(EVIP, "192.168.60.11")]
 ONE_PROXY = live("app=sip-front-proxy", "p-1 u1 e2 True\n")
@@ -203,15 +205,35 @@ def test_kill_proxy_crashes_one_proxy_and_times_its_nodes_withdrawal(tmp_path: P
     assert sb.index("show bgp") < sb.index("task kill")
 
 
-@pytest.mark.parametrize(("hops", "picked"), [
-    (["172.20.0.3"], {"p-0"}), (["172.20.0.4"], {"p-1"}), (["172.20.0.3", "172.20.0.4"], {"p-0", "p-1"})])
-def test_an_incident_on_one_proxy_takes_the_one_that_carries_the_traffic(
-        tmp_path: Path, hops: list[str], picked: set[str]) -> None:
+@pytest.mark.parametrize(("hop", "picked"), [("172.20.0.3", "p-0"), ("172.20.0.4", "p-1")])
+def test_an_incident_on_one_proxy_takes_the_one_that_carries_the_traffic(tmp_path: Path, hop: str, picked: str) -> None:
     for i in range(4):
         sb = Sandbox(tmp_path / str(i), "kill_proxy")
-        sb.rules(PROXIES, *NODES, serving_rule(IVIP, *hops), route_rule(IVIP), route_rule(EVIP))
+        sb.rules(PROXIES, *NODES, serving_rule(IVIP, hop), route_rule(IVIP), route_rule(EVIP))
         failed(sb.run("inject"), "is not announced by")
-        assert (sb.event_dir / "targets").read_text().split()[0] in picked
+        assert (sb.event_dir / "targets").read_text().split()[0] == picked
+
+
+@pytest.mark.parametrize("hops", [[], ["172.20.0.3", "172.20.0.4"], ["172.20.0.9"]])
+def test_an_incident_on_one_proxy_refuses_when_no_single_live_proxy_carries_the_traffic(
+        tmp_path: Path, hops: list[str]) -> None:
+    sb = Sandbox(tmp_path, "kill_proxy")
+    sb.rules(PROXIES, *NODES, serving_rule(IVIP, *hops))
+    failed(sb.run("inject"), "no single live proxy carries 172.20.255.250")
+
+
+@pytest.mark.parametrize("vip", [IVIP, EVIP])
+def test_a_proxy_probe_waits_until_the_preferred_node_alone_carries_each_vip(tmp_path: Path, vip: str) -> None:
+    sb = Sandbox(tmp_path, "speaker_restart")
+    sb.state("node", "e2\n")
+    sb.state("speakers_before", "1\n")
+    speakers = Rule(r"-n metallb-system get pods", "speaker-z True\n")
+    first, second = ("172.20.0.4", "172.20.0.3") if vip == IVIP else ("192.168.60.12", "192.168.60.11")
+    for hops in ([second], [first, second], []):
+        sb.rules(speakers, PROXIES, serving_rule(vip, *hops), *PLANES, *BOTH)
+        assert sb.run("probe").returncode == 75, hops
+    sb.rules(speakers, PROXIES, *PLANES, *BOTH)
+    facts(sb.run("probe"))
 
 
 def test_kill_proxy_refuses_a_node_that_announces_nothing_before_the_kill(tmp_path: Path) -> None:
@@ -275,7 +297,7 @@ def test_kill_proxy_probe_waits_for_both_nodes_in_the_routes(tmp_path: Path) -> 
     assert sb.run("probe").returncode == 75
     sb.rules(*crash_probe, PROXIES, *PLANES, *BOTH)
     f = facts(sb.run("probe"))
-    assert f["next_hops"] == {IVIP: ["172.20.0.3", "172.20.0.4"], EVIP: ["192.168.60.11", "192.168.60.12"]}
+    assert f["announced_by"] == {IVIP: ["172.20.0.3", "172.20.0.4"], EVIP: ["192.168.60.11", "192.168.60.12"]}
 
 
 CUT_RESTARTS_0 = Rule(r"-n ns get pod p-1 --ignore-not-found", "0\n0\n0\n")
@@ -324,7 +346,7 @@ def test_cut_probe_waits_for_the_reconnected_node_in_the_routes(tmp_path: Path) 
     sb.rules(Rule(r"^docker exec e2 ip link show eth1$", rc=1), table, CUT_RESTARTS_0, PROXIES, *PLANES, *BOTH)
     assert sb.run("probe").returncode == 75, "the interface is not back under its name"
     sb.rules(link, table, CUT_RESTARTS_0, PROXIES, *PLANES, *BOTH)
-    assert as_obj(facts(sb.run("probe"))["next_hops"])[IVIP] == ["172.20.0.3", "172.20.0.4"]
+    assert as_obj(facts(sb.run("probe"))["announced_by"])[IVIP] == ["172.20.0.3", "172.20.0.4"]
 
 
 def test_a_probe_never_takes_the_peers_routes_alone_for_the_faulted_nodes_return(tmp_path: Path) -> None:
@@ -338,7 +360,7 @@ def test_a_probe_never_takes_the_peers_routes_alone_for_the_faulted_nodes_return
         sb.rules(link, table, only_the_peer, *PLANES, *E1_ONLY)
         assert sb.run("probe").returncode == 75, incident
         sb.rules(link, table, PROXIES, *PLANES, *BOTH)
-        assert as_obj(facts(sb.run("probe"))["next_hops"])[IVIP] == ["172.20.0.3", "172.20.0.4"]
+        assert as_obj(facts(sb.run("probe"))["announced_by"])[IVIP] == ["172.20.0.3", "172.20.0.4"]
 
 
 def test_cut_probe_waits_for_the_tables_next_hops_and_refuses_a_restart(tmp_path: Path) -> None:
@@ -432,7 +454,7 @@ def test_next_hop_dead_probe_waits_for_the_silenced_node_and_every_live_node_in_
     sb.rules(PROXIES, *PLANES, *E1_ONLY)
     assert sb.run("probe").returncode == 75, "Ready, not yet routed"
     sb.rules(PROXIES, *PLANES, *BOTH)
-    assert as_obj(facts(sb.run("probe"))["next_hops"])[EVIP] == ["192.168.60.11", "192.168.60.12"]
+    assert as_obj(facts(sb.run("probe"))["announced_by"])[EVIP] == ["192.168.60.11", "192.168.60.12"]
 
 
 def successor(node: str, name: str) -> Rule:

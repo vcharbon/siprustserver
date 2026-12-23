@@ -28,10 +28,10 @@ hk_next_hops() { # vip
 }
 
 # hk_pick_targets for front proxies: `one` is the proxy that carries the
-# internal VIP's traffic, or one at random while the host's table does not
-# name one live proxy's node.
+# internal VIP's traffic. Refuses when that is not exactly one live proxy: a
+# fault on the idle one would touch no call.
 hk_pick_proxies() {
-  local serving live pod uid node addr
+  local serving live pod uid node addr found=""
   hk_pick_targets
   [ "$HAKIT_TARGET_PICK" != all ] || return 0
   serving="$(hk_next_hops "$HAKIT_PARAM_INTERNAL_VIP")" || hk_die "the next hops of $HAKIT_PARAM_INTERNAL_VIP cannot be read"
@@ -39,8 +39,22 @@ hk_pick_proxies() {
   while read -r pod uid node; do
     [ -n "$pod" ] || continue
     addr="$(hk_plane_addr "$node" "$HAKIT_PARAM_INTERNAL_VIP")" || hk_die "the address of $node cannot be read"
-    if [ "$addr" = "$serving" ]; then echo "$pod $uid $node" > "$HAKIT_EVENT_DIR/targets"; fi
+    if [ "$addr" = "$serving" ]; then found="$pod $uid $node"; fi
   done <<<"$live"
+  [ -n "$found" ] || hk_die "no single live proxy carries $HAKIT_PARAM_INTERNAL_VIP: its next hops are '$(xargs <<<"$serving")'"
+  echo "$found" > "$HAKIT_EVENT_DIR/targets"
+}
+
+# The node of `nodes` that carries the traffic once every worker is seen: the
+# first in the proxies' ordered list (PROXY_RANK_NODES) among them. Nothing
+# where the proxies rank no route.
+hk_preferred_node() { # selector node…
+  local order node
+  order="$(kubectl -n "$NS" get pods -l "$1" -o jsonpath='{.items[0].spec.containers[*].env[?(@.name=="PROXY_RANK_NODES")].value}')" || return 1
+  for node in ${order//,/ }; do
+    if grep -qxF "$node" < <(printf '%s\n' "${@:2}"); then echo "$node"; return 0; fi
+  done
+  [ -z "$order" ] || { echo "route: none of ${*:2} is in the proxies' list $order" >&2; return 1; }
 }
 
 # The node's address on the plane of `vip`: its InternalIP for the internal
@@ -102,11 +116,11 @@ hk_route_wait() { # want since_ms timeout_s pairs
 }
 
 # Exit 75 (not yet) unless every VIP is announced by exactly the nodes of the
-# live pods of `selector`, each `faulted` node among them: a node whose proxy is
-# not Ready yet is not live, and its peer's announcement alone would pass for the
-# recovery. Prints {"<vip>": [their addresses]}.
+# live pods of `selector`, each `faulted` node among them, and routed over the
+# preferred one alone. A node whose proxy is not Ready yet is not live, and its
+# peer's announcement alone would pass for the recovery. Prints {"<vip>": [their addresses]}.
 hk_probe_routed_over_live() { # selector [faulted node…]
-  local live live_nodes=() node vip want have addr out="{}"
+  local live live_nodes=() node vip want have addr preferred out="{}"
   live="$(hk_live_pods "$1")" || exit "$HK_NOT_YET"
   for node in "${@:2}"; do
     awk -v n="$node" '$3 == n { found = 1 } END { exit !found }' <<<"$live" || exit "$HK_NOT_YET"
@@ -115,6 +129,7 @@ hk_probe_routed_over_live() { # selector [faulted node…]
     if [ -n "$node" ]; then live_nodes+=("$node"); fi
   done <<<"$live"
   [ "${#live_nodes[@]}" -gt 0 ] || exit "$HK_NOT_YET"
+  preferred="$(hk_preferred_node "$1" "${live_nodes[@]}")" || exit "$HK_NOT_YET"
   for vip in "$HAKIT_PARAM_INTERNAL_VIP" "$HAKIT_PARAM_EXTERNAL_VIP"; do
     want=""
     for node in "${live_nodes[@]}"; do
@@ -124,6 +139,12 @@ hk_probe_routed_over_live() { # selector [faulted node…]
     want="$(sort <<<"$want" | awk NF)"
     have="$(hk_announcing "$vip")" || exit "$HK_NOT_YET"
     [ "$have" = "$want" ] || exit "$HK_NOT_YET"
+    if [ -n "$preferred" ]; then
+      addr="$(hk_plane_addr "$preferred" "$vip")" || exit "$HK_NOT_YET"
+      have="$(hk_next_hops "$vip")" || exit "$HK_NOT_YET"
+      [ "$have" = "$addr" ] || exit "$HK_NOT_YET"
+      have="$want"
+    fi
     out="$(jq -c --arg v "$vip" --arg h "$have" '. + {($v): ($h | split("\n"))}' <<<"$out")"
   done
   echo "$out"

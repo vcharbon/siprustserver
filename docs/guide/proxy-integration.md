@@ -186,7 +186,7 @@ of the route guard stays below 3.4 s. The first four rows are those paths.
 | The external link of the node goes down | 2.1 s |
 | The proxy is cut from all workers | 3.1 s |
 | A router of the external plane stops forwarding while its link stays up | Up to 13.1 s. The neighbour timers of the node detect it, not the route guard. |
-| One proxy loses a worker that the other still sees | About 17 s. Until then the proxy places the new calls on the workers it sees. |
+| One proxy loses a worker that the other still sees | About 20 s. Until then the proxy places the new calls on the workers it sees. |
 | Planned stop of a proxy | The proxy forwards for 8.8 s more while the routers withdraw it |
 
 A proxy that starts stays out of the routes until it reads fit for 3 s. The routers then need
@@ -211,7 +211,7 @@ it names each problem in one message (ADR-0046).
 | `PROXY_LISTEN_EXT`, `PROXY_ADVERTISE_EXT` | not set | The external face: the external VIP and port. |
 | `PROXY_WORKER_SERVICE`, `PROXY_WORKER_PORT` | `b2bua-worker`, 5060 | The Service whose EndpointSlices list the workers. |
 | `PROXY_EXT_INTERFACE`, `PROXY_EXT_NEXT_HOPS` | not set | The external interface and its routers. The proxy is ready only if the interface is up and one router answers. |
-| `PROXY_RANK_NODES`, `PROXY_RANK_HOLD_MS` | not set, 5000 | The proxy nodes in order, and the time between the rank changes of two of them. The chart sets them from `proxy.announce.metallb.nodes` and `.rankHoldMs`. |
+| `PROXY_RANK_NODES`, `PROXY_RANK_HOLD_MS` | not set, 8000 | The proxy nodes in order, and the time between the rank changes of two of them. The chart sets them from `proxy.announce.metallb.nodes` and `.rankHoldMs`. |
 | `PROXY_CLUSTER_KEY` | not set | The key of the workers. With it, the proxy tells the workers when it reads one of them dead. Required for HA, see [ha.md](ha.md#what-you-must-provide). |
 | `PROXY_INVITE_TXN_TIMEOUT_SEC` | 158 | The longest INVITE transaction. It must equal the value of the workers. |
 | `HEALTH_INTERVAL_MS`, `HEALTH_TIMEOUT_MS`, `HEALTH_THRESHOLD` | 1000, 1600, 2 | The probe of the workers. |

@@ -200,6 +200,7 @@ pub struct ProxyMetrics {
     recv_shards_stalled: AtomicU64,
     /// 1 while the external face is usable (or unchecked).
     external_face_usable: AtomicU64,
+    /// The bits of an `f64`: the rank written, NaN before the first write.
     route_rank: AtomicU64,
     route_rank_write_failures: AtomicU64,
     routing_on_answers: AtomicU64,
@@ -245,7 +246,7 @@ impl Default for ProxyMetrics {
             slow: Default::default(),
             recv_shards_stalled: Default::default(),
             external_face_usable: AtomicU64::new(1),
-            route_rank: AtomicU64::new(0),
+            route_rank: AtomicU64::new(f64::NAN.to_bits()),
             route_rank_write_failures: AtomicU64::new(0),
             routing_on_answers: AtomicU64::new(0),
             face_messages: Default::default(),
@@ -369,7 +370,7 @@ impl ProxyMetrics {
 
     /// Publish the rank written on the node's advertisements.
     pub fn set_route_rank(&self, rank: u8) {
-        self.route_rank.store(u64::from(rank), Ordering::Relaxed);
+        self.route_rank.store(f64::from(rank).to_bits(), Ordering::Relaxed);
     }
 
     pub fn record_route_rank_write_failure(&self) {
@@ -424,7 +425,7 @@ impl ProxyMetrics {
         self.intake.render(&mut s);
         c::RECV_SHARDS_STALLED.render_value(&mut s, load(&self.recv_shards_stalled));
         c::EXTERNAL_FACE_USABLE.render_value(&mut s, load(&self.external_face_usable));
-        c::ROUTE_RANK.render_value(&mut s, load(&self.route_rank));
+        c::ROUTE_RANK.render_value(&mut s, f64::from_bits(load(&self.route_rank)));
         c::ROUTE_RANK_WRITE_FAILURES.render_value(&mut s, load(&self.route_rank_write_failures));
         c::ROUTING_ON_ANSWERS.render_value(&mut s, load(&self.routing_on_answers));
         self.pool.render_pool(&mut s);

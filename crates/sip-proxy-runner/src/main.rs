@@ -94,10 +94,10 @@
 //!                    proxy ranks its node's routes by the workers it sees
 //!                    (ADR-0084; default none). It needs PROXY_NODE_NAME,
 //!                    PROXY_RANK_ADVERTISEMENTS (BGPAdvertisement names, each
-//!                    before its -<node>), PROXY_RANK_NAMESPACE and
+//!                    before its `-<node>`), PROXY_RANK_NAMESPACE and
 //!                    PROXY_RANK_WORKERS (the deployment's workers)
 //!   PROXY_RANK_HOLD_MS  the least time between the rank changes of two
-//!                    neighbours in that list, ms (default 5000)
+//!                    neighbours in that list, ms (default 8000)
 //!   PROXY_HMAC_KID   stickiness cookie key id              (default k0)
 //!   PROXY_HMAC_KEY   stickiness cookie secret, ≥ 32 bytes  (REQUIRED, no
 //!                    default; every proxy of a cluster shares it); a key

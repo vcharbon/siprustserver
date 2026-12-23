@@ -59,6 +59,7 @@ async fn run(rule: RankRule, sources: RankSources, to: Arc<impl Advertisements>)
                 failing = false;
             }
             Err(error) => {
+                rank.failed();
                 sources.metrics.record_route_rank_write_failure();
                 if !failing {
                     tracing::warn!(%error, rank = next, "route rank not set: the routes keep theirs");

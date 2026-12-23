@@ -19,4 +19,4 @@ live="$(hk_live_pods)" || exit "$HK_NOT_YET"
 [ "$(hk_count <<<"$live")" -ge "$(cat "$HAKIT_EVENT_DIR/live_before")" ] || exit "$HK_NOT_YET"
 routes=null
 if [ -n "$HAKIT_PARAM_INTERNAL_VIP" ]; then routes="$(hk_probe_routed_over_live "$HAKIT_TARGET_SELECTOR")"; fi
-jq -cn --argjson at "$(hk_now_ms)" --argjson r "$routes" '{all_ready_at_ms: $at, next_hops: $r}'
+jq -cn --argjson at "$(hk_now_ms)" --argjson r "$routes" '{all_ready_at_ms: $at, announced_by: $r}'

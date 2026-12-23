@@ -308,7 +308,7 @@ pub const EXTERNAL_FACE_USABLE: Family = Family::gauge(
 pub const ROUTE_RANK: Family = Family::gauge(
     "sip_proxy_route_rank",
     Labels::None,
-    "The rank last written on this node's BGP advertisements (AS-path prepends): the routers use the lowest of the proxies'. 0 before the first write, and where the proxy writes none.",
+    "The rank last written on this node's BGP advertisements (AS-path prepends): the routers use the lowest of the proxies'. NaN before the first write, and where the proxy writes none.",
 );
 
 pub const ROUTE_RANK_WRITE_FAILURES: Family = Family::counter(

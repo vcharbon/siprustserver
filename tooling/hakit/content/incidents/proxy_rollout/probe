@@ -10,4 +10,4 @@ kubectl -n "$NS" rollout status "deployment/$HAKIT_PARAM_DEPLOYMENT" --timeout=1
 n="$(hk_live_pods | hk_count)" || exit "$HK_NOT_YET"
 [ "$n" -ge "$(cat "$HAKIT_EVENT_DIR/live_before")" ] || exit "$HK_NOT_YET"
 routes="$(hk_probe_routed_over_live "$HAKIT_TARGET_SELECTOR")"
-jq -cn --argjson r "$routes" --argjson at "$(hk_now_ms)" '{next_hops: $r, recovered_at_ms: $at}'
+jq -cn --argjson r "$routes" --argjson at "$(hk_now_ms)" '{announced_by: $r, recovered_at_ms: $at}'

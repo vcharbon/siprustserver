@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use super::reader::EnvReader;
 use super::MAX_MS;
-use crate::route_rank::{RankConfig, RankRule, MAX_RANK};
+use crate::route_rank::{RankConfig, RankRule, MAX_NODES};
 
 /// `PROXY_RANK_NODES` (comma-separated, the preferred node first): `None`
 /// when unset, the routes then keep the rank the operator gave them. Set, it
@@ -14,7 +14,7 @@ use crate::route_rank::{RankConfig, RankRule, MAX_RANK};
 /// required.
 pub(super) fn route_rank(env: &mut EnvReader) -> Option<RankConfig> {
     let nodes = list(env.present("PROXY_RANK_NODES")?);
-    let hold = Duration::from_millis(env.int("PROXY_RANK_HOLD_MS", 5_000, 0, MAX_MS));
+    let hold = Duration::from_millis(env.int("PROXY_RANK_HOLD_MS", 8_000, 0, MAX_MS));
     let workers = env.int_usize("PROXY_RANK_WORKERS", 0, 1, u32::MAX);
     if workers == 0 && env.raw("PROXY_RANK_WORKERS").is_none() {
         env.refuse("PROXY_RANK_NODES needs PROXY_RANK_WORKERS: the deployment's workers".into());
@@ -29,9 +29,9 @@ pub(super) fn route_rank(env: &mut EnvReader) -> Option<RankConfig> {
     let node = required("PROXY_NODE_NAME");
     let namespace = required("PROXY_RANK_NAMESPACE");
     let prefixes = required("PROXY_RANK_ADVERTISEMENTS");
-    let count = u8::try_from(nodes.len()).ok().filter(|n| (1..=MAX_RANK).contains(n));
+    let count = u8::try_from(nodes.len()).ok().filter(|n| (1..=MAX_NODES).contains(n));
     if count.is_none() {
-        env.refuse(format!("PROXY_RANK_NODES must name 1 to {MAX_RANK} nodes, got {nodes:?}"));
+        env.refuse(format!("PROXY_RANK_NODES must name 1 to {MAX_NODES} nodes, got {nodes:?}"));
     }
     let (node, namespace, prefixes, nodes_count) = (node?, namespace?, prefixes?, count?);
     let index = nodes.iter().position(|n| *n == node).and_then(|i| u8::try_from(i).ok());

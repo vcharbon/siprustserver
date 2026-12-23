@@ -4,8 +4,8 @@ description: >-
   Drop every packet from the workers' pod addresses on the nodes of the target
   proxies for blip_ms, each node's kernel ending its own drop: the length is
   exact where a cut healed from outside runs a second or two longer.
-  `pick: all` is the blip every proxy sees. Inject then watches the host's
-  table for observe_s from the blip: per VIP, when it first lost a next hop,
+  `pick: all` is the blip every proxy sees. Inject then watches the nodes
+  that announce each VIP for observe_s from the blip: when it first lost one,
   how long it had none, and when it had them all again (null: it never lost
   one, or is not back). The probe wants both VIPs announced by every live
   proxy's node, the targets' among them.

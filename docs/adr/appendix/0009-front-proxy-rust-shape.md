@@ -168,7 +168,7 @@ measures it:
 
 - *A proxy restarted in place.* A proxy that crashes and restarts on its node inside the
   route guard's dead bound plus the routers' BFD detection keeps the node in the routers'
-  ECMP (ADR-0056 §10): its flows come back to an empty memo, the paths above with no
+  routes (ADR-0056 §10): its flows come back to an empty memo, the paths above with no
   entry. The hakit incident `kill_proxy` accepts a restart inside that bound.
 - *A client that varies its source port.* An upstream client sending one call's requests
   from several source ports or addresses spreads them over flows the routers hash apart:

@@ -12,4 +12,4 @@ source "$HAKIT_LIB/route.sh"
 routes="$(hk_probe_routed_over_live "$HAKIT_PARAM_PROXY_SELECTOR")"
 restarts="$(hk_restarts_since_inject)" || exit "$HK_NOT_YET"
 jq -cn --argjson r "$routes" --argjson n "$restarts" --argjson at "$(hk_now_ms)" \
-  '{next_hops: $r, worker_restarts: $n, announced_at_ms: $at}'
+  '{announced_by: $r, worker_restarts: $n, announced_at_ms: $at}'

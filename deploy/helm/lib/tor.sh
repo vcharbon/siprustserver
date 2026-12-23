@@ -58,7 +58,7 @@ tor_next_hops() { # vip
 # address per line, sorted.
 tor_announced() { # vip
   docker exec "$TOR_NAME" vtysh -c "show bgp ipv4 unicast $1/32 json" 2>/dev/null \
-    | jq -r '.paths[]?.nexthops[0].ip // empty' | sort
+    | jq -r '.paths[]? | select(.valid) | .nexthops[0].ip' | sort
 }
 
 # Wait up to `timeout_s` for `vip` to be routed over, or announced by, exactly

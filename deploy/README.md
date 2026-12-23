@@ -148,7 +148,8 @@ provides:
   **BFD** on every session and **no BGP graceful restart** (a restarted speaker or
   frr-k8s withdraws its node's routes). The chart can render MetalLB's objects
   (`proxy.announce.metallb`, with the proxy nodes in order of preference) or leave them to the
-  operator, whose advertisements then give each node its rank.
+  operator. Only the chart's follow the workers: advertisements an operator ranks by hand keep the
+  traffic on a proxy cut from one worker.
 - **kube-proxy in iptables or nftables mode.** IPVS binds every LoadBalancer address
   to every node and refuses unlisted ports, so a worker could not reach the internal
   VIP; a kube-proxy replacement is checked for the same property first.
