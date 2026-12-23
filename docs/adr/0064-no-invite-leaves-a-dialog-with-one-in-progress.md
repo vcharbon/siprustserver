@@ -9,11 +9,10 @@
 
 ## Context
 
-RFC 3261 §14.1: *"A UAC MUST NOT initiate a new INVITE transaction within a dialog while
-another INVITE transaction is in progress in either direction."* Inbound, the core rule
-`reinvite-glare` refuses a peer's INVITE that would be relayed onto such a dialog (§14.2).
-Two state machines asking for a re-INVITE on one leg in the same turn put both on the wire at
-once; a peer processing one of them strands the other's offer and its 2xx un-ACKed.
+RFC 3261 §14.1 forbids a UAC a new INVITE in a dialog while one is in progress in either
+direction. Inbound, `reinvite-glare` refuses a peer's INVITE that would be
+relayed onto such a dialog (§14.2). Two re-INVITEs on one leg in the same turn strand one's
+offer and its 2xx un-ACKed.
 
 ## Decision
 
@@ -51,9 +50,8 @@ the scenario takes it. A refused relay answers its sender as glare: 491, or 500 
 sender's own INVITE is unanswered (§14.2).
 
 Queuing lost: an offer built for the dialog as it stood may be stale once the first
-transaction ends, the queue would reorder offer/answer behind the rule's back, and it would
-hide the rule's error. A rule that needs a second renegotiation waits for the first's
-final and ACK, and asks then.
+transaction ends, and a queue would hide the rule's error. A rule that needs a second
+renegotiation waits for the first's final and ACK, and asks then.
 
 ### §3 Every producer waits on its own
 
@@ -76,12 +74,17 @@ ends that INVITE:
 | the same, CANCELled as he left | her final; this side ACKs a 2xx |
 | the same, answered 2xx and un-ACKed as he left | his BYE; this side ACKs her 2xx (§13.2.2.4) |
 | the promotion's resync, sent or waiting for its retry | her 2xx, ACKed; her refusal ends the call |
+| the transfer's a-realign, for the reroute's | the same |
 
-The rules are `*-a-realign-on-ack`, `*-a-realign-on-final`, `transfer-referrer-bye` (in the
-reroute a BYE of either party ends the call) and, for the resync, the promotion's own
-(`a_realign_freed_by_own_invite`). Another INVITE of this stack's own, as a reroute's
-realign crossing a transfer, releases nothing: the bound ends it. Only her final to the
-a-realign itself answers it (`answers_own_reinvite`).
+In the reroute a BYE of either party ends the call. Another INVITE of this stack's own releases
+nothing: the bound ends it. Only her final to the a-realign itself answers it
+(`answers_own_reinvite`).
+
+Of a transfer and a release reroute, the reroute gives her last peer. The replacement's 2xx ends
+a transfer whose a-realign has not left (`give_way_to_replacement`): the referrer is told 487
+unless he was told of the target's answer, the target is CANCELled or BYEd. One whose a-realign
+is at her completes first. The reroute then releases the peer she has. A REFER meanwhile draws
+491.
 
 ### §4 An unanswered offer holds its dialog for the peer's offers
 
@@ -92,9 +95,9 @@ bodiless UPDATE is still relayed. An offer of this stack's own holds the dialog 
 other party too: that party's offer, which would be relayed onto it, draws the same 491. Of the
 UPDATEs and PRACKs on that dialog the guard reads this stack's own only: a relayed UPDATE
 still unanswered draws its sender's next UPDATE a 500 (RFC 3311 §5.2), and holds nothing
-else. A description in any other method offers nothing. The executor does not refuse this stack's own re-INVITE
-toward a party whose UPDATE offer it relayed and has not answered; a rule asking for one is
-owed the wait for that final, which §3's producers do not make.
+else. A description in any other method offers nothing. The executor does not refuse this
+stack's own re-INVITE toward a party whose UPDATE offer it relayed and has not answered; a rule
+asking for one is owed the wait for that final, which §3's producers do not make.
 
 ### §5 A refusal awaiting its ACK holds this side's own INVITE
 
@@ -112,9 +115,9 @@ releasing what waits on it. A rule written for the ACK of a 2xx never sees it.
 The peer's next INVITE meets no glare for it, and the executor does not refuse this side's
 re-INVITE for it. A re-INVITE taking retries (ADR-0075) asked while the note stands waits
 unsent as a retry that is due does: `ReinviteRetry` is armed once, at that refusal's Timer H,
-and the re-INVITE leaves in the turn of the ACK, or at Timer H. The core's re-INVITE retry and
-the promotion's resync wait so. The transfer's and the release reroute's
-a-realign wait for that ACK in their own state (§3), and so does a service's re-INVITE.
+and the re-INVITE leaves in the turn of the ACK, or at Timer H. The core's re-INVITE retry, the
+promotion's resync and an a-realign that resync releases (§3) wait so. An a-realign due while
+the note stands waits for that ACK in its treatment's state, a service's re-INVITE in its own.
 
 A node lost after the ACK reached it and before its turn replicated leaves the note to Timer H
 on the node taking over, which has no transaction to repeat the refusal. A re-INVITE waiting
@@ -123,5 +126,5 @@ comes is ended by what bounds that rule's treatment (§3).
 
 ## Consequences
 
-- No call is left with two INVITEs crossing on one dialog. A refused re-INVITE leaves its
-  treatment where it stood: the transfer and the release reroute end by their watchdogs.
+- A refused re-INVITE leaves its treatment where it stood: the transfer and the release reroute
+  end by their watchdogs.

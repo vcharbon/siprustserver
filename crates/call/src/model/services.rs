@@ -99,9 +99,6 @@ pub struct RerouteState {
     pub phase: ReroutePhase,
     /// The replacement b-leg created toward the reroute destination.
     pub new_leg_id: String,
-    /// The previously-bridged b-leg to BYE once A is realigned (`None` for a
-    /// call that had no peered b-leg — the replacement simply becomes it).
-    pub old_leg_id: Option<String>,
     /// Wall-clock ms when the reroute was applied.
     pub started_at_ms: i64,
     /// The a-realign re-INVITE the replacement leg's 2xx called for while an

@@ -18,7 +18,7 @@ mod machine;
 mod notify;
 mod seed;
 
-pub(crate) use machine::parked_a_realign;
+pub(crate) use machine::{give_way_to_replacement, parked_a_realign};
 pub use machine::{project_cursor, transfer_rules, transfer_service_def};
 pub use seed::transfer_seed_rules;
 

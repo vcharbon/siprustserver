@@ -262,7 +262,7 @@ call flows are in the failover tests. A route answer turns each one on for a cal
 | Built-in service | What it does |
 |---|---|
 | `relayFirst18x` | Shows the caller one early dialog when the call forks. It sends the first 18x as a 180 with no body. A policy that you select says which later 18x it relays, and a strategy says what it does with their SDP. |
-| `transfer` | Blind transfer on REFER. It asks your decision engine, calls the target, and realigns the media of the two parties. It refuses a REFER with Replaces (501). |
+| `transfer` | Blind transfer on REFER. It asks your decision engine, calls the target, and realigns the media of the two parties. It refuses a REFER with Replaces (501). When `call_release` routes the call again, the new destination replaces the transfer: the referrer gets a NOTIFY with 487, and a later REFER gets 491. |
 
 One service is a sample.
 

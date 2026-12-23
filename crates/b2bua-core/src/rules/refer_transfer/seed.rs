@@ -98,6 +98,29 @@ fn notify_event(ctx: &RuleContext, cseq: u32) -> String {
     }
 }
 
+/// transfer-reject-refer-in-reroute — a REFER while a release reroute is in
+/// flight → 491, as an INVITE is refused then (`reroute-glare-reinvite`): the
+/// reroute gives A her peer, and a transfer opened under it would give her
+/// another (ADR-0064 §3).
+fn reject_refer_in_reroute() -> RuleDefinition {
+    core_rule(
+        "transfer-reject-refer-in-reroute",
+        &[],
+        Match::request()
+            .method("REFER")
+            .direction(Direction::FromB)
+            .filter(|ctx| local_refer(ctx) && ctx.call.reroute_active()),
+        |_ctx| {
+            ok(vec![RuleAction::Respond {
+                status: 491,
+                reason: "Request Pending".to_string(),
+                body: vec![],
+                content_type: None,
+            }])
+        },
+    )
+}
+
 /// The seed (CORE_LAYER) REFER rules — they run before the transfer slice
 /// exists, and only on a call whose route activated local REFER processing.
 pub fn transfer_seed_rules() -> Vec<RuleDefinition> {
@@ -159,6 +182,7 @@ pub fn transfer_seed_rules() -> Vec<RuleDefinition> {
                 }])
             },
         ),
+        reject_refer_in_reroute(),
         // ── transfer-intercept-refer — first in-dialog REFER on a bridged B leg.
         core_rule(
             "transfer-intercept-refer",

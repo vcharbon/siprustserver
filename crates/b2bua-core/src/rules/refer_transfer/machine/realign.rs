@@ -11,7 +11,7 @@ use sip_message::Method;
 use super::{state, Phase, TRANSFER_MACHINE};
 use crate::rules::held_ack::{self, HELD_ACK_BOUND_MS};
 use crate::rules::refer_transfer::ok;
-use crate::rules::{pending_reinvite, relay, Terminal};
+use crate::rules::{pending_reinvite, relay, release_reroute, Terminal};
 use b2bua_sdk::model::{
     Body, Effect, Match, MessageTransform, RuleAction, RuleContext, RuleDefinition, TimerDelay,
 };
@@ -393,6 +393,8 @@ fn c_realign_rollback(
 /// re-INVITE still waits ([`a_realign_sent`]), the copy is of the 2xx to her
 /// dialog's last INVITE, `re-ack-retransmitted-2xx`'s once its ACK left.
 /// C's ACK held for A's answer leaves after A's, carrying it (RFC 3725 §4.1).
+/// A release reroute's re-INVITE that waited for that answer leaves last
+/// (ADR-0064 §3).
 pub(super) fn a_realign_200() -> RuleDefinition {
     sm_rule! {
         id: "transfer-a-realign-200",
@@ -406,6 +408,7 @@ pub(super) fn a_realign_200() -> RuleDefinition {
             Effect::GuardTimer { timer: call::TimerType::ReferOverallSafety, scope: call::TimerScopeKind::Call, label: "cancel overall" },
             Effect::LifecycleCommand { label: "merge A↔C (transfer complete)" },
             Effect::Originate { method: Method::Bye, label: "BYE → B (release the referrer)" },
+            Effect::Originate { method: Method::Invite, label: "re-INVITE → A (a release reroute's, parked behind this one)" },
         ],
         matcher: Match::response()
             .method("INVITE")
@@ -434,6 +437,7 @@ pub(super) fn a_realign_200() -> RuleDefinition {
                 },
                 RuleAction::SetTransfer { state: None },
             ])
+            .chain(release_reroute::parked_a_realign(ctx).into_iter().flatten())
             .collect())
         },
     }

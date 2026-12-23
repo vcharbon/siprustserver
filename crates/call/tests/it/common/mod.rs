@@ -380,7 +380,6 @@ pub fn representative_call() -> Call {
         reroute: Some(RerouteState {
             phase: ReroutePhase::ARealigning,
             new_leg_id: "b-2".into(),
-            old_leg_id: Some("b-1".into()),
             started_at_ms: 1_779_440_050_000,
             pending_a_realign: None,
         }),
@@ -683,26 +682,17 @@ pub fn arb_call() -> impl Strategy<Value = Call> {
         arb_termination(),
         proptest::collection::vec(Just(ReleaseEventKind::MaxCallDuration), 0..2),
         proptest::option::of(
-            (
-                arb_tag(),
-                proptest::option::of(arb_tag()),
-                any::<i64>(),
-                any::<bool>(),
-                proptest::option::of(arb_pending_resync()),
-            )
-                .prop_map(
-                    |(new_leg_id, old_leg_id, started_at_ms, realigning, parked)| RerouteState {
-                        phase: if realigning {
-                            ReroutePhase::ARealigning
-                        } else {
-                            ReroutePhase::BLegDialing
-                        },
-                        new_leg_id,
-                        old_leg_id,
-                        started_at_ms,
-                        pending_a_realign: parked,
+            (arb_tag(), any::<i64>(), any::<bool>(), proptest::option::of(arb_pending_resync()))
+                .prop_map(|(new_leg_id, started_at_ms, realigning, parked)| RerouteState {
+                    phase: if realigning {
+                        ReroutePhase::ARealigning
+                    } else {
+                        ReroutePhase::BLegDialing
                     },
-                ),
+                    new_leg_id,
+                    started_at_ms,
+                    pending_a_realign: parked,
+                }),
         ),
         any::<u32>(),
     );

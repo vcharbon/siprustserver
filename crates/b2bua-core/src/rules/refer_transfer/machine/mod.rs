@@ -8,8 +8,9 @@
 //!
 //! The rules live phase-per-file — [`authorizing`], [`c_ringing`],
 //! [`realign`] — with the cross-phase guards (requests) and watchdog in
-//! [`guards`]; the `define_service!` list below is the registration index. A
-//! final or timeout of a refer NOTIFY that ends the subscription is the core's
+//! [`guards`] and the ends short of a merge in [`failure`]; the
+//! `define_service!` list below is the registration index. A final or timeout
+//! of a refer NOTIFY that ends the subscription is the core's
 //! (`actions::subscription`): no NOTIFY leaves on it after.
 
 use b2bua_sdk::define_service;
@@ -19,9 +20,11 @@ use b2bua_sdk::model::{RuleContext, RuleDefinition};
 
 mod authorizing;
 mod c_ringing;
+mod failure;
 mod guards;
 mod realign;
 
+pub(crate) use failure::give_way_to_replacement;
 pub(crate) use realign::parked_a_realign;
 
 fn state<'a>(ctx: &'a RuleContext<'a>) -> Option<&'a TransferState> {

@@ -19,7 +19,7 @@ stateDiagram-v2
     ARealigning --> ARealigning : request (B) [guard] ⇒ 500 + Retry-After → B (held off until merge)
     ARealigning --> ARealigning : timer ReferOverallSafety ⇒ cancel subscription-expiry · cancel both re-INVITE watchdogs · terminate (overall-safety watchdog rollback)
     ARealigning --> ARealigning : timer ReferReinviteAnswer [guard] ⇒ cancel overall-safety · terminate (a-realign timeout rollback)
-    ARealigning --> [*] : INVITE 2xx (A) [guard] ⇒ ACK → A (a-realign answered) · ACK → C carrying A's answer (when held) · cancel A re-INVITE watchdog · cancel overall · merge A↔C (transfer complete) · BYE → B (release the referrer)
+    ARealigning --> [*] : INVITE 2xx (A) [guard] ⇒ ACK → A (a-realign answered) · ACK → C carrying A's answer (when held) · cancel A re-INVITE watchdog · cancel overall · merge A↔C (transfer complete) · BYE → B (release the referrer) · re-INVITE → A (a release reroute's, parked behind this one)
     CRealigning --> ARealigning : INVITE 2xx (B) [leg Confirmed] [guard] ⇒ ACK → C (c-realign answered, held for A's answer when C offers) · re-INVITE → A (a-realign, C's offer, parked while an INVITE is in progress on A's dialog) · cancel C / arm A re-INVITE watchdog
     CRealigning --> CRealigning : BYE (B) [guard] ⇒ 200 → B (the referrer leaves, the transfer goes on) · ACK → A (her 2xx he left un-ACKed) · re-INVITE → A (the parked a-realign, once her dialog is free)
     CRealigning --> CRealigning : INVITE (A) ⇒ 491 → A (glare during realign)
@@ -34,15 +34,15 @@ stateDiagram-v2
     CRinging --> CRealigning : INVITE 2xx (B) [leg Trying/Early] [guard] ⇒ ACK → C (answer initial INVITE) · NOTIFY terminated → referrer · re-INVITE → C (c-realign, offerless) · arm c-realign re-INVITE watchdog · cancel subscription-expiry · cancel C no-answer
     CRinging --> CRinging : INVITE 1xx (B) [guard]
     CRinging --> CRinging : REFER (B) ⇒ 491 → B (second REFER pending)
-    CRinging --> [*] : INVITE (B) [leg Trying/Early] [guard] ⇒ NOTIFY terminated (C failed) → referrer · BYE → C (terminate failed leg) · cancel subscription-expiry · cancel overall
+    CRinging --> [*] : INVITE (B) [leg Trying/Early] [guard] ⇒ NOTIFY terminated (C failed) → referrer · BYE → C (terminate failed leg) · cancel subscription-expiry · cancel overall · terminate (A has no peer left)
     CRinging --> [*] : timeout INVITE [guard] ⇒ NOTIFY terminated (408) → referrer · CANCEL → C (where it sent a provisional) · cancel subscription-expiry · cancel overall · terminate (A has no peer left)
     CRinging --> [*] : timer NoAnswer [guard] ⇒ NOTIFY terminated (408) → referrer · CANCEL → C (no answer) · cancel subscription-expiry · cancel overall · terminate (A has no peer left)
     CRinging --> [*] : timer ReferOverallSafety ⇒ NOTIFY terminated (408) → referrer · CANCEL → C (where it was dialled) · cancel subscription-expiry · clear overall · terminate (A has no peer left)
-    ReferAuthorizing --> CRinging : refer-http-result/allow ⇒ INVITE → C (transfer target) · NOTIFY terminated → referrer (unreadable target) · cancel subscription-expiry · cancel overall-safety
+    ReferAuthorizing --> CRinging : refer-http-result/allow ⇒ INVITE → C (transfer target) · NOTIFY terminated → referrer (unreadable target) · cancel subscription-expiry · cancel overall-safety · terminate (A has no peer left)
     ReferAuthorizing --> ReferAuthorizing : REFER (B) ⇒ 491 → B (second REFER pending)
-    ReferAuthorizing --> [*] : refer-http-result [guard] ⇒ NOTIFY terminated → referrer · cancel subscription-expiry · cancel overall-safety
-    ReferAuthorizing --> [*] : refer-http-result/allow ⇒ INVITE → C (transfer target) · NOTIFY terminated → referrer (unreadable target) · cancel subscription-expiry · cancel overall-safety
+    ReferAuthorizing --> [*] : refer-http-result [guard] ⇒ NOTIFY terminated → referrer · cancel subscription-expiry · cancel overall-safety · terminate (A has no peer left)
+    ReferAuthorizing --> [*] : refer-http-result/allow ⇒ INVITE → C (transfer target) · NOTIFY terminated → referrer (unreadable target) · cancel subscription-expiry · cancel overall-safety · terminate (A has no peer left)
     ReferAuthorizing --> [*] : timer ReferOverallSafety ⇒ NOTIFY terminated (408) → referrer · CANCEL → C (where it was dialled) · cancel subscription-expiry · clear overall · terminate (A has no peer left)
-    ReferAuthorizing --> [*] : timer ReferSubscriptionExpiry ⇒ NOTIFY terminated,timeout → referrer · cancel overall-safety
+    ReferAuthorizing --> [*] : timer ReferSubscriptionExpiry ⇒ NOTIFY terminated,timeout → referrer · cancel subscription-expiry · cancel overall-safety · terminate (A has no peer left)
     [*] --> ReferAuthorizing
 ```

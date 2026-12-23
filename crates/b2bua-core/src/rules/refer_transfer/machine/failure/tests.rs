@@ -1,18 +1,18 @@
-//! What a transfer whose target C gives no final leaves of the call
-//! ([`target_unanswered`]), by whom the transferee A is bridged to.
+//! What a transfer that fails before its target C answered leaves of the call
+//! ([`failed`]), by whom the transferee A is bridged to.
 
 use b2bua_sdk::event::CallEvent;
 use b2bua_sdk::model::RuleAction;
-use call::{ActivePeer, LegState, TransferPhase, TransferState};
+use call::{ActivePeer, LegState, TerminationCause, TransferPhase, TransferState};
 
-use super::target_unanswered;
+use super::{failed, Told};
 use crate::config::B2buaConfig;
 use crate::rule_fixture::context;
 use crate::test_call;
 
-/// Whether C's silence ends the call of A bridged to `peer`, B the referrer
-/// `b-1` and C `b-2` both live.
-fn ends_the_call(peer: Option<&str>) -> bool {
+/// Whether C's refusal ends the call of A bridged to `peer`, B the referrer
+/// `b-1` and C `b-2` both live, and by which leg.
+fn ended_by(peer: Option<&str>) -> Option<Option<String>> {
     let config = B2buaConfig::default();
     let invite = test_call::invite("silent-target");
     let mut ids = test_call::turn(1).ids;
@@ -38,17 +38,22 @@ fn ends_the_call(peer: Option<&str>) -> bool {
         pending_a_realign: None,
     });
     let event = CallEvent::sip(sip_message::SipMessage::Request(invite), src);
-    let result = target_unanswered(&context(&call, &event, "b-2", &config), "timeout");
-    let actions = result.expect("a transfer is in progress").actions;
-    actions.iter().any(|a| matches!(a, RuleAction::BeginTermination { .. }))
+    let told = Told::of(486, "Busy Here");
+    let ctx = context(&call, &event, "b-2", &config);
+    let actions = failed(&ctx, &told, TerminationCause::RemoteFinal);
+    actions.expect("a transfer is in progress").into_iter().find_map(|a| match a {
+        RuleAction::BeginTermination { by_leg, .. } => Some(by_leg),
+        _ => None,
+    })
 }
 
 #[test]
 fn a_transferee_bridged_to_the_referrer_keeps_her_call() {
-    assert!(!ends_the_call(Some("b-1")));
+    assert_eq!(ended_by(Some("b-1")), None);
 }
 
 #[test]
 fn a_transferee_bridged_to_the_target_that_ends_or_to_no_one_loses_it() {
-    assert_eq!((ends_the_call(Some("b-2")), ends_the_call(None)), (true, true));
+    let by_target = Some(Some("b-2".to_string()));
+    assert_eq!((ended_by(Some("b-2")), ended_by(None)), (by_target.clone(), by_target));
 }

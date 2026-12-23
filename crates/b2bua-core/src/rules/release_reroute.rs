@@ -15,10 +15,10 @@
 //!     body), on its 2xx **re-INVITE the a-leg** with the new leg's
 //!     description (the bridge — same one-way-audio discipline as the
 //!     REFER machine's a-realign, `refer_transfer.rs`), and on A's 2xx
-//!     `Merge(a, new)` + **BYE the old b-leg**. The new leg's 2xx is ACKed
-//!     at once where it answers an offer; where the INVITE offered nothing
-//!     its 2xx makes the offer, and the ACK waits for A's 2xx and carries
-//!     her answer (RFC 3725 §4.1, flow I), at most 60·T1
+//!     `Merge(a, new)` + **BYE the b-leg she is bridged to**. The new leg's
+//!     2xx is ACKed at once where it answers an offer; where the INVITE
+//!     offered nothing its 2xx makes the offer, and the ACK waits for A's 2xx
+//!     and carries her answer (RFC 3725 §4.1, flow I), at most 60·T1
 //!     (`held_ack::HELD_ACK_BOUND_MS`). While an INVITE is in progress on
 //!     A's dialog, that re-INVITE waits in the slice and leaves as that INVITE
 //!     ends (ADR-0064 §3). The whole treatment is
@@ -44,8 +44,11 @@
 //! document the displacement. The replacement leg's provisionals are the
 //! core's (`relay-provisional`): A is answered, so it absorbs them. In-dialog INVITEs from
 //! either original party are 491'd while the reroute is in flight (RFC 5407
-//! §3.1 retry-later, the same treatment the transfer machine applies); a BYE
-//! from either party still rides `relay-bye` and ends the call.
+//! §3.1 retry-later, the same treatment the transfer machine applies), and a
+//! REFER this stack would process with them; a BYE from either party still
+//! rides `relay-bye` and ends the call. A transfer in progress ends at the
+//! replacement's 2xx unless its re-INVITE is at A, where the realign waits for
+//! it (`refer_transfer::give_way_to_replacement`).
 
 use call::{
     CdrEventType, Direction, LegState, ReleaseEventKind, ReroutePhase, RerouteState,
@@ -57,7 +60,7 @@ use b2bua_sdk::model::{
     RuleHandleResult, TimerDelay, CORE_LAYER,
 };
 
-use super::{held_ack, pending_reinvite, relay};
+use super::{held_ack, pending_reinvite, refer_transfer, relay};
 
 /// The `call-release-result` payload key holding the `(name, value)` header
 /// lines a `release` decision states on its teardown BYEs.
@@ -373,7 +376,6 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                 let fold = super::defaults::parse_route_fold(payload)?;
                 // The slice's `new_leg_id` names the leg CreateLeg mints.
                 let new_leg_id = ctx.call.next_b_leg_id();
-                let old_leg_id = ctx.call.active_peer().map(|p| p.leg_b.clone());
                 // The cap that raised the consult has fired; the reroute's
                 // features re-arm it where their anchor says: here at
                 // creation, else at the replacement leg's answer.
@@ -397,7 +399,6 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                     state: Some(RerouteState {
                         phase: ReroutePhase::BLegDialing,
                         new_leg_id,
-                        old_leg_id,
                         started_at_ms: ctx.now_ms,
                         pending_a_realign: None,
                     }),
@@ -439,6 +440,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                         RuleAction::cancel(TimerKey::leg(TimerType::NoAnswer, &new_leg)),
                     ])
                     .chain(held_ack_bound)
+                    .chain(refer_transfer::give_way_to_replacement(ctx))
                     .collect();
                 if pending_reinvite::her_dialog_is_held(ctx) {
                     let parked = pending_reinvite::park(&new_leg, resp.body(), resp.headers());
@@ -513,7 +515,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                     RuleAction::cancel(guard_timer()),
                     RuleAction::Merge { leg_a: "a".to_string(), leg_b: st.new_leg_id.clone() },
                 ]);
-                if let Some(old) = st.old_leg_id.clone() {
+                if let Some(old) = ctx.call.active_peer().map(|p| p.leg_b.clone()) {
                     // BYE the displaced b-leg (DestroyLeg: confirmed → BYE +
                     // `bye_sent`; its 200 resolves via `resolve-bye-response`).
                     actions.push(RuleAction::DestroyLeg { leg_id: old, headers: vec![] });

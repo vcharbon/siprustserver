@@ -6,6 +6,7 @@ use b2bua_sdk::sm_rule;
 use call::{CdrEventType, Direction, LegState, TerminationCause, TimeoutKind, TransferPhase};
 use sip_message::Method;
 
+use super::failure::{failed, Told};
 use super::{state, Phase, TRANSFER_MACHINE};
 use crate::rules::refer_transfer::notify::{notify, SUB_STATE_TERMINATED_NORESOURCE};
 use crate::rules::refer_transfer::ok;
@@ -130,6 +131,7 @@ pub(super) fn c_fail_initial() -> RuleDefinition {
             Effect::Originate { method: Method::Bye, label: "BYE → C (terminate failed leg)" },
             Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
             Effect::GuardTimer { timer: call::TimerType::ReferOverallSafety, scope: call::TimerScopeKind::Call, label: "cancel overall" },
+            Effect::LifecycleCommand { label: "terminate (A has no peer left)" },
         ],
         matcher: Match::response()
             .method("INVITE")
@@ -140,63 +142,39 @@ pub(super) fn c_fail_initial() -> RuleDefinition {
                 is_fail && from_c_to_its_invite(ctx)
             }),
         handle: |ctx| {
-            let st = state(ctx)?.clone();
             let resp = ctx.response()?;
-            let mut actions = Vec::new();
-            actions.push(notify(&st, SUB_STATE_TERMINATED_NORESOURCE, resp.status(), resp.reason()));
-            actions.extend([
-                RuleAction::cancel(TimerKey::call(call::TimerType::ReferSubscriptionExpiry)),
-                RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),
-            ]);
-            if let Some(c_leg_id) = st.c_leg_id.clone() {
-                actions.push(RuleAction::AddCdrEvent {
+            let c_leg_id = state(ctx)?.c_leg_id.clone()?;
+            let mut actions = vec![
+                RuleAction::AddCdrEvent {
                     event_type: CdrEventType::Reject,
                     leg_id: c_leg_id.clone(),
                     status_code: Some(resp.status() as i64),
                     reason: Some(resp.reason().to_string()),
-                });
-                actions.push(RuleAction::TerminateLeg {
+                },
+                RuleAction::TerminateLeg {
                     leg_id: c_leg_id,
                     end: b2bua_sdk::model::LegEnd::InviteRejected,
-                });
-            }
-            actions.push(RuleAction::SetTransfer { state: None });
+                },
+            ];
+            let told = Told::of(resp.status(), resp.reason());
+            actions.extend(failed(ctx, &told, TerminationCause::RemoteFinal)?);
             ok(actions)
         },
     }
 }
 
-/// The transfer ends with no final of C's, C's silence recorded under
-/// `reason`. While A has a live peer other than C, B or the leg a reroute
-/// bridged her to, the transfer alone fails: the referrer hears 408, C's leg,
-/// where one was dialled, is ended as its state asks and the slice clears.
-/// With none, A would be left up alone: the call ends as
-/// `transfer-overall-timeout` ends it.
+/// The transfer fails with no final of C's, C's silence recorded under
+/// `reason` and the referrer told 408 ([`failed`]).
 pub(super) fn target_unanswered(ctx: &RuleContext, reason: &str) -> Option<RuleHandleResult> {
-    let st = state(ctx)?;
-    let mut actions = vec![
-        RuleAction::AddCdrEvent {
-            event_type: CdrEventType::Timeout,
-            leg_id: st.c_leg_id.clone().unwrap_or_else(|| "a".to_string()),
-            status_code: None,
-            reason: Some(reason.to_string()),
-        },
-        RuleAction::cancel(TimerKey::call(call::TimerType::ReferSubscriptionExpiry)),
-        RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),
-    ];
-    let peer = ctx.call.bridged_peer().filter(|peer| st.c_leg_id.as_deref() != Some(*peer));
-    if peer.is_none() {
-        actions.push(RuleAction::BeginTermination {
-            reason: None,
-            cause: TerminationCause::Timeout(TimeoutKind::Setup),
-            by_leg: None,
-        });
-        return ok(actions);
-    }
-    actions.push(notify(st, SUB_STATE_TERMINATED_NORESOURCE, 408, "Request Timeout"));
-    let c_leg_id = st.c_leg_id.clone();
-    actions.extend(c_leg_id.map(|leg_id| RuleAction::DestroyLeg { leg_id, headers: vec![] }));
-    actions.push(RuleAction::SetTransfer { state: None });
+    let c_leg_id = state(ctx)?.c_leg_id.clone();
+    let mut actions = vec![RuleAction::AddCdrEvent {
+        event_type: CdrEventType::Timeout,
+        leg_id: c_leg_id.unwrap_or_else(|| "a".to_string()),
+        status_code: None,
+        reason: Some(reason.to_string()),
+    }];
+    let told = Told::of(408, "Request Timeout");
+    actions.extend(failed(ctx, &told, TerminationCause::Timeout(TimeoutKind::Setup))?);
     ok(actions)
 }
 
@@ -248,6 +226,3 @@ pub(super) fn c_invite_timeout() -> RuleDefinition {
         handle: |ctx| target_unanswered(ctx, "transaction_timeout"),
     }
 }
-
-#[cfg(test)]
-mod tests;

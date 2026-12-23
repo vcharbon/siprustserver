@@ -86,7 +86,6 @@ fn release_subscriptions_and_reroute_round_trip() {
     call.reroute = Some(RerouteState {
         phase: ReroutePhase::BLegDialing,
         new_leg_id: "b-2".into(),
-        old_leg_id: Some("b-1".into()),
         started_at_ms: 1_779_440_099_000,
         pending_a_realign: None,
     });
@@ -96,7 +95,6 @@ fn release_subscriptions_and_reroute_round_trip() {
     call.reroute = Some(RerouteState {
         phase: ReroutePhase::ARealigning,
         new_leg_id: "b-2".into(),
-        old_leg_id: Some("b-1".into()),
         started_at_ms: 1_779_440_099_000,
         pending_a_realign: Some(Box::new(PendingResync {
             leg_id: "b-2".into(),
