@@ -547,8 +547,7 @@ async fn a_takeover_sends_no_kept_reinvite_final_of_its_own() {
 
     let _guard = ctx.state.lock(&call.call_ref).await;
     served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
-    tokio::time::advance(std::time::Duration::from_secs(5)).await;
-    sip_clock::testkit::settle().await;
+    sip_clock::testkit::advance_settled(std::time::Duration::from_secs(5)).await;
     let mut finals = Vec::new();
     while let Some(packet) = caller.try_recv() {
         let sent = String::from_utf8_lossy(&packet.raw).to_string();
