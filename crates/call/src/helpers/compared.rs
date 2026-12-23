@@ -252,6 +252,7 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         source_vias,
         source_call_id,
         source_from,
+        source_dialog,
         source_to,
         cancelled,
         cancel_relayed,
@@ -275,6 +276,7 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         && *source_vias == b.source_vias
         && *source_call_id == b.source_call_id
         && *source_from == b.source_from
+        && *source_dialog == b.source_dialog
         && *source_to == b.source_to
         && *cancelled == b.cancelled
         && *cancel_relayed == b.cancel_relayed
@@ -308,6 +310,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         retries_left,
         retry_of,
         kept_unsent,
+        due,
     } = a;
     let same_2xx = |x: &Unacked2xx, y: &Unacked2xx| {
         let Unacked2xx { dialog_tag, cseq, emission } = x;
@@ -329,6 +332,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         && *retries_left == b.retries_left
         && *retry_of == b.retry_of
         && *kept_unsent == b.kept_unsent
+        && *due == b.due
 }
 
 /// An earlier ACK, its 2xx's copy count and last re-ACKed copy left out

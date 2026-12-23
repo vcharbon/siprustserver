@@ -13,7 +13,9 @@
 use serde::{Deserialize, Serialize};
 use sip_retransmit::timers::{T2, TIMER_F};
 
+use super::dialog::{Dialog, DialogId};
 use super::invite_exchange::InviteExchange;
+use super::leg::Leg;
 use super::outbound_invite::OutboundInvite;
 use super::relay_owner::RelayOwner;
 use super::sdp_session::PeerDescribed;
@@ -104,6 +106,10 @@ pub struct RequestRecord {
     pub source_vias: Vec<String>,
     pub source_call_id: String,
     pub source_from: String,
+    /// The dialog of `source_call_id` the originator sent the request on, by
+    /// the tags of its To and From ([`Self::sent_on`]). `None` where the
+    /// record names no such request.
+    pub source_dialog: Option<DialogId>,
     pub source_to: String,
     /// This relayed (re-)INVITE's originator holds this stack's final (the
     /// call's teardown 487, §15.1.2, or a service's reject) and the request
@@ -191,6 +197,7 @@ impl RequestRecord {
             source_vias: Vec::new(),
             source_call_id: String::new(),
             source_from: String::new(),
+            source_dialog: None,
             source_to: String::new(),
             cancelled: false,
             cancel_relayed: false,
@@ -204,6 +211,17 @@ impl RequestRecord {
             resend_barred: false,
             invite: (method == "INVITE").then(InviteExchange::default),
         }
+    }
+
+    /// Whether this relayed request was sent by the peer of `dialog`, one of
+    /// `leg`'s, on that dialog, whatever dialog the relay is on.
+    pub fn sent_on(&self, leg: &Leg, dialog: &Dialog) -> bool {
+        self.is_relay()
+            && self.source_call_id == leg.call_id
+            && self
+                .source_dialog
+                .as_ref()
+                .is_some_and(|id| id.our_tag == dialog.our_tag && id.peer_tag == dialog.peer_tag)
     }
 
     /// This stack's own `method` sent as `sent` at `outbound_cseq`, awaiting

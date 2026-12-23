@@ -12,6 +12,7 @@ stateDiagram-v2
     ARealigning --> ARealigning : ACK [guard] ⇒ ACK → its peer (A's to B, or B's to A) · re-INVITE → A (the parked a-realign, C's offer)
     ARealigning --> ARealigning : BYE (B) [guard] ⇒ 200 → B (the referrer leaves, the transfer goes on)
     ARealigning --> ARealigning : INVITE (A) [guard] ⇒ cancel A re-INVITE watchdog · cancel overall · terminate (a-realign rollback — BYE A/B/C)
+    ARealigning --> ARealigning : INVITE (A) [guard] ⇒ refusal → B (A's to his re-INVITE, none once he hung up) · ACK → A (her 2xx to his CANCELled re-INVITE) · re-INVITE → A (the parked a-realign, C's offer)
     ARealigning --> ARealigning : INVITE (A) ⇒ 491 → A (glare during realign)
     ARealigning --> ARealigning : INVITE (B) [guard] ⇒ 491 → C (glare during realign)
     ARealigning --> ARealigning : REFER (B) ⇒ 491 → B (second REFER pending)
@@ -19,7 +20,7 @@ stateDiagram-v2
     ARealigning --> ARealigning : timer ReferOverallSafety ⇒ cancel subscription-expiry · cancel both re-INVITE watchdogs · terminate (overall-safety watchdog rollback)
     ARealigning --> ARealigning : timer ReferReinviteAnswer [guard] ⇒ cancel overall-safety · terminate (a-realign timeout rollback)
     ARealigning --> [*] : INVITE 2xx (A) [guard] ⇒ ACK → A (a-realign answered) · ACK → C carrying A's answer (when held) · cancel A re-INVITE watchdog · cancel overall · merge A↔C (transfer complete) · BYE → B (release the referrer)
-    CRealigning --> ARealigning : INVITE 2xx (B) [leg Confirmed] [guard] ⇒ ACK → C (c-realign answered, held for A's answer when C offers) · re-INVITE → A (a-realign, C's offer, parked while A's dialog awaits an ACK) · cancel C / arm A re-INVITE watchdog
+    CRealigning --> ARealigning : INVITE 2xx (B) [leg Confirmed] [guard] ⇒ ACK → C (c-realign answered, held for A's answer when C offers) · re-INVITE → A (a-realign, C's offer, parked while an INVITE is in progress on A's dialog) · cancel C / arm A re-INVITE watchdog
     CRealigning --> CRealigning : BYE (B) [guard] ⇒ 200 → B (the referrer leaves, the transfer goes on)
     CRealigning --> CRealigning : INVITE (A) ⇒ 491 → A (glare during realign)
     CRealigning --> CRealigning : INVITE (B) [guard] ⇒ 491 → C (glare during realign)

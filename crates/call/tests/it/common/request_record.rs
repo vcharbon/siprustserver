@@ -49,7 +49,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
             any::<i64>(),
             proptest::collection::vec("[a-z0-9 /.:;=-]{1,40}", 0..3),
             arb_tag(),
-            arb_uri(),
+            (arb_uri(), proptest::option::of((arb_tag(), arb_tag()))),
             arb_uri(),
             proptest::option::of("[0-9]{1,10}(\\.[0-9]{1,3})?"),
             proptest::option::of(proptest::collection::vec(any::<u8>(), 0..64)),
@@ -62,7 +62,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
                     inbound_cseq,
                     source_vias,
                     source_call_id,
-                    source_from,
+                    (source_from, source_dialog),
                     source_to,
                     source_timestamp,
                     cancel_image,
@@ -79,6 +79,8 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
                     source_vias,
                     source_call_id,
                     source_from,
+                    source_dialog: source_dialog
+                        .map(|(our_tag, peer_tag)| DialogId { our_tag, peer_tag }),
                     source_to,
                     cancelled: false,
                     cancel_relayed: false,
@@ -113,7 +115,7 @@ fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
             proptest::option::of(100u16..700),
             proptest::option::of(200u16..300),
             any::<bool>(),
-            (any::<u8>(), proptest::option::of(any::<i64>()), any::<bool>()),
+            (any::<u8>(), proptest::option::of(any::<i64>()), any::<bool>(), any::<bool>()),
         ),
         (
             proptest::collection::vec(
@@ -138,7 +140,7 @@ fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
                     final_sent,
                     answer_preempted,
                     ended_at_timer_b,
-                    (retries_left, retry_of, kept_unsent),
+                    (retries_left, retry_of, kept_unsent, due),
                 ),
                 (earlier_acks, rejection, provisional, copies_received, re_acked),
             )| InviteExchange {
@@ -171,6 +173,7 @@ fn arb_exchange() -> impl Strategy<Value = InviteExchange> {
                 retries_left,
                 retry_of,
                 kept_unsent,
+                due,
             },
         )
 }

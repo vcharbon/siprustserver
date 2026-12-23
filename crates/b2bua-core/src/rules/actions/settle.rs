@@ -23,8 +23,6 @@
 
 use call::helpers::{find_leg, update_leg, RelayPeer};
 use call::{Call, CallModelState, Dialog, DialogId, RequestRecord};
-use sip_message::header::{From, HeaderValue};
-use sip_message::SipStr;
 
 use crate::effects::HandlerEffects;
 use crate::rules::method_table::row_of;
@@ -149,27 +147,13 @@ fn answer_originated_invites(
 }
 
 /// The relayed INVITEs still pending on any dialog, not yet CANCELled, whose
-/// originator sent them on a dialog of the legs `ids`: the request's Call-ID
-/// is that leg's and its From tag that dialog's peer tag. As `(target leg,
-/// outbound CSeq, sending leg)`.
+/// originator sent them on a dialog of the legs `ids`
+/// ([`RequestRecord::sent_on`]). As `(target leg, outbound CSeq, sending
+/// leg)`.
 fn originated_invites(call: &Call, ids: &[String]) -> Vec<(String, i64, String)> {
-    let sources: Vec<(&str, &str, &str)> = ids
-        .iter()
-        .filter_map(|id| find_leg(call, id))
-        .flat_map(|leg| {
-            leg.dialogs
-                .iter()
-                .map(move |d| (leg.call_id.as_str(), d.peer_tag.as_str(), leg.leg_id.as_str()))
-        })
-        .collect();
     let sender_of = |p: &RequestRecord| {
-        let tag = From::parse(&SipStr::owned(&p.source_from))
-            .ok()
-            .and_then(|from| from.tag().map(str::to_string))?;
-        sources
-            .iter()
-            .find(|(call_id, peer_tag, _)| *call_id == p.source_call_id && *peer_tag == tag)
-            .map(|(_, _, sender)| (*sender).to_string())
+        let mut legs = ids.iter().filter_map(|id| find_leg(call, id));
+        legs.find(|leg| leg.dialogs.iter().any(|d| p.sent_on(leg, d))).map(|l| l.leg_id.clone())
     };
     std::iter::once(&call.a_leg)
         .chain(call.b_legs.iter())

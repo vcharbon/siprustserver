@@ -2,7 +2,8 @@
 //! make a newcomer INVITE glare beside the relayed ones: an INVITE this side
 //! sent on the dialog with no 2xx taken (491), and the sender's
 //! dialog-creating INVITE still without a final when the newcomer names one
-//! of its early dialogs (500).
+//! of its early dialogs (500). A relayed INVITE or UPDATE of the sender's is
+//! found by the dialog it was sent on, whatever dialog its relay is on.
 
 use crate::common::representative_call;
 use call::helpers::*;
@@ -58,4 +59,50 @@ fn an_invite_on_the_early_dialog_of_an_unanswered_invite_meets_glare_as_unanswer
     assert!(invite_glare(&call, "a", Some(&a_id())));
     assert!(sender_invite_unanswered(&call, "a", Some(&a_id())), "500, §14.2 first clause");
     assert!(!invite_glare(&call, "a", None), "a request naming no dialog is no newcomer");
+}
+
+/// `method`, which the caller sent on [`a_id`], relayed to the callee leg.
+fn callers_relay(call: &Call, method: &str) -> RequestRecord {
+    RequestRecord {
+        source_call_id: call.a_leg.call_id.clone(),
+        source_dialog: Some(a_id()),
+        ..RequestRecord::relayed(method, 7, 3)
+    }
+}
+
+/// The caller's peer became another leg while her INVITE and her UPDATE await
+/// their finals on the callee she sent them to: both are still hers, and
+/// neither is the callee's or her new peer's.
+#[test]
+fn a_relay_is_its_senders_after_she_is_bridged_to_another_leg() {
+    let mut call = quiet_call();
+    let (invite, update) = (callers_relay(&call, "INVITE"), callers_relay(&call, "UPDATE"));
+    let mut next = call.b_legs[0].clone();
+    next.leg_id = "b-next".into();
+    next.call_id = "next-call-id".into();
+    let old = call.b_legs[0].leg_id.clone();
+    let callee = call.b_legs[0].dialogs.confirmed_mut().expect("the callee's dialog");
+    let callee_id = callee.id();
+    callee.sent_invite = Some(invite);
+    callee.requests.push(update);
+    call.b_legs.push(next);
+    merge_leg(&mut call, "a", "b-next");
+
+    let pending = |leg: &str, id: &DialogId| {
+        let id = Some(id);
+        (sender_invite_unanswered(&call, leg, id), peer_update_pending(&call, leg, id))
+    };
+    assert_eq!(pending("a", &a_id()), (true, true), "both are the caller's");
+    assert_eq!(pending(&old, &callee_id), (false, false), "the callee sent neither");
+    assert_eq!(pending("b-next", &callee_id), (false, false), "nor did her new peer");
+}
+
+/// A relay CANCELled because its sender holds this side's final is no INVITE
+/// of hers awaiting one.
+#[test]
+fn a_cancelled_relay_awaits_no_final_of_its_senders() {
+    let mut call = quiet_call();
+    let relay = RequestRecord { cancelled: true, ..callers_relay(&call, "INVITE") };
+    call.b_legs[0].dialogs.confirmed_mut().expect("a dialog").sent_invite = Some(relay);
+    assert!(!sender_invite_unanswered(&call, "a", Some(&a_id())));
 }

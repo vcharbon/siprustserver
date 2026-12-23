@@ -159,6 +159,7 @@ fn relayed_reinvite(outbound_cseq: i64, cancelled: bool) -> RequestRecord {
         ],
         source_call_id: "acid@alice".into(),
         source_from: "<sip:alice@10.0.0.1>;tag=atag".into(),
+        source_dialog: Some(call::DialogId { our_tag: "svca".into(), peer_tag: "atag".into() }),
         source_to: "<sip:bob@10.0.0.9>;tag=svca".into(),
         origin: Default::default(),
         usage: Default::default(),

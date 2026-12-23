@@ -37,15 +37,20 @@ fn policy(form: SdpForm) -> &'static dyn SdpFormPolicy {
     }
 }
 
-/// A confirmed caller leg `a` and confirmed legs `b-1`, `b-2`, `b-3`.
+/// A confirmed caller leg `a` and confirmed legs `b-1`, `b-2`, `b-3`, each on
+/// a dialog of the tags [`peer_request`] names.
 fn call() -> Call {
     let config = B2buaConfig { self_ordinal: "w0".into(), ..Default::default() };
     let mut call =
         build_initial_call(&invite("sdp"), src(), &config, &mut sip_ids::TurnIds::fixed(1), 0);
     call::testkit::stage_leg(&mut call.a_leg, LegState::Confirmed);
+    *call.a_leg.invite_final_sent_mut() = Some(200);
+    call.a_leg.dialogs = Default::default();
+    call.a_leg.dialogs.insert(call::Dialog::new("b", "a", call::DialogState::Confirmed, 1));
     for id in ["b-1", "b-2", "b-3"] {
         let mut leg = call.a_leg.clone();
         leg.leg_id = id.into();
+        leg.call_id = format!("c-{id}");
         call.b_legs.push(leg);
     }
     call
@@ -287,10 +292,12 @@ fn peer_relays(call: &mut Call, leg: &str, method: &str, with_sdp: bool) {
     else {
         panic!("a relay target");
     };
+    let source_call_id = super::leg_ref(call, leg).expect("the sender's leg").call_id.clone();
     let pending = call::RequestRecord {
         source_vias: vec![format!("SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-{method}")],
-        source_call_id: "c".into(),
+        source_call_id,
         source_from: "<sip:a@192.0.2.1>;tag=a".into(),
+        source_dialog: Some(call::DialogId { our_tag: "b".into(), peer_tag: "a".into() }),
         source_to: "<sip:b@192.0.2.100>;tag=b".into(),
         offered_100rel: true,
         offered: with_sdp,

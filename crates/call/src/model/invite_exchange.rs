@@ -194,6 +194,12 @@ pub struct InviteExchange {
     /// never left, so the send that takes it from the wait is its first.
     #[serde(default)]
     pub kept_unsent: bool,
+    /// Sent, on a re-INVITE this stack keeps on its dialog to leave
+    /// ([`crate::Dialog::retry_waits`]): its own wait is over, or it had none,
+    /// and it waits for the ACK of this side's refusal of the peer's INVITE
+    /// ([`crate::Dialog::refused_invite`]) alone.
+    #[serde(default)]
+    pub due: bool,
 }
 
 impl InviteExchange {

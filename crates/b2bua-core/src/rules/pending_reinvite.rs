@@ -1,35 +1,78 @@
-//! A re-INVITE toward the originator that waits in a service's state for an
-//! ACK awaited on her dialog (RFC 3261 §14.1, ADR-0064 §3): when it waits,
-//! which ACK releases it, what it keeps of the message whose description it
-//! offers, and the lines it reads back when it leaves.
+//! A re-INVITE toward the originator that waits in a service's state for the
+//! end of an INVITE in progress on her dialog (RFC 3261 §14.1, ADR-0064 §3):
+//! when it waits, which message releases it, what it keeps of the message
+//! whose description it offers, and what answers it once it has left.
 
-use b2bua_sdk::model::RuleContext;
+use b2bua_sdk::model::{Body, MessageTransform, RuleAction, RuleContext};
 use call::helpers::InviteInProgress;
-use call::{PendingResync, RequestOrigin};
+use call::PendingResync;
 use sip_message::{SipHeader, SipStr};
 
-/// Whether an ACK still to come holds an INVITE transaction in progress on
-/// A's dialog, so no re-INVITE of this stack's may leave there until it
-/// arrives (RFC 3261 §14.1): her ACK of a 2xx this stack sent her, or of a
-/// refusal of her re-INVITE (rule 2), or her peer's ACK of the 2xx she gave
-/// the re-INVITE relayed to her, which this stack relays on.
-pub(crate) fn ack_awaited_on_her_dialog(ctx: &RuleContext) -> bool {
+/// Whether an INVITE between A and her peer is in progress on A's dialog, so
+/// no re-INVITE of this stack's may leave there (RFC 3261 §14.1): hers, with
+/// no final yet, or whose 2xx or refusal (rule 2) awaits her ACK; or one
+/// relayed to her, with no final yet, or whose 2xx awaits her peer's ACK,
+/// which this stack relays on.
+pub(crate) fn her_dialog_is_held(ctx: &RuleContext) -> bool {
     if ctx.call.refusal_unacknowledged("a").is_some() {
         return true;
     }
     match ctx.call.invite_in_progress("a") {
-        Some(InviteInProgress::AnsweredUnacknowledged { .. }) => true,
-        Some(InviteInProgress::TakenUnacknowledged { .. }) => {
+        Some(
+            InviteInProgress::PeerUnanswered | InviteInProgress::AnsweredUnacknowledged { .. },
+        ) => true,
+        Some(InviteInProgress::Sent { .. } | InviteInProgress::TakenUnacknowledged { .. }) => {
             call::helpers::carrying_dialog(ctx.call.a_leg())
                 .and_then(|d| d.sent_invite.as_ref())
-                .is_some_and(|sent| sent.origin == RequestOrigin::Relayed)
+                .is_some_and(call::RequestRecord::is_relay)
         }
-        _ => false,
+        Some(InviteInProgress::RetryWaits { .. }) | None => false,
     }
 }
 
+/// How this stack takes `ctx`'s final where it frees A's dialog of the INVITE
+/// relayed to her ([`her_dialog_is_held`]): her refusal is relayed to its
+/// sender, as `relay-reinvite-response` relays it; her final to one CANCELled
+/// because its sender left goes to no one, as
+/// `resolve-cancelled-reinvite-response` takes it. `None` for any other
+/// response, her 2xx to a relay not CANCELled among them: its ACK is awaited.
+pub(crate) fn final_freeing_her_dialog(ctx: &RuleContext) -> Option<RuleAction> {
+    let status = ctx.response()?.status();
+    let relay =
+        ctx.relayed_pending().filter(|r| ctx.source_leg_id == "a" && r.method == "INVITE")?;
+    if ctx.call.refusal_unacknowledged("a").is_some() {
+        return None;
+    }
+    if relay.cancelled {
+        let outbound_cseq = relay.outbound_cseq;
+        return (status >= 200).then(|| RuleAction::ResolveCancelledReinvite {
+            leg_id: "a".to_string(),
+            outbound_cseq,
+        });
+    }
+    (status >= 300 && ctx.call.invite_in_progress("a").is_none())
+        .then(|| RuleAction::RelayToPeer { transform: MessageTransform::default() })
+}
+
+/// Whether `ctx`'s final answers this stack's own re-INVITE on A's dialog, the
+/// last INVITE sent there: a 2xx to it, or the refusal that closed it before
+/// the rules read it. Her final to an INVITE relayed to her, or a copy of an
+/// earlier one, answers none.
+pub(crate) fn answers_own_reinvite(ctx: &RuleContext) -> bool {
+    let (Some(resp), Some(dialog)) = (ctx.response(), ctx.dialog()) else { return false };
+    if ctx.source_leg_id != "a" || ctx.relayed_pending().is_some() {
+        return false;
+    }
+    if resp.status() < 300 {
+        let own = dialog.sent_invite.as_ref().is_some_and(call::RequestRecord::is_own);
+        return own && ctx.answers_last_sent_invite();
+    }
+    dialog.untaken_invite == Some(i64::from(resp.cseq().seq()))
+        && ctx.call.invite_in_progress("a").is_none()
+}
+
 /// Whether `ctx`'s ACK frees A's dialog of the ACK it awaits
-/// ([`ack_awaited_on_her_dialog`]) once relayed to its peer: her own, which
+/// ([`her_dialog_is_held`]) once relayed to its peer: her own, which
 /// discharged the 2xx this stack sent her, or confirmed its refusal of her
 /// re-INVITE, before any rule ran, or her
 /// peer's, owed on her dialog ([`call::helpers::relayed_ack_owed`]) and
@@ -57,6 +100,12 @@ pub(crate) fn park(leg_id: &str, body: &[u8], headers: &[SipHeader]) -> PendingR
         .map(|h| call::SipHeader { name: h.name.to_string(), value: h.value.to_string() })
         .collect();
     PendingResync { leg_id: leg_id.to_string(), body: body.to_vec(), lines }
+}
+
+/// The offer of the re-INVITE [`park`] kept.
+pub(crate) fn offer(pending: PendingResync) -> Body {
+    let lines = lines(&pending);
+    Body::from_leg(pending.body, pending.leg_id).described_by(&lines)
 }
 
 /// The lines `pending` kept, as header lines of the message they came from.

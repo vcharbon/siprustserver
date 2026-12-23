@@ -19,9 +19,9 @@
 //!     at once where it answers an offer; where the INVITE offered nothing
 //!     its 2xx makes the offer, and the ACK waits for A's 2xx and carries
 //!     her answer (RFC 3725 §4.1, flow I), at most 60·T1
-//!     (`held_ack::HELD_ACK_BOUND_MS`). While A's dialog awaits an
-//!     ACK, hers or the old b-leg's of her 2xx, that re-INVITE waits in the
-//!     slice and leaves on that ACK (ADR-0064 §3). The whole treatment is
+//!     (`held_ack::HELD_ACK_BOUND_MS`). While an INVITE between A and the
+//!     old b-leg is in progress on A's dialog, that re-INVITE waits in the
+//!     slice and leaves as that INVITE ends (ADR-0064 §3). The whole treatment is
 //!     bounded by one overall guard timer (`release_reroute_guard_sec`).
 //!
 //! **Failure policy (documented choice):** any failure of the treatment — the
@@ -138,7 +138,7 @@ fn guard_bounding_held_ack(ctx: &RuleContext, st: &RerouteState) -> RuleAction {
 }
 
 /// The a-realign re-INVITE has left toward A: the reroute realigns her and
-/// none waits for her ACK. Only then can a response of hers answer it.
+/// none waits in the slice. Only then can a response of hers answer it.
 fn a_realign_sent(ctx: &RuleContext) -> bool {
     ctx.call
         .reroute_state()
@@ -197,6 +197,34 @@ fn a_realign(body: Body) -> RuleAction {
     }
 }
 
+/// The re-INVITE parked in the slice leaves toward A, carrying the description
+/// of the replacement leg's 2xx, once `taking` took the message that freed her
+/// dialog (ADR-0064 §3).
+fn parked_a_realign(ctx: &RuleContext, taking: RuleAction) -> Option<RuleHandleResult> {
+    let mut st = ctx.call.reroute_state()?.clone();
+    let parked = *st.pending_a_realign.take()?;
+    ok(vec![
+        taking,
+        a_realign(pending_reinvite::offer(parked)),
+        RuleAction::SetReroute { state: Some(st) },
+    ])
+}
+
+/// `reroute-a-realign-on-final` — A's final that ends the displaced b-leg's
+/// re-INVITE toward her ([`pending_reinvite::final_freeing_her_dialog`]): her
+/// refusal, relayed to it. The parked a-realign re-INVITE leaves in that turn.
+fn a_realign_on_final() -> RuleDefinition {
+    rule(
+        "reroute-a-realign-on-final",
+        &["relay-reinvite-response", "resolve-cancelled-reinvite-response"],
+        Match::response().method("INVITE").direction(Direction::FromA).filter(|ctx| {
+            ctx.call.reroute_state().is_some_and(|r| r.pending_a_realign.is_some())
+                && pending_reinvite::final_freeing_her_dialog(ctx).is_some()
+        }),
+        |ctx| parked_a_realign(ctx, pending_reinvite::final_freeing_her_dialog(ctx)?),
+    )
+}
+
 /// `reroute-a-realign-on-ack` — the ACK the a-realign re-INVITE waits for
 /// (`reroute-b-200`): A's, or the displaced b-leg's ACK of her 2xx. The ACK
 /// is relayed to its peer as `relay-ack` relays it, then the parked
@@ -213,15 +241,8 @@ fn a_realign_on_ack() -> RuleDefinition {
                 && pending_reinvite::ack_frees_her_dialog(ctx)
         }),
         |ctx| {
-            let mut st = ctx.call.reroute_state()?.clone();
-            let parked = st.pending_a_realign.take()?;
-            let lines = pending_reinvite::lines(&parked);
-            let body = Body::from_leg(parked.body, parked.leg_id).described_by(&lines);
-            ok(vec![
-                RuleAction::RelayToPeer { transform: MessageTransform::default() },
-                a_realign(body),
-                RuleAction::SetReroute { state: Some(st) },
-            ])
+            let relay = RuleAction::RelayToPeer { transform: MessageTransform::default() };
+            parked_a_realign(ctx, relay)
         },
     )
 }
@@ -367,7 +388,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                     ])
                     .chain(held_ack_bound)
                     .collect();
-                if pending_reinvite::ack_awaited_on_her_dialog(ctx) {
+                if pending_reinvite::her_dialog_is_held(ctx) {
                     let parked = pending_reinvite::park(&new_leg, resp.body(), resp.headers());
                     new_state.pending_a_realign = Some(Box::new(parked));
                 } else {
@@ -388,6 +409,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
             },
         ),
         a_realign_on_ack(),
+        a_realign_on_final(),
         // ── replacement leg fails (3xx–6xx) → the documented fail-teardown.
         rule(
             "reroute-b-fail",
@@ -446,13 +468,11 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
         rule(
             "reroute-a-realign-200",
             &[],
-            Match::response().method("INVITE").status_class(2).direction(Direction::FromA).filter(
-                |ctx| {
-                    ctx.source_leg_id == "a"
-                        && a_realign_sent(ctx)
-                        && ctx.answers_last_sent_invite()
-                },
-            ),
+            Match::response()
+                .method("INVITE")
+                .status_class(2)
+                .direction(Direction::FromA)
+                .filter(|ctx| a_realign_sent(ctx) && pending_reinvite::answers_own_reinvite(ctx)),
             |ctx| {
                 let st = ctx.call.reroute_state()?.clone();
                 let resp = ctx.response()?;
@@ -486,8 +506,8 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
             &[],
             Match::response().method("INVITE").direction(Direction::FromA).filter(|ctx| {
                 ctx.response().map(|r| r.status() >= 300).unwrap_or(false)
-                    && ctx.source_leg_id == "a"
                     && a_realign_sent(ctx)
+                    && pending_reinvite::answers_own_reinvite(ctx)
             }),
             |ctx| {
                 let resp = ctx.response()?;

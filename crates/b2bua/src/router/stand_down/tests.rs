@@ -135,6 +135,7 @@ fn relaying(mut copy: Enveloped, by: RelayOwner) -> Enveloped {
         source_vias: Vec::new(),
         source_call_id: String::new(),
         source_from: String::new(),
+        source_dialog: None,
         source_to: String::new(),
         origin: Default::default(),
         usage: Default::default(),

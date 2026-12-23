@@ -47,7 +47,9 @@ refusal that only says "not now".
    that dialog. No response answers the dialog's last INVITE while it waits
    (`answers_last_sent_invite`). A request that opted in, asked while this stack's refusal of
    the peer's INVITE there awaits its ACK (§14.1 rule 2, ADR-0064 §5), waits the same way
-   before its first send, which spends none of its retries.
+   before its first send, which spends none of its retries. That request, or a retry due while
+   such an ACK is awaited, leaves in the turn of the ACK, or at the refusal's Timer H. An ACK
+   arriving before the retry is due releases nothing.
 6. **The retry.** It is the same request under the dialog's next CSeq, with a new branch and a
    freshly stamped Via, sent as a new client transaction. Its record keeps the CSeq of the
    first send (`retry_of`). It has one retry fewer than the send it replaces.

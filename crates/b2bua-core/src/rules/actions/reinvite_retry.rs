@@ -10,11 +10,13 @@
 //! stack dialled, whose Call-ID is this stack's, and up to 2 s on the
 //! caller's; never under [`WAIT_STEP_MS`], so the retry never leaves on the
 //! refusal's own instant. A retry due while this stack's refusal of an INVITE
-//! of the peer's on that dialog awaits its ACK (§14.1 rule 2) is snoozed
-//! [`ACK_RECHECK_MS`], as often as it takes: the refusal's record ends with
-//! that ACK or Timer H. A re-INVITE taking retries, asked while such a refusal
-//! awaits its ACK, waits the same way before its first send
-//! ([`ActionExecutor::defer_reinvite`]). A `Retry-After` past [`MAX_RETRY_AFTER_SEC`], a
+//! of the peer's on that dialog awaits its ACK (§14.1 rule 2) is kept
+//! [`InviteExchange::due`] and its timer armed at that refusal's Timer H: it
+//! leaves in the turn of that ACK ([`ActionExecutor::release_due_reinvite`]),
+//! or at Timer H, unless a newer refusal awaits its own then. A re-INVITE
+//! taking retries, asked while such a refusal awaits its ACK, waits the same
+//! way before its first send ([`ActionExecutor::defer_reinvite`]). An ACK
+//! that arrives before the retry is due releases nothing. A `Retry-After` past [`MAX_RETRY_AFTER_SEC`], a
 //! refusal of the last retry, or one arriving while its leg or the call is
 //! going away is the request's answer; a leg or call going away during the
 //! wait drops the retry, and nothing reads the refusal.
@@ -42,11 +44,6 @@ pub(crate) const RETRIES: u8 = 3;
 
 /// The longest `Retry-After` waited for; one past it is the request's answer.
 const MAX_RETRY_AFTER_SEC: u32 = 10;
-
-/// The snooze, in ms, of a retry, or of a deferred first send, due while a
-/// refusal of the peer's INVITE on its dialog awaits the peer's ACK (§14.1
-/// rule 2): that ACK reaches no rule, so the retry looks again.
-const ACK_RECHECK_MS: i64 = 100;
 
 impl ActionExecutor<'_> {
     /// Keep the own re-INVITE `event`'s final refuses for now on `leg_id`
@@ -85,8 +82,8 @@ impl ActionExecutor<'_> {
 
     /// Keep `record`, this stack's own re-INVITE built for `leg_id`'s dialog
     /// `id` while a refusal of the peer's INVITE there awaits its ACK, unsent:
-    /// it waits as a retry does, rechecked every [`ACK_RECHECK_MS`] (module
-    /// doc), and its leaving spends none of the retries it holds.
+    /// it waits as a retry that is due does (module doc), and its leaving
+    /// spends none of the retries it holds.
     pub(crate) fn defer_reinvite(
         &mut self,
         call: &mut Call,
@@ -101,17 +98,13 @@ impl ActionExecutor<'_> {
         }
         let kept = Box::new(record);
         update_dialog(call, leg_id, id, |d| d.retry_waits = Some(kept));
-        let key = TimerKey::leg(TimerType::ReinviteRetry, leg_id);
-        self.schedule(call, fx, key, ACK_RECHECK_MS);
+        self.await_refusals_ack(call, fx, leg_id, id);
     }
 
     /// The [`TimerType::ReinviteRetry`] of `key` fired: the re-INVITE its
-    /// leg's dialog keeps leaves again, with one retry less, unless the leg
-    /// is going away; it is snoozed while a refusal of the peer's INVITE
-    /// there awaits its ACK (module doc), a refusal whose Timer H passed
-    /// dropped first. A re-INVITE that left leaves again as it left, not
-    /// handed the rewrite point again ([`HandlerEffects::send_as_left`]); one
-    /// kept unsent is handed it on this, its first send.
+    /// leg's dialog keeps leaves ([`Self::send_kept`]), or waits for the ACK
+    /// of this stack's refusal of the peer's INVITE there (module doc), a
+    /// refusal whose Timer H passed dropped first.
     pub(crate) fn retry_reinvite(
         &mut self,
         call: &mut Call,
@@ -120,22 +113,72 @@ impl ActionExecutor<'_> {
     ) {
         call::helpers::expire_refused_invites(call, self.now_ms);
         let Some(leg_id) = key.leg_id() else { return };
-        let Some(leg) = leg_at(call, leg_id) else { return };
-        let Some((id, kept)) =
-            leg.dialogs.iter().find_map(|d| d.retry_waits.as_deref().map(|r| (d.id(), r.clone())))
-        else {
-            return;
-        };
-        if may_retry(call, leg_id) && refusal_unacknowledged(call, leg_id, &id).is_some() {
-            self.snooze(call, fx, key.clone(), ACK_RECHECK_MS);
+        let Some((id, kept)) = kept_on(call, leg_id) else { return };
+        if may_retry(call, leg_id) && self.await_refusals_ack(call, fx, leg_id, &id) {
             return;
         }
-        update_dialog(call, leg_id, &id, |d| d.retry_waits = None);
-        if !may_retry(call, leg_id) || !self.invite_may_leave(call, leg_id, &id, "re-INVITE retry")
-        {
+        self.send_kept(call, fx, leg_id, &id, kept);
+    }
+
+    /// The peer of `leg_id` ACKed this stack's refusal of its INVITE: the
+    /// re-INVITE that waited for that ACK alone leaves in its turn, its timer
+    /// disarmed.
+    pub(crate) fn release_due_reinvite(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        leg_id: &str,
+    ) {
+        let Some((id, kept)) = kept_on(call, leg_id) else { return };
+        let due = kept.invite.as_ref().is_some_and(|x| x.due);
+        if !due || refusal_unacknowledged(call, leg_id, &id).is_some() {
             return;
         }
-        let Some((request, destination)) = self.resend(call, leg_id, &id, &kept) else { return };
+        self.disarm(call, fx, &TimerKey::leg(TimerType::ReinviteRetry, leg_id));
+        self.send_kept(call, fx, leg_id, &id, kept);
+    }
+
+    /// Where this stack's refusal of the peer's INVITE on `leg_id`'s dialog
+    /// `id` awaits its ACK, mark the re-INVITE kept there due and arm its
+    /// timer at that refusal's Timer H; whether one does.
+    fn await_refusals_ack(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        leg_id: &str,
+        id: &DialogId,
+    ) -> bool {
+        let dialog =
+            leg_at(call, leg_id).and_then(|l| l.dialogs.by_tags(&id.our_tag, &id.peer_tag));
+        let Some(refused) = dialog.and_then(|d| d.refused_invite) else { return false };
+        update_dialog(call, leg_id, id, |d| {
+            if let Some(x) = d.retry_waits.as_mut().and_then(|kept| kept.invite.as_mut()) {
+                x.due = true;
+            }
+        });
+        let left_ms = refused.timer_h_at_ms.saturating_sub(self.now_ms);
+        self.schedule(call, fx, TimerKey::leg(TimerType::ReinviteRetry, leg_id), left_ms);
+        true
+    }
+
+    /// The re-INVITE `kept` on `leg_id`'s dialog `id` leaves, with one retry
+    /// less, unless the leg is going away. One that left leaves again as it
+    /// left, not handed the rewrite point again
+    /// ([`HandlerEffects::send_as_left`]); one kept unsent is handed it on
+    /// this, its first send.
+    fn send_kept(
+        &mut self,
+        call: &mut Call,
+        fx: &mut HandlerEffects,
+        leg_id: &str,
+        id: &DialogId,
+        kept: RequestRecord,
+    ) {
+        update_dialog(call, leg_id, id, |d| d.retry_waits = None);
+        if !may_retry(call, leg_id) || !self.invite_may_leave(call, leg_id, id, "re-INVITE retry") {
+            return;
+        }
+        let Some((request, destination)) = self.resend(call, leg_id, id, &kept) else { return };
         let first_send = kept.invite.as_ref().is_some_and(|x| x.kept_unsent);
         let retries_left = kept.invite.as_ref().map_or(0, |x| x.retries_left).saturating_sub(1);
         let exchange = InviteExchange {
@@ -150,8 +193,8 @@ impl ActionExecutor<'_> {
             invite: Some(exchange),
             ..kept
         };
-        bump_our_cseq(call, leg_id, &id);
-        open_sent_invite(call, leg_id, &id, retry);
+        bump_our_cseq(call, leg_id, id);
+        open_sent_invite(call, leg_id, id, retry);
         let effect = OutboundSipEffect {
             body: OutboundBody::Request(request),
             mode: OutboundTxnMode::NewClient(TxnKind::Invite),
@@ -180,6 +223,13 @@ impl ActionExecutor<'_> {
             if leg_id == call.a_leg.leg_id { GlareBand::NotOwner } else { GlareBand::CallIdOwner };
         Some(glare_wait_ms(band, self.turn.ids.draw()))
     }
+}
+
+/// The own re-INVITE a dialog of `leg_id` keeps to send ([`Dialog::retry_waits`]),
+/// and that dialog.
+fn kept_on(call: &Call, leg_id: &str) -> Option<(DialogId, RequestRecord)> {
+    let dialogs = &leg_at(call, leg_id)?.dialogs;
+    dialogs.iter().find_map(|d| d.retry_waits.as_deref().map(|r| (d.id(), r.clone())))
 }
 
 /// `event`'s response when it is a final to an INVITE refusing it for now:

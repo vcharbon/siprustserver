@@ -177,6 +177,9 @@ fn chain_turn(
     let discharged = exec.discharge(&mut call, &mut ladder_fx, event, source_leg_id);
     let confirmed = refused_invite::confirm(&mut call, event, source_leg_id, now_ms);
     let fx = &mut ladder_fx;
+    if confirmed {
+        exec.release_due_reinvite(&mut call, fx, source_leg_id);
+    }
     let resent = exec.resend_overtaken(&mut call, fx, event, source_leg_id, &mut resolved);
     let held = exec.hold_refused_reinvite(&mut call, fx, event, source_leg_id, &resolved);
     let rules_read = rules_read && !resent && !held;

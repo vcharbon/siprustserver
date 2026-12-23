@@ -26,10 +26,11 @@ use call::TimerKey;
 /// makes the offer (the re-INVITE carried none, RFC 3264 §4), C's ACK waits
 /// for A's answer (RFC 3725 §4.1, flow I), and A's watchdog runs at most
 /// [`HELD_ACK_BOUND_MS`]; otherwise C is ACKed bare now. A 2xx withholding
-/// the offer is [`c_realign_200_without_offer`]'s. While A's dialog
-/// awaits an ACK, hers or B's of her 2xx, the a-realign re-INVITE waits in
-/// the transfer state and leaves on that ACK ([`a_realign_on_ack`]), under
-/// A's watchdog.
+/// the offer is [`c_realign_200_without_offer`]'s. While an INVITE between A
+/// and B is in progress on A's dialog
+/// ([`pending_reinvite::her_dialog_is_held`]), the a-realign re-INVITE waits
+/// in the transfer state and leaves as that INVITE ends ([`a_realign_on_ack`],
+/// [`a_realign_on_final`]), under A's watchdog.
 ///
 /// [`RuleContext::answers_last_sent_invite`]: b2bua_sdk::model::RuleContext::answers_last_sent_invite
 pub(super) fn c_realign_200() -> RuleDefinition {
@@ -40,7 +41,7 @@ pub(super) fn c_realign_200() -> RuleDefinition {
         transitions: [ Phase::CRealigning => Phase::ARealigning ],
         effects: [
             Effect::Originate { method: Method::Ack, label: "ACK → C (c-realign answered; held for A's answer when C offers)" },
-            Effect::Originate { method: Method::Invite, label: "re-INVITE → A (a-realign, C's offer; parked while A's dialog awaits an ACK)" },
+            Effect::Originate { method: Method::Invite, label: "re-INVITE → A (a-realign, C's offer; parked while an INVITE is in progress on A's dialog)" },
             Effect::GuardTimer { timer: call::TimerType::ReferReinviteAnswer, scope: call::TimerScopeKind::Leg, label: "cancel C / arm A re-INVITE watchdog" },
         ],
         matcher: Match::response()
@@ -74,7 +75,7 @@ pub(super) fn c_realign_200() -> RuleDefinition {
                 RuleAction::cancel(TimerKey::leg(call::TimerType::ReferReinviteAnswer, &c_leg_id)),
                 RuleAction::arm(TimerKey::leg(call::TimerType::ReferReinviteAnswer, "a"), watchdog),
             ];
-            if pending_reinvite::ack_awaited_on_her_dialog(ctx) {
+            if pending_reinvite::her_dialog_is_held(ctx) {
                 let parked = pending_reinvite::park(&c_leg_id, &c_realign_sdp, resp.headers());
                 new_state.pending_a_realign = Some(Box::new(parked));
             } else {
@@ -96,6 +97,22 @@ fn a_realign(body: Body) -> RuleAction {
         add_headers: vec![],
         retry_refused: true,
     }
+}
+
+/// The re-INVITE parked in the transfer state leaves toward A, carrying C's
+/// description, once `taking` took the message that freed her dialog
+/// (ADR-0064 §3).
+fn parked_a_realign(
+    ctx: &RuleContext,
+    taking: RuleAction,
+) -> Option<b2bua_sdk::model::RuleHandleResult> {
+    let mut st = state(ctx)?.clone();
+    let parked = *st.pending_a_realign.take()?;
+    ok(vec![
+        taking,
+        a_realign(pending_reinvite::offer(parked)),
+        RuleAction::SetTransfer { state: Some(st) },
+    ])
 }
 
 /// transfer-a-realign-on-ack — the ACK the a-realign re-INVITE waits for
@@ -122,21 +139,37 @@ pub(super) fn a_realign_on_ack() -> RuleDefinition {
                     && pending_reinvite::ack_frees_her_dialog(ctx)
             }),
         handle: |ctx| {
-            let mut st = state(ctx)?.clone();
-            let parked = st.pending_a_realign.take()?;
-            let lines = pending_reinvite::lines(&parked);
-            let body = Body::from_leg(parked.body, parked.leg_id).described_by(&lines);
-            ok(vec![
-                RuleAction::RelayToPeer { transform: MessageTransform::default() },
-                a_realign(body),
-                RuleAction::SetTransfer { state: Some(st) },
-            ])
+            let relay = RuleAction::RelayToPeer { transform: MessageTransform::default() };
+            parked_a_realign(ctx, relay)
         },
     }
 }
 
+/// transfer-a-realign-on-final — A's final that ends B's re-INVITE toward her
+/// ([`pending_reinvite::final_freeing_her_dialog`]): her refusal, relayed to
+/// him, or her final to one CANCELled when he hung up, which goes to no one.
+/// The parked a-realign re-INVITE leaves in that turn.
+pub(super) fn a_realign_on_final() -> RuleDefinition {
+    sm_rule! {
+        id: "transfer-a-realign-on-final",
+        machine: TRANSFER_MACHINE,
+        active: [ Phase::ARealigning ],
+        transitions: [],
+        effects: [
+            Effect::Relay { label: "refusal → B (A's to his re-INVITE; none once he hung up)" },
+            Effect::Originate { method: Method::Ack, label: "ACK → A (her 2xx to his CANCELled re-INVITE)" },
+            Effect::Originate { method: Method::Invite, label: "re-INVITE → A (the parked a-realign, C's offer)" },
+        ],
+        matcher: Match::response().method("INVITE").direction(Direction::FromA).filter(|ctx| {
+            state(ctx).is_some_and(|s| s.pending_a_realign.is_some())
+                && pending_reinvite::final_freeing_her_dialog(ctx).is_some()
+        }),
+        handle: |ctx| parked_a_realign(ctx, pending_reinvite::final_freeing_her_dialog(ctx)?),
+    }
+}
+
 /// The a-realign re-INVITE has left toward A: none waits in the transfer
-/// state for her ACK. Only then can a response of hers in `ARealigning`
+/// state. Only then can a response of hers in `ARealigning`
 /// answer it.
 fn a_realign_sent(ctx: &RuleContext) -> bool {
     state(ctx).is_some_and(|s| s.pending_a_realign.is_none())
@@ -352,10 +385,10 @@ fn c_realign_rollback(
 /// (A↔C now bridged), release the referrer B when it has not hung up (BYE;
 /// a BYE of B's crossing it is `resolve-cross-bye`'s), CDR answer
 /// "transfer-completed", and clear the slice. A copy of an earlier 2xx of A's
-/// answers nothing pending: once the a-realign re-INVITE has left it is
-/// `re-ack-earlier-2xx`'s; while that re-INVITE still waits for an ACK
-/// ([`a_realign_sent`]), the copy is of the 2xx to her dialog's last INVITE,
-/// `re-ack-retransmitted-2xx`'s once its ACK left.
+/// answers nothing pending ([`pending_reinvite::answers_own_reinvite`]): once
+/// the a-realign re-INVITE has left it is `re-ack-earlier-2xx`'s; while that
+/// re-INVITE still waits ([`a_realign_sent`]), the copy is of the 2xx to her
+/// dialog's last INVITE, `re-ack-retransmitted-2xx`'s once its ACK left.
 /// C's ACK held for A's answer leaves after A's, carrying it (RFC 3725 §4.1).
 pub(super) fn a_realign_200() -> RuleDefinition {
     sm_rule! {
@@ -375,9 +408,7 @@ pub(super) fn a_realign_200() -> RuleDefinition {
             .method("INVITE")
             .status_class(2)
             .direction(Direction::FromA)
-            .filter(|ctx| {
-                ctx.source_leg_id == "a" && a_realign_sent(ctx) && ctx.answers_last_sent_invite()
-            }),
+            .filter(|ctx| a_realign_sent(ctx) && pending_reinvite::answers_own_reinvite(ctx)),
         handle: |ctx| {
             let st = state(ctx)?.clone();
             let c_leg_id = st.c_leg_id.clone()?;
@@ -406,8 +437,9 @@ pub(super) fn a_realign_200() -> RuleDefinition {
 }
 
 /// transfer-a-realign-fail — A rejects the a-realign re-INVITE → rollback,
-/// once that re-INVITE has left ([`a_realign_sent`]); a refusal for now does
-/// so only past its retries (ADR-0075).
+/// once that re-INVITE has left ([`a_realign_sent`]) and she answers it
+/// ([`pending_reinvite::answers_own_reinvite`]); a refusal for now does so
+/// only past its retries (ADR-0075).
 /// begin-termination BYEs all three confirmed legs (A, B, C); the slice is
 /// dropped as the call terminates.
 pub(super) fn a_realign_fail() -> RuleDefinition {
@@ -426,7 +458,7 @@ pub(super) fn a_realign_fail() -> RuleDefinition {
             .direction(Direction::FromA)
             .filter(|ctx| {
                 let is_fail = ctx.response().map(|r| r.status() >= 300).unwrap_or(false);
-                is_fail && ctx.source_leg_id == "a" && a_realign_sent(ctx)
+                is_fail && a_realign_sent(ctx) && pending_reinvite::answers_own_reinvite(ctx)
             }),
         handle: |ctx| {
             let resp = ctx.response()?;

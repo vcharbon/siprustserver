@@ -6,7 +6,9 @@ use std::fmt;
 
 use crate::model::{Call, Dialog, DialogId, Leg, RequestRecord};
 
-use super::invite_records::{invite_awaits_final, relayed_invite_pending, sent_exchange};
+use super::invite_records::{
+    invite_awaits_final, invite_relay, relayed_invite_pending, sent_exchange,
+};
 use super::leg::find_leg;
 use super::lens::{update_dialog, update_leg};
 use super::peering::relay_peer_dialog;
@@ -179,25 +181,40 @@ fn source_initial_invite_unanswered(call: &Call, leg_id: &str) -> bool {
 
 /// The dialog of `leg_id` that `id` names.
 fn named_dialog<'a>(call: &'a Call, leg_id: &str, id: Option<&DialogId>) -> Option<&'a Dialog> {
-    let id = id?;
-    find_leg(call, leg_id)?.dialogs.by_tags(&id.our_tag, &id.peer_tag)
+    named_dialog_of(call, leg_id, id).map(|(_, d)| d)
+}
+
+/// [`named_dialog`], with its leg.
+fn named_dialog_of<'a>(
+    call: &'a Call,
+    leg_id: &str,
+    id: Option<&DialogId>,
+) -> Option<(&'a Leg, &'a Dialog)> {
+    let (id, leg) = (id?, find_leg(call, leg_id)?);
+    leg.dialogs.by_tags(&id.our_tag, &id.peer_tag).map(|d| (leg, d))
+}
+
+/// Every dialog of every leg of `call`.
+fn every_dialog(call: &Call) -> impl Iterator<Item = &Dialog> {
+    std::iter::once(&call.a_leg).chain(&call.b_legs).flat_map(|leg| leg.dialogs.iter())
 }
 
 /// Whether `source_leg_id`'s peer, sending an INVITE on its dialog `source`,
 /// has an earlier INVITE of its own on the dialog that this side has sent no final
-/// to (RFC 3261 §14.2, first clause): its relay awaits a final on the
-/// relay-target dialog and was not CANCELled, or the dialog is an early one
+/// to (RFC 3261 §14.2, first clause): its relay, on whatever dialog of the
+/// call, awaits a final and was not CANCELled, or the dialog is an early one
 /// of its dialog-creating INVITE, still without a final.
 pub fn sender_invite_unanswered(
     call: &Call,
     source_leg_id: &str,
     source: Option<&DialogId>,
 ) -> bool {
-    let relayed = relay_peer_dialog(call, source_leg_id, source)
-        .is_some_and(|(_, d)| relayed_invite_pending(d));
-    relayed
-        || (named_dialog(call, source_leg_id, source).is_some()
-            && source_initial_invite_unanswered(call, source_leg_id))
+    let Some((leg, sender)) = named_dialog_of(call, source_leg_id, source) else { return false };
+    initial_invite_unanswered(call, leg)
+        || every_dialog(call)
+            .filter(|d| relayed_invite_pending(d))
+            .filter_map(invite_relay)
+            .any(|relay| relay.sent_on(leg, sender))
 }
 
 /// Whether `source_leg_id`'s peer has an earlier INVITE of its own whose 2xx
@@ -212,11 +229,14 @@ pub fn sender_invite_unacknowledged(
 }
 
 /// Whether an UPDATE that `source_leg_id`'s peer sent is still awaiting its
-/// final (RFC 3311 §5.2): its relay record is on the dialog a request from
-/// that leg's dialog `source` is relayed on.
+/// final (RFC 3311 §5.2): it sent it on its dialog `source`, and the relay
+/// is recorded on whatever dialog of the call it went to.
 pub fn peer_update_pending(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
-    relay_peer_dialog(call, source_leg_id, source)
-        .is_some_and(|(_, d)| d.requests.iter().any(|p| p.is_relay() && p.method == "UPDATE"))
+    named_dialog_of(call, source_leg_id, source).is_some_and(|(leg, sender)| {
+        every_dialog(call)
+            .flat_map(|d| &d.requests)
+            .any(|p| p.method == "UPDATE" && p.sent_on(leg, sender))
+    })
 }
 
 /// Whether a request this side sent within `source_leg_id`'s dialog `source`,

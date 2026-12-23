@@ -303,6 +303,7 @@ impl ActionExecutor<'_> {
                 source_vias: req.raw(HeaderName::Via).map(str::to_string).collect(),
                 source_call_id: req.call_id().as_str().to_string(),
                 source_from: req.raw(HeaderName::From).next().unwrap_or_default().to_string(),
+                source_dialog: relay::received_on(req),
                 source_to: req.raw(HeaderName::To).next().unwrap_or_default().to_string(),
                 offered_100rel: relay::offers_100rel(req),
                 offered: relay::carries_sdp(req) && prack_answers.is_none(),
