@@ -97,7 +97,8 @@ impl B2buaConfig {
             out.push(format!(
                 "B2BUA_KEEPALIVE_SEC={} over LIMITER_REFRESH_SECONDS={} is more than half of \
                  B2BUA_MAX_EVENTS_PER_CALL={}: each limiter refresh is an event of the call, so \
-                 a quiet call would near the limit on its refreshes alone (ADR-0057 §1)",
+                 a quiet call would near the limit on its refreshes alone (ADR-0057 §1); \
+                 refused with or without a limiter configured",
                 self.keepalive_interval_sec, self.limiter_refresh_sec, self.max_events_per_call
             ));
         }

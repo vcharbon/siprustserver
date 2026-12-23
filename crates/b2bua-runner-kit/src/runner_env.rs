@@ -106,8 +106,9 @@ pub struct RunnerEnv {
     /// between two keepalives (default 200).
     pub max_messages_per_call: u64,
     /// `B2BUA_MAX_EVENTS_PER_CALL` — the events a call may handle between two
-    /// keepalives, its messages among them (default 1000; 0 and less than
-    /// `B2BUA_MAX_MESSAGES_PER_CALL` are refused).
+    /// keepalives, its messages among them (default 1000; refused: 0, less
+    /// than `B2BUA_MAX_MESSAGES_PER_CALL`, less than twice the limiter
+    /// refreshes of one keepalive interval).
     pub max_events_per_call: u64,
     /// `B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME` — the per-call work bound over
     /// the call's life (default 100_000; 0 is refused).

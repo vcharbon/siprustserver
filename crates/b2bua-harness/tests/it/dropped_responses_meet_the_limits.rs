@@ -24,7 +24,7 @@ const NO_TRANSACTION: Duration = Duration::from_secs(33);
 /// Past a copy's transit.
 const LANDED: Duration = Duration::from_millis(250);
 
-async fn scene(name: &str) -> B2buaScene {
+async fn scene(name: &str, rule: &str) -> B2buaScene {
     let s = B2buaScene::with_b2bua(name, |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| {
             c.keepalive_interval_sec = 3_600;
@@ -32,9 +32,7 @@ async fn scene(name: &str) -> B2buaScene {
         })
     })
     .await;
-    for rule in ["single-final-per-server-txn", "mid-dialog-tags"] {
-        s.h.allow_violation(rule, "bob's responses nobody waits for are the deviation under test");
-    }
+    s.h.waive(scenario_harness::WaiverScope::rule(rule, "bob's responses").on_party("bob"));
     s
 }
 
@@ -68,7 +66,7 @@ async fn the_copies_end_the_call(s: B2buaScene, dialog: &Dialog, response: &[u8]
 /// answers nothing (RFC 3261 §8.1.3.2, §12.2.1.2).
 #[tokio::test(start_paused = true)]
 async fn stray_responses_end_the_call_on_the_messages_limit() {
-    let s = scene("dropped-stray").await;
+    let s = scene("dropped-stray", "mid-dialog-tags").await;
     let mut dialog = s.establish().await;
     let mut info = dialog.request(InDialogMethod::Info, None).await;
     s.bob.receive("INFO").await.respond(200, "OK").await;
@@ -84,7 +82,7 @@ async fn stray_responses_end_the_call_on_the_messages_limit() {
 /// §7.2).
 #[tokio::test(start_paused = true)]
 async fn a_2xx_to_an_ended_round_ends_the_call_on_the_messages_limit() {
-    let s = scene("dropped-round-ended").await;
+    let s = scene("dropped-round-ended", "single-final-per-server-txn").await;
     let mut dialog = s.establish().await;
     let mut rejected = dialog.reinvite(Some(OFFER_SDP)).await;
     s.bob.receive("INVITE").await.respond(488, "Not Acceptable Here").await;
