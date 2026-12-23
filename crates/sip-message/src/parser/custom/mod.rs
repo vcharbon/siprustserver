@@ -285,7 +285,7 @@ impl CustomParser {
         // declares none ends with its bytes (RFC 3261 §18.3), a stream that
         // declares none is undelimited and refused (§20.14).
         let body: Bytes = match content_length {
-            Some(0) => Bytes::new(),
+            Some(0) if limits.framing == Framing::Datagram => Bytes::new(),
             Some(declared) => {
                 let available = raw.len().saturating_sub(body_at);
                 let bounded = usize::try_from(declared)
@@ -297,6 +297,9 @@ impl CustomParser {
                         "Content-Length {declared} exceeds remaining bytes {available}"
                     ))));
                 };
+                if limits.framing == Framing::Stream && end != raw.len() {
+                    return Err(refuse(not_the_split_length(declared, available)));
+                }
                 body_of(&raw, body_at..end).map_err(refuse)?
             }
             None => match limits.framing {
@@ -460,4 +463,12 @@ fn surrogate_pair(bytes: &[u8]) -> Option<(char, &[u8])> {
     let half = |mid: u8, low: u8| (u32::from(mid & 0x0f) << 6) | u32::from(low & 0x3f);
     let scalar = 0x10000 + (half(*high_mid, *high_low) << 10) + half(*low_mid, *low_low);
     Some((char::from_u32(scalar)?, tail))
+}
+
+/// The refusal of a stream's message holding `available` bytes past its head
+/// where it declares `declared`: what split it read another length.
+fn not_the_split_length(declared: u64, available: usize) -> SipParseError {
+    SipParseError::new(format!(
+        "Content-Length {declared} is not the {available} bytes the stream gave"
+    ))
 }

@@ -1,7 +1,8 @@
 //! The body bound of a message that states no `Content-Length`: over a
 //! datagram transport the body is the remainder of the datagram (RFC 3261
 //! §18.3); over a stream transport the header is mandatory (§20.14) and the
-//! message is refused. A declared length bounds the body whatever the framing.
+//! message is refused. A declared length bounds a datagram's body, and is the
+//! exact length of a stream's.
 
 use sip_message::{CustomParser, Framing, SipMessage, SipParser, SipParserLimits};
 
@@ -54,12 +55,28 @@ fn a_stream_message_without_content_length_is_refused() {
 }
 
 #[test]
-fn a_declared_length_bounds_the_body_whatever_the_framing() {
+fn a_declared_length_bounds_the_body_of_a_datagram() {
+    let datagram = parser(Framing::Datagram);
+    let msg = datagram.parse(&wire(Some(5), b"hello\r\n")).expect("parses");
+    assert_eq!(body_of(msg), b"hello");
+    let msg = datagram.parse(&wire(Some(0), b"hello")).expect("parses");
+    assert!(body_of(msg).is_empty(), "a declared zero states no body");
+}
+
+#[test]
+fn a_stream_message_is_as_long_as_it_declares() {
+    let stream = parser(Framing::Stream);
+    let msg = stream.parse(&wire(Some(5), b"hello")).expect("parses");
+    assert_eq!(body_of(msg), b"hello");
+    for (declared, held) in [(5, &b"hello\r\n"[..]), (0, b"hello")] {
+        let err = stream.parse(&wire(Some(declared), held)).expect_err("split elsewhere");
+        assert!(err.to_string().contains("the stream gave"), "{declared}: {err}");
+    }
+}
+
+#[test]
+fn a_declared_length_past_the_bytes_held_is_refused_whatever_the_framing() {
     for framing in [Framing::Datagram, Framing::Stream] {
-        let msg = parser(framing).parse(&wire(Some(5), b"hello\r\n")).expect("parses");
-        assert_eq!(body_of(msg), b"hello", "{framing:?}");
-        let msg = parser(framing).parse(&wire(Some(0), b"hello")).expect("parses");
-        assert!(body_of(msg).is_empty(), "{framing:?}: a declared zero states no body");
         let err = parser(framing).parse(&wire(Some(9), b"hello")).expect_err("short");
         assert!(err.to_string().contains("exceeds"), "{framing:?}: {err}");
     }

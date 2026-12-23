@@ -44,6 +44,7 @@ pub mod method;
 pub mod parser;
 pub mod sip_str;
 pub mod status;
+pub mod stream;
 pub mod types;
 
 pub mod datagram;
