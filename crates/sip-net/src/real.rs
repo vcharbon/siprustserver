@@ -26,6 +26,7 @@ use crate::net::{Counters, SignalingNetwork, UdpEndpoint};
 use crate::pre_ingress;
 use crate::queue::PacketQueue;
 use crate::socket_stats::{rx_dropped, socket_buffers};
+use crate::stream::{BindStreamOpts, StreamEndpoint, TcpStreams};
 use crate::types::{
     BindError, BindErrorReason, BindUdpOpts, PreIngressAction, PreIngressHook, SendError,
     SocketBuffers, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
@@ -122,6 +123,11 @@ impl SignalingNetwork for RealSignalingNetwork {
             clock: opts.clock,
             task,
         }))
+    }
+
+    async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let streams = Arc::new(TcpStreams::default());
+        Ok(Box::new(StreamEndpoint::bind(streams, opts).await?))
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {

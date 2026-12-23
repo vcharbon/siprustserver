@@ -43,6 +43,7 @@ impl Unwrapping {
                 arrival_ms: packet.arrival_ms,
                 parsed: None,
                 place: packet.place,
+                connection: packet.connection,
             }),
             Opened::Refused(refusal) => {
                 self.metrics.bump_relay_refused();

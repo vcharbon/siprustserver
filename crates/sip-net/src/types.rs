@@ -17,7 +17,23 @@ use crate::arrival::Arrival;
 use crate::parse_guard::ParseOutcome;
 pub use crate::queue::QueueLoad;
 
-/// One received datagram handed up from an endpoint's inbound queue.
+/// One connection of a stream endpoint, by a number no other connection of that
+/// endpoint ever has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ConnectionId(u64);
+
+impl ConnectionId {
+    pub const fn new(number: u64) -> Self {
+        Self(number)
+    }
+
+    pub const fn number(self) -> u64 {
+        self.0
+    }
+}
+
+/// One received datagram, or one message of a connection, handed up from an
+/// endpoint's inbound queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UdpPacket {
     pub raw: Bytes,
@@ -39,13 +55,15 @@ pub struct UdpPacket {
     /// order of the copies it carried, where it keeps one; `None` from a
     /// socket. An order, never a time.
     pub place: Option<u64>,
+    /// The connection a stream endpoint received it on; `None` over UDP.
+    pub connection: Option<ConnectionId>,
 }
 
 impl UdpPacket {
-    /// The datagram `raw` from `src` stamped `arrival_ms`, with no parse and
-    /// no place.
+    /// The datagram `raw` from `src` stamped `arrival_ms`, with no parse,
+    /// no place and no connection.
     pub fn unparsed(raw: impl Into<Bytes>, src: SocketAddr, arrival_ms: u64) -> Self {
-        Self { raw: raw.into(), src, arrival_ms, parsed: None, place: None }
+        Self { raw: raw.into(), src, arrival_ms, parsed: None, place: None, connection: None }
     }
 }
 

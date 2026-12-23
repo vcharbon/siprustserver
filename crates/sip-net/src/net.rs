@@ -14,8 +14,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
+use crate::stream::{BindStreamOpts, StreamCounters};
 use crate::types::{
-    BindError, BindUdpOpts, SendError, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
+    BindError, BindErrorReason, BindUdpOpts, ConnectionId, SendError, UdpEndpointCounters,
+    UdpPacket, UndeliveredPacket,
 };
 
 /// A bound UDP endpoint. Owns its inbound queue (the `recv` side) and the
@@ -30,6 +32,18 @@ pub trait UdpEndpoint: Send + Sync {
     /// a peer it cannot reach (`docs/adr/0031`). The `async` is for the
     /// simulated fabric's own bookkeeping, not for waiting on a socket.
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError>;
+
+    /// [`send_to`](Self::send_to) on `connection` while it is open and leads to
+    /// `dst`; as `send_to` chooses otherwise, and always over UDP.
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        let _ = connection;
+        self.send_to(buf, dst).await
+    }
 
     /// Await the next inbound packet. `None` once the
     /// endpoint's queue is closed and drained.
@@ -77,6 +91,11 @@ pub trait UdpEndpoint: Send + Sync {
 
     /// Snapshot of the live per-endpoint counters.
     fn counters(&self) -> UdpEndpointCounters;
+
+    /// What a stream endpoint counts of its connections; `None` over UDP.
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        None
+    }
 
     /// The buffer sizes the kernel granted this endpoint's socket. `None` for
     /// an endpoint with no kernel socket of its own (the simulated fabric, test
@@ -132,6 +151,14 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
         (**self).send_to(buf, dst).await
     }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        (**self).send_on(buf, dst, connection).await
+    }
     async fn recv(&self) -> Option<UdpPacket> {
         (**self).recv().await
     }
@@ -159,6 +186,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     fn counters(&self) -> UdpEndpointCounters {
         (**self).counters()
     }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        (**self).stream_counters()
+    }
     fn socket_buffers(&self) -> Option<crate::types::SocketBuffers> {
         (**self).socket_buffers()
     }
@@ -178,6 +208,16 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
 pub trait SignalingNetwork: Send + Sync {
     /// Bind a UDP endpoint. The returned endpoint lives until dropped.
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError>;
+
+    /// Bind a stream listener: the same endpoint, over connections. Refused by
+    /// a network that carries none.
+    async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        Err(BindError {
+            reason: BindErrorReason::OsError,
+            addr: opts.bind.addr,
+            message: "this network carries no connections".to_string(),
+        })
+    }
 
     /// Drain packets that could not be delivered (simulated fabric only;
     /// real returns empty). Used by the layer-close audit.

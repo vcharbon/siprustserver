@@ -28,10 +28,12 @@ use async_trait::async_trait;
 use layer_harness::time::now_ms;
 use sip_clock::Clock;
 use sip_message::Bytes;
-use sip_net::Arrival;
+use sip_net::stream::StreamEndpoint;
+use sip_net::{Arrival, BindStreamOpts};
 
 use crate::net::{Counters, SignalingNetwork, UdpEndpoint};
 use crate::queue::PacketQueue;
+use crate::streams::SimulatedStreams;
 use crate::types::{
     BindError, BindErrorReason, BindUdpOpts, PreIngressAction, PreIngressHook, SendError, SendNote,
     SendTap, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
@@ -121,12 +123,14 @@ struct SimShared {
     transit_delay_ms: u64,
     send_fault: Option<SendFault>,
     send_fate: Option<SendFate>,
+    datagrams_only: Option<&'static str>,
 }
 
 /// The simulated network. Clone shares the routing fabric.
 #[derive(Clone)]
 pub struct SimulatedSignalingNetwork {
     shared: Arc<SimShared>,
+    streams: SimulatedStreams,
 }
 
 impl SimulatedSignalingNetwork {
@@ -142,6 +146,7 @@ impl SimulatedSignalingNetwork {
     pub fn new(transit_delay_ms: u64) -> Self {
         let transit_delay_ms = transit_delay_ms.max(1);
         Self {
+            streams: SimulatedStreams::new(Duration::from_millis(transit_delay_ms)),
             shared: Arc::new(SimShared {
                 routing: Mutex::new(HashMap::new()),
                 undeliverable: Mutex::new(Vec::new()),
@@ -149,8 +154,32 @@ impl SimulatedSignalingNetwork {
                 transit_delay_ms,
                 send_fault: None,
                 send_fate: None,
+                datagrams_only: None,
             }),
         }
+    }
+
+    /// The connections of this network, which its stream binds open, for a test
+    /// to break. The datagram faults of the network do not touch them.
+    pub fn streams(&self) -> &SimulatedStreams {
+        &self.streams
+    }
+
+    /// A run on this network never moves to connections, for `reason`: what a
+    /// scenario declares when it holds only over datagrams and the network
+    /// cannot tell.
+    pub fn datagrams_only(mut self, reason: &'static str) -> Self {
+        Arc::get_mut(&mut self.shared)
+            .expect("datagrams_only must run before the fabric is shared")
+            .datagrams_only = Some(reason);
+        self
+    }
+
+    /// Why a run on this network needs datagrams: it declares so, or it fails,
+    /// loses or holds chosen ones, what no connection does to a message.
+    pub fn needs_datagrams(&self) -> Option<&'static str> {
+        let faults = self.shared.send_fault.is_some() || self.shared.send_fate.is_some();
+        self.shared.datagrams_only.or(faults.then_some("its network faults datagrams"))
     }
 
     /// Install a per-pair send-fault injector.
@@ -252,6 +281,11 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
         }))
     }
 
+    async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let streams = Arc::new(self.streams.clone());
+        Ok(Box::new(StreamEndpoint::bind(streams, opts).await?))
+    }
+
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
         std::mem::take(&mut *self.shared.undeliverable.lock().unwrap())
     }
@@ -261,7 +295,7 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
     }
 
     fn in_flight(&self) -> i64 {
-        self.shared.in_flight.load(Ordering::Relaxed)
+        self.shared.in_flight.load(Ordering::Relaxed) + self.streams.in_flight()
     }
 
     fn bump_in_flight(&self, delta: i64) {
@@ -280,7 +314,7 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
 
     async fn await_in_flight(&self, timeout: Duration) {
         let deadline = tokio::time::Instant::now() + timeout;
-        while self.shared.in_flight.load(Ordering::Relaxed) > 0 {
+        while self.in_flight() > 0 {
             if tokio::time::Instant::now() >= deadline {
                 return;
             }

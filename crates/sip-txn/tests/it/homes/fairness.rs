@@ -10,7 +10,7 @@
 
 use std::sync::Mutex;
 
-use sip_net_testkit::Flood;
+use sip_net_testkit::{Flood, SimulatedSignalingNetwork};
 
 use super::*;
 use crate::common::{addr, elapse_ms};
@@ -36,7 +36,10 @@ async fn a_flood_on_the_first_home_never_starves_a_request_on_the_second() {
         *flooding.lock().unwrap() = Some(flood);
         first
     };
-    let mut node = Node::spawn_over("homes-flooded-first", config(), over).await;
+    let net = SimulatedSignalingNetwork::new(TRANSIT)
+        .datagrams_only("it counts the owner's polls from the arrival on a socket");
+    let harness = Harness::with_simulated_network("homes-flooded-first", net);
+    let mut node = Node::spawn_over(harness, config(), over).await;
     let flood = flooding.lock().unwrap().take().expect("the first home is flooded");
 
     flood.start(DEPTH);

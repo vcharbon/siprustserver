@@ -1,0 +1,361 @@
+//! A stream endpoint over the simulated connections: what a consumer reads and
+//! what it sends, whatever the network does to the bytes between.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use sip_clock::testkit::advance_settled;
+use sip_net::stream::{ByteStream, ByteStreams, CloseReason};
+use sip_net::{
+    BindStreamOpts, BindUdpOpts, PreIngressAction, SignalingNetwork, StreamCounters, StreamLimits,
+    UdpEndpoint, UdpPacket,
+};
+use sip_net_testkit::{Cutting, Dial, Dialling, SimulatedSignalingNetwork};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::Instant;
+
+const TRANSIT: Duration = Duration::from_millis(10);
+const LIMITS: StreamLimits = StreamLimits {
+    max_message: 4_096,
+    message_within: Duration::from_secs(5),
+    max_unwritten: 131_072,
+    write_within: Duration::from_secs(10),
+    connect_within: Duration::from_millis(1_500),
+};
+
+fn at(last: u8) -> SocketAddr {
+    SocketAddr::from(([192, 0, 2, last], 5060))
+}
+
+fn network() -> SimulatedSignalingNetwork {
+    SimulatedSignalingNetwork::new(10)
+}
+
+async fn bind(net: &SimulatedSignalingNetwork, last: u8) -> Box<dyn UdpEndpoint> {
+    bind_with(net, BindUdpOpts::new(at(last), 512)).await
+}
+
+async fn bind_with(net: &SimulatedSignalingNetwork, bind: BindUdpOpts) -> Box<dyn UdpEndpoint> {
+    net.bind_stream(BindStreamOpts::new(bind).with_limits(LIMITS)).await.expect("binds")
+}
+
+/// A MESSAGE numbered `n` whose body is `len` bytes, some of them line ends.
+fn message(n: usize, len: usize) -> Vec<u8> {
+    let body: String = "\r\nbody ".chars().cycle().take(len).collect();
+    format!(
+        "MESSAGE sip:bob@192.0.2.2 SIP/2.0\r\n\
+         Via: SIP/2.0/TCP 192.0.2.1;branch=z9hG4bK{n}\r\n\
+         Content-Type: text/plain\r\n\
+         Content-Length: {len}\r\n\r\n{body}"
+    )
+    .into_bytes()
+}
+
+async fn received(endpoint: &dyn UdpEndpoint) -> UdpPacket {
+    let packet = tokio::time::timeout(Duration::from_secs(30), endpoint.recv()).await;
+    packet.expect("a message arrives").expect("the endpoint is open")
+}
+
+fn counts(endpoint: &dyn UdpEndpoint) -> StreamCounters {
+    endpoint.stream_counters().expect("a stream endpoint")
+}
+
+/// A raw connection to `last`, for a peer no endpoint would be.
+async fn raw_peer(net: &SimulatedSignalingNetwork, last: u8) -> ByteStream {
+    net.streams().connect(at(9), at(last)).await.expect("connects")
+}
+
+/// Whether the endpoint closed `peer`: its read ends within a minute.
+async fn is_closed(peer: &mut ByteStream) -> bool {
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(60), peer.read_to_end(&mut rest)).await.is_ok()
+}
+
+#[tokio::test(start_paused = true)]
+async fn messages_arrive_whole_and_in_order_however_the_network_cuts_them() {
+    for seed in 0..20 {
+        let net = network();
+        net.streams().cut(Cutting::Seeded(seed));
+        let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+        let sent: Vec<Vec<u8>> = (0..40).map(|n| message(n, n * 37 % 900)).collect();
+        for message in &sent {
+            alice.send_to(message, at(2)).await.expect("sends");
+        }
+        for message in &sent {
+            let got = received(&*bob).await;
+            assert_eq!((&got.raw[..], got.src), (&message[..], at(1)), "seed {seed}");
+        }
+        assert_eq!(counts(&*alice).dialled, 1, "one connection carries them all");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_message_waits_for_the_connection_and_the_next_only_for_the_transit() {
+    let net = network();
+    let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+    for transits in [3, 1] {
+        let from = Instant::now();
+        alice.send_to(&message(1, 0), at(2)).await.expect("sends");
+        received(&*bob).await;
+        assert_eq!(from.elapsed(), TRANSIT * transits);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_goes_on_the_connection_the_peer_opened() {
+    let net = network();
+    net.streams().dial_from(Dialling::Ephemeral);
+    let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+    alice.send_to(&message(1, 5), at(2)).await.expect("sends");
+    let asked = received(&*bob).await;
+    assert_ne!(asked.src, at(1), "the peer's port is one it does not listen on");
+    bob.send_to(&message(2, 5), asked.src).await.expect("sends");
+    assert_eq!(&received(&*alice).await.raw[..], &message(2, 5)[..]);
+    assert_eq!(counts(&*bob).dialled, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_send_uses_the_peers_newest_connection_and_send_on_the_one_it_names() {
+    let net = network();
+    let bob = bind(&net, 2).await;
+    let mut older = raw_peer(&net, 2).await;
+    older.write_all(&message(1, 0)).await.expect("writes");
+    let first = received(&*bob).await;
+    let mut newer = raw_peer(&net, 2).await;
+    newer.write_all(&message(2, 0)).await.expect("writes");
+    let second = received(&*bob).await;
+    assert_eq!(first.src, second.src);
+    assert_ne!(first.connection, second.connection);
+
+    bob.send_to(b"to the newest", at(9)).await.expect("sends");
+    let named = first.connection.expect("a connection");
+    bob.send_on(b"to the older", at(9), named).await.expect("sends");
+    assert_eq!(read_text(&mut newer).await, "to the newest");
+    assert_eq!(read_text(&mut older).await, "to the older");
+
+    drop(older);
+    advance_settled(TRANSIT * 2).await;
+    bob.send_on(b"to the one left", at(9), named).await.expect("sends");
+    assert_eq!(read_text(&mut newer).await, "to the one left");
+}
+
+/// What `peer` reads until a second passes with nothing more.
+async fn read_text(peer: &mut ByteStream) -> String {
+    let mut text = Vec::new();
+    let mut buf = [0; 256];
+    while let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(1), peer.read(&mut buf)).await {
+        text.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8(text).expect("text")
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_a_reset_the_next_send_opens_a_new_connection() {
+    let net = network();
+    let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+    alice.send_to(&message(1, 0), at(2)).await.expect("sends");
+    received(&*bob).await;
+    assert_eq!(net.streams().reset(at(1), at(2)), 1);
+    advance_settled(TRANSIT).await;
+    assert_eq!(counts(&*alice).closed(CloseReason::Broken), 1);
+    alice.send_to(&message(2, 0), at(2)).await.expect("sends");
+    assert_eq!(&received(&*bob).await.raw[..], &message(2, 0)[..]);
+    assert_eq!((counts(&*alice).dialled, counts(&*alice).open), (2, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_sent_into_a_silent_connection_is_lost_and_nobody_is_told() {
+    let net = network();
+    let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+    alice.send_to(&message(1, 0), at(2)).await.expect("sends");
+    received(&*bob).await;
+    assert_eq!(net.streams().stall(at(1), at(2)), 1);
+    alice.send_to(&message(2, 0), at(2)).await.expect("the send is taken");
+    advance_settled(Duration::from_secs(60)).await;
+    assert!(bob.try_recv().is_none());
+    assert_eq!(counts(&*alice).open, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_address_that_refuses_or_never_answers_loses_what_waited_for_it() {
+    for (dial, after) in [(Dial::Refused, TRANSIT * 2), (Dial::Unanswered, LIMITS.connect_within)] {
+        let net = network();
+        let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+        net.streams().set_dial(at(2), dial);
+        for n in 0..3 {
+            alice.send_to(&message(n, 0), at(2)).await.expect("the send is taken");
+        }
+        advance_settled(after - Duration::from_millis(1)).await;
+        assert_eq!(counts(&*alice).dial_failures, 0, "{dial:?}");
+        advance_settled(Duration::from_millis(1)).await;
+        let counted = counts(&*alice);
+        assert_eq!((counted.dial_failures, counted.unsent, counted.open), (1, 3, 0), "{dial:?}");
+        net.streams().set_dial(at(2), Dial::Answered);
+        alice.send_to(&message(9, 0), at(2)).await.expect("sends");
+        assert_eq!(&received(&*bob).await.raw[..], &message(9, 0)[..], "{dial:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connection_past_a_limit_is_closed_and_the_others_go_on() {
+    let half = message(1, 100)[..80].to_vec();
+    for (bytes, reason) in [
+        (b"MESSAGE sip:b@h SIP/2.0\r\n\r\n".to_vec(), CloseReason::Framing),
+        (message(1, LIMITS.max_message), CloseReason::Framing),
+        (half, CloseReason::SlowMessage),
+    ] {
+        let net = network();
+        let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+        alice.send_to(&message(1, 0), at(2)).await.expect("sends");
+        received(&*bob).await;
+        let mut peer = raw_peer(&net, 2).await;
+        peer.write_all(&bytes).await.expect("writes");
+        assert!(is_closed(&mut peer).await, "{reason:?}");
+        assert_eq!((counts(&*bob).closed(reason), counts(&*bob).open), (1, 1), "{reason:?}");
+        alice.send_to(&message(2, 0), at(2)).await.expect("sends");
+        assert_eq!(received(&*bob).await.src, at(1), "{reason:?}");
+    }
+}
+
+/// One byte a second keeps a connection busy and never ends a message.
+#[tokio::test(start_paused = true)]
+async fn a_message_sent_drop_by_drop_is_closed_at_its_time_limit() {
+    let net = network();
+    let bob = bind(&net, 2).await;
+    let mut peer = raw_peer(&net, 2).await;
+    let from = Instant::now();
+    for byte in message(1, 100) {
+        if peer.write_all(&[byte]).await.is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert_eq!(counts(&*bob).closed(CloseReason::SlowMessage), 1);
+    assert!(from.elapsed() <= Duration::from_secs(7), "{:?}", from.elapsed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quiet_connection_stays_open() {
+    let net = network();
+    let bob = bind(&net, 2).await;
+    let mut peer = raw_peer(&net, 2).await;
+    advance_settled(Duration::from_secs(3_600)).await;
+    peer.write_all(&message(1, 0)).await.expect("writes");
+    received(&*bob).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ping_is_answered_and_a_single_line_end_is_not() {
+    let net = network();
+    let bob = bind(&net, 2).await;
+    let mut peer = raw_peer(&net, 2).await;
+    peer.write_all(b"\r\n\r\n").await.expect("writes");
+    assert_eq!(read_text(&mut peer).await, "\r\n");
+    peer.write_all(b"\r\n").await.expect("writes");
+    assert_eq!(read_text(&mut peer).await, "");
+    assert_eq!((counts(&*bob).pings, bob.queue_depth()), (1, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_stops_reading_is_closed_and_the_sender_never_waits() {
+    let net = network();
+    let bob = bind(&net, 2).await;
+    let mut peer = raw_peer(&net, 2).await;
+    peer.write_all(&message(1, 0)).await.expect("writes");
+    let from = received(&*bob).await.src;
+    let started = Instant::now();
+    let refused = async {
+        for n in 0.. {
+            if bob.send_to(&message(n, 1_000), from).await.is_err() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    refused.await;
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    advance_settled(TRANSIT).await;
+    assert_eq!(counts(&*bob).closed(CloseReason::NotReading), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_nobody_reads_ends_its_connection_at_the_write_limit() {
+    let net = network();
+    let bob = bind(&net, 2).await;
+    let mut peer = raw_peer(&net, 2).await;
+    peer.write_all(&message(1, 0)).await.expect("writes");
+    let from = received(&*bob).await.src;
+    for n in 0..70 {
+        bob.send_to(&message(n, 1_000), from).await.expect("under the bound");
+    }
+    advance_settled(LIMITS.write_within - Duration::from_millis(1)).await;
+    assert_eq!(counts(&*bob).open, 1);
+    advance_settled(Duration::from_millis(1)).await;
+    assert_eq!(counts(&*bob).closed(CloseReason::NotReading), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_full_inbound_queue_ends_the_connection_that_filled_it() {
+    let net = network();
+    let bob = bind_with(&net, BindUdpOpts::new(at(2), 4)).await;
+    let mut peer = raw_peer(&net, 2).await;
+    let burst: Vec<u8> = (0..5).flat_map(|n| message(n, 0)).collect();
+    peer.write_all(&burst).await.expect("writes");
+    assert!(is_closed(&mut peer).await);
+    assert_eq!(counts(&*bob).closed(CloseReason::InboundFull), 1);
+    assert_eq!((bob.queue_depth(), bob.counters().tail_dropped), (4, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pre_ingress_answer_goes_on_the_connection_the_request_came_in_on() {
+    let net = network();
+    let hook = Arc::new(|_: &mut sip_net::Arrival, _: SocketAddr, _: sip_net::QueueLoad| {
+        PreIngressAction::Reply { datagram: b"busy".to_vec(), to: at(7) }
+    });
+    let bob = bind_with(&net, BindUdpOpts::new(at(2), 4).with_pre_ingress(hook)).await;
+    let mut peer = raw_peer(&net, 2).await;
+    peer.write_all(&message(1, 0)).await.expect("writes");
+    assert_eq!(read_text(&mut peer).await, "busy");
+    assert_eq!((bob.queue_depth(), counts(&*bob).dialled), (0, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_waited_is_written_when_the_endpoint_is_dropped() {
+    let net = network();
+    let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+    for n in 0..3 {
+        alice.send_to(&message(n, 0), at(2)).await.expect("sends");
+    }
+    drop(alice);
+    for n in 0..3 {
+        assert_eq!(&received(&*bob).await.raw[..], &message(n, 0)[..]);
+    }
+    advance_settled(TRANSIT).await;
+    assert_eq!(counts(&*bob).closed(CloseReason::PeerClosed), 1);
+    bind(&net, 1).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_address_holds_one_listener() {
+    let net = network();
+    let _bob = bind(&net, 2).await;
+    let second = net.bind_stream(BindStreamOpts::new(BindUdpOpts::new(at(2), 4))).await;
+    assert!(second.err().expect("refused").is_addr_in_use());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_network_is_at_rest_once_every_byte_was_read_or_lost() {
+    let net = network();
+    let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+    assert_eq!(net.in_flight(), 0);
+    alice.send_to(&message(1, 900), at(2)).await.expect("sends");
+    tokio::task::yield_now().await;
+    assert!(net.in_flight() > 0, "the connection is being opened");
+    net.await_in_flight(Duration::from_secs(5)).await;
+    assert!(bob.try_recv().is_some(), "at rest, the message has arrived");
+    alice.send_to(&message(2, 0), at(2)).await.expect("sends");
+    tokio::task::yield_now().await;
+    assert_eq!(net.streams().reset(at(1), at(2)), 1);
+    assert_eq!(net.in_flight(), 0, "what a reset lost is no longer on its way");
+}

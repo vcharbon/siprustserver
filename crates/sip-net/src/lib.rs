@@ -3,7 +3,7 @@
 //! The DI seam is the [`SignalingNetwork`] trait ([`net`]); its production
 //! implementation is [`RealSignalingNetwork`], `tokio::net::UdpSocket`-backed
 //! ([`real`]). [`CaptureEndpoint`] ([`capture`]) appends what an endpoint sends
-//! and delivers to a pcapng file. The simulated fabric, the recording and audit decorators and the
+//! and delivers to a pcapng file. SIP over connections is the same seam ([`stream`]). The simulated fabric, the recording and audit decorators and the
 //! wire-trace projection implement the same seam in `sip-net-testkit`. A
 //! datagram's parse made on the receive path ([`Arrival`]) travels with it
 //! through the queue, so it is parsed once.
@@ -37,6 +37,7 @@ pub mod pre_ingress;
 pub mod queue;
 pub mod real;
 pub mod socket_stats;
+pub mod stream;
 pub mod types;
 
 pub use arrival::Arrival;
@@ -46,8 +47,10 @@ pub use parse_guard::{parse_datagram, ParseOutcome, ParserPanicked};
 pub use real::RealSignalingNetwork;
 pub use sip_message::datagram::{max_udp_payload, MAX_UDP6_PAYLOAD, MAX_UDP_PAYLOAD};
 pub use sip_message::ip_literal::{ip_host, ip_socket_addr};
+pub use stream::{BindStreamOpts, StreamCounters, StreamLimits};
 pub use types::{
-    all_ua_roles, BindError, BindErrorReason, BindSummary, BindUdpOpts, PreIngressAction,
-    PreIngressHook, QueueLoad, ReEmitKind, RecvDisposition, RecvTap, SendError, SendErrorKind,
-    SendNote, SendTap, SocketBuffers, UaRole, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
+    all_ua_roles, BindError, BindErrorReason, BindSummary, BindUdpOpts, ConnectionId,
+    PreIngressAction, PreIngressHook, QueueLoad, ReEmitKind, RecvDisposition, RecvTap, SendError,
+    SendErrorKind, SendNote, SendTap, SocketBuffers, UaRole, UdpEndpointCounters, UdpPacket,
+    UndeliveredPacket,
 };

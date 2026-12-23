@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use layer_harness::ParanoidViolation;
-use sip_net::max_udp_payload;
+use sip_net::{max_udp_payload, BindStreamOpts, ConnectionId, StreamCounters};
 
 use crate::net::{SignalingNetwork, UdpEndpoint};
 use crate::types::{
@@ -22,7 +22,8 @@ use crate::types::{
 ///   - `PA2_bindOpts_queueMax`  bind_udp queue_max ≥ 1
 ///   - `PA3_send_validDest`     send dst port ≠ 0
 ///   - `PA4_send_msgBuffer`     send buf non-empty
-///   - `PA5_send_msgSizeBound`  send buf.len() ≤ the largest UDP payload of dst's family
+///   - `PA5_send_msgSizeBound`  send buf.len() ≤ the largest UDP payload of dst's family, or a
+///     stream endpoint's longest message
 ///
 /// (PA1 — a valid bind address — is enforced by the `SocketAddr` type itself:
 /// an ip and a u16 port always exist, and port 0 = ephemeral is allowed.)
@@ -50,7 +51,13 @@ impl SignalingNetwork for ParanoidSignalingNetwork {
             );
         }
         let endpoint = self.inner.bind_udp(opts).await?;
-        Ok(Box::new(ParanoidEndpoint { inner: endpoint }))
+        Ok(Box::new(ParanoidEndpoint { inner: endpoint, max_message: None }))
+    }
+
+    async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let max_message = Some(opts.limits.max_message);
+        let endpoint = self.inner.bind_stream(opts).await?;
+        Ok(Box::new(ParanoidEndpoint { inner: endpoint, max_message }))
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
@@ -75,11 +82,14 @@ impl SignalingNetwork for ParanoidSignalingNetwork {
 
 struct ParanoidEndpoint {
     inner: Box<dyn UdpEndpoint>,
+    /// The longest message of a stream endpoint; `None` over UDP, whose bound is
+    /// the destination's family's.
+    max_message: Option<usize>,
 }
 
-#[async_trait]
-impl UdpEndpoint for ParanoidEndpoint {
-    async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+impl ParanoidEndpoint {
+    /// Panics on a send no caller may ask for (`PA3` to `PA5`).
+    fn check_send(&self, buf: &[u8], dst: SocketAddr) {
         if dst.port() == 0 {
             panic!(
                 "{}",
@@ -95,17 +105,37 @@ impl UdpEndpoint for ParanoidEndpoint {
                 ParanoidViolation::new("PA4_send_msgBuffer", "send buf must be non-empty")
             );
         }
-        let max = max_udp_payload(dst);
+        let max = self.max_message.unwrap_or_else(|| max_udp_payload(dst));
         if buf.len() > max {
             panic!(
                 "{}",
                 ParanoidViolation::new(
                     "PA5_send_msgSizeBound",
-                    format!("send buf.len()={} exceeds the largest UDP payload {max}", buf.len()),
+                    format!(
+                        "send buf.len()={} exceeds the longest message sent there, {max}",
+                        buf.len()
+                    ),
                 )
             );
         }
+    }
+}
+
+#[async_trait]
+impl UdpEndpoint for ParanoidEndpoint {
+    async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+        self.check_send(buf, dst);
         self.inner.send_to(buf, dst).await
+    }
+
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        self.check_send(buf, dst);
+        self.inner.send_on(buf, dst, connection).await
     }
 
     async fn recv(&self) -> Option<UdpPacket> {
@@ -134,6 +164,9 @@ impl UdpEndpoint for ParanoidEndpoint {
     }
     fn counters(&self) -> UdpEndpointCounters {
         self.inner.counters()
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
     }
     fn socket_buffers(&self) -> Option<crate::types::SocketBuffers> {
         self.inner.socket_buffers()

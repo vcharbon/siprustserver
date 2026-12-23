@@ -36,6 +36,7 @@ use super::waiver::{unused_waivers, WaiverState};
 use super::weak_agent::WeakAgent;
 use super::{Agent, Proxy};
 use crate::absorption::Absorption;
+use crate::carrier::Carrier;
 use crate::dialogs::{DialogJudging, DialogOptIns};
 use crate::run::RunReport;
 use echo_parties::EchoParties;
@@ -170,7 +171,8 @@ impl Harness {
         transport_kind: TransportKind,
         recv_timeout: Duration,
     ) -> Self {
-        Self::build(scenario_name.into(), network, clock, transport_kind, recv_timeout)
+        let carrier = Carrier::asked_on_lent_network();
+        Self::build(scenario_name.into(), network, carrier, clock, transport_kind, recv_timeout)
     }
 
     /// Shared constructor body: wrap the raw network in the recorder + the full
@@ -182,6 +184,7 @@ impl Harness {
     fn build(
         name: String,
         raw_network: Arc<dyn SignalingNetwork>,
+        carrier: Carrier,
         clock: Clock,
         transport_kind: TransportKind,
         recv_timeout: Duration,
@@ -189,6 +192,7 @@ impl Harness {
         let recorder = Recorder::with_clock(transport_kind, clock);
         let audit_opts = sip_net_testkit::ScopedAuditOptions {
             cross_message_rules: sip_net_testkit::rfc_cross_message_rules(),
+            sip_over_streams: carrier.stream_limits(),
             ..Default::default()
         };
         let wrapped = sip_net_testkit::with_all_contracts(

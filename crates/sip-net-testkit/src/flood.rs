@@ -39,13 +39,7 @@ struct Shared {
 impl Shared {
     fn offer_next(&self) {
         if self.offered.fetch_add(1, Ordering::SeqCst) < self.total {
-            let copy = UdpPacket {
-                raw: self.datagram.clone(),
-                src: self.src,
-                arrival_ms: 0,
-                parsed: None,
-                place: None,
-            };
+            let copy = UdpPacket::unparsed(self.datagram.clone(), self.src, 0);
             self.queue.offer(copy);
         }
     }

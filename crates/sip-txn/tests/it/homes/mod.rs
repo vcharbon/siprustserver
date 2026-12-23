@@ -74,17 +74,17 @@ impl Node {
     }
 
     pub async fn spawn_with(scenario: &str, config: TransactionConfig) -> Node {
-        Self::spawn_over(scenario, config, |first| first).await
+        let harness = Harness::with_transit_delay(scenario, TRANSIT);
+        Self::spawn_over(harness, config, |first| first).await
     }
 
-    /// [`spawn_with`](Self::spawn_with), the first home's endpoint as `over`
-    /// wraps it.
+    /// [`spawn_with`](Self::spawn_with) on `harness`, the first home's endpoint
+    /// as `over` wraps it.
     pub async fn spawn_over(
-        scenario: &str,
+        harness: Harness,
         config: TransactionConfig,
         over: impl FnOnce(Box<dyn UdpEndpoint>) -> Box<dyn UdpEndpoint>,
     ) -> Node {
-        let harness = Harness::with_transit_delay(scenario, TRANSIT);
         let roles = HashSet::from([UaRole::Uac, UaRole::Uas]);
         let (first, _) = harness.bind_sut_with_roles("first-home", FIRST, roles.clone()).await;
         let first = over(first);

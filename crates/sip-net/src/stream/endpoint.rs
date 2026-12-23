@@ -1,0 +1,217 @@
+//! A stream listener as an endpoint: messages in and out by address.
+
+use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use sip_clock::Clock;
+use sip_message::Bytes;
+use tokio::task::JoinHandle;
+
+use super::bytes::{ByteListener, ByteStream, ByteStreams};
+use super::connection::serve;
+use super::counters::{bump, StreamCounters, Tally};
+use super::limits::{BindStreamOpts, StreamLimits};
+use super::outbox::Refused;
+use super::table::{Connection, Table};
+use crate::net::{Counters, UdpEndpoint};
+use crate::queue::PacketQueue;
+use crate::types::{
+    BindError, BindErrorReason, ConnectionId, PreIngressHook, RecvTap, SendError, SendErrorKind,
+    UdpEndpointCounters, UdpPacket,
+};
+
+/// The wait after a failed accept, so that a lasting failure (no descriptor
+/// left) does not spin.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(10);
+
+/// What the endpoint and its connections' tasks share.
+pub(super) struct Shared {
+    streams: Arc<dyn ByteStreams>,
+    local: SocketAddr,
+    pub limits: StreamLimits,
+    pub table: Table,
+    pub queue: PacketQueue,
+    pub counters: Counters,
+    pub tally: Tally,
+    pub pre_ingress: Option<PreIngressHook>,
+    pub clock: Clock,
+}
+
+impl Shared {
+    async fn run(&self, connection: &Connection, stream: ByteStream) {
+        let reason = serve(self, connection, stream).await;
+        self.tally.closed(reason);
+        self.forget(connection);
+    }
+
+    /// Nothing is left on `connection` from here on.
+    fn forget(&self, connection: &Connection) {
+        connection.outbox.finish();
+        self.table.remove(connection);
+        let unsent = u64::try_from(connection.outbox.depth()).unwrap_or(u64::MAX);
+        self.tally.unsent.fetch_add(unsent, Ordering::Relaxed);
+    }
+
+    async fn dial(&self, connection: &Connection) {
+        let opening = self.streams.connect(self.local, connection.peer);
+        match tokio::time::timeout(self.limits.connect_within, opening).await {
+            Ok(Ok(stream)) => {
+                bump(&self.tally.dialled);
+                self.run(connection, stream).await;
+            }
+            Ok(Err(_)) | Err(_) => {
+                bump(&self.tally.dial_failures);
+                self.forget(connection);
+            }
+        }
+    }
+}
+
+async fn accept(shared: Arc<Shared>, listener: Box<dyn ByteListener>) {
+    loop {
+        let Ok((stream, peer)) = listener.accept().await else {
+            bump(&shared.tally.accept_errors);
+            tokio::time::sleep(ACCEPT_PAUSE).await;
+            continue;
+        };
+        let Some(connection) = shared.table.add(peer) else { return };
+        bump(&shared.tally.accepted);
+        let shared = shared.clone();
+        tokio::spawn(async move { shared.run(&connection, stream).await });
+    }
+}
+
+/// A bound stream listener. A message to an address goes on the most recent
+/// connection to it, else on a new one opened there; a message received states
+/// the connection it came in on ([`UdpPacket::connection`]).
+///
+/// Dropped, it accepts nothing more, and each connection ends once what waited
+/// on it is written.
+pub struct StreamEndpoint {
+    shared: Arc<Shared>,
+    accepting: JoinHandle<()>,
+}
+
+impl StreamEndpoint {
+    /// Listens on `opts.bind.addr` over `streams`.
+    pub async fn bind(
+        streams: Arc<dyn ByteStreams>,
+        opts: BindStreamOpts,
+    ) -> Result<Self, BindError> {
+        let BindStreamOpts { bind, limits } = opts;
+        let listener = streams.listen(bind.addr).await.map_err(|e| BindError {
+            reason: match e.kind() {
+                std::io::ErrorKind::AddrInUse => BindErrorReason::AddrInUse,
+                _ => BindErrorReason::OsError,
+            },
+            addr: bind.addr,
+            message: e.to_string(),
+        })?;
+        let shared = Arc::new(Shared {
+            streams,
+            local: listener.local_addr(),
+            limits,
+            table: Table::new(limits.max_unwritten),
+            queue: PacketQueue::new(bind.queue_max),
+            counters: Counters::default(),
+            tally: Tally::default(),
+            pre_ingress: bind.pre_ingress,
+            clock: bind.clock,
+        });
+        let accepting = tokio::spawn(accept(shared.clone(), listener));
+        Ok(Self { shared, accepting })
+    }
+
+    fn put(connection: &Connection, message: &[u8]) -> Result<(), SendError> {
+        connection.outbox.push(Bytes::copy_from_slice(message)).map_err(|refused| SendError {
+            message: match refused {
+                Refused::Full => "the peer does not read".to_string(),
+                Refused::Ending => "the connection is ending".to_string(),
+            },
+            kind: SendErrorKind::WouldBlock,
+        })
+    }
+}
+
+#[async_trait]
+impl UdpEndpoint for StreamEndpoint {
+    /// `Ok` says the message waits on a connection to `dst`, one being opened
+    /// included.
+    async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+        let (connection, new) = self.shared.table.newest_or_new(dst);
+        let waits = Self::put(&connection, buf);
+        if new {
+            let shared = self.shared.clone();
+            tokio::spawn(async move { shared.dial(&connection).await });
+        }
+        waits
+    }
+
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        match self.shared.table.get(connection).filter(|c| c.peer == dst) {
+            Some(connection) => Self::put(&connection, buf),
+            None => self.send_to(buf, dst).await,
+        }
+    }
+
+    async fn recv(&self) -> Option<UdpPacket> {
+        self.shared.queue.take().await
+    }
+
+    fn try_recv(&self) -> Option<UdpPacket> {
+        self.shared.queue.poll()
+    }
+
+    fn peek_queued(&self) -> Vec<UdpPacket> {
+        self.shared.queue.peek_all()
+    }
+
+    fn local_addr(&self) -> SocketAddr {
+        self.shared.local
+    }
+
+    fn queue_depth(&self) -> usize {
+        self.shared.queue.depth()
+    }
+
+    fn queue_wait(&self) -> Duration {
+        self.shared.queue.wait()
+    }
+
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        crate::types::arrival_age(arrival_ms, &self.shared.clock)
+    }
+
+    fn queue_max(&self) -> usize {
+        self.shared.queue.capacity()
+    }
+
+    fn counters(&self) -> UdpEndpointCounters {
+        self.shared.counters.snapshot()
+    }
+
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        Some(self.shared.tally.read())
+    }
+
+    fn install_recv_tap(&self, tap: RecvTap) -> bool {
+        self.shared.queue.install_tap(tap);
+        true
+    }
+}
+
+impl Drop for StreamEndpoint {
+    fn drop(&mut self) {
+        self.accepting.abort();
+        self.shared.queue.close();
+        self.shared.table.release();
+    }
+}

@@ -2,7 +2,8 @@
 //!
 //! Every type here implements or wraps the
 //! [`SignalingNetwork`](sip_net::SignalingNetwork) seam:
-//!   - [`SimulatedSignalingNetwork`] — in-memory routing fabric ([`simulated`]).
+//!   - [`SimulatedSignalingNetwork`] — in-memory routing fabric ([`simulated`]),
+//!     and its connections ([`streams`]).
 //!   - [`RecordingSignalingNetwork`] — the decorator ([`contracts`]) that wraps
 //!     either impl with the typed `layer-harness` `Recorder` channel and the
 //!     RFC audit over the recording ([`rfc_audit`], whose rule bodies live once
@@ -38,6 +39,7 @@ pub mod repeat;
 pub mod report;
 pub mod rfc_audit;
 pub mod simulated;
+pub mod streams;
 mod wire_stamp;
 
 // sip-net's modules, imported under the paths this crate's modules read them by.
@@ -67,3 +69,4 @@ pub use rfc_audit::{
     CrossMessageRules, Projections, RfcAudit, RfcFinding,
 };
 pub use simulated::{Fate, FlowPick, SendDelay, SendFate, SendFault, SimulatedSignalingNetwork};
+pub use streams::{Cutting, Dial, Dialling, SimulatedStreams};

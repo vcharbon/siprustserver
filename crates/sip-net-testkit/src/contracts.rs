@@ -44,6 +44,8 @@ use layer_harness::{
 use rtp_trace::MediaTrace;
 
 use crate::media::{MediaPlane, Settled};
+use sip_net::{BindStreamOpts, ConnectionId, StreamCounters, StreamLimits};
+
 use crate::net::{SignalingNetwork, UdpEndpoint};
 use crate::rfc_audit::{audit_view, dispatched, judge, rfc_cross_message_rules, Judged, RfcAudit};
 use crate::types::{
@@ -98,6 +100,10 @@ pub struct ScopedAuditOptions {
     pub rules: Vec<Arc<dyn PeerAuditRule>>,
     pub cross_message_rules: crate::rfc_audit::CrossMessageRules,
     pub should_audit_bind: Option<ShouldAuditBind>,
+    /// Bind each SIP endpoint as a stream listener under these limits, whatever
+    /// its caller asked for: what runs a UDP scenario over connections. A media
+    /// bind stays on UDP.
+    pub sip_over_streams: Option<StreamLimits>,
 }
 
 fn subject_intersects(subject: &HashSet<UaRole>, roles: &HashSet<UaRole>) -> bool {
@@ -126,6 +132,7 @@ struct RecordingInner {
     /// The media binds and where the datagrams between them go instead of
     /// the SIP events.
     media: Arc<MediaPlane>,
+    sip_over_streams: Option<StreamLimits>,
     /// The datagrams the fabric could not deliver, taken from it by
     /// [`RecordingSignalingNetwork::settle_released_media`] and not settled
     /// there: what `close` reports.
@@ -192,6 +199,7 @@ impl RecordingSignalingNetwork {
             judged: Mutex::default(),
             loss_watch: Arc::default(),
             media,
+            sip_over_streams: opts.sip_over_streams,
             undelivered: Mutex::default(),
         }))
     }
@@ -432,9 +440,23 @@ impl RecordingSignalingNetwork {
         opts: BindUdpOpts,
         plane: BindPlane,
     ) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let bind = opts.clone();
+        let endpoint = match self.0.sip_over_streams.filter(|_| plane == BindPlane::Sip) {
+            Some(limits) => self.0.inner.bind_stream(BindStreamOpts { bind: opts, limits }).await?,
+            None => self.0.inner.bind_udp(opts).await?,
+        };
+        Ok(self.recorded(endpoint, &bind, plane))
+    }
+
+    /// `endpoint`, bound with `opts`, recorded on `plane` from here on.
+    fn recorded(
+        &self,
+        endpoint: Box<dyn UdpEndpoint>,
+        opts: &BindUdpOpts,
+        plane: BindPlane,
+    ) -> Box<dyn UdpEndpoint> {
         let (roles, label, mut summary) =
             (opts.effective_roles(), opts.lane_label.clone(), opts.summary());
-        let endpoint = self.0.inner.bind_udp(opts).await?;
         // The lane is the socket the bind was GIVEN (port 0 resolved); a
         // labelled bind records under `ip:port#<label>` so endpoints sharing a
         // socket stay distinct columns. `report::lane_addr` recovers the address.
@@ -481,7 +503,7 @@ impl RecordingSignalingNetwork {
             });
         }));
         endpoint.install_send_tap(self.send_tap(bind_key.clone(), local, media.clone()));
-        Ok(Box::new(RecordedEndpoint {
+        Box::new(RecordedEndpoint {
             inner: endpoint,
             local,
             media,
@@ -494,7 +516,7 @@ impl RecordingSignalingNetwork {
             should_audit: self.0.should_audit.clone(),
             tapped,
             repeat_tables,
-        }))
+        })
     }
 }
 
@@ -503,6 +525,13 @@ impl SignalingNetwork for RecordingSignalingNetwork {
     /// A SIP bind: what crosses it is recorded as SIP, whatever its bytes.
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
         self.bind_on(opts, BindPlane::Sip).await
+    }
+
+    /// A stream listener, recorded message by message as a UDP bind is.
+    async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let bind = opts.bind.clone();
+        let endpoint = self.0.inner.bind_stream(opts).await?;
+        Ok(self.recorded(endpoint, &bind, BindPlane::Sip))
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
@@ -590,14 +619,14 @@ impl RecordedEndpoint {
         }
         sent
     }
-}
 
-#[async_trait]
-impl UdpEndpoint for RecordedEndpoint {
-    async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
-        if let Some(media) = media_between(&self.media, dst) {
-            return self.send_media(media, buf, dst).await;
-        }
+    /// `send`, putting `buf` toward `dst`, on the trace with its outcome.
+    async fn record_send(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        send: impl std::future::Future<Output = Result<(), SendError>> + Send,
+    ) -> Result<(), SendError> {
         let bind_key = self.bind_key.clone();
         record_call(
             &self.channel,
@@ -616,9 +645,28 @@ impl UdpEndpoint for RecordedEndpoint {
                     outcome: kind,
                 })
             },
-            self.inner.send_to(buf, dst),
+            send,
         )
         .await
+    }
+}
+
+#[async_trait]
+impl UdpEndpoint for RecordedEndpoint {
+    async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+        if let Some(media) = media_between(&self.media, dst) {
+            return self.send_media(media, buf, dst).await;
+        }
+        self.record_send(buf, dst, self.inner.send_to(buf, dst)).await
+    }
+
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        connection: ConnectionId,
+    ) -> Result<(), SendError> {
+        self.record_send(buf, dst, self.inner.send_on(buf, dst, connection)).await
     }
 
     async fn recv(&self) -> Option<UdpPacket> {
@@ -658,6 +706,9 @@ impl UdpEndpoint for RecordedEndpoint {
     }
     fn counters(&self) -> UdpEndpointCounters {
         self.inner.counters()
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
     }
     fn socket_buffers(&self) -> Option<crate::types::SocketBuffers> {
         self.inner.socket_buffers()

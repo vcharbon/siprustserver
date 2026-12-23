@@ -12,6 +12,7 @@ use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 
 use super::{Harness, RECV_TIMEOUT, SUT_QUEUE_MAX};
+use crate::carrier::Carrier;
 
 impl Harness {
     /// A session over a caller-built simulated fabric, which the caller may
@@ -21,8 +22,11 @@ impl Harness {
         scenario_name: impl Into<String>,
         net: sip_net_testkit::SimulatedSignalingNetwork,
     ) -> Self {
+        net.streams().time_as_datagrams();
+        let carrier = Carrier::asked_over(&net);
         let sim: Arc<dyn SignalingNetwork> = Arc::new(net);
-        Self::build(scenario_name.into(), sim, Clock::test_at(0), TransportKind::Fake, RECV_TIMEOUT)
+        let clock = Clock::test_at(0);
+        Self::build(scenario_name.into(), sim, carrier, clock, TransportKind::Fake, RECV_TIMEOUT)
     }
 
     /// Like [`with_transit_delay`](Harness::with_transit_delay), plus an optional
