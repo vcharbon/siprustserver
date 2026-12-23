@@ -37,7 +37,8 @@ const BOB_SECOND: &str = "v=0\r\no=bob 1 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 
 const CHARLIE_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\n";
 /// C's offer in the 2xx to the offerless re-INVITE.
 const CHARLIE_OFFER: &str = "v=0\r\no=charlie 9 9 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30002 RTP/AVP 8\r\n";
-/// A's answer to [`CHARLIE_OFFER`], her session past [`ALICE_SECOND`].
+/// A's answer to [`CHARLIE_OFFER`] once she stated [`ALICE_SECOND`]; where she
+/// refused B's offer instead, that is her answer.
 const ALICE_REALIGNED: &str = "v=0\r\no=alice 1 3 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10004 RTP/AVP 8\r\n";
 
 /// Past every round trip of the transfer on the harness's 1 ms hops.
@@ -147,6 +148,12 @@ impl Held {
         self.sent_ms(self.b2bua.addr, self.alice.addr(), "INVITE ").len()
     }
 
+    /// B ACKs the 200 to his re-INVITE.
+    async fn bob_acks(&mut self) {
+        let cseq = self.asked.sent_invite().expect("his re-INVITE").cseq().seq();
+        self.bob_dialog.ack_for(cseq, None).await;
+    }
+
     /// When each datagram `from` sent `to` left whose start line begins
     /// `start`, no copy counted.
     fn sent_ms(&self, from: SocketAddr, to: SocketAddr, start: &str) -> Vec<u64> {
@@ -159,17 +166,17 @@ impl Held {
             .collect()
     }
 
-    /// The re-INVITE carrying C's offer reaches A, who answers it: the
+    /// The re-INVITE carrying C's offer reaches A, who gives `answer`: the
     /// transfer completes, B is BYEd where `bob_is_here`, and A's BYE ends the
     /// call on C.
-    async fn completes(mut self, bob_is_here: bool) {
+    async fn completes(mut self, answer: &str, bob_is_here: bool) {
         let mut realign = self.alice.receive("INVITE").await;
         assert_eq!(
             apart_from_origin(&String::from_utf8_lossy(realign.request().body())),
             apart_from_origin(CHARLIE_OFFER),
             "the re-INVITE to A carries C's offer",
         );
-        transferee_answers(&mut realign, &self.alice, &self.charlie, ALICE_REALIGNED).await;
+        transferee_answers(&mut realign, &self.alice, &self.charlie, answer).await;
         if bob_is_here {
             self.bob.receive("BYE").await.respond(200, "OK").await;
         }
@@ -204,9 +211,9 @@ async fn the_transferees_200_goes_to_the_referrer_then_the_realign_leaves() {
     t.c_offers().await;
     t.held.respond(200, "OK").with_sdp(ALICE_SECOND).await;
     t.asked.expect(200).await;
-    t.bob_dialog.ack(None).await;
+    t.bob_acks().await;
     t.alice.receive("ACK").await;
-    t.completes(true).await;
+    t.completes(ALICE_REALIGNED, true).await;
 }
 
 /// A refuses B's re-INVITE: her refusal is relayed to him and the re-INVITE
@@ -223,40 +230,44 @@ async fn the_transferees_refusal_goes_to_the_referrer_and_the_realign_leaves_wit
     let relayed = t.sent_ms(t.b2bua.addr, t.bob.addr(), "SIP/2.0 488 ");
     let realign = t.sent_ms(t.b2bua.addr, t.alice.addr(), "INVITE ").pop();
     assert_eq!(realign.as_ref(), relayed.last(), "one turn relays the 488 and sends the re-INVITE");
-    t.completes(true).await;
+    t.completes(ALICE_SECOND, true).await;
 }
 
-/// B hangs up while A holds the final to his re-INVITE: the stack ends that
-/// re-INVITE toward her, and her final to it, `status`, releases the re-INVITE
-/// carrying C's offer. She sent a 100, so the CANCEL leaves at once (RFC 3261
-/// §9.1).
-async fn the_referrer_hangs_up_first(name: &str, status: u16) {
-    let mut t = Held::until_c_answered(name, Asker::Referrer).await;
-    t.held.respond(100, "Trying").await;
-    t.c_offers().await;
+/// B hangs up while A holds the final to his re-INVITE: it draws the stack's
+/// 487, and the one relayed to her is the stack's to end.
+async fn the_referrer_hangs_up(t: &mut Held) {
     let mut bye = t.bob_dialog.bye().await;
     bye.expect(200).await;
     t.asked.expect(487).await;
-    t.alice.receive("CANCEL").await.respond(200, "OK").await;
-    if status == 200 {
-        t.held.respond(200, "OK").with_sdp(ALICE_SECOND).await;
-    } else {
-        t.held.respond(status, "Request Terminated").await;
-    }
-    t.alice.receive("ACK").await;
-    t.completes(false).await;
 }
 
-/// [`the_referrer_hangs_up_first`], her final the CANCEL's 487.
+/// [`the_referrer_hangs_up`] once she sent a 100: she takes the CANCEL (RFC
+/// 3261 §9.1), and her 487 releases the re-INVITE carrying C's offer.
 #[tokio::test(start_paused = true)]
 async fn her_487_to_the_cancelled_reinvite_releases_the_realign() {
-    the_referrer_hangs_up_first("refer-realign-awaits-her-487", 487).await;
+    let name = "refer-realign-awaits-her-487";
+    let mut t = Held::until_c_answered(name, Asker::Referrer).await;
+    t.held.respond(100, "Trying").await;
+    t.c_offers().await;
+    the_referrer_hangs_up(&mut t).await;
+    t.alice.receive("CANCEL").await.respond(200, "OK").await;
+    t.held.respond(487, "Request Terminated").await;
+    t.alice.receive("ACK").await;
+    t.completes(ALICE_SECOND, false).await;
 }
 
-/// [`the_referrer_hangs_up_first`], her 200 crossing the CANCEL.
+/// [`the_referrer_hangs_up`] with no response of hers yet, so no CANCEL may
+/// leave: her 200 is ACKed by the stack (RFC 3261 §13.2.2.4) and releases the
+/// re-INVITE carrying C's offer.
 #[tokio::test(start_paused = true)]
-async fn her_200_crossing_the_cancel_releases_the_realign() {
-    the_referrer_hangs_up_first("refer-realign-awaits-her-crossing-200", 200).await;
+async fn her_200_after_he_hung_up_releases_the_realign() {
+    let name = "refer-realign-awaits-her-late-200";
+    let mut t = Held::until_c_answered(name, Asker::Referrer).await;
+    t.c_offers().await;
+    the_referrer_hangs_up(&mut t).await;
+    t.held.respond(200, "OK").with_sdp(ALICE_SECOND).await;
+    t.alice.receive("ACK").await;
+    t.completes(ALICE_REALIGNED, false).await;
 }
 
 /// B gives A's own re-INVITE its final after C answered: it is relayed to her,
@@ -273,7 +284,7 @@ async fn the_referrer_answers_late(name: &str, status: u16) {
         t.asked.expect(status).await;
     }
     t.bob.receive("ACK").await;
-    t.completes(true).await;
+    t.completes(ALICE_REALIGNED, true).await;
 }
 
 /// [`the_referrer_answers_late`] with a 200.

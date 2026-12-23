@@ -39,8 +39,8 @@ const ALICE_SECOND: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN 
 const BOB_SECOND: &str = "v=0\r\no=bob 1 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20002 RTP/AVP 8\r\n";
 /// C's answer to the replacement INVITE, which carries A's offer.
 const CAROL_ANSWER: &str = "v=0\r\no=carol 7 7 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\n";
-/// A's answer to the re-INVITE carrying [`CAROL_ANSWER`], her session past
-/// [`ALICE_SECOND`].
+/// A's answer to the re-INVITE carrying [`CAROL_ANSWER`] once she stated
+/// [`ALICE_SECOND`]; where she refused B's offer instead, that is her answer.
 const ALICE_REALIGNED: &str = "v=0\r\no=alice 1 3 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10004 RTP/AVP 8\r\n";
 
 /// The maximum duration of the A-B call.
@@ -152,6 +152,12 @@ impl Held {
         violations.iter().filter_map(|v| v.lines().next()).map(str::to_string).collect()
     }
 
+    /// B ACKs the 200 to his re-INVITE.
+    async fn bob_acks(&mut self) {
+        let cseq = self.asked.sent_invite().expect("his re-INVITE").cseq().seq();
+        self.bob_dialog.ack_for(cseq, None).await;
+    }
+
     /// When each datagram the stack sent `to` left whose start line begins
     /// `start`, no copy counted.
     fn sent_ms(&self, to: SocketAddr, start: &str) -> Vec<u64> {
@@ -164,9 +170,9 @@ impl Held {
             .collect()
     }
 
-    /// The re-INVITE carrying C's answer reaches A, who answers it: B is
+    /// The re-INVITE carrying C's answer reaches A, who gives `answer`: B is
     /// BYEd, the reroute completes, and A's BYE ends the call on C.
-    async fn completes(mut self) {
+    async fn completes(mut self, answer: &str) {
         let mut realign = self.alice.receive("INVITE").await;
         assert_eq!(
             apart_from_origin(&String::from_utf8_lossy(realign.request().body())),
@@ -174,7 +180,7 @@ impl Held {
             "the re-INVITE to A carries C's answer",
         );
         assert!(self.sent_ms(self.bob.addr(), "BYE ").is_empty(), "B keeps the call until then");
-        realign.respond(200, "OK").with_sdp(ALICE_REALIGNED).await;
+        realign.respond(200, "OK").with_sdp(answer).await;
         self.alice.receive("ACK").await;
         self.bob.receive("BYE").await.respond(200, "OK").await;
         let mut bye = self.alice_dialog.bye().await;
@@ -206,9 +212,9 @@ async fn the_callers_200_goes_to_the_displaced_callee_then_the_realign_leaves() 
     let mut t = Held::until_c_answered("reroute-realign-awaits-her-200", Asker::Callee).await;
     t.held.respond(200, "OK").with_sdp(ALICE_SECOND).await;
     t.asked.expect(200).await;
-    t.bob_dialog.ack(None).await;
+    t.bob_acks().await;
     t.alice.receive("ACK").await;
-    t.completes().await;
+    t.completes(ALICE_REALIGNED).await;
 }
 
 /// A refuses B's re-INVITE: her refusal is relayed to him, ends no call, and
@@ -223,7 +229,7 @@ async fn the_callers_refusal_goes_to_the_displaced_callee_and_the_realign_leaves
     let relayed = t.sent_ms(t.bob.addr(), "SIP/2.0 488 ");
     let realign = t.sent_ms(t.alice.addr(), "INVITE ").pop();
     assert_eq!(realign.as_ref(), relayed.last(), "one turn relays the 488 and sends the re-INVITE");
-    t.completes().await;
+    t.completes(ALICE_SECOND).await;
 }
 
 /// B gives A's own re-INVITE its final after C answered: it is relayed to her,
@@ -239,7 +245,7 @@ async fn the_displaced_callee_answers_late(name: &str, status: u16) {
         t.asked.expect(status).await;
     }
     t.bob.receive("ACK").await;
-    t.completes().await;
+    t.completes(ALICE_REALIGNED).await;
 }
 
 /// [`the_displaced_callee_answers_late`] with a 200.

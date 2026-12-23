@@ -207,7 +207,7 @@ impl Waiting {
 #[tokio::test(start_paused = true)]
 async fn the_ack_releases_the_retry_and_the_wait_saves_two_turns() {
     let late = Duration::from_millis(2_550);
-    let mut t = Waiting::refused("reinvite-retry-released-by-the-ack", 1, late).await;
+    let t = Waiting::refused("reinvite-retry-released-by-the-ack", 1, late).await;
     let before_due = t.saved();
     t.fh.advance(Duration::from_millis(1_100)).await;
     let waiting = t.saved();
@@ -236,7 +236,7 @@ async fn the_ack_releases_the_retry_and_the_wait_saves_two_turns() {
 #[tokio::test(start_paused = true)]
 async fn timer_h_releases_the_retry_and_the_wait_saves_two_turns() {
     let late = Duration::from_secs(40);
-    let mut t = Waiting::refused("reinvite-retry-released-by-timer-h", 1, late).await;
+    let t = Waiting::refused("reinvite-retry-released-by-timer-h", 1, late).await;
     t.fh.advance(Duration::from_millis(1_100)).await;
     let waiting = t.saved();
     t.fh.advance(Duration::from_secs(30)).await;
