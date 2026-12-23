@@ -154,9 +154,9 @@ struct Reached {
 }
 
 /// The lane's scene on `net`. With an echo party (`echoes`) the B2BUA's
-/// per-interval message cap is its lifetime cap, far above what
-/// [`ECHO_CAP`](scenario_harness::echo::ECHO_CAP) lets the party's repeats
-/// add; without one it is the default.
+/// per-interval message cap is its lifetime cap, and
+/// [`ECHO_CAP`](scenario_harness::echo::ECHO_CAP), the bound on the echoes of
+/// one message, judges a loop; without one it is the default.
 async fn scene_on(net: Harness, echoes: bool) -> (B2buaScene, Agent) {
     super::call_shape_cells::refer_scene_tuned(net, move |config| {
         if echoes {
