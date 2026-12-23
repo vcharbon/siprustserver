@@ -159,6 +159,7 @@ mod reinvite_answer_failover;
 mod reinvite_copies_unread_at_the_freeze;
 mod reinvite_naming_no_replica_during_a_departure;
 mod reinvite_refused_by_proxy;
+mod reinvite_retry_awaits_refusal_ack;
 mod reinvite_round_gives_up_after_takeover;
 mod reinvite_round_not_yet_replicated;
 mod reinvite_server_side_at_the_takeover;
