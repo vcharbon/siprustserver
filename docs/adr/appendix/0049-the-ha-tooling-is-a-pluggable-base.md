@@ -413,7 +413,8 @@ made. A run profile joins the two.
    ended outside every window but within the profile's `cdr_in_flight_s`
    before a window opened belongs to that window: its CDR was still in the
    sink when the fault hit; the value is stated from the system under test's
-   publish and confirm timeouts, never fitted. Any other mismatch outside
+   publish and confirm timeouts, never fitted. A `duplicate` outside every
+   window belongs to the last window its call's lifetime overlapped. Any other mismatch outside
    every window, of a call whose lifetime overlapped windows, takes no
    budget: it is listed in `in_dialog` with those windows as candidates (the
    window may have changed the CDR, the call ended after it). A `differs` whose caller
@@ -425,7 +426,10 @@ made. A run profile joins the two.
    with `over_outage` beyond the window's outage as for `setup_failed`; a
    `differs` allowance may add `excess_ms`, every duration past the join's
    tolerance by at most that much (a bound the budget derives, such as the
-   retransmission timers of a lossy plane). What leaves the CDR measurement in
+   retransmission timers of a lossy plane). Every window allows 9 `duplicate`
+   CDRs with no budget entry: a few per fault are a measure of quality, shown
+   in the report, and neither make their call less than whole nor count in the
+   `owner_check`. What leaves the CDR measurement in
    doubt is a `class_failed` integrity finding, never impacts: an export cut
    with CDRs still owed (its missing CDRs are not charged), payloads the
    consumer could not read, observations off the schema, and no observation

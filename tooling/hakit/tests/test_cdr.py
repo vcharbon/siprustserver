@@ -585,3 +585,43 @@ def test_a_new_call_refused_before_any_provisional_owes_no_cdr_within_its_span_a
     assert got == [(2, 1.0, True, ["bare", "tried"])]
     assert missing_rows(tmp_path / "bare", [unaccepted], {"unaccepted_s": 10}) == [(1, 1.0, False, ["bare"])]
     assert missing_rows(tmp_path / "late", [late], {"unaccepted_s": 10}) == [(1, 0.0, True, ["late"])]
+
+
+@pytest.mark.parametrize(("doubled", "ended", "finding"), [(9, 30_000, False), (10, 30_000, True), (9, 90_000, False)])
+def test_fewer_than_10_duplicate_cdrs_of_a_fault_are_reported_and_no_finding(
+    tmp_path: Path, doubled: int, ended: float, finding: bool
+) -> None:
+    """Calls up at the fault, each with a CDR of two incarnations, ended inside
+    its window or after it, under a budget with no word on CDRs."""
+    fault = T0 + 20_000
+    up = [record(f"up{i}", T0 + i, ended=ended) for i in range(doubled)]
+    cdrs = [cdr(f"up{i}", T0 + i, 100, ended, incarnation=f"w0|up{i}#{n}") for i in range(doubled) for n in (1, 2)]
+    budget: Json = {"schema": "budget.v1", "name": "silent", "description": "d", "established": {"min_calls": 1}}
+    d = run_dir(
+        tmp_path,
+        up,
+        calls=doubled,
+        events=kill(1, fault, budget="silent"),
+        budgets=[budget],
+        profile={"cdr_join": True, "generator_stall_ms": 3_600_000},
+        cdrs=cdrs,
+    )
+    v = compute(d, SCHEMAS)
+    assert SCHEMAS.errors("verdict.v1", v) == []
+    (w,) = jv.objs(v, "windows")
+    rows = {r["class"]: (r["count"], r["allowed"], r["finding"]) for r in jv.objs(w, "impacts") if r["class"] != "recovery"}
+    assert rows == {"cdr_mismatch": (doubled, 9.0, finding), "established": (0, 0, False)}
+    assert (v["in_dialog"], v["unattributed"], v["status"]) == ([], [], "fail" if finding else "pass")
+
+
+def test_a_duplicate_cdr_of_a_call_no_fault_met_is_a_finding(tmp_path: Path) -> None:
+    d = run_dir(
+        tmp_path,
+        [ANSWERED],
+        calls=1,
+        events=kill(1, T0 + 300_000),
+        profile={"cdr_join": True, "generator_stall_ms": 3_600_000},
+        cdrs=[cdr("a", T0, 100, 30_000, incarnation=f"w0|a#{n}") for n in (1, 2)],
+    )
+    v = compute(d, SCHEMAS)
+    assert [(u["reason"], u["count"], u["finding"]) for u in jv.objs(v, "unattributed")] == [("duplicate", 1, True)]

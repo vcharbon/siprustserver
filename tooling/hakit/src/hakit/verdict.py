@@ -30,7 +30,7 @@ from pathlib import Path
 from . import jsonval as jv
 from . import loadgen
 from .cdr_check import CdrSide, cdr_impacts_of
-from .cdrjoin import DIFFERS
+from .cdrjoin import DIFFERS, DUPLICATE
 from .classes import read_counts
 from .jsonl import read_jsonl, stream_counts
 from .classify import FINAL_LATE, SETUP_FAILED, SILENT_AFTER_PROVISIONAL, Classified, Impact, SetupLatency, classify
@@ -365,9 +365,11 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
     read_series = kept_report_metrics(run_dir)
     tier_reads = kept_tiers(run_dir)
     findings = len(judged.in_dialog) + len(judged.unattributed) + len(limiters)
+    # A second CDR says nothing of what the call's parties met.
+    cdr_touched = [i for i in cdr_impacts if i.reason != DUPLICATE]
     hurt = hurts(
         impacts,
-        cdr_impacts + class_impacts,
+        cdr_touched + class_impacts,
         excused_in_window(windows, budgets, profile.cdr_in_flight_s * 1000, primary_struck(owners_of)),
     )
     for w in windows:
@@ -382,7 +384,7 @@ def _compute(run_dir: Path, schemas: SchemaSet) -> Json:
         row = None if tier is None else tier_row(tier)
         if row is not None:
             rows.append(row)
-        owned = owner_check(w, windows, [*impacts, *cdr_impacts], owners_of.get(w.event))
+        owned = owner_check(w, windows, [*impacts, *cdr_touched], owners_of.get(w.event))
         if owned is not None:
             rows += owned[1]
         healed = w.last("healed")

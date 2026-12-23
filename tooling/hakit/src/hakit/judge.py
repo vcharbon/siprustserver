@@ -8,7 +8,8 @@ its window's allowance for the class and kind, beside every impact its kind's
 per-impact allowances excuse (`excused`, each anchored on the window's strike,
 its last inject); a missing CDR whose call ended
 just before a window opened, within the sink's in-flight span, belongs to that
-window. A counted impact outside every window of a call whose lifetime
+window, and a duplicate CDR outside every window to the last one its call met.
+Any other counted impact outside every window of a call whose lifetime
 overlapped windows takes no budget: it carries those windows, like an
 in-dialog impact. One outside every window is `unattributed`.
 An in-dialog impact is charged like a failed setup to the latest window whose
@@ -30,7 +31,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from . import jsonval as jv
-from .cdrjoin import CDR_MISMATCH, MISSING, NO_UNACCEPTED_CDR
+from .cdrjoin import CDR_MISMATCH, DUPLICATE, MISSING, NO_UNACCEPTED_CDR
 from .classify import (
     CALL_CUT,
     CALL_STRANDED,
@@ -51,6 +52,9 @@ from .windows import Window, candidate_windows
 
 MAX_CALL_IDS = 50
 ALL_CALL_IDS = "all_call_ids"
+# The `duplicate` CDRs a window may hold under any budget: fewer than 10 per
+# fault are a measure of quality, reported and no finding.
+ACCEPTED_DUPLICATES = 9
 # The in-dialog classes from the worst; any other class ranks after them,
 # `protocol_anomaly` last.
 WORST_FIRST = (CALL_CUT, CALL_STRANDED, UNEXPECTED_ENDING, DIALOG_REQUEST_FAILED, CDR_MISMATCH)
@@ -259,13 +263,15 @@ def _counted_allowance(
     primary_struck: PrimaryStruck,
 ) -> float:
     """A counted class's allowance in a window; for a `cdr_mismatch` kind, its
-    allowance plus every impact its per-impact allowances excuse."""
+    allowance plus every impact its per-impact allowances excuse, and for
+    `duplicate` never under `ACCEPTED_DUPLICATES`."""
     if cls != CDR_MISMATCH:
         return budget.classes.get(cls, 0.0)
+    floor = float(ACCEPTED_DUPLICATES) if kind == DUPLICATE else 0.0
     a = budget.cdr_mismatch.get(kind)
     if a is None:
-        return 0.0
-    return a.allowed(run_cps, outage) + sum(1 for i in items if excused(a, i, w, in_flight_ms, primary_struck))
+        return floor
+    return max(floor, a.allowed(run_cps, outage) + sum(1 for i in items if excused(a, i, w, in_flight_ms, primary_struck)))
 
 
 def _holding(windows: list[Window], at_ms: float) -> Window | None:
@@ -294,10 +300,16 @@ def _first_pending(windows: list[Window], imp: Impact) -> Window | None:
 def _counted_window(windows: list[Window], imp: Impact, in_flight_ms: float) -> Window | None:
     """The window a counted impact belongs to: the one holding its instant; for
     a missing CDR outside every window, the first opening within `in_flight_ms`
-    after the call's end, since its CDR was still in the sink then."""
+    after the call's end, since its CDR was still in the sink then; for a
+    duplicate one, the last window the call's lifetime overlapped."""
     w = _holding(windows, imp.at_ms)
-    if w is not None or imp.cls != CDR_MISMATCH or imp.reason != MISSING:
+    if w is not None or imp.cls != CDR_MISMATCH:
         return w
+    if imp.reason == DUPLICATE:
+        met = [w for w in windows if w.opened_at_ms <= imp.at_ms and imp.started_at_ms <= w.closed_at_ms]
+        return max(met, key=lambda w: w.opened_at_ms, default=None)
+    if imp.reason != MISSING:
+        return None
     return next((w for w in windows if imp.at_ms < w.opened_at_ms <= imp.at_ms + in_flight_ms), None)
 
 
