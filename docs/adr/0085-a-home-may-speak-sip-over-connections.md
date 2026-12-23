@@ -39,7 +39,9 @@ A lost connection is counted and told to nobody: a call lives on, and whoever wa
 answer ends on its own timer. The next send opens a connection. One fact is told: **a request no
 connection opened for**. Its transaction ends at once (`TxnTimeoutKind::Unreachable`) instead of
 at Timer B or F. The failure consult reads `timeout_kind: "unreachable"`, and the caller gets
-503 where the failure stands. A request already written keeps its timer: its peer may have it.
+503 where the failure stands. A request past what may wait on its connection
+(`StreamLimits::max_unwritten`) was never sent and ends the same way. One already written keeps
+its timer, since its peer may have it; so does one queued on a connection that broke.
 
 ### 4. Answers
 
@@ -51,22 +53,29 @@ connection.
 
 Each connection has a queue of its own, and connections are taken in turn, one message each. The
 transaction layer takes a message only while the events that connections raised hold less than
-their share of the event queue (`TransactionConfig::stream_events`, half by default). A
-connection past its places is not read, so its peer is slowed by the transport and no message is
-dropped. New calls on connections draw 503 from three quarters of that share. A connection left
-unread for 8 s is closed. Datagrams are taken as if there were no connections.
+their share of the event queue (`TransactionConfig::stream_events`; the B2BUA gives them half the
+depth at which it refuses every new call). A connection past its places is not read, so its peer
+is slowed by the transport and no message is dropped. New calls on connections draw 503 from
+three quarters of that share, and those of one connection once it has been behind for the age at
+which the event queue refuses. What a connection holds back counts against that connection
+alone: the node's own gate reads only what waits in its queues. A connection left unread for 8 s
+is closed. Datagrams are taken as if there were no connections.
 
 ### 6. Nothing is sent twice, so nothing is dropped in silence
 
 Over a connection the layer runs no Timer A, E or G. A request the stack has no room for, or
 discards, draws a final instead of counting on a copy: 503 for want of room, 500 discarded, 481
 for a CANCEL and for a request left pending when its call is released. A BYE, a CANCEL or a
-PRACK waits past the bound of its call's queue. Two departures:
+PRACK waits past the bound of its call's queue. Departures:
 
 - **Timers D, I and J keep their UDP length** (§17 has them zero): the transactions they hold
   also keep an ACK the consumer has yet to release, and a second final, off the wire.
 - **A muted Call-ID stays silent** (ADR-0063), as over UDP: an answer would be the traffic the
   mute stops.
+- **A copy on another home than its transaction's stays silent** (ADR-0079 §3): the transaction
+  answers where its first copy came from.
+- **A request no response can be written for stays silent**: one whose lines cannot be echoed, or
+  whose parse panicked.
 
 ### 7. Framing is strict and bounded
 
@@ -84,7 +93,11 @@ twice.
 
 ## Limits
 
-- TLS is stated as a transport and served by no endpoint: a home over it is refused at the boot.
+- TLS is stated as a transport and served by no endpoint: a node stating it is refused.
+- A relayed in-dialog request, and a rewritten message, stay within a datagram on every transport
+  (513 past it): a peer closes its connection on a longer one than it takes.
+- Nothing bounds how many connections one peer opens, and an idle one is kept.
+- The connection counters (`StreamCounters`) are on no metrics page.
 - Homes over connections serve a standalone node: the front proxy speaks UDP, and ADR-0080's
   Limits on several homes hold.
 - A peer that opens several connections from one address is answered on the one its request came

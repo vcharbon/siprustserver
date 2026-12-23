@@ -61,13 +61,19 @@ impl Shared {
     fn give_up(&self, connection: &Connection) {
         bump(&self.tally.dial_failures);
         connection.outbox.finish();
-        if let Some(tap) = self.unreached.get() {
+        if self.unreached.get().is_some() {
             for message in connection.outbox.take_waiting() {
-                bump(&self.tally.unreached);
-                tap(message, connection.peer);
+                self.tell_unreached(message, connection.peer);
             }
         }
         self.forget(connection);
+    }
+
+    fn tell_unreached(&self, message: Bytes, peer: SocketAddr) {
+        if let Some(tap) = self.unreached.get() {
+            bump(&self.tally.unreached);
+            tap(message, peer);
+        }
     }
 
     async fn dial(&self, connection: &Connection) {
@@ -194,6 +200,9 @@ impl UdpEndpoint for StreamEndpoint {
             Err(Refused::Ending) => self.put(&message, dst),
             put => put,
         };
+        if put == Err(Refused::Full) {
+            self.shared.tell_unreached(message, dst);
+        }
         put.map_err(refusal)
     }
 

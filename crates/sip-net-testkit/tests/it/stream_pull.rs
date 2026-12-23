@@ -166,10 +166,11 @@ async fn the_endpoints_places_go_to_the_connections_in_the_order_they_asked() {
     assert_eq!(pulled.taken(5).await, ["a0", "a1", "a2", "b0", "c0"]);
 }
 
-/// What waits unread is out of the queue's sight: its delay is the time since
-/// the connection fell behind, until all it sent is read.
+/// What waits unread is out of the queue's sight: each message of a connection
+/// that is behind tells since when, until all it sent is read. The queue's own
+/// delay stays that of the message taken next.
 #[tokio::test(start_paused = true)]
-async fn the_queue_tells_the_delay_of_what_it_does_not_read() {
+async fn a_message_tells_how_long_its_connection_has_been_behind() {
     let pulled = Pulled::of(64).await;
     let mut peer = pulled.peer(1).await;
     let names: Vec<String> = (0..30).map(|n| format!("m{n}")).collect();
@@ -178,14 +179,17 @@ async fn the_queue_tells_the_delay_of_what_it_does_not_read() {
     advance_settled(10 * MS).await;
     let mut taken = 0;
     while pulled.counts().unread == 1 {
-        assert_eq!(pulled.listener.queue_wait(), 10 * MS * taken);
-        pulled.taken(1).await;
+        let next = pulled.listener.queue_wait();
+        assert!(next <= 40 * MS, "only what is queued: {next:?}");
+        let message = pulled.listener.recv().await.expect("a message");
+        assert_eq!(message.behind, 10 * MS * taken);
         taken += 1;
         advance_settled(10 * MS).await;
     }
     assert_eq!(taken as usize, names.len() - LIMITS.max_queued, "unread until the last is in");
-    assert!(pulled.listener.queue_wait() < 40 * MS, "caught up: the oldest queued one's wait");
-    pulled.taken(3).await;
+    let caught_up = pulled.listener.recv().await.expect("a message");
+    assert_eq!(caught_up.behind, Duration::ZERO);
+    pulled.taken(2).await;
     assert_eq!(pulled.listener.queue_wait(), Duration::ZERO);
 }
 

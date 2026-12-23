@@ -14,6 +14,7 @@ use sip_message::SipRequest;
 use crate::invite_class::InviteClass;
 
 use super::home::{HomeId, Homes};
+use super::new_call_gate::Carried;
 use super::owner::Owner;
 use super::refusals::{Admission, RefusedCopy};
 
@@ -85,8 +86,10 @@ impl Owner {
         let gate = match backlog {
             Some(_) => None,
             None => {
-                let crowded = self.on_stream && self.stream_gate.is_crowded();
-                self.new_call_gate.as_ref().and_then(|g| g.refuses(req, &self.event_ages, crowded))
+                let on = self
+                    .on_stream
+                    .map(|behind| Carried { behind, crowded: self.stream_gate.is_crowded() });
+                self.new_call_gate.as_ref().and_then(|g| g.refuses(req, &self.event_ages, on))
             }
         };
         match refusals.admit(req, backlog.is_some() || gate.is_some()) {

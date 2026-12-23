@@ -57,13 +57,26 @@ pub struct UdpPacket {
     pub place: Option<u64>,
     /// The connection a stream endpoint received it on; `None` over UDP.
     pub connection: Option<ConnectionId>,
+    /// How long that connection had been behind when this message was taken:
+    /// what its peer sent meanwhile waited out of the endpoint's sight, that
+    /// long at most. Zero over UDP and on a connection read as fast as it is
+    /// written.
+    pub behind: Duration,
 }
 
 impl UdpPacket {
     /// The datagram `raw` from `src` stamped `arrival_ms`, with no parse,
     /// no place and no connection.
     pub fn unparsed(raw: impl Into<Bytes>, src: SocketAddr, arrival_ms: u64) -> Self {
-        Self { raw: raw.into(), src, arrival_ms, parsed: None, place: None, connection: None }
+        Self {
+            raw: raw.into(),
+            src,
+            arrival_ms,
+            parsed: None,
+            place: None,
+            connection: None,
+            behind: Duration::ZERO,
+        }
     }
 }
 

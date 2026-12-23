@@ -103,7 +103,8 @@ states no home and no transport uses UDP. If the worker has no UDP on that addre
 engine dials from the home of the caller. For a transfer, the leg that sent the REFER takes the
 place of the caller. The size of a message never changes its transport.
 
-When no connection opens to a callee, the leg fails in 1.5 s or less. `call_failure` gets
+When no connection opens to a callee, the leg fails after the time to connect (1.5 s
+by default), or at once if the callee refuses the connection. `call_failure` gets
 `timeout_kind: "unreachable"`. If you let the failure stand, the caller gets 503. When a
 connection closes, the calls on it continue: the next message opens a new connection.
 

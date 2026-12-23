@@ -4,10 +4,10 @@
 //! A message needs a place before it enters, in its connection's lane and in
 //! the endpoint. A connection without one is not read, so its transport slows
 //! its peer, and no other connection waits for it. What such a peer sent waits
-//! out of sight, so the queue tells its delay by how long the connection has been
-//! [`Behind`].
+//! out of sight, so each of its messages tells how long the connection has been
+//! [`Behind`]; the queue's own delay is that of what waits here.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -71,18 +71,15 @@ struct Held {
     /// The connections of `lanes`, the next one taken first.
     turns: VecDeque<ConnectionId>,
     /// Since when each connection that is behind has been.
-    behind: BTreeSet<(Instant, ConnectionId)>,
+    behind: HashMap<ConnectionId, Instant>,
     depth: usize,
     closed: bool,
 }
 
 impl Held {
-    /// How long the next message taken has waited, or the connection longest
-    /// behind has been, whichever is longer.
+    /// How long the next message taken has waited.
     fn wait(&self) -> Duration {
-        let next = self.next().map(|next| next.entered);
-        let behind = self.behind.first().map(|(since, _)| *since);
-        next.into_iter().chain(behind).min().map_or(Duration::ZERO, |since| since.elapsed())
+        self.next().map_or(Duration::ZERO, |next| next.entered.elapsed())
     }
 
     fn next(&self) -> Option<&Waiting> {
@@ -108,7 +105,8 @@ impl Held {
             self.turns.push_back(connection);
         }
         self.depth = self.depth.saturating_sub(1);
-        Some(waiting.packet)
+        let behind = self.behind.get(&connection).map_or(Duration::ZERO, Instant::elapsed);
+        Some(UdpPacket { behind, ..waiting.packet })
     }
 }
 
@@ -117,12 +115,12 @@ impl Held {
 /// read.
 pub(super) struct Behind<'a> {
     inbound: &'a Inbound,
-    at: (Instant, ConnectionId),
+    connection: ConnectionId,
 }
 
 impl Drop for Behind<'_> {
     fn drop(&mut self) {
-        self.inbound.lock().behind.remove(&self.at);
+        self.inbound.lock().behind.remove(&self.connection);
     }
 }
 
@@ -179,9 +177,8 @@ impl Inbound {
 
     /// `connection` is behind from now on.
     pub fn behind(&self, connection: ConnectionId) -> Behind<'_> {
-        let at = (Instant::now(), connection);
-        self.lock().behind.insert(at);
-        Behind { inbound: self, at }
+        self.lock().behind.insert(connection, Instant::now());
+        Behind { inbound: self, connection }
     }
 
     /// Queues `packet` of `connection`; `false` once closed. The tap hears of
@@ -239,8 +236,7 @@ impl Inbound {
         lanes.flatten().map(|waiting| waiting.packet.clone()).collect()
     }
 
-    /// How many messages wait here, and how long: the next one taken, or a
-    /// connection behind when that is longer.
+    /// How many messages wait here, and how long the next one taken has.
     pub fn load(&self) -> QueueLoad {
         let held = self.lock();
         QueueLoad { depth: held.depth, wait: held.wait() }

@@ -39,14 +39,9 @@ impl Unwrapping {
     fn take(&self, packet: UdpPacket) -> Option<UdpPacket> {
         match open(Some(&self.key), &self.this, &packet.raw) {
             Opened::Plain => Some(packet),
-            Opened::Relayed { datagram, source } => Some(UdpPacket {
-                raw: datagram,
-                src: source,
-                arrival_ms: packet.arrival_ms,
-                parsed: None,
-                place: packet.place,
-                connection: packet.connection,
-            }),
+            Opened::Relayed { datagram, source } => {
+                Some(UdpPacket { raw: datagram, src: source, parsed: None, ..packet })
+            }
             Opened::Refused(refusal) => {
                 self.metrics.bump_relay_refused();
                 tracing::debug!(node = observe::node(), from = %packet.src, ?refusal, "relay envelope refused");

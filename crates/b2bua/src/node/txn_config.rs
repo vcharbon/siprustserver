@@ -90,7 +90,8 @@ pub(super) fn txn_config(
         keepalive_lane: Some(KEEPALIVE_LANE),
         keepalive_key: config.cluster_key.clone(),
         unattributed_lane: Some(UNATTRIBUTED_LANE),
-        stream_events: None,
+        // ADR-0085 §5
+        stream_events: Some(config.event_queue_gate.refuse_depth / 2),
         // What the layer builds itself leaves for the front proxy, as every
         // other request of a worker behind one does. Its address is an IP
         // literal (the runner's `B2BUA_OUTBOUND_PROXY`).
@@ -146,5 +147,22 @@ fn hostport(host: &str, port: u16) -> String {
         format!("[{host}]:{port}")
     } else {
         format!("{host}:{port}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Connections are slowed, and their own new calls refused, before their
+    /// events reach the depth that refuses every caller (ADR-0085 §5).
+    #[test]
+    fn the_events_of_connections_never_reach_the_depth_that_refuses_every_caller() {
+        let config = B2buaConfig::default();
+        let (path, probes) = (Default::default(), Default::default());
+        let ids = Arc::new(IdGen::seeded(1));
+        let (layer, _) = txn_config(&config, &ids, &Refusals::new(16, &ids), None, &path, &probes);
+        let share = layer.stream_events.expect("a share is stated");
+        assert!((1..config.event_queue_gate.refuse_depth).contains(&share), "{share}");
     }
 }

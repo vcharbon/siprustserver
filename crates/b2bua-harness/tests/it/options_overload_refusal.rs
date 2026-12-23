@@ -14,7 +14,7 @@ use b2bua::TurnProbes;
 use b2bua_harness::{
     send_backlog, signed_probe, B2buaScene, B2buaSut, BurstAnswers, Pace, RouterPace,
 };
-use scenario_harness::Agent;
+use scenario_harness::{Agent, Harness, SIMULATED_TRANSIT_DELAY_MS};
 use sip_message::worker_report::{self, Readiness};
 use tokio::time::Instant;
 
@@ -31,10 +31,10 @@ const ACCEPT_HOLD: Duration = Duration::from_millis(3000);
 
 /// A scene whose worker's router loop is paced by the returned handle, with
 /// carol, the backlog sender.
-async fn paced_scene(name: &str) -> (B2buaScene, std::sync::Arc<RouterPace>, Agent, BurstAnswers) {
+async fn paced_scene(h: Harness) -> (B2buaScene, std::sync::Arc<RouterPace>, Agent, BurstAnswers) {
     let pace = RouterPace::new();
     let probe = TurnProbes::new(pace.clone());
-    let s = B2buaScene::with_b2bua(name, move |bob_port| {
+    let s = B2buaScene::on_harness(h, move |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).turn_probe(probe)
     })
     .await;
@@ -73,7 +73,8 @@ async fn advance_to(s: &B2buaScene, at: Instant) {
 /// events wait above the accept bound and below the refusal one, restarts it.
 #[tokio::test(start_paused = true)]
 async fn events_waiting_past_the_delay_threshold_refuse_new_calls_until_the_hold_passes() {
-    let (s, pace, carol, answers) = paced_scene("options-overload-refusal-delay").await;
+    let (s, pace, carol, answers) =
+        paced_scene(Harness::new("options-overload-refusal-delay")).await;
     let mut dialog = s.establish().await;
     assert_eq!(readiness(&s).await, Some(Readiness::accept()), "an idle worker accepts");
 
@@ -121,7 +122,12 @@ async fn events_waiting_past_the_delay_threshold_refuse_new_calls_until_the_hold
 /// once the queue has stayed drained for the hold.
 #[tokio::test(start_paused = true)]
 async fn a_queue_past_the_depth_threshold_refuses_new_calls_until_the_hold_passes() {
-    let (s, pace, carol, answers) = paced_scene("options-overload-refusal-depth").await;
+    let h = Harness::over_datagrams(
+        "options-overload-refusal-depth",
+        SIMULATED_TRANSIT_DELAY_MS,
+        "connections are slowed before their events reach the depth",
+    );
+    let (s, pace, carol, answers) = paced_scene(h).await;
     let mut dialog = s.establish().await;
 
     // Past the threshold by what the router takes while the OPTIONS travels.

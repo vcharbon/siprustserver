@@ -11,8 +11,8 @@ use super::owner::Owner;
 /// A message a home took and could not send.
 pub(super) struct Unreached(Bytes);
 
-/// What every home of `homes` takes and cannot send, from now on. The
-/// endpoints bound what waits on a connection that opens, and so this.
+/// What every home of `homes` takes and cannot send, from now on: one entry at
+/// most for each message the owner sent, taken ahead of its next command.
 pub(super) fn watch(homes: &Homes) -> mpsc::UnboundedReceiver<Unreached> {
     let (told, unreached) = mpsc::unbounded_channel();
     for served in homes.iter() {

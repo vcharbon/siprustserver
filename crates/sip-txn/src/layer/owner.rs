@@ -71,8 +71,9 @@ pub(super) struct Owner {
     pub(super) stream_gate: StreamGate,
     /// Which homes receive on connections.
     pub(super) reliable: Reliable,
-    /// Whether the packet this turn handles came on a connection.
-    pub(super) on_stream: bool,
+    /// How long the connection the packet of this turn came on had been behind;
+    /// `None` for a datagram, and out of such a turn.
+    pub(super) on_stream: Option<std::time::Duration>,
     /// The entry stamps of the events in `events_tx`'s queue.
     pub(super) event_ages: Arc<EventAges>,
     /// The keepalive lane ([`TransactionConfig::keepalive_lane`](crate::TransactionConfig)),
@@ -212,7 +213,7 @@ impl Owner {
             events_tx,
             stream_gate: StreamGate::new(config.stream_event_capacity()),
             reliable,
-            on_stream: false,
+            on_stream: None,
             event_ages,
             keepalive_tx,
             unattributed_tx,

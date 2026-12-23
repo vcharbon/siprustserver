@@ -68,16 +68,17 @@ pub enum DispatchClass {
     Ack,
     /// Any other request that is not a CANCEL.
     OtherRequest,
-    /// A CANCEL that matched no transaction here: the layer hands it up
-    /// unanswered.
+    /// A CANCEL that matched no transaction here, received over UDP: the layer
+    /// hands it up unanswered.
     StrayCancel,
     /// A provisional, or a final no client transaction matched (a 2xx its
     /// UAS repeats until ACKed, RFC 3261 §13.3.1.4, or a stray).
     Response,
     /// A BYE, a PRACK or a CANCEL received on a connection for a call that has
     /// a queue: a refused one leaves open the dialog, the reliable provisional
-    /// or the INVITE it ends. With no queue it keeps its class, so no peer
-    /// opens one past the global cap.
+    /// or the INVITE it ends. With no queue it is an
+    /// [`OtherRequest`](Self::OtherRequest), so no peer opens one past the
+    /// global cap and a discard still draws a final.
     EndingOnce,
     /// A client transaction's outcome, which the layer delivers once: a final
     /// it matched to the transaction, or its `Timeout`.
@@ -142,12 +143,13 @@ impl DispatchClass {
     }
 
     /// The class of `event`, of this class over UDP, when it came on a
-    /// connection.
-    pub fn received_once(self, event: &CallEvent) -> Self {
+    /// connection for a call that has a queue, or none when not `queued`.
+    pub fn received_once(self, event: &CallEvent, queued: bool) -> Self {
         let CallEvent::Sip { message, .. } = event else { return self };
         let SipMessage::Request(req) = message.as_ref() else { return self };
         match req.method() {
-            Method::Bye | Method::Prack | Method::Cancel => DispatchClass::EndingOnce,
+            Method::Bye | Method::Prack | Method::Cancel if queued => DispatchClass::EndingOnce,
+            Method::Cancel => DispatchClass::OtherRequest,
             _ => self,
         }
     }

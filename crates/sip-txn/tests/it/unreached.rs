@@ -41,6 +41,26 @@ async fn a_request_no_connection_opens_for_times_out_at_once_and_once() {
     }
 }
 
+/// More than may wait on a connection being opened: the request refused there
+/// was never sent either, and ends as the others do.
+#[tokio::test(start_paused = true)]
+async fn a_request_refused_while_its_connection_opens_ends_at_once_too() {
+    let mut stack = Stack::over_connections(CALLEE, config()).await;
+    stack.net.streams().set_dial(addr(CALLEE), Dial::Unanswered);
+    let body = "x".repeat(60_000);
+    let lines = format!("Content-Type: text/plain\r\nContent-Length: 60000\r\n\r\n{body}");
+    for n in 0..5 {
+        let bye = outbound_request("BYE", &format!("z9hG4bK-full-{n}"));
+        let text = String::from_utf8(bye.image().to_vec()).expect("text");
+        let long = request_of(text.replace("Content-Length: 0\r\n\r\n", &lines).as_bytes());
+        stack.txn.send_request(long, addr(CALLEE), TxnKind::NonInvite).await.expect("taken");
+    }
+    elapse_ms(2_000).await;
+    let unreachable = ("BYE".to_string(), TxnTimeoutKind::Unreachable);
+    assert_eq!(timeouts(stack.drain_events()), vec![unreachable; 5]);
+    assert_eq!(stack.txn.metrics().active_transactions(), 0);
+}
+
 /// A provisional came on a connection the peer opened while ours to it was
 /// still opening: the INVITE is answered, and keeps its transaction when ours
 /// never opens.

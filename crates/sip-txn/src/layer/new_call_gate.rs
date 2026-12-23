@@ -1,8 +1,9 @@
 //! [`NewCallGate`]: a consumer's switch on new calls, and the age of its queue,
 //! read at receipt. While the consumer holds the switch set, or while the
-//! oldest event it left in the queue has waited the gate's age, or while the
-//! events of connections hold three quarters of their share for an INVITE that
-//! came on one ([`stream_events`](crate::TransactionConfig::stream_events)), an
+//! oldest event it left in the queue has waited the gate's age, or, for an
+//! INVITE that came on a connection, while the events of connections hold three
+//! quarters of their share ([`stream_events`](crate::TransactionConfig::stream_events))
+//! or that connection has been behind for the gate's age, an
 //! INVITE of the normal class that no transaction holds is refused before any 100 Trying
 //! or transaction exists, with the node's shared refusal
 //! ([`InviteRefusals`](crate::InviteRefusals)), as at the deferred backlog's
@@ -20,6 +21,15 @@ use sip_message::SipRequest;
 
 use super::event_age::EventAges;
 use crate::invite_class::InviteClass;
+
+/// What an INVITE that came on a connection is judged with besides.
+#[derive(Clone, Copy)]
+pub(super) struct Carried {
+    /// How long its connection had been behind.
+    pub behind: Duration,
+    /// Whether connections have little room left in the queue.
+    pub crowded: bool,
+}
 
 /// The switch, the queue's age and the classifier a new INVITE is judged with.
 #[derive(Clone)]
@@ -43,19 +53,19 @@ impl NewCallGate {
         self
     }
 
-    /// The class `req` is refused under now, `ages` the queue's stamps and
-    /// `crowded` whether what it came on has little room left there; `None`
-    /// while the switch is off, the queue younger than the gate's age and not
-    /// crowded, or
-    /// for an emergency or in-dialog INVITE. Classifies only while refusing.
+    /// The class `req` is refused under now, `ages` the queue's stamps and `on`
+    /// the state of the connection it came on, if any; `None` while none of
+    /// these refuses, and for an emergency or in-dialog INVITE. Classifies only
+    /// while refusing.
     pub(super) fn refuses(
         &self,
         req: &SipRequest,
         ages: &EventAges,
-        crowded: bool,
+        on: Option<Carried>,
     ) -> Option<InviteClass> {
-        let aged = || self.refusing_age.is_some_and(|age| ages.oldest() >= age);
-        if !crowded && !self.refusing.load(Relaxed) && !aged() {
+        let past = |waited: Duration| self.refusing_age.is_some_and(|age| waited >= age);
+        let carried = on.is_some_and(|on| on.crowded || past(on.behind));
+        if !carried && !self.refusing.load(Relaxed) && !past(ages.oldest()) {
             return None;
         }
         let class = (self.class_of)(req);

@@ -167,6 +167,44 @@ async fn on_a_connection_a_late_bye_at_the_call_cap_opens_no_queue_and_draws_481
     let _ = s.finish().await;
 }
 
+/// As the late BYE above, a CANCEL that matches no INVITE.
+#[tokio::test(start_paused = true)]
+async fn on_a_connection_a_stray_cancel_at_the_call_cap_draws_481() {
+    let net = SimulatedSignalingNetwork::new(SIMULATED_TRANSIT_DELAY_MS);
+    let h = Harness::over_connections("b2bua-stray-cancel-at-cap-on-a-connection", net);
+    let s = B2buaScene::on_harness(h, |bob_port| {
+        B2buaSut::route_all_to("127.0.0.1", bob_port).tune(|c| c.per_call_queue_cap = 1)
+    })
+    .await;
+    let carol = s.h.agent("carol", "127.0.0.1:5062").await;
+    let (mut ended, answer) = establish_keeping_answer(&s.alice, &s.bob, s.b2bua.addr).await;
+    let ids = DialogIds::of(&answer);
+    let cseq = ended.local_cseq() + 2;
+    s.hangup(&mut ended).await;
+    settle_until(|| s.b2bua.is_reaped()).await;
+    s.h.allow_violation(
+        "mid-dialog-tags",
+        "a CANCEL in a dialog the B2BUA no longer holds is the deviation under test",
+    );
+    s.h.allow_violation("cancel-via-branch", "a CANCEL that matches no INVITE is the subject");
+    let mut holding = establish(&carol, &s.bob, s.b2bua.addr).await;
+    settle_until(|| s.b2bua.active_calls() == 1).await;
+
+    let cancel = ids.cancel(&s.alice, cseq, "stray-cancel-at-cap");
+    s.alice.try_send_datagram(&cancel, s.b2bua.addr).await.expect("the CANCEL leaves");
+    s.h.advance(Duration::from_millis(300)).await;
+    let SipMessage::Response(refused) = s.alice.take_queued().await.expect("a final") else {
+        panic!("alice is sent no request");
+    };
+    assert_eq!((refused.status(), refused.cseq().method().as_str()), (481, "CANCEL"));
+    assert_eq!(s.b2bua.metrics().cap_drops_total(), 1);
+
+    scenario_harness::callflow::hangup(&mut holding, &s.bob).await;
+    settle_until(|| s.b2bua.is_reaped()).await;
+    s.b2bua.assert_fully_reaped();
+    let _ = s.finish().await;
+}
+
 /// The call cap is one. A late BYE for a call that has ended finds no queue
 /// while another call holds the cap, and is dropped at dispatch. Once that
 /// call ends, the BYE's retransmission reaches the orphan path and draws 481

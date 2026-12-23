@@ -76,7 +76,7 @@ impl Owner {
         }
         let class = EventQueueClass::of(&event);
         let place = self.event_ages.stamp();
-        let held = if self.on_stream { self.stream_gate.place() } else { None };
+        let held = if self.on_stream.is_some() { self.stream_gate.place() } else { None };
         match self.events_tx.try_send(Queued { event, _place: held }) {
             Ok(()) => {
                 self.event_ages.entered(place);

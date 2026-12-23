@@ -93,9 +93,9 @@ pub(super) async fn run(
             Work::Timer(t) => owner.fire_timer(&homes, t).await,
             Work::Sweep => owner.sweep(),
             Work::Packet(p, home) => {
-                owner.on_stream = owner.is_reliable(home);
+                owner.on_stream = owner.is_reliable(home).then_some(p.behind);
                 owner.handle_packet(&homes, p, home).await;
-                owner.on_stream = false;
+                owner.on_stream = None;
             }
         }
         // End-of-turn: emit deferred CallQuiesced notices AFTER this turn's

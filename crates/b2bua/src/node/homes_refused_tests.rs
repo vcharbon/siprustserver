@@ -171,6 +171,18 @@ fn an_endpoint_bound_to_a_wildcard_on_its_homes_port_is_its_homes() {
     assert_eq!(super::check_bound(&config(), bound.into_iter()), Ok(()));
 }
 
+/// No endpoint carries TLS: a node stating it would signal in clear.
+#[tokio::test(start_paused = true)]
+async fn a_node_stating_tls_is_refused_whatever_its_endpoint() {
+    let own = B2buaConfig { sip_transport: Transport::Tls, homes: Vec::new(), ..config() };
+    let net = SimulatedSignalingNetwork::new(1);
+    let bind = BindUdpOpts::new(SocketAddr::from(NORTH), 64);
+    let endpoint = net.bind_stream(sip_net::BindStreamOpts::new(bind)).await.expect("binds");
+    let spawned = B2buaCore::spawn(endpoint, test_deps(own, Clock::test_at(0), 1));
+    let refused = HomesRefused::Transport { place: 0, stated: Transport::Tls };
+    assert_eq!(spawned.err(), Some(refused));
+}
+
 /// A node over TCP given a datagram endpoint, and one whose second home alone
 /// is: refused, naming the home's place.
 #[tokio::test(start_paused = true)]

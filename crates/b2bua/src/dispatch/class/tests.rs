@@ -209,7 +209,10 @@ fn on_a_connection_what_ends_something_waits_past_the_bounds() {
     ] {
         let of_udp = DispatchClass::of(&event, false).expect("classed");
         let expected = if ends { DispatchClass::EndingOnce } else { of_udp };
-        assert_eq!(of_udp.received_once(&event), expected);
+        assert_eq!(of_udp.received_once(&event, true), expected);
+        let unqueued =
+            if of_udp == DispatchClass::StrayCancel { DispatchClass::OtherRequest } else { of_udp };
+        assert_eq!(of_udp.received_once(&event, false), unqueued);
     }
     assert_eq!(DispatchClass::EndingOnce.row().room, Room::PastBounds);
 }
