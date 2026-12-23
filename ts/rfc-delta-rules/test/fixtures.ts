@@ -339,6 +339,8 @@ const notifiedAfter = (...before: ReadonlyArray<Classifier.Reception>): RfcFacts
 
 const answeredUnder = (contact: string, toTag = "t1"): Classifier.Reception => ({ status: 200, cseqMethod: "INVITE", toTag, contact })
 
+const refusedUnder = (contact: string): Classifier.Reception => ({ status: 488, cseqMethod: "INVITE", toTag: "t1", contact })
+
 const RELAYED_SET = "INVITE, ACK, PRACK, CANCEL, BYE"
 
 /** The peer's Allow the replay alone carries on a 200 to a NOTIFY at `step`, handed in and driven. */
@@ -685,6 +687,10 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
       {
         probe: contactOnNotifyAnswer,
         facts: notifiedAfter({ method: "INVITE", cseqMethod: "INVITE", from: "<sip:bob@198.51.100.20>;tag=t1", contact: "<sip:198.51.100.20:5090>" })
+      },
+      {
+        probe: contactOnNotifyAnswer,
+        facts: notifiedAfter(answeredUnder("<sip:198.51.100.20:5090>"), refusedUnder("<sip:198.51.100.21:5090>"))
       }
     ],
     visible: [
@@ -710,6 +716,12 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
         leftTo: undefined,
         probe: contactOnNotifyAnswer,
         facts: notifiedAfter(answeredUnder("<sip:198.51.100.20:5090>"), answeredUnder("<sip:198.51.100.21:5090>"))
+      },
+      {
+        defect: "a Contact on a 2xx to NOTIFY the replay stated on a 488 alone, which sets no target",
+        leftTo: undefined,
+        probe: contactOnNotifyAnswer,
+        facts: notifiedAfter(answeredUnder("<sip:198.51.100.21:5090>"), refusedUnder("<sip:198.51.100.20:5090>"))
       },
       {
         defect: "a Contact on a 2xx to NOTIFY the replay stated on another dialog of the leg alone",

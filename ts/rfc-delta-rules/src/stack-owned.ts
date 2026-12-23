@@ -164,17 +164,25 @@ const restatesEarlyDialogContact = (h: Probe.HeaderProbe, facts: RunFacts): bool
 const ownTag = (r: Classifier.Reception): string | undefined =>
   r.method === undefined ? r.toTag : r.from === undefined ? undefined : Fold.parseNameAddr(r.from)?.params.get("tag")
 
+/** The methods whose request and 2xx set or refresh a dialog's remote target (RFC 3261 §12.2, RFC 3311 §5, RFC 6665 §4.4.1). */
+const TARGET_METHODS: ReadonlyArray<string> = ["INVITE", "UPDATE", "SUBSCRIBE", "NOTIFY", "REFER"]
+
+/** Whether the Contact on `r` is its dialog's remote target: on a target refresh, its 2xx, or a 1xx to INVITE. */
+const statesTarget = (r: Classifier.Reception): boolean =>
+  r.contact !== undefined && TARGET_METHODS.includes(r.method ?? r.cseqMethod) &&
+  (r.method !== undefined || inStatuses(r.status, "2xx") || (r.cseqMethod === "INVITE" && inStatuses(r.status, "1xx")))
+
 /**
- * Whether the one Contact `h` states on a 2xx to NOTIFY is the last one the
- * SUT stated before it on that dialog, on the leg the step rides, in the wire
- * order the run received both: the target the peer already holds.
+ * Whether the one Contact `h` states on a 2xx to NOTIFY is the target the peer
+ * already holds: the last one the SUT stated before it on that dialog, on the
+ * leg the step rides, in the wire order the run received both.
  */
 const restatesDialogContact = (h: Probe.HeaderProbe, facts: RunFacts): boolean => {
   const stated = single(h, "replayed")
   const received = legRunFacts(facts, h.step)?.received ?? []
   const at = received.findIndex((r) => r.step === h.step && r.cseqMethod === "NOTIFY" && inStatuses(r.status, "2xx"))
   const tag = received[at]?.toTag
-  const held = tag === undefined ? undefined : received.slice(0, at).findLast((r) => r.contact !== undefined && ownTag(r) === tag)
+  const held = tag === undefined ? undefined : received.slice(0, at).findLast((r) => statesTarget(r) && ownTag(r) === tag)
   return stated !== undefined && held?.contact === stated
 }
 
