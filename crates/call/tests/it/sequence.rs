@@ -6,7 +6,8 @@
 use crate::common;
 use call::helpers::{close_untaken_invite, holds_records_of, raise_sequences, settled_in};
 use call::model::{
-    Call, Dialog, DialogState, HostPort, RelayOwner, RequestOrigin, RequestRecord, SentRequest,
+    Call, Dialog, DialogState, DialogUsage, HostPort, RelayOwner, RequestOrigin, RequestRecord,
+    SentRequest, KEEPALIVE_AUTHOR,
 };
 use call::testkit::own_invite;
 
@@ -59,6 +60,24 @@ fn relaying_by(mut call: Call, method: &str, owner: RelayOwner) -> Call {
     call
 }
 
+/// `call` probing the caller's dialog with this side's next request there, sent
+/// by [`by`] under `branch`.
+fn probing(mut call: Call, branch: &str) -> Call {
+    let sent = SentRequest {
+        branch: branch.into(),
+        image: Vec::new(),
+        destination: HostPort { host: "192.0.2.10".into(), port: 5060 },
+    };
+    let d = caller_mut(&mut call);
+    d.our_cseq += 1;
+    d.requests.push(RequestRecord {
+        author: Some(KEEPALIVE_AUTHOR.into()),
+        relayed_by: by(),
+        ..RequestRecord::own("OPTIONS", d.our_cseq, sent, 32_000, DialogUsage::Session)
+    });
+    call
+}
+
 #[test]
 fn a_record_holds_the_relays_of_a_copy_only_with_each_of_them() {
     let held = common::representative_call();
@@ -99,6 +118,51 @@ fn a_record_holds_the_own_and_held_requests_of_a_copy_only_with_each_of_them() {
             RequestOrigin::Relayed;
         assert!(!holds_records_of(Some(&relay), &copy, &by()), "{origin:?}: another origin");
     }
+}
+
+/// The final of a copy's keepalive probe is owed to no one: a record whose
+/// dialog went past the probe, and a deleted one, hold all the copy keeps open.
+#[test]
+fn a_keepalive_probe_is_held_by_a_record_past_its_cseq_and_by_none() {
+    let held = common::representative_call();
+    let copy = probing(held.clone(), "z9hG4bK-copy");
+    let mut past = raise_sequences(held.clone(), &copy);
+    assert!(holds_records_of(Some(&past), &copy, &by()), "at the probe's CSeq");
+    caller_mut(&mut past).our_cseq += 3;
+    assert!(holds_records_of(Some(&past), &copy, &by()), "past it");
+    assert!(holds_records_of(None, &copy, &by()), "the record's delete");
+    let both = relaying(copy, "INFO");
+    assert!(!holds_records_of(Some(&past), &both, &by()), "the INFO beside it is the copy's");
+    assert!(!holds_records_of(None, &both, &by()));
+}
+
+/// A final above the dialog's local sequence reads as a request the record
+/// lost (ADR-0055 §4, trigger 1): the record holds a probe only once its
+/// sequence reached it.
+#[test]
+fn a_keepalive_probe_above_the_records_sequence_is_not_held() {
+    let held = common::representative_call();
+    let copy = probing(held.clone(), "z9hG4bK-copy");
+    assert!(!holds_records_of(Some(&held), &copy, &by()));
+}
+
+/// A final at the CSeq of another request the record holds open reads as a
+/// request it lost (ADR-0055 §4, trigger 2): both owners sent a request at the
+/// probe's CSeq across a cut.
+#[test]
+fn a_keepalive_probe_at_the_cseq_of_another_open_request_is_not_held() {
+    let held = common::representative_call();
+    let copy = probing(held.clone(), "z9hG4bK-copy");
+    let probed_too = probing(held.clone(), "z9hG4bK-record");
+    assert!(!holds_records_of(Some(&probed_too), &copy, &by()), "the record's own probe");
+    let relayed = relaying(held.clone(), "INFO");
+    assert!(!holds_records_of(Some(&relayed), &copy, &by()), "a relay");
+    let mut invited = held.clone();
+    let d = caller_mut(&mut invited);
+    d.our_cseq += 1;
+    d.sent_invite = Some(RequestRecord::relayed("INVITE", d.our_cseq, 7));
+    assert!(!holds_records_of(Some(&invited), &copy, &by()), "a re-INVITE");
+    assert!(holds_records_of(Some(&copy), &copy, &by()), "the probe itself is no other request");
 }
 
 /// Both copies relayed a request at one CSeq across a cut: the record's relay

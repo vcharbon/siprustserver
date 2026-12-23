@@ -2,7 +2,8 @@
 //! turn a wired core runs on the notice: a takeover copy stands down on a
 //! write of its primary that contains it (ADR-0055 §7) and holds every
 //! request record the copy keeps open, and on its primary's delete of the
-//! call when it holds none; every other copy plays on.
+//! call when it holds none, its own keepalive probe pinning it on neither;
+//! every other copy plays on.
 
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use super::{covers as covers_on, finishes_nothing_alone, offer};
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::router::materialise::{materialise, Materialised, Origin};
+use crate::router::reclaim::backups_probe;
 use crate::router::test_support::{invite, node, src, Node};
 use crate::router::PrimaryWrite;
 use crate::store::{envelope, CallStore, Enveloped, PartitionRole, PutOpts};
@@ -352,6 +354,39 @@ async fn the_turn_stands_a_copy_down_on_its_primarys_delete_of_the_call_alone() 
     let own = call.call.incarnation().to_string();
     primary_wrote(&n, &r, PrimaryWrite::Delete(Some(own))).await;
     assert!(ctx.state.peek(&r).is_none(), "the primary ended and deleted the call");
+    assert!(n.cdr.snapshot().is_empty(), "the copy writes no CDR");
+}
+
+/// `copy` with worker `by`'s keepalive probe on the caller's dialog awaiting
+/// its final.
+fn probing(mut copy: Enveloped, by: RelayOwner) -> Enveloped {
+    let d = copy.call.a_leg.dialogs.confirmed_mut().expect("the caller's dialog");
+    d.our_cseq += 1;
+    let probe = backups_probe(d.our_cseq, 32_000);
+    d.requests.push(RequestRecord { relayed_by: by, ..probe });
+    copy
+}
+
+/// The primary ended and deleted the call while the copy's keepalive probe
+/// awaits its final: the copy goes with it, its probe's Timer F ending
+/// nothing here, and the primary's CDR is the call's only one.
+#[tokio::test(start_paused = true)]
+async fn the_turn_stands_a_probing_copy_down_on_its_primarys_delete() {
+    let n = node("w1").await;
+    let ctx = n.core.router_ctx();
+    let call = probing(in_round(1, None), ctx.relay_owner.clone());
+    let r = call.call.call_ref.clone();
+    taken_over(&n, &call).await;
+    sip_clock::testkit::settle().await;
+    assert!(ctx.state.is_takeover(&r), "the probe's transaction keeps the copy");
+
+    let own = call.call.incarnation().to_string();
+    primary_wrote(&n, &r, PrimaryWrite::Delete(Some(own))).await;
+    assert!(ctx.state.peek(&r).is_none(), "the primary ended and deleted the call");
+    assert_eq!(n.metrics.repl_stand_down_total(), 1, "counted as a stand-down");
+
+    tokio::time::advance(std::time::Duration::from_secs(40)).await;
+    sip_clock::testkit::settle().await;
     assert!(n.cdr.snapshot().is_empty(), "the copy writes no CDR");
 }
 

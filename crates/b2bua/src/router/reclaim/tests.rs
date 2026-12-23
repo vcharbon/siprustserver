@@ -478,30 +478,64 @@ async fn a_contained_copy_that_plays_on_takes_the_primarys_copy_with_its_own_rec
     assert_eq!(live_versions(&n, &copy.call.call_ref), ((6, 2), (6, 2)), "the primary's version");
 }
 
-/// **A copy plays on from its primary's ending over a request of its own.**
-/// The primary's ending contains the takeover copy, whose keepalive probe
-/// awaits its final, an exempt record the ending lacks: no teardown answers
-/// the copy's own request, so the copy plays on from the primary's ending
-/// taken whole, its probe carried, and ends nothing itself.
-#[tokio::test(start_paused = true)]
-async fn a_copy_plays_on_from_its_primarys_ending_over_its_own_probe() {
-    let n = node("w1").await;
-    let by = n.core.router_ctx().relay_owner.clone();
-    let mut copy = answered(4, 2, CallModelState::Active);
+/// `copy` with `request`, one of worker `by`'s own, open on the caller's
+/// dialog at its next CSeq.
+fn requesting(
+    mut copy: Enveloped,
+    by: call::RelayOwner,
+    request: call::RequestRecord,
+) -> Enveloped {
     let d = copy.call.a_leg.dialogs.confirmed_mut().expect("the caller's dialog");
     d.our_cseq += 1;
-    let probe = call::RequestRecord { relayed_by: by, ..backups_probe(d.our_cseq, 32_000) };
-    d.requests.push(probe.clone());
+    d.requests.push(call::RequestRecord { relayed_by: by, outbound_cseq: d.our_cseq, ..request });
+    copy
+}
+
+/// **A copy plays on from its primary's ending over a request of its own.**
+/// The primary's ending contains the takeover copy, whose own OPTIONS, no
+/// keepalive, awaits its final, a record the ending lacks: no teardown answers
+/// the copy's own request, so the copy plays on from the primary's ending
+/// taken whole, its request carried, and ends nothing itself.
+#[tokio::test(start_paused = true)]
+async fn a_copy_plays_on_from_its_primarys_ending_over_its_own_request() {
+    let n = node("w1").await;
+    let by = n.core.router_ctx().relay_owner.clone();
+    let request = call::RequestRecord { author: None, ..backups_probe(2, 32_000) };
+    let copy = requesting(answered(4, 2, CallModelState::Active), by, request);
+    let own = copy.call.a_leg.dialogs.confirmed().expect("the caller's dialog").requests.clone();
     let primary = answered(6, 2, CallModelState::Terminating);
     meet(&n, &copy, &primary, FlushDirection::Forward, MaterialiseOrigin::Takeover).await;
 
     let after = n.core.router_ctx().state.peek(&copy.call.call_ref).expect("the copy plays on");
     assert_eq!(after.state, CallModelState::Terminating, "the primary's ending, whole");
-    let carried = after.a_leg.dialogs.iter().any(|d| d.requests.contains(&probe));
-    assert!(carried, "the copy's probe is carried");
+    let carried = after.a_leg.dialogs.iter().any(|d| d.requests == own);
+    assert!(carried, "the copy's request is carried");
     let reasons: Vec<_> = after.cdr_events.iter().filter_map(|e| e.reason.as_deref()).collect();
     assert!(!reasons.contains(&"diverged"), "no teardown here: {reasons:?}");
     assert_eq!(n.metrics.repl_copies_diverged_total(), 0, "no divergence");
+}
+
+/// **A copy stands down on its primary's ending over its own keepalive.**
+/// The ending read the copy's probe and holds every other request: the copy
+/// leaves the call to it, sends nothing and writes no CDR.
+#[tokio::test(start_paused = true)]
+async fn a_copy_stands_down_on_its_primarys_ending_over_its_own_probe() {
+    let n = node("w1").await;
+    let by = n.core.router_ctx().relay_owner.clone();
+    let copy = requesting(answered(4, 2, CallModelState::Active), by, backups_probe(2, 32_000));
+    let ending = raised_to(answered(6, 2, CallModelState::Terminating), &copy.call);
+    meet(&n, &copy, &ending, FlushDirection::Forward, MaterialiseOrigin::Takeover).await;
+
+    let ctx = n.core.router_ctx();
+    assert!(ctx.state.peek(&copy.call.call_ref).is_none(), "the copy stood down");
+    assert_eq!(n.metrics.repl_stand_down_total(), 1, "counted as a stand-down");
+    assert_eq!(n.metrics.repl_copies_diverged_total(), 0, "no divergence");
+    assert!(n.cdr.snapshot().is_empty(), "the copy writes no CDR");
+}
+
+/// `copy` having read the sequences of `other`.
+fn raised_to(copy: Enveloped, other: &Call) -> Enveloped {
+    Enveloped::new(call::helpers::raise_sequences(copy.call, other), copy.topology)
 }
 
 /// **Copies that contain each other play on from the primary's.** The two

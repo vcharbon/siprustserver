@@ -29,6 +29,8 @@ pub(super) use bulk::{
     ParkTally,
 };
 pub(super) use meeting::meet_live;
+#[cfg(test)]
+pub(super) use parked_probe_tests::backups_probe;
 pub(crate) use reap::reap_expired_replicas;
 
 /// Apply a backup's reverse-flushed copy that the puller just landed in our

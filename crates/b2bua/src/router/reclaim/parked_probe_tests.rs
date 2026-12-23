@@ -15,7 +15,7 @@ use crate::store::MaterialiseOrigin;
 
 /// The keepalive probe the backup `w1` sent on the caller's dialog at `cseq`,
 /// its Timer F ending at `deadline_ms`.
-pub(super) fn backups_probe(cseq: i64, deadline_ms: i64) -> RequestRecord {
+pub(in crate::router) fn backups_probe(cseq: i64, deadline_ms: i64) -> RequestRecord {
     let sent = SentRequest {
         branch: format!("z9hG4bK-backup-probe-{cseq}"),
         image: format!(
