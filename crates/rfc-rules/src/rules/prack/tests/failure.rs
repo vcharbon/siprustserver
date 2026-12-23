@@ -3,6 +3,7 @@
 
 use super::acknowledgement::final_status;
 use super::*;
+use crate::rules::SAME_INSTANT_US;
 
 /// A B2BUA between the caller and [`UAS`]: one socket on both calls.
 const B2B: &str = "10.0.0.5:5060";
@@ -248,6 +249,65 @@ fn a_prack_before_the_uacs_ack_of_the_failure_is_compliant() {
     assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
     let owed = decide(&UnackedReliableProvisional, &msgs);
     assert!(matches!(owed[0].decision, Decision::Compliant), "{:?}", owed[0].decision);
+}
+
+/// [`failed_then_pracked`] at 486, its 183 reaching the UAC `lead_us` before
+/// the 486.
+fn failed_soon_after_the_183(lead_us: u64, prack_us: u64) -> Vec<Msg> {
+    let mut msgs = failed_then_pracked(486, &[prack_us]);
+    msgs[1].at_us = 1_200_000 - lead_us;
+    msgs
+}
+
+/// The 183 and the 486 reach the UAC in one instant: its transaction layer
+/// ACKs the 486 (RFC 3261 §17.1.1.3) while the 183 may still wait for its
+/// user, whose PRACK then leaves in the instant of that ACK. Undecidable, at
+/// one timestamp or a tick short of [`SAME_INSTANT_US`].
+#[test]
+fn a_prack_of_a_provisional_that_came_with_the_failure_is_undecidable() {
+    for lead_us in [0, SAME_INSTANT_US - 1] {
+        let msgs = failed_soon_after_the_183(lead_us, 1_201_500);
+        let f = decide(&PrackAfterInviteFailure, &msgs);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(
+            matches!(f[0].decision, Decision::Undecidable(_)),
+            "{lead_us} µs: {:?}",
+            f[0].decision
+        );
+    }
+}
+
+/// The UAC had read the 183 before the 486 came: the PRACK it sends in the
+/// instant of its ACK answers the failure, and is charged.
+#[test]
+fn a_prack_with_the_ack_of_a_later_failure_is_charged() {
+    for lead_us in [SAME_INSTANT_US, 100_000] {
+        let msgs = failed_soon_after_the_183(lead_us, 1_201_500);
+        let f = decide(&PrackAfterInviteFailure, &msgs);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].violated(), "{lead_us} µs: {:?}", f[0].decision);
+    }
+}
+
+/// The 183 and the 486 came in one instant, but the PRACK left a tick or more
+/// after the ACK: the UAC had read both, and is charged.
+#[test]
+fn a_prack_past_the_instant_of_the_ack_is_charged() {
+    let msgs = failed_soon_after_the_183(0, 1_201_000 + SAME_INSTANT_US);
+    let f = decide(&PrackAfterInviteFailure, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].violated(), "{:?}", f[0].decision);
+}
+
+/// A reliable provisional that reached the UAC behind the failure, in its
+/// instant, met an INVITE already ended: its PRACK is charged.
+#[test]
+fn a_prack_of_a_provisional_behind_the_failure_is_charged() {
+    let mut msgs = failed_soon_after_the_183(0, 1_201_500);
+    msgs.swap(1, 2);
+    let f = decide(&PrackAfterInviteFailure, &msgs);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert!(f[0].violated(), "{:?}", f[0].decision);
 }
 
 /// A copy of a PRACK transaction the UAC opened before its ACK, sent after

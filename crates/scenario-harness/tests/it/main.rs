@@ -18,6 +18,7 @@ mod decoration;
 mod deviations;
 mod dialog_table;
 mod early_dialogs;
+mod echo_party;
 mod failure_output;
 mod finish_pairings;
 mod finish_settles;

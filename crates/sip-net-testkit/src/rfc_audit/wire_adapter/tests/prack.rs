@@ -163,24 +163,36 @@ fn a_reliable_provisional_the_uac_never_pracked_is_flagged() {
 }
 
 /// A PRACK the lane sends after its own ACK of its INVITE's 486 names an
-/// early dialog the 486 ended; one sent before that ACK may have crossed it.
+/// early dialog the 486 ended, unless the provisional it names came in the
+/// instant of that 486; one sent before that ACK may have crossed it.
 #[test]
 fn a_prack_after_the_ack_of_the_failure_is_flagged() {
-    let opening = || {
+    let opening = |provisional_ms| {
         vec![
             sent(SUT, invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false), BOB, 0),
-            recv(SUT, inv_resp_3262(183, "z9hG4bK-i", &reliable_rows(1), false), BOB, 1),
-            recv(SUT, inv_resp_3262(486, "z9hG4bK-i", "", false), BOB, 2),
+            recv(
+                SUT,
+                inv_resp_3262(183, "z9hG4bK-i", &reliable_rows(1), false),
+                BOB,
+                provisional_ms,
+            ),
+            recv(SUT, inv_resp_3262(486, "z9hG4bK-i", "", false), BOB, 102),
         ]
     };
-    let mut crossing = opening();
-    crossing.push(sent(SUT, prack_3262("z9hG4bK-p", "1 1 INVITE", false), BOB, 3));
-    crossing.push(sent(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), BOB, 4));
+    let mut crossing = opening(1);
+    crossing.push(sent(SUT, prack_3262("z9hG4bK-p", "1 1 INVITE", false), BOB, 103));
+    crossing.push(sent(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), BOB, 104));
     assert!(live(RuleId::PrackAfterInviteFailure).check(&crossing).is_empty());
 
-    let mut late = opening();
-    late.push(sent(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), BOB, 3));
-    late.push(sent(SUT, prack_3262("z9hG4bK-p", "1 1 INVITE", false), BOB, 4));
+    let ack_then_prack = |mut events: Vec<_>| {
+        events.push(sent(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), BOB, 103));
+        events.push(sent(SUT, prack_3262("z9hG4bK-p", "1 1 INVITE", false), BOB, 104));
+        events
+    };
+    let one_instant = ack_then_prack(opening(101));
+    assert!(live(RuleId::PrackAfterInviteFailure).check(&one_instant).is_empty());
+
+    let late = ack_then_prack(opening(1));
     let out = live(RuleId::PrackAfterInviteFailure).check_positioned(&late);
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(out[0].1.contains("§13.2.2.3"), "{}", out[0].1);
