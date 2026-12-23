@@ -123,14 +123,6 @@ impl Waiting {
         }
     }
 
-    fn survivor(&self) -> &ReplicatedB2buaSut {
-        if self.primary == "b1" {
-            &self.b2
-        } else {
-            &self.b1
-        }
-    }
-
     /// The turns of the call its primary saved so far.
     fn saved(&self) -> i64 {
         let gen = self.primary().call_gen(PartitionRole::Primary, &self.primary, &self.call_ref);
