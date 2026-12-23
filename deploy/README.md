@@ -141,18 +141,21 @@ rules); the bring-up needs no sudo afterwards.
 
 ## Production deployment requirements (the front proxy's announcement)
 
-The front proxy pair is active-active behind BGP (ADR-0056). A cluster it runs on
+The front proxy pair is announced by BGP (ADR-0056), and one proxy carries the traffic (ADR-0084). A cluster it runs on
 provides:
 
-- **MetalLB in BGP mode with the frr-k8s backend**, its speakers on the proxy nodes,
+- **MetalLB 0.16.2 or later in BGP mode with the frr-k8s backend**, its speakers on the proxy nodes,
   **BFD** on every session and **no BGP graceful restart** (a restarted speaker or
   frr-k8s withdraws its node's routes). The chart can render MetalLB's objects
-  (`proxy.announce.metallb`) or leave them to the operator.
+  (`proxy.announce.metallb`, with the proxy nodes in order of preference) or leave them to the
+  operator, whose advertisements then give each node its rank.
 - **kube-proxy in iptables or nftables mode.** IPVS binds every LoadBalancer address
   to every node and refuses unlisted ports, so a worker could not reach the internal
   VIP; a kube-proxy replacement is checked for the same property first.
-- **Top-of-rack routers with multipath** over the announcing nodes, hashing on layer 4,
-  preferably resilient hashing (adding a node then moves few flows).
+- **Routers that compare the AS-path length and keep the shortest path alone**, on both planes and
+  at every router the callers and the workers go through, one beside the second proxy's node
+  included. No router rewrites the AS path of the VIPs, or spreads flows over paths of unequal
+  length: both proxies would then carry traffic.
 - **The internal VIP never routable from the external plane**: separate routers or a
   VRF per plane; the external VIP likewise kept off the internal plane.
 - **No worker pod on a node that runs or ran a proxy**: `proxy.nodeSelector` names the proxy

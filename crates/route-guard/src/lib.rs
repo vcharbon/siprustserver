@@ -1,5 +1,5 @@
 //! The route guard of a BGP-announced front proxy's node (ADR-0056): the
-//! fast path that takes the node out of its routers' ECMP when the proxy on
+//! fast path that takes the node out of its routers' routes when the proxy on
 //! it cannot carry traffic, beside the readiness path that MetalLB follows.
 //!
 //! It reads the proxy's `/fitz` every `ROUTE_GUARD_POLL_MS` over loopback and

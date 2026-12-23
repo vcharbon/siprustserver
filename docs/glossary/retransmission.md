@@ -299,6 +299,12 @@ INVITEs: a smoothed intake age past its critical threshold, or an empty CPS
 bucket, refuses the INVITE. It is binary, with no AIMD: the proxy's load is its
 own. Worker-originated, in-dialog and emergency traffic bypasses it.
 
+**Route rank** (`sip_proxy_runner::route_rank`):
+How far a front proxy's node stands from carrying the traffic: the nodes in the
+list times the workers it does not see, plus its place in the list, written as
+AS-path prepends. A preference only, it never withdraws a node. ADR-0084.
+_Avoid_: "leader", "active proxy".
+
 **First worker view** (`sip_proxy::health::FirstView`):
 A starting front proxy's view of its workers is in once the worker registry
 holds its first listing and one OPTIONS round over it has completed, each

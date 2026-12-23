@@ -95,10 +95,10 @@ second party to converge with. Its token bucket refills on a `tokio::time::Insta
 
 ## Decision X7. Two active instances: the memo, and every path without it
 
-Two proxy instances run active behind one advertised address. An ECMP hop hashes each
-flow on its own, so the requests and responses of one transaction cross different
-instances in steady state (the caller's flow on one, the worker's on the other), and a
-flow moves to the other instance when a next hop is added or removed.
+Two proxy instances serve one advertised address. One carries the traffic (ADR-0084), and all
+of it moves to the other when the first is lost, returns or sees fewer workers. A router that
+spreads the flows instead makes the requests and responses of one transaction cross different
+instances in steady state (the caller's flow on one, the worker's on the other).
 
 **Stateless by default, a memo for the exceptions.** A call placed on its rendezvous
 winner routes from either instance with no memo. The spill and the band filter are a

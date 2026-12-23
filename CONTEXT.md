@@ -58,6 +58,7 @@ Definitions: [retransmission.md](docs/glossary/retransmission.md).
 - **Overload signal** (`X-Overload`): the `elu`, `gc` and `adm` a worker puts on every OPTIONS 200.
 - **ELU band**: the proxy's hysteretic class of a worker's `elu`.
 - **Per-worker cap**: one proxy's AIMD-tuned rate of non-emergency new-dialog INVITEs toward one worker.
+- **Route rank**: the AS-path prepends of a front proxy's node; the lowest carries the traffic. ADR-0084.
 - **Proxy self-gate**: the proxy's binary gate on external new-dialog non-emergency INVITEs.
 
 ## HA replication glossary

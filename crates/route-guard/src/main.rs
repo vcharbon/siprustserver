@@ -36,7 +36,7 @@ use route_guard::run::{readiness, run, Pulse, ONE_TIME_WRITE_BOUND};
 
 /// The argument of the one-shot run that writes the withdrawing ruleset and
 /// exits: the pod's init step, so a node whose pod starts is held out of the
-/// routers' ECMP until its guard reads the proxy fit for the hold.
+/// routers' routes until its guard reads the proxy fit for the hold.
 const WITHDRAW_ARG: &str = "--withdraw";
 
 /// The argument of the one-shot run that writes the guard's ruleset under

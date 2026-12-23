@@ -52,7 +52,7 @@ deployment that ships, and it checks the relations between its values when it re
 
 ```mermaid
 flowchart TB
-    carriers([Carriers, SBCs, gateways]) --- R["Routers of the external plane<br/>ECMP and BFD"]
+    carriers([Carriers, SBCs, gateways]) --- R["Routers of the external plane<br/>shortest AS path and BFD"]
     R -- "external VIP<br/>BGP and BFD" --- A
     R -- "external VIP<br/>BGP and BFD" --- B
     subgraph nodes ["Proxy nodes, host network"]
@@ -74,8 +74,9 @@ flowchart TB
 2. **Host network.** Each proxy pod runs on the network of its node, on nodes you reserve for
    the proxies. No worker runs on a proxy node.
 3. **BGP announces the VIPs.** MetalLB in BGP mode announces each VIP from each node whose
-   proxy pod is Ready. Your routers share the flows between the nodes with ECMP. The two
-   proxies carry traffic at the same time (ADR-0056).
+   proxy pod is Ready (ADR-0056). One proxy carries the traffic: the one that sees more workers,
+   or the first of your list when they see the same number. The other one announces a longer AS
+   path, and the routers use it when the first is lost (ADR-0084).
 4. **BFD removes a dead node.** The routers run BFD on each session and withdraw the routes
    of a node when BFD goes down, in about one second.
 5. **The route guard removes a sick node.** A container beside the proxy reads the
@@ -112,7 +113,7 @@ sequenceDiagram
     X->>W: BYE
 ```
 
-The caller and the callee can use different proxies for each message. The result is the same.
+The traffic can move to the other proxy between two messages. The result is the same.
 
 ## What your network must provide
 
@@ -120,8 +121,9 @@ The full list, with the reason for each item, is in
 [deploy/README.md](../../deploy/README.md#production-deployment-requirements-the-front-proxys-announcement).
 The items that decide the design are these.
 
-- **Routers with ECMP on layer 4** over the proxy nodes. Resilient hashing is better: a node
-  that joins then moves few flows.
+- **Routers that use the shortest AS path, and only that one,** on the two planes. Every router
+  the callers and the workers go through must do so, a router beside the second proxy included.
+  A router that uses paths of different lengths sends traffic to the two proxies.
 - **BFD on each BGP session, and no BGP graceful restart.** Graceful restart keeps the routes of
   a dead node.
 - **Two planes that do not mix.** The internal VIP is not routable from the external plane, and
@@ -184,13 +186,15 @@ of the route guard stays below 3.4 s. The first four rows are those paths.
 | The external link of the node goes down | 2.1 s |
 | The proxy is cut from all workers | 3.1 s |
 | A router of the external plane stops forwarding while its link stays up | Up to 13.1 s. The neighbour timers of the node detect it, not the route guard. |
+| One proxy loses a worker that the other still sees | About 17 s. Until then the proxy places the new calls on the workers it sees. |
 | Planned stop of a proxy | The proxy forwards for 8.8 s more while the routers withdraw it |
 
 A proxy that starts stays out of the routes until it reads fit for 3 s. The routers then need
 about 5 s more to learn its routes. The chart replaces one proxy at a time and waits 10 s
 between two.
 
-When one proxy leaves, the routers move its flows to the other proxy. A transaction that was in
+When the proxy that carries the traffic leaves, the routers move the traffic to the other one, and
+back when it returns. A transaction that was in
 progress continues there, because the cookie and the Via header carry what the proxy needs. One
 case has a cost. A CANCEL or an ACK can arrive at a proxy that has no memory of its INVITE. That
 proxy sends it to the first worker in rank, which can answer 481.
@@ -207,6 +211,7 @@ it names each problem in one message (ADR-0046).
 | `PROXY_LISTEN_EXT`, `PROXY_ADVERTISE_EXT` | not set | The external face: the external VIP and port. |
 | `PROXY_WORKER_SERVICE`, `PROXY_WORKER_PORT` | `b2bua-worker`, 5060 | The Service whose EndpointSlices list the workers. |
 | `PROXY_EXT_INTERFACE`, `PROXY_EXT_NEXT_HOPS` | not set | The external interface and its routers. The proxy is ready only if the interface is up and one router answers. |
+| `PROXY_RANK_NODES`, `PROXY_RANK_HOLD_MS` | not set, 5000 | The proxy nodes in order, and the time between the rank changes of two of them. The chart sets them from `proxy.announce.metallb.nodes` and `.rankHoldMs`. |
 | `PROXY_CLUSTER_KEY` | not set | The key of the workers. With it, the proxy tells the workers when it reads one of them dead. Required for HA, see [ha.md](ha.md#what-you-must-provide). |
 | `PROXY_INVITE_TXN_TIMEOUT_SEC` | 158 | The longest INVITE transaction. It must equal the value of the workers. |
 | `HEALTH_INTERVAL_MS`, `HEALTH_TIMEOUT_MS`, `HEALTH_THRESHOLD` | 1000, 1600, 2 | The probe of the workers. |

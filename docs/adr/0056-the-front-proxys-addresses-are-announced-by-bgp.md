@@ -2,7 +2,7 @@
 
 **Status:** accepted. Supersedes ADR-0012 D7, ADR-0015 D5, ADR-0046 D4 and the virtual-address
 check of ADR-0050 §11; amends ADR-0046 (a total backend outage), ADR-0009, ADR-0033 and
-ADR-0048. Amended by ADR-0069 (§3).
+ADR-0048. Amended by ADR-0069 (§3) and ADR-0084 (§1, §8, §9).
 
 The [appendix](appendix/0056-the-front-proxys-addresses-are-announced-by-bgp.md) holds the owning
 files, the full rules, the timing bounds and measurements, the lab and every residual.
@@ -21,8 +21,8 @@ flow.
 The proxy runs on the host network and binds both VIPs, which its node holds on `lo`. Via,
 Record-Route and every source address stay the VIP, and ADR-0048's trust by ingress face holds.
 Per VIP an announce-only `LoadBalancer` Service with `externalTrafficPolicy: Local` lets MetalLB in
-BGP mode announce the VIP from each node whose proxy pod can serve. The routers spread flows over
-the announcing nodes by ECMP, so the pair is active-active.
+BGP mode announce the VIP from each node whose proxy pod can serve. Of the announcing
+nodes the routers use the one ADR-0084 ranks first.
 Detail: [appendix §1](appendix/0056-the-front-proxys-addresses-are-announced-by-bgp.md#1-each-node-announces-the-vips-while-its-proxy-is-ready).
 
 ### 2. kube-proxy runs in iptables or nftables mode
@@ -65,12 +65,11 @@ The VIPs stay on a proxy node's `lo` after its proxy is gone. The chart requires
 `proxy.nodeSelector`, keeps the workers off those nodes by a required node affinity, and gives the
 proxy pods a required anti-affinity to the worker pods.
 
-### 8. What ECMP does to flows
+### 8. What a flow move does
 
 One peer address and port is one flow, so each proxy is sized for all of a single-flow peer's
-traffic. Production routers hash on layer 4, preferably resiliently. The transactions a flow move
-splits are ADR-0009 X7's.
-Detail: [appendix §8](appendix/0056-the-front-proxys-addresses-are-announced-by-bgp.md#8-what-ecmp-does-to-flows).
+traffic. The transactions a flow move splits are ADR-0009 X7's.
+Detail: [appendix §8](appendix/0056-the-front-proxys-addresses-are-announced-by-bgp.md#8-what-a-flow-move-does).
 
 ### 9. The MetalLB objects ship with the chart, behind a value
 
@@ -103,7 +102,6 @@ Detail: [appendix §11](appendix/0056-the-front-proxys-addresses-are-announced-b
 
 - SIP through the Service. kube-proxy would collapse both faces onto one node address.
 - An FRR or GoBGP sidecar. Its session collides with the cluster's own speaker.
-- Active/passive announcement. It needs routing policy on the routers, outside the chart.
 - Keeping the layer-2 virtual address as a fallback. No second mechanism is kept.
 - A faster readiness chain. It stays above 3.4 s whatever its tuning.
 - The guard inside the proxy process. A hung proxy could not withdraw itself.

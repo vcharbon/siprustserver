@@ -26,7 +26,7 @@ pinned by `metallb.io/loadBalancerIPs`, the proxy pods as endpoints. MetalLB in 
 (Ready, or Serving while it terminates), so each VIP's route follows `/readyz` while the kubelet
 reports it. A node whose heartbeats are lost has its pod marked not ready by the node controller,
 whatever `/readyz` answers, and its speaker withdraws it: an open limit, that path has no answer
-here. The routers spread flows over the announcing nodes (ECMP): the pair is active-active.
+here. Of the announcing nodes the routers use the one of the lowest rank (ADR-0084).
 
 ## 2. kube-proxy runs in iptables or nftables mode
 
@@ -128,21 +128,19 @@ instead of the announcing ones. The chart requires `proxy.nodeSelector` and give
 a required node affinity off every node it names (one `NotIn` term per label, ANDed into the
 workers' own terms); the proxy pods also carry a required anti-affinity to the worker pods.
 
-## 8. What ECMP does to flows
+## 8. What a flow move does
 
 One peer address and port is one flow, so one proxy carries all
 of a single-flow peer's traffic and each proxy is sized for all of it (`PROXY_*` budgets stay
-per proxy, ADR-0046, ADR-0009). Removing a next hop moves only its flows; adding one moves
-about half of them with hash-threshold multipath, few with resilient hashing. Production
-routers hash on layer 4 and preferably resiliently. The transactions a move splits across the
-proxies are ADR-0009 X7's.
+per proxy, ADR-0046, ADR-0009). The traffic moves whole from one proxy to the other
+(ADR-0084). The transactions a move splits across the proxies are ADR-0009 X7's.
 
 ## 9. The MetalLB objects ship with the chart, behind a value
 
 With
 `proxy.announce.metallb.enabled` the chart renders, in MetalLB's namespace, one /32
-`IPAddressPool` per VIP (`autoAssign: false`), one `BGPAdvertisement` per pool to that face's
-peers only, one `BGPPeer` per router selected by `proxy.nodeSelector`, and one `BFDProfile`;
+`IPAddressPool` per VIP (`autoAssign: false`), one `BGPAdvertisement` per pool and proxy
+node to that face's peers only (ADR-0084), one `BGPPeer` per router selected by `proxy.nodeSelector`, and one `BFDProfile`;
 a render without MetalLB's APIs fails naming them. Off, the operator keeps them.
 
 ## 10. A route guard withdraws an unfit node within 3.4 s
@@ -264,9 +262,6 @@ its refresh and falsely withdraw the node. The render requires next hops and a p
   address and both faces would collapse onto one node address.
 - **An FRR or GoBGP sidecar in the proxy pod.** A second session from the node's address to the
   same router collides with the cluster's own speaker.
-- **Active/passive announcement** (one node preferred by AS-path or community). It needs routing
-  policy on the routers, outside the chart, and the flow moves of ADR-0009 X7 happen at failover
-  anyway; active-active also spreads load across the peers.
 - **Keeping the layer-2 virtual address** as a fallback: no second mechanism is kept. A VRRP
   pair needs both proxies in one layer-2 domain, so they cannot sit in different racks, which is
   the proxy's own failure-domain separation. Its health coupling leaves gaps: the address holder
