@@ -15,7 +15,8 @@
 
 use std::time::Duration;
 
-use b2bua_harness::{settle_until, B2buaSut};
+use b2bua_harness::{settle_until, stated_by_response, B2buaSut};
+use call::TerminationCause;
 
 use crate::common::sdp::apart_from_origin;
 use crate::common::transfer::transferee_answers;
@@ -369,22 +370,33 @@ async fn refer_allow_c_realign_c_glare() {
     let _ = h.finish().await;
 }
 
-// ── 5. B-leg non-BYE, non-ACK during c-realigning → 481, then resume ────
+// ── 5. B's request while the stack joins A and C → 500 with Retry-After ─
 
-#[tokio::test]
-async fn refer_allow_c_realign_b_non_bye() {
-    let h = Harness::with_transit_delay("refer-allow-c-realign-b-non-bye", 1);
-    let alice = h.agent("alice", "127.0.0.1:5935").await;
-    let bob = h.agent("bob", "127.0.0.1:5945").await;
+/// The party whose re-INVITE the stack is waiting on when B sends his request.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Awaited {
+    /// C has not answered the c-realign re-INVITE.
+    Target,
+    /// C has offered, A has not answered the a-realign re-INVITE.
+    Transferee,
+}
+
+/// B's INFO, sent while the stack waits on `awaited`, draws 500 with
+/// `Retry-After` and reaches neither A nor C: his dialog lives until the
+/// stack's BYE, and a 481 would end it at his side (RFC 3261 §12.2.1.2,
+/// §21.5.1). The transfer completes, the BYE leaves on his dialog and he
+/// answers it 200; the call ends with one CDR.
+async fn transferor_request_is_held_off(name: &str, awaited: Awaited) {
+    let h = Harness::with_transit_delay(name, 1);
+    let alice = h.agent_auto("alice").await;
+    let bob = h.agent_auto("bob").await;
     let charlie = h.agent("charlie", &format!("127.0.0.1:{CHARLIE_PORT}")).await.transfer_target();
-    let b2bua = B2buaSut::route_all_with_refer("127.0.0.1", 5945)
-        .start(&h, "b2bua", "127.0.0.1:5955")
+    let b2bua = B2buaSut::route_all_with_refer(&bob.addr().ip().to_string(), bob.addr().port())
+        .start(&h, "b2bua", &h.next_addr().to_string())
         .await;
 
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
     let mut bob_uas = bob.receive("INVITE").await;
-    bob_uas.respond(180, "Ringing").await;
-    call.expect(180).await;
     bob_uas.respond(200, "OK").with_sdp(ANSWER).await;
     call.expect(200).await;
     let mut alice_dialog = call.ack().await;
@@ -398,42 +410,66 @@ async fn refer_allow_c_realign_b_non_bye() {
         .send()
         .await;
     refer.expect(202).await;
-
-    let mut n100 = bob.receive("NOTIFY").await;
-    assert_notify(&n100, "active", "SIP/2.0 100 Trying");
-    n100.respond(200, "OK").await;
-
+    bob.receive("NOTIFY").await.respond(200, "OK").await;
     let mut charlie_uas = charlie.receive("INVITE").await;
     charlie_uas.respond(200, "OK").with_sdp(CHARLIE_FIRST_ANSWER).await;
     charlie.receive("ACK").await;
+    bob.receive("NOTIFY").await.respond(200, "OK").await;
 
-    let mut nterm = bob.receive("NOTIFY").await;
-    assert_notify(&nterm, "terminated", "SIP/2.0 200");
-    nterm.respond(200, "OK").await;
-
-    // Receive the B2BUA's c-realign re-INVITE so we are firmly in c-realigning.
     let mut c_realign = charlie.receive("INVITE").await;
-    assert_reinvite(c_realign.request(), OFFERLESS, "b-2");
-
-    // B sends an in-dialog INFO during c-realigning → rejected 481.
-    let mut b_info = bob_dialog
-        .send_request(InDialogMethod::Info)
-        .with_header("Content-Type", "application/dtmf-relay")
-        .send()
-        .await;
-    b_info.expect(481).await;
-
+    if awaited == Awaited::Target {
+        info_draws_retry_later(&mut bob_dialog).await;
+    }
     c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
-
     let mut a_realign = alice.receive("INVITE").await;
-    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
+    if awaited == Awaited::Transferee {
+        info_draws_retry_later(&mut bob_dialog).await;
+    }
 
     transferee_answers(&mut a_realign, &alice, &charlie, ALICE_REALIGN_ANSWER).await;
     end_transferred_call(&mut alice_dialog, &bob, &charlie).await;
-
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
+
+    let relayed = h
+        .wire_entries()
+        .iter()
+        .filter(|e| e.from == b2bua.addr && e.raw.starts_with(b"INFO "))
+        .count();
+    assert_eq!(relayed, 0, "B's INFO reaches neither A nor C");
+    let ends: Vec<_> = b2bua.cdr_records().into_iter().map(|cdr| cdr.termination).collect();
+    let [Some(end)] = &ends[..] else { panic!("the call writes one CDR, terminated: {ends:?}") };
+    assert_eq!(
+        (end.cause, end.by_leg.as_deref()),
+        (TerminationCause::RemoteBye, Some("a")),
+        "A's hangup of the transferred call ended it"
+    );
     let _ = h.finish().await;
+}
+
+/// B's INFO draws 500 with `Retry-After: 1`.
+async fn info_draws_retry_later(bob_dialog: &mut Dialog) {
+    let mut info = bob_dialog
+        .send_request(InDialogMethod::Info)
+        .with_body("application/dtmf-relay", b"Signal=5\r\nDuration=160\r\n".to_vec())
+        .send()
+        .await;
+    let refused = info.expect(500).await;
+    assert_eq!(
+        stated_by_response(&refused, "Retry-After").as_deref(),
+        Some("1"),
+        "the 500 to B's INFO states when to retry (RFC 3261 §20.33)"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn refer_allow_c_realign_b_non_bye() {
+    transferor_request_is_held_off("refer-allow-c-realign-b-non-bye", Awaited::Target).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn refer_allow_a_realign_b_non_bye() {
+    transferor_request_is_held_off("refer-allow-a-realign-b-non-bye", Awaited::Transferee).await;
 }
 
 // ── 6. The offer C gives the c-realign reaches A whole ──────────────────

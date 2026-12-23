@@ -218,22 +218,28 @@ fn a_session_change_refused_over_none_is_charged() {
     assert!(change_refused(500, "Retry-After: 3\r\n", closed()).is_some());
 }
 
-/// A transferor's request draws a 481 once the B2BUA re-INVITEs another party
-/// for its accepted REFER, and not before, nor does the other party's.
+/// A transferor's request may draw a 500 with a Retry-After once the B2BUA
+/// re-INVITEs another party for its accepted REFER, and no other refusal: the
+/// B2BUA's BYE is still to come on that dialog. Before that re-INVITE, or from
+/// the other party, the 500 is charged.
 #[test]
-fn a_transferor_s_request_may_draw_a_481_while_the_others_are_joined() {
+fn a_transferor_s_request_may_be_held_off_while_the_others_are_joined() {
     let on = ("c", "ct");
-    let transfer = |joined: bool, (party, leg): (&str, (&str, &str))| {
+    let later = "Retry-After: 1\r\n";
+    let transfer = |joined: bool, (party, leg): (&str, (&str, &str)), status: u16, rows: &str| {
         let mut steps =
             with([request(C, B2BUA, on, "2 REFER"), answer(B2BUA, C, 202, on, "2 REFER")]);
         steps.extend(joined.then(|| request(B2BUA, A, ("a", "at"), "7 INVITE")));
         steps.push(request(party, B2BUA, leg, "3 INFO"));
-        steps.push(answer(B2BUA, party, 481, leg, "3 INFO"));
+        steps.push(sent(B2BUA, party, &format!("SIP/2.0 {status} Reason"), leg, "3 INFO", rows));
         judged(steps, None)
     };
-    assert_eq!(transfer(true, (C, on)), None);
-    assert!(transfer(false, (C, on)).is_some());
-    assert!(transfer(true, (A, ("a", "at"))).is_some());
+    assert_eq!(transfer(true, (C, on), 500, later), None);
+    assert!(transfer(true, (C, on), 500, "").is_some());
+    assert!(transfer(true, (C, on), 481, "").is_some());
+    assert!(transfer(true, (C, on), 481, later).is_some());
+    assert!(transfer(false, (C, on), 500, later).is_some());
+    assert!(transfer(true, (A, ("a", "at")), 500, later).is_some());
 }
 
 /// A BYE of another leg that came before the request left does not excuse
