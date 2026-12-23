@@ -54,6 +54,14 @@ pub struct Deactivated {
 /// Every deactivated rule, by token.
 pub const DEACTIVATED: &[Deactivated] = &[
     Deactivated {
+        id: RuleId::C0PortNonZero,
+        why: "port 0 rejects, removes or disables a stream whatever its connection address says \
+              (RFC 3264 §5.1, §6, §8.2), and a capability description has it beside an \
+              arbitrary address (§9); only an initial offer that does not know its address yet \
+              may not use it (§8.4), and the wire does not show that this is why the address \
+              is unspecified",
+    },
+    Deactivated {
         id: RuleId::NoTarget404,
         why: "a proxy that finds no target answers 404 (RFC 3261 §16.3), but an element that \
               rejects a request it did not forward may be a UAS or a B2BUA, which answer any \

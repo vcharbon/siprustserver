@@ -97,15 +97,6 @@
       "relayed": 0,
       "buckets": {}
     },
-    "c0-port-non-zero": {
-      "hits": 0,
-      "documents": 0,
-      "occasions": 8,
-      "decided": 8,
-      "by_role": {},
-      "relayed": 0,
-      "buckets": {}
-    },
     "contact-on-dialog-response": {
       "hits": 0,
       "documents": 0,
@@ -503,6 +494,7 @@
     }
   },
   "deactivated": {
+    "c0-port-non-zero": "port 0 rejects, removes or disables a stream whatever its connection address says (RFC 3264 §5.1, §6, §8.2), and a capability description has it beside an arbitrary address (§9); only an initial offer that does not know its address yet may not use it (§8.4), and the wire does not show that this is why the address is unspecified",
     "no-target-404": "a proxy that finds no target answers 404 (RFC 3261 §16.3), but an element that rejects a request it did not forward may be a UAS or a B2BUA, which answer any final: the wire does not show that no target was found",
     "tag-consistency": "a final under a To-tag none of the transaction's provisionals carried may be the final of another early dialog (RFC 3261 §12.1, §13.2.2.4) as well as that of a UAS that changed its tag: the wire does not tell them apart",
     "unmatched-prack-proxied": "a proxy forwards a PRACK it holds no reliable provisional for (RFC 3262 §3), but an element that answers one itself may be a UAS or a B2BUA, which do: the wire does not show which it is"

@@ -7,9 +7,9 @@
 use super::*;
 use rfc_rules::verdict::{
     AckBodyOnClosedRound, AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerStreamRetyped,
-    AnswerTLineDiffers, DirectionPairInvalid, HeldAndRejectedStreams, OfferLeftUnanswered,
-    OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat,
-    SdpOriginDiverged, SecondAnswerDiverged,
+    AnswerTLineDiffers, DirectionPairInvalid, OfferLeftUnanswered, OfferWhilePending,
+    PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat, SdpOriginDiverged,
+    SecondAnswerDiverged,
 };
 
 pub(super) const LIVE: &[Live] = &[
@@ -57,7 +57,6 @@ pub(super) const LIVE: &[Live] = &[
     Live::either_end(RuleId::PayloadTypeMappingStable, payload_type_mapping_stable)
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::SdpBodyParseable, sdp_body_parseable),
-    Live::emitter(RuleId::C0PortNonZero, c0_port_non_zero).roles(&[UaRole::Uac]),
     Live::emitter_unless(
         RuleId::RelayedSessionPlanAgrees,
         other_leg_released,
@@ -533,24 +532,5 @@ fn sdp_body_parseable(f: &rfc_rules::Finding, cid: &str) -> String {
     format!(
         "Sent an SDP body that fails the RFC 3264 / RFC 4566 grammar check: \
          {sdp_failure} (callId {cid})",
-    )
-}
-
-fn c0_port_non_zero(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::HeldAndRejectedStreams(HeldAndRejectedStreams {
-        held_stream_indexes,
-        held_streams,
-        held_c_lines,
-        ..
-    })) = &f.decision
-    else {
-        return String::new();
-    };
-    format!(
-        "SDP body holds and rejects the same stream(s) — {rows} (callId {cid}) — RFC 3264 \
-         §6 / §8.4: an unspecified c= says \"hold\", port 0 says \"rejected\"",
-        rows = stream_rows(held_stream_indexes, held_streams, held_c_lines, |i, m, c| {
-            format!("m=[{i}] {m} under c={c}")
-        }),
     )
 }
