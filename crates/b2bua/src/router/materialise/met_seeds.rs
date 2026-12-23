@@ -3,6 +3,8 @@
 
 use call::Call;
 
+use super::given_up_dialled::given_up_seeds;
+use super::seed_images::ImageReads;
 use super::seeds::seeds_for;
 
 /// The seeds a meeting with the other copy hands the layer: the INVITE server
@@ -23,7 +25,8 @@ pub(in crate::router) fn answered_invite_seeds(call: &Call) -> Vec<sip_txn::TxnS
 /// The seeds the call's primary hands the layer when it takes its backup's
 /// copy at a meeting, for the legs that copy dialled and `live`, the
 /// primary's own copy until the meeting, does not: each leg's dialling INVITE
-/// another node sent that is in flight at `now_ms`, as a client INVITE. A leg's
+/// another node sent that is in flight at `now_ms`, as a client INVITE, or
+/// held past the Timer B that ended it ([`given_up_seeds`]). A leg's
 /// cookie names the call's primary, so the INVITE's responses reach it (ADR-0055
 /// §8), and it takes the INVITE's client transaction over from the record
 /// (ADR-0047 D7).
@@ -44,8 +47,10 @@ pub(in crate::router) fn dialled_invite_seeds(
         .collect();
     seeds_for(call, now_ms)
         .into_iter()
+        .chain(given_up_seeds(call, now_ms, &ImageReads::default()))
         .filter(|s| match s {
-            sip_txn::TxnSeed::ClientInvite { invite, .. } => {
+            sip_txn::TxnSeed::ClientInvite { invite, .. }
+            | sip_txn::TxnSeed::ClientGivenUp { invite, .. } => {
                 invite.top_via().branch().is_some_and(|b| branches.contains(&b))
             }
             _ => false,

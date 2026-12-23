@@ -60,7 +60,8 @@ server transaction answers that retransmission with its latest provisional
 releases a CANCEL held on it (carried by the seed or sent later by the
 survivor). One resend only; the INVITE bound still ends a callee that answers
 nothing, and what is left of its Timer B an INVITE whose hop was reported dead
-(ADR-0044): past it, no seed is made.
+(ADR-0044). Past it the seed sends nothing and holds the CANCEL for the 64·T1 of
+the give-up.
 
 ### X2 — The caller is answered at once
 

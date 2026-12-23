@@ -1,7 +1,9 @@
 //! A dialling INVITE whose hop answered nothing is in flight until the Timer B
-//! its first copy started (RFC 3261 §17.1.1.2), and over from then on.
+//! its first copy started (RFC 3261 §17.1.1.2), then held 64·T1, in flight no
+//! more.
 
 use super::*;
+use crate::router::materialise::given_up_dialled::given_up_seeds;
 use crate::router::materialise::{
     dialled_invite_seeds, has_invite_to_serve, may_be_taken_over_for_an_invite,
 };
@@ -41,6 +43,25 @@ fn a_dead_hops_invite_seeds_what_is_left_of_its_timer_b_and_nothing_past_it() {
     assert!(!has_invite_to_serve(&call, TIMER_B_AT_MS), "nothing is in flight");
 }
 
+/// The bound and the CANCEL of each INVITE seeded as given up.
+fn held(seeds: &[TxnSeed]) -> Vec<(u64, bool)> {
+    let held = |s: &TxnSeed| match s {
+        TxnSeed::ClientGivenUp { bound_ms, cancel, .. } => Some((*bound_ms, cancel.is_some())),
+        _ => None,
+    };
+    seeds.iter().filter_map(held).collect()
+}
+
+#[test]
+fn past_timer_b_the_invite_is_held_with_its_cancel_for_64_t1() {
+    let call = rerouted(true);
+    let at = |now_ms| held(&given_up_seeds(&call, now_ms, &ImageReads::default()));
+    assert_eq!(at(TIMER_B_AT_MS - 1), []);
+    assert_eq!(at(TIMER_B_AT_MS), [(32_000, true)]);
+    assert_eq!(at(TIMER_B_AT_MS + 31_999), [(1, true)]);
+    assert_eq!(at(TIMER_B_AT_MS + 32_000), []);
+}
+
 /// A 100 is not on record, so a hop not reported dead may have sent one: its
 /// INVITE stays in flight on the INVITE bound.
 #[test]
@@ -56,12 +77,13 @@ fn an_ended_invite_may_still_have_brought_a_takeover_copy() {
 }
 
 #[test]
-fn a_met_copys_dial_seeds_nothing_past_its_timer_b() {
+fn a_met_copys_dial_is_in_flight_to_its_timer_b_then_held() {
     let taken = rerouted(true);
     let mut live = taken.clone();
     live.b_legs.clear();
     let this = call::RelayOwner { ordinal: "this".into(), ..Default::default() };
-    let met = |now_ms| bounds(&dialled_invite_seeds(&taken, &live, &this, now_ms));
-    assert_eq!(met(SENT_AT_MS + 12_000), [Some(20_000)]);
-    assert_eq!(met(TIMER_B_AT_MS), []);
+    let met = |now_ms| dialled_invite_seeds(&taken, &live, &this, now_ms);
+    assert_eq!(bounds(&met(SENT_AT_MS + 12_000)), [Some(20_000)]);
+    assert_eq!(bounds(&met(TIMER_B_AT_MS)), []);
+    assert_eq!(held(&met(TIMER_B_AT_MS)), [(32_000, true)]);
 }

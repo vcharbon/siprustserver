@@ -87,6 +87,7 @@ pub(super) fn seeds_reading(call: &Call, now_ms: i64, reads: &ImageReads) -> Vec
                 // §17.1.3, §17.2.3): one of each may share a branch.
                 let (server, via) = match &seed {
                     TxnSeed::ClientInvite { invite, .. }
+                    | TxnSeed::ClientGivenUp { invite, .. }
                     | TxnSeed::ClientRejected { invite, .. } => (false, invite.top_via()),
                     TxnSeed::ServerInvite { request, .. } => (true, request.top_via()),
                     TxnSeed::ServerAccepted { response, .. } => (true, response.top_via()),
@@ -173,7 +174,8 @@ fn record_seeds(
 /// releasing the CANCEL, or with its final, which ends the transaction with the
 /// CANCEL unsent (§17.2.1). A record that does not rebuild the caller's INVITE
 /// is never served (ADR-0052 §11): it seeds none. An INVITE whose hop is dead
-/// ends at the Timer B its first copy started, and past it seeds none.
+/// ends at the Timer B its first copy started, and past it seeds none here
+/// ([`given_up_seeds`](super::given_up_dialled::given_up_seeds)).
 fn dialog_creating_seed(
     call: &Call,
     leg: &Leg,
@@ -214,16 +216,27 @@ fn dialog_creating_seed(
         Some(ends_at) => Some(left_until(ends_at, OutboundInvite::TIMER_B_MS, now_ms)?),
         None => None,
     };
+    let mut seed = dialled_seed(leg, dialled, record, reads)?;
+    if let TxnSeed::ClientInvite { bound_ms, .. } = &mut seed {
+        *bound_ms = left;
+    }
+    Some(seed)
+}
+
+/// The client seed of the INVITE that dialled `leg`, `record` its request
+/// record, with the CANCEL the record says was sent for it.
+pub(super) fn dialled_seed(
+    leg: &Leg,
+    dialled: &OutboundInvite,
+    record: &RequestRecord,
+    reads: &ImageReads,
+) -> Option<TxnSeed> {
     let cancel = dialled.cancel_sent.then(|| match &dialled.cancel_image {
         Some(image) => HeldCancel::Sent(image),
         None => HeldCancel::Rebuilt,
     });
     let provisional = drew_provisional(leg) && cancel.is_none();
-    let mut seed = client_seed(record.sent.as_ref()?, provisional, cancel, reads)?;
-    if let TxnSeed::ClientInvite { bound_ms, .. } = &mut seed {
-        *bound_ms = left;
-    }
-    Some(seed)
+    client_seed(record.sent.as_ref()?, provisional, cancel, reads)
 }
 
 /// Whether the record of `leg` holds a provisional of the INVITE that dialled
@@ -358,7 +371,7 @@ fn remaining_ms(record: &RequestRecord, now_ms: i64) -> Option<u64> {
 
 /// What is left at `now_ms` of a timer of `full` ms that ends `at_ms`; `None`
 /// once it ended.
-fn left_until(at_ms: i64, full: i64, now_ms: i64) -> Option<u64> {
+pub(super) fn left_until(at_ms: i64, full: i64, now_ms: i64) -> Option<u64> {
     let left = at_ms.saturating_sub(now_ms).min(full);
     u64::try_from(left).ok().filter(|left| *left > 0)
 }

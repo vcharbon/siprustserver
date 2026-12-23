@@ -77,6 +77,9 @@ impl Owner {
                     }
                     went_in
                 }
+                TxnSeed::ClientGivenUp { invite, dest, cancel, bound_ms } => {
+                    self.seed_client_given_up(call_ref, invite, dest, cancel, bound_ms)
+                }
                 TxnSeed::ClientRejected { invite, dest, bound_ms } => {
                     self.seed_client_rejected(call_ref, invite, dest, bound_ms)
                 }
@@ -342,39 +345,19 @@ impl Owner {
         provisional: bool,
         cancel: Option<Box<SipRequest>>,
     ) -> bool {
-        let Some(branch) = invite.top_via().branch().filter(|b| !b.is_empty()).map(str::to_string)
-        else {
-            return false;
-        };
-        if self.clients.contains_key(&branch) {
-            return false;
-        }
-        let ViaMarks { call_ref: via_call_ref, leg_id, incarnation_mark } =
-            extract_via_custom_params(&invite);
+        let Some(branch) = self.vacant_client_branch(&invite) else { return false };
         let full = self.invite_initial_timeout_ms;
         let left = ms(bound_ms.map_or(full, |left| left.min(full)));
         let bound = self.arm(Timer::ClientTimeout(branch.clone()), left);
         let resend = (!provisional)
             .then(|| bytes::Bytes::from(serialize(&SipMessage::Request(invite.clone()))));
-        let head = NewTransaction {
-            id: TxnId::Client(branch.clone()),
-            kind: TxnKind::Invite,
-            method: Method::Invite,
-            cseq: invite.cseq().seq(),
-            call_id: invite.call_id().as_str().to_string(),
-            from_tag: invite.from().tag().unwrap_or_default().to_string(),
-            original_request: Some(invite),
-            call_ref: via_call_ref.or_else(|| Some(call_ref.to_string())),
-            leg_id,
-            incarnation_mark,
-            state: if provisional { TxnState::Proceeding } else { TxnState::Trying },
-            destination: Some(dest),
-            home: HomeId::FIRST,
-        };
+        let state = if provisional { TxnState::Proceeding } else { TxnState::Trying };
+        let head = client_invite_head(call_ref, &branch, invite, dest, state);
         self.open_txn_with(head, |txn| {
             txn.timeout_kind = TxnTimeoutKind::Transaction;
             txn.timeout_key = Some(bound);
             txn.seed_resend = resend;
+            txn.dead_hop_reported = bound_ms.is_some();
         });
         if let Some(cancel) = cancel {
             self.seed_held_cancel(&branch, *cancel, dest);
@@ -395,32 +378,39 @@ impl Owner {
         dest: SocketAddr,
         bound_ms: u64,
     ) -> bool {
-        let Some(branch) = invite.top_via().branch().filter(|b| !b.is_empty()).map(str::to_string)
-        else {
-            return false;
-        };
-        if self.clients.contains_key(&branch) {
-            return false;
-        }
-        let ViaMarks { call_ref: via_call_ref, leg_id, incarnation_mark } =
-            extract_via_custom_params(&invite);
-        self.open_txn(NewTransaction {
-            id: TxnId::Client(branch.clone()),
-            kind: TxnKind::Invite,
-            method: Method::Invite,
-            cseq: invite.cseq().seq(),
-            call_id: invite.call_id().as_str().to_string(),
-            from_tag: invite.from().tag().unwrap_or_default().to_string(),
-            original_request: Some(invite),
-            call_ref: via_call_ref.or_else(|| Some(call_ref.to_string())),
-            leg_id,
-            incarnation_mark,
-            state: TxnState::Completed,
-            destination: Some(dest),
-            home: HomeId::FIRST,
-        });
+        let Some(branch) = self.vacant_client_branch(&invite) else { return false };
+        self.open_txn(client_invite_head(call_ref, &branch, invite, dest, TxnState::Completed));
         self.hold_for(TxnRef::Client(&branch), Hold::TimerD, ms(bound_ms));
         true
+    }
+
+    /// A client INVITE Timer B ended on the node that sent it, keyed and
+    /// attributed as [`seed_client_invite`](Self::seed_client_invite) does,
+    /// held for `bound_ms` from now as that node's give-up holds it, `cancel`
+    /// awaiting a late provisional (RFC 3261 §9.1). `false` when the INVITE
+    /// names no branch or a client transaction holds it.
+    fn seed_client_given_up(
+        &mut self,
+        call_ref: &str,
+        invite: SipRequest,
+        dest: SocketAddr,
+        cancel: Option<Box<SipRequest>>,
+        bound_ms: u64,
+    ) -> bool {
+        let Some(branch) = self.vacant_client_branch(&invite) else { return false };
+        self.open_txn(client_invite_head(call_ref, &branch, invite, dest, TxnState::Trying));
+        self.hold_for(TxnRef::Client(&branch), Hold::GaveUp, ms(bound_ms));
+        if let Some(cancel) = cancel {
+            self.seed_held_cancel(&branch, *cancel, dest);
+        }
+        true
+    }
+
+    /// The branch of `invite`, `None` where it names none or a client
+    /// transaction holds it.
+    fn vacant_client_branch(&self, invite: &SipRequest) -> Option<String> {
+        let branch = invite.top_via().branch().filter(|b| !b.is_empty())?;
+        (!self.clients.contains_key(branch)).then(|| branch.to_string())
     }
 
     /// Re-send, once, the INVITE of the seeded `Trying` transaction at
@@ -488,5 +478,33 @@ impl Owner {
         } else {
             Reoffer::Unmatched
         }
+    }
+}
+
+/// The client transaction of the seeded `invite` on `branch`, attributed from
+/// its Via, to `call_ref` where that names no call.
+fn client_invite_head(
+    call_ref: &str,
+    branch: &str,
+    invite: SipRequest,
+    dest: SocketAddr,
+    state: TxnState,
+) -> NewTransaction {
+    let ViaMarks { call_ref: via_call_ref, leg_id, incarnation_mark } =
+        extract_via_custom_params(&invite);
+    NewTransaction {
+        id: TxnId::Client(branch.to_string()),
+        kind: TxnKind::Invite,
+        method: Method::Invite,
+        cseq: invite.cseq().seq(),
+        call_id: invite.call_id().as_str().to_string(),
+        from_tag: invite.from().tag().unwrap_or_default().to_string(),
+        original_request: Some(invite),
+        call_ref: via_call_ref.or_else(|| Some(call_ref.to_string())),
+        leg_id,
+        incarnation_mark,
+        state,
+        destination: Some(dest),
+        home: HomeId::FIRST,
     }
 }

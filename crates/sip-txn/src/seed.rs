@@ -10,14 +10,15 @@ use sip_message::{SipRequest, SipResponse};
 /// ([`TransactionLayer::seed`](crate::TransactionLayer::seed)). The first copy
 /// of its request, and of its final, already left the wire from the node that
 /// held it: an INVITE seed runs no retransmit ladder; a client one the record
-/// holds no provisional for re-sends its INVITE once.
+/// holds no provisional for re-sends its INVITE once, unless it gave up.
 #[derive(Debug, Clone)]
 pub enum TxnSeed {
     /// A client INVITE this side sent toward `dest`, still awaiting its final:
     /// keyed by the INVITE's top-Via branch and attributed from its Via `cr` /
     /// `lg` params. No retransmit ladder runs. `bound_ms` is what is left
     /// of the Timer B the first copy started, for an INVITE nothing answered
-    /// (RFC 3261 §17.1.1.2); with none the INVITE bound is armed from the seed.
+    /// (RFC 3261 §17.1.1.2): the seed then ends unreported, its hop reported
+    /// dead already (ADR-0044); with none the INVITE bound is armed from the seed.
     /// `provisional` says the record holds a provisional for it: the seed opens
     /// `Proceeding`, else `Trying`, where a CANCEL waits for one (RFC 3261
     /// §9.1), and the INVITE is re-sent once at the seed so the callee resends
@@ -36,6 +37,18 @@ pub enum TxnSeed {
         cancel: Option<Box<SipRequest>>,
         ack_ahead: Option<(Vec<u8>, SocketAddr)>,
         bound_ms: Option<u64>,
+    },
+    /// A client INVITE this side sent toward `dest` that nothing answered and
+    /// Timer B ended (RFC 3261 §17.1.1.2): keyed and attributed as
+    /// `ClientInvite` is, held for `bound_ms` from the seed, what is left of
+    /// the give-up's hold. Nothing is sent for it and its end is not reported.
+    /// A late provisional releases `cancel` (§9.1); a late final is taken as on
+    /// the node that gave up.
+    ClientGivenUp {
+        invite: SipRequest,
+        dest: SocketAddr,
+        cancel: Option<Box<SipRequest>>,
+        bound_ms: u64,
     },
     /// A client INVITE this side sent toward `dest` that took a non-2xx
     /// final, its ACK not known to have left: `invite` as it left, keyed by

@@ -44,7 +44,8 @@
 //! 8. **seed** — the in-flight transactions the record names, the answered
 //!    INVITEs whose 2xx it retains, every non-INVITE request record's client
 //!    and server halves ([`seeds::seeds_for`]) and every answered non-INVITE
-//!    request still Completed ([`seeds::answered_seeds`]), are rebuilt in the
+//!    request still Completed ([`seeds::answered_seeds`]), and the INVITEs a
+//!    dead hop left past Timer B ([`given_up_dialled`]), are rebuilt in the
 //!    transaction layer, on every origin, so the layer owns their ACKs, their
 //!    Timer D / E / G / L and the copies of their requests; the requests the
 //!    call awaits answers to are queued to be sent again ([`super::resend`]);
@@ -66,6 +67,7 @@
 //! mark and no watch. A call never imported into `pri:{self}` (its only copy is
 //! the peer's `bak:{self}`) is a genuine miss here.
 
+mod given_up_dialled;
 mod met_seeds;
 mod named_requests;
 mod owed_acks;
@@ -332,6 +334,7 @@ async fn serve(
     }
     let reads = seed_images::ImageReads::default();
     let mut seeds = seeds::seeds_reading(call, now_ms, &reads);
+    seeds.extend(given_up_dialled::given_up_seeds(call, now_ms, &reads));
     for _ in 0..reads.cancels_rebuilt() {
         tracing::warn!(%call_ref, "a held CANCEL's image does not read: rebuilt from its INVITE");
         ctx.metrics.bump_held_cancel_rebuilt();
@@ -469,9 +472,9 @@ pub(super) enum Offered {
 
 /// Whether `call` names an INVITE transaction a live copy must serve at
 /// `now_ms` — one a materialisation would seed ([`seeds::seeds_for`]): an
-/// INVITE awaiting its final, whose bound and finals the copy owns, a 2xx awaiting its ACK, whose
-/// retransmission ladder the copy resumes (RFC 3261 §13.3.1.4), or the
-/// caller's non-2xx, repeated until her ACK (§17.2.1).
+/// INVITE awaiting its final, whose bound and finals the copy owns, a 2xx
+/// awaiting its ACK, whose retransmission ladder the copy resumes (RFC 3261
+/// §13.3.1.4), or the caller's non-2xx, repeated until her ACK (§17.2.1).
 pub(super) fn has_invite_to_serve(call: &Call, now_ms: i64) -> bool {
     seeds::seeds_for(call, now_ms).iter().any(|s| {
         matches!(
