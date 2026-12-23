@@ -301,7 +301,9 @@ stands down when:
   the transactions, never from a sequence a refusal raised), and each other request the
   copy relayed itself, as the same relay (`call::helpers::holds_relays_of`;
   `PendingRequest::relayed_by` names the relaying node). A relay the copy holds as the
-  primary's own returns its final to the primary and pins nothing. Nor does a leg's
+  primary's own returns its final to the primary and pins nothing. Nor does the copy's
+  own keepalive probe, once the primary's body reached its CSeq and holds no other
+  request there (ADR-0055 §8). Nor does a leg's
   dialling INVITE the copy sent, awaiting its final or not: its cookie names the
   call's primary (ADR-0055 §8), so once the proxy reads the primary alive the
   INVITE's responses reach the primary, which takes the INVITE's client transaction
@@ -328,7 +330,7 @@ stands down when:
   the copy's writes before it reclaims, so its reclaim write covers them; it makes that
   write before it is routable, its calls parked until then (ADR-0055 §8); or
 - the primary deleted the call (the same incarnation, or one the delete does not name),
-  and the copy holds no request whose final only it sees.
+  and the copy holds no request, its keepalive probe apart, whose final only it sees.
 
 The rule is read at the turn, not at the apply: the copy may have written again in
 between. Standing down releases the copy local-only: its timers are cancelled, nothing

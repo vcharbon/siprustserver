@@ -20,7 +20,12 @@ use super::leg::{every_leg, find_leg};
 /// another worker made — another ordinal, or a former boot of `by`'s —
 /// returns to that worker.
 ///
-/// A non-INVITE record is held as the same record on the same dialog: its
+/// A keepalive probe's final is owed to no one: no record and a record lacking
+/// its dialog hold the probe, and so does a dialog to which that final is a
+/// stray, no evidence of a lost request (ADR-0055 §4): its sequence reached
+/// the probe's CSeq, and it holds no other request there.
+///
+/// Any other non-INVITE record is held as the same record on the same dialog: its
 /// origin, the CSeq it went out with, the method, and the CSeq and Call-ID of
 /// the request it received. An INVITE relay awaiting its final is held by the
 /// same dialog's last INVITE when it is the same transaction or a later one;
@@ -31,14 +36,28 @@ pub fn holds_records_of(held: Option<&Call>, other: &Call, by: &RelayOwner) -> b
         let held_leg = held.and_then(|h| find_leg(h, &other_leg.leg_id));
         other_leg.dialogs.iter().all(|o| {
             let ours = held_leg.and_then(|l| l.dialogs.by_tags(&o.our_tag, &o.peer_tag));
+            let holds = |p: &RequestRecord| match p.is_keepalive() {
+                true => ours.is_none_or(|d| strays_final_of(d, p)),
+                false => ours.is_some_and(|d| d.requests.iter().any(|h| same_record(h, p))),
+            };
             let records = o
                 .requests
                 .iter()
                 .filter(|p| p.method != "INVITE" && p.relayed_by == *by)
-                .all(|p| ours.is_some_and(|d| d.requests.iter().any(|h| same_record(h, p))));
+                .all(holds);
             records && holds_invite_relay(held_leg.zip(ours), other_leg, o, by)
         })
     })
+}
+
+/// Whether the final of `probe`, a keepalive probe the other copy sent on the
+/// same dialog, matches neither trigger 1 nor 2 of ADR-0055 §4 on `held`; the
+/// next request `held` sends then goes above the probe's CSeq.
+fn strays_final_of(held: &Dialog, probe: &RequestRecord) -> bool {
+    let other =
+        |r: &RequestRecord| r.outbound_cseq == probe.outbound_cseq && r.branch() != probe.branch();
+    held.our_cseq >= probe.outbound_cseq
+        && !held.requests.iter().chain(&held.sent_invite).any(other)
 }
 
 /// Whether `ours` — the same dialog in the other record, on its leg — holds

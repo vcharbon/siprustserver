@@ -8,7 +8,8 @@
 //! primary deleted the call and the copy holds no request whose final only it
 //! sees ([`finishes_nothing_alone`]) or is still undecided: the caller's
 //! INVITE it seeded was the reclaimed primary's to answer, and the primary
-//! ended the call. A primary's ending that leaves the copy a request only it
+//! ended the call. Its own keepalive probe pins it on neither: the primary
+//! probes the dialog again on its interval. A primary's ending that leaves the copy a request only it
 //! can answer ends the call there too, the copy's teardown answering it.
 //! Otherwise it plays on and is shed at quiescence (ADR-0014).
 //!
@@ -125,9 +126,11 @@ pub(super) async fn stand_down_turn(
 /// copy (ADR-0055 §7: the copy's state stamp at or below the primary's
 /// vector, so the primary read every compared write the copy made), and every
 /// request record the copy keeps open held in the primary's record
-/// ([`finishes_nothing_alone`]). A leg's dialling INVITE the copy sent pins
-/// nothing: its cookie names the call's primary, which takes its client
-/// transaction over from the record (ADR-0047 D7).
+/// ([`finishes_nothing_alone`]). The copy's keepalive probe pins it only while
+/// the primary's record did not read the probe's CSeq, or holds another
+/// request there. A leg's dialling INVITE the copy sent pins nothing: its
+/// cookie names the call's primary, which takes its client transaction over
+/// from the record (ADR-0047 D7).
 pub(super) fn covers(primary: &Enveloped, copy: &Enveloped, by: &RelayOwner) -> bool {
     let contained = match (primary.topology.as_ref(), copy.topology.as_ref()) {
         (Some(p), Some(c)) => contains(p, c),
@@ -141,7 +144,8 @@ pub(super) fn covers(primary: &Enveloped, copy: &Enveloped, by: &RelayOwner) -> 
 /// Whether `copy` on worker `by` holds no request whose final only it sees
 /// that `record` — the primary's, or none once deleted — lacks: every request
 /// record it keeps open — relayed, its own, or held for a later final, any
-/// method — is the record's (`call::helpers::holds_records_of`). A final
+/// method — is the record's (`call::helpers::holds_records_of`), its keepalive
+/// probe, whose final no party awaits, apart. A final
 /// follows the Via to the node that sent the request (RFC 3261 §18.2.2), and
 /// a held request's final leaves on the server transaction only the copy
 /// holds: a copy that relinquished either leaves its peer with no final, so

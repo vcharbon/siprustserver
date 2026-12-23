@@ -661,8 +661,8 @@ goes there. The other owner may have sent that request under the same Via: the
 owner named takes it back with the call and repeats it until it has the final.
 Once a returned primary is alive, the call it reclaimed from a takeover copy
 has one owner for every leg's dialling INVITE and every in-dialog request; a
-re-INVITE round the copy relayed, or any other request it awaits a final for,
-keeps the copy playing on until that final.
+re-INVITE round the copy relayed, or any other request but its keepalive it
+awaits a final for, keeps the copy playing on until that final.
 
 A worker's own in-dialog requests keep following the route set through the
 proxy, which forwards them without an ownership check. While two copies run (a
@@ -685,7 +685,10 @@ and the copy stands down on that write
 (`late_park_pass_of_a_worker_ready_on_its_hard_timer.rs`). A copy the
 write does not cover, one that wrote after the worker's pull, or holds a
 non-INVITE request of its own open, plays on until a later write of the
-worker covers it. A message the proxy routes to the backup
+worker covers it. Its open keepalive OPTIONS alone keeps no copy: once the
+worker's record reached that CSeq and holds no other request there, the
+OPTIONS' final is a stray to the worker (§4), which probes again on its
+interval (`request_open_beside_a_keepalive.rs`). A message the proxy routes to the backup
 meanwhile takes the call over afresh there; a final the copy takes that way is
 met by the worker, which writes the call once so the copy stands down again,
 and a 2xx it takes from the copy goes on along the copy's §13.3.1.4 ladder,
