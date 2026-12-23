@@ -1,6 +1,6 @@
 //! The crate's named locks (ADR-0051 §7): every [`crate::queue::PacketQueue`]
-//! takes its state under `packet_queue`, a stream endpoint its connections and
-//! what each has to write under theirs, and a poisoned one is recovered and
+//! takes its state under `packet_queue`, a stream endpoint its connections,
+//! what they received and what each has to write under theirs, and a poisoned one is recovered and
 //! counted (`sip_net_poisoned_lock_recoveries_total{lock}`).
 
 use std::sync::{Mutex, MutexGuard};
@@ -9,11 +9,12 @@ use lock_poison::Recoveries;
 use metric_catalogue::{Dim, Family, Labels};
 
 const PACKET_QUEUE: &str = "packet_queue";
+const STREAM_INBOUND: &str = "stream_inbound";
 const STREAM_OUTBOX: &str = "stream_outbox";
 const STREAM_TABLE: &str = "stream_table";
 
 /// Every lock name, in counter order: the `lock` label's values.
-pub const LOCKS: [&str; 3] = [PACKET_QUEUE, STREAM_OUTBOX, STREAM_TABLE];
+pub const LOCKS: [&str; 4] = [PACKET_QUEUE, STREAM_INBOUND, STREAM_OUTBOX, STREAM_TABLE];
 
 /// The recoveries of the crate's locks in this process.
 pub static RECOVERIES: Recoveries<{ LOCKS.len() }> = Recoveries::new(LOCKS);
@@ -21,6 +22,11 @@ pub static RECOVERIES: Recoveries<{ LOCKS.len() }> = Recoveries::new(LOCKS);
 /// Lock a queue's state `m`.
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     RECOVERIES.mutex(m, PACKET_QUEUE)
+}
+
+/// Lock what connections received and nobody took.
+pub(crate) fn inbound<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    RECOVERIES.mutex(m, STREAM_INBOUND)
 }
 
 /// Lock what waits to be written on a connection.

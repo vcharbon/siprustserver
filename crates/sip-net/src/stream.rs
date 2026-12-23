@@ -8,11 +8,15 @@
 //!
 //! The end of a connection is counted and told to nobody: what was lost with
 //! it is caught by the timers of whoever waits for an answer.
+//!
+//! A consumer pulls: a connection whose messages it does not take is no longer
+//! read, and its peer is slowed by the transport.
 
 mod bytes;
 mod connection;
 mod counters;
 mod endpoint;
+mod inbound;
 mod limits;
 mod outbox;
 mod table;

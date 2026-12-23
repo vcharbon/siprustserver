@@ -33,6 +33,7 @@ use super::parse_refusal::ParseRefusals;
 use super::refusals::InviteRefusals;
 use super::self_release::SelfReleaseWatch;
 use super::shrink::{shrink_idle, SHRINK_MIN_CAPACITY};
+use super::stream_gate::{Queued, StreamGate};
 use super::txn::{CancelWire, HeldAs, Timer, Transaction, TxnId, TxnRef, TxnRole};
 use super::unattributed::Unattributed;
 
@@ -64,7 +65,11 @@ pub(super) struct Owner {
     pub(super) servers: HashMap<ServerTxnKey, Box<Transaction>>,
     pub(super) timers: DelayQueue<Timer>,
     pub(super) parser: Arc<dyn SipParser + Send + Sync>,
-    pub(super) events_tx: mpsc::Sender<TransactionEvent>,
+    pub(super) events_tx: mpsc::Sender<Queued>,
+    /// What the events raised by connections hold of `events_tx`'s queue.
+    pub(super) stream_gate: StreamGate,
+    /// Whether the packet this turn handles came on a connection.
+    pub(super) on_stream: bool,
     /// The entry stamps of the events in `events_tx`'s queue.
     pub(super) event_ages: Arc<EventAges>,
     /// The keepalive lane ([`TransactionConfig::keepalive_lane`](crate::TransactionConfig)),
@@ -176,7 +181,7 @@ impl Owner {
     /// sized all three).
     pub(super) fn new(
         parser: Arc<dyn SipParser + Send + Sync>,
-        (events_tx, event_ages): (mpsc::Sender<TransactionEvent>, Arc<EventAges>),
+        (events_tx, event_ages): (mpsc::Sender<Queued>, Arc<EventAges>),
         (keepalive_tx, unattributed_tx): (
             Option<mpsc::Sender<TransactionEvent>>,
             Option<mpsc::Sender<TransactionEvent>>,
@@ -198,6 +203,8 @@ impl Owner {
             timers: DelayQueue::new(),
             parser,
             events_tx,
+            stream_gate: StreamGate::new(config.stream_event_capacity()),
+            on_stream: false,
             event_ages,
             keepalive_tx,
             unattributed_tx,

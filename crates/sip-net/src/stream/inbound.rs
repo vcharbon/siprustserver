@@ -1,0 +1,263 @@
+//! What a stream endpoint received and nobody took yet: a lane per connection,
+//! the lanes taken in turn, one message each.
+//!
+//! A message needs a place before it enters, in its connection's lane and in
+//! the endpoint. A connection without one is not read, so its transport slows
+//! its peer, and no other connection waits for it. What such a peer sent waits
+//! out of sight, so the queue tells its delay by how long the connection has been
+//! [`Behind`].
+
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
+
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant;
+
+use super::limits::StreamLimits;
+use crate::poison;
+use crate::queue::QueueLoad;
+use crate::types::{ConnectionId, RecvDisposition, RecvTap, UdpPacket};
+
+/// `count` places, one at least.
+fn places(count: usize) -> Arc<Semaphore> {
+    #[expect(clippy::disallowed_methods, reason = "clamped to MAX_PERMITS")]
+    let places = Semaphore::new(count.clamp(1, Semaphore::MAX_PERMITS));
+    Arc::new(places)
+}
+
+/// The places of one connection.
+pub(super) struct Lane {
+    messages: Arc<Semaphore>,
+    bytes: Arc<Semaphore>,
+    max_bytes: u32,
+}
+
+impl Lane {
+    pub fn new(limits: &StreamLimits) -> Self {
+        let max_bytes = u32::try_from(limits.max_queued_bytes).unwrap_or(u32::MAX).max(1);
+        Self {
+            messages: places(limits.max_queued),
+            bytes: places(usize::try_from(max_bytes).unwrap_or(usize::MAX)),
+            max_bytes,
+        }
+    }
+
+    /// What a message of `len` bytes takes: all the lane's when it is longer,
+    /// so it enters an empty one.
+    fn share(&self, len: usize) -> u32 {
+        u32::try_from(len).unwrap_or(u32::MAX).min(self.max_bytes)
+    }
+}
+
+/// The place of one message, given back when dropped.
+pub(super) struct Place {
+    _message: OwnedSemaphorePermit,
+    _bytes: OwnedSemaphorePermit,
+    _endpoint: OwnedSemaphorePermit,
+}
+
+struct Waiting {
+    entered: Instant,
+    packet: UdpPacket,
+    _place: Place,
+}
+
+#[derive(Default)]
+struct Held {
+    /// The messages of each connection, oldest first. One with none has no
+    /// entry.
+    lanes: HashMap<ConnectionId, VecDeque<Waiting>>,
+    /// The connections of `lanes`, the next one taken first.
+    turns: VecDeque<ConnectionId>,
+    /// Since when each connection that is behind has been.
+    behind: BTreeSet<(Instant, ConnectionId)>,
+    depth: usize,
+    closed: bool,
+}
+
+impl Held {
+    /// How long the next message taken has waited, or the connection longest
+    /// behind has been, whichever is longer.
+    fn wait(&self) -> Duration {
+        let next = self.next().map(|next| next.entered);
+        let behind = self.behind.first().map(|(since, _)| *since);
+        next.into_iter().chain(behind).min().map_or(Duration::ZERO, |since| since.elapsed())
+    }
+
+    fn next(&self) -> Option<&Waiting> {
+        self.lanes.get(self.turns.front()?)?.front()
+    }
+
+    fn push(&mut self, connection: ConnectionId, waiting: Waiting) {
+        let lane = self.lanes.entry(connection).or_default();
+        if lane.is_empty() {
+            self.turns.push_back(connection);
+        }
+        lane.push_back(waiting);
+        self.depth = self.depth.saturating_add(1);
+    }
+
+    fn pop(&mut self) -> Option<UdpPacket> {
+        let connection = self.turns.pop_front()?;
+        let lane = self.lanes.get_mut(&connection)?;
+        let waiting = lane.pop_front()?;
+        if lane.is_empty() {
+            self.lanes.remove(&connection);
+        } else {
+            self.turns.push_back(connection);
+        }
+        self.depth = self.depth.saturating_sub(1);
+        Some(waiting.packet)
+    }
+}
+
+/// A connection that went unread and has not caught up: its peer's messages
+/// have waited as long as this at most. Dropped once it finds nothing more to
+/// read.
+pub(super) struct Behind<'a> {
+    inbound: &'a Inbound,
+    at: (Instant, ConnectionId),
+}
+
+impl Drop for Behind<'_> {
+    fn drop(&mut self) {
+        self.inbound.lock().behind.remove(&self.at);
+    }
+}
+
+pub(super) struct Inbound {
+    held: Mutex<Held>,
+    filled: Notify,
+    places: Arc<Semaphore>,
+    max: usize,
+    tap: OnceLock<RecvTap>,
+}
+
+impl Inbound {
+    /// At most `max` messages wait, all connections together.
+    pub fn new(max: usize) -> Self {
+        Self {
+            held: Mutex::default(),
+            filled: Notify::new(),
+            places: places(max),
+            max,
+            tap: OnceLock::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Held> {
+        poison::inbound(&self.held)
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.max
+    }
+
+    pub fn install_tap(&self, tap: RecvTap) {
+        let _ = self.tap.set(tap);
+    }
+
+    /// The place of a message of `len` bytes in `lane`, when there is one now.
+    pub fn free_place(&self, lane: &Lane, len: usize) -> Option<Place> {
+        Some(Place {
+            _message: lane.messages.clone().try_acquire_owned().ok()?,
+            _bytes: lane.bytes.clone().try_acquire_many_owned(lane.share(len)).ok()?,
+            _endpoint: self.places.clone().try_acquire_owned().ok()?,
+        })
+    }
+
+    /// [`free_place`](Self::free_place), waited for. Connections get the
+    /// endpoint's places in the order they asked.
+    pub async fn place(&self, lane: &Lane, len: usize) -> Option<Place> {
+        Some(Place {
+            _message: lane.messages.clone().acquire_owned().await.ok()?,
+            _bytes: lane.bytes.clone().acquire_many_owned(lane.share(len)).await.ok()?,
+            _endpoint: self.places.clone().acquire_owned().await.ok()?,
+        })
+    }
+
+    /// `connection` is behind from now on.
+    pub fn behind(&self, connection: ConnectionId) -> Behind<'_> {
+        let at = (Instant::now(), connection);
+        self.lock().behind.insert(at);
+        Behind { inbound: self, at }
+    }
+
+    /// Queues `packet` of `connection`; `false` once closed. The tap hears of
+    /// it before a reader can take it.
+    pub fn put(&self, connection: ConnectionId, packet: UdpPacket, place: Place) -> bool {
+        let mut held = self.lock();
+        if held.closed {
+            return false;
+        }
+        if let Some(tap) = self.tap.get() {
+            tap(&packet, RecvDisposition::Delivered);
+        }
+        held.push(connection, Waiting { entered: Instant::now(), packet, _place: place });
+        drop(held);
+        self.filled.notify_one();
+        true
+    }
+
+    /// Tells the tap that `packet` found no place.
+    pub fn refused(&self, packet: &UdpPacket) {
+        if let Some(tap) = self.tap.get() {
+            tap(packet, RecvDisposition::InboxOverflow);
+        }
+    }
+
+    /// The next message; `None` once closed. Cancellation-safe. Each one spends
+    /// a unit of the task's cooperative budget, as
+    /// [`PacketQueue::take`](crate::queue::PacketQueue::take) does.
+    pub async fn take(&self) -> Option<UdpPacket> {
+        loop {
+            let filled = self.filled.notified();
+            {
+                let budget = std::future::poll_fn(tokio::task::coop::poll_proceed).await;
+                let mut held = self.lock();
+                if let Some(packet) = held.pop() {
+                    budget.made_progress();
+                    return Some(packet);
+                }
+                if held.closed {
+                    return None;
+                }
+            }
+            filled.await;
+        }
+    }
+
+    pub fn poll(&self) -> Option<UdpPacket> {
+        self.lock().pop()
+    }
+
+    /// The messages that wait, each connection's oldest first.
+    pub fn peek_all(&self) -> Vec<UdpPacket> {
+        let held = self.lock();
+        let lanes = held.turns.iter().filter_map(|connection| held.lanes.get(connection));
+        lanes.flatten().map(|waiting| waiting.packet.clone()).collect()
+    }
+
+    /// How many messages wait here, and how long: the next one taken, or a
+    /// connection behind when that is longer.
+    pub fn load(&self) -> QueueLoad {
+        let held = self.lock();
+        QueueLoad { depth: held.depth, wait: held.wait() }
+    }
+
+    /// Drops what waits and takes nothing more.
+    pub fn close(&self) {
+        let mut held = self.lock();
+        held.closed = true;
+        held.lanes.clear();
+        held.turns.clear();
+        held.depth = 0;
+        drop(held);
+        self.filled.notify_waiters();
+    }
+}
+
+#[cfg(test)]
+#[path = "inbound_tests.rs"]
+mod tests;

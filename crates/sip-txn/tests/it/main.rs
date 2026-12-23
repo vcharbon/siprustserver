@@ -61,6 +61,7 @@ mod seed_timer_b;
 mod shared_refusals;
 mod stateless_answer;
 mod stateless_options;
+mod stream_gate;
 mod timer_burst;
 mod to_tag_binding;
 mod unanswered;

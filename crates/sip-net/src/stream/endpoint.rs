@@ -13,11 +13,11 @@ use tokio::task::JoinHandle;
 use super::bytes::{ByteListener, ByteStream, ByteStreams};
 use super::connection::serve;
 use super::counters::{bump, StreamCounters, Tally};
+use super::inbound::Inbound;
 use super::limits::{BindStreamOpts, StreamLimits};
 use super::outbox::Refused;
 use super::table::{Connection, Table};
 use crate::net::{Counters, UdpEndpoint};
-use crate::queue::PacketQueue;
 use crate::types::{
     BindError, BindErrorReason, ConnectionId, PreIngressHook, RecvTap, SendError, SendErrorKind,
     UdpEndpointCounters, UdpPacket,
@@ -33,7 +33,7 @@ pub(super) struct Shared {
     local: SocketAddr,
     pub limits: StreamLimits,
     pub table: Table,
-    pub queue: PacketQueue,
+    pub inbound: Inbound,
     pub counters: Counters,
     pub tally: Tally,
     pub pre_ingress: Option<PreIngressHook>,
@@ -115,7 +115,7 @@ impl StreamEndpoint {
             local: listener.local_addr(),
             limits,
             table: Table::new(limits.max_unwritten),
-            queue: PacketQueue::new(bind.queue_max),
+            inbound: Inbound::new(bind.queue_max),
             counters: Counters::default(),
             tally: Tally::default(),
             pre_ingress: bind.pre_ingress,
@@ -163,11 +163,7 @@ impl StreamWatch {
 
     /// The messages queued for its reader; 0 once it is dropped.
     pub fn queue_depth(&self) -> usize {
-        if self.0.table.is_released() {
-            0
-        } else {
-            self.0.queue.depth()
-        }
+        self.0.inbound.load().depth
     }
 
     pub fn counters(&self) -> StreamCounters {
@@ -204,15 +200,15 @@ impl UdpEndpoint for StreamEndpoint {
     }
 
     async fn recv(&self) -> Option<UdpPacket> {
-        self.shared.queue.take().await
+        self.shared.inbound.take().await
     }
 
     fn try_recv(&self) -> Option<UdpPacket> {
-        self.shared.queue.poll()
+        self.shared.inbound.poll()
     }
 
     fn peek_queued(&self) -> Vec<UdpPacket> {
-        self.shared.queue.peek_all()
+        self.shared.inbound.peek_all()
     }
 
     fn local_addr(&self) -> SocketAddr {
@@ -220,11 +216,11 @@ impl UdpEndpoint for StreamEndpoint {
     }
 
     fn queue_depth(&self) -> usize {
-        self.shared.queue.depth()
+        self.shared.inbound.load().depth
     }
 
     fn queue_wait(&self) -> Duration {
-        self.shared.queue.wait()
+        self.shared.inbound.load().wait
     }
 
     fn arrival_age(&self, arrival_ms: u64) -> Duration {
@@ -232,7 +228,7 @@ impl UdpEndpoint for StreamEndpoint {
     }
 
     fn queue_max(&self) -> usize {
-        self.shared.queue.capacity()
+        self.shared.inbound.capacity()
     }
 
     fn counters(&self) -> UdpEndpointCounters {
@@ -244,7 +240,7 @@ impl UdpEndpoint for StreamEndpoint {
     }
 
     fn install_recv_tap(&self, tap: RecvTap) -> bool {
-        self.shared.queue.install_tap(tap);
+        self.shared.inbound.install_tap(tap);
         true
     }
 }
@@ -253,6 +249,6 @@ impl Drop for StreamEndpoint {
     fn drop(&mut self) {
         self.accepting.abort();
         self.shared.table.release();
-        self.shared.queue.close();
+        self.shared.inbound.close();
     }
 }

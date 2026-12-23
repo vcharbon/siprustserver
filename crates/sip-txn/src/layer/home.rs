@@ -9,6 +9,8 @@ use std::task::Poll;
 
 use sip_net::{UdpEndpoint, UdpPacket};
 
+use super::stream_gate::Intake;
+
 /// A local address the layer serves, by its place among the [`Home`]s the
 /// layer was spawned on: [`HomeId::FIRST`] is the first, and the one home of
 /// a layer spawned on one endpoint.
@@ -100,9 +102,29 @@ pub(super) struct Served {
     home: HomeId,
     endpoint: Arc<dyn UdpEndpoint>,
     advertised: Option<String>,
+    /// Whether its messages come on connections.
+    over_streams: bool,
 }
 
 impl Served {
+    fn new(home: HomeId, Home { endpoint, advertised }: Home) -> Self {
+        let over_streams = endpoint.stream_counters().is_some();
+        Self { home, endpoint: Arc::from(endpoint), advertised, over_streams }
+    }
+
+    /// The next message of this home, one of a connection only while `intake`
+    /// has room for it. Cancellation-safe.
+    async fn next(&self, intake: Intake<'_>) -> Option<UdpPacket> {
+        if self.over_streams {
+            intake.has_room().await;
+        }
+        self.endpoint.recv().await
+    }
+
+    pub(super) fn is_over_streams(&self) -> bool {
+        self.over_streams
+    }
+
     /// The endpoint every datagram of this home leaves from.
     pub(super) fn endpoint(&self) -> &dyn UdpEndpoint {
         self.endpoint.as_ref()
@@ -131,9 +153,8 @@ type NextDatagram<'a> = Pin<Box<dyn Future<Output = Option<UdpPacket>> + Send + 
 
 impl Homes {
     /// The one home `home`, the first.
-    pub(super) fn one(Home { endpoint, advertised }: Home) -> Self {
-        let first = Served { home: HomeId::FIRST, endpoint: Arc::from(endpoint), advertised };
-        Self { served: vec![first], first_polled: 0 }
+    pub(super) fn one(home: Home) -> Self {
+        Self { served: vec![Served::new(HomeId::FIRST, home)], first_polled: 0 }
     }
 
     /// The homes of `homes`, in order; refused when there are none or more
@@ -148,11 +169,7 @@ impl Homes {
         let served = homes
             .into_iter()
             .zip(0..=u8::MAX)
-            .map(|(Home { endpoint, advertised }, index)| Served {
-                home: HomeId(index),
-                endpoint: Arc::from(endpoint),
-                advertised,
-            })
+            .map(|(home, index)| Served::new(HomeId(index), home))
             .collect();
         Ok(Self { served, first_polled: 0 })
     }
@@ -175,18 +192,19 @@ impl Homes {
 
     /// The next datagram, with the home it arrived on; `None` once a home's
     /// endpoint is closed, or when there is no home. One home is read as
-    /// its endpoint alone.
-    pub(super) async fn recv(&mut self) -> Option<(UdpPacket, HomeId)> {
+    /// its endpoint alone. A message on a connection is taken only while
+    /// `intake` has room for it.
+    pub(super) async fn recv(&mut self, intake: Intake<'_>) -> Option<(UdpPacket, HomeId)> {
         match self.served.as_slice() {
             [] => None,
-            [only] => only.endpoint.recv().await.map(|packet| (packet, HomeId::FIRST)),
-            _ => self.recv_any().await,
+            [only] => only.next(intake).await.map(|packet| (packet, HomeId::FIRST)),
+            _ => self.recv_any(intake).await,
         }
     }
 
     /// The next datagram of any home, each poll starting at the home after
     /// the one the previous call started at.
-    async fn recv_any(&mut self) -> Option<(UdpPacket, HomeId)> {
+    async fn recv_any(&mut self, intake: Intake<'_>) -> Option<(UdpPacket, HomeId)> {
         let count = self.served.len();
         let start = self.first_polled.checked_rem(count).unwrap_or_default();
         self.first_polled = start + 1;
@@ -196,7 +214,7 @@ impl Homes {
             .cycle()
             .skip(start)
             .take(count)
-            .map(|s| (s.home, s.endpoint.recv()))
+            .map(|s| -> (HomeId, NextDatagram<'_>) { (s.home, Box::pin(s.next(intake))) })
             .collect();
         std::future::poll_fn(|cx| {
             for (home, datagram) in &mut next {

@@ -27,6 +27,7 @@ use super::key::{ServerTxnId, ServerTxnKey};
 use super::orphan::OrphanOrigin;
 use super::owner::Owner;
 use super::run::run;
+use super::stream_gate::Queued;
 
 mod command;
 mod relinquish;
@@ -116,7 +117,7 @@ impl TransactionLayer {
         config: TransactionConfig,
     ) -> (Self, TransactionEvents) {
         #[expect(clippy::disallowed_methods, reason = "event_capacity is within EVENT_CAPACITY")]
-        let (events_tx, events_rx) = mpsc::channel::<TransactionEvent>(config.event_capacity());
+        let (events_tx, events_rx) = mpsc::channel::<Queued>(config.event_capacity());
         let ages = Arc::new(EventAges::new(config.event_capacity()));
         #[expect(clippy::disallowed_methods, reason = "the lane's bound is at least 1")]
         let (keepalive_tx, keepalive_rx) = config

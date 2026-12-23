@@ -5,13 +5,21 @@ use std::time::Duration;
 use crate::types::BindUdpOpts;
 
 /// The bounds of each connection of one listener. A connection past one is
-/// closed.
+/// closed, but for the two on what waits to be taken: past those it is not read
+/// until its messages are taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamLimits {
     /// The longest message, its head and body together, in bytes.
     pub max_message: usize,
     /// The longest time from a message's first byte to its last.
     pub message_within: Duration,
+    /// The most messages of one connection that wait to be taken.
+    pub max_queued: usize,
+    /// The most bytes of them. A longer message enters when none waits.
+    pub max_queued_bytes: usize,
+    /// The longest time a connection goes unread. `Duration::MAX` never closes
+    /// it.
+    pub unread_within: Duration,
     /// The most bytes that wait to be written.
     pub max_unwritten: usize,
     /// The longest time one message may take to be written.
@@ -26,6 +34,9 @@ impl Default for StreamLimits {
         Self {
             max_message: 65_536,
             message_within: Duration::from_secs(5),
+            max_queued: 32,
+            max_queued_bytes: 262_144,
+            unread_within: Duration::from_secs(8),
             max_unwritten: 262_144,
             write_within: Duration::from_secs(10),
             connect_within: Duration::from_millis(1_500),
@@ -36,10 +47,11 @@ impl Default for StreamLimits {
 /// Options of a stream listener.
 #[derive(Clone)]
 pub struct BindStreamOpts {
-    /// The address, the inbound queue, the pre-ingress hook, the roles and the
-    /// clock, as a UDP bind states them. Its socket buffers and `reuse_port`
-    /// are not read. A pre-ingress reply goes on the connection the message
-    /// came in on, whatever address it names.
+    /// The address, the pre-ingress hook, the roles and the clock, as a UDP bind
+    /// states them. `queue_max` bounds the messages that wait, all connections
+    /// together. The socket buffers and `reuse_port` are not read. A pre-ingress
+    /// reply goes on the connection the message came in on, whatever address it
+    /// names; `AcceptAhead` is `Accept`.
     pub bind: BindUdpOpts,
     pub limits: StreamLimits,
 }

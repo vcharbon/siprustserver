@@ -1,0 +1,69 @@
+//! [`StreamGate`]: how much of the event queue the messages of connections may
+//! hold. A datagram is taken whatever the queue holds, and its copies make up
+//! for the event a full one drops. A message on a connection comes once, so it
+//! is left where it is, its peer slowed by the transport, until the queue has
+//! room for what it raises.
+
+use std::sync::Arc;
+
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
+
+use crate::event::TransactionEvent;
+
+/// An event in the queue, with the place it holds when a connection's message
+/// raised it: given back as the consumer takes the event.
+pub(crate) struct Queued {
+    pub event: TransactionEvent,
+    pub _place: Option<OwnedSemaphorePermit>,
+}
+
+/// The places of the events that connections raised.
+pub(super) struct StreamGate {
+    places: Arc<Semaphore>,
+    max: usize,
+}
+
+impl StreamGate {
+    /// `max` such events wait at most, one at least.
+    pub(super) fn new(max: usize) -> Self {
+        let max = max.clamp(1, Semaphore::MAX_PERMITS);
+        #[expect(clippy::disallowed_methods, reason = "clamped to MAX_PERMITS")]
+        let places = Semaphore::new(max);
+        Self { places: Arc::new(places), max }
+    }
+
+    /// Whether the last quarter of the places is reached: it is kept for the
+    /// calls that exist, so new ones are refused before a connection stops.
+    pub(super) fn is_crowded(&self) -> bool {
+        self.places.available_permits() <= self.max / 4
+    }
+
+    /// The place of an event raised now; `None` past the bound, for the second
+    /// event of one message.
+    pub(super) fn place(&self) -> Option<OwnedSemaphorePermit> {
+        self.places.clone().try_acquire_owned().ok()
+    }
+}
+
+/// What decides whether a connection's message is taken now.
+#[derive(Clone, Copy)]
+pub(super) struct Intake<'a> {
+    pub gate: &'a StreamGate,
+    pub events: &'a mpsc::Sender<Queued>,
+    /// Critical events wait for the queue: their retry is a turn of the owner,
+    /// which asks again.
+    pub deferring: bool,
+}
+
+impl Intake<'_> {
+    /// Resolves while the queue has room for the event of a connection's
+    /// message, or has no consumer left. The owner is the queue's one producer,
+    /// so the room stays until its next turn.
+    pub(super) async fn has_room(self) {
+        if self.deferring {
+            std::future::pending::<()>().await;
+        }
+        drop(self.gate.places.acquire().await);
+        drop(self.events.reserve().await);
+    }
+}

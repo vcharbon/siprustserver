@@ -141,6 +141,11 @@ pub struct TransactionConfig {
     /// from taking the room, and the age, the requests of its calls need.
     /// `None` — the default — runs no lane: they ride the event queue.
     pub unattributed_lane: Option<usize>,
+    /// The most events raised by messages of connections that wait in the event
+    /// queue. Past it no such message is taken, so its peer is slowed by the
+    /// transport and none is dropped. A datagram is taken whatever it holds.
+    /// `None`, the default: half the queue.
+    pub stream_events: Option<usize>,
     /// The address every request the layer builds itself leaves for, whatever
     /// its Route or Request-URI says: the front proxy's, for an element behind
     /// one. `None`, the default: such a request goes to its own next hop.
@@ -163,6 +168,12 @@ impl TransactionConfig {
     /// at most 2^20.
     pub fn event_capacity(&self) -> usize {
         self.udp_queue_max.saturating_mul(4).clamp(*EVENT_CAPACITY.start(), *EVENT_CAPACITY.end())
+    }
+
+    /// The bound of [`stream_events`](Self::stream_events), within the queue's.
+    pub(super) fn stream_event_capacity(&self) -> usize {
+        let queue = self.event_capacity();
+        self.stream_events.map_or(queue / 2, |max| max.min(queue))
     }
 
     /// The defaults, identifiers drawn from `id_gen`: a 256-datagram receive
@@ -189,6 +200,7 @@ impl TransactionConfig {
             keepalive_lane: None,
             keepalive_key: None,
             unattributed_lane: None,
+            stream_events: None,
             first_hop: None,
             call_id_budget: None,
         }

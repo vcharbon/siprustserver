@@ -19,6 +19,9 @@ const TRANSIT: Duration = Duration::from_millis(10);
 const LIMITS: StreamLimits = StreamLimits {
     max_message: 4_096,
     message_within: Duration::from_secs(5),
+    max_queued: 256,
+    max_queued_bytes: 262_144,
+    unread_within: Duration::from_secs(8),
     max_unwritten: 131_072,
     write_within: Duration::from_secs(10),
     connect_within: Duration::from_millis(1_500),
@@ -296,18 +299,6 @@ async fn a_message_nobody_reads_ends_its_connection_at_the_write_limit() {
     assert_eq!(counts(&*bob).open, 1);
     advance_settled(Duration::from_millis(1)).await;
     assert_eq!(counts(&*bob).closed(CloseReason::NotReading), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_full_inbound_queue_ends_the_connection_that_filled_it() {
-    let net = network();
-    let bob = bind_with(&net, BindUdpOpts::new(at(2), 4)).await;
-    let mut peer = raw_peer(&net, 2).await;
-    let burst: Vec<u8> = (0..5).flat_map(|n| message(n, 0)).collect();
-    peer.write_all(&burst).await.expect("writes");
-    assert!(is_closed(&mut peer).await);
-    assert_eq!(counts(&*bob).closed(CloseReason::InboundFull), 1);
-    assert_eq!((bob.queue_depth(), bob.counters().tail_dropped), (4, 1));
 }
 
 #[tokio::test(start_paused = true)]

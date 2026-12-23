@@ -90,6 +90,7 @@ pub(super) fn txn_config(
         keepalive_lane: Some(KEEPALIVE_LANE),
         keepalive_key: config.cluster_key.clone(),
         unattributed_lane: Some(UNATTRIBUTED_LANE),
+        stream_events: None,
         // What the layer builds itself leaves for the front proxy, as every
         // other request of a worker behind one does. Its address is an IP
         // literal (the runner's `B2BUA_OUTBOUND_PROXY`).

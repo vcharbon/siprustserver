@@ -12,8 +12,9 @@ use crate::pulse::LoopPulse;
 use crate::timers::{ms, TXN_SWEEP_INTERVAL};
 
 use super::handle::{Command, Forget};
-use super::home::{HomeId, Homes};
+use super::home::{HomeId, Homes, Served};
 use super::owner::Owner;
+use super::stream_gate::Intake;
 use super::txn::Timer;
 
 /// The next expired timer; `None` once `q` is empty. Only awaited while `q` is
@@ -39,7 +40,8 @@ enum Work {
 /// arm spends a unit of the cooperative budget per item, so a packet flood ends
 /// the poll every 128 items and never starves the arms above it.
 /// A backlog of N due timers, which only packets refill, delays a packet read by ⌈N/128⌉ polls.
-/// ADR-0057 §6. A packet is handled tagged with the home it arrived on.
+/// ADR-0057 §6. A packet is handled tagged with the home it arrived on. One of a
+/// connection waits there while the event queue has no room for it.
 pub(super) async fn run(
     mut owner: Owner,
     mut homes: Homes,
@@ -57,6 +59,11 @@ pub(super) async fn run(
     sweep.tick().await;
 
     loop {
+        let intake = Intake {
+            gate: &owner.stream_gate,
+            events: &owner.events_tx,
+            deferring: !owner.deferred_events.is_empty(),
+        };
         let work = tokio::select! {
             biased;
             Some(f) = forget_rx.recv() => Work::Forget(f),
@@ -68,7 +75,7 @@ pub(super) async fn run(
                 Work::Timer(timer)
             }
             _ = sweep.tick() => Work::Sweep,
-            packet = homes.recv() => match packet {
+            packet = homes.recv(intake) => match packet {
                 Some((p, home)) => Work::Packet(p, home),
                 None => break, // endpoint closed
             },
@@ -79,7 +86,11 @@ pub(super) async fn run(
             Work::Command(c) => owner.handle_command(&homes, c).await,
             Work::Timer(t) => owner.fire_timer(&homes, t).await,
             Work::Sweep => owner.sweep(),
-            Work::Packet(p, home) => owner.handle_packet(&homes, p, home).await,
+            Work::Packet(p, home) => {
+                owner.on_stream = homes.get(home).is_some_and(Served::is_over_streams);
+                owner.handle_packet(&homes, p, home).await;
+                owner.on_stream = false;
+            }
         }
         // End-of-turn: emit deferred CallQuiesced notices AFTER this turn's
         // protocol events, so the router never self-releases a takeover copy ahead

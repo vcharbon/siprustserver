@@ -1,7 +1,6 @@
 //! One connection's life: what arrives is split and queued, what waits is
 //! written, until either side ends it.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use sip_message::stream::{StreamItem, StreamSplitter};
@@ -12,6 +11,7 @@ use tokio::time::{timeout, Instant};
 use super::bytes::ByteStream;
 use super::counters::{bump, CloseReason};
 use super::endpoint::Shared;
+use super::inbound::{Behind, Lane, Place};
 use super::table::Connection;
 use crate::arrival::Arrival;
 use crate::pre_ingress;
@@ -77,21 +77,53 @@ async fn write(
     CloseReason::Released
 }
 
+/// What one connection's reader keeps from one message to the next.
+struct Reading<'a> {
+    splitter: StreamSplitter,
+    lane: Lane,
+    /// Items handed up since the last yield, whatever number of reads they took.
+    turn: usize,
+    behind: Option<Behind<'a>>,
+}
+
+impl Reading<'_> {
+    /// Reads what is there now, else waits for it, caught up.
+    async fn next_bytes(
+        &mut self,
+        reader: &mut (impl AsyncRead + Unpin),
+        buf: &mut [u8],
+    ) -> std::io::Result<usize> {
+        let mut read = std::pin::pin!(reader.read(buf));
+        if self.behind.is_some() {
+            tokio::select! {
+                biased;
+                read = &mut read => return read,
+                () = std::future::ready(()) => self.behind = None,
+            }
+        }
+        read.await
+    }
+}
+
 async fn read(
     shared: &Shared,
     connection: &Connection,
     reader: &mut (impl AsyncRead + Unpin),
 ) -> CloseReason {
-    let mut splitter = StreamSplitter::new(shared.limits.max_message);
+    let mut reading = Reading {
+        splitter: StreamSplitter::new(shared.limits.max_message),
+        lane: Lane::new(&shared.limits),
+        turn: 0,
+        behind: None,
+    };
     let mut buf = vec![0_u8; READ_BYTES];
     let mut started: Option<Instant> = None;
-    let mut turn: usize = 0;
     loop {
         let read = match started {
-            None => reader.read(&mut buf).await,
+            None => reading.next_bytes(reader, &mut buf).await,
             Some(at) => {
                 let left = shared.limits.message_within.saturating_sub(at.elapsed());
-                match timeout(left, reader.read(&mut buf)).await {
+                match timeout(left, reading.next_bytes(reader, &mut buf)).await {
                     Ok(read) => read,
                     Err(_) => return CloseReason::SlowMessage,
                 }
@@ -102,12 +134,12 @@ async fn read(
             Ok(n) => buf.get(..n).unwrap_or(&buf),
             Err(_) => return CloseReason::Broken,
         };
-        splitter.push(bytes);
-        let messages = match hand_up(shared, connection, &mut splitter, &mut turn).await {
+        reading.splitter.push(bytes);
+        let messages = match hand_up(shared, connection, &mut reading).await {
             Ok(messages) => messages,
             Err(reason) => return reason,
         };
-        started = match (splitter.mid_message(), started) {
+        started = match (reading.splitter.mid_message(), started) {
             (false, _) => None,
             (true, Some(at)) if messages == 0 => Some(at),
             (true, _) => Some(Instant::now()),
@@ -115,16 +147,14 @@ async fn read(
     }
 }
 
-/// Takes every item `splitter` holds, and says how many were messages. `turn`
-/// counts the items since the last yield, whatever number of reads they took.
-async fn hand_up(
-    shared: &Shared,
+/// Takes every item read, and says how many were messages.
+async fn hand_up<'a>(
+    shared: &'a Shared,
     connection: &Connection,
-    splitter: &mut StreamSplitter,
-    turn: &mut usize,
+    reading: &mut Reading<'a>,
 ) -> Result<usize, CloseReason> {
     let mut messages: usize = 0;
-    while let Some(item) = splitter.next_item().map_err(|_| CloseReason::Framing)? {
+    while let Some(item) = reading.splitter.next_item().map_err(|_| CloseReason::Framing)? {
         match item {
             StreamItem::Ping => {
                 bump(&shared.tally.pings);
@@ -132,28 +162,50 @@ async fn hand_up(
             }
             StreamItem::Message(message) => {
                 messages = messages.saturating_add(1);
-                deliver(shared, connection, message)?;
+                deliver(shared, connection, reading, message).await?;
             }
         }
-        *turn = turn.saturating_add(1);
-        if *turn == ITEMS_PER_TURN {
-            *turn = 0;
+        reading.turn = reading.turn.saturating_add(1);
+        if reading.turn == ITEMS_PER_TURN {
+            reading.turn = 0;
             tokio::task::yield_now().await;
         }
     }
     Ok(messages)
 }
 
-/// Queues one message as the pre-ingress hook decides. A message that finds the
-/// queue full ends its connection; one that arrives after the endpoint is
-/// dropped is ignored.
-fn deliver(shared: &Shared, connection: &Connection, message: Bytes) -> Result<(), CloseReason> {
+/// The place of a message of `len` bytes, waited for as long as its connection
+/// may go unread; `None` past it.
+async fn place<'a>(
+    shared: &'a Shared,
+    connection: &Connection,
+    reading: &mut Reading<'a>,
+    len: usize,
+) -> Option<Place> {
+    let Reading { lane, behind, .. } = reading;
+    if let Some(place) = shared.inbound.free_place(lane, len) {
+        return Some(place);
+    }
+    behind.get_or_insert_with(|| shared.inbound.behind(connection.id));
+    let _unread = shared.tally.unread();
+    timeout(shared.limits.unread_within, shared.inbound.place(lane, len)).await.ok().flatten()
+}
+
+/// Queues one message as the pre-ingress hook decides, once it has a place. A
+/// message that gets none ends its connection; one that arrives after the
+/// endpoint is dropped is ignored.
+async fn deliver<'a>(
+    shared: &'a Shared,
+    connection: &Connection,
+    reading: &mut Reading<'a>,
+    message: Bytes,
+) -> Result<(), CloseReason> {
     if shared.table.is_released() {
         return Ok(());
     }
     let counters = &shared.counters;
     let mut arrival = Arrival::new(message);
-    let load = shared.queue.load();
+    let load = shared.inbound.load();
     let hook = shared.pre_ingress.as_ref();
     match pre_ingress::judge(hook, &mut arrival, connection.peer, load, counters) {
         PreIngressAction::Drop => bump(&counters.pre_ingress_dropped),
@@ -163,18 +215,18 @@ fn deliver(shared: &Shared, connection: &Connection, message: Bytes) -> Result<(
                 bump(&counters.pre_ingress_reply_failures);
             }
         }
-        action @ (PreIngressAction::Accept | PreIngressAction::AcceptAhead) => {
+        PreIngressAction::Accept | PreIngressAction::AcceptAhead => {
             let arrival_ms = u64::try_from(shared.clock.now_ms()).unwrap_or(0);
             let mut packet = arrival.into_packet(connection.peer, arrival_ms);
             packet.connection = Some(connection.id);
-            if !shared.queue.offer_as(&action, packet) {
-                if shared.table.is_released() {
-                    return Ok(());
-                }
-                counters.tail_dropped.fetch_add(1, Ordering::Relaxed);
+            let Some(place) = place(shared, connection, reading, packet.raw.len()).await else {
+                shared.inbound.refused(&packet);
+                bump(&counters.tail_dropped);
                 return Err(CloseReason::InboundFull);
+            };
+            if shared.inbound.put(connection.id, packet, place) {
+                bump(&counters.enqueued);
             }
-            bump(&counters.enqueued);
         }
     }
     Ok(())

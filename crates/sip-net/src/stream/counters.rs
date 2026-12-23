@@ -2,6 +2,8 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use tokio::time::Instant;
+
 /// Why a connection ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CloseReason {
@@ -14,8 +16,9 @@ pub enum CloseReason {
     /// A message took longer than
     /// [`message_within`](super::StreamLimits::message_within).
     SlowMessage,
-    /// The endpoint's inbound queue was full: a request dropped in silence
-    /// would never come again.
+    /// It went unread longer than
+    /// [`unread_within`](super::StreamLimits::unread_within): its messages were
+    /// not taken.
     InboundFull,
     /// The peer read too little: past
     /// [`max_unwritten`](super::StreamLimits::max_unwritten) or
@@ -66,6 +69,10 @@ pub struct StreamCounters {
     pub pings: u64,
     /// Messages a connection took and never wrote.
     pub unsent: u64,
+    /// Connections not read now, because what they sent is not taken.
+    pub unread: u64,
+    /// The time connections went unread, in milliseconds, all added.
+    pub unread_ms: u64,
     closed: [u64; CloseReason::ALL.len()],
 }
 
@@ -85,6 +92,8 @@ pub(super) struct Tally {
     pub accept_errors: AtomicU64,
     pub pings: AtomicU64,
     pub unsent: AtomicU64,
+    unread: AtomicU64,
+    unread_ms: AtomicU64,
     closed: [AtomicU64; CloseReason::ALL.len()],
 }
 
@@ -93,6 +102,12 @@ impl Tally {
         if let Some(count) = self.closed.get(reason as usize) {
             bump(count);
         }
+    }
+
+    /// Counts one connection unread until the value returned is dropped.
+    pub fn unread(&self) -> Unread<'_> {
+        bump(&self.unread);
+        Unread { tally: self, since: Instant::now() }
     }
 
     pub fn read(&self) -> StreamCounters {
@@ -107,8 +122,24 @@ impl Tally {
             accept_errors: at(&self.accept_errors),
             pings: at(&self.pings),
             unsent: at(&self.unsent),
+            unread: at(&self.unread),
+            unread_ms: at(&self.unread_ms),
             closed,
         }
+    }
+}
+
+/// A connection that is not read.
+pub(super) struct Unread<'a> {
+    tally: &'a Tally,
+    since: Instant,
+}
+
+impl Drop for Unread<'_> {
+    fn drop(&mut self) {
+        let ms = u64::try_from(self.since.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.tally.unread_ms.fetch_add(ms, Ordering::Relaxed);
+        self.tally.unread.fetch_sub(1, Ordering::Relaxed);
     }
 }
 

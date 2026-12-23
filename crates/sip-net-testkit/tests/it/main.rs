@@ -14,4 +14,5 @@ mod projection_scaling;
 mod released_binds;
 mod shared_address;
 mod simulated;
+mod stream_pull;
 mod streams;

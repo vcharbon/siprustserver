@@ -13,12 +13,13 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 
 use super::event_age::EventAges;
+use super::stream_gate::Queued;
 use crate::event::TransactionEvent;
 
 /// The receiving end of the layer's event queue, and of its lanes until
 /// taken.
 pub struct TransactionEvents {
-    events: mpsc::Receiver<TransactionEvent>,
+    events: mpsc::Receiver<Queued>,
     keepalive: Option<mpsc::Receiver<TransactionEvent>>,
     unattributed: Option<mpsc::Receiver<TransactionEvent>>,
     ages: Arc<EventAges>,
@@ -26,7 +27,7 @@ pub struct TransactionEvents {
 
 impl TransactionEvents {
     pub(crate) fn new(
-        events: mpsc::Receiver<TransactionEvent>,
+        events: mpsc::Receiver<Queued>,
         (keepalive, unattributed): (
             Option<mpsc::Receiver<TransactionEvent>>,
             Option<mpsc::Receiver<TransactionEvent>>,
@@ -39,14 +40,14 @@ impl TransactionEvents {
     /// The next event of the queue; `None` once the layer is gone and the
     /// queue is drained.
     pub async fn recv(&mut self) -> Option<TransactionEvent> {
-        let event = self.events.recv().await?;
+        let Queued { event, .. } = self.events.recv().await?;
         self.ages.taken();
         Some(event)
     }
 
     /// The next event of the queue if one is there now.
     pub fn try_recv(&mut self) -> Result<TransactionEvent, TryRecvError> {
-        let event = self.events.try_recv()?;
+        let Queued { event, .. } = self.events.try_recv()?;
         self.ages.taken();
         Ok(event)
     }

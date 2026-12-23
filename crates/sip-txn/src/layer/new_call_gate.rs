@@ -1,7 +1,9 @@
 //! [`NewCallGate`]: a consumer's switch on new calls, and the age of its queue,
 //! read at receipt. While the consumer holds the switch set, or while the
-//! oldest event it left in the queue has waited the gate's age, an INVITE of
-//! the normal class that no transaction holds is refused before any 100 Trying
+//! oldest event it left in the queue has waited the gate's age, or while the
+//! events of connections hold three quarters of their share for an INVITE that
+//! came on one ([`stream_events`](crate::TransactionConfig::stream_events)), an
+//! INVITE of the normal class that no transaction holds is refused before any 100 Trying
 //! or transaction exists, with the node's shared refusal
 //! ([`InviteRefusals`](crate::InviteRefusals)), as at the deferred backlog's
 //! ceiling: a copy draws the same refusal and is not judged again. Emergency
@@ -41,12 +43,19 @@ impl NewCallGate {
         self
     }
 
-    /// The class `req` is refused under now, `ages` the queue's stamps; `None`
-    /// while the switch is off and the queue younger than the gate's age, or
+    /// The class `req` is refused under now, `ages` the queue's stamps and
+    /// `crowded` whether what it came on has little room left there; `None`
+    /// while the switch is off, the queue younger than the gate's age and not
+    /// crowded, or
     /// for an emergency or in-dialog INVITE. Classifies only while refusing.
-    pub(super) fn refuses(&self, req: &SipRequest, ages: &EventAges) -> Option<InviteClass> {
+    pub(super) fn refuses(
+        &self,
+        req: &SipRequest,
+        ages: &EventAges,
+        crowded: bool,
+    ) -> Option<InviteClass> {
         let aged = || self.refusing_age.is_some_and(|age| ages.oldest() >= age);
-        if !self.refusing.load(Relaxed) && !aged() {
+        if !crowded && !self.refusing.load(Relaxed) && !aged() {
             return None;
         }
         let class = (self.class_of)(req);
