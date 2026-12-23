@@ -101,16 +101,16 @@ asking for one is owed the wait for that final, which §3's producers do not mak
 
 ### §5 A refusal awaiting its ACK holds this side's own INVITE
 
-A final of 300 or more this side sends to the peer's INVITE on a confirmed dialog leaves its
-server transaction Completed until the peer's ACK confirms it (RFC 3261 §17.2.1), and until
-then this side initiates no INVITE there (§14.1 rule 2). The turn that sends it notes it on
-the dialog (`Dialog::refused_invite`, `call::helpers::refusal_unacknowledged`); the router sends
-a final so noted through `send_refusal_awaiting_ack`, whose transaction hands that ACK up once.
-The ACK of any other non-2xx final, the router's own included, ends at its transaction. The
+A final of 300 or more this side sends to the peer's INVITE on a dialog a 2xx established
+leaves its server transaction Completed until the peer's ACK confirms it (RFC 3261 §17.2.1),
+and until then this side initiates no INVITE there (§14.1 rule 2). The turn that sends it notes
+it on the dialog (`Dialog::refused_invite`, `call::helpers::refusal_unacknowledged`); the router
+sends a final so noted through `send_refusal_awaiting_ack`, whose transaction hands that ACK up
+once. The ACK of any other non-2xx final ends at its transaction. The
 dialog gate marks the ACK naming the noted refusal (`Resolved::acked_refusal`), and it clears
-the note before any rule reads it; a turn past Timer H drops the note. Only a rule matching
-with `taking_refusal_acks` sees that ACK: `relay-ack`, which absorbs it, and the rules
-releasing what waits on it. A rule written for the ACK of a 2xx never sees it.
+the note before any rule reads it, which makes that ACK's turn a write (ADR-0014); a turn past
+Timer H drops the note. Only a rule matching with `taking_refusal_acks` sees that ACK:
+`relay-ack`, which absorbs it, and the rules releasing what waits on it.
 
 The peer's next INVITE meets no glare for it, and the executor does not refuse this side's
 re-INVITE for it. A re-INVITE taking retries (ADR-0075) asked while the note stands waits
@@ -119,10 +119,10 @@ and the re-INVITE leaves in the turn of the ACK, or at Timer H. The core's re-IN
 promotion's resync and an a-realign that resync releases (§3) wait so. An a-realign due while
 the note stands waits for that ACK in its treatment's state, a service's re-INVITE in its own.
 
-A node lost after the ACK reached it and before its turn replicated leaves the note to Timer H
-on the node taking over, which has no transaction to repeat the refusal. A re-INVITE waiting
-on `ReinviteRetry` then leaves at Timer H; one waiting in a rule's state for an ACK that never
-comes is ended by what bounds that rule's treatment (§3).
+A node lost with the note standing, the ACK unread or its turn not replicated, leaves it to the
+node taking over, which sends the refusal again from the record and hands up the ACK it draws
+(ADR-0055 §2). When no ACK comes, a re-INVITE waiting on `ReinviteRetry` leaves at Timer H; one
+waiting in a rule's state is ended by what bounds that rule's treatment (§3).
 
 ## Consequences
 
