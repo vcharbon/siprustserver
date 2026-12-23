@@ -406,9 +406,8 @@ impl B2buaSutBuilder {
             None => endpoint,
         };
         let further = homes.bind(h, name, brake.as_ref().map(|(_, hook)| hook)).await;
-        let (others, endpoints): (Vec<_>, Vec<_>) =
-            further.into_iter().map(|(home, at, ep)| ((home, at), ep)).unzip();
-        let homes = homes.bound(sa, &others);
+        let (others, endpoints): (Vec<_>, Vec<_>) = further.into_iter().unzip();
+        let homes = homes.bound((sa, scenario_harness::transport_of(&*endpoint)), others);
         let cdr = if keep_terminated_calls {
             TerminatedCallsWriter::new(TerminatedCalls::default())
         } else {

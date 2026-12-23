@@ -110,7 +110,8 @@ pub async fn node_serving(
 /// The SIP address a test node listens on.
 pub const NODE_SIP_ADDR: ([u8; 4], u16) = ([127, 0, 0, 2], 5080);
 
-/// [`node_serving`] on the SIP fabric `net`, where a test may bind peers.
+/// [`node_serving`] on the SIP fabric `net`, where a test may bind peers: over
+/// connections when `tune` states such a transport.
 pub async fn node_on(
     net: &SimulatedSignalingNetwork,
     ordinal: &str,
@@ -242,10 +243,6 @@ async fn node_given(
 ) -> Node {
     let clock = Clock::test_at(0);
     let sip_addr = SocketAddr::from(NODE_SIP_ADDR);
-    let endpoint = net
-        .bind_udp(BindUdpOpts::new(sip_addr, 256))
-        .await
-        .expect("bind the simulated SIP endpoint");
     let store = Arc::new(ReplicatingCallStore::new(1, clock.clone()));
     // The node's own endpoint is published, so it reads itself routable.
     let own = Peer::new(ordinal, ordinal);
@@ -280,6 +277,13 @@ async fn node_given(
     };
     let mut config = config;
     tune(&mut config);
+    let bind = BindUdpOpts::new(sip_addr, 256);
+    let endpoint = if config.sip_transport.is_reliable() {
+        net.bind_stream(sip_net::BindStreamOpts::new(bind)).await
+    } else {
+        net.bind_udp(bind).await
+    };
+    let endpoint = endpoint.expect("bind the simulated SIP endpoint");
     let cdr = InMemoryCdrWriter::new();
     let cdr_panics = Arc::new(AtomicUsize::new(0));
     let metrics = B2buaMetrics::new();

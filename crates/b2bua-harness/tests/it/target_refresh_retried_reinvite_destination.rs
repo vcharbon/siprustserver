@@ -11,6 +11,7 @@
 
 use b2bua_harness::{hangup, settle_until, B2buaScene, B2buaSut};
 use call::features::RelayFirst18xStrategy;
+use scenario_harness::contact_form::ContactForm;
 use scenario_harness::Agent;
 use sip_message::generators::InDialogMethod;
 
@@ -24,8 +25,7 @@ const FINAL_DIFF: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 1
 
 /// The remote target `agent`'s Contact names: its own socket.
 fn target_of(agent: &Agent) -> String {
-    let at = agent.addr();
-    format!("sip:{}@{}:{}", agent.name(), at.ip(), at.port())
+    agent.contact_uri_in(&ContactForm::default())
 }
 
 #[tokio::test(start_paused = true)]

@@ -130,6 +130,10 @@ impl UdpEndpoint for PacedInbound {
     fn install_recv_tap(&self, tap: sip_net::RecvTap) -> bool {
         self.inner.install_recv_tap(tap)
     }
+
+    fn install_unreached_tap(&self, tap: sip_net::UnreachedTap) -> bool {
+        self.inner.install_unreached_tap(tap)
+    }
     fn install_send_tap(&self, tap: sip_net::SendTap) -> bool {
         self.inner.install_send_tap(tap)
     }

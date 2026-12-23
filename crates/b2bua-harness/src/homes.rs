@@ -4,7 +4,8 @@
 use std::net::SocketAddr;
 
 use b2bua::config::{B2buaConfig, Home};
-use scenario_harness::Harness;
+use scenario_harness::{transport_of, Harness};
+use sip_message::Transport;
 use sip_net::{PreIngressHook, UdpEndpoint};
 
 use crate::{B2buaSut, B2buaSutBuilder};
@@ -17,8 +18,16 @@ pub(crate) struct HomeBinds {
     others: Vec<(String, String)>,
 }
 
-/// A SUT's homes as bound: each home's name and address, the first first.
-pub(crate) type BoundHomes = Vec<(String, SocketAddr)>;
+/// A SUT's home as bound.
+#[derive(Clone)]
+pub(crate) struct BoundHome {
+    pub name: String,
+    pub at: SocketAddr,
+    pub transport: Transport,
+}
+
+/// A SUT's homes as bound, the first first.
+pub(crate) type BoundHomes = Vec<BoundHome>;
 
 impl B2buaSutBuilder {
     /// Name the SUT's first home, the one [`start`](Self::start) binds at its
@@ -49,7 +58,7 @@ impl HomeBinds {
         h: &Harness,
         sut: &str,
         brake: Option<&PreIngressHook>,
-    ) -> Vec<(String, SocketAddr, Box<dyn UdpEndpoint>)> {
+    ) -> Vec<(BoundHome, Box<dyn UdpEndpoint>)> {
         assert!(
             self.others.is_empty() || self.first.is_some(),
             "a SUT of several homes names its first: call first_home"
@@ -60,17 +69,21 @@ impl HomeBinds {
             let lane = format!("{sut}/{name}");
             let (endpoint, at) =
                 h.bind_sut_with_opts(lane, addr, roles.clone(), brake.cloned()).await;
-            bound.push((name.clone(), at, endpoint));
+            let transport = transport_of(&*endpoint);
+            bound.push((BoundHome { name: name.clone(), at, transport }, endpoint));
         }
         bound
     }
 
-    /// The homes of a SUT whose first home is bound at `first` and whose
-    /// further homes at `others`, each by its name; none when the first is
-    /// unnamed.
-    pub(crate) fn bound(&self, first: SocketAddr, others: &[(String, SocketAddr)]) -> BoundHomes {
-        let Some(name) = &self.first else { return Vec::new() };
-        std::iter::once((name.clone(), first)).chain(others.iter().cloned()).collect()
+    /// The homes of a SUT whose first home is bound at `at` over `transport`
+    /// and whose further homes are `others`; none when the first is unnamed.
+    pub(crate) fn bound(
+        &self,
+        (at, transport): (SocketAddr, Transport),
+        others: Vec<BoundHome>,
+    ) -> BoundHomes {
+        let Some(name) = self.first.clone() else { return Vec::new() };
+        std::iter::once(BoundHome { name, at, transport }).chain(others).collect()
     }
 }
 
@@ -78,10 +91,10 @@ impl HomeBinds {
 pub(crate) fn configure(config: &mut B2buaConfig, homes: &BoundHomes) {
     config.homes = homes
         .iter()
-        .map(|(name, at)| {
+        .map(|BoundHome { name, at, transport }| {
             let ip =
                 at.ip().try_into().unwrap_or_else(|refused| panic!("a test's home: {refused}"));
-            Home { name: name.clone(), ip, port: at.port() }
+            Home { name: name.clone(), ip, port: at.port(), transport: *transport }
         })
         .collect();
 }
@@ -92,8 +105,8 @@ impl B2buaSut {
     pub fn home_addr(&self, name: &str) -> SocketAddr {
         self.homes
             .iter()
-            .find(|(home, _)| home == name)
-            .map(|(_, at)| *at)
+            .find(|home| home.name == name)
+            .map(|home| home.at)
             .unwrap_or_else(|| panic!("the SUT serves no home named {name:?}"))
     }
 }

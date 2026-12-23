@@ -155,6 +155,7 @@ pub(crate) fn spawn_core(
         self_ordinal: ordinal,
         sip_local_ip: sip_addr.ip().to_string(),
         sip_local_port: sip_addr.port(),
+        sip_transport: scenario_harness::transport_of(&*endpoints.0),
         front,
         model_invariants: true,
         cluster_key: Some(cluster_key()),

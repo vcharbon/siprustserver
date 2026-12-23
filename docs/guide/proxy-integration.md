@@ -256,7 +256,7 @@ The proxy serves `/metrics`, `/healthz`, `/readyz` and `/fitz` on port 9090.
 
 ## Limits
 
-- **UDP only.** The proxy and the workers have no TCP and no TLS for SIP (ADR-0027). IP
+- **UDP only.** The proxy, and a worker behind it, have no TCP and no TLS for SIP (ADR-0085). IP
   fragments a message that is larger than the path MTU. Each SIP peer must be on a path that
   carries fragments, such as a carrier SBC on a controlled network. A proxy node keeps the
   fragments of an incomplete message for 2 s, in a pool of 64 MiB (`proxy.reassembly`). This

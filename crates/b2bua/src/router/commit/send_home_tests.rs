@@ -18,6 +18,7 @@ use crate::initial_invite::build_initial_call;
 /// is south.
 fn two_homes() -> B2buaConfig {
     let home = |name: &str, ip: &str| Home {
+        transport: sip_message::Transport::Udp,
         name: name.into(),
         ip: ip.parse().expect("an address"),
         port: 5060,

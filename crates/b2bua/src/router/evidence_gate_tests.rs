@@ -109,6 +109,7 @@ fn answer_on(call: &Call, leg: &str, signing: Option<&sip_ids::SigningKey>) -> S
         RequestFacts { method: "INVITE", uri: "sip:carol@10.0.0.3:5070", route: "", offer: true };
     let via = build_call_via(
         &StackIdentityOpts {
+            transport: sip_message::Transport::Udp,
             local_ip: "127.0.0.3",
             local_port: 5080,
             call_ref: &call.call_ref,

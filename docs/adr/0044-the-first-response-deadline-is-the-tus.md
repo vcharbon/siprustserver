@@ -2,6 +2,8 @@
 
 **Status:** accepted (2026-10-11). Replaces the first-response amendment of
 ADR-0032. Amended (2026-10-29): default 5 s, the alive report, the 480.
+Amended by ADR-0085 §3: a hop no connection opens to is reported at once, `"unreachable"`,
+and let stand is a 503.
 
 **Owner:** `crates/sip-txn/src/layer/client.rs` (`fire_first_response`),
 `B2buaConfig::invite_first_response_timeout_sec`.

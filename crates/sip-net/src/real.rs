@@ -34,8 +34,8 @@ use crate::types::{
 
 /// Build the UDP socket every real bind stands on. socket2, always, because
 /// two things this stack needs have no tokio knob: the path-MTU-discovery mode
-/// (ADR-0027 — signalling is UDP-only, so an oversize datagram MUST fragment at
-/// IP rather than fail the send) and `SO_REUSEPORT`. N reuse-port sockets on
+/// (ADR-0027 — an oversize datagram MUST fragment at IP rather than fail the
+/// send) and `SO_REUSEPORT`. N reuse-port sockets on
 /// one port shard the recv path across N tasks; the kernel flow-hashes on the
 /// 4-tuple, so all datagrams from one src:port land on ONE socket and per-flow
 /// ordering (INVITE→CANCEL, retransmits) is preserved. `SO_SNDBUF` and

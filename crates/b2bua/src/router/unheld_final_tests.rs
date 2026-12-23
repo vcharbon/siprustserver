@@ -112,6 +112,7 @@ fn final_on(
     let facts = RequestFacts { method: "INVITE", uri: CALLEE_URI, route: "", offer: true };
     let via = build_call_via(
         &StackIdentityOpts {
+            transport: sip_message::Transport::Udp,
             local_ip: sender.0,
             local_port: sender.1,
             call_ref,

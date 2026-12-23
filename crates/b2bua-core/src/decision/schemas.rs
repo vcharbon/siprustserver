@@ -80,10 +80,15 @@ pub fn header_values<'a, 'n: 'a>(
 pub struct SipDestination {
     pub host: String,
     pub port: Option<u16>,
+    /// The transport the leg toward this peer uses, `udp`, `tcp` or `tls`: the
+    /// home over it at the caller's address, or [`home`](Self::home)'s own.
+    /// `None` is that home's, else UDP where the node serves it there. One the
+    /// node does not serve refuses the route or the transfer.
     pub transport: Option<String>,
     /// The name of the node's home the leg dialled toward this peer lives on
     /// (ADR-0080): its Via and Contact state that home's address and its
-    /// messages leave from it. `None` is the caller's leg's home on a route,
+    /// messages leave from it. `None` is the one [`transport`](Self::transport)
+    /// selects beside the caller's leg's home on a route,
     /// and on a REFER decision the home of the leg the REFER arrived on. A
     /// name no home of the node bears refuses the route or the transfer.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,6 +101,20 @@ impl SipDestination {
 
     pub fn new(host: impl Into<String>, port: u16) -> Self {
         Self { host: host.into(), port: Some(port), transport: None, home: None }
+    }
+
+    /// This destination, dialled over `transport`.
+    pub fn over(mut self, transport: sip_message::Transport) -> Self {
+        self.transport = Some(transport.to_string().to_ascii_lowercase());
+        self
+    }
+
+    /// What it states of the home its leg is dialled from.
+    pub fn stated_home(&self) -> crate::rules::relay::StatedHome<'_> {
+        crate::rules::relay::StatedHome {
+            name: self.home.as_deref(),
+            transport: self.transport.as_deref(),
+        }
     }
 
     /// This destination, dialled from the node's home `name`.
@@ -275,7 +294,8 @@ pub struct FailureInfo {
     pub failed_leg_id: Option<String>,
     /// Which deadline of a timeout origin fired. For `transaction_timeout`, the
     /// client-transaction timeout — `"response"` (nothing at all answered the
-    /// INVITE, not even a `100`: the hop is dead) or `"transaction"` (it
+    /// INVITE, not even a `100`: the hop is dead), `"unreachable"` (no
+    /// connection to the hop opened) or `"transaction"` (it
     /// answered a provisional, then went silent past the INVITE bound). For
     /// `no_answer_timeout`, a service's own no-answer-class deadline may name
     /// itself here (e.g. `"provisional"`: none above 100 arrived in time); the

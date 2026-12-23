@@ -10,7 +10,8 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
+use sip_message::Transport;
+use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork, StreamLimits, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
 use crate::decision::test_adapter::route_to;
@@ -161,6 +162,23 @@ fn answer(invite: &str, tag: &str) -> String {
     )
 }
 
+/// The INVITE of `call`, filled to 3 000 bytes under a datagram.
+fn grown_invite(call: &str) -> String {
+    let offer = String::from_utf8_lossy(invite("w0", "w1", call).image()).to_string();
+    let mut pads = String::new();
+    let mut left = DATAGRAM - 3_000 - offer.len();
+    for n in 0.. {
+        let frame = format!("X-Fill-{n}: \r\n").len();
+        if left <= frame {
+            break;
+        }
+        let each = (left - frame).min(8_000);
+        pads.push_str(&format!("X-Fill-{n}: {}\r\n", "f".repeat(each)));
+        left -= frame + each;
+    }
+    offer.replacen("Content-Length:", &format!("{pads}Content-Length:"), 1)
+}
+
 /// A caller's INVITE that fits a datagram, whose b-leg with the first route's
 /// Request-URI and the worker's Via and Contact does not: nothing reaches that
 /// callee, and the attempt fails at once into the failure consult, as a dead
@@ -190,19 +208,7 @@ async fn a_b_leg_that_cannot_leave_draws_the_callers_final() {
     let second = net.bind_udp(BindUdpOpts::new(SocketAddr::from(SECOND), 64)).await.unwrap();
     let node = SocketAddr::from(NODE_SIP_ADDR);
 
-    let offer = String::from_utf8_lossy(invite("w0", "w1", "oversize-b-leg").image()).to_string();
-    let mut pads = String::new();
-    let mut left = DATAGRAM - 3_000 - offer.len();
-    for n in 0.. {
-        let frame = format!("X-Fill-{n}: \r\n").len();
-        if left <= frame {
-            break;
-        }
-        let each = (left - frame).min(8_000);
-        pads.push_str(&format!("X-Fill-{n}: {}\r\n", "f".repeat(each)));
-        left -= frame + each;
-    }
-    let grown = offer.replacen("Content-Length:", &format!("{pads}Content-Length:"), 1);
+    let grown = grown_invite("oversize-b-leg");
     let sent_at = tokio::time::Instant::now();
     caller.send_to(grown.as_bytes(), node).await.unwrap();
     let wait = Duration::from_millis(50);
@@ -245,6 +251,50 @@ async fn a_b_leg_that_cannot_leave_draws_the_callers_final() {
     let answered = next_starting(caller.as_ref(), "SIP/2.0 200", wait).await;
     assert!(answered.expect("her BYE is answered").contains("CSeq: 2 BYE"));
     tokio::time::sleep(wait).await;
+    assert_eq!(n.core.router_ctx().state.active_count(), 0, "the call is released");
+    assert_eq!(n.cdr.snapshot().len(), 1, "with its CDR");
+}
+
+/// Over connections no datagram bounds a request: a b-leg INVITE longer than
+/// one reaches its callee, and the callee's refusal ends the call.
+#[tokio::test(start_paused = true)]
+async fn a_b_leg_longer_than_a_datagram_leaves_on_a_connection() {
+    let decision = ScriptedDecisionEngine::builder()
+        .fallback(|_| {
+            let mut route = route_to("127.0.0.2", 9);
+            route.new_ruri = Some(format!("sip:{}@127.0.0.2:9", "u".repeat(6_000)));
+            NewCallResponse::Route(route)
+        })
+        .build();
+    let net = SimulatedSignalingNetwork::new(1);
+    let over_tcp = |c: &mut crate::config::B2buaConfig| c.sip_transport = Transport::Tcp;
+    let n = node_deciding(&net, "w0", Arc::new(decision), over_tcp, Vec::new()).await;
+    let taking = |at| {
+        let limits = StreamLimits { max_message: 2 * DATAGRAM, ..StreamLimits::default() };
+        BindStreamOpts::new(BindUdpOpts::new(at, 64)).with_limits(limits)
+    };
+    let caller = net.bind_stream(taking(src())).await.unwrap();
+    let callee = net.bind_stream(taking(SocketAddr::from(CALLEE))).await.unwrap();
+    let node = SocketAddr::from(NODE_SIP_ADDR);
+
+    caller.send_to(grown_invite("long-b-leg").as_bytes(), node).await.unwrap();
+    let wait = Duration::from_millis(100);
+    let dialled = next_starting(callee.as_ref(), "INVITE ", wait).await.expect("dialled");
+    assert!(dialled.len() > DATAGRAM, "{} bytes", dialled.len());
+    assert_eq!(n.metrics.outbound_unsent_of("too_long", "request"), 0);
+    let vias: String =
+        dialled.lines().filter(|l| l.starts_with("Via:")).map(|l| format!("{l}\r\n")).collect();
+    let busy = format!(
+        "SIP/2.0 486 Busy Here\r\n{vias}From: {}\r\nTo: {};tag=bob\r\nCall-ID: {}\r\nCSeq: {}\r\nContent-Length: 0\r\n\r\n",
+        header(&dialled, "From"),
+        header(&dialled, "To"),
+        header(&dialled, "Call-ID"),
+        header(&dialled, "CSeq"),
+    );
+    callee.send_to(busy.as_bytes(), node).await.unwrap();
+    next_starting(callee.as_ref(), "ACK ", wait).await.expect("the refusal is ACKed");
+    next_starting(caller.as_ref(), "SIP/2.0 486", wait).await.expect("the caller's final");
+    sip_clock::testkit::settle().await;
     assert_eq!(n.core.router_ctx().state.active_count(), 0, "the call is released");
     assert_eq!(n.cdr.snapshot().len(), 1, "with its CDR");
 }

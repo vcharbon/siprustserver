@@ -31,8 +31,7 @@ fn moved(agent: &Agent) {
 
 /// The remote target `agent`'s first Contact names.
 fn first_target(agent: &Agent) -> String {
-    let at = agent.addr();
-    format!("sip:{}@{}:{}", agent.name(), at.ip(), at.port())
+    agent.contact_uri_in(&ContactForm::default())
 }
 
 /// The caller refreshes fork 1's early dialog, then fork 2 answers, after a

@@ -124,6 +124,13 @@ impl Outbox {
         waiting.messages.len().saturating_add(usize::from(waiting.in_hand))
     }
 
+    /// Every message that waits, the oldest first; none waits after.
+    pub fn take_waiting(&self) -> VecDeque<Bytes> {
+        let mut waiting = poison::outbox(&self.waiting);
+        waiting.bytes = 0;
+        std::mem::take(&mut waiting.messages)
+    }
+
     /// The next message to write; `None` once the connection is ending and
     /// nothing waits.
     pub async fn next(&self) -> Option<Bytes> {

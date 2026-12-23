@@ -33,7 +33,6 @@ use call::helpers::{
 };
 use call::{
     Call, DialogId, HostPort, RequestOrigin, RequestRecord, SentRequest, TimerKey, TimerType,
-    TxnTimeoutKind,
 };
 use sip_message::generators::{self, GenerateError};
 use sip_message::header::{HeaderName, MediaType, ReferSub};
@@ -157,7 +156,7 @@ impl ActionExecutor<'_> {
                 };
                 if !record.is_invite() {
                     close_record(call, leg_id, &holder, record.outbound_cseq);
-                } else if *timeout_kind == TxnTimeoutKind::Response {
+                } else if timeout_kind.is_dead_hop() {
                     end_invite_at_timer_b(call, leg_id, holder.id());
                 } else {
                     return;

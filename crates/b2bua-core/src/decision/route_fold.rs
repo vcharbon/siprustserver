@@ -142,7 +142,7 @@ pub fn up_to_admit(
     // Seed per-service ext slices (service-layer activation gate).
     call = super::apply_reject::seed_service_ext(call, std::mem::take(&mut route.service_ext));
 
-    let home = relay::dialled_home(config, &call, route.destination.home.as_deref());
+    let home = relay::dialled_home(config, &call, route.destination.stated_home());
     // ── Destination allow-list: reject non-IP non-allow-listed destinations early ──
     let admitted =
         classify_admission(&route.destination.host, &config.worker_allowed_target_suffixes)

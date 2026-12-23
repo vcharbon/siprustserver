@@ -254,7 +254,9 @@ fn route_from_obj(obj: &serde_json::Value) -> Option<RouteDecision> {
     let host = dest.get("host")?.as_str()?.to_string();
     let port = super::read_stated_port(dest.get("port"))?;
     let mut r = route_to(&host, port);
-    r.destination.home = dest.get("home").and_then(|v| v.as_str()).map(str::to_string);
+    let text = |name: &str| dest.get(name).and_then(|v| v.as_str()).map(str::to_string);
+    r.destination.home = text("home");
+    r.destination.transport = text("transport");
     // A plan route that states its own Request-URI wins; one that states none
     // keeps the routed-target default rather than falling back to the a-leg's.
     if let Some(text) = obj.get("new_ruri").and_then(|v| v.as_str()) {
@@ -446,8 +448,11 @@ pub fn default_call_refer(req: &CallReferRequest) -> ReferOutcome {
                 instruction.get("callback_context").and_then(|v| v.as_str()).map(str::to_string);
             let update_headers = parse_update_headers(instruction.get("update_headers"));
             let mut destination = SipDestination::new(host, port);
-            destination.home =
-                dest.and_then(|d| d.get("home")).and_then(|v| v.as_str()).map(str::to_string);
+            let text = |name: &str| {
+                dest.and_then(|d| d.get(name)).and_then(|v| v.as_str()).map(str::to_string)
+            };
+            destination.home = text("home");
+            destination.transport = text("transport");
             ReferOutcome::Allow(CallReferResponse::Allow {
                 destination,
                 new_refer_to,

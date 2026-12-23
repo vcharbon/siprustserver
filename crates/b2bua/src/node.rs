@@ -228,9 +228,10 @@ impl B2buaCore {
         if others.len() + 1 != stated {
             return Err(HomesRefused::Endpoints { stated, given: others.len() + 1 });
         }
+        let endpoints = || std::iter::once(&first).chain(&others).map(|e| &**e);
+        homes_refused::check_transports(&deps.config, endpoints())?;
         if stated > 1 {
-            let bound = std::iter::once(&first).chain(&others).map(|e| e.local_addr());
-            homes_refused::check_bound(&deps.config, bound)?;
+            homes_refused::check_bound(&deps.config, endpoints().map(|e| e.local_addr()))?;
         }
         let layer = move |config: &B2buaConfig, first: Home, parser, txn_config| {
             let others = others.into_iter().enumerate().map(|(place, endpoint)| Home {
@@ -266,6 +267,7 @@ impl B2buaCore {
     ) -> Result<Self, HomesRefused> {
         deps.config.validate_homes().map_err(HomesRefused::Config)?;
         homes_refused::check_one_endpoint(&deps.config)?;
+        homes_refused::check_transports(&deps.config, std::iter::once(&*endpoint))?;
         let layer = |_: &B2buaConfig, home, parser, txn_config| {
             Ok(TransactionLayer::spawn_on(home, parser, txn_config))
         };

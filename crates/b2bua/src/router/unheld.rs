@@ -29,8 +29,7 @@ pub(super) async fn answer(
     (src, home): (SocketAddr, u8),
     ids: &mut TurnIds,
 ) {
-    let (host, port) = resp.top_via().host_port();
-    if ctx.config.is_home_address(host, port) {
+    if ctx.config.home_stated_by(resp.top_via()).is_some() {
         return;
     }
     let from = (src.ip().to_string(), src.port());

@@ -20,6 +20,7 @@ pub mod anchors;
 pub mod callee_group;
 pub mod callflow;
 mod carrier;
+pub use carrier::transport_of;
 pub mod claim;
 pub mod contact_form;
 pub mod decoration;

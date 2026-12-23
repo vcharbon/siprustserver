@@ -87,14 +87,25 @@ change them (ADR-0017).
 home, and each home faces one network (ADR-0080). Each leg of a call lives on one home. All the
 messages of a leg go out from that home, and its Via and Contact show the address of that home.
 The leg of the caller lives on the home that her INVITE came in on: `new_call` gets that home.
-A route can name the home of the leg that it dials, in `destination.home`. If the route names
-no home, the call engine dials the leg on the home of the caller. An answer to `call_refer` can
-also name a home in `destination.home`. If it names no home, the call engine dials the target
-on the home of the leg that sent the REFER. A home name that the worker does not have stops the
-dial, and no INVITE goes out:
+A route can name the home of the leg that it dials, in `destination.home`. An answer to
+`call_refer` can do the same for the target. The section below tells what the call engine does
+with a route that names no home. A home name that the worker does not have stops the dial, and
+no INVITE goes out:
 
 - on `new_call` and on `call_failure`, the caller gets 503;
 - on `call_refer`, the referrer gets a NOTIFY with 503, and the call continues.
+
+**The transport of a leg.** Each home uses one transport: UDP, or TCP (ADR-0085). A route can
+state the transport of the leg that it dials, `udp` or `tcp`, in `destination.transport`. The
+call engine then dials from the home that has this transport on the IP address of the caller's
+home. If there is no such home, no INVITE goes out, as for an unknown home name. A route that
+states no home and no transport uses UDP. If the worker has no UDP on that address, the call
+engine dials from the home of the caller. For a transfer, the leg that sent the REFER takes the
+place of the caller. The size of a message never changes its transport.
+
+When no connection opens to a callee, the leg fails in 1.5 s or less. `call_failure` gets
+`timeout_kind: "unreachable"`. If you let the failure stand, the caller gets 503. When a
+connection closes, the calls on it continue: the next message opens a new connection.
 
 The call engine never writes the address of one home on a message of the other network. It
 sends the text that a party wrote as the party wrote it: the headers that it relays, the
@@ -313,8 +324,9 @@ format as the platform checks.
 To give the worker homes, set `first_home` and `further_homes` on the `RunnerEnv` before
 `bind`. No environment variable sets them. `first_home` is the name of the home that
 `B2BUA_LISTEN` binds and `B2BUA_ADVERTISE` shows. When you set it, the worker has that home, and
-a route can name it, even with no further home. Each further home has a name and one address:
-the worker binds that address, and the legs on that home show it. Each home gets the same queue
+a route can name it, even with no further home. Each further home has a name, one address and
+a transport, UDP or TCP: the worker binds that address, and the legs on that home show it. The
+first home uses UDP. A home on UDP and a home on TCP can have the same address and port. Each home gets the same queue
 bound, the same socket buffers and an ingress brake of its own, so a refusal goes out from the
 home that the INVITE came in on. All the homes use one refusal memo. Then `spawn` and
 `spawn_anchored` start the worker on one socket for each home. A worker of several homes binds
@@ -323,7 +335,8 @@ worker checks all the homes before it binds a socket, and refuses to start, with
 gives the cause, when:
 
 - a home is set and the worker is behind the front proxy;
-- two homes have one name or one address, a name is empty, or a home has port 0;
+- two homes have one name, or one address on one transport, a name is empty, or a home has port 0;
+- a further home states TLS;
 - a further home has a wildcard address or a group address;
 - there is a further home, and the first home has no name, `B2BUA_LISTEN` is not
   `B2BUA_ADVERTISE` (a wildcard too, the default `0.0.0.0:5060` included: set it to the address

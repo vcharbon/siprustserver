@@ -10,6 +10,7 @@ use sip_message::header::{self, Via};
 use sip_message::SipStr;
 
 use super::Agent;
+use crate::carrier::transport_of;
 use crate::contact_form::ContactForm;
 
 impl Agent {
@@ -36,15 +37,16 @@ impl Agent {
     pub(super) fn tag(&self) -> String {
         format!("{}-tag-{}", self.name, self.ids.next())
     }
+    /// The Via naming `at`, over the transport this UA's endpoint carries.
+    pub(super) fn via_at(&self, at: SocketAddr) -> Via {
+        Via::over(transport_of(&*self.ep), SipStr::owned(&at.ip().to_string()), at.port())
+    }
     pub(super) fn via(&self) -> Via {
         let branch = SipStr::owned(&self.branch());
         let advertised = *self.advertised.lock().unwrap_or_else(PoisonError::into_inner);
         match advertised {
-            Some(at) => Via::udp(SipStr::owned(&at.ip().to_string()), at.port())
-                .with_branch(branch)
-                .requesting_rport(),
-            None => Via::udp(SipStr::owned(&self.addr.ip().to_string()), self.addr.port())
-                .with_branch(branch),
+            Some(at) => self.via_at(at).with_branch(branch).requesting_rport(),
+            None => self.via_at(self.addr).with_branch(branch),
         }
     }
     /// This UA and every clone of it state their Contact under `form` on the
@@ -60,8 +62,14 @@ impl Agent {
         self
     }
 
+    /// The URI its Contact under `form` names: the remote target its dialog
+    /// peers address (RFC 3261 §12.1).
+    pub fn contact_uri_in(&self, form: &ContactForm) -> String {
+        form.contact(&self.name, self.addr, transport_of(&*self.ep)).uri().to_string()
+    }
+
     pub(super) fn contact(&self) -> header::Contact {
         let form = self.contact_form.lock().unwrap_or_else(PoisonError::into_inner);
-        form.contact(&self.name, self.addr)
+        form.contact(&self.name, self.addr, transport_of(&*self.ep))
     }
 }

@@ -1,6 +1,6 @@
 # A transaction layer serves several homes
 
-**Status:** accepted
+**Status:** accepted. ADR-0085 adds: a home may be served over connections.
 
 **Owner:** `crates/sip-txn/src/layer/home.rs` (`Home`, `HomeId`, `SpawnError`, the owner's
 `Homes`); `TransactionLayer::spawn_homed` and the `_on` calls in

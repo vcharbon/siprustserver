@@ -453,3 +453,31 @@ async fn a_peer_that_writes_to_a_dropped_endpoint_still_reads_all_that_waited() 
     advance_settled(TRANSIT * 2).await;
     assert_eq!(peer.read(&mut read).await.expect("a clean end"), 0);
 }
+
+/// Told of what no connection opened for, an endpoint's holder hears of each
+/// message once, with its peer, and none counts as lost untold.
+#[tokio::test(start_paused = true)]
+async fn what_no_connection_opened_for_is_told_to_the_unreached_tap() {
+    let net = network();
+    let (alice, bob) = (bind(&net, 1).await, bind(&net, 2).await);
+    let (told, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    assert!(alice.install_unreached_tap(std::sync::Arc::new(move |message, peer| {
+        let _ = told.send((message, peer));
+    })));
+    alice.send_to(&message(0, 0), at(2)).await.expect("sends");
+    received(&*bob).await;
+    net.streams().reset(at(1), at(2));
+    advance_settled(TRANSIT * 2).await;
+    net.streams().set_dial(at(2), Dial::Refused);
+    for n in 1..3 {
+        alice.send_to(&message(n, 0), at(2)).await.expect("the send is taken");
+    }
+    advance_settled(TRANSIT * 2).await;
+    for n in 1..3 {
+        let (text, peer) = heard.try_recv().expect("told");
+        assert_eq!((&text[..], peer), (&message(n, 0)[..], at(2)));
+    }
+    assert!(heard.try_recv().is_err(), "the message that left is not told");
+    let counted = counts(&*alice);
+    assert_eq!((counted.unreached, counted.unsent), (2, 0));
+}

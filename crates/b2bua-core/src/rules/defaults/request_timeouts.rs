@@ -163,8 +163,8 @@ fn end_the_leg(ctx: &RuleContext) -> Vec<RuleAction> {
 /// Without one the caller is answered in this turn, before the CANCELed leg
 /// resolves (§9.1 lets that wait 64·T1), and the call ends. The consult
 /// states which timeout fired, so the decision service routes a dead hop
-/// (`response`: nothing answered) apart from a callee that rang and went
-/// silent (`transaction`), and an empty relayable image: a blackholed hop drew
+/// (`response`: nothing answered; `unreachable`: no connection to it opened)
+/// apart from a callee that rang and went silent (`transaction`), and an empty relayable image: a blackholed hop drew
 /// no final, so an earlier attempt's headers cannot answer it. `None` for any
 /// other timeout.
 fn pending_leg_invite_timeout(ctx: &RuleContext) -> Option<Vec<RuleAction>> {
@@ -179,11 +179,11 @@ fn pending_leg_invite_timeout(ctx: &RuleContext) -> Option<Vec<RuleAction>> {
     if ctx.call.bridged_peer().is_some_and(|peer| peer != ctx.source_leg_id) {
         return Some(end_the_leg(ctx));
     }
-    let response_timeout = ctx.timeout_kind() == Some(TxnTimeoutKind::Response);
+    let kind = ctx.timeout_kind().unwrap_or(TxnTimeoutKind::Transaction);
     let Some(cbctx) = ctx.call.callback_context() else {
         let mut actions = Vec::new();
         if !originator_final_sent(&ctx.call) {
-            actions.push(super::failover_rules::timeout_final(response_timeout));
+            actions.push(super::failover_rules::timeout_final(kind));
         }
         actions.push(RuleAction::BeginTermination {
             reason: Some("timeout".into()),
@@ -193,13 +193,17 @@ fn pending_leg_invite_timeout(ctx: &RuleContext) -> Option<Vec<RuleAction>> {
         return Some(actions);
     };
     let leg = ctx.source_leg_id.to_string();
-    let timeout_kind = if response_timeout { "response" } else { "transaction" };
+    let (timeout_kind, recorded) = match kind {
+        TxnTimeoutKind::Response => ("response", "transaction_timeout"),
+        TxnTimeoutKind::Transaction => ("transaction", "transaction_timeout"),
+        TxnTimeoutKind::Unreachable => ("unreachable", "unreachable"),
+    };
     Some(vec![
         RuleAction::AddCdrEvent {
             event_type: CdrEventType::Timeout,
             leg_id: leg.clone(),
             status_code: None,
-            reason: Some("transaction_timeout".into()),
+            reason: Some(recorded.into()),
         },
         RuleAction::DestroyLeg { leg_id: leg.clone(), headers: vec![] },
         RuleAction::MergeCallExt {

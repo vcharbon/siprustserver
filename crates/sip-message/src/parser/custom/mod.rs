@@ -216,7 +216,11 @@ impl SipParser for CustomParser {
     }
 
     fn parse_shared(&self, raw: Bytes) -> Result<SipMessage, SipParseError> {
-        self.read(raw, BodyReading::AsTyped).map(|(message, _)| message)
+        self.parse_framed(raw, self.limits.framing)
+    }
+
+    fn parse_framed(&self, raw: Bytes, framing: Framing) -> Result<SipMessage, SipParseError> {
+        self.read_framed(raw, BodyReading::AsTyped, framing).map(|(message, _)| message)
     }
 }
 
@@ -229,6 +233,15 @@ impl CustomParser {
         &self,
         raw: Bytes,
         reading: BodyReading,
+    ) -> Result<(SipMessage, Option<SipParseError>), SipParseError> {
+        self.read_framed(raw, reading, self.limits.framing)
+    }
+
+    fn read_framed(
+        &self,
+        raw: Bytes,
+        reading: BodyReading,
+        framing: Framing,
     ) -> Result<(SipMessage, Option<SipParseError>), SipParseError> {
         let limits = &self.limits;
 
@@ -285,7 +298,7 @@ impl CustomParser {
         // declares none ends with its bytes (RFC 3261 §18.3), a stream that
         // declares none is undelimited and refused (§20.14).
         let body: Bytes = match content_length {
-            Some(0) if limits.framing == Framing::Datagram => Bytes::new(),
+            Some(0) if framing == Framing::Datagram => Bytes::new(),
             Some(declared) => {
                 let available = raw.len().saturating_sub(body_at);
                 let bounded = usize::try_from(declared)
@@ -297,12 +310,12 @@ impl CustomParser {
                         "Content-Length {declared} exceeds remaining bytes {available}"
                     ))));
                 };
-                if limits.framing == Framing::Stream && end != raw.len() {
+                if framing == Framing::Stream && end != raw.len() {
                     return Err(refuse(not_the_split_length(declared, available)));
                 }
                 body_of(&raw, body_at..end).map_err(refuse)?
             }
-            None => match limits.framing {
+            None => match framing {
                 Framing::Datagram => body_of(&raw, body_at..raw.len()).map_err(refuse)?,
                 Framing::Stream => {
                     return Err(refuse(SipParseError::new(

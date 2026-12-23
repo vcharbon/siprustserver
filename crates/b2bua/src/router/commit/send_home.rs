@@ -18,8 +18,7 @@ pub(super) fn home_of(
     eff: &OutboundSipEffect,
 ) -> Option<HomeId> {
     if let OutboundBody::Request(req) = &eff.body {
-        let (host, port) = req.top_via().host_port();
-        if let Some(place) = config.home_at(host, port) {
+        if let Some(place) = config.home_stated_by(req.top_via()) {
             return Some(HomeId::new(place));
         }
     }

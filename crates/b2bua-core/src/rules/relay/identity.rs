@@ -7,12 +7,14 @@
 
 use call::Call;
 use sip_message::header::{self, Uri, Via};
-use sip_message::SipStr;
+use sip_message::{SipStr, Transport};
 
 use crate::config::B2buaConfig;
 use crate::owners::Owners;
 pub use crate::stack_identity::RequestFacts;
-use crate::stack_identity::{build_call_contact, build_call_via, ContactFacts, StackIdentityOpts};
+use crate::stack_identity::{
+    build_call_contact, build_call_via, ContactFacts, LocalAddress, StackIdentityOpts,
+};
 
 /// What of a call the stack stamps on every Via and Contact it emits for it:
 /// its `call_ref`, its incarnation's mark, its emergency state, whose
@@ -58,10 +60,11 @@ impl<'a> CallMarks<'a> {
         let primary = owners.primary.as_deref().filter(|_| dials);
         let backup =
             if primary.is_some() { owners.backup.as_deref() } else { owners.other.as_deref() };
-        let (local_ip, local_port) = config.home_address(home);
+        let local = LocalAddress::of(config, home);
         StackIdentityOpts {
-            local_ip,
-            local_port,
+            transport: local.transport,
+            local_ip: local.ip,
+            local_port: local.port,
             call_ref: self.call_ref,
             leg: leg_id,
             incarnation_mark: self.incarnation_mark,
@@ -111,13 +114,17 @@ pub fn allocate_leg_contact_on(
     marks: ContactMarks,
     leg_id: &str,
 ) -> String {
-    let (host, port) = match &config.front {
-        crate::config::Front::Standalone => config.home_address(home),
-        crate::config::Front::Proxied { .. } => config.contact_address(),
+    let own = LocalAddress::of(config, home);
+    let (host, port, transport) = match &config.front {
+        crate::config::Front::Standalone => (own.ip, own.port, own.transport),
+        crate::config::Front::Proxied { contact_address: (host, port), .. } => {
+            (host.as_str(), *port, Transport::Udp)
+        }
     };
     build_call_contact(&ContactFacts {
         host,
         port,
+        transport,
         call_ref: marks.call_ref,
         leg: leg_id,
         incarnation_mark: marks.incarnation_mark,

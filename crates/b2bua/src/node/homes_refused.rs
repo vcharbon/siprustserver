@@ -4,6 +4,9 @@
 
 use std::net::SocketAddr;
 
+use sip_message::Transport;
+use sip_net::UdpEndpoint;
+
 use crate::config::B2buaConfig;
 
 /// Why the homes a worker was given were refused.
@@ -44,6 +47,14 @@ pub enum HomesRefused {
         /// The endpoint's local address.
         bound: SocketAddr,
     },
+    /// A home states a transport its endpoint does not carry: datagrams for
+    /// UDP, connections for the others.
+    Transport {
+        /// The home's place, the first zero.
+        place: usize,
+        /// The transport the home states.
+        stated: Transport,
+    },
 }
 
 /// `config` states one home at most, all a worker of one endpoint serves.
@@ -73,6 +84,21 @@ pub(super) fn check_bound(
     Ok(())
 }
 
+/// Each of `endpoints`, a worker's in their homes' order, carries the
+/// transport its home states under `config`.
+pub(super) fn check_transports<'a>(
+    config: &B2buaConfig,
+    endpoints: impl Iterator<Item = &'a dyn UdpEndpoint>,
+) -> Result<(), HomesRefused> {
+    for (place, endpoint) in endpoints.enumerate() {
+        let stated = config.homes.get(place).map_or(config.sip_transport, |home| home.transport);
+        if stated.is_reliable() != endpoint.stream_counters().is_some() {
+            return Err(HomesRefused::Transport { place, stated });
+        }
+    }
+    Ok(())
+}
+
 impl std::fmt::Display for HomesRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -93,6 +119,9 @@ impl std::fmt::Display for HomesRefused {
             ),
             Self::Bound { home, stated, bound } => {
                 write!(f, "home {home:?} states {stated} and its endpoint is bound to {bound}")
+            }
+            Self::Transport { place, stated } => {
+                write!(f, "home {place} states {stated}, which its endpoint does not carry")
             }
         }
     }

@@ -192,7 +192,7 @@ impl Harness {
         let recorder = Recorder::with_clock(transport_kind, clock);
         let audit_opts = sip_net_testkit::ScopedAuditOptions {
             cross_message_rules: sip_net_testkit::rfc_cross_message_rules(),
-            sip_over_streams: carrier.stream_limits(),
+            sip_over_streams: carrier.stream_binds(),
             ..Default::default()
         };
         let wrapped = sip_net_testkit::with_all_contracts(
@@ -487,6 +487,12 @@ impl Harness {
     pub(crate) fn register_lane(&self, addr: SocketAddr, name: String, tag: NetworkTag) {
         self.addrs.note_bound(addr);
         self.recorder.register_lane(addr, name, tag);
+    }
+
+    /// Name `name` the party a test drives itself on a connection from `addr`:
+    /// the report shows it, and a waiver can be scoped to it.
+    pub fn name_connection(&self, name: &str, addr: SocketAddr) {
+        self.register_lane(addr, name.to_string(), NetworkTag::Ext);
     }
 
     /// The shared monotonic id source, so `callee_group`'s logical agents mint

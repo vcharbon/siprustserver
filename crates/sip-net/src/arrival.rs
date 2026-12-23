@@ -5,6 +5,7 @@
 
 use std::net::SocketAddr;
 
+use sip_message::parser::Framing;
 use sip_message::{Bytes, SipParser};
 
 use crate::parse_guard::{parse_datagram, ParseOutcome};
@@ -48,9 +49,9 @@ impl Arrival {
     /// the reading is the same whichever stage made it. The message shares the
     /// datagram's buffer.
     pub fn parse(&mut self, parser: &dyn SipParser) -> &ParseOutcome {
-        let raw = &self.raw;
+        let (raw, framing) = (&self.raw, framing_of(self.on_connection));
         self.parsed.get_or_insert_with(|| {
-            Box::new(parse_datagram(raw.clone(), |b| parser.parse_shared(b)))
+            Box::new(parse_datagram(raw.clone(), |b| parser.parse_framed(b, framing)))
         })
     }
 
@@ -63,6 +64,15 @@ impl Arrival {
     /// its parse when one was made.
     pub fn into_packet(self, src: SocketAddr, arrival_ms: u64) -> UdpPacket {
         UdpPacket { parsed: self.parsed, ..UdpPacket::unparsed(self.raw, src, arrival_ms) }
+    }
+}
+
+/// How a message is delimited, `on_connection` or by its datagram.
+pub fn framing_of(on_connection: bool) -> Framing {
+    if on_connection {
+        Framing::Stream
+    } else {
+        Framing::Datagram
     }
 }
 
@@ -112,6 +122,16 @@ mod tests {
         let packet = arrival.into_packet(src(), 7);
         assert_eq!(&packet.raw[..], OPTIONS);
         assert!(matches!(packet.parsed.as_deref(), Some(Ok(Ok(SipMessage::Request(_))))));
+    }
+
+    #[test]
+    fn a_message_of_a_connection_states_its_length() {
+        let unstated = std::str::from_utf8(OPTIONS).unwrap().replace("Content-Length: 0\r\n", "");
+        assert_ne!(unstated.as_bytes(), OPTIONS);
+        let raw = Bytes::from(unstated);
+        let parser = CustomParser::new();
+        assert!(matches!(Arrival::new(raw.clone()).parse(&parser), Ok(Ok(_))));
+        assert!(matches!(Arrival::on_connection(raw).parse(&parser), Ok(Err(_))));
     }
 
     #[test]

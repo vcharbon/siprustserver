@@ -64,7 +64,11 @@ impl ActionExecutor<'_> {
             );
             return self.refuse_leg(call, fx, ctx);
         }
-        let home = match relay::dialled_home(self.config, call, home) {
+        let home = match relay::dialled_home(
+            self.config,
+            call,
+            relay::StatedHome { name: home, transport: None },
+        ) {
             Ok(home) => home,
             Err(relay::UnknownHome(name)) => {
                 add_cdr_event(

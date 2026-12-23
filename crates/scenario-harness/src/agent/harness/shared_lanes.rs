@@ -30,9 +30,20 @@ impl Harness {
     /// on a hop-by-hop resend, which nothing is over connections (RFC 3261
     /// §17): it keeps UDP.
     pub fn with_hop_resends(scenario_name: impl Into<String>, transit_delay_ms: u64) -> Self {
+        let reason = "its scenario counts on a resend";
+        Self::over_datagrams(scenario_name, transit_delay_ms, reason)
+    }
+
+    /// [`with_transit_delay`](Self::with_transit_delay) for a scenario whose
+    /// subject is what a datagram alone does or states: it keeps UDP, for
+    /// `reason`.
+    pub fn over_datagrams(
+        scenario_name: impl Into<String>,
+        transit_delay_ms: u64,
+        reason: &'static str,
+    ) -> Self {
         let net = sip_net_testkit::SimulatedSignalingNetwork::new(transit_delay_ms.max(1));
-        let net = net.datagrams_only("its scenario counts on a resend");
-        Self::with_simulated_network(scenario_name, net)
+        Self::with_simulated_network(scenario_name, net.datagrams_only(reason))
     }
 
     /// [`with_simulated_network`](Self::with_simulated_network), its SIP over
@@ -42,6 +53,19 @@ impl Harness {
         net: sip_net_testkit::SimulatedSignalingNetwork,
     ) -> Self {
         Self::on_simulated(scenario_name, net, Carrier::Connections)
+    }
+
+    /// [`with_simulated_network`](Self::with_simulated_network), its SIP over
+    /// connections at `addrs` and over UDP elsewhere, whatever the environment
+    /// asks.
+    pub fn over_connections_at(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        addrs: &[&str],
+    ) -> Self {
+        let at = |addr: &&str| addr.parse().unwrap_or_else(|e| panic!("{addr}: {e}"));
+        let carrier = Carrier::ConnectionsAt(addrs.iter().map(at).collect());
+        Self::on_simulated(scenario_name, net, carrier)
     }
 
     fn on_simulated(

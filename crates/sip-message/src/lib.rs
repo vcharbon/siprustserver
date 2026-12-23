@@ -95,6 +95,7 @@ pub mod site;
 #[cfg(feature = "sniff")]
 pub mod sniff;
 pub mod trace_sample;
+pub mod transport;
 pub mod via_extension;
 mod whitespace;
 pub mod worker_report;
@@ -164,6 +165,7 @@ pub use sdp_session::{
 };
 pub use serializer::{message_summary, serialize, sip_summary};
 pub use sip_str::{SharedText, SipStr};
+pub use transport::Transport;
 pub use types::{
     ContactSet, CoreHeaders, InDialogRequest, InviteRequest, MessageCore, NonEmpty, NotInDialog,
     OptionalHeaders, SipHeader, SipMessage, SipRequest, SipResponse, SipResponseTagged,

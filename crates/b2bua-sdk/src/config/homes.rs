@@ -5,9 +5,12 @@
 use std::net::IpAddr;
 use std::str::FromStr;
 
+use sip_message::header::Via;
+use sip_message::Transport;
+
 use super::{B2buaConfig, Front};
 
-/// One local signalling address of the node, named so a call record and a
+/// One local signalling address of the node and its transport, named so a call record and a
 /// routing decision state it on every node serving the call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Home {
@@ -18,6 +21,8 @@ pub struct Home {
     pub ip: HomeAddress,
     /// The port every Via and Contact of a leg on this home states.
     pub port: u16,
+    /// The transport every message of a leg on this home uses.
+    pub transport: Transport,
 }
 
 /// A home's IP address, read once: an IPv4 address, or an IPv6 address bare
@@ -127,28 +132,54 @@ impl B2buaConfig {
         }
     }
 
-    /// Whether `(host, port)` is the address of one of the node's homes: a
-    /// top Via naming it is one this node stated.
-    pub fn is_home_address(&self, host: &str, port: u16) -> bool {
-        self.home_at(host, port).is_some()
+    /// The transport of the home `name` names: the first's for `None`, and for
+    /// a name no home bears.
+    pub fn home_transport(&self, name: Option<&str>) -> Transport {
+        let further = self.home_index(name).filter(|index| *index > 0);
+        let home = further.and_then(|index| self.homes.get(usize::from(index)));
+        home.map_or(self.sip_transport, |home| home.transport)
     }
 
-    /// The place among the node's homes of the one at `(host, port)`: the
-    /// first for the node's own address in any spelling, `None` for an
-    /// address no home has. A request whose top Via states it leaves from
-    /// that home (RFC 3261 §18.1.1).
-    pub fn home_at(&self, host: &str, port: u16) -> Option<u8> {
-        if port == self.sip_local_port && same_address(host, &self.sip_local_ip) {
+    /// The home over `transport` beside the one `beside` names: that one, else
+    /// the first other at the same IP address; `None` when the node serves
+    /// none there.
+    pub fn home_over(&self, transport: Transport, beside: Option<&str>) -> Option<u8> {
+        let index = self.home_index(beside)?;
+        if self.home_transport(beside) == transport {
+            return Some(index);
+        }
+        let ip = &self.homes.get(usize::from(index))?.ip;
+        let place =
+            self.homes.iter().position(|home| home.transport == transport && home.ip == *ip)?;
+        u8::try_from(place).ok()
+    }
+
+    /// The place among the node's homes of the one `via` states: a top Via
+    /// stating one was written by this node.
+    pub fn home_stated_by(&self, via: &Via) -> Option<u8> {
+        let (host, port) = via.host_port();
+        self.home_at(host, port, Transport::of_via(via)?)
+    }
+
+    /// The place among the node's homes of the one at `(host, port)` over
+    /// `transport`: the first for the node's own address in any spelling,
+    /// `None` for an address no home has. A request whose top Via states it
+    /// leaves from that home (RFC 3261 §18.1.1).
+    pub fn home_at(&self, host: &str, port: u16, transport: Transport) -> Option<u8> {
+        let own = port == self.sip_local_port && transport == self.sip_transport;
+        if own && same_address(host, &self.sip_local_ip) {
             return Some(0);
         }
         let ip = address_of(host)?;
-        let place = self.homes.iter().position(|home| port == home.port && ip == home.ip.ip());
+        let place = self.homes.iter().position(|home| {
+            port == home.port && transport == home.transport && ip == home.ip.ip()
+        });
         place.and_then(|place| u8::try_from(place).ok())
     }
 
     /// Each check [`Self::homes`] fails, `out` taking one line per finding:
     /// each home is named and has a port, the first is the node's own
-    /// address, the names are unique, the addresses distinct, and homes
+    /// address, the names are unique, no two share address and transport, and homes
     /// beyond the first serve a node alone, never one behind the front proxy,
     /// whose Contact names the proxy. Each address is a [`HomeAddress`],
     /// read and refused where it was written.
@@ -159,6 +190,12 @@ impl B2buaConfig {
             out.push(format!(
                 "home {:?} at {}:{} is the first home, so it is the node's own address {}:{}",
                 first.name, first.ip, first.port, self.sip_local_ip, self.sip_local_port
+            ));
+        }
+        if first.transport != self.sip_transport {
+            out.push(format!(
+                "home {:?} over {} is the first home, so it is over the node's own transport {}",
+                first.name, first.transport, self.sip_transport
             ));
         }
         for (index, home) in self.homes.iter().enumerate() {
@@ -172,12 +209,14 @@ impl B2buaConfig {
             if let Some(twin) = earlier.clone().find(|other| other.name == home.name) {
                 out.push(format!("home name {:?} names two homes", twin.name));
             }
-            if let Some(twin) =
-                earlier.clone().find(|other| other.port == home.port && other.ip == home.ip)
-            {
+            let at_home = |other: &&Home| {
+                (other.port, &other.ip, other.transport) == (home.port, &home.ip, home.transport)
+            };
+            if let Some(twin) = earlier.clone().find(at_home) {
                 out.push(format!(
-                    "homes {:?} and {:?} share the address {}:{}: a home is one local address",
-                    twin.name, home.name, home.ip, home.port
+                    "homes {:?} and {:?} share the address {}:{} over {}: a home is one local \
+                     address",
+                    twin.name, home.name, home.ip, home.port, home.transport
                 ));
             }
         }

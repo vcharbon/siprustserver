@@ -122,6 +122,7 @@ pub(super) async fn judge(
             call::TxnTimeoutKind::Transaction => {
                 crate::peer_failures::PeerFailureKind::TransactionTimeout
             }
+            call::TxnTimeoutKind::Unreachable => crate::peer_failures::PeerFailureKind::SendFailure,
         };
         ctx.metrics.record_peer_failure(
             dest,

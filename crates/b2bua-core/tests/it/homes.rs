@@ -20,6 +20,7 @@ const OUTER: &str = "198.51.100.10";
 /// outer one.
 fn two_homes(config: &mut B2buaConfig) {
     let home = |name: &str, ip: &str, port| Home {
+        transport: sip_message::Transport::Udp,
         name: name.into(),
         ip: ip.parse().expect("an address"),
         port,

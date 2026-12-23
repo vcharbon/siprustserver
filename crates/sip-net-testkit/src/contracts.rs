@@ -44,10 +44,11 @@ use layer_harness::{
 use rtp_trace::MediaTrace;
 
 use crate::media::{MediaPlane, Settled};
-use sip_net::{BindStreamOpts, ConnectionId, StreamCounters, StreamLimits};
+use sip_net::{BindStreamOpts, ConnectionId, StreamCounters};
 
 use crate::net::{SignalingNetwork, UdpEndpoint};
 use crate::rfc_audit::{audit_view, dispatched, judge, rfc_cross_message_rules, Judged, RfcAudit};
+use crate::stream_binds::StreamBinds;
 use crate::types::{
     all_ua_roles, BindError, BindUdpOpts, RecvDisposition, SendError, SendNote, SendTap, UaRole,
     UdpEndpointCounters, UdpPacket, UndeliveredPacket,
@@ -82,10 +83,10 @@ pub struct ScopedAuditOptions {
     pub rules: Vec<Arc<dyn PeerAuditRule>>,
     pub cross_message_rules: crate::rfc_audit::CrossMessageRules,
     pub should_audit_bind: Option<ShouldAuditBind>,
-    /// Bind each SIP endpoint as a stream listener under these limits, whatever
-    /// its caller asked for: what runs a UDP scenario over connections. A media
-    /// bind stays on UDP.
-    pub sip_over_streams: Option<StreamLimits>,
+    /// The SIP endpoints bound as stream listeners, whatever their caller asked
+    /// for: what runs a UDP scenario over connections. A media bind stays on
+    /// UDP.
+    pub sip_over_streams: Option<StreamBinds>,
 }
 
 fn subject_intersects(subject: &HashSet<UaRole>, roles: &HashSet<UaRole>) -> bool {
@@ -114,7 +115,7 @@ struct RecordingInner {
     /// The media binds and where the datagrams between them go instead of
     /// the SIP events.
     media: Arc<MediaPlane>,
-    sip_over_streams: Option<StreamLimits>,
+    sip_over_streams: Option<StreamBinds>,
     /// The datagrams the fabric could not deliver, taken from it by
     /// [`RecordingSignalingNetwork::settle_released_media`] and not settled
     /// there: what `close` reports.
@@ -432,7 +433,8 @@ impl RecordingSignalingNetwork {
         plane: BindPlane,
     ) -> Result<Box<dyn UdpEndpoint>, BindError> {
         let bind = opts.clone();
-        let endpoint = match self.0.sip_over_streams.filter(|_| plane == BindPlane::Sip) {
+        let streams = self.0.sip_over_streams.as_ref().filter(|_| plane == BindPlane::Sip);
+        let endpoint = match streams.and_then(|streams| streams.limits_at(opts.addr)) {
             Some(limits) => self.0.inner.bind_stream(BindStreamOpts { bind: opts, limits }).await?,
             None => self.0.inner.bind_udp(opts).await?,
         };
@@ -703,6 +705,10 @@ impl UdpEndpoint for RecordedEndpoint {
     }
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()
+    }
+
+    fn install_unreached_tap(&self, tap: sip_net::UnreachedTap) -> bool {
+        self.inner.install_unreached_tap(tap)
     }
     fn socket_buffers(&self) -> Option<crate::types::SocketBuffers> {
         self.inner.socket_buffers()

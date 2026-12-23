@@ -12,6 +12,8 @@ use b2bua_sdk::header_update::{payload_adds, payload_lines};
 use b2bua_sdk::lifecycle::{AttemptOpening, RouteAnswer};
 use b2bua_sdk::model::{Body, RuleAction, RuleContext, TimerDelay};
 
+use crate::rules::relay::{named_home, StatedHome, UnknownHome};
+
 /// Whether a decision fold has landed on a call already going away — the
 /// call-scoped clause of [`call::helpers::leg_is_going_away`]. A `/call/new`
 /// result (route or reject, any outcome) applied to a `Terminating`/
@@ -34,9 +36,10 @@ pub fn parse_header_updates(payload: &serde_json::Value) -> Vec<(String, Option<
 /// The decoded fields of a route-shaped payload.
 pub struct RouteFold {
     pub destination: (String, u16),
-    /// The home `destination.home` names (ADR-0080); `None`, the caller's
-    /// leg's.
+    /// The home `destination.home` names (ADR-0080), and the transport
+    /// `destination.transport` does.
     pub home: Option<String>,
+    pub transport: Option<String>,
     pub new_ruri: Option<String>,
     pub new_from: Option<String>,
     pub new_to: Option<String>,
@@ -62,6 +65,13 @@ pub struct RouteFold {
     pub attach_parts: Option<Vec<sip_message::MultipartPart>>,
 }
 
+/// What `payload`'s destination states of the home its leg is dialled from.
+pub fn stated_home(payload: &serde_json::Value) -> StatedHome<'_> {
+    let destination = payload.get("destination");
+    let text = |name: &str| destination.and_then(|d| d.get(name)).and_then(|v| v.as_str());
+    StatedHome { name: text("home"), transport: text("transport") }
+}
+
 /// Parse a route-shaped payload. `None` only when the mandatory
 /// `destination.host` is missing (a malformed fold).
 pub fn parse_route_fold(payload: &serde_json::Value) -> Option<RouteFold> {
@@ -79,10 +89,11 @@ pub fn parse_route_fold(payload: &serde_json::Value) -> Option<RouteFold> {
         crate::decision::read_stated_port(payload.get("destination").and_then(|d| d.get("port")))?;
     let features: Option<call::features::FeatureActivations> =
         payload.get("features").and_then(|v| serde_json::from_value(v.clone()).ok());
-    let home = payload.get("destination").and_then(|d| d.get("home")).and_then(|v| v.as_str());
+    let StatedHome { name: home, transport } = stated_home(payload);
     Some(RouteFold {
         destination: (host, port),
         home: home.map(str::to_string),
+        transport: transport.map(str::to_string),
         new_ruri: payload.get("new_ruri").and_then(|v| v.as_str()).map(str::to_string),
         new_from: payload.get("new_from").and_then(|v| v.as_str()).map(str::to_string),
         new_to: payload.get("new_to").and_then(|v| v.as_str()).map(str::to_string),
@@ -114,6 +125,16 @@ pub fn parse_route_fold(payload: &serde_json::Value) -> Option<RouteFold> {
 }
 
 impl RouteFold {
+    /// The home the fold's leg is dialled from, as its action names it. One
+    /// the node does not serve is named as stated, which no home bears: the
+    /// dial refuses it.
+    pub fn dialled_from(&self, ctx: &RuleContext) -> Option<String> {
+        let stated =
+            StatedHome { name: self.home.as_deref(), transport: self.transport.as_deref() };
+        let caller = ctx.call.a_leg().home.as_deref();
+        named_home(ctx.config, stated, caller).unwrap_or_else(|UnknownHome(stated)| Some(stated))
+    }
+
     /// The attempt the fold's leg opens for `cause`: the fold's label and
     /// service slices, as its services read them, ringing the fold's deadline.
     pub fn attempt(

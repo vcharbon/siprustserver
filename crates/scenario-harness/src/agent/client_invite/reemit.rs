@@ -3,6 +3,7 @@
 //! caller's choosing, every other header as it first left.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 
 use sip_message::generators::StackDialog;
 use sip_message::header::{CSeq, HeaderName, Via};
@@ -97,7 +98,8 @@ impl ClientInvite {
 fn reemitted_via(agent: &Agent, port: Option<u16>) -> Via {
     match port {
         None => agent.via(),
-        Some(port) => Via::udp(SipStr::owned(&agent.addr.ip().to_string()), port)
+        Some(port) => agent
+            .via_at(SocketAddr::new(agent.addr.ip(), port))
             .with_branch(SipStr::owned(&agent.branch()))
             .requesting_rport(),
     }

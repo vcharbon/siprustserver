@@ -142,7 +142,7 @@ fn other_owners_2xx(run: &TwoHomes) -> Vec<u8> {
     };
     let tag = resp.to().tag().expect("bob's 2xx is tagged").to_string();
     let other = copy
-        .replacen(&format!("SIP/2.0/UDP {HOME_SOUTH}"), &format!("SIP/2.0/UDP {OTHER_OWNER}"), 1)
+        .replacen(&format!(" {HOME_SOUTH};branch="), &format!(" {OTHER_OWNER};branch="), 1)
         .replacen(&format!("tag={tag}"), &format!("tag={OTHER_FORK}"), 1);
     assert!(other.contains(OTHER_OWNER) && other.contains(OTHER_FORK), "the copy is rewritten");
     other.into_bytes()

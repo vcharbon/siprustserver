@@ -8,6 +8,7 @@ use std::sync::Arc;
 use repl_net::transport::ReplicationNetwork;
 use repl_net_testkit::SimulatedReplicationNetwork;
 use sip_clock::Clock;
+use sip_message::Transport;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use topology::{Membership, Peer, SimulatedMembership};
@@ -25,6 +26,7 @@ const SOUTH: ([u8; 4], u16) = ([198, 51, 100, 10], 5060);
 /// is south.
 fn config() -> B2buaConfig {
     let home = |name: &str, (ip, port): ([u8; 4], u16)| Home {
+        transport: Transport::Udp,
         name: name.into(),
         ip: SocketAddr::from((ip, port)).ip().try_into().expect("a home address"),
         port,
@@ -167,4 +169,19 @@ fn an_endpoint_bound_to_a_wildcard_on_its_homes_port_is_its_homes() {
     let wildcard = SocketAddr::from(([0, 0, 0, 0], 5060));
     let bound = [SocketAddr::from(NORTH), wildcard];
     assert_eq!(super::check_bound(&config(), bound.into_iter()), Ok(()));
+}
+
+/// A node over TCP given a datagram endpoint, and one whose second home alone
+/// is: refused, naming the home's place.
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_that_does_not_carry_its_homes_transport_is_refused() {
+    let own = B2buaConfig { sip_transport: Transport::Tcp, homes: Vec::new(), ..config() };
+    let mut south = config();
+    south.homes[1].transport = Transport::Tcp;
+    for (config, at, place) in [(own, vec![NORTH], 0), (south, vec![NORTH, SOUTH], 1)] {
+        let deps = test_deps(config, Clock::test_at(0), 1);
+        let spawned = B2buaCore::spawn_homed(endpoints(&at).await, deps, Vec::new(), None);
+        let refused = HomesRefused::Transport { place, stated: Transport::Tcp };
+        assert_eq!(spawned.err(), Some(refused));
+    }
 }

@@ -149,8 +149,9 @@ impl TransactionLayer {
         let owner =
             Owner::new(parser, (events_tx, ages), lanes, metrics_inner, served.clone(), config);
         let owner_pulse = Arc::new(LoopPulse::new());
-        let owner_abort =
-            tokio::spawn(run(owner, homes, cmd_rx, forget_rx, owner_pulse.clone())).abort_handle();
+        let unreached = super::unreached::watch(&homes);
+        let turns = run(owner, homes, cmd_rx, forget_rx, unreached, owner_pulse.clone());
+        let owner_abort = tokio::spawn(turns).abort_handle();
 
         (Self { cmd_tx, forget_tx, metrics, owner_abort, owner_pulse, homes: served }, events)
     }

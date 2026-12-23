@@ -69,5 +69,6 @@ mod unanswered;
 mod unattributed;
 mod unattributed_lane;
 mod unowed_2xx;
+mod unreached;
 mod unrepeated;
 mod wheel_range;

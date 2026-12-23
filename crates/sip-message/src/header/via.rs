@@ -114,6 +114,11 @@ impl Via {
         Self::new(SipStr::from_static("UDP"), HostPort::new(host, Some(port)))
     }
 
+    /// The hop at `host:port` over `transport`.
+    pub fn over(transport: crate::Transport, host: impl Into<SipStr>, port: u16) -> Self {
+        Self::new(SipStr::from_static(transport.in_via()), HostPort::new(host, Some(port)))
+    }
+
     pub fn tcp(host: impl Into<SipStr>, port: u16) -> Self {
         Self::new(SipStr::from_static("TCP"), HostPort::new(host, Some(port)))
     }

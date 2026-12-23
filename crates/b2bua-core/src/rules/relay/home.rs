@@ -1,7 +1,9 @@
 //! The home a leg lives on (ADR-0080): the caller's leg on the one its INVITE
-//! arrived on, a dialled leg on the one its route names.
+//! arrived on, a dialled leg on the one its route names, by its name or by the
+//! transport it states.
 
 use call::Call;
+use sip_message::Transport;
 
 use crate::config::B2buaConfig;
 
@@ -15,32 +17,60 @@ pub fn leg_home<'a>(call: &'a Call, leg_id: &str) -> Option<&'a str> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnknownHome(pub String);
 
+/// What a destination states of the home its leg is dialled from.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StatedHome<'a> {
+    pub name: Option<&'a str>,
+    /// The transport's name.
+    pub transport: Option<&'a str>,
+}
+
+impl StatedHome<'_> {
+    /// The home the leg is dialled from, by its place, `from` being the leg
+    /// the destination answers. A name is that home, over the transport stated
+    /// with it if any. A transport is the home over it at the address of
+    /// `from`'s. With neither, that is UDP, or `from`'s home where the node
+    /// serves no UDP at that address.
+    fn place(self, config: &B2buaConfig, from: Option<&str>) -> Result<u8, UnknownHome> {
+        let unknown = |stated: &str| UnknownHome(stated.to_string());
+        let transport = self.transport.map(|t| t.parse::<Transport>().map_err(|_| unknown(t)));
+        let transport = transport.transpose()?;
+        if let Some(name) = self.name {
+            let index = config.home_index(Some(name)).ok_or_else(|| unknown(name))?;
+            let over = config.home_transport(Some(name));
+            let agrees = transport.is_none_or(|transport| transport == over);
+            return if agrees { Ok(index) } else { Err(unknown(&format!("{name} over {over}"))) };
+        }
+        let own = config.home_index(from).ok_or_else(|| unknown(from.unwrap_or_default()))?;
+        match transport {
+            Some(transport) => config
+                .home_over(transport, from)
+                .ok_or_else(|| unknown(&format!("over {transport}"))),
+            None => Ok(config.home_over(Transport::Udp, from).unwrap_or(own)),
+        }
+    }
+}
+
 /// The home a leg `call` dials toward a destination that states `stated`
-/// lives on, as the leg's record states it: the caller's leg's home when the
-/// destination states none, `None` for the first.
+/// lives on, as the leg's record states it, `None` for the first.
 pub fn dialled_home(
     config: &B2buaConfig,
     call: &Call,
-    stated: Option<&str>,
+    stated: StatedHome<'_>,
 ) -> Result<Option<String>, UnknownHome> {
-    let named = stated.or(call.a_leg.home.as_deref());
-    let index =
-        config.home_index(named).ok_or_else(|| UnknownHome(named.unwrap_or_default().into()))?;
-    Ok(config.home_name(index).map(str::to_string))
+    let place = stated.place(config, call.a_leg.home.as_deref())?;
+    Ok(config.home_name(place).map(str::to_string))
 }
 
-/// The home a transfer target is dialled on, as a route names it: the one
-/// its REFER decision's destination states, `stated`, else `referrer`'s, the
-/// home of the leg the REFER arrived on (`None` the first); the first home by
-/// its name, so it holds whatever home the caller's leg lives on (`None` on a
-/// node that names no home).
-pub fn transfer_home(
+/// The home a leg is dialled from, by its name, for a destination that states
+/// `stated` in answer to the leg on `from`; the first home by its name too,
+/// so it holds whatever home the caller's leg lives on. `None` on a node that
+/// names no home.
+pub fn named_home(
     config: &B2buaConfig,
-    stated: Option<&str>,
-    referrer: Option<&str>,
+    stated: StatedHome<'_>,
+    from: Option<&str>,
 ) -> Result<Option<String>, UnknownHome> {
-    let named = stated.or(referrer);
-    let index =
-        config.home_index(named).ok_or_else(|| UnknownHome(named.unwrap_or_default().into()))?;
-    Ok(config.homes.get(usize::from(index)).map(|home| home.name.clone()))
+    let place = stated.place(config, from)?;
+    Ok(config.homes.get(usize::from(place)).map(|home| home.name.clone()))
 }

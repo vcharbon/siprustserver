@@ -23,7 +23,10 @@ impl Owner {
         // `raw`/`body` then share it and no packet byte is copied.
         let parsed = match parsed {
             Some(parsed) => *parsed,
-            None => parse_datagram(raw, |b| self.parser.parse_shared(b)),
+            None => {
+                let framing = sip_net::framing_of(self.is_reliable(home));
+                parse_datagram(raw, |b| self.parser.parse_framed(b, framing))
+            }
         };
         let parsed = match parsed {
             Ok(Ok(m)) => m,

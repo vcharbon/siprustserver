@@ -10,6 +10,7 @@ impl Default for B2buaConfig {
             cluster_key: None,
             sip_local_ip: "127.0.0.1".to_string(),
             sip_local_port: 5060,
+            sip_transport: sip_message::Transport::Udp,
             homes: Vec::new(),
             front: Front::Standalone,
             event_dispatch_concurrency: 1024,

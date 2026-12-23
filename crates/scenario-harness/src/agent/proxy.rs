@@ -8,11 +8,12 @@ use std::net::SocketAddr;
 use sip_message::generators::generate_ack_for_non_2xx;
 use sip_message::header::{HeaderName, MaxForwards, RecordRouteEntry, RouteEntry, Uri, Via};
 use sip_message::hops::forwarded_max_forwards;
-use sip_message::{SipMessage, SipRequest, SipResponse};
+use sip_message::{SipMessage, SipRequest, SipResponse, SipStr, Transport};
 
 use super::addressing::{hostport_to_addr, via_addr};
 use super::step::unwrap_step;
 use super::Agent;
+use crate::carrier::transport_of;
 
 /// A minimal loose-routing proxy. It does the load-bearing routing rewrite
 /// per RFC 3261 §16 ([`forwarded_request`] / [`forwarded_response`]).
@@ -48,7 +49,7 @@ impl Proxy {
         let SipMessage::Request(req) = self.agent.recv().await else {
             panic!("{} expected a request to forward", self.agent.name);
         };
-        let forwarded = forwarded_request(&req, self.agent.addr, branch);
+        let forwarded = self.agent.forwarded(&req, branch);
         unwrap_step(self.agent.try_send_wire(forwarded.image(), next).await);
         forwarded
     }
@@ -64,7 +65,7 @@ impl Proxy {
         let SipMessage::Request(req) = self.agent.recv().await else {
             panic!("{} expected a request to forward", self.agent.name);
         };
-        let forwarded = alter(forwarded_request(&req, self.agent.addr, &self.agent.branch()));
+        let forwarded = alter(self.agent.forwarded(&req, &self.agent.branch()));
         unwrap_step(self.agent.try_send_wire(forwarded.image(), next).await);
         forwarded
     }
@@ -78,7 +79,7 @@ impl Proxy {
         };
         let mut forwarded = Vec::new();
         for next in nexts {
-            let copy = forwarded_request(&req, self.agent.addr, &self.agent.branch());
+            let copy = self.agent.forwarded(&req, &self.agent.branch());
             unwrap_step(self.agent.try_send_wire(copy.image(), *next).await);
             forwarded.push(copy);
         }
@@ -120,7 +121,15 @@ impl Proxy {
     }
 }
 
-/// `req` as the proxy at `hop` forwards it on `branch` (RFC 3261 §16.4, §16.6):
+impl Agent {
+    /// `req` as this agent forwards it on `branch` ([`forwarded_request`]), its
+    /// Via stating the transport its endpoint carries.
+    pub fn forwarded(&self, req: &SipRequest, branch: &str) -> SipRequest {
+        forwarded_over(req, (self.addr, transport_of(&*self.ep)), branch)
+    }
+}
+
+/// `req` as the proxy at `hop` forwards it over UDP on `branch` (RFC 3261 §16.4, §16.6):
 ///   - its own top Route popped, when it names `hop` (the loose-router pop);
 ///   - Max-Forwards decremented, or added at 70 where the request states none
 ///     (step 3);
@@ -130,6 +139,14 @@ impl Proxy {
 ///
 /// From, To, Call-ID, CSeq and the body ride unchanged.
 pub fn forwarded_request(req: &SipRequest, hop: SocketAddr, branch: &str) -> SipRequest {
+    forwarded_over(req, (hop, Transport::Udp), branch)
+}
+
+fn forwarded_over(
+    req: &SipRequest,
+    (hop, transport): (SocketAddr, Transport),
+    branch: &str,
+) -> SipRequest {
     let mut draft = req.thaw();
     if top_route_addr(req) == Some(hop) {
         draft = draft.pop_top::<RouteEntry>().expect("the top Route just read as a route entry");
@@ -152,7 +169,10 @@ pub fn forwarded_request(req: &SipRequest, hop: SocketAddr, branch: &str) -> Sip
     };
     draft
         .set(hops)
-        .prepend(Via::udp(hop.ip().to_string(), hop.port()).with_branch(branch.to_string()))
+        .prepend(
+            Via::over(transport, SipStr::owned(&hop.ip().to_string()), hop.port())
+                .with_branch(branch.to_string()),
+        )
         .freeze()
         .expect("a thawed request stays complete through a §16 rewrite")
 }

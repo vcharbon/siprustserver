@@ -67,8 +67,11 @@ pub struct StreamCounters {
     pub accept_errors: u64,
     /// Keepalives answered (RFC 5626 §4.4.1).
     pub pings: u64,
-    /// Messages a connection took and never wrote.
+    /// Messages a connection took and never wrote, their sender untold.
     pub unsent: u64,
+    /// Messages that waited on a connection that never opened, each told to
+    /// the endpoint's unreached tap.
+    pub unreached: u64,
     /// Connections not read now, because what they sent is not taken.
     pub unread: u64,
     /// The time connections went unread, in milliseconds, all added.
@@ -92,6 +95,7 @@ pub(super) struct Tally {
     pub accept_errors: AtomicU64,
     pub pings: AtomicU64,
     pub unsent: AtomicU64,
+    pub unreached: AtomicU64,
     unread: AtomicU64,
     unread_ms: AtomicU64,
     closed: [AtomicU64; CloseReason::ALL.len()],
@@ -122,6 +126,7 @@ impl Tally {
             accept_errors: at(&self.accept_errors),
             pings: at(&self.pings),
             unsent: at(&self.unsent),
+            unreached: at(&self.unreached),
             unread: at(&self.unread),
             unread_ms: at(&self.unread_ms),
             closed,

@@ -5,6 +5,7 @@
 
 use call::TerminationCause;
 use call::TimeoutKind;
+use call::TxnTimeoutKind;
 
 use b2bua_sdk::failure_image::{no_failure_image, WITHHOLDS_FAILURE_IMAGE};
 use b2bua_sdk::header_update::final_adds;
@@ -36,21 +37,26 @@ fn failure_let_stand_cause(payload: &serde_json::Value) -> TerminationCause {
 /// The caller's final when a failure with no final of its own is let stand,
 /// authored in the terminating turn so it precedes the record's cut: 480 for
 /// a callee that never answered or a next hop that answered nothing by the
-/// first-response deadline, 408 for a transaction that answered and then
-/// drew no final.
+/// first-response deadline, 503 for one no connection opened to, 408 for a
+/// transaction that answered and then drew no final.
 fn let_stand_final(payload: &serde_json::Value) -> RuleAction {
     let field = |k: &str| payload.get(k).and_then(|v| v.as_str());
-    timeout_final(
-        field("origin") == Some("no_answer_timeout") || field("timeout_kind") == Some("response"),
-    )
+    timeout_final(match (field("origin"), field("timeout_kind")) {
+        (Some("no_answer_timeout"), _) | (_, Some("response")) => TxnTimeoutKind::Response,
+        (_, Some("unreachable")) => TxnTimeoutKind::Unreachable,
+        _ => TxnTimeoutKind::Transaction,
+    })
 }
 
-/// The caller's final for a b-leg INVITE that ended on a deadline:
-/// `unavailable` (no callee answered, or the next hop answered nothing) is a
-/// 480, a transaction that answered and then drew no final a 408.
-pub(super) fn timeout_final(unavailable: bool) -> RuleAction {
-    let (status, reason) =
-        if unavailable { (480, "Temporarily Unavailable") } else { (408, "Request Timeout") };
+/// The caller's final for a b-leg INVITE that drew none: a 480 where nothing
+/// answered, a 503 where the INVITE could not leave (RFC 3261 §8.1.3.1), a 408
+/// where the callee answered and then drew no final.
+pub(super) fn timeout_final(kind: TxnTimeoutKind) -> RuleAction {
+    let (status, reason) = match kind {
+        TxnTimeoutKind::Response => (480, "Temporarily Unavailable"),
+        TxnTimeoutKind::Unreachable => (503, "Service Unavailable"),
+        TxnTimeoutKind::Transaction => (408, "Request Timeout"),
+    };
     RuleAction::RespondToALeg {
         status,
         reason: reason.into(),
@@ -95,7 +101,7 @@ fn failover_create_leg() -> RuleDefinition {
             let leg_body = fold.leg_body(ctx);
             actions.push(RuleAction::CreateLeg {
                 attempt: Some(fold.attempt(call::AttemptCause::Failover, payload)),
-                home: fold.home,
+                home: fold.dialled_from(ctx),
                 destination: fold.destination,
                 new_ruri: fold.new_ruri,
                 new_from: fold.new_from,

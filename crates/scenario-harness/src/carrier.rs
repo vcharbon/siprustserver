@@ -2,14 +2,18 @@
 //! `SCENARIO_TRANSPORT=tcp` replays the scenarios over them.
 
 use std::io::Write;
+use std::net::SocketAddr;
 
-use sip_net::StreamLimits;
-use sip_net_testkit::SimulatedSignalingNetwork;
+use sip_message::Transport;
+use sip_net::UdpEndpoint;
+use sip_net_testkit::{SimulatedSignalingNetwork, StreamBinds};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Carrier {
     Udp,
     Connections,
+    /// Connections at these addresses, UDP elsewhere.
+    ConnectionsAt(Vec<SocketAddr>),
 }
 
 impl Carrier {
@@ -50,9 +54,21 @@ impl Carrier {
         Self::Udp
     }
 
-    /// The bounds of every SIP listener of the run, `None` over UDP.
-    pub fn stream_limits(self) -> Option<StreamLimits> {
-        (self == Self::Connections).then(StreamLimits::default)
+    /// The SIP endpoints of the run bound as stream listeners.
+    pub fn stream_binds(self) -> Option<StreamBinds> {
+        match self {
+            Self::Udp => None,
+            Self::Connections => Some(StreamBinds::all()),
+            Self::ConnectionsAt(addrs) => Some(StreamBinds::at(addrs)),
+        }
+    }
+}
+
+/// The transport `endpoint` carries, as what is sent from it states.
+pub fn transport_of(endpoint: &dyn UdpEndpoint) -> Transport {
+    match endpoint.stream_counters() {
+        Some(_) => Transport::Tcp,
+        None => Transport::Udp,
     }
 }
 

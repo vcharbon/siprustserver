@@ -4,8 +4,9 @@
 
 use b2bua_sdk::config::Home;
 use call::Call;
+use sip_message::Transport;
 
-use super::home::{dialled_home, UnknownHome};
+use super::home::{dialled_home, named_home, StatedHome, UnknownHome};
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call_on;
 use crate::test_call::{invite, src};
@@ -16,11 +17,13 @@ fn two_homes() -> B2buaConfig {
         sip_local_port: 5060,
         homes: vec![
             Home {
+                transport: Transport::Udp,
                 name: "inner".into(),
                 ip: "192.0.2.10".parse().expect("an address"),
                 port: 5060,
             },
             Home {
+                transport: Transport::Udp,
                 name: "outer".into(),
                 ip: "198.51.100.10".parse().expect("an address"),
                 port: 5080,
@@ -33,6 +36,76 @@ fn two_homes() -> B2buaConfig {
 fn arrived_on(config: &B2buaConfig, home: u8) -> Call {
     let mut ids = sip_ids::TurnIds::fixed(1);
     build_initial_call_on(&invite("homes"), src(), (config, home), &mut ids, 0)
+}
+
+fn by_name(name: &str) -> StatedHome<'_> {
+    StatedHome { name: Some(name), transport: None }
+}
+
+fn over(transport: &str) -> StatedHome<'_> {
+    StatedHome { name: None, transport: Some(transport) }
+}
+
+/// A node at one address over UDP, TCP and TLS, and at another over TCP alone.
+fn homes_by_transport() -> B2buaConfig {
+    let home = |name: &str, ip: &str, port, transport| Home {
+        name: name.into(),
+        ip: ip.parse().expect("an address"),
+        port,
+        transport,
+    };
+    B2buaConfig {
+        sip_local_ip: "192.0.2.10".into(),
+        sip_local_port: 5060,
+        homes: vec![
+            home("udp", "192.0.2.10", 5060, Transport::Udp),
+            home("tcp", "192.0.2.10", 5060, Transport::Tcp),
+            home("tls", "192.0.2.10", 5061, Transport::Tls),
+            home("far", "198.51.100.10", 5060, Transport::Tcp),
+        ],
+        ..B2buaConfig::default()
+    }
+}
+
+#[test]
+fn a_leg_is_dialled_over_the_transport_its_route_states_at_the_callers_address() {
+    let config = homes_by_transport();
+    config.validate_homes().expect("homes telling apart by transport");
+    let on_tls = arrived_on(&config, 2);
+    assert!(
+        on_tls.a_leg.contact.contains("@192.0.2.10:5061;transport=tls"),
+        "{}",
+        on_tls.a_leg.contact
+    );
+    let dialled = |stated| dialled_home(&config, &on_tls, stated);
+    assert_eq!(dialled(over("tcp")), Ok(Some("tcp".into())));
+    assert_eq!(dialled(over("TLS")), Ok(Some("tls".into())));
+    assert_eq!(dialled(over("udp")), Ok(None), "the first home is stated as none");
+    assert_eq!(dialled(StatedHome::default()), Ok(None), "an unstated transport is UDP");
+    let named = |name| StatedHome { name: Some(name), transport: Some("tcp") };
+    assert_eq!(dialled(named("far")), Ok(Some("far".into())));
+    assert!(dialled(named("tls")).is_err(), "a home over another transport than the one stated");
+}
+
+#[test]
+fn a_transport_the_node_does_not_serve_at_the_address_is_refused() {
+    let config = homes_by_transport();
+    let far = arrived_on(&config, 3);
+    assert!(dialled_home(&config, &far, over("tls")).is_err());
+    assert!(dialled_home(&config, &far, over("sctp")).is_err());
+    let unstated = dialled_home(&config, &far, StatedHome::default());
+    assert_eq!(unstated, Ok(Some("far".into())), "no UDP there: the caller's own");
+    let udp_only = B2buaConfig::default();
+    assert!(dialled_home(&udp_only, &arrived_on(&udp_only, 0), over("tcp")).is_err());
+}
+
+#[test]
+fn a_named_home_tells_the_first_by_its_name_and_none_on_an_unnamed_node() {
+    let config = homes_by_transport();
+    assert_eq!(named_home(&config, over("udp"), Some("tls")), Ok(Some("udp".into())));
+    let only_tcp = B2buaConfig { sip_transport: Transport::Tcp, ..B2buaConfig::default() };
+    assert_eq!(named_home(&only_tcp, over("tcp"), None), Ok(None));
+    assert!(named_home(&only_tcp, over("udp"), None).is_err());
 }
 
 #[test]
@@ -50,10 +123,10 @@ fn the_callers_leg_lives_on_its_arrival_home_and_its_contact_names_it() {
 fn a_dialled_leg_lives_on_the_home_its_route_names_else_the_callers() {
     let config = two_homes();
     let call = arrived_on(&config, 1);
-    assert_eq!(dialled_home(&config, &call, None), Ok(Some("outer".into())));
-    assert_eq!(dialled_home(&config, &call, Some("inner")), Ok(None));
+    assert_eq!(dialled_home(&config, &call, StatedHome::default()), Ok(Some("outer".into())));
+    assert_eq!(dialled_home(&config, &call, by_name("inner")), Ok(None));
     assert_eq!(
-        dialled_home(&config, &arrived_on(&config, 0), Some("outer")),
+        dialled_home(&config, &arrived_on(&config, 0), by_name("outer")),
         Ok(Some("outer".into()))
     );
 }
@@ -122,10 +195,10 @@ fn a_route_naming_no_home_of_the_node_is_refused() {
     let config = two_homes();
     let call = arrived_on(&config, 0);
     assert_eq!(
-        dialled_home(&config, &call, Some("elsewhere")),
+        dialled_home(&config, &call, by_name("elsewhere")),
         Err(UnknownHome("elsewhere".into()))
     );
     let one_home = B2buaConfig::default();
-    assert_eq!(dialled_home(&one_home, &call, Some("inner")), Err(UnknownHome("inner".into())));
-    assert_eq!(dialled_home(&one_home, &call, None), Ok(None));
+    assert_eq!(dialled_home(&one_home, &call, by_name("inner")), Err(UnknownHome("inner".into())));
+    assert_eq!(dialled_home(&one_home, &call, StatedHome::default()), Ok(None));
 }

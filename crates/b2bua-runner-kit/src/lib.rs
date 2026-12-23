@@ -129,6 +129,7 @@ use b2bua::{B2buaCore, B2buaDeps, ReplicationSetup};
 use http_net::{RealHttpNetwork, SystemResolver};
 use sip_clock::wall::millis_u64;
 use sip_clock::Clock;
+use sip_message::Transport;
 use sip_net::types::BindUdpOpts;
 use sip_net::{RealSignalingNetwork, SignalingNetwork, UdpEndpoint};
 
@@ -275,13 +276,14 @@ impl RunnerEnv {
 
         let net = RealSignalingNetwork::new();
         let first_at = if homes.len() > 1 { homes_env::canonical(listen_sa) } else { listen_sa };
-        let bound = self.bind_socket(&net, first_at, brake_hook()).await?;
+        let bound = self.bind_socket(&net, (first_at, Transport::Udp), brake_hook()).await?;
         let endpoint = capture_env::captured(bound, self.capture.as_deref(), name)?;
         let local = endpoint.local_addr();
         log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);
         let mut further_homes = Vec::with_capacity(self.further_homes.len());
         for home in homes.iter().skip(1) {
-            let endpoint = self.bind_socket(&net, homes_env::bound_at(home), brake_hook()).await?;
+            let at = (homes_env::bound_at(home), home.transport);
+            let endpoint = self.bind_socket(&net, at, brake_hook()).await?;
             log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);
             let address = endpoint.local_addr();
             further_homes.push(BoundHome { name: home.name.clone(), address, endpoint });
@@ -416,14 +418,14 @@ impl RunnerEnv {
         })
     }
 
-    /// A socket of `net` bound at `addr` under the pre-ingress hook `brake`,
-    /// as every home's is: an inbound queue of `queue_max`, the socket
-    /// buffers `udp_sndbuf` and `udp_rcvbuf` request. `Err` is the boot
+    /// A socket of `net` bound at `addr` over `transport` under the pre-ingress
+    /// hook `brake`, as every home's is: an inbound queue of `queue_max`, and
+    /// over UDP the socket buffers `udp_sndbuf` and `udp_rcvbuf` request. `Err` is the boot
     /// refusal of a bind failure.
     async fn bind_socket(
         &self,
         net: &RealSignalingNetwork,
-        addr: SocketAddr,
+        (addr, transport): (SocketAddr, Transport),
         brake: sip_net::PreIngressHook,
     ) -> Result<Arc<dyn UdpEndpoint>, String> {
         let mut bind_opts = BindUdpOpts::new(addr, self.queue_max).with_pre_ingress(brake);
@@ -433,7 +435,12 @@ impl RunnerEnv {
         if let Some(bytes) = self.udp_rcvbuf {
             bind_opts = bind_opts.with_recv_buffer(bytes);
         }
-        let bound = net.bind_udp(bind_opts).await;
+        let bound = match transport {
+            Transport::Udp => net.bind_udp(bind_opts).await,
+            Transport::Tcp | Transport::Tls => {
+                net.bind_stream(sip_net::BindStreamOpts::new(bind_opts)).await
+            }
+        };
         Ok(bound.map_err(|e| format!("bind {addr} failed: {e:?}"))?.into())
     }
 }

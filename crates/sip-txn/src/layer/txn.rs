@@ -316,8 +316,7 @@ impl Transaction {
     pub(super) fn owes_2xx_nothing(&self) -> bool {
         let reinvite = self.kind == TxnKind::Invite
             && self.original_request.as_deref().is_some_and(|r| r.to().tag().is_some());
-        let over_at_timer_b =
-            self.lifetime.gave_up() && self.timeout_kind == TxnTimeoutKind::Response;
+        let over_at_timer_b = self.lifetime.gave_up() && self.timeout_kind.is_dead_hop();
         reinvite && (self.state == TxnState::Completed || over_at_timer_b)
     }
 

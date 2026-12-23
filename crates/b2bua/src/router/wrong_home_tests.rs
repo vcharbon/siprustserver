@@ -23,6 +23,7 @@ fn uri(text: &str) -> Uri {
 /// is south.
 fn config() -> B2buaConfig {
     let home = |name: &str, ip: &str| Home {
+        transport: sip_message::Transport::Udp,
         name: name.into(),
         ip: ip.parse().expect("an address"),
         port: 5060,

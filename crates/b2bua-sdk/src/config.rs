@@ -52,9 +52,14 @@ pub struct B2buaConfig {
     pub sip_local_ip: String,
     /// Local signaling port stamped into Via, and into Contact standalone.
     pub sip_local_port: u16,
+    /// The transport of [`Self::sip_local_ip`] / [`Self::sip_local_port`]: what
+    /// a leg on the first home states in its Via, and in its Contact
+    /// standalone.
+    pub sip_transport: sip_message::Transport,
     /// The node's local signalling addresses, each a home a leg lives on
     /// (ADR-0080), in the order the transaction layer serves them: the first
-    /// is [`Self::sip_local_ip`] / [`Self::sip_local_port`]. Empty: the node's
+    /// is [`Self::sip_local_ip`] / [`Self::sip_local_port`] over
+    /// [`Self::sip_transport`]. Empty: the node's
     /// own address is its one home.
     pub homes: Vec<Home>,
     /// The deployment mode: standalone, or behind the SIP front proxy.

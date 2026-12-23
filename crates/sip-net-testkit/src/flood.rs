@@ -172,4 +172,8 @@ impl UdpEndpoint for FloodedEndpoint {
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()
     }
+
+    fn install_unreached_tap(&self, tap: sip_net::UnreachedTap) -> bool {
+        self.inner.install_unreached_tap(tap)
+    }
 }

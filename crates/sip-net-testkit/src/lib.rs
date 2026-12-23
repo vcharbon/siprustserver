@@ -40,6 +40,7 @@ pub mod repeat;
 pub mod report;
 pub mod rfc_audit;
 pub mod simulated;
+mod stream_binds;
 mod stream_losses;
 pub mod streams;
 mod wire_stamp;
@@ -71,4 +72,5 @@ pub use rfc_audit::{
     CrossMessageRules, Projections, RfcAudit, RfcFinding,
 };
 pub use simulated::{Fate, FlowPick, SendDelay, SendFate, SendFault, SimulatedSignalingNetwork};
+pub use stream_binds::StreamBinds;
 pub use streams::{Cutting, Dial, Dialling, SimulatedStreams};

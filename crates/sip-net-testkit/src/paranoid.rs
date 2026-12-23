@@ -180,6 +180,10 @@ impl UdpEndpoint for ParanoidEndpoint {
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()
     }
+
+    fn install_unreached_tap(&self, tap: sip_net::UnreachedTap) -> bool {
+        self.inner.install_unreached_tap(tap)
+    }
     fn socket_buffers(&self) -> Option<crate::types::SocketBuffers> {
         self.inner.socket_buffers()
     }

@@ -63,6 +63,7 @@ fn refused(call: &Call, sender: (&str, u16)) -> CallEvent {
     let facts = RequestFacts { method: "INVITE", uri: CALLEE_URI, route: "", offer: true };
     let via = build_call_via(
         &StackIdentityOpts {
+            transport: sip_message::Transport::Udp,
             local_ip: sender.0,
             local_port: sender.1,
             call_ref: &call.call_ref,
@@ -151,6 +152,7 @@ const OUTER: (&str, u16) = ("198.51.100.10", 5080);
 /// arriving on its second home, unmatched by the layer.
 fn turn_on_the_outer_home(sender: (&str, u16)) -> HandlerResult {
     let home = |name: &str, ip: &str, port| b2bua_sdk::config::Home {
+        transport: sip_message::Transport::Udp,
         name: name.into(),
         ip: ip.parse().expect("an address"),
         port,

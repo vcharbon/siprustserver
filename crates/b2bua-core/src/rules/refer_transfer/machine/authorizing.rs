@@ -181,12 +181,12 @@ pub(super) fn http_allow() -> RuleDefinition {
             let new_refer_to = payload.get("new_refer_to").and_then(|v| v.as_str()).map(str::to_string);
             let header_updates = parse_header_updates(payload);
             let header_adds = b2bua_sdk::header_update::payload_adds(payload.get("update_headers"));
-            let stated_home = payload.get("destination").and_then(|d| d.get("home")).and_then(|v| v.as_str());
+            let stated_home = crate::rules::defaults::stated_home(payload);
             let referrer = std::iter::once(ctx.call.a_leg())
                 .chain(ctx.call.b_legs())
                 .find(|leg| leg.leg_id == st.referrer_leg_id)
                 .and_then(|leg| leg.home.as_deref());
-            let Ok(home) = relay::transfer_home(ctx.config, stated_home, referrer) else {
+            let Ok(home) = relay::named_home(ctx.config, stated_home, referrer) else {
                 return refuse_transfer_with(
                     ctx,
                     (503, "Service Unavailable"),

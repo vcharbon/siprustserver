@@ -1,9 +1,9 @@
 # A B2BUA's legs live on homes
 
-**Status:** accepted
+**Status:** accepted. ADR-0085 §2 adds a home's transport.
 
-**Owner:** `crates/b2bua-sdk/src/config/homes.rs` (`Home`, `HomeAddress`, `home_index`,
-`home_address`, `home_at`, `validate_homes`); `crates/b2bua-core/src/rules/relay/home.rs` (a
+**Owner:** `crates/b2bua-sdk/src/config/homes.rs` (`Home`, `home_index`,
+`home_at`, `validate_homes`); `crates/b2bua-core/src/rules/relay/home.rs` (a
 leg's home); `leg_via_on` and `allocate_leg_contact_on` in
 `crates/b2bua-core/src/rules/relay/identity.rs`; `SipDestination::on_home` in
 `crates/b2bua-core/src/decision/schemas.rs`; `NewCallOrigin::home`;
@@ -27,12 +27,12 @@ the address its top Via names (§18.1.1) and a dialog's peer reaches the Contact
 
 `B2buaConfig::homes` lists the node's homes, each a name, a port and an IP address read once
 (`HomeAddress`) and compared canonically, an IPv4-mapped IPv6 address being the IPv4 one: no
-wildcard, multicast or broadcast address, no address twice. The first is the node's own
+wildcard, multicast or broadcast address, no address twice over one transport. The first is the node's own
 address; a host that is the node's own address in any spelling is the node's own. A leg
 records the name of its home (`Leg::home`), none for the first. The caller's leg lives on the
 home its INVITE arrived on, and the decision layer reads that home (`NewCallOrigin::home`). A
-dialled leg lives on the home its route names (`SipDestination::on_home`), else on its caller's
-leg's home. A transfer's target lives on the home the REFER decision names, else on the home of
+dialled leg lives on the home its route names (`SipDestination::on_home`), else by transport from
+its caller's leg's home (ADR-0085 §2). A transfer's target lives on the home the REFER decision names, else on the home of
 the leg the REFER arrived on. A name no home bears refuses the route, the re-route or the
 transfer (its NOTIFY reports 503): no leg is dialled.
 
@@ -121,6 +121,5 @@ is not ended by the trip: its lifetime cap ends it.
 ## Consequences
 
 - A node of one home writes no home on any leg and judges no message by its home.
-- A route that names no home dials on its caller's home.
 - A test of a leg's writer runs with the leg on the second home: on the first, the home and the
   node's own address are the same.

@@ -319,14 +319,14 @@ pub(in crate::router) async fn emit(
         cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::Unaddressable);
         return;
     };
-    if cannot_leave::too_long(eff, dest) {
-        cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::TooLong);
-        return;
-    }
     let Some(home) = super::send_home::home_of(&ctx.config, call, eff) else {
         cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::UnservedHome);
         return;
     };
+    if !ctx.txn.is_over_connections(home) && cannot_leave::too_long(eff, dest) {
+        cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::TooLong);
+        return;
+    }
     let unserved = || {
         cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::UnservedHome);
     };

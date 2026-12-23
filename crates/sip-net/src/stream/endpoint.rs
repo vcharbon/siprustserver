@@ -2,7 +2,7 @@
 
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -20,7 +20,7 @@ use super::table::{Connection, Table};
 use crate::net::{Counters, UdpEndpoint};
 use crate::types::{
     BindError, BindErrorReason, ConnectionId, PreIngressHook, RecvTap, SendError, SendErrorKind,
-    UdpEndpointCounters, UdpPacket,
+    UdpEndpointCounters, UdpPacket, UnreachedTap,
 };
 
 /// The wait after a failed accept, so that a lasting failure (no descriptor
@@ -37,6 +37,7 @@ pub(super) struct Shared {
     pub counters: Counters,
     pub tally: Tally,
     pub pre_ingress: Option<PreIngressHook>,
+    unreached: OnceLock<UnreachedTap>,
     pub clock: Clock,
 }
 
@@ -55,6 +56,20 @@ impl Shared {
         self.tally.unsent.fetch_add(unsent, Ordering::Relaxed);
     }
 
+    /// [`forget`](Self::forget) a connection that never opened, each message
+    /// that waited on it told to the unreached tap.
+    fn give_up(&self, connection: &Connection) {
+        bump(&self.tally.dial_failures);
+        connection.outbox.finish();
+        if let Some(tap) = self.unreached.get() {
+            for message in connection.outbox.take_waiting() {
+                bump(&self.tally.unreached);
+                tap(message, connection.peer);
+            }
+        }
+        self.forget(connection);
+    }
+
     async fn dial(&self, connection: &Connection) {
         let opening = self.streams.connect(self.local, connection.peer);
         match tokio::time::timeout(self.limits.connect_within, opening).await {
@@ -62,10 +77,7 @@ impl Shared {
                 bump(&self.tally.dialled);
                 self.run(connection, stream).await;
             }
-            Ok(Err(_)) | Err(_) => {
-                bump(&self.tally.dial_failures);
-                self.forget(connection);
-            }
+            Ok(Err(_)) | Err(_) => self.give_up(connection),
         }
     }
 }
@@ -119,6 +131,7 @@ impl StreamEndpoint {
             counters: Counters::default(),
             tally: Tally::default(),
             pre_ingress: bind.pre_ingress,
+            unreached: OnceLock::new(),
             clock: bind.clock,
         });
         let accepting = tokio::spawn(accept(shared.clone(), listener));
@@ -253,6 +266,10 @@ impl UdpEndpoint for StreamEndpoint {
     fn install_recv_tap(&self, tap: RecvTap) -> bool {
         self.shared.inbound.install_tap(tap);
         true
+    }
+
+    fn install_unreached_tap(&self, tap: UnreachedTap) -> bool {
+        self.shared.unreached.set(tap).is_ok()
     }
 }
 

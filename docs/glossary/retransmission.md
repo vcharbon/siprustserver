@@ -203,6 +203,11 @@ arriving on another is dropped. Every message the layer hands up names the home 
 _Avoid_: "interface" (a host's network device, which may carry several
 addresses); "listener" (the bound socket alone, with no transactions tied to it).
 
+**Home over connections** (ADR-0085, `TransactionLayer::is_over_connections`):
+A home whose endpoint is a stream listener. What it receives is received once: the
+layer sends nothing twice hop by hop there, and a request it drops draws a final.
+_Avoid_: "TCP home" (TLS is one too); "reliable home" (a lost connection loses messages).
+
 **Snooze** (`RuleContext::snooze`):
 A timer fire that a rule puts off by one short step instead of acting on, so the
 same timer fires again, at most as many times as the rule states. The call's

@@ -39,6 +39,7 @@ fn at(addr: &str) -> SocketAddr {
 /// is south.
 fn two_homes() -> B2buaConfig {
     let home = |name: &str, addr: &str| Home {
+        transport: sip_message::Transport::Udp,
         name: name.into(),
         ip: at(addr).ip().try_into().expect("a home address"),
         port: at(addr).port(),

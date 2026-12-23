@@ -1,4 +1,5 @@
-//! The owner task's loop: one `select!` per turn over forgets, commands, due
+//! The owner task's loop: one `select!` per turn over forgets, messages
+//! no connection opened for, commands, due
 //! timers, the safety-net sweep and inbound packets, each turn stamped on the
 //! owner's [`LoopPulse`] from the instant it takes work until it waits again.
 
@@ -16,6 +17,7 @@ use super::home::{HomeId, Homes};
 use super::owner::Owner;
 use super::stream_gate::Intake;
 use super::txn::Timer;
+use super::unreached::Unreached;
 
 /// The next expired timer; `None` once `q` is empty. Only awaited while `q` is
 /// non-empty — an empty `DelayQueue` resolves `poll_expired` to `Ready(None)`
@@ -28,6 +30,7 @@ async fn next_expired(q: &mut DelayQueue<Timer>) -> Option<Timer> {
 /// What one turn of the loop took.
 enum Work {
     Forget(Forget),
+    Unreached(Unreached),
     Command(Command),
     Timer(Timer),
     Sweep,
@@ -36,7 +39,7 @@ enum Work {
 
 /// Run the owner until every handle drops or the endpoint of a home closes.
 /// Each turn polls in order (`biased`): a forget, so a retransmission read after it meets
-/// no transaction, then commands, due timers and the sweep, packets last. Every
+/// no transaction, then what could not be sent, commands, due timers and the sweep, packets last. Every
 /// arm spends a unit of the cooperative budget per item, so a packet flood ends
 /// the poll every 128 items and never starves the arms above it.
 /// A backlog of N due timers, which only packets refill, delays a packet read by ⌈N/128⌉ polls.
@@ -47,6 +50,7 @@ pub(super) async fn run(
     mut homes: Homes,
     mut cmd_rx: mpsc::Receiver<Command>,
     mut forget_rx: mpsc::UnboundedReceiver<Forget>,
+    mut unreached_rx: mpsc::UnboundedReceiver<Unreached>,
     pulse: Arc<LoopPulse>,
 ) {
     #[expect(clippy::disallowed_methods, reason = "TXN_SWEEP_INTERVAL is not zero")]
@@ -67,6 +71,7 @@ pub(super) async fn run(
         let work = tokio::select! {
             biased;
             Some(f) = forget_rx.recv() => Work::Forget(f),
+            Some(u) = unreached_rx.recv() => Work::Unreached(u),
             cmd = cmd_rx.recv() => match cmd {
                 Some(c) => Work::Command(c),
                 None => break, // all handles dropped → shut down
@@ -83,6 +88,7 @@ pub(super) async fn run(
         pulse.turning();
         match work {
             Work::Forget(f) => owner.forget_unanswered(&f.key, &f.call_id, &f.from_tag),
+            Work::Unreached(u) => owner.end_unreached(u),
             Work::Command(c) => owner.handle_command(&homes, c).await,
             Work::Timer(t) => owner.fire_timer(&homes, t).await,
             Work::Sweep => owner.sweep(),

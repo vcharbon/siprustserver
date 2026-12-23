@@ -136,8 +136,8 @@ async fn full_dialog_auto_generated() {
     let global = std::fs::read_to_string(out.join("alice-calls-bob.global.txt")).unwrap();
     assert!(global.contains("INVITE sip:bob@127.0.0.1:5070 SIP/2.0"));
     assert!(global.contains("180 Ringing"));
-    assert!(global.contains("ACK sip:bob@127.0.0.1:5070 SIP/2.0"));
-    assert!(global.contains("BYE sip:bob@127.0.0.1:5070 SIP/2.0"));
+    assert!(global.contains("ACK sip:bob@127.0.0.1:5070"));
+    assert!(global.contains("BYE sip:bob@127.0.0.1:5070"));
     assert!(global.contains(&format!("CSeq: {C} ACK")));
     assert!(global.contains(&format!("CSeq: {} BYE", C + 1)));
 

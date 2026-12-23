@@ -69,7 +69,11 @@ async fn the_bind_refuses_what_is_refused_with_nothing_bound() {
     let mut homes = stated_and("B2BUA_LISTEN", "0.0.0.0:5070");
     homes.first_home = Some("a".to_string());
     let address = "198.51.100.10:5060".parse().unwrap_or_else(|e| panic!("{e}"));
-    homes.further_homes = vec![FurtherHome { name: "b".to_string(), address }];
+    homes.further_homes = vec![FurtherHome {
+        name: "b".to_string(),
+        address,
+        transport: sip_message::Transport::Udp,
+    }];
     let wildcard = refused_unbound(&homes);
     assert!(wildcard.starts_with("B2BUA_LISTEN=0.0.0.0:5070 is a wildcard"), "{wildcard}");
     assert_eq!(homes.refusal_at_bind(), Err(wildcard.clone()), "the bind's part alone");

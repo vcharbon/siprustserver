@@ -40,7 +40,7 @@ pub mod socket_stats;
 pub mod stream;
 pub mod types;
 
-pub use arrival::Arrival;
+pub use arrival::{framing_of, Arrival};
 pub use capture::CaptureEndpoint;
 pub use net::{SignalingNetwork, UdpEndpoint};
 pub use parse_guard::{parse_datagram, ParseOutcome, ParserPanicked};
@@ -52,5 +52,5 @@ pub use types::{
     all_ua_roles, BindError, BindErrorReason, BindSummary, BindUdpOpts, ConnectionId,
     PreIngressAction, PreIngressHook, QueueLoad, ReEmitKind, RecvDisposition, RecvTap, SendError,
     SendErrorKind, SendNote, SendTap, SocketBuffers, UaRole, UdpEndpointCounters, UdpPacket,
-    UndeliveredPacket,
+    UndeliveredPacket, UnreachedTap,
 };

@@ -49,7 +49,8 @@ pub enum PeerFailureKind {
     /// leg's next hop); the same timeout also counts as a `ResponseTimeout`.
     /// A refused probe counts no peer failure: the peer answered.
     KeepaliveTimeout,
-    /// Outbound send to the peer failed (ENOBUFS/EPERM/…).
+    /// Outbound send to the peer failed (ENOBUFS/EPERM/…), or no connection
+    /// to it opened for a request.
     SendFailure,
 }
 

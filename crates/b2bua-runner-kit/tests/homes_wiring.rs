@@ -24,8 +24,9 @@ use b2bua::decision::{
     NewCallRequest, NewCallResponse,
 };
 use b2bua_runner_kit::{ConfigCheck, FurtherHome, ReplicationSettings, RunnerBase, RunnerEnv};
-use sip_message::sniff;
-use tokio::net::UdpSocket;
+use sip_message::{sniff, Transport};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpStream, UdpSocket};
 
 const NORTH: &str = "north";
 const SOUTH: &str = "south";
@@ -106,7 +107,11 @@ fn env(north: SocketAddr, further: &[(&str, SocketAddr)]) -> RunnerEnv {
     env.first_home = Some(NORTH.to_string());
     env.further_homes = further
         .iter()
-        .map(|(name, address)| FurtherHome { name: name.to_string(), address: *address })
+        .map(|(name, address)| FurtherHome {
+            name: name.to_string(),
+            address: *address,
+            transport: Transport::Udp,
+        })
         .collect();
     env
 }
@@ -394,6 +399,38 @@ async fn a_named_home_alone_is_a_home(alice: &Party, callee: &Party) {
     assert_eq!(base.config.homes.len(), 1, "the named home, on a wildcard socket");
 }
 
+/// A further home over TCP at the first home's own address: a peer's
+/// connection, from a port of its own, carries its OPTIONS and the answer. One
+/// over TLS is refused at the boot.
+async fn a_home_over_tcp_answers_on_its_peers_connection(callee: &Party) {
+    let north = at("127.0.0.81", free_port(&["127.0.0.81"]));
+    let mut over_tcp = env(north, &[(SOUTH, north)]);
+    over_tcp.further_homes[0].transport = Transport::Tcp;
+    let mut over_tls = env(north, &[(SOUTH, north)]);
+    over_tls.further_homes[0].transport = Transport::Tls;
+    let refusal = refused_at_bind(over_tls).await;
+    assert!(refusal.contains("serves no TLS"), "{refusal}");
+
+    let (base, core) = worker(over_tcp, (callee.addr, NORTH)).await;
+    let mut peer = TcpStream::connect(north).await.expect("the home accepts");
+    let options = format!(
+        "OPTIONS sip:probe@{north} SIP/2.0\r\n\
+         Via: SIP/2.0/TCP 127.0.0.74:5060;branch=z9hG4bK-over-tcp\r\n\
+         Max-Forwards: 70\r\nFrom: <sip:alice@127.0.0.74>;tag=tcp\r\n\
+         To: <sip:probe@{north}>\r\nCall-ID: over-tcp@127.0.0.74\r\n\
+         CSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n"
+    );
+    peer.write_all(options.as_bytes()).await.expect("sent");
+    let mut answered = vec![0u8; 4_096];
+    let got = tokio::time::timeout(Duration::from_secs(5), peer.read(&mut answered)).await;
+    answered.truncate(got.expect("an answer within 5 s").expect("read"));
+    let answered = String::from_utf8(answered).expect("text");
+    assert!(answered.starts_with("SIP/2.0 200 "), "{answered}");
+    let counted = base.further_homes[0].endpoint.stream_counters().expect("a stream home");
+    assert_eq!((counted.accepted, counted.dialled), (1, 0));
+    drop((base, core));
+}
+
 /// `env` bound: the refusal of its boot.
 async fn refused_at_bind(env: RunnerEnv) -> String {
     env.bind("homes-wiring-refused").await.err().expect("refused at bind")
@@ -468,11 +505,11 @@ async fn each_bind_refusal_names_itself() {
     for (further, finding) in [
         (
             vec![(SOUTH, north)],
-            format!("homes \"north\" and \"south\" share the address {north}: a home is one local address"),
+            format!("homes \"north\" and \"south\" share the address {north} over UDP: a home is one local address"),
         ),
         (
             vec![(SOUTH, south), ("west", south)],
-            format!("homes \"south\" and \"west\" share the address {south}: a home is one local address"),
+            format!("homes \"south\" and \"west\" share the address {south} over UDP: a home is one local address"),
         ),
         (vec![(NORTH, south)], "home name \"north\" names two homes".to_string()),
         (vec![(SOUTH, south), (SOUTH, west)], "home name \"south\" names two homes".to_string()),
@@ -566,6 +603,7 @@ async fn a_node_of_two_homes_serves_each_from_its_own_socket() {
     )
     .await;
     a_named_home_alone_is_a_home(&alice, &callee).await;
+    a_home_over_tcp_answers_on_its_peers_connection(&callee).await;
     each_bind_refusal_names_itself().await;
     each_spawn_refusal_names_itself().await;
 }
