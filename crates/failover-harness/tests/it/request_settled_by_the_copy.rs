@@ -71,7 +71,7 @@ const PAST_TIMER_F: Duration = Duration::from_secs(40);
 
 /// What the callee answers the request.
 #[derive(Clone, Copy, PartialEq)]
-enum Final {
+pub(crate) enum Final {
     Accepted,
     /// 488 to a re-INVITE.
     Refused,
@@ -85,7 +85,7 @@ pub(crate) struct Scene {
     pub(crate) alice: Agent,
     pub(crate) bob: Agent,
     pub(crate) placement: Placement,
-    call_ref: String,
+    pub(crate) call_ref: String,
 }
 
 /// Every call routed to the callee.
@@ -94,7 +94,7 @@ pub(crate) fn routed_to_bob() -> ClusterRecipe {
 }
 
 /// The caller's open request: only a re-INVITE can be CANCELled.
-enum Round {
+pub(crate) enum Round {
     Plain(InDialogTxn),
     Reinvite(ClientReinvite),
 }
@@ -127,15 +127,29 @@ impl Scene {
 
     /// An answered call placed on `b1`.
     pub(crate) async fn answered(name: &str, recipe: &ClusterRecipe) -> (Scene, Dialog) {
-        let mut s = Self::start(name, recipe).await;
-        let to = s.cluster.proxy.addr();
-        let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(to).send().await;
-        s.bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER).await;
+        let (s, caller, _callee) = Self::answered_from(name, recipe).await;
+        (s, caller)
+    }
+
+    /// [`answered`](Self::answered), with the callee's dialog too.
+    pub(crate) async fn answered_from(
+        name: &str,
+        recipe: &ClusterRecipe,
+    ) -> (Scene, Dialog, Dialog) {
+        Self::start(name, recipe).await.set_up().await
+    }
+
+    /// The call answered and written: the caller's dialog and the callee's.
+    async fn set_up(mut self) -> (Scene, Dialog, Dialog) {
+        let to = self.cluster.proxy.addr();
+        let mut call = self.alice.invite(&self.bob).with_sdp(OFFER).through(to).send().await;
+        let mut at_bob = self.bob.receive("INVITE").await;
+        at_bob.respond(200, "OK").with_sdp(ANSWER).await;
         call.expect(200).await;
-        let dialog = call.ack().await;
-        s.bob.receive("ACK").await;
-        s.settled().await;
-        (s, dialog)
+        let caller = call.ack().await;
+        self.bob.receive("ACK").await;
+        self.settled().await;
+        (self, caller, at_bob.dialog())
     }
 
     /// The call this scene plays.
@@ -174,11 +188,11 @@ impl Scene {
         self.alice.try_send_datagram(&copy, to).await.expect("the caller's request goes again");
     }
 
-    /// Each INVITE of the caller drew one final status (RFC 3261 §17.2.1).
-    fn assert_one_final_per_invite(&self) {
+    /// Each INVITE `party` sent drew one final status (RFC 3261 §17.2.1).
+    fn assert_one_final_per_invite(&self, party: &Agent) {
         let parser = CustomParser::new();
         let mut finals = std::collections::BTreeMap::<u32, Vec<u16>>::new();
-        for sent in self.cluster.fh.sip_entries().iter().filter(|e| e.to == self.alice.addr()) {
+        for sent in self.cluster.fh.sip_entries().iter().filter(|e| e.to == party.addr()) {
             let Ok(SipMessage::Response(r)) = parser.parse(&sent.raw) else { continue };
             if *r.cseq().method() == Method::Invite && r.status() >= 200 {
                 finals.entry(r.cseq().seq()).or_default().push(r.status());
@@ -186,7 +200,12 @@ impl Scene {
         }
         for (cseq, mut statuses) in finals {
             statuses.dedup();
-            assert_eq!(statuses.len(), 1, "finals of the caller's INVITE {cseq}: {statuses:?}");
+            assert_eq!(
+                statuses.len(),
+                1,
+                "finals of {}'s INVITE {cseq}: {statuses:?}",
+                party.addr()
+            );
         }
     }
 
@@ -229,8 +248,13 @@ impl Scene {
 
     /// Past Timer F the cluster ended nothing: no BYE, no CANCEL.
     pub(crate) async fn goes_on(&self) {
+        self.stays_up(PAST_TIMER_F).await;
+    }
+
+    /// The parties take what reaches them for `span`: no BYE, no CANCEL.
+    pub(crate) async fn stays_up(&self, span: Duration) {
         let step = Duration::from_millis(100);
-        for _ in 0..PAST_TIMER_F.as_millis() / step.as_millis() {
+        for _ in 0..span.as_millis() / step.as_millis() {
             self.cluster.fh.advance(step).await;
             for party in [&self.alice, &self.bob] {
                 while let Some(inbound) = party.take_queued_inbound().await {
@@ -245,7 +269,7 @@ impl Scene {
         }
     }
 
-    /// The call ends on the caller's BYE, each INVITE of hers answered once.
+    /// The call ends on the caller's BYE, each party's INVITEs answered once.
     pub(crate) async fn ends(self, mut dialog: Dialog) {
         let mut bye = dialog.bye().await;
         self.bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
@@ -255,42 +279,45 @@ impl Scene {
             cluster.fh.settle_terminal(async || cluster.is_clear_of(&self.call_ref).await).await;
         assert!(drained, "the cluster forgets the call");
         cluster.fh.linger_peers(&[&self.alice, &self.bob], Duration::from_secs(3)).await;
-        self.assert_one_final_per_invite();
+        for party in [&self.alice, &self.bob] {
+            self.assert_one_final_per_invite(party);
+        }
         assert_call_fully_over(&cluster.nodes(), &self.call_ref, &cluster.limiter).await;
         self.cluster.fh.tear_down().await;
     }
 }
 
-/// Bob answers the request he holds as `end` says; alice takes the final and
-/// ACKs a 2xx to her re-INVITE.
-async fn answer(
+/// The party holding `asked` answers it as `end` says and the originator of
+/// `round` takes the final, ACKed on `dialog` when a re-INVITE draws a 2xx:
+/// only the caller's is accepted.
+pub(crate) async fn answer(
     (s, dialog): (&Scene, &mut Dialog),
     round: &mut Round,
-    at_bob: &mut ServerTxn,
+    asked: &mut ServerTxn,
     end: Final,
 ) {
     match end {
         Final::Accepted if matches!(round, Round::Reinvite(_)) => {
-            at_bob.respond(200, "OK").with_sdp(ANSWER).await;
+            asked.respond(200, "OK").with_sdp(ANSWER).await;
             round.expect(200).await;
             dialog.ack(None).await;
-            s.bob.receive_ack_of(at_bob.request().cseq().seq()).await;
+            s.bob.receive_ack_of(asked.request().cseq().seq()).await;
         }
         Final::Accepted => {
-            at_bob.respond(200, "OK").await;
+            asked.respond(200, "OK").await;
             round.expect(200).await;
         }
         Final::Refused => {
-            at_bob.respond(488, "Not Acceptable Here").await;
+            asked.respond(488, "Not Acceptable Here").await;
             round.expect(488).await;
         }
         Final::Cancelled => {
-            at_bob.respond(180, "Ringing").await;
+            asked.respond(180, "Ringing").await;
             round.expect(180).await;
             let Round::Reinvite(invite) = round else { panic!("only a re-INVITE is CANCELled") };
             invite.cancel().await.expect(200).await;
             s.bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
-            at_bob.respond(487, "Request Terminated").await;
+            asked.respond(487, "Request Terminated").await;
             round.expect(487).await;
         }
     }
