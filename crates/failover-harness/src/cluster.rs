@@ -3,6 +3,7 @@
 //! built from a [`ClusterRecipe`]. The verbs a test steers one call by live in
 //! [`crate::roles`].
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +14,7 @@ use b2bua::limiter::http::HttpCallLimiter;
 use b2bua::limiter::CallLimiter;
 use b2bua::repl::SyncLevel;
 use b2bua::rules::{ComposeOptions, ServiceDef};
+use b2bua_harness::InboundPace;
 use call::LimiterEntry;
 use call_limiter::{CallStore, LimiterMetrics, LimiterServer};
 use http_net::{HttpServerHandle, HttpService, HttpTransport};
@@ -66,6 +68,9 @@ pub struct ClusterRecipe {
     /// Where every worker's rewrite point's notes go, on each incarnation;
     /// `None` drops them.
     pub rewrite_notes: Option<b2bua::RewriteNotes>,
+    /// The pace of each worker's inbound takes, by ordinal; a worker it does
+    /// not name runs free.
+    pub inbound_paces: HashMap<String, InboundPace>,
     /// The workers' replication tunables (a backup ceiling, the reboot budget).
     pub replica: b2bua::ReplicaConfig,
     /// HTTP servers the cluster serves on its fabric, beside the limiter.
@@ -91,6 +96,7 @@ impl ClusterRecipe {
             tune: Arc::new(|_| {}),
             generations: Arc::new(|_| None),
             rewrite_notes: None,
+            inbound_paces: HashMap::new(),
             replica: b2bua::ReplicaConfig::default(),
             http: Vec::new(),
         }
@@ -179,6 +185,7 @@ impl Cluster {
             .with_worker_compose(recipe.compose.clone())
             .with_worker_tune(move |c| tune(c))
             .with_worker_generations(recipe.generations.clone())
+            .with_worker_inbound_paces(recipe.inbound_paces.clone())
             .with_worker_replica(recipe.replica)
             .with_sync_level(level);
         if let Some(port) = &recipe.adaptation_http {

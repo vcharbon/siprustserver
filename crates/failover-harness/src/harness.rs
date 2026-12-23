@@ -409,7 +409,7 @@ impl ReplicatedB2buaSut {
     async fn spawn_core(&self, replication: Option<ReplicationSetup>) -> B2buaCore {
         let (endpoint, _sa) = self.harness.bind_sut(&self.sip_name, &self.sip_bind).await;
         let params = self.spawn_params(replication);
-        self.spawn_given(endpoint, params, |config| {
+        self.spawn_given(self.given.paced(endpoint), params, |config| {
             // EXACT production (kind) timers — `deploy/helm/siprust/values-kind.yaml`.
             // A long quiescent call is flushed (its backup TTL refreshed) only by its
             // in-dialog OPTIONS, so the dead-peer/limiter-refresh/backup-TTL cadence

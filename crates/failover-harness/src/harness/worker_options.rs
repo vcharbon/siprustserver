@@ -2,12 +2,14 @@
 //! its incarnations: the failover twins of `B2buaSutBuilder`'s options, and
 //! the spawn of an incarnation given them.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use b2bua::generation_source::ConfigGenerationSource;
 use b2bua::rules::ServiceDef;
 use b2bua::{B2buaCore, ReplicationSetup};
-use b2bua_harness::B2buaSpawnParams;
+use b2bua_harness::{B2buaSpawnParams, InboundPace, PacedInbound};
+use sip_net::UdpEndpoint;
 use sip_txn::IdGen;
 
 use super::{FailoverHarness, ReplicatedB2buaSut};
@@ -100,6 +102,15 @@ impl FailoverHarness {
         self.worker_given.rewrite_notes = Some(sink);
         self
     }
+
+    /// Space the takes of every worker spawned from now on from its inbound
+    /// UDP queue by the pace `paces` holds for its ordinal, on each of its
+    /// incarnations; a worker it does not name runs free (the failover twin
+    /// of `B2buaSutBuilder::inbound_pace`).
+    pub fn with_worker_inbound_paces(mut self, paces: HashMap<String, InboundPace>) -> Self {
+        self.worker_given.inbound_paces = paces;
+        self
+    }
 }
 
 /// What every worker spawned from now on is given beside its config, each
@@ -108,11 +119,16 @@ impl FailoverHarness {
 pub(super) struct WorkerGiven {
     generations: WorkerGenerations,
     rewrite_notes: Option<b2bua::RewriteNotes>,
+    inbound_paces: HashMap<String, InboundPace>,
 }
 
 impl Default for WorkerGiven {
     fn default() -> Self {
-        WorkerGiven { generations: Arc::new(|_| None), rewrite_notes: None }
+        WorkerGiven {
+            generations: Arc::new(|_| None),
+            rewrite_notes: None,
+            inbound_paces: HashMap::new(),
+        }
     }
 }
 
@@ -122,17 +138,29 @@ impl WorkerGiven {
         Given {
             generations: (self.generations)(ordinal),
             rewrite_notes: self.rewrite_notes.clone(),
+            inbound_pace: self.inbound_paces.get(ordinal).cloned(),
         }
     }
 }
 
 /// What every incarnation of one worker is given beside its config, the same
-/// each time: its source of config generations and where its rewrite point's
-/// notes go.
+/// each time: its source of config generations, where its rewrite point's
+/// notes go and the pace of its inbound takes.
 #[derive(Clone)]
 pub(super) struct Given {
     generations: Option<Arc<dyn ConfigGenerationSource>>,
     rewrite_notes: Option<b2bua::RewriteNotes>,
+    inbound_pace: Option<InboundPace>,
+}
+
+impl Given {
+    /// `endpoint`, read at the pace given.
+    pub(super) fn paced(&self, endpoint: Box<dyn UdpEndpoint>) -> Box<dyn UdpEndpoint> {
+        match self.inbound_pace.clone() {
+            Some(pace) => Box::new(PacedInbound::new(endpoint, pace)),
+            None => endpoint,
+        }
+    }
 }
 
 /// The media relay every worker spawned is given, its bounds, and where its
