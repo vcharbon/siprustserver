@@ -95,8 +95,8 @@ pub(super) fn a_glare_reinvite() -> RuleDefinition {
 }
 
 /// transfer-overall-timeout-before-answer — the overall-safety watchdog fired
-/// before C answered. A and B still have their session, so the transfer alone
-/// fails, as C's own silence fails it ([`target_unanswered`]).
+/// before C answered: the transfer fails as C's own silence fails it
+/// ([`target_unanswered`]).
 pub(super) fn overall_timeout_before_answer() -> RuleDefinition {
     sm_rule! {
         id: "transfer-overall-timeout-before-answer",
@@ -108,6 +108,7 @@ pub(super) fn overall_timeout_before_answer() -> RuleDefinition {
             Effect::Originate { method: Method::Cancel, label: "CANCEL → C (where it was dialled)" },
             Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
             Effect::GuardTimer { timer: call::TimerType::ReferOverallSafety, scope: call::TimerScopeKind::Call, label: "clear overall" },
+            Effect::LifecycleCommand { label: "terminate (A has no peer left)" },
         ],
         matcher: Match::timer()
             .timer_type(call::TimerType::ReferOverallSafety),
