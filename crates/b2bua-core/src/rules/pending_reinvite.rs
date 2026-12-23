@@ -21,12 +21,9 @@ pub(crate) fn her_dialog_is_held(ctx: &RuleContext) -> bool {
 
 /// The a-realign re-INVITE of a transfer or a release reroute parked behind
 /// this stack's own INVITE on A's dialog, leaving in the turn that ACKs her
-/// 2xx to it. Empty where none waits, or where a refusal of her re-INVITE
-/// still awaits her ACK, which releases it (`*-a-realign-on-ack`).
+/// 2xx to it; empty where none waits. Where a refusal of her re-INVITE still
+/// awaits her ACK, the core holds it until then (ADR-0064 §5).
 pub(crate) fn a_realign_freed_by_own_invite(ctx: &RuleContext) -> Vec<RuleAction> {
-    if ctx.call.refusal_unacknowledged("a").is_some() {
-        return vec![];
-    }
     refer_transfer::parked_a_realign(ctx)
         .or_else(|| release_reroute::parked_a_realign(ctx))
         .map_or_else(Vec::new, Vec::from)
