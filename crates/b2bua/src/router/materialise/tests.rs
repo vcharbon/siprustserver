@@ -595,6 +595,88 @@ async fn a_takeover_sends_a_reinvites_refusal_while_its_ack_is_awaited() {
     }
 }
 
+/// `call` keeps `status`, its refusal of the re-INVITE numbered `cseq` that
+/// `to` sent on the dialog of tags (`ours`, `peers`), until `until_ms`.
+fn keeps_refusal(
+    call: &mut Call,
+    (ours, peers): (&str, &str),
+    (cseq, status): (u32, u16),
+    to: std::net::SocketAddr,
+    until_ms: i64,
+) {
+    let branch = format!("z9hG4bK-{peers}-{cseq}");
+    let image = format!(
+        "SIP/2.0 {status} Kept\r\nVia: SIP/2.0/UDP {to};branch={branch}\r\n\
+         From: <sip:peer@example.com>;tag={peers}\r\nTo: <sip:b2bua@example.com>;tag={ours}\r\n\
+         Call-ID: {peers}@example.com\r\nCSeq: {cseq} INVITE\r\nContent-Length: 0\r\n\r\n",
+    );
+    let repeated = call::Repeated::response("INVITE", status);
+    let to = (to.ip().to_string(), to.port());
+    let response = call::RetainedEmission::on_trigger(image.into_bytes(), to, repeated);
+    call.answered.push(call::AnsweredRequest {
+        method: "INVITE".into(),
+        branch,
+        response: Some(response),
+        until_ms,
+    });
+}
+
+/// Of two refusals to one party's re-INVITEs, a takeover sends the one whose
+/// ACK its dialog awaits, by its CSeq number (RFC 3261 §17.2.1).
+#[tokio::test(start_paused = true)]
+async fn a_takeover_sends_the_refusal_of_the_number_whose_ack_is_awaited() {
+    let net = SimulatedSignalingNetwork::new(1);
+    let n = node_on(&net, "w1", |_| {}, Vec::new()).await;
+    let ctx = n.core.router_ctx();
+    let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.expect("the caller");
+    let mut call = answered("w0", "w1", "cid-two-rounds");
+    let until_ms = n.clock.now_ms() + 32_000;
+    for refusal in [(2, 488), (3, 486)] {
+        keeps_refusal(&mut call, ("b2b-tag", "alicetag"), refusal, src(), until_ms);
+    }
+    let dialog = call.a_leg.dialogs.confirmed_mut().expect("the caller's dialog");
+    dialog.refused_invite = Some(call::model::RefusedInvite { cseq: 3, timer_h_at_ms: until_ms });
+    put(&n.store, BAK, "w0", &call).await;
+
+    let guard = ctx.state.lock(&call.call_ref).await;
+    served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
+    drop(guard);
+    let mut finals = heard(&*caller, std::time::Duration::from_secs(5)).await;
+    finals.dedup();
+    assert_eq!(finals, ["SIP/2.0 486 Kept"]);
+}
+
+/// Of two refusals at one CSeq number, one on each party's dialog, a takeover
+/// sends the one whose ACK its own dialog awaits, by its tags.
+#[tokio::test(start_paused = true)]
+async fn a_takeover_sends_the_refusal_of_the_dialog_whose_ack_is_awaited() {
+    let net = SimulatedSignalingNetwork::new(1);
+    let n = node_on(&net, "w1", |_| {}, Vec::new()).await;
+    let ctx = n.core.router_ctx();
+    let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.expect("the caller");
+    let at: std::net::SocketAddr = "192.0.2.77:5070".parse().expect("the callee");
+    let callee = net.bind_udp(BindUdpOpts::new(at, 64)).await.expect("the callee");
+    let mut call = answered("w0", "w1", "cid-two-dialogs");
+    let until_ms = n.clock.now_ms() + 32_000;
+    keeps_refusal(&mut call, ("b2b-tag", "alicetag"), (2, 488), src(), until_ms);
+    keeps_refusal(&mut call, ("own", "bobtag"), (2, 486), at, until_ms);
+    let mut leg = call::testkit::dialled_leg("b-1", "own");
+    call::testkit::stage_leg(&mut leg, LegState::Confirmed);
+    let dialog = leg.dialogs.confirmed_mut().expect("the callee's dialog");
+    (dialog.our_tag, dialog.peer_tag) = ("own".into(), "bobtag".into());
+    dialog.refused_invite = Some(call::model::RefusedInvite { cseq: 2, timer_h_at_ms: until_ms });
+    call::helpers::add_b_leg(&mut call, leg);
+    put(&n.store, BAK, "w0", &call).await;
+
+    let guard = ctx.state.lock(&call.call_ref).await;
+    served(materialise(ctx, &call.call_ref, Origin::Takeover).await);
+    drop(guard);
+    let mut finals = heard(&*callee, std::time::Duration::from_secs(5)).await;
+    finals.dedup();
+    assert_eq!(finals, ["SIP/2.0 486 Kept"]);
+    assert!(caller.try_recv().is_none(), "the caller ACKed hers");
+}
+
 /// A copy of a refused re-INVITE whose refusal does not read back is left
 /// unanswered and relayed to no one, and the call goes on: her Timer B ends
 /// the re-INVITE alone (RFC 3261 §17.1.1.2).

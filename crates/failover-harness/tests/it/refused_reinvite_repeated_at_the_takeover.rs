@@ -31,12 +31,9 @@ use crate::thaw_after_a_takeover::{requests_to, T1};
 /// Past several rungs of Timer G (RFC 3261 §17.2.1), which T2 caps at 4 s.
 const PAST_TIMER_G_RUNGS: Duration = Duration::from_secs(12);
 
-/// The 488s delivered to `to`.
-fn refusals_to(fh: &FailoverHarness, to: std::net::SocketAddr) -> usize {
-    fh.sip_entries()
-        .iter()
-        .filter(|e| e.to == to && e.delivered && e.opens_with("SIP/2.0 488 "))
-        .count()
+/// The 488s that left for `to`, whether or not they arrived.
+fn refusals_sent(fh: &FailoverHarness, to: std::net::SocketAddr) -> usize {
+    fh.sip_entries().iter().filter(|e| e.to == to && e.opens_with("SIP/2.0 488 ")).count()
 }
 
 #[tokio::test(start_paused = true)]
@@ -68,7 +65,7 @@ async fn the_backup_repeats_the_relayed_488_the_dead_primary_never_sent() {
     assert_eq!(held.node, placement.backup, "held where the backup applied the write");
     cluster.kill(&placement.primary, &placement.backup);
     held.release();
-    assert_eq!(refusals_to(&cluster.fh, alice.addr()), 0, "the primary's 488 never left");
+    assert_eq!(refusals_sent(&cluster.fh, alice.addr()), 0, "the primary's 488 never left");
     cluster.fh.restore_signalling("alice", alice.addr());
     let (wire, dst) = last_request_sent(&cluster.fh, alice.addr(), &Method::Invite);
     alice.try_send_datagram(&wire, dst).await.expect("the caller's re-INVITE goes again");
@@ -81,9 +78,9 @@ async fn the_backup_repeats_the_relayed_488_the_dead_primary_never_sent() {
     bob.receive("ACK").await;
 
     let (refusals, acks) =
-        (refusals_to(&cluster.fh, alice.addr()), requests_to(&cluster.fh, bob.addr(), "ACK"));
+        (refusals_sent(&cluster.fh, alice.addr()), requests_to(&cluster.fh, bob.addr(), "ACK"));
     cluster.fh.advance(PAST_TIMER_G_RUNGS).await;
-    assert_eq!(refusals_to(&cluster.fh, alice.addr()), refusals, "her ACK ends Timer G");
+    assert_eq!(refusals_sent(&cluster.fh, alice.addr()), refusals, "her ACK ends Timer G");
     assert_eq!(requests_to(&cluster.fh, bob.addr(), "ACK"), acks, "her ACK is relayed to no one");
 
     let mut bye = dialog.bye().await;
