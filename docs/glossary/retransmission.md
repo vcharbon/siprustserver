@@ -203,11 +203,11 @@ arriving on another is dropped. Every message the layer hands up names the home 
 _Avoid_: "interface" (a host's network device, which may carry several
 addresses); "listener" (the bound socket alone, with no transactions tied to it).
 
-**Snooze** (`RuleAction::SnoozeTimer`):
+**Snooze** (`RuleContext::snooze`):
 A timer fire that a rule puts off by one short step instead of acting on, so the
-same timer fires again. The call's timer ledger counts the snoozes of a key, and
-arming the key fresh resets the count, so the rule can bound how long it puts off
-a deadline.
+same timer fires again, at most as many times as the rule states. The call's
+timer ledger counts the snoozes of a key, and arming the key fresh resets the
+count.
 _Avoid_: "defer" (the ACK an offer is deferred to, the copy that defers to its
 primary); "hold" (call hold, limiter holds); "retry" (a request sent again).
 

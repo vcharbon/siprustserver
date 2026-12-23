@@ -202,6 +202,9 @@ fn admitted(
     actions
         .into_iter()
         .filter(|action| {
+            let owned = |key: &TimerKey| {
+                matches!(&key.timer_type, TimerType::Service { service_id, .. } if service_id == machine)
+            };
             let own = match action {
                 RuleAction::MergeCallExt { .. } => return true,
                 RuleAction::SetState { machine: m, .. } | RuleAction::ClearState { machine: m } => {
@@ -209,10 +212,8 @@ fn admitted(
                 }
                 RuleAction::ScheduleTimer { key, .. }
                 | RuleAction::ScheduleGlareWait { key, .. }
-                | RuleAction::SnoozeTimer { key, .. }
-                | RuleAction::CancelTimer { key } => {
-                    matches!(&key.timer_type, TimerType::Service { service_id, .. } if service_id == machine)
-                }
+                | RuleAction::CancelTimer { key } => owned(key),
+                RuleAction::SnoozeTimer(snooze) => owned(snooze.key()),
                 _ => false,
             };
             if own {

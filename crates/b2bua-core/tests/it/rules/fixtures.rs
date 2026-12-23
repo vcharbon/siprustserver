@@ -252,6 +252,17 @@ pub(super) fn ctx_for<'a>(
     context(call, event, "a", config)
 }
 
+/// The snooze a rule handling a turn of `call` is given.
+pub(super) fn snooze(
+    call: &call::Call,
+    key: TimerKey,
+    delay: TimerDelay,
+    at_most: u32,
+) -> Option<RuleAction> {
+    let (event, config) = (info_event(), B2buaConfig::default());
+    ctx_for(call, &event, &config).snooze(key, delay, at_most)
+}
+
 /// A pending (Trying) b-leg dialled under `svc`, no response yet so no
 /// dialog — the state `ConfirmDialog` mutates when the 2xx arrives.
 pub(super) fn b_leg_pending() -> Leg {

@@ -178,7 +178,7 @@ impl ActionExecutor<'_> {
             | RuleAction::Split { .. }
             | RuleAction::ScheduleTimer { .. }
             | RuleAction::ScheduleGlareWait { .. }
-            | RuleAction::SnoozeTimer { .. }
+            | RuleAction::SnoozeTimer(_)
             | RuleAction::CancelTimer { .. }
             | RuleAction::CancelAllTimers
             | RuleAction::AddCdrEvent { .. }

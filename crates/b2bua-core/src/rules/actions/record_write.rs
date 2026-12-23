@@ -46,13 +46,14 @@ impl ActionExecutor<'_> {
                 let wait_ms = glare_wait_ms(*band, self.turn.ids.draw());
                 self.schedule(call, fx, key.clone(), wait_ms);
             }
-            RuleAction::SnoozeTimer { key, delay } => {
+            RuleAction::SnoozeTimer(snooze) => {
+                let key = snooze.key();
                 if key.timer_type.is_framework_only() {
                     let detail = format!("a rule snoozed {key:?}; the snooze is dropped");
                     self.turn.notes.defect(crate::turn_notes::FRAMEWORK_TIMER, detail, call);
                     return;
                 }
-                self.snooze(call, fx, key.clone(), delay.as_millis());
+                self.snooze(call, fx, key.clone(), snooze.delay().as_millis());
             }
             RuleAction::CancelTimer { key } => self.disarm(call, fx, key),
             RuleAction::CancelAllTimers => {

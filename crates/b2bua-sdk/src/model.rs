@@ -258,14 +258,11 @@ pub enum RuleAction {
         key: TimerKey,
         band: GlareBand,
     },
-    /// Snooze the timer `key` (CONTEXT.md "Snooze"), meant for the one whose
-    /// fire the rule handles: arm it again `delay` out, as
-    /// [`Self::ScheduleTimer`] does, and count one more snooze of it, which
-    /// `call::helpers::snoozes` reads until the key is armed fresh.
-    SnoozeTimer {
-        key: TimerKey,
-        delay: TimerDelay,
-    },
+    /// Snooze a timer (CONTEXT.md "Snooze"), meant for the one whose fire the
+    /// rule handles: arm it again as [`Self::ScheduleTimer`] does, and count
+    /// one more snooze of it until the key is armed fresh. Built by
+    /// [`RuleContext::snooze`] alone, which holds it to a maximum.
+    SnoozeTimer(Snooze),
     /// Disarm the per-call timer `key`.
     CancelTimer {
         key: TimerKey,
@@ -637,6 +634,35 @@ pub enum RuleAction {
     },
 }
 
+/// One snooze of a timer, under the maximum its rule stated: what
+/// [`RuleContext::snooze`] builds.
+#[derive(Clone, Debug)]
+pub struct Snooze {
+    key: TimerKey,
+    delay: TimerDelay,
+}
+
+impl Snooze {
+    /// The timer snoozed.
+    pub fn key(&self) -> &TimerKey {
+        &self.key
+    }
+
+    /// How far out it fires again.
+    pub fn delay(&self) -> TimerDelay {
+        self.delay
+    }
+}
+
+impl RuleContext<'_> {
+    /// Snooze `key` for `delay`, at most `at_most` times since it was last
+    /// armed fresh; `None` once they are spent, where the rule acts on the
+    /// deadline.
+    pub fn snooze(&self, key: TimerKey, delay: TimerDelay, at_most: u32) -> Option<RuleAction> {
+        (self.call.snoozes(&key) < at_most).then(|| RuleAction::SnoozeTimer(Snooze { key, delay }))
+    }
+}
+
 impl RuleAction {
     /// Arm `key` after `delay` ([`RuleAction::ScheduleTimer`]).
     pub fn arm(key: TimerKey, delay: TimerDelay) -> Self {
@@ -646,10 +672,6 @@ impl RuleAction {
     /// ([`RuleAction::ScheduleGlareWait`]).
     pub fn arm_glare_wait(key: TimerKey, band: GlareBand) -> Self {
         RuleAction::ScheduleGlareWait { key, band }
-    }
-    /// Snooze `key` for `delay` ([`RuleAction::SnoozeTimer`]).
-    pub fn snooze(key: TimerKey, delay: TimerDelay) -> Self {
-        RuleAction::SnoozeTimer { key, delay }
     }
     /// Disarm `key` ([`RuleAction::CancelTimer`]).
     pub fn cancel(key: TimerKey) -> Self {

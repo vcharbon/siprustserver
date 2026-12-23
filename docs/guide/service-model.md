@@ -187,19 +187,21 @@ different clock. The engine corrects the times of the timers when it moves a cal
 Sometimes a deadline arrives at a bad moment, for example while a re-INVITE is in progress. The
 rule that takes the timer event can put the deadline off by a short step. This is a snooze.
 
-- `RuleAction::snooze(key, delay)` arms the same timer again, to fire `delay` from now.
-- The engine counts the snoozes of each key. `ctx.call.snoozes(&key)` returns the count.
+- `ctx.snooze(key, delay, at_most)` arms the same timer again, to fire `delay` from now.
+- The engine counts the snoozes of each key. When `at_most` snoozes are spent, `ctx.snooze`
+  returns `None`, and the rule must act on the deadline.
 - A fresh `arm` of the key sets the count to zero.
 
-The engine does not limit the count. Your rule must, as in this sketch:
+A snooze is for a condition that no event ends. When a message or a timer ends the condition,
+keep the work in the state of the service, and do it in the rule that takes that event.
 
 ```rust
 fn on_deadline(ctx: &RuleContext) -> Option<RuleHandleResult> {
     let key = ctx.timer_key()?.clone();
-    if exchange_in_progress(ctx) && ctx.call.snoozes(&key) < 5 {
-        return Some(RuleHandleResult::new(vec![
-            RuleAction::snooze(key, TimerDelay::secs(1)),
-        ]));
+    if exchange_in_progress(ctx) {
+        if let Some(snooze) = ctx.snooze(key, TimerDelay::secs(1), 5) {
+            return Some(RuleHandleResult::new(vec![snooze]));
+        }
     }
     Some(RuleHandleResult::new(act_on_the_deadline(ctx)))
 }

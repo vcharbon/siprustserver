@@ -148,7 +148,7 @@ impl RuleAction {
             // Guard timers.
             RuleAction::ScheduleTimer { .. }
             | RuleAction::ScheduleGlareWait { .. }
-            | RuleAction::SnoozeTimer { .. }
+            | RuleAction::SnoozeTimer(_)
             | RuleAction::CancelTimer { .. }
             | RuleAction::CancelAllTimers => EffectKind::GuardTimer,
             // Cursor moves — the transition itself / machine deactivation.
