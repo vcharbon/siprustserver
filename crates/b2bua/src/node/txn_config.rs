@@ -91,7 +91,7 @@ pub(super) fn txn_config(
         keepalive_key: config.cluster_key.clone(),
         unattributed_lane: Some(UNATTRIBUTED_LANE),
         // ADR-0085 §5
-        stream_events: Some(config.event_queue_gate.refuse_depth / 2),
+        stream_events: Some((config.event_queue_gate.refuse_depth / 2).max(1)),
         // What the layer builds itself leaves for the front proxy, as every
         // other request of a worker behind one does. Its address is an IP
         // literal (the runner's `B2BUA_OUTBOUND_PROXY`).

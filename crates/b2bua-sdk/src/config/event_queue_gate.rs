@@ -10,7 +10,8 @@
 /// have both stayed at or below their accept bounds for `accept_hold_ms`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EventQueueGateConfig {
-    /// Queued events at which the worker refuses new calls.
+    /// Queued events at which the worker refuses new calls. Those raised by
+    /// connections hold half of it at most (ADR-0085 §5).
     pub refuse_depth: usize,
     /// Queued events at or below which the worker may accept again.
     pub accept_depth: usize,

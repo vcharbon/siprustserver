@@ -166,9 +166,9 @@ async fn the_endpoints_places_go_to_the_connections_in_the_order_they_asked() {
     assert_eq!(pulled.taken(5).await, ["a0", "a1", "a2", "b0", "c0"]);
 }
 
-/// What waits unread is out of the queue's sight: each message of a connection
-/// that is behind tells since when, until all it sent is read. The queue's own
-/// delay stays that of the message taken next.
+/// What waits unread is out of the queue's sight: each message that entered
+/// while its connection was behind tells since when, the last ones too. The
+/// queue's own delay stays that of the message taken next.
 #[tokio::test(start_paused = true)]
 async fn a_message_tells_how_long_its_connection_has_been_behind() {
     let pulled = Pulled::of(64).await;
@@ -177,20 +177,19 @@ async fn a_message_tells_how_long_its_connection_has_been_behind() {
     let burst: Vec<u8> = names.iter().flat_map(|name| message(name, 500)).collect();
     peer.write_all(&burst).await.expect("writes");
     advance_settled(10 * MS).await;
-    let mut taken = 0;
-    while pulled.counts().unread == 1 {
+    for taken in 0..30 {
         let next = pulled.listener.queue_wait();
         assert!(next <= 40 * MS, "only what is queued: {next:?}");
         let message = pulled.listener.recv().await.expect("a message");
-        assert_eq!(message.behind, 10 * MS * taken);
-        taken += 1;
+        let entered_behind = taken as usize >= LIMITS.max_queued;
+        let behind = if entered_behind { 10 * MS * taken } else { Duration::ZERO };
+        assert_eq!(message.behind, behind, "message {taken}");
         advance_settled(10 * MS).await;
     }
-    assert_eq!(taken as usize, names.len() - LIMITS.max_queued, "unread until the last is in");
+    assert_eq!(pulled.listener.queue_wait(), Duration::ZERO);
+    send(&mut peer, &["later"]).await;
     let caught_up = pulled.listener.recv().await.expect("a message");
     assert_eq!(caught_up.behind, Duration::ZERO);
-    pulled.taken(2).await;
-    assert_eq!(pulled.listener.queue_wait(), Duration::ZERO);
 }
 
 #[tokio::test(start_paused = true)]

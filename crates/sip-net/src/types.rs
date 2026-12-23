@@ -57,10 +57,9 @@ pub struct UdpPacket {
     pub place: Option<u64>,
     /// The connection a stream endpoint received it on; `None` over UDP.
     pub connection: Option<ConnectionId>,
-    /// How long that connection had been behind when this message was taken:
-    /// what its peer sent meanwhile waited out of the endpoint's sight, that
-    /// long at most. Zero over UDP and on a connection read as fast as it is
-    /// written.
+    /// How long before this message was taken its connection fell behind: the
+    /// message waited that long at most, unread and then queued. Zero over UDP
+    /// and for one that entered the queue while its connection was not behind.
     pub behind: Duration,
 }
 

@@ -56,8 +56,8 @@ transaction layer takes a message only while the events that connections raised 
 their share of the event queue (`TransactionConfig::stream_events`; the B2BUA gives them half the
 depth at which it refuses every new call). A connection past its places is not read, so its peer
 is slowed by the transport and no message is dropped. New calls on connections draw 503 from
-three quarters of that share, and those of one connection once it has been behind for the age at
-which the event queue refuses. What a connection holds back counts against that connection
+three quarters of that share, and those of one connection that waited behind for the age at which
+the event queue refuses. What a connection holds back counts against that connection
 alone: the node's own gate reads only what waits in its queues. A connection left unread for 8 s
 is closed. Datagrams are taken as if there were no connections.
 
@@ -95,7 +95,9 @@ twice.
 
 - TLS is stated as a transport and served by no endpoint: a node stating it is refused.
 - A relayed in-dialog request, and a rewritten message, stay within a datagram on every transport
-  (513 past it): a peer closes its connection on a longer one than it takes.
+  (513 past it), a few bytes short of the longest message a connection takes here.
+- A node slow enough that one connection's queued messages wait past the gate's delay refuses
+  every new call: it is overloaded whoever calls.
 - Nothing bounds how many connections one peer opens, and an idle one is kept.
 - The connection counters (`StreamCounters`) are on no metrics page.
 - Homes over connections serve a standalone node: the front proxy speaks UDP, and ADR-0080's

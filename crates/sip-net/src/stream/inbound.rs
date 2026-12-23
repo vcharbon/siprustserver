@@ -59,6 +59,8 @@ pub(super) struct Place {
 
 struct Waiting {
     entered: Instant,
+    /// Since when its connection was behind when it entered.
+    behind: Option<Instant>,
     packet: UdpPacket,
     _place: Place,
 }
@@ -105,7 +107,7 @@ impl Held {
             self.turns.push_back(connection);
         }
         self.depth = self.depth.saturating_sub(1);
-        let behind = self.behind.get(&connection).map_or(Duration::ZERO, Instant::elapsed);
+        let behind = waiting.behind.map_or(Duration::ZERO, |since| since.elapsed());
         Some(UdpPacket { behind, ..waiting.packet })
     }
 }
@@ -191,7 +193,8 @@ impl Inbound {
         if let Some(tap) = self.tap.get() {
             tap(&packet, RecvDisposition::Delivered);
         }
-        held.push(connection, Waiting { entered: Instant::now(), packet, _place: place });
+        let behind = held.behind.get(&connection).copied();
+        held.push(connection, Waiting { entered: Instant::now(), behind, packet, _place: place });
         drop(held);
         self.filled.notify_one();
         true

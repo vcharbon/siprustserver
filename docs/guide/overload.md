@@ -51,6 +51,12 @@ Before check 3, the worker refuses a new INVITE with the Call-ID and From tag of
 peer ended after a stuck poll, for 212 s, normal or emergency. This is not a load check. See
 [ha.md](ha.md#incidents-and-timings).
 
+On a home over TCP, the messages of all connections hold at most half of the events of check 7 (256
+by default). At that limit, the worker reads no more from the connections, and TCP slows the
+peers. The worker refuses new calls from connections at three quarters of that limit (192). It
+also refuses the new calls of a connection whose messages waited 450 ms or more to be read. The
+calls of other connections and of UDP peers pass.
+
 The proxy has two gates of its own before these. It refuses new calls when its own CPU use is
 above 0.8 or its rate bucket is empty. It also sends new calls away from a worker that reports a
 high load. See [proxy-integration.md](proxy-integration.md).

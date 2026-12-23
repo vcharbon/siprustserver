@@ -69,8 +69,8 @@ pub struct StreamCounters {
     pub pings: u64,
     /// Messages a connection took and never wrote, their sender untold.
     pub unsent: u64,
-    /// Messages that waited on a connection that never opened, each told to
-    /// the endpoint's unreached tap.
+    /// Messages that waited on a connection that never opened, or found too much
+    /// waiting on theirs, each told to the endpoint's unreached tap.
     pub unreached: u64,
     /// Connections not read now, because what they sent is not taken.
     pub unread: u64,
