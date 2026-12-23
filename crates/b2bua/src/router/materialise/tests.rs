@@ -519,6 +519,20 @@ fn answer_of(call: &Call, (method, status): (&str, u16)) -> Vec<u8> {
     image.into_bytes()
 }
 
+/// The caller's re-INVITE numbered 2 on `call`'s dialog, on the branch
+/// [`keeps`] names.
+fn her_reinvite(call: &Call) -> String {
+    format!(
+        "INVITE sip:b2bua@127.0.0.2:5080 SIP/2.0\r\n\
+         Via: SIP/2.0/UDP {};branch=z9hG4bK-INVITE\r\nMax-Forwards: 70\r\n\
+         From: <sip:alice@example.com>;tag=alicetag\r\nTo: <sip:bob@example.com>;tag=b2b-tag\r\n\
+         Call-ID: {}\r\nCSeq: 2 INVITE\r\nContact: <sip:alice@10.0.0.9:5060>\r\n\
+         Content-Length: 0\r\n\r\n",
+        src(),
+        call.a_leg.call_id
+    )
+}
+
 /// The caller's dialog awaits the ACK of the refusal of her INVITE numbered 2.
 fn awaits_her_ack(call: &mut Call, timer_h_at_ms: i64) {
     let dialog = call.a_leg.dialogs.confirmed_mut().expect("the caller's dialog");
@@ -593,15 +607,7 @@ async fn a_copy_of_a_reinvite_whose_refusal_does_not_read_back_draws_nothing() {
     keeps(&mut call, ("INVITE", 488), b"\xffnot a message".to_vec(), n.clock.now_ms() + 32_000);
     put_body(&n.store, BAK, "w0", &call).await;
 
-    let copy = format!(
-        "INVITE sip:b2bua@127.0.0.2:5080 SIP/2.0\r\n\
-         Via: SIP/2.0/UDP {};branch=z9hG4bK-INVITE\r\nMax-Forwards: 70\r\n\
-         From: <sip:alice@example.com>;tag=alicetag\r\nTo: <sip:bob@example.com>;tag=b2b-tag\r\n\
-         Call-ID: {}\r\nCSeq: 2 INVITE\r\nContact: <sip:alice@10.0.0.9:5060>\r\n\
-         Content-Length: 0\r\n\r\n",
-        src(),
-        call.a_leg.call_id
-    );
+    let copy = her_reinvite(&call);
     for _ in 0..2 {
         caller.send_to(copy.as_bytes(), NODE_SIP_ADDR.into()).await.expect("the copy leaves");
         let drawn = heard(&*caller, std::time::Duration::from_secs(2)).await;
@@ -610,6 +616,43 @@ async fn a_copy_of_a_reinvite_whose_refusal_does_not_read_back_draws_nothing() {
     assert!(n.metrics.repl_takeover_hydrated_total() > 0, "the copy reached the call");
     let kept = n.store.get_call(BAK, "w0", &call.call_ref).await.expect("the store answers");
     assert!(kept.is_some(), "the call goes on");
+}
+
+/// A copy of a re-INVITE the record holds accepted, its 2xx still un-ACKed,
+/// draws that 2xx (RFC 6026 §7.1) and leaves its transaction standing, so this
+/// node keeps the call and repeats the 2xx when it is due (RFC 3261 §13.3.1.4).
+#[tokio::test(start_paused = true)]
+async fn a_copy_of_an_accepted_reinvite_draws_its_unacked_2xx() {
+    let net = SimulatedSignalingNetwork::new(1);
+    let n = node_on(&net, "w1", |_| {}, Vec::new()).await;
+    let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.expect("the caller");
+    let mut call = answered("w0", "w1", "cid-accepted");
+    let (now_ms, accepted) = (n.clock.now_ms(), answer_of(&call, ("INVITE", 200)));
+    call.answered.push(call::AnsweredRequest::new("INVITE", "z9hG4bK-INVITE", None, now_ms));
+    let (emission, _) = call::RetainedEmission::paced(
+        accepted,
+        (src().ip().to_string(), src().port()),
+        sip_retransmit::Class::Final2xx,
+        call::Repeated::response("INVITE", 200),
+    );
+    let dialog = call.a_leg.dialogs.confirmed_mut().expect("the caller's dialog");
+    dialog.peer_cseq = Some(2);
+    let unacked = call::Unacked2xx { dialog_tag: "b2b-tag".into(), cseq: 2, emission };
+    call::helpers::hold_answered_2xx(dialog, 2, unacked);
+    let owed =
+        call::Obligation::AckOf2xx { leg: "a".into(), dialog_tag: "b2b-tag".into(), cseq: 2 };
+    for (timer, due_ms) in [(call::TimerType::Rung, 3_000), (call::TimerType::RepeatGiveUp, 32_000)]
+    {
+        let key = call::TimerKey::obligation(timer, owed.clone());
+        call::helpers::arm_timer(&mut call, key, now_ms + due_ms);
+    }
+    put_body(&n.store, BAK, "w0", &call).await;
+
+    caller.send_to(her_reinvite(&call).as_bytes(), NODE_SIP_ADDR.into()).await.expect("it leaves");
+    for drawn_by in ["the copy", "the repeat due"] {
+        let drawn = heard(&*caller, std::time::Duration::from_secs(2)).await;
+        assert_eq!(drawn, ["SIP/2.0 200 Kept"], "{drawn_by}");
+    }
 }
 
 /// Every reclaim miss is typed: a ref this node backs up, a ref with no body.

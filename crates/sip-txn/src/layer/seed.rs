@@ -236,9 +236,9 @@ impl Owner {
     /// A server INVITE Completed on the non-2xx `response` (RFC 3261 §17.2.1),
     /// keyed by its top Via, the final sent toward that Via's response target
     /// (RFC 3261 §18.2.2; `dest` where it names none) on Timer G from now
-    /// until the ACK, handed up when the seed awaits it, or Timer H. An occupant that has sent no final takes
-    /// `response` as its final and sends it to its own destination, now and
-    /// on Timer G.
+    /// until the ACK, handed up when the seed awaits it, or Timer H. An
+    /// occupant that has sent no final takes `response` as its final and sends
+    /// it to its own destination, now and on Timer G.
     /// `false` when the response names no branch or its identity holds a
     /// transaction that has sent its final.
     async fn seed_rejected(
