@@ -647,16 +647,18 @@ that INVITE's client transaction over from the call record (ADR-0047 D7). The
 proxy reads which INVITE it answers from a mark it signs on its own Via cookie
 of that INVITE, never from the worker's Via, which the far end echoes. A
 CANCEL repeats its INVITE's Via whichever owner sends it (RFC 3261 §9.1), and
-no call record holds its transaction: its response goes to the owner that sent
-it, which the `received` and `rport` the proxy stamped on that Via name. Any
-other response, one to a re-INVITE included, goes to the owner its Via's
-sent-by names. Where the other owner sent that request under the same Via, the
-owner named, once back, takes the request back with the call and repeats it
-until it has the final: the final sent elsewhere would end a live call. Once a returned primary is
-alive, the call it reclaimed from a takeover copy has one owner for every
-leg's dialling INVITE and every in-dialog request; a re-INVITE round the copy
-relayed, or any other request it awaits a final for, keeps the copy playing
-on until that final.
+its sender alone awaits the answer, a returned primary's own copy of the CANCEL
+ending on the INVITE's final: its response goes to the owner that sent it,
+which the `received` and `rport` the proxy stamped on that Via name. Any other
+response, one to a re-INVITE included, is for the owner its Via's sent-by
+names. While that owner is alive at the sent-by, the response follows the Via,
+to its `received` and `rport`; once the owner is back at another address, it
+goes there. The other owner may have sent that request under the same Via: the
+owner named takes it back with the call and repeats it until it has the final.
+Once a returned primary is alive, the call it reclaimed from a takeover copy
+has one owner for every leg's dialling INVITE and every in-dialog request; a
+re-INVITE round the copy relayed, or any other request it awaits a final for,
+keeps the copy playing on until that final.
 
 A worker's own in-dialog requests keep following the route set through the
 proxy, which forwards them without an ownership check. While two copies run (a

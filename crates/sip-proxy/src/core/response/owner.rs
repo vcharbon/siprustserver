@@ -17,11 +17,15 @@
 //! client transaction over from the call record. It goes there while the
 //! strategy reads the primary alive, else to the backup, as a request on the
 //! cookie does. A CANCEL repeats the Via of its INVITE (RFC 3261 §9.1),
-//! whichever owner sends it, and its transaction is in no call record: its
-//! response is held by the owner that sent it, which the `received` and
-//! `rport` this proxy stamped on that Via name. Every other response is held
-//! by the owner the sent-by names: a request the other owner sent under that
-//! Via is one the named owner takes back with the call. The holder holds its
+//! whichever owner sends it, and its sender alone awaits the answer: a primary
+//! that takes the call back ends its own copy of the CANCEL on the INVITE's
+//! final. Its response is held by the owner that sent it, which the `received`
+//! and `rport` this proxy stamped on that Via name; where they name neither
+//! owner, a translated source address, the sent-by decides. Every other
+//! response is held by the owner the sent-by names: a request the other owner
+//! sent under that Via is one the named owner takes back with the call. A
+//! holder alive at the address its Via names is reached by that Via
+//! ([`OwnerRoute::Via`]), at its `received` and `rport`. The holder holds its
 //! transaction while the proxy does not read it `Dead`: a departed address
 //! reads `Dead` for its window (`registry::tombstone`). At an address it
 //! moved to, the holder takes the response once its dialogs are routed to it
@@ -72,9 +76,10 @@ impl ProxyCore {
         };
         let named = worker_at(next.sent_by().pair());
         let dead = named.as_ref().filter(|n| n.health == WorkerHealth::Dead);
-        let on_via = self.strategy.verified_cookie(&via_cookie_params(ours), msg);
-        let sender_holds = on_via.is_some() && answers(msg, Method::Cancel);
-        let cookie = on_via.or_else(|| self.record_route_cookie(msg, &dead?.id));
+        let cookie = self
+            .strategy
+            .verified_cookie(&via_cookie_params(ours), msg)
+            .or_else(|| self.record_route_cookie(msg, &dead?.id));
         let Some(cookie) = cookie else {
             return match dead {
                 Some(dead) => self.moved(dead).map_or(OwnerRoute::Nowhere, OwnerRoute::To),
@@ -89,7 +94,8 @@ impl ProxyCore {
             return self.placed_on(&cookie, msg);
         }
         let owner = |n: &WorkerEntry| n.id == primary || n.id == backup;
-        let sender = sender_holds.then(|| worker_at(next.response_target())).flatten();
+        let sender =
+            answers(msg, Method::Cancel).then(|| worker_at(next.response_target())).flatten();
         let named = sender.filter(owner).or(named);
         let holder = named.as_ref().filter(|n| owner(n)).map_or(primary, |n| n.id.as_str());
         if named.as_ref().is_some_and(|n| n.id == holder && n.health != WorkerHealth::Dead) {

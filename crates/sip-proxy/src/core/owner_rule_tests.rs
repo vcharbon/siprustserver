@@ -449,9 +449,8 @@ async fn an_invite_response_to_a_copys_dialled_leg_goes_to_its_live_primary() {
     assert_eq!(one_sent(&f).0, at(W1_POD), "the 200 once the primary is alive");
 }
 
-/// A non-INVITE response answers a client transaction only its sender holds
-/// (RFC 3261 §17.1.2): a copy's request in the call's dialog has its final
-/// follow the Via to the copy while the primary lives.
+/// A copy's request in the call's dialog, under a Via of its own, has its
+/// final follow that Via to the copy while the primary lives.
 #[tokio::test]
 async fn a_non_invite_response_to_a_copys_request_follows_its_via() {
     let f = fixture();
@@ -515,28 +514,34 @@ async fn an_invite_response_to_a_copys_dialled_leg_waits_for_an_alive_primary() 
     f.registry.set_health("w1", WorkerHealth::Alive);
 }
 
-/// Where `w1` answers once it returned at another address.
-const W1_NEW_POD: &str = "10.244.5.18";
+/// Where the worker that dialled a leg answers once back at another address.
+const MOVED: &str = "198.51.100.18";
 
-/// The proxy's relay of a `method` that the worker at `from` sends under the
-/// sent-by of `w1`, which dialled the leg, `w3` its backup, and is back since at
-/// `W1_NEW_POD`. A CANCEL is on the dialled INVITE's branch.
-async fn sent_under_a_returned_primarys_via(f: &Fixture, from: &str, method: &str) -> Vec<u8> {
-    dialled_stating(f, W1_POD, "w1", "w3").await;
-    f.registry.set_address("w1", ProxyAddr::new(W1_NEW_POD, 5060));
+/// A leg of the call of primary `w1` and backup `w3`, dialled by the worker
+/// `id` at `pod`, back since at [`MOVED`]; then a `method` the worker at `from`
+/// sends under that dialler's sent-by: the proxy's relay of it. A CANCEL is on
+/// the dialled INVITE's branch.
+async fn sent_under_a_moved_diallers_via(
+    f: &Fixture,
+    (id, pod): (&str, &str),
+    from: &str,
+    method: &str,
+) -> Vec<u8> {
+    dialled_stating(f, pod, "w1", "w3").await;
+    f.registry.set_address(id, ProxyAddr::new(MOVED, 5060));
     let branch = if method == "CANCEL" { "z9hG4bKleg" } else { "z9hG4bKother" };
-    let raw = stating(&f.call_id, W1_POD, "w1", "w3", method, branch, &preloaded(), "", "1");
+    let raw = stating(&f.call_id, pod, "w1", "w3", method, branch, &preloaded(), "", "1");
     f.core.handle_request_from(parse(&raw), at(from)).await;
     one_sent(f).1
 }
 
 /// A CANCEL repeats the Via of its INVITE (RFC 3261 §9.1): its answer goes to
-/// the owner that sent it, which holds its transaction, and not to the primary
-/// the sent-by names, back at another address.
+/// the owner that sent it, which alone awaits it, and not to the primary the
+/// sent-by names, back at another address.
 #[tokio::test]
 async fn an_answer_to_a_copys_cancel_goes_to_the_copy() {
     let f = fixture();
-    let fwd = sent_under_a_returned_primarys_via(&f, W3_POD, "CANCEL").await;
+    let fwd = sent_under_a_moved_diallers_via(&f, ("w1", W1_POD), W3_POD, "CANCEL").await;
     for status in ["200 OK", "481 Call/Transaction Does Not Exist"] {
         f.core.handle_response_from(answer(&f, &fwd, status, "CANCEL", "1"), uas()).await;
         assert_eq!(one_sent(&f).0, at(W3_POD), "{status}");
@@ -548,20 +553,21 @@ async fn an_answer_to_a_copys_cancel_goes_to_the_copy() {
 #[tokio::test]
 async fn an_answer_to_a_dead_copys_cancel_goes_to_the_primary() {
     let f = fixture();
-    let fwd = sent_under_a_returned_primarys_via(&f, W3_POD, "CANCEL").await;
+    let fwd = sent_under_a_moved_diallers_via(&f, ("w1", W1_POD), W3_POD, "CANCEL").await;
     f.registry.set_health("w3", WorkerHealth::Dead);
     f.core.handle_response_from(answer(&f, &fwd, "200 OK", "CANCEL", "1"), uas()).await;
-    assert_eq!(one_sent(&f).0, at(W1_NEW_POD));
+    assert_eq!(one_sent(&f).0, at(MOVED));
 }
 
 /// A CANCEL from a worker that is no owner of the call: its source names no
-/// holder, and the answer goes where the sent-by says.
+/// holder, and the answer goes to the owner the sent-by names, here the backup,
+/// back at another address.
 #[tokio::test]
-async fn an_answer_to_a_strangers_cancel_follows_the_sent_by() {
+async fn an_answer_to_a_strangers_cancel_goes_to_the_owner_the_sent_by_names() {
     let f = fixture();
-    let fwd = sent_under_a_returned_primarys_via(&f, W2_POD, "CANCEL").await;
+    let fwd = sent_under_a_moved_diallers_via(&f, ("w3", W3_POD), W2_POD, "CANCEL").await;
     f.core.handle_response_from(answer(&f, &fwd, "200 OK", "CANCEL", "1"), uas()).await;
-    assert_eq!(one_sent(&f).0, at(W1_NEW_POD));
+    assert_eq!(one_sent(&f).0, at(MOVED));
 }
 
 /// Any other request a copy sends under the primary's Via is one the primary
@@ -569,10 +575,26 @@ async fn an_answer_to_a_strangers_cancel_follows_the_sent_by() {
 /// so the final goes to the primary.
 #[tokio::test]
 async fn an_answer_to_another_request_under_the_primarys_via_goes_to_the_primary() {
-    for method in ["INFO", "UPDATE", "BYE"] {
+    for method in ["INVITE", "INFO", "UPDATE", "BYE"] {
         let f = fixture();
-        let fwd = sent_under_a_returned_primarys_via(&f, W3_POD, method).await;
+        let fwd = sent_under_a_moved_diallers_via(&f, ("w1", W1_POD), W3_POD, method).await;
         f.core.handle_response_from(answer(&f, &fwd, "200 OK", method, "1"), uas()).await;
-        assert_eq!(one_sent(&f).0, at(W1_NEW_POD), "{method}");
+        assert_eq!(one_sent(&f).0, at(MOVED), "{method}");
     }
+}
+
+/// A re-INVITE a copy sends under the primary's Via carries no dialling mark:
+/// its final goes to the primary, back at another address, as any other
+/// request's does.
+#[tokio::test]
+async fn an_answer_to_a_reinvite_under_the_primarys_via_goes_to_the_primary() {
+    let f = fixture();
+    let cookie = dialog_cookie(&f, W1_POD, "w3").await;
+    f.registry.set_address("w1", ProxyAddr::new(MOVED, 5060));
+    let route = dialog_route(&cookie);
+    let raw = request(&f.call_id, W1_POD, "w3", "INVITE", "z9hG4bKreinvite", &route, ";tag=b", "2");
+    f.core.handle_request_from(parse(&raw), at(W3_POD)).await;
+    let fwd = one_sent(&f).1;
+    f.core.handle_response_from(answer(&f, &fwd, "200 OK", "INVITE", "2"), uas()).await;
+    assert_eq!(one_sent(&f).0, at(MOVED));
 }

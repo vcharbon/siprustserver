@@ -171,9 +171,7 @@ once their replication stream from the worker confirms it (ADR-0047 D1);
 the tombstone's is not, as a draining worker still serves its calls: what the
 proxy routes to a backup that still hears the worker, a draining one included,
 the backup relays to it (ADR-0047 D1). The response path takes the backup for
-**INVITE responses only**: a non-INVITE response answers a client transaction
-only its sender holds (RFC 3261 §17.1.2), so it follows the Via to its sender
-whatever that sender's health. A dialog-creating request a worker sends is
+a response of any method whose holder is dead (ADR-0055 §8). A dialog-creating request a worker sends is
 Record-Routed with a cookie naming the call's owners as the worker states them: `w_pri`
 the call's primary, else the sending worker, `w_bak` the call's backup (ADR-0055 §8); one
 a leaving worker sends after its address is tombstoned carries the cookie it would have

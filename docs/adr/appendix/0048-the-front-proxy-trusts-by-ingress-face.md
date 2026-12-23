@@ -101,7 +101,12 @@ port when asked. Tests:
 
 The worker a response is for is named by its next Via's sent-by, the worker's
 advertised registry address, never by that Via's `received`/`rport` send target,
-which behind address translation is a node address and an ephemeral port.
+which behind address translation is a node address and an ephemeral port. A
+CANCEL's response is the exception: `received` and `rport` name its worker when
+they are the address of one of the call's two owners (ADR-0055 §8). Behind
+address translation they are not, and the sent-by names the worker: a backup's
+CANCEL under the Via of a primary back at another address is then answered at
+the primary, and the backup repeats it until it gives up.
 
 ### 7. The `;outbound` marker stays unsigned
 
