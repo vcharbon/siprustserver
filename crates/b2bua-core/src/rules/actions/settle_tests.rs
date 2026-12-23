@@ -32,7 +32,8 @@ fn call_with_round(source_call_id: &str, our_tag: &str, peer_tag: &str) -> Call 
         .and_then(|d| d.sent_invite.as_mut())
         .expect("the staged round");
     round.source_call_id = source_call_id.into();
-    round.source_dialog = Some(DialogId { our_tag: our_tag.into(), peer_tag: peer_tag.into() });
+    round.source_dialog =
+        Some(Box::new(DialogId { our_tag: our_tag.into(), peer_tag: peer_tag.into() }));
     call
 }
 

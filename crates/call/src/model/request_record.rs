@@ -109,7 +109,7 @@ pub struct RequestRecord {
     /// The dialog of `source_call_id` the originator sent the request on, by
     /// the tags of its To and From ([`Self::sent_on`]). `None` where the
     /// record names no such request.
-    pub source_dialog: Option<DialogId>,
+    pub source_dialog: Option<Box<DialogId>>,
     pub source_to: String,
     /// This relayed (re-)INVITE's originator holds this stack's final (the
     /// call's teardown 487, §15.1.2, or a service's reject) and the request

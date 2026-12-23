@@ -297,7 +297,7 @@ fn peer_relays(call: &mut Call, leg: &str, method: &str, with_sdp: bool) {
         source_vias: vec![format!("SIP/2.0/UDP 192.0.2.1;branch=z9hG4bK-{method}")],
         source_call_id,
         source_from: "<sip:a@192.0.2.1>;tag=a".into(),
-        source_dialog: Some(call::DialogId { our_tag: "b".into(), peer_tag: "a".into() }),
+        source_dialog: Some(Box::new(call::DialogId { our_tag: "b".into(), peer_tag: "a".into() })),
         source_to: "<sip:b@192.0.2.100>;tag=b".into(),
         offered_100rel: true,
         offered: with_sdp,

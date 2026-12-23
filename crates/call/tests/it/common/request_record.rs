@@ -80,7 +80,7 @@ pub(super) fn arb_pending_request() -> impl Strategy<Value = RequestRecord> {
                     source_call_id,
                     source_from,
                     source_dialog: source_dialog
-                        .map(|(our_tag, peer_tag)| DialogId { our_tag, peer_tag }),
+                        .map(|(our_tag, peer_tag)| Box::new(DialogId { our_tag, peer_tag })),
                     source_to,
                     cancelled: false,
                     cancel_relayed: false,

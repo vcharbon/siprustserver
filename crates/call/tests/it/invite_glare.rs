@@ -65,7 +65,7 @@ fn an_invite_on_the_early_dialog_of_an_unanswered_invite_meets_glare_as_unanswer
 fn callers_relay(call: &Call, method: &str) -> RequestRecord {
     RequestRecord {
         source_call_id: call.a_leg.call_id.clone(),
-        source_dialog: Some(a_id()),
+        source_dialog: Some(Box::new(a_id())),
         ..RequestRecord::relayed(method, 7, 3)
     }
 }
