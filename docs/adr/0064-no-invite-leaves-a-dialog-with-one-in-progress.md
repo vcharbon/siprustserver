@@ -16,9 +16,6 @@ executor itself sent whatever INVITE an action asked for. Two state machines tha
 for a re-INVITE on one leg in the same turn put both on the wire at once; a peer processing
 one of them strands the other's offer and its 2xx un-ACKed.
 
-Two answers were weighed: queue the second INVITE until the first transaction ends, or
-refuse it.
-
 ## Decision
 
 ### §1 What is in progress
@@ -127,4 +124,3 @@ comes is ended by what bounds that rule's treatment (§3).
 
 - No call is left with two INVITEs crossing on one dialog. A refused re-INVITE leaves its
   treatment where it stood: the transfer and the release reroute end by their watchdogs.
-- `send_request_to_leg` with `INVITE` takes the same refusal.
