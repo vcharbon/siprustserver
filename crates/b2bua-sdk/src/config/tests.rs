@@ -201,7 +201,11 @@ fn a_keepalive_past_the_longest_delay_is_refused() {
 
 #[test]
 fn a_keepalive_at_the_longest_delay_validates() {
-    let c = B2buaConfig { keepalive_interval_sec: 2_147_483, ..Default::default() };
+    let c = B2buaConfig {
+        keepalive_interval_sec: 2_147_483,
+        limiter_refresh_sec: 86_400,
+        ..Default::default()
+    };
     assert_eq!(c.validate(), Ok(()));
 }
 
@@ -423,6 +427,32 @@ fn an_events_limit_of_zero_or_under_the_messages_limit_is_refused() {
         let err = limits(messages, events).unwrap_err();
         assert!(err.contains(&format!("B2BUA_MAX_EVENTS_PER_CALL={events}")), "{err}");
     }
+}
+
+/// The limiter refreshes of a quiet call may take half of the events limit
+/// over one keepalive interval, never more.
+#[test]
+fn a_keepalive_interval_whose_refreshes_take_over_half_the_events_limit_is_refused() {
+    let set = |keepalive_interval_sec, limiter_refresh_sec, max_events_per_call| {
+        let c = B2buaConfig {
+            keepalive_interval_sec,
+            limiter_refresh_sec,
+            max_events_per_call,
+            ..Default::default()
+        };
+        c.validate()
+    };
+    assert_eq!(set(20_000, 40, 1_000), Ok(()), "500 refreshes, half of 1000");
+    let err = set(20_001, 40, 1_000).expect_err("over half");
+    for named in [
+        "B2BUA_KEEPALIVE_SEC=20001",
+        "LIMITER_REFRESH_SECONDS=40",
+        "B2BUA_MAX_EVENTS_PER_CALL=1000",
+    ] {
+        assert!(err.contains(named), "{named} in {err}");
+    }
+    assert_eq!(set(20_001, 41, 1_000), Ok(()), "a longer refresh period");
+    assert_eq!(set(20_001, 40, 1_001), Ok(()), "a higher limit");
 }
 
 #[test]
