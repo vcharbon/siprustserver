@@ -5,7 +5,8 @@
 //! Timer A (RFC 3261 §17.1.1.2), sent here by hand. The repeat takes the call
 //! over: the record holds the INVITE refused, so the backup answers it with
 //! that 488 (§17.2.1), asks the callee nothing, and absorbs her ACK, which
-//! ends the 488's Timer G. The call goes on to her BYE.
+//! ends the 488's Timer G. The callee's own 488, repeated on his Timer G, is
+//! ACKed there too. The call goes on to her BYE.
 //!
 //! ```text
 //!   alice ─re-INVITE─▶ b1 ─re-INVITE─▶ bob ─488─▶ b1; the write applied at b2
@@ -77,12 +78,14 @@ async fn the_backup_repeats_the_relayed_488_the_dead_primary_never_sent() {
     let asked = requests_to(&cluster.fh, bob.addr(), "INVITE") - invited;
     assert_eq!(asked, 1, "the refused re-INVITE is not relayed to the callee again");
     reinvite.expect(488).await;
+    assert!(bob.repeat_unacked_finals().await, "the primary died with the 488's ACK unsent");
+    bob.receive("ACK").await;
 
     let (refusals, acks) =
         (refusals_to(&cluster.fh, alice.addr()), requests_to(&cluster.fh, bob.addr(), "ACK"));
     cluster.fh.advance(PAST_TIMER_G_RUNGS).await;
     assert_eq!(refusals_to(&cluster.fh, alice.addr()), refusals, "her ACK ends Timer G");
-    assert_eq!(requests_to(&cluster.fh, bob.addr(), "ACK"), acks, "her ACK is hers and the hop's");
+    assert_eq!(requests_to(&cluster.fh, bob.addr(), "ACK"), acks, "her ACK is absorbed");
 
     let mut bye = dialog.bye().await;
     bob.receive_tolerating("BYE", &["OPTIONS", "ACK"]).await.respond(200, "OK").await;
