@@ -12,6 +12,7 @@ use super::super::Obligation;
 use super::{CancelAfter1xx, CancelRouteEchoesInvite, No200AfterCancel, NoCancelAfterFinal};
 
 mod relayed_answer;
+mod sent_by;
 
 const UAC: &str = "10.0.0.1:5060";
 const UAS: &str = "10.0.0.2:5060";

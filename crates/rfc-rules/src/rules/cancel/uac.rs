@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::wire::{Kind, Msg};
 
-use super::super::branch::BranchName;
+use super::super::sent_by::SentBys;
 use super::super::sides::Sides;
 use super::keys::UacKey;
 
@@ -55,6 +55,7 @@ pub(crate) struct UacReading<'a> {
     /// dialog, with its branch, in view order: a 2xx's ACK rides a branch of
     /// its own, so the dialog is what ties it to the final.
     acks_2xx: BTreeMap<AckDialog<'a>, Vec<SentAck<'a>>>,
+    sent_bys: SentBys<'a>,
 }
 
 /// The dialog a 2xx's ACK names (§13.2.2.4): its sender, the call, the
@@ -67,21 +68,26 @@ struct AckDialog<'a> {
     to_tag: &'a str,
 }
 
-/// An ACK an endpoint sent, and the top-Via branch it rode.
+/// An ACK an endpoint sent, and the transaction its top Via names.
 #[derive(Debug)]
 struct SentAck<'a> {
     ack: Emitted<'a>,
-    branch: &'a str,
+    on: UacKey<'a>,
 }
 
 impl<'a> UacReading<'a> {
     pub(crate) fn of(msgs: &'a [Msg]) -> Self {
         let sides = Sides::of(msgs);
-        let mut seen = UacReading::default();
+        let mut seen = UacReading { sent_bys: SentBys::of(msgs), ..UacReading::default() };
         for (mi, msg) in msgs.iter().enumerate() {
             seen.absorb(&sides, mi, msg);
         }
         seen
+    }
+
+    /// The transaction the request `msg`, going out on `branch`, belongs to.
+    pub(crate) fn key_of(&self, msg: &'a Msg, branch: &'a str) -> UacKey<'a> {
+        UacKey::sent_by(&self.sent_bys, msg, branch)
     }
 
     /// The first final the emitter of `key` took after message `from`, and
@@ -110,7 +116,7 @@ impl<'a> UacReading<'a> {
             self.acks_2xx
                 .get(&dialog)?
                 .iter()
-                .filter(|sent| !self.sent_invite_on(key.emitter, key.call_id, sent.branch))
+                .filter(|sent| !self.sent_invite_on(&sent.on))
                 .map(|sent| &sent.ack)
                 .find(in_window)?
         } else {
@@ -119,10 +125,8 @@ impl<'a> UacReading<'a> {
         Some((fin, ack))
     }
 
-    fn sent_invite_on(&self, emitter: &str, call_id: &str, branch: &str) -> bool {
-        self.txns
-            .get(&UacKey { emitter, call_id, branch: BranchName(branch) })
-            .is_some_and(|txn| !txn.invites.is_empty())
+    fn sent_invite_on(&self, key: &UacKey<'a>) -> bool {
+        self.txns.get(key).is_some_and(|txn| !txn.invites.is_empty())
     }
 
     fn absorb(&mut self, sides: &Sides<'a>, mi: usize, msg: &'a Msg) {
@@ -134,7 +138,8 @@ impl<'a> UacReading<'a> {
             if status < 200 || !msg.cseq_method.eq_ignore_ascii_case("INVITE") {
                 return;
             }
-            self.txns.entry(UacKey::taken_by(sides, msg, branch)).or_default().finals.push(Final {
+            let on = UacKey::taken_by(sides, &self.sent_bys, msg, branch);
+            self.txns.entry(on).or_default().finals.push(Final {
                 msg: mi,
                 hop: msg.hop,
                 ts_us: msg.at_us,
@@ -147,6 +152,7 @@ impl<'a> UacReading<'a> {
         let Kind::Request { method } = &msg.kind else { return };
         let emitted = Emitted { msg: mi, hop: msg.hop, ts_us: msg.at_us, taker: msg.dst.as_str() };
         let method = method.to_ascii_uppercase();
+        let on = self.key_of(msg, branch);
         if method == "ACK" {
             let dialog = AckDialog {
                 emitter: msg.src.as_str(),
@@ -154,9 +160,9 @@ impl<'a> UacReading<'a> {
                 cseq: msg.cseq,
                 to_tag: msg.to_tag.as_deref().unwrap_or_default(),
             };
-            self.acks_2xx.entry(dialog).or_default().push(SentAck { ack: emitted, branch });
+            self.acks_2xx.entry(dialog).or_default().push(SentAck { ack: emitted, on: on.clone() });
         }
-        let txn = self.txns.entry(UacKey::sent_by(msg, branch)).or_default();
+        let txn = self.txns.entry(on).or_default();
         match method.as_str() {
             "INVITE" => txn.invites.push(emitted),
             "ACK" => txn.acks.push(emitted),

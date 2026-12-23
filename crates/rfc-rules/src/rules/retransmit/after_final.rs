@@ -7,7 +7,6 @@ use crate::verdict::{Decision, Evidence, Finding, RequestCopiedAfterFinal, RuleI
 use crate::wire::{Kind, Msg, WireView};
 
 use super::super::branch::BranchName;
-use super::super::cancel::keys::UacKey;
 use super::super::cancel::uac::UacReading;
 use super::super::sides::Sides;
 use super::super::{Obligation, T1_US};
@@ -197,8 +196,7 @@ impl<'a> Reading<'a> {
         }
         let (fin, at) = (&wire.msgs[final_mi], wire.msgs[copy].at_us);
         let processed = if txn.method == "INVITE" {
-            let key = UacKey { emitter: txn.uac, call_id: txn.call, branch: txn.branch };
-            match acks.acked_final(&key, first, copy) {
+            match acks.acked_final(&acks.key_of(&wire.msgs[copy], txn.branch.0), first, copy) {
                 Some((_, ack)) => ("its ACK of the final", Some(ack.msg)),
                 None => return Decision::Compliant,
             }

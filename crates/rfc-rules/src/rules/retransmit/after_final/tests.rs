@@ -256,6 +256,27 @@ fn an_invite_copy_after_the_ack_of_its_2xx_is_charged() {
     assert_eq!((c.processed_by.as_str(), c.processed_msg), ("its ACK of the final", Some(2)));
 }
 
+/// An ACK on the INVITE's branch under another client's sent-by acknowledges
+/// another transaction (RFC 3261 §17.2.3): it does not show the final processed.
+#[test]
+fn an_ack_under_another_sent_by_shows_no_final_processed() {
+    let via = |sent_by: &str, m: Msg| {
+        let head = format!("Via: SIP/2.0/UDP {sent_by};branch=z9hG4bKi\r\n\r\n");
+        Msg { head: Some(head.into_bytes()), ..m }
+    };
+    let copied_after_an_ack_from = |acker: &str| {
+        let copied = Msg { repeat: true, ..invite(700) };
+        verdict(&[
+            via(UAC, invite(0)),
+            via(UAC, invite_final(500, 486)),
+            via(acker, ack_on_branch(600)),
+            via(UAC, copied),
+        ])
+    };
+    assert!(matches!(copied_after_an_ack_from("10.0.0.9:5060"), Decision::Compliant));
+    assert!(matches!(copied_after_an_ack_from(UAC), Decision::Violated(_)));
+}
+
 /// However long after the final: an INVITE's UAC is judged by its own ACK.
 #[test]
 fn an_invite_copy_before_the_ack_crossed_the_final() {

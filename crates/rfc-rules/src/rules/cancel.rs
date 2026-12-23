@@ -3,7 +3,9 @@
 //! a cancelled INVITE (§9.2).
 //!
 //! **Every rule pairs a CANCEL with its INVITE by TRANSACTION**: the call, the
-//! top-Via branch the CANCEL reuses (§9.1, §17.2.3) and the endpoint judged.
+//! top-Via branch the CANCEL reuses (§9.1), with that Via's sent-by where the
+//! transaction is read as one endpoint took or drove it (§17.2.3), and the
+//! endpoint judged.
 //! Call-ID and CSeq number do not name a transaction: an INVITE re-sent on both
 //! under a new branch is a new one, whatever `cseq-in-dialog-order` makes of
 //! the number it repeats. The §9.2
@@ -29,6 +31,7 @@ use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Msg, WireView};
 
 use super::branch::BranchReading;
+use super::sent_by::SentBys;
 use super::sides::Sides;
 use super::Obligation;
 
@@ -61,11 +64,11 @@ crate::registry::rules! {
 /// has no absence to wait out and no undecidable verdict, and a closed
 /// observation reads exactly like an open one.
 ///
-/// **Three keys decide it: the call, the branch, and DIRECTION.** A CANCEL
-/// matches the server transaction whose INVITE carried its top-Via branch
-/// (§9.2, §17.2.3), and the UAS's 2xx echoes that Via; an INVITE re-offered on
-/// the same Call-ID and CSeq number under a new branch is a transaction no
-/// CANCEL touched. The call keeps two calls' branches apart on a view carrying
+/// **Three keys decide it: the call, the top Via, and DIRECTION.** A CANCEL
+/// matches the server transaction whose INVITE carried its top-Via branch and
+/// sent-by (§9.2, §17.2.3), and the UAS's 2xx echoes that Via; an INVITE
+/// re-offered on the same Call-ID and CSeq number under a new branch, or
+/// another client's under the same one, is a transaction no CANCEL touched. The call keeps two calls' branches apart on a view carrying
 /// many, and direction measures an endpoint only against the INVITEs it TOOK
 /// and the responses it EMITTED.
 ///
@@ -177,34 +180,41 @@ struct Reading<'a> {
 
 impl<'a> Reading<'a> {
     fn of(msgs: &'a [Msg]) -> Self {
-        let sides = Sides::of(msgs);
+        let (sides, sent_bys) = (Sides::of(msgs), SentBys::of(msgs));
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
-            seen.absorb(&sides, mi, msg);
+            seen.absorb(&sides, &sent_bys, mi, msg);
         }
         seen
     }
 
-    fn absorb(&mut self, sides: &Sides<'a>, mi: usize, msg: &'a Msg) {
+    fn absorb(&mut self, sides: &Sides<'a>, sent_bys: &SentBys<'a>, mi: usize, msg: &'a Msg) {
         if msg.repeat {
             return;
         }
         let Some(branch) = msg.via_branch.as_deref().filter(|b| !b.is_empty()) else { return };
         if msg.is_request("INVITE") {
-            let txn = self.txns.entry(TxnKey::taken_by(msg, branch)).or_default();
+            let txn = self.txns.entry(TxnKey::taken_by(sent_bys, msg, branch)).or_default();
             txn.took_invite_us.get_or_insert(msg.at_us);
             txn.invite_src.get_or_insert(msg.src.as_str());
         } else if msg.is_request("CANCEL") {
             // A CANCEL rides the top-Via branch of the INVITE it cancels; the
             // earliest arrival is when the UAS took it.
-            self.txns.entry(TxnKey::taken_by(msg, branch)).or_default().cancel.get_or_insert(
-                Cancel { msg: mi, hop: msg.hop, ts_us: msg.at_us, src: msg.src.as_str() },
-            );
+            self.txns
+                .entry(TxnKey::taken_by(sent_bys, msg, branch))
+                .or_default()
+                .cancel
+                .get_or_insert(Cancel {
+                    msg: mi,
+                    hop: msg.hop,
+                    ts_us: msg.at_us,
+                    src: msg.src.as_str(),
+                });
         } else if let Some(status) = msg.status() {
             if !(200..300).contains(&status) || !msg.cseq_method.eq_ignore_ascii_case("INVITE") {
                 return;
             }
-            let txn = TxnKey::emitted_by(sides, msg, branch);
+            let txn = TxnKey::emitted_by(sides, sent_bys, msg, branch);
             let to_tag = msg.to_tag.as_deref().unwrap_or_default();
             let sightings =
                 self.sightings.entry((msg.call_id.as_str(), msg.cseq, to_tag)).or_default();
@@ -212,7 +222,7 @@ impl<'a> Reading<'a> {
             let relayed =
                 sightings.iter().any(|&at| at < msg.at_us && took_us.is_none_or(|took| took <= at));
             sightings.push(msg.at_us);
-            if !self.answered.insert((txn, to_tag)) {
+            if !self.answered.insert((txn.clone(), to_tag)) {
                 return; // a second 2xx of a dialog already answered
             }
             self.txns.entry(txn).or_default().answers.push(Answer {

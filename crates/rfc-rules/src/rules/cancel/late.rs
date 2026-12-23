@@ -16,7 +16,7 @@ use super::uac::{Emitted, UacReading};
 /// changes nothing.
 ///
 /// **The occasion is the INVITE transaction as its UAC drove it** — the call,
-/// the top-Via branch the CANCEL reuses, and DIRECTION, the reading
+/// the top-Via branch and sent-by the CANCEL reuses, and DIRECTION, the reading
 /// [`No200AfterCancel`](super::No200AfterCancel) uses from the other side. A final that ended an
 /// earlier attempt on the same Call-ID and CSeq number completed a different
 /// transaction and says nothing about this CANCEL.
