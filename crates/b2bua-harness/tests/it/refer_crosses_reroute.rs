@@ -51,6 +51,8 @@ const CAP: Duration = Duration::from_secs(5);
 /// How long before [`CAP`] B REFERs: past every round trip of the transfer on
 /// the harness's 1 ms hops.
 const LEAD: Duration = Duration::from_millis(300);
+/// The longest A's answer to C's offer is waited for: 60·T1.
+const ANSWER_BOUND: Duration = Duration::from_secs(30);
 /// Past every round trip of one step, short of the first repeat at T1.
 const SETTLED: Duration = Duration::from_millis(50);
 
@@ -108,18 +110,7 @@ impl Capped {
 
     /// B REFERs A to C, the consult answering as `refer_key` asks.
     async fn refers(&mut self, refer_key: &str) -> InDialogTxn {
-        let c = self.charlie.addr();
-        let x_api_call = format!(
-            r#"{{"refer_key":"{refer_key}","destination":{{"host":"{}","port":{}}}}}"#,
-            c.ip(),
-            c.port()
-        );
-        self.bob_dialog
-            .send_request(InDialogMethod::Refer)
-            .with_header("Refer-To", &format!("<sip:charlie@{c}>"))
-            .with_header("X-Api-Call", &x_api_call)
-            .send()
-            .await
+        refer(&mut self.bob_dialog, &self.charlie, refer_key).await
     }
 
     /// B's REFER is accepted and its subscription opens.
@@ -155,10 +146,12 @@ impl Capped {
     }
 
     /// The cap fires and D, dialled, answers.
-    async fn replacement_answers(&self) {
-        self.replacement_rings().await.respond(200, "OK").with_sdp(DAVE_ANSWER).await;
+    async fn replacement_answers(&self) -> Dialog {
+        let mut dialled = self.replacement_rings().await;
+        dialled.respond(200, "OK").with_sdp(DAVE_ANSWER).await;
         self.dave.receive("ACK").await;
         self.h.advance(SETTLED).await;
+        dialled.dialog()
     }
 
     /// The cap fires and D is dialled.
@@ -178,20 +171,31 @@ impl Capped {
         realign
     }
 
-    /// A answers `realign`: `displaced` is released, A and D talk until she
-    /// hangs up.
-    async fn goes_on_with_dave(mut self, mut realign: ServerTxn, answer: &str, displaced: &Agent) {
+    /// A answers `realign`: `displaced` is released.
+    async fn joined_to_dave(&self, mut realign: ServerTxn, answer: &str, displaced: &Agent) {
         realign.respond(200, "OK").with_sdp(answer).await;
         self.alice.receive("ACK").await;
         self.h.advance(SETTLED).await;
         let bye = displaced.try_receive_tolerating("BYE", &[]).await;
         bye.expect("A's peer until then is released").respond(200, "OK").await;
+    }
+
+    /// A answers `realign`: `displaced` is released, A and D talk until she
+    /// hangs up.
+    async fn goes_on_with_dave(self, realign: ServerTxn, answer: &str, displaced: &Agent) {
+        self.joined_to_dave(realign, answer, displaced).await;
         self.h.advance(Duration::from_secs(200)).await;
         for party in [&self.alice, &self.dave] {
             let bye = party.try_receive_tolerating("BYE", &[]).await;
             assert!(bye.is_none(), "A and D keep their session past every bound of the transfer");
         }
-        hangup(&mut self.alice_dialog, &self.dave).await;
+        let dave = self.dave.clone();
+        self.she_hangs_up_on(&dave).await;
+    }
+
+    /// A's BYE ends the call on `peer`.
+    async fn she_hangs_up_on(mut self, peer: &Agent) {
+        hangup(&mut self.alice_dialog, peer).await;
         assert_eq!(self.b2bua.take_model_violations(), Vec::<String>::new(), "nothing refused");
         settle_until(|| self.b2bua.is_reaped()).await;
         self.b2bua.assert_fully_reaped();
@@ -207,6 +211,22 @@ impl Capped {
             .filter(|e| e.raw.starts_with(b"INVITE "))
             .count()
     }
+}
+
+/// The sender on `referrer` REFERs A to `target`.
+async fn refer(referrer: &mut Dialog, target: &Agent, refer_key: &str) -> InDialogTxn {
+    let c = target.addr();
+    let x_api_call = format!(
+        r#"{{"refer_key":"{refer_key}","destination":{{"host":"{}","port":{}}}}}"#,
+        c.ip(),
+        c.port()
+    );
+    referrer
+        .send_request(InDialogMethod::Refer)
+        .with_header("Refer-To", &format!("<sip:charlie@{c}>"))
+        .with_header("X-Api-Call", &x_api_call)
+        .send()
+        .await
 }
 
 fn offered(invite: &ServerTxn) -> String {
@@ -269,6 +289,45 @@ async fn a_replacement_answering_while_the_targets_offer_waits_releases_the_targ
     asked.expect(488).await;
     let (realign, bob) = (t.realign(2).await, t.bob.clone());
     t.goes_on_with_dave(realign, ALICE_SECOND, &bob).await;
+}
+
+/// The bound on A's answer in the transfer the reroute ended is none of the
+/// transfer D asks for next, whose C holds the offerless re-INVITE past it.
+#[tokio::test(start_paused = true)]
+async fn the_bound_of_an_ended_transfer_ends_no_later_one() {
+    let mut t = Capped::call("refer-bound-outlived-by-later-transfer").await;
+    let mut asked = t.bob_dialog.request(InDialogMethod::Invite, Some(BOB_SECOND)).await;
+    let mut held = t.alice.receive("INVITE").await;
+    held.respond(100, "Trying").await;
+    let mut to_c = t.target_answers().await;
+    to_c.respond(200, "OK").with_sdp(CHARLIE_OFFER).await;
+    let mut dave_dialog = t.replacement_answers().await;
+    target_released(&t.charlie).await;
+    held.respond(488, "Not Acceptable Here").await;
+    t.alice.receive("ACK").await;
+    asked.expect(488).await;
+    let realign = t.realign(2).await;
+    t.joined_to_dave(realign, ALICE_SECOND, &t.bob).await;
+
+    refer(&mut dave_dialog, &t.charlie, "refer-allow-c").await.expect(202).await;
+    t.dave.receive("NOTIFY").await.respond(200, "OK").await;
+    let mut dialling_c = t.charlie.receive("INVITE").await;
+    dialling_c.respond(180, "Ringing").await;
+    t.h.advance(ANSWER_BOUND - LEAD - 6 * SETTLED).await;
+    dialling_c.respond(200, "OK").with_sdp(CHARLIE_ANSWER).await;
+    t.charlie.receive("ACK").await;
+    t.dave.receive("NOTIFY").await.respond(200, "OK").await;
+    let mut to_c = t.charlie.receive("INVITE").await;
+    to_c.respond(100, "Trying").await;
+    t.h.advance(LEAD + 6 * SETTLED).await;
+    to_c.respond(200, "OK").with_sdp(CHARLIE_OFFER).await;
+    t.h.advance(SETTLED).await;
+    let transfer = t.alice.try_receive_tolerating("INVITE", &[]).await;
+    let mut transfer = transfer.expect("the later transfer goes on");
+    transferee_answers(&mut transfer, &t.alice, &t.charlie, ALICE_THIRD).await;
+    t.dave.receive("BYE").await.respond(200, "OK").await;
+    let charlie = t.charlie.clone();
+    t.she_hangs_up_on(&charlie).await;
 }
 
 /// The transfer completes, then the reroute displaces C.
