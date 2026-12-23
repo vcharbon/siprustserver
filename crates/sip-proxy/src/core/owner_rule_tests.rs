@@ -514,3 +514,65 @@ async fn an_invite_response_to_a_copys_dialled_leg_waits_for_an_alive_primary() 
     assert_eq!(one_sent(&f).0, at(W3_POD), "the 200 while the primary is not read alive");
     f.registry.set_health("w1", WorkerHealth::Alive);
 }
+
+/// Where `w1` answers once it returned at another address.
+const W1_NEW_POD: &str = "10.244.5.18";
+
+/// The proxy's relay of a `method` that the worker at `from` sends under the
+/// sent-by of `w1`, which dialled the leg, `w3` its backup, and is back since at
+/// `W1_NEW_POD`. A CANCEL is on the dialled INVITE's branch.
+async fn sent_under_a_returned_primarys_via(f: &Fixture, from: &str, method: &str) -> Vec<u8> {
+    dialled_stating(f, W1_POD, "w1", "w3").await;
+    f.registry.set_address("w1", ProxyAddr::new(W1_NEW_POD, 5060));
+    let branch = if method == "CANCEL" { "z9hG4bKleg" } else { "z9hG4bKother" };
+    let raw = stating(&f.call_id, W1_POD, "w1", "w3", method, branch, &preloaded(), "", "1");
+    f.core.handle_request_from(parse(&raw), at(from)).await;
+    one_sent(f).1
+}
+
+/// A CANCEL repeats the Via of its INVITE (RFC 3261 §9.1): its answer goes to
+/// the owner that sent it, which holds its transaction, and not to the primary
+/// the sent-by names, back at another address.
+#[tokio::test]
+async fn an_answer_to_a_copys_cancel_goes_to_the_copy() {
+    let f = fixture();
+    let fwd = sent_under_a_returned_primarys_via(&f, W3_POD, "CANCEL").await;
+    for status in ["200 OK", "481 Call/Transaction Does Not Exist"] {
+        f.core.handle_response_from(answer(&f, &fwd, status, "CANCEL", "1"), uas()).await;
+        assert_eq!(one_sent(&f).0, at(W3_POD), "{status}");
+    }
+}
+
+/// The copy that sent the CANCEL is dead: its answer goes to the call's other
+/// owner, as any response does.
+#[tokio::test]
+async fn an_answer_to_a_dead_copys_cancel_goes_to_the_primary() {
+    let f = fixture();
+    let fwd = sent_under_a_returned_primarys_via(&f, W3_POD, "CANCEL").await;
+    f.registry.set_health("w3", WorkerHealth::Dead);
+    f.core.handle_response_from(answer(&f, &fwd, "200 OK", "CANCEL", "1"), uas()).await;
+    assert_eq!(one_sent(&f).0, at(W1_NEW_POD));
+}
+
+/// A CANCEL from a worker that is no owner of the call: its source names no
+/// holder, and the answer goes where the sent-by says.
+#[tokio::test]
+async fn an_answer_to_a_strangers_cancel_follows_the_sent_by() {
+    let f = fixture();
+    let fwd = sent_under_a_returned_primarys_via(&f, W2_POD, "CANCEL").await;
+    f.core.handle_response_from(answer(&f, &fwd, "200 OK", "CANCEL", "1"), uas()).await;
+    assert_eq!(one_sent(&f).0, at(W1_NEW_POD));
+}
+
+/// Any other request a copy sends under the primary's Via is one the primary
+/// takes back with the call: it repeats that request until it has its final,
+/// so the final goes to the primary.
+#[tokio::test]
+async fn an_answer_to_another_request_under_the_primarys_via_goes_to_the_primary() {
+    for method in ["INFO", "UPDATE", "BYE"] {
+        let f = fixture();
+        let fwd = sent_under_a_returned_primarys_via(&f, W3_POD, method).await;
+        f.core.handle_response_from(answer(&f, &fwd, "200 OK", method, "1"), uas()).await;
+        assert_eq!(one_sent(&f).0, at(W1_NEW_POD), "{method}");
+    }
+}
