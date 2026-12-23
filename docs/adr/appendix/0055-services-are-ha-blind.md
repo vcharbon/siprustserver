@@ -645,9 +645,14 @@ while it is alive. A response to a leg's dialling INVITE goes to the call's
 primary while it is alive, whichever owner sent the INVITE: the primary takes
 that INVITE's client transaction over from the call record (ADR-0047 D7). The
 proxy reads which INVITE it answers from a mark it signs on its own Via cookie
-of that INVITE, never from the worker's Via, which the far end echoes. Any
-other response, a non-INVITE one above all (RFC 3261 §17.1.2) and one to a
-re-INVITE, goes to the owner that sent its request. Once a returned primary is
+of that INVITE, never from the worker's Via, which the far end echoes. A
+CANCEL repeats its INVITE's Via whichever owner sends it (RFC 3261 §9.1), and
+no call record holds its transaction: its response goes to the owner that sent
+it, which the `received` and `rport` the proxy stamped on that Via name. Any
+other response, one to a re-INVITE included, goes to the owner its Via's
+sent-by names. Where the other owner sent that request under the same Via, the
+owner named, once back, takes the request back with the call and repeats it
+until it has the final: the final sent elsewhere would end a live call. Once a returned primary is
 alive, the call it reclaimed from a takeover copy has one owner for every
 leg's dialling INVITE and every in-dialog request; a re-INVITE round the copy
 relayed, or any other request it awaits a final for, keeps the copy playing
