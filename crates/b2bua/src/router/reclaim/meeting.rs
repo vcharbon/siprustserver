@@ -15,7 +15,7 @@ use std::sync::Arc;
 use call::helpers::{lifecycle_behind, settled_in, with_own_running};
 use call::{Call, CallModelState};
 
-use super::super::materialise::{answered_invite_seeds, dialled_invite_seeds};
+use super::super::materialise::{answered_invite_seeds, dialled_invite_seeds, relayed_server_key};
 use super::super::release::{release_call, ReleaseKind};
 use super::super::resend;
 use super::super::restore_hygiene::{resume_met_ladders, sanitize_restored_timers};
@@ -169,8 +169,9 @@ fn keep(ctx: &Arc<RouterCtx>, live: &Enveloped, kept: Enveloped) {
 /// that the live copy lacks is seeded as a client INVITE
 /// ([`dialled_invite_seeds`]): its responses reach this node; a parked call
 /// does both when it is armed. A dial whose final the taken copy carries
-/// retires this node's client transaction of it ([`retire_met_dials`]), and so
-/// does an in-dialog request it holds settled ([`retire_settled_requests`]). A
+/// retires this node's client transaction of it ([`retire_met_dials`]), and an
+/// in-dialog request it holds settled retires this node's transactions of it
+/// ([`retire_settled_requests`]). A
 /// taken copy that carries such a dial, or the
 /// final of one the live copy awaits, draws one write ([`announce_reclaim`]):
 /// the other owner took it as a takeover copy, and stands down on the write;
@@ -236,13 +237,21 @@ async fn retire_met_dials(ctx: &Arc<RouterCtx>, live: &Call, taken: &Call) {
     }
 }
 
-/// Retire this node's client transaction of each in-dialog request `live`
-/// awaits a final for and `taken`, the other owner's copy, holds settled
-/// ([`settled_in`]): that final reached the other owner, and left open the
-/// transaction would time out and end the call.
+/// Retire this node's transactions of each in-dialog request `live` awaits a
+/// final for and `taken`, the other owner's copy, holds settled
+/// ([`settled_in`]): that final reached the other owner, which answered the
+/// originator. Left open, the client transaction would time out and end the
+/// call, and the server transaction of a relayed re-INVITE would draw a
+/// second final at the call's release (RFC 3261 §17.2.1).
 async fn retire_settled_requests(ctx: &Arc<RouterCtx>, live: &Call, taken: &Call) {
-    for sent in settled_in(taken, live).into_iter().filter_map(|r| r.sent.as_ref()) {
-        let _ = ctx.txn.relinquish_client(&sent.branch).await;
+    for settled in settled_in(taken, live) {
+        if let Some(sent) = &settled.sent {
+            let _ = ctx.txn.relinquish_client(&sent.branch).await;
+        }
+        let relayed = Some(settled).filter(|r| r.method == "INVITE").and_then(relayed_server_key);
+        if let Some(key) = relayed {
+            let _ = ctx.txn.relinquish_server(key).await;
+        }
     }
 }
 

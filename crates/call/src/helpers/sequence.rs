@@ -77,7 +77,8 @@ pub fn settled_in<'a>(other: &Call, live: &'a Call) -> Vec<&'a RequestRecord> {
                 continue;
             };
             let open = |r: &RequestRecord| theirs.requests.iter().any(|t| same_record(t, r));
-            settled.extend(d.requests.iter().filter(|r| r.method != "INVITE" && !open(r)));
+            let sent = |r: &RequestRecord| r.method != "INVITE" && r.sent.is_some();
+            settled.extend(d.requests.iter().filter(|r| sent(r) && !open(r)));
             settled.extend(awaited_reinvite(d).filter(|r| {
                 awaited_reinvite(theirs).is_none_or(|t| t.outbound_cseq != r.outbound_cseq)
             }));

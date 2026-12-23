@@ -163,14 +163,26 @@ fn settled(other: &Call, live: &Call) -> Vec<i64> {
     settled_in(other, live).iter().map(|r| r.outbound_cseq).collect()
 }
 
-/// `call` with the re-INVITE `cseq` sent toward the callee, no final taken.
-fn reinviting(mut call: Call, cseq: i64) -> Call {
-    let sent = SentRequest {
-        branch: format!("z9hG4bK-reinvite-{cseq}"),
+/// The request `cseq` as it left.
+fn image(cseq: i64) -> SentRequest {
+    SentRequest {
+        branch: format!("z9hG4bK-sent-{cseq}"),
         image: Vec::new(),
         destination: HostPort { host: "127.0.0.3".into(), port: 5070 },
-    };
-    callee_mut(&mut call).sent_invite = Some(own_invite(cseq, Some(sent)));
+    }
+}
+
+/// `call` with the re-INVITE `cseq` sent toward the callee, no final taken.
+fn reinviting(mut call: Call, cseq: i64) -> Call {
+    callee_mut(&mut call).sent_invite = Some(own_invite(cseq, Some(image(cseq))));
+    call
+}
+
+/// `call` with one more `method` sent toward the caller, no final taken.
+fn sending(call: Call, method: &str) -> Call {
+    let mut call = relaying(call, method);
+    let request = caller_mut(&mut call).requests.last_mut().expect("the request relayed");
+    request.sent = Some(image(request.outbound_cseq));
     call
 }
 
@@ -179,7 +191,7 @@ fn reinviting(mut call: Call, cseq: i64) -> Call {
 #[test]
 fn a_request_the_other_copy_holds_no_record_of_is_settled_there() {
     let answered = common::representative_call();
-    let live = relaying(relaying(answered.clone(), "INFO"), "UPDATE");
+    let live = sending(sending(answered.clone(), "INFO"), "UPDATE");
     let update = live.a_leg.dialogs.confirmed().expect("the caller's dialog").our_cseq;
     let info = update - 1;
     assert_eq!(settled(&answered, &live), [info, update]);
@@ -200,4 +212,25 @@ fn a_reinvite_the_other_copy_no_longer_awaits_is_settled_there() {
     assert_eq!(settled(&refused, &live), [7]);
     assert_eq!(settled(&reinviting(live.clone(), 8), &live), [7], "a later one followed");
     assert_eq!(settled(&live, &refused), [0i64; 0], "nothing is awaited here");
+}
+
+/// A request that never left awaits no final, and a dialog the other copy
+/// lacks tells nothing of the requests sent on it.
+#[test]
+fn an_unsent_request_and_one_on_a_dialog_the_other_copy_lacks_are_not_settled() {
+    let answered = common::representative_call();
+    assert_eq!(settled(&answered, &relaying(answered.clone(), "INFO")), [0i64; 0], "never sent");
+    let live = sending(answered.clone(), "INFO");
+    let mut elsewhere = answered;
+    caller_mut(&mut elsewhere).peer_tag = "another-dialog".into();
+    assert_eq!(settled(&elsewhere, &live), [0i64; 0], "no such dialog there");
+}
+
+/// A leg's dialling INVITE is none of the in-dialog requests.
+#[test]
+fn a_dialling_invite_is_no_settled_request() {
+    let answered = common::representative_call();
+    let mut live = answered.clone();
+    live.b_legs[0].invite = Some(own_invite(1, Some(image(1))));
+    assert_eq!(settled(&answered, &live), [0i64; 0]);
 }
