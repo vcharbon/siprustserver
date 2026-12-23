@@ -56,9 +56,8 @@ Items 2.1–2.11: [appendix §2](appendix/0049-the-ha-tooling-is-a-pluggable-bas
 
 A budget says what impact a window allows, never how an incident is made. A
 run profile joins the two. The classifier derives impact classes from outcome
-records and catalog shapes. A class or key a budget does not name allows 0
-(9 for `duplicate` CDRs), and a failure code is never a wildcard.
-In-dialog impacts take no budget by
+records and catalog shapes. A class or key a budget does not name allows 0,
+and a failure code is never a wildcard. In-dialog impacts take no budget by
 default. Each event opens a window from its first `inject` to `settle_s`
 after recovery; an impact belongs to the window holding its instant, else it
 is `unattributed`. Recovery, CDR mismatches, added classes, generator stalls,
