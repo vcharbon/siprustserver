@@ -14,8 +14,8 @@ use crate::effects::{HandlerResult, OutboundBody, OutboundSipEffect, OutboundTxn
 use b2bua_sdk::event::CallEvent;
 
 /// Note every final of 300 or more the turn's `result` sends to an INVITE of
-/// a leg's peer on a confirmed dialog, its ACK awaited until Timer H from
-/// `now_ms`. The router sends a final so noted awaiting that ACK.
+/// a leg's peer on a dialog a 2xx established, ended since by a BYE or not,
+/// its ACK awaited until Timer H from `now_ms`. The router sends a final so noted awaiting that ACK.
 pub fn note_sent(result: &mut HandlerResult, now_ms: i64) {
     let timer_h_at_ms = now_ms.saturating_add(i64::try_from(TIMER_H).unwrap_or(i64::MAX));
     let call = &mut result.call;
@@ -41,15 +41,18 @@ fn refusal(effect: &OutboundSipEffect) -> Option<(String, DialogId, i64)> {
 
 /// Before the rules read `event` from `source_leg_id` at `now_ms`: a refusal
 /// whose wait Timer H ended is dropped, and the peer's ACK naming a refusal
-/// still awaited confirms it, so the rules read her dialog free of it.
-pub fn confirm(call: &mut Call, event: &CallEvent, source_leg_id: &str, now_ms: i64) {
+/// still awaited confirms it, so the rules read her dialog free of it. Answers
+/// whether that ACK did: its turn is a write, a node taking the call over
+/// having that fact from the record alone. The end of Timer H is no write:
+/// every node reads it off its clock.
+pub fn confirm(call: &mut Call, event: &CallEvent, source_leg_id: &str, now_ms: i64) -> bool {
     expire_refused_invites(call, now_ms);
-    let CallEvent::Sip { message, .. } = event else { return };
-    let SipMessage::Request(ack) = message.as_ref() else { return };
+    let CallEvent::Sip { message, .. } = event else { return false };
+    let SipMessage::Request(ack) = message.as_ref() else { return false };
     if *ack.method() != Method::Ack {
-        return;
+        return false;
     }
-    let (Some(our_tag), Some(peer_tag)) = (ack.to().tag(), ack.from().tag()) else { return };
+    let (Some(our_tag), Some(peer_tag)) = (ack.to().tag(), ack.from().tag()) else { return false };
     let id = DialogId { our_tag: our_tag.to_string(), peer_tag: peer_tag.to_string() };
-    confirm_refused_invite(call, source_leg_id, &id, i64::from(ack.cseq().seq()));
+    confirm_refused_invite(call, source_leg_id, &id, i64::from(ack.cseq().seq()))
 }

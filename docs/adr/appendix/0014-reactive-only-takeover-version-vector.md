@@ -483,8 +483,9 @@ no axis moves, nothing flushes. The quiet list is closed
 3. the re-ACK of a repeated inbound INVITE final whose ACK the record retains:
    a taken 2xx (RFC 3261 §13.2.2.4), or a non-2xx of a round the record never
    held (§17.1.1.3),
-4. an inbound ACK the rules absorb: it discharges nothing this node awaits
-   and no ACK is owed toward the peer for it (RFC 3261 §13.2.2.4),
+4. an inbound ACK the rules absorb: it discharges nothing this node awaits,
+   a refusal's ACK included (RFC 3261 §17.2.1), and no ACK is owed toward the
+   peer for it (§13.2.2.4),
 5. an inbound copy of such a final owed no re-ACK (ADR-0057 §10), or of a
    final no leg holds whose answer the shell's book absorbed (ADR-0063 §2).
 
@@ -561,7 +562,7 @@ cell that pins the rule:
 | Re-ACK is quiet, the repeated 2xx counts | `b2bua-harness/tests/it/reack_retransmitted_2xx.rs` | `retransmission_turn_is_quiet.rs` (`a_re_ack_of_a_repeated_2xx_replicates_nothing`), `retransmission_turn_and_message_cap.rs` (`a_repeated_inbound_2xx_counts_toward_the_message_cap`) |
 | The vector answers equality and strict-greater only | `failover-harness/tests/it/forward_flush_never_regresses_backup_progress.rs` (both `HealAt` cells), `answer_lost_with_primary_no_answer.rs`, `b2bua/src/repl/s12_tests.rs` | the same cells, unchanged |
 | A restored ladder restarts from the last write, bounded by the deadline | — (a residual, not a rule) | `retransmission_turn_is_quiet.rs` (`a_reclaim_after_three_rungs_restarts_the_2xx_ladder_from_the_answer`) |
-| An absorbed ACK is quiet; the ACK that discharges is a write | `b2bua-harness/tests/it/duplicate_ack_absorbed.rs`, `reack_retransmitted_2xx.rs` | `duplicate_ack_absorbed.rs` (`a_duplicate_ack_on_a_fresh_branch_draws_no_second_b_leg_ack`, `a_duplicate_reinvite_ack_draws_no_third_b_leg_ack`) |
+| An absorbed ACK is quiet; the ACK that discharges is a write | `b2bua-harness/tests/it/duplicate_ack_absorbed.rs`, `reack_retransmitted_2xx.rs` | `duplicate_ack_absorbed.rs` (`a_duplicate_ack_on_a_fresh_branch_draws_no_second_b_leg_ack`, `a_duplicate_reinvite_ack_draws_no_third_b_leg_ack`), `failover-harness/tests/it/refused_reinvite_acked_before_the_kill.rs` |
 | A 2xx copy owed no re-ACK is quiet, as are the re-ACKs before it | `b2bua-harness/tests/it/reack_bounded.rs` | `reack_bounded.rs` (`a_2xx_repeated_on_every_ack_draws_bounded_re_acks_on_the_b_leg`, `a_fork_stragglers_2xx_repeated_on_every_ack_draws_bounded_re_acks`) |
 | A fold is not an increment | `call_terminate_on_backup.rs` (`c11_reinvite_on_backup__primary_alive__no_terminal`), `reinvite_answer_failover.rs`, `forward_flush_never_regresses_backup_progress.rs`, `answer_lost_with_primary_no_answer.rs` | `b2bua/src/router/reclaim/tests.rs` (`a_reverse_fold_holds_the_backups_version_so_its_next_write_folds`, `a_forward_answer_folds_into_a_ringing_takeover_copy_without_ending_it`, `a_refused_flush_answering_the_round_the_live_copy_holds_open_folds`, `a_round_fold_keeps_what_the_live_copy_wrote_since_the_branch`) |
 

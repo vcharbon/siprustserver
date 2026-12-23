@@ -192,10 +192,10 @@ seed: the record may hold it before the wire saw it, and a copy of the
 request that reaches the node serving the call draws it again, so the rules
 never read the copy as a new request (a second relay, a REFER read as
 glare). A re-INVITE answered with a final is kept as long, 64·T1. Its refusal
-is seeded while its dialog awaits the ACK (ADR-0064 §5), sent on Timer G for
-what is left of Timer H (§17.2.1): its originator, holding a 100, asks for it
-no more, so the call is taken over at the primary's loss as for the caller's
-own non-2xx. The seed hands that ACK up. Past the ACK only a copy of the
+is seeded while its dialog awaits the ACK (ADR-0064 §5), that dialog ended by
+its sender's BYE or not (§15.1.2), sent on Timer G for what is left of Timer H
+(§17.2.1): its originator, holding a 100, asks for it no more, so the call is
+taken over at the primary's loss as for the caller's own non-2xx. The seed hands that ACK up. Past the ACK only a copy of the
 re-INVITE draws the refusal; a copy of an accepted one, its 2xx ACKed, is
 absorbed. A copy of a kept request is judged by its branch, before the dialog's
 CSeq order (§12.2.2): it is never relayed nor answered 500, whichever owner

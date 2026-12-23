@@ -175,7 +175,7 @@ fn chain_turn(
     // its scope is read as the call stands at the fire.
     let rules_read = rules_read && !screened && !setup_spent(event, &call);
     let discharged = exec.discharge(&mut call, &mut ladder_fx, event, source_leg_id);
-    refused_invite::confirm(&mut call, event, source_leg_id, now_ms);
+    let confirmed = refused_invite::confirm(&mut call, event, source_leg_id, now_ms);
     let fx = &mut ladder_fx;
     let resent = exec.resend_overtaken(&mut call, fx, event, source_leg_id, &mut resolved);
     let held = exec.hold_refused_reinvite(&mut call, fx, event, source_leg_id, &resolved);
@@ -313,7 +313,8 @@ fn chain_turn(
         &mut exec.turn.ids,
         now_ms,
     );
-    quiet_turn::name_candidate(&mut result, &call, event, (discharged.as_ref(), absorbed_copy));
+    let settled = discharged.is_some() || confirmed;
+    quiet_turn::name_candidate(&mut result, &call, event, (settled, absorbed_copy));
     // The ladder's own effects (its cancels) precede the rule's.
     ladder_fx.extend(std::mem::take(&mut result.effects));
     result.effects = ladder_fx;

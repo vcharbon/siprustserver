@@ -93,16 +93,16 @@ owed the wait for that final, which §3's producers do not make (they wait for a
 
 ### §5 A refusal awaiting its ACK holds this side's own INVITE
 
-A final of 300 or more this side sends to the peer's INVITE on a confirmed dialog leaves its
-server transaction Completed until the peer's ACK confirms it (RFC 3261 §17.2.1), and until
-then this side initiates no INVITE there (§14.1 rule 2). The turn that sends it notes it on
-the dialog (`Dialog::refused_invite`, `call::helpers::refusal_unacknowledged`); the router sends
+A final of 300 or more this side sends to the peer's INVITE on a dialog a 2xx established
+leaves its server transaction Completed until the peer's ACK confirms it (RFC 3261 §17.2.1),
+and until then this side initiates no INVITE there (§14.1 rule 2). The turn that sends it notes
+it on the dialog (`Dialog::refused_invite`, `call::helpers::refusal_unacknowledged`); the router sends
 a final so noted through `send_refusal_awaiting_ack`, whose transaction hands that ACK up once.
 The ACK of any other non-2xx final, the router's own included, ends at its transaction. The
 dialog gate marks the ACK naming the noted refusal (`Resolved::acked_refusal`), and it clears
-the note before any rule reads it; a turn past Timer H drops the note. Only a rule matching
-with `taking_refusal_acks` sees that ACK: `relay-ack`, which absorbs it, and the rules
-releasing what waits on it. A rule written for the ACK of a 2xx never sees it.
+the note before any rule reads it, which makes that ACK's turn a write (ADR-0014); a turn past
+Timer H drops the note. Only a rule matching with `taking_refusal_acks` sees that ACK:
+`relay-ack`, which absorbs it, and the rules releasing what waits on it. A rule written for the ACK of a 2xx never sees it.
 
 The peer's next INVITE meets no glare for it, and the executor does not refuse this side's
 re-INVITE for it. A re-INVITE taking retries (ADR-0075) asked while the note stands waits
