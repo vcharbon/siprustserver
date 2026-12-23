@@ -8,7 +8,8 @@
 //! primary deleted the call and the copy holds no request whose final only it
 //! sees ([`finishes_nothing_alone`]) or is still undecided: the caller's
 //! INVITE it seeded was the reclaimed primary's to answer, and the primary
-//! ended the call. Its own keepalive probe pins it on neither: the primary
+//! ended the call. Its own keepalive probe pins it only on a write that did
+//! not read the probe's CSeq or holds another request there: the primary
 //! probes the dialog again on its interval. A primary's ending that leaves the copy a request only it
 //! can answer ends the call there too, the copy's teardown answering it.
 //! Otherwise it plays on and is shed at quiescence (ADR-0014).
@@ -144,8 +145,9 @@ pub(super) fn covers(primary: &Enveloped, copy: &Enveloped, by: &RelayOwner) -> 
 /// Whether `copy` on worker `by` holds no request whose final only it sees
 /// that `record` — the primary's, or none once deleted — lacks: every request
 /// record it keeps open — relayed, its own, or held for a later final, any
-/// method — is the record's (`call::helpers::holds_records_of`), its keepalive
-/// probe, whose final no party awaits, apart. A final
+/// method — is the record's (`call::helpers::holds_records_of`). Its keepalive
+/// probe, whose final no party awaits, is the record's once that final is a
+/// stray there. A final
 /// follows the Via to the node that sent the request (RFC 3261 §18.2.2), and
 /// a held request's final leaves on the server transaction only the copy
 /// holds: a copy that relinquished either leaves its peer with no final, so

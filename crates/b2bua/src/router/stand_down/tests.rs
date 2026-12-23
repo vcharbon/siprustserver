@@ -2,8 +2,8 @@
 //! turn a wired core runs on the notice: a takeover copy stands down on a
 //! write of its primary that contains it (ADR-0055 §7) and holds every
 //! request record the copy keeps open, and on its primary's delete of the
-//! call when it holds none, its own keepalive probe pinning it on neither;
-//! every other copy plays on.
+//! call when it holds none, its keepalive probe apart; every other copy plays
+//! on.
 
 use std::sync::Arc;
 

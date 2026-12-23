@@ -20,10 +20,11 @@ use super::leg::{every_leg, find_leg};
 /// another worker made — another ordinal, or a former boot of `by`'s —
 /// returns to that worker.
 ///
-/// A keepalive probe's final is owed to no one: no record and a record lacking
-/// its dialog hold the probe, and so does a dialog to which that final is a
-/// stray, no evidence of a lost request (ADR-0055 §4): its sequence reached
-/// the probe's CSeq, and it holds no other request there.
+/// A keepalive probe's final is owed to no one: the probe keeps nothing open
+/// against no record, nor against one lacking its dialog. A record with that
+/// dialog holds the probe once the final is a stray there, no evidence of a
+/// lost request (ADR-0055 §4): its sequence reached the probe's CSeq, and it
+/// holds no other request at it.
 ///
 /// Any other non-INVITE record is held as the same record on the same dialog: its
 /// origin, the CSeq it went out with, the method, and the CSeq and Call-ID of

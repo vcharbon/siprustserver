@@ -41,7 +41,7 @@ use crate::store::Enveloped;
 ///   the layer ([`answered_invite_seeds`]).
 /// - A **forward** copy is the primary's, reaching a takeover copy. A primary
 ///   that contains the copy and holds every request record it keeps open,
-///   its keepalive probe apart, stands it down ([`covers`]). A copy never plays on from an ending over
+///   its keepalive probe by its CSeq alone, stands it down ([`covers`]). A copy never plays on from an ending over
 ///   what only it can end: an ending primary's copy that leaves this copy a
 ///   request it relays or holds open, or a callee dialog further along, ends
 ///   the call over both, this copy's teardown answering its own
