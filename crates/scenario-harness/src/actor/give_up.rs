@@ -2,6 +2,8 @@
 //! provisional went 64·T1 without its PRACK rejects the INVITE `504`, under
 //! that provisional's To-tag.
 
+use std::collections::HashMap;
+
 use tokio::time::Instant;
 
 use super::answer::reject_initial;
@@ -19,7 +21,13 @@ pub(super) fn due(st: &ActorState<'_>) -> Option<Instant> {
     if st.pending_prack_answer.is_none() && st.held.is_none() {
         return None;
     }
-    st.unpracked.values().min().map(|sent| *sent + SIXTY_FOUR_T1)
+    oldest(&st.unpracked).map(|(_, sent)| sent + SIXTY_FOUR_T1)
+}
+
+/// The To-tag of the reliable provisional sent first of `unpracked`, and when
+/// it was sent; the least tag of those sent in one instant.
+fn oldest(unpracked: &HashMap<String, Instant>) -> Option<(&str, Instant)> {
+    unpracked.iter().map(|(tag, sent)| (tag.as_str(), *sent)).min_by_key(|&(tag, sent)| (sent, tag))
 }
 
 /// Park until `at` (or forever if none).
@@ -54,7 +62,7 @@ async fn reject(st: &mut ActorState<'_>) -> Result<(), StepError> {
     else {
         return Ok(());
     };
-    if let Some((tag, _)) = st.unpracked.iter().min_by_key(|(_, sent)| **sent) {
+    if let Some((tag, _)) = oldest(&st.unpracked) {
         uas.adopt_to_tag(tag);
     }
     st.fork_answer = None;
@@ -63,4 +71,20 @@ async fn reject(st: &mut ActorState<'_>) -> Result<(), StepError> {
         st.goals.abandon();
     }
     reject_initial(st, uas, 504, None).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn the_oldest_provisional_is_the_least_tag_of_those_sent_first() {
+        let first = Instant::now();
+        let mut unpracked: HashMap<String, Instant> =
+            (10..42).map(|n| (format!("fork{n}"), first)).collect();
+        unpracked.insert("fork0".to_string(), first + Duration::from_millis(1));
+        assert_eq!(oldest(&unpracked), Some(("fork10", first)));
+    }
 }

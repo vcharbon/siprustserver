@@ -471,31 +471,34 @@ async fn a_sent_request_is_due_again_until_its_final() {
     assert_eq!(unanswered.given_up(), vec![info], "and kept as given up");
 }
 
-/// The datagrams due in one instant go in the order of their keys, whatever
-/// order they were first sent in: finals by To-tag, requests by branch, the
-/// reliable provisionals of an INVITE still unanswered by To-tag.
-#[tokio::test(start_paused = true)]
-async fn datagrams_due_in_one_instant_go_in_the_order_of_their_keys() {
+/// The order the eight copies of `wire` that differ in `slot` go again in,
+/// all due in one instant on the call `call_id`, once first sent in the order
+/// `sent`.
+fn order_due(wire: &str, slot: &str, call_id: &str, sent: [usize; 8]) -> Vec<usize> {
     let dst: SocketAddr = "10.0.0.1:5060".parse().unwrap();
-    let of_key = |n: u32| {
-        [
-            BUSY.replace("tag=b1", &format!("tag=b{n}")),
-            INFO.replace("branch=z9hG4bK-", &format!("branch=z9hG4bK-{n}-")),
-            RELIABLE_183
-                .replace("tag=b1", &format!("tag=b{n}"))
-                .replace("Call-ID: c1", "Call-ID: c2"),
-        ]
-    };
+    let of_call = wire.replace("Call-ID: c1", &format!("Call-ID: {call_id}"));
+    let copies: Vec<String> =
+        (0..8).map(|n| of_call.replace(slot, &format!("{slot}{n}"))).collect();
     let a = Absorption::transaction_view();
-    for n in [5, 2, 7, 0, 3, 6, 1, 4] {
-        for wire in of_key(n) {
-            a.note_sent(&parse(&wire), wire.as_bytes(), dst, 0);
-        }
+    for n in sent {
+        a.note_sent(&parse(&copies[n]), copies[n].as_bytes(), dst, 0);
     }
     let due = a.take_due(a.next_due().expect("all due at T1"));
-    let due: Vec<String> =
-        due.into_iter().map(|(wire, _)| String::from_utf8(wire).unwrap()).collect();
-    let in_order: Vec<String> =
-        (0..3).flat_map(|kind| (0..8).map(move |n| of_key(n)[kind].clone())).collect();
-    assert_eq!(due, in_order);
+    assert_eq!(due.len(), copies.len(), "each goes again: {due:?}");
+    due.iter()
+        .map(|(wire, _)| copies.iter().position(|c| c.as_bytes() == wire).expect("one of them"))
+        .collect()
+}
+
+/// The finals, the requests and the reliable provisionals due in one instant
+/// each go in an order their call alone draws: whatever order they were first
+/// sent in, and another one on another call.
+#[tokio::test(start_paused = true)]
+async fn datagrams_due_in_one_instant_go_in_an_order_their_call_draws() {
+    let kinds = [(BUSY, "tag=b1"), (INFO, "branch=z9hG4bK-"), (RELIABLE_183, "tag=b1")];
+    for (wire, slot) in kinds {
+        let order = order_due(wire, slot, "c1", [5, 2, 7, 0, 3, 6, 1, 4]);
+        assert_eq!(order, order_due(wire, slot, "c1", [0, 1, 2, 3, 4, 5, 6, 7]), "{wire}");
+        assert_ne!(order, order_due(wire, slot, "c2", [5, 2, 7, 0, 3, 6, 1, 4]), "{wire}");
+    }
 }

@@ -130,13 +130,13 @@ impl Targets {
 
 impl Default for FuzzConfig {
     /// Run seed 1, a Call-ID unique to each call, each dimension at its table
-    /// default ([`crate::dims::TABLE`]), a 6000-byte header budget, legal messages only, no trains unless asked
-    /// (30 at most), every target, `P-Asserted-Identity` as the name-addr
-    /// header, no free-text header, no all-chars values, hand-framed multipart
-    /// bodies, odd header blocks, every party free to send an odd INFO, strays
-    /// from the callees `bob` and `bob2`, a
-    /// network that loses nothing, and a system that remembers an ended call
-    /// for 300 s.
+    /// default ([`crate::dims::TABLE`]), a 6000-byte header budget, legal
+    /// messages only, no trains unless asked (30 at most), every target,
+    /// `P-Asserted-Identity` as the name-addr header, no free-text header, no
+    /// all-chars values, hand-framed multipart bodies, odd header blocks,
+    /// every party free to send an odd INFO, strays from the callees `bob` and
+    /// `bob2`, a network that loses nothing, and a system that remembers an
+    /// ended call for 300 s.
     fn default() -> Self {
         FuzzConfig {
             run_seed: 1,

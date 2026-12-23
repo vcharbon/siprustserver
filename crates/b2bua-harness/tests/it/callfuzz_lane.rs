@@ -26,7 +26,9 @@
 //!
 //! A call is its seed's alone ([`fuzz_one`]): on one build, under the same
 //! rates, a replay sends the same datagrams at the same instants, and so does
-//! the batch that drew the seed ([`replayed`]).
+//! the batch that drew the seed ([`replayed`]); only the finals of several
+//! INVITEs still unanswered when their call is released may leave in another
+//! order.
 //!
 //! The run writes `verdict.json`, `findings.jsonl`, `messages.jsonl` and
 //! `TRIAGE.md` ([`callfuzz::out`]) under `CALLFUZZ_OUT`, or a directory of
