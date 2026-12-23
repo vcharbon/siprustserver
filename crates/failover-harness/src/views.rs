@@ -494,8 +494,8 @@ impl ViewLedger {
         self.inner.lock().unwrap().proxy.clone()
     }
 
-    /// Every SIP address any incarnation ever bound (the RFC-audit exclusion set
-    /// must name them all — a worker bind is never judged as a UA).
+    /// Every SIP address any incarnation ever bound (the RFC audit's scoped-out
+    /// set must name them all — a worker bind is never judged as a UA).
     pub fn all_sip_addrs(&self) -> Vec<SocketAddr> {
         self.inner.lock().unwrap().incarnations.iter().map(|i| i.sip_addr).collect()
     }

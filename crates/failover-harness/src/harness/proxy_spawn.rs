@@ -78,11 +78,11 @@ impl FailoverHarness {
     /// takeover twin re-bound on the SAME VIPs must use a different seed so it
     /// cannot replay the dead proxy's branch sequence into live dialogs.
     ///
-    /// Both faces are registered as **relay lanes**: the Drop-time
-    /// endpoint-scoped RFC audit excludes them (same rationale as worker
-    /// binds — a dual-face relay splits one dialog's stream across its two
-    /// binds, so neither face alone is an endpoint-shaped stream; conformance
-    /// is judged at alice/bob, which see everything the proxy emits). The
+    /// Both faces are registered as **relay lanes**: the Drop-time RFC audit
+    /// judges them, as it does the worker binds, only by the rules decided at
+    /// one node (a dual-face relay splits one dialog's stream across its two
+    /// binds, so neither face alone is an endpoint-shaped stream; every other
+    /// rule is judged at alice/bob, which see everything the proxy emits). The
     /// lanes are role-tagged `{Proxy}` so the full-suite audit
     /// ([`assert_full_rfc_clean`](Self::assert_full_rfc_clean)) judges them
     /// under the proxy-subject rules only.

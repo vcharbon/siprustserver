@@ -19,15 +19,18 @@
 use std::collections::HashSet;
 use std::net::SocketAddr;
 
-use sip_message::header::Via;
+use sip_message::header::{Rport, Via};
 use sip_message::ip_literal::ip_host;
 use sip_message::{CustomParser, Method, SipMessage, SipParser};
 use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
 
 use crate::proxy_reads::{ProxyReads, WorkerAddrs};
 
-/// The audit rule a response sent past its Via meets.
+/// The audit rules a response sent past its Via meets: the second at a taker
+/// that sent a copy of the other owner's request, on its branch, and takes the
+/// response to that owner's copy, whose `rport` is that owner's port.
 const RULE_RESPONSE_DESTINATION: &str = "response-destination";
+const RULE_RPORT_ECHO: &str = "rport-echo";
 
 /// The cookie fields naming the call's primary and backup.
 const PRIMARY: &str = "w_pri";
@@ -57,11 +60,19 @@ pub(super) fn explained(
     capture: &CaptureIndex,
     facts: &OwnerFacts,
 ) -> bool {
-    rule == RULE_RESPONSE_DESTINATION
-        && offending
-            .and_then(|i| i.checked_sub(1))
-            .and_then(|i| sent_to_its_owner(i, capture, facts))
-            .unwrap_or(false)
+    let Some(i) = offending.and_then(|i| i.checked_sub(1)) else { return false };
+    let met = rule == RULE_RESPONSE_DESTINATION
+        || (rule == RULE_RPORT_ECHO && carries_a_filled_rport(i, capture));
+    met && sent_to_its_owner(i, capture, facts).unwrap_or(false)
+}
+
+/// Whether the top Via of the response at index `i` carries an `rport` its
+/// server filled: one dropped or left empty is no owner's port.
+fn carries_a_filled_rport(i: usize, capture: &CaptureIndex) -> bool {
+    capture
+        .entry(i)
+        .and_then(|sent| vias_of(sent).first().and_then(Via::rport))
+        .is_some_and(|rport| matches!(rport, Rport::Observed(_)))
 }
 
 /// Whether the response at index `i` of `capture` is one its sender, a front
@@ -78,7 +89,7 @@ fn sent_to_its_owner(i: usize, capture: &CaptureIndex, facts: &OwnerFacts) -> Op
     let holds =
         |owner: Option<&HashSet<SocketAddr>>, at| owner.is_some_and(|held| held.contains(at));
     let owned = |at| holds(primary, at) || holds(backup, at);
-    if !owned(&named) || !owned(&sent.to) {
+    if named == sent.to || !owned(&named) || !owned(&sent.to) {
         return Some(false);
     }
     let gone = |at: &SocketAddr| proxy.unheld_at(at, sent.seq);
@@ -192,6 +203,10 @@ mod tests {
     }
 
     fn explained_by(entries: Vec<RecordedSipEntry>, proxy: ProxyReads) -> bool {
+        rule_explained_by(RULE_RESPONSE_DESTINATION, entries, proxy)
+    }
+
+    fn rule_explained_by(rule: &str, entries: Vec<RecordedSipEntry>, proxy: ProxyReads) -> bool {
         let at = |addrs: &[&str]| addrs.iter().map(|a| addr(a)).collect();
         let workers = WorkerAddrs::from([
             ("b1".to_string(), at(&[B1, B1_MOVED])),
@@ -200,7 +215,7 @@ mod tests {
         ]);
         let facts = OwnerFacts { workers, proxies: vec![proxy] };
         let offending = Some(entries.len());
-        explained(RULE_RESPONSE_DESTINATION, offending, &CaptureIndex::new(entries), &facts)
+        explained(rule, offending, &CaptureIndex::new(entries), &facts)
     }
 
     #[test]
@@ -233,6 +248,21 @@ mod tests {
         assert!(!explained_by(sent(), read(&[(true, 2), (false, 3)])), "gone after it");
         assert!(!explained_by(sent(), read(&[(false, 0), (true, 1)])), "back before it");
         assert!(explained_by(sent(), read(&[(true, 1), (false, 3)])));
+    }
+
+    #[test]
+    fn the_other_owners_port_echoed_to_the_taker_is_explained_and_no_other_echo() {
+        let echoed = |rport: &str, taker: &str, gone: &str| {
+            let via = format!("{B1};received=127.0.0.1{rport}");
+            let mut proxy = ProxyReads::on([PROXY.to_string()]);
+            proxy.read(addr(gone), false, 0, 0);
+            rule_explained_by(RULE_RPORT_ECHO, relayed_200("BYE", COOKIE, &via, taker), proxy)
+        };
+        assert!(echoed(";rport=5091", B2, B1));
+        assert!(!echoed(";rport=5091", B2, B2), "the owner it names is held");
+        assert!(!echoed(";rport", B2, B1), "left empty");
+        assert!(!echoed("", B2, B1), "dropped");
+        assert!(!echoed(";rport=5092", B2, B2), "sent where its Via says");
     }
 
     #[test]

@@ -57,7 +57,13 @@ Automatic (you cannot opt out, only waive per-rule):
   `failover-harness` also explains `response-destination` on a response the
   proxy sends to an owner of its call past the Via (ADR-0055 §8) in two cases:
   the proxy did not hold the owner the Via names when it sent the response, or
-  the response is a dialling INVITE's, bound for the primary. It adds one narrower scope for the **window table** of
+  the response is a dialling INVITE's, bound for the primary. The same response
+  explains an `rport-echo` finding at its taker. At its Drop the
+  worker binds, a dual-face proxy's faces and a proxy pair's instances are
+  judged by `response-destination`, `rport-echo` and
+  `update-491-without-a-body` alone: each is decided at one node. No other rule
+  judges them there, the other `gating_the_sut` ones included, for a takeover
+  or a second face leaves each with part of a dialog. It adds one narrower scope for the **window table** of
   [ADR-0055](../adr/0055-services-are-ha-blind.md) §11, the only SUT-side
   deviations an incident may cause: a test strikes the incident it causes
   (`FailoverHarness::strike(incident)`), and the rows of that incident open

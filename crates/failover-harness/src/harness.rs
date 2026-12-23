@@ -457,14 +457,13 @@ pub struct FailoverHarness {
     /// [`spawn_replacement`](Self::spawn_replacement) re-points an ordinal at
     /// the new incarnation's listen address.
     repl_resolver: Arc<repl_wiring::ClusterAddresses>,
-    /// EVERY worker SIP addr ever bound, across all incarnations. The
-    /// endpoint-scoped RFC CSeq audit excludes worker binds (a transparent
-    /// failover splits one dialog's CSeq stream across workers, which the audit
-    /// would misread as a skip); after a reboot moves a worker to a new addr its
-    /// PRE-reboot bind must stay excluded too, so accumulate rather than replace.
+    /// EVERY worker SIP addr ever bound, across all incarnations: the binds the
+    /// Drop-time audit judges only by the rules decided at one node
+    /// (`rfc_audit`), one a reboot left included.
     all_worker_sip_addrs: Vec<SocketAddr>,
     /// The relay lanes (a dual-face proxy's faces, a proxy pair's instances),
-    /// out of the Drop-time endpoint audit: each carries part of a dialog.
+    /// judged at the Drop only by the rules decided at one node: each carries
+    /// part of a dialog.
     relay_lanes: Vec<String>,
     /// The SIP fabric under the recording, kept to share an address.
     sip_net: sip_net_testkit::SimulatedSignalingNetwork,

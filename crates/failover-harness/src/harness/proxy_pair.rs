@@ -80,7 +80,8 @@ impl FailoverHarness {
     /// its own registry holding `workers` alive, with its own dead notifier
     /// and its own lane (`proxy-a`, `proxy-b`). Both lanes are relay lanes,
     /// role-tagged `{Proxy}`: each carries only the flows assigned to it, so
-    /// conformance is judged at the parties.
+    /// only the rules decided at one node judge it, every other one the
+    /// parties.
     pub async fn spawn_proxy_pair(
         &mut self,
         addr: &str,
