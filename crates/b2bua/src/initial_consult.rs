@@ -50,7 +50,7 @@ pub enum Consulted {
 }
 
 /// Run the initial-INVITE decision + route/reject. `call` must already carry the
-/// a-leg (from [`crate::initial_invite::build_initial_call`]), and `a_invite` is
+/// a-leg (from [`crate::initial_invite::build_initial_call_on`]), and `a_invite` is
 /// its snapshot rebuilt; `invite_wire` is the datagram it arrived as, which only
 /// the router holds (the call carries a header snapshot, not bytes). `now_ms` is
 /// the turn's instant (the INVITE's on the initial turn): the decision and the
