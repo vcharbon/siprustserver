@@ -62,34 +62,36 @@ fn a_recorded_sender_out_of_the_view_is_not_judged_at_the_taker() {
     assert!(Scoped { live, scoped_out }.check_positioned(&[taken]).is_empty());
 }
 
-/// A B2BUA Record-Route is judged only on a lane that declared itself a
-/// proxy — the one that could be mistaken for one.
+/// A Record-Route is read off the request, not the lane: a declared UA that
+/// originated the request is charged, a lane that forwarded it is not.
 #[test]
-fn the_record_route_rule_is_narrowed_to_declared_proxies() {
-    let rr = format!(
-        "INVITE {B} SIP/2.0\r\n\
-             Via: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK-i\r\n\
+fn a_record_route_is_charged_to_the_lane_that_originated_the_request() {
+    let named = |roles: HashSet<UaRole>, vias: &str| -> Vec<RfcFinding> {
+        let invite = format!(
+            "INVITE {B} SIP/2.0\r\n\
+             {vias}\
              From: <{A}>;tag=at\r\n\
              To: <{B}>\r\n\
              Call-ID: cid-1@127.0.0.1\r\n\
              CSeq: 1 INVITE\r\n\
              Max-Forwards: 70\r\n\
-             Record-Route: <sip:127.0.0.1:5080;callRef=7;leg=a>\r\n\
+             Record-Route: <sip:127.0.0.1:5080;lr>\r\n\
              Contact: <{A}>\r\n\
              Content-Length: 0\r\n\r\n"
-    )
-    .into_bytes();
-    let named = |roles: HashSet<UaRole>| -> Vec<RfcFinding> {
-        let evs = vec![bind_roles(SUT, roles, 0), sent(SUT, rr.clone(), BOB, 1)];
+        );
+        let evs = vec![bind_roles(SUT, roles, 0), sent(SUT, invite.into_bytes(), BOB, 1)];
         evaluate_rfc_findings(&evs)
             .into_iter()
             .filter(|f| f.rule == live(RuleId::NoRecordRouteFromUa).name())
             .collect()
     };
-    let as_proxy = named(HashSet::from([UaRole::Proxy]));
-    assert_eq!(as_proxy.len(), 1, "{as_proxy:?}");
-    assert!(as_proxy[0].detail.contains("MUST NOT use Record-Route"), "{}", as_proxy[0].detail);
-    assert!(named(HashSet::from([UaRole::Uas])).is_empty(), "a plain UAS lane is not judged");
+    let own = "Via: SIP/2.0/UDP 127.0.0.1:5080;branch=z9hG4bK-i\r\n";
+    let above = format!("{own}Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-0\r\n");
+    let originated = named(HashSet::from([UaRole::Uac, UaRole::Uas]), own);
+    assert_eq!(originated.len(), 1, "{originated:?}");
+    assert_eq!(originated[0].lane, SUT);
+    let forwarded = named(HashSet::from([UaRole::Proxy]), &above);
+    assert!(forwarded.is_empty(), "{forwarded:?}");
 }
 
 /// An INVITE with no Contact (RFC 3261 §8.1.1.8) is charged to the lane that

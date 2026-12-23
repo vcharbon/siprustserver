@@ -13,7 +13,7 @@ pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::NoContactOnBye, no_contact_on_bye),
     Live::emitter(RuleId::ToTagPresence, to_tag_presence),
     Live::emitter(RuleId::FromTagPresence, from_tag_presence),
-    Live::emitter(RuleId::NoRecordRouteFromUa, no_record_route_from_ua).roles(&[UaRole::Proxy]),
+    Live::emitter(RuleId::NoRecordRouteFromUa, no_record_route_from_ua),
     Live::emitter(RuleId::No100relRequireOnNonInvite, no_100rel_require_on_non_invite),
     // The reliable-provisional rows are the answering side's to write.
     Live::emitter(RuleId::Reliable1xxHeaders, reliable_1xx_headers).roles(&[UaRole::Uas]),
@@ -136,8 +136,8 @@ fn no_record_route_from_ua(f: &rfc_rules::Finding, _cid: &str) -> String {
         return String::new();
     };
     format!(
-        "B2BUA inserted Record-Route in a request — a B2BUA is a UA and MUST NOT use \
-         Record-Route (RFC 3261 §16.6). Found: {value}"
+        "Record-Route on a request its sender originated (one Via, its own) — only a proxy \
+         inserts it (RFC 3261 §16.6, §20.30). Found: {value}"
     )
 }
 

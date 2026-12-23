@@ -15,7 +15,7 @@
 //!   - [`NoContactOnBye`] (§15.1) — a BYE states none: it ends the dialog.
 //!   - [`ToTagPresence`] (§8.2.6.2) — a response above 100 carries a To-tag.
 //!   - [`FromTagPresence`] (§8.1.1.3) — a request carries a From-tag.
-//!   - [`NoRecordRouteFromUa`] (§16.6) — a UA inserts no Record-Route.
+//!   - [`NoRecordRouteFromUa`] (§16.6) — a UA originates no Record-Route.
 //!   - [`CancelCseqMethod`] (§9.1) — a CANCEL's CSeq method token is `CANCEL`.
 //!   - [`No100relRequireOnNonInvite`] (RFC 3262 §4) — only an INVITE may
 //!     `Require: 100rel`.
@@ -37,10 +37,11 @@
 //! arises at all (did this message carry a body? is this a response above 100?)
 //! there is no occasion to state.
 
+use sip_message::ip_literal::ip_host;
 use sip_message::sniff;
 
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
-use crate::wire::{Kind, Msg, WireView};
+use crate::wire::{endpoint_addr, Kind, Msg, WireView};
 
 use super::charge::charge;
 use super::Obligation;
@@ -71,8 +72,8 @@ crate::registry::rules! {
     /// RFC 3261 §8.1.1.3: a UAC adds a From-tag to every request it sends, its half of the dialog
     /// identifier. Charges the sender.
     FromTagPresence = "from-tag-presence", one_message;
-    /// RFC 3261 §16.6: Record-Route is a PROXY mechanism, so a UA (a B2BUA included) inserts none.
-    /// Charges the endpoint that inserted it.
+    /// RFC 3261 §16.6, §20.30: Record-Route is inserted by proxies, so a request its sender
+    /// originated (one Via, its own) carries none. Charges the sender.
     NoRecordRouteFromUa = "no-record-route-from-ua", one_message;
     /// RFC 3262 §4: `Require: 100rel` rides an INVITE and nothing else — the reliable-provisional
     /// contract is the INVITE transaction's. Charges the sender that stamped it.
@@ -463,15 +464,21 @@ impl Obligation for FromTagPresence {
     }
 }
 
-/// **§16.6 — Record-Route is a proxy mechanism.** A UA does not stay in the
-/// route set: inserting Record-Route puts it into every later in-dialog request
-/// the peer builds, under a URI only that UA understands. A B2BUA is a UA, and
-/// the rows it inserts are recognisable by the leg markers it stamps into the
-/// URI.
+/// **§16.6, §20.30 — Record-Route is inserted by proxies.** A UA is on the
+/// path of its dialog by its Contact: a Record-Route it writes puts it into the
+/// route set of every later in-dialog request as well.
 ///
-/// The occasion is one fresh request the endpoint sent. Only a row carrying a
-/// B2BUA leg marker (`callRef=` / `leg=`) is judged. Charges the endpoint that
-/// inserted the row.
+/// The occasion is one fresh request the endpoint sent. Every forwarder pushes
+/// its own Via (§16.6 step 8), so a request with one Via was originated by its
+/// sender, and a Record-Route on it is a UA's: `Violated`. With more than one
+/// Via the sender forwarded it, and the row may be any proxy's: `Compliant`.
+///
+/// Undecidable where the row is there and one Via does not name its author: a
+/// CANCEL or an ACK, which a proxy originates too, with one Via (§9.1,
+/// §17.1.1.3); a Via naming another address than the sender's, which a
+/// forwarder that pushed none leaves; a Via stack no reader accepts.
+///
+/// Charges the endpoint that sent the request.
 pub struct NoRecordRouteFromUa;
 
 impl Obligation for NoRecordRouteFromUa {
@@ -486,23 +493,54 @@ impl Obligation for NoRecordRouteFromUa {
                 out.push(finding(Decision::Undecidable("no header block at this vantage")));
                 continue;
             };
-            let marked = sniff::header_values(head, "Record-Route")
-                .into_iter()
-                .find(|rr| rr.contains("callRef=") || rr.contains("leg="));
-            let Some(rr) = marked else {
+            let Some(rr) = sniff::header_values(head, "Record-Route").into_iter().next() else {
                 out.push(finding(Decision::Compliant));
                 continue;
             };
-            out.push(finding(Decision::Violated(Evidence::ForbiddenHeaderPresent {
-                forbidden_msg: mi,
-                forbidden_hop: msg.hop,
-                forbidden_ts_us: msg.at_us,
-                on: on_label(msg),
-                header: "Record-Route".to_string(),
-                value: rr,
-            })));
+            out.push(finding(match authorship(msg, head) {
+                Authorship::Forwarded => Decision::Compliant,
+                Authorship::Unknown(why) => Decision::Undecidable(why),
+                Authorship::Originated => Decision::Violated(Evidence::ForbiddenHeaderPresent {
+                    forbidden_msg: mi,
+                    forbidden_hop: msg.hop,
+                    forbidden_ts_us: msg.at_us,
+                    on: on_label(msg),
+                    header: "Record-Route".to_string(),
+                    value: rr,
+                }),
+            }));
         }
         out
+    }
+}
+
+/// Whether the UA that wrote a request is the endpoint that sent it.
+enum Authorship {
+    /// The sender's Via stands alone: no element forwarded the request.
+    Originated,
+    /// The sender pushed its Via above another's (§16.6 step 8).
+    Forwarded,
+    Unknown(&'static str),
+}
+
+/// Who wrote the request `msg`, header block `head`, read off its Via stack.
+fn authorship(msg: &Msg, head: &[u8]) -> Authorship {
+    let Some(origin) = sniff::bottom_via(head) else {
+        return Authorship::Unknown("no Via stack a reader accepts");
+    };
+    if origin.depth > 1 {
+        return Authorship::Forwarded;
+    }
+    if msg.is_request("CANCEL") || msg.is_request("ACK") {
+        return Authorship::Unknown("a proxy originates a CANCEL and an ACK with one Via too");
+    }
+    let sent_by = ip_host(origin.sent_by.as_borrowed().host());
+    let source = endpoint_addr(&msg.src).map(|at| at.ip());
+    match (sent_by, source) {
+        (Some(via), Some(src)) if via.to_canonical() != src.to_canonical() => {
+            Authorship::Unknown("the only Via names another address than the sender's")
+        }
+        _ => Authorship::Originated,
     }
 }
 

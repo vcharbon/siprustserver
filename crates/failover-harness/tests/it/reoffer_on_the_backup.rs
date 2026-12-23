@@ -22,7 +22,8 @@ const CALL_ID: &str = "reoffer-1@127.0.0.1";
 const FROM_TAG: &str = "reoffer-tag";
 
 /// An INVITE on an established call's identity, CSeq + 1 and a branch of its
-/// own, whose cookie names the call's primary, reaches the backup holding
+/// own, forwarded as the proxy would (a second Via under the sender's, the
+/// Record-Route cookie naming the call's primary), reaches the backup holding
 /// the replica: it is no copy of the call's INVITE, so the backup neither
 /// takes the call over nor answers it from the record. The sender's client
 /// transaction ends on its own timer; the call itself lives on to its BYE.
@@ -56,7 +57,10 @@ async fn an_invite_on_a_calls_identity_that_copies_no_transaction_is_not_answere
 
     let cookie = format!("<sip:127.0.0.1:5080;lr;w_pri={pri};w_bak={bak};e=0;v=3;kid=k1;sig=x>");
     let stray = alice.invite(&bob).with_sdp(OFFER).identity(CALL_ID, FROM_TAG);
-    let stray = stray.cseq(first.invite_cseq() + 1).with_header("Record-Route", &cookie);
+    let stray = stray
+        .cseq(first.invite_cseq() + 1)
+        .with_header("Via", "SIP/2.0/UDP 127.0.0.1:5061;branch=z9hG4bK-reoffer-origin")
+        .with_header("Record-Route", &cookie);
     let _stray = stray.through(backup.sip_addr()).send().await;
     fh.advance(Duration::from_secs(40)).await;
     assert_eq!(

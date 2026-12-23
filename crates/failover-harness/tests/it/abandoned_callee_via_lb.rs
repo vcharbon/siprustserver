@@ -390,7 +390,6 @@ async fn silent_callee_abandoned_via_lb__retarget__reaps_crossing_200_and_retarg
 async fn a_2xx_after_the_call_ended_via_lb__leaves_for_the_proxy_whatever_the_callee_recorded() {
     let mut fh = FailoverHarness::new("orphan-first-hop-via-lb", &["b1"]);
     let why = "bob plays a callee that records itself and answers past a CANCEL, this test's input";
-    fh.allow_rfc_violation("no-record-route-from-ua", why);
     fh.allow_rfc_violation("no-200-after-cancel", why);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
