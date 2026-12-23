@@ -42,6 +42,8 @@ use sip_proxy::registry::simulated::SimulatedWorkerRegistry;
 use sip_proxy::registry::{WorkerHealth, WorkerRegistry};
 use topology::SimulatedMembership;
 
+use crate::rfc_acceptance::WorkerAddrs;
+
 /// What one observer holds true about one subject. The variants are the four
 /// vocabularies in play — an orchestrator's intent, the proxy registry's
 /// annotation, a supervisor's peer link, a process's own state — each rendering
@@ -467,6 +469,15 @@ impl ViewLedger {
     /// must name them all — a worker bind is never judged as a UA).
     pub fn all_sip_addrs(&self) -> Vec<SocketAddr> {
         self.inner.lock().unwrap().incarnations.iter().map(|i| i.sip_addr).collect()
+    }
+
+    /// Every SIP address each worker ordinal bound, over all its incarnations.
+    pub fn sip_addrs_by_worker(&self) -> WorkerAddrs {
+        let mut addrs = WorkerAddrs::new();
+        for i in &self.inner.lock().unwrap().incarnations {
+            addrs.entry(i.ordinal.clone()).or_default().insert(i.sip_addr);
+        }
+        addrs
     }
 
     /// Whether any incarnation, live or dead, relayed a routed message to the

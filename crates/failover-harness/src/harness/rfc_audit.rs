@@ -16,11 +16,12 @@ impl FailoverHarness {
     /// Run the FULL RFC audit suite — the per-bind **peer** rules (Via echo /
     /// response↔transaction correlation, tags, CANCEL/RAck correlation, …) on
     /// top of the cross-message rules — over the recorded trace and panic on
-    /// any non-advisory finding, honouring
+    /// any finding that gates, an advisory one of a rule that gates the system
+    /// under test included when it is charged to one of its parties, honouring
     /// [`allow_rfc_violation`](Self::allow_rfc_violation) waivers. A finding
     /// informative inside the system under test, on a hop between two of its
     /// parties ([`sut_addrs`](Self::sut_addrs)), does not gate, nor does one
-    /// a promise of ADR-0055 §11 explains.
+    /// a promise of ADR-0055 explains.
     ///
     /// The Drop-time gate deliberately runs only the endpoint-scoped
     /// cross-message rules (a transparent failover splits one dialog's CSeq
@@ -32,8 +33,12 @@ impl FailoverHarness {
     /// transactions (e.g. `response-echoes-request-via` §8.1.3/§17.1.3 response matching).
     pub fn assert_full_rfc_clean(&self, cell: &str) {
         let events = self.harness.recording().channel().snapshot();
-        let findings =
-            self.rfc_acceptance.full_suite_gating(&events, self.is_sut(), self.serving_changes());
+        let findings = self.rfc_acceptance.full_suite_gating(
+            &events,
+            self.is_sut(),
+            self.serving_changes(),
+            &self.views.sip_addrs_by_worker(),
+        );
         assert!(
             findings.is_empty(),
             "[{cell}] full-suite RFC audit violation(s) on the recorded trace:\n{}",
@@ -82,7 +87,14 @@ impl FailoverHarness {
     /// [`RfcAcceptance::partition`](crate::rfc_acceptance::RfcAcceptance::partition).
     pub(super) fn partition_rfc_findings(&self) -> Partitioned {
         let (events, scoped_out) = self.audited_events();
-        self.rfc_acceptance.partition(&events, &scoped_out, self.is_sut(), self.serving_changes())
+        let workers = self.views.sip_addrs_by_worker();
+        self.rfc_acceptance.partition(
+            &events,
+            &scoped_out,
+            self.is_sut(),
+            self.serving_changes(),
+            &workers,
+        )
     }
 
     /// What this run did so far that may explain a caller's extra 100: a
@@ -123,7 +135,7 @@ impl FailoverHarness {
     /// Fold the run's RFC status into `doc`: a trace that violates a gating
     /// rule never shows PASS, so each gating finding is a gating anomaly and
     /// `passed` turns false. A window-accepted finding, a finding a promise
-    /// of ADR-0055 §11 explains, a finding informative inside the system
+    /// of ADR-0055 explains, a finding informative inside the system
     /// under test, and each rule waived for the whole run (with its
     /// justification) are listed as advisory: classified, never masked, and
     /// they do not fail the run.

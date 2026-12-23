@@ -43,8 +43,10 @@ Note the crate boundary people trip on: `callflow`/`Harness`/`Agent` live in
 Automatic (you cannot opt out, only waive per-rule):
 
 - **RFC hard gate** — `Harness::finish()` runs the audit over the recorded
-  trace and panics on any non-advisory, non-waived finding. A harness dropped
-  without `finish()` still gets the gate via the `CseqGate` Drop backstop;
+  trace and panics on any non-waived finding that gates: a non-advisory one,
+  or an advisory one of a rule marked `gating_the_sut` charged to the SUT,
+  unless the rule is informative on a hop between two SUT parties. A harness
+  dropped without `finish()` still gets the gate via the `CseqGate` Drop backstop;
   `FailoverHarness` gates in its own Drop. To take a **peer-side** deviation out
   of the gate, waive it (see the [cookbook](#cookbook)); a waiver without a
   party covers simulated parties only, so a finding charged to the SUT stays
@@ -52,7 +54,9 @@ Automatic (you cannot opt out, only waive per-rule):
   every such waived SUT finding. See the default test requirements in
   [CLAUDE.md](../../CLAUDE.md), which forbid waiving a finding the SUT caused
   unless it is an accepted deviation.
-  `failover-harness` adds one narrower scope for the **window table** of
+  `failover-harness` also explains `response-destination` on a response the
+  proxy sends to an owner of its call past the Via (ADR-0055 §8), and nowhere
+  else. It adds one narrower scope for the **window table** of
   [ADR-0055](../adr/0055-services-are-ha-blind.md) §11, the only SUT-side
   deviations an incident may cause: a test strikes the incident it causes
   (`FailoverHarness::strike(incident)`), and the rows of that incident open
