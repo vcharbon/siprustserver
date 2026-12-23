@@ -35,7 +35,8 @@ impl Owner {
     /// and an occupant attributed to none that takes a seed's final — so the
     /// self-release count (ADR-0014) holds the copy until the seed clears.
     /// Every seed's lifetime runs from the seed: an active seed's
-    /// backstop is an active INVITE's, measured from now, so a taken-over
+    /// backstop is an active INVITE's, measured from now unless the seed
+    /// states what is left of its first copy's, so a taken-over
     /// INVITE lives at most one bound longer than it would have on the node
     /// that sent or admitted it; an Accepted seed is held for Timer L from now.
     /// A seed names no home: every seed opens on the first home and sends
@@ -50,13 +51,24 @@ impl Owner {
         let mut seeded = 0usize;
         for seed in seeds {
             let went_in = match seed {
-                TxnSeed::ClientInvite { invite, dest, provisional, cancel, ack_ahead } => {
+                TxnSeed::ClientInvite {
+                    invite,
+                    dest,
+                    provisional,
+                    cancel,
+                    ack_ahead,
+                    bound_ms,
+                } => {
                     let call_id = invite.call_id().as_str().to_string();
                     let cancelled = cancel.as_ref().filter(|_| provisional);
                     let cancelled =
                         cancelled.and_then(|cancel| cancel.top_via().branch().map(str::to_string));
-                    let went_in =
-                        self.seed_client_invite(call_ref, invite, dest, provisional, cancel);
+                    let went_in = self.seed_client_invite(
+                        call_ref,
+                        (invite, dest, bound_ms),
+                        provisional,
+                        cancel,
+                    );
                     if let Some(branch) = cancelled.filter(|_| went_in) {
                         self.flush_cancel_on_provisional(homes, &branch).await;
                     }
@@ -318,16 +330,15 @@ impl Owner {
     /// retransmits (§17.1.1.2): the callee's server transaction answers that
     /// copy with its latest provisional (§17.2.1), so the copy learns a
     /// provisional the record lost, PRACKs a reliable one, and releases a
-    /// CANCEL held on it. The bound runs from the seed: the first copy's send
-    /// instant is not in the record. `cancel` is held on it
-    /// ([`seed_held_cancel`](Self::seed_held_cancel)), and leaves at the seed
+    /// CANCEL held on it. The bound runs from the seed, for `bound_ms`
+    /// where the seed states what is left of the first copy's Timer B.
+    /// `cancel` is held on it ([`seed_held_cancel`](Self::seed_held_cancel)), and leaves at the seed
     /// of one in `Proceeding`. `false` when the INVITE
     /// names no branch or a client transaction holds it.
     fn seed_client_invite(
         &mut self,
         call_ref: &str,
-        invite: SipRequest,
-        dest: SocketAddr,
+        (invite, dest, bound_ms): (SipRequest, SocketAddr, Option<u64>),
         provisional: bool,
         cancel: Option<Box<SipRequest>>,
     ) -> bool {
@@ -340,8 +351,9 @@ impl Owner {
         }
         let ViaMarks { call_ref: via_call_ref, leg_id, incarnation_mark } =
             extract_via_custom_params(&invite);
-        let bound =
-            self.arm(Timer::ClientTimeout(branch.clone()), ms(self.invite_initial_timeout_ms));
+        let full = self.invite_initial_timeout_ms;
+        let left = ms(bound_ms.map_or(full, |left| left.min(full)));
+        let bound = self.arm(Timer::ClientTimeout(branch.clone()), left);
         let resend = (!provisional)
             .then(|| bytes::Bytes::from(serialize(&SipMessage::Request(invite.clone()))));
         let head = NewTransaction {

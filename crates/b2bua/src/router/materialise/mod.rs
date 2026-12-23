@@ -467,14 +467,13 @@ pub(super) enum Offered {
     Turn(Box<Call>),
 }
 
-/// Whether `call` names an INVITE transaction a live copy must serve — one a
-/// materialisation would seed ([`seeds::seeds_for`]): an INVITE awaiting its
-/// final, whose bound and finals the copy owns, a 2xx awaiting its ACK, whose
+/// Whether `call` names an INVITE transaction a live copy must serve at
+/// `now_ms` — one a materialisation would seed ([`seeds::seeds_for`]): an
+/// INVITE awaiting its final, whose bound and finals the copy owns, a 2xx awaiting its ACK, whose
 /// retransmission ladder the copy resumes (RFC 3261 §13.3.1.4), or the
 /// caller's non-2xx, repeated until her ACK (§17.2.1).
-pub(super) fn has_invite_to_serve(call: &Call) -> bool {
-    // No instant moves an INVITE seed: the latest one is read.
-    seeds::seeds_for(call, i64::MAX).iter().any(|s| {
+pub(super) fn has_invite_to_serve(call: &Call, now_ms: i64) -> bool {
+    seeds::seeds_for(call, now_ms).iter().any(|s| {
         matches!(
             s,
             sip_txn::TxnSeed::ClientInvite { .. }
@@ -483,6 +482,13 @@ pub(super) fn has_invite_to_serve(call: &Call) -> bool {
                 | sip_txn::TxnSeed::ServerRejected { .. }
         )
     })
+}
+
+/// Whether the call's other owner may hold a copy taken over for an INVITE
+/// transaction `call` names ([`has_invite_to_serve`]): one that ended since
+/// was in flight when that copy was made.
+pub(super) fn may_be_taken_over_for_an_invite(call: &Call) -> bool {
+    has_invite_to_serve(call, i64::MIN)
 }
 
 /// Whether `call` names a transaction a live copy must serve — one a

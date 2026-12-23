@@ -201,7 +201,7 @@ async fn take_whole(
     if !parked {
         resync_timers(ctx, call_ref, &live.call, &mut taken, now_ms).await;
         seeds = answered_invite_seeds(&taken);
-        seeds.extend(dialled_invite_seeds(&taken, &live.call, &ctx.relay_owner));
+        seeds.extend(dialled_invite_seeds(&taken, &live.call, &ctx.relay_owner, now_ms));
     }
     let released = takes_a_copys_dial(&live.call, &taken, &ctx.relay_owner);
     ctx.state.update_enveloped(Enveloped::new(taken.clone(), topology));

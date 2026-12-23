@@ -10,7 +10,7 @@ use call::{Call, CallModelState, TimerType};
 use tokio::sync::watch;
 
 use super::super::materialise::{
-    arm, has_invite_to_serve, materialise, Materialised, Origin, Reason,
+    arm, materialise, may_be_taken_over_for_an_invite, Materialised, Origin, Reason,
 };
 use super::super::restore_hygiene::{reanchor, Smoothing};
 use super::super::undecided::{is_undecided, settle_undecided};
@@ -363,7 +363,7 @@ pub(in crate::router) fn announce_reclaim(ctx: &Arc<RouterCtx>, call: Call) -> b
         .peek_enveloped(&call.call_ref)
         .and_then(|held| held.topology)
         .is_some_and(|topology| topology.bak_gen > 0);
-    let written = backup_wrote || has_invite_to_serve(&call);
+    let written = backup_wrote || may_be_taken_over_for_an_invite(&call);
     if written {
         ctx.state.update(call.clone());
         ctx.state.flush(&call);
@@ -383,7 +383,7 @@ pub(in crate::router) async fn announce_caught_up(ctx: &Arc<RouterCtx>, call_ref
     let live = ctx.state.peek_enveloped(call_ref).and_then(|held| held.topology);
     let live_bak_gen = live.map_or(0, |topology| topology.bak_gen);
     let Some(call) = ctx.state.peek(call_ref) else { return false };
-    if live_bak_gen > 0 || !has_invite_to_serve(&call) {
+    if live_bak_gen > 0 || !may_be_taken_over_for_an_invite(&call) {
         return false;
     }
     let stored = ctx.state.peek_reclaimable_raw(call_ref).await;

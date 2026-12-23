@@ -59,7 +59,8 @@ server transaction answers that retransmission with its latest provisional
 (§17.2.1), which the survivor takes — a reliable one PRACKed — and which
 releases a CANCEL held on it (carried by the seed or sent later by the
 survivor). One resend only; the INVITE bound still ends a callee that answers
-nothing.
+nothing, and what is left of its Timer B an INVITE whose hop was reported dead
+(ADR-0044): past it, no seed is made.
 
 ### X2 — The caller is answered at once
 

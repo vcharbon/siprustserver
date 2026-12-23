@@ -45,7 +45,9 @@ silence".
 4. **The abandoned INVITE stays a transaction.** The TU's CANCEL on it is held
    (ADR-0058 X1); a late provisional sends it, a late final is ACKed, and no
    later timeout of the transaction is reported. A provisional after the
-   report leaves Timer B armed: the long INVITE bound is not swapped in.
+   report leaves Timer B armed: the long INVITE bound is not swapped in. A
+   node that takes the call over reads the same end from the record
+   (`OutboundInvite::timer_b_at_ms`).
 5. **Only the initial INVITE reads it.** An in-dialog INVITE and every
    non-INVITE keep Timer B / Timer F, and a provisional before the deadline
    swaps in the long `invite_txn_timeout_sec` bound as before.

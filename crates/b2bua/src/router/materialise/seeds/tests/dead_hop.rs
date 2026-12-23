@@ -1,0 +1,67 @@
+//! A dialling INVITE whose hop answered nothing is in flight until the Timer B
+//! its first copy started (RFC 3261 §17.1.1.2), and over from then on.
+
+use super::*;
+use crate::router::materialise::{
+    dialled_invite_seeds, has_invite_to_serve, may_be_taken_over_for_an_invite,
+};
+
+const SENT_AT_MS: i64 = 100_000;
+const TIMER_B_AT_MS: i64 = SENT_AT_MS + 32_000;
+
+/// A rerouted call on the answered leg `b-2`, `b-1`'s INVITE sent at
+/// [`SENT_AT_MS`], cancelled, its hop `dead` or not known to be.
+fn rerouted(dead: bool) -> Call {
+    let mut leg = b_leg(LegState::Trying, Some(b_handle(B_BRANCH, 1)));
+    leg.outbound_invite_mut().expect("a dialled leg").sent_at_ms = SENT_AT_MS;
+    let mut call = call_with(LegState::Confirmed, leg);
+    if dead {
+        call::helpers::record_dead_hop(&mut call, "b-1", 1);
+    }
+    call::helpers::record_cancel_sent(&mut call, "b-1", None);
+    call
+}
+
+/// The bound of each client INVITE seed.
+fn bounds(seeds: &[TxnSeed]) -> Vec<Option<u64>> {
+    let bound = |s: &TxnSeed| match s {
+        TxnSeed::ClientInvite { bound_ms, .. } => Some(*bound_ms),
+        _ => None,
+    };
+    seeds.iter().filter_map(bound).collect()
+}
+
+#[test]
+fn a_dead_hops_invite_seeds_what_is_left_of_its_timer_b_and_nothing_past_it() {
+    let call = rerouted(true);
+    assert_eq!(bounds(&seeds_for(&call, SENT_AT_MS + 12_000)), [Some(20_000)]);
+    assert!(has_invite_to_serve(&call, TIMER_B_AT_MS - 1));
+
+    assert_eq!(bounds(&seeds_for(&call, TIMER_B_AT_MS)), []);
+    assert!(!has_invite_to_serve(&call, TIMER_B_AT_MS), "nothing is in flight");
+}
+
+/// A 100 is not on record, so a hop not reported dead may have sent one: its
+/// INVITE stays in flight on the INVITE bound.
+#[test]
+fn an_invite_whose_hop_is_not_known_dead_outlives_timer_b() {
+    let call = rerouted(false);
+    assert_eq!(bounds(&seeds_for(&call, TIMER_B_AT_MS + 1)), [None]);
+}
+
+/// The other owner may have taken the call over before that Timer B.
+#[test]
+fn an_ended_invite_may_still_have_brought_a_takeover_copy() {
+    assert!(may_be_taken_over_for_an_invite(&rerouted(true)));
+}
+
+#[test]
+fn a_met_copys_dial_seeds_nothing_past_its_timer_b() {
+    let taken = rerouted(true);
+    let mut live = taken.clone();
+    live.b_legs.clear();
+    let this = call::RelayOwner { ordinal: "this".into(), ..Default::default() };
+    let met = |now_ms| bounds(&dialled_invite_seeds(&taken, &live, &this, now_ms));
+    assert_eq!(met(SENT_AT_MS + 12_000), [Some(20_000)]);
+    assert_eq!(met(TIMER_B_AT_MS), []);
+}

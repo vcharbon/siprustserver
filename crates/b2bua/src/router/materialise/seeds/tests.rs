@@ -12,6 +12,7 @@ use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::router::materialise::rejected_dialled_seeds;
 
+mod dead_hop;
 mod held_cancel;
 mod stored_image;
 mod unsent;
@@ -584,7 +585,7 @@ fn a_retained_reinvite_2xx_seeds_an_accepted_server_invite() {
     });
     assert_eq!(leg_id, Some("b-1"), "the originator's leg holds the dialog");
     assert!(names_server_branch(&call, RELAYED_BRANCH), "a copy of its INVITE is re-offered");
-    assert!(super::super::has_invite_to_serve(&call), "its 2xx awaits the ACK");
+    assert!(super::super::has_invite_to_serve(&call, 0), "its 2xx awaits the ACK");
 }
 
 /// This stack's own INFO on the b-leg's confirmed dialog, sent with the

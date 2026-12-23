@@ -11,9 +11,9 @@ use super::seeds::seeds_for;
 /// another node's rounds this node can serve while that node lives: a copy of
 /// the INVITE reaches whichever node the proxy reads alive, and the 2xx that
 /// answers it is in the record; the rest of a round runs where its Via sends
-/// the target's responses, the node that relayed it.
+/// the target's responses, the node that relayed it. No instant moves such a
+/// seed: the latest one is read.
 pub(in crate::router) fn answered_invite_seeds(call: &Call) -> Vec<sip_txn::TxnSeed> {
-    // No instant moves an INVITE seed: the latest one is read.
     seeds_for(call, i64::MAX)
         .into_iter()
         .filter(|s| matches!(s, sip_txn::TxnSeed::ServerAccepted { .. }))
@@ -23,14 +23,15 @@ pub(in crate::router) fn answered_invite_seeds(call: &Call) -> Vec<sip_txn::TxnS
 /// The seeds the call's primary hands the layer when it takes its backup's
 /// copy at a meeting, for the legs that copy dialled and `live`, the
 /// primary's own copy until the meeting, does not: each leg's dialling INVITE
-/// another node sent that has no final, as a client INVITE. A leg's cookie
-/// names the call's primary, so the INVITE's responses reach it (ADR-0055
+/// another node sent that is in flight at `now_ms`, as a client INVITE. A leg's
+/// cookie names the call's primary, so the INVITE's responses reach it (ADR-0055
 /// §8), and it takes the INVITE's client transaction over from the record
 /// (ADR-0047 D7).
 pub(in crate::router) fn dialled_invite_seeds(
     call: &Call,
     live: &Call,
     this: &call::RelayOwner,
+    now_ms: i64,
 ) -> Vec<sip_txn::TxnSeed> {
     let branches: Vec<&str> = call
         .b_legs
@@ -41,8 +42,7 @@ pub(in crate::router) fn dialled_invite_seeds(
         .map(|sent| sent.branch.as_str())
         .filter(|branch| !dials_on(live, branch))
         .collect();
-    // No instant moves an INVITE seed: the latest one is read.
-    seeds_for(call, i64::MAX)
+    seeds_for(call, now_ms)
         .into_iter()
         .filter(|s| match s {
             sip_txn::TxnSeed::ClientInvite { invite, .. } => {

@@ -5,7 +5,8 @@
 //!
 //! In flight, on the record's own terms:
 //! - a **client INVITE** this stack sent: a leg's dialling INVITE while it has
-//!   no final, its CANCEL sent or not. Once the leg holds a final, the copy of
+//!   no final, its CANCEL sent or not, and, at a dead hop, until its Timer B
+//!   (RFC 3261 §17.1.1.2). Once the leg holds a final, the copy of
 //!   that INVITE an early dialog of another fork holds is never sent again: a
 //!   later 2xx of that fork reaches the core as a straggler (RFC 3261
 //!   §13.2.2.4), and a non-2xx ends the early dialogs (§13.2.2.3). And any
@@ -47,7 +48,9 @@
 use std::collections::HashSet;
 
 use b2bua_sdk::event::CallEvent;
-use call::{Call, Dialog, Leg, RequestRecord, RetainedEmission, SentRequest, Unacked2xx};
+use call::{
+    Call, Dialog, Leg, OutboundInvite, RequestRecord, RetainedEmission, SentRequest, Unacked2xx,
+};
 use sip_message::generators::{generate_cancel, InviteClientTransactionHandle};
 use sip_message::header::{same_branch, SentBy, Via};
 use sip_message::{SipMessage, SipRequest, SipResponse, SipStr};
@@ -59,7 +62,9 @@ use crate::rules::relay::rebuild_a_leg_invite;
 
 /// Every in-flight transaction `call` names at `now_ms`, one seed per branch
 /// and role. A sent non-INVITE request whose deadline passed is not in
-/// flight: its record settles as a timeout ([`overdue_sent`]).
+/// flight: its record settles as a timeout ([`overdue_sent`]). Nor is a
+/// dialling INVITE a dead hop left unanswered past its Timer B; at `i64::MIN`
+/// every one of them reads in flight.
 pub(super) fn seeds_for(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
     seeds_reading(call, now_ms, &ImageReads::default())
 }
@@ -128,7 +133,7 @@ fn record_seeds(
     reads: &ImageReads,
 ) -> Vec<TxnSeed> {
     let Some(dialog) = dialog else {
-        return dialog_creating_seed(call, leg, record, reads).into_iter().collect();
+        return dialog_creating_seed(call, leg, record, now_ms, reads).into_iter().collect();
     };
     if dialog.answered_invite.as_ref() == Some(record) {
         let answered = record.invite.as_ref().and_then(|x| x.answered_2xx.as_ref());
@@ -167,11 +172,13 @@ fn record_seeds(
 /// sends it once, which the callee answers with its latest provisional,
 /// releasing the CANCEL, or with its final, which ends the transaction with the
 /// CANCEL unsent (§17.2.1). A record that does not rebuild the caller's INVITE
-/// is never served (ADR-0052 §11): it seeds none.
+/// is never served (ADR-0052 §11): it seeds none. An INVITE whose hop is dead
+/// ends at the Timer B its first copy started, and past it seeds none.
 fn dialog_creating_seed(
     call: &Call,
     leg: &Leg,
     record: &RequestRecord,
+    now_ms: i64,
     reads: &ImageReads,
 ) -> Option<TxnSeed> {
     let Some(dialled) = leg.outbound_invite() else {
@@ -203,12 +210,20 @@ fn dialog_creating_seed(
     if dialled.final_received.is_some() {
         return None;
     }
+    let left = match dialled.timer_b_at_ms() {
+        Some(ends_at) => Some(left_until(ends_at, OutboundInvite::TIMER_B_MS, now_ms)?),
+        None => None,
+    };
     let cancel = dialled.cancel_sent.then(|| match &dialled.cancel_image {
         Some(image) => HeldCancel::Sent(image),
         None => HeldCancel::Rebuilt,
     });
     let provisional = drew_provisional(leg) && cancel.is_none();
-    client_seed(record.sent.as_ref()?, provisional, cancel, reads)
+    let mut seed = client_seed(record.sent.as_ref()?, provisional, cancel, reads)?;
+    if let TxnSeed::ClientInvite { bound_ms, .. } = &mut seed {
+        *bound_ms = left;
+    }
+    Some(seed)
 }
 
 /// Whether the record of `leg` holds a provisional of the INVITE that dialled
@@ -335,7 +350,16 @@ fn client_non_invite_seed(
 /// `None` once its deadline passed.
 fn remaining_ms(record: &RequestRecord, now_ms: i64) -> Option<u64> {
     let full = RequestRecord::TIMER_F_MS;
-    let left = record.deadline_ms.map_or(full, |at| at.saturating_sub(now_ms)).min(full);
+    match record.deadline_ms {
+        Some(at) => left_until(at, full, now_ms),
+        None => u64::try_from(full).ok(),
+    }
+}
+
+/// What is left at `now_ms` of a timer of `full` ms that ends `at_ms`; `None`
+/// once it ended.
+fn left_until(at_ms: i64, full: i64, now_ms: i64) -> Option<u64> {
+    let left = at_ms.saturating_sub(now_ms).min(full);
     u64::try_from(left).ok().filter(|left| *left > 0)
 }
 
@@ -415,7 +439,7 @@ pub(in crate::router) fn names_unanswered_caller_invite(call: &Call, branch: &st
     let seed = a_leg
         .invite
         .as_ref()
-        .and_then(|r| dialog_creating_seed(call, a_leg, r, &ImageReads::default()));
+        .and_then(|r| dialog_creating_seed(call, a_leg, r, i64::MIN, &ImageReads::default()));
     matches!(seed, Some(TxnSeed::ServerInvite { request, .. })
         if request.top_via().branch().is_some_and(|b| same_branch(b, branch)))
 }
@@ -480,7 +504,14 @@ fn client_seed(
         },
         Some(HeldCancel::Rebuilt) => Some(Box::new(rebuilt_cancel(&invite)?)),
     };
-    Some(TxnSeed::ClientInvite { invite, dest, provisional, cancel, ack_ahead: None })
+    Some(TxnSeed::ClientInvite {
+        invite,
+        dest,
+        provisional,
+        cancel,
+        ack_ahead: None,
+        bound_ms: None,
+    })
 }
 
 /// The CANCEL of `invite` echoing what §9.1 has it echo and stating nothing

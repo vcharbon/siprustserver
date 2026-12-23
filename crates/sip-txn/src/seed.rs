@@ -15,7 +15,9 @@ use sip_message::{SipRequest, SipResponse};
 pub enum TxnSeed {
     /// A client INVITE this side sent toward `dest`, still awaiting its final:
     /// keyed by the INVITE's top-Via branch and attributed from its Via `cr` /
-    /// `lg` params. The INVITE bound is armed; no retransmit ladder runs.
+    /// `lg` params. No retransmit ladder runs. `bound_ms` is what is left
+    /// of the Timer B the first copy started, for an INVITE nothing answered
+    /// (RFC 3261 §17.1.1.2); with none the INVITE bound is armed from the seed.
     /// `provisional` says the record holds a provisional for it: the seed opens
     /// `Proceeding`, else `Trying`, where a CANCEL waits for one (RFC 3261
     /// §9.1), and the INVITE is re-sent once at the seed so the callee resends
@@ -33,6 +35,7 @@ pub enum TxnSeed {
         provisional: bool,
         cancel: Option<Box<SipRequest>>,
         ack_ahead: Option<(Vec<u8>, SocketAddr)>,
+        bound_ms: Option<u64>,
     },
     /// A client INVITE this side sent toward `dest` that took a non-2xx
     /// final, its ACK not known to have left: `invite` as it left, keyed by
