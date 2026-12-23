@@ -572,6 +572,10 @@ component by component.
 
 - One contains the other: take it whole and merge the exempt fields; the merged
   copy's vector is the component-wise maximum and its stamp is the container's.
+  A primary that takes its takeover copy whole retires its client transaction
+  of every in-dialog request the copy holds settled: that request's final went
+  to the copy, and the transaction would end the call at its timeout
+  (`request_settled_by_the_copy.rs`).
 - Each contains the other: take the primary's.
 - Neither: the node that meets the other copy ends the call cleanly (§4), from
   the copy ranked higher by `lifecycle_behind` (the primary's on a tie), over

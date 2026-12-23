@@ -8,7 +8,7 @@
 
 use crate::model::{Call, Dialog, Leg, RelayOwner, RequestRecord};
 
-use super::invite_records::{invite_image, invite_relay};
+use super::invite_records::{invite_awaits_final, invite_image, invite_relay};
 use super::leg::{every_leg, find_leg};
 
 /// Does `held` — a record, or none — hold every request record the worker
@@ -61,6 +61,34 @@ fn holds_invite_relay(
         Some((invite_image(leg, record)?.branch.as_str(), record.outbound_cseq))
     });
     held.is_some_and(|(b, cseq)| b == branch || cseq > relay.outbound_cseq)
+}
+
+/// The requests `live` sent on a dialog and awaits a final for that `other`,
+/// the other owner's copy of the call, holds settled on that dialog: a
+/// non-INVITE it holds no record of, a re-INVITE it holds answered, closed or
+/// replaced. A leg's dialling INVITE is none of them, nor is a request on a
+/// dialog `other` lacks.
+pub fn settled_in<'a>(other: &Call, live: &'a Call) -> Vec<&'a RequestRecord> {
+    let mut settled = Vec::new();
+    for leg in every_leg(live) {
+        let Some(their_leg) = find_leg(other, &leg.leg_id) else { continue };
+        for d in leg.dialogs.iter() {
+            let Some(theirs) = their_leg.dialogs.by_tags(&d.our_tag, &d.peer_tag) else {
+                continue;
+            };
+            let open = |r: &RequestRecord| theirs.requests.iter().any(|t| same_record(t, r));
+            settled.extend(d.requests.iter().filter(|r| r.method != "INVITE" && !open(r)));
+            settled.extend(awaited_reinvite(d).filter(|r| {
+                awaited_reinvite(theirs).is_none_or(|t| t.outbound_cseq != r.outbound_cseq)
+            }));
+        }
+    }
+    settled
+}
+
+/// The re-INVITE `d` last sent, while it awaits its final.
+fn awaited_reinvite(d: &Dialog) -> Option<&RequestRecord> {
+    d.sent_invite.as_ref().filter(|r| r.sent.is_some() && invite_awaits_final(d))
 }
 
 fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {

@@ -4,8 +4,11 @@
 //! awaits a final for is held by the other only as that relay.
 
 use crate::common;
-use call::helpers::{holds_records_of, raise_sequences};
-use call::model::{Call, Dialog, DialogState, RelayOwner, RequestOrigin, RequestRecord};
+use call::helpers::{close_untaken_invite, holds_records_of, raise_sequences, settled_in};
+use call::model::{
+    Call, Dialog, DialogState, HostPort, RelayOwner, RequestOrigin, RequestRecord, SentRequest,
+};
+use call::testkit::own_invite;
 
 /// The worker that relayed the copy's requests.
 fn by() -> RelayOwner {
@@ -153,4 +156,48 @@ fn the_higher_of_each_sequence_is_taken_and_nothing_else() {
     assert_eq!(caller(&raised).peer_cseq, caller(&incoming).peer_cseq);
     assert_eq!(callee(&raised).our_cseq, callee(&held).our_cseq, "never lowered");
     assert_eq!(raised.message_count, held.message_count, "no other fact comes in");
+}
+
+/// The CSeqs of the requests of `live` that `other` holds settled.
+fn settled(other: &Call, live: &Call) -> Vec<i64> {
+    settled_in(other, live).iter().map(|r| r.outbound_cseq).collect()
+}
+
+/// `call` with the re-INVITE `cseq` sent toward the callee, no final taken.
+fn reinviting(mut call: Call, cseq: i64) -> Call {
+    let sent = SentRequest {
+        branch: format!("z9hG4bK-reinvite-{cseq}"),
+        image: Vec::new(),
+        destination: HostPort { host: "127.0.0.3".into(), port: 5070 },
+    };
+    callee_mut(&mut call).sent_invite = Some(own_invite(cseq, Some(sent)));
+    call
+}
+
+/// A request is settled in the other owner's copy once that copy holds no
+/// record of it, whoever sent it and on whichever leg.
+#[test]
+fn a_request_the_other_copy_holds_no_record_of_is_settled_there() {
+    let answered = common::representative_call();
+    let live = relaying(relaying(answered.clone(), "INFO"), "UPDATE");
+    let update = live.a_leg.dialogs.confirmed().expect("the caller's dialog").our_cseq;
+    let info = update - 1;
+    assert_eq!(settled(&answered, &live), [info, update]);
+    assert_eq!(settled(&live, &live), [0i64; 0], "open there too");
+    let mut info_answered = live.clone();
+    caller_mut(&mut info_answered).requests.retain(|r| r.outbound_cseq != info);
+    assert_eq!(settled(&info_answered, &live), [info], "the UPDATE is open there");
+}
+
+/// A re-INVITE is settled in the other owner's copy once that copy no longer
+/// awaits its final: closed, or followed by a later one.
+#[test]
+fn a_reinvite_the_other_copy_no_longer_awaits_is_settled_there() {
+    let live = reinviting(common::representative_call(), 7);
+    assert_eq!(settled(&live, &live), [0i64; 0], "awaited there too");
+    let mut refused = live.clone();
+    close_untaken_invite(callee_mut(&mut refused));
+    assert_eq!(settled(&refused, &live), [7]);
+    assert_eq!(settled(&reinviting(live.clone(), 8), &live), [7], "a later one followed");
+    assert_eq!(settled(&live, &refused), [0i64; 0], "nothing is awaited here");
 }

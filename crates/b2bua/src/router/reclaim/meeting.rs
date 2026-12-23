@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use call::helpers::{lifecycle_behind, with_own_running};
+use call::helpers::{lifecycle_behind, settled_in, with_own_running};
 use call::{Call, CallModelState};
 
 use super::super::materialise::{answered_invite_seeds, dialled_invite_seeds};
@@ -169,7 +169,8 @@ fn keep(ctx: &Arc<RouterCtx>, live: &Enveloped, kept: Enveloped) {
 /// that the live copy lacks is seeded as a client INVITE
 /// ([`dialled_invite_seeds`]): its responses reach this node; a parked call
 /// does both when it is armed. A dial whose final the taken copy carries
-/// retires this node's client transaction of it ([`retire_met_dials`]). A
+/// retires this node's client transaction of it ([`retire_met_dials`]), and so
+/// does an in-dialog request it holds settled ([`retire_settled_requests`]). A
 /// taken copy that carries such a dial, or the
 /// final of one the live copy awaits, draws one write ([`announce_reclaim`]):
 /// the other owner took it as a takeover copy, and stands down on the write;
@@ -204,6 +205,7 @@ async fn take_whole(
     let released = takes_a_copys_dial(&live.call, &taken, &ctx.relay_owner);
     ctx.state.update_enveloped(Enveloped::new(taken.clone(), topology));
     retire_met_dials(ctx, &live.call, &taken).await;
+    retire_settled_requests(ctx, &live.call, &taken).await;
     if !seeds.is_empty() {
         let _ = ctx.txn.seed(call_ref, seeds).await;
     }
@@ -231,6 +233,16 @@ async fn retire_met_dials(ctx: &Arc<RouterCtx>, live: &Call, taken: &Call) {
         if let Some(sent) = leg.dialled_sent().filter(|_| met) {
             let _ = ctx.txn.relinquish_client(&sent.branch).await;
         }
+    }
+}
+
+/// Retire this node's client transaction of each in-dialog request `live`
+/// awaits a final for and `taken`, the other owner's copy, holds settled
+/// ([`settled_in`]): that final reached the other owner, and left open the
+/// transaction would time out and end the call.
+async fn retire_settled_requests(ctx: &Arc<RouterCtx>, live: &Call, taken: &Call) {
+    for sent in settled_in(taken, live).into_iter().filter_map(|r| r.sent.as_ref()) {
+        let _ = ctx.txn.relinquish_client(&sent.branch).await;
     }
 }
 
