@@ -9,16 +9,18 @@
 //!     decline and CORE relays.
 //!   - Regime 2 — rejection (`c-realigning`, `a-realigning`): a foreign A
 //!     re-INVITE glares → 491 (`transfer-a-glare-reinvite`). A second REFER in
-//!     any active phase → 491 (`transfer-reject-second-refer`).
+//!     any active phase → 491 (`transfer-reject-second-refer`). B's PRACK is not
+//!     gated: `relay-prack` decides it (RFC 3262 §3).
 //!
 //! Rows covered elsewhere and skipped here:
 //!   - A re-INVITE during a-realigning → 491   (refer_full_transfer.rs case 3)
-//!   - B non-BYE, non-ACK during c-realigning → 481 (refer_c_realign.rs case 5)
+//!   - B's other requests during c-realigning and a-realigning → 500 with
+//!     Retry-After                             (refer_c_realign.rs case 5)
 //!   - Second REFER during refer-authorizing → 491 (refer-reject family)
 
 use std::time::Duration;
 
-use b2bua_harness::{settle_until, B2buaSut};
+use b2bua_harness::{settle_until, stated_by_response, B2buaSut};
 
 use crate::common::transfer::transferee_answers;
 use scenario_harness::agent::ServerTxn;
@@ -37,6 +39,9 @@ const AREINVITE_ANSWER: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN
 /// C's offer in its 2xx to the offerless c-realign re-INVITE.
 const CHARLIE_REALIGN_OFFER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const DTMF: &str = "Signal=5\r\nDuration=160\r\n";
+
+/// A's own sequence, apart from any the stack mints first.
+const ALICE_RSEQ: u32 = 4711;
 
 const CHARLIE_PORT: u16 = 5667;
 
@@ -639,6 +644,83 @@ async fn refer_gating_second_refer_c_realigning() {
     alice_bye.expect(200).await;
 
     let _ = &mut charlie_dialog;
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    let _ = h.finish().await;
+}
+
+// ── 9. B's late PRACK during c-realigning → 200 ───────────────────────────
+
+/// A rings reliably on B's re-INVITE and answers it, and B PRACKs that
+/// provisional only after his REFER, while the stack re-INVITEs C. The PRACK
+/// names a provisional the stack sent him, so it draws 200 (RFC 3262 §3), and
+/// the transfer completes.
+#[tokio::test(start_paused = true)]
+async fn refer_gating_b_prack_c_realigning() {
+    let h = Harness::with_transit_delay("refer-gating-b-prack-c-realigning", 1);
+    let alice = h.agent("alice", "127.0.0.1:6009").await;
+    let bob = h.agent("bob", "127.0.0.1:6019").await;
+    let charlie = h.agent("charlie", &format!("127.0.0.1:{CHARLIE_PORT}")).await.transfer_target();
+    let b2bua = B2buaSut::route_all_with_refer("127.0.0.1", 6019)
+        .start(&h, "b2bua", "127.0.0.1:6029")
+        .await;
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
+    let mut bob_uas = bob.receive("INVITE").await;
+    bob_uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut alice_dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let mut bob_dialog = bob_uas.dialog();
+
+    let mut b_reinvite = bob_dialog
+        .send_request(InDialogMethod::Invite)
+        .with_sdp(AREINVITE_ANSWER)
+        .with_header("Supported", "100rel")
+        .send_cancellable()
+        .await;
+    let mut alice_reinvite = alice.receive("INVITE").await;
+    alice_reinvite.respond(180, "Ringing").reliable(ALICE_RSEQ).await;
+    let ringing = b_reinvite.expect(180).await;
+    let rseq = stated_by_response(&ringing, "RSeq").expect("A's 180 reaches B reliably");
+    alice_reinvite.respond(200, "OK").with_sdp(AREINVITE).await;
+    alice.receive("PRACK").await.respond(200, "OK").await;
+    b_reinvite.expect(200).await;
+    bob_dialog.ack(None).await;
+    alice.receive("ACK").await;
+
+    let mut refer = bob_dialog
+        .send_request(InDialogMethod::Refer)
+        .with_header("Refer-To", &refer_to_charlie())
+        .with_header("X-Api-Call", &x_api_allow_c())
+        .send()
+        .await;
+    refer.expect(202).await;
+    bob.receive("NOTIFY").await.respond(200, "OK").await;
+    let mut charlie_uas = charlie.receive("INVITE").await;
+    charlie_uas.respond(200, "OK").with_sdp(CHARLIE_FIRST_ANSWER).await;
+    charlie.receive("ACK").await;
+    bob.receive("NOTIFY").await.respond(200, "OK").await;
+    let mut c_realign = charlie.receive("INVITE").await;
+    assert_reinvite(c_realign.request(), "", "b-2");
+
+    let mut prack = bob_dialog
+        .send_request(InDialogMethod::Prack)
+        .with_rack(&format!("{rseq} {} INVITE", ringing.cseq().seq()))
+        .send()
+        .await;
+    prack.expect(200).await;
+
+    c_realign.respond(200, "OK").with_sdp(CHARLIE_REALIGN_OFFER).await;
+    let mut a_realign = alice.receive("INVITE").await;
+    assert_reinvite(a_realign.request(), CHARLIE_REALIGN_OFFER, "a");
+    transferee_answers(&mut a_realign, &alice, &charlie, AREINVITE).await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+
+    let mut alice_bye = alice_dialog.bye().await;
+    charlie.receive("BYE").await.respond(200, "OK").await;
+    alice_bye.expect(200).await;
+
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
     let _ = h.finish().await;
