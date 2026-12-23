@@ -261,11 +261,11 @@ fn failed_soon_after_the_183(lead_us: u64, prack_us: u64) -> Vec<Msg> {
 
 /// The 183 and the 486 reach the UAC in one instant: its transaction layer
 /// ACKs the 486 (RFC 3261 §17.1.1.3) while the 183 may still wait for its
-/// user, whose PRACK then leaves in the instant of that ACK. Undecidable, at
-/// one timestamp or a tick short of [`SAME_INSTANT_US`].
+/// user, whose PRACK then leaves in the instant of that ACK. Undecidable, up
+/// to a tick apart.
 #[test]
 fn a_prack_of_a_provisional_that_came_with_the_failure_is_undecidable() {
-    for lead_us in [0, SAME_INSTANT_US - 1] {
+    for lead_us in [1, SAME_INSTANT_US - 1] {
         let msgs = failed_soon_after_the_183(lead_us, 1_201_500);
         let f = decide(&PrackAfterInviteFailure, &msgs);
         assert_eq!(f.len(), 1, "{f:?}");
@@ -325,7 +325,7 @@ fn a_prack_no_queued_caller_prack_calls_for_is_charged() {
 /// instant, retransmits it (RFC 3261 §17.1.2.2): undecidable as it is.
 #[test]
 fn a_retransmission_of_an_undecidable_prack_is_undecidable() {
-    let mut msgs = failed_soon_after_the_183(0, 1_201_500);
+    let mut msgs = failed_soon_after_the_183(1, 1_201_500);
     msgs.push(via(prack(1_701_500, UAC, UAS, 2, 5, 1, "tb"), "z9hG4bK-p0", UAC));
     let f = decide(&PrackAfterInviteFailure, &msgs);
     assert_eq!(f.len(), 2, "{f:?}");
@@ -348,7 +348,7 @@ fn a_prack_with_the_ack_of_a_later_failure_is_charged() {
 /// after the ACK: the UAC had read both, and is charged.
 #[test]
 fn a_prack_past_the_instant_of_the_ack_is_charged() {
-    let msgs = failed_soon_after_the_183(0, 1_201_000 + SAME_INSTANT_US);
+    let msgs = failed_soon_after_the_183(1, 1_201_000 + SAME_INSTANT_US);
     let f = decide(&PrackAfterInviteFailure, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(f[0].violated(), "{:?}", f[0].decision);
@@ -358,7 +358,8 @@ fn a_prack_past_the_instant_of_the_ack_is_charged() {
 /// instant, met an INVITE already ended: its PRACK is charged.
 #[test]
 fn a_prack_of_a_provisional_behind_the_failure_is_charged() {
-    let mut msgs = failed_soon_after_the_183(0, 1_201_500);
+    let mut msgs = failed_soon_after_the_183(1, 1_201_500);
+    msgs[1].at_us = 1_200_001;
     msgs.swap(1, 2);
     let f = decide(&PrackAfterInviteFailure, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");

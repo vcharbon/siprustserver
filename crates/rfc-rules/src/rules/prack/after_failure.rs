@@ -22,11 +22,13 @@ use super::reading::Reading;
 /// is. A UAC whose ACK this view did not carry is never charged.
 ///
 /// **That ACK is the transaction layer's** (§17.1.1.3): it leaves before the
-/// transaction user has read the final. A provisional that reached the UAC
-/// less than [`SAME_INSTANT_US`] ahead of the final may still have been queued
-/// to that user, and its PRACK, first sent within [`SAME_INSTANT_US`] of the
-/// ACK, is undecidable. A provisional the UAC had longer, or one that came behind the
-/// final, leaves the PRACK charged however close to the ACK.
+/// transaction user has read the final. What calls for the PRACK may then
+/// still have been queued to that user: the provisional, or, at a B2BUA that
+/// passed it on, its caller's PRACK of it. Where that reached the UAC less
+/// than [`SAME_INSTANT_US`] ahead of the final, the UAC sending no CANCEL in
+/// between, a PRACK first sent within [`SAME_INSTANT_US`] of the ACK is
+/// undecidable. Where it came earlier, or behind the final, the PRACK is
+/// charged however close to the ACK.
 ///
 /// A 2xx, and a re-INVITE's final, end no dialog: neither is an occasion.
 /// A PRACK the sender took and passed on is undecidable: a hop is not a UAC.
@@ -71,9 +73,11 @@ impl Obligation for PrackAfterInviteFailure {
                 )));
             } else if opened < ack_us {
                 out.push(head(Decision::Compliant));
-            } else if opened - ack_us < SAME_INSTANT_US && seen.provisional_came_with_the_final(p) {
+            } else if opened - ack_us < SAME_INSTANT_US
+                && seen.called_for_at_the_final(p, wire.msgs)
+            {
                 out.push(head(Decision::Undecidable(
-                    "the provisional reached the UAC within one tick of the failure (its PRACK may have waited behind the ACK)",
+                    "the provisional, or the caller's PRACK of it, reached the UAC within one tick of the failure (it may have waited behind the ACK)",
                 )));
             } else {
                 out.push(head(Decision::Violated(Evidence::PrackAfterFailure(
