@@ -162,15 +162,13 @@ async fn a_refusal_past_the_ext_bytes_cap_answers_the_caller_a_bare_503() {
     a_refusal_past(f, Cap::ExtBytes, Refusal::default()).await;
 }
 
-/// bob rings before he refuses, so his leg is early when the refusal's turn
-/// crosses the ext value's cap: the teardown still owes him no CANCEL, his
+/// bob rings before he refuses, so his leg is early and its no-answer timer
+/// armed when the refusal's turn crosses the ext value's cap: the teardown still owes him no CANCEL, his
 /// INVITE transaction being complete.
 #[tokio::test(start_paused = true)]
 async fn a_refusal_after_ringing_past_a_cap_cancels_nothing() {
-    let f = FailoverScene::start("cap-refusal-after-ringing", |c| {
-        c.caps.ext_bytes = EXT_BYTES_UNDER_A_FAILURE_IMAGE
-    })
-    .await;
+    let tune = |c: &mut B2buaConfig| c.caps.ext_bytes = EXT_BYTES_UNDER_A_FAILURE_IMAGE;
+    let f = FailoverScene::ringing_out("cap-refusal-after-ringing", tune, Vec::new()).await;
     a_refusal_past(f, Cap::ExtBytes, Refusal { rings: true, ..Refusal::default() }).await;
 }
 

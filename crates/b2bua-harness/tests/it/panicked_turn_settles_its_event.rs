@@ -9,6 +9,7 @@
 //! writes one CDR naming the panic and releases every limiter hold.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use b2bua::rules::{
     Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult, ServiceDef,
@@ -18,7 +19,7 @@ use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use b2bua_sdk::model::Body;
 use call::Direction;
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
-use scenario_harness::ClientInvite;
+use scenario_harness::{ClientInvite, ServerTxn};
 use sip_message::generators::InDialogMethod;
 use sip_message::SipResponse;
 use tokio::time::Instant;
@@ -27,6 +28,9 @@ use crate::common::failover_scene::{
     assert_bare_503, retained_rejection_status, FailoverScene, ANSWERED_WITHIN,
     FIRST_RESPONSE_DEADLINE, HOP, NO_ANSWER, PAST_THE_TEARDOWN,
 };
+
+/// Timer F of a non-INVITE client transaction, 64·T1 (RFC 3261 §17.1.2.2).
+const TIMER_F: Duration = Duration::from_secs(32);
 
 fn no_init(_: &RuleCall) -> Option<ServiceSeed> {
     None
@@ -119,7 +123,7 @@ async fn a_panic_on_a_refusal_answers_the_caller_a_bare_503() {
 /// the turn panics.
 #[tokio::test(start_paused = true)]
 async fn a_panic_on_a_refusal_after_ringing_cancels_nothing() {
-    let f = FailoverScene::ringing_out("panic-refusal-ringing", panicking(on_a_486)).await;
+    let f = FailoverScene::ringing_out("panic-refusal-ringing", |_| {}, panicking(on_a_486)).await;
     let (mut call, mut uas) = f.dial().await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
@@ -142,13 +146,9 @@ async fn a_panic_on_a_dead_hop_answers_the_caller_a_bare_503() {
 }
 
 /// bob rings past his no-answer time and is CANCELled; his 200 crosses the
-/// CANCEL, so he is ACKed and BYEd (RFC 3261 §9.1, §15), and carol is dialled.
-/// The turn of bob's 200 to that BYE panics: his dialog is over, the teardown
-/// waits for carol alone, and alice is answered the bare 503 as soon as
-/// carol's CANCELled INVITE ends.
-#[tokio::test(start_paused = true)]
-async fn a_panic_on_a_bye_s_answer_leaves_nothing_to_wait_for_on_that_leg() {
-    let f = FailoverScene::ringing_out("panic-bye-answer", panicking(on_a_bye_answer)).await;
+/// CANCEL, so he is ACKed and BYEd (RFC 3261 §9.1, §15), and carol is dialled
+/// and rings: alice's call, bob's BYE and carol's INVITE.
+async fn bob_byed_and_carol_ringing(f: &FailoverScene) -> (ClientInvite, ServerTxn, ServerTxn) {
     let (mut call, mut uas) = f.dial().await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
@@ -157,12 +157,21 @@ async fn a_panic_on_a_bye_s_answer_leaves_nothing_to_wait_for_on_that_leg() {
     let mut bob_cancel = f.s.bob.receive("CANCEL").await;
     bob_cancel.respond(200, "OK").await;
     f.s.bob.receive("ACK").await;
-    let mut bob_bye = f.s.bob.receive("BYE").await;
+    let bob_bye = f.s.bob.receive("BYE").await;
     let mut at_carol = f.carol.receive("INVITE").await;
     at_carol.respond(180, "Ringing").await;
     call.expect(180).await;
+    (call, bob_bye, at_carol)
+}
 
-    bob_bye.respond(200, "OK").await;
+/// The turn of what ended bob's BYE panicked: his dialog is over, the
+/// teardown waits for carol alone, and alice is answered the bare 503 as soon
+/// as carol's CANCELled INVITE ends.
+async fn assert_waits_for_carol_alone(
+    f: FailoverScene,
+    mut call: ClientInvite,
+    mut at_carol: ServerTxn,
+) {
     let mut carol_cancel = f.carol.receive("CANCEL").await;
     carol_cancel.respond(200, "OK").await;
     let ended = Instant::now();
@@ -174,6 +183,27 @@ async fn a_panic_on_a_bye_s_answer_leaves_nothing_to_wait_for_on_that_leg() {
     assert!(waited <= ANSWERED_WITHIN, "alice's 503 follows carol's 487 at once: {waited:?}");
     assert_ended_by_the_panic(&f.s).await;
     let _ = f.s.finish().await;
+}
+
+/// The turn of bob's 200 to his BYE panics.
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_a_bye_s_answer_leaves_nothing_to_wait_for_on_that_leg() {
+    let f =
+        FailoverScene::ringing_out("panic-bye-answer", |_| {}, panicking(on_a_bye_answer)).await;
+    let (call, mut bob_bye, at_carol) = bob_byed_and_carol_ringing(&f).await;
+    bob_bye.respond(200, "OK").await;
+    assert_waits_for_carol_alone(f, call, at_carol).await;
+}
+
+/// bob, whose silence is the test's target, never answers his BYE, and the
+/// turn of its timeout at Timer F (RFC 3261 §17.1.2.2) panics.
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_a_bye_s_timeout_leaves_nothing_to_wait_for_on_that_leg() {
+    let f = FailoverScene::ringing_out("panic-bye-timeout", |_| {}, panicking(on_a_timeout)).await;
+    let (call, _unanswered, at_carol) = bob_byed_and_carol_ringing(&f).await;
+    f.s.h.advance(TIMER_F).await;
+    let _repeats = f.s.bob.drain().await;
+    assert_waits_for_carol_alone(f, call, at_carol).await;
 }
 
 /// alice CANCELs her ringing INVITE and the turn of her CANCEL panics. The

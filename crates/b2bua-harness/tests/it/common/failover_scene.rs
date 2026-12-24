@@ -96,10 +96,14 @@ impl FailoverScene {
         Self::build(name, tune, services, None).await
     }
 
-    /// The scene of a B2BUA running `services`, bob ringing for
+    /// The scene of a B2BUA under `tune` running `services`, bob ringing for
     /// [`NO_ANSWER`] at most.
-    pub async fn ringing_out(name: &str, services: Vec<ServiceDef>) -> Self {
-        Self::build(name, |_| {}, services, Some(NO_ANSWER)).await
+    pub async fn ringing_out(
+        name: &str,
+        tune: impl FnOnce(&mut B2buaConfig) + 'static,
+        services: Vec<ServiceDef>,
+    ) -> Self {
+        Self::build(name, tune, services, Some(NO_ANSWER)).await
     }
 
     async fn build(
