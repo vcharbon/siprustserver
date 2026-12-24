@@ -393,6 +393,29 @@ async fn a_meeting_arms_again_a_timer_its_dropped_turn_consumed() {
     }
 }
 
+/// **A parked call's meeting arms nothing.** Its arming restores the ledger,
+/// once the readmission gate opens (ADR-0055 §8): until then its past-due
+/// timer runs nothing, whichever copy the meeting keeps.
+#[tokio::test(start_paused = true)]
+async fn a_parked_calls_meeting_arms_nothing() {
+    let active = CallModelState::Active;
+    let kept = (answered(6, 1, active), stamped(answered(4, 2, active), 4, 1));
+    let taken = (stamped(answered(5, 1, active), 4, 1), answered(4, 2, active));
+    for (met, (live, copy)) in [("the record kept", kept), ("the copy taken", taken)] {
+        let n = node("w0").await;
+        let ctx = n.core.router_ctx();
+        let now = ctx.clock.now_ms();
+        let (live, copy) = (past_its_duration(live, now), past_its_duration(copy, now));
+        let call_ref = live.call.call_ref.clone();
+        assert!(ctx.state.materialize_if_absent(live, MaterialiseOrigin::Reclaim));
+        ctx.state.park(&call_ref);
+        meet_refused_flush(ctx, FlushDirection::Reverse, &call_ref, &body(&copy), 0).await;
+        sip_clock::testkit::settle().await;
+        assert!(ctx.state.is_parked(&call_ref), "{met}: still parked");
+        assert!(!ending(&n, &call_ref), "{met}: nothing ran on it");
+    }
+}
+
 /// **A timer armed again beside its own fire runs once.** The fire waits for
 /// the call while the copies meet: the ledger gives its entry to the first of
 /// the two fires, and one round runs.

@@ -97,13 +97,16 @@ fn until_due(s: &Scene, at: &str, timer: &TimerType) -> Duration {
 }
 
 /// The call of `recipe` whose primary dies ahead of `timer`, due `first` into
-/// the call, and is back `ahead` before it, the copies met.
+/// the call, and is back `ahead` before it, the copies met. The turns of that
+/// timer and of the limiter refresh, due beside it, landed nothing: the premise
+/// of these cells.
 async fn taken_back_as_it_falls_due(
     (name, recipe): (&str, ClusterRecipe),
     (timer, first): (TimerType, Duration),
     ahead: Duration,
     byes: &mut Byes,
 ) -> (Scene, Dialog) {
+    let (_capture, log) = observe_testkit::test_buffer();
     let fine = Duration::from_millis(1);
     let (mut s, mut dialog) = Scene::answered(name, &recipe).await;
     let (primary, backup) = (s.placement.primary.clone(), s.placement.backup.clone());
@@ -131,6 +134,8 @@ async fn taken_back_as_it_falls_due(
     s.cluster.proxy.set_health(&primary, WorkerHealth::Alive);
     play(&s, COPIES_MET_WITHIN, fine, byes).await;
     assert!(!s.cluster.node(&backup).serves(s.call_ref()), "the backup's copy stood down");
+    let dropped = log.matching("a turn lands nothing").len();
+    assert_eq!(dropped, 2, "the refresh's turn and the {timer:?}'s");
     (s, dialog)
 }
 
