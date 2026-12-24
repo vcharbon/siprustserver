@@ -4,37 +4,71 @@
 //! the safepoint first ([`super::tripped_event`]), as a turn past a per-call
 //! cap has it written (ADR-0057 §4), with the release of the limiter key the
 //! turn may have counted, and what the layer holds for the turn
-//! is released, no outbox entry being left to do it. The panic then goes on
-//! to the call's worker, which counts and reports it.
+//! is released, no outbox entry being left to do it. A new call the turn never
+//! wrote has no record to end, so its caller is refused here. A record the
+//! turn wrote ended is left to the verdict ([`super::cut_short`]). The panic
+//! then goes on to the call's worker, which counts and reports it.
 
 use std::any::Any;
 use std::panic::{resume_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use b2bua_sdk::event::CallEvent;
+use call::CallModelState;
 use futures_util::FutureExt;
+use sip_message::SipMessage;
 
+use super::admit;
 use super::commit::{commit_safepoint, fenced, release_untaken};
+use super::responses::build_unborn_503;
 use super::RouterCtx;
 use crate::effects::HandlerResult;
 
-/// Settle `event`, whose turn on `call_ref` unwound with `panic`, dropping
+/// The turn that panicked.
+#[derive(Clone, Copy)]
+pub(super) struct Failed<'a> {
+    pub(super) call_ref: Option<&'a str>,
+    pub(super) event: &'a CallEvent,
+    /// The turn held the admission of a new call: its event is that call's
+    /// initial INVITE, and no other node answers it.
+    pub(super) new_call: bool,
+}
+
+/// Settle the event of `failed`, whose turn unwound with `panic`, dropping
 /// the per-call lock it held, then let the panic go on: a panic of the
 /// settling itself leaves the record as it stands and replaces nothing.
 pub(super) async fn settle_and_resume(
     ctx: &Arc<RouterCtx>,
-    call_ref: Option<&str>,
-    event: &CallEvent,
+    failed: Failed<'_>,
     panic: Box<dyn Any + Send>,
 ) {
+    let Failed { call_ref, event, new_call } = failed;
     if let Some(call_ref) = call_ref {
-        let settling = AssertUnwindSafe(settle(ctx, call_ref, event)).catch_unwind();
-        if settling.await.is_err() {
+        let settling = async {
+            settle(ctx, call_ref, event).await;
+            if new_call && !ctx.state.contains(call_ref) {
+                refuse_the_unwritten(ctx, event).await;
+            }
+        };
+        if AssertUnwindSafe(settling).catch_unwind().await.is_err() {
             tracing::error!(call_ref, "settling the event of a panicked turn panicked too");
         }
     }
     release_untaken(ctx, event).await;
     resume_unwind(panic)
+}
+
+/// Answer the initial INVITE `event` carries, its call never written, the
+/// bare 503 (ADR-0022). A transaction that sent its final, the turn's or the
+/// 487 of a CANCEL, sends no second one. The turn may have counted the call's
+/// admission outcome, so none is counted here.
+async fn refuse_the_unwritten(ctx: &RouterCtx, event: &CallEvent) {
+    let CallEvent::Sip { message, src, home, .. } = event else { return };
+    let SipMessage::Request(req) = message.as_ref() else { return };
+    let minted = ctx.stateless_tagger.for_request(req);
+    let advertised = &ctx.config.minted_final_advertisement;
+    let Ok(resp) = build_unborn_503(req, minted, advertised) else { return };
+    admit::send(&ctx.txn, resp, req, (*src, *home)).await;
 }
 
 /// Write on `call_ref`'s resident record, when it changes it, what the
@@ -46,6 +80,9 @@ async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
         return;
     }
     let Some(safepoint) = ctx.state.peek(call_ref) else { return };
+    if safepoint.state == CallModelState::Terminated {
+        return;
+    }
     let now_ms = ctx.clock.now_ms();
     let mut settled = HandlerResult::new(safepoint.clone());
     settled.call.limiter.owe_release();

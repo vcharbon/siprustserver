@@ -15,6 +15,7 @@ use tokio::time::Instant;
 
 use super::admit::UnbornCall;
 use super::owed::TxnKey;
+use super::panicked::{settle_and_resume, Failed};
 use super::process::process;
 use super::resolve::Resolution;
 use super::RouterCtx;
@@ -90,6 +91,7 @@ impl Runnable for Turn {
                 _ => {}
             }
             let matched = self.matched_client_txn;
+            let new_call = self.unborn.is_some();
             let admitted = self.unborn.map(|unborn| (unborn, self.budget));
             let (ctx, event, mut res) = (&self.ctx, &self.event, self.res);
             let turn = process(ctx, event, matched, &mut res, admitted);
@@ -97,8 +99,8 @@ impl Runnable for Turn {
                 Ok(true) => {}
                 Ok(false) => super::commit::release_untaken(ctx, event).await,
                 Err(panic) => {
-                    let call_ref = res.call_ref.as_deref();
-                    Box::pin(super::panicked::settle_and_resume(ctx, call_ref, event, panic)).await;
+                    let failed = Failed { call_ref: res.call_ref.as_deref(), event, new_call };
+                    Box::pin(settle_and_resume(ctx, failed, panic)).await;
                 }
             }
         })

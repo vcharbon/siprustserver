@@ -130,6 +130,13 @@ stale verdicts queued behind it force the call terminal; a flood's abort
 tears down from the record as it stood, `TerminatingTimeout` bounding what is
 never answered again.
 
+Two failed turns leave the verdict nothing the rules can end. One cut short behind
+the write that ends the call leaves a record that reads ended: the next verdict,
+whichever it is, sends the caller the final the record holds if hers never left,
+releases the limiter key and the relay session, and deletes the call. One that
+panics ahead of the call's first write leaves no record: the turn's body answers
+the INVITE it was admitted for the bare 503. No call was born, so there is no CDR.
+
 A turn past a per-call cap is reported through the same hook (ADR-0057 §4): it
 strikes a call not struck yet, its `fatal-error` verdict naming the cap; a later
 turn's trip while that verdict is queued strikes nothing, and a verdict turn's

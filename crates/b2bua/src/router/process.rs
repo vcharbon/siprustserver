@@ -354,6 +354,9 @@ async fn reaper_verdict_gate(
                 }
                 return Gate::Consumed;
             }
+            if super::cut_short::release_if_ended(ctx, call_ref).await {
+                return Gate::Consumed;
+            }
             if outcome == crate::reaper::OUTCOME_DISCHARGE {
                 // Strike-2: the rules path itself failed. Force the last
                 // persisted snapshot terminal and run it through the ORDINARY

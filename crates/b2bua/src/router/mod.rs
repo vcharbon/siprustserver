@@ -47,6 +47,7 @@ mod cancel_crossing_tests;
 mod cancel_in_consult;
 mod cannot_leave;
 mod commit;
+mod cut_short;
 mod dead_verdict;
 mod deferred_parks;
 mod departure;
