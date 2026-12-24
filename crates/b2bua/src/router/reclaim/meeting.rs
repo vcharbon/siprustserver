@@ -69,7 +69,7 @@ pub(in crate::router) async fn meet_live(
     incoming: Enveloped,
     now_ms: i64,
 ) {
-    settle_copies(ctx, direction, call_ref, live, incoming, now_ms).await;
+    Box::pin(settle_copies(ctx, direction, call_ref, live, incoming, now_ms)).await;
     if matches!(direction, FlushDirection::Reverse) {
         arm_ledger(ctx, call_ref).await;
     }

@@ -98,8 +98,8 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    answer and run ahead of the meeting lands nothing either. A request whose
    turn lands nothing leaves its server transaction unanswered and
    relinquished: its next copy is served on the met call. A timer whose turn
-   lands nothing stays on the ledger, and the meeting arms it again: never the
-   dropped turn, which would fire it in a loop until then. An unanswered catch-up starts no other on a reconnect until one answers.
+   lands nothing stays on the ledger, and the meeting arms it again.
+   An unanswered catch-up starts no other on a reconnect until one answers.
    Once caught up, the node writes once, on the call's own queue behind the
    flushes the catch-up brought, each such call with an INVITE to serve its
    backup wrote nothing of: a copy taken over on the verdict stands down on
