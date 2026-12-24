@@ -161,10 +161,10 @@ async fn no_more_than_so_many_lists_are_kept_and_those_in_date_first() {
     let revoked = world.a_box();
     let revoking = ca.listing(&[revoked.serial()], (NOW - 9 * DAY, LATER), ONE);
     let late = (0..300).map(|n| ca.listing(&[], (NOW - 2 * DAY, NOW - DAY), point(n)));
-    let lists = [late.collect(), vec![revoking.clone()]].concat();
-    let kept = Kept::of(&world, Gives::These(lists)).await;
-    assert_eq!(kept.lists.held(), 256);
-    assert_eq!(verdict(&kept.tls, &revoked).await, Err(Insecure::Revoked));
+    for kept in both_ways(&world, &late.collect(), vec![revoking]).await {
+        assert_eq!(kept.lists.held(), 256);
+        assert_eq!(verdict(&kept.tls, &revoked).await, Err(Insecure::Revoked));
+    }
 }
 
 /// However many lists one authority signs, those of its neighbours and of the one
@@ -291,4 +291,21 @@ async fn a_list_in_date_clears_a_peer_whatever_was_in_date_when_it_came() {
     kept.give(Gives::Fails);
     sleep(hours(30)).await;
     assert!(verdict(&kept.tls, &world.a_box()).await.is_ok());
+}
+
+/// Nobody asked for the revocations of that authority.
+#[tokio::test(start_paused = true)]
+async fn an_authority_no_lists_are_kept_for_is_told_of_by_none() {
+    let (world, others) = (World::new(), TestAuthority::new("others"));
+    let of = [&world.customers];
+    let lists = vec![("customers", &of[..], lasting(&world.customers, 30))];
+    let settings = TlsSettings {
+        authorities: vec![trusted("customers", &world.customers), trusted("others", &others)],
+        policy: peers(&[("*.boxes.example", "customers"), ("*.others.example", "others")]),
+        revocation: Some(kept(lists).await),
+        ..world.settings()
+    };
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    let shows = others.issue(&Holder::of(&["a.others.example"]));
+    assert!(verdict(&tls, &shows).await.is_ok());
 }
