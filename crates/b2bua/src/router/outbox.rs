@@ -446,3 +446,7 @@ impl CallOutbox {
 #[cfg(test)]
 #[path = "outbox_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "outbox_depth_tests.rs"]
+mod depth_tests;

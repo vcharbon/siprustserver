@@ -95,3 +95,6 @@ async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
         commit_safepoint(ctx, call_ref, settled, now_ms, label).await;
     }
 }
+
+#[cfg(test)]
+mod settling_tests;

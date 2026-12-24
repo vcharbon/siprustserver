@@ -172,6 +172,12 @@ pub trait TurnProbe: Send + Sync {
     fn rider_step(&self, _node: &str, _call_ref: &str) -> Option<Hold> {
         None
     }
+
+    /// Called on `node` as a turn's outbox entry of `call_ref` is about to
+    /// put one of the turn's messages on the wire; `Some` holds it there.
+    fn send_step(&self, _node: &str, _call_ref: &str) -> Option<Hold> {
+        None
+    }
 }
 
 /// The handle a worker carries: no probe by default.
@@ -244,6 +250,17 @@ impl TurnProbes {
             return;
         };
         if let Some(hold) = probe.rider_step(node, call_ref) {
+            hold.await;
+        }
+    }
+
+    /// Report that `node` is about to send a message of a turn of `call_ref`
+    /// and wait out the hold, if any.
+    pub(crate) async fn send_step(&self, node: &str, call_ref: &str) {
+        let Some(probe) = &self.0 else {
+            return;
+        };
+        if let Some(hold) = probe.send_step(node, call_ref) {
             hold.await;
         }
     }

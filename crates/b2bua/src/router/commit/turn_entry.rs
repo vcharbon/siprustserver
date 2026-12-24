@@ -98,6 +98,7 @@ impl TurnEntry {
         }
         self.relinquish_answered().await;
         for eff in &self.outbound {
+            ctx.turn_probe.send_step(&ctx.config.self_ordinal, call_ref).await;
             emit(ctx, call_ref, &self.call, eff, self.now_ms).await;
         }
         for key in &self.limiter_releases {
