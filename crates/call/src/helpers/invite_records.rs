@@ -203,11 +203,12 @@ pub fn relayed_ack_owed(leg: &Leg, cseq: i64) -> bool {
 /// names nothing in flight for it and holds again the INVITE before it, from
 /// the newest earlier ACK the closed one carried. Only an INVITE no 2xx was taken for is
 /// closed: one taken stays for the ACK and its re-ACKs, whatever a later
-/// final on the same branch says; the dialling INVITE of a leg holding no
-/// confirmed dialog stays for the CANCEL.
+/// final on the same branch says. A final behind the 2xx of a BYE closes it
+/// too (§15.1.2). The dialling INVITE of a leg no 2xx established stays for
+/// the CANCEL.
 pub fn close_rejected_invite_round(call: &mut Call, leg_id: &str, branch: &str) {
     update_leg(call, leg_id, |leg| {
-        if leg.dialogs.confirmed().is_none() {
+        if leg.dialogs.established().is_none() {
             return;
         }
         let dialled = leg.dialled_sent().map(|s| s.branch.clone());

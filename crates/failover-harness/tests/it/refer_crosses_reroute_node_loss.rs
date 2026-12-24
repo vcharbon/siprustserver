@@ -11,6 +11,7 @@
 //!   C holds the offerless re-INVITE     BYEd               200, already
 //!   C's offer waits for A's dialog      BYEd               200, already
 //!   C's offer is at A                   joined, then BYEd  200, already
+//!   C is joined to A                    BYEd               200, already
 //! ```
 //!
 //! Each row runs with the node lost at each instant of [`Lost`].
@@ -201,6 +202,12 @@ impl Crossing {
 
     /// The maximum duration is reached and D, dialled, rings then answers.
     async fn replacement_answers(&mut self) {
+        let dialled = self.replacement_rings().await;
+        self.replacement_accepts(dialled).await;
+    }
+
+    /// The maximum duration is reached and D, dialled, rings.
+    async fn replacement_rings(&mut self) -> ServerTxn {
         self.reaches(Lost::BeforeTheReroute).await;
         let mut dialled = None;
         let (fh, dave) = (&self.fh, &self.dave);
@@ -211,6 +218,11 @@ impl Crossing {
         .await;
         let mut dialled = dialled.expect("D is dialled at the maximum duration");
         dialled.respond(180, "Ringing").await;
+        dialled
+    }
+
+    /// D, `dialled` and ringing, answers.
+    async fn replacement_accepts(&mut self, mut dialled: ServerTxn) {
         self.reaches(Lost::WhileDaveRings).await;
         dialled.respond(200, "OK").with_sdp(DAVE_ANSWER).await;
         self.dave.receive("ACK").await;
@@ -245,9 +257,14 @@ impl Crossing {
     /// A answers the re-INVITE carrying D's answer, the `nth` INVITE sent her:
     /// `displaced` is released, A and D talk past every bound of the transfer
     /// until she hangs up, and the call leaves one CDR.
+    /// The survivor may send A the ACK of the round before again, ahead of hers.
     async fn goes_on_with_dave(mut self, nth: usize, answer: &str, displaced: &Agent) {
-        self.realign(nth).await.respond(200, "OK").with_sdp(answer).await;
-        self.alice.receive_absorbing("ACK", &["INVITE"]).await;
+        let mut realign = self.realign(nth).await;
+        realign.respond(200, "OK").with_sdp(answer).await;
+        let round = realign.request().cseq().seq();
+        while self.alice.receive_absorbing("ACK", &["INVITE"]).await.request().cseq().seq() != round
+        {
+        }
         let bye = receive_past_acks_sent_again(&self.fh, displaced, "BYE");
         bye.await.respond(200, "OK").await;
         self.fh.advance(Duration::from_secs(200)).await;
@@ -257,8 +274,15 @@ impl Crossing {
             assert_eq!(heard, 0, "{} hears nothing more", party.name());
         }
         assert_eq!(self.invites_to_alice(), nth, "no other INVITE reached A");
+        let before_her_bye = self.fh.sip_entries().len();
         hangup(&mut self.alice_dialog, &self.dave).await;
         self.fh.advance(Duration::from_secs(60)).await;
+        let released = [self.bob.addr(), self.charlie.addr()];
+        let entries = self.fh.sip_entries();
+        let mut since = entries[before_her_bye..].iter();
+        let stray = since.find(|e| released.contains(&e.to));
+        let stray = stray.map(|e| String::from_utf8_lossy(&e.raw));
+        assert_eq!(stray, None, "nothing reaches B or C once they are released");
         reboot_and_reclaim(&mut self.fh, &mut self.b1, &self.b2, "b1", &self.proxy).await;
         let nodes = [&self.b1, &self.b2];
         settle_to_one_cdr(&self.fh, &parties, &nodes, &self.call_ref).await;
@@ -339,6 +363,21 @@ async fn target_offer_at_the_transferee(lost: Lost) {
     t.goes_on_with_dave(2, ALICE_THIRD, &charlie).await;
 }
 
+/// The transfer completes while D rings, then the reroute displaces C.
+async fn target_joined(lost: Lost) {
+    let mut t = Crossing::call("target-joined", lost).await;
+    let mut to_c = t.target_answers().await;
+    to_c.respond(200, "OK").with_sdp(CHARLIE_OFFER).await;
+    let mut transfer = t.alice.receive("INVITE").await;
+    transfer.respond(100, "Trying").await;
+    let dialled = t.replacement_rings().await;
+    transferee_answers(&mut transfer, &t.alice, &t.charlie, ALICE_SECOND).await;
+    t.bob.receive("BYE").await.respond(200, "OK").await;
+    t.replacement_accepts(dialled).await;
+    let charlie = t.charlie.clone();
+    t.goes_on_with_dave(2, ALICE_THIRD, &charlie).await;
+}
+
 /// Each row's cells, one test per instant of [`Lost`].
 macro_rules! cells {
     ($($row:ident),* $(,)?) => {$(
@@ -368,5 +407,6 @@ cells!(
     target_rings,
     target_asked,
     target_offer_waits,
-    target_offer_at_the_transferee
+    target_offer_at_the_transferee,
+    target_joined
 );
