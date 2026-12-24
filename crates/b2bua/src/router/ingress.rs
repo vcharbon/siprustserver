@@ -92,7 +92,7 @@ pub(super) async fn judge(
     parks: Option<&DeferredParks>,
 ) {
     let Some(event) = held.as_ref() else { return };
-    let Arrival { matched_client_txn, opened_at, .. } = *arrival;
+    let Arrival { matched_client_txn, opened_at, ref silent, .. } = *arrival;
     if super::late_trying::is_moot(ctx, event).await {
         return;
     }
@@ -125,11 +125,14 @@ pub(super) async fn judge(
             }
             call::TxnTimeoutKind::Unreachable => crate::peer_failures::PeerFailureKind::SendFailure,
         };
-        ctx.metrics.record_peer_failure(
-            dest,
-            classify_b2bua_peer(ctx.outbound_proxy.as_deref(), dest),
-            kind,
-        );
+        match silent {
+            Some(peer) => ctx.metrics.record_failure_of(peer, kind),
+            None => ctx.metrics.record_peer_failure(
+                dest,
+                classify_b2bua_peer(ctx.outbound_proxy.as_deref(), dest),
+                kind,
+            ),
+        }
     }
 
     // A self-release notice for a call this node holds no takeover copy of

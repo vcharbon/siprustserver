@@ -469,7 +469,7 @@ pub const SM_CURSORS: Family = Family::gauge(
 pub const PEER_FAILURES: Family = Family::counter(
     "b2bua_peer_failures_total",
     Labels::Product(&[PEER, PEER_SCOPE, PEER_FAILURE_KIND]),
-    "Per-peer SIP failures/timeouts by kind, split internal/external. Internal peers always keep their series; external peers past the cap land on peer=\"_overflow\" (b2bua_peer_failures_overflow_total).",
+    "Per-peer SIP failures/timeouts by kind, split internal/external. Internal peers always keep their series; external peers past the cap land on peer=\"_overflow\" (b2bua_peer_failures_overflow_total). An authenticated peer is named as in sip_net_connections_open, any other by its address.",
 ).capped(&PEER_FAILURES_OVERFLOW, &["peer"]);
 
 pub const REQUESTS_OVERFLOW: Family = Family::counter(

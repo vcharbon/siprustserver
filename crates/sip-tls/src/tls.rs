@@ -170,6 +170,10 @@ impl Securing for Tls {
         self.serving.borrow().destinations.places(peer)
     }
 
+    fn own_ends_at(&self) -> Option<Duration> {
+        Some(self.now_serving().own_ends_at)
+    }
+
     fn kept(&self) -> Option<watch::Receiver<Arc<[PeerName]>>> {
         Some(self.kept.subscribe())
     }

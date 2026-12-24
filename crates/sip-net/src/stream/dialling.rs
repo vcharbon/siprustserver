@@ -12,6 +12,7 @@ use super::counters::bump;
 use super::endpoint::Shared;
 use super::secure::{Ends, Insecure};
 use super::table::Connection;
+use crate::traffic::{DialResult, OpenedBy};
 
 /// Gives up a connection being opened once dropped, unless it opened.
 struct Dialling<'a> {
@@ -41,7 +42,10 @@ impl Shared {
             let left = deadline.saturating_duration_since(Instant::now());
             let kept_for_others = if others.len() == 0 { Duration::ZERO } else { left / 2 };
             let by = deadline.checked_sub(kept_for_others).unwrap_or(deadline);
-            if let Some(held) = self.opened(&dialling.connection, by).await {
+            let opened = self.opened(&dialling.connection, by).await;
+            let result = opened.as_ref().map_or_else(|failed| *failed, |_| DialResult::Opened);
+            self.traffic.of(dialling.connection.meant_for.as_ref()).dialled(result);
+            if let Ok(held) = opened {
                 break held;
             }
             bump(&self.tally.dial_failures);
@@ -58,7 +62,7 @@ impl Shared {
         if held.peer.is_some() {
             connection.outbox.keep_until_heard();
         }
-        self.run(&connection, held).await;
+        self.run(&connection, held, OpenedBy::ThisSide).await;
     }
 
     /// Whether the peer of `connection`, which did not open, has an open one: what
@@ -71,32 +75,34 @@ impl Shared {
         connection.outbox.finish();
         for message in connection.outbox.take_waiting() {
             if let Err(message) = open.outbox.push_within(message) {
-                self.lose(message, connection.peer);
+                self.lose(message, connection);
             }
         }
         true
     }
 
     /// The bytes of `connection`, opened to its peer and secured as that peer's
-    /// where the listener secures connections, by `deadline`.
-    async fn opened(&self, connection: &Connection, deadline: Instant) -> Option<Held> {
+    /// where the listener secures connections, by `deadline`; or why not.
+    async fn opened(&self, connection: &Connection, deadline: Instant) -> Result<Held, DialResult> {
         let connected_by = deadline.min(Instant::now() + self.limits.connect_within);
         let opening = self.streams.connect(self.local, connection.peer);
-        let stream = tokio::time::timeout_at(connected_by, opening).await.ok()?.ok()?;
-        let Some(securing) = self.securing.clone() else { return Some(Held::plain(stream)) };
-        let to = connection.meant_for.clone()?;
+        let opening = tokio::time::timeout_at(connected_by, opening).await;
+        let Ok(Ok(stream)) = opening else { return Err(DialResult::NotConnected) };
+        let Some(securing) = self.securing.clone() else { return Ok(Held::plain(stream)) };
+        let nobody = DialResult::Insecure(Insecure::Unnamed);
+        let to = connection.meant_for.clone().ok_or(nobody)?;
         let ends = Ends { local: self.local, peer: connection.peer };
         let securing = async move { securing.connect(stream, ends, &to).await };
         let secured = self.secured(deadline, securing);
         let refused = match secured.await {
             Ok(secured) if Some(self.peers.of(&secured.peer.name)) == connection.id.peer() => {
-                return Some(Held::secured(secured));
+                return Ok(Held::secured(secured));
             }
             Ok(_) => Insecure::Unnamed,
             Err(reason) => reason,
         };
         self.tally.insecure_dialled(refused);
         tracing::warn!(peer = %connection.peer, reason = %refused, "a connection to a peer was not secured");
-        None
+        Err(DialResult::Insecure(refused))
     }
 }

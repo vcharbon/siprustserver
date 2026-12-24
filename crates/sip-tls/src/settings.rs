@@ -147,6 +147,8 @@ pub(crate) struct Serving {
     pub policy: Arc<dyn PeerPolicy>,
     pub without_certificate: HashMap<IpAddr, PeerName>,
     pub destinations: Destinations,
+    /// How long after 1970 the first of this side's certificates ends.
+    pub own_ends_at: Duration,
     /// For a peer that must show a certificate.
     pub mutual: Arc<ServerConfig>,
     /// For the addresses of [`without_certificate`](Self::without_certificate).
@@ -270,6 +272,7 @@ impl TlsSettings {
                 without.map(|(ip, peer)| (ip.to_canonical(), peer.clone())),
             )?,
             destinations: Destinations::new(destinations)?,
+            own_ends_at: self.own_ends_at()?,
             mutual: config(true)?,
             one_way: config(false)?,
             authorities,
@@ -326,6 +329,11 @@ impl TlsSettings {
             }
         }
         Ok(())
+    }
+
+    fn own_ends_at(&self) -> Result<Duration, SettingsRefused> {
+        let mut shown_there = self.destinations.iter().filter_map(|to| to.own.as_ref());
+        shown_there.try_fold(self.own.ends_at()?, |first, own| Ok(first.min(own.ends_at()?)))
     }
 
     fn ready(

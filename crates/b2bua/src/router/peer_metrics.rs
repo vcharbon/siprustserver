@@ -9,11 +9,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use http_net::ResolvedTarget;
+use sip_net::stream::PeerName;
 
 use call::Call;
 
 use super::RouterCtx;
 use crate::config::B2buaConfig;
+use crate::peer_failures::PeerFailureKind;
 use b2bua_sdk::event::CallEvent;
 
 /// Whether `event` is the timeout of a keepalive probe `call` sent on
@@ -29,8 +31,15 @@ pub(super) fn probe_timed_out(event: &CallEvent, call: &Call, leg_id: &str) -> b
 /// BYEs BOTH legs. The failure is attributed to that leg's OWN egress-aware
 /// next hop — the hop the unanswered OPTIONS used — never to an outbound
 /// BYE's destination (the first is the a-leg's hop, often the healthy one).
-/// Nothing is recorded when the leg or its dialog cannot be resolved.
+/// Nothing is recorded when the leg or its dialog cannot be resolved. A leg with an
+/// authenticated peer records it under that peer's name.
 pub(super) fn record_keepalive_failure_peer(ctx: &RouterCtx, leg_id: &str, call: &Call) {
+    let peer = call::helpers::find_leg(call, leg_id).and_then(|leg| leg.peer_name());
+    if let Some(peer) = peer.and_then(|name| PeerName::new(name).ok()) {
+        ctx.metrics.record_failure_of(&peer, PeerFailureKind::KeepaliveTimeout);
+        ctx.keepalive_waves.record(peer.as_str(), "timeouts", 1);
+        return;
+    }
     let hop = keepalive_timeout_peer(&ctx.config, call, Some(leg_id));
     let Some(dest) =
         hop.and_then(|(host, port)| hop_address(ctx.outbound_proxy.as_deref(), &host, port))
@@ -40,7 +49,7 @@ pub(super) fn record_keepalive_failure_peer(ctx: &RouterCtx, leg_id: &str, call:
     ctx.metrics.record_peer_failure(
         &dest,
         classify_b2bua_peer(ctx.outbound_proxy.as_deref(), &dest),
-        crate::peer_failures::PeerFailureKind::KeepaliveTimeout,
+        PeerFailureKind::KeepaliveTimeout,
     );
     // Aggregated per hop: a dead peer is one episode, however many calls
     // it takes with it (ADR-0026).

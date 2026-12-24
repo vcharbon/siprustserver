@@ -7,7 +7,7 @@ use std::sync::Arc;
 use b2bua_sdk::event::{CallEvent, HOP_ALIVE_TOPIC};
 use call::{AuthenticatedPeer, CertificateFacts};
 use sip_message::{Method, SipMessage};
-use sip_net::stream::{PeerIdentity, TlsVersion};
+use sip_net::stream::{PeerIdentity, PeerName, TlsVersion};
 use sip_txn::{SentFor, TransactionEvent};
 use tokio::time::Instant;
 
@@ -25,6 +25,8 @@ pub(crate) struct Arrival {
     /// the instant its datagram arrived
     /// ([`TransactionEvent::Message::opened_at`]).
     pub(crate) opened_at: Option<Instant>,
+    /// The authenticated peer that left a request unanswered, for a timeout.
+    pub(crate) silent: Option<PeerName>,
 }
 
 impl Arrival {
@@ -82,7 +84,7 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             peer,
             opened_at,
         } => {
-            let arrival = Arrival { matched_client_txn, sent_for, opened_at };
+            let arrival = Arrival { matched_client_txn, sent_for, opened_at, silent: None };
             let home = home.index();
             let caller = caller_of(&message, peer.as_deref());
             let peer = name_of(peer);
@@ -120,13 +122,14 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             method,
             cseq,
             destination,
+            peer,
             kind,
         } => {
             let incarnation = call_ref
                 .as_deref()
                 .zip(incarnation_mark.as_deref())
                 .map(|(call_ref, mark)| call::derive_incarnation(call_ref, mark));
-            CallEvent::Timeout {
+            let event = CallEvent::Timeout {
                 branch,
                 call_ref,
                 leg_id,
@@ -135,7 +138,8 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
                 destination,
                 timeout_kind: kind,
                 incarnation,
-            }
+            };
+            return Work::Event(event, Arrival { silent: peer, ..Default::default() });
         }
         TransactionEvent::HopAlive { branch, call_ref, leg_id, incarnation_mark } => {
             let incarnation =
@@ -180,6 +184,7 @@ mod tests {
                 method: Some("INVITE".into()),
                 cseq: 1,
                 destination: None,
+                peer: None,
                 kind: TxnTimeoutKind::Response,
             },
             0,

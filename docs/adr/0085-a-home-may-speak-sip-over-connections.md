@@ -109,7 +109,7 @@ twice.
 - The time a connection has been behind stands for its messages' own wait, which nobody can read:
   a peer never caught up is refused its new calls though the last one just left it.
 - Nothing bounds how many connections one peer opens, and an idle one is kept.
-- The connection counters (`StreamCounters`) are on no metrics page.
+- `/metrics` names a bounded number of peers (`sip_net::traffic`), the rest as one.
 - Homes over connections serve a standalone node: the front proxy speaks UDP, and ADR-0080's
   Limits on several homes hold.
 - Peers are told apart on one home. A request on the branch another peer uses on another home is a

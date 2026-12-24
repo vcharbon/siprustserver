@@ -23,6 +23,7 @@ use super::outbox::Refused;
 use super::secure::{Ends, Insecure, PeerKey, PeerKeys, PeerName, Secured, Securing};
 use super::table::{Connection, Table};
 use crate::net::{Counters, UdpEndpoint};
+use crate::traffic::{Counted, OpenedBy, Traffic};
 use crate::types::{
     BindError, BindErrorReason, PeerAt, PreIngressHook, Recipient, RecvTap, SendError,
     SendErrorKind, UdpEndpointCounters, UdpPacket, UnreachedTap,
@@ -39,8 +40,9 @@ pub(super) struct Shared {
     pub limits: StreamLimits,
     pub table: Table,
     pub inbound: Inbound,
-    pub counters: Counters,
+    pub datagrams: Counters,
     pub tally: Tally,
+    pub traffic: Arc<Traffic>,
     pub pre_ingress: Option<PreIngressHook>,
     unreached: OnceLock<UnreachedTap>,
     pub clock: Clock,
@@ -55,26 +57,46 @@ pub(super) struct Shared {
 struct Served<'a> {
     shared: &'a Shared,
     connection: &'a Connection,
-    ended: CloseReason,
+    counted: Counted,
 }
 
 impl Drop for Served<'_> {
     fn drop(&mut self) {
-        self.shared.tally.closed(self.ended);
+        self.shared.tally.closed(self.counted.ended);
         self.shared.forget(self.connection);
     }
 }
 
 impl Shared {
-    pub async fn run(&self, connection: &Connection, held: Held) {
-        let mut served = Served { shared: self, connection, ended: CloseReason::Fault };
-        served.ended = serve(self, connection, held).await;
-        if served.ended == CloseReason::RefusedByPeer {
+    pub async fn run(&self, connection: &Connection, held: Held, opened_by: OpenedBy) {
+        let peer = held.peer.as_ref().map(|identity| &identity.name);
+        let counted = Counted::open(self.traffic.of(peer), (self.transport(), opened_by));
+        let mut served = Served { shared: self, connection, counted };
+        served.counted.ended = serve(self, connection, held).await;
+        if served.counted.ended == CloseReason::RefusedByPeer {
             connection.outbox.finish();
             tracing::warn!(peer = %connection.peer, "the peer refused this side's connection");
             for message in connection.outbox.take_unheard() {
-                self.lose(message, connection.peer);
+                self.lose(message, connection);
             }
+        }
+    }
+
+    fn counters(&self) -> StreamCounters {
+        let max = self.limits.max_securing.min(Semaphore::MAX_PERMITS);
+        let own_ends_at = self.securing.as_ref().and_then(|securing| securing.own_ends_at());
+        let mut counters = self.tally.read();
+        counters.securing = count(max.saturating_sub(self.securings.available_permits()));
+        counters.max_securing = count(max);
+        counters.unwritten = count(self.table.unwritten());
+        counters.own_ends_at = own_ends_at;
+        counters
+    }
+
+    fn transport(&self) -> Transport {
+        match self.securing {
+            Some(_) => Transport::Tls,
+            None => Transport::Tcp,
         }
     }
 
@@ -92,7 +114,7 @@ impl Shared {
     pub fn give_up(&self, connection: &Connection) {
         connection.outbox.finish();
         for message in connection.outbox.take_waiting() {
-            self.lose(message, connection.peer);
+            self.lose(message, connection);
         }
         self.forget(connection);
     }
@@ -104,13 +126,14 @@ impl Shared {
         }
     }
 
-    /// Tells that `message`, which its sender takes for sent, never reached
-    /// `peer`, or counts it as unsent where nobody listens.
-    pub fn lose(&self, message: Bytes, peer: SocketAddr) {
+    /// Tells that `message`, which its sender takes for sent, never reached the peer
+    /// of `connection`, or counts it as unsent where nobody listens.
+    pub fn lose(&self, message: Bytes, connection: &Connection) {
+        self.traffic.of(connection.meant_for.as_ref()).unreached();
         if self.unreached.get().is_none() {
             bump(&self.tally.unsent);
         }
-        self.tell_unreached(message, peer);
+        self.tell_unreached(message, connection.peer);
     }
 
     /// What `securing` makes of a connection by `deadline`, on the runtime for
@@ -156,7 +179,7 @@ impl Shared {
         let who = held.peer.as_ref().map(|identity| self.peers.of(&identity.name));
         let Some(connection) = self.table.add(peer, who) else { return };
         bump(&self.tally.accepted);
-        self.run(&connection, held).await;
+        self.run(&connection, held, OpenedBy::Peer).await;
     }
 
     /// The most recent connection a message to `dst` goes on, or a new one its
@@ -369,7 +392,7 @@ impl StreamEndpoint {
         streams: Arc<dyn ByteStreams>,
         opts: BindStreamOpts,
     ) -> Result<Self, BindError> {
-        let BindStreamOpts { bind, limits, securing, securing_on } = opts;
+        let BindStreamOpts { bind, limits, securing, securing_on, traffic } = opts;
         let listener = streams.listen(bind.addr).await.map_err(|e| BindError {
             reason: match e.kind() {
                 std::io::ErrorKind::AddrInUse => BindErrorReason::AddrInUse,
@@ -384,8 +407,9 @@ impl StreamEndpoint {
             limits,
             table: Table::new(limits.max_unwritten),
             inbound: Inbound::new(bind.queue_max),
-            counters: Counters::default(),
+            datagrams: Counters::default(),
             tally: Tally::default(),
+            traffic,
             pre_ingress: bind.pre_ingress,
             unreached: OnceLock::new(),
             clock: bind.clock,
@@ -412,6 +436,10 @@ impl StreamEndpoint {
     pub fn watch(&self) -> StreamWatch {
         StreamWatch(self.shared.clone())
     }
+}
+
+fn count(of: usize) -> u64 {
+    u64::try_from(of).unwrap_or(u64::MAX)
 }
 
 /// `max` places, as many as a semaphore holds at most.
@@ -447,7 +475,7 @@ impl StreamWatch {
     }
 
     pub fn counters(&self) -> StreamCounters {
-        self.0.tally.read()
+        self.0.counters()
     }
 }
 
@@ -539,18 +567,15 @@ impl UdpEndpoint for StreamEndpoint {
     }
 
     fn counters(&self) -> UdpEndpointCounters {
-        self.shared.counters.snapshot()
+        self.shared.datagrams.snapshot()
     }
 
     fn transport(&self) -> Transport {
-        match self.shared.securing {
-            Some(_) => Transport::Tls,
-            None => Transport::Tcp,
-        }
+        self.shared.transport()
     }
 
     fn stream_counters(&self) -> Option<StreamCounters> {
-        Some(self.shared.tally.read())
+        Some(self.shared.counters())
     }
 
     fn install_recv_tap(&self, tap: RecvTap) -> bool {

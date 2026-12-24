@@ -29,6 +29,7 @@
 pub mod arrival;
 pub mod capture;
 pub mod fragmentation;
+pub mod listeners;
 pub mod net;
 pub mod parse_guard;
 mod pcapng;
@@ -38,6 +39,7 @@ pub mod queue;
 pub mod real;
 pub mod socket_stats;
 pub mod stream;
+pub mod traffic;
 pub mod types;
 
 pub use arrival::{framing_of, Arrival};
@@ -48,6 +50,7 @@ pub use real::RealSignalingNetwork;
 pub use sip_message::datagram::{max_udp_payload, MAX_UDP6_PAYLOAD, MAX_UDP_PAYLOAD};
 pub use sip_message::ip_literal::{ip_host, ip_socket_addr};
 pub use stream::{BindStreamOpts, StreamCounters, StreamLimits};
+pub use traffic::Traffic;
 pub use types::{
     all_ua_roles, BindError, BindErrorReason, BindSummary, BindUdpOpts, ConnectionId, PeerAt,
     PreIngressAction, PreIngressHook, QueueLoad, ReEmitKind, Recipient, RecvDisposition, RecvTap,

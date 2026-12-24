@@ -325,6 +325,8 @@ impl B2buaCore {
         let (verdict_bounds, path) = ReplicationSetup::bounds_of(replication.as_ref());
         let (txn_config, switch) =
             txn_config(&config, &id_gen, &refusals, deferred_ceilings, &path, &turn_probe);
+        let txn_config =
+            sip_txn::TransactionConfig { traffic: metrics.traffic().clone(), ..txn_config };
         let endpoint: Box<dyn UdpEndpoint> = match (&replication, &config.cluster_key) {
             (Some(_), Some(key)) => Box::new(crate::relay::Unwrapping::new(
                 endpoint,

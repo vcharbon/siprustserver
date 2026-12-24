@@ -399,13 +399,26 @@ async fn a_named_home_alone_is_a_home(alice: &Party, callee: &Party) {
     assert_eq!(base.config.homes.len(), 1, "the named home, on a wildcard socket");
 }
 
+/// The `/metrics` body `address` serves.
+async fn scraped(address: SocketAddr) -> String {
+    let mut scraper = TcpStream::connect(address).await.expect("the probe server accepts");
+    let asked = "GET /metrics HTTP/1.1\r\nHost: probe\r\nConnection: close\r\n\r\n";
+    scraper.write_all(asked.as_bytes()).await.expect("sent");
+    let mut body = String::new();
+    let all = tokio::time::timeout(Duration::from_secs(5), scraper.read_to_string(&mut body)).await;
+    all.expect("a body within 5 s").expect("read");
+    body
+}
+
 /// A further home over TCP at the first home's own address: a peer's
-/// connection, from a port of its own, carries its OPTIONS and the answer. One
-/// over TLS is refused at the boot.
+/// connection, from a port of its own, carries its OPTIONS and the answer, and both
+/// are counted under that home and for no peer. One over TLS is refused at the boot.
 async fn a_home_over_tcp_answers_on_its_peers_connection(callee: &Party) {
     let north = at("127.0.0.81", free_port(&["127.0.0.81"]));
     let mut over_tcp = env(north, &[(SOUTH, north)]);
     over_tcp.further_homes[0].transport = Transport::Tcp;
+    let metrics = at("127.0.0.81", free_port(&["127.0.0.81"]));
+    over_tcp.metrics_addr = metrics.to_string();
     let mut over_tls = env(north, &[(SOUTH, north)]);
     over_tls.further_homes[0].transport = Transport::Tls;
     let refusal = refused_at_bind(over_tls).await;
@@ -428,7 +441,17 @@ async fn a_home_over_tcp_answers_on_its_peers_connection(callee: &Party) {
     assert!(answered.starts_with("SIP/2.0 200 "), "{answered}");
     let counted = base.further_homes[0].endpoint.stream_counters().expect("a stream home");
     assert_eq!((counted.accepted, counted.dialled), (1, 0));
-    drop((base, core));
+    let probe = base.spawn_probe_server(&core, None, None).await;
+    let body = scraped(metrics).await;
+    for line in [
+        "sip_net_connections_open{peer=\"_none\",transport=\"tcp\",direction=\"in\"} 1",
+        "sip_net_messages_total{peer=\"_none\",transport=\"tcp\",direction=\"in\",kind=\"OPTIONS\"} 1",
+        "sip_net_messages_total{peer=\"_none\",transport=\"tcp\",direction=\"out\",kind=\"2xx\"} 1",
+        "sip_net_listener_queue_depth{listener=\"south\"} 0",
+    ] {
+        assert!(body.lines().any(|told| told == line), "{line}:\n{body}");
+    }
+    drop((base, core, probe));
 }
 
 /// `env` bound: the refusal of its boot.

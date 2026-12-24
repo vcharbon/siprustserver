@@ -40,6 +40,7 @@ impl Owner {
                 return;
             }
         };
+        self.count_in(&parsed, (homes, home));
         let is_no_answer =
             self.response_off_home(homes, &parsed, home) || self.is_answer_of_another_peer(&parsed);
         if is_no_answer || !self.admits_inbound(&parsed, home) {

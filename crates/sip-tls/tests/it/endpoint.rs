@@ -3,12 +3,12 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use sip_net::stream::{CloseReason, Insecure};
+use sip_net::stream::{CloseReason, Insecure, Securing as _};
 use sip_net::types::SendErrorKind;
 use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork, UdpEndpoint, UdpPacket};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use sip_tls::{Destination, Tls, TlsSettings};
-use sip_tls_testkit::{Holder, TestAuthority};
+use sip_tls_testkit::{Holder, TestAuthority, DAY, NOW};
 
 use crate::setup::*;
 
@@ -143,4 +143,28 @@ async fn a_message_to_a_server_that_refuses_this_sides_certificate_is_told_unrea
     assert_eq!(told, [(message(1), at(1)), (message(2), at(1))]);
     assert_eq!((counts().closed(CloseReason::RefusedByPeer), counts().unsent), (1, 0));
     assert!(here.try_recv().is_none());
+}
+
+/// An operator is told when the certificate served now ends, or the one shown to a
+/// server where that ends first, and of the new one once it is served.
+#[tokio::test]
+async fn the_end_told_is_that_of_the_certificate_served_now() {
+    let world = World::new();
+    let of_dates = |ends: i64| {
+        own(&world
+            .ours
+            .issue(&Holder { dates: (NOW - DAY, ends), ..Holder::of(&["here.example"]) }))
+    };
+    let mut settings = world.settings();
+    settings.server_names = vec!["here.example".to_string()];
+    settings.own = of_dates(NOW + 30 * DAY);
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    let told = |tls: &Tls| tls.own_ends_at().map(|at| at.as_secs().cast_signed());
+    assert_eq!(told(&tls), Some(NOW + 30 * DAY));
+    settings.own = of_dates(NOW + 90 * DAY);
+    tls.replace(&settings).expect("serves");
+    assert_eq!(told(&tls), Some(NOW + 90 * DAY));
+    settings.own = of_dates(NOW - 1);
+    assert!(tls.replace(&settings).is_err());
+    assert_eq!(told(&tls), Some(NOW + 90 * DAY), "nothing changed");
 }

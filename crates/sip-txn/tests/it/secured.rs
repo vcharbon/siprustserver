@@ -17,6 +17,7 @@ use sip_txn::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+mod by_peer;
 mod late;
 
 const PEER_BOX: &str = "192.0.2.7:49152";
@@ -30,7 +31,8 @@ struct Layer {
 impl Layer {
     async fn new(config: TransactionConfig) -> Self {
         let net = SimulatedSignalingNetwork::new(1);
-        let opts = BindStreamOpts::new(BindUdpOpts::new(addr(B2BUA), 1_024));
+        let opts = BindStreamOpts::new(BindUdpOpts::new(addr(B2BUA), 1_024))
+            .counted_in(config.traffic.clone());
         let endpoint =
             net.bind_stream(opts.secured_by(Arc::new(PeersByAddress))).await.expect("binds");
         let (txn, events) =

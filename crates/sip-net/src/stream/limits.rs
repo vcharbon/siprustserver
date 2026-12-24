@@ -6,6 +6,7 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 
 use super::secure::Securing;
+use crate::traffic::Traffic;
 use crate::types::BindUdpOpts;
 
 /// The bounds of each connection of one listener. A connection past one is
@@ -71,17 +72,30 @@ pub struct BindStreamOpts {
     /// The runtime connections are secured on, with its timers on, so that a
     /// flood of them leaves the listener's own its time. `None`: the listener's.
     pub securing_on: Option<Handle>,
+    /// Where its connections are counted by peer: the one of the node.
+    pub traffic: Arc<Traffic>,
 }
 
 impl BindStreamOpts {
     /// `bind` under the default limits, its connections plain.
     pub fn new(bind: BindUdpOpts) -> Self {
-        Self { bind, limits: StreamLimits::default(), securing: None, securing_on: None }
+        Self {
+            bind,
+            limits: StreamLimits::default(),
+            securing: None,
+            securing_on: None,
+            traffic: Arc::default(),
+        }
     }
 
     /// Every connection secured by `securing`.
     pub fn secured_by(mut self, securing: Arc<dyn Securing>) -> Self {
         self.securing = Some(securing);
+        self
+    }
+
+    pub fn counted_in(mut self, traffic: Arc<Traffic>) -> Self {
+        self.traffic = traffic;
         self
     }
 

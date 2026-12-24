@@ -104,6 +104,7 @@ pub(super) fn txn_config(
             messages: config.max_messages_per_call_id,
             entries: CallIdBudget::ENTRIES,
         }),
+        traffic: Arc::default(),
     };
     debug_assert_eq!(txn_config.event_capacity(), EVENT_QUEUE_CAPACITY);
     txn_config.deferred_bound = Some(

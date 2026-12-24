@@ -1,4 +1,4 @@
-//! The node's [`UdpTransportMetrics`] over the sockets of all its homes, in
+//! The node's [`UdpTransportMetrics`] over the sockets of its homes over UDP, in
 //! the series a node of one home exports, with no label added: the queue
 //! bound is the configured bound of one socket, as the brake reads it; the
 //! queue depth is the deepest home's and the oldest datagram's wait the

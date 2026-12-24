@@ -9,6 +9,7 @@ use std::fmt;
 use std::hash::BuildHasher;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::watch;
@@ -223,6 +224,12 @@ pub trait Securing: Send + Sync {
     fn places(&self, peer: &PeerName) -> Vec<SocketAddr> {
         let _ = peer;
         Vec::new()
+    }
+
+    /// How long after 1970 the first of the certificates this side shows now ends.
+    /// `None` where it shows none.
+    fn own_ends_at(&self) -> Option<Duration> {
+        None
     }
 
     /// The peers a connection is kept open to, whatever there is to send, told again

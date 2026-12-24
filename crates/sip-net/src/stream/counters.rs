@@ -1,6 +1,7 @@
 //! What a stream endpoint counts of its connections.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use tokio::time::Instant;
 
@@ -93,6 +94,14 @@ pub struct StreamCounters {
     pub unread: u64,
     /// The time connections went unread, in milliseconds, all added.
     pub unread_ms: u64,
+    /// The connections being secured now that peers opened, and how many may be.
+    pub securing: u64,
+    pub max_securing: u64,
+    /// The messages that wait to be written, all connections together.
+    pub unwritten: u64,
+    /// How long after 1970 the first of the certificates this side shows ends
+    /// ([`Securing::own_ends_at`](super::Securing::own_ends_at)).
+    pub own_ends_at: Option<Duration>,
     closed: [u64; CloseReason::ALL.len()],
     insecure: [u64; Insecure::ALL.len()],
     insecure_dialled: [u64; Insecure::ALL.len()],
@@ -157,6 +166,7 @@ impl Tally {
         Unread { tally: self, since: Instant::now() }
     }
 
+    /// What is counted here; the rest of [`StreamCounters`] is the endpoint's to tell.
     pub fn read(&self) -> StreamCounters {
         let at = |count: &AtomicU64| count.load(Ordering::Relaxed);
         let closed = self.closed.each_ref().map(at);
@@ -175,6 +185,7 @@ impl Tally {
             closed,
             insecure: self.insecure.each_ref().map(at),
             insecure_dialled: self.insecure_dialled.each_ref().map(at),
+            ..StreamCounters::default()
         }
     }
 }

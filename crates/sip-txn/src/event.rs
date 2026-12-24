@@ -110,6 +110,8 @@ pub enum TransactionEvent {
         /// recorded one (legacy/server paths) — consumers then skip per-peer
         /// attribution rather than fabricate an address.
         destination: Option<SocketAddr>,
+        /// The authenticated peer it was sent to, if any.
+        peer: Option<PeerName>,
         /// Which timeout fired: the short response-detection timer (Timer B/F,
         /// or an initial INVITE's first-response deadline,
         /// `TransactionConfig::invite_first_response_timeout_ms`) vs

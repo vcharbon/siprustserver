@@ -183,6 +183,8 @@ pub(super) struct Owner {
     /// every `set_txn` and `delete_txn` opens and closes a transaction of
     /// its Call-ID there.
     pub(super) budgets: HomeBudgets,
+    /// [`TransactionConfig::traffic`](crate::TransactionConfig).
+    pub(super) traffic: Arc<sip_net::Traffic>,
 }
 
 impl Owner {
@@ -254,6 +256,7 @@ impl Owner {
             stateless_options: config.stateless_options,
             keepalive_key: config.keepalive_key.clone(),
             budgets: HomeBudgets::new(config.call_id_budget),
+            traffic: config.traffic,
         }
     }
 

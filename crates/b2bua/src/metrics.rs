@@ -195,6 +195,8 @@ pub struct B2buaMetrics {
     per_peer: Arc<crate::peer_failures::PeerFailures>,
     /// The router's new-call admission outcomes ([`crate::new_calls`]).
     new_calls: crate::new_calls::NewCallTally,
+    /// The node's connections and messages by peer.
+    traffic: Arc<sip_net::Traffic>,
 }
 
 impl Default for B2buaMetrics {
@@ -203,6 +205,7 @@ impl Default for B2buaMetrics {
             inner: Arc::new(Inner::default()),
             per_peer: Arc::default(),
             new_calls: Default::default(),
+            traffic: Arc::default(),
         }
     }
 }
@@ -221,6 +224,17 @@ macro_rules! counter {
 impl B2buaMetrics {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// This registry, the node's peers counted in `traffic`: the one its endpoints
+    /// count their connections in.
+    pub fn counting_in(self, traffic: Arc<sip_net::Traffic>) -> Self {
+        Self { traffic, ..self }
+    }
+
+    /// Where the node counts its connections and messages by peer.
+    pub fn traffic(&self) -> &Arc<sip_net::Traffic> {
+        &self.traffic
     }
 
     /// The worker's limiter counters and gauges (`b2bua_limiter_*`).
@@ -449,6 +463,16 @@ impl B2buaMetrics {
         kind: crate::peer_failures::PeerFailureKind,
     ) {
         self.per_peer.record(peer, scope, kind);
+    }
+
+    /// Record one failure of `kind` against the authenticated `peer`, under its name or
+    /// its group's.
+    pub fn record_failure_of(
+        &self,
+        peer: &sip_net::stream::PeerName,
+        kind: crate::peer_failures::PeerFailureKind,
+    ) {
+        self.per_peer.record_named(&self.traffic.label(peer), kind);
     }
 
     // --- replication ---

@@ -41,6 +41,7 @@
 //! INVITE) · `shrink` (a drained table's memory returned) · `lifetime` (when a transaction leaves the map:
 //! its one deadline, and the sweep over it) · `bind` (the To-tag every
 //! outbound response is held to) · `seed` (ADR-0014 seeding + re-offer) ·
+//! `by_peer` (the messages both ways, counted by authenticated peer) ·
 //! `relinquish` (a call's transactions deleted for another node to serve) ·
 //! `new_call_gate` (a consumer's switch on new calls and its queue's age, read
 //! at receipt) ·
@@ -61,6 +62,7 @@ mod backlog;
 mod bind;
 mod bound_report;
 mod budget_gate;
+mod by_peer;
 mod call_id_budget;
 mod call_txns;
 mod client;

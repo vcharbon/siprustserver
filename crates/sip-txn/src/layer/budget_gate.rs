@@ -104,14 +104,18 @@ impl Owner {
         let dest = dest.into();
         match homes.get(home) {
             Some(served) if served.is_over_streams() => {
-                self.metrics.count_send(self.send_on_connection(served, buf, &dest).await)
+                let sent = self.send_on_connection(served, buf, &dest).await;
+                self.count_out(served, (buf, dest.peer()), &sent);
+                self.metrics.count_send(sent)
             }
             Some(served) => {
                 let hop = match dest {
                     Toward::Request(hop) => hop,
                     Toward::Answer { address, .. } => address.into(),
                 };
-                self.metrics.count_send(send_request_over(served.endpoint(), buf, &hop).await)
+                let sent = send_request_over(served.endpoint(), buf, &hop).await;
+                self.count_out(served, (buf, None), &sent);
+                self.metrics.count_send(sent)
             }
             None => self.metrics.count_unserved_send(),
         }

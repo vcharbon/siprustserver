@@ -3,7 +3,8 @@
 //! behaviour rides it).
 //!
 //! `kind` is a closed set ([`PeerFailureKind`]) and `scope` splits internal
-//! from external peers ([`PeerScope`]). `peer` is open: internal peers (the
+//! from external peers ([`PeerScope`]). `peer` is an authenticated peer's name, else an
+//! address, and is open: internal peers (the
 //! outbound proxy, the replication peers) are a population the cluster
 //! bounds and always keep their own series; external peers share the
 //! family's cap of label sets (`metric_catalogue::Cap`), past which their
@@ -95,6 +96,12 @@ impl PeerFailures {
             PeerScope::Internal => self.rows.add_pinned(&row, 1),
             PeerScope::External => self.rows.add(&row, 1),
         }
+    }
+
+    /// Count one failure of `kind` against an authenticated external peer, by its
+    /// `label` ([`sip_net::Traffic::label`], which bounds how many there are).
+    pub fn record_named(&self, label: &str, kind: PeerFailureKind) {
+        self.rows.add_pinned(&[label, PeerScope::External.label(), kind.label()], 1);
     }
 
     /// The count of one `{peer,scope,kind}` series.

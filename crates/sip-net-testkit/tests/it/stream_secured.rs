@@ -17,6 +17,7 @@ use sip_net::stream::{
     Secured, Securing, TlsVersion,
 };
 use sip_net::types::SendErrorKind;
+use sip_net::Traffic;
 use sip_net::{
     BindStreamOpts, BindUdpOpts, Recipient, SignalingNetwork, StreamCounters, StreamLimits,
     UdpEndpoint, UdpPacket,
@@ -27,6 +28,7 @@ use tokio::runtime::{Handle, Id};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+mod by_peer;
 mod ends;
 
 pub const SERVER: u8 = 1;
@@ -157,6 +159,7 @@ struct Guarded {
     listener: Box<dyn UdpEndpoint>,
     dismissed: Arc<Notify>,
     unreached: Arc<Mutex<Vec<SocketAddr>>>,
+    traffic: Arc<Traffic>,
 }
 
 impl Guarded {
@@ -172,14 +175,16 @@ impl Guarded {
         let expected = expected.iter().map(|(last, who)| (at(*last), name(who))).collect();
         let doorman = Doorman { expected, ..Doorman::default() };
         let dismissed = doorman.dismissed.clone();
+        let traffic = Arc::new(Traffic::default());
         let opts = BindStreamOpts::new(BindUdpOpts::new(at(SERVER), 512))
             .with_limits(limits)
+            .counted_in(traffic.clone())
             .secured_by(Arc::new(doorman));
         let listener = net.bind_stream(opts).await.expect("binds");
         let unreached = Arc::new(Mutex::new(Vec::new()));
         let told = unreached.clone();
         listener.install_unreached_tap(Arc::new(move |_, to| told.lock().unwrap().push(to)));
-        Self { net, listener, dismissed, unreached }
+        Self { net, listener, dismissed, unreached, traffic }
     }
 
     /// A connection from `last` that opens with `line`.

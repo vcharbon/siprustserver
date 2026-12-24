@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sip_ids::SigningKey;
+use sip_net::Traffic;
 
 use crate::rng::IdGen;
 
@@ -164,6 +165,9 @@ pub struct TransactionConfig {
     /// [`TransactionEvent::CallIdBudgetTripped`](crate::TransactionEvent)
     /// told. `None` — the default — counts nothing.
     pub call_id_budget: Option<CallIdBudget>,
+    /// Where the messages both ways are counted by peer: the one the endpoints of the
+    /// node count their connections in.
+    pub traffic: Arc<Traffic>,
 }
 
 /// The output event queue's floor and ceiling.
@@ -210,6 +214,7 @@ impl TransactionConfig {
             stream_refuse_events: None,
             first_hop: None,
             call_id_budget: None,
+            traffic: Arc::default(),
         }
     }
 }

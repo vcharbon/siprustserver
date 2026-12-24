@@ -270,7 +270,7 @@ async fn deliver<'a>(
     if shared.table.is_released() {
         return Ok(());
     }
-    let counters = &shared.counters;
+    let counters = &shared.datagrams;
     let mut arrival = Arrival::on_connection(message);
     let load = shared.inbound.load();
     let hook = shared.pre_ingress.as_ref();

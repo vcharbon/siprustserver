@@ -274,26 +274,29 @@ impl RunnerEnv {
             )
         };
 
+        let metrics = B2buaMetrics::new();
         let net = RealSignalingNetwork::new();
         let first_at = if homes.len() > 1 { homes_env::canonical(listen_sa) } else { listen_sa };
-        let bound = self.bind_socket(&net, (first_at, Transport::Udp), brake_hook()).await?;
+        let bound =
+            self.bind_socket(&net, (first_at, Transport::Udp), (brake_hook(), &metrics)).await?;
         let endpoint = capture_env::captured(bound, self.capture.as_deref(), name)?;
         let local = endpoint.local_addr();
         log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);
         let mut further_homes = Vec::with_capacity(self.further_homes.len());
         for home in homes.iter().skip(1) {
             let at = (homes_env::bound_at(home), home.transport);
-            let endpoint = self.bind_socket(&net, at, brake_hook()).await?;
+            let endpoint = self.bind_socket(&net, at, (brake_hook(), &metrics)).await?;
             log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);
             let address = endpoint.local_addr();
             further_homes.push(BoundHome { name: home.name.clone(), address, endpoint });
         }
 
+        let datagrams = further_homes.iter().filter(|home| !home.takes_connections());
         let udp_metrics = udp_metrics::over_homes(
             self.queue_max,
             brake_counters.clone(),
             std::iter::once(&endpoint)
-                .chain(further_homes.iter().map(|home| &home.endpoint))
+                .chain(datagrams.map(|home| &home.endpoint))
                 .cloned()
                 .collect(),
         );
@@ -362,7 +365,7 @@ impl RunnerEnv {
             udp_metrics,
             id_gen,
             refusals,
-            metrics: B2buaMetrics::new(),
+            metrics,
             clock,
             metrics_sa,
             env: self,
@@ -420,13 +423,14 @@ impl RunnerEnv {
 
     /// A socket of `net` bound at `addr` over `transport` under the pre-ingress
     /// hook `brake`, as every home's is: an inbound queue of `queue_max`, and
-    /// over UDP the socket buffers `udp_sndbuf` and `udp_rcvbuf` request. `Err` is the boot
+    /// over UDP the socket buffers `udp_sndbuf` and `udp_rcvbuf` request; its connections
+    /// are counted by peer in `metrics`. `Err` is the boot
     /// refusal of a bind failure.
     async fn bind_socket(
         &self,
         net: &RealSignalingNetwork,
         (addr, transport): (SocketAddr, Transport),
-        brake: sip_net::PreIngressHook,
+        (brake, metrics): (sip_net::PreIngressHook, &B2buaMetrics),
     ) -> Result<Arc<dyn UdpEndpoint>, String> {
         let mut bind_opts = BindUdpOpts::new(addr, self.queue_max).with_pre_ingress(brake);
         if let Some(bytes) = self.udp_sndbuf {
@@ -437,7 +441,10 @@ impl RunnerEnv {
         }
         let bound = match transport {
             Transport::Udp => net.bind_udp(bind_opts).await,
-            Transport::Tcp => net.bind_stream(sip_net::BindStreamOpts::new(bind_opts)).await,
+            Transport::Tcp => {
+                let opts = sip_net::BindStreamOpts::new(bind_opts);
+                net.bind_stream(opts.counted_in(metrics.traffic().clone())).await
+            }
             Transport::Tls => return Err(format!("{addr}: this runner serves no TLS")),
         };
         Ok(bound.map_err(|e| format!("bind {addr} failed: {e:?}"))?.into())
