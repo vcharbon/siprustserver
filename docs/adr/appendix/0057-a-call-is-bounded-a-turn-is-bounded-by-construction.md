@@ -175,10 +175,12 @@ and the teardown's retirement of the call's timers clears it. The shell then:
   The caller's CANCEL: the layer answered it 200 and her INVITE 487 (§9.2), so
   she is owed no 503 and the CDR states none. A callee's refusal or dead hop on a
   route that fails over leaves no leg alive, and the teardown answers the caller
-  at once. A 2xx to the INVITE this side last sent on its own account on a
-  confirmed dialog: the teardown's BYE follows its ACK (§13.2.2.4, §15). A
-  relayed INVITE answered 2xx stays pending: its originator is owed the
-  teardown's 487 (§15.1.2), and the 2xx draws its ACK when it is repeated. A 2xx to the INVITE that
+  at once. A 2xx to the INVITE this side last sent on a confirmed dialog: the
+  teardown's BYE follows its ACK (§13.2.2.4, §15). A relay whose originator
+  awaits a final stays pending instead: she is owed the teardown's 487
+  (§15.1.2), and the 2xx draws its ACK when it is repeated. The final or the
+  timeout of this side's BYE: the leg is waited for no more (§15.1.1). A leg
+  that ends takes its timers. A 2xx to the INVITE that
   dialled a leg is not written (its ACK is the call's to send), nor is a
   provisional, nor the timeout of an INVITE that rang: that INVITE still rings,
   and its CANCEL's 487 is still coming. A panicked turn's event is written the

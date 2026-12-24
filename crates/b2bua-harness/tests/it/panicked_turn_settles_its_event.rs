@@ -25,7 +25,7 @@ use tokio::time::Instant;
 
 use crate::common::failover_scene::{
     assert_bare_503, retained_rejection_status, FailoverScene, ANSWERED_WITHIN,
-    FIRST_RESPONSE_DEADLINE, HOP, PAST_THE_TEARDOWN,
+    FIRST_RESPONSE_DEADLINE, HOP, NO_ANSWER, PAST_THE_TEARDOWN,
 };
 
 fn no_init(_: &RuleCall) -> Option<ServiceSeed> {
@@ -52,6 +52,10 @@ fn on_a_486() -> Vec<RuleDefinition> {
 
 fn on_a_timeout() -> Vec<RuleDefinition> {
     vec![rule_on(Match::timeout(), panics)]
+}
+
+fn on_a_bye_answer() -> Vec<RuleDefinition> {
+    vec![rule_on(Match::response().method("BYE"), panics)]
 }
 
 fn on_a_cancelled() -> Vec<RuleDefinition> {
@@ -111,10 +115,11 @@ async fn a_panic_on_a_refusal_answers_the_caller_a_bare_503() {
     assert_answered_at_once(f, call, refused).await;
 }
 
-/// The same after bob rang, his leg early when the turn panics.
+/// The same after bob rang, his leg early and its no-answer timer armed when
+/// the turn panics.
 #[tokio::test(start_paused = true)]
 async fn a_panic_on_a_refusal_after_ringing_cancels_nothing() {
-    let f = FailoverScene::serving("panic-refusal-ringing", |_| {}, panicking(on_a_486)).await;
+    let f = FailoverScene::ringing_out("panic-refusal-ringing", panicking(on_a_486)).await;
     let (mut call, mut uas) = f.dial().await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
@@ -134,6 +139,41 @@ async fn a_panic_on_a_dead_hop_answers_the_caller_a_bare_503() {
     let deadline = Instant::now() + FIRST_RESPONSE_DEADLINE;
     f.s.h.advance(FIRST_RESPONSE_DEADLINE).await;
     assert_answered_at_once(f, call, deadline).await;
+}
+
+/// bob rings past his no-answer time and is CANCELled; his 200 crosses the
+/// CANCEL, so he is ACKed and BYEd (RFC 3261 §9.1, §15), and carol is dialled.
+/// The turn of bob's 200 to that BYE panics: his dialog is over, the teardown
+/// waits for carol alone, and alice is answered the bare 503 as soon as
+/// carol's CANCELled INVITE ends.
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_a_bye_s_answer_leaves_nothing_to_wait_for_on_that_leg() {
+    let f = FailoverScene::ringing_out("panic-bye-answer", panicking(on_a_bye_answer)).await;
+    let (mut call, mut uas) = f.dial().await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    f.s.h.advance(NO_ANSWER - HOP / 2).await;
+    uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    let mut bob_cancel = f.s.bob.receive("CANCEL").await;
+    bob_cancel.respond(200, "OK").await;
+    f.s.bob.receive("ACK").await;
+    let mut bob_bye = f.s.bob.receive("BYE").await;
+    let mut at_carol = f.carol.receive("INVITE").await;
+    at_carol.respond(180, "Ringing").await;
+    call.expect(180).await;
+
+    bob_bye.respond(200, "OK").await;
+    let mut carol_cancel = f.carol.receive("CANCEL").await;
+    carol_cancel.respond(200, "OK").await;
+    let ended = Instant::now();
+    at_carol.respond(487, "Request Terminated").await;
+    f.carol.receive("ACK").await;
+    let (resp, _) = call.try_expect_final(503).await.expect("alice is answered 503");
+    assert_bare_503(&resp);
+    let waited = ended.elapsed();
+    assert!(waited <= ANSWERED_WITHIN, "alice's 503 follows carol's 487 at once: {waited:?}");
+    assert_ended_by_the_panic(&f.s).await;
+    let _ = f.s.finish().await;
 }
 
 /// alice CANCELs her ringing INVITE and the turn of her CANCEL panics. The

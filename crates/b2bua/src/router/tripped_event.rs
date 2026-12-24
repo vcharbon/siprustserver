@@ -5,16 +5,35 @@
 //! client transaction completed and ACKed (RFC 3261 §17.1.1.3); an INVITE's
 //! `Response` timeout (nothing answered it), whose CANCEL the transaction
 //! holds unsent (§9.1); the caller's CANCEL, answered 200 with her INVITE's
-//! 487 (§9.2); a 2xx to the INVITE this side last sent on its own account on a
-//! confirmed dialog, whose ACK the teardown sends ahead of its BYE (§13.2.2.4,
-//! §15). A relayed INVITE its target answered 2xx stays pending: the teardown
-//! owes its originator a final (§15.1.2).
+//! 487 (§9.2); a 2xx to the INVITE this side last sent on a confirmed dialog,
+//! whose ACK the teardown sends ahead of its BYE (§13.2.2.4, §15), a relay
+//! whose originator awaits a final aside: it stays pending, and the teardown
+//! answers her (§15.1.2). The final to this side's BYE, or its
+//! timeout, ends the dialog it was sent on (§15.1.1).
 
+use b2bua_core::effects::{CriticalStateEffect, HandlerResult};
 use b2bua_core::rules::relay::{cancelled_final, owe_ack_of_untaken_2xx};
 use b2bua_core::turn_notes::TurnNotes;
 use b2bua_sdk::event::CallEvent;
-use call::{Call, TxnTimeoutKind};
+use call::{Call, Dialog, DialogEnd, DialogState, EndingBy, LegState, TxnTimeoutKind};
 use sip_message::{Method, SipMessage, SipResponse};
+
+/// [`record`] on the safepoint `result` commits: a leg that ends takes its
+/// timers with it, off the ledger and off the driver.
+pub(super) fn settle(result: &mut HandlerResult, event: &CallEvent, now_ms: i64) {
+    let call = &mut result.call;
+    record(call, event, now_ms);
+    let ended: Vec<String> = std::iter::once(&call.a_leg)
+        .chain(&call.b_legs)
+        .filter(|leg| leg.state() == LegState::Terminated)
+        .map(|leg| leg.leg_id.clone())
+        .collect();
+    let gone = call::helpers::retire_timers(call, |t| {
+        t.leg_id().is_some_and(|id| ended.iter().any(|leg_id| leg_id == id))
+    });
+    let cancelled = gone.into_iter().map(|t| CriticalStateEffect::CancelTimer { key: t.key });
+    result.effects.critical.extend(cancelled);
+}
 
 /// Write on `call`, the safepoint of a discarded turn, what the transaction
 /// layer made true of `event`, received at `now_ms` (module doc).
@@ -24,7 +43,17 @@ pub(super) fn record(call: &mut Call, event: &CallEvent, now_ms: i64) {
             if let SipMessage::Response(resp) = message.as_ref() {
                 record_completed_invite(call, resp, now_ms);
                 record_untaken_2xx(call, resp);
+                record_answered_bye(call, resp);
             }
+        }
+        CallEvent::Timeout { method, leg_id: Some(leg_id), .. }
+            if method.as_deref() == Some(Method::Bye.as_str()) =>
+        {
+            call::helpers::update_leg(call, leg_id, |leg| {
+                if let Some(d) = leg.dialogs.confirmed_mut() {
+                    end_by_own_bye(d, None);
+                }
+            });
         }
         CallEvent::Timeout {
             timeout_kind: TxnTimeoutKind::Response,
@@ -63,7 +92,7 @@ fn record_completed_invite(call: &mut Call, resp: &SipResponse, now_ms: i64) {
 }
 
 /// Write on `call` that `resp`, a 2xx to the INVITE this side last sent on
-/// its own account on one of its legs' confirmed dialogs, awaits its ACK
+/// one of its legs' confirmed dialogs, awaits this side's ACK
 /// ([`owe_ack_of_untaken_2xx`]).
 fn record_untaken_2xx(call: &mut Call, resp: &SipResponse) {
     if !(200..300).contains(&resp.status()) || resp.cseq().method() != Method::Invite {
@@ -84,6 +113,31 @@ fn record_untaken_2xx(call: &mut Call, resp: &SipResponse) {
         return;
     };
     owe_ack_of_untaken_2xx(call, &leg_id, resp);
+}
+
+/// Write on `call` that `resp`, the final to the BYE this side sent on one of
+/// its dialogs, ended that dialog (RFC 3261 §15.1.1): the call waits on
+/// nothing more from it, and no copy of that final follows.
+fn record_answered_bye(call: &mut Call, resp: &SipResponse) {
+    if resp.status() < 200 || resp.cseq().method() != Method::Bye {
+        return;
+    }
+    let (Some(ours), Some(theirs)) = (resp.from().tag(), resp.to().tag()) else { return };
+    let call_id = resp.call_id().as_str();
+    let legs = std::iter::once(&mut call.a_leg).chain(&mut call.b_legs);
+    for leg in legs.filter(|leg| leg.call_id == call_id) {
+        if let Some(d) = leg.dialogs.by_tags_mut(ours, theirs) {
+            end_by_own_bye(d, Some(resp.status()));
+        }
+    }
+}
+
+/// End `dialog`, left ending by this side's BYE, with that BYE's
+/// `final_status`, `None` where its transaction timed out.
+fn end_by_own_bye(dialog: &mut Dialog, final_status: Option<u16>) {
+    if dialog.state == DialogState::Ending(EndingBy::Bye) {
+        dialog.state = DialogState::Ended(DialogEnd::OurBye { final_status });
+    }
 }
 
 /// Write on `call` the 487 the transaction layer answered the caller's

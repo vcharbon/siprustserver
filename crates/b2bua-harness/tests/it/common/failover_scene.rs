@@ -35,6 +35,10 @@ pub const ANSWERED_WITHIN: Duration = Duration::from_millis(500);
 /// forces terminal a call the teardown left waiting.
 pub const PAST_THE_TEARDOWN: Duration = Duration::from_secs(33);
 
+/// How long bob may ring before a call of [`FailoverScene::ringing_out`]
+/// fails over to carol.
+pub const NO_ANSWER: Duration = Duration::from_secs(20);
+
 /// One hop of the simulated network.
 pub const HOP: Duration = Duration::from_millis(SIMULATED_TRANSIT_DELAY_MS);
 
@@ -42,15 +46,20 @@ pub const HOP: Duration = Duration::from_millis(SIMULATED_TRANSIT_DELAY_MS);
 /// default: an INVITE nothing answered by then has a dead hop.
 pub const FIRST_RESPONSE_DEADLINE: Duration = Duration::from_secs(5);
 
-/// Routes to `bob_port` holding `trunk-a`, with a callback context, so a
+/// Routes to `bob_port`, ringing for `no_answer` at most, holding `trunk-a`, with a callback context, so a
 /// failure consults the decision service; its answer fails over to carol,
 /// holding `trunk-b`. Each consult answered counts on `consults`.
-pub fn failover_routes(bob_port: u16, consults: Arc<AtomicUsize>) -> Arc<dyn CallDecisionEngine> {
+pub fn failover_routes(
+    bob_port: u16,
+    no_answer: Option<Duration>,
+    consults: Arc<AtomicUsize>,
+) -> Arc<dyn CallDecisionEngine> {
     Arc::new(
         ScriptedDecisionEngine::builder()
             .fallback(move |_| {
                 let mut r = route_to("127.0.0.1", bob_port);
                 r.callback_context = Some("ctx".into());
+                r.no_answer_ms = no_answer.map(|d| d.as_millis() as i64);
                 r.call_limiter = vec![LimiterEntry { id: "trunk-a".into(), limit: 10 }];
                 NewCallResponse::Route(r)
             })
@@ -84,10 +93,27 @@ impl FailoverScene {
         tune: impl FnOnce(&mut B2buaConfig) + 'static,
         services: Vec<ServiceDef>,
     ) -> Self {
+        Self::build(name, tune, services, None).await
+    }
+
+    /// The scene of a B2BUA running `services`, bob ringing for
+    /// [`NO_ANSWER`] at most.
+    pub async fn ringing_out(name: &str, services: Vec<ServiceDef>) -> Self {
+        Self::build(name, |_| {}, services, Some(NO_ANSWER)).await
+    }
+
+    async fn build(
+        name: &str,
+        tune: impl FnOnce(&mut B2buaConfig) + 'static,
+        services: Vec<ServiceDef>,
+        no_answer: Option<Duration>,
+    ) -> Self {
         let consults = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&consults);
         let s = B2buaScene::with_b2bua(name, move |bob_port| {
-            B2buaSut::builder(failover_routes(bob_port, counted)).tune(tune).services(services)
+            B2buaSut::builder(failover_routes(bob_port, no_answer, counted))
+                .tune(tune)
+                .services(services)
         })
         .await;
         let carol = s.h.agent("carol", &format!("127.0.0.1:{CAROL_PORT}")).await;

@@ -124,8 +124,10 @@ of the event, the facts a trip writes (ADR-0057 §4), and it releases the ACK or
 CANCEL's answers the layer holds for the turn. A callee's refusal then leaves no leg
 ringing on the record, and the teardown answers the caller at once instead of
 waiting out `TerminatingTimeout`. Unlike a trip, a panic answers no in-dialog
-request: the release does, or forgets it. An aborted body settles nothing: the
-stale verdicts queued behind it force the call terminal.
+request: the release does, or forgets it. An aborted body settles nothing. The
+stale verdicts queued behind it force the call terminal; a flood's abort
+tears down from the record as it stood, `TerminatingTimeout` bounding what is
+never answered again.
 
 A turn past a per-call cap is reported through the same hook (ADR-0057 §4): it
 strikes a call not struck yet, its `fatal-error` verdict naming the cap; a later

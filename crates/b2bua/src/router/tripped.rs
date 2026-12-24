@@ -27,7 +27,7 @@ use crate::effects::HandlerResult;
 /// safepoint's anchor slot, which its creation wrote. `in_hand` is the
 /// in-dialog event the turn handled: a request among them is answered `500`
 /// here, and what the transaction layer made true of it is written on the
-/// safepoint ([`super::tripped_event::record`]). The caller's initial
+/// safepoint ([`super::tripped_event::settle`]). The caller's initial
 /// INVITE is none: its final is the verdict's teardown's (ADR-0022). The
 /// caller holds the per-call lock.
 pub(super) async fn fail_turn(
@@ -70,11 +70,12 @@ pub(super) async fn fail_answering(
             crate::trace::emit::turn_fact(call_ref, &fact);
         }
         call.limiter.owe_release();
+        let mut result = HandlerResult::new(call);
         if let Some((event, _)) = &in_hand {
-            super::tripped_event::record(&mut call, event, now_ms);
+            super::tripped_event::settle(&mut result, event, now_ms);
         }
         let label = &"the safepoint of a turn past a per-call cap";
-        commit_safepoint(ctx, call_ref, HandlerResult::new(call), now_ms, label).await;
+        commit_safepoint(ctx, call_ref, result, now_ms, label).await;
     }
     if let Some((event, answer)) = in_hand {
         super::process::answer_after_the_write(ctx, call_ref, event, answer).await;
