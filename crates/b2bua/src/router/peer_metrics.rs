@@ -266,6 +266,7 @@ mod tests {
             sdp_session: Default::default(),
             sdp_facts: Default::default(),
             home: None,
+            peer: None,
         }
     }
 

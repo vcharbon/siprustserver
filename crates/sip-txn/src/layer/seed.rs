@@ -474,6 +474,9 @@ impl Owner {
         if !self.not_muted((message.call_id().as_str(), arrival.1), Direction::In) {
             return Reoffer::Muted;
         }
+        if self.is_answer_of_another_peer(&message) {
+            return Reoffer::Unmatched;
+        }
         let matched = match message {
             SipMessage::Response(resp) => self.inbound_response(homes, resp, arrival, true).await,
             SipMessage::Request(req) if req.method() == Method::Cancel => {

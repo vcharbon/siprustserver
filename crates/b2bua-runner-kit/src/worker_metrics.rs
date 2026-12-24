@@ -139,6 +139,7 @@ pub fn txn_metrics_text(m: &sip_txn::TransactionMetrics) -> String {
     c::SERVER_FINAL_UNSEEN_BRANCH.render_value(&mut s, m.server_final_unseen_branch());
     c::LATE_2XX_DROPPED.render_value(&mut s, m.late_2xx_dropped());
     c::RESPONSES_OFF_HOME.render_value(&mut s, m.responses_off_home());
+    c::RESPONSES_OF_ANOTHER_PEER.render_value(&mut s, m.responses_of_another_peer());
     c::COPIES_OFF_HOME.render_value(&mut s, m.copies_off_home());
     c::VIA_STAMPS_UNWRITTEN.render_value(&mut s, m.via_stamps_unwritten());
     c::PARSE_ERRORS.render_value(&mut s, m.parse_errors());

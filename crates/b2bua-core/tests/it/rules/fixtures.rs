@@ -110,6 +110,7 @@ pub(super) fn execute_with(
 ) -> HandlerResult {
     let event = CallEvent::Cancelled {
         home: 0,
+        peer: None,
         call_id: call.a_leg.call_id.clone(),
         from_tag: call.a_leg_invite.from_tag.clone(),
         invite_cseq: None,
@@ -287,6 +288,7 @@ pub(super) fn b_leg_pending() -> Leg {
         sdp_session: Default::default(),
         sdp_facts: Default::default(),
         home: None,
+        peer: None,
     }
 }
 

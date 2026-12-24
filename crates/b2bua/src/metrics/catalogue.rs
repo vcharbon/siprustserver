@@ -296,6 +296,7 @@ pub const TXN: &[Family] = &[
     txn::SERVER_FINAL_UNSEEN_BRANCH,
     txn::LATE_2XX_DROPPED,
     txn::RESPONSES_OFF_HOME,
+    txn::RESPONSES_OF_ANOTHER_PEER,
     txn::COPIES_OFF_HOME,
     txn::VIA_STAMPS_UNWRITTEN,
     txn::PARSE_ERRORS,

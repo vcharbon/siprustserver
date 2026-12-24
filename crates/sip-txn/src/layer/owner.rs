@@ -13,6 +13,7 @@ use bytes::Bytes;
 
 use sip_ids::SigningKey;
 use sip_message::SipParser;
+use sip_net::stream::PeerIdentity;
 use tokio::sync::mpsc;
 use tokio_util::time::{delay_queue::Key, DelayQueue};
 
@@ -74,6 +75,9 @@ pub(super) struct Owner {
     /// The connection the packet of this turn came on; `None` for a datagram, and
     /// out of such a turn.
     pub(super) on_stream: Option<OnStream>,
+    /// The authenticated peer that sent the message of this turn; `None` where
+    /// peers are not authenticated, and out of such a turn.
+    pub(super) sender: Option<Arc<PeerIdentity>>,
     /// The entry stamps of the events in `events_tx`'s queue.
     pub(super) event_ages: Arc<EventAges>,
     /// The keepalive lane ([`TransactionConfig::keepalive_lane`](crate::TransactionConfig)),
@@ -217,6 +221,7 @@ impl Owner {
             ),
             reliable,
             on_stream: None,
+            sender: None,
             event_ages,
             keepalive_tx,
             unattributed_tx,

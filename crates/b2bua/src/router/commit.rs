@@ -284,7 +284,8 @@ fn prepare<'a>(
     let (ack, cancel) = trigger.map_or((None, None), held::of);
     let (result, admission) = super::unheld_book::admit_turn(ctx, result, now_ms);
     let config = ctx.landing_config_of(&result.call);
-    let result = crate::landing::land(result, &ctx.landing_under(&config), now_ms);
+    let mut result = crate::landing::land(result, &ctx.landing_under(&config), now_ms);
+    super::dialled_peer::name(ctx, &mut result);
     let kind = TurnKind::of(&result, received);
     let awaited_before = ctx.state.resident(call_ref).is_some_and(|c| !c.awaited.is_empty());
     let commit = classify(Landed::of(&result), || Residency::of(ctx, call_ref));

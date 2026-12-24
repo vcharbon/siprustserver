@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use layer_harness::ParanoidViolation;
-use sip_net::{max_udp_payload, BindStreamOpts, ConnectionId, StreamCounters};
+use sip_net::{max_udp_payload, BindStreamOpts, Recipient, StreamCounters};
 
 use crate::net::{SignalingNetwork, UdpEndpoint};
 use crate::types::{
@@ -140,13 +140,16 @@ impl UdpEndpoint for ParanoidEndpoint {
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        connection: ConnectionId,
+        recipient: &Recipient,
     ) -> Result<(), SendError> {
         self.check_send(buf, dst);
-        self.inner.send_on(buf, dst, connection).await
+        self.inner.send_on(buf, dst, recipient).await
     }
-    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
-        self.inner.reached_on(connection, dst)
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
+        self.inner.peer_at(dst)
     }
     async fn recv(&self) -> Option<UdpPacket> {
         self.inner.recv().await

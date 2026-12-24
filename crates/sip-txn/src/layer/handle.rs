@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use sip_message::{SipMessage, SipParser, SipRequest, SipResponse};
+use sip_net::stream::PeerName;
 use sip_net::UdpEndpoint;
 use tokio::sync::{mpsc, oneshot};
 
@@ -22,8 +23,9 @@ pub use super::config::TransactionConfig;
 use super::event_age::EventAges;
 pub use super::event_receiver::{LaneEvents, TransactionEvents};
 use super::held_cancel::CancelledInvite;
-use super::home::{Home, HomeId, HomeSendError, Homes, SpawnError};
+use super::home::{Home, HomeId, HomeSendError, Homes, Served, SpawnError};
 use super::key::{ServerTxnId, ServerTxnKey};
+use super::next_hop::NextHop;
 use super::orphan::OrphanOrigin;
 use super::owner::Owner;
 use super::reliable::Reliable;
@@ -66,6 +68,8 @@ pub struct TransactionLayer {
     /// The homes the layer serves: a send naming another is refused before it
     /// reaches the owner.
     homes: Reliable,
+    /// The endpoint of each home, where one authenticates its peers.
+    secured: Option<Arc<[std::sync::Weak<dyn UdpEndpoint>]>>,
 }
 
 impl TransactionLayer {
@@ -132,6 +136,7 @@ impl TransactionLayer {
 
         let metrics_inner = Arc::new(MetricsInner::new());
         let served = Reliable::of(&homes);
+        let secured = homes.iter().any(Served::is_secured).then(|| homes.inbound().into());
         let metrics = TransactionMetrics::new(
             metrics_inner.clone(),
             events_tx.clone(),
@@ -149,7 +154,10 @@ impl TransactionLayer {
         let turns = run(owner, homes, cmd_rx, forget_rx, unreached, owner_pulse.clone());
         let owner_abort = tokio::spawn(turns).abort_handle();
 
-        (Self { cmd_tx, forget_tx, metrics, owner_abort, owner_pulse, homes: served }, events)
+        (
+            Self { cmd_tx, forget_tx, metrics, owner_abort, owner_pulse, homes: served, secured },
+            events,
+        )
     }
 
     /// `Ok` when the layer serves `home`.
@@ -161,6 +169,19 @@ impl TransactionLayer {
     /// nothing twice hop by hop; `false` for a home the layer does not serve.
     pub fn is_over_connections(&self, home: HomeId) -> bool {
         self.homes.serves(home).unwrap_or_default()
+    }
+
+    /// Whether a home it serves authenticates its peers.
+    pub fn authenticates_peers(&self) -> bool {
+        self.secured.is_some()
+    }
+
+    /// The authenticated peer a request sent from `home` to `address` alone goes
+    /// to: the only one expected there; `None` where there is none, or several, or
+    /// `home` authenticates nobody.
+    pub fn peer_at(&self, address: SocketAddr, home: HomeId) -> Option<PeerName> {
+        let endpoint = self.secured.as_ref()?.get(usize::from(home.index()))?;
+        endpoint.upgrade()?.peer_at(address)
     }
 
     /// Where every answer to `req`, received from `src` on `home`, goes (RFC
@@ -224,7 +245,7 @@ impl TransactionLayer {
         dest: SocketAddr,
         txn_type: TxnKind,
     ) -> Result<ClientTransactionHandle, TransactionLayerClosed> {
-        self.request_from(msg, dest, txn_type, HomeId::FIRST).await
+        self.request_from(msg, dest.into(), txn_type, HomeId::FIRST).await
     }
 
     /// [`send_request`](Self::send_request) from `home`. A home the layer
@@ -234,15 +255,17 @@ impl TransactionLayer {
     /// transaction sends after — its retransmissions, its CANCEL, the ACK of
     /// its non-2xx final. A CANCEL on the branch of a live client INVITE
     /// transaction leaves from that transaction's home, whatever `home` says.
+    /// Where peers are authenticated all of it goes to the peer `dest` names, else
+    /// to the one expected at its address, whose responses alone are taken.
     pub async fn send_request_on(
         &self,
         msg: SipRequest,
-        dest: SocketAddr,
+        dest: impl Into<NextHop>,
         txn_type: TxnKind,
         home: HomeId,
     ) -> Result<ClientTransactionHandle, HomeSendError> {
         self.serving(home)?;
-        Ok(self.request_from(msg, dest, txn_type, home).await?)
+        Ok(self.request_from(msg, dest.into(), txn_type, home).await?)
     }
 
     /// The request's roundtrip, `msg` boxed before the future is built: the
@@ -250,7 +273,7 @@ impl TransactionLayer {
     fn request_from(
         &self,
         msg: SipRequest,
-        dest: SocketAddr,
+        dest: NextHop,
         txn_type: TxnKind,
         home: HomeId,
     ) -> impl Future<Output = Result<ClientTransactionHandle, TransactionLayerClosed>> + '_ {
@@ -380,7 +403,7 @@ impl TransactionLayer {
         buf: Vec<u8>,
         dest: SocketAddr,
     ) -> Result<(), TransactionLayerClosed> {
-        self.raw_from(call_id, buf, dest, HomeId::FIRST).await
+        self.raw_from(call_id, buf, dest.into(), HomeId::FIRST).await
     }
 
     /// [`send_raw`](Self::send_raw) from `home`; a home the layer does not
@@ -389,18 +412,18 @@ impl TransactionLayer {
         &self,
         call_id: &str,
         buf: Vec<u8>,
-        dest: SocketAddr,
+        dest: impl Into<NextHop>,
         home: HomeId,
     ) -> Result<(), HomeSendError> {
         self.serving(home)?;
-        Ok(self.raw_from(call_id, buf, dest, home).await?)
+        Ok(self.raw_from(call_id, buf, dest.into(), home).await?)
     }
 
     async fn raw_from(
         &self,
         call_id: &str,
         buf: Vec<u8>,
-        dest: SocketAddr,
+        dest: NextHop,
         home: HomeId,
     ) -> Result<(), TransactionLayerClosed> {
         let call_id = call_id.to_string();
@@ -453,12 +476,13 @@ impl TransactionLayer {
         message: SipMessage,
         src: SocketAddr,
     ) -> Result<Reoffer, TransactionLayerClosed> {
-        self.reoffer_from(message, src, HomeId::FIRST).await
+        self.reoffer_from(message, (src, HomeId::FIRST)).await
     }
 
     /// [`reoffer`](Self::reoffer), the datagram taken as arrived on `home`,
     /// the one the event that carried it named; refused with nothing taken
-    /// when the layer does not serve `home`.
+    /// when the layer does not serve `home`. The peer that sent it is not told:
+    /// a client transaction whose peer is known takes no response so.
     pub async fn reoffer_on(
         &self,
         message: SipMessage,
@@ -466,15 +490,14 @@ impl TransactionLayer {
         home: HomeId,
     ) -> Result<Reoffer, HomeSendError> {
         self.serving(home)?;
-        Ok(self.reoffer_from(message, src, home).await?)
+        Ok(self.reoffer_from(message, (src, home)).await?)
     }
 
     /// The reoffer's roundtrip, `message` boxed before the future is built.
     fn reoffer_from(
         &self,
         message: SipMessage,
-        src: SocketAddr,
-        home: HomeId,
+        (src, home): (SocketAddr, HomeId),
     ) -> impl Future<Output = Result<Reoffer, TransactionLayerClosed>> + '_ {
         let message = Box::new(message);
         self.roundtrip(move |reply| Command::Reoffer { message, src, home, reply })

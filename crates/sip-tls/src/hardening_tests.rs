@@ -49,7 +49,7 @@ fn each_configuration_is_hardened_the_same() {
             assert!(!config.session_storage.can_cache() && !config.ticketer.enabled());
             assert!(config.cert_compressors.is_empty() && config.cert_decompressors.is_empty());
         }
-        let dialled = serving.destinations.values().next().expect("one");
+        let dialled = serving.destinations.values().flatten().next().expect("one");
         let config = &dialled.config;
         assert_eq!(config.require_ems, required);
         assert!(config.enable_sni && !config.enable_early_data && !config.enable_secret_extraction);

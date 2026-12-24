@@ -13,10 +13,11 @@ use crate::settings::Serving;
 use crate::turns::Turn;
 
 /// Who opened a connection, and so how its peer is judged.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum OpenedBy {
     Peer,
-    Us,
+    /// This side, for that destination's peer.
+    Us(PeerName),
 }
 
 /// Who a peer is, and what its certificate states.
@@ -57,11 +58,11 @@ pub(crate) async fn told<T>(changes: Option<&mut watch::Receiver<T>>) {
 impl Met {
     pub fn judge(&self, serving: &Serving, asked: Asked) -> Result<Known, Insecure> {
         let now = self.clock.now().ok_or(Insecure::Fault)?;
-        match self.opened_by {
+        match &self.opened_by {
             OpenedBy::Peer => serving.client(&self.chain, self.peer, now, asked),
-            OpenedBy::Us => {
-                let ready = serving.destinations.get(&canonical(self.peer));
-                ready.ok_or(Insecure::Unnamed)?.server(&self.chain, now, asked)
+            OpenedBy::Us(to) => {
+                let ready = serving.destination(to, self.peer).ok_or(Insecure::Unnamed)?;
+                ready.server(&self.chain, now, asked)
             }
         }
     }

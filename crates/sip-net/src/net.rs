@@ -15,10 +15,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sip_message::Transport;
 
-use crate::stream::{BindStreamOpts, StreamCounters};
+use crate::stream::{BindStreamOpts, PeerName, StreamCounters};
 use crate::types::{
-    BindError, BindErrorReason, BindUdpOpts, ConnectionId, SendError, UdpEndpointCounters,
-    UdpPacket, UndeliveredPacket,
+    BindError, BindErrorReason, BindUdpOpts, Recipient, SendError, SendErrorKind,
+    UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 
 /// A bound UDP endpoint. Owns its inbound queue (the `recv` side) and the
@@ -34,29 +34,44 @@ pub trait UdpEndpoint: Send + Sync {
     /// simulated fabric's own bookkeeping, not for waiting on a socket.
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError>;
 
-    /// Sends on `connection` while it is open, wherever `dst` points (RFC 3261
-    /// §18.2.2). Once it is gone, on another of the same authenticated peer at
-    /// `dst` or at its IP address, else on one opened to `dst` where that peer is
-    /// expected there, else on any other of that peer: a message meant for one
-    /// peer reaches no other. Where nobody is authenticated, as
-    /// [`send_to`](Self::send_to) then, and always over UDP. An endpoint that
-    /// wraps another forwards it.
+    /// Sends to `recipient`. A connection is taken while it is open, wherever
+    /// `dst` points (RFC 3261 §18.2.2). Once it is gone, and for a peer, the
+    /// message goes on one of the same authenticated peer at `dst` or at its IP
+    /// address, else on one opened to `dst` where that peer is expected there,
+    /// else on any other of that peer: a message meant for one peer reaches no
+    /// other. Where nobody is authenticated, a connection that is gone, and any
+    /// over UDP, is as [`send_to`](Self::send_to), and a peer is refused
+    /// ([`NotConnected`](crate::types::SendErrorKind::NotConnected)). An endpoint
+    /// that wraps another forwards it.
     async fn send_on(
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        connection: ConnectionId,
+        recipient: &Recipient,
     ) -> Result<(), SendError> {
-        let _ = connection;
-        self.send_to(buf, dst).await
+        match recipient {
+            Recipient::Connection(_) => self.send_to(buf, dst).await,
+            Recipient::Peer(peer) => Err(SendError {
+                message: format!("no peer is authenticated here, {peer} neither"),
+                kind: SendErrorKind::NotConnected,
+            }),
+        }
     }
 
     /// The address [`send_on`](Self::send_on) sends to now, what a record of the
     /// send names: that of the open connection it takes, else `dst`. An endpoint
     /// that wraps another forwards it.
-    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
-        let _ = connection;
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        let _ = recipient;
         dst
+    }
+
+    /// The authenticated peer a message sent to `dst` alone goes to: the only one
+    /// expected there. `None` where there is none, or several, or nobody is
+    /// authenticated. An endpoint that wraps another forwards it.
+    fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
+        let _ = dst;
+        None
     }
 
     /// Await the next inbound packet. `None` once the
@@ -183,12 +198,15 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        connection: ConnectionId,
+        recipient: &Recipient,
     ) -> Result<(), SendError> {
-        (**self).send_on(buf, dst, connection).await
+        (**self).send_on(buf, dst, recipient).await
     }
-    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
-        (**self).reached_on(connection, dst)
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        (**self).reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
+        (**self).peer_at(dst)
     }
     async fn recv(&self) -> Option<UdpPacket> {
         (**self).recv().await

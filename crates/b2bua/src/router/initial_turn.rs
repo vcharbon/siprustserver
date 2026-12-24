@@ -62,16 +62,18 @@ pub(super) async fn arrived(
     admitted: Option<(UnbornCall, SetupBudget)>,
     turn: &mut TurnScope,
 ) -> Turn {
-    let CallEvent::Sip { message, src, datagram, home } = event else { return Turn::Consumed };
+    let CallEvent::Sip { message, src, datagram, home, peer } = event else {
+        return Turn::Consumed;
+    };
     let SipMessage::Request(req) = message.as_ref() else { return Turn::Consumed };
     if admitted.is_none() || ctx.state.contains(call_ref) {
-        match judge(ctx, call_ref, (req, *home), unrestored, event, turn).await {
+        match judge(ctx, call_ref, (req, (*home, peer.as_deref())), unrestored, event, turn).await {
             Judged::Left => return Turn::Consumed,
             Judged::Gone => return Turn::Shed,
             Judged::Merged => {}
         }
     }
-    let from = (*src, *home);
+    let from = (*src, *home, peer.as_deref());
     initial_invite_turn(ctx, call_ref, req, from, datagram, now_ms, admitted, turn).await
 }
 
@@ -79,8 +81,8 @@ pub(super) async fn arrived(
 /// at ingress (`super::admit`, ADR-0037); here the home judged, the
 /// store-fault probe, the identity guard, then build + rule the new call. An
 /// INVITE that queued before the call on its identity was resident and falls
-/// on it from another home is refused bare as the gate refuses it
-/// ([`super::wrong_home::is_initial_invite_off_home`], ADR-0080 §4). The probe
+/// on it from another home or another authenticated peer is refused bare as the
+/// gate refuses it ([`super::wrong_home::falls_on_a_call_of_others`]). The probe
 /// runs before the guard's store read, which a faulted store cannot answer: it
 /// refuses the INVITE 500, its first response, and no call is born (ADR-0023).
 /// A setup its caller CANCELed before this turn ran is born and ruled by no
@@ -101,7 +103,8 @@ pub(super) async fn arrived(
 /// call, `None` for a copy, whose budget only ends its wait for its permits: it
 /// asks nothing and answers at once. Every identifier the turn mints is drawn
 /// from `turn`; `datagram` is the INVITE as it arrived on the home at place
-/// `home`, where the caller's leg lives (ADR-0080), what a
+/// `home`, where the caller's leg lives (ADR-0080), from `peer`, whom that leg
+/// is with, what a
 /// trace activation backfills its `sip.in` from. The turn closes at the clock's
 /// reading after its consult, so a lifecycle handler's deadline runs from the
 /// attempt the consult opened.
@@ -110,7 +113,7 @@ async fn initial_invite_turn(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     req: &sip_message::SipRequest,
-    (src, home): (SocketAddr, u8),
+    (src, home, peer): (SocketAddr, u8, Option<&str>),
     datagram: &sip_message::Bytes,
     now_ms: i64,
     admitted: Option<(UnbornCall, SetupBudget)>,
@@ -127,7 +130,7 @@ async fn initial_invite_turn(
     if let Some(waited) = budget.elapsed() {
         ctx.metrics.observe_new_call_turn_wait(waited);
     }
-    if super::wrong_home::is_initial_invite_off_home(ctx, call_ref, req, home) {
+    if super::wrong_home::falls_on_a_call_of_others(ctx, call_ref, req, (home, peer)) {
         refuse_identity_in_use(ctx, None, req, (src, home), &mut turn.ids).await;
         return Turn::Consumed;
     }
@@ -182,6 +185,7 @@ async fn initial_invite_turn(
     }
 
     let mut call = build_initial_call_on(req, src, (&ctx.config, home), &mut turn.ids, now_ms);
+    call.a_leg.peer = peer.map(str::to_string);
     call.received_at = budget.received_ms(&ctx.clock).map_or(now_ms, |at| at.min(now_ms));
     crate::generation_source::pin_at_creation(ctx.generations.as_ref(), &mut call);
     let (config, missing) = match ctx.config_of(&call) {

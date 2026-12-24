@@ -9,8 +9,6 @@
 //!
 //! [`TransactionLayer::release_ack`]: crate::TransactionLayer::release_ack
 
-use std::net::SocketAddr;
-
 use bytes::Bytes;
 use sip_clock::{deadline, delay_queue};
 use sip_message::generators::generate_ack_for_non_2xx;
@@ -18,15 +16,15 @@ use sip_message::{SipRequest, SipResponse};
 use tokio::time::Instant;
 
 use super::home::{Arrival, HomeId, Homes};
+use super::next_hop::NextHop;
 use super::owner::Owner;
 use super::txn::{Timer, TxnRef, TxnState};
-use crate::event::TransactionEvent;
 use crate::timers::ms;
 
 /// What a client INVITE transaction holds as its non-2xx final arrives: its
 /// state, whether it is orphaned, its INVITE, where that went and the home it
 /// left from.
-pub(super) type Rejected = (TxnState, bool, Option<Box<SipRequest>>, (Option<SocketAddr>, HomeId));
+pub(super) type Rejected = (TxnState, bool, Option<Box<SipRequest>>, (Option<NextHop>, HomeId));
 
 impl Owner {
     /// The non-2xx final `resp`, received where `arrival` says, on the client
@@ -76,7 +74,8 @@ impl Owner {
             self.ack_first_non_2xx((homes, home), branch, call_id, ack).await;
         }
         self.complete_non_2xx(branch);
-        self.emit_critical(TransactionEvent::response(resp, arrival, true));
+        let event = self.response_event(resp, arrival, true);
+        self.emit_critical(event);
     }
 
     /// Send `ack`, of Call-ID `call_id`, from `home` toward `dest` now under a
@@ -87,7 +86,7 @@ impl Owner {
         (homes, home): (&Homes, HomeId),
         branch: &str,
         call_id: &str,
-        (ack, dest): (Bytes, SocketAddr),
+        (ack, dest): (Bytes, NextHop),
     ) {
         let bound = self.ack_bound_ms;
         let Some(txn) = self.clients.get_mut(branch).filter(|_| bound > 0) else {

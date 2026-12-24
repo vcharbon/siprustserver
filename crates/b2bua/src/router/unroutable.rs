@@ -140,7 +140,7 @@ async fn answer_from(
 /// `ids`; a final to an INVITE draws what an unknown dialog owes it
 /// ([`super::unheld::answer`]); an ACK or any other response draws nothing.
 pub(super) async fn answer_vanished(ctx: &RouterCtx, event: &CallEvent, ids: &mut TurnIds) {
-    if let CallEvent::Sip { message, src, home, .. } = event {
+    if let CallEvent::Sip { message, src, home, peer, .. } = event {
         match message.as_ref() {
             SipMessage::Request(req) => {
                 let answer = super::late_prack::answer(ctx, req)
@@ -150,7 +150,7 @@ pub(super) async fn answer_vanished(ctx: &RouterCtx, event: &CallEvent, ids: &mu
                 }
             }
             SipMessage::Response(resp) => {
-                super::unheld::answer(ctx, resp, (*src, *home), ids).await
+                super::unheld::answer(ctx, resp, (*src, *home, peer.as_deref()), ids).await
             }
         }
     }
@@ -165,7 +165,7 @@ pub(super) async fn answer_vanished(ctx: &RouterCtx, event: &CallEvent, ids: &mu
 /// ([`super::unheld::answer`]), its ACK drawn from the turn's `ids`; an ACK or
 /// any other response draws nothing.
 pub(super) async fn answer_no_call(ctx: &RouterCtx, event: &CallEvent, ids: &mut TurnIds) {
-    let CallEvent::Sip { message, src, home, .. } = event else { return };
+    let CallEvent::Sip { message, src, home, peer, .. } = event else { return };
     match message.as_ref() {
         SipMessage::Request(req) => {
             if let Some(answer) = super::late_prack::answer(ctx, req) {
@@ -174,7 +174,9 @@ pub(super) async fn answer_no_call(ctx: &RouterCtx, event: &CallEvent, ids: &mut
                 send_no_call_answer(ctx, req, answer, (*src, *home)).await;
             }
         }
-        SipMessage::Response(resp) => super::unheld::answer(ctx, resp, (*src, *home), ids).await,
+        SipMessage::Response(resp) => {
+            super::unheld::answer(ctx, resp, (*src, *home, peer.as_deref()), ids).await
+        }
     }
 }
 

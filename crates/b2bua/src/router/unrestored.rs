@@ -20,6 +20,7 @@ use sip_txn::ServerTxnKey;
 use super::materialise::names_caller_invite;
 use super::resolve::names_a_dialog;
 use super::unroutable::answer_gone_copy;
+use super::wrong_home::Whence;
 use super::RouterCtx;
 use crate::repl::ReadinessState;
 use crate::store::{partition_of, PartitionRole};
@@ -102,7 +103,7 @@ pub(super) enum Judged {
 pub(super) fn judge<'a>(
     ctx: &'a Arc<RouterCtx>,
     call_ref: &'a str,
-    (req, home): (&'a SipRequest, u8),
+    (req, whence): (&'a SipRequest, Whence<'a>),
     unrestored: bool,
     event: &'a CallEvent,
     turn: &'a mut TurnScope,
@@ -117,7 +118,7 @@ pub(super) fn judge<'a>(
             return Judged::Gone;
         };
         if !names_caller_invite(&call, req)
-            || super::wrong_home::is_initial_invite_off_home(ctx, call_ref, req, home)
+            || super::wrong_home::falls_on_a_call_of_others(ctx, call_ref, req, whence)
         {
             return Judged::Merged;
         }

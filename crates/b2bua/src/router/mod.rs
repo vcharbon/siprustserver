@@ -53,6 +53,7 @@ mod cut_short;
 mod dead_verdict;
 mod deferred_parks;
 mod departure;
+mod dialled_peer;
 mod dialog_gate;
 #[cfg(all(test, feature = "media"))]
 mod discarded_turn_tests;

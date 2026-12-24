@@ -6,12 +6,13 @@ use common::*;
 
 use std::sync::Arc;
 
+use call::TxnKind;
 use sip_message::parser::custom::CustomParser;
-use sip_net::stream::{ByteStream, ByteStreams};
+use sip_net::stream::{ByteStream, ByteStreams, PeerName};
 use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{PeersByAddress, SimulatedSignalingNetwork};
 use sip_txn::timers::TIMER_B;
-use sip_txn::{TransactionConfig, TransactionEvent, TransactionLayer, TxnSeed};
+use sip_txn::{HomeId, NextHop, TransactionConfig, TransactionEvent, TransactionLayer, TxnSeed};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct Layer {
@@ -186,4 +187,87 @@ async fn an_answer_with_no_transaction_goes_to_nobody() {
     let dialled = tokio::time::timeout(std::time::Duration::from_secs(5), via.accept()).await;
     assert!(dialled.is_err(), "nothing dials the address its Via names");
     assert!(!layer.cancelled());
+}
+
+/// Who learned the branch of a request answers it for nobody else: its peer's
+/// answer, from any connection of that peer, is the one taken.
+#[tokio::test(start_paused = true)]
+async fn a_request_is_answered_by_the_peer_it_went_to_alone() {
+    for (method, kind) in [("INVITE", TxnKind::Invite), ("OPTIONS", TxnKind::NonInvite)] {
+        let mut layer = Layer::new(config()).await;
+        let mut callee = layer.peer("192.0.2.7:49152").await;
+        let mut stranger = layer.peer("192.0.2.8:49152").await;
+        let request = request_of(&inbound_request(method, "z9hG4bK-asked", "asked", None));
+        let asked = layer.txn.send_request(request, "192.0.2.7:49152".parse().unwrap(), kind);
+        asked.await.expect("sent");
+        assert!(heard(&mut callee).await.starts_with(method));
+
+        for status in [180, 200, 486] {
+            let forged = response_bytes(status, "No", method, "z9hG4bK-asked", "asked", true);
+            stranger.write_all(&forged).await.expect("writes");
+        }
+        assert_eq!((heard(&mut stranger).await.as_str(), layer.taken()), ("", 0), "{method}");
+        assert_eq!(layer.txn.metrics().responses_of_another_peer(), 3, "{method}");
+
+        let mut again = layer.peer("192.0.2.7:49153").await;
+        let answer = response_bytes(486, "Busy Here", method, "z9hG4bK-asked", "asked", true);
+        again.write_all(&answer).await.expect("writes");
+        heard(&mut again).await;
+        assert_eq!(layer.taken(), 1, "{method}: its own answer is taken");
+    }
+}
+
+/// What names its peer goes to it whatever the address says, and to nobody when
+/// that peer is not to be reached: the request then ends before any timer.
+#[tokio::test(start_paused = true)]
+async fn a_request_for_a_peer_goes_to_it_or_to_nobody() {
+    let mut layer = Layer::new(config()).await;
+    let mut other = layer.peer("192.0.2.8:49152").await;
+    let to = |name: &str| NextHop {
+        address: "192.0.2.8:49152".parse().unwrap(),
+        peer: Some(PeerName::new(name).unwrap()),
+    };
+    let request = |call: &str| {
+        request_of(&inbound_request("OPTIONS", &format!("z9hG4bK-{call}"), call, None))
+    };
+    let send = |call: &str, name: &str| {
+        layer.txn.send_request_on(request(call), to(name), TxnKind::NonInvite, HomeId::FIRST)
+    };
+    send("absent", "box7").await.expect("taken");
+    let before = tokio::time::Instant::now();
+    let event = layer.events.recv().await.expect("an event");
+    assert!(matches!(event, TransactionEvent::Timeout { .. }), "{event:?}");
+    assert!(before.elapsed() < std::time::Duration::from_secs(1), "{:?}", before.elapsed());
+    assert_eq!(heard(&mut other).await, "", "it is not that peer");
+
+    let mut wanted = layer.peer("192.0.2.7:49152").await;
+    let send = |call: &str, name: &str| {
+        layer.txn.send_request_on(request(call), to(name), TxnKind::NonInvite, HomeId::FIRST)
+    };
+    send("present", "box7").await.expect("taken");
+    assert!(heard(&mut wanted).await.starts_with("OPTIONS "), "on the connection it opened");
+    assert_eq!(heard(&mut other).await, "");
+}
+
+/// The CANCEL of an INVITE and the ACK of its refusal go where it went.
+#[tokio::test(start_paused = true)]
+async fn the_cancel_and_the_ack_of_an_invite_go_to_its_peer() {
+    let layer = Layer::new(config()).await;
+    let mut callee = layer.peer("192.0.2.7:49152").await;
+    let mut stranger = layer.peer("192.0.2.8:49152").await;
+    let (his, theirs) = ("192.0.2.7:49152".parse().unwrap(), "192.0.2.8:49152".parse().unwrap());
+    let invite = request_of(&inbound_request("INVITE", "z9hG4bK-out", "out", None));
+    layer.txn.send_request(invite, his, TxnKind::Invite).await.expect("sent");
+    assert!(heard(&mut callee).await.starts_with("INVITE "));
+    let ringing = response_bytes(180, "Ringing", "INVITE", "z9hG4bK-out", "out", true);
+    callee.write_all(&ringing).await.expect("writes");
+    heard(&mut callee).await;
+
+    let cancel = request_of(&inbound_request("CANCEL", "z9hG4bK-out", "out", None));
+    layer.txn.send_request(cancel, theirs, TxnKind::Invite).await.expect("sent");
+    assert!(heard(&mut callee).await.starts_with("CANCEL "));
+    let refused = response_bytes(487, "Request Terminated", "INVITE", "z9hG4bK-out", "out", true);
+    callee.write_all(&refused).await.expect("writes");
+    assert_eq!(heard(&mut callee).await.matches("ACK ").count(), 1);
+    assert_eq!(heard(&mut stranger).await, "");
 }

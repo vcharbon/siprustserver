@@ -50,7 +50,7 @@ pub use sip_message::ip_literal::{ip_host, ip_socket_addr};
 pub use stream::{BindStreamOpts, StreamCounters, StreamLimits};
 pub use types::{
     all_ua_roles, BindError, BindErrorReason, BindSummary, BindUdpOpts, ConnectionId,
-    PreIngressAction, PreIngressHook, QueueLoad, ReEmitKind, RecvDisposition, RecvTap, SendError,
-    SendErrorKind, SendNote, SendTap, SocketBuffers, UaRole, UdpEndpointCounters, UdpPacket,
-    UndeliveredPacket, UnreachedTap,
+    PreIngressAction, PreIngressHook, QueueLoad, ReEmitKind, Recipient, RecvDisposition, RecvTap,
+    SendError, SendErrorKind, SendNote, SendTap, SocketBuffers, UaRole, UdpEndpointCounters,
+    UdpPacket, UndeliveredPacket, UnreachedTap,
 };

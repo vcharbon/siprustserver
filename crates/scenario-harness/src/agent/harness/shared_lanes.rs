@@ -13,6 +13,7 @@ use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 
 use super::{Harness, RECV_TIMEOUT, SUT_QUEUE_MAX};
 use crate::carrier::Carrier;
+use crate::SIMULATED_TRANSIT_DELAY_MS;
 
 impl Harness {
     /// A session over a caller-built simulated fabric, which the caller may
@@ -46,6 +47,15 @@ impl Harness {
         Self::with_simulated_network(scenario_name, net.datagrams_only(reason))
     }
 
+    /// [`new`](Self::new) for a scenario that needs peers nobody authenticates,
+    /// for `reason` ([`unnamed_peers`]): its SIP is never over TLS.
+    ///
+    /// [`unnamed_peers`]: sip_net_testkit::SimulatedSignalingNetwork::unnamed_peers
+    pub fn of_unnamed_peers(scenario_name: impl Into<String>, reason: &'static str) -> Self {
+        let net = sip_net_testkit::SimulatedSignalingNetwork::new(SIMULATED_TRANSIT_DELAY_MS);
+        Self::with_simulated_network(scenario_name, net.unnamed_peers(reason))
+    }
+
     /// [`with_simulated_network`](Self::with_simulated_network), its SIP over
     /// connections whatever the environment asks.
     pub fn over_connections(
@@ -72,9 +82,17 @@ impl Harness {
         net: sip_net_testkit::SimulatedSignalingNetwork,
         addrs: &[&str],
     ) -> Self {
-        let at = |addr: &&str| addr.parse().unwrap_or_else(|e| panic!("{addr}: {e}"));
-        let carrier = Carrier::ConnectionsAt(addrs.iter().map(at).collect());
-        Self::on_simulated(scenario_name, net, carrier)
+        Self::on_simulated(scenario_name, net, Carrier::ConnectionsAt(parsed(addrs)))
+    }
+
+    /// [`over_connections_at`](Self::over_connections_at), each peer known by its
+    /// address on those connections.
+    pub fn over_connections_of_known_peers_at(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        addrs: &[&str],
+    ) -> Self {
+        Self::on_simulated(scenario_name, net, Carrier::KnownPeersAt(parsed(addrs)))
     }
 
     fn on_simulated(
@@ -162,4 +180,9 @@ impl Harness {
             self.network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
         (ep, addr)
     }
+}
+
+fn parsed(addrs: &[&str]) -> Vec<std::net::SocketAddr> {
+    let at = |addr: &&str| addr.parse().unwrap_or_else(|e| panic!("{addr}: {e}"));
+    addrs.iter().map(at).collect()
 }

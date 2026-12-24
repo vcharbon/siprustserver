@@ -219,6 +219,7 @@ impl Owner {
             headers: req.headers().to_vec(),
             to_tag: uas_to_tag,
             home,
+            peer: self.sender.clone(),
         };
         self.emit_critical_on(lane, cancelled);
         true
@@ -332,6 +333,7 @@ impl Owner {
             home,
             matched_client_txn: false,
             datagram,
+            peer: self.sender.clone(),
             opened_at: None,
         };
         if !self.emit(event) {

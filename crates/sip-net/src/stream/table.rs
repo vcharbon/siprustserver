@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::outbox::Outbox;
-use super::secure::PeerKey;
+use super::secure::{PeerKey, PeerName};
 use crate::poison;
 use crate::types::ConnectionId;
 
@@ -17,6 +17,8 @@ use crate::types::ConnectionId;
 pub(super) struct Connection {
     pub id: ConnectionId,
     pub peer: SocketAddr,
+    /// The authenticated peer this side opens it for.
+    pub meant_for: Option<PeerName>,
     pub outbox: Outbox,
 }
 
@@ -73,9 +75,15 @@ impl Table {
         Self { held: Mutex::default(), next_id: AtomicU64::new(1), max_unwritten }
     }
 
-    fn open(&self, held: &mut Held, peer: SocketAddr, who: Option<PeerKey>) -> Arc<Connection> {
+    fn open(
+        &self,
+        held: &mut Held,
+        peer: SocketAddr,
+        (who, meant_for): (Option<PeerKey>, Option<PeerName>),
+    ) -> Arc<Connection> {
         let id = ConnectionId::of_peer(self.next_id.fetch_add(1, Ordering::Relaxed), who);
-        let connection = Arc::new(Connection { id, peer, outbox: Outbox::new(self.max_unwritten) });
+        let outbox = Outbox::new(self.max_unwritten);
+        let connection = Arc::new(Connection { id, peer, meant_for, outbox });
         held.by_id.insert(id, connection.clone());
         held.by_address.entry(peer).or_default().push(connection.clone());
         if let Some(who) = who {
@@ -88,17 +96,22 @@ impl Table {
     /// authenticated; `None` once the endpoint is released.
     pub fn add(&self, peer: SocketAddr, who: Option<PeerKey>) -> Option<Arc<Connection>> {
         let mut held = poison::table(&self.held);
-        (!held.released).then(|| self.open(&mut held, peer, who))
+        (!held.released).then(|| self.open(&mut held, peer, (who, None)))
     }
 
     /// The most recent connection with the address `peer`, of `who` where one
     /// is stated, that still takes messages, or a new one its caller opens
     /// (`true`). One lock spans both, so two sends never open two.
-    pub fn newest_or_new(&self, peer: SocketAddr, who: Option<PeerKey>) -> (Arc<Connection>, bool) {
+    pub fn newest_or_new(
+        &self,
+        peer: SocketAddr,
+        whom: Option<(PeerKey, PeerName)>,
+    ) -> (Arc<Connection>, bool) {
+        let (who, meant_for) = whom.unzip();
         let mut held = poison::table(&self.held);
         match held.newest(peer, who) {
             Some(connection) => (connection.clone(), false),
-            None => (self.open(&mut held, peer, who), true),
+            None => (self.open(&mut held, peer, (who, meant_for)), true),
         }
     }
 

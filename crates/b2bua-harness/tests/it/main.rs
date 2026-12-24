@@ -131,6 +131,7 @@ mod keepalive_refused;
 mod keepalive_timeout;
 mod keepalive_via_proxy;
 mod keyless_worker_probe;
+mod known_peers;
 mod late_first_reinvite_2xx;
 mod late_invite_copy_on_schedule;
 mod late_prack_behind_the_release;

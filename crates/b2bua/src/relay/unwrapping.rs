@@ -6,9 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_ids::SigningKey;
-use sip_net::{
-    ConnectionId, SendError, StreamCounters, UdpEndpoint, UdpEndpointCounters, UdpPacket,
-};
+use sip_net::{Recipient, SendError, StreamCounters, UdpEndpoint, UdpEndpointCounters, UdpPacket};
 
 use super::envelope::{open, Opened};
 use crate::metrics::B2buaMetrics;
@@ -113,12 +111,15 @@ impl UdpEndpoint for Unwrapping {
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        connection: ConnectionId,
+        recipient: &Recipient,
     ) -> Result<(), SendError> {
-        self.inner.send_on(buf, dst, connection).await
+        self.inner.send_on(buf, dst, recipient).await
     }
-    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
-        self.inner.reached_on(connection, dst)
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
+        self.inner.peer_at(dst)
     }
     fn transport(&self) -> sip_message::Transport {
         self.inner.transport()

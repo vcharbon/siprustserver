@@ -44,7 +44,7 @@ use layer_harness::{
 use rtp_trace::MediaTrace;
 
 use crate::media::{MediaPlane, Settled};
-use sip_net::{BindStreamOpts, ConnectionId, StreamCounters};
+use sip_net::{BindStreamOpts, Recipient, StreamCounters};
 
 use crate::net::{SignalingNetwork, UdpEndpoint};
 use crate::rfc_audit::{audit_view, dispatched, judge, rfc_cross_message_rules, Judged, RfcAudit};
@@ -657,13 +657,16 @@ impl UdpEndpoint for RecordedEndpoint {
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        connection: ConnectionId,
+        recipient: &Recipient,
     ) -> Result<(), SendError> {
-        let to = self.inner.reached_on(connection, dst);
-        self.record_send(buf, to, self.inner.send_on(buf, dst, connection)).await
+        let to = self.inner.reached_on(recipient, dst);
+        self.record_send(buf, to, self.inner.send_on(buf, dst, recipient)).await
     }
-    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
-        self.inner.reached_on(connection, dst)
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
+        self.inner.peer_at(dst)
     }
     async fn recv(&self) -> Option<UdpPacket> {
         let pkt = self.inner.recv().await;

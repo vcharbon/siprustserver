@@ -15,18 +15,19 @@ use std::net::SocketAddr;
 use b2bua_sdk::event::CallEvent;
 use sip_ids::TurnIds;
 use sip_message::{Method, SipMessage, SipResponse};
-use sip_txn::HomeId;
+use sip_net::stream::PeerName;
+use sip_txn::{HomeId, NextHop};
 
 use super::RouterCtx;
 use crate::effects::{OutboundBody, OutboundTxnMode};
 
 /// Send what `resp`, received from `src` on the home at place `home`, is owed
-/// with no call to hold it, from that home (ADR-0080). `ids` draws the
-/// branches.
+/// with no call to hold it, from that home (ADR-0080), to `peer`, the
+/// authenticated one that sent it, and to no other. `ids` draws the branches.
 pub(super) async fn answer(
     ctx: &RouterCtx,
     resp: &SipResponse,
-    (src, home): (SocketAddr, u8),
+    (src, home, peer): (SocketAddr, u8, Option<&str>),
     ids: &mut TurnIds,
 ) {
     if ctx.config.home_stated_by(resp.top_via()).is_some() {
@@ -41,9 +42,12 @@ pub(super) async fn answer(
         return;
     };
     for eff in super::unheld_book::admitted(ctx, answer, now_ms) {
-        let Some(dest) = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1) else {
+        let address = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1);
+        let address = address.or_else(|| peer.map(|_| src));
+        let (Some(address), Ok(peer)) = (address, peer.map(PeerName::new).transpose()) else {
             continue;
         };
+        let dest = NextHop { address, peer };
         let OutboundBody::Request(req) = &eff.body else { continue };
         ctx.metrics.record_request_out(req.method().as_str());
         let home = HomeId::new(home);
@@ -72,10 +76,10 @@ pub(super) async fn answer_unheld_final(
     matched_client_txn: bool,
     ids: &mut TurnIds,
 ) {
-    let CallEvent::Sip { message, src, home, .. } = event else { return };
+    let CallEvent::Sip { message, src, home, peer, .. } = event else { return };
     let SipMessage::Response(resp) = message.as_ref() else { return };
     if matched_client_txn || resp.status() < 200 || resp.cseq().method() != Method::Invite {
         return;
     }
-    answer(ctx, resp, (*src, *home), ids).await;
+    answer(ctx, resp, (*src, *home, peer.as_deref()), ids).await;
 }

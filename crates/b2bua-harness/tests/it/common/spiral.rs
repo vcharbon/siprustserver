@@ -16,7 +16,7 @@ use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallDecisionEngine, NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{B2buaScene, B2buaSut, B2BUA_PORT};
 use call::CdrEventType;
-use scenario_harness::RunReport;
+use scenario_harness::{Harness, RunReport};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
 
@@ -102,10 +102,12 @@ pub async fn spiral_scene_with(
     record_route: RecordRoute,
     tune: impl FnOnce(&mut B2buaConfig) + 'static,
 ) -> (B2buaScene, StatefulProxy) {
-    let s = B2buaScene::with_b2bua(name, |bob_port| {
-        B2buaSut::builder(spiral_decision(bob_port)).tune(tune)
-    })
-    .await;
+    let h = match record_route {
+        RecordRoute::Yes => Harness::new(name),
+        RecordRoute::No => Harness::of_unnamed_peers(name, "a proxy leaves the path of its dialog"),
+    };
+    let build = |bob_port| B2buaSut::builder(spiral_decision(bob_port)).tune(tune);
+    let s = B2buaScene::on_harness(h, build).await;
     let proxy =
         spawn_stateful_proxy_with(&s.h, "proxy", &format!("127.0.0.1:{PROXY_PORT}"), record_route)
             .await;

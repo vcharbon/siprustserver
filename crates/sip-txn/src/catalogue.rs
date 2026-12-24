@@ -72,6 +72,12 @@ pub const RESPONSES_OFF_HOME: Family = Family::counter(
     "Responses dropped because they arrived on another home than the one their client transaction lives on (ADR-0079 section 4): their request left from the address its top Via names, so a response arriving elsewhere matches it not (RFC 3261 section 18.1.2). Zero on a layer of one home.",
 );
 
+pub const RESPONSES_OF_ANOTHER_PEER: Family = Family::counter(
+    "b2bua_txn_responses_of_another_peer_total",
+    Labels::None,
+    "Responses dropped because another authenticated peer sent them than the one their client transaction's request went to: a peer that learnt a branch answers for nobody else. Zero where no peer is authenticated.",
+);
+
 pub const COPIES_OFF_HOME: Family = Family::counter(
     "b2bua_txn_copies_off_home_total",
     Labels::None,

@@ -40,11 +40,12 @@ Definitions: [retransmission.md](docs/glossary/retransmission.md).
 - **Decision log**: every decision returned and applied, one mark each.
 - **Termination record**: who ended the call and why, written once.
 - **Call window**: what a call takes between two keepalives. ADR-0057.
-- **Message budget**: a Call-ID's datagram cap, then a mute. ADR-0063.
-- **Home**: one local address a transaction layer serves, over UDP or TCP. ADR-0079, 0085.
-- **Leg's home**: the home every send of a call's leg leaves from. ADR-0080.
-- **Snooze**: a timer fire a rule puts off by one short step, counted per key.
-- **Admission ladder**: the ordered rungs that may refuse a new INVITE, ending at the CPS bucket. ADR-0037.
+- **Message budget**: a Call-ID's datagram cap, then mute. ADR-0063.
+- **Home**: a local address a transaction layer serves. ADR-0079, 0085.
+- **Leg's home**: the home a leg's messages leave from. ADR-0080.
+- **Leg's peer**: the authenticated peer it is with. ADR-0087.
+- **Snooze**: a timer fire a rule puts off one step, counted per key.
+- **Admission ladder**: ordered rungs that may refuse a new INVITE, CPS last. ADR-0037.
 - **Copy** (of a new INVITE): an initial INVITE matching a live call's Call-ID.
 - **Capacity gate**: the worker's normal and emergency ceilings on calls. ADR-0037.
 - **CPS bucket**: the worker's token bucket on new-dialog INVITEs, the admission ladder's last rung.

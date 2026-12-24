@@ -20,13 +20,14 @@ use call::{TxnKind, TxnTimeoutKind};
 use sip_message::serializer::{render, write_request_line};
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
 
-use crate::event::{ClientTransactionHandle, TransactionEvent};
+use crate::event::ClientTransactionHandle;
 use crate::metrics::method_slot;
 use crate::timers::{ms, TIMER_B};
 use sip_retransmit::{Class, Ladder, Schedule};
 
 use super::home::{Arrival, HomeId, Homes};
 use super::lifetime::Hold;
+use super::next_hop::NextHop;
 use super::owner::Owner;
 use super::txn::{CancelWire, HeldCancel, NewTransaction, Timer, TxnId, TxnRef, TxnState};
 use super::via_marks::{extract_via_custom_params, ViaMarks};
@@ -35,14 +36,16 @@ impl Owner {
     /// Send `msg` from `home` to `dest`, opening its client transaction on
     /// `home`; a CANCEL parked on a live client INVITE transaction leaves from
     /// that transaction's home instead (RFC 3261 §9.1), and so does the TU's
-    /// ACK of the 2xx an Accepted INVITE client transaction took (§13.2.2.4).
+    /// ACK of the 2xx an Accepted INVITE client transaction took (§13.2.2.4). Both
+    /// go to that transaction's peer.
     pub(super) async fn do_send_request(
         &mut self,
         (homes, home): (&Homes, HomeId),
         msg: SipRequest,
-        dest: SocketAddr,
+        hop: NextHop,
         txn_type: TxnKind,
     ) -> ClientTransactionHandle {
+        let dest = hop.address;
         let buf =
             Bytes::from(render(msg.headers(), msg.body(), |out| write_request_line(out, &msg)));
 
@@ -143,8 +146,9 @@ impl Owner {
                     if let Some((_, acked_on)) = &acknowledged {
                         leaves_from = *acked_on;
                     }
-                    self.send_buffer((homes, leaves_from), msg.call_id().as_str(), &buf, dest)
-                        .await;
+                    let its = acknowledged.as_ref().map(|(branch, _)| branch.as_str()).or(park);
+                    let hop = self.hop_of(its, &hop);
+                    self.send_buffer((homes, leaves_from), msg.call_id().as_str(), &buf, hop).await;
                     if let Some((branch, _)) = acknowledged {
                         self.note_tu_ack(&branch, &msg, (&buf, dest));
                     }
@@ -181,8 +185,9 @@ impl Owner {
         self.note_dialog_cseq(call_ref.as_deref(), &msg);
 
         // Opened after the send, so `created_at` (the bound's origin) follows it.
-        self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
-        self.open_txn(NewTransaction {
+        let hop = hop.known_from(homes, home);
+        self.send_buffer((homes, home), msg.call_id().as_str(), &buf, hop.clone()).await;
+        let head = NewTransaction {
             id: TxnId::Client(branch.clone()),
             kind: txn_type,
             method: msg.method().clone(),
@@ -196,7 +201,8 @@ impl Owner {
             state: TxnState::Trying,
             destination: Some(dest),
             home,
-        });
+        };
+        self.open_txn_with(head, |txn| txn.peer = hop.peer);
         let (max_ms, timeout_kind) = self.client_timeout(txn_type, &msg);
         self.start_client_retransmit(&branch, buf, dest, max_ms, timeout_kind);
         if txn_type == TxnKind::Invite
@@ -258,7 +264,7 @@ impl Owner {
             Some(t) if t.state.is_active() => match (&t.retransmit_buf, t.destination) {
                 (Some(buf), Some(dest)) => (
                     buf.clone(),
-                    dest,
+                    t.hop(dest),
                     t.kind == TxnKind::NonInvite && t.state == TxnState::Proceeding,
                     t.ladder
                         .as_ref()
@@ -429,7 +435,8 @@ impl Owner {
                 };
                 self.cancel_timer(key);
                 if !reoffer {
-                    self.emit(TransactionEvent::response(resp, arrival, false));
+                    let event = self.response_event(resp, arrival, false);
+                    self.emit(event);
                 }
                 return false;
             }
@@ -448,7 +455,7 @@ impl Owner {
                 .filter(|t| t.method == *resp.cseq().method())
                 .filter(|t| t.state != TxnState::Accepted || t.orphaned || !is_2xx)
                 .map(|t| {
-                    let to = (t.destination, t.home);
+                    let to = (t.destination.map(|at| t.hop(at)), t.home);
                     (t.kind, t.state, t.original_request.clone(), to, t.orphaned)
                 });
             matched_client_txn = client_match.is_some();
@@ -501,7 +508,8 @@ impl Owner {
                     }
                     self.accept_2xx(branch, &resp);
                     // Critical: the transaction's only delivery of its final.
-                    self.emit_critical(TransactionEvent::response(resp, arrival, true));
+                    let event = self.response_event(resp, arrival, true);
+                    self.emit_critical(event);
                     return true;
                 } else {
                     // Any non-INVITE final: terminate the client txn; an
@@ -510,7 +518,8 @@ impl Owner {
                     if orphaned {
                         return true;
                     }
-                    self.emit_critical(TransactionEvent::response(resp, arrival, true));
+                    let event = self.response_event(resp, arrival, true);
+                    self.emit_critical(event);
                     return true;
                 }
             }
@@ -522,7 +531,8 @@ impl Owner {
         // transaction's provisional has no consumer at all.
         let orphaned = self.clients.get(branch).is_some_and(|t| t.orphaned);
         if (matched_client_txn && !orphaned) || !reoffer {
-            self.emit(TransactionEvent::response(resp, arrival, matched_client_txn));
+            let event = self.response_event(resp, arrival, matched_client_txn);
+            self.emit(event);
         }
         matched_client_txn
     }

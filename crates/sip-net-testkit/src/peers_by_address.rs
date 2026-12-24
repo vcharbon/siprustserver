@@ -27,11 +27,16 @@ impl Securing for PeersByAddress {
         Ok(Secured { stream, peer, unfit: Box::pin(std::future::pending()) })
     }
 
-    async fn connect(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
+    async fn connect(
+        &self,
+        stream: ByteStream,
+        ends: Ends,
+        _to: &PeerName,
+    ) -> Result<Secured, Insecure> {
         self.accept(stream, ends).await
     }
 
-    fn expected(&self, address: SocketAddr) -> Option<PeerName> {
-        named(address).ok()
+    fn expected(&self, address: SocketAddr) -> Vec<PeerName> {
+        Vec::from_iter(named(address))
     }
 }

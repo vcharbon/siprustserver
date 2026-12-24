@@ -17,6 +17,7 @@ use call::TxnKind;
 
 use super::home::Homes;
 use super::key::ServerTxnId;
+use super::next_hop::NextHop;
 use super::owner::Owner;
 use super::txn::TxnRef;
 
@@ -56,13 +57,16 @@ impl Owner {
     pub(super) async fn release_2xx(&mut self, homes: &Homes, branch: &str, resp: &SipResponse) {
         let Some(t) = self.clients.get_mut(branch) else { return };
         let home = t.home;
+        let peer = t.peer.clone();
+        let toward = |address| NextHop { address, peer: peer.clone() };
         let known = t.dialog(resp.to().tag()).map(|d| (d.ack.clone(), d.byed));
         if let Some((Some((ack, dest)), _)) = known {
-            return self.send_buffer((homes, home), resp.call_id().as_str(), &ack, dest).await;
+            let homed = (homes, home);
+            return self.send_buffer(homed, resp.call_id().as_str(), &ack, toward(dest)).await;
         }
         let Some(invite) = self.accepted_invite(branch) else { return };
         let Some((ack, dest)) = self.orphan_ack(branch, &invite, resp) else { return };
-        self.send_buffer((homes, home), resp.call_id().as_str(), &ack, dest).await;
+        self.send_buffer((homes, home), resp.call_id().as_str(), &ack, toward(dest)).await;
         let Some((_, byed)) = known else { return };
         if let Some(dialog) = self.clients.get_mut(branch).and_then(|t| t.dialog(resp.to().tag())) {
             dialog.ack = Some((ack, dest));
@@ -115,7 +119,7 @@ impl Owner {
                 .inspect_err(|e| unbuilt(branch, "BYE", e))
                 .ok()?;
             let dest = self.first_hop_of(&bye).or_else(|| unaddressed(branch, "BYE"))?;
-            Some((bye, dest, t.home))
+            Some((bye, t.hop(dest), t.home))
         });
         let Some((bye, dest, home)) = built else { return };
         let bye_branch = bye.top_via().branch().unwrap_or_default().to_string();

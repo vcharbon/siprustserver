@@ -11,11 +11,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua_harness::{stated, stated_by_response, HomeRoutes};
-use scenario_harness::{Agent, Dialog, Party, ServerTxn, WaiverScope};
+use scenario_harness::{Agent, Dialog, Harness, Party, ServerTxn, WaiverScope};
 use sip_message::{SipMessage, SipResponse};
 
 use super::wrong_home::{answers, waive_writing};
-use super::{TwoHomes, ANSWER_SDP, HOME_NORTH, NORTH, OFFER_SDP, SOUTH};
+use super::{TwoHomes, ANSWER_SDP, COPY_FROM_ANOTHER, HOME_NORTH, NORTH, OFFER_SDP, SOUTH};
 
 /// bob on the south home.
 fn bob_south(p: &super::Parties) -> HomeRoutes {
@@ -178,7 +178,8 @@ async fn finals(agent: &Agent) -> Vec<SipResponse> {
 /// a node of one home.
 #[tokio::test(start_paused = true)]
 async fn a_merged_copy_of_a_cancelled_invite_on_the_callers_home_is_refused_482() {
-    let run = TwoHomes::start("two-homes-own-merged-copy", bob_south).await;
+    let h = Harness::of_unnamed_peers("two-homes-own-merged-copy", COPY_FROM_ANOTHER);
+    let run = TwoHomes::start_on(h, bob_south, |sut| sut).await;
     let (alice, bob, dave) = (&run.alice, &run.bob, &run.dave);
     let mut call = alice.invite(bob).with_sdp(OFFER_SDP).through(run.sut.addr).send().await;
     let mut uas = bob.receive("INVITE").await;

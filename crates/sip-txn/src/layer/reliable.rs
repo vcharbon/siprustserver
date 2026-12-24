@@ -13,12 +13,13 @@ use sip_message::received::{
     observed_source, reopened_destination, stamp_received, stamped_destination, Received,
 };
 use sip_message::{is_written_response, SipMessage, SipRequest, SipResponse};
-use sip_net::types::{ConnectionId, SendErrorKind};
-use sip_net::SendError;
+use sip_net::types::{ConnectionId, Recipient, SendErrorKind};
+use sip_net::{SendError, UdpEndpoint};
 use sip_retransmit::{Ladder, Schedule};
 
 use super::home::{HomeId, Homes, Served};
 use super::key::ServerTxnId;
+use super::next_hop::NextHop;
 use super::owner::Owner;
 
 /// Which homes receive on connections, by their place.
@@ -71,16 +72,24 @@ impl Back {
 /// Where a message goes.
 #[derive(Debug, Clone)]
 pub(super) enum Toward {
-    /// A request, to an address.
-    Address(SocketAddr),
+    Request(NextHop),
     /// An answer, to the address its request came from; over connections `back`
     /// says how, and without it the answer goes where its Via listens.
-    Answer { address: SocketAddr, back: Option<Arc<Back>> },
+    Answer {
+        address: SocketAddr,
+        back: Option<Arc<Back>>,
+    },
 }
 
 impl From<SocketAddr> for Toward {
     fn from(address: SocketAddr) -> Self {
-        Self::Address(address)
+        Self::Request(address.into())
+    }
+}
+
+impl From<NextHop> for Toward {
+    fn from(hop: NextHop) -> Self {
+        Self::Request(hop)
     }
 }
 
@@ -92,15 +101,29 @@ impl Toward {
 
     pub(super) fn address(&self) -> SocketAddr {
         match self {
-            Self::Address(address) | Self::Answer { address, .. } => *address,
+            Self::Request(hop) => hop.address,
+            Self::Answer { address, .. } => *address,
         }
     }
 
     pub(super) fn back(&self) -> Option<Arc<Back>> {
         match self {
-            Self::Address(_) => None,
+            Self::Request(_) => None,
             Self::Answer { back, .. } => back.clone(),
         }
+    }
+}
+
+/// Send the request `buf` over `endpoint` to `hop`: to the peer it names or to
+/// nobody.
+pub(super) async fn send_request_over(
+    endpoint: &dyn UdpEndpoint,
+    buf: &[u8],
+    hop: &NextHop,
+) -> Result<(), SendError> {
+    match &hop.peer {
+        Some(peer) => endpoint.send_on(buf, hop.address, &Recipient::Peer(peer.clone())).await,
+        None => endpoint.send_to(buf, hop.address).await,
     }
 }
 
@@ -162,21 +185,21 @@ impl Owner {
     /// Where the repeat `buf` leaves for from `home`: an answer where its
     /// transaction answers while one is held, `dest` otherwise and for a
     /// request.
-    pub(super) fn repeated_at(&self, buf: &[u8], dest: SocketAddr, home: HomeId) -> Toward {
+    pub(super) fn repeated_at(&self, buf: &[u8], dest: NextHop, home: HomeId) -> Toward {
         if !self.is_reliable(home) || !is_written_response(buf) {
-            return Toward::Address(dest);
+            return Toward::Request(dest);
         }
         let held = self.answer_of(buf).and_then(|answer| {
             ServerTxnId::of_response(&answer).and_then(|id| self.server_on(id, home)?.toward())
         });
-        held.unwrap_or(Toward::answer(dest))
+        held.unwrap_or(Toward::answer(dest.address))
     }
 
     /// Send `buf` over `served`, whose messages go on connections. An answer goes
     /// on the one its request came in on or, once closed, to the same peer; one
     /// whose request no transaction holds any more, to where its Via listens, and
     /// nowhere where peers are authenticated, as a Via proves nobody. A
-    /// request goes on any connection to its address.
+    /// request goes to the peer it names, else on any connection to its address.
     pub(super) async fn send_on_connection(
         &self,
         served: &Served,
@@ -186,7 +209,7 @@ impl Owner {
         let endpoint = served.endpoint();
         match dest {
             Toward::Answer { back: Some(back), .. } => {
-                endpoint.send_on(buf, back.listening, back.connection).await
+                endpoint.send_on(buf, back.listening, &Recipient::Connection(back.connection)).await
             }
             Toward::Answer { back: None, .. } if served.is_secured() => {
                 let message = "no transaction says which peer the answer is for".to_string();
@@ -197,9 +220,9 @@ impl Owner {
                 let listening = answer.and_then(|a| reopened_destination(a.top_via()));
                 endpoint.send_to(buf, listening.unwrap_or(*address)).await
             }
-            Toward::Address(address) => {
+            Toward::Request(hop) => {
                 debug_assert!(!is_written_response(buf), "an answer sent by address alone");
-                endpoint.send_to(buf, *address).await
+                send_request_over(endpoint, buf, hop).await
             }
         }
     }

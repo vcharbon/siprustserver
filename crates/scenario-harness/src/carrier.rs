@@ -21,6 +21,9 @@ pub(crate) enum Carrier {
     Tls,
     /// Connections, each peer known by its address.
     KnownPeers,
+    /// Connections at these addresses, each peer known by its address, and UDP
+    /// elsewhere.
+    KnownPeersAt(Vec<SocketAddr>),
     /// Connections at these addresses, UDP elsewhere.
     ConnectionsAt(Vec<SocketAddr>),
 }
@@ -40,9 +43,17 @@ impl Carrier {
     }
 
     /// The carrier the environment asks for, except that a run which needs
-    /// datagrams keeps UDP and says why.
+    /// datagrams keeps UDP, and one which needs peers nobody authenticates has
+    /// connections without TLS; each says why.
     pub fn asked_over(net: &SimulatedSignalingNetwork) -> Self {
-        Self::asked().unless(net.needs_datagrams())
+        Self::asked().short_of_tls(net.needs_unnamed_peers()).unless(net.needs_datagrams())
+    }
+
+    fn short_of_tls(self, needs_unnamed_peers: Option<&str>) -> Self {
+        let (Self::Tls, Some(reason)) = (&self, needs_unnamed_peers) else { return self };
+        eprintln!("[harness] this run has no TLS: {reason}");
+        note(&format!("without TLS: {reason}"));
+        Self::Connections
     }
 
     /// UDP, on a network the harness did not make: other sockets may be bound
@@ -71,13 +82,15 @@ impl Carrier {
             Self::Udp => None,
             Self::Connections => Some(StreamBinds::all()),
             Self::Tls => Some(StreamBinds::all().secured(tls_mesh::securing(streams))),
-            Self::KnownPeers => {
-                let by_address = SecuringAt::new(|_| std::sync::Arc::new(PeersByAddress));
-                Some(StreamBinds::all().secured(by_address))
-            }
+            Self::KnownPeers => Some(StreamBinds::all().secured(by_address())),
+            Self::KnownPeersAt(addrs) => Some(StreamBinds::at(addrs).secured(by_address())),
             Self::ConnectionsAt(addrs) => Some(StreamBinds::at(addrs)),
         }
     }
+}
+
+fn by_address() -> SecuringAt {
+    SecuringAt::new(|_| std::sync::Arc::new(PeersByAddress))
 }
 
 /// The transport `endpoint` carries, as what is sent from it states.
@@ -107,6 +120,12 @@ mod tests {
         assert_eq!(Carrier::named("tcp").unless(None), Carrier::Connections);
         assert_eq!(Carrier::named("tls").unless(None), Carrier::Tls);
         assert_eq!(Carrier::named("tcp").unless(Some("a test of it")), Carrier::Udp);
+        assert_eq!(Carrier::named("tls").unless(Some("a test of it")), Carrier::Udp);
+        assert_eq!(Carrier::named("tls").short_of_tls(Some("a test")), Carrier::Connections);
+        for kept in ["udp", "tcp", "tls"].map(Carrier::named) {
+            assert_eq!(kept.clone().short_of_tls(None), kept);
+        }
+        assert_eq!(Carrier::named("udp").short_of_tls(Some("a test")), Carrier::Udp);
     }
 
     #[test]

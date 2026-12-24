@@ -11,6 +11,7 @@ use crate::metrics::method_slot;
 
 use super::home::Homes;
 use super::lifetime::Hold;
+use super::next_hop::NextHop;
 use super::owner::Owner;
 use super::txn::{CancelWire, Timer, TxnRef};
 
@@ -26,7 +27,8 @@ impl Owner {
             Some(t) => match t.held_cancel.as_mut() {
                 Some(h) if h.wire == CancelWire::Held => {
                     h.wire = CancelWire::Sent;
-                    Some((h.buf.clone(), h.dest, t.lifetime.gave_up(), t.call_id.clone(), t.home))
+                    let hop = NextHop { address: h.dest, peer: t.peer.clone() };
+                    Some((h.buf.clone(), hop, t.lifetime.gave_up(), t.call_id.clone(), t.home))
                 }
                 _ => None,
             },
@@ -77,7 +79,8 @@ impl Owner {
             Some(t) if t.state.is_active() => match t.held_cancel.as_mut() {
                 Some(h) if h.wire != CancelWire::Held => {
                     let rearm = h.ladder.as_mut().and_then(Ladder::advance);
-                    Some((h.buf.clone(), h.dest, rearm, t.call_id.clone(), t.home))
+                    let hop = NextHop { address: h.dest, peer: t.peer.clone() };
+                    Some((h.buf.clone(), hop, rearm, t.call_id.clone(), t.home))
                 }
                 _ => None,
             },

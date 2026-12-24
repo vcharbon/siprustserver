@@ -388,6 +388,7 @@ impl Owner {
             home,
             matched_client_txn: false,
             datagram,
+            peer: self.sender.clone(),
             opened_at: Some(arrived),
         };
         self.hand_up_opened(event, lane, forgettable, continued);
@@ -450,6 +451,7 @@ impl Owner {
             home,
             matched_client_txn: false,
             datagram,
+            peer: self.sender.clone(),
             opened_at: None,
         }
     }

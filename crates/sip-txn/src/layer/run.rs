@@ -96,8 +96,10 @@ pub(super) async fn run(
                 let place = std::mem::take(&mut p.queued);
                 let carried = OnStream { connection: p.connection, behind: p.behind, place };
                 owner.on_stream = owner.is_reliable(home).then_some(carried);
+                owner.sender = p.peer.take();
                 owner.handle_packet(&homes, p, home).await;
                 owner.on_stream = None;
+                owner.sender = None;
             }
         }
         // End-of-turn: emit deferred CallQuiesced notices AFTER this turn's

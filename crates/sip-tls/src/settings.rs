@@ -16,6 +16,7 @@ use crate::crypto::{provider, CertificateTime};
 use crate::dialled::{client_config, ServerChain};
 use crate::judging::Judging;
 use crate::key_use::KeyUse;
+use crate::met::canonical;
 use crate::own::OwnCertificate;
 use crate::policy::PeerPolicy;
 use crate::revocation::RevocationCheck;
@@ -54,7 +55,8 @@ pub struct TlsSettings {
     /// which alone names them, and names none of [`destinations`](Self::destinations):
     /// one that is also connected to takes two names. Empty: nobody may.
     pub without_certificate: Vec<(IpAddr, PeerName)>,
-    /// The peers this side may connect to. No other address is dialled.
+    /// The peers this side may connect to, each address once per peer. No other
+    /// address is dialled.
     pub destinations: Vec<Destination>,
     /// Refuses TLS 1.2 without the extended master secret (RFC 7627), which old
     /// equipment lacks.
@@ -125,6 +127,8 @@ pub enum SettingsRefused {
     Policy(String),
     #[error("the address {0} is stated twice")]
     SameAddress(String),
+    #[error("the peer {peer} is stated twice at {address}")]
+    SameDestination { peer: PeerName, address: SocketAddr },
     #[error("a peer is judged again every {0:?}: 1 s at least")]
     JudgedAlways(Duration),
     #[error("a server name is required and none is stated: nobody could connect")]
@@ -154,7 +158,7 @@ pub(crate) struct Serving {
     pub sip_uri_names: bool,
     pub policy: Arc<dyn PeerPolicy>,
     pub without_certificate: HashMap<IpAddr, PeerName>,
-    pub destinations: HashMap<SocketAddr, Ready>,
+    destinations: HashMap<SocketAddr, Vec<Ready>>,
     /// For a peer that must show a certificate.
     pub mutual: Arc<ServerConfig>,
     /// For the addresses of [`without_certificate`](Self::without_certificate).
@@ -162,6 +166,33 @@ pub(crate) struct Serving {
     pub judged_every: Duration,
     /// Of the connections of each authority, by its label.
     pub turns: HashMap<Arc<str>, Turns>,
+}
+
+impl Serving {
+    /// The peers connected to at `address`, each once.
+    pub fn destinations_at(&self, address: SocketAddr) -> impl Iterator<Item = &Ready> {
+        self.destinations.get(&canonical(address)).into_iter().flatten()
+    }
+
+    /// `peer` as it is connected to at `address`.
+    pub fn destination(&self, peer: &PeerName, address: SocketAddr) -> Option<&Ready> {
+        self.destinations_at(address).find(|to| to.peer == *peer)
+    }
+}
+
+/// `destinations` by their address, each peer of one once.
+fn by_place(
+    destinations: Vec<(SocketAddr, Ready)>,
+) -> Result<HashMap<SocketAddr, Vec<Ready>>, SettingsRefused> {
+    let mut held = HashMap::<_, Vec<Ready>>::new();
+    for (address, ready) in destinations {
+        let there = held.entry(address).or_default();
+        if there.iter().any(|other| other.peer == ready.peer) {
+            return Err(SettingsRefused::SameDestination { peer: ready.peer, address });
+        }
+        there.push(ready);
+    }
+    Ok(held)
 }
 
 fn domain(name: &str) -> Result<ServerName<'static>, SettingsRefused> {
@@ -249,7 +280,7 @@ impl TlsSettings {
         };
         let without = self.without_certificate.iter();
         let ready = |to: &Destination| {
-            let address = SocketAddr::new(to.address.ip().to_canonical(), to.address.port());
+            let address = canonical(to.address);
             check_distinct(&to.authorities)?;
             if to.authorities.is_empty() {
                 return Err(SettingsRefused::NoAuthority);
@@ -271,7 +302,7 @@ impl TlsSettings {
             without_certificate: by_address(
                 without.map(|(ip, peer)| (ip.to_canonical(), peer.clone())),
             )?,
-            destinations: by_address(destinations.into_iter())?,
+            destinations: by_place(destinations)?,
             mutual: config(true)?,
             one_way: config(false)?,
             authorities,

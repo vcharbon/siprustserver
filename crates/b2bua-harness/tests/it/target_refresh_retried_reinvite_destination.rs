@@ -12,7 +12,7 @@
 use b2bua_harness::{hangup, settle_until, B2buaScene, B2buaSut};
 use call::features::RelayFirst18xStrategy;
 use scenario_harness::contact_form::ContactForm;
-use scenario_harness::Agent;
+use scenario_harness::{Agent, Harness};
 use sip_message::generators::InDialogMethod;
 
 use crate::common::reinvite_retry::retry_after;
@@ -30,7 +30,9 @@ fn target_of(agent: &Agent) -> String {
 
 #[tokio::test(start_paused = true)]
 async fn a_retried_reinvite_reaches_the_socket_a_refresh_moved_the_target_to() {
-    let s = B2buaScene::with_b2bua("target-refresh-retried-reinvite-destination", |bob_port| {
+    let why = "a party moves to an address of another name";
+    let h = Harness::of_unnamed_peers("target-refresh-retried-reinvite-destination", why);
+    let s = B2buaScene::on_harness(h, |bob_port| {
         B2buaSut::route_all_to_with_18x(
             "127.0.0.1",
             bob_port,

@@ -120,6 +120,7 @@ fn b_leg(state: LegState, handle: Option<call::SentRequest>) -> Leg {
         sdp_session: Default::default(),
         sdp_facts: Default::default(),
         home: None,
+        peer: None,
     };
     let dialog_state = match state {
         LegState::Confirmed => DialogState::Confirmed,

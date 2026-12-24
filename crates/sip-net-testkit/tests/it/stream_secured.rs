@@ -4,7 +4,6 @@
 //! The [`Doorman`] here asks each peer for its name in clear, which leaves the
 //! endpoint's own rules to be seen alone.
 
-use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -19,8 +18,8 @@ use sip_net::stream::{
 };
 use sip_net::types::SendErrorKind;
 use sip_net::{
-    BindStreamOpts, BindUdpOpts, SignalingNetwork, StreamCounters, StreamLimits, UdpEndpoint,
-    UdpPacket,
+    BindStreamOpts, BindUdpOpts, Recipient, SignalingNetwork, StreamCounters, StreamLimits,
+    UdpEndpoint, UdpPacket,
 };
 use sip_net_testkit::{Dial, SimulatedSignalingNetwork};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufStream, ReadBuf};
@@ -90,7 +89,7 @@ impl AsyncWrite for Spoken {
 /// Takes the line a peer opens with for its name.
 #[derive(Default)]
 struct Doorman {
-    expected: HashMap<SocketAddr, PeerName>,
+    expected: Vec<(SocketAddr, PeerName)>,
     dismissed: Arc<Notify>,
     /// The runtime the last peer was let in on.
     secured_on: Arc<Mutex<Option<Id>>>,
@@ -136,12 +135,18 @@ impl Securing for Doorman {
         self.admit(stream, ends).await
     }
 
-    async fn connect(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
+    async fn connect(
+        &self,
+        stream: ByteStream,
+        ends: Ends,
+        _to: &PeerName,
+    ) -> Result<Secured, Insecure> {
         self.admit(stream, ends).await
     }
 
-    fn expected(&self, address: SocketAddr) -> Option<PeerName> {
-        self.expected.get(&address).cloned()
+    fn expected(&self, address: SocketAddr) -> Vec<PeerName> {
+        let there = self.expected.iter().filter(|(at, _)| *at == address);
+        there.map(|(_, name)| name.clone()).collect()
     }
 }
 
@@ -326,18 +331,19 @@ async fn a_dialled_peer_hears_the_message_once_it_is_the_one_expected() {
 async fn an_answer_goes_to_the_peer_that_asked_and_never_to_the_next_at_its_address() {
     let guarded = Guarded::new(&[], StreamLimits::default()).await;
     let alice = guarded.peer(7, &format!("alice\n{}", message(1))).await;
-    let asked = guarded.received().await.connection.expect("a connection");
+    let asked =
+        guarded.received().await.connection.map(Recipient::Connection).expect("a connection");
     drop(alice);
     elapse(100).await;
     let mut bob = guarded.peer(7, "bob\n").await;
     elapse(100).await;
     let answer = message(9);
-    assert!(not_connected(guarded.listener.send_on(answer.as_bytes(), at(7), asked).await));
+    assert!(not_connected(guarded.listener.send_on(answer.as_bytes(), at(7), &asked).await));
     assert_eq!(heard(&mut bob).await, "");
 
     let mut again = guarded.peer(8, "alice\n").await;
     elapse(100).await;
-    guarded.listener.send_on(answer.as_bytes(), at(7), asked).await.expect("sends");
+    guarded.listener.send_on(answer.as_bytes(), at(7), &asked).await.expect("sends");
     assert_eq!(heard(&mut again).await, answer, "alice, back from another address");
     assert_eq!(heard(&mut bob).await, "");
 }
@@ -401,11 +407,12 @@ async fn an_answer_opens_a_connection_only_where_its_peer_is_expected() {
         guarded.net.streams().listen(at(6)).await.expect("listens"),
     );
     let alice = guarded.peer(5, &format!("alice\n{}", message(1))).await;
-    let asked = guarded.received().await.connection.expect("a connection");
+    let asked =
+        guarded.received().await.connection.map(Recipient::Connection).expect("a connection");
     drop(alice);
     elapse(100).await;
     let answer = message(9);
-    let send_to = |to: u8| guarded.listener.send_on(answer.as_bytes(), at(to), asked);
+    let send_to = |to: u8| guarded.listener.send_on(answer.as_bytes(), at(to), &asked);
     assert!(not_connected(send_to(5).await), "the trunk's address");
     assert!(tokio::time::timeout(Duration::from_secs(1), trunk.accept()).await.is_err());
     send_to(6).await.expect("waits");
@@ -420,13 +427,14 @@ async fn an_open_connection_is_taken_before_one_being_opened() {
     let guarded = Guarded::new(&[(5, "alice")], StreamLimits::default()).await;
     let _silent = guarded.net.streams().listen(at(5)).await.expect("listens");
     let first = guarded.peer(7, &format!("alice\n{}", message(1))).await;
-    let asked = guarded.received().await.connection.expect("a connection");
+    let asked =
+        guarded.received().await.connection.map(Recipient::Connection).expect("a connection");
     let mut open = guarded.peer(8, "alice\n").await;
     elapse(100).await;
     guarded.listener.send_to(message(2).as_bytes(), at(5)).await.expect("waits");
     drop(first);
     elapse(100).await;
-    guarded.listener.send_on(message(3).as_bytes(), at(7), asked).await.expect("sends");
+    guarded.listener.send_on(message(3).as_bytes(), at(7), &asked).await.expect("sends");
     assert_eq!(heard(&mut open).await, message(3));
 }
 
@@ -434,11 +442,12 @@ async fn an_open_connection_is_taken_before_one_being_opened() {
 async fn a_fault_while_a_connection_is_served_leaves_nothing_of_it() {
     let guarded = Guarded::new(&[], StreamLimits::default()).await;
     let _peer = guarded.peer(7, &format!("faulty\n{}", message(1))).await;
-    let asked = guarded.received().await.connection.expect("a connection");
+    let asked =
+        guarded.received().await.connection.map(Recipient::Connection).expect("a connection");
     guarded.dismissed.notify_one();
     elapse(50).await;
     assert_eq!((guarded.counts().open, guarded.counts().closed(CloseReason::Fault)), (0, 1));
-    assert!(not_connected(guarded.listener.send_on(b"x", at(7), asked).await));
+    assert!(not_connected(guarded.listener.send_on(b"x", at(7), &asked).await));
 }
 
 /// The time to secure a dialled connection counts from the start of the dial.
@@ -538,8 +547,9 @@ async fn a_peer_that_never_speaks_has_no_more_kept_for_it_than_may_wait() {
 async fn a_send_on_a_connection_reaches_its_peer_wherever_that_peer_listens() {
     let guarded = Guarded::new(&[], StreamLimits::default()).await;
     let first = guarded.peer(7, &format!("alice\n{}", message(1))).await;
-    let asked = guarded.received().await.connection.expect("a connection");
-    let reached = || guarded.listener.reached_on(asked, at(77));
+    let asked =
+        guarded.received().await.connection.map(Recipient::Connection).expect("a connection");
+    let reached = || guarded.listener.reached_on(&asked, at(77));
     assert_eq!(reached(), at(7));
     let second = guarded.peer(8, "alice\n").await;
     elapse(100).await;
@@ -558,13 +568,14 @@ async fn an_answer_goes_to_the_box_that_asked_before_another_of_its_name() {
     let guarded = Guarded::new(&[(5, "alice"), (6, "alice")], StreamLimits::default()).await;
     let home = guarded.net.streams().listen(at(5)).await.expect("listens");
     let first = guarded.peer(7, &format!("alice\n{}", message(1))).await;
-    let asked = guarded.received().await.connection.expect("a connection");
+    let asked =
+        guarded.received().await.connection.map(Recipient::Connection).expect("a connection");
     drop(first);
     elapse(50).await;
-    let reached = |to: u8| guarded.listener.reached_on(asked, at(to));
+    let reached = |to: u8| guarded.listener.reached_on(&asked, at(to));
     let answer = |n: usize, to: u8| {
-        let (listener, text) = (&guarded.listener, message(n));
-        async move { listener.send_on(text.as_bytes(), at(to), asked).await }
+        let (listener, text, whom) = (&guarded.listener, message(n), &asked);
+        async move { listener.send_on(text.as_bytes(), at(to), whom).await }
     };
 
     guarded.net.streams().set_dial(at(6), Dial::Unanswered);
@@ -590,8 +601,8 @@ async fn an_answer_goes_to_the_box_that_asked_before_another_of_its_name() {
     assert_eq!(reached(77), at(9), "nowhere: any other of its name");
 
     let elsewhere = SocketAddr::from(([192, 0, 2, 7], 40_000));
-    assert_eq!(guarded.listener.reached_on(asked, elsewhere), at(7), "another port of it");
-    guarded.listener.send_on(message(6).as_bytes(), elsewhere, asked).await.expect("sends");
+    assert_eq!(guarded.listener.reached_on(&asked, elsewhere), at(7), "another port of it");
+    guarded.listener.send_on(message(6).as_bytes(), elsewhere, &asked).await.expect("sends");
     assert_eq!(heard(&mut back).await, message(6), "back at its IP address");
 }
 
@@ -653,4 +664,71 @@ async fn what_a_refusing_peer_never_read_is_counted_with_nobody_to_tell() {
     let counts = listener.stream_counters().expect("counts");
     assert_eq!(counts.closed(CloseReason::RefusedByPeer), 1);
     assert_eq!((counts.unsent, counts.unreached), (2, 0));
+}
+
+/// Two customers behind one public address, each told apart by its name alone.
+#[tokio::test(start_paused = true)]
+async fn a_message_for_a_peer_goes_on_a_connection_of_its_own_or_nowhere() {
+    let guarded = Guarded::new(&[], StreamLimits::default()).await;
+    let from = |port: u16, line: &'static str| {
+        let (streams, near) = (guarded.net.streams(), SocketAddr::from(([192, 0, 2, 7], port)));
+        async move {
+            let mut stream = streams.connect(near, at(SERVER)).await.expect("connects");
+            stream.write_all(line.as_bytes()).await.expect("writes");
+            stream
+        }
+    };
+    let to_alice = Recipient::Peer(name("alice"));
+    let send = |n: usize| {
+        let (listener, text, whom) = (&guarded.listener, message(n), &to_alice);
+        async move { listener.send_on(text.as_bytes(), at(7), whom).await }
+    };
+    let mut alice = from(40_001, "alice\n").await;
+    elapse(50).await;
+    let mut bob = from(40_002, "bob\n").await;
+    elapse(50).await;
+    send(1).await.expect("sends");
+    assert_eq!(heard(&mut alice).await, message(1), "bob's is the newest at that address");
+
+    drop(alice);
+    elapse(50).await;
+    assert!(not_connected(send(2).await));
+    assert_eq!(*guarded.unreached.lock().unwrap(), [at(7)], "told at once");
+
+    let mut back = from(40_003, "alice\n").await;
+    elapse(50).await;
+    send(3).await.expect("sends");
+    assert_eq!(heard(&mut back).await, message(3), "from another port");
+    assert_eq!(heard(&mut bob).await, "");
+}
+
+/// One address may serve several peers, as a hosting one does.
+#[tokio::test(start_paused = true)]
+async fn an_address_of_several_peers_is_dialled_for_one_by_its_name() {
+    let guarded = Guarded::new(&[(5, "east"), (5, "west")], StreamLimits::default()).await;
+    let shared = guarded.net.streams().listen(at(5)).await.expect("listens");
+    assert_eq!(guarded.listener.peer_at(at(5)), None);
+    assert!(not_connected(guarded.listener.send_to(message(1).as_bytes(), at(5)).await));
+
+    let to = |who: &str, n: usize| {
+        let (listener, text, whom) = (&guarded.listener, message(n), Recipient::Peer(name(who)));
+        async move { listener.send_on(text.as_bytes(), at(5), &whom).await }
+    };
+    to("east", 2).await.expect("waits");
+    let mut east = dialled(&*shared).await;
+    east.write_all(b"east\n").await.expect("writes");
+    assert_eq!(heard(&mut east).await, message(2));
+    to("west", 3).await.expect("waits");
+    let mut west = dialled(&*shared).await;
+    west.write_all(b"west\n").await.expect("writes");
+    assert_eq!(heard(&mut west).await, message(3), "on a connection of its own");
+    assert_eq!(heard(&mut east).await, "");
+
+    drop(west);
+    elapse(50).await;
+    to("west", 4).await.expect("waits");
+    let mut passing = dialled(&*shared).await;
+    passing.write_all(b"east\n").await.expect("writes");
+    assert_eq!(heard(&mut passing).await, "", "east answers for west");
+    assert_eq!(guarded.counts().insecure_dialled(Insecure::Unnamed), 1);
 }

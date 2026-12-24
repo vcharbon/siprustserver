@@ -16,6 +16,7 @@ use sip_message::Bytes;
 use crate::arrival::Arrival;
 use crate::parse_guard::ParseOutcome;
 pub use crate::queue::QueueLoad;
+use crate::stream::PeerName;
 use crate::stream::{PeerIdentity, PeerKey, QueuePlace};
 
 /// One connection of a stream endpoint, by a number no other connection of that
@@ -54,6 +55,15 @@ impl ConnectionId {
     pub(crate) const fn peer(self) -> Option<PeerKey> {
         self.peer
     }
+}
+
+/// Whom a message is for, beside the address it goes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recipient {
+    /// Whoever is on this connection.
+    Connection(ConnectionId),
+    /// This authenticated peer, on any connection of its own, and nobody else.
+    Peer(PeerName),
 }
 
 /// One received datagram, or one message of a connection, handed up from an

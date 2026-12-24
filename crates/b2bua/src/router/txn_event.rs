@@ -2,7 +2,10 @@
 //! event, with what the layer states beside it ([`Arrival`]), or a Call-ID's
 //! budget trip.
 
+use std::sync::Arc;
+
 use b2bua_sdk::event::{CallEvent, HOP_ALIVE_TOPIC};
+use sip_net::stream::PeerIdentity;
 use sip_txn::TransactionEvent;
 use tokio::time::Instant;
 
@@ -20,6 +23,10 @@ pub(crate) struct Arrival {
     pub(crate) opened_at: Option<Instant>,
 }
 
+fn name_of(peer: Option<Arc<PeerIdentity>>) -> Option<Arc<str>> {
+    peer.map(|peer| peer.name.shared())
+}
+
 /// `event`, the transaction layer's, as the router's work: a Call-ID's budget
 /// trip as itself, every other event as a [`CallEvent`] and its [`Arrival`].
 /// A timeout names the incarnation its Via marked, and the notice that a
@@ -35,11 +42,15 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             home,
             matched_client_txn,
             datagram,
+            peer,
             opened_at,
         } => {
             let arrival = Arrival { matched_client_txn, opened_at };
             let home = home.index();
-            return Work::Event(CallEvent::Sip { message, src, datagram, home }, arrival);
+            return Work::Event(
+                CallEvent::Sip { message, src, datagram, home, peer: name_of(peer) },
+                arrival,
+            );
         }
         TransactionEvent::CallIdBudgetTripped(trip) => return Work::BudgetTripped(trip),
         TransactionEvent::Cancelled {
@@ -50,6 +61,7 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             headers,
             to_tag,
             home,
+            peer,
         } => CallEvent::Cancelled {
             call_id,
             from_tag,
@@ -59,6 +71,7 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             to_tag,
             at_ms: now_ms,
             home: home.index(),
+            peer: name_of(peer),
         },
         TransactionEvent::Timeout {
             branch,

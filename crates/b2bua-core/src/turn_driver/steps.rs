@@ -140,6 +140,7 @@ pub(super) fn event_of(
                 headers: Vec::new(),
                 to_tag: peers.on("a").and_then(|alice| alice.shown_tag.clone()),
                 at_ms: now_ms,
+                peer: None,
             };
             Some((event, "a".to_string()))
         }

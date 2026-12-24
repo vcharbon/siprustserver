@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use layer_harness::NetworkTag;
 use sip_net::{
-    BindUdpOpts, ConnectionId, PreIngressHook, SendError, StreamCounters, UaRole, UdpEndpoint,
+    BindUdpOpts, PreIngressHook, Recipient, SendError, StreamCounters, UaRole, UdpEndpoint,
     UdpEndpointCounters, UdpPacket,
 };
 
@@ -231,12 +231,15 @@ impl UdpEndpoint for SubEndpoint {
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        connection: ConnectionId,
+        recipient: &Recipient,
     ) -> Result<(), SendError> {
-        self.shared.send_on(buf, dst, connection).await
+        self.shared.send_on(buf, dst, recipient).await
     }
-    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
-        self.shared.reached_on(connection, dst)
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.shared.reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
+        self.shared.peer_at(dst)
     }
     fn transport(&self) -> sip_message::Transport {
         self.shared.transport()

@@ -77,9 +77,9 @@ async fn messages_go_both_ways_on_the_connection_of_the_peer_that_opened_it() {
     assert_eq!(asked.raw.as_ref(), message(0));
     assert_eq!(asked.peer.as_ref().expect("a peer").name.as_str(), THERE);
 
-    let on = asked.connection.expect("a connection");
+    let on = asked.connection.map(sip_net::Recipient::Connection).expect("a connection");
     for body in [1, 16_384, 60_000] {
-        here.send_on(&message(body), asked.src, on).await.expect("sends");
+        here.send_on(&message(body), asked.src, &on).await.expect("sends");
         let answer = received(&*pair.there).await;
         assert!(answer.raw.as_ref() == message(body), "{body} bytes arrive whole");
         assert_eq!(answer.peer.as_ref().expect("a peer").name.as_str(), "here");
@@ -100,8 +100,8 @@ async fn a_peer_dismissed_by_new_settings_is_cut_and_not_let_in_again() {
     tokio::time::sleep(Duration::from_secs(6)).await;
     let counts = || here.stream_counters().expect("a stream endpoint");
     assert_eq!(counts().closed(CloseReason::PeerUnfit), 1);
-    let on = asked.connection.expect("a connection");
-    let refused = here.send_on(&message(0), asked.src, on).await.expect_err("no way back");
+    let on = asked.connection.map(sip_net::Recipient::Connection).expect("a connection");
+    let refused = here.send_on(&message(0), asked.src, &on).await.expect_err("no way back");
     assert_eq!(refused.kind, SendErrorKind::NotConnected);
 
     pair.there.send_to(&message(0), at(1)).await.expect("waits");

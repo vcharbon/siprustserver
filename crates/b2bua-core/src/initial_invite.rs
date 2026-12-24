@@ -100,6 +100,7 @@ pub fn build_initial_call_on(
         sdp_session: Default::default(),
         sdp_facts: Default::default(),
         home: home.map(str::to_string),
+        peer: None,
     };
     let a_leg_invite = ALegInviteSnapshot {
         uri: invite.request_uri().to_string(),

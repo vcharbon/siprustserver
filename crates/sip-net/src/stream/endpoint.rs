@@ -19,11 +19,11 @@ use super::counters::{bump, CloseReason, StreamCounters, Tally};
 use super::inbound::Inbound;
 use super::limits::{BindStreamOpts, StreamLimits};
 use super::outbox::Refused;
-use super::secure::{Ends, Insecure, PeerKey, PeerKeys, Secured, Securing};
+use super::secure::{Ends, Insecure, PeerKey, PeerKeys, PeerName, Secured, Securing};
 use super::table::{Connection, Table};
 use crate::net::{Counters, UdpEndpoint};
 use crate::types::{
-    BindError, BindErrorReason, ConnectionId, PreIngressHook, RecvTap, SendError, SendErrorKind,
+    BindError, BindErrorReason, PreIngressHook, Recipient, RecvTap, SendError, SendErrorKind,
     UdpEndpointCounters, UdpPacket, UnreachedTap,
 };
 
@@ -146,8 +146,10 @@ impl Shared {
         let opened = tokio::time::timeout(self.limits.connect_within, opening).await;
         let stream = opened.ok()?.ok()?;
         let Some(securing) = self.securing.clone() else { return Some(Held::plain(stream)) };
+        let to = connection.meant_for.clone()?;
         let ends = Ends { local: self.local, peer: connection.peer };
-        let secured = self.secured(deadline, async move { securing.connect(stream, ends).await });
+        let securing = async move { securing.connect(stream, ends, &to).await };
+        let secured = self.secured(deadline, securing);
         let refused = match secured.await {
             Ok(secured) if Some(self.peers.of(&secured.peer.name)) == connection.id.peer() => {
                 return Some(Held::secured(secured));
@@ -208,28 +210,51 @@ impl Shared {
 
     /// The most recent connection a message to `dst` goes on, or a new one its
     /// caller opens (`true`). Where connections are secured it is that of the
-    /// peer expected at `dst`, and none where nobody is: an address says who is
-    /// there to nobody.
+    /// peer expected at `dst`, and none where nobody is, or several are: an address
+    /// says who is there to nobody.
     fn way_to(&self, dst: SocketAddr) -> Way {
-        let Some(securing) = &self.securing else {
+        if self.securing.is_none() {
             return Ok(self.table.newest_or_new(dst, None));
-        };
-        let who = self.peers.of(&securing.expected(dst).ok_or(Refused::Unserved)?);
-        Ok(self.table.newest_or_new(dst, Some(who)))
+        }
+        let name = self.peer_at(dst).ok_or(Refused::Unserved)?;
+        Ok(self.table.newest_or_new(dst, Some((self.peers.of(&name), name))))
     }
 
-    /// The connection a message for the peer of `gone` goes on, now that `gone` is
-    /// closed. Several boxes may prove one name: the one that asked is sought
-    /// first, at `dst`, where it listens, then at that IP address, then by opening
-    /// a connection to `dst` where the peer is expected there; and only then
-    /// wherever the peer is connected from.
-    fn way_back(&self, gone: ConnectionId, dst: SocketAddr) -> Way {
-        let Some(who) = gone.peer() else { return self.way_to(dst) };
+    /// The only peer expected at `dst`.
+    fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
+        let expected = self.securing.as_ref()?.expected(dst);
+        <[PeerName; 1]>::try_from(expected).ok().map(|[name]| name)
+    }
+
+    /// The connection a message for `recipient` goes on, any it named being
+    /// closed.
+    fn way_of(&self, recipient: &Recipient, dst: SocketAddr) -> Way {
+        match self.key_of(recipient) {
+            Some(who) => self.way_with(who, dst),
+            None if matches!(recipient, Recipient::Connection(_)) => self.way_to(dst),
+            None => Err(Refused::Unserved),
+        }
+    }
+
+    /// The authenticated peer `recipient` is or was; `None` where nobody is
+    /// authenticated.
+    fn key_of(&self, recipient: &Recipient) -> Option<PeerKey> {
+        match recipient {
+            Recipient::Connection(connection) => connection.peer(),
+            Recipient::Peer(name) => self.securing.as_ref().map(|_| self.peers.of(name)),
+        }
+    }
+
+    /// The connection a message for the peer `who` goes on. Several boxes may prove
+    /// one name: the one meant is sought first, at `dst`, where it listens, then at
+    /// that IP address, then by opening a connection to `dst` where the peer is
+    /// expected there; and only then wherever the peer is connected from.
+    fn way_with(&self, who: PeerKey, dst: SocketAddr) -> Way {
         if let Some(connection) = self.back_there(who, dst) {
             return Ok((connection, false));
         }
-        if self.is_expected(who, dst) {
-            return Ok(self.table.newest_or_new(dst, Some(who)));
+        if let Some(name) = self.expected_as(who, dst) {
+            return Ok(self.table.newest_or_new(dst, Some((who, name))));
         }
         self.table.open_of(who, |_| true).map(|open| (open, false)).ok_or(Refused::Unserved)
     }
@@ -239,19 +264,28 @@ impl Shared {
         self.table.open_of(who, |at| at == dst).or_else(at_ip)
     }
 
-    fn is_expected(&self, who: PeerKey, dst: SocketAddr) -> bool {
-        let expected = self.securing.as_ref().and_then(|securing| securing.expected(dst));
-        expected.is_some_and(|name| self.peers.of(&name) == who)
+    /// The name of `who`, where that peer is expected at `dst`.
+    fn expected_as(&self, who: PeerKey, dst: SocketAddr) -> Option<PeerName> {
+        let expected = self.securing.as_ref()?.expected(dst);
+        expected.into_iter().find(|name| self.peers.of(name) == who)
     }
 
-    /// The address of the connection a send on `connection` takes, or opens.
-    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
-        if let Some(open) = self.table.get(connection) {
+    /// The connection `recipient` names, while it is open.
+    fn named_by(&self, recipient: &Recipient) -> Option<Arc<Connection>> {
+        match recipient {
+            Recipient::Connection(connection) => self.table.get(*connection),
+            Recipient::Peer(_) => None,
+        }
+    }
+
+    /// The address of the connection a send to `recipient` takes, or opens.
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        if let Some(open) = self.named_by(recipient) {
             return open.peer;
         }
-        let Some(who) = connection.peer() else { return dst };
+        let Some(who) = self.key_of(recipient) else { return dst };
         let elsewhere =
-            || self.table.open_of(who, |_| true).filter(|_| !self.is_expected(who, dst));
+            || self.table.open_of(who, |_| true).filter(|_| self.expected_as(who, dst).is_none());
         self.back_there(who, dst).or_else(elsewhere).map_or(dst, |open| open.peer)
     }
 }
@@ -396,22 +430,29 @@ impl UdpEndpoint for StreamEndpoint {
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        connection: ConnectionId,
+        recipient: &Recipient,
     ) -> Result<(), SendError> {
         let message = Bytes::copy_from_slice(buf);
         let shared = &self.shared;
-        let open = shared.table.get(connection).map(|open| (open, false));
+        let open = shared.named_by(recipient).map(|open| (open, false));
         let mut put = self.put(&message, open.ok_or(Refused::Ending));
         for _ in 0..2 {
             if put == Err(Refused::Ending) {
-                put = self.put(&message, shared.way_back(connection, dst));
+                put = self.put(&message, shared.way_of(recipient, dst));
             }
+        }
+        if put.is_err() && matches!(recipient, Recipient::Peer(_)) {
+            shared.tell_unreached(message, dst);
         }
         put.map_err(refusal)
     }
 
-    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
-        self.shared.reached_on(connection, dst)
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.shared.reached_on(recipient, dst)
+    }
+
+    fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
+        self.shared.peer_at(dst)
     }
 
     async fn recv(&self) -> Option<UdpPacket> {

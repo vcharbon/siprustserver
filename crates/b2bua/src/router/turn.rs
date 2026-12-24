@@ -236,7 +236,7 @@ mod tests {
         for polled in [false, true] {
             let (node, _peer, held, mut turn) = held_bye("z9hG4bK-unborn").await;
             let ctx = node.core.router_ctx().clone();
-            turn.unborn = Some(ctx.unborn.admit("c", 1));
+            turn.unborn = Some(ctx.unborn.admit("c", 1, None));
             assert_eq!(ctx.unborn.count(), 1);
             let mut body = turn.into_body();
             if polled {

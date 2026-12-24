@@ -11,12 +11,14 @@ use sip_message::{Method, SipRequest};
 use tokio_util::time::delay_queue::Key;
 
 use call::{TxnKind, TxnTimeoutKind};
+use sip_net::stream::PeerName;
 use sip_retransmit::Ladder;
 
 use super::copies::{Copies, FinalCopies};
 use super::home::HomeId;
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Lifetime;
+use super::next_hop::NextHop;
 use super::reliable::{Back, Toward};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,6 +283,7 @@ impl Transaction {
             incarnation_mark: head.incarnation_mark,
             state: head.state,
             destination: head.destination,
+            peer: None,
             back: None,
             home: head.home,
             created_at: now,
@@ -420,6 +423,10 @@ pub(super) struct Transaction {
     /// server transaction, its request's response target (RFC 3261 §18.2.2)
     /// fixed when it opened.
     pub(super) destination: Option<SocketAddr>,
+    /// A client transaction's: the authenticated peer its request went to, to whom
+    /// all it sends goes and whose answers alone it takes; `None` where peers are
+    /// not authenticated, and where none is known.
+    pub(super) peer: Option<PeerName>,
     /// The connection a request opened this server transaction on; `None` over
     /// UDP and on a seed.
     pub(super) back: Option<Arc<Back>>,
@@ -470,7 +477,7 @@ pub(super) struct Transaction {
     /// On a client INVITE that took a non-2xx final: its ACK and where it
     /// goes, held until the consumer releases it or its bound passes
     /// (`layer::held_ack`), taken at that send.
-    pub(super) unsent_ack: Option<(Bytes, SocketAddr)>,
+    pub(super) unsent_ack: Option<(Bytes, NextHop)>,
     /// On a server INVITE a CANCEL cancelled: the CANCEL's 200 and the
     /// INVITE's 487, each with where it goes, held until the consumer
     /// releases them or their bound passes (`layer::held_cancel`).

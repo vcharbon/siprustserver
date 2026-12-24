@@ -2,10 +2,12 @@
 //! B2BUA's router), and the client-transaction handles `send_request` returns.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use call::TxnTimeoutKind;
 use sip_message::{Method, SipHeader, SipMessage};
+use sip_net::stream::PeerIdentity;
 use tokio::time::Instant;
 
 use crate::layer::HomeId;
@@ -38,6 +40,9 @@ pub enum TransactionEvent {
         /// `message` carries the top Via the server transport stamped on
         /// receipt (RFC 3261 §18.2.1); this is what the peer sent.
         datagram: Bytes,
+        /// The authenticated peer that sent it, or that sent the one handed back;
+        /// `None` where peers are not authenticated.
+        peer: Option<Arc<PeerIdentity>>,
         /// A request that opened a server transaction: its receipt, the
         /// instant its datagram arrived at the endpoint's reader, however long
         /// it then waited in the inbound queue and its event in this one. The
@@ -77,6 +82,9 @@ pub enum TransactionEvent {
         /// on: the release of held answers names it
         /// ([`TransactionLayer::release_cancel_on`](crate::TransactionLayer::release_cancel_on)).
         home: HomeId,
+        /// The authenticated peer that sent the CANCEL, the one its INVITE came
+        /// from; `None` where peers are not authenticated.
+        peer: Option<Arc<PeerIdentity>>,
     },
     /// A client transaction's Timer B/F (or the configured out-of-dialog
     /// INVITE bound, default 158 s) fired with no final response — the
@@ -154,11 +162,11 @@ pub struct CallIdBudgetTrip {
 }
 
 impl TransactionEvent {
-    /// The response `resp` received from `src` on `home`, its datagram its
-    /// own image.
+    /// The response `resp` received from `src` on `home`, sent by `peer`, its
+    /// datagram its own image.
     pub(crate) fn response(
         resp: sip_message::SipResponse,
-        (src, home): (SocketAddr, HomeId),
+        ((src, home), peer): ((SocketAddr, HomeId), Option<Arc<PeerIdentity>>),
         matched_client_txn: bool,
     ) -> Self {
         let datagram = resp.image().clone();
@@ -168,6 +176,7 @@ impl TransactionEvent {
             home,
             matched_client_txn,
             datagram,
+            peer,
             opened_at: None,
         }
     }

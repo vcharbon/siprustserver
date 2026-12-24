@@ -100,14 +100,19 @@ impl Securing for Listener {
         secured
     }
 
-    async fn connect(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
-        let secured = self.mesh.dialling(ends).connect(stream, ends).await;
+    async fn connect(
+        &self,
+        stream: ByteStream,
+        ends: Ends,
+        to: &PeerName,
+    ) -> Result<Secured, Insecure> {
+        let secured = self.mesh.dialling(ends).connect(stream, ends, to).await;
         self.mesh.streams.handshake_over(ends.local, ends.peer);
         secured
     }
 
-    fn expected(&self, address: SocketAddr) -> Option<PeerName> {
-        PeerName::new(&name_of(address)).ok()
+    fn expected(&self, address: SocketAddr) -> Vec<PeerName> {
+        Vec::from_iter(PeerName::new(&name_of(address)))
     }
 }
 

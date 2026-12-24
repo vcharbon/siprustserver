@@ -15,13 +15,14 @@ use call::TxnKind;
 use super::super::held_cancel::CancelledInvite;
 use super::super::home::HomeId;
 use super::super::key::ServerTxnKey;
+use super::super::next_hop::NextHop;
 use super::super::orphan::OrphanOrigin;
 
 /// Every send names the home it leaves from where no transaction decides it.
 pub(in crate::layer) enum Command {
     SendRequest {
         msg: Box<SipRequest>,
-        dest: SocketAddr,
+        dest: NextHop,
         home: HomeId,
         txn_type: TxnKind,
         reply: oneshot::Sender<ClientTransactionHandle>,
@@ -47,7 +48,7 @@ pub(in crate::layer) enum Command {
     SendRaw {
         call_id: String,
         buf: Vec<u8>,
-        dest: SocketAddr,
+        dest: NextHop,
         home: HomeId,
         reply: oneshot::Sender<()>,
     },

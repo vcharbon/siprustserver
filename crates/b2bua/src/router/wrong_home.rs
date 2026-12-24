@@ -1,9 +1,13 @@
 //! A message naming no leg of its call on the home it arrived on (ADR-0080
-//! §4): on a node of several homes, an in-dialog request whose leg lives on
-//! another home, or whose call mark names no leg of the call, acts on nothing
-//! of its call, and neither does such a response no client transaction of
-//! its arrival home owns, nor a new INVITE on the call's identity that no leg
-//! on its arrival home holds. A leg lives on its home whatever its state.
+//! §4), or none with the authenticated peer that sent it (ADR-0087): on a node
+//! of several homes, an in-dialog request whose leg lives on another home, or
+//! whose call mark names no leg of the call, acts on nothing of its call, and
+//! neither does such a response no client transaction of its arrival home owns,
+//! nor a new INVITE on the call's identity that no leg on its arrival home
+//! holds. Where peers are authenticated the same goes for what comes from
+//! another peer than the leg's, the report of its CANCEL included, and a leg
+//! that names no peer is nobody's. A leg lives on its home and with its peer
+//! whatever its state.
 //! Each is judged at ingress, before the router stamps its call, counts it
 //! toward a cap or attributes its transaction: a request answered 481 from
 //! the home it reached (RFC 3261 §12.2.2), the new INVITE 500 as an identity
@@ -33,6 +37,10 @@ fn lives_on(config: &B2buaConfig, leg: &Leg, home: u8) -> bool {
     config.home_index(leg.home.as_deref()) == Some(home)
 }
 
+/// Where a message comes from: the place of the home it arrived on, and the name
+/// of the authenticated peer that sent it, if any.
+pub(super) type Whence<'a> = (u8, Option<&'a str>);
+
 /// Whether a leg of `call` holding the Call-ID `call_id` lives on the home
 /// at place `home`.
 pub(super) fn holds_on_home(config: &B2buaConfig, call: &Call, call_id: &str, home: u8) -> bool {
@@ -51,58 +59,106 @@ pub(super) fn is_off_home(
     marked: Option<&str>,
     home: u8,
 ) -> bool {
+    names_no_leg(call, call_id, marked, |leg| lives_on(config, leg, home))
+}
+
+/// [`is_off_home`] for the legs a message `is_of` alone.
+fn names_no_leg(
+    call: &Call,
+    call_id: &str,
+    marked: Option<&str>,
+    is_of: impl Fn(&Leg) -> bool,
+) -> bool {
     if let Some(leg_id) = marked {
-        let leg = call::helpers::find_leg(call, leg_id);
-        if !leg.is_some_and(|leg| lives_on(config, leg, home)) {
+        if !call::helpers::find_leg(call, leg_id).is_some_and(&is_of) {
             return true;
         }
     }
     if !legs(call).any(|leg| leg.call_id == call_id) {
         return marked.is_none();
     }
-    !holds_on_home(config, call, call_id, home)
+    !legs(call).any(|leg| leg.call_id == call_id && is_of(leg))
 }
 
-/// Whether `req`, an initial INVITE arrived on the home at place `home`,
-/// falls on the identity of the resident call `call_ref` from another home:
-/// on a node of several homes, no leg of that call holding its Call-ID lives
-/// on its arrival home ([`is_off_home`]). Such an INVITE is refused as an
-/// identity in use from that home, bare: no rewrite point is handed the call
-/// for it, and nothing of the call is touched.
-pub(super) fn is_initial_invite_off_home(
+/// Whether a message under the Call-ID `call_id` names no leg of `call` with the
+/// authenticated peer that sent it, on the home it arrived on, as
+/// [`is_off_home`] judges homes. Never where neither it nor a leg names a peer.
+fn is_of_another_peer(
+    config: &B2buaConfig,
+    call: &Call,
+    call_id: &str,
+    marked: Option<&str>,
+    (home, peer): Whence<'_>,
+) -> bool {
+    if peer.is_none() && legs(call).all(|leg| leg.peer.is_none()) {
+        return false;
+    }
+    let is_of = |leg: &Leg| leg.peer.as_deref() == peer && lives_on(config, leg, home);
+    names_no_leg(call, call_id, marked, is_of)
+}
+
+/// Why a message is of no leg of its call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stray {
+    OffHome,
+    OfAnotherPeer,
+}
+
+/// Why a message under the Call-ID `call_id` that comes from `whence` is of no
+/// leg of `call`, the leg `marked` its call mark names; `None` when it is of one.
+fn stray(
+    config: &B2buaConfig,
+    call: &Call,
+    call_id: &str,
+    marked: Option<&str>,
+    whence: Whence<'_>,
+) -> Option<Stray> {
+    if config.home_count() > 1 && is_off_home(config, call, call_id, marked, whence.0) {
+        return Some(Stray::OffHome);
+    }
+    is_of_another_peer(config, call, call_id, marked, whence).then_some(Stray::OfAnotherPeer)
+}
+
+/// Whether `req`, an initial INVITE that comes from `whence`, falls on the
+/// identity of the resident call `call_ref` from another home or another peer: no
+/// leg of that call holding its Call-ID lives there ([`stray`]). Such an INVITE is
+/// refused as an identity in use from its arrival home, bare: no rewrite point is
+/// handed the call for it, and nothing of the call is touched.
+pub(super) fn falls_on_a_call_of_others(
     ctx: &RouterCtx,
     call_ref: &str,
     req: &SipRequest,
-    home: u8,
+    whence: Whence<'_>,
 ) -> bool {
-    if ctx.config.home_count() == 1 {
-        return false;
-    }
+    let call_id = req.call_id().as_str();
     ctx.state
         .resident(call_ref)
-        .is_some_and(|call| is_off_home(&ctx.config, &call, req.call_id().as_str(), None, home))
+        .is_some_and(|call| stray(&ctx.config, &call, call_id, None, whence).is_some())
 }
 
 /// Refuse the message `event` carries, resolved by `res` to the resident
-/// call `call_ref`, when it names no leg of that call on the home it arrived
-/// on ([`is_off_home`]), the leg its mark names being the one `res` states
+/// call `call_ref`, when it names no leg of that call where it comes from
+/// ([`stray`]), the leg its mark names being the one `res` states
 /// unless the SIP index found the call; whether it was. A response that
-/// answered a client transaction, `matched_client_txn`, is its home's. An
-/// initial INVITE is judged by [`is_initial_invite_off_home`]. A node of one
-/// home and a call not resident here are never judged.
+/// answered a client transaction, `matched_client_txn`, is its home's and its
+/// peer's. An initial INVITE is judged by [`falls_on_a_call_of_others`]. The
+/// report of a CANCEL another peer sent ends here, what the layer holds of its
+/// answers released. A call not resident here is judged by its turn
+/// ([`refused_in_turn`]).
 pub(super) async fn refused(
     ctx: &RouterCtx,
     (event, matched_client_txn): (&CallEvent, bool),
     res: &Resolution,
     call_ref: &str,
 ) -> bool {
-    if ctx.config.home_count() == 1 {
-        return false;
+    if let CallEvent::Cancelled { call_id, home, peer, .. } = event {
+        return refused_cancel(ctx, event, call_ref, call_id, (*home, peer.as_deref())).await;
     }
-    let CallEvent::Sip { message, src, home, .. } = event else { return false };
+    let CallEvent::Sip { message, src, home, peer, .. } = event else { return false };
+    let whence = (*home, peer.as_deref());
     if res.initial_invite {
         let SipMessage::Request(req) = message.as_ref() else { return false };
-        if !is_initial_invite_off_home(ctx, call_ref, req, *home) {
+        if !falls_on_a_call_of_others(ctx, call_ref, req, whence) {
             return false;
         }
         let mut ids = ctx.id_gen.turn();
@@ -110,25 +166,89 @@ pub(super) async fn refused(
         return true;
     }
     let Some(call) = ctx.state.resident(call_ref) else { return false };
+    let judge =
+        |call_id: &str, marked: Option<&str>| stray(&ctx.config, &call, call_id, marked, whence);
+    end_stray(ctx, (event, matched_client_txn), res, judge).await
+}
+
+/// [`refused`] by the turn that runs on `call`, for what no resident call could
+/// tell as `event` arrived: the call was not born or not restored yet. Peers alone
+/// are judged so. The report of a CANCEL refused here is the turn's to release.
+pub(super) async fn refused_in_turn(
+    ctx: &RouterCtx,
+    (event, matched_client_txn): (&CallEvent, bool),
+    res: &Resolution,
+    call: &Call,
+) -> bool {
+    let (CallEvent::Sip { home, peer, .. } | CallEvent::Cancelled { home, peer, .. }) = event
+    else {
+        return false;
+    };
+    let whence = (*home, peer.as_deref());
+    let judge = |call_id: &str, marked: Option<&str>| {
+        is_of_another_peer(&ctx.config, call, call_id, marked, whence)
+            .then_some(Stray::OfAnotherPeer)
+    };
+    if let CallEvent::Cancelled { call_id, .. } = event {
+        let refused = judge(call_id, None).is_some();
+        if refused {
+            ctx.metrics.bump_another_peer_request();
+        }
+        return refused;
+    }
+    Box::pin(end_stray(ctx, (event, matched_client_txn), res, judge)).await
+}
+
+/// End the message `event` carries, resolved by `res`, when `judge`, handed its
+/// Call-ID and the leg its call mark names, tells that it is of no leg of its
+/// call; whether it did. A request is answered 481, an ACK and a response dropped.
+async fn end_stray(
+    ctx: &RouterCtx,
+    (event, matched_client_txn): (&CallEvent, bool),
+    res: &Resolution,
+    judge: impl Fn(&str, Option<&str>) -> Option<Stray>,
+) -> bool {
+    let CallEvent::Sip { message, src, home, .. } = event else { return false };
     let marked = res.indexed.is_none().then_some(res.source_leg_id.as_str());
     let req = match message.as_ref() {
         SipMessage::Request(req) => req,
+        SipMessage::Response(_) if matched_client_txn => return false,
         SipMessage::Response(resp) => {
-            let call_id = resp.call_id().as_str();
-            if matched_client_txn || !is_off_home(&ctx.config, &call, call_id, marked, *home) {
-                return false;
+            match judge(resp.call_id().as_str(), marked) {
+                None => return false,
+                Some(Stray::OffHome) => ctx.metrics.bump_wrong_home_response(),
+                Some(Stray::OfAnotherPeer) => ctx.metrics.bump_another_peer_response(),
             }
-            ctx.metrics.bump_wrong_home_response();
             return true;
         }
     };
-    if !is_off_home(&ctx.config, &call, req.call_id().as_str(), marked, *home) {
-        return false;
+    match judge(req.call_id().as_str(), marked) {
+        None => return false,
+        Some(Stray::OffHome) => ctx.metrics.bump_wrong_home_request(),
+        Some(Stray::OfAnotherPeer) => ctx.metrics.bump_another_peer_request(),
     }
-    ctx.metrics.bump_wrong_home_request();
     if req.method() != Method::Ack {
         answer_481(ctx, req, (*src, *home)).await;
     }
+    true
+}
+
+/// End here the report `event` of a CANCEL under the Call-ID `call_id` that comes
+/// from `whence`, when the resident call `call_ref` has no leg with that peer: the
+/// INVITE it cancels is that peer's own, refused as an identity in use.
+async fn refused_cancel(
+    ctx: &RouterCtx,
+    event: &CallEvent,
+    call_ref: &str,
+    call_id: &str,
+    whence: Whence<'_>,
+) -> bool {
+    let call = ctx.state.resident(call_ref);
+    if !call.is_some_and(|call| is_of_another_peer(&ctx.config, &call, call_id, None, whence)) {
+        return false;
+    }
+    ctx.metrics.bump_another_peer_request();
+    super::commit::release_untaken(ctx, event).await;
     true
 }
 

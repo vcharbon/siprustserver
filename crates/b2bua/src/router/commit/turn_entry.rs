@@ -12,7 +12,7 @@ use std::sync::Arc;
 use call::{Call, CallModelState, TxnKind};
 use sip_message::header::Via;
 use sip_message::{Method, SipRequest, SipResponse};
-use sip_txn::{HomeId, HomeSendError, ServerTxnKey};
+use sip_txn::{HomeId, HomeSendError, NextHop, ServerTxnKey};
 
 use super::held::HeldCancel;
 use super::steps::Steps;
@@ -315,10 +315,11 @@ pub(in crate::router) async fn emit(
     eff: &OutboundSipEffect,
     now_ms: i64,
 ) {
-    let Some(dest) = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1) else {
+    let Some(hop) = super::send_home::hop_of(call, eff) else {
         cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::Unaddressable);
         return;
     };
+    let dest = hop.address;
     let Some(home) = super::send_home::home_of(&ctx.config, call, eff) else {
         cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::UnservedHome);
         return;
@@ -362,7 +363,7 @@ pub(in crate::router) async fn emit(
                 repeated.code(),
             );
             let (wire, _) = emission.wire();
-            let sent = ctx.txn.send_raw_on(repeat_call_id(call, eff), wire.to_vec(), dest, home);
+            let sent = ctx.txn.send_raw_on(repeat_call_id(call, eff), wire.to_vec(), hop, home);
             if let Err(HomeSendError::Unserved(_)) = sent.await {
                 unserved();
             }
@@ -398,7 +399,7 @@ pub(in crate::router) async fn emit(
         }
         (OutboundBody::Request(req), OutboundTxnMode::NewClient(kind)) => {
             if let Err(HomeSendError::Unserved(_)) =
-                ctx.txn.send_request_on(req.clone(), dest, *kind, home).await
+                ctx.txn.send_request_on(req.clone(), hop, *kind, home).await
             {
                 unserved();
             }
@@ -412,9 +413,9 @@ pub(in crate::router) async fn emit(
             // INVITE client txn of its 2xx keeps it, and replays it to a
             // repeat of that 2xx once this call is released (RFC 6026 §7.2).
             let sent = if matches!(*req.method(), Method::Ack | Method::Cancel) {
-                ctx.txn.send_request_on(req.clone(), dest, TxnKind::Invite, home).await.map(drop)
+                ctx.txn.send_request_on(req.clone(), hop, TxnKind::Invite, home).await.map(drop)
             } else {
-                send_raw_request(ctx, req, dest, home).await
+                send_raw_request(ctx, req, hop, home).await
             };
             if let Err(HomeSendError::Unserved(_)) = sent {
                 unserved();
@@ -422,21 +423,21 @@ pub(in crate::router) async fn emit(
         }
         (OutboundBody::Request(req), OutboundTxnMode::ServerResponse) => {
             // A request tagged ServerResponse is a misuse; send raw as a fallback.
-            if let Err(HomeSendError::Unserved(_)) = send_raw_request(ctx, req, dest, home).await {
+            if let Err(HomeSendError::Unserved(_)) = send_raw_request(ctx, req, hop, home).await {
                 unserved();
             }
         }
     }
 }
 
-/// Send `req` raw to `dest` from `home`, counted under its own Call-ID.
+/// Send `req` raw to `hop` from `home`, counted under its own Call-ID.
 async fn send_raw_request(
     ctx: &RouterCtx,
     req: &SipRequest,
-    dest: std::net::SocketAddr,
+    hop: NextHop,
     home: HomeId,
 ) -> Result<(), HomeSendError> {
-    ctx.txn.send_raw_on(req.call_id().as_str(), req.image().to_vec(), dest, home).await
+    ctx.txn.send_raw_on(req.call_id().as_str(), req.image().to_vec(), hop, home).await
 }
 
 /// Whether `resp`, sent on `eff`'s leg, refuses the peer's INVITE whose

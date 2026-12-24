@@ -2,6 +2,7 @@
 //! so handlers narrow on one input.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use call::TimerKey;
 use call::TxnTimeoutKind;
@@ -16,8 +17,16 @@ pub enum CallEvent {
     /// request's `message` carries the top Via the server transport stamped
     /// on receipt (RFC 3261 §18.2.1); `datagram` is the message as it arrived,
     /// byte for byte, what a trace records (ADR-0026); `home` the place among
-    /// the node's homes of the one it arrived on, 0 the first (ADR-0079).
-    Sip { message: Box<SipMessage>, src: SocketAddr, datagram: Bytes, home: u8 },
+    /// the node's homes of the one it arrived on, 0 the first (ADR-0079); `peer`
+    /// the name of the authenticated peer that sent it, `None` where peers are
+    /// not authenticated.
+    Sip {
+        message: Box<SipMessage>,
+        src: SocketAddr,
+        datagram: Bytes,
+        home: u8,
+        peer: Option<Arc<str>>,
+    },
     /// A B2BUA timer fired (keepalive, no-answer, max-duration, …): its key
     /// and the generation it was armed under. The router delivers it only
     /// while the call's ledger holds that key under that generation.
@@ -51,6 +60,9 @@ pub enum CallEvent {
         /// The place among the node's homes of the one the cancelled
         /// INVITE's transaction lives on, which its held answers leave from.
         home: u8,
+        /// The name of the authenticated peer that sent it, as
+        /// [`CallEvent::Sip`] states it.
+        peer: Option<Arc<str>>,
     },
     /// A client transaction (b-leg INVITE, BYE, …) timed out with no final.
     Timeout {
@@ -115,7 +127,7 @@ impl CallEvent {
     /// [`sip`](Self::sip), arrived on the node's home at `home`.
     pub fn sip_on(message: SipMessage, src: SocketAddr, home: u8) -> Self {
         let datagram = message.image().clone();
-        CallEvent::Sip { message: Box::new(message), src, datagram, home }
+        CallEvent::Sip { message: Box::new(message), src, datagram, home, peer: None }
     }
 
     /// The place among the node's homes of the one a SIP message arrived on;

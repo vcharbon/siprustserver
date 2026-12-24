@@ -161,6 +161,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         sdp_session,
         sdp_facts,
         home,
+        peer,
     } = a;
     *leg_id == b.leg_id
         && *call_id == b.call_id
@@ -182,6 +183,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         && *sdp_session == b.sdp_session
         && *sdp_facts == b.sdp_facts
         && *home == b.home
+        && *peer == b.peer
 }
 
 fn same_dialog(a: &Dialog, b: &Dialog) -> bool {

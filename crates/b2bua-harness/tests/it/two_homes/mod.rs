@@ -42,6 +42,9 @@ const BOB: &str = "198.51.100.1:5060";
 const CAROL: &str = "198.51.100.2:5060";
 const DAVE: &str = "192.0.2.2:5060";
 
+/// Why a run whose merged copy comes from another party has unnamed peers.
+pub(super) const COPY_FROM_ANOTHER: &str = "a merged copy comes from another party";
+
 /// alice's offer, her media on the north network.
 pub(super) const OFFER_SDP: &str =
     "v=0\r\no=alice 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";

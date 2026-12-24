@@ -60,6 +60,14 @@ plain_counters! {
         "b2bua_wrong_home_responses_total",
         "responses of a call held here that no client transaction of the home they arrived on owned and that name no leg of the call on that home (ADR-0080): their leg lives on another home, or their call mark names no leg of the call. Each dropped unread, its call untouched; a 2xx among them answers an INVITE no transaction of that home holds, owed no ACK there (RFC 6026 section 7.2). Zero on a node of one home; a party of one network sending the node a response of a dialog of another network otherwise",
     ) => wrong_home_responses, bump_wrong_home_response, wrong_home_responses_total;
+    ANOTHER_PEER_REQUESTS = (
+        "b2bua_another_peer_requests_total",
+        "requests of a call held here, other than its initial INVITE, sent by an authenticated peer no leg of the call is with. Each answered 481, an ACK dropped, its call untouched; a CANCEL among them ended that peer's own INVITE alone. Zero where no peer is authenticated; a peer writing in the dialog of another otherwise",
+    ) => another_peer_requests, bump_another_peer_request, another_peer_requests_total;
+    ANOTHER_PEER_RESPONSES = (
+        "b2bua_another_peer_responses_total",
+        "responses of a call held here that no client transaction owned, sent by an authenticated peer no leg of the call is with. Each dropped unread, its call untouched. Zero where no peer is authenticated",
+    ) => another_peer_responses, bump_another_peer_response, another_peer_responses_total;
     MESSAGE_CAP_LIFETIME_CROSSED = (
         "b2bua_message_cap_lifetime_crossed_total",
         "calls that crossed max_messages_per_call_lifetime: more events offered over the call's life than any healthy call sees, counted at dispatch until the call's release is queued; each is sent one verdict that ends it",

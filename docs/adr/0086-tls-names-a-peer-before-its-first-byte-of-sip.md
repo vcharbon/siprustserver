@@ -22,7 +22,7 @@ and no send finds it.
 
 ### 2. A message is for a peer, not for an address
 
-A send to an address goes to the peer configured there, on a connection that peer opened from it or
+A send to a peer goes to it alone (ADR-0087). One to an address goes to the only peer configured there, on a connection that peer opened from it or
 on one dialled, where what waits is written only once the peer proved that name. Where none is
 configured it is refused, whoever is connected from there. An answer goes on its request's
 connection, else to the **same peer**: on a connection it holds at the address it listens on or at
@@ -115,8 +115,7 @@ The long lane replays every scenario over TLS (`SCENARIO_TRANSPORT=tls`).
 
 ## Limits
 
-- **The runner serves no TLS.** A leg does not hold its peer's name yet, so a request inside a
-  dialog goes to an address, and a peer that shares it could be sent another's.
+- **The runner serves no TLS.**
 - Nothing bounds the connections of one address, nor how long an authenticated peer stays idle.
   Silent strangers may hold the 256 places, 5 s each.
 - **Lists are read as the TLS library reads them**: one signed by an authority's new key does not

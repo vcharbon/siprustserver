@@ -220,9 +220,9 @@ pub(super) async fn judge(
     // whose arming settles it — so the setup window always marks, while the CANCEL
     // of an INVITE refused or discarded, or one reaching a queue whose call
     // was released, marks nothing no release would clear.
-    if let CallEvent::Cancelled { in_dialog: false, invite_cseq: Some(cseq), .. } = event {
+    if let CallEvent::Cancelled { in_dialog: false, invite_cseq: Some(cseq), peer, .. } = event {
         let deferred = parks.is_some_and(|parks| parks.invite_here(&call_ref, *cseq));
-        if deferred || admit::invite_here(ctx, &call_ref, *cseq) {
+        if deferred || admit::cancelled_here(ctx, &call_ref, *cseq, peer.as_deref()) {
             ctx.state.mark_setup_cancelled(&call_ref, *cseq);
         }
     }
@@ -246,14 +246,15 @@ pub(super) async fn judge(
     // run with no await between them.
     let mut unborn = None;
     if class.is_new_call() {
-        if let CallEvent::Sip { message, src, home, .. } = event {
+        if let CallEvent::Sip { message, src, home, peer, .. } = event {
             if let SipMessage::Request(req) = message.as_ref() {
                 let unjudged = res.unrestored_copy;
                 if !unjudged && admit::absorbs_retransmission(ctx, &call_ref, req).await {
                     return;
                 }
                 if !unjudged && !admit::is_copy(ctx, &call_ref, req) {
-                    match admit::admit(ctx, &call_ref, req, (*src, *home), class).await {
+                    let from = (*src, *home, peer.as_ref());
+                    match admit::admit(ctx, &call_ref, req, from, class).await {
                         Some(hold) => unborn = Some(hold),
                         None => return,
                     }

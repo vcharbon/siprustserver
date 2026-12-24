@@ -117,4 +117,12 @@ pub struct Leg {
     /// as `None`.
     #[serde(default)]
     pub home: Option<String>,
+    /// The name of the authenticated peer the leg is with, the one its caller's
+    /// INVITE came from or its own went to: nobody else's message is of the leg,
+    /// and what is for the leg goes to nobody else. A name rather than an address,
+    /// a connection or a certificate, each of which the peer may change during the
+    /// call. `None` where peers are not authenticated. A body without this slot
+    /// decodes it as `None`.
+    #[serde(default)]
+    pub peer: Option<String>,
 }

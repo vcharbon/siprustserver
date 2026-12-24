@@ -43,9 +43,17 @@ struct UnbornInner {
     by_call: Mutex<ByCall>,
 }
 
-/// The admitted INVITEs not born yet of each `callRef`: each one's CSeq
-/// number and how many holds it has.
-type ByCall = HashMap<Arc<str>, Vec<(u32, u32)>>;
+/// The admitted INVITEs not born yet of each `callRef`.
+type ByCall = HashMap<Arc<str>, Vec<HeldInvite>>;
+
+/// One admitted INVITE not born yet.
+#[derive(Debug)]
+struct HeldInvite {
+    cseq: u32,
+    /// The authenticated peer that sent it, if any.
+    peer: Option<Arc<str>>,
+    holds: u32,
+}
 
 impl Unborn {
     /// Admitted calls not born yet.
@@ -64,19 +72,29 @@ impl Unborn {
     /// Whether a new call on `call_ref` whose INVITE carries CSeq `cseq` is
     /// admitted and not born yet.
     pub(super) fn holds(&self, call_ref: &str, cseq: u32) -> bool {
-        self.inner.lock().get(call_ref).is_some_and(|held| held.iter().any(|(c, _)| *c == cseq))
+        self.any(call_ref, |held| held.cseq == cseq)
     }
 
-    /// One more admitted call on `call_ref`, its INVITE carrying CSeq `cseq`,
-    /// until the returned hold is dropped.
-    pub(super) fn admit(&self, call_ref: &str, cseq: u32) -> UnbornCall {
+    /// Whether the call [`holds`](Self::holds) tells of is of `peer`, the
+    /// authenticated one that sent its INVITE.
+    fn holds_of(&self, call_ref: &str, cseq: u32, peer: Option<&str>) -> bool {
+        self.any(call_ref, |held| held.cseq == cseq && held.peer.as_deref() == peer)
+    }
+
+    fn any(&self, call_ref: &str, is: impl Fn(&HeldInvite) -> bool) -> bool {
+        self.inner.lock().get(call_ref).is_some_and(|held| held.iter().any(is))
+    }
+
+    /// One more admitted call on `call_ref`, its INVITE carrying CSeq `cseq` and
+    /// sent by the authenticated `peer`, if any, until the returned hold is dropped.
+    pub(super) fn admit(&self, call_ref: &str, cseq: u32, peer: Option<&Arc<str>>) -> UnbornCall {
         let mut by_call = self.inner.lock();
         let call_ref: Arc<str> =
             by_call.get_key_value(call_ref).map_or_else(|| Arc::from(call_ref), |(k, _)| k.clone());
         let held = by_call.entry(call_ref.clone()).or_default();
-        match held.iter_mut().find(|(c, _)| *c == cseq) {
-            Some((_, n)) => *n += 1,
-            None => held.push((cseq, 1)),
+        match held.iter_mut().find(|held| held.cseq == cseq) {
+            Some(held) => held.holds += 1,
+            None => held.push(HeldInvite { cseq, peer: peer.cloned(), holds: 1 }),
         }
         drop(by_call);
         self.inner.total.fetch_add(1, Ordering::AcqRel);
@@ -107,10 +125,10 @@ impl Drop for UnbornCall {
     fn drop(&mut self) {
         let mut by_call = self.inner.lock();
         if let Some(held) = by_call.get_mut(&self.call_ref) {
-            if let Some((_, n)) = held.iter_mut().find(|(c, _)| *c == self.cseq) {
-                *n = n.saturating_sub(1);
+            if let Some(held) = held.iter_mut().find(|held| held.cseq == self.cseq) {
+                held.holds = held.holds.saturating_sub(1);
             }
-            held.retain(|&(_, n)| n > 0);
+            held.retain(|held| held.holds > 0);
             if held.is_empty() {
                 by_call.remove(&self.call_ref);
             }
@@ -126,6 +144,19 @@ impl Drop for UnbornCall {
 /// queue another request opened is no admitted call.
 pub(super) fn is_copy(ctx: &RouterCtx, call_ref: &str, req: &SipRequest) -> bool {
     invite_here(ctx, call_ref, req.cseq().seq())
+}
+
+/// Whether the INVITE of `call_ref` carrying CSeq `cseq` that `peer` cancels is
+/// here, as [`invite_here`] tells, and no other peer's: the live call's is judged
+/// before this is asked (`super::wrong_home`).
+pub(super) fn cancelled_here(
+    ctx: &RouterCtx,
+    call_ref: &str,
+    cseq: u32,
+    peer: Option<&str>,
+) -> bool {
+    invite_here(ctx, call_ref, cseq)
+        && (ctx.unborn.holds_of(call_ref, cseq, peer) || !ctx.unborn.holds(call_ref, cseq))
 }
 
 /// Whether the INVITE of `call_ref` carrying CSeq `cseq` is here: admitted
@@ -174,7 +205,7 @@ pub(super) async fn absorbs_retransmission(
 }
 
 /// Judge the new INVITE `req` of `call_ref`, from `src` on the home at place
-/// `home`, offered as `dispatch`: refused on the identity of a call a peer
+/// `home`, sent by the authenticated `peer`, if any, offered as `dispatch`: refused on the identity of a call a peer
 /// discharged ([`super::discharged`]), then on the router rungs. Refused, it
 /// is answered from that home and counted here and `None` is returned;
 /// admitted, the returned hold counts it until its call is born.
@@ -182,7 +213,7 @@ pub(super) async fn admit(
     ctx: &RouterCtx,
     call_ref: &str,
     req: &SipRequest,
-    (src, home): (SocketAddr, u8),
+    (src, home, peer): (SocketAddr, u8, Option<&Arc<str>>),
     dispatch: DispatchClass,
 ) -> Option<UnbornCall> {
     if super::discharged::refuses(ctx, req) {
@@ -195,7 +226,7 @@ pub(super) async fn admit(
             ctx.metrics.new_calls().reject(reason, class_of(req));
             None
         }
-        None => Some(ctx.unborn.admit(call_ref, req.cseq().seq())),
+        None => Some(ctx.unborn.admit(call_ref, req.cseq().seq(), peer)),
     }
 }
 

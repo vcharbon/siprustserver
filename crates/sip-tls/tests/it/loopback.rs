@@ -68,8 +68,8 @@ async fn messages_of_every_size_cross_whole_and_in_order_and_a_stranger_gets_not
         let asked = next(&*here).await;
         assert!(asked.raw.as_ref() == message(n, size), "message {n} of {size} bytes");
         assert_eq!(asked.peer.as_ref().expect("a peer").name.as_str(), THERE);
-        let on = asked.connection.expect("a connection");
-        here.send_on(&message(n, size), asked.src, on).await.expect("answers");
+        let on = asked.connection.map(sip_net::Recipient::Connection).expect("a connection");
+        here.send_on(&message(n, size), asked.src, &on).await.expect("answers");
     }
     for (n, size) in sizes.into_iter().enumerate() {
         assert!(next(&*there).await.raw.as_ref() == message(n, size), "answer {n}");

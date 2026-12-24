@@ -169,6 +169,9 @@ pub(super) async fn process(
             answer_no_call(ctx, event, &mut turn.ids).await;
             return false;
         }
+        if super::wrong_home::refused_in_turn(ctx, (event, matched_client_txn), res, &call).await {
+            return false;
+        }
         // A timer fire reaches the call only while its ledger holds the fired
         // instance, which leaves the ledger as it is delivered.
         let screened =

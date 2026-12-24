@@ -99,6 +99,7 @@ fn executed(call: &call::Call, actions: &[RuleAction]) -> HandlerResult {
         headers: vec![],
         to_tag: None,
         at_ms: 0,
+        peer: None,
     };
     let config = B2buaConfig::default();
     let ctx = context(call, &event, "a", &config);
@@ -201,6 +202,7 @@ fn begin_termination_scrubs_per_leg_no_answer_entries() {
         headers: vec![],
         to_tag: None,
         at_ms: 0,
+        peer: None,
     };
     let config = B2buaConfig::default();
     let ctx = context(&call, &event, "a", &config);

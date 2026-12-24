@@ -134,17 +134,17 @@ async fn a_send_uses_the_peers_newest_connection_and_send_on_the_one_it_names() 
     assert_ne!(first.connection, second.connection);
 
     bob.send_to(b"to the newest", at(9)).await.expect("sends");
-    let named = first.connection.expect("a connection");
-    bob.send_on(b"to the older", at(9), named).await.expect("sends");
+    let named = first.connection.map(sip_net::Recipient::Connection).expect("a connection");
+    bob.send_on(b"to the older", at(9), &named).await.expect("sends");
     assert_eq!(read_text(&mut newer).await, "to the newest");
     assert_eq!(read_text(&mut older).await, "to the older");
-    bob.send_on(b" wherever it points", at(77), named).await.expect("sends");
+    bob.send_on(b" wherever it points", at(77), &named).await.expect("sends");
     assert_eq!(read_text(&mut older).await, " wherever it points");
     assert_eq!(counts(&*bob).dialled, 0);
 
     drop(older);
     advance_settled(TRANSIT * 2).await;
-    bob.send_on(b"to the one left", at(9), named).await.expect("sends");
+    bob.send_on(b"to the one left", at(9), &named).await.expect("sends");
     assert_eq!(read_text(&mut newer).await, "to the one left");
 }
 
@@ -482,4 +482,16 @@ async fn what_no_connection_opened_for_is_told_to_the_unreached_tap() {
     assert!(heard.try_recv().is_err(), "the message that left is not told");
     let counted = counts(&*alice);
     assert_eq!((counted.unreached, counted.unsent), (2, 0));
+}
+
+/// Who is there is known where peers are authenticated alone.
+#[tokio::test(start_paused = true)]
+async fn nothing_goes_to_a_named_peer_where_nobody_is_authenticated() {
+    let net = network();
+    let bob = bind(&net, 2).await;
+    let _alice = bind(&net, 1).await;
+    let alice = sip_net::Recipient::Peer(sip_net::stream::PeerName::new("alice").expect("a name"));
+    let sent = bob.send_on(b"for alice", at(1), &alice).await;
+    assert!(sent.is_err_and(|e| e.kind == sip_net::types::SendErrorKind::NotConnected));
+    assert_eq!((bob.peer_at(at(1)), counts(&*bob).dialled), (None, 0));
 }

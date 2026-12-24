@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_net::{
-    BindError, BindUdpOpts, ConnectionId, RecvTap, SendError, SendTap, SignalingNetwork,
+    BindError, BindUdpOpts, Recipient, RecvTap, SendError, SendTap, SignalingNetwork,
     SocketBuffers, StreamCounters, UdpEndpoint, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 
@@ -142,16 +142,19 @@ impl UdpEndpoint for FaultyEndpoint {
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        connection: ConnectionId,
+        recipient: &Recipient,
     ) -> Result<(), SendError> {
         match self.fault.send(dst) {
-            Some(to) if to == dst => self.inner.send_on(buf, dst, connection).await,
+            Some(to) if to == dst => self.inner.send_on(buf, dst, recipient).await,
             Some(to) => self.inner.send_to(buf, to).await,
             None => Ok(()),
         }
     }
-    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
-        self.inner.reached_on(connection, dst)
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
+        self.inner.peer_at(dst)
     }
     fn transport(&self) -> sip_message::Transport {
         self.inner.transport()

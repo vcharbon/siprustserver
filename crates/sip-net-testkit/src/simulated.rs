@@ -124,6 +124,7 @@ struct SimShared {
     send_fault: Option<SendFault>,
     send_fate: Option<SendFate>,
     datagrams_only: Option<&'static str>,
+    unnamed_peers: Option<&'static str>,
 }
 
 /// The simulated network. Clone shares the routing fabric.
@@ -157,6 +158,7 @@ impl SimulatedSignalingNetwork {
                 send_fault: None,
                 send_fate: None,
                 datagrams_only: None,
+                unnamed_peers: None,
             }),
         }
     }
@@ -182,6 +184,21 @@ impl SimulatedSignalingNetwork {
     pub fn needs_datagrams(&self) -> Option<&'static str> {
         let faults = self.shared.send_fault.is_some() || self.shared.send_fate.is_some();
         self.shared.datagrams_only.or(faults.then_some("its network faults datagrams"))
+    }
+
+    /// The peers of a run on this network are never authenticated, for `reason`:
+    /// what a scenario declares when a party of it writes from an address that is
+    /// another peer's where each address proves a name.
+    pub fn unnamed_peers(mut self, reason: &'static str) -> Self {
+        Arc::get_mut(&mut self.shared)
+            .expect("unnamed_peers must run before the fabric is shared")
+            .unnamed_peers = Some(reason);
+        self
+    }
+
+    /// Why a run on this network needs peers nobody authenticates, if it does.
+    pub fn needs_unnamed_peers(&self) -> Option<&'static str> {
+        self.shared.unnamed_peers
     }
 
     /// Install a per-pair send-fault injector.

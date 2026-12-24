@@ -64,8 +64,8 @@ pub mod timers;
 // the per-Call-ID message budget.
 pub use layer::{
     BoundPassed, CallIdBudget, CancelledInvite, DeferredBound, Home, HomeId, HomeSendError,
-    InviteRefusals, LaneEvents, NewCallGate, NewCallRefusal, OnBound, OrphanOrigin, RefusedCopy,
-    ServerTxnKey, SpawnError, TransactionConfig, TransactionEvents, TransactionLayer,
+    InviteRefusals, LaneEvents, NewCallGate, NewCallRefusal, NextHop, OnBound, OrphanOrigin,
+    RefusedCopy, ServerTxnKey, SpawnError, TransactionConfig, TransactionEvents, TransactionLayer,
     TransactionLayerClosed, Verdict, REFUSED_MEMO_MAX,
 };
 // The class a new INVITE is judged in, read off the parsed request.

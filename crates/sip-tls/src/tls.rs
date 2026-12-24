@@ -18,7 +18,7 @@ use tokio_rustls::{LazyConfigAcceptor, TlsConnector};
 
 use crate::crypto::CertificateTime;
 use crate::judging::Asked;
-use crate::met::{canonical, Met, OpenedBy};
+use crate::met::{Met, OpenedBy};
 use crate::reason;
 use crate::settings::{Serving, SettingsRefused, TlsSettings};
 use crate::stream::Telling;
@@ -113,13 +113,18 @@ impl Tls {
         self.known(OpenedBy::Peer, stream, ends).await
     }
 
-    async fn dialled(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
+    async fn dialled(
+        &self,
+        stream: ByteStream,
+        ends: Ends,
+        to: &PeerName,
+    ) -> Result<Secured, Insecure> {
         let serving = self.now_serving();
-        let ready = serving.destinations.get(&canonical(ends.peer)).ok_or(Insecure::Unnamed)?;
+        let ready = serving.destination(to, ends.peer).ok_or(Insecure::Unnamed)?;
         let connector = TlsConnector::from(ready.config.clone());
         let stream: io::Result<_> = connector.connect(ready.name.clone(), stream).await;
         let stream = stream.map_err(|e| reason::of_handshake(&e))?;
-        self.known(OpenedBy::Us, stream, ends).await
+        self.known(OpenedBy::Us(to.clone()), stream, ends).await
     }
 }
 
@@ -129,11 +134,16 @@ impl Securing for Tls {
         self.accepted(stream, ends).await
     }
 
-    async fn connect(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
-        self.dialled(stream, ends).await
+    async fn connect(
+        &self,
+        stream: ByteStream,
+        ends: Ends,
+        to: &PeerName,
+    ) -> Result<Secured, Insecure> {
+        self.dialled(stream, ends, to).await
     }
 
-    fn expected(&self, address: SocketAddr) -> Option<PeerName> {
-        self.serving.borrow().destinations.get(&canonical(address)).map(|to| to.peer.clone())
+    fn expected(&self, address: SocketAddr) -> Vec<PeerName> {
+        self.serving.borrow().destinations_at(address).map(|to| to.peer.clone()).collect()
     }
 }

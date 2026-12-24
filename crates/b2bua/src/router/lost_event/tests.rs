@@ -78,7 +78,7 @@ async fn a_copy_of_a_waiting_invite_is_not_refused() {
     let net = SimulatedSignalingNetwork::new(1);
     let n = panicking(&net, false).await;
     let waiting = answered("w1", "w2", "waiting").call_ref;
-    let waiting = n.core.router_ctx().unborn.admit(&waiting, 1);
+    let waiting = n.core.router_ctx().unborn.admit(&waiting, 1, None);
     let copy = invite("w1", "w2", "waiting");
     let finals = finals_to(&net, &copy).await;
     assert!(finals.is_empty(), "nothing is sent: {finals:?}");
@@ -110,6 +110,7 @@ pub(super) fn cancelled(cid: &str) -> CallEvent {
         to_tag: None,
         at_ms: 0,
         home: Default::default(),
+        peer: None,
     }
 }
 

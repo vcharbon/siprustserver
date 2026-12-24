@@ -17,7 +17,7 @@ use super::call_id_budget::Admission;
 use super::home::{HomeId, Homes};
 use super::key::ServerTxnId;
 use super::owner::Owner;
-use super::reliable::Toward;
+use super::reliable::{send_request_over, Toward};
 
 /// The way a datagram crosses the layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,7 +99,11 @@ impl Owner {
                 self.metrics.count_send(self.send_on_connection(served, buf, &dest).await)
             }
             Some(served) => {
-                self.metrics.count_send(served.endpoint().send_to(buf, dest.address()).await)
+                let hop = match dest {
+                    Toward::Request(hop) => hop,
+                    Toward::Answer { address, .. } => address.into(),
+                };
+                self.metrics.count_send(send_request_over(served.endpoint(), buf, &hop).await)
             }
             None => self.metrics.count_unserved_send(),
         }

@@ -40,6 +40,11 @@ impl PeerName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The name, held by whoever keeps it.
+    pub fn shared(&self) -> Arc<str> {
+        self.0.clone()
+    }
 }
 
 impl fmt::Display for PeerName {
@@ -194,13 +199,18 @@ pub trait Securing: Send + Sync {
     /// Secures `stream`, a connection a peer opened.
     async fn accept(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure>;
 
-    /// Secures `stream`, a connection opened to `ends.peer`. The peer it answers
-    /// is the one [`expected`](Self::expected) there.
-    async fn connect(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure>;
+    /// Secures `stream`, a connection opened to `ends.peer` for `to`, one of those
+    /// [`expected`](Self::expected) there. The peer it answers is `to`.
+    async fn connect(
+        &self,
+        stream: ByteStream,
+        ends: Ends,
+        to: &PeerName,
+    ) -> Result<Secured, Insecure>;
 
-    /// The peer that listens at `address`; `None` where none is configured: no
-    /// connection is opened there.
-    fn expected(&self, address: SocketAddr) -> Option<PeerName>;
+    /// The peers that listen at `address`, each once: a connection is opened there
+    /// for these alone. Where there are several the address tells none of them.
+    fn expected(&self, address: SocketAddr) -> Vec<PeerName>;
 }
 
 /// A peer's name as one endpoint numbers it, equal for equal names. Its key is

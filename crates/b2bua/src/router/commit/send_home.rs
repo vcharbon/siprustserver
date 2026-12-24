@@ -4,7 +4,8 @@
 //! has, from the home its leg lives on.
 
 use call::Call;
-use sip_txn::HomeId;
+use sip_net::stream::PeerName;
+use sip_txn::{HomeId, NextHop};
 
 use crate::config::B2buaConfig;
 use crate::effects::{OutboundBody, OutboundSipEffect};
@@ -28,6 +29,21 @@ pub(super) fn home_of(
         None if config.home_count() == 1 => Some(HomeId::FIRST),
         None => None,
     }
+}
+
+/// Where `eff`, an emission of `call`, goes. For a leg that names its peer it goes
+/// to that peer whatever the address: one that is no IP literal, a name or
+/// nothing, gives way to where the leg's first message came from or went to. `None`
+/// where there is no address, or the leg names what is no peer's name.
+pub(super) fn hop_of(call: &Call, eff: &OutboundSipEffect) -> Option<NextHop> {
+    let address = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1);
+    let leg = eff.leg_id.as_deref().and_then(|leg_id| call::helpers::find_leg(call, leg_id));
+    let Some((leg, peer)) = leg.and_then(|leg| Some((leg, leg.peer.as_deref()?))) else {
+        return address.map(NextHop::from);
+    };
+    let first = || sip_net::ip_socket_addr(&leg.source.address, leg.source.port);
+    let address = address.or_else(first)?;
+    Some(NextHop { address, peer: Some(PeerName::new(peer).ok()?) })
 }
 
 #[cfg(test)]

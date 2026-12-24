@@ -16,7 +16,7 @@ use sip_message::Bytes;
 
 use crate::net::UdpEndpoint;
 use crate::queue::PacketQueue;
-use sip_net::{ConnectionId, StreamCounters};
+use sip_net::{Recipient, StreamCounters};
 
 use crate::types::{SendError, UdpEndpointCounters, UdpPacket};
 
@@ -158,14 +158,17 @@ impl UdpEndpoint for FloodedEndpoint {
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        connection: ConnectionId,
+        recipient: &Recipient,
     ) -> Result<(), SendError> {
         let entry = (self.flood.taken(), Bytes::copy_from_slice(buf));
         self.flood.shared.sent.lock().unwrap_or_else(PoisonError::into_inner).push(entry);
-        self.inner.send_on(buf, dst, connection).await
+        self.inner.send_on(buf, dst, recipient).await
     }
-    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
-        self.inner.reached_on(connection, dst)
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
+        self.inner.peer_at(dst)
     }
     fn transport(&self) -> sip_message::Transport {
         self.inner.transport()

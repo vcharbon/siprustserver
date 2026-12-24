@@ -95,17 +95,29 @@ pub fn server(
         .with_cert_resolver(shown)
 }
 
-/// What `tls` makes of `server`, dialled at `to`, and the certificate it showed.
+/// What `tls` makes of `server`, dialled at `to` for the first peer expected there,
+/// and the certificate it showed.
 pub async fn dialled(
     tls: &Tls,
     to: u8,
+    server: ServerConfig,
+) -> (Result<Secured, Insecure>, Option<CertificateDer<'static>>) {
+    let expected = tls.expected(at(to)).into_iter().next().unwrap_or_else(|| name("trunk"));
+    dialled_for(tls, (to, expected.as_str()), server).await
+}
+
+/// [`dialled`], for the peer it names.
+async fn dialled_for(
+    tls: &Tls,
+    (to, peer): (u8, &str),
     server: ServerConfig,
 ) -> (Result<Secured, Insecure>, Option<CertificateDer<'static>>) {
     let (near, far) = duplex(64 * 1024);
     let near: ByteStream = Box::new(near);
     let ends = Ends { local: at(1), peer: at(to) };
     let acceptor = TlsAcceptor::from(Arc::new(server));
-    let (secured, accepted) = tokio::join!(tls.connect(near, ends), acceptor.accept(far));
+    let peer = name(peer);
+    let (secured, accepted) = tokio::join!(tls.connect(near, ends, &peer), acceptor.accept(far));
     let shown = accepted.ok().and_then(|stream| {
         stream.get_ref().1.peer_certificates().and_then(|chain| chain.first().cloned())
     });
@@ -124,8 +136,8 @@ async fn the_peer_dialled_proves_the_configured_name_and_sees_this_sides_certifi
         assert_eq!(peer.certificate.expect("a certificate").names, [TRUNK]);
         assert!(shown.is_some());
     }
-    assert_eq!(tls.expected(at(5)), Some(name("trunk")));
-    assert_eq!(tls.expected(at(6)), None);
+    assert_eq!(tls.expected(at(5)), [name("trunk")]);
+    assert_eq!(tls.expected(at(6)), []);
 }
 
 #[tokio::test]
@@ -133,7 +145,7 @@ async fn an_address_not_configured_is_refused_before_a_byte_is_written() {
     let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
     let (near, far) = duplex(64 * 1024);
     let ends = Ends { local: at(1), peer: at(6) };
-    let refused = dialler(&world, &carriers).connect(Box::new(near), ends).await;
+    let refused = dialler(&world, &carriers).connect(Box::new(near), ends, &name("trunk")).await;
     assert_eq!(refused.err(), Some(Insecure::Unnamed));
     let mut far = far;
     let mut sent = Vec::new();
@@ -211,6 +223,45 @@ async fn a_configured_peer_is_not_taken_for_another() {
     }
 }
 
+/// Two peers behind one address are dialled by name, each held to its own server
+/// name and its own authorities: neither passes for the other there.
+#[tokio::test]
+async fn each_of_two_peers_at_one_address_is_held_to_its_own_name_and_authorities() {
+    let world = World::new();
+    let (carriers, others) = (TestAuthority::new("carriers"), TestAuthority::new("others"));
+    let second = Destination {
+        server_name: "sip.second.example".to_string(),
+        peer: name("second"),
+        ..trunk(&others)
+    };
+    let mut settings = world.settings();
+    settings.destinations = vec![trunk(&carriers), second.clone()];
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    let there = tls.expected(at(5));
+    assert_eq!(Vec::from_iter(there.iter().map(|peer| peer.as_str())), ["trunk", "second"]);
+    let one = carriers.issue(&Holder::of(&[TRUNK]));
+    let other = others.issue(&Holder::of(&["sip.second.example"]));
+    let forged =
+        [carriers.issue(&Holder::of(&["sip.second.example"])), others.issue(&Holder::of(&[TRUNK]))];
+    for (asked, shows, accepted) in [
+        ("trunk", &one, true),
+        ("second", &other, true),
+        ("trunk", &other, false),
+        ("second", &one, false),
+        ("second", &forged[0], false),
+        ("trunk", &forged[1], false),
+        ("third", &one, false),
+    ] {
+        let secured = dialled_for(&tls, (5, asked), server(shows, shows, V13)).await.0;
+        let named = secured.as_ref().map(|s| s.peer.name.as_str()).map_err(|_| ());
+        assert_eq!(named, if accepted { Ok(asked) } else { Err(()) }, "{asked}");
+    }
+
+    settings.destinations.push(second);
+    let refused = Tls::new(&settings, clock()).err().expect("refused").to_string();
+    assert!(refused.contains("second is stated twice"), "{refused}");
+}
+
 #[tokio::test]
 async fn a_server_is_judged_as_a_peer_that_connects_is() {
     let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
@@ -258,7 +309,8 @@ async fn each_connection_to_a_server_is_a_full_handshake() {
         for _ in 0..3 {
             let (near, far) = duplex(64 * 1024);
             let ends = Ends { local: at(1), peer: at(5) };
-            let connecting = tls.connect(Box::new(near), ends);
+            let trunk = name("trunk");
+            let connecting = tls.connect(Box::new(near), ends, &trunk);
             let (secured, accepted) = tokio::join!(connecting, acceptor.accept(far));
             let (mut secured, mut there) = (secured.expect("secured"), accepted.expect("accepts"));
             there.write_all(b"x").await.expect("writes");
@@ -276,8 +328,8 @@ async fn an_address_written_as_ipv6_is_the_same_destination() {
     let destination = Destination { address: mapped, ..trunk(&carriers) };
     let settings = TlsSettings { destinations: vec![destination], ..world.settings() };
     for tls in [Tls::new(&settings, clock()).expect("serves"), dialler(&world, &carriers)] {
-        assert_eq!(tls.expected(at(5)), Some(name("trunk")));
-        assert_eq!(tls.expected(mapped), Some(name("trunk")));
+        assert_eq!(tls.expected(at(5)), [name("trunk")]);
+        assert_eq!(tls.expected(mapped), [name("trunk")]);
     }
 }
 
