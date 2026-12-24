@@ -2,10 +2,13 @@
 //! the call's queue, handed back whole if the queue discards it, and run as
 //! the call's handler body ([`process`]) when its worker takes it. A body
 //! aborted before its first poll still pays the forget its request's row
-//! owes a discard ([`UnpolledForget`]).
+//! owes a discard ([`UnpolledForget`]). One that panics settles its event on
+//! the call first ([`super::panicked`]).
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
+use futures_util::FutureExt;
 use sip_message::SipMessage;
 use sip_txn::TransactionLayer;
 use tokio::time::Instant;
@@ -88,8 +91,15 @@ impl Runnable for Turn {
             }
             let matched = self.matched_client_txn;
             let admitted = self.unborn.map(|unborn| (unborn, self.budget));
-            if !process(&self.ctx, &self.event, matched, self.res, admitted).await {
-                super::commit::release_untaken(&self.ctx, &self.event).await;
+            let (ctx, event, mut res) = (&self.ctx, &self.event, self.res);
+            let turn = process(ctx, event, matched, &mut res, admitted);
+            match AssertUnwindSafe(turn).catch_unwind().await {
+                Ok(true) => {}
+                Ok(false) => super::commit::release_untaken(ctx, event).await,
+                Err(panic) => {
+                    let call_ref = res.call_ref.as_deref();
+                    Box::pin(super::panicked::settle_and_resume(ctx, call_ref, event, panic)).await;
+                }
             }
         })
     }

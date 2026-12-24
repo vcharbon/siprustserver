@@ -77,6 +77,7 @@ mod outbox;
 mod owed;
 mod owed_final;
 mod owed_limiter_key;
+mod panicked;
 #[cfg(test)]
 mod panicked_tests;
 mod peer_metrics;

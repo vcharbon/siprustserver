@@ -9,15 +9,17 @@
 //! writes one CDR naming the panic and releases every limiter hold.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use b2bua::rules::{
-    Match, RuleCall, RuleContext, RuleDefinition, RuleHandleResult, ServiceDef, ServiceSeed,
-    SERVICE_LAYER,
+    Match, RuleAction, RuleCall, RuleContext, RuleDefinition, RuleHandleResult, ServiceDef,
+    ServiceSeed, SERVICE_LAYER,
 };
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
+use b2bua_sdk::model::Body;
+use call::Direction;
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::ClientInvite;
+use sip_message::generators::InDialogMethod;
 use sip_message::SipResponse;
 use tokio::time::Instant;
 
@@ -189,31 +191,50 @@ fn panics_on_the_first_reinvite_2xx(ctx: &RuleContext) -> Option<RuleHandleResul
     None
 }
 
-fn on_the_first_reinvite_2xx() -> Vec<RuleDefinition> {
-    let answers = Match::response().method("INVITE").status_class(2);
-    vec![rule_on(answers, panics_on_the_first_reinvite_2xx)]
+/// The caller's MESSAGE is answered 200, and the callee re-INVITEd with her
+/// description on this stack's own account.
+fn reinvites_the_callee(ctx: &RuleContext) -> Option<RuleHandleResult> {
+    let leg_id = ctx.call.b_legs().first()?.leg_id.clone();
+    Some(RuleHandleResult::new(vec![
+        RuleAction::Respond { status: 200, reason: "OK".into(), body: vec![], content_type: None },
+        RuleAction::SendRequestToLeg {
+            leg_id,
+            method: "INVITE".into(),
+            body: Some(Body::from_leg(OFFER_SDP.as_bytes().to_vec(), "a")),
+            headers: vec![],
+        },
+    ]))
 }
 
-/// The turn of bob's 200 to alice's re-INVITE panics: bob's dialog is ended
-/// by a BYE that follows the ACK of that 200 (RFC 3261 §13.2.2.4, §15), with
-/// no copy of the 200 needed.
+fn on_the_own_reinvite_s_2xx() -> Vec<RuleDefinition> {
+    let message = Match::request().method("MESSAGE").direction(Direction::FromA);
+    let answers = Match::response().method("INVITE").status_class(2);
+    vec![
+        RuleDefinition::core("probe-reinvite", SERVICE_LAYER, &[], message, reinvites_the_callee),
+        rule_on(answers, panics_on_the_first_reinvite_2xx),
+    ]
+}
+
+/// The turn of bob's 200 to a re-INVITE this stack sent on its own account
+/// panics: no other party awaits that answer, and bob's dialog is ended by a
+/// BYE that follows the ACK of his 200 (RFC 3261 §13.2.2.4, §15), with no
+/// copy of the 200 needed.
 #[tokio::test(start_paused = true)]
-async fn a_panic_on_a_reinvite_s_2xx_acks_it_ahead_of_the_bye() {
-    let s = B2buaScene::with_b2bua("panic-reinvite-2xx", |bob_port| {
-        B2buaSut::route_all_to("127.0.0.1", bob_port).services(panicking(on_the_first_reinvite_2xx))
+async fn a_panic_on_the_2xx_to_an_own_reinvite_acks_it_ahead_of_the_bye() {
+    let s = B2buaScene::with_b2bua("panic-own-reinvite-2xx", |bob_port| {
+        B2buaSut::route_all_to("127.0.0.1", bob_port).services(panicking(on_the_own_reinvite_s_2xx))
     })
     .await;
     let mut dialog = s.establish().await;
-    let mut reinvite = dialog.reinvite(Some(OFFER_SDP)).await;
+    let mut message = dialog.send_request(InDialogMethod::Message).send().await;
+    message.expect(200).await;
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
-    s.h.advance(HOP * 2).await;
 
-    s.bob.receive("ACK").await;
+    let ack = s.bob.try_receive("ACK").await.expect("bob's 200 is ACKed ahead of the BYE");
+    assert_eq!(ack.request().cseq().seq(), uas.request().cseq().seq());
     s.bob.try_receive("BYE").await.expect("bob is sent a BYE").respond(200, "OK").await;
-    reinvite.try_expect(487).await.expect("alice's re-INVITE is answered 487");
     s.alice.try_receive("BYE").await.expect("alice is sent a BYE").respond(200, "OK").await;
-    s.h.advance(Duration::from_secs(1)).await;
     assert_ended_by_the_panic(&s).await;
     let _ = s.finish().await;
 }

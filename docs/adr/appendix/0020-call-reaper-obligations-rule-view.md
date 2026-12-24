@@ -116,6 +116,17 @@ drops the lock guard cleanly. A lockless hard-reap was considered and rejected: 
 design that acted without the per-call lock. Reaper bookkeeping is prunable node-local state,
 which is why it carries no exactly-once.
 
+A panicked turn takes its result with it, and the event it held is not delivered
+again: the transaction layer reports a callee's final, a timeout or a CANCEL once.
+The turn's body therefore settles that event before the panic reaches the worker:
+under the per-call lock it writes on the resident record what the layer made true
+of the event, the facts a trip writes (ADR-0057 §4), and it releases the ACK or the
+CANCEL's answers the layer holds for the turn. A callee's refusal then leaves no leg
+ringing on the record, and the teardown answers the caller at once instead of
+waiting out `TerminatingTimeout`. Unlike a trip, a panic answers no in-dialog
+request: the release does, or forgets it. An aborted body settles nothing: the
+stale verdicts queued behind it force the call terminal.
+
 A turn past a per-call cap is reported through the same hook (ADR-0057 §4): it
 strikes a call not struck yet, its `fatal-error` verdict naming the cap; a later
 turn's trip while that verdict is queued strikes nothing, and a verdict turn's

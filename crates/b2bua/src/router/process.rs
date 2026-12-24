@@ -56,7 +56,7 @@ pub(super) async fn process(
     ctx: &Arc<RouterCtx>,
     event: &CallEvent,
     matched_client_txn: bool,
-    mut res: Resolution,
+    res: &mut Resolution,
     admitted: Option<(UnbornCall, SetupBudget)>,
 ) -> bool {
     let Some(call_ref) = res.call_ref.clone() else {
@@ -117,7 +117,7 @@ pub(super) async fn process(
         passed = past;
         Handled::Ran(Ok(result))
     } else {
-        if of_another_incarnation(ctx, event, &res, |stamp| {
+        if of_another_incarnation(ctx, event, res, |stamp| {
             ctx.state.is_incarnation(&call_ref, stamp) == Some(false)
         }) {
             answer_no_call(ctx, event, &mut turn.ids).await;
@@ -146,7 +146,7 @@ pub(super) async fn process(
         };
         res.bind_indexed_leg(&call, event);
         // A copy this event materialised is checked as a resident one was.
-        if of_another_incarnation(ctx, event, &res, |stamp| call.incarnation() != stamp) {
+        if of_another_incarnation(ctx, event, res, |stamp| call.incarnation() != stamp) {
             answer_no_call(ctx, event, &mut turn.ids).await;
             return false;
         }
@@ -176,7 +176,7 @@ pub(super) async fn process(
         }
         // The message is resolved to the dialog it names, or refused, before
         // any of the machinery below reads it (RFC 3261 §12.2.2, ADR-0041).
-        let resolved = match super::dialog_gate::admit(ctx, &call, event, &res, &mut turn.ids) {
+        let resolved = match super::dialog_gate::admit(ctx, &call, event, res, &mut turn.ids) {
             super::dialog_gate::Gate::Pass(resolved) => resolved,
             super::dialog_gate::Gate::Answered { answer, in_order } => {
                 let leg = res.source_leg_id.as_str();

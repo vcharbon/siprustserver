@@ -234,9 +234,10 @@ fn drain_notes(ctx: &RouterCtx, call_ref: &str, notes: Option<&mut TurnScope>) {
     }
 }
 
-/// Commit `result`, the safepoint of `call_ref`'s turn past a per-call cap,
-/// as [`commit_turn`] does with the record-size cap off: the record is the
-/// call before that turn, as [`super::tripped::fail_turn`] states it.
+/// Commit `result`, the safepoint of `call_ref`'s failed turn, past a
+/// per-call cap ([`super::tripped::fail_turn`]) or panicked
+/// ([`super::panicked`]), as [`commit_turn`] does with the record-size cap
+/// off: the record is the call before that turn, its event settled.
 pub(super) async fn commit_safepoint(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,

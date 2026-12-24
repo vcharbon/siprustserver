@@ -79,6 +79,9 @@ and run through `enforce`. For a hung handler, `InFlight::abort` aborts the spaw
 lets the queued verdict run. Exactly-once is carried by peek-under-lock and `enforce`'s
 `became_terminated` edge, never by reaper bookkeeping.
 
+What the transaction layer made true of a panicked turn's event is written on the call before
+the report (ADR-0057 §4).
+
 A turn past a per-call cap is reported through the same hook (ADR-0057 §4) and strikes a call
 not struck yet. The hook acts whether or not the sweep runs, and a call's strikes are pruned at
 its release. Detail: [appendix X6](appendix/0020-call-reaper-obligations-rule-view.md#decision-x6-two-strike-escalation-hung-handlers-are-aborted-never-bypassed).
