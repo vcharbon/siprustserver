@@ -91,8 +91,8 @@ Each copy carries a state stamp, the vector of its last write that changed a com
 contains L when L's stamp is at or below R's vector. One contains the other: take it whole and
 merge the exempt fields. Each contains the other: take the primary's. Neither: end the call
 cleanly (§4) over the union of both copies' dialogs. The exempt list is closed: a new field is
-compared. Divergence takes a two-plane partition, a late thaw (ADR-0045 12) or a re-sent
-consult.
+compared. Divergence takes a two-plane partition, a late thaw (ADR-0045 12) or a restart in
+place.
 
 ### 8. The proxy routes on one rule
 

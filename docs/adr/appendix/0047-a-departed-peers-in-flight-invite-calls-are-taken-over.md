@@ -360,6 +360,9 @@ the answer, the backend possibly asked twice. A primary that takes the copy's wr
 carrying a dialled INVITE's final the copy took sends again each request that write
 awaits and its own record did not: the copy stands down on the primary's write, and
 the primary is the one owner of those answers (`reclaim_takes_the_copys_consult.rs`).
+A copy that wrote the call behind the read of a primary restarted in place meets no
+reclaim write that covers it: it plays on beside the armed primary until the primary's
+next write, and each acts on the answer to its own request (ADR-0055 §7).
 
 **An unanswered teardown never ends an answered call.** Both replication gates order
 two bodies of one call the same way (`call::helpers::lifecycle_behind`): the answer

@@ -5,7 +5,9 @@
 //! once, whether an event reaches the parked call first or its arming does,
 //! and a routing decision the backup was given is not asked again (ADR-0045
 //! item 12, ADR-0039). Sending it again changes no state of the call, so a
-//! write of the backup that crosses it ends nothing (ADR-0055 §7).
+//! write of the backup that crosses the re-send ends nothing; the answer is a
+//! change of state, and the service here gives it past the crossing (ADR-0055
+//! §7).
 //!
 //! Timing axes: those of `event_ahead_of_the_meeting`; the service answers
 //! [`SERVICE_TAKES`] after each request, past the primary's return.
@@ -209,7 +211,8 @@ async fn a_request_sent_again_at_the_arming_is_sent_once() {
 /// until a write of the primary covers it. The primary's endpoint reads ready
 /// ahead of the proxy's next probe, so the caller's INFO still reaches the
 /// backup as the primary arms the call: its write and the re-send cross on the
-/// replication. The call goes on.
+/// replication. The service answers the two requests over a second apart, and
+/// the call goes on.
 #[tokio::test(start_paused = true)]
 async fn a_request_sent_again_as_the_backup_writes_ends_no_call() {
     let mut s = Served::ringing_at_the_backup("request-sent-again-as-the-backup-writes").await;

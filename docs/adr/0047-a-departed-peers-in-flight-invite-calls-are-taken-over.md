@@ -93,7 +93,7 @@ stands down when the primary's body covers every write the copy made and every r
 final only the copy sees, or when the primary deleted the call. Standing down releases the
 copy local-only: timers cancelled, transactions relinquished (ADR-0034), nothing written, no
 CDR. Once the reclaim write is applied, the backup treats a routed message as D1 says.
-One owner acts on an outside service's answer. An unanswered teardown never ends an
+After it, one owner acts on an outside answer. An unanswered teardown never ends an
 answered call: both replication gates order bodies by `call::helpers::lifecycle_behind`.
 [Detail](appendix/0047-a-departed-peers-in-flight-invite-calls-are-taken-over.md#d7-a-returning-primary-takes-its-swept-calls-back).
 

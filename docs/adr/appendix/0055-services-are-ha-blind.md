@@ -569,11 +569,20 @@ replication, and with no vector ever adopted without its body.
 It is the backstop, not the path. A backup takes a call over only once its own
 stream confirms the primary dead, and relays what reaches it while it hears the
 primary (ADR-0047 D1); a thawed primary acts on no call until its backup caught
-up (ADR-0045 12). Two copies then act at once only behind a two-plane partition,
-where the stream confirms a live primary dead while the proxy routes to the
-backup, past `B2BUA_THAW_CATCHUP_MS`, when the thawed primary's held work
-proceeds against a takeover it has not read, or when a primary froze holding
-a write it never sent and its backup took the call over from an older copy.
+up (ADR-0045 12). Two copies then act at once in four states:
+
+- behind a two-plane partition, where the stream confirms a live primary dead
+  while the proxy routes to the backup;
+- past `B2BUA_THAW_CATCHUP_MS`, when the thawed primary's held work proceeds
+  against a takeover it has not read;
+- when a primary froze holding a write it never sent and its backup took the
+  call over from an older copy;
+- when a primary restarted in place reads the call from its partition, the
+  backup writes it behind that read and plays on, and the primary's endpoint
+  reads ready before the proxy routes to it. The primary takes the backup's
+  copy whole and writes nothing back, so that copy stands down only on the
+  primary's next write. Until then a compared write of one that crosses a
+  compared write of the other on the replication ends the call.
 
 Each copy carries a state stamp in the store envelope: the vector of its last
 write that changed a compared field, set at the one site that bumps the vector.
@@ -620,11 +629,20 @@ field fails safe:
 - the later of the two stands where the primary takes its backup's copy, the
   container's elsewhere: the answer deadline of a service's HTTP request, the
   request itself compared. A returned primary
-  sends such a request again as it arms the call, while a write of a backup
-  still playing on can be on the link: the re-send is no change of state, and
-  the call goes on (`asked_again_behind_the_meeting.rs`). A REFER's
-  authorization, a consult and an admit sent again across such a write still
-  diverge: their record holds the instant or the change numbers of the sending.
+  sends such a request again as it arms the call: the re-send alone is no
+  change of state, and a write of the backup that crosses it ends nothing
+  (`asked_again_behind_the_meeting.rs`).
+
+What still ends the call in the fourth state above, or loses an answer:
+
+- the answer to that request, a compared write: a write of the backup that
+  crosses it diverges, and so do both copies' answers where each asked;
+- a service's timer due on both nodes: it fires on both;
+- a REFER's authorization, a consult or an admit sent again: its
+  record holds the instant or the change numbers of the sending;
+- a request the backup's copy asked and awaits as it stands down: its answer
+  is lost, and the service reads an error at the deadline. A request the
+  backup gives up before the primary's answer reads an error too.
 
 A node that meets the other copy's ending discharges it keeping every dialog
 either copy opened, at the higher of the two sequences. A dialog it holds
