@@ -129,7 +129,7 @@ async fn until_the_event(p: &mut Placed) {
 
 /// The primary's own endpoint reads ready, and every call ends: the
 /// established ones on the caller's BYE, one CDR each.
-async fn ends(mut p: Placed, mut crowd: Vec<Dialog>) {
+pub(crate) async fn ends(mut p: Placed, mut crowd: Vec<Dialog>) {
     passes(READY - EVENT).await;
     p.fh.flap_ready("b1");
     p.fh.advance(Duration::from_secs(2)).await;

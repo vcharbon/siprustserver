@@ -105,6 +105,7 @@ mod ghost_of_a_departed_primary;
 
 mod death_on_a_live_node;
 mod event_ahead_of_the_meeting;
+mod event_behind_the_backups_ending;
 mod held_cancel_takeover;
 mod held_copy_beside_the_takeover;
 mod held_request_takeover;
