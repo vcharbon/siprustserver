@@ -4,7 +4,9 @@
 //! (`commit`).
 //!
 //! One concern per submodule: `inbox` what the loop takes next (the keepalive
-//! lane first), `resolve` keys events to calls, `ingress` is
+//! lane first), `resolve` keys events to calls, `intake` the panic boundary
+//! around one event's way to its queue, `lost_event` what an event that
+//! panicked there is owed, `ingress` is
 //! the pre-dispatch pipeline, `admit` a new INVITE's router rungs of the
 //! admission ladder, `discharged` the refusal of the identity of a call a
 //! peer discharged, `foreign_copy` another worker's initial INVITE re-placed
@@ -69,7 +71,9 @@ mod inbox;
 mod incarnation_gate;
 mod ingress;
 mod initial_turn;
+mod intake;
 pub(crate) mod late_prack;
+mod lost_event;
 mod materialise;
 mod notes;
 mod off_wire;
@@ -511,7 +515,8 @@ enum Work {
 /// lane's arrival order (ADR-0050 §12). Each turn tells the thaw fence how
 /// long the loop stood since its last stamp, takes in first the events the
 /// fence no longer holds, and holds its own event while the fence holds its
-/// call (`thaw_hold`).
+/// call (`thaw_hold`). An event whose intake panics costs that event, and
+/// a run of them ends the loop (`intake`).
 pub async fn run(
     ctx: Arc<RouterCtx>,
     txn_rx: sip_txn::TransactionEvents,
@@ -524,6 +529,7 @@ pub async fn run(
     let mut bulk = BulkReclaim::default();
     let pulse = ctx.router_pulse.clone();
     let mut thaw = thaw_hold::ThawHold::default();
+    let mut panics = intake::PanicRun::default();
     let mut inbox = inbox::Inbox::new(txn_rx, timer_rx, reentry_rx, repl_rx);
     loop {
         let work = match inbox.next(&ctx, &mut readmission, &thaw, bulk.due()).await {
@@ -538,8 +544,12 @@ pub async fn run(
             fence.router_woke(idle.saturating_add(pulse.age()));
         }
         for (ev, arrival) in thaw.released(&ctx) {
-            bulk.park_ahead(&ctx, &ev, &mut readmission, &mut parks).await;
-            ingress::on_event(&ctx, ev, arrival, Some(&parks)).await;
+            let reclaiming = intake::Reclaiming {
+                bulk: &mut bulk,
+                readmission: &mut readmission,
+                parks: &mut parks,
+            };
+            panics.note(intake::take(&ctx, ev, arrival, reclaiming, None).await);
         }
         let mut cmds = Vec::new();
         match work {
@@ -553,10 +563,13 @@ pub async fn run(
                         }
                     }
                 } else {
-                    bulk.park_ahead(&ctx, &ev, &mut readmission, &mut parks).await;
-                    if let Some((ev, arrival)) = thaw.take(&ctx, ev, arrival) {
-                        ingress::on_event(&ctx, ev, arrival, Some(&parks)).await;
-                    }
+                    let reclaiming = intake::Reclaiming {
+                        bulk: &mut bulk,
+                        readmission: &mut readmission,
+                        parks: &mut parks,
+                    };
+                    let taken = intake::take(&ctx, ev, arrival, reclaiming, Some(&mut thaw));
+                    panics.note(taken.await);
                 }
             }
             Work::Thawed => {}

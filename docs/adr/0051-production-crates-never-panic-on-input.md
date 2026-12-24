@@ -76,22 +76,23 @@ set explicitly. A `Drop` body never panics: a panic during unwinding aborts.
 
 ### 5. Panic strategy and backstops
 
-`panic = "unwind"`. Three backstops, sound because none holds partial state:
+`panic = "unwind"`. The backstops:
 
-- an explicit `catch_unwind` around the datagram parse in each shared loop (owned bytes, pure
-  parser): a panic drops the datagram and is counted;
+- a `catch_unwind` around the datagram parse in each shared loop: a panic drops the datagram,
+  counted;
 - the per-call handler task: a panic is a `JoinError`; on an active call the reaper's first
-  strike tears the call down on the wire through the existing teardown (BYE to confirmed legs,
+  strike tears the call down on the wire by the existing teardown (BYE to confirmed legs,
   CANCEL to early legs, the final owed to the caller), the second strike discharges silently;
+- a `catch_unwind` around each step taken for one call outside that task: an event's intake, its
+  bulk reclaim, its expired replica's reap. That call alone pays; a loop that only panics ends;
 - a `catch_unwind` around the embedder's rewrite point, a function of borrowed input
   (ADR-0078 §7): the message leaves as built, noted.
 
-Every handler panic and every discharge is counted and alerted on: each one is a defect.
+Each panic and discharge is counted and alerted on.
 
-A long-lived task of the shell is supervised: one whose work survives in shared state restarts
-after a panic (`task-restart`), counted per task in `*_task_restarts_total{task}`; one the
-process cannot serve without ends the process, which exits non-zero. The CDR drainer restarts:
-its queue is shared state.
+A long-lived task of the shell is supervised: one whose work is shared state (the CDR
+drainer) restarts (`task-restart`), counted in `*_task_restarts_total{task}`; one the process
+cannot serve without ends the process, which exits non-zero.
 Detail: [appendix §5](appendix/0051-production-crates-never-panic-on-input.md#5-panic-strategy-and-backstops).
 
 ### 6. Errors replacing panics

@@ -19,8 +19,11 @@ use tokio::time::Instant;
 
 use crate::common::failover_scene::{assert_bare_503, ANSWERED_WITHIN};
 
-/// Timer F of a non-INVITE client transaction, 64·T1 (RFC 3261 §17.1.2.2).
+/// Timers B and F of a client transaction, 64·T1 (RFC 3261 §17.1.1.2,
+/// §17.1.2.2).
 const TIMER_F: Duration = Duration::from_secs(32);
+const T1: Duration = Duration::from_millis(500);
+const AHEAD_OF_THE_KEEPALIVE: Duration = Duration::from_secs(25);
 /// Past the second copy of a message sent again on T1 (RFC 3261 §17.1.2.2).
 const PAST_A_COPY: Duration = Duration::from_secs(1);
 
@@ -151,6 +154,8 @@ async fn a_bye_is_served_on_its_retransmission() {
     let mut dialog = s.establish().await;
     probe.arm(1);
     let mut bye = dialog.bye().await;
+    s.h.advance(PAST_A_COPY).await;
+    s.alice.repeat_unanswered_requests().await;
     bye.try_expect(200).await.expect("alice's BYE is answered");
     s.bob.receive("BYE").await.respond(200, "OK").await;
     settle_until(|| s.b2bua.is_reaped()).await;
@@ -167,6 +172,8 @@ async fn a_reinvite_is_served_on_its_retransmission() {
     probe.arm(1);
     let mut round = dialog.reinvite(Some(OFFER_SDP)).await;
     let cseq = dialog.local_cseq();
+    s.h.advance(PAST_A_COPY).await;
+    s.alice.repeat_unanswered_requests().await;
     let mut at_bob = s.bob.try_receive("INVITE").await.expect("bob is re-INVITEd");
     at_bob.respond(200, "OK").with_sdp(ANSWER_SDP).await;
     round.expect(200).await;
@@ -191,6 +198,8 @@ async fn a_2xx_to_an_invite_is_served_on_its_repeat() {
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    s.h.advance(PAST_A_COPY).await;
+    s.bob.repeat_unacked_finals().await;
     call.try_expect_final(200).await.expect("alice is answered");
     let mut dialog = call.ack().await;
     s.bob.receive("ACK").await;
@@ -201,8 +210,8 @@ async fn a_2xx_to_an_invite_is_served_on_its_repeat() {
     let _ = s.finish().await;
 }
 
-/// The first copy of alice's ACK is lost: bob, who hears none, repeats his
-/// 200, and the call is confirmed.
+/// The first copy of alice's ACK is lost: her 200 comes again, she sends her
+/// ACK again (RFC 3261 §13.2.2.4), and the call is confirmed.
 #[tokio::test(start_paused = true)]
 async fn an_ack_lost_leaves_the_call_up() {
     let (s, probe) = panicking_on("ingress-ack", |e| asks(e, Method::Ack)).await;
@@ -212,6 +221,10 @@ async fn an_ack_lost_leaves_the_call_up() {
     call.expect(200).await;
     probe.arm(1);
     let mut dialog = call.ack().await;
+    let cseq = dialog.local_cseq();
+    s.h.advance(PAST_A_COPY).await;
+    let _repeats = s.alice.drain().await;
+    dialog.ack_for(cseq, None).await;
     s.bob.try_receive("ACK").await.expect("bob's 200 is ACKed");
     s.hangup(&mut dialog).await;
     settle_until(|| s.b2bua.is_reaped()).await;
@@ -257,18 +270,19 @@ async fn the_answer_to_a_relayed_bye_ends_its_call() {
     let _ = s.finish().await;
 }
 
-/// bob, whose silence is the target, never answers his BYE: the report of its
-/// timeout is lost, and the ending call is released all the same.
+/// bob, whose silence is the target, answers alice's INVITE nothing, and the
+/// report of its timeout is lost: alice is answered at once.
 #[tokio::test(start_paused = true)]
 async fn a_timeout_ends_its_call() {
     let (s, probe) =
         panicking_on("ingress-timeout", |e| matches!(e, CallEvent::Timeout { .. })).await;
-    let mut dialog = s.establish().await;
-    let mut bye = dialog.bye().await;
-    let _unanswered = s.bob.receive("BYE").await;
-    bye.expect(200).await;
     probe.arm(1);
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+    let _unanswered = s.bob.receive("INVITE").await;
     s.h.advance(TIMER_F).await;
+    assert_eq!(s.b2bua.metrics().handler_panics_total(), 1, "bob's INVITE timed out");
+    let (resp, _) = call.try_expect_final(503).await.expect("alice is answered 503");
+    assert_bare_503(&resp);
     let _repeats = s.bob.drain().await;
     assert_ended_by_the_panic(&s).await;
     assert_serves_on(&s, 1).await;
@@ -377,9 +391,9 @@ async fn a_verdict_lost_raises_no_other() {
     let _ = s.finish().await;
 }
 
-/// Every copy of alice's MESSAGE panics until her transaction gives up
-/// (Timer F): the call it names stays up, no verdict is sent on it, and no
-/// transaction or queue is left of the copies.
+/// Every copy of alice's MESSAGE panics, short of the call's first keepalive:
+/// the call it names stays up, no verdict is sent on it, and no transaction is
+/// left of the copies.
 #[tokio::test(start_paused = true)]
 async fn the_copies_of_a_message_that_always_panics_leave_its_call_up() {
     let (s, probe) = panicking_on("ingress-poisoned", |e| asks(e, Method::Message)).await;
@@ -387,7 +401,11 @@ async fn the_copies_of_a_message_that_always_panics_leave_its_call_up() {
     let open = s.b2bua.txn_metrics().active_transactions();
     probe.arm(usize::MAX);
     let _unanswered = dialog.send_request(InDialogMethod::Message).send().await;
-    s.h.advance(TIMER_F + PAST_A_COPY).await;
+    for _ in 0..AHEAD_OF_THE_KEEPALIVE.div_duration_f64(T1) as usize {
+        s.h.advance(T1).await;
+        s.alice.repeat_unanswered_requests().await;
+    }
+    s.h.advance(PAST_A_COPY).await;
     let copies = s.b2bua.metrics().handler_panics_total();
     assert!(copies > 5, "each copy is a first arrival: {copies}");
     assert_eq!(s.b2bua.metrics().reaper_verdicts_total(), 0, "no verdict on the call");
@@ -397,5 +415,26 @@ async fn the_copies_of_a_message_that_always_panics_leave_its_call_up() {
     settle_until(|| s.b2bua.is_reaped()).await;
     assert_ended_by_its_parties(&s);
     assert_serves_on(&s, copies).await;
+    let _ = s.finish().await;
+}
+
+/// bob sends his 200 to alice's relayed MESSAGE a second time, and that copy
+/// is lost: no transaction awaits it, so the call stays up.
+#[tokio::test(start_paused = true)]
+async fn a_final_no_transaction_awaits_ends_nothing() {
+    let (s, probe) =
+        panicking_on("ingress-stray-final", |e| answers(e, Method::Message, 200)).await;
+    let mut dialog = s.establish().await;
+    let mut message = dialog.send_request(InDialogMethod::Message).send().await;
+    let mut at_bob = s.bob.receive("MESSAGE").await;
+    at_bob.respond(200, "OK").await;
+    message.expect(200).await;
+    probe.arm(1);
+    at_bob.respond(200, "OK").await;
+    s.h.advance(PAST_A_COPY).await;
+    s.hangup(&mut dialog).await;
+    settle_until(|| s.b2bua.is_reaped()).await;
+    assert_ended_by_its_parties(&s);
+    assert_serves_on(&s, 1).await;
     let _ = s.finish().await;
 }

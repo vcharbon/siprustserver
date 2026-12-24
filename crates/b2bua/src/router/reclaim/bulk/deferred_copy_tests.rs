@@ -84,6 +84,11 @@ impl Scene {
         Self::before_the_reclaim_on(false, |_| {}, probes).await
     }
 
+    /// [`probed`](Self::probed), its endpoint reading not ready.
+    pub(super) async fn probed_closed(probes: TurnProbes) -> Self {
+        Self::before_the_reclaim_on(true, |_| {}, probes).await
+    }
+
     async fn before_the_reclaim_on(
         closed: bool,
         tune: impl FnOnce(&mut B2buaConfig),

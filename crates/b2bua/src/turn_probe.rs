@@ -152,6 +152,8 @@ pub struct TurnMark<'a> {
 pub enum SharedStep<'a> {
     /// The router takes the event in, nothing of it judged yet.
     Event(&'a CallEvent),
+    /// The intake of the event panicked; what it is owed is judged next.
+    Lost(&'a CallEvent),
     /// A stored call's body is read, to be parked.
     Park(&'a str),
     /// The call is made resident; it is not marked parked yet.
@@ -161,6 +163,8 @@ pub enum SharedStep<'a> {
     /// The armed call is undecided, its transaction seeded; it is not settled
     /// yet.
     Settle(&'a str),
+    /// Whether the primary of the expired body's call is gone is judged next.
+    Judge(&'a str),
     /// The expired body of the call is about to be paid what it is owed.
     Reap(&'a str),
 }

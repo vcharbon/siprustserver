@@ -28,21 +28,22 @@ pub(super) struct ThawHold {
 }
 
 impl ThawHold {
-    /// `event` back when the loop takes it in now; `None` when it is held.
+    /// Leave `event` where it is when the loop takes it in now, or take it
+    /// when it is held.
     pub(super) fn take(
         &mut self,
         ctx: &RouterCtx,
-        event: CallEvent,
+        event: &mut Option<CallEvent>,
         arrival: Arrival,
-    ) -> Option<(CallEvent, Arrival)> {
-        let Some(fence) = &ctx.thaw else { return Some((event, arrival)) };
+    ) {
+        let Some(fence) = &ctx.thaw else { return };
         if self.held.is_empty() && !fence.catching_up() {
-            return Some((event, arrival));
+            return;
         }
-        let Some(call_ref) = resolve(ctx, &event).call_ref else {
-            return Some((event, arrival));
-        };
-        self.take_of(fence, call_ref, event, arrival)
+        let Some(call_ref) = event.as_ref().and_then(|e| resolve(ctx, e).call_ref) else { return };
+        if let Some(taken) = event.take() {
+            *event = self.take_of(fence, call_ref, taken, arrival).map(|(event, _)| event);
+        }
     }
 
     /// `event`, of `call_ref`, back when the loop takes it in now; `None`

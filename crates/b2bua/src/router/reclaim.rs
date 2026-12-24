@@ -3,8 +3,9 @@
 //! discharge of deferred terminals; the bulk reboot reclaim and the straggler
 //! reclaim live in `bulk`, how two copies of a call meet in `meeting` and how
 //! two diverged copies end in `diverged` (ADR-0055 §7), the periodic
-//! replica-store reap in `reap`, and the steps those sweeps defer to a turn
-//! of the call's own queue rather than wait on its lock in `deferred`.
+//! replica-store reap in `reap`, the steps those sweeps defer to a turn
+//! of the call's own queue rather than wait on its lock in `deferred`, and a
+//! bulk step that panicked on one call in `panicked_restore`.
 
 use std::sync::Arc;
 
@@ -20,6 +21,7 @@ pub(super) mod deferred;
 mod diverged;
 mod ending;
 mod meeting;
+mod panicked_restore;
 mod reap;
 #[cfg(test)]
 pub(super) use bulk::bench::{answered_trunk_call, status_kb, Shape};

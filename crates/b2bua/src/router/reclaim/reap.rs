@@ -37,17 +37,18 @@ use crate::turn_probe::SharedStep;
 /// hung turn, so it waits on no call's lock: a body whose lock a turn holds
 /// is ended by a task of its own once that turn let the lock go
 /// ([`end_after_its_holder`]). Each body is paid in a boxed future of its
-/// own, so the pass holds no body across an await.
+/// own, so the pass holds no body across an await, and behind a panic boundary
+/// of its own ([`panicked`]), so one that panics costs no other its end.
 pub(crate) async fn reap_expired_replicas(ctx: &Arc<RouterCtx>, now_ms: i64) {
     let reaped = ctx.state.reap_replica(now_ms).await;
     for ghost in reaped.ghosts {
-        if let Some(gone) = primary_gone(ctx, &ghost.call.call_ref) {
+        if let Some(gone) = judged_gone(ctx, &ghost).await {
             let kind = ReapedReplica::Ghost;
             Box::pin(end(ctx, Reaped { body: ghost, kind, gone }, now_ms)).await;
         }
     }
     for terminal in reaped.deferred_terminals {
-        match primary_gone(ctx, &terminal.call.call_ref) {
+        match judged_gone(ctx, &terminal).await {
             Some(gone) => {
                 let kind = ReapedReplica::DeferredTerminal;
                 Box::pin(end(ctx, Reaped { body: terminal, kind, gone }, now_ms)).await;
@@ -58,6 +59,17 @@ pub(crate) async fn reap_expired_replicas(ctx: &Arc<RouterCtx>, now_ms: i64) {
     for terminal in reaped.displaced {
         Box::pin(evict(ctx, terminal, now_ms)).await;
     }
+}
+
+/// How the primary of `body`'s call is gone ([`primary_gone`]). A judgement
+/// that panics reads it as one that may still serve the call.
+async fn judged_gone(ctx: &RouterCtx, body: &Enveloped) -> Option<Gone> {
+    let call_ref = &body.call.call_ref;
+    let judging = async {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Judge(call_ref));
+        primary_gone(ctx, call_ref)
+    };
+    panicked::caught(ctx, call_ref, judging).await.flatten()
 }
 
 /// How a call's primary is gone for the reap.
@@ -109,7 +121,8 @@ async fn end(ctx: &Arc<RouterCtx>, reaped: Reaped, now_ms: i64) {
 /// End `reaped`, its call's lock held, unless a copy of the call is live here:
 /// a ghost is left to that copy; a deferred terminal is evicted
 /// ([`evict`]), its ended call not the one the copy serves. A discharge of a
-/// primary read dead and not ready is counted by kind.
+/// primary read dead and not ready is counted by kind. A discharge that
+/// panics is released ([`panicked::release`]).
 async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms: i64) {
     let Reaped { body, kind, gone } = reaped;
     if ctx.state.contains(call_ref) {
@@ -122,20 +135,32 @@ async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms
         ReapedReplica::Ghost => Cause::Ghost,
         ReapedReplica::DeferredTerminal => Cause::Unclaimed,
     };
-    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Reap(call_ref));
-    let paid = ended_body::pay(ctx, call_ref, cause, body, now_ms).await;
-    if paid.discharged && gone == Gone::ReadDeadNotReady {
-        ctx.metrics.count_read_dead_reap(kind);
+    let paying = async {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Reap(call_ref));
+        ended_body::pay(ctx, call_ref, cause, body.clone(), now_ms).await
+    };
+    match panicked::caught(ctx, call_ref, paying).await {
+        Some(paid) if paid.discharged && gone == Gone::ReadDeadNotReady => {
+            ctx.metrics.count_read_dead_reap(kind);
+        }
+        Some(_) => {}
+        None => panicked::release(ctx, call_ref, &body.call).await,
     }
 }
 
 /// Release `terminal`'s limiter key and count its CDR lost: a deferred
 /// terminal this node does not discharge. Nothing is discharged, so no lock
-/// is taken: the decoded snapshot is all the release needs.
+/// is taken: the decoded snapshot is all the release needs. One that panics
+/// is taken a step at a time ([`panicked::release_evicted`]).
 async fn evict(ctx: &Arc<RouterCtx>, terminal: Enveloped, now_ms: i64) {
-    let call_ref = terminal.call.call_ref.clone();
-    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Reap(&call_ref));
-    ended_body::pay(ctx, &call_ref, Cause::Evicted, terminal, now_ms).await;
+    let call_ref = &terminal.call.call_ref;
+    let paying = async {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Reap(call_ref));
+        ended_body::pay(ctx, call_ref, Cause::Evicted, terminal.clone(), now_ms).await;
+    };
+    if panicked::caught(ctx, call_ref, paying).await.is_none() {
+        panicked::release_evicted(ctx, &terminal.call).await;
+    }
     ctx.metrics.bump_repl_terminal_lost();
 }
 
@@ -160,6 +185,9 @@ fn end_after_its_holder(ctx: &Arc<RouterCtx>, reaped: Reaped) {
     let _ = tracked.send(());
 }
 
+mod panicked;
+#[cfg(test)]
+mod panicked_judgement_tests;
 #[cfg(test)]
 mod panicked_tests;
 #[cfg(test)]

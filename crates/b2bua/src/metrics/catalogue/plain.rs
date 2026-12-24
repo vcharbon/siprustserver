@@ -201,7 +201,7 @@ plain_counters! {
     ) => store_fault_audit_skipped, bump_store_fault_audit_skipped, store_fault_audit_skipped_total;
     HANDLER_PANICS = (
         "b2bua_handler_panics_total",
-        "handler bodies, and outbox entries of a turn, that panicked (each on a live call becomes a reaper strike instead of a silent call leak)",
+        "panics caught on a call's path: a handler body or an outbox entry of a turn (each on a live call a reaper strike instead of a silent call leak), an event's intake by the router (the event is lost) or a call's step of the bulk reclaim (taken again)",
     ) => handler_panics, bump_handler_panic, handler_panics_total;
     REAPER_SWEEPS = (
         "b2bua_reaper_sweeps_total",
@@ -273,7 +273,7 @@ plain_counters! {
     ) => store_reconciled_orphan_envelope, bump_store_reconciled_orphan_envelope, store_reconciled_orphan_envelope_total;
     REPLICA_REAP_PANICS = (
         "b2bua_replica_reap_panics_total",
-        "replica reap steps that panicked; the next pass runs one interval later — expected 0",
+        "replica reap steps that panicked, a pass or one expired body of it, what that body owed released at once; the next pass runs one interval later — expected 0",
     ) => replica_reap_panics, bump_replica_reap_panic, replica_reap_panics_total;
     REAPER_VERDICTS = (
         "b2bua_reaper_verdicts_total",
@@ -359,7 +359,7 @@ plain_counters! {
     ) => repl_stand_down, bump_repl_stand_down, repl_stand_down_total;
     REPL_TERMINAL_LOST = (
         "b2bua_repl_terminal_lost_total",
-        "backup-held deferred terminals whose primary, a member that reads ready here or that no dead verdict here holds, never reclaimed them past the replica TTL: limiter released + memory freed by the periodic reap, but NO CDR — the accepted lost-CDR double-failure (ADR-0020 X3). Stays ~0 in a healthy cluster",
+        "backup-held deferred terminals whose primary, a member that reads ready here or that no dead verdict here holds, never reclaimed them past the replica TTL: limiter released + memory freed by the periodic reap, but NO CDR — the accepted lost-CDR double-failure (ADR-0020 X3) — or any replica whose reap panicked before its CDR was written. Stays ~0 in a healthy cluster",
     ) => repl_terminal_lost, bump_repl_terminal_lost, repl_terminal_lost_total;
     REPL_BOOTSTRAP_SEEDED = (
         "b2bua_repl_bootstrap_seeded_total",

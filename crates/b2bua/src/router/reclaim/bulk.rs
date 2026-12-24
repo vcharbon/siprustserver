@@ -4,9 +4,11 @@
 //! runs them a bounded batch per turn (`router::bulk_reclaim`).
 
 use std::collections::{BTreeSet, HashSet};
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use call::{Call, CallModelState, TimerType};
+use futures_util::FutureExt;
 use tokio::sync::watch;
 
 use super::super::materialise::{
@@ -17,6 +19,7 @@ use super::super::undecided::{is_undecided, settle_undecided};
 use super::super::unrecoverable::record_reads;
 use super::super::RouterCtx;
 use super::deferred;
+use super::panicked_restore::{arm_again, park_again, Taken};
 use crate::store::PartitionRole;
 
 /// The `callRef` of every live body of this node's own `pri:{self}`
@@ -87,18 +90,38 @@ impl ParkTally {
 /// ended or unrecoverable body, whose discharge waits on its write's
 /// replication, is parked on a turn of its own queue ([`deferred`]) and
 /// returned, to be armed only by a turn queued behind that park. Those calls
-/// count in neither `materialized` nor `announced`.
+/// count in neither `materialized` nor `announced`. So is a call whose park
+/// panicked here: the panic costs the pass nothing else.
 pub(in crate::router) async fn park_one(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     tally: &mut ParkTally,
 ) -> Option<Deferral> {
     ctx.router_pulse.turning();
+    let mut taken = None;
+    let parking = park_now(ctx, call_ref, tally, &mut taken);
+    match AssertUnwindSafe(parking).catch_unwind().await {
+        Ok(deferral) => deferral,
+        Err(_) => park_again(ctx, call_ref, taken).then(|| {
+            tally.deferred += 1;
+            Deferral { call_ref: call_ref.to_string(), scanned: None }
+        }),
+    }
+}
+
+/// [`park_one`] past its panic boundary. The call's lock is left in `taken`,
+/// so a park that panics is recovered under it.
+async fn park_now(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    tally: &mut ParkTally,
+    taken: &mut Option<Taken>,
+) -> Option<Deferral> {
     let (mut copy, skew) = ctx.state.peek_reclaimable_raw(call_ref).await?;
     tally.scanned += 1;
     reanchor(&mut copy.call, skew);
     let ends = ends_on_its_turn(&copy.call, ctx.clock.now_ms());
-    let Some(_guard) = (!ends).then(|| ctx.state.try_lock(call_ref)).flatten() else {
+    let Some(guard) = (!ends).then(|| ctx.state.try_lock(call_ref)).flatten() else {
         if !deferred::offer_park(ctx, call_ref) {
             return None;
         }
@@ -107,6 +130,7 @@ pub(in crate::router) async fn park_one(
         return Some(Deferral { scanned: (!ends).then_some(copy.call), call_ref });
     };
     drop(copy);
+    *taken = Some(Taken { _guard: guard, absent: !ctx.state.contains(call_ref) });
     match materialise(ctx, call_ref, Origin::Park).await {
         Materialised::Parked(call) => {
             tally.materialized += 1;
@@ -124,7 +148,8 @@ pub(in crate::router) async fn park_one(
 pub(in crate::router) struct Deferral {
     pub(in crate::router) call_ref: String,
     /// The body the pass scanned, for a call deferred because a turn held its
-    /// lock; `None` for an ended or unrecoverable body.
+    /// lock; `None` for an ended or unrecoverable body, or a park that
+    /// panicked.
     pub(in crate::router) scanned: Option<Call>,
 }
 
@@ -185,7 +210,9 @@ pub(super) fn smoothing(ctx: &RouterCtx, now_ms: i64, l_max: i64) -> Smoothing {
 ///
 /// The pass arms a call only while the node's own endpoint reads ready: once
 /// it does not, the pass stops ([`stop`](Self::stop)), and the calls not armed
-/// yet stay parked until the gate releases their arming again.
+/// yet stay parked until the gate releases their arming again. A call whose
+/// arming panics here is armed on its own queue
+/// ([`panicked_restore`](super::panicked_restore)).
 pub(in crate::router) struct Arming {
     /// The cohort's calls still to arm, the deferred ones left out.
     cohort: std::vec::IntoIter<String>,
@@ -246,12 +273,9 @@ impl Arming {
                 self.queued += u64::from(deferred::offer_arm(ctx, &call_ref, self.l_max));
                 continue;
             };
-            let Some((call, seeded)) = arm(ctx, &call_ref, Some(smoothing)).await else {
-                continue;
-            };
-            self.armed += 1;
-            if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {
-                settle_undecided(ctx, &call_ref, call, seeded).await;
+            match AssertUnwindSafe(arm_one(ctx, &call_ref, smoothing)).catch_unwind().await {
+                Ok(armed) => self.armed += u64::from(armed),
+                Err(_) => self.queued += u64::from(arm_again(ctx, &call_ref, self.l_max)),
             }
         }
         match self.cohort.as_slice().is_empty() {
@@ -298,6 +322,16 @@ impl Arming {
         );
         arming
     }
+}
+
+/// Arm the parked `call_ref`, its lock held, and settle it while undecided;
+/// `false` when it is not parked.
+async fn arm_one(ctx: &Arc<RouterCtx>, call_ref: &str, smoothing: Smoothing) -> bool {
+    let Some((call, seeded)) = arm(ctx, call_ref, Some(smoothing)).await else { return false };
+    if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {
+        settle_undecided(ctx, call_ref, call, seeded).await;
+    }
+    true
 }
 
 /// `L_max`: the largest past-due keepalive gap across `calls`, read on
@@ -413,6 +447,8 @@ mod ended_while_parked_tests;
 mod gate_tests;
 #[cfg(test)]
 mod panicked_restore_tests;
+#[cfg(test)]
+mod panicked_while_parked_tests;
 #[cfg(test)]
 mod park_ahead_tests;
 #[cfg(test)]

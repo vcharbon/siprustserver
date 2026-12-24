@@ -1,6 +1,7 @@
 //! The bulk reclaim's steps deferred to a turn of the call's own queue when a
-//! turn holds the call's lock, so the pass never waits on one: the park, and
-//! the arming of a deferred park. Each runs under the call's lock as the pass
+//! turn holds the call's lock, so the pass never waits on one, or when the
+//! step panicked in the pass (`panicked_restore`): the park, and the arming of
+//! a parked call. Each runs under the call's lock as the pass
 //! would have, behind what the call's queue already holds (ADR-0010 X2). A
 //! deferred arming tells the router loop how it ended ([`arming_ended_of`]):
 //! it ran, or it left the call parked — the node's own endpoint not reading
@@ -117,11 +118,17 @@ pub(in crate::router) fn deferred_turn<'a>(
 }
 
 /// The bulk park of `call_ref`, as the park pass takes it (`bulk::park_one`).
+/// A call found parked is announced: the park that made it resident may have
+/// panicked before it was.
 async fn park_turn(ctx: &Arc<RouterCtx>, call_ref: &str) {
     {
         let _guard = ctx.state.lock(call_ref).await;
-        if let Materialised::Parked(call) = materialise(ctx, call_ref, Origin::Park).await {
-            announce_reclaim(ctx, call);
+        match materialise(ctx, call_ref, Origin::Park).await {
+            Materialised::Parked(call) => _ = announce_reclaim(ctx, call),
+            Materialised::Resident(call) if ctx.state.is_parked(call_ref) => {
+                _ = announce_reclaim(ctx, call)
+            }
+            _ => {}
         }
     }
     release_if_left(ctx, call_ref).await;

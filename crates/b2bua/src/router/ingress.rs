@@ -17,8 +17,10 @@
 //! receipt its record states ([`SetupBudget`]).
 
 use std::net::SocketAddr;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
+use futures_util::FutureExt;
 use sip_message::{SipMessage, SipRequest};
 use tokio::time::Instant;
 
@@ -53,23 +55,46 @@ pub(super) fn queue_notice(ctx: &Arc<RouterCtx>, event: CallEvent) -> bool {
     matches!(ctx.dispatcher.offer(&call_ref, turn, class).outcome, Outcome::Queued)
 }
 
-/// Take `event` in, with what the transaction layer states of it, amid the
-/// parks a bulk reclaim deferred, `parks`: a copy of one of those calls'
-/// INVITE is that call's ([`DeferredParks`]). An event the router raises
-/// itself names its call and passes none. A request found by dialog
-/// identity, through the acting-backup backstop included, has its server
-/// transaction attributed to its call by [`attach_arrival`].
+/// Take in `event`, one the router raises itself for the call it names,
+/// behind a panic boundary of its own ([`super::intake`]).
 pub(super) async fn on_event(
     ctx: &Arc<RouterCtx>,
     event: CallEvent,
     arrival: Arrival,
     parks: Option<&DeferredParks>,
 ) {
+    let mut event = Some(event);
+    let taking = AssertUnwindSafe(judge(ctx, &mut event, arrival, parks)).catch_unwind().await;
+    super::intake::ended(ctx, taking, event, arrival, parks).await;
+}
+
+/// Whether `event` is an out-of-dialog OPTIONS, the front proxy's keepalive.
+pub(super) fn is_keepalive(event: &CallEvent) -> bool {
+    let CallEvent::Sip { message, .. } = event else { return false };
+    let SipMessage::Request(req) = message.as_ref() else { return false };
+    req.method() == "OPTIONS" && req.to().tag().is_none()
+}
+
+/// Take the event `held` in, with what the transaction layer states of it, amid the
+/// parks a bulk reclaim deferred, `parks`: a copy of one of those calls'
+/// INVITE is that call's ([`DeferredParks`]). An event the router raises
+/// itself names its call and passes none. A request found by dialog
+/// identity, through the acting-backup backstop included, has its server
+/// transaction attributed to its call by [`attach_arrival`]. The event leaves
+/// `held` with its turn alone, and is back there once its queue discarded that
+/// turn: a panic that unwinds from here leaves it to whoever settles it.
+pub(super) async fn judge(
+    ctx: &Arc<RouterCtx>,
+    held: &mut Option<CallEvent>,
+    arrival: Arrival,
+    parks: Option<&DeferredParks>,
+) {
+    let Some(event) = held.as_ref() else { return };
     let Arrival { matched_client_txn, opened_at } = arrival;
-    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Event(&event));
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Event(event));
     // Per-method / per-(method,code) data-path counters. Every inbound SIP
     // message lands here once, so this is the single chokepoint to meter them.
-    if let CallEvent::Sip { message, .. } = &event {
+    if let CallEvent::Sip { message, .. } = event {
         match message.as_ref() {
             SipMessage::Request(req) => ctx.metrics.record_request(req.method().as_str()),
             SipMessage::Response(resp) => {
@@ -85,7 +110,7 @@ pub(super) async fn on_event(
     // forwarded `timeout_kind`, and classify the peer internal/external against
     // the configured outbound proxy. `destination == None` (legacy txns) is
     // skipped rather than fabricated.
-    if let CallEvent::Timeout { destination: Some(dest), timeout_kind, .. } = &event {
+    if let CallEvent::Timeout { destination: Some(dest), timeout_kind, .. } = event {
         let kind = match timeout_kind {
             call::TxnTimeoutKind::Response => {
                 crate::peer_failures::PeerFailureKind::ResponseTimeout
@@ -103,7 +128,7 @@ pub(super) async fn on_event(
 
     // A self-release notice for a call this node holds no takeover copy of
     // has nothing to shed.
-    if let Some(call_ref) = super::quiesced::notice_of(&event) {
+    if let Some(call_ref) = super::quiesced::notice_of(event) {
         if !ctx.state.is_takeover(call_ref) {
             return;
         }
@@ -112,30 +137,30 @@ pub(super) async fn on_event(
     // Out-of-dialog OPTIONS keepalive: self-report readiness (ADR-0011 X6) on
     // its two axes (ADR-0050 §2), read by the front proxy's health probe, and
     // take the proxy's dead verdicts it carries (ADR-0050 §3).
-    if let CallEvent::Sip { message, src, home, .. } = &event {
+    if let CallEvent::Sip { message, src, home, .. } = event {
         if let SipMessage::Request(req) = message.as_ref() {
-            if req.method() == "OPTIONS" && req.to().tag().is_none() {
+            if is_keepalive(event) {
                 answer_keepalive(ctx, req, (*src, *home)).await;
                 return;
             }
         }
     }
 
-    let mut res = resolve(ctx, &event);
+    let mut res = resolve(ctx, event);
     let mut lookup = Lookup::Answered;
-    match initial_invite_copy(ctx, &event, &res, parks).await {
+    match initial_invite_copy(ctx, event, &res, parks).await {
         InitialInvite::Own => {}
         InitialInvite::CopyOf { hit, unanswered } => {
             if unanswered {
-                relinquish_arrival(ctx, &event).await;
+                relinquish_arrival(ctx, event).await;
             }
-            res.copy_of(hit, &event);
+            res.copy_of(hit, event);
         }
         InitialInvite::Unrestored => res.unrestored_copy = true,
         InitialInvite::Foreign { primary } => {
-            let reentered = || super::dead_verdict::reentered_receipt(ctx, &event);
+            let reentered = || super::dead_verdict::reentered_receipt(ctx, event);
             let received = opened_at.or_else(reentered).unwrap_or_else(Instant::now);
-            super::foreign_copy::take(ctx, &event, &primary, received).await;
+            super::foreign_copy::take(ctx, event, &primary, received).await;
             return;
         }
     }
@@ -150,8 +175,8 @@ pub(super) async fn on_event(
         // the replica store's SIP index (the puller imported it) before declaring
         // the event unroutable, so a failed-over in-dialog request is not silently
         // dropped and the dialog can still terminate on the backup.
-        match replica_takeover(ctx, &event).await {
-            Ok(Some(hit)) => res.found_by_index(hit, &event),
+        match replica_takeover(ctx, event).await {
+            Ok(Some(hit)) => res.found_by_index(hit, event),
             Ok(None) => {}
             Err(_) => lookup = Lookup::Failed,
         }
@@ -160,17 +185,17 @@ pub(super) async fn on_event(
         Some(r) => r,
         None => {
             let unrestored = lookup == Lookup::Answered
-                && super::unrestored::left_naming_no_call_ref(ctx, &event).await;
+                && super::unrestored::left_naming_no_call_ref(ctx, event).await;
             if !unrestored {
-                super::unroutable::on_unroutable(ctx, &event, lookup).await;
+                super::unroutable::on_unroutable(ctx, event, lookup).await;
             }
             return;
         }
     };
-    if super::wrong_home::refused(ctx, (&event, matched_client_txn), &res, &call_ref).await {
+    if super::wrong_home::refused(ctx, (event, matched_client_txn), &res, &call_ref).await {
         return;
     }
-    attach_arrival(ctx, &event, &call_ref).await;
+    attach_arrival(ctx, event, &call_ref).await;
 
     // ── Setup-CANCEL mark ──────────────────────────────────────────────
     // An out-of-dialog CANCEL means the txn layer just finalized the initial
@@ -190,14 +215,14 @@ pub(super) async fn on_event(
     // whose arming settles it — so the setup window always marks, while the CANCEL
     // of an INVITE refused or discarded, or one reaching a queue whose call
     // was released, marks nothing no release would clear.
-    if let CallEvent::Cancelled { in_dialog: false, invite_cseq: Some(cseq), .. } = &event {
+    if let CallEvent::Cancelled { in_dialog: false, invite_cseq: Some(cseq), .. } = event {
         let deferred = parks.is_some_and(|parks| parks.invite_here(&call_ref, *cseq));
         if deferred || admit::invite_here(ctx, &call_ref, *cseq) {
             ctx.state.mark_setup_cancelled(&call_ref, *cseq);
         }
     }
 
-    let Some(class) = DispatchClass::of(&event, matched_client_txn) else { return };
+    let Some(class) = DispatchClass::of(event, matched_client_txn) else { return };
     // A copy of a replicated call's INVITE opens no call: it queues as a
     // request of that call.
     let class = if class.is_new_call() && !res.initial_invite {
@@ -210,7 +235,7 @@ pub(super) async fn on_event(
     // run with no await between them.
     let mut unborn = None;
     if class.is_new_call() {
-        if let CallEvent::Sip { message, src, home, .. } = &event {
+        if let CallEvent::Sip { message, src, home, .. } = event {
             if let SipMessage::Request(req) = message.as_ref() {
                 let unjudged = res.unrestored_copy;
                 if !unjudged && admit::absorbs_retransmission(ctx, &call_ref, req).await {
@@ -230,11 +255,12 @@ pub(super) async fn on_event(
     let budget = if class.is_new_call() {
         SetupBudget::from_receipt(opened_at.unwrap_or_else(Instant::now), length)
             .with_start_bound(ctx.config.call_start_bound())
-    } else if let Some(budget) = super::undecided::reask_budget(ctx, &event) {
+    } else if let Some(budget) = super::undecided::reask_budget(ctx, event) {
         budget
     } else {
         SetupBudget::NONE
     };
+    let Some(event) = held.take() else { return };
     let turn = Turn { ctx: ctx.clone(), event, matched_client_txn, res, class, unborn, budget };
     let offer = ctx.dispatcher.offer(&call_ref, turn, class);
     if admitted && matches!(offer.outcome, Outcome::Queued) {
@@ -248,18 +274,19 @@ pub(super) async fn on_event(
     }
     if let Outcome::Discarded(discarded) = offer.outcome {
         let Discarded { item, why, owed } = discarded;
+        let admitted = item.unborn.is_some();
+        let event = held.insert(item.event);
         // A setup's CANCEL discarded behind its call's release reaches no
         // turn that would clear the mark it set above: it goes, unless an
         // INVITE still waits under it or the call is resident. One discarded
         // for want of room leaves it to the CANCEL queued before it.
         if matches!(why, Discard::Released(_))
-            && matches!(item.event, CallEvent::Cancelled { in_dialog: false, .. })
+            && matches!(event, CallEvent::Cancelled { in_dialog: false, .. })
             && !ctx.state.contains(&call_ref)
         {
             ctx.state.retain_setup_cancelled(&call_ref, |cseq| ctx.unborn.holds(&call_ref, cseq));
         }
-        let admitted = item.unborn.is_some();
-        OwedAnswer::on(ctx, &call_ref).render(&item.event, why, owed, admitted).await;
+        OwedAnswer::on(ctx, &call_ref).render(event, why, owed, admitted).await;
     }
 }
 

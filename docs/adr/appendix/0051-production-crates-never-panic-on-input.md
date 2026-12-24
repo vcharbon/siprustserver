@@ -88,6 +88,17 @@ of the lists keeps its attribute. No attribute states the loop and recursion sit
 A datagram is parsed once, by the parser only: a receive-path hook's parse travels with the
 queued packet and the loop takes it.
 
+What a panic outside a call's own task costs, each counted once:
+
+- an event's intake (`router/intake.rs`, `router/lost_event.rs`): a new initial INVITE is
+  answered the bare 503; any other request, a provisional and an INVITE's 2xx are datagrams
+  lost, sent again by their peer; an event nobody sends again ends its call through the
+  reaper. The 32nd panicked event in a row ends the loop, out-of-dialog OPTIONS aside;
+- the park or the arming of one call (`router/reclaim/panicked_restore.rs`): its own queue takes
+  the step again once, where a second panic is a turn's;
+- the reap of one expired replica (`router/reclaim/reap/panicked.rs`): what it owes is released
+  there, its CDR counted lost unless written.
+
 A runner's boot returns its refusal to the binary's root, which logs it once through the running
 log writer and exits with a failure code.
 

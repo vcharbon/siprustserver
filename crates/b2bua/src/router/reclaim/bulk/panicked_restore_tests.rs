@@ -60,7 +60,7 @@ impl TurnProbe for PanicsAt {
             SharedStep::Placed(r) => (Step::Placed, r),
             SharedStep::Arm(r) => (Step::Arm, r),
             SharedStep::Settle(r) => (Step::Settle, r),
-            SharedStep::Event(_) | SharedStep::Reap(_) => return,
+            _ => return,
         };
         let one_less = |left: usize| left.checked_sub(1);
         let picked = step == self.step
