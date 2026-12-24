@@ -13,7 +13,9 @@
 
 use std::sync::Arc;
 
-use call::helpers::{lifecycle_behind, sent_past, settled_in, with_own_running};
+use call::helpers::{
+    lifecycle_behind, sent_past, settled_in, with_later_answer_deadlines, with_own_running,
+};
 use call::{Call, CallModelState};
 
 use super::super::materialise::{answered_invite_seeds, dialled_invite_seeds, relayed_server_key};
@@ -204,7 +206,8 @@ fn keep(ctx: &Arc<RouterCtx>, live: &Enveloped, kept: Enveloped) {
 /// INVITE never replaces a live one (ADR-0052 §11): it is counted, and the
 /// live copy stands at its own vector — a vector is never taken without the
 /// body it counts — with the other's exempt fields. On an armed call the
-/// live timer service follows the ledger taken, and every INVITE it holds
+/// live timer service follows the ledger taken, with the live copy's later
+/// answer deadlines ([`with_later_answer_deadlines`]), and every INVITE it holds
 /// answered 2xx and awaiting its ACK is seeded in the layer, so a copy of
 /// that INVITE draws the 2xx (an identity already held takes it as its
 /// final), and every leg's dialling INVITE the other owner sent with no final
@@ -236,7 +239,8 @@ async fn take_whole(
         keep(ctx, live, kept);
         return;
     }
-    let Enveloped { call: mut taken, topology } = taken;
+    let Enveloped { call: taken, topology } = taken;
+    let mut taken = with_later_answer_deadlines(taken, &live.call);
     // A parked call arms nothing and seeds nothing: its arming restores the
     // ledger and seeds every transaction the record names (ADR-0055 §8).
     let parked = ctx.state.is_parked(call_ref);

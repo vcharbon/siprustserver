@@ -616,7 +616,15 @@ field fails safe:
 - the container's or the base copy's value stands: keepalive request records,
   keepalive and refresh ledger entries and the ladder rungs a quiet turn moves
   (none changes a dialog), the skew offsets of §9, trace fields, the leg-id
-  space a node mints from.
+  space a node mints from;
+- the later of the two stands where the primary takes its backup's copy, the
+  container's elsewhere: the answer deadline of a service's HTTP request, the
+  request itself compared. A returned primary
+  sends such a request again as it arms the call, while a write of a backup
+  still playing on can be on the link: the re-send is no change of state, and
+  the call goes on (`asked_again_behind_the_meeting.rs`). A REFER's
+  authorization, a consult and an admit sent again across such a write still
+  diverge: their record holds the instant or the change numbers of the sending.
 
 A node that meets the other copy's ending discharges it keeping every dialog
 either copy opened, at the higher of the two sequences. A dialog it holds

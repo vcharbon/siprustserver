@@ -4,7 +4,7 @@
 //! merges the exempt fields of the other into the container.
 
 use crate::common;
-use call::helpers::{merge_exempt, same_state};
+use call::helpers::{merge_exempt, same_state, with_later_answer_deadlines};
 use call::model::{
     Call, CdrEvent, CdrEventType, DialogState, DialogUsage, EarlierAck, EndingBy, HostPort,
     MessageDirection, MessageEntry, ReAckedCopy, Repeated, RequestRecord, RetainedEmission,
@@ -183,6 +183,44 @@ fn a_ladder_rung_is_exempt_and_its_emission_compared() {
     let d = acked.a_leg.dialogs.confirmed_mut().expect("the answered dialog");
     d.answered_invite = None;
     assert!(!same_state(&before, &acked), "the 2xx discharged");
+}
+
+/// The answer deadline at `fire_at` of the service HTTP request `id`.
+fn answer_deadline(id: &str, fire_at: i64) -> TimerEntry {
+    let answer = TimerType::ServiceHttpAnswer { correlation_id: id.into() };
+    TimerEntry { key: TimerKey::call(answer), generation: fire_at as u64, fire_at }
+}
+
+/// Sending a service's HTTP request again moves its answer deadline alone, in
+/// the ledger's order too, and leaves the state as it was; a deadline of the
+/// setup is compared.
+#[test]
+fn an_http_answer_deadline_is_exempt() {
+    let mut before = call();
+    let setup = TimerEntry {
+        key: TimerKey::call(TimerType::GlobalDuration),
+        generation: 1,
+        fire_at: 90_000,
+    };
+    before.timers = vec![answer_deadline("a", 4_000), setup.clone()];
+    let mut sent_again = before.clone();
+    sent_again.timers = vec![setup.clone(), answer_deadline("a", 9_000)];
+    assert!(same_state(&before, &sent_again));
+    sent_again.timers[0].fire_at += 1;
+    assert!(!same_state(&before, &sent_again));
+}
+
+/// A copy taken over the live one keeps the live copy's later deadline of a
+/// request both await; one the taken copy no longer awaits stays gone.
+#[test]
+fn a_taken_copy_keeps_the_later_answer_deadline() {
+    let mut taken = call();
+    taken.timers = vec![answer_deadline("a", 4_000), answer_deadline("b", 9_000)];
+    let mut live = call();
+    live.timers =
+        vec![answer_deadline("a", 9_000), answer_deadline("b", 4_000), answer_deadline("c", 9_000)];
+    let kept = with_later_answer_deadlines(taken, &live).timers;
+    assert_eq!(kept, [answer_deadline("a", 9_000), answer_deadline("b", 9_000)]);
 }
 
 /// The copies of a taken 2xx counted on the INVITE's record are exempt, and a

@@ -17,7 +17,11 @@
 //!   keepalive and limiter-refresh ledger entries, the ladder rungs a quiet
 //!   turn moves (none changes a dialog), the trace fields, the leg-id space
 //!   the node acting on the call mints from, the answered requests a copy of
-//!   one is recognised by, with their finals.
+//!   one is recognised by, with their finals;
+//! - the later of the two stands where the primary takes its backup's copy
+//!   ([`with_later_answer_deadlines`]), the container's elsewhere: the answer
+//!   deadline of a service's HTTP request, which sending that request again
+//!   moves. The request itself is compared.
 
 use std::collections::BTreeSet;
 
@@ -91,8 +95,8 @@ pub fn same_state(a: &Call, b: &Call) -> bool {
         && limiter.same_but_change(&b.limiter)
         && timers
             .iter()
-            .filter(|t| !exempt_timer(t))
-            .eq(b.timers.iter().filter(|t| !exempt_timer(t)))
+            .filter(|t| compared_timer(t))
+            .eq(b.timers.iter().filter(|t| compared_timer(t)))
         && *state == b.state
         && *created_at == b.created_at
         && *received_at == b.received_at
@@ -451,6 +455,19 @@ pub fn with_own_running(mut taken: Call, own: &Call) -> Call {
     taken
 }
 
+/// `taken`, the other copy's body that replaces the copy `live` here, with
+/// `live`'s answer deadline of each service HTTP request both hold where it is
+/// the later: `live` sent that request last.
+pub fn with_later_answer_deadlines(mut taken: Call, live: &Call) -> Call {
+    for entry in taken.timers.iter_mut().filter(|t| http_answer_deadline(t)) {
+        let later = |t: &&TimerEntry| t.key == entry.key && t.fire_at > entry.fire_at;
+        if let Some(own) = live.timers.iter().find(later) {
+            *entry = own.clone();
+        }
+    }
+    taken
+}
+
 /// The entries of `ours` and those of `theirs` it lacks ([`union_one_for_one`]),
 /// by the call-wide sequence; the higher eviction count.
 fn union_ring(ours: &MessageRing, theirs: Option<&MessageRing>) -> MessageRing {
@@ -535,4 +552,13 @@ fn same_entry(a: &MessageEntry, b: &MessageEntry) -> bool {
 /// refresh, a ladder rung.
 fn exempt_timer(timer: &TimerEntry) -> bool {
     matches!(timer.timer_type(), TimerType::Keepalive | TimerType::LimiterRefresh | TimerType::Rung)
+}
+
+/// Whether `timer` is the answer deadline of a service's HTTP request.
+fn http_answer_deadline(timer: &TimerEntry) -> bool {
+    matches!(timer.timer_type(), TimerType::ServiceHttpAnswer { .. })
+}
+
+fn compared_timer(timer: &TimerEntry) -> bool {
+    !exempt_timer(timer) && !http_answer_deadline(timer)
 }
