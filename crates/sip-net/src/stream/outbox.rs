@@ -44,6 +44,8 @@ pub(super) enum Refused {
     Full,
     /// The connection is ending.
     Ending,
+    /// No connection serves the address, and none may be opened there.
+    Unserved,
 }
 
 #[derive(Debug)]

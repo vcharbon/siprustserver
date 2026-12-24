@@ -169,6 +169,9 @@ impl UdpEndpoint for FloodedEndpoint {
         self.flood.shared.sent.lock().unwrap_or_else(PoisonError::into_inner).push(entry);
         self.inner.send_open(buf, peer).await
     }
+    fn transport(&self) -> sip_message::Transport {
+        self.inner.transport()
+    }
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()
     }

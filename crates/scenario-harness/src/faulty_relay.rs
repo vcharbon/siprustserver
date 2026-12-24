@@ -157,6 +157,9 @@ impl UdpEndpoint for FaultyEndpoint {
             None => Ok(()),
         }
     }
+    fn transport(&self) -> sip_message::Transport {
+        self.inner.transport()
+    }
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()
     }

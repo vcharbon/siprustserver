@@ -22,6 +22,8 @@ const LIMITS: StreamLimits = StreamLimits {
     max_unwritten: 131_072,
     write_within: Duration::from_secs(10),
     connect_within: Duration::from_millis(1_500),
+    secured_within: Duration::from_secs(5),
+    max_securing: 256,
 };
 const LISTENER: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 2)), 5060);

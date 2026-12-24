@@ -164,6 +164,9 @@ impl UdpEndpoint for CaptureEndpoint {
         self.record(self.inner.egress_local_addr(peer), peer, buf);
         self.inner.send_open(buf, peer).await
     }
+    fn transport(&self) -> sip_message::Transport {
+        self.inner.transport()
+    }
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()
     }

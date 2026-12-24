@@ -1,7 +1,11 @@
 //! What a stream listener accepts from a connection.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::runtime::Handle;
+
+use super::secure::Securing;
 use crate::types::BindUdpOpts;
 
 /// The bounds of each connection of one listener. A connection past one is
@@ -28,6 +32,11 @@ pub struct StreamLimits {
     /// The longest time to open a connection. What waits for it is lost past
     /// it.
     pub connect_within: Duration,
+    /// The longest time a secured listener takes to know a peer, from the accept
+    /// of its connection, or from the start of the dial.
+    pub secured_within: Duration,
+    /// The most accepted connections being secured. The next is closed unread.
+    pub max_securing: usize,
 }
 
 impl Default for StreamLimits {
@@ -41,6 +50,8 @@ impl Default for StreamLimits {
             max_unwritten: 262_144,
             write_within: Duration::from_secs(10),
             connect_within: Duration::from_millis(1_500),
+            secured_within: Duration::from_secs(5),
+            max_securing: 256,
         }
     }
 }
@@ -55,12 +66,23 @@ pub struct BindStreamOpts {
     /// names; `AcceptAhead` is `Accept`.
     pub bind: BindUdpOpts,
     pub limits: StreamLimits,
+    /// How its connections are secured; `None` serves plain TCP.
+    pub securing: Option<Arc<dyn Securing>>,
+    /// The runtime connections are secured on, with its timers on, so that a
+    /// flood of them leaves the listener's own its time. `None`: the listener's.
+    pub securing_on: Option<Handle>,
 }
 
 impl BindStreamOpts {
-    /// `bind` under the default limits.
+    /// `bind` under the default limits, its connections plain.
     pub fn new(bind: BindUdpOpts) -> Self {
-        Self { bind, limits: StreamLimits::default() }
+        Self { bind, limits: StreamLimits::default(), securing: None, securing_on: None }
+    }
+
+    /// Every connection secured by `securing`.
+    pub fn secured_by(mut self, securing: Arc<dyn Securing>) -> Self {
+        self.securing = Some(securing);
+        self
     }
 
     pub fn with_limits(mut self, limits: StreamLimits) -> Self {

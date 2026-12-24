@@ -174,6 +174,9 @@ impl UdpEndpoint for EchoEndpoint {
         self.echoes.lock().expect("echoes").on_outbound(buf, peer);
         self.inner.send_open(buf, peer).await
     }
+    fn transport(&self) -> sip_message::Transport {
+        self.inner.transport()
+    }
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()
     }

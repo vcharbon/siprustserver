@@ -25,6 +25,8 @@ const LIMITS: StreamLimits = StreamLimits {
     max_unwritten: 131_072,
     write_within: Duration::from_secs(10),
     connect_within: Duration::from_millis(1_500),
+    secured_within: Duration::from_secs(5),
+    max_securing: 256,
 };
 
 fn at(last: u8) -> SocketAddr {

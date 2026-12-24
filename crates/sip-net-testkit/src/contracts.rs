@@ -435,7 +435,10 @@ impl RecordingSignalingNetwork {
         let bind = opts.clone();
         let streams = self.0.sip_over_streams.as_ref().filter(|_| plane == BindPlane::Sip);
         let endpoint = match streams.and_then(|streams| streams.limits_at(opts.addr)) {
-            Some(limits) => self.0.inner.bind_stream(BindStreamOpts { bind: opts, limits }).await?,
+            Some(limits) => {
+                let opts = BindStreamOpts::new(opts).with_limits(limits);
+                self.0.inner.bind_stream(opts).await?
+            }
             None => self.0.inner.bind_udp(opts).await?,
         };
         Ok(self.recorded(endpoint, &bind, plane))
@@ -702,6 +705,9 @@ impl UdpEndpoint for RecordedEndpoint {
     }
     fn counters(&self) -> UdpEndpointCounters {
         self.inner.counters()
+    }
+    fn transport(&self) -> sip_message::Transport {
+        self.inner.transport()
     }
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()

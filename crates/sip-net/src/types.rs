@@ -16,20 +16,33 @@ use sip_message::Bytes;
 use crate::arrival::Arrival;
 use crate::parse_guard::ParseOutcome;
 pub use crate::queue::QueueLoad;
-use crate::stream::QueuePlace;
+use crate::stream::{PeerIdentity, PeerKey, QueuePlace};
 
 /// One connection of a stream endpoint, by a number no other connection of that
 /// endpoint ever has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ConnectionId(u64);
+pub struct ConnectionId {
+    number: u64,
+    /// Its authenticated peer: once the connection is gone, what was for it goes
+    /// to that peer or to nobody.
+    peer: Option<PeerKey>,
+}
 
 impl ConnectionId {
     pub const fn new(number: u64) -> Self {
-        Self(number)
+        Self { number, peer: None }
+    }
+
+    pub(crate) const fn of_peer(number: u64, peer: Option<PeerKey>) -> Self {
+        Self { number, peer }
     }
 
     pub const fn number(self) -> u64 {
-        self.0
+        self.number
+    }
+
+    pub(crate) const fn peer(self) -> Option<PeerKey> {
+        self.peer
     }
 }
 
@@ -58,6 +71,9 @@ pub struct UdpPacket {
     pub place: Option<u64>,
     /// The connection a stream endpoint received it on; `None` over UDP.
     pub connection: Option<ConnectionId>,
+    /// The authenticated peer that sent it; `None` where the endpoint
+    /// authenticates nobody.
+    pub peer: Option<Arc<PeerIdentity>>,
     /// How long before this message was taken its connection fell behind: the
     /// message waited that long at most, unread and then queued. Zero over UDP
     /// and for one that entered the queue while its connection was not behind.
@@ -78,6 +94,7 @@ impl UdpPacket {
             parsed: None,
             place: None,
             connection: None,
+            peer: None,
             behind: Duration::ZERO,
             queued: QueuePlace::default(),
         }

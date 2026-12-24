@@ -1,11 +1,14 @@
-//! The connections of one endpoint, by their number and by their peer.
+//! The connections of one endpoint, by their number, by their address and by
+//! their authenticated peer.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::outbox::Outbox;
+use super::secure::PeerKey;
 use crate::poison;
 use crate::types::ConnectionId;
 
@@ -17,18 +20,37 @@ pub(super) struct Connection {
     pub outbox: Outbox,
 }
 
+impl Connection {
+    /// Whether it takes messages for `who`: for anyone where `None`.
+    fn serves(&self, who: Option<PeerKey>) -> bool {
+        !self.outbox.is_ending() && (who.is_none() || self.id.peer() == who)
+    }
+}
+
+/// Connections under what they are sought by, the most recent last. What has
+/// none has no entry.
+type Listed<K> = HashMap<K, Vec<Arc<Connection>>>;
+
+fn unlist<K: Hash + Eq>(listed: &mut Listed<K>, under: &K, id: ConnectionId) {
+    if let Some(connections) = listed.get_mut(under) {
+        connections.retain(|c| c.id != id);
+        if connections.is_empty() {
+            listed.remove(under);
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Held {
     by_id: HashMap<ConnectionId, Arc<Connection>>,
-    /// Each peer's connections, the most recent last. A peer with none has no
-    /// entry.
-    by_peer: HashMap<SocketAddr, Vec<Arc<Connection>>>,
+    by_address: Listed<SocketAddr>,
+    by_peer: Listed<PeerKey>,
     released: bool,
 }
 
 impl Held {
-    fn newest(&self, peer: SocketAddr) -> Option<&Arc<Connection>> {
-        self.by_peer.get(&peer)?.iter().rev().find(|c| !c.outbox.is_ending())
+    fn newest(&self, at: SocketAddr, who: Option<PeerKey>) -> Option<&Arc<Connection>> {
+        self.by_address.get(&at)?.iter().rev().find(|c| c.serves(who))
     }
 }
 
@@ -45,50 +67,60 @@ impl Table {
         Self { held: Mutex::default(), next_id: AtomicU64::new(1), max_unwritten }
     }
 
-    fn open(&self, held: &mut Held, peer: SocketAddr) -> Arc<Connection> {
-        let id = ConnectionId::new(self.next_id.fetch_add(1, Ordering::Relaxed));
+    fn open(&self, held: &mut Held, peer: SocketAddr, who: Option<PeerKey>) -> Arc<Connection> {
+        let id = ConnectionId::of_peer(self.next_id.fetch_add(1, Ordering::Relaxed), who);
         let connection = Arc::new(Connection { id, peer, outbox: Outbox::new(self.max_unwritten) });
         held.by_id.insert(id, connection.clone());
-        held.by_peer.entry(peer).or_default().push(connection.clone());
+        held.by_address.entry(peer).or_default().push(connection.clone());
+        if let Some(who) = who {
+            held.by_peer.entry(who).or_default().push(connection.clone());
+        }
         connection
     }
 
-    /// A new connection of `peer`; `None` once the endpoint is released.
-    pub fn add(&self, peer: SocketAddr) -> Option<Arc<Connection>> {
+    /// A new connection from the address `peer`, of `who` where its peer is
+    /// authenticated; `None` once the endpoint is released.
+    pub fn add(&self, peer: SocketAddr, who: Option<PeerKey>) -> Option<Arc<Connection>> {
         let mut held = poison::table(&self.held);
-        (!held.released).then(|| self.open(&mut held, peer))
+        (!held.released).then(|| self.open(&mut held, peer, who))
     }
 
-    /// The most recent connection of `peer` that still takes messages, or a new
-    /// one its caller opens (`true`). One lock spans both, so two sends never
-    /// open two.
-    pub fn newest_or_new(&self, peer: SocketAddr) -> (Arc<Connection>, bool) {
+    /// The most recent connection with the address `peer`, of `who` where one
+    /// is stated, that still takes messages, or a new one its caller opens
+    /// (`true`). One lock spans both, so two sends never open two.
+    pub fn newest_or_new(&self, peer: SocketAddr, who: Option<PeerKey>) -> (Arc<Connection>, bool) {
         let mut held = poison::table(&self.held);
-        match held.newest(peer) {
+        match held.newest(peer, who) {
             Some(connection) => (connection.clone(), false),
-            None => (self.open(&mut held, peer), true),
+            None => (self.open(&mut held, peer, who), true),
         }
     }
 
-    /// The most recent connection of `peer` that still takes messages.
+    /// The most recent connection with the address `peer` that still takes
+    /// messages.
     pub fn newest(&self, peer: SocketAddr) -> Option<Arc<Connection>> {
-        poison::table(&self.held).newest(peer).cloned()
+        poison::table(&self.held).newest(peer, None).cloned()
+    }
+
+    /// The most recent connection of `who`, from any address, that still takes
+    /// messages.
+    pub fn newest_of(&self, who: PeerKey) -> Option<Arc<Connection>> {
+        let held = poison::table(&self.held);
+        held.by_peer.get(&who)?.iter().rev().find(|c| c.serves(None)).cloned()
     }
 
     /// The connection `id`, while it takes messages.
     pub fn get(&self, id: ConnectionId) -> Option<Arc<Connection>> {
         let held = poison::table(&self.held);
-        held.by_id.get(&id).filter(|c| !c.outbox.is_ending()).cloned()
+        held.by_id.get(&id).filter(|c| c.serves(None)).cloned()
     }
 
     pub fn remove(&self, connection: &Connection) {
         let mut held = poison::table(&self.held);
         held.by_id.remove(&connection.id);
-        if let Some(of_peer) = held.by_peer.get_mut(&connection.peer) {
-            of_peer.retain(|c| c.id != connection.id);
-            if of_peer.is_empty() {
-                held.by_peer.remove(&connection.peer);
-            }
+        unlist(&mut held.by_address, &connection.peer, connection.id);
+        if let Some(who) = connection.id.peer() {
+            unlist(&mut held.by_peer, &who, connection.id);
         }
     }
 

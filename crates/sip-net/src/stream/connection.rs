@@ -1,6 +1,7 @@
 //! One connection's life: what arrives is split and queued, what waits is
 //! written, until either side ends it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use sip_message::stream::{StreamItem, StreamSplitter};
@@ -12,6 +13,7 @@ use super::bytes::ByteStream;
 use super::counters::{bump, CloseReason};
 use super::endpoint::Shared;
 use super::inbound::{Behind, Lane, Place};
+use super::secure::{PeerIdentity, Secured, Unfit};
 use super::table::Connection;
 use crate::arrival::Arrival;
 use crate::pre_ingress;
@@ -24,23 +26,40 @@ const READ_BYTES: usize = 8_192;
 /// their turn.
 const ITEMS_PER_TURN: usize = 32;
 
-/// Serves `connection` over `stream` until it ends, and says why. Asked to end,
+/// The bytes of a connection served, and whose they are.
+pub(super) struct Held {
+    stream: ByteStream,
+    /// `None` where the listener authenticates nobody.
+    pub peer: Option<Arc<PeerIdentity>>,
+    unfit: Unfit,
+}
+
+impl Held {
+    pub fn plain(stream: ByteStream) -> Self {
+        Self { stream, peer: None, unfit: Box::pin(std::future::pending()) }
+    }
+
+    pub fn secured(secured: Secured) -> Self {
+        let Secured { stream, peer, unfit } = secured;
+        Self { stream, peer: Some(Arc::new(peer)), unfit }
+    }
+}
+
+/// Serves `connection` over `held` until it ends, and says why. Asked to end,
 /// it has [`write_within`](super::StreamLimits::write_within) for all that
 /// waits, and as long again for its peer to close.
-pub(super) async fn serve(
-    shared: &Shared,
-    connection: &Connection,
-    stream: ByteStream,
-) -> CloseReason {
+pub(super) async fn serve(shared: &Shared, connection: &Connection, held: Held) -> CloseReason {
+    let Held { stream, peer, unfit } = held;
     let within = shared.limits.write_within;
     let (mut reader, writer) = tokio::io::split(stream);
     connection.outbox.open();
     let reason = tokio::select! {
         biased;
+        () = unfit => CloseReason::PeerUnfit,
         reason = connection.outbox.until_cut() => reason,
         reason = write(connection, within, writer) => reason,
         () = overdue(connection, within) => CloseReason::NotReading,
-        reason = read(shared, connection, &mut reader) => reason,
+        reason = read(shared, connection, peer, &mut reader) => reason,
     };
     if reason == CloseReason::Released {
         let _ = timeout(within, discard(&mut reader)).await;
@@ -61,13 +80,20 @@ async fn discard(reader: &mut (impl AsyncRead + Unpin)) {
     while reader.read(&mut buf).await.is_ok_and(|n| n > 0) {}
 }
 
+/// Writes `message` to its last byte: a secured stream keeps some until it is
+/// flushed.
+async fn write_out(writer: &mut (impl AsyncWrite + Unpin), message: &[u8]) -> std::io::Result<()> {
+    writer.write_all(message).await?;
+    writer.flush().await
+}
+
 async fn write(
     connection: &Connection,
     within: Duration,
     mut writer: impl AsyncWrite + Unpin,
 ) -> CloseReason {
     while let Some(message) = connection.outbox.next().await {
-        match timeout(within, writer.write_all(&message)).await {
+        match timeout(within, write_out(&mut writer, &message)).await {
             Ok(Ok(())) => connection.outbox.written(message.len()),
             Ok(Err(_)) => return CloseReason::Broken,
             Err(_) => return CloseReason::NotReading,
@@ -84,6 +110,7 @@ struct Reading<'a> {
     /// Items handed up since the last yield, whatever number of reads they took.
     turn: usize,
     behind: Option<Behind<'a>>,
+    peer: Option<Arc<PeerIdentity>>,
 }
 
 impl Reading<'_> {
@@ -108,6 +135,7 @@ impl Reading<'_> {
 async fn read(
     shared: &Shared,
     connection: &Connection,
+    peer: Option<Arc<PeerIdentity>>,
     reader: &mut (impl AsyncRead + Unpin),
 ) -> CloseReason {
     let mut reading = Reading {
@@ -115,6 +143,7 @@ async fn read(
         lane: Lane::new(&shared.limits),
         turn: 0,
         behind: None,
+        peer,
     };
     let mut buf = vec![0_u8; READ_BYTES];
     let mut started: Option<Instant> = None;
@@ -219,6 +248,7 @@ async fn deliver<'a>(
             let arrival_ms = u64::try_from(shared.clock.now_ms()).unwrap_or(0);
             let mut packet = arrival.into_packet(connection.peer, arrival_ms);
             packet.connection = Some(connection.id);
+            packet.peer = reading.peer.clone();
             let Some(place) = place(shared, connection, reading, packet.raw.len()).await else {
                 shared.inbound.refused(&packet);
                 bump(&counters.tail_dropped);

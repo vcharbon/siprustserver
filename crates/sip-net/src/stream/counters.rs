@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::time::Instant;
 
+use super::secure::Insecure;
+
 /// Why a connection ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CloseReason {
@@ -26,11 +28,14 @@ pub enum CloseReason {
     NotReading,
     /// The endpoint was dropped.
     Released,
+    /// Its peer is accepted no more: its certificate ended or was revoked, or
+    /// the listener's settings changed.
+    PeerUnfit,
 }
 
 impl CloseReason {
     /// Every reason, in counter order.
-    pub const ALL: [CloseReason; 7] = [
+    pub const ALL: [CloseReason; 8] = [
         CloseReason::PeerClosed,
         CloseReason::Broken,
         CloseReason::Framing,
@@ -38,6 +43,7 @@ impl CloseReason {
         CloseReason::InboundFull,
         CloseReason::NotReading,
         CloseReason::Released,
+        CloseReason::PeerUnfit,
     ];
 
     /// The metric-label spelling.
@@ -50,6 +56,7 @@ impl CloseReason {
             CloseReason::InboundFull => "inbound_full",
             CloseReason::NotReading => "not_reading",
             CloseReason::Released => "released",
+            CloseReason::PeerUnfit => "peer_unfit",
         }
     }
 }
@@ -59,6 +66,7 @@ impl CloseReason {
 pub struct StreamCounters {
     /// Connections open now.
     pub open: u64,
+    /// Connections peers opened, once secured where the listener secures them.
     pub accepted: u64,
     pub dialled: u64,
     /// Connections that could not be opened.
@@ -77,12 +85,19 @@ pub struct StreamCounters {
     /// The time connections went unread, in milliseconds, all added.
     pub unread_ms: u64,
     closed: [u64; CloseReason::ALL.len()],
+    insecure: [u64; Insecure::ALL.len()],
 }
 
 impl StreamCounters {
     /// How many connections ended for `reason`.
     pub fn closed(&self, reason: CloseReason) -> u64 {
         self.closed.get(reason as usize).copied().unwrap_or_default()
+    }
+
+    /// How many connections were not secured for `reason`, those a peer opened
+    /// and those opened to one.
+    pub fn insecure(&self, reason: Insecure) -> u64 {
+        self.insecure.get(reason as usize).copied().unwrap_or_default()
     }
 }
 
@@ -99,11 +114,18 @@ pub(super) struct Tally {
     unread: AtomicU64,
     unread_ms: AtomicU64,
     closed: [AtomicU64; CloseReason::ALL.len()],
+    insecure: [AtomicU64; Insecure::ALL.len()],
 }
 
 impl Tally {
     pub fn closed(&self, reason: CloseReason) {
         if let Some(count) = self.closed.get(reason as usize) {
+            bump(count);
+        }
+    }
+
+    pub fn insecure(&self, reason: Insecure) {
+        if let Some(count) = self.insecure.get(reason as usize) {
             bump(count);
         }
     }
@@ -130,6 +152,7 @@ impl Tally {
             unread: at(&self.unread),
             unread_ms: at(&self.unread_ms),
             closed,
+            insecure: self.insecure.each_ref().map(at),
         }
     }
 }

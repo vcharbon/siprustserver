@@ -7,15 +7,19 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_clock::Clock;
-use sip_message::Bytes;
+use sip_message::{Bytes, Transport};
+use tokio::runtime::Handle;
+use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use super::bytes::{ByteListener, ByteStream, ByteStreams};
-use super::connection::serve;
+use super::connection::{serve, Held};
 use super::counters::{bump, StreamCounters, Tally};
 use super::inbound::Inbound;
 use super::limits::{BindStreamOpts, StreamLimits};
 use super::outbox::Refused;
+use super::secure::{Ends, Insecure, PeerKeys, Secured, Securing};
 use super::table::{Connection, Table};
 use crate::net::{Counters, UdpEndpoint};
 use crate::types::{
@@ -39,11 +43,16 @@ pub(super) struct Shared {
     pub pre_ingress: Option<PreIngressHook>,
     unreached: OnceLock<UnreachedTap>,
     pub clock: Clock,
+    securing: Option<Arc<dyn Securing>>,
+    securing_on: Handle,
+    /// The accepted connections that may be secured at once.
+    securings: Arc<Semaphore>,
+    peers: PeerKeys,
 }
 
 impl Shared {
-    async fn run(&self, connection: &Connection, stream: ByteStream) {
-        let reason = serve(self, connection, stream).await;
+    async fn run(&self, connection: &Connection, held: Held) {
+        let reason = serve(self, connection, held).await;
         self.tally.closed(reason);
         self.forget(connection);
     }
@@ -77,15 +86,113 @@ impl Shared {
     }
 
     async fn dial(&self, connection: &Connection) {
-        let opening = self.streams.connect(self.local, connection.peer);
-        match tokio::time::timeout(self.limits.connect_within, opening).await {
-            Ok(Ok(stream)) => {
+        match self.opened(connection).await {
+            Some(held) => {
                 bump(&self.tally.dialled);
-                self.run(connection, stream).await;
+                self.run(connection, held).await;
             }
-            Ok(Err(_)) | Err(_) => self.give_up(connection),
+            None => self.give_up(connection),
         }
     }
+
+    /// The bytes of `connection`, opened to its peer and secured as that peer's
+    /// where the listener secures connections.
+    async fn opened(&self, connection: &Connection) -> Option<Held> {
+        let deadline = Instant::now() + self.limits.secured_within;
+        let opening = self.streams.connect(self.local, connection.peer);
+        let opened = tokio::time::timeout(self.limits.connect_within, opening).await;
+        let stream = opened.ok()?.ok()?;
+        let Some(securing) = self.securing.clone() else { return Some(Held::plain(stream)) };
+        let ends = Ends { local: self.local, peer: connection.peer };
+        let secured = self.secured(deadline, async move { securing.connect(stream, ends).await });
+        match secured.await {
+            Ok(secured) if Some(self.peers.of(&secured.peer.name)) == connection.id.peer() => {
+                Some(Held::secured(secured))
+            }
+            Ok(_) => {
+                self.tally.insecure(Insecure::Unnamed);
+                None
+            }
+            Err(reason) => {
+                self.tally.insecure(reason);
+                None
+            }
+        }
+    }
+
+    /// What `securing` makes of a connection by `deadline`, on the runtime for
+    /// it. A panic there refuses the connection.
+    async fn secured(
+        &self,
+        deadline: Instant,
+        securing: impl std::future::Future<Output = Result<Secured, Insecure>> + Send + 'static,
+    ) -> Result<Secured, Insecure> {
+        let bounded = async move {
+            tokio::time::timeout_at(deadline, securing).await.unwrap_or(Err(Insecure::Slow))
+        };
+        self.securing_on.spawn(bounded).await.unwrap_or(Err(Insecure::Fault))
+    }
+
+    /// Serves `stream`, which `peer` opened, once its peer is known where the
+    /// listener secures connections.
+    async fn admit(&self, stream: ByteStream, peer: SocketAddr) {
+        let Some(securing) = self.securing.clone() else {
+            return self.serve_accepted(Held::plain(stream), peer).await;
+        };
+        let Ok(place) = self.securings.clone().try_acquire_owned() else {
+            return self.tally.insecure(Insecure::Crowded);
+        };
+        let deadline = Instant::now() + self.limits.secured_within;
+        let ends = Ends { local: self.local, peer };
+        let secured = self.secured(deadline, async move { securing.accept(stream, ends).await });
+        let secured = secured.await;
+        drop(place);
+        match secured {
+            Ok(secured) => self.serve_accepted(Held::secured(secured), peer).await,
+            Err(reason) => self.tally.insecure(reason),
+        }
+    }
+
+    async fn serve_accepted(&self, held: Held, peer: SocketAddr) {
+        let who = held.peer.as_ref().map(|identity| self.peers.of(&identity.name));
+        let Some(connection) = self.table.add(peer, who) else { return };
+        bump(&self.tally.accepted);
+        self.run(&connection, held).await;
+    }
+
+    /// The most recent connection a message to `dst` goes on, or a new one its
+    /// caller opens (`true`). One that is secured is that of the peer expected
+    /// at `dst`; where none is, it was opened from there, and none is opened.
+    fn way_to(&self, dst: SocketAddr) -> Result<(Arc<Connection>, bool), Refused> {
+        let Some(securing) = &self.securing else {
+            return Ok(self.table.newest_or_new(dst, None));
+        };
+        match securing.expected(dst) {
+            Some(name) => Ok(self.table.newest_or_new(dst, Some(self.peers.of(&name)))),
+            None => self.table.newest(dst).map(|c| (c, false)).ok_or(Refused::Unserved),
+        }
+    }
+
+    /// The most recent connection a message for the peer of `gone` goes on, now
+    /// that `gone` is closed: that peer's, wherever it is opened from.
+    fn way_back(&self, gone: ConnectionId, dst: SocketAddr) -> Way {
+        let Some(who) = gone.peer() else { return Way::To(dst) };
+        if let Some(connection) = self.table.newest_of(who) {
+            return Way::On(connection);
+        }
+        let expected = self.securing.as_ref().and_then(|securing| securing.expected(dst));
+        match expected {
+            Some(name) if self.peers.of(&name) == who => Way::To(dst),
+            _ => Way::None,
+        }
+    }
+}
+
+/// Where a message goes whose connection is closed.
+enum Way {
+    On(Arc<Connection>),
+    To(SocketAddr),
+    None,
 }
 
 async fn accept(shared: Arc<Shared>, listener: Box<dyn ByteListener>) {
@@ -95,16 +202,19 @@ async fn accept(shared: Arc<Shared>, listener: Box<dyn ByteListener>) {
             tokio::time::sleep(ACCEPT_PAUSE).await;
             continue;
         };
-        let Some(connection) = shared.table.add(peer) else { return };
-        bump(&shared.tally.accepted);
         let shared = shared.clone();
-        tokio::spawn(async move { shared.run(&connection, stream).await });
+        tokio::spawn(async move { shared.admit(stream, peer).await });
     }
 }
 
 /// A bound stream listener. A message to an address goes on the most recent
 /// connection to it, else on a new one opened there; a message received states
 /// the connection it came in on ([`UdpPacket::connection`]).
+///
+/// Where the listener secures its connections, one is found and read once its
+/// peer is known, a message states that peer ([`UdpPacket::peer`]), and an
+/// address is dialled only if a peer is expected there: what goes to it goes to
+/// that peer or to nobody.
 ///
 /// Dropped, it accepts nothing more, and each connection ends once what waited
 /// on it is written.
@@ -119,7 +229,7 @@ impl StreamEndpoint {
         streams: Arc<dyn ByteStreams>,
         opts: BindStreamOpts,
     ) -> Result<Self, BindError> {
-        let BindStreamOpts { bind, limits } = opts;
+        let BindStreamOpts { bind, limits, securing, securing_on } = opts;
         let listener = streams.listen(bind.addr).await.map_err(|e| BindError {
             reason: match e.kind() {
                 std::io::ErrorKind::AddrInUse => BindErrorReason::AddrInUse,
@@ -139,6 +249,10 @@ impl StreamEndpoint {
             pre_ingress: bind.pre_ingress,
             unreached: OnceLock::new(),
             clock: bind.clock,
+            securing,
+            securing_on: securing_on.unwrap_or_else(Handle::current),
+            securings: Arc::new(places(limits.max_securing)),
+            peers: PeerKeys::default(),
         });
         let accepting = tokio::spawn(accept(shared.clone(), listener));
         Ok(Self { shared, accepting })
@@ -146,7 +260,7 @@ impl StreamEndpoint {
 
     /// Puts `message` on the most recent connection to `dst`, or on a new one.
     fn put(&self, message: &Bytes, dst: SocketAddr) -> Result<(), Refused> {
-        let (connection, new) = self.shared.table.newest_or_new(dst);
+        let (connection, new) = self.shared.way_to(dst)?;
         let put = connection.outbox.push(message.clone());
         if new {
             let shared = self.shared.clone();
@@ -161,14 +275,22 @@ impl StreamEndpoint {
     }
 }
 
+/// `max` places, as many as a semaphore holds at most.
+fn places(max: usize) -> Semaphore {
+    #[expect(clippy::disallowed_methods, reason = "clamped to MAX_PERMITS")]
+    Semaphore::new(max.min(Semaphore::MAX_PERMITS))
+}
+
 fn refusal(refused: Refused) -> SendError {
-    SendError {
-        message: match refused {
-            Refused::Full => "the peer does not read".to_string(),
-            Refused::Ending => "the connection is ending".to_string(),
-        },
-        kind: SendErrorKind::WouldBlock,
-    }
+    let (message, kind) = match refused {
+        Refused::Full => ("the peer does not read", SendErrorKind::WouldBlock),
+        Refused::Ending => ("the connection is ending", SendErrorKind::WouldBlock),
+        Refused::Unserved => (
+            "no connection is open with the peer, and none is opened there",
+            SendErrorKind::NotConnected,
+        ),
+    };
+    SendError { message: message.to_string(), kind }
 }
 
 /// A stream endpoint seen from outside, dropped or not.
@@ -200,7 +322,7 @@ impl UdpEndpoint for StreamEndpoint {
             Err(Refused::Ending) => self.put(&message, dst),
             put => put,
         };
-        if put == Err(Refused::Full) {
+        if matches!(put, Err(Refused::Full | Refused::Unserved)) {
             self.shared.tell_unreached(message, dst);
         }
         put.map_err(refusal)
@@ -212,22 +334,23 @@ impl UdpEndpoint for StreamEndpoint {
         dst: SocketAddr,
         connection: ConnectionId,
     ) -> Result<(), SendError> {
-        let Some(connection) = self.shared.table.get(connection) else {
-            return self.send_to(buf, dst).await;
-        };
-        match connection.outbox.push(Bytes::copy_from_slice(buf)) {
-            Err(Refused::Ending) => self.send_to(buf, dst).await,
-            put => put.map_err(refusal),
+        let put = |c: Arc<Connection>| c.outbox.push(Bytes::copy_from_slice(buf));
+        let open = self.shared.table.get(connection);
+        match open.map_or(Err(Refused::Ending), put) {
+            Err(Refused::Ending) => {}
+            put => return put.map_err(refusal),
+        }
+        match self.shared.way_back(connection, dst) {
+            Way::On(connection) => put(connection).map_err(refusal),
+            Way::To(dst) => self.send_to(buf, dst).await,
+            Way::None => Err(refusal(Refused::Unserved)),
         }
     }
 
     async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
         let put = |c: Arc<Connection>| c.outbox.push(Bytes::copy_from_slice(buf));
         match self.shared.table.newest(peer).map_or(Err(Refused::Ending), put) {
-            Err(Refused::Ending) => Err(SendError {
-                message: "no connection is open with the peer".to_string(),
-                kind: SendErrorKind::NotConnected,
-            }),
+            Err(Refused::Ending) => Err(refusal(Refused::Unserved)),
             put => put.map_err(refusal),
         }
     }
@@ -266,6 +389,13 @@ impl UdpEndpoint for StreamEndpoint {
 
     fn counters(&self) -> UdpEndpointCounters {
         self.shared.counters.snapshot()
+    }
+
+    fn transport(&self) -> Transport {
+        match self.shared.securing {
+            Some(_) => Transport::Tls,
+            None => Transport::Tcp,
+        }
     }
 
     fn stream_counters(&self) -> Option<StreamCounters> {

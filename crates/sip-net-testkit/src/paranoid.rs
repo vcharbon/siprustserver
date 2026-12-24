@@ -177,6 +177,9 @@ impl UdpEndpoint for ParanoidEndpoint {
     fn counters(&self) -> UdpEndpointCounters {
         self.inner.counters()
     }
+    fn transport(&self) -> sip_message::Transport {
+        self.inner.transport()
+    }
     fn stream_counters(&self) -> Option<StreamCounters> {
         self.inner.stream_counters()
     }

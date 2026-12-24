@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use sip_message::Transport;
 
 use crate::stream::{BindStreamOpts, StreamCounters};
 use crate::types::{
@@ -101,6 +102,11 @@ pub trait UdpEndpoint: Send + Sync {
 
     /// Snapshot of the live per-endpoint counters.
     fn counters(&self) -> UdpEndpointCounters;
+
+    /// What carries its messages. An endpoint that wraps another forwards it.
+    fn transport(&self) -> Transport {
+        Transport::Udp
+    }
 
     /// What a stream endpoint counts of its connections; `None` over UDP.
     fn stream_counters(&self) -> Option<StreamCounters> {
@@ -206,6 +212,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn counters(&self) -> UdpEndpointCounters {
         (**self).counters()
+    }
+    fn transport(&self) -> Transport {
+        (**self).transport()
     }
     fn stream_counters(&self) -> Option<StreamCounters> {
         (**self).stream_counters()

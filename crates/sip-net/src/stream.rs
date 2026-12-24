@@ -4,7 +4,8 @@
 //!
 //! The endpoint ([`StreamEndpoint`]) splits, bounds, queues and names the
 //! connections; the bytes come from a [`ByteStreams`]: TCP sockets
-//! ([`TcpStreams`]) or a test's network.
+//! ([`TcpStreams`]) or a test's network, and where the listener states a
+//! [`Securing`], through it.
 //!
 //! The end of a connection is counted and told to nobody: what was lost with
 //! it is caught by the timers of whoever waits for an answer.
@@ -19,6 +20,7 @@ mod endpoint;
 mod inbound;
 mod limits;
 mod outbox;
+mod secure;
 mod table;
 mod tcp;
 
@@ -27,4 +29,9 @@ pub use counters::{CloseReason, StreamCounters};
 pub use endpoint::{StreamEndpoint, StreamWatch};
 pub use inbound::QueuePlace;
 pub use limits::{BindStreamOpts, StreamLimits};
+pub(crate) use secure::PeerKey;
+pub use secure::{
+    BadPeerName, Ends, Insecure, PeerCertificate, PeerIdentity, PeerName, Secured, Securing,
+    TlsVersion, Unfit,
+};
 pub use tcp::TcpStreams;
