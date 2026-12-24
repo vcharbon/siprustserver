@@ -58,7 +58,39 @@ use crate::store::Enveloped;
 ///   client transaction.
 ///
 /// Copies that diverged end the call cleanly from here ([`end_diverged`]).
+///
+/// Behind a reverse copy the timer service holds every timer of the call that
+/// goes on here ([`arm_ledger`]).
 pub(in crate::router) async fn meet_live(
+    ctx: &Arc<RouterCtx>,
+    direction: FlushDirection,
+    call_ref: &str,
+    live: &Enveloped,
+    incoming: Enveloped,
+    now_ms: i64,
+) {
+    settle_copies(ctx, direction, call_ref, live, incoming, now_ms).await;
+    if matches!(direction, FlushDirection::Reverse) {
+        arm_ledger(ctx, call_ref).await;
+    }
+}
+
+/// Arm every timer the ledger of the live `call_ref` holds, each as it stands:
+/// the thaw fence lands nothing of a turn the backup wrote the call under, and
+/// a timer whose fire such a turn took is on the ledger alone (ADR-0045 item
+/// 12). One still armed is replaced by itself; one whose fire is on its way
+/// runs once, its entry leaving the ledger with the first fire. A parked call
+/// holds none until its arming.
+async fn arm_ledger(ctx: &Arc<RouterCtx>, call_ref: &str) {
+    if ctx.state.is_parked(call_ref) {
+        return;
+    }
+    let Some(call) = ctx.state.resident(call_ref) else { return };
+    ctx.timers.restore(call.timers.clone(), call_ref.to_string(), call.incarnation()).await;
+}
+
+/// What [`meet_live`] keeps of the two copies, and what it sends for it.
+async fn settle_copies(
     ctx: &Arc<RouterCtx>,
     direction: FlushDirection,
     call_ref: &str,

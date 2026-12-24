@@ -7,7 +7,9 @@
 //! call the fence rechecks once caught up reads the stored record the same
 //! way, whatever ran it ahead of that meeting. The request a turn landing
 //! nothing took leaves its server transaction unanswered and relinquished,
-//! so its next copy reaches the router and the met call serves it. The
+//! so its next copy reaches the router and the met call serves it; the timer
+//! whose fire it took stays on the live copy's ledger, which that meeting arms
+//! ([`super::super::reclaim::meet_live`]). The
 //! discharge of a call a stuck poll holds is never held: it is the process's
 //! bounded exit (ADR-0057 §6).
 
