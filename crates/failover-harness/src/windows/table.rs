@@ -25,7 +25,10 @@ use crate::{RULE_CSEQ_IN_DIALOG_ORDER, RULE_NO_CANCEL_AFTER_FINAL};
 use b2bua::repl::SyncLevel;
 
 mod sets;
-use sets::{NO_SPLIT, PRIMARY_KILLS, SPLITS, STALE_COPY, STALE_OR_TWO_COPIES, TWO_COPIES};
+use sets::{
+    NO_SPLIT, PRIMARY_KILLS, SPLITS, STALE_COPY, STALE_COPY_OR_UNHEALED, STALE_OR_TWO_COPIES,
+    TWO_COPIES,
+};
 /// The rows that accept only what follows a request a node sent again.
 pub(super) const RESEND_ROWS: &[&str] = &["W-stale-resend-cseq", "W-stale-resend-cseq-reuse"];
 /// The rows that accept only what follows a routing decision a node asked
@@ -410,9 +413,10 @@ pub static TABLE: &[Row] = &[
     Row {
         id: "W-stale-notify-after-terminated",
         tier: Tier::Degraded,
-        opens: Opens::any(STALE_OR_TWO_COPIES),
-        covers: "a copy whose record is behind the wire, or one of two acting copies, reports \
-                 the transfer it runs on the subscription a NOTIFY of the other owner ended",
+        opens: Opens::any(STALE_COPY_OR_UNHEALED),
+        covers: "a copy whose record is behind the wire, or one of the two copies of a split \
+                 that never heals, reports the transfer it runs on the subscription a NOTIFY of \
+                 the other owner ended",
         kind: Kind::Rfc {
             rules: &[RULE_AFTER_TERMINATED],
             once_per_dialog: false,

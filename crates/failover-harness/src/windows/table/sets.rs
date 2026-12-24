@@ -22,6 +22,10 @@ pub(super) const PRIMARY_KILLS: &[Incident] =
 /// the cap, and a stall past the cap then a kill.
 pub(super) const STALE_COPY: &[Incident] =
     &[PrimaryKilled, PrimaryKilledUnannounced, PrimaryRebooted, StalledKilled];
+/// The rows of a copy behind the wire, and of a split that never heals: past a
+/// heal the copies have met.
+pub(super) const STALE_COPY_OR_UNHEALED: &[Incident] =
+    &[PrimaryKilled, PrimaryKilledUnannounced, PrimaryRebooted, StalledKilled, Split];
 /// The rows of every incident but a split.
 pub(super) const NO_SPLIT: &[Incident] = &[
     PrimaryKilled,
