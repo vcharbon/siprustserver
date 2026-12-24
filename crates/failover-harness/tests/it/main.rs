@@ -11,6 +11,13 @@
 #[allow(dead_code)]
 mod stateful_proxy;
 
+// The parties' steps of a transfer, shared with the b2bua-harness scenarios.
+#[path = "../../../b2bua-harness/tests/it/common/sdp.rs"]
+#[allow(dead_code)]
+mod sdp;
+#[path = "../../../b2bua-harness/tests/it/common/transfer.rs"]
+mod transfer;
+
 mod a_returned_primary_serves_its_dialogs;
 mod abandoned_callee_via_lb;
 mod ack_sent_again_within_64t1;
@@ -149,6 +156,7 @@ mod reclaim_takes_the_copys_consult;
 mod reclaim_takes_the_copys_dialled_invite;
 mod reclaim_waits_for_a_routable_endpoint;
 mod record_size_cap_trip;
+mod refer_crosses_reroute_node_loss;
 mod refer_subscription_across_a_split;
 mod refused_reinvite_acked_before_the_kill;
 mod refused_reinvite_never_sent_by_the_dead_primary;
