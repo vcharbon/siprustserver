@@ -64,12 +64,13 @@ pub(super) async fn reconcile_reverse_flush(ctx: &Arc<RouterCtx>, call_ref: &str
 /// The two copies of `call_ref` meet ahead of a turn of it, under the per-call
 /// lock its caller holds, when the thaw fence rechecks the call and its backup
 /// wrote it past the live copy (ADR-0045 item 12): the turn then runs on the
-/// met call, or finds it gone. The meeting the readmission gate holds
-/// (ADR-0055 §8) finds the copies met.
+/// met call, or finds it gone. Each write is met once here
+/// ([`meets_ahead`](crate::repl::ThawFence::meets_ahead)). The meeting the
+/// readmission gate holds (ADR-0055 §8) finds the copies met.
 pub(super) async fn meet_ahead(ctx: &Arc<RouterCtx>, call_ref: &str) {
-    let Some(fence) = ctx.thaw.as_ref().filter(|fence| fence.rechecks(call_ref)) else { return };
+    let Some(fence) = &ctx.thaw else { return };
     let Some(read) = ctx.state.topology(call_ref) else { return };
-    if fence.backup_wrote_since(call_ref, read.bak_gen).await {
+    if fence.meets_ahead(call_ref, read.bak_gen).await {
         tracing::debug!(node = observe::node(), call_ref, "the copies meet ahead of a turn");
         ctx.metrics.bump_repl_met_ahead();
         meet_stored(ctx, call_ref).await;

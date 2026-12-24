@@ -39,7 +39,7 @@
 //!
 //! [`ReplCommand::CaughtUp`]: crate::router::ReplCommand::CaughtUp
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -93,8 +93,9 @@ struct State {
     peers: HashMap<String, CatchUp>,
     /// The last gap that started a catch-up, `(start, end)`.
     last_gap: Option<(Instant, Instant)>,
-    /// The calls whose next landing reads their stored record first.
-    rechecked: HashSet<String>,
+    /// The calls whose next landing reads their stored record first, each with
+    /// the last write of its backup a turn met ahead.
+    rechecked: HashMap<String, Option<i64>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -207,13 +208,13 @@ impl ThawFence {
             return;
         }
         let mut gone = self.0.state.borrow().rechecked.clone();
-        gone.retain(|call_ref| self.0.calls.topology(call_ref).is_none());
+        gone.retain(|call_ref, _| self.0.calls.topology(call_ref).is_none());
         let backed = self.0.calls.backed_by(&self.0.self_ordinal, peer);
         self.0.state.send_if_modified(|s| match s.peers.get_mut(peer) {
             Some(entry) if asked > entry.answered => {
                 entry.answered = asked;
-                s.rechecked.retain(|call_ref| !gone.contains(call_ref));
-                s.rechecked.extend(backed);
+                s.rechecked.retain(|call_ref, _| !gone.contains_key(call_ref));
+                s.rechecked.extend(backed.into_iter().map(|call_ref| (call_ref, None)));
                 true
             }
             _ => false,
@@ -250,7 +251,7 @@ impl ThawFence {
     /// call, since a turn of it last found no write of that backup past its
     /// live copy.
     pub(crate) fn rechecks(&self, call_ref: &str) -> bool {
-        self.0.state.borrow().rechecked.contains(call_ref)
+        self.0.state.borrow().rechecked.contains_key(call_ref)
     }
 
     /// A turn of `call_ref` found no write of its backup past its live copy.
@@ -267,9 +268,34 @@ impl ThawFence {
     /// woken: none waits on the rechecks.
     pub(crate) fn reclaimed(&self, call_ref: &str) {
         self.0.state.send_if_modified(|s| {
-            s.rechecked.insert(call_ref.to_string());
+            s.rechecked.insert(call_ref.to_string(), None);
             false
         });
+    }
+
+    /// Whether a turn of `call_ref`, whose live copy stands at backup
+    /// generation `read`, meets its stored record first: the call is rechecked
+    /// and the record carries a later write of the backup no turn met ahead.
+    /// One write is met ahead once: a meeting that leaves the live copy as it
+    /// was (it awaits the backup's ending) leaves the write past it, and arms
+    /// the timers whose turns come here again.
+    pub(crate) async fn meets_ahead(&self, call_ref: &str, read: i64) -> bool {
+        let last = self.0.state.borrow().rechecked.get(call_ref).copied();
+        let Some(last) = last else { return false };
+        let stored = self.0.calls.peek_reclaimable_raw(call_ref).await;
+        let Some(wrote) = stored.and_then(|(copy, _)| copy.topology).map(|t| t.bak_gen) else {
+            return false;
+        };
+        if wrote <= last.map_or(read, |met| met.max(read)) {
+            return false;
+        }
+        self.0.state.send_if_modified(|s| {
+            if let Some(met) = s.rechecked.get_mut(call_ref) {
+                *met = Some(wrote);
+            }
+            false
+        });
+        true
     }
 
     /// Whether some peer's catch-up holds work now.
