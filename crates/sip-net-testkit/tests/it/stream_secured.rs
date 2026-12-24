@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_net::stream::{
-    ByteStream, ByteStreams, CloseReason, Ends, Insecure, PeerIdentity, PeerName, Secured,
-    Securing, TlsVersion,
+    ByteListener, ByteStream, ByteStreams, CloseReason, Ends, Insecure, PeerIdentity, PeerName,
+    Secured, Securing, TlsVersion,
 };
 use sip_net::types::SendErrorKind;
 use sip_net::{
@@ -20,7 +20,7 @@ use sip_net::{
     UdpPacket,
 };
 use sip_net_testkit::SimulatedSignalingNetwork;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufStream};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -34,7 +34,8 @@ fn name(text: &str) -> PeerName {
     PeerName::new(text).expect("a peer name")
 }
 
-/// Takes the line a peer opens with for its name.
+/// Takes the line a peer opens with for its name. Its stream keeps what is
+/// written until it is flushed, as one that encrypts may.
 #[derive(Default)]
 struct Doorman {
     expected: HashMap<SocketAddr, PeerName>,
@@ -64,7 +65,7 @@ impl Doorman {
         };
         let dismissed = self.dismissed.clone();
         let unfit = Box::pin(async move { dismissed.notified().await });
-        Ok(Secured { stream, peer, unfit })
+        Ok(Secured { stream: Box::new(BufStream::new(stream)), peer, unfit })
     }
 }
 
@@ -137,6 +138,11 @@ async fn heard(stream: &mut ByteStream) -> String {
 async fn is_closed(stream: &mut ByteStream) -> bool {
     let mut rest = Vec::new();
     tokio::time::timeout(Duration::from_millis(100), stream.read_to_end(&mut rest)).await.is_ok()
+}
+
+async fn dialled(trunk: &dyn ByteListener) -> ByteStream {
+    let accepted = tokio::time::timeout(Duration::from_secs(5), trunk.accept()).await;
+    accepted.expect("dialled in time").expect("listens").0
 }
 
 async fn elapse(ms: u64) {
@@ -223,7 +229,7 @@ async fn a_dialled_peer_that_proves_another_gets_nothing() {
         let guarded = Guarded::new(&[(5, "trunk")], StreamLimits::default()).await;
         let trunk = guarded.net.streams().listen(at(5)).await.expect("listens");
         guarded.listener.send_to(message(1).as_bytes(), at(5)).await.expect("waits");
-        let (mut end, _) = trunk.accept().await.expect("dialled");
+        let mut end = dialled(&*trunk).await;
         end.write_all(answer.as_bytes()).await.expect("writes");
         let mut all = Vec::new();
         let ended = tokio::time::timeout(Duration::from_secs(6), end.read_to_end(&mut all)).await;
@@ -240,7 +246,7 @@ async fn a_dialled_peer_hears_the_message_once_it_is_the_one_expected() {
     let guarded = Guarded::new(&[(5, "trunk")], StreamLimits::default()).await;
     let trunk = guarded.net.streams().listen(at(5)).await.expect("listens");
     guarded.listener.send_to(message(1).as_bytes(), at(5)).await.expect("waits");
-    let (mut end, _) = trunk.accept().await.expect("dialled");
+    let mut end = dialled(&*trunk).await;
     end.write_all(b"trunk\n").await.expect("writes");
     assert_eq!(heard(&mut end).await, message(1));
     assert_eq!(guarded.counts().dialled, 1);
@@ -277,7 +283,7 @@ async fn a_message_to_a_configured_peer_never_goes_on_the_connection_of_another(
     let mut mallory = guarded.peer(5, "mallory\n").await;
     elapse(100).await;
     guarded.listener.send_to(message(1).as_bytes(), at(5)).await.expect("waits");
-    let (mut end, _) = trunk.accept().await.expect("dialled");
+    let mut end = dialled(&*trunk).await;
     end.write_all(b"trunk\n").await.expect("writes");
     assert_eq!(heard(&mut end).await, message(1));
     assert_eq!(heard(&mut mallory).await, "");
