@@ -31,6 +31,7 @@ async fn the_entry_behind_a_panicked_one_leaves_in_its_turn() {
     let call_ref = cluster.node("b1").scan_primary("b1").pop().expect("b1 holds the call");
 
     cluster.fh.stall("b1", "b2");
+    cluster.fh.expect_handler_panics();
     cluster.fh.turn_points().fail_next_send("b1");
     let mut dialog = call.ack().await;
     let hung_up = tokio::time::Instant::now();

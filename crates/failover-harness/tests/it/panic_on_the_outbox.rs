@@ -29,6 +29,7 @@ struct Scene {
 async fn scene(name: &str) -> Scene {
     let recipe = ClusterRecipe::routing_to(BOB.parse().unwrap());
     let cluster = Cluster::start(name, &recipe).await;
+    cluster.fh.expect_handler_panics();
     let alice = cluster.fh.agent("alice", ALICE).await;
     let bob = cluster.fh.agent("bob", BOB).await;
     cluster.place_next_call(&alice, "b1");

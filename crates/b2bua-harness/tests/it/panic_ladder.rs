@@ -15,6 +15,7 @@ use b2bua::TurnProbes;
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::{ClientInvite, ServerTxn};
+use sip_message::generators::InDialogMethod;
 use tokio::time::Instant;
 
 use crate::common::failover_scene::{assert_bare_503, ANSWERED_WITHIN};
@@ -88,6 +89,22 @@ async fn an_entry_whose_every_message_panics_strikes_once() {
     s.h.advance(Duration::from_millis(500)).await;
     assert!(s.alice.repeat_unanswered_requests().await, "alice's BYE went unanswered");
     bye.expect(481).await;
+}
+
+/// Nothing the call sends leaves from alice's INFO on: the verdict's BYEs
+/// panic too, which is the second strike, and the discharge, which sends
+/// nothing, ends the call. Her repeated INFO names no call.
+#[tokio::test(start_paused = true)]
+async fn a_verdict_whose_own_messages_panic_is_the_second_strike() {
+    let (s, probe) = probed("panic-on-every-send-of-the-call").await;
+    let mut dialog = s.establish().await;
+    probe.sends.store(usize::MAX, Ordering::SeqCst);
+    let mut info = dialog.request(InDialogMethod::Info, None).await;
+    assert_released(&s, 2, 2, 1).await;
+    assert_eq!(s.b2bua.metrics().reaper_discharged_total(), 1, "the second verdict ended the call");
+    s.h.advance(Duration::from_millis(500)).await;
+    assert!(s.alice.repeat_unanswered_requests().await, "alice's INFO went unanswered");
+    info.expect(481).await;
 }
 
 /// bob is CANCELled at once, and alice, whose INVITE has no final, is answered
