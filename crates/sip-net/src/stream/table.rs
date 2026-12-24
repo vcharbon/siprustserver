@@ -40,12 +40,10 @@ fn unlist<K: Hash + Eq>(listed: &mut Listed<K>, under: &K, id: ConnectionId) {
     }
 }
 
-/// The most recent of `connections` that serves `who`: an open one where there
-/// is, as one being opened may never be.
+/// The most recent of `connections` that serves `who`. None is opened where one
+/// is, so one being opened is never preferred to an open one.
 fn newest(connections: &[Arc<Connection>], who: Option<PeerKey>) -> Option<&Arc<Connection>> {
-    let mut serving = connections.iter().rev().filter(|c| c.serves(who)).peekable();
-    let latest = serving.peek().copied();
-    serving.find(|c| c.outbox.is_open()).or(latest)
+    connections.iter().rev().find(|c| c.serves(who))
 }
 
 #[derive(Debug, Default)]

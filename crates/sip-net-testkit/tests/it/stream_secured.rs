@@ -610,7 +610,7 @@ async fn a_message_sent_as_a_connection_breaks_opens_another() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_request_leaves_the_connection_that_breaks_for_an_older_one_open() {
+async fn a_request_takes_the_connection_its_peer_opened_while_one_was_dialled() {
     let guarded = Guarded::new(&[(5, "breaking")], StreamLimits::default()).await;
     let trunk = guarded.net.streams().listen(at(5)).await.expect("listens");
     guarded.listener.send_to(message(1).as_bytes(), at(5)).await.expect("waits");
