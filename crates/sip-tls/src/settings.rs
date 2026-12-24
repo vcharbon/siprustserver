@@ -14,7 +14,8 @@ use sip_net::stream::PeerName;
 use crate::authority::Authority;
 use crate::crypto::{provider, CertificateTime};
 use crate::dialled::{client_config, ServerChain};
-use crate::judging::{Judging, KeyUse, Purpose};
+use crate::judging::Judging;
+use crate::key_use::KeyUse;
 use crate::own::OwnCertificate;
 use crate::policy::PeerPolicy;
 use crate::revocation::RevocationCheck;
@@ -35,6 +36,7 @@ pub struct TlsSettings {
     pub server_name_required: bool,
     /// Who may vouch for a peer that connects.
     pub authorities: Vec<Authority>,
+    /// What the certificates of a peer may be for, both ways.
     pub key_use: KeyUse,
     /// Tells which certificates are revoked, both ways. `None`: none is asked for.
     pub revocation: Option<Arc<dyn RevocationCheck>>,
@@ -230,7 +232,8 @@ impl TlsSettings {
         let own = self.own.certified(&provider, now, &names)?;
         let judging = Judging {
             algorithms: provider.signature_verification_algorithms,
-            purpose: Purpose::Peer(self.key_use),
+            key_use: self.key_use.clone(),
+            is_server: false,
             revocation: self.revocation.clone(),
             unknown_accepted: self.unknown_revocation_accepted,
         };
@@ -251,7 +254,7 @@ impl TlsSettings {
             if to.authorities.is_empty() {
                 return Err(SettingsRefused::NoAuthority);
             }
-            let judging = Judging { purpose: Purpose::Server, ..judging.clone() };
+            let judging = Judging { is_server: true, ..judging.clone() };
             let chain = ServerChain { authorities: to.authorities.clone().into(), judging };
             Ok((address, self.ready(to, &own, (clock, now), Arc::new(chain))?))
         };

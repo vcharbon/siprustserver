@@ -171,6 +171,13 @@ impl TestAuthority {
         self.vouching_for(params)
     }
 
+    /// An authority this one vouches for, whose certificate states `purposes`.
+    pub fn subordinate_stating(&self, name: &str, purposes: &[Purpose]) -> Self {
+        let mut params = authority_params(name);
+        params.extended_key_usages = purposes.to_vec();
+        self.vouching_for(params)
+    }
+
     fn vouching_for(&self, params: CertificateParams) -> Self {
         let key = KeyPair::generate().expect("a key");
         let certificate = params.signed_by(&key, &self.issuer).expect("signs").der().clone();

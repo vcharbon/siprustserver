@@ -8,8 +8,8 @@ use rustls::client::ResolvesClientCert;
 use rustls::sign::CertifiedKey;
 use rustls::{HandshakeKind, SignatureScheme};
 use sip_net::stream::{Ends, Insecure, PeerCertificate, PeerName, Securing, TlsVersion};
-use sip_tls::{KeyUse, PeerPolicy, Tls, TlsSettings};
-use sip_tls_testkit::{Holder, Purpose, TestAuthority, DAY, NOW};
+use sip_tls::{PeerPolicy, Tls, TlsSettings};
+use sip_tls_testkit::{Holder, TestAuthority, DAY, NOW};
 use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
 
 use crate::setup::*;
@@ -217,23 +217,6 @@ async fn no_more_than_two_certificates_of_one_name_are_searched() {
         let told = verdict(&world.tls(), &shows).await;
         assert_eq!(told.as_deref().map_err(|why| *why), expected);
     }
-}
-
-#[tokio::test]
-async fn the_stated_key_usage_counts_where_the_listener_says_so() {
-    let world = World::new();
-    let for_use = |purposes: &[Purpose]| {
-        let holder = Holder { purposes: purposes.to_vec(), ..Holder::of(&["a.boxes.example"]) };
-        world.customers.issue(&holder)
-    };
-    let strict = serving(&world, |s| s.key_use = KeyUse::Authentication);
-    let any = world.tls();
-    for allowed in [&[][..], &[Purpose::ClientAuth], &[Purpose::ServerAuth]] {
-        assert!(verdict(&strict, &for_use(allowed)).await.is_ok(), "{allowed:?}");
-    }
-    let signing = for_use(&[Purpose::CodeSigning, Purpose::EmailProtection]);
-    assert_eq!(verdict(&strict, &signing).await, Err(Insecure::Untrusted));
-    assert!(verdict(&any, &signing).await.is_ok());
 }
 
 #[tokio::test]

@@ -7,61 +7,12 @@ use std::sync::Arc;
 use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{CertificateDer, UnixTime};
 use sip_net::stream::Insecure;
-use webpki::{
-    EndEntityCert, ExtendedKeyUsageValidator, KeyPurposeIdIter, KeyUsage,
-    RequiredEkuNotFoundContext, VerifiedPath,
-};
+use webpki::{EndEntityCert, VerifiedPath};
 
 use crate::authority::Authority;
+use crate::key_use::{KeyUse, Uses};
 use crate::reason;
 use crate::revocation::{self, Revocation, RevocationCheck};
-
-/// What the key usage a peer's certificate states must allow, when it states
-/// any (RFC 5280 §4.2.1.12).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum KeyUse {
-    /// Anything: RFC 5924 leaves it to local policy, and customers' certificates
-    /// are issued for many uses.
-    #[default]
-    Any,
-    /// Authentication, as a client or as a server: public authorities issue
-    /// certificates for servers alone.
-    Authentication,
-}
-
-/// What a certificate is shown for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Purpose {
-    /// By a peer that connects.
-    Peer(KeyUse),
-    /// By a server connected to.
-    Server,
-}
-
-impl ExtendedKeyUsageValidator for Purpose {
-    fn validate(&self, stated: KeyPurposeIdIter<'_, '_>) -> Result<(), webpki::Error> {
-        let mut present = Vec::new();
-        for purpose in stated {
-            present.push(purpose?.to_decoded_oid());
-        }
-        let states = |oid: &[usize]| present.iter().any(|stated| stated == oid);
-        let as_server = states(KeyUsage::SERVER_AUTH_REPR);
-        let allowed = match self {
-            Self::Peer(KeyUse::Any) => true,
-            Self::Peer(KeyUse::Authentication) => as_server || states(KeyUsage::CLIENT_AUTH_REPR),
-            Self::Server => as_server,
-        };
-        if allowed || present.is_empty() {
-            return Ok(());
-        }
-        let required = match self {
-            Self::Peer(_) => KeyUsage::client_auth(),
-            Self::Server => KeyUsage::server_auth(),
-        };
-        let context = RequiredEkuNotFoundContext { required, present };
-        Err(webpki::Error::RequiredEkuNotFoundContext(context))
-    }
-}
 
 /// The most certificates a peer may show with its own, and the most of one
 /// name among them. The search for a path tries every order of them, so their
@@ -136,7 +87,9 @@ pub(crate) enum Asked {
 #[derive(Clone)]
 pub(crate) struct Judging {
     pub algorithms: WebPkiSupportedAlgorithms,
-    pub purpose: Purpose,
+    pub key_use: KeyUse,
+    /// Whether a server connected to is judged, not a peer that connects.
+    pub is_server: bool,
     /// `None`: no revocation is looked for.
     pub revocation: Option<Arc<dyn RevocationCheck>>,
     /// Accepts a new peer whose revocation cannot be told.
@@ -195,7 +148,7 @@ impl Judging {
             authority.anchors(),
             shown.others,
             now,
-            self.purpose,
+            Uses::new(&self.key_use, authority.label(), self.is_server),
             None,
             Some(&ask),
         );

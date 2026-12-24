@@ -36,6 +36,7 @@ mod certificate;
 mod crypto;
 mod dialled;
 mod judging;
+mod key_use;
 mod lists;
 mod met;
 mod own;
@@ -51,7 +52,7 @@ mod verifier;
 mod watched;
 
 pub use authority::Authority;
-pub use judging::KeyUse;
+pub use key_use::{KeyUse, KeyUsePolicy, StatedUses};
 pub use lists::{ListSource, ListedAuthority, Renewal, RevocationLists};
 pub use own::OwnCertificate;
 pub use policy::{NamedPeers, PeerEntry, PeerPolicy};

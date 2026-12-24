@@ -11,7 +11,7 @@ use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::{DistinguishedName, Error, HandshakeKind, SupportedProtocolVersion};
 use sip_net::stream::{ByteStream, Ends, Insecure, Secured, Securing};
 use sip_tls::{Authority, Destination, SettingsRefused, Tls, TlsSettings};
-use sip_tls_testkit::{Holder, Issued, Purpose, TestAuthority, DAY, NOW};
+use sip_tls_testkit::{Holder, Issued, TestAuthority, DAY, NOW};
 use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
 use tokio_rustls::TlsAcceptor;
 
@@ -218,12 +218,9 @@ async fn a_server_is_judged_as_a_peer_that_connects_is() {
     let mut padded = carriers.issue(&right);
     let padding = (0..5).map(|n| carriers.subordinate(&format!("s{n}")).certificate());
     padded.chain.extend(padding);
-    let for_clients = carriers.issue(&Holder { purposes: vec![Purpose::ClientAuth], ..right });
     let tls = dialler(&world, &carriers);
-    for (refused, why) in [(&padded, Insecure::ChainTooLong), (&for_clients, Insecure::Untrusted)] {
-        let refused = dialled(&tls, 5, server(refused, refused, V13)).await.0.err();
-        assert_eq!(refused, Some(why));
-    }
+    let refused = dialled(&tls, 5, server(&padded, &padded, V13)).await.0.err();
+    assert_eq!(refused, Some(Insecure::ChainTooLong));
     padded.chain.pop();
     assert!(dialled(&tls, 5, server(&padded, &padded, V13)).await.0.is_ok());
 }

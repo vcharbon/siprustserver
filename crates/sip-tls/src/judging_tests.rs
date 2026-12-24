@@ -29,12 +29,13 @@ fn an_authority_no_certificate_shown_names_is_not_asked() {
 /// The verdict on the chain of a server is the same after the handshake as in
 /// it, where the TLS library's own verifier gives it.
 #[test]
-fn a_certificate_for_clients_alone_is_no_servers() {
+fn a_certificate_for_clients_alone_is_a_servers_where_any_use_is_accepted() {
     let authority = TestAuthority::new("one");
     let trusted = [trusted("one", &authority)];
-    let judging = |purpose| Judging {
+    let judging = |key_use, is_server| Judging {
         algorithms: crate::crypto::provider().signature_verification_algorithms,
-        purpose,
+        key_use,
+        is_server,
         revocation: None,
         unknown_accepted: false,
     };
@@ -43,9 +44,12 @@ fn a_certificate_for_clients_alone_is_no_servers() {
     let issued = authority.issue(&holder);
     let (first, others) = issued.chain.split_first().expect("a chain");
     let shown = Shown::read(first, others).expect("reads");
-    let verdict = |purpose| judging(purpose).vouching(&trusted, &shown, now, Asked::Whether);
-    assert_eq!(verdict(Purpose::Server), Err(Insecure::Untrusted));
-    assert!(verdict(Purpose::Peer(KeyUse::Authentication)).is_ok());
+    let verdict = |key_use, is_server| {
+        judging(key_use, is_server).vouching(&trusted, &shown, now, Asked::Whether)
+    };
+    assert_eq!(verdict(KeyUse::Authentication, true), Err(Insecure::Untrusted));
+    assert!(verdict(KeyUse::Authentication, false).is_ok());
+    assert!(verdict(KeyUse::Any, true).is_ok());
 }
 
 /// Fails for one authority.
@@ -81,7 +85,8 @@ fn a_check_that_fails_for_one_authority_is_told_of_an_open_connection() {
     for (failing, sound) in [("one", "other"), ("other", "one")] {
         let judging = Judging {
             algorithms: crate::crypto::provider().signature_verification_algorithms,
-            purpose: Purpose::Peer(KeyUse::Any),
+            key_use: KeyUse::Any,
+            is_server: false,
             revocation: Some(Arc::new(Failing(failing))),
             unknown_accepted: false,
         };

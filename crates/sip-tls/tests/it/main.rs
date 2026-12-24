@@ -2,6 +2,7 @@
 
 mod dialling;
 mod endpoint;
+mod key_use;
 mod loopback;
 mod renewal;
 mod revocation;

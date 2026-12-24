@@ -108,8 +108,8 @@ The long lane replays every scenario over TLS (`SCENARIO_TRANSPORT=tls`).
 - **RFC 5922 §7.2** compares a name whole, and has no wildcard: a pattern `*.` takes one label,
   since one entry stands for thousands of boxes. A certificate that itself states a wildcard is a
   peer only by an entry for that very text; that of a server connected to may state one.
-- **RFC 5924**: a key usage that is not for SIP is accepted unless `KeyUse::Authentication` is
-  set: then a client's or a server's, not yet `id-kp-sipDomain`.
+- **RFC 5924**: any extended key usage is accepted of each certificate of a path, both ways, unless
+  `key_use` says otherwise: the operator judges, by its own `KeyUsePolicy`.
 - **RFC 3261 §26.3.1** wants the certificate's subject to be the host of a `sips:` URI; here it is
   the configured name of the destination.
 
