@@ -3,7 +3,7 @@
 //! The certificate a server shows is checked against the name configured, so what
 //! an answer is worth decides who is reached first, never who is believed.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -196,12 +196,14 @@ fn leads_to_a_host(ip: &IpAddr) -> bool {
 /// (RFC 2782).
 fn in_order(mut services: Vec<Service>) -> Vec<Service> {
     services.sort_by_key(|one| (one.priority, one.weight));
+    let mut services = VecDeque::from(services);
     let mut ordered = Vec::with_capacity(services.len());
-    while let Some(first) = services.first() {
+    while let Some(first) = services.front() {
         let of_it = services.iter().take_while(|one| one.priority == first.priority);
         let weights: Vec<u64> = of_it.map(|one| u64::from(one.weight)).collect();
         let drawn = draw(&weights, RandomState::new().hash_one(ordered.len()));
-        ordered.push(services.remove(drawn));
+        let Some(one) = services.remove(drawn) else { break };
+        ordered.push(one);
     }
     ordered
 }
