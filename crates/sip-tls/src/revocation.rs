@@ -28,13 +28,15 @@ pub enum Revocation {
 }
 
 /// Tells which paths hold a revoked certificate. It answers from memory: a
-/// handshake waits for it on the listener's runtime, and a stranger who shows a
-/// public certificate must make it fetch nothing.
+/// connection waits for it, and none must make it fetch anything.
 pub trait RevocationCheck: Send + Sync {
     /// Refuses `authorities`, the labels of all that are trusted, where it is set
     /// for another: a misspelt label would leave one unchecked.
     fn check(&self, authorities: &[&str]) -> Result<(), String>;
 
+    /// Called on a thread that may block, for three connections of an authority at
+    /// once. It must return: one that does not leaves the others of that authority
+    /// unjudged.
     fn status(&self, path: &VerifiedPath<'_>, now: UnixTime) -> Revocation;
 
     /// Told each time an answer may have become [`Revocation::Revoked`]. Open

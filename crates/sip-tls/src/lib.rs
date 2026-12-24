@@ -45,6 +45,7 @@ mod served;
 mod settings;
 mod stream;
 mod tls;
+mod turns;
 mod verifier;
 
 pub use authority::Authority;

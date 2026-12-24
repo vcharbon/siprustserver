@@ -13,6 +13,7 @@ use x509_parser::public_key::PublicKey;
 
 use crate::crypto::provider;
 use crate::settings::SettingsRefused;
+use crate::turns::Turns;
 
 /// The sizes of an RSA key the signatures of which are read here, in bits.
 const RSA_BITS: std::ops::RangeInclusive<usize> = 2_048..=8_192;
@@ -23,6 +24,8 @@ pub struct Authority {
     label: Arc<str>,
     certificates: Vec<CertificateDer<'static>>,
     anchors: Vec<TrustAnchor<'static>>,
+    /// Of the connections it vouches for.
+    turns: Turns,
 }
 
 impl std::fmt::Debug for Authority {
@@ -48,7 +51,7 @@ impl Authority {
         }
         let bad = |why: String| SettingsRefused::BadAuthority { label: label.to_string(), why };
         let anchors = certificates.iter().map(anchor).collect::<Result<_, _>>().map_err(bad)?;
-        Ok(Self { label: label.into(), certificates, anchors })
+        Ok(Self { label: label.into(), certificates, anchors, turns: Turns::new() })
     }
 
     pub(crate) fn certificates(&self) -> &[CertificateDer<'static>] {
@@ -57,6 +60,10 @@ impl Authority {
 
     pub fn label(&self) -> &Arc<str> {
         &self.label
+    }
+
+    pub(crate) fn turns(&self) -> &Turns {
+        &self.turns
     }
 
     /// Whether one name and key is of both, under whatever certificates.
@@ -96,9 +103,14 @@ pub(crate) fn is_key_for(
     anchor: &TrustAnchor<'_>,
     algorithm: &dyn SignatureVerificationAlgorithm,
 ) -> bool {
-    let (key, id) = (&*anchor.subject_public_key_info, algorithm.public_key_alg_id());
-    let is_as_long = key.get(1).is_some_and(|length| usize::from(*length) == id.len());
-    is_as_long && key.get(2..).is_some_and(|key| key.starts_with(&id))
+    states(&anchor.subject_public_key_info, &algorithm.public_key_alg_id())
+}
+
+/// Whether `der` begins with the algorithm identifier `id`, its parameters
+/// included, as the TLS library compares it.
+pub(crate) fn states(der: &[u8], id: &[u8]) -> bool {
+    let is_as_long = der.get(1).is_some_and(|length| usize::from(*length) == id.len());
+    is_as_long && der.get(2..).is_some_and(|der| der.starts_with(id))
 }
 
 /// What a chain may end at, `der` being an authority's: one of version 3 says so

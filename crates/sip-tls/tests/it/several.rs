@@ -244,16 +244,19 @@ async fn the_lists_of_two_keys_of_one_authority_clear_the_peers_of_each() {
 /// The library would read none of it, and it would take the place of one it reads.
 #[tokio::test(start_paused = true)]
 async fn a_list_signed_as_the_library_reads_none_is_not_taken() {
-    const ECDSA_WITH_SHA1: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 1];
+    const ECDSA_WITH_SHA1: &[u8] = &[6, 7, 0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 1];
+    const ECDSA_WITH_SHA256_NULL: &[u8] = &[6, 8, 0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 2, 5, 0];
     let world = World::new();
     let (sound, revoked) = (world.a_box(), world.a_box());
-    let revoking = world.customers.revoked(&[revoked.serial()], LATER);
+    let revoking = world.customers.issued_at(&[revoked.serial()], NOW - 2 * DAY, LATER);
     let newer = world.customers.issued_at(&[revoked.serial()], NOW - DAY, LATER);
-    let unread = world.customers.misstating(&newer, ECDSA_WITH_SHA1);
-    for kept in both_ways(&world, &vec![revoking], vec![unread.into()]).await {
-        assert_eq!(kept.lists.held(), 1);
-        assert_eq!(verdict(&kept.tls, &revoked).await, Err(Insecure::Revoked));
-        assert!(verdict(&kept.tls, &sound).await.is_ok());
+    for stated in [ECDSA_WITH_SHA1, ECDSA_WITH_SHA256_NULL] {
+        let unread = world.customers.misstating(&newer, stated);
+        for kept in both_ways(&world, &vec![revoking.clone()], vec![unread.into()]).await {
+            assert_eq!(kept.lists.held(), 1);
+            assert_eq!(verdict(&kept.tls, &revoked).await, Err(Insecure::Revoked));
+            assert!(verdict(&kept.tls, &sound).await.is_ok());
+        }
     }
 }
 
@@ -308,4 +311,28 @@ async fn an_authority_no_lists_are_kept_for_is_told_of_by_none() {
     let tls = Tls::new(&settings, clock()).expect("serves");
     let shows = others.issue(&Holder::of(&["a.others.example"]));
     assert!(verdict(&tls, &shows).await.is_ok());
+}
+
+/// Two labels state one authority, and the source of one has an older list of it.
+#[tokio::test(start_paused = true)]
+async fn a_list_issued_again_takes_its_place_under_every_label() {
+    let (world, partner) = (World::new(), TestAuthority::new("partner"));
+    let region = world.customers.subordinate("region");
+    let shows = region.issue(&Holder::of(&["a.boxes.example"]));
+    let suspending = region.issued_at(&[shows.serial()], NOW - 5 * DAY, LATER);
+    let releasing = region.issued_at(&[], NOW - DAY, LATER);
+    let (of_customers, of_partner) = ([&world.customers, &region], [&partner, &region]);
+    for (lists, elsewhere) in [(releasing.clone(), suspending.clone()), (suspending, releasing)] {
+        let revocation = kept(vec![
+            ("customers", &of_customers[..], [lasting(&world.customers, 30), vec![lists]].concat()),
+            ("partner", &of_partner[..], vec![elsewhere]),
+        ]);
+        let settings = TlsSettings {
+            authorities: vec![trusted("customers", &world.customers), trusted("partner", &partner)],
+            revocation: Some(revocation.await),
+            ..world.settings()
+        };
+        let tls = Tls::new(&settings, clock()).expect("serves");
+        assert!(verdict(&tls, &shows).await.is_ok());
+    }
 }

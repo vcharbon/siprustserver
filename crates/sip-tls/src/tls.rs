@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustls::pki_types::{CertificateDer, UnixTime};
+use rustls::pki_types::CertificateDer;
 use rustls::server::Acceptor;
 use rustls::{CommonState, ProtocolVersion};
 use sip_clock::Clock;
@@ -15,7 +15,7 @@ use sip_net::stream::{
     ByteStream, Ends, Insecure, PeerCertificate, PeerIdentity, PeerName, Secured, Securing,
     TlsVersion, Unfit,
 };
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::watch;
 use tokio_rustls::{LazyConfigAcceptor, TlsConnector};
 
 use crate::crypto::CertificateTime;
@@ -23,6 +23,7 @@ use crate::judging::Asked;
 use crate::reason;
 use crate::settings::{Serving, SettingsRefused, TlsSettings};
 use crate::stream::Telling;
+use crate::turns::{Turn, Turns};
 
 /// Between two connections judged again as the settings change, so that many of
 /// them leave the calls their time.
@@ -32,17 +33,12 @@ const JUDGED_APART: Duration = Duration::from_millis(20);
 /// within 5 s.
 const JUDGED_IN_TURN: u32 = 250;
 
-/// The connections judged again at one time as something changed, so that all of
-/// them take no more than so many processors.
-const JUDGED_AT_ONCE: usize = 2;
-
 /// TLS for the connections of one listener.
 pub struct Tls {
     serving: watch::Sender<Arc<Serving>>,
     clock: CertificateTime,
     /// Numbers the connections, so they are judged again in turn.
     nth: AtomicU32,
-    judged_at_once: Arc<Semaphore>,
 }
 
 /// Who opened a connection, and so how its peer is judged.
@@ -52,22 +48,61 @@ enum OpenedBy {
     Us,
 }
 
-impl Serving {
-    fn judge(
-        &self,
-        opened_by: OpenedBy,
-        chain: &[CertificateDer<'_>],
-        peer: SocketAddr,
-        now: UnixTime,
-        asked: Asked,
-    ) -> Result<(PeerName, Option<PeerCertificate>), Insecure> {
-        match opened_by {
-            OpenedBy::Peer => self.client(chain, peer, now, asked),
+/// Who a peer is, and what its certificate states.
+type Known = (PeerName, Option<PeerCertificate>);
+
+/// Who a connection is with, as its handshake told.
+struct Met {
+    clock: CertificateTime,
+    opened_by: OpenedBy,
+    chain: Vec<CertificateDer<'static>>,
+    peer: SocketAddr,
+}
+
+impl Met {
+    fn judge(&self, serving: &Serving, asked: Asked) -> Result<Known, Insecure> {
+        let now = self.clock.now().ok_or(Insecure::Fault)?;
+        match self.opened_by {
+            OpenedBy::Peer => serving.client(&self.chain, self.peer, now, asked),
             OpenedBy::Us => {
-                let ready = self.destinations.get(&canonical(peer));
-                ready.ok_or(Insecure::Unnamed)?.server(chain, now, asked)
+                let ready = serving.destinations.get(&canonical(self.peer));
+                ready.ok_or(Insecure::Unnamed)?.server(&self.chain, now, asked)
             }
         }
+    }
+
+    /// [`Self::judge`] away from the runtime, where `turn` tells that lists may be
+    /// read: long ones take a while, and calls go on.
+    async fn judged(
+        self: &Arc<Self>,
+        serving: &Arc<Serving>,
+        asked: Asked,
+        turn: Option<Turn>,
+    ) -> Result<Known, Insecure> {
+        let Some(turn) = turn else { return self.judge(serving, asked) };
+        let (met, serving) = (self.clone(), serving.clone());
+        let judging = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            met.judge(&serving, asked)
+        });
+        judging.await.unwrap_or(Err(Insecure::Fault))
+    }
+
+    /// The turns this connection takes: of the first authority that vouches for it.
+    /// None where it showed no certificate, and so no list is read.
+    fn turns(&self, serving: &Serving) -> Result<Option<Turns>, Insecure> {
+        let (_, certificate) = self.judge(serving, Asked::Nothing)?;
+        let Some(certificate) = certificate else { return Ok(None) };
+        let authorities = match self.opened_by {
+            OpenedBy::Peer => &serving.authorities,
+            OpenedBy::Us => {
+                let ready = serving.destinations.get(&canonical(self.peer));
+                &ready.ok_or(Insecure::Unnamed)?.chain.authorities
+            }
+        };
+        let first = certificate.authorities.first();
+        let first = authorities.iter().find(|authority| Some(authority.label()) == first);
+        first.map(|authority| Some(authority.turns().clone())).ok_or(Insecure::Fault)
     }
 }
 
@@ -90,45 +125,18 @@ struct Watched {
     /// of revocations answers.
     under: Arc<Serving>,
     revocations: Option<watch::Receiver<u64>>,
-    open: Arc<Open>,
-    /// Its wait before it is judged under new settings.
-    turn: Duration,
-    /// Held by each while it is judged as something changed.
-    judged_at_once: Arc<Semaphore>,
-}
-
-/// Who a connection is with, as its handshake told.
-struct Open {
-    clock: CertificateTime,
-    opened_by: OpenedBy,
-    chain: Vec<CertificateDer<'static>>,
-    peer: SocketAddr,
+    met: Arc<Met>,
     name: PeerName,
-}
-
-impl Open {
-    /// Whether the peer is still who it was. A revocation that cannot be told
-    /// ends no connection; one that can does, and so does all else.
-    fn holds(&self, serving: &Serving, asked: Asked) -> bool {
-        let Some(now) = self.clock.now() else { return false };
-        let judged = serving.judge(self.opened_by, &self.chain, self.peer, now, asked);
-        judged.is_ok_and(|(name, _)| name == self.name)
-    }
+    /// Its wait before it is judged under new settings.
+    wait: Duration,
+    turns: Option<Turns>,
 }
 
 impl Watched {
-    /// [`Open::holds`], away from the runtime: a change has every connection read its
-    /// lists again, long ones maybe, while calls go on.
-    async fn holds_still(&self, serving: &Arc<Serving>) -> bool {
-        let Ok(_place) = self.judged_at_once.acquire().await else { return false };
-        let (open, serving) = (self.open.clone(), serving.clone());
-        let judged = tokio::task::spawn_blocking(move || open.holds(&serving, Asked::IfRevoked));
-        judged.await.unwrap_or(false)
-    }
-
     /// Resolves once the peer, accepted as the watch began, is accepted no more. A
-    /// check that fails as it is asked where its changes are told is asked again at
-    /// the next judgement.
+    /// revocation that cannot be told ends no connection; one that can does, and so
+    /// does all else. A check that fails as it is asked where its changes are told is
+    /// asked again at the next judgement.
     async fn until_unfit(mut self) {
         loop {
             let is_told = tokio::select! {
@@ -137,23 +145,40 @@ impl Watched {
                 () = tokio::time::sleep(self.under.judged_every) => false,
             };
             if is_told {
-                tokio::time::sleep(self.turn).await;
+                tokio::time::sleep(self.wait).await;
             }
-            let serving = self.serving.borrow_and_update().clone();
-            let is_changed = is_told || !Arc::ptr_eq(&serving, &self.under);
-            let revocations = is_changed.then(|| serving.revocations());
-            let holds = match is_changed {
-                true => self.holds_still(&serving).await,
-                false => self.open.holds(&serving, Asked::Nothing),
+            let holds = match is_told || !Arc::ptr_eq(&self.serving.borrow(), &self.under) {
+                true => self.holds_as_changed().await,
+                false => self.is_as_named(self.met.judge(&self.under, Asked::Nothing)),
             };
             if !holds {
                 return;
             }
-            if let Some(Ok(revocations)) = revocations {
-                self.revocations = revocations;
-                self.under = serving;
-            }
         }
+    }
+
+    fn is_as_named(&self, judged: Result<Known, Insecure>) -> bool {
+        judged.is_ok_and(|(name, _)| name == self.name)
+    }
+
+    /// Whether the peer is still who it was, by the settings and the answers of the
+    /// moment its turn comes.
+    async fn holds_as_changed(&mut self) -> bool {
+        let turn = match &self.turns {
+            Some(turns) => match turns.of_an_open_one().await {
+                Ok(turn) => Some(turn),
+                Err(_) => return false,
+            },
+            None => None,
+        };
+        let serving = self.serving.borrow_and_update().clone();
+        let revocations = serving.revocations();
+        let judged = self.met.judged(&serving, Asked::IfRevoked, turn).await;
+        if let Ok(revocations) = revocations {
+            self.revocations = revocations;
+            self.under = serving;
+        }
+        self.is_as_named(judged)
     }
 }
 
@@ -175,12 +200,7 @@ impl Tls {
     pub fn new(settings: &TlsSettings, clock: Clock) -> Result<Self, SettingsRefused> {
         let clock = CertificateTime(clock);
         let serving = Arc::new(settings.serving(&clock)?);
-        Ok(Self {
-            serving: watch::Sender::new(serving),
-            clock,
-            nth: AtomicU32::new(0),
-            judged_at_once: Arc::new(Semaphore::new(JUDGED_AT_ONCE)),
-        })
+        Ok(Self { serving: watch::Sender::new(serving), clock, nth: AtomicU32::new(0) })
     }
 
     /// Serves `settings` from now on. Refused where they do not serve, and then
@@ -200,7 +220,7 @@ impl Tls {
     /// what it showed on that connection, by the settings served now: they may
     /// have changed since the handshake began, and later ones judge it as an open
     /// connection.
-    fn known(
+    async fn known(
         &self,
         opened_by: OpenedBy,
         stream: impl Into<tokio_rustls::TlsStream<ByteStream>>,
@@ -210,27 +230,27 @@ impl Tls {
         let (_, session) = stream.get_ref();
         let version = version_of(session).ok_or(Insecure::Fault)?;
         let shown = session.peer_certificates().unwrap_or_default();
-        let chain: Vec<_> = shown.iter().map(|der| der.clone().into_owned()).collect();
-        let now = self.clock.now().ok_or(Insecure::Fault)?;
+        let chain = shown.iter().map(|der| der.clone().into_owned()).collect();
+        let met = Met { clock: self.clock.clone(), opened_by, chain, peer: ends.peer };
+        let met = Arc::new(met);
+        let turns = met.turns(&self.now_serving())?;
+        let turn = match &turns {
+            Some(turns) => Some(turns.of_a_new_one().await?),
+            None => None,
+        };
         let mut current = self.serving.subscribe();
-        let serving = current.borrow_and_update().clone();
-        let revocations = serving.revocations()?;
-        let (name, certificate) =
-            serving.judge(opened_by, &chain, ends.peer, now, Asked::Whether)?;
+        let under = current.borrow_and_update().clone();
+        let revocations = under.revocations()?;
+        let (name, certificate) = met.judged(&under, Asked::Whether, turn).await?;
         let nth = self.nth.fetch_add(1, Ordering::Relaxed) % JUDGED_IN_TURN;
         let watched = Watched {
             serving: current,
-            under: serving.clone(),
+            under,
             revocations,
-            open: Arc::new(Open {
-                clock: self.clock.clone(),
-                opened_by,
-                chain,
-                peer: ends.peer,
-                name: name.clone(),
-            }),
-            turn: JUDGED_APART.saturating_mul(nth),
-            judged_at_once: self.judged_at_once.clone(),
+            met,
+            name: name.clone(),
+            wait: JUDGED_APART.saturating_mul(nth),
+            turns,
         };
         let unfit: Unfit = Box::pin(watched.until_unfit());
         let peer = PeerIdentity { name, certificate, ends, version };
@@ -246,7 +266,7 @@ impl Tls {
         }
         let stream = hello.into_stream(serving.config_for(ends.peer)).await;
         let stream = stream.map_err(|e| reason::of_handshake(&e))?;
-        self.known(OpenedBy::Peer, stream, ends)
+        self.known(OpenedBy::Peer, stream, ends).await
     }
 
     async fn dialled(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
@@ -255,7 +275,7 @@ impl Tls {
         let connector = TlsConnector::from(ready.config.clone());
         let stream: io::Result<_> = connector.connect(ready.name.clone(), stream).await;
         let stream = stream.map_err(|e| reason::of_handshake(&e))?;
-        self.known(OpenedBy::Us, stream, ends)
+        self.known(OpenedBy::Us, stream, ends).await
     }
 }
 

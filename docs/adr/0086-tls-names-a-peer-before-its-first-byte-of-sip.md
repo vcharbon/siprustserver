@@ -66,7 +66,7 @@ failed; never for a connection. What it gave last serves on. Most are fetched in
 clear, so each list is checked as it arrives: signed by a certificate the operator stated, as the
 library verifies, and taking the place of none but an older one of the same key and distribution
 point. Of each key 256 are kept, 32 MB at most each and 64 MB together: those in date first, and
-among them those that served, so no authority crowds out another.
+among them those that served, so no authority crowds out another. A policy that needs more is a `RevocationCheck` of its own.
 
 The library reads the first alone of the lists that cover a certificate, and stops at one it cannot
 verify. So each certificate of a path is asked about by itself, of each list its issuer signed, in
@@ -89,10 +89,10 @@ authority one of them names as its issuer is asked. Handshakes may run on a runt
 ### 6. Settings are replaced whole
 
 `Tls::replace` checks the new settings as a start does and serves them at once, or refuses them
-and changes nothing. Each open connection is judged again under them within 5 s, or as fast as two
-threads read its lists, and every 5 min, so an ended certificate ends its connection. Its revocation is asked again only
-as the settings or a list change. One that cannot be told cuts nobody: a list nobody renewed would
-cut every customer at once.
+and changes nothing. Each open connection is judged again under them within 5 s, and every 5 min, so
+an ended certificate ends its connection. Its revocation is asked again only as the settings or a
+list change, away from the runtime and in turns of its authority's own, so long lists delay no other
+customer. One that cannot be told cuts nobody: a list nobody renewed would cut all at once.
 
 ### 7. A `sips:` URI leaves over TLS
 
@@ -119,13 +119,12 @@ The long lane replays every scenario over TLS (`SCENARIO_TRANSPORT=tls`).
   dialog goes to an address, and a peer that shares it could be sent another's.
 - Nothing bounds the connections of one address, nor how long an authenticated peer stays idle.
   Silent strangers may hold the 256 places, 5 s each.
-- **Lists are read as the TLS library reads them**: a list signed by an authority's new key says
-  nothing of whom the old one issued, and a path that holds certificates of both under one name is
-  unknown. A serial is compared byte for byte. Each new connection, its key proved, has the
-  signature of its lists read twice: 5 ms for 100,000 entries, 45 ms for a million.
+- **Lists are read as the TLS library reads them**: one signed by an authority's new key does not
+  revoke whom the old key issued, who is let in as long as the old key's own list is in date. A path
+  that holds certificates of both under one name is unknown. A new connection has its lists read
+  twice: 5 ms for 100,000 entries, 45 ms for a million.
 - `RevocationLists` asks no OCSP, and forgets its lists as the process ends: an old one still in date
   may then be replayed to it. A list its authority issues no more goes on revoking until then.
-- A stranger who replays a chain learns from the alert whether its authority is trusted.
 
 ## Alternatives considered
 

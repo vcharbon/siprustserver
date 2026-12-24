@@ -19,9 +19,10 @@ use webpki::{
     ExtendedKeyUsageValidator, KeyPurposeIdIter, OwnedCertRevocationList, RevocationCheckDepth,
     RevocationOptionsBuilder, UnknownStatusPolicy,
 };
+use x509_parser::asn1_rs::Any;
 use x509_parser::prelude::{CertificateRevocationList, FromDer, X509Certificate};
 
-use crate::authority::{is_key_for, is_one_key, Authority};
+use crate::authority::{is_key_for, is_one_key, states, Authority};
 use crate::crypto::{provider, CertificateTime};
 use crate::revocation::{Revocation, RevocationCheck, VerifiedPath};
 use crate::settings::SettingsRefused;
@@ -135,6 +136,9 @@ impl List {
             return Err("it is too long".to_string());
         }
         let (_, stated) = CertificateRevocationList::from_der(&der).map_err(|e| e.to_string())?;
+        let (_, whole) = Any::from_der(&der).map_err(|e| e.to_string())?;
+        let after = whole.data.strip_prefix(stated.tbs_cert_list.as_ref());
+        let after = after.ok_or("it does not begin with what is signed")?;
         let signer_of = |der: &CertificateDer<'_>| {
             let (_, signer) = X509Certificate::from_der(der).ok()?;
             let anchor = anchor_from_trusted_cert(der).ok()?.to_owned();
@@ -142,10 +146,7 @@ impl List {
             let key = &signer.public_key().subject_public_key.data;
             let is_signed = |one: &&dyn SignatureVerificationAlgorithm| {
                 let (list, signature) = (stated.tbs_cert_list.as_ref(), &stated.signature_value);
-                let is_stated = one.signature_alg_id().get(2..).is_some_and(|id| {
-                    id.starts_with(stated.signature_algorithm.algorithm.as_bytes())
-                });
-                is_stated
+                states(after, &one.signature_alg_id())
                     && is_key_for(&anchor, *one)
                     && one.verify_signature(key, list, &signature.data).is_ok()
             };
@@ -215,10 +216,25 @@ fn failed(before: &[Arc<List>], why: String) -> Merged {
     Merged { lists: before.to_vec(), left: vec![why], due: None }
 }
 
+/// Those of `all` that serve, in date and newest first. Of one list issued again
+/// and again the newest serves; where that is late, the newest in date beside it;
+/// where two are of one date, both.
+fn serving(mut all: Vec<Arc<List>>, now: i64) -> Vec<Arc<List>> {
+    all.sort_by_key(|list| Reverse((list.due > now, list.issued)));
+    let mut lists: Vec<Arc<List>> = Vec::new();
+    for list in all {
+        let serves_better = |held: &Arc<List>| {
+            held.is_again(&list) && (held.issued > list.issued || held.der == list.der)
+        };
+        if !lists.iter().any(serves_better) {
+            lists.push(list);
+        }
+    }
+    lists
+}
+
 /// The lists that serve after `before` as `given` came. Each is taken or left by
-/// itself, so one in fault holds back no revocation another tells of. Of one list
-/// issued again and again the newest serves; where that is late, the newest in
-/// date beside it; where two are of one date, both.
+/// itself, so one in fault holds back no revocation another tells of.
 fn merged(
     given: Vec<CertificateRevocationListDer<'static>>,
     signers: &[CertificateDer<'static>],
@@ -237,17 +253,7 @@ fn merged(
         }
     }
     let is_faulty = !left.is_empty();
-    let mut all: Vec<_> = read.iter().chain(before).cloned().collect();
-    all.sort_by_key(|list| Reverse((list.due > now, list.issued)));
-    let mut lists: Vec<Arc<List>> = Vec::new();
-    for list in all {
-        let serves_better = |held: &Arc<List>| {
-            held.is_again(&list) && (held.issued > list.issued || held.der == list.der)
-        };
-        if !lists.iter().any(serves_better) {
-            lists.push(list);
-        }
-    }
+    let lists = serving(read.iter().chain(before).cloned().collect(), now);
     if !read.iter().all(|given| lists.iter().any(|held| held.der == given.der)) {
         left.push("a newer one serves".to_string());
     }
@@ -418,7 +424,7 @@ impl RevocationCheck for RevocationLists {
             let held = kept.held.borrow().lists.clone();
             lists.extend(held.into_iter().filter(is_of_the_path));
         }
-        lists.sort_by_key(|list| Reverse((list.due > seconds, list.issued)));
+        let lists = serving(lists, seconds);
         let asked = |above: &[CertificateDer<'_>], anchor: &TrustAnchor<'_>, lists: &[_], how| {
             let (unknown, expired) = how;
             let asking = RevocationOptionsBuilder::new(lists)
