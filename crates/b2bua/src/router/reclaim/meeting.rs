@@ -38,10 +38,13 @@ use crate::store::Enveloped;
 /// - A **reverse** copy reaches the call's record. An ending copy that
 ///   contains the record, or that diverged from it and ranks higher on the
 ///   lifecycle, ends the call: `Terminated`, it is discharged here
-///   ([`discharge_met_ending`]); `Terminating`, its `Terminated` write is
-///   awaited. Otherwise the copy that contains the other stands: the copy
-///   taken whole is the call's new record, its answered INVITEs seeded in
-///   the layer ([`answered_invite_seeds`]). A record that stands below the
+///   ([`discharge_met_ending`]); `Terminating`, its next write is awaited
+///   where the two diverged, or while the copy relays a request only it can
+///   answer ([`relays_elsewhere`]). Any other `Terminating` copy is taken
+///   whole, and its end run here: the copy is shed once its transactions clear,
+///   ended or not (ADR-0014). Otherwise the copy that contains the other
+///   stands: the copy taken whole is the call's new record, its answered
+///   INVITEs seeded in the layer ([`answered_invite_seeds`]). A record that stands below the
 ///   CSeq of a request the copy sent, a keepalive probe (any other request is
 ///   a compared write), is written once at that CSeq ([`announce_reclaim`]):
 ///   the copy plays on from a write that had not reached it ([`covers`]).
@@ -123,12 +126,15 @@ async fn settle_copies(
     ctx.meeting_waves.record(peer, label, 1);
     let ending = incoming.call.state != CallModelState::Active;
     if let (FlushDirection::Reverse, true) = (direction, ending) {
-        let ends_here = match &met {
-            Met::Incoming(_) => true,
+        let the_copy_ends_it = match &met {
+            Met::Incoming(_) => {
+                incoming.call.state == CallModelState::Terminated
+                    || relays_elsewhere(&incoming.call, &ctx.relay_owner)
+            }
             Met::Diverged => lifecycle_behind(&live.call, &incoming.call),
             Met::Held(_) => false,
         };
-        if ends_here {
+        if the_copy_ends_it {
             let diverged =
                 matches!(met, Met::Diverged) && live.call.state == CallModelState::Active;
             if diverged && end_over_an_ending(ctx, call_ref, live, &incoming, now_ms).await {
@@ -316,6 +322,16 @@ fn takes_a_copys_dial(live: &Call, taken: &Call, this: &call::RelayOwner) -> boo
             live.b_legs.iter().find(|l| l.leg_id == leg.leg_id && l.outbound_invite().is_some());
         dialled_there && held.is_none_or(|held| !answered(held) && answered(leg))
     })
+}
+
+/// Whether a worker of another ordinal than `this` relays a request `ending`
+/// holds open: that worker alone holds the originator's server transaction,
+/// and its own teardown answers it.
+fn relays_elsewhere(ending: &Call, this: &call::RelayOwner) -> bool {
+    let theirs = |r: &call::RequestRecord| r.relayed_by.ordinal != this.ordinal && !r.is_own();
+    std::iter::once(&ending.a_leg).chain(&ending.b_legs).flat_map(|leg| leg.dialogs.iter()).any(
+        |d| d.requests.iter().any(theirs) || call::helpers::invite_relay(d).is_some_and(theirs),
+    )
 }
 
 /// The live timer service follows the ledger `taken` holds: every entry it
