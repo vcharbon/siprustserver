@@ -76,28 +76,39 @@ pub(super) async fn refuse_the_unwritten(ctx: &RouterCtx, failed: Failed<'_>) {
 
 /// Write on `call_ref`'s resident record, when it changes it, what the
 /// transaction layer made true of `event`, and that the call owes the release
-/// of its limiter key, which the lost turn may have counted. The live copy
-/// owes that release before the settling runs, which may panic too; the write
-/// takes both to the backup.
+/// of its limiter key ([`settled`]); the write takes both to the backup.
 async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
     let _guard = ctx.state.lock(call_ref).await;
     if fenced(ctx, call_ref) {
         return;
     }
-    let Some(safepoint) = ctx.state.peek(call_ref) else { return };
-    if safepoint.state == CallModelState::Terminated {
-        return;
-    }
     let now_ms = ctx.clock.now_ms();
+    if let Some(settled) = settled(ctx, call_ref, event, now_ms) {
+        let label = &"the safepoint of a turn that panicked";
+        commit_safepoint(ctx, call_ref, settled, now_ms, label).await;
+    }
+}
+
+/// The resident record of the live `call_ref` with `event` settled at `now_ms`
+/// and the release of its limiter key owed, which the lost turn may have
+/// counted; `None` when that changes nothing. The live copy owes the release
+/// before the event is settled, which may panic too.
+fn settled(
+    ctx: &RouterCtx,
+    call_ref: &str,
+    event: &CallEvent,
+    now_ms: i64,
+) -> Option<HandlerResult> {
+    let safepoint = ctx.state.peek(call_ref)?;
+    if safepoint.state == CallModelState::Terminated {
+        return None;
+    }
     let mut owing = safepoint.clone();
     owing.limiter.owe_release();
     ctx.state.update_quiet(owing.clone());
     let mut settled = HandlerResult::new(owing);
     super::tripped_event::settle(&mut settled, event, now_ms);
-    if settled.call != safepoint {
-        let label = &"the safepoint of a turn that panicked";
-        commit_safepoint(ctx, call_ref, settled, now_ms, label).await;
-    }
+    (settled.call != safepoint).then_some(settled)
 }
 
 #[cfg(test)]

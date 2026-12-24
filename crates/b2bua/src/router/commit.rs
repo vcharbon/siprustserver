@@ -646,4 +646,6 @@ async fn push(ctx: &Arc<RouterCtx>, call_ref: &str, entry: TurnEntry) {
 }
 
 #[cfg(test)]
+mod cdr_first_tests;
+#[cfg(test)]
 mod tests;
