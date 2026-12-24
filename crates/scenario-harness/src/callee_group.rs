@@ -235,6 +235,9 @@ impl UdpEndpoint for SubEndpoint {
     ) -> Result<(), SendError> {
         self.shared.send_on(buf, dst, connection).await
     }
+    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
+        self.shared.reached_on(connection, dst)
+    }
     fn transport(&self) -> sip_message::Transport {
         self.shared.transport()
     }

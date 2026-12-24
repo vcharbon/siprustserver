@@ -366,6 +366,12 @@ impl UdpEndpoint for StreamEndpoint {
         put.map_err(refusal)
     }
 
+    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
+        let table = &self.shared.table;
+        let same_peer = || connection.peer().and_then(|who| table.newest_of(who));
+        table.get(connection).or_else(same_peer).map_or(dst, |open| open.peer)
+    }
+
     async fn recv(&self) -> Option<UdpPacket> {
         self.shared.inbound.take().await
     }

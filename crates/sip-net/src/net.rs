@@ -50,6 +50,14 @@ pub trait UdpEndpoint: Send + Sync {
         self.send_to(buf, dst).await
     }
 
+    /// The address [`send_on`](Self::send_on) sends to now, what a record of the
+    /// send names: that of the open connection it takes, else `dst`. An endpoint
+    /// that wraps another forwards it.
+    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
+        let _ = connection;
+        dst
+    }
+
     /// Await the next inbound packet. `None` once the
     /// endpoint's queue is closed and drained.
     async fn recv(&self) -> Option<UdpPacket>;
@@ -177,6 +185,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
         connection: ConnectionId,
     ) -> Result<(), SendError> {
         (**self).send_on(buf, dst, connection).await
+    }
+    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
+        (**self).reached_on(connection, dst)
     }
     async fn recv(&self) -> Option<UdpPacket> {
         (**self).recv().await

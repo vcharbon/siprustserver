@@ -5,8 +5,11 @@
 //! endpoint's own rules to be seen alone.
 
 use std::collections::HashMap;
+use std::io;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -20,7 +23,7 @@ use sip_net::{
     UdpPacket,
 };
 use sip_net_testkit::SimulatedSignalingNetwork;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, BufStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufStream, ReadBuf};
 use tokio::runtime::{Handle, Id};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -35,8 +38,56 @@ fn name(text: &str) -> PeerName {
     PeerName::new(text).expect("a peer name")
 }
 
-/// Takes the line a peer opens with for its name. Its stream keeps what is
-/// written until it is flushed, as one that encrypts may.
+/// What a peer sends, once named, to refuse this side, and to close with no word
+/// of it.
+const REFUSAL: u8 = 0x15;
+const ABRUPT: u8 = 0x16;
+
+/// The stream of a named peer. It keeps what is written until it is flushed, as
+/// one that encrypts may, and takes none where it `breaks`.
+struct Spoken {
+    inner: BufStream<ByteStream>,
+    breaks: bool,
+}
+
+impl AsyncRead for Spoken {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buf.filled().len();
+        let read = Pin::new(&mut self.inner).poll_read(cx, buf);
+        match buf.filled().get(before) {
+            Some(&REFUSAL) => Poll::Ready(Err(io::Error::other(Insecure::RefusedByPeer))),
+            Some(&ABRUPT) => Poll::Ready(Err(io::ErrorKind::UnexpectedEof.into())),
+            _ => read,
+        }
+    }
+}
+
+impl AsyncWrite for Spoken {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        if self.breaks {
+            return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
+        }
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// Takes the line a peer opens with for its name.
 #[derive(Default)]
 struct Doorman {
     expected: HashMap<SocketAddr, PeerName>,
@@ -73,7 +124,9 @@ impl Doorman {
             assert!(!faulty, "a fault while a connection is served");
         });
         *self.secured_on.lock().unwrap() = Some(Handle::current().id());
-        Ok(Secured { stream: Box::new(BufStream::new(stream)), peer, unfit })
+        let breaks = peer.name.as_str() == "breaking";
+        let stream = Spoken { inner: BufStream::new(stream), breaks };
+        Ok(Secured { stream: Box::new(stream), peer, unfit })
     }
 }
 
@@ -425,4 +478,73 @@ async fn connections_are_secured_on_the_runtime_stated_for_it() {
     assert!(packet.expect("in time").is_some());
     assert_eq!(*secured_on.lock().unwrap(), Some(apart.handle().id()));
     apart.shutdown_background();
+}
+
+/// A peer may refuse this side once the connection is taken for secured: what it
+/// was sent till then is told unreached, and nothing it had is.
+#[tokio::test(start_paused = true)]
+async fn what_a_peer_that_refuses_this_side_never_read_is_told_unreached() {
+    for (who, says, told) in [
+        ("trunk", vec![REFUSAL], 2),
+        ("trunk", [message(9).into_bytes(), vec![REFUSAL]].concat(), 0),
+        ("trunk", vec![ABRUPT], 0),
+        ("breaking", vec![REFUSAL], 2),
+    ] {
+        let guarded = Guarded::new(&[(5, who)], StreamLimits::default()).await;
+        let trunk = guarded.net.streams().listen(at(5)).await.expect("listens");
+        for n in [1, 2] {
+            guarded.listener.send_to(message(n).as_bytes(), at(5)).await.expect("waits");
+        }
+        let mut end = dialled(&*trunk).await;
+        end.write_all(format!("{who}\n").as_bytes()).await.expect("writes");
+        elapse(5).await;
+        for part in says.chunks(message(9).len()) {
+            end.write_all(part).await.expect("writes");
+            elapse(5).await;
+        }
+        elapse(300).await;
+        let case = format!("{who} {}", says.len());
+        assert_eq!(guarded.unreached.lock().unwrap().len(), told, "{case}");
+        let refused = u64::from(says.ends_with(&[REFUSAL]));
+        assert_eq!(guarded.counts().closed(CloseReason::RefusedByPeer), refused, "{case}");
+        assert_eq!(guarded.counts().closed(CloseReason::PeerClosed), 1 - refused, "{case}");
+        assert_eq!((guarded.counts().unsent, guarded.counts().open), (0, 0), "{case}");
+    }
+}
+
+/// What is kept in case of a refusal is bounded as what waits is.
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_never_speaks_has_no_more_kept_for_it_than_may_wait() {
+    let limits = StreamLimits { max_unwritten: 2 * message(1).len(), ..StreamLimits::default() };
+    let guarded = Guarded::new(&[(5, "trunk")], limits).await;
+    let trunk = guarded.net.streams().listen(at(5)).await.expect("listens");
+    guarded.listener.send_to(message(1).as_bytes(), at(5)).await.expect("waits");
+    let mut end = dialled(&*trunk).await;
+    end.write_all(b"trunk\n").await.expect("writes");
+    for n in 2..6 {
+        elapse(50).await;
+        guarded.listener.send_to(message(n).as_bytes(), at(5)).await.expect("sends");
+    }
+    elapse(50).await;
+    end.write_all(&[REFUSAL]).await.expect("writes");
+    elapse(50).await;
+    assert_eq!(guarded.unreached.lock().unwrap().len(), 2);
+}
+
+/// What a record of a send names is where the message goes.
+#[tokio::test(start_paused = true)]
+async fn a_send_on_a_connection_reaches_its_peer_wherever_that_peer_listens() {
+    let guarded = Guarded::new(&[], StreamLimits::default()).await;
+    let first = guarded.peer(7, &format!("alice\n{}", message(1))).await;
+    let asked = guarded.received().await.connection.expect("a connection");
+    let reached = || guarded.listener.reached_on(asked, at(77));
+    assert_eq!(reached(), at(7));
+    let second = guarded.peer(8, "alice\n").await;
+    elapse(100).await;
+    drop(first);
+    elapse(100).await;
+    assert_eq!(reached(), at(8), "the same peer's");
+    drop(second);
+    elapse(100).await;
+    assert_eq!(reached(), at(77), "none is open");
 }

@@ -12,7 +12,7 @@ use call::TxnKind;
 use sip_message::SipMessage;
 use sip_net::stream::{ByteStream, ByteStreams};
 use sip_txn::timers::{TIMER_B, TIMER_H};
-use sip_txn::{TransactionConfig, TransactionEvent};
+use sip_txn::{Reoffer, TransactionConfig, TransactionEvent, TxnSeed};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const CALLEE: &str = "192.0.2.20:5060";
@@ -203,5 +203,33 @@ async fn an_out_of_dialog_options_is_answered_on_its_connection_and_forgotten() 
         assert_eq!(stack.txn.metrics().active_transactions(), 0);
     }
     assert!(stack.drain_peer().is_empty());
+    let _ = stack.drain_events();
+}
+
+/// A CANCEL that names no INVITE here is its consumer's: it answers it, or
+/// rebuilds the INVITE and offers the CANCEL again. Either answer goes on the
+/// connection the CANCEL came in on.
+#[tokio::test(start_paused = true)]
+async fn the_answer_to_a_cancel_of_no_invite_here_goes_on_its_connection() {
+    let mut stack = Stack::over_connections(PEER, config()).await;
+    let mut caller = caller(&stack).await;
+    let cancel = inbound_request("CANCEL", "z9hG4bK-stray", "stray", None);
+    caller.write_all(&cancel).await.expect("writes");
+    elapse_ms(20).await;
+    let none = parse_response(&answer(481, "CANCEL", "stray"));
+    stack.txn.send_response(none, addr(PEER)).await.expect("sent");
+    assert!(answers(&mut caller).await.starts_with("SIP/2.0 481 "));
+
+    let cancel = inbound_request("CANCEL", "z9hG4bK-again", "again", None);
+    caller.write_all(&cancel).await.expect("writes");
+    elapse_ms(20).await;
+    let invite = request_of(&inbound_request("INVITE", "z9hG4bK-again", "again", None));
+    let seed =
+        TxnSeed::ServerInvite { request: invite, to_tag: None, provisional: None, leg_id: None };
+    stack.txn.seed("again", vec![seed]).await.expect("runs");
+    let again = SipMessage::Request(request_of(&cancel));
+    assert_eq!(stack.txn.reoffer(again, addr(PEER)).await.expect("runs"), Reoffer::Matched);
+    assert!(answers(&mut caller).await.starts_with("SIP/2.0 200 "));
+    assert_eq!(count_responses(&stack.drain_peer(), 200), 0);
     let _ = stack.drain_events();
 }

@@ -145,6 +145,9 @@ impl UdpEndpoint for ParanoidEndpoint {
         self.check_send(buf, dst);
         self.inner.send_on(buf, dst, connection).await
     }
+    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(connection, dst)
+    }
     async fn recv(&self) -> Option<UdpPacket> {
         self.inner.recv().await
     }

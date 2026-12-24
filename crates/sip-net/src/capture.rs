@@ -5,7 +5,7 @@
 //! Each capture opened on a file appends a section of its own, so a file that
 //! several runs of a process captured to stays one readable capture. A
 //! datagram is recorded when it is delivered to the consumer (`recv`,
-//! `try_recv`) or handed to the transport (`send_to`), stamped with the wall
+//! `try_recv`) or handed to the transport (`send_to`, `send_on`), stamped with the wall
 //! clock then: what a pre-ingress hook answers or drops on the receive path
 //! never reaches the consumer and is not recorded.
 
@@ -157,8 +157,12 @@ impl UdpEndpoint for CaptureEndpoint {
         dst: SocketAddr,
         connection: ConnectionId,
     ) -> Result<(), SendError> {
-        self.record(self.inner.egress_local_addr(dst), dst, buf);
+        let to = self.inner.reached_on(connection, dst);
+        self.record(self.inner.egress_local_addr(to), to, buf);
         self.inner.send_on(buf, dst, connection).await
+    }
+    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(connection, dst)
     }
     fn transport(&self) -> sip_message::Transport {
         self.inner.transport()

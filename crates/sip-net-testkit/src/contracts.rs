@@ -659,7 +659,11 @@ impl UdpEndpoint for RecordedEndpoint {
         dst: SocketAddr,
         connection: ConnectionId,
     ) -> Result<(), SendError> {
-        self.record_send(buf, dst, self.inner.send_on(buf, dst, connection)).await
+        let to = self.inner.reached_on(connection, dst);
+        self.record_send(buf, to, self.inner.send_on(buf, dst, connection)).await
+    }
+    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(connection, dst)
     }
     async fn recv(&self) -> Option<UdpPacket> {
         let pkt = self.inner.recv().await;

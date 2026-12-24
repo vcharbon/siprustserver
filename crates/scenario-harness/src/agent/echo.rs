@@ -170,6 +170,9 @@ impl UdpEndpoint for EchoEndpoint {
         self.echoes.lock().expect("echoes").on_outbound(buf, dst);
         self.inner.send_on(buf, dst, connection).await
     }
+    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(connection, dst)
+    }
     fn transport(&self) -> sip_message::Transport {
         self.inner.transport()
     }

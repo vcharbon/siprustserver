@@ -150,6 +150,9 @@ impl UdpEndpoint for FaultyEndpoint {
             None => Ok(()),
         }
     }
+    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(connection, dst)
+    }
     fn transport(&self) -> sip_message::Transport {
         self.inner.transport()
     }
