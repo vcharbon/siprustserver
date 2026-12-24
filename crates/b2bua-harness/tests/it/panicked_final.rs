@@ -1,16 +1,17 @@
 //! A panic in the entry that carries the final of a caller's initial INVITE,
 //! on a call still ending as the entry leaves (ADR-0020 X6): she is sent that
 //! final at once, and once only, whichever step of the entry panicked, and the
-//! steps behind that one run.
+//! steps behind that one run. So is she when the turn panicked behind the write
+//! that states that final, ahead of its entry.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
-use b2bua::turn_probe::{EntryStep, Hold, TurnMark, TurnProbe};
+use b2bua::turn_probe::{EntryStep, Hold, TurnMark, TurnPoint, TurnProbe};
 use b2bua::TurnProbes;
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::callflow::OFFER_SDP;
@@ -25,16 +26,19 @@ const ROUND_TRIP: Duration = Duration::from_millis(2 * SIMULATED_TRANSIT_DELAY_M
 /// How long a setup lasts, or bob rings, before it is given up.
 const GIVEN_UP: Duration = Duration::from_secs(5);
 
-/// Panics once, on the nth message turns send from now on, or on the next
-/// `step` of an entry.
+/// Panics once, on the nth message turns send from now on, on the next `step`
+/// of an entry, or behind the next write.
 #[derive(Default)]
 struct PanicsOnce {
     message: AtomicUsize,
+    write: AtomicBool,
     step: Mutex<Option<EntryStep>>,
 }
 
 impl TurnProbe for PanicsOnce {
-    fn reached(&self, _: &TurnMark<'_>) -> Option<Hold> {
+    fn reached(&self, mark: &TurnMark<'_>) -> Option<Hold> {
+        let panics = mark.point == TurnPoint::Logged && self.write.swap(false, Ordering::SeqCst);
+        assert!(!panics, "probe: panic behind a write");
         None
     }
 
@@ -137,6 +141,28 @@ async fn a_panicked_rejection_still_reaches_the_caller() {
         cancel.respond(200, "OK").await;
         uas.respond(487, "Request Terminated").await;
         assert_released(&s, 1).await;
+        let alice = s.alice.addr();
+        assert_eq!(finals_to(&s.finish().await, alice), [status], "one final");
+    }
+}
+
+/// The turn that gives the call up panics behind its write, nothing of it
+/// left: alice is sent the final the record states at once, and once. bob,
+/// never CANCELled, ends his own INVITE.
+#[tokio::test(start_paused = true)]
+async fn a_rejection_whose_turn_panicked_behind_its_write_reaches_the_caller() {
+    for (how, status) in [(GivenUp::Setup, 408), (GivenUp::NoAnswer, 480)] {
+        let (s, probe) = scene(&format!("panicked-behind-the-{status}"), how).await;
+        let (mut call, mut uas) = ringing(&s).await;
+        probe.write.store(true, Ordering::SeqCst);
+        s.h.advance(GIVEN_UP).await;
+        let given_up = Instant::now();
+        let answered = call.try_expect_final(status).await;
+        answered.unwrap_or_else(|e| panic!("alice has no {status}: {e}"));
+        assert!(given_up.elapsed() <= ROUND_TRIP, "answered after {:?}", given_up.elapsed());
+        assert_released(&s, 1).await;
+        uas.respond(480, "Temporarily Unavailable").await;
+        uas.expect_ack().await;
         let alice = s.alice.addr();
         assert_eq!(finals_to(&s.finish().await, alice), [status], "one final");
     }

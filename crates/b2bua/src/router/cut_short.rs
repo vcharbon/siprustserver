@@ -146,3 +146,5 @@ mod stated_final_tests;
 mod tests;
 #[cfg(test)]
 mod unforced_cdr_tests;
+#[cfg(test)]
+mod verdict_final_tests;
