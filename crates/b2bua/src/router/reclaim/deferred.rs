@@ -14,11 +14,14 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use super::super::materialise::{arm, materialise, Materialised, Origin};
+use super::super::materialise::arm;
 use super::super::release::{release_call, ReleaseKind};
 use super::super::undecided::{is_undecided, settle_undecided};
 use super::super::RouterCtx;
-use super::bulk::{announce_reclaim, smoothing};
+use super::bulk::smoothing;
+use super::panicked_restore::{
+    end_unparkable, leave_for_the_second_try, park_behind_a_boundary, Try,
+};
 use b2bua_sdk::event::CallEvent;
 
 /// The topic of a deferred step's notice, an internal event the router raises
@@ -26,6 +29,8 @@ use b2bua_sdk::event::CallEvent;
 const TOPIC: &str = "deferred-reclaim";
 /// The notice's outcome for a bulk park.
 const PARK: &str = "park";
+/// The notice's outcome for a bulk park the pass's own try of panicked.
+const PARK_AGAIN: &str = "park-again";
 /// The notice's outcome for the arming of a parked call; the cohort's largest
 /// past-due keepalive gap rides the payload.
 const ARM: &str = "arm";
@@ -50,6 +55,12 @@ pub(in crate::router) enum ArmingEnded {
 /// Queue the bulk park of `call_ref` on its own queue; whether it was queued.
 pub(in crate::router) fn offer_park(ctx: &Arc<RouterCtx>, call_ref: &str) -> bool {
     queue(ctx, notice(call_ref, TOPIC, PARK, serde_json::Value::Null))
+}
+
+/// Queue the bulk park of `call_ref`, one try of which panicked, on its own
+/// queue; whether it was queued.
+pub(in crate::router) fn offer_park_again(ctx: &Arc<RouterCtx>, call_ref: &str) -> bool {
+    queue(ctx, notice(call_ref, TOPIC, PARK_AGAIN, serde_json::Value::Null))
 }
 
 /// Queue the arming of the parked `call_ref`, its keepalives smoothed over a
@@ -108,7 +119,8 @@ pub(in crate::router) fn deferred_turn<'a>(
             return;
         }
         match (outcome.as_str(), report) {
-            (PARK, _) => park_turn(ctx, call_ref).await,
+            (PARK, _) => park_turn(ctx, call_ref, Try::First).await,
+            (PARK_AGAIN, _) => park_turn(ctx, call_ref, Try::Second).await,
             (ARM, Some(report)) => {
                 arm_turn(ctx, call_ref, payload.as_i64().unwrap_or_default(), report).await
             }
@@ -117,18 +129,22 @@ pub(in crate::router) fn deferred_turn<'a>(
     })
 }
 
-/// The bulk park of `call_ref`, as the park pass takes it (`bulk::park_one`).
-/// A call found parked is announced: the park that made it resident may have
-/// panicked before it was.
-async fn park_turn(ctx: &Arc<RouterCtx>, call_ref: &str) {
+/// The bulk park of `call_ref`, as the park pass takes it (`bulk::park_one`),
+/// at its `first` try. A first try that panics is followed by the second at
+/// once, ahead of the arming queued behind this turn; a call whose second
+/// panics is ended ([`end_unparkable`]). A call live beside the reclaim is
+/// left as it is.
+async fn park_turn(ctx: &Arc<RouterCtx>, call_ref: &str, first: Try) {
     {
         let _guard = ctx.state.lock(call_ref).await;
-        match materialise(ctx, call_ref, Origin::Park).await {
-            Materialised::Parked(call) => _ = announce_reclaim(ctx, call),
-            Materialised::Resident(call) if ctx.state.is_parked(call_ref) => {
-                _ = announce_reclaim(ctx, call)
-            }
-            _ => {}
+        let live = ctx.state.contains(call_ref) && !ctx.state.is_parked(call_ref);
+        let mut parked = park_behind_a_boundary(ctx, call_ref, first).await;
+        if !parked && first == Try::First && !live {
+            parked = leave_for_the_second_try(ctx, call_ref)
+                && park_behind_a_boundary(ctx, call_ref, Try::Second).await;
+        }
+        if !parked && !live {
+            end_unparkable(ctx, call_ref).await;
         }
     }
     release_if_left(ctx, call_ref).await;
