@@ -79,6 +79,7 @@ mod seeds;
 mod settled_request;
 mod trigger;
 mod unsent;
+pub(in crate::router) use given_up_dialled::holds_cancel_on;
 pub(in crate::router) use met_seeds::{answered_invite_seeds, dialled_invite_seeds};
 pub(in crate::router) use named_requests::names_request_in_flight;
 pub(in crate::router) use rejected_dialled::rejected_dialled_seeds;

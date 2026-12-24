@@ -15,6 +15,9 @@ use crate::layer::HomeId;
 #[derive(Debug, Clone)]
 pub enum TransactionEvent {
     /// A SIP message that survived dedup/absorption and should reach the app.
+    /// A 100 never matches: the layer absorbs one its client transaction
+    /// takes, and hands up only the 100 to an INVITE it holds no transaction
+    /// for, which another node may have sent.
     Message {
         message: Box<SipMessage>,
         src: SocketAddr,

@@ -340,6 +340,13 @@ impl Owner {
         unowed
     }
 
+    /// Whether `resp` answers an INVITE whose client transaction this layer
+    /// does not hold.
+    fn is_unopened_invite_response(&self, resp: &SipResponse) -> bool {
+        *resp.cseq().method() == Method::Invite
+            && resp.top_via().branch().is_some_and(|b| !self.clients.contains_key(b))
+    }
+
     pub(super) async fn handle_inbound_response(
         &mut self,
         homes: &Homes,
@@ -392,6 +399,9 @@ impl Owner {
                     self.rearm_invite_bound(branch);
                     self.flush_cancel_on_provisional(homes, branch).await;
                 }
+            }
+            if !reoffer && self.is_unopened_invite_response(&resp) {
+                self.emit(TransactionEvent::response(resp, arrival, false));
             }
             return matched;
         }

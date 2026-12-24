@@ -105,7 +105,8 @@ replaces the parked datagram. Counter: `cancel_retransmits`.
   it over to the survivor, whose rebuilt transaction takes it as a provisional
   (`a_cancel_held_at_the_kill_is_sent_by_the_survivor_on_the_callees_100`;
   `ringing_call_taken_over_on_departure.rs`, the 100 cell). A 100 matching no
-  transaction is absorbed by the layer without materialising the call.
+  transaction materialises the call only while its copy holds that INVITE's
+  CANCEL past Timer B (`dead_hop_answers_after_a_loss.rs`); any other is dropped.
 - A re-INVITE round the survivor of a takeover rebuilt with no provisional on
   record is never CANCELed by it.
 

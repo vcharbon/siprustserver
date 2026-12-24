@@ -4,6 +4,7 @@
 //! §9.1) or a late final. None is in flight: it brings no takeover of its own.
 
 use call::{Call, Leg, OutboundInvite};
+use sip_message::header::same_branch;
 use sip_txn::TxnSeed;
 
 use super::seed_images::ImageReads;
@@ -13,6 +14,17 @@ use super::seeds::{dialled_seed, left_until};
 /// final, from its Timer B on and for the hold that follows it.
 pub(super) fn given_up_seeds(call: &Call, now_ms: i64, reads: &ImageReads) -> Vec<TxnSeed> {
     call.b_legs.iter().filter_map(|leg| seed(leg, now_ms, reads)).collect()
+}
+
+/// Whether `call` holds at `now_ms` the CANCEL of an ended dialling INVITE
+/// that left on `branch`, for a provisional of its hop.
+pub(in crate::router) fn holds_cancel_on(call: &Call, branch: &str, now_ms: i64) -> bool {
+    given_up_seeds(call, now_ms, &ImageReads::default()).iter().any(|seed| match seed {
+        TxnSeed::ClientGivenUp { invite, cancel: Some(_), .. } => {
+            invite.top_via().branch().is_some_and(|b| same_branch(b, branch))
+        }
+        _ => false,
+    })
 }
 
 fn seed(leg: &Leg, now_ms: i64, reads: &ImageReads) -> Option<TxnSeed> {

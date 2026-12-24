@@ -92,6 +92,9 @@ pub(super) async fn judge(
 ) {
     let Some(event) = held.as_ref() else { return };
     let Arrival { matched_client_txn, opened_at } = arrival;
+    if super::late_trying::is_moot(ctx, event).await {
+        return;
+    }
     ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Event(event));
     // Per-method / per-(method,code) data-path counters. Every inbound SIP
     // message lands here once, so this is the single chokepoint to meter them.

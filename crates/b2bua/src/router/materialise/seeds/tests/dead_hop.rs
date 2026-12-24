@@ -5,7 +5,7 @@
 use super::*;
 use crate::router::materialise::given_up_dialled::given_up_seeds;
 use crate::router::materialise::{
-    dialled_invite_seeds, has_invite_to_serve, may_be_taken_over_for_an_invite,
+    dialled_invite_seeds, has_invite_to_serve, holds_cancel_on, may_be_taken_over_for_an_invite,
 };
 
 const SENT_AT_MS: i64 = 100_000;
@@ -60,6 +60,15 @@ fn past_timer_b_the_invite_is_held_with_its_cancel_for_64_t1() {
     assert_eq!(at(TIMER_B_AT_MS), [(32_000, true)]);
     assert_eq!(at(TIMER_B_AT_MS + 31_999), [(1, true)]);
     assert_eq!(at(TIMER_B_AT_MS + 32_000), []);
+}
+
+#[test]
+fn a_copy_holds_the_cancel_of_the_invites_own_branch_from_timer_b_to_the_end_of_the_hold() {
+    let call = rerouted(true);
+    assert!(holds_cancel_on(&call, B_BRANCH, TIMER_B_AT_MS));
+    assert!(!holds_cancel_on(&call, "z9hG4bK-another", TIMER_B_AT_MS));
+    assert!(!holds_cancel_on(&call, B_BRANCH, TIMER_B_AT_MS - 1));
+    assert!(!holds_cancel_on(&call, B_BRANCH, TIMER_B_AT_MS + 32_000));
 }
 
 /// A 100 is not on record, so a hop not reported dead may have sent one: its
