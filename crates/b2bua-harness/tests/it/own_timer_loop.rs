@@ -13,7 +13,7 @@ const EVENTS_REASON: &str = "SIP;cause=503;text=\"event-cap-exceeded\"";
 
 /// The time the loop is given: at [`every`](looping::EVERY_MS) more fires than
 /// the default events limit takes, inside one keepalive interval.
-const LOOPED: Duration = Duration::from_secs(110);
+const LOOPED: Duration = Duration::from_secs(210);
 
 /// A keepalive interval no fire of which falls inside [`LOOPED`].
 const KEEPALIVE_SEC: i64 = 300;

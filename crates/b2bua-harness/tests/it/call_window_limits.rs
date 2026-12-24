@@ -236,8 +236,8 @@ async fn held_through_a_window(name: &str, lease_sec: i64) -> (u64, u64) {
 
 /// What a quiet call takes over the default keepalive interval: its four
 /// messages and each refresh of its limiter count, 7 at the default period of
-/// 40 s, 902 at the shortest lease a limiter may state, 1 s, which leaves a
-/// busy call under a tenth of the default events limit of 1000.
+/// 40 s, 902 at the shortest lease a limiter may state, 1 s, under half of the
+/// default events limit of 2000.
 #[tokio::test(start_paused = true)]
 async fn a_quiet_call_s_refresh_stays_under_the_default_events_limit_down_to_a_one_second_lease() {
     for (name, lease_sec, events) in [("window-lease-day", 86_400, 11), ("window-lease-1s", 1, 906)]

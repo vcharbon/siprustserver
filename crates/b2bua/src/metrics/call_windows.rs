@@ -42,7 +42,7 @@ mod tests {
         let metrics = B2buaMetrics::new();
         assert!(metrics.prometheus_text().contains("b2bua_call_window_events_count 0"));
         metrics.observe_call_window(Window { messages: 100, events: 501 });
-        metrics.observe_call_window(Window { messages: 201, events: 1_001 });
+        metrics.observe_call_window(Window { messages: 201, events: 2_001 });
         let text = metrics.prometheus_text();
         for line in [
             "b2bua_call_window_messages_bucket{le=\"90\"} 0",
@@ -52,8 +52,9 @@ mod tests {
             "b2bua_call_window_events_bucket{le=\"500\"} 0",
             "b2bua_call_window_events_bucket{le=\"750\"} 1",
             "b2bua_call_window_events_bucket{le=\"1000\"} 1",
+            "b2bua_call_window_events_bucket{le=\"2000\"} 1",
             "b2bua_call_window_events_bucket{le=\"+Inf\"} 2",
-            "b2bua_call_window_events_sum 1502",
+            "b2bua_call_window_events_sum 2502",
         ] {
             assert!(text.contains(line), "{line} in {text}");
         }
