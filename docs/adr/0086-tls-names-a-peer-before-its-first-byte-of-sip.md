@@ -44,8 +44,7 @@ instead with an alert that judges this side's certificate or access.
   neighbour's, so an authority has one label for all the connections of a listener. The peer
   refused reads the end of the connection, and no alert. §3.1 is the check built in.
 - **What is loaded counts.** An authority's certificate is refused where it does not say it is an
-  authority's, since its holder could issue its neighbour's, where an extension does not read, or
-  where no signature by its key is accepted.
+  authority's, where an extension does not read, or where no signature by its key is accepted.
 - **The key.** The TLS library checks each handshake's signature. No session is resumed, for it would
   not show its certificate, and no early data taken.
 - **The name.** A `PeerPolicy`, replaceable, names the peer from what the connection's own
@@ -64,14 +63,16 @@ destination's. Two destinations of one name have an authority in common.
 them. A `ListSource`, the operator's own, gives them: only it knows the way to an authority's
 server. It is asked in the background, once a day, sooner where a list is due, 5 min after it
 failed; never for a connection. What it gave last serves on. Most are fetched in
-clear, so each list is checked as it arrives: signed by a certificate the operator stated, at most
-32 MB, and taking the place of none but an older one of the same authority, key and distribution
-point. Who forges or replays one hides no revocation.
+clear, so each list is checked as it arrives: signed by a certificate the operator stated, as the
+library verifies, and taking the place of none but an older one of the same key and distribution
+point. Of each key 256 are kept, 32 MB at most each and 64 MB together: those in date first, and
+among them those that served, so no authority crowds out another.
 
 The library reads the first alone of the lists that cover a certificate, and stops at one it cannot
-verify. So it is asked of each list by itself whether that revokes, in date or not, and
-then of all together whether they tell of the whole path. Where they do not, a new connection is
-refused, unless `unknown_revocation_accepted`; an open one stays.
+verify. So each certificate of a path is asked about by itself, of each list its issuer signed, in
+date or not and whatever label it is kept under, and then the whole path of all together. Where
+that tells nothing, a new connection is refused, unless `unknown_revocation_accepted`; an open one
+stays.
 
 ### 4. Stated, never taken by default
 
@@ -88,8 +89,8 @@ authority one of them names as its issuer is asked. Handshakes may run on a runt
 ### 6. Settings are replaced whole
 
 `Tls::replace` checks the new settings as a start does and serves them at once, or refuses them
-and changes nothing. Each open connection is judged again under them within 5 s, and every 5 min,
-so an ended certificate ends its connection. Its revocation is asked again only
+and changes nothing. Each open connection is judged again under them within 5 s, or as fast as two
+threads read its lists, and every 5 min, so an ended certificate ends its connection. Its revocation is asked again only
 as the settings or a list change. One that cannot be told cuts nobody: a list nobody renewed would
 cut every customer at once.
 
@@ -108,8 +109,7 @@ The long lane replays every scenario over TLS (`SCENARIO_TRANSPORT=tls`).
   since one entry stands for thousands of boxes. A certificate that itself states a wildcard is a
   peer only by an entry for that very text; that of a server connected to may state one.
 - **RFC 5924**: a key usage that is not for SIP is accepted unless `KeyUse::Authentication` is
-  set. That accepts a server's as well as a client's, public authorities issuing no other, and
-  not yet `id-kp-sipDomain`, nor does a server connected to.
+  set: then a client's or a server's, not yet `id-kp-sipDomain`.
 - **RFC 3261 §26.3.1** wants the certificate's subject to be the host of a `sips:` URI; here it is
   the configured name of the destination.
 
@@ -118,18 +118,17 @@ The long lane replays every scenario over TLS (`SCENARIO_TRANSPORT=tls`).
 - **The runner serves no TLS.** A leg does not hold its peer's name yet, so a request inside a
   dialog goes to an address, and a peer that shares it could be sent another's.
 - Nothing bounds the connections of one address, nor how long an authenticated peer stays idle.
-  Strangers that say nothing may hold the 256 places, 5 s each, and new peers wait outside.
-- **Lists are read as the TLS library reads them.** Where an authority changed its key and keeps two
-  lists under one name, the newest alone clears a peer; those of the other key are refused as
+  Silent strangers may hold the 256 places, 5 s each.
+- **Lists are read as the TLS library reads them**: a list signed by an authority's new key says
+  nothing of whom the old one issued, and a path that holds certificates of both under one name is
   unknown. A serial is compared byte for byte. Each new connection, its key proved, has the
   signature of its lists read twice: 5 ms for 100,000 entries, 45 ms for a million.
 - `RevocationLists` asks no OCSP, and forgets its lists as the process ends: an old one still in date
-  may then be replayed to it.
+  may then be replayed to it. A list its authority issues no more goes on revoking until then.
 - A stranger who replays a chain learns from the alert whether its authority is trusted.
 
 ## Alternatives considered
 
 - **Our own reading of the lists.** Rejected: the TLS library has one.
-- **Asking the authority as a peer connects.** Rejected: a stranger would choose what is fetched.
 - **The library's own verifier of clients.** Rejected: it takes all authorities as one, so a
   customer's could name another customer.

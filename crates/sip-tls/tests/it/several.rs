@@ -7,7 +7,7 @@ use std::time::Duration;
 use sip_net::stream::Insecure;
 use sip_tls::{ListedAuthority, Renewal, RevocationLists, Tls, TlsSettings};
 use sip_tls_testkit::der::parts;
-use sip_tls_testkit::{Covers, Holder, TestAuthority, DAY, NOW};
+use sip_tls_testkit::{Covers, Holder, Issued, TestAuthority, DAY, NOW};
 use tokio::time::{sleep, timeout};
 
 use crate::renewal::{hours, lasting, Gives, Kept};
@@ -148,17 +148,147 @@ async fn a_newer_list_that_is_late_still_tells_who_was_revoked() {
     }
 }
 
-/// An authority that names a new point each day never has its lists replaced.
+fn point(n: usize) -> Covers {
+    Covers::Point(format!("http://lists.example/{n}").leak())
+}
+
+/// An authority that names a new point each day never has its lists replaced: those
+/// out of date make way, whatever they tell.
 #[tokio::test(start_paused = true)]
 async fn no_more_than_so_many_lists_are_kept_and_those_in_date_first() {
     let world = World::new();
     let ca = &world.customers;
     let revoked = world.a_box();
-    let point = |n: usize| Covers::Point(format!("http://lists.example/{n}").leak());
     let revoking = ca.listing(&[revoked.serial()], (NOW - 9 * DAY, LATER), ONE);
     let late = (0..300).map(|n| ca.listing(&[], (NOW - 2 * DAY, NOW - DAY), point(n)));
     let lists = [late.collect(), vec![revoking.clone()]].concat();
     let kept = Kept::of(&world, Gives::These(lists)).await;
     assert_eq!(kept.lists.held(), 256);
     assert_eq!(verdict(&kept.tls, &revoked).await, Err(Insecure::Revoked));
+}
+
+/// However many lists one authority signs, those of its neighbours and of the one
+/// above it serve on, and so do its own first ones.
+#[tokio::test(start_paused = true)]
+async fn an_authority_with_too_many_lists_takes_the_place_of_no_list_held() {
+    let world = World::new();
+    let ca = &world.customers;
+    let (region, neighbour) = (ca.subordinate("region"), ca.subordinate("neighbour"));
+    let holder = Holder::of(&["a.boxes.example"]);
+    let (of_root, of_neighbour) = (world.a_box(), neighbour.issue(&holder));
+    let of_region = region.issue(&holder);
+    let of = |ca: &TestAuthority, one: &Issued| {
+        ca.listing(&[one.serial()], (NOW - 3 * DAY, LATER), point(1_000))
+    };
+    let first = vec![of(ca, &of_root), of(&neighbour, &of_neighbour), of(&region, &of_region)];
+    let kept = Kept::with(&world, &[&region, &neighbour], Gives::These(first)).await;
+    let flood = (0..300).map(|n| region.listing(&[], (NOW - DAY, LATER), point(n))).collect();
+    kept.give(Gives::These(flood));
+    sleep(hours(25)).await;
+    assert_eq!(kept.lists.held(), 256 + 2);
+    for revoked in [&of_root, &of_neighbour, &of_region] {
+        assert_eq!(verdict(&kept.tls, revoked).await, Err(Insecure::Revoked));
+    }
+    kept.give(Gives::These(vec![region.listing(&[], (NOW, LATER), point(1_000))]));
+    sleep(hours(25)).await;
+    assert_eq!(kept.lists.held(), 256 + 2, "issued again, it takes its own place");
+    assert_eq!(verdict(&kept.lenient, &of_region).await.err(), None);
+}
+
+/// An authority that rounds its dates issues two lists in one second.
+#[tokio::test(start_paused = true)]
+async fn of_two_lists_of_one_date_none_hides_whom_the_other_revokes() {
+    let world = World::new();
+    let revoked = world.a_box();
+    let list = |serials: &[_]| world.customers.issued_at(serials, NOW - DAY, LATER);
+    let (before, revoking) = (list(&[]), list(&[revoked.serial()]));
+    for (first, next) in [(&before, &revoking), (&revoking, &before)] {
+        for kept in both_ways(&world, &vec![first.clone()], vec![next.clone()]).await {
+            assert_eq!(verdict(&kept.tls, &revoked).await, Err(Insecure::Revoked));
+        }
+    }
+}
+
+/// The new key of a root is certified by the old: one name issued both the link and
+/// the peer, and the list of each key tells of one of them.
+#[tokio::test(start_paused = true)]
+async fn a_peer_under_a_link_certificate_is_revoked_by_the_new_key() {
+    let world = World::new();
+    let (old, new) = (TestAuthority::new("customers"), TestAuthority::new("customers"));
+    let link = old.also_vouching(&new, "customers", (NOW - 30 * DAY, LATER));
+    let issued = new.issue(&Holder::of(&["a.boxes.example"]));
+    let shows = issued.showing(vec![issued.chain[0].clone(), link]);
+    let first = [lasting(&old, 30), lasting(&new, 30)].concat();
+    let kept = Kept::rooted(&world, &[&old], &[&new], Gives::These(first)).await;
+    let mut open = met(&kept.lenient, at(7), HERE, client(&shows)).await.0.expect("secured").unfit;
+    kept.give(Gives::These(vec![new.issued_at(&[issued.serial()], NOW - DAY, LATER)]));
+    assert!(timeout(hours(25), &mut open).await.is_ok(), "cut");
+    for tls in [&kept.tls, &kept.lenient] {
+        assert_eq!(verdict(tls, &shows).await, Err(Insecure::Revoked));
+    }
+}
+
+/// Both keys of an authority are trusted while its customers change certificates.
+#[tokio::test(start_paused = true)]
+async fn the_lists_of_two_keys_of_one_authority_clear_the_peers_of_each() {
+    let world = World::new();
+    let (old, new) = (TestAuthority::new("customers"), TestAuthority::new("customers"));
+    let lists = vec![old.revoked(&[], LATER), new.issued_at(&[], NOW - DAY, LATER)];
+    let kept = Kept::rooted(&world, &[&old, &new], &[], Gives::These(lists)).await;
+    for authority in [&old, &new] {
+        let shows = authority.issue(&Holder::of(&["a.boxes.example"]));
+        assert!(verdict(&kept.tls, &shows).await.is_ok());
+    }
+}
+
+/// The library would read none of it, and it would take the place of one it reads.
+#[tokio::test(start_paused = true)]
+async fn a_list_signed_as_the_library_reads_none_is_not_taken() {
+    const ECDSA_WITH_SHA1: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 1];
+    let world = World::new();
+    let (sound, revoked) = (world.a_box(), world.a_box());
+    let revoking = world.customers.revoked(&[revoked.serial()], LATER);
+    let newer = world.customers.issued_at(&[revoked.serial()], NOW - DAY, LATER);
+    let unread = world.customers.misstating(&newer, ECDSA_WITH_SHA1);
+    for kept in both_ways(&world, &vec![revoking], vec![unread.into()]).await {
+        assert_eq!(kept.lists.held(), 1);
+        assert_eq!(verdict(&kept.tls, &revoked).await, Err(Insecure::Revoked));
+        assert!(verdict(&kept.tls, &sound).await.is_ok());
+    }
+}
+
+/// An authority under the customers' is trusted for a site by itself, and nobody
+/// set lists for it there.
+#[tokio::test(start_paused = true)]
+async fn a_list_revokes_by_whatever_label_its_authority_is_trusted() {
+    let world = World::new();
+    let region = world.customers.subordinate("region");
+    let holder = Holder::of(&["a.site.example"]);
+    let (sound, revoked) = (region.issue(&holder), region.issue(&holder));
+    let lists =
+        [lasting(&world.customers, 30), vec![region.revoked(&[revoked.serial()], LATER)]].concat();
+    let of = [&world.customers, &region];
+    let lists = vec![("customers", &of[..], lists)];
+    let settings = TlsSettings {
+        authorities: vec![trusted("customers", &world.customers), trusted("site", &region)],
+        policy: peers(&[("*.boxes.example", "customers"), ("*.site.example", "site")]),
+        revocation: Some(kept(lists).await),
+        ..world.settings()
+    };
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    assert_eq!(verdict(&tls, &revoked).await, Err(Insecure::Revoked));
+    assert!(verdict(&tls, &sound).await.is_ok());
+}
+
+/// The one read first goes out of date while its source fails.
+#[tokio::test(start_paused = true)]
+async fn a_list_in_date_clears_a_peer_whatever_was_in_date_when_it_came() {
+    let world = World::new();
+    let ca = &world.customers;
+    let sooner = ca.listing(&[], (NOW - DAY, NOW + DAY), ONE);
+    let later = ca.listing(&[], (NOW - 2 * DAY, LATER), OTHER);
+    let kept = Kept::of(&world, Gives::These(vec![sooner, later])).await;
+    kept.give(Gives::Fails);
+    sleep(hours(30)).await;
+    assert!(verdict(&kept.tls, &world.a_box()).await.is_ok());
 }

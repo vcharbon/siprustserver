@@ -219,6 +219,19 @@ impl TestAuthority {
         element(0x30, &[signed, algorithm.clone(), signature].concat())
     }
 
+    /// `list` signed as it is, but stating that it is signed by the algorithm whose
+    /// identifier holds `oid`.
+    pub fn misstating(&self, list: &[u8], oid: &[u8]) -> Vec<u8> {
+        let [signed, _, _] = &parts(list)[..] else { panic!("three elements") };
+        let stated = element(0x30, &element(0x06, oid));
+        let mut fields = parts(signed);
+        fields[1] = stated.clone();
+        let signed = element(0x30, &fields.concat());
+        let signature = self.issuer.key().sign(&signed).expect("signs");
+        let signature = element(0x03, &[vec![0], signature].concat());
+        element(0x30, &[signed, stated, signature].concat())
+    }
+
     pub fn issue(&self, holder: &Holder) -> Issued {
         let (params, key) = (holder.params(), KeyPair::generate().expect("a key"));
         let own = params.signed_by(&key, &self.issuer).expect("signs").der().clone();

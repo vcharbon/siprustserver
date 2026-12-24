@@ -15,7 +15,7 @@ use sip_net::stream::{
     ByteStream, Ends, Insecure, PeerCertificate, PeerIdentity, PeerName, Secured, Securing,
     TlsVersion, Unfit,
 };
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
 use tokio_rustls::{LazyConfigAcceptor, TlsConnector};
 
 use crate::crypto::CertificateTime;
@@ -32,12 +32,17 @@ const JUDGED_APART: Duration = Duration::from_millis(20);
 /// within 5 s.
 const JUDGED_IN_TURN: u32 = 250;
 
+/// The connections judged again at one time as something changed, so that all of
+/// them take no more than so many processors.
+const JUDGED_AT_ONCE: usize = 2;
+
 /// TLS for the connections of one listener.
 pub struct Tls {
     serving: watch::Sender<Arc<Serving>>,
     clock: CertificateTime,
     /// Numbers the connections, so they are judged again in turn.
     nth: AtomicU32,
+    judged_at_once: Arc<Semaphore>,
 }
 
 /// Who opened a connection, and so how its peer is judged.
@@ -85,16 +90,23 @@ struct Watched {
     /// of revocations answers.
     under: Arc<Serving>,
     revocations: Option<watch::Receiver<u64>>,
+    open: Arc<Open>,
+    /// Its wait before it is judged under new settings.
+    turn: Duration,
+    /// Held by each while it is judged as something changed.
+    judged_at_once: Arc<Semaphore>,
+}
+
+/// Who a connection is with, as its handshake told.
+struct Open {
     clock: CertificateTime,
     opened_by: OpenedBy,
     chain: Vec<CertificateDer<'static>>,
     peer: SocketAddr,
     name: PeerName,
-    /// Its wait before it is judged under new settings.
-    turn: Duration,
 }
 
-impl Watched {
+impl Open {
     /// Whether the peer is still who it was. A revocation that cannot be told
     /// ends no connection; one that can does, and so does all else.
     fn holds(&self, serving: &Serving, asked: Asked) -> bool {
@@ -102,8 +114,21 @@ impl Watched {
         let judged = serving.judge(self.opened_by, &self.chain, self.peer, now, asked);
         judged.is_ok_and(|(name, _)| name == self.name)
     }
+}
 
-    /// Resolves once the peer, accepted as the watch began, is accepted no more.
+impl Watched {
+    /// [`Open::holds`], away from the runtime: a change has every connection read its
+    /// lists again, long ones maybe, while calls go on.
+    async fn holds_still(&self, serving: &Arc<Serving>) -> bool {
+        let Ok(_place) = self.judged_at_once.acquire().await else { return false };
+        let (open, serving) = (self.open.clone(), serving.clone());
+        let judged = tokio::task::spawn_blocking(move || open.holds(&serving, Asked::IfRevoked));
+        judged.await.unwrap_or(false)
+    }
+
+    /// Resolves once the peer, accepted as the watch began, is accepted no more. A
+    /// check that fails as it is asked where its changes are told is asked again at
+    /// the next judgement.
     async fn until_unfit(mut self) {
         loop {
             let is_told = tokio::select! {
@@ -115,18 +140,19 @@ impl Watched {
                 tokio::time::sleep(self.turn).await;
             }
             let serving = self.serving.borrow_and_update().clone();
-            let asked = if is_told || !Arc::ptr_eq(&serving, &self.under) {
-                if let Ok(revocations) = serving.revocations() {
-                    self.revocations = revocations;
-                }
-                Asked::IfRevoked
-            } else {
-                Asked::Nothing
+            let is_changed = is_told || !Arc::ptr_eq(&serving, &self.under);
+            let revocations = is_changed.then(|| serving.revocations());
+            let holds = match is_changed {
+                true => self.holds_still(&serving).await,
+                false => self.open.holds(&serving, Asked::Nothing),
             };
-            if !self.holds(&serving, asked) {
+            if !holds {
                 return;
             }
-            self.under = serving;
+            if let Some(Ok(revocations)) = revocations {
+                self.revocations = revocations;
+                self.under = serving;
+            }
         }
     }
 }
@@ -149,7 +175,12 @@ impl Tls {
     pub fn new(settings: &TlsSettings, clock: Clock) -> Result<Self, SettingsRefused> {
         let clock = CertificateTime(clock);
         let serving = Arc::new(settings.serving(&clock)?);
-        Ok(Self { serving: watch::Sender::new(serving), clock, nth: AtomicU32::new(0) })
+        Ok(Self {
+            serving: watch::Sender::new(serving),
+            clock,
+            nth: AtomicU32::new(0),
+            judged_at_once: Arc::new(Semaphore::new(JUDGED_AT_ONCE)),
+        })
     }
 
     /// Serves `settings` from now on. Refused where they do not serve, and then
@@ -191,12 +222,15 @@ impl Tls {
             serving: current,
             under: serving.clone(),
             revocations,
-            clock: self.clock.clone(),
-            opened_by,
-            chain,
-            peer: ends.peer,
-            name: name.clone(),
+            open: Arc::new(Open {
+                clock: self.clock.clone(),
+                opened_by,
+                chain,
+                peer: ends.peer,
+                name: name.clone(),
+            }),
             turn: JUDGED_APART.saturating_mul(nth),
+            judged_at_once: self.judged_at_once.clone(),
         };
         let unfit: Unfit = Box::pin(watched.until_unfit());
         let peer = PeerIdentity { name, certificate, ends, version };

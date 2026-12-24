@@ -3,7 +3,8 @@
 
 use std::panic::panic_any;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use rustls::pki_types::UnixTime;
@@ -393,6 +394,65 @@ async fn a_check_that_fails_to_tell_its_changes_cuts_nobody() {
     assert!(matches!(tls.replace(&settings), Err(SettingsRefused::Revocation(_))));
 }
 
+/// Set while a connection is open, it fails once: what it tells later cuts all the
+/// same.
+#[tokio::test(start_paused = true)]
+async fn a_check_that_failed_once_is_heard_again() {
+    let world = World::new();
+    let failing = Arc::new(AtomicBool::new(false));
+    let own = Failing { failing: failing.clone(), changes: watch::Sender::new(0) };
+    let own = Arc::new(own);
+    let tls = world.tls();
+    let mut open = met(&tls, at(7), HERE, client(&world.a_box())).await.0.expect("secured").unfit;
+    tls.replace(&TlsSettings { revocation: Some(own.clone()), ..world.settings() })
+        .expect("serves");
+    failing.store(true, Ordering::Relaxed);
+    assert!(timeout(Duration::from_secs(20), &mut open).await.is_err());
+    failing.store(false, Ordering::Relaxed);
+    assert!(timeout(Duration::from_secs(400), &mut open).await.is_err());
+    own.changes.send_replace(REVOKES);
+    assert!(timeout(Duration::from_secs(20), &mut open).await.is_ok(), "cut");
+}
+
+/// What tells [`Failing`] to revoke whoever it is asked about.
+const REVOKES: u64 = 7;
+
+/// A list changed for one customer has every open connection judged again: that
+/// reads long lists, while calls go on.
+#[tokio::test(start_paused = true)]
+async fn open_connections_are_judged_again_off_the_listeners_threads() {
+    let world = World::new();
+    let own = Arc::new(Threads { changes: watch::Sender::new(0), asked_on: Mutex::default() });
+    let settings = TlsSettings { revocation: Some(own.clone()), ..world.settings() };
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    let mut open = met(&tls, at(7), HERE, client(&world.a_box())).await.0.expect("secured").unfit;
+    own.changes.send_modify(|nth| *nth += 1);
+    assert!(timeout(Duration::from_secs(20), &mut open).await.is_err());
+    let asked_on = own.asked_on.lock().unwrap().clone();
+    assert_eq!(asked_on.len(), 2);
+    assert_ne!(asked_on[1], thread::current().id());
+}
+
+struct Threads {
+    changes: watch::Sender<u64>,
+    asked_on: Mutex<Vec<ThreadId>>,
+}
+
+impl RevocationCheck for Threads {
+    fn check(&self, _: &[&str]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn status(&self, _: &VerifiedPath<'_>, _: UnixTime) -> Revocation {
+        self.asked_on.lock().unwrap().push(thread::current().id());
+        Revocation::Clear
+    }
+
+    fn changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+}
+
 struct Failing {
     failing: Arc<AtomicBool>,
     changes: watch::Sender<u64>,
@@ -405,7 +465,11 @@ impl RevocationCheck for Failing {
     }
 
     fn status(&self, _: &VerifiedPath<'_>, _: UnixTime) -> Revocation {
-        Revocation::Clear
+        if *self.changes.borrow() == REVOKES {
+            Revocation::Revoked
+        } else {
+            Revocation::Clear
+        }
     }
 
     fn changes(&self) -> watch::Receiver<u64> {

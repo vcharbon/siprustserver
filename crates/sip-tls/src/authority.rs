@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use rustls::pki_types::{CertificateDer, TrustAnchor};
+use rustls::pki_types::{CertificateDer, SignatureVerificationAlgorithm, TrustAnchor};
 use x509_parser::extensions::ParsedExtension;
 use x509_parser::prelude::{FromDer, X509Certificate, X509Extension, X509Version};
 use x509_parser::public_key::PublicKey;
@@ -61,10 +61,7 @@ impl Authority {
 
     /// Whether one name and key is of both, under whatever certificates.
     pub(crate) fn shares_with(&self, other: &Self) -> bool {
-        let is_one = |a: &TrustAnchor<'_>, b: &TrustAnchor<'_>| {
-            (&a.subject, &a.subject_public_key_info) == (&b.subject, &b.subject_public_key_info)
-        };
-        self.anchors.iter().any(|one| other.anchors.iter().any(|two| is_one(one, two)))
+        self.anchors.iter().any(|one| other.anchors.iter().any(|two| is_one_key(one, two)))
     }
 
     pub(crate) fn anchors(&self) -> &[TrustAnchor<'static>] {
@@ -78,20 +75,30 @@ impl Authority {
     }
 }
 
+/// Whether `one` and `other` are of one name and key, under whatever certificates.
+pub(crate) fn is_one_key(one: &TrustAnchor<'_>, other: &TrustAnchor<'_>) -> bool {
+    one.subject == other.subject && one.subject_public_key_info == other.subject_public_key_info
+}
+
 /// Whether some signature by the key of `anchor` is accepted here, `stated` being
 /// that key read.
 fn is_key_accepted(anchor: &TrustAnchor<'_>, stated: &PublicKey<'_>) -> bool {
-    let key = &*anchor.subject_public_key_info;
     let accepted = provider().signature_verification_algorithms.all;
     let is_sized = match stated {
         PublicKey::RSA(key) => RSA_BITS.contains(&key.key_size()),
         _ => true,
     };
-    let is_of = |algorithm: &[u8]| {
-        let is_as_long = key.get(1).is_some_and(|length| usize::from(*length) == algorithm.len());
-        is_as_long && key.get(2..).is_some_and(|key| key.starts_with(algorithm))
-    };
-    is_sized && accepted.iter().any(|one| is_of(one.public_key_alg_id().as_ref()))
+    is_sized && accepted.iter().any(|one| is_key_for(anchor, *one))
+}
+
+/// Whether the key of `anchor` is of the type `algorithm` verifies by.
+pub(crate) fn is_key_for(
+    anchor: &TrustAnchor<'_>,
+    algorithm: &dyn SignatureVerificationAlgorithm,
+) -> bool {
+    let (key, id) = (&*anchor.subject_public_key_info, algorithm.public_key_alg_id());
+    let is_as_long = key.get(1).is_some_and(|length| usize::from(*length) == id.len());
+    is_as_long && key.get(2..).is_some_and(|key| key.starts_with(&id))
 }
 
 /// What a chain may end at, `der` being an authority's: one of version 3 says so
