@@ -36,6 +36,7 @@ use super::unroutable::Lookup;
 use super::RouterCtx;
 use crate::dispatch::{Discard, Discarded, DispatchClass, Outcome};
 use crate::setup_budget::SetupBudget;
+use crate::turn_probe::SharedStep;
 use b2bua_sdk::event::CallEvent;
 
 /// Queue `event`, a notice the router raises itself for the call it names,
@@ -65,6 +66,7 @@ pub(super) async fn on_event(
     parks: Option<&DeferredParks>,
 ) {
     let Arrival { matched_client_txn, opened_at } = arrival;
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Event(&event));
     // Per-method / per-(method,code) data-path counters. Every inbound SIP
     // message lands here once, so this is the single chokepoint to meter them.
     if let CallEvent::Sip { message, .. } = &event {

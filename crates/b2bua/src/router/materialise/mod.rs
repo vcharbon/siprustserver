@@ -105,6 +105,7 @@ use super::restore_hygiene::{
 };
 use super::RouterCtx;
 use crate::store::{Enveloped, MaterialiseOrigin, ReplicaMiss};
+use crate::turn_probe::SharedStep;
 use b2bua_sdk::event::CallEvent;
 
 /// Which entry path is materialising: the whole axis of behaviour (spec D5).
@@ -209,6 +210,9 @@ pub(super) async fn materialise_after(
             None => Materialised::Resident(live),
         };
     }
+    if let Origin::Park = origin {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Park(call_ref));
+    }
     let read = match origin {
         Origin::Takeover => {
             let read = ctx.state.peek_replica(call_ref).await;
@@ -272,6 +276,7 @@ pub(super) async fn materialise_after(
         fence.reclaimed(call_ref);
     }
     if let Origin::Park = origin {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Placed(call_ref));
         ctx.state.park(call_ref);
         ctx.metrics.bump_repl_reclaimed();
         return Materialised::Parked(ctx.state.peek(call_ref).unwrap_or(call));
@@ -375,6 +380,7 @@ pub(super) async fn arm(
     if !ctx.state.unpark(call_ref) {
         return None;
     }
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Arm(call_ref));
     let mut call = ctx.state.peek(call_ref)?;
     let now_ms = ctx.clock.now_ms();
     if forget_keepalive_probes(&mut call, now_ms, &ctx.relay_owner.ordinal, true) {

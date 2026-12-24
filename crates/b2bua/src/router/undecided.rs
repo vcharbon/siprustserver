@@ -49,7 +49,7 @@ use crate::rules::invariants::{enforce, finalize, UnansweredCaller};
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
 use crate::rules::ActionExecutor;
 use crate::setup_budget::SetupBudget;
-use crate::turn_probe::TurnPoint;
+use crate::turn_probe::{SharedStep, TurnPoint};
 use crate::undecided::Settled;
 use b2bua_sdk::event::CallEvent;
 
@@ -96,6 +96,7 @@ pub(super) async fn settle_undecided(
     mut call: Call,
     seeded: usize,
 ) {
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Settle(call_ref));
     // A CANCEL the layer took for the INVITE before the call was resident
     // marked its setup: the call ends cancelled.
     if ctx.state.is_setup_cancelled(call_ref, call.a_leg_invite.cseq) {

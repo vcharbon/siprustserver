@@ -10,6 +10,7 @@ use super::super::ended_body::{self, Cause};
 use super::super::{dead_verdict, departure, RouterCtx};
 use crate::metrics::ReapedReplica;
 use crate::store::Enveloped;
+use crate::turn_probe::SharedStep;
 
 /// Periodic replica-store maintenance: `reap_replica` evicts every expired
 /// body and hands back the **ghosts** (calls no node ended) and the
@@ -121,6 +122,7 @@ async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms
         ReapedReplica::Ghost => Cause::Ghost,
         ReapedReplica::DeferredTerminal => Cause::Unclaimed,
     };
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Reap(call_ref));
     let paid = ended_body::pay(ctx, call_ref, cause, body, now_ms).await;
     if paid.discharged && gone == Gone::ReadDeadNotReady {
         ctx.metrics.count_read_dead_reap(kind);
@@ -132,6 +134,7 @@ async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms
 /// is taken: the decoded snapshot is all the release needs.
 async fn evict(ctx: &Arc<RouterCtx>, terminal: Enveloped, now_ms: i64) {
     let call_ref = terminal.call.call_ref.clone();
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Reap(&call_ref));
     ended_body::pay(ctx, &call_ref, Cause::Evicted, terminal, now_ms).await;
     ctx.metrics.bump_repl_terminal_lost();
 }
@@ -157,5 +160,7 @@ fn end_after_its_holder(ctx: &Arc<RouterCtx>, reaped: Reaped) {
     let _ = tracked.send(());
 }
 
+#[cfg(test)]
+mod panicked_tests;
 #[cfg(test)]
 mod tests;

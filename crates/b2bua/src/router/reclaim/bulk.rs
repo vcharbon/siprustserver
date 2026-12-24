@@ -412,6 +412,8 @@ mod ended_while_parked_tests;
 #[cfg(test)]
 mod gate_tests;
 #[cfg(test)]
+mod panicked_restore_tests;
+#[cfg(test)]
 mod park_ahead_tests;
 #[cfg(test)]
 mod parked_admit_number_tests;

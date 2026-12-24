@@ -21,9 +21,10 @@ use crate::decision::test_adapter::reject;
 use crate::decision::ScriptedDecisionEngine;
 use crate::initial_invite::build_initial_call;
 use crate::metrics::RemovalClass;
-use crate::router::test_support::{invite, node_deciding, put_body, src, Node, NODE_SIP_ADDR};
+use crate::router::test_support::{invite, node_probed, put_body, src, Node, NODE_SIP_ADDR};
 use crate::router::ReplCommand;
 use crate::store::{CallGuard, CallStore, PartitionRole, PutOpts};
+use crate::turn_probe::TurnProbes;
 
 const PRI: PartitionRole = PartitionRole::Primary;
 pub(super) const CID: &str = "retransmitted";
@@ -74,6 +75,20 @@ impl Scene {
         closed: bool,
         tune: impl FnOnce(&mut B2buaConfig),
     ) -> Self {
+        Self::before_the_reclaim_on(closed, tune, Default::default()).await
+    }
+
+    /// The same node, its endpoint reading ready, reporting its turns to
+    /// `probes`, before the call's record reached it.
+    pub(super) async fn probed(probes: TurnProbes) -> Self {
+        Self::before_the_reclaim_on(false, |_| {}, probes).await
+    }
+
+    async fn before_the_reclaim_on(
+        closed: bool,
+        tune: impl FnOnce(&mut B2buaConfig),
+        probes: TurnProbes,
+    ) -> Self {
         let net = SimulatedSignalingNetwork::new(1);
         let asked = Arc::new(AtomicUsize::new(0));
         let count = asked.clone();
@@ -83,7 +98,7 @@ impl Scene {
                 reject(486, "Busy Here")
             })
             .build();
-        let n = node_deciding(&net, "w0", Arc::new(busy), tune, Vec::new()).await;
+        let n = node_probed(&net, "w0", Arc::new(busy), tune, Vec::new(), probes).await;
         let caller = net.bind_udp(BindUdpOpts::new(src(), 64)).await.unwrap();
         if closed {
             n.membership.set_conditions("w0", false, false);
