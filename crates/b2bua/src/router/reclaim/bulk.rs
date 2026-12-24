@@ -446,6 +446,8 @@ mod ended_while_parked_tests;
 #[cfg(test)]
 mod gate_tests;
 #[cfg(test)]
+mod panicked_discharge_tests;
+#[cfg(test)]
 mod panicked_restore_tests;
 #[cfg(test)]
 mod panicked_while_parked_tests;

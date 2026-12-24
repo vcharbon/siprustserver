@@ -18,7 +18,7 @@ use super::super::undecided::owe_unrecorded_admit;
 use super::super::RouterCtx;
 use super::bulk::announce_reclaim;
 use super::deferred;
-use super::reap::panicked::{caught, release};
+use super::reap::panicked::{caught, release, release_copy, release_evicted};
 use crate::dispatch::HandlerFailure;
 use crate::store::{CallGuard, CallTopology, MaterialiseOrigin};
 
@@ -103,12 +103,14 @@ async fn announce_placed(ctx: &Arc<RouterCtx>, call: Call) {
     }
 }
 
-/// End the stored call `call_ref`, whose park panicked twice, off the wire
-/// under its lock: its CDR written, its limiter key and relay session
-/// released, its record deleted ([`release`]). The delete reaches its backup,
-/// whose takeover copy stands down or plays on until it is quiesced
-/// ([`stand_down`](super::super::stand_down)). A record whose read panics too
-/// holds no body to end and is left to its TTL.
+/// End the stored call `call_ref`, whose park panicked twice or panicked as it
+/// ended the call, off the wire under its lock: its CDR written, its limiter
+/// key and relay session released, its record deleted ([`release`]). The
+/// delete reaches its backup, whose takeover copy stands down or plays on
+/// until it is quiesced ([`stand_down`](super::super::stand_down)). A copy
+/// here whose record is gone had its end written, CDR included: it is released
+/// alone. A record whose read panics too holds no body to end and is left to
+/// its TTL.
 pub(super) async fn end_unparkable(ctx: &Arc<RouterCtx>, call_ref: &str) {
     let reading = async {
         let (mut copy, skew) = ctx.state.peek_reclaimable_raw(call_ref).await?;
@@ -117,9 +119,12 @@ pub(super) async fn end_unparkable(ctx: &Arc<RouterCtx>, call_ref: &str) {
         ctx.state.materialize_if_absent(copy.clone(), MaterialiseOrigin::Reclaim);
         Some(copy.call)
     };
+    tracing::error!(call_ref, "a stored call that cannot be parked is ended");
     if let Some(body) = caught(ctx, call_ref, reading).await.flatten() {
-        tracing::error!(call_ref, "a stored call whose park panicked twice is ended");
         release(ctx, call_ref, &body, ctx.clock.now_ms()).await;
+    } else if let Some(ended) = ctx.state.resident(call_ref) {
+        release_evicted(ctx, &ended).await;
+        release_copy(ctx, call_ref).await;
     }
 }
 

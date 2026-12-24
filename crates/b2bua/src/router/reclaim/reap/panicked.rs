@@ -34,7 +34,7 @@ pub(in crate::router::reclaim) async fn caught<T>(
 /// Release what the evicted `body` holds outside its record: its limiter key
 /// and its relay session. Both releases are keyed by the call, so one that
 /// left already frees nothing more.
-pub(super) async fn release_evicted(ctx: &RouterCtx, body: &Call) {
+pub(in crate::router::reclaim) async fn release_evicted(ctx: &RouterCtx, body: &Call) {
     let call_ref = &body.call_ref;
     caught(ctx, call_ref, async { owed_limiter_key::release(ctx, body) }).await;
     caught(ctx, call_ref, async { crate::anchor::release_owed(ctx, body) }).await;
@@ -69,10 +69,16 @@ pub(in crate::router::reclaim) async fn release(
         }
     }
     if resident.is_some() {
-        caught(ctx, call_ref, async {
-            ctx.state.log_delete(call_ref);
-            release_call(ctx, call_ref, ReleaseKind::Terminated).await;
-        })
-        .await;
+        release_copy(ctx, call_ref).await;
     }
+}
+
+/// Release the copy of `call_ref` resident here, its lock held, with the
+/// call's delete.
+pub(in crate::router::reclaim) async fn release_copy(ctx: &Arc<RouterCtx>, call_ref: &str) {
+    caught(ctx, call_ref, async {
+        ctx.state.log_delete(call_ref);
+        release_call(ctx, call_ref, ReleaseKind::Terminated).await;
+    })
+    .await;
 }
