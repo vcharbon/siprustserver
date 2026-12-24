@@ -107,7 +107,8 @@ pub fn dialling_via_on(
 /// The Contact URI of the leg `leg_id` of the call `marks` name, on the
 /// home `home` names, allocated when the leg is created and stored on it
 /// ([`call::Leg::contact`]): it names [`B2buaConfig::contact_address`] behind
-/// the proxy, the home's address standalone (ADR-0080), so every copy of the
+/// the proxy, the home's address standalone, or the host that home states for
+/// its Contacts (ADR-0080), so every copy of the
 /// call states the same Contact (ADR-0055 §14).
 pub fn allocate_leg_contact_on(
     (config, home): (&B2buaConfig, Option<&str>),
@@ -116,7 +117,9 @@ pub fn allocate_leg_contact_on(
 ) -> String {
     let own = LocalAddress::of(config, home);
     let (host, port, transport) = match &config.front {
-        crate::config::Front::Standalone => (own.ip, own.port, own.transport),
+        crate::config::Front::Standalone => {
+            (config.home_contact_host(home), own.port, own.transport)
+        }
         crate::config::Front::Proxied { contact_address: (host, port), .. } => {
             (host.as_str(), *port, Transport::Udp)
         }

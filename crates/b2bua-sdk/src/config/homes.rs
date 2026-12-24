@@ -5,7 +5,7 @@
 use std::net::IpAddr;
 use std::str::FromStr;
 
-use sip_message::header::Via;
+use sip_message::header::{HostPort, UriRole, Via};
 use sip_message::Transport;
 
 use super::{B2buaConfig, Front};
@@ -23,6 +23,36 @@ pub struct Home {
     pub port: u16,
     /// The transport every message of a leg on this home uses.
     pub transport: Transport,
+    /// The host the Contact of a leg on this home states, on the port of the
+    /// home, where it is not [`ip`](Self::ip): the name of the certificate this
+    /// side shows, which some peers route by, or the public address of a node
+    /// behind a NAT. The Via states `ip` all the same.
+    pub contact_host: Option<ContactHost>,
+}
+
+/// The host of a Contact: a domain name, or an IP address a peer reaches one node
+/// at ([`HomeAddress`]), IPv6 without its brackets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContactHost(String);
+
+impl ContactHost {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for ContactHost {
+    type Err = String;
+
+    /// Reads `text` as a URI's host (RFC 3261 §25.1), an IPv6 address in brackets.
+    fn from_str(text: &str) -> Result<Self, String> {
+        let host = HostPort::read_host(text, UriRole::Target)
+            .map_err(|why| format!("{text:?} is no host of a Contact: {why}"))?;
+        match host.as_str().parse::<IpAddr>() {
+            Ok(ip) => Ok(Self(HomeAddress::try_from(ip)?.text)),
+            Err(_) => Ok(Self(host.as_str().to_string())),
+        }
+    }
 }
 
 /// A home's IP address, read once: an IPv4 address, or an IPv6 address bare
@@ -121,7 +151,8 @@ impl B2buaConfig {
     }
 
     /// The `(ip, port)` a leg on the home `name` states in its Via and, alone,
-    /// in its Contact: the node's own address for the first home, named or
+    /// in its Contact ([`Self::home_contact_host`] may state another host there):
+    /// the node's own address for the first home, named or
     /// not, and for a name no home bears, which no send leaves from
     /// ([`Self::home_index`]); a further home's canonical text.
     pub fn home_address(&self, name: Option<&str>) -> (&str, u16) {
@@ -130,6 +161,14 @@ impl B2buaConfig {
             Some(home) => (home.ip.as_str(), home.port),
             None => (&self.sip_local_ip, self.sip_local_port),
         }
+    }
+
+    /// The host a leg on the home `name` names states in its Contact on a node
+    /// alone: the one that home states for it, else its address.
+    pub fn home_contact_host(&self, name: Option<&str>) -> &str {
+        let home = self.home_index(name).and_then(|index| self.homes.get(usize::from(index)));
+        let stated = home.and_then(|home| home.contact_host.as_ref());
+        stated.map_or(self.home_address(name).0, ContactHost::as_str)
     }
 
     /// The transport of the home `name` names: the first's for `None`, and for
@@ -229,6 +268,13 @@ impl B2buaConfig {
                     twin.name, home.name, home.ip, home.port, home.transport
                 ));
             }
+        }
+        let stated = self.homes.iter().any(|home| home.contact_host.is_some());
+        if stated && self.front != Front::Standalone {
+            out.push(
+                "a home states a host for its Contacts behind the front proxy: they name the proxy"
+                    .to_string(),
+            );
         }
         if self.homes.len() > 256 {
             out.push(format!("{} homes: a node serves at most 256", self.homes.len()));

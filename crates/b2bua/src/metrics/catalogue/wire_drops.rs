@@ -23,8 +23,12 @@ pub const OUTBOUND_UNSENT: Family = Family::counter(
             Dim::new("reason", &["unserved_home"]),
             Dim::new("kind", &["request", "response", "datagram"]),
         ],
+        &[
+            Dim::new("reason", &["not_connected"]),
+            Dim::new("kind", &["request", "response", "datagram"]),
+        ],
     ]),
-    "outbound SIP messages this worker did not hand to its socket, by reason and kind: unaddressable, the next hop is not an IP literal (the worker resolves no name); too_long, a request opening a client transaction is past the largest UDP payload; unserved_home, no home this worker serves is the message's (its leg lives on a home the worker does not serve, or on a worker of several homes its call holds no leg it names). Such a request fails its call's attempt at once, as a dead hop's",
+    "outbound SIP messages this worker did not hand to its socket, by reason and kind: unaddressable, the next hop is not an IP literal (the worker resolves no name); too_long, a request opening a client transaction is past the largest UDP payload; unserved_home, no home this worker serves is the message's (its leg lives on a home the worker does not serve, or on a worker of several homes its call holds no leg it names); not_connected, it is for an authenticated peer that holds no connection and listens on no known address. Such a request fails its call's attempt at once, as a dead hop's",
 );
 
 /// Why a leg was not dialled: the labels of `b2bua_core`'s `PastBound`.

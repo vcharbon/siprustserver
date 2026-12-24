@@ -24,7 +24,7 @@ pub use cdr::{CaptureLimits, CdrConfig};
 pub use event_queue_gate::{EventQueueGateConfig, GateBound, GateViolation, EVENT_QUEUE_CAPACITY};
 pub use front::Front;
 pub use generation_values::GenerationValues;
-pub use homes::{Home, HomeAddress};
+pub use homes::{ContactHost, Home, HomeAddress};
 pub use relayed_options::RelayedOptionsAdvertisement;
 pub use retry_after::RetryAfterRange;
 

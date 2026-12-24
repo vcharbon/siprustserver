@@ -27,8 +27,27 @@ fn the_origin_states_the_packets_source_through_the_record() {
     let mut call = received_from(src);
     pin(&mut call, ConfigGenerationId(7));
 
-    let expected =
-        NewCallOrigin { generation: Some(ConfigGenerationId(7)), source: Some(src), home: None };
+    let peer = Box::new(call::AuthenticatedPeer {
+        name: "carrier".into(),
+        certificate: Some(call::CertificateFacts::new(
+            vec!["customers".into()],
+            &["sip.carrier.example.com".into()],
+            &[0x30, 0],
+            &[7],
+            &[9; 32],
+        )),
+        from: src,
+        reached: SocketAddr::from(([192, 0, 2, 20], 5061)),
+        tls: "1.3".into(),
+    });
+    call.caller_peer = Some(peer.clone());
+
+    let expected = NewCallOrigin {
+        generation: Some(ConfigGenerationId(7)),
+        source: Some(src),
+        home: None,
+        peer: Some(peer),
+    };
     assert_eq!(NewCallOrigin::of(&call), expected);
     assert_eq!(NewCallOrigin::of(&through_the_codec(&call)), expected, "read on another node");
 }

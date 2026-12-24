@@ -156,6 +156,7 @@ fn turn_on_the_outer_home(sender: (&str, u16)) -> HandlerResult {
         name: name.into(),
         ip: ip.parse().expect("an address"),
         port,
+        contact_host: None,
     };
     let (outer, inner) = (home("outer", OUTER.0, OUTER.1), home("inner", "127.0.0.1", 5091));
     let config = B2buaConfig { homes: vec![inner, outer], ..config() };

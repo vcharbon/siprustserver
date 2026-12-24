@@ -184,6 +184,13 @@ impl TransactionLayer {
         endpoint.upgrade()?.peer_at(address)
     }
 
+    /// Where the authenticated peer `name` is connected to `home` from, on the most
+    /// recent of its connections; `None` where it holds none.
+    pub fn connected_from(&self, name: &PeerName, home: HomeId) -> Option<SocketAddr> {
+        let endpoint = self.secured.as_ref()?.get(usize::from(home.index()))?;
+        endpoint.upgrade()?.connected_from(name)
+    }
+
     /// Where every answer to `req`, received from `src` on `home`, goes (RFC
     /// 3261 §18.2.2): the address its server transaction answers. Over UDP the
     /// response target of its top Via as stamped from `src` (RFC 3581 §4),

@@ -701,6 +701,7 @@ mod claimer {
                 let port = dest.get("port")?.as_u64()? as u16;
                 Some(RuleHandleResult::new(vec![RuleAction::CreateLeg {
                     home: None,
+                    peer: None,
                     destination: (host, port),
                     new_ruri: payload.get("new_ruri").and_then(|v| v.as_str()).map(str::to_string),
                     new_from: None,

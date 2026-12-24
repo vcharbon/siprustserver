@@ -24,6 +24,7 @@
 //!     state, peering, INVITE snapshot, policy)
 //!   - [`limiter`] — the call's admission state on the call limiter
 //!   - [`leg`] — [`Leg`] + state / disposition / role enums
+//!   - [`authenticated_peer`] — who sent the INVITE, as its connection proved it
 //!   - [`attempt`] — one routing answer the call dials and its legs
 //!   - [`dialog`] — one §12 dialog: identity, state, sequences, what the
 //!     B2BUA keeps on it
@@ -55,6 +56,7 @@
 
 pub mod answered_request;
 pub mod attempt;
+pub mod authenticated_peer;
 pub mod cdr;
 pub mod deadline;
 pub mod decision_log;
@@ -87,6 +89,7 @@ pub mod timer;
 
 pub use answered_request::AnsweredRequest;
 pub use attempt::{Attempt, AttemptCause, AttemptId, AttemptOutcome};
+pub use authenticated_peer::{AuthenticatedPeer, CertificateFacts};
 pub use cdr::{CdrEvent, CdrEventType};
 pub use deadline::{millis_i64, millis_u64, Deadline};
 pub use decision_log::{DecisionKind, DecisionMark};

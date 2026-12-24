@@ -30,6 +30,7 @@ fn config() -> B2buaConfig {
         name: name.into(),
         ip: SocketAddr::from((ip, port)).ip().try_into().expect("a home address"),
         port,
+        contact_host: None,
     };
     B2buaConfig {
         self_ordinal: "w0".into(),

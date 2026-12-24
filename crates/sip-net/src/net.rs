@@ -74,6 +74,14 @@ pub trait UdpEndpoint: Send + Sync {
         None
     }
 
+    /// The address of the most recent open connection of the authenticated peer
+    /// `name`. `None` where it holds none, or nobody is authenticated. An endpoint
+    /// that wraps another forwards it.
+    fn connected_from(&self, name: &PeerName) -> Option<SocketAddr> {
+        let _ = name;
+        None
+    }
+
     /// Await the next inbound packet. `None` once the
     /// endpoint's queue is closed and drained.
     async fn recv(&self) -> Option<UdpPacket>;
@@ -207,6 +215,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
         (**self).peer_at(dst)
+    }
+    fn connected_from(&self, name: &PeerName) -> Option<SocketAddr> {
+        (**self).connected_from(name)
     }
     async fn recv(&self) -> Option<UdpPacket> {
         (**self).recv().await

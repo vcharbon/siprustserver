@@ -62,7 +62,7 @@ pub(super) async fn arrived(
     admitted: Option<(UnbornCall, SetupBudget)>,
     turn: &mut TurnScope,
 ) -> Turn {
-    let CallEvent::Sip { message, src, datagram, home, peer } = event else {
+    let CallEvent::Sip { message, src, datagram, home, peer, caller } = event else {
         return Turn::Consumed;
     };
     let SipMessage::Request(req) = message.as_ref() else { return Turn::Consumed };
@@ -74,7 +74,8 @@ pub(super) async fn arrived(
         }
     }
     let from = (*src, *home, peer.as_deref());
-    initial_invite_turn(ctx, call_ref, req, from, datagram, now_ms, admitted, turn).await
+    let arrived = (datagram, caller.as_deref());
+    initial_invite_turn(ctx, call_ref, req, from, arrived, now_ms, admitted, turn).await
 }
 
 /// The initial-INVITE turn: the admission ladder's router rungs admitted it
@@ -104,7 +105,7 @@ pub(super) async fn arrived(
 /// asks nothing and answers at once. Every identifier the turn mints is drawn
 /// from `turn`; `datagram` is the INVITE as it arrived on the home at place
 /// `home`, where the caller's leg lives (ADR-0080), from `peer`, whom that leg
-/// is with, what a
+/// is with and of whom `caller` is what the decision is told, `datagram` being what a
 /// trace activation backfills its `sip.in` from. The turn closes at the clock's
 /// reading after its consult, so a lifecycle handler's deadline runs from the
 /// attempt the consult opened.
@@ -114,7 +115,7 @@ async fn initial_invite_turn(
     call_ref: &str,
     req: &sip_message::SipRequest,
     (src, home, peer): (SocketAddr, u8, Option<&str>),
-    datagram: &sip_message::Bytes,
+    (datagram, caller): (&sip_message::Bytes, Option<&call::AuthenticatedPeer>),
     now_ms: i64,
     admitted: Option<(UnbornCall, SetupBudget)>,
     turn: &mut TurnScope,
@@ -186,6 +187,7 @@ async fn initial_invite_turn(
 
     let mut call = build_initial_call_on(req, src, (&ctx.config, home), &mut turn.ids, now_ms);
     call.a_leg.peer = peer.map(str::to_string);
+    call.caller_peer = caller.cloned().map(Box::new);
     call.received_at = budget.received_ms(&ctx.clock).map_or(now_ms, |at| at.min(now_ms));
     crate::generation_source::pin_at_creation(ctx.generations.as_ref(), &mut call);
     let (config, missing) = match ctx.config_of(&call) {

@@ -242,6 +242,11 @@ pub struct Call {
     /// drops): what bounds how long a rule puts a deadline off.
     #[serde(default)]
     pub snoozes: Vec<super::timer::Snoozed>,
+    /// Who sent the caller's INVITE, as its connection proved it: what the
+    /// decision engine is told of the caller on every node that asks. `None`
+    /// where peers are not authenticated.
+    #[serde(default)]
+    pub caller_peer: Option<Box<super::authenticated_peer::AuthenticatedPeer>>,
 }
 
 impl Call {

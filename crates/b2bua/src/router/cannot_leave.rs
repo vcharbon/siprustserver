@@ -32,6 +32,9 @@ pub(super) enum CannotLeave {
     /// does not serve, or, on a worker of several homes, its call holds no
     /// leg it names (ADR-0080).
     UnservedHome,
+    /// It is for an authenticated peer that holds no connection, and no address
+    /// it listens on is known.
+    NotConnected,
 }
 
 impl CannotLeave {
@@ -40,6 +43,7 @@ impl CannotLeave {
             CannotLeave::Unaddressable => "unaddressable",
             CannotLeave::TooLong => "too_long",
             CannotLeave::UnservedHome => "unserved_home",
+            CannotLeave::NotConnected => "not_connected",
         }
     }
 }

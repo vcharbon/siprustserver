@@ -87,7 +87,8 @@ pub(crate) fn checked(env: &RunnerEnv) -> Result<Vec<Home>, String> {
     let advertise = env.addresses.advertise;
     let ip = HomeAddress::try_from(advertise.ip())
         .map_err(|why| format!("B2BUA_ADVERTISE={advertise}: {why}"))?;
-    let first = Home { name, ip, port: advertise.port(), transport: Transport::Udp };
+    let first =
+        Home { name, ip, port: advertise.port(), transport: Transport::Udp, contact_host: None };
     let homes = std::iter::once(Ok(first))
         .chain(env.further_homes.iter().map(further_home))
         .collect::<Result<Vec<_>, _>>()?;
@@ -112,7 +113,13 @@ fn further_home(home: &FurtherHome) -> Result<Home, String> {
     if home.transport == Transport::Tls {
         return Err(format!("home {name:?} at {address}: this runner serves no TLS"));
     }
-    Ok(Home { name: name.clone(), ip, port: address.port(), transport: home.transport })
+    Ok(Home {
+        name: name.clone(),
+        ip,
+        port: address.port(),
+        transport: home.transport,
+        contact_host: None,
+    })
 }
 
 /// `address` with its IP canonical: an IPv4-mapped address is the IPv4 one.

@@ -5,7 +5,7 @@
 use call::Call;
 use sip_message::Transport;
 
-use crate::config::B2buaConfig;
+use crate::config::{B2buaConfig, Front};
 
 /// The home `call`'s leg `leg_id` lives on, as its record names it; `None`,
 /// the first home, for a leg the call does not hold.
@@ -23,15 +23,37 @@ pub struct StatedHome<'a> {
     pub name: Option<&'a str>,
     /// The transport's name.
     pub transport: Option<&'a str>,
+    /// The authenticated peer it is for (ADR-0087).
+    pub peer: Option<&'a str>,
 }
 
 impl StatedHome<'_> {
+    /// The peer the leg dialled is with, as its record names it: in small letters,
+    /// as the connection of that peer names it.
+    pub fn leg_peer(self) -> Option<String> {
+        self.peer.map(str::to_ascii_lowercase)
+    }
+
+    /// [`home_place`](Self::home_place), refused for a named peer where the node
+    /// would dial another in its place: from a home that authenticates nobody, or
+    /// behind the front proxy, whom every leg is with.
+    fn place(self, config: &B2buaConfig, from: Option<&str>) -> Result<u8, UnknownHome> {
+        let place = self.home_place(config, from)?;
+        let over = config.homes.get(usize::from(place)).map(|home| home.transport);
+        let is_known = over.unwrap_or(config.sip_transport) == Transport::Tls
+            && config.front == Front::Standalone;
+        match self.peer {
+            Some(peer) if !is_known => Err(UnknownHome(format!("that knows the peer {peer}"))),
+            _ => Ok(place),
+        }
+    }
+
     /// The home the leg is dialled from, by its place, `from` being the leg
     /// the destination answers. A name is that home, over the transport stated
     /// with it if any. A transport is the home over it at the address of
-    /// `from`'s. With neither, that is UDP, or `from`'s home where the node
-    /// serves no UDP at that address.
-    fn place(self, config: &B2buaConfig, from: Option<&str>) -> Result<u8, UnknownHome> {
+    /// `from`'s. With neither, that is TLS for a named peer, else UDP, or
+    /// `from`'s home where the node serves no UDP at that address.
+    fn home_place(self, config: &B2buaConfig, from: Option<&str>) -> Result<u8, UnknownHome> {
         let unknown = |stated: &str| UnknownHome(stated.to_string());
         let transport = self.transport.map(|t| t.parse::<Transport>().map_err(|_| unknown(t)));
         let transport = transport.transpose()?;
@@ -41,6 +63,7 @@ impl StatedHome<'_> {
             let agrees = transport.is_none_or(|transport| transport == over);
             return if agrees { Ok(index) } else { Err(unknown(&format!("{name} over {over}"))) };
         }
+        let transport = transport.or_else(|| self.peer.map(|_| Transport::Tls));
         let own = config.home_index(from).ok_or_else(|| unknown(from.unwrap_or_default()))?;
         match transport {
             Some(transport) => config

@@ -102,6 +102,7 @@ fn failover_create_leg() -> RuleDefinition {
             actions.push(RuleAction::CreateLeg {
                 attempt: Some(fold.attempt(call::AttemptCause::Failover, payload)),
                 home: fold.dialled_from(ctx),
+                peer: fold.peer,
                 destination: fold.destination,
                 new_ruri: fold.new_ruri,
                 new_from: fold.new_from,

@@ -155,6 +155,11 @@ pub enum RuleAction {
         /// The name of the node's home the leg lives on (ADR-0080); `None`
         /// is the caller's leg's home.
         home: Option<String>,
+        /// The name of the authenticated peer the leg is with (ADR-0087): it is
+        /// reached by that name, `destination` stating where it listens, if it
+        /// does. Refused on a home that authenticates nobody. `None` is the one
+        /// peer configured where the INVITE goes.
+        peer: Option<String>,
         destination: (String, u16),
         new_ruri: Option<String>,
         /// Identity rewrites (ADR-0017): override the new leg's From/To **URI**

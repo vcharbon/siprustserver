@@ -94,7 +94,13 @@ pub(crate) fn configure(config: &mut B2buaConfig, homes: &BoundHomes) {
         .map(|BoundHome { name, at, transport }| {
             let ip =
                 at.ip().try_into().unwrap_or_else(|refused| panic!("a test's home: {refused}"));
-            Home { name: name.clone(), ip, port: at.port(), transport: *transport }
+            Home {
+                name: name.clone(),
+                ip,
+                port: at.port(),
+                transport: *transport,
+                contact_host: None,
+            }
         })
         .collect();
 }

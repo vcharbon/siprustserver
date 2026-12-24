@@ -147,7 +147,7 @@ impl CallDecisionEngine for HomeRoutes {
     ) -> Result<CallReferResponse, CallDecisionError> {
         if self.transfers {
             return match default_call_refer(&req) {
-                ReferOutcome::Allow(answer) => Ok(answer),
+                ReferOutcome::Allow(answer) => Ok(*answer),
                 ReferOutcome::Error | ReferOutcome::Hang => {
                     Err(CallDecisionError::Unavailable("no transfer outcome scripted".into()))
                 }

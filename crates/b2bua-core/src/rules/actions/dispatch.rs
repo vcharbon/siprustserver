@@ -52,6 +52,7 @@ impl ActionExecutor<'_> {
     ) -> ControlFlow<()> {
         let RuleAction::CreateLeg {
             home,
+            peer,
             destination,
             new_ruri,
             new_from,
@@ -70,7 +71,7 @@ impl ActionExecutor<'_> {
             call,
             fx,
             ctx,
-            (home.as_deref(), destination),
+            (home.as_deref(), peer.as_deref(), destination),
             new_ruri.as_deref(),
             new_from.as_deref(),
             new_to.as_deref(),

@@ -21,12 +21,14 @@ fn two_homes() -> B2buaConfig {
                 name: "inner".into(),
                 ip: "192.0.2.10".parse().expect("an address"),
                 port: 5060,
+                contact_host: None,
             },
             Home {
                 transport: Transport::Udp,
                 name: "outer".into(),
                 ip: "198.51.100.10".parse().expect("an address"),
                 port: 5080,
+                contact_host: None,
             },
         ],
         ..B2buaConfig::default()
@@ -39,11 +41,11 @@ fn arrived_on(config: &B2buaConfig, home: u8) -> Call {
 }
 
 fn by_name(name: &str) -> StatedHome<'_> {
-    StatedHome { name: Some(name), transport: None }
+    StatedHome { name: Some(name), ..StatedHome::default() }
 }
 
 fn over(transport: &str) -> StatedHome<'_> {
-    StatedHome { name: None, transport: Some(transport) }
+    StatedHome { transport: Some(transport), ..StatedHome::default() }
 }
 
 /// A node at one address over UDP, TCP and TLS, and at another over TCP alone.
@@ -53,6 +55,7 @@ fn homes_by_transport() -> B2buaConfig {
         ip: ip.parse().expect("an address"),
         port,
         transport,
+        contact_host: None,
     };
     B2buaConfig {
         sip_local_ip: "192.0.2.10".into(),
@@ -82,9 +85,32 @@ fn a_leg_is_dialled_over_the_transport_its_route_states_at_the_callers_address()
     assert_eq!(dialled(over("TLS")), Ok(Some("tls".into())));
     assert_eq!(dialled(over("udp")), Ok(None), "the first home is stated as none");
     assert_eq!(dialled(StatedHome::default()), Ok(None), "an unstated transport is UDP");
-    let named = |name| StatedHome { name: Some(name), transport: Some("tcp") };
+    let named = |name| StatedHome { name: Some(name), ..over("tcp") };
     assert_eq!(dialled(named("far")), Ok(Some("far".into())));
     assert!(dialled(named("tls")).is_err(), "a home over another transport than the one stated");
+}
+
+/// Where the node would dial whoever answers in the place of the peer a route names,
+/// the route is refused.
+#[test]
+fn a_leg_for_a_named_peer_is_dialled_where_peers_are_known_or_not_at_all() {
+    let config = homes_by_transport();
+    let call = arrived_on(&config, 0);
+    let to_peer = StatedHome { peer: Some("Carrier"), ..StatedHome::default() };
+    assert_eq!(dialled_home(&config, &call, to_peer), Ok(Some("tls".into())), "TLS, unstated");
+    assert_eq!(to_peer.leg_peer().as_deref(), Some("carrier"), "as its connection names it");
+    for elsewhere in ["udp", "tcp"] {
+        let over = StatedHome { transport: Some(elsewhere), ..to_peer };
+        assert!(dialled_home(&config, &call, over).is_err(), "over {elsewhere}");
+        let named = StatedHome { name: Some(elsewhere), ..to_peer };
+        assert!(dialled_home(&config, &call, named).is_err(), "on the home {elsewhere}");
+    }
+    let one = B2buaConfig { sip_transport: Transport::Tls, ..B2buaConfig::default() };
+    let call = arrived_on(&one, 0);
+    assert_eq!(dialled_home(&one, &call, to_peer), Ok(None));
+    let front = crate::config::Front::single_face("192.0.2.20", 5060);
+    let proxied = B2buaConfig { front, ..one };
+    assert!(dialled_home(&proxied, &call, to_peer).is_err(), "every leg is with the proxy");
 }
 
 #[test]

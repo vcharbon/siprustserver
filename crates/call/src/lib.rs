@@ -98,6 +98,8 @@ pub use model::{
 // Timers, CDR events, the message ring, the decision log and the termination
 // record on the replicated body.
 pub use model::{millis_i64, millis_u64, Deadline};
+// Who sent the INVITE, where peers are authenticated.
+pub use model::{AuthenticatedPeer, CertificateFacts};
 // The routing answers a call dials (attempts).
 pub use model::{Attempt, AttemptCause, AttemptId, AttemptOutcome};
 pub use model::{

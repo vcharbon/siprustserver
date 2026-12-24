@@ -40,6 +40,8 @@ pub struct RouteFold {
     /// `destination.transport` does.
     pub home: Option<String>,
     pub transport: Option<String>,
+    /// The peer `destination.peer` names (ADR-0087).
+    pub peer: Option<String>,
     pub new_ruri: Option<String>,
     pub new_from: Option<String>,
     pub new_to: Option<String>,
@@ -69,7 +71,7 @@ pub struct RouteFold {
 pub fn stated_home(payload: &serde_json::Value) -> StatedHome<'_> {
     let destination = payload.get("destination");
     let text = |name: &str| destination.and_then(|d| d.get(name)).and_then(|v| v.as_str());
-    StatedHome { name: text("home"), transport: text("transport") }
+    StatedHome { name: text("home"), transport: text("transport"), peer: text("peer") }
 }
 
 /// Parse a route-shaped payload. `None` only when the mandatory
@@ -89,11 +91,12 @@ pub fn parse_route_fold(payload: &serde_json::Value) -> Option<RouteFold> {
         crate::decision::read_stated_port(payload.get("destination").and_then(|d| d.get("port")))?;
     let features: Option<call::features::FeatureActivations> =
         payload.get("features").and_then(|v| serde_json::from_value(v.clone()).ok());
-    let StatedHome { name: home, transport } = stated_home(payload);
+    let StatedHome { name: home, transport, peer } = stated_home(payload);
     Some(RouteFold {
         destination: (host, port),
         home: home.map(str::to_string),
         transport: transport.map(str::to_string),
+        peer: peer.map(str::to_string),
         new_ruri: payload.get("new_ruri").and_then(|v| v.as_str()).map(str::to_string),
         new_from: payload.get("new_from").and_then(|v| v.as_str()).map(str::to_string),
         new_to: payload.get("new_to").and_then(|v| v.as_str()).map(str::to_string),
@@ -129,8 +132,11 @@ impl RouteFold {
     /// the node does not serve is named as stated, which no home bears: the
     /// dial refuses it.
     pub fn dialled_from(&self, ctx: &RuleContext) -> Option<String> {
-        let stated =
-            StatedHome { name: self.home.as_deref(), transport: self.transport.as_deref() };
+        let stated = StatedHome {
+            name: self.home.as_deref(),
+            transport: self.transport.as_deref(),
+            peer: self.peer.as_deref(),
+        };
         let caller = ctx.call.a_leg().home.as_deref();
         named_home(ctx.config, stated, caller).unwrap_or_else(|UnknownHome(stated)| Some(stated))
     }

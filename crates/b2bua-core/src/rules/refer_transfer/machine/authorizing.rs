@@ -234,6 +234,7 @@ pub(super) fn http_allow() -> RuleDefinition {
             ok(vec![
                 RuleAction::CreateLeg {
                     home,
+                    peer: stated_home.peer.map(str::to_string),
                     destination: (host, port),
                     new_ruri: Some(effective),
                     new_from: None,

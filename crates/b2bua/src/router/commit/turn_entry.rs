@@ -12,6 +12,7 @@ use std::sync::Arc;
 use call::{Call, CallModelState, TxnKind};
 use sip_message::header::Via;
 use sip_message::{Method, SipRequest, SipResponse};
+use sip_net::stream::PeerName;
 use sip_txn::{HomeId, HomeSendError, NextHop, ServerTxnKey};
 
 use super::held::HeldCancel;
@@ -315,12 +316,14 @@ pub(in crate::router) async fn emit(
     eff: &OutboundSipEffect,
     now_ms: i64,
 ) {
-    let Some(hop) = super::send_home::hop_of(call, eff) else {
-        cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::Unaddressable);
-        return;
+    let home = super::send_home::home_of(&ctx.config, call, eff);
+    let connected = |peer: &PeerName| ctx.txn.connected_from(peer, home?);
+    let hop = match super::send_home::hop_of(call, eff, connected) {
+        Ok(hop) => hop,
+        Err(why) => return cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, why),
     };
     let dest = hop.address;
-    let Some(home) = super::send_home::home_of(&ctx.config, call, eff) else {
+    let Some(home) = home else {
         cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::UnservedHome);
         return;
     };

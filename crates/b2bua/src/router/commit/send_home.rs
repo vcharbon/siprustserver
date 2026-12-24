@@ -3,12 +3,15 @@
 //! (RFC 3261 §18.1.1); any other emission, and a request whose top Via no home
 //! has, from the home its leg lives on.
 
+use std::net::SocketAddr;
+
 use call::Call;
 use sip_net::stream::PeerName;
 use sip_txn::{HomeId, NextHop};
 
 use crate::config::B2buaConfig;
 use crate::effects::{OutboundBody, OutboundSipEffect};
+use crate::router::cannot_leave::CannotLeave;
 
 /// The home `eff`, an emission of `call`, leaves from under `config`. `None`
 /// when no home of the node is its: its leg lives on a home `config` does not
@@ -33,17 +36,24 @@ pub(super) fn home_of(
 
 /// Where `eff`, an emission of `call`, goes. For a leg that names its peer it goes
 /// to that peer whatever the address: one that is no IP literal, a name or
-/// nothing, gives way to where the leg's first message came from or went to. `None`
-/// where there is no address, or the leg names what is no peer's name.
-pub(super) fn hop_of(call: &Call, eff: &OutboundSipEffect) -> Option<NextHop> {
+/// nothing, gives way to where the leg's first message came from or went to, else
+/// to where the peer is `connected` from now. Refused where there is no address, or
+/// the leg names what is no peer's name.
+pub(super) fn hop_of(
+    call: &Call,
+    eff: &OutboundSipEffect,
+    connected: impl FnOnce(&PeerName) -> Option<SocketAddr>,
+) -> Result<NextHop, CannotLeave> {
     let address = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1);
     let leg = eff.leg_id.as_deref().and_then(|leg_id| call::helpers::find_leg(call, leg_id));
     let Some((leg, peer)) = leg.and_then(|leg| Some((leg, leg.peer.as_deref()?))) else {
-        return address.map(NextHop::from);
+        return address.map(NextHop::from).ok_or(CannotLeave::Unaddressable);
     };
+    let peer = PeerName::new(peer).map_err(|_| CannotLeave::Unaddressable)?;
     let first = || sip_net::ip_socket_addr(&leg.source.address, leg.source.port);
-    let address = address.or_else(first)?;
-    Some(NextHop { address, peer: Some(PeerName::new(peer).ok()?) })
+    let address = address.or_else(first).or_else(|| connected(&peer));
+    let address = address.ok_or(CannotLeave::NotConnected)?;
+    Ok(NextHop { address, peer: Some(peer) })
 }
 
 #[cfg(test)]

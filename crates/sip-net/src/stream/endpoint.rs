@@ -455,6 +455,12 @@ impl UdpEndpoint for StreamEndpoint {
         self.shared.peer_at(dst)
     }
 
+    fn connected_from(&self, name: &PeerName) -> Option<SocketAddr> {
+        self.shared.securing.as_ref()?;
+        let who = self.shared.peers.of(name);
+        self.shared.table.open_of(who, |_| true).map(|open| open.peer)
+    }
+
     async fn recv(&self) -> Option<UdpPacket> {
         self.shared.inbound.take().await
     }

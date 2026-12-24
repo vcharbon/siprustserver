@@ -399,6 +399,19 @@ pub fn representative_call() -> Call {
         awaited: Vec::new(),
         consult_spent_ms: 1_200,
         snoozes: vec![Snoozed { key: TimerKey::call(TimerType::GlobalDuration), count: 2 }],
+        caller_peer: Some(Box::new(call::AuthenticatedPeer {
+            name: "carrier.example.com".to_string(),
+            certificate: Some(call::CertificateFacts::new(
+                vec!["customers".to_string()],
+                &["sip.carrier.example.com".to_string()],
+                &[0x30, 0x00],
+                &[7],
+                &[9; 32],
+            )),
+            from: "192.0.2.1:49152".parse().unwrap(),
+            reached: "192.0.2.10:5061".parse().unwrap(),
+            tls: "1.3".to_string(),
+        })),
     }
 }
 
@@ -766,6 +779,7 @@ pub fn arb_call() -> impl Strategy<Value = Call> {
             awaited: Vec::new(),
             consult_spent_ms: 0,
             snoozes: Vec::new(),
+            caller_peer: None,
         },
     )
 }

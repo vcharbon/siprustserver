@@ -27,6 +27,7 @@ fn config() -> B2buaConfig {
         name: name.into(),
         ip: ip.parse().expect("an address"),
         port: 5060,
+        contact_host: None,
     };
     B2buaConfig {
         sip_local_ip: "192.0.2.10".into(),

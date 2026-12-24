@@ -167,6 +167,9 @@ impl UdpEndpoint for CaptureEndpoint {
     fn peer_at(&self, dst: SocketAddr) -> Option<crate::stream::PeerName> {
         self.inner.peer_at(dst)
     }
+    fn connected_from(&self, name: &crate::stream::PeerName) -> Option<SocketAddr> {
+        self.inner.connected_from(name)
+    }
     fn transport(&self) -> sip_message::Transport {
         self.inner.transport()
     }

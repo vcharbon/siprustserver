@@ -61,6 +61,7 @@ mod parked {
             },
             RuleAction::CreateLeg {
                 home: None,
+                peer: None,
                 destination: (host.to_string(), port.parse().ok()?),
                 new_ruri: Some(format!("sip:media@{}", super::MEDIA_ADDR)),
                 new_from: None,

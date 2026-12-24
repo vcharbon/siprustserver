@@ -19,6 +19,8 @@ struct ReferDestinationPayload {
     /// The home the decision names for the target (ADR-0080 §1).
     #[serde(skip_serializing_if = "Option::is_none")]
     home: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peer: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -59,6 +61,7 @@ pub(super) fn refer_result(
                     port: destination.port,
                     transport: destination.transport,
                     home: destination.home,
+                    peer: destination.peer,
                 },
                 new_refer_to,
                 update_headers,

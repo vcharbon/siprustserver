@@ -69,6 +69,7 @@ fn originate(
     let ctx = context(&call, &event, "a", config);
     let leg = RuleAction::CreateLeg {
         home: None,
+        peer: None,
         destination: ("127.0.0.1".into(), 5090),
         new_ruri: None,
         new_from: None,

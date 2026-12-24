@@ -330,6 +330,7 @@ fn result_reroute() -> RuleDefinition {
             let attempt = fold.attempt(call::AttemptCause::Reroute, payload);
             actions.push(RuleAction::CreateLeg {
                 home: fold.dialled_from(ctx),
+                peer: fold.peer,
                 destination: fold.destination,
                 new_ruri: fold.new_ruri,
                 new_from: fold.new_from,

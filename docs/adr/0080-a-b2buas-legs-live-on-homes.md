@@ -44,23 +44,22 @@ every `c=` of a description this stack writes on that leg's account (a rejecting
 held description a transfer offers its target), and the `o=` address of an origin this stack
 owns: the relay's where the call is anchored, else the host of the leg's Contact. A leg on a
 further home states that home's canonical text; a leg on the first, the node's own address as
-the node writes it. The node's identity stays one: its ordinal, the call mark and the dialog
-tags.
+the node writes it. A home may state another host for its Contacts alone
+(`Home::contact_host`): a certificate's name, or a public address before a NAT. The node's identity stays one: ordinal, call mark, dialog tags.
 
-The stack never writes another home's address. What a party wrote crosses as written, in either
-direction, whatever home's address it names: any header the stack relays, the Request-URI a
+The stack never writes another home's address. What a party wrote crosses as written, whatever
+home's address it names: any header the stack relays, the Request-URI a
 route keeps, a Refer-To URI that becomes a target's Request-URI where the decision gives none.
-Hiding it from the other network is the embedder's: a rewrite point, or a decision's new
-Request-URI, From or To.
+Hiding it is the embedder's: a rewrite point, or a decision's new Request-URI, From or To.
 
 ### 3. Where each send leaves from
 
 A request leaves from the home its top Via names, else from its leg's home. A response leaves
 from the home its request arrived on: the B2BUA names the arrival home on every answer; the
-layer's rule (ADR-0079 §3) makes the name immaterial where a server transaction exists. An
+name is immaterial where a server transaction exists. An
 answer another node's request is owed (an ACK and a BYE of an unheld 2xx) leaves from the home
 the response arrived on and states its address; a response whose top Via names a home of this
-node, in any spelling, answers this node's own request and is owed none of these. Once a call is
+node answers this node's own request and is owed none of these. Once a call is
 released, a failed leg's late 2xx is ACKed and BYEd from the home it arrived on. Every home a
 spawned worker's configuration states is served (Limits): an emission whose leg names no home of
 the configuration, which no leg this node writes does, or that names no leg of its call on a
@@ -72,14 +71,14 @@ A leg lives on its home for the whole life of its record, whatever its state. On
 several homes a message names its call on the home it arrived on by its mark's leg, a leg of
 that home where it bears a mark, and, where legs hold its Call-ID, by one of them on that home;
 a message bearing no mark needs such a leg. It is then judged as on a node of one home. Off its
-home is a message whose mark names no leg of the call or a leg of another home, whose Call-ID
+home is one whose mark names no leg of the call or a leg of another home, whose Call-ID
 only legs of other homes hold, or that bears no mark and whose Call-ID no leg holds:
 
 - an in-dialog request is answered 481 from that home (RFC 3261 §12.2.2), an ACK dropped, and
   counted (`b2bua_wrong_home_requests_total`);
 - a response no client transaction of that home owns is dropped and counted
   (`b2bua_wrong_home_responses_total`);
-- a new INVITE on a resident call's identity is refused the bare 500 from that home,
+- a new INVITE on a resident call's identity is refused 500 from that home,
   as an identity in use, bare: no rewrite point is handed the call, and the caller's setup
   CANCEL stays marked. One that queued before that call was resident is judged so by its own
   turn, first. On its own home it takes the one-home path (a merged copy's 482, a retry on an

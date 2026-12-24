@@ -7,7 +7,8 @@ fn address(text: &str) -> HomeAddress {
 }
 
 fn home(name: &str, ip: &str, port: u16) -> Home {
-    Home { name: name.to_string(), ip: address(ip), port, transport: Transport::Udp }
+    let transport = Transport::Udp;
+    Home { name: name.to_string(), ip: address(ip), port, transport, contact_host: None }
 }
 
 fn two_homes() -> B2buaConfig {
@@ -194,4 +195,15 @@ fn homes_of_one_address_are_told_apart_by_their_transport() {
     config.homes = vec![over("tcp", Transport::Tcp)];
     let refused = config.validate_homes().unwrap_err();
     assert!(refused.contains("the node's own transport UDP"), "{refused}");
+}
+
+#[test]
+fn the_host_of_a_contact_is_a_name_or_an_address_one_node_is_reached_at() {
+    let read = |text: &str| text.parse::<ContactHost>().map(|host| host.as_str().to_string());
+    assert_eq!(read("sbc1.example.com").as_deref(), Ok("sbc1.example.com"));
+    assert_eq!(read("203.0.113.5").as_deref(), Ok("203.0.113.5"));
+    assert_eq!(read("[2001:db8::5]").as_deref(), Ok("2001:db8::5"));
+    for refused in ["", "a b", "sbc1.example.com:5061", "2001:db8::5", "0.0.0.0", "a;x=y", "a>"] {
+        assert!(read(refused).is_err(), "{refused:?}");
+    }
 }

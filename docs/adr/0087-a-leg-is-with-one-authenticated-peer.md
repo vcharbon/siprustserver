@@ -5,7 +5,8 @@ ADR-0080 (a leg lives on a home).
 
 **Owner:** `Leg::peer` (`crates/call/src/model/leg.rs`); `Recipient` and `UdpEndpoint::peer_at`
 (`crates/sip-net`); `NextHop` (`crates/sip-txn/src/layer/next_hop.rs`);
-`crates/b2bua/src/router/wrong_home.rs`, `dialled_peer.rs` and `commit/send_home.rs`.
+`crates/b2bua/src/router/wrong_home.rs`, `dialled_peer.rs` and `commit/send_home.rs`;
+`AuthenticatedPeer` (`crates/call/src/model/authenticated_peer.rs`).
 
 ## Context
 
@@ -50,6 +51,21 @@ INVITE, and the BYE of a late 2xx, go to the peer that INVITE went to, whatever 
 
 An address of several configured peers names none of them. A leg dialled there by address alone has
 no peer, and its INVITE goes nowhere.
+
+### 4. A decision names a peer, and is told one
+
+A route, a re-route or a transfer may name the peer its leg is with (`SipDestination::peer`),
+instead of the one configured where the INVITE goes. It is then dialled over TLS unless it states
+another home, on a connection that peer holds, else at the stated host where the peer is configured
+there. A host that is a name is not resolved: a customer that listens nowhere is reached as long as
+it is connected. The route is refused where the node would dial another in the peer's place: from a
+home that authenticates nobody, or behind the front proxy. A peer that is not connected fails the
+attempt at once (`b2bua_outbound_unsent_total{reason="not_connected"}`), and the next route is asked.
+
+The new-call consult is told who the caller is (`NewCallOrigin::peer`): its name, what its
+certificate states, the address it connects from, the one it reached, the version of TLS. None of it
+is read from the message. It is on the record of the call, bounded, so a node that asks again says
+the same; a list of names cut short is told as such, for a name missing there proves nothing.
 
 ## Departures
 

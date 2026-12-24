@@ -35,7 +35,7 @@ impl ActionExecutor<'_> {
         call: &mut Call,
         fx: &mut HandlerEffects,
         ctx: &RuleContext,
-        (home, destination): (Option<&str>, &(String, u16)),
+        (home, peer, destination): (Option<&str>, Option<&str>, &(String, u16)),
         new_ruri: Option<&str>,
         new_from: Option<&str>,
         new_to: Option<&str>,
@@ -46,11 +46,9 @@ impl ActionExecutor<'_> {
         kind: Option<LegKind>,
         attempt: Option<&AttemptOpening>,
     ) -> ControlFlow<()> {
-        if crate::destination_allowlist::classify_admission(
-            &destination.0,
-            &self.config.worker_allowed_target_suffixes,
-        ) == crate::destination_allowlist::AdmissionVerdict::Reject
-        {
+        let stated = relay::StatedHome { name: home, transport: None, peer };
+        let suffixes = &self.config.worker_allowed_target_suffixes;
+        if !crate::destination_allowlist::admits(&destination.0, peer, suffixes) {
             add_cdr_event(
                 call,
                 CdrEvent {
@@ -64,11 +62,7 @@ impl ActionExecutor<'_> {
             );
             return self.refuse_leg(call, fx, ctx);
         }
-        let home = match relay::dialled_home(
-            self.config,
-            call,
-            relay::StatedHome { name: home, transport: None },
-        ) {
+        let home = match relay::dialled_home(self.config, call, stated) {
             Ok(home) => home,
             Err(relay::UnknownHome(name)) => {
                 add_cdr_event(
@@ -135,6 +129,7 @@ impl ActionExecutor<'_> {
             Err(err) => return self.undialled(call, fx, ctx, &leg_id, &err),
         };
         effect.from_leg = Some(call.a_leg.leg_id.clone());
+        leg.peer = stated.leg_peer();
         crate::rules::charging::uncharge_media_leg(
             call,
             kind,

@@ -82,6 +82,13 @@ fn is_allowed_suffix(host: &str, suffixes: &[String]) -> bool {
     false
 }
 
+/// Whether a leg may be dialled to `host`, for the authenticated peer `peer` where
+/// one is named: that one is reached on its connections, by its name, so a `host`
+/// that is a name is looked up by nobody.
+pub fn admits(host: &str, peer: Option<&str>, suffixes: &[String]) -> bool {
+    peer.is_some() || classify_admission(host, suffixes) != AdmissionVerdict::Reject
+}
+
 /// Classify a destination host against the suffix allow-list.
 ///
 ///   - [`AdmissionVerdict::IpLiteral`]  — short-circuit accept; no DNS will be

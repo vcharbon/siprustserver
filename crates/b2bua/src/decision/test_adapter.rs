@@ -43,7 +43,7 @@ pub struct ScriptedDecisionEngine {
 
 /// What the scripted adapter decides for a `/call/refer` request.
 pub enum ReferOutcome {
-    Allow(super::CallReferResponse),
+    Allow(Box<super::CallReferResponse>),
     /// Immediate failure (the HTTP-500 case) → mapped to `error` by the router.
     Error,
     /// The HTTP request hangs forever — `call_refer` never resolves, so the
@@ -257,6 +257,7 @@ fn route_from_obj(obj: &serde_json::Value) -> Option<RouteDecision> {
     let text = |name: &str| dest.get(name).and_then(|v| v.as_str()).map(str::to_string);
     r.destination.home = text("home");
     r.destination.transport = text("transport");
+    r.destination.peer = text("peer");
     // A plan route that states its own Request-URI wins; one that states none
     // keeps the routed-target default rather than falling back to the a-leg's.
     if let Some(text) = obj.get("new_ruri").and_then(|v| v.as_str()) {
@@ -401,26 +402,26 @@ pub fn default_call_refer(req: &CallReferRequest) -> ReferOutcome {
     let raw = match req.sip_header("X-Api-Call") {
         Some(v) => v,
         None => {
-            return ReferOutcome::Allow(CallReferResponse::Reject {
+            return ReferOutcome::Allow(Box::new(CallReferResponse::Reject {
                 code: 603,
                 reason: Some("Declined".into()),
                 label: None,
-            })
+            }))
         }
     };
     let instruction: serde_json::Value = match serde_json::from_str(raw) {
         Ok(v) => v,
         Err(_) => {
-            return ReferOutcome::Allow(CallReferResponse::Reject {
+            return ReferOutcome::Allow(Box::new(CallReferResponse::Reject {
                 code: 603,
                 reason: Some("Declined".into()),
                 label: None,
-            })
+            }))
         }
     };
     let key = instruction.get("refer_key").and_then(|v| v.as_str()).unwrap_or("");
     match key {
-        "refer-reject-403" => ReferOutcome::Allow(CallReferResponse::Reject {
+        "refer-reject-403" => ReferOutcome::Allow(Box::new(CallReferResponse::Reject {
             code: instruction.get("reject_code").and_then(status_code).unwrap_or(403),
             reason: Some(
                 instruction
@@ -430,7 +431,7 @@ pub fn default_call_refer(req: &CallReferRequest) -> ReferOutcome {
                     .to_string(),
             ),
             label: parse_label(&instruction),
-        }),
+        })),
         "refer-http-500" => ReferOutcome::Error,
         "refer-http-timeout" => ReferOutcome::Hang,
         "refer-allow-c" => {
@@ -453,20 +454,21 @@ pub fn default_call_refer(req: &CallReferRequest) -> ReferOutcome {
             };
             destination.home = text("home");
             destination.transport = text("transport");
-            ReferOutcome::Allow(CallReferResponse::Allow {
+            destination.peer = text("peer");
+            ReferOutcome::Allow(Box::new(CallReferResponse::Allow {
                 destination,
                 new_refer_to,
                 update_headers,
                 no_answer_ms,
                 callback_context,
                 label: parse_label(&instruction),
-            })
+            }))
         }
-        _ => ReferOutcome::Allow(CallReferResponse::Reject {
+        _ => ReferOutcome::Allow(Box::new(CallReferResponse::Reject {
             code: 603,
             reason: Some("Declined".into()),
             label: None,
-        }),
+        })),
     }
 }
 
@@ -719,11 +721,11 @@ impl ScriptedBuilder {
             refer: self.refer.unwrap_or_else(|| {
                 // Default: transfer is dormant — reject 501.
                 Box::new(|_| {
-                    ReferOutcome::Allow(CallReferResponse::Reject {
+                    ReferOutcome::Allow(Box::new(CallReferResponse::Reject {
                         code: 501,
                         reason: Some("Not Implemented".into()),
                         label: None,
-                    })
+                    }))
                 })
             }),
         }
@@ -753,7 +755,7 @@ impl CallDecisionEngine for ScriptedDecisionEngine {
         req: CallReferRequest,
     ) -> Result<CallReferResponse, CallDecisionError> {
         match (self.refer)(&req) {
-            ReferOutcome::Allow(resp) => Ok(resp),
+            ReferOutcome::Allow(resp) => Ok(*resp),
             ReferOutcome::Error => {
                 Err(CallDecisionError::Unavailable("scripted /call/refer error".into()))
             }

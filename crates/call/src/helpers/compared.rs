@@ -83,6 +83,7 @@ pub fn same_state(a: &Call, b: &Call) -> bool {
         awaited,
         consult_spent_ms,
         snoozes,
+        caller_peer,
     } = a;
     *call_ref == b.call_ref
         && same_leg(a_leg, &b.a_leg)
@@ -123,6 +124,7 @@ pub fn same_state(a: &Call, b: &Call) -> bool {
         && *awaited == b.awaited
         && *consult_spent_ms == b.consult_spent_ms
         && *snoozes == b.snoozes
+        && *caller_peer == b.caller_peer
 }
 
 /// Whether `a` and `b` hold as many items, pairwise `same`.

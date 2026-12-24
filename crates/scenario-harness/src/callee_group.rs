@@ -241,6 +241,9 @@ impl UdpEndpoint for SubEndpoint {
     fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
         self.shared.peer_at(dst)
     }
+    fn connected_from(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
+        self.shared.connected_from(name)
+    }
     fn transport(&self) -> sip_message::Transport {
         self.shared.transport()
     }

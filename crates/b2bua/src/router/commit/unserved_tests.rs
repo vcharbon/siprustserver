@@ -43,6 +43,7 @@ fn two_homes() -> B2buaConfig {
         name: name.into(),
         ip: at(addr).ip().try_into().expect("a home address"),
         port: at(addr).port(),
+        contact_host: None,
     };
     B2buaConfig {
         self_ordinal: "w0".into(),

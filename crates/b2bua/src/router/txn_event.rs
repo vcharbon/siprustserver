@@ -5,7 +5,9 @@
 use std::sync::Arc;
 
 use b2bua_sdk::event::{CallEvent, HOP_ALIVE_TOPIC};
-use sip_net::stream::PeerIdentity;
+use call::{AuthenticatedPeer, CertificateFacts};
+use sip_message::{Method, SipMessage};
+use sip_net::stream::{PeerIdentity, TlsVersion};
 use sip_txn::TransactionEvent;
 use tokio::time::Instant;
 
@@ -21,6 +23,32 @@ pub(crate) struct Arrival {
     /// the instant its datagram arrived
     /// ([`TransactionEvent::Message::opened_at`]).
     pub(crate) opened_at: Option<Instant>,
+}
+
+/// What the record of a call `message` opens keeps of `peer`, who sent it: `None`
+/// for a message that opens none, an INVITE outside a dialog being the one that does.
+fn caller_of(message: &SipMessage, peer: Option<&PeerIdentity>) -> Option<Box<AuthenticatedPeer>> {
+    let SipMessage::Request(req) = message else { return None };
+    if *req.method() != Method::Invite || req.to().tag().is_some() {
+        return None;
+    }
+    let peer = peer?;
+    let certificate = peer.certificate.as_ref().map(|shown| {
+        let authorities = shown.authorities.iter().map(|label| label.to_string()).collect();
+        let (issuer, serial) = (&shown.issuer, &shown.serial);
+        CertificateFacts::new(authorities, &shown.names, issuer, serial, &shown.fingerprint)
+    });
+    let tls = match peer.version {
+        TlsVersion::V1_2 => "1.2",
+        TlsVersion::V1_3 => "1.3",
+    };
+    Some(Box::new(AuthenticatedPeer {
+        name: peer.name.to_string(),
+        certificate,
+        from: peer.ends.peer,
+        reached: peer.ends.local,
+        tls: tls.to_string(),
+    }))
 }
 
 fn name_of(peer: Option<Arc<PeerIdentity>>) -> Option<Arc<str>> {
@@ -47,8 +75,10 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
         } => {
             let arrival = Arrival { matched_client_txn, opened_at };
             let home = home.index();
+            let caller = caller_of(&message, peer.as_deref());
+            let peer = name_of(peer);
             return Work::Event(
-                CallEvent::Sip { message, src, datagram, home, peer: name_of(peer) },
+                CallEvent::Sip { message, src, datagram, home, peer, caller },
                 arrival,
             );
         }
@@ -179,3 +209,7 @@ mod tests {
         assert_eq!(event.incarnation(), Some("w0|cid|tag#k3"));
     }
 }
+
+#[cfg(test)]
+#[path = "txn_event_caller_tests.rs"]
+mod caller_tests;
