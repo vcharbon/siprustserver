@@ -5,6 +5,7 @@
 
 #![allow(dead_code)]
 
+pub mod failover_scene;
 pub mod fork_answer;
 pub mod held_acks;
 pub mod late_2xx;
