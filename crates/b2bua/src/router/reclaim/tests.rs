@@ -244,20 +244,30 @@ async fn a_takeover_copy_ends_the_call_on_a_primary_it_diverged_from() {
     assert!(ending(&n, &copy.call.call_ref), "the call ends");
 }
 
-/// **The backup's ending ends the call at the record**; its teardown still in
-/// flight leaves the record as it is.
+/// **The backup's ending ends the call at the record**, over the union of both
+/// where they diverged: the copy may shed before its teardown is over
+/// (ADR-0014).
 #[tokio::test(start_paused = true)]
-async fn the_backups_ending_is_discharged_and_its_teardown_awaited() {
+async fn the_backups_diverged_ending_runs_here() {
     let n = node("w0").await;
     let live = answered(6, 1, CallModelState::Active);
-    let ending = answered(4, 2, CallModelState::Terminating);
-    meet(&n, &live, &ending, FlushDirection::Reverse, MaterialiseOrigin::Reclaim).await;
-    let after = n.core.router_ctx().state.peek(&live.call.call_ref).expect("the call plays on");
-    assert_eq!(after.state, CallModelState::Active, "a teardown in flight is awaited");
-    assert_eq!(live_versions(&n, &live.call.call_ref).0, (6, 1), "nothing of it is read");
+    let copy = answered(4, 2, CallModelState::Terminating);
+    meet(&n, &live, &copy, FlushDirection::Reverse, MaterialiseOrigin::Reclaim).await;
+    assert_eq!(n.metrics.repl_copies_diverged_total(), 1);
+    assert!(ending(&n, &live.call.call_ref), "the call ends");
+}
 
-    let ended = answered(4, 3, CallModelState::Terminated);
-    let body = body(&ended);
+/// The backup's diverged ending is over: the call is discharged, one record.
+#[tokio::test(start_paused = true)]
+async fn the_backups_diverged_ended_copy_is_discharged() {
+    let n = node("w0").await;
+    let live = answered(6, 1, CallModelState::Active);
+    assert!(n
+        .core
+        .router_ctx()
+        .state
+        .materialize_if_absent(live.clone(), MaterialiseOrigin::Reclaim));
+    let body = body(&answered(4, 3, CallModelState::Terminated));
     meet_refused_flush(n.core.router_ctx(), FlushDirection::Reverse, &live.call.call_ref, &body, 0)
         .await;
     sip_clock::testkit::settle().await;

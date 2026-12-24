@@ -80,14 +80,26 @@ pub(super) async fn end_over_an_ending(
     ending: &Enveloped,
     now_ms: i64,
 ) -> bool {
-    let by = &ctx.relay_owner;
-    if !only_here_to_end(&live.call, &ending.call, by) {
+    if !only_here_to_end(&live.call, &ending.call, &ctx.relay_owner) {
         return false;
     }
+    end_over(ctx, call_ref, live, ending, now_ms).await;
+    true
+}
+
+/// End the call here over the union of the `live` copy and the other owner's
+/// ending copy `ending`.
+pub(super) async fn end_over(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    live: &Enveloped,
+    ending: &Enveloped,
+    now_ms: i64,
+) {
+    let by = &ctx.relay_owner;
     let mut union = union_of(ending.clone(), &live.call, &live.call, by).merge_exempt(live);
     union.call.state = CallModelState::Terminating;
     end_from(ctx, call_ref, &live.call, union, now_ms).await;
-    true
 }
 
 /// Install `union` as the live copy and end the call from it.

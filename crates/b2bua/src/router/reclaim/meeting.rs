@@ -25,7 +25,7 @@ use super::super::restore_hygiene::{resume_met_ladders, sanitize_restored_timers
 use super::super::stand_down::covers;
 use super::super::RouterCtx;
 use super::bulk::announce_reclaim;
-use super::diverged::{end_diverged, end_over_an_ending, own_records};
+use super::diverged::{end_diverged, end_over, end_over_an_ending, own_records};
 use super::ending::discharge_met_ending;
 use super::{format_pb, FlushDirection};
 use crate::store::containment::{meet, Met};
@@ -39,10 +39,11 @@ use crate::store::Enveloped;
 ///   contains the record, or that diverged from it and ranks higher on the
 ///   lifecycle, ends the call: `Terminated`, it is discharged here
 ///   ([`discharge_met_ending`]); `Terminating`, its next write is awaited
-///   where the two diverged, or while the copy relays a request only it can
-///   answer ([`relays_elsewhere`]). Any other `Terminating` copy is taken
-///   whole, and its end run here: the copy is shed once its transactions clear,
-///   ended or not (ADR-0014). Otherwise the copy that contains the other
+///   while the copy relays a request only it can answer
+///   ([`relays_elsewhere`]). The end of any other `Terminating` copy runs
+///   here, from the copy taken whole or, where the two diverged, over the
+///   union of both ([`end_over`]): the copy is shed once its transactions
+///   clear, ended or not (ADR-0014). Otherwise the copy that contains the other
 ///   stands: the copy taken whole is the call's new record, its answered
 ///   INVITEs seeded in the layer ([`answered_invite_seeds`]). A record that stands below the
 ///   CSeq of a request the copy sent, a keepalive probe (any other request is
@@ -126,17 +127,21 @@ async fn settle_copies(
     ctx.meeting_waves.record(peer, label, 1);
     let ending = incoming.call.state != CallModelState::Active;
     if let (FlushDirection::Reverse, true) = (direction, ending) {
+        let its_end_is_awaited = incoming.call.state == CallModelState::Terminated
+            || relays_elsewhere(&incoming.call, &ctx.relay_owner);
         let the_copy_ends_it = match &met {
-            Met::Incoming(_) => {
-                incoming.call.state == CallModelState::Terminated
-                    || relays_elsewhere(&incoming.call, &ctx.relay_owner)
-            }
+            Met::Incoming(_) => its_end_is_awaited,
             Met::Diverged => lifecycle_behind(&live.call, &incoming.call),
             Met::Held(_) => false,
         };
         if the_copy_ends_it {
             let diverged =
                 matches!(met, Met::Diverged) && live.call.state == CallModelState::Active;
+            if diverged && !its_end_is_awaited {
+                ctx.metrics.bump_repl_copies_diverged();
+                end_over(ctx, call_ref, live, &incoming, now_ms).await;
+                return;
+            }
             if diverged && end_over_an_ending(ctx, call_ref, live, &incoming, now_ms).await {
                 ctx.metrics.bump_repl_copies_diverged();
                 return;
@@ -326,7 +331,7 @@ fn takes_a_copys_dial(live: &Call, taken: &Call, this: &call::RelayOwner) -> boo
 
 /// Whether a worker of another ordinal than `this` relays a request `ending`
 /// holds open: that worker alone holds the originator's server transaction,
-/// and its own teardown answers it.
+/// and it answers it, a non-INVITE with the target's own final.
 fn relays_elsewhere(ending: &Call, this: &call::RelayOwner) -> bool {
     let theirs = |r: &call::RequestRecord| r.relayed_by.ordinal != this.ordinal && !r.is_own();
     std::iter::once(&ending.a_leg).chain(&ending.b_legs).flat_map(|leg| leg.dialogs.iter()).any(
