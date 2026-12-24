@@ -51,6 +51,10 @@ impl Authority {
         Ok(Self { label: label.into(), certificates, anchors })
     }
 
+    pub(crate) fn certificates(&self) -> &[CertificateDer<'static>] {
+        &self.certificates
+    }
+
     pub fn label(&self) -> &Arc<str> {
         &self.label
     }

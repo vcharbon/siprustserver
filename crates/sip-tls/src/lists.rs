@@ -7,7 +7,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustls::pki_types::{CertificateRevocationListDer, UnixTime};
+use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, UnixTime};
 use sip_clock::Clock;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
@@ -16,10 +16,12 @@ use webpki::{
     KeyPurposeIdIter, OwnedCertRevocationList, RevocationCheckDepth, RevocationOptionsBuilder,
     UnknownStatusPolicy,
 };
-use x509_parser::prelude::{CertificateRevocationList, FromDer};
+use x509_parser::prelude::{CertificateRevocationList, FromDer, X509Certificate};
 
+use crate::authority::Authority;
 use crate::crypto::{provider, CertificateTime};
 use crate::revocation::{Revocation, RevocationCheck, VerifiedPath};
+use crate::settings::SettingsRefused;
 
 /// What a source has to give its lists.
 const FETCHED_WITHIN: Duration = Duration::from_secs(60);
@@ -37,10 +39,7 @@ const AHEAD_MAX: i64 = 300;
 pub trait ListSource: Send + Sync {
     /// All the lists that serve now: one for each authority of a path, that at
     /// its end and those under it. One left out goes on as it was given last.
-    ///
-    /// Whose signature a list bears is known only as a certificate is judged by
-    /// it: a forged one makes unknown all it says it covers. It lets nobody in,
-    /// yet a source that fetches in clear lets who is on the way refuse peers.
+    /// They may come in clear: each is checked as it arrives.
     async fn lists(&self) -> Result<Vec<CertificateRevocationListDer<'static>>, String>;
 }
 
@@ -58,14 +57,43 @@ pub struct Renewal {
     /// At the latest this long after it gave lists. Sooner where one of them is
     /// due: once half the time it has left has passed.
     pub every: Duration,
-    /// This long after it failed or gave a list that does not serve, and never
-    /// sooner. The lists it gave last serve until they are due.
+    /// This long after it failed, gave what does not read or is not signed by who
+    /// it should, or gave nothing in date; never sooner.
     pub retry: Duration,
 }
 
 impl Default for Renewal {
     fn default() -> Self {
         Self { every: Duration::from_secs(86_400), retry: Duration::from_secs(300) }
+    }
+}
+
+/// An authority whose lists are kept.
+pub struct ListedAuthority {
+    label: Arc<str>,
+    signers: Vec<CertificateDer<'static>>,
+    source: Arc<dyn ListSource>,
+}
+
+impl ListedAuthority {
+    /// `authority`, its lists and those of the authorities under it that
+    /// `intermediates` state, as `source` gives them. A list none of these signed
+    /// is not taken, so whom an authority not stated issued is
+    /// [`Revocation::Unknown`]. Refused where a certificate does not read.
+    pub fn new(
+        authority: &Authority,
+        intermediates: Vec<CertificateDer<'static>>,
+        source: Arc<dyn ListSource>,
+    ) -> Result<Self, SettingsRefused> {
+        let label = authority.label().clone();
+        for der in &intermediates {
+            X509Certificate::from_der(der).map_err(|e| SettingsRefused::BadAuthority {
+                label: label.to_string(),
+                why: format!("one under it: {e}"),
+            })?;
+        }
+        let signers = authority.certificates().iter().cloned().chain(intermediates).collect();
+        Ok(Self { label, signers, source })
     }
 }
 
@@ -78,9 +106,22 @@ struct List {
 }
 
 impl List {
-    fn read(der: CertificateRevocationListDer<'static>) -> Result<Self, String> {
+    /// The list `der`, signed by one of `signers`.
+    fn read(
+        der: CertificateRevocationListDer<'static>,
+        signers: &[CertificateDer<'static>],
+    ) -> Result<Self, String> {
         let read = OwnedCertRevocationList::from_der(&der).map_err(|e| e.to_string())?;
         let (_, stated) = CertificateRevocationList::from_der(&der).map_err(|e| e.to_string())?;
+        let signed = |signer: &CertificateDer<'_>| {
+            X509Certificate::from_der(signer).is_ok_and(|(_, signer)| {
+                signer.subject().as_raw() == stated.issuer().as_raw()
+                    && stated.verify_signature(signer.public_key()).is_ok()
+            })
+        };
+        if !signers.iter().any(signed) {
+            return Err("it is signed by none of the certificates stated".to_string());
+        }
         let due = stated.next_update().ok_or("a list does not state its next update")?;
         let (issued, due) = (stated.last_update().timestamp(), due.timestamp());
         Ok(Self { read: read.into(), issued, due, der })
@@ -105,8 +146,7 @@ struct Held {
 }
 
 struct Kept {
-    authority: String,
-    source: Arc<dyn ListSource>,
+    of: ListedAuthority,
     held: watch::Sender<Held>,
 }
 
@@ -129,58 +169,68 @@ impl ExtendedKeyUsageValidator for AnyUse {
     }
 }
 
-/// The lists that serve after `before` as `given` came, and why some of `given`
-/// do not. Each is taken or left by itself, so a list in fault holds back no
-/// revocation another tells of; what it would have replaced stays.
+/// What becomes of the lists a source gave.
+struct Merged {
+    lists: Vec<Arc<List>>,
+    /// Why some do not serve.
+    left: Vec<String>,
+    /// When the first of those given is due; `None` where one of them is in fault,
+    /// or late.
+    due: Option<i64>,
+}
+
+fn failed(before: &[Arc<List>], why: String) -> Merged {
+    Merged { lists: before.to_vec(), left: vec![why], due: None }
+}
+
+/// The lists that serve after `before` as `given` came. Each is taken or left by
+/// itself, so one in fault holds back no revocation another tells of; what it
+/// would have replaced stays. One out of date still tells who was revoked: it
+/// serves where none in date does.
 fn merged(
     given: Vec<CertificateRevocationListDer<'static>>,
+    signers: &[CertificateDer<'static>],
     before: &[Arc<List>],
     now: i64,
-) -> (Vec<Arc<List>>, Vec<String>) {
-    let (mut taken, mut left): (Vec<Arc<List>>, Vec<String>) = (Vec::new(), Vec::new());
-    let mut read = Vec::new();
+) -> Merged {
+    let (mut read, mut left) = (Vec::new(), Vec::new());
     for der in given {
-        match List::read(der) {
-            Ok(list) => read.push(list),
+        match List::read(der, signers) {
+            Ok(list) if list.issued > now.saturating_add(AHEAD_MAX) => {
+                left.push("it is not issued yet".to_string());
+            }
+            Ok(list) => read.push(Arc::new(list)),
             Err(why) => left.push(why),
         }
     }
-    read.sort_by_key(|list| std::cmp::Reverse(list.issued));
-    for list in read {
-        let why = if list.issued > now.saturating_add(AHEAD_MAX) {
-            "it is not issued yet"
-        } else if list.due <= now {
-            "it is out of date"
-        } else if taken.iter().any(|other| list.overlaps(other)) {
-            "another given with it covers the same certificates"
-        } else if before.iter().any(|old| list.overlaps(old) && list.issued < old.issued) {
-            "it is older than the one that serves"
+    let is_faulty = !left.is_empty();
+    read.sort_by_key(|list| std::cmp::Reverse((list.due > now, list.issued)));
+    let mut lists: Vec<Arc<List>> = Vec::new();
+    for list in &read {
+        let is_better =
+            |held: &Arc<List>| held.issued > list.issued || (held.due > now && list.due <= now);
+        if lists.iter().any(|other| list.overlaps(other)) {
+            left.push("another given with it covers the same certificates".to_string());
+        } else if before.iter().any(|held| list.overlaps(held) && is_better(held)) {
+            left.push("the one that serves is newer, or is in date".to_string());
         } else {
-            taken.push(Arc::new(list));
-            continue;
-        };
-        left.push(why.to_string());
+            lists.push(list.clone());
+        }
     }
-    let kept = before.iter().filter(|old| !taken.iter().any(|new| new.overlaps(old)));
+    let kept = before.iter().filter(|held| !lists.iter().any(|new| new.overlaps(held)));
     let kept: Vec<_> = kept.cloned().collect();
-    taken.extend(kept);
-    (taken, left)
+    lists.extend(kept);
+    let current = lists.iter().filter(|held| read.iter().any(|given| given.overlaps(held)));
+    let due = current.map(|list| list.due).min().filter(|due| !is_faulty && *due > now);
+    Merged { lists, left, due }
 }
 
 impl RevocationLists {
-    /// Keeps the lists of each authority, by its label, from its source, for as
-    /// long as the value is held. Until a source first gave some, whom they cover
-    /// is unknown ([`asked`](Self::asked)). Call it on a runtime.
-    pub fn keep(
-        sources: Vec<(String, Arc<dyn ListSource>)>,
-        renewal: Renewal,
-        clock: Clock,
-    ) -> Arc<Self> {
-        let kept = sources.into_iter().map(|(authority, source)| Kept {
-            authority,
-            source,
-            held: watch::Sender::default(),
-        });
+    /// Keeps the lists of each of `authorities` for as long as the value is held.
+    /// Until a source first gave some, whom they cover is unknown
+    /// ([`asked`](Self::asked)). Call it on a runtime.
+    pub fn keep(authorities: Vec<ListedAuthority>, renewal: Renewal, clock: Clock) -> Arc<Self> {
+        let kept = authorities.into_iter().map(|of| Kept { of, held: watch::Sender::default() });
         let lists = Arc::new(Self {
             kept: kept.collect(),
             renewal,
@@ -209,36 +259,34 @@ impl RevocationLists {
     ) -> Duration {
         let now = self.clock.now().and_then(|now| i64::try_from(now.as_secs()).ok());
         let before = kept.held.borrow().lists.clone();
-        let (lists, left) = match (given, now) {
-            (Ok(given), _) if given.is_empty() => (before.clone(), vec!["none is given".into()]),
-            (Ok(given), Some(now)) => merged(given, &before, now),
-            (Ok(_), None) => (before.clone(), vec!["the clock tells no time".into()]),
-            (Err(why), _) => (before.clone(), vec![why]),
+        let merged = match (given, now) {
+            (Ok(given), Some(now)) => merged(given, &kept.of.signers, &before, now),
+            (Ok(_), None) => failed(&before, "the clock tells no time".to_string()),
+            (Err(why), _) => failed(&before, why),
         };
+        let Merged { lists, left, due } = merged;
         for why in &left {
-            tracing::warn!(authority = %kept.authority, %why, "a revocation list is not renewed");
+            tracing::warn!(authority = %kept.of.label, %why, "a revocation list is not taken");
         }
         let ders =
             |lists: &[Arc<List>]| lists.iter().map(|l| l.der.clone()).collect::<HashSet<_>>();
         let is_new = ders(&lists) != ders(&before);
-        let next = lists.iter().map(|list| list.due.saturating_sub(now.unwrap_or(0))).min();
         kept.held.send_replace(Held { lists, asked: true });
         if is_new {
             self.changes.send_modify(|nth| *nth = nth.wrapping_add(1));
         }
         let retry = self.renewal.retry.max(RETRY_MIN);
-        if !left.is_empty() {
-            return retry;
-        }
-        let half = u64::try_from(next.unwrap_or(0)).unwrap_or(0).checked_div(2).unwrap_or(0);
-        Duration::from_secs(half).min(self.renewal.every).max(retry)
+        let left = due.zip(now).and_then(|(due, now)| u64::try_from(due.saturating_sub(now)).ok());
+        let half = Duration::from_secs(left.unwrap_or(0)).checked_div(2).unwrap_or_default();
+        half.min(self.renewal.every).max(retry)
     }
 }
 
 /// Asks the source `nth` of `lists` again and again, until they are dropped.
 async fn renewing(lists: Weak<RevocationLists>, nth: usize) {
     loop {
-        let source = lists.upgrade().and_then(|l| l.kept.get(nth).map(|kept| kept.source.clone()));
+        let source =
+            lists.upgrade().and_then(|l| l.kept.get(nth).map(|kept| kept.of.source.clone()));
         let Some(source) = source else { return };
         let asked = tokio::spawn(async move { timeout(FETCHED_WITHIN, source.lists()).await });
         let given = match asked.await {
@@ -257,11 +305,11 @@ async fn renewing(lists: Weak<RevocationLists>, nth: usize) {
 impl RevocationCheck for RevocationLists {
     fn check(&self, authorities: &[&str]) -> Result<(), String> {
         for (nth, kept) in self.kept.iter().enumerate() {
-            let label = &kept.authority;
-            if !authorities.contains(&label.as_str()) {
+            let label = &kept.of.label;
+            if !authorities.contains(&&**label) {
                 return Err(format!("{label:?} is no authority trusted here"));
             }
-            if self.kept.iter().take(nth).any(|other| other.authority == *label) {
+            if self.kept.iter().take(nth).any(|other| other.of.label == *label) {
                 return Err(format!("{label:?} has two sources"));
             }
         }
@@ -271,7 +319,7 @@ impl RevocationCheck for RevocationLists {
     /// The TLS library stops at the first certificate it cannot tell of. Where it
     /// did, it is asked again whether any list, late or not, names one.
     fn status(&self, path: &VerifiedPath<'_>, now: UnixTime) -> Revocation {
-        let Some(kept) = self.kept.iter().find(|kept| kept.authority == path.authority) else {
+        let Some(kept) = self.kept.iter().find(|kept| &*kept.of.label == path.authority) else {
             return Revocation::Clear;
         };
         let lists = kept.held.borrow().lists.clone();

@@ -169,7 +169,7 @@ async fn settings_replaced_during_a_handshake_decide_who_is_let_in() {
     let world = World::new();
     let shows = world.a_box();
     let lists = vec![world.customers.revoked(&[shows.serial()], NOW + DAY)];
-    let revoking = kept(vec![("customers", lists)]).await;
+    let revoking = kept(vec![("customers", &[&world.customers], lists)]).await;
     let dismissing = TlsSettings { policy: peers(&[("b", "customers")]), ..world.settings() };
     let revoking = TlsSettings { revocation: Some(revoking), ..world.settings() };
     for (settings, why) in [(dismissing, Insecure::Unnamed), (revoking, Insecure::Revoked)] {

@@ -49,7 +49,7 @@ mod verifier;
 
 pub use authority::Authority;
 pub use judging::KeyUse;
-pub use lists::{ListSource, Renewal, RevocationLists};
+pub use lists::{ListSource, ListedAuthority, Renewal, RevocationLists};
 pub use own::OwnCertificate;
 pub use policy::{NamedPeers, PeerEntry, PeerPolicy};
 pub use revocation::{Revocation, RevocationCheck, VerifiedPath};

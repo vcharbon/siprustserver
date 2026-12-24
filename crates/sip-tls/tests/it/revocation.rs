@@ -14,6 +14,7 @@ use sip_tls::{
 use sip_tls_testkit::{Holder, Issued, TestAuthority, DAY, NOW};
 use tokio::sync::watch;
 use tokio::time::timeout;
+use webpki::EndEntityCert;
 
 use crate::dialling::{dialled, server, trunk, TRUNK};
 use crate::setup::*;
@@ -21,9 +22,12 @@ use crate::setup::*;
 const DUE: i64 = NOW + DAY;
 const BOX: &str = "a.boxes.example";
 
-/// The customers' listener, `lists` telling of whom they revoked.
-async fn checking(world: &World, lists: Lists) -> TlsSettings {
-    TlsSettings { revocation: Some(kept(vec![("customers", lists)]).await), ..world.settings() }
+/// The customers' listener, `lists` telling of whom they and those `under` them
+/// revoked.
+async fn checking(world: &World, under: &[&TestAuthority], lists: Lists) -> TlsSettings {
+    let authorities = [&[&world.customers], under].concat();
+    let revocation = kept(vec![("customers", &authorities, lists)]).await;
+    TlsSettings { revocation: Some(revocation), ..world.settings() }
 }
 
 /// Whether the connection `shows` opened under the plain settings ends within
@@ -83,7 +87,7 @@ async fn whom_an_authority_revoked_is_cut_and_refused() {
             Some(untold),
         ),
     ] {
-        let settings = checking(&world, lists).await;
+        let settings = checking(&world, &[&region], lists).await;
         assert_eq!(after(&world, &shows, &settings).await, (cut, refused), "{what}");
     }
 }
@@ -96,7 +100,7 @@ async fn a_revoked_server_is_cut_and_refused() {
     let tls = Tls::new(&settings(), clock()).expect("serves");
     let mut open = dialled(&tls, 5, server(&shows, &shows, V13)).await.0.expect("secured").unfit;
     let lists = vec![carriers.revoked(&[shows.serial()], DUE)];
-    let revocation = Some(kept(vec![("carriers", lists)]).await);
+    let revocation = Some(kept(vec![("carriers", &[&carriers], lists)]).await);
     tls.replace(&TlsSettings { revocation, ..settings() }).expect("serves");
     assert!(timeout(Duration::from_secs(20), &mut open).await.is_ok());
     let refused = dialled(&tls, 5, server(&shows, &shows, V13)).await.0.err();
@@ -118,13 +122,17 @@ async fn a_customer_revokes_nobody_of_another() {
     ];
     for serial in [shows.serial(), world.customers.serial()] {
         let of_b = vec![rival.revoked(&[], DUE), namesake.revoked(&[serial], DUE)];
+        let of_a = vec![world.customers.revoked(&[], DUE)];
         let settings = TlsSettings {
             authorities: vec![
                 Authority::new("b", certificates.clone()).expect("reads"),
                 trusted("a", &world.customers),
             ],
             policy: peers(&[("*.a.example", "a"), ("*.b.example", "b")]),
-            revocation: Some(kept(vec![("b", of_b)]).await),
+            revocation: Some(
+                kept(vec![("b", &[&rival, &namesake], of_b), ("a", &[&world.customers], of_a)])
+                    .await,
+            ),
             ..world.settings()
         };
         assert_eq!(after(&world, &shows, &settings).await, (false, None));
@@ -141,6 +149,7 @@ async fn one_sound_path_is_enough_in_any_order() {
     let shows = region.issue(&Holder::of(&[BOX]));
     let own = shows.chain[0].clone();
     let both = vec![world.customers.certificate(), second.certificate()];
+    let signers = [&world.customers, &second, &region];
     let of_customers = |serials: &[_]| world.customers.revoked(serials, DUE);
     for (lists, refused) in [
         (vec![of_customers(&[region.serial()]), second.revoked(&[], DUE)], None),
@@ -149,7 +158,8 @@ async fn one_sound_path_is_enough_in_any_order() {
         let lists = [lists, vec![region.revoked(&[], DUE)]].concat();
         let settings = TlsSettings {
             authorities: vec![Authority::new("customers", both.clone()).expect("reads")],
-            ..checking(&world, lists).await
+            revocation: Some(kept(vec![("customers", &signers, lists)]).await),
+            ..world.settings()
         };
         let tls = Tls::new(&settings, clock()).expect("serves");
         for above in [[region.certificate(), other.clone()], [other.clone(), region.certificate()]]
@@ -167,7 +177,7 @@ async fn a_revoked_peer_hides_it_by_nothing_it_shows() {
     let region = world.customers.subordinate("region");
     let shows = region.issue(&Holder::of(&[BOX]));
     let lists = vec![world.customers.revoked(&[], DUE), region.revoked(&[shows.serial()], DUE)];
-    let tls = Tls::new(&checking(&world, lists).await, clock()).expect("serves");
+    let tls = Tls::new(&checking(&world, &[&region], lists).await, clock()).expect("serves");
     let expired = |name: &str| {
         let dates = (NOW - 90 * DAY, NOW - DAY);
         let past = Holder { common_name: name.to_string(), dates, ..Holder::of(&[]) };
@@ -189,7 +199,7 @@ async fn a_late_list_still_tells_who_was_revoked() {
     let world = World::new();
     let (sound, revoked) = (world.a_box(), world.a_box());
     let lists = vec![world.customers.revoked(&[revoked.serial()], NOW + 600)];
-    let mut settings = checking(&world, lists).await;
+    let mut settings = checking(&world, &[], lists).await;
     let strict = Tls::new(&settings, clock()).expect("serves");
     settings.unknown_revocation_accepted = true;
     let lax = Tls::new(&settings, clock()).expect("serves");
@@ -218,7 +228,13 @@ impl RevocationCheck for Own {
 
     fn status(&self, path: &VerifiedPath<'_>, _: UnixTime) -> Revocation {
         self.asked.fetch_add(1, Ordering::Relaxed);
-        assert_eq!((path.authority, path.certificates.len()), ("customers", 2));
+        assert_eq!(path.authority, "customers");
+        let read: Vec<_> =
+            path.certificates.iter().map(|der| EndEntityCert::try_from(der).unwrap()).collect();
+        let subjects = read.iter().skip(1).map(|one| one.subject());
+        let above: Vec<_> = subjects.chain([&*path.anchor.subject]).collect();
+        assert_eq!(read.iter().map(|one| one.issuer()).collect::<Vec<_>>(), above);
+        assert_eq!(read.len(), 3);
         match *self.says.borrow() {
             0 => Revocation::Clear,
             1 => Revocation::Unknown,
@@ -238,7 +254,8 @@ async fn an_operators_own_check_decides_and_is_asked_only_as_it_may_answer_other
     let own = Arc::new(Own { says: watch::Sender::new(0), asked: AtomicUsize::new(0) });
     let settings = TlsSettings { revocation: Some(own.clone()), ..world.settings() };
     let tls = Tls::new(&settings, clock()).expect("serves");
-    let shows = world.customers.subordinate("region").issue(&Holder::of(&[BOX]));
+    let town = world.customers.subordinate("region").subordinate("town");
+    let shows = town.issue(&Holder::of(&[BOX]));
     let mut open = met(&tls, at(7), HERE, client(&shows)).await.0.expect("secured").unfit;
     let once = own.asked.load(Ordering::Relaxed);
     assert!(timeout(Duration::from_secs(7_200), &mut open).await.is_err());
@@ -257,14 +274,15 @@ async fn an_operators_own_check_decides_and_is_asked_only_as_it_may_answer_other
 #[tokio::test]
 async fn a_check_set_for_an_authority_not_trusted_is_refused() {
     let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
-    let none = || Lists::new();
     let refused = |settings: TlsSettings| Tls::new(&settings, clock()).err().map(|e| e.to_string());
     for (labels, why) in [
         (vec!["customer"], Some("no authority")),
         (vec!["customers", "customers"], Some("two sources")),
         (vec!["customers", "carriers"], None),
     ] {
-        let sources = labels.into_iter().map(|label| (label, none())).collect();
+        let signers = [&world.customers];
+        let of = |label| (label, &signers[..], Lists::new());
+        let sources = labels.into_iter().map(of).collect();
         let destinations = vec![Destination { ..trunk(&carriers) }];
         let revocation = Some(kept(sources).await);
         let told = refused(TlsSettings { revocation, destinations, ..world.settings() });
@@ -278,11 +296,52 @@ async fn a_check_set_for_an_authority_not_trusted_is_refused() {
 #[tokio::test]
 async fn a_peer_refused_for_want_of_a_list_is_not_told_its_authority_is_unknown() {
     let world = World::new();
-    let tls = Tls::new(&checking(&world, Lists::new()).await, clock()).expect("serves");
+    let tls = Tls::new(&checking(&world, &[], Lists::new()).await, clock()).expect("serves");
     let shows = world.a_box();
     let config = client_with(Some(shown(&shows, &shows)), V12);
     let (refused, client) = met(&tls, at(7), HERE, config).await;
     assert_eq!(refused.err(), Some(Insecure::RevocationUnknown));
     let told = client.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(told.contains("alert") && !told.contains("UnknownCA"), "{told}");
+}
+
+#[tokio::test]
+async fn an_authority_revoked_midway_vouches_for_nobody() {
+    let world = World::new();
+    let region = world.customers.subordinate("region");
+    let town = region.subordinate("town");
+    let shows = town.issue(&Holder::of(&[BOX]));
+    let (root, of_town) = (world.customers.revoked(&[], DUE), town.revoked(&[], DUE));
+    for (revoked, refused) in [(vec![], None), (vec![town.serial()], Some(Insecure::Revoked))] {
+        let lists = vec![root.clone(), region.revoked(&revoked, DUE), of_town.clone()];
+        let settings = checking(&world, &[&region, &town], lists).await;
+        let tls = Tls::new(&settings, clock()).expect("serves");
+        assert_eq!(verdict(&tls, &shows).await.err(), refused);
+    }
+}
+
+/// A customer that connects, against the carrier this side dials.
+#[tokio::test(start_paused = true)]
+async fn a_customer_revokes_no_server_dialled() {
+    let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
+    let namesake = world.customers.subordinate("carriers");
+    let shows = carriers.issue(&Holder::of(&[TRUNK]));
+    let settings = |revocation| TlsSettings {
+        destinations: vec![trunk(&carriers)],
+        revocation,
+        ..world.settings()
+    };
+    let tls = Tls::new(&settings(None), clock()).expect("serves");
+    let mut open = dialled(&tls, 5, server(&shows, &shows, V13)).await.0.expect("secured").unfit;
+    let of_customers =
+        vec![world.customers.revoked(&[], DUE), namesake.revoked(&[shows.serial()], DUE)];
+    let of_carriers = vec![carriers.revoked(&[], DUE)];
+    let revocation = kept(vec![
+        ("customers", &[&world.customers, &namesake], of_customers),
+        ("carriers", &[&carriers], of_carriers),
+    ])
+    .await;
+    tls.replace(&settings(Some(revocation))).expect("serves");
+    assert!(timeout(Duration::from_secs(20), &mut open).await.is_err());
+    assert!(dialled(&tls, 5, server(&shows, &shows, V13)).await.0.is_ok());
 }

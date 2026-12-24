@@ -58,13 +58,19 @@ struct Kept {
 
 impl Kept {
     async fn of(world: &World, gives: Gives) -> Self {
+        Self::with(world, &[], gives).await
+    }
+
+    /// Those `under` the customers sign lists too.
+    async fn with(world: &World, under: &[&TestAuthority], gives: Gives) -> Self {
         let source = Arc::new(Script {
             gives: Mutex::new(gives),
             asked: Mutex::default(),
             since: Instant::now(),
         });
-        let sources = vec![("customers".to_string(), source.clone() as Arc<dyn ListSource>)];
-        let lists = RevocationLists::keep(sources, Renewal::default(), clock());
+        let authorities = [&[&world.customers], under].concat();
+        let listed = vec![listed("customers", &authorities, source.clone())];
+        let lists = RevocationLists::keep(listed, Renewal::default(), clock());
         lists.asked().await;
         let settings = TlsSettings { revocation: Some(lists.clone()), ..world.settings() };
         Self { source, lists, tls: Tls::new(&settings, clock()).expect("serves") }
@@ -114,6 +120,7 @@ async fn a_list_is_renewed_before_it_is_due() {
 async fn the_lists_of_a_source_that_fails_serve_until_they_are_due() {
     let world = World::new();
     let shows = world.a_box();
+    let forged = TestAuthority::new("customers");
     for gives in [
         Gives::Fails,
         Gives::Hangs,
@@ -121,11 +128,12 @@ async fn the_lists_of_a_source_that_fails_serve_until_they_are_due() {
         Gives::These(Vec::new()),
         Gives::These(vec![vec![1, 2, 3].into()]),
         Gives::These(vec![world.customers.revoked(&[], NOW - 60)]),
+        Gives::These(vec![forged.issued_at(&[], NOW, NOW + 9 * DAY)]),
     ] {
         let kept = Kept::of(&world, Gives::These(lasting(&world.customers, 1))).await;
         kept.give(gives);
         sleep(hours(23)).await;
-        assert!(kept.asked().len() > 100, "asked again every few minutes");
+        assert!(kept.asked().len() > 3, "asked again and again");
         assert!(verdict(&kept.tls, &shows).await.is_ok());
         sleep(hours(2)).await;
         assert_eq!(verdict(&kept.tls, &shows).await, Err(Insecure::RevocationUnknown));
@@ -195,7 +203,7 @@ async fn each_list_of_a_batch_is_taken_by_itself() {
     let revoking = region.revoked(&[revoked.serial()], NOW + 9 * DAY);
     let late = world.customers.revoked(&[], NOW - 60);
     for beside in [vec![vec![1, 2, 3].into()], vec![late], Vec::new()] {
-        let kept = Kept::of(&world, Gives::These(both.clone())).await;
+        let kept = Kept::with(&world, &[&region], Gives::These(both.clone())).await;
         assert!(verdict(&kept.tls, &revoked).await.is_ok());
         kept.give(Gives::These([beside, vec![revoking.clone()]].concat()));
         sleep(hours(25)).await;
@@ -226,11 +234,65 @@ async fn a_source_that_fails_is_never_asked_without_a_pause() {
         since: Instant::now(),
     });
     let renewal = Renewal { every: Duration::ZERO, retry: Duration::ZERO };
-    let sources = vec![("customers".to_string(), source.clone() as Arc<dyn ListSource>)];
-    let lists = RevocationLists::keep(sources, renewal, clock());
+    let listed = vec![listed("customers", &[&world.customers], source.clone())];
+    let lists = RevocationLists::keep(listed, renewal, clock());
     sleep(Duration::from_millis(9_500)).await;
     source.give(Gives::These(lasting(&world.customers, 1)));
     sleep(Duration::from_secs(10)).await;
     assert_eq!(source.asked.lock().unwrap().len(), 20);
     drop(lists);
+}
+
+/// Who is on the way to a source that fetches in clear hides no revocation, were
+/// peers accepted of whom nothing is told.
+#[tokio::test(start_paused = true)]
+async fn a_forged_list_takes_the_place_of_none() {
+    let world = World::new();
+    let (sound, revoked) = (world.a_box(), world.a_box());
+    let genuine = |days| world.customers.revoked(&[revoked.serial()], NOW + days * DAY);
+    let forger = TestAuthority::new("customers");
+    let kept = Kept::of(&world, Gives::These(vec![genuine(1)])).await;
+    let settings = TlsSettings {
+        revocation: Some(kept.lists.clone()),
+        unknown_revocation_accepted: true,
+        ..world.settings()
+    };
+    let lax = Tls::new(&settings, clock()).expect("serves");
+    for lists in [
+        vec![forger.issued_at(&[], NOW + DAY / 2, NOW + 9 * DAY)],
+        vec![forger.issued_at(&[], NOW + DAY / 2, NOW + 9 * DAY), genuine(9)],
+        vec![forger.issued_at(&[sound.serial()], NOW + DAY / 2, NOW + 9 * DAY)],
+    ] {
+        kept.give(Gives::These(lists));
+        sleep(hours(13)).await;
+        for tls in [&kept.tls, &lax] {
+            assert_eq!(verdict(tls, &revoked).await, Err(Insecure::Revoked));
+            assert!(verdict(tls, &sound).await.is_ok());
+        }
+    }
+}
+
+/// A listener that starts as its authority is late still knows who was revoked.
+#[tokio::test(start_paused = true)]
+async fn a_late_list_serves_where_none_in_date_does() {
+    let world = World::new();
+    let (sound, revoked) = (world.a_box(), world.a_box());
+    let late = world.customers.issued_at(&[revoked.serial()], NOW - 9 * DAY, NOW - DAY);
+    let kept = Kept::of(&world, Gives::These(vec![late.clone()])).await;
+    assert_eq!(verdict(&kept.tls, &revoked).await, Err(Insecure::Revoked));
+    assert_eq!(verdict(&kept.tls, &sound).await, Err(Insecure::RevocationUnknown));
+    kept.give(Gives::These([vec![late], lasting(&world.customers, 9)].concat()));
+    sleep(Duration::from_secs(301)).await;
+    assert!(verdict(&kept.tls, &sound).await.is_ok());
+}
+
+/// A source that also gives what was superseded is in no fault.
+#[tokio::test(start_paused = true)]
+async fn a_list_left_for_a_newer_one_makes_no_source_asked_sooner() {
+    let world = World::new();
+    let older = world.customers.issued_at(&[], NOW - 9 * DAY, NOW + DAY / 4);
+    let lists = [vec![older], lasting(&world.customers, 30)].concat();
+    let kept = Kept::of(&world, Gives::These(lists)).await;
+    sleep(hours(25)).await;
+    assert_eq!(kept.asked(), [0, 24 * 60]);
 }

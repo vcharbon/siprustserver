@@ -66,8 +66,9 @@ destinations of one name have an authority in common.
 `RevocationLists` holds the lists of each authority it is set for, and the TLS library judges by
 them. A `ListSource`, the operator's own, gives them: only it knows the way to an authority's
 server. It is asked in the background, once a day, sooner where a list is due, 5 min after it
-failed; never for a connection or a call. What it gave last serves on. Each list is taken by
-itself; one older than that it would replace is not, since most are fetched in clear.
+failed; never for a connection or a call. What it gave last serves on. Most are fetched in
+clear, so each list is checked as it arrives: signed by a certificate the operator stated, and no
+older than that it replaces. Who forges one hides no revocation and refuses nobody.
 
 A list past its date still tells who was revoked. Of the others nothing is told: a new
 connection is refused, unless `unknown_revocation_accepted`; an open one stays.
@@ -122,9 +123,8 @@ The long lane replays every scenario over TLS, each listener with a certificate 
   Strangers that say nothing may hold the 256 places, 5 s each, and new peers wait outside.
 - **Lists are read as the TLS library reads them.** The first that covers a certificate alone counts,
   so an authority that changed its key and keeps two lists under one name is told of by the newest
-  alone. A serial is compared byte for byte. The signature of a list is checked as a certificate is
-  judged by it, 3 ms for 100,000 entries: a forged one, of a source that fetches in clear, makes
-  unknown those it says it covers.
+  alone. A serial is compared byte for byte. Its signature is read again for each new
+  connection: 6 ms for 100,000 entries.
 - `RevocationLists` asks no OCSP.
 
 ## Alternatives considered

@@ -15,8 +15,8 @@ use rustls::{
 use sip_clock::Clock;
 use sip_net::stream::{ByteStream, Ends, Insecure, PeerName, Secured, Securing};
 use sip_tls::{
-    Authority, ListSource, NamedPeers, OwnCertificate, PeerEntry, Renewal, RevocationCheck,
-    RevocationLists, Tls, TlsSettings,
+    Authority, ListSource, ListedAuthority, NamedPeers, OwnCertificate, PeerEntry, Renewal,
+    RevocationCheck, RevocationLists, Tls, TlsSettings,
 };
 use sip_tls_testkit::{Holder, Issued, TestAuthority, NOW};
 use tokio::io::{duplex, DuplexStream};
@@ -49,13 +49,25 @@ pub fn trusted(label: &str, authority: &TestAuthority) -> Authority {
 
 pub type Lists = Vec<CertificateRevocationListDer<'static>>;
 
-/// The lists of each authority, by its label, their sources asked once.
-pub async fn kept(lists: Vec<(&str, Lists)>) -> Arc<dyn RevocationCheck> {
-    let source = |(label, lists): (&str, Lists)| -> (String, Arc<dyn ListSource>) {
-        (label.to_string(), Arc::new(lists))
+/// The lists of `authorities`, the first trusted as `label` and the others under
+/// it, as `source` gives them.
+pub fn listed(
+    label: &str,
+    authorities: &[&TestAuthority],
+    source: Arc<dyn ListSource>,
+) -> ListedAuthority {
+    let (root, under) = authorities.split_first().expect("an authority");
+    let under = under.iter().map(|one| one.certificate()).collect();
+    ListedAuthority::new(&trusted(label, root), under, source).expect("reads")
+}
+
+/// The same for several, their sources asked once.
+pub async fn kept(lists: Vec<(&str, &[&TestAuthority], Lists)>) -> Arc<dyn RevocationCheck> {
+    let of = |(label, authorities, lists): (&str, &[&TestAuthority], Lists)| {
+        listed(label, authorities, Arc::new(lists))
     };
-    let sources = lists.into_iter().map(source).collect();
-    let lists = RevocationLists::keep(sources, Renewal::default(), clock());
+    let lists =
+        RevocationLists::keep(lists.into_iter().map(of).collect(), Renewal::default(), clock());
     lists.asked().await;
     lists
 }

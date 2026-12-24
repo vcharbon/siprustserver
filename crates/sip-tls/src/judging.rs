@@ -193,7 +193,13 @@ impl Judging {
             Some(&ask),
         );
         match (path, worst.get()) {
-            (Ok(_), _) => Ok(()),
+            (Ok(_), told) => {
+                if told == Revocation::Unknown && asked == Asked::Whether {
+                    let label = authority.label();
+                    tracing::warn!(authority = %label, "a peer is let in, its revocation unknown");
+                }
+                Ok(())
+            }
             (Err(_), Revocation::Revoked) => Err(Insecure::Revoked),
             (Err(_), Revocation::Unknown) => Err(Insecure::RevocationUnknown),
             (Err(why), Revocation::Clear) => Err(reason::of_chain(&why)),
