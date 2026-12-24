@@ -120,7 +120,8 @@ A panicked turn takes its result with it, and the event it held is not delivered
 again: the transaction layer reports a callee's final, a timeout or a CANCEL once.
 The turn's body therefore settles that event before the panic reaches the worker:
 under the per-call lock it writes on the resident record what the layer made true
-of the event, the facts a trip writes (ADR-0057 §4), and it releases the ACK or the
+of the event, the facts a trip writes (ADR-0057 §4), and that the call owes the
+release of its limiter key, which the turn may have counted; it releases the ACK or the
 CANCEL's answers the layer holds for the turn. A callee's refusal then leaves no leg
 ringing on the record, and the teardown answers the caller at once instead of
 waiting out `TerminatingTimeout`. Unlike a trip, a panic answers no in-dialog

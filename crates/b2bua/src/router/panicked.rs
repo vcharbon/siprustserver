@@ -2,7 +2,8 @@
 //! verdict ends the call from its safepoint. What the transaction layer made
 //! true of the event the turn held stands all the same, so it is written on
 //! the safepoint first ([`super::tripped_event`]), as a turn past a per-call
-//! cap has it written (ADR-0057 §4), and what the layer holds for the turn
+//! cap has it written (ADR-0057 §4), with the release of the limiter key the
+//! turn may have counted, and what the layer holds for the turn
 //! is released, no outbox entry being left to do it. The panic then goes on
 //! to the call's worker, which counts and reports it.
 
@@ -37,7 +38,8 @@ pub(super) async fn settle_and_resume(
 }
 
 /// Write on `call_ref`'s resident record, when it changes it, what the
-/// transaction layer made true of `event`.
+/// transaction layer made true of `event`, and that the call owes the release
+/// of its limiter key, which the lost turn may have counted.
 async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
     let _guard = ctx.state.lock(call_ref).await;
     if fenced(ctx, call_ref) {
@@ -46,6 +48,7 @@ async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
     let Some(safepoint) = ctx.state.peek(call_ref) else { return };
     let now_ms = ctx.clock.now_ms();
     let mut settled = HandlerResult::new(safepoint.clone());
+    settled.call.limiter.owe_release();
     super::tripped_event::settle(&mut settled, event, now_ms);
     if settled.call != safepoint {
         let label = &"the safepoint of a turn that panicked";
