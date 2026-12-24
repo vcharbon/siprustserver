@@ -328,7 +328,7 @@ async fn a_list_left_for_a_newer_one_makes_no_source_asked_sooner() {
 async fn an_authority_signs_no_list_in_the_name_of_another() {
     let world = World::new();
     let region = world.customers.subordinate("region");
-    let revoked = world.a_box();
+    let (sound, revoked) = (world.a_box(), world.a_box());
     let root = world.customers.revoked(&[revoked.serial()], NOW + DAY);
     let named = world.customers.issued_at(&[], NOW - DAY, NOW + 9 * DAY);
     let usurping = region.rewriting(&named, |_| {});
@@ -336,6 +336,7 @@ async fn an_authority_signs_no_list_in_the_name_of_another() {
     kept.give(Gives::These(vec![usurping.into()]));
     sleep(hours(13)).await;
     assert_eq!(verdict(&kept.tls, &revoked).await, Err(Insecure::Revoked));
+    assert!(verdict(&kept.tls, &sound).await.is_ok());
 }
 
 #[tokio::test(start_paused = true)]

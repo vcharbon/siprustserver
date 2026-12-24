@@ -1,9 +1,12 @@
 //! One authority signs several lists: whom any of them revokes is refused, what
 //! ever the others say or fail to say.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use sip_net::stream::Insecure;
+use sip_tls::{ListedAuthority, Renewal, RevocationLists, Tls, TlsSettings};
+use sip_tls_testkit::der::parts;
 use sip_tls_testkit::{Covers, Holder, TestAuthority, DAY, NOW};
 use tokio::time::{sleep, timeout};
 
@@ -92,6 +95,29 @@ async fn a_list_by_a_new_key_takes_the_place_of_none_by_the_old() {
     kept.give(Gives::These(vec![new.issued_at(&[], NOW - DAY, LATER)]));
     sleep(hours(25)).await;
     assert_eq!(verdict(&kept.lenient, &shows).await, Err(Insecure::Revoked));
+}
+
+/// One key is certified under two names, and each has a list of its own.
+#[tokio::test(start_paused = true)]
+async fn the_lists_of_two_names_of_one_key_are_two() {
+    let world = World::new();
+    let region = world.customers.subordinate("region");
+    let as_area = region.also_under(&world.customers, "area");
+    let shows = region.issue(&Holder::of(&["a.boxes.example"]));
+    let area = parts(&parts(&as_area)[0])[5].clone();
+    let newer = region.issued_at(&[], NOW - DAY, LATER);
+    let of_area = region.rewriting(&newer, |fields| fields[2] = area);
+    let revoking = region.revoked(&[shows.serial()], LATER);
+    let lists = [lasting(&world.customers, 30), vec![revoking, of_area.into()]].concat();
+    let source = Arc::new(lists);
+    let under = vec![region.certificate(), as_area];
+    let of = ListedAuthority::new(&trusted("customers", &world.customers), under, source);
+    let lists = RevocationLists::keep(vec![of.expect("reads")], Renewal::default(), clock());
+    lists.asked().await;
+    assert_eq!(lists.held(), 3);
+    let settings = TlsSettings { revocation: Some(lists), ..world.settings() };
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    assert_eq!(verdict(&tls, &shows).await, Err(Insecure::Revoked));
 }
 
 /// Its issuer is certified under both keys of the root, and it shows either.
