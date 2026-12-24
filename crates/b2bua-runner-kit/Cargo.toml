@@ -75,6 +75,9 @@ sip-ids = { path = "../sip-ids", features = ["testkit"] }
 # `dialled_leg`: the b-leg a live-call listing test adds to its call.
 call = { path = "../call", features = ["testkit"] }
 sip-net-testkit = { path = "../sip-net-testkit" }
+# A home over TLS, and the certificates of its peers.
+sip-tls = { path = "../sip-tls" }
+sip-tls-testkit = { path = "../sip-tls-testkit" }
 http-net-testkit = { path = "../http-net-testkit" }
 repl-net-testkit = { path = "../repl-net-testkit" }
 # The simulated load sampler the /metrics body test builds the overload signal with.

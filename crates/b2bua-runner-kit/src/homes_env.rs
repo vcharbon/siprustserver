@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 
 use b2bua::config::{B2buaConfig, Front, Home, HomeAddress};
 use sip_message::Transport;
+use sip_net::StreamLimits;
 
 use crate::{ConfigCheck, RunnerEnv};
 
@@ -23,8 +24,32 @@ pub struct FurtherHome {
     /// The `ip:port` the home's socket binds and every Via and Contact of a
     /// leg on it states; an IPv4-mapped address is the IPv4 one.
     pub address: SocketAddr,
-    /// What its socket carries: datagrams over UDP, connections over TCP.
+    /// What its socket carries: datagrams over UDP, connections over TCP and TLS. One
+    /// over TLS is bound with what secures it ([`Connections`](crate::Connections)).
     pub transport: Transport,
+    /// The host the Contact of a leg on it states, where it is not `address`'s: the
+    /// name of the certificate it shows, or a public address ([`Home::contact_host`]).
+    pub contact_host: Option<String>,
+    /// The messages that may wait on its socket, its brake engaging at the node's share
+    /// of it. `None`: as many as on each socket of the node (`B2BUA_QUEUE`).
+    pub queue_max: Option<usize>,
+    /// The bounds of each of its connections; a home over UDP reads none.
+    pub limits: StreamLimits,
+}
+
+impl FurtherHome {
+    /// The home `name` at `address` over `transport`, all else as a home has it by
+    /// default.
+    pub fn new(name: &str, address: SocketAddr, transport: Transport) -> Self {
+        Self {
+            name: name.to_string(),
+            address,
+            transport,
+            contact_host: None,
+            queue_max: None,
+            limits: StreamLimits::default(),
+        }
+    }
 }
 
 /// Why `env`, whose `B2BUA_LISTEN` resolved to `listen`, cannot be a node of
@@ -105,20 +130,20 @@ pub(crate) fn checked(env: &RunnerEnv) -> Result<Vec<Home>, String> {
 }
 
 /// `home` as the node's configuration states it; `Err` names it and why no
-/// socket binds it: a wildcard or a group address, or TLS.
+/// socket binds it, or no Contact states its host: a wildcard or a group address, or a
+/// text that is no host.
 fn further_home(home: &FurtherHome) -> Result<Home, String> {
     let (name, address) = (&home.name, home.address);
     let ip = HomeAddress::try_from(address.ip())
         .map_err(|why| format!("home {name:?} at {address}: {why}"))?;
-    if home.transport == Transport::Tls {
-        return Err(format!("home {name:?} at {address}: this runner serves no TLS"));
-    }
+    let contact_host = home.contact_host.as_deref().map(str::parse).transpose();
+    let contact_host = contact_host.map_err(|why| format!("home {name:?} at {address}: {why}"))?;
     Ok(Home {
         name: name.clone(),
         ip,
         port: address.port(),
         transport: home.transport,
-        contact_host: None,
+        contact_host,
     })
 }
 

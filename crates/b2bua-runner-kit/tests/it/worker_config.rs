@@ -60,6 +60,26 @@ fn a_worker_with_no_call_slot_is_refused_with_nothing_bound() {
     assert!(refused.contains("B2BUA_CALL_CAP=0: a worker with no handler or no call slot"));
 }
 
+/// Its own queue is a home's that takes connections, and holds a burst.
+#[test]
+fn a_home_states_a_queue_of_its_own_for_connections_alone() {
+    use sip_message::Transport;
+    let refusal = |over: Transport, queue_max: usize| {
+        let mut env = stated_and("B2BUA_CALL_CAP", "8");
+        env.first_home = Some("a".to_string());
+        let at = "198.51.100.10:5060".parse().unwrap_or_else(|e| panic!("{e}"));
+        let further = FurtherHome::new("b", at, over);
+        env.further_homes = vec![FurtherHome { queue_max: Some(queue_max), ..further }];
+        let config = env.worker_config().unwrap_or_else(|refusal| panic!("{refusal}"));
+        env.refusal_unbound(&config).err()
+    };
+    assert_eq!(refusal(Transport::Tls, 256), None);
+    let small = refusal(Transport::Tls, 255);
+    assert!(small.is_some_and(|why| why.contains("home \"b\" states a queue of 255 < 256")));
+    let datagrams = refusal(Transport::Udp, 256);
+    assert!(datagrams.is_some_and(|why| why.contains("home \"b\" is over UDP")));
+}
+
 #[tokio::test]
 async fn the_bind_refuses_what_is_refused_with_nothing_bound() {
     let metrics = refused_unbound(&stated_and("B2BUA_METRICS", "nonsense"));
@@ -69,11 +89,7 @@ async fn the_bind_refuses_what_is_refused_with_nothing_bound() {
     let mut homes = stated_and("B2BUA_LISTEN", "0.0.0.0:5070");
     homes.first_home = Some("a".to_string());
     let address = "198.51.100.10:5060".parse().unwrap_or_else(|e| panic!("{e}"));
-    homes.further_homes = vec![FurtherHome {
-        name: "b".to_string(),
-        address,
-        transport: sip_message::Transport::Udp,
-    }];
+    homes.further_homes = vec![FurtherHome::new("b", address, sip_message::Transport::Udp)];
     let wildcard = refused_unbound(&homes);
     assert!(wildcard.starts_with("B2BUA_LISTEN=0.0.0.0:5070 is a wildcard"), "{wildcard}");
     assert_eq!(homes.refusal_at_bind(), Err(wildcard.clone()), "the bind's part alone");

@@ -326,18 +326,27 @@ To give the worker homes, set `first_home` and `further_homes` on the `RunnerEnv
 `bind`. No environment variable sets them. `first_home` is the name of the home that
 `B2BUA_LISTEN` binds and `B2BUA_ADVERTISE` shows. When you set it, the worker has that home, and
 a route can name it, even with no further home. Each further home has a name, one address and
-a transport, UDP or TCP: the worker binds that address, and the legs on that home show it. The
-first home uses UDP. A home on UDP and a home on TCP can have the same address and port. Each home gets the same queue
-bound, the same socket buffers and an ingress brake of its own, so a refusal goes out from the
-home that the INVITE came in on. All the homes use one refusal memo. Then `spawn` and
-`spawn_anchored` start the worker on one socket for each home. A worker of several homes binds
+a transport, UDP, TCP or TLS (`FurtherHome::new`): the worker binds that address, and the legs on
+that home show it. The first home uses UDP. A home on UDP and a home on TCP can have the same
+address and port. A home can show another host in its Contact (`contact_host`), for example the
+name of its certificate. Each home gets the same socket buffers and an ingress brake of its own,
+so a refusal goes out from the home that the INVITE came in on. Each has the same queue bound; a
+home on TCP or TLS can have its own (`queue_max`) and its own bounds for each connection
+(`limits`). All the homes use one refusal memo.
+
+For a home on TLS, call `bind_with` in place of `bind`, with `Connections::default().secured(name,
+tls)`. `tls` is a `sip_tls::Tls`: keep it, and call `replace` on it to change certificates or
+peers while the worker runs. The worker never serves a TLS home without it. `counted_in` gives the
+number of peers that the metrics show apart, and their groups.
+
+Then `spawn` and `spawn_anchored` start the worker on one socket for each home. A worker of several homes binds
 the address that each home shows: it cannot bind a private address and show a public one. The
 worker checks all the homes before it binds a socket, and refuses to start, with a line that
 gives the cause, when:
 
 - a home is set and the worker is behind the front proxy;
 - two homes have one name, or one address on one transport, a name is empty, or a home has port 0;
-- a further home states TLS;
+- nothing secures a home on TLS, or a `secured` name is not a home on TLS;
 - a further home has a wildcard address or a group address;
 - there is a further home, and the first home has no name, `B2BUA_LISTEN` is not
   `B2BUA_ADVERTISE` (a wildcard too, the default `0.0.0.0:5060` included: set it to the address

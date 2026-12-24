@@ -14,4 +14,5 @@ mod cdr_rabbitmq_link;
 mod cdr_rabbitmq_panics;
 mod cdr_rabbitmq_real_broker;
 mod cdr_rabbitmq_runtime_drop;
+mod home_over_tls;
 mod worker_config;

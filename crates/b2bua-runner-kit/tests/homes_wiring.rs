@@ -107,11 +107,7 @@ fn env(north: SocketAddr, further: &[(&str, SocketAddr)]) -> RunnerEnv {
     env.first_home = Some(NORTH.to_string());
     env.further_homes = further
         .iter()
-        .map(|(name, address)| FurtherHome {
-            name: name.to_string(),
-            address: *address,
-            transport: Transport::Udp,
-        })
+        .map(|(name, address)| FurtherHome::new(name, *address, Transport::Udp))
         .collect();
     env
 }
@@ -422,7 +418,7 @@ async fn a_home_over_tcp_answers_on_its_peers_connection(callee: &Party) {
     let mut over_tls = env(north, &[(SOUTH, north)]);
     over_tls.further_homes[0].transport = Transport::Tls;
     let refusal = refused_at_bind(over_tls).await;
-    assert!(refusal.contains("serves no TLS"), "{refusal}");
+    assert_eq!(refusal, "home \"south\" is over TLS and nothing secures it");
 
     let (base, core) = worker(over_tcp, (callee.addr, NORTH)).await;
     let mut peer = TcpStream::connect(north).await.expect("the home accepts");

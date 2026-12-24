@@ -115,7 +115,7 @@ The long lane replays every scenario over TLS (`SCENARIO_TRANSPORT=tls`).
 
 ## Limits
 
-- **The runner serves no TLS.**
+- **A runner's home over TLS** is refused at boot unless something secures it.
 - Nothing bounds the connections of one address, nor how long an authenticated peer stays idle.
   Silent strangers may hold the 256 places, 5 s each.
 - **Lists are read as the TLS library reads them**: one signed by an authority's new key does not

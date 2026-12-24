@@ -599,6 +599,8 @@ dependencies = [
  "sip-message",
  "sip-net",
  "sip-net-testkit",
+ "sip-tls",
+ "sip-tls-testkit",
  "sip-txn",
  "socket2",
  "tokio",

@@ -129,7 +129,6 @@ use b2bua::{B2buaCore, B2buaDeps, ReplicationSetup};
 use http_net::{RealHttpNetwork, SystemResolver};
 use sip_clock::wall::millis_u64;
 use sip_clock::Clock;
-use sip_message::Transport;
 use sip_net::types::BindUdpOpts;
 use sip_net::{RealSignalingNetwork, SignalingNetwork, UdpEndpoint};
 
@@ -141,6 +140,7 @@ mod cdr_file;
 mod cdr_rabbitmq;
 mod cdr_sink;
 mod check;
+mod connections;
 mod drain_env;
 mod entropy;
 mod env_read;
@@ -174,6 +174,7 @@ pub use cdr_rabbitmq::{
 };
 pub use cdr_sink::buffered_cdr_writer;
 pub use check::ConfigCheck;
+pub use connections::Connections;
 pub use env_read::{env_stated, split_host_port, stated, stated_list};
 pub use front_env::{addresses_from_lookup, WorkerAddresses};
 pub use homes_env::FurtherHome;
@@ -231,16 +232,31 @@ impl RunnerEnv {
     /// the `/metrics` scrape.
     ///
     /// Each home of [`further_homes`](Self::further_homes) is bound at the
-    /// address it states as the first home is: the same queue bound and
-    /// socket buffers, a brake of its own over the one refusal memo, so a
-    /// refusal leaves from the socket its INVITE reached. With the first home
+    /// address it states as the first home is: the same socket buffers, the same
+    /// queue bound unless it states its own, a brake of its own over the one
+    /// refusal memo, so a refusal leaves from the socket its INVITE reached. With the first home
     /// named, the configuration lists every home (ADR-0080). Before any
     /// socket is bound the boot is refused for a home behind the front proxy,
     /// homes the core's check of homes refuses, a further home stating a
     /// wildcard or group address, and, with a further home, an unnamed first
     /// home, a `B2BUA_LISTEN` other than `B2BUA_ADVERTISE`, a wildcard
     /// included, or a `B2BUA_CAPTURE` file (`homes_env`).
+    ///
+    /// A home over TLS is refused here: [`bind_with`](Self::bind_with) takes what
+    /// secures it.
     pub async fn bind(self, name: &str) -> Result<RunnerBase, String> {
+        self.bind_with(name, &Connections::default()).await
+    }
+
+    /// [`bind`](Self::bind), the homes that take connections given `connections`. The
+    /// boot is refused before any socket is bound for a home over TLS that nothing
+    /// there secures, and for what secures no home over TLS. Handshakes run on a
+    /// thread of their own ([`threads`]).
+    pub async fn bind_with(
+        self,
+        name: &str,
+        connections: &Connections,
+    ) -> Result<RunnerBase, String> {
         // The per-call trace gate, configured once from the environment before
         // any call arrives (ADR-0026): with no OTLP endpoint it is inert and no
         // call path pays more than one boolean check.
@@ -256,17 +272,25 @@ impl RunnerEnv {
         let (listen_sa, metrics_sa) = self.bound_addresses()?;
         let config = self.worker_config()?;
         let homes = &config.homes;
+        connections.check(homes)?;
 
         let brake_counters = IngressBrakeCounters::new();
         let brake_config = IngressBrakeConfig::by_depth(self.queue_max, self.udp_ingress_brake_pct);
         // The worker's identifier generator, keyed from the OS RNG once: the
         // core's, and the To-tag secret of its refusals.
         let id_gen = Arc::new(entropy::keyed_id_gen()?);
-        let refusals =
-            Refusals::new(brake_config.memo_capacity().saturating_mul(homes.len().max(1)), &id_gen);
-        let brake_hook = || {
+        let brake_of =
+            |queue_max| IngressBrakeConfig::by_depth(queue_max, self.udp_ingress_brake_pct);
+        let further_queues =
+            self.further_homes.iter().map(|home| home.queue_max.unwrap_or(self.queue_max));
+        let refused_at_once = std::iter::once(self.queue_max)
+            .chain(further_queues.clone())
+            .map(|queue_max| brake_of(queue_max).memo_capacity())
+            .fold(0, usize::saturating_add);
+        let refusals = Refusals::new(refused_at_once, &id_gen);
+        let brake_hook = |queue_max| {
             build_ingress_brake_hook(
-                brake_config,
+                brake_of(queue_max),
                 brake_counters.clone(),
                 refusals.clone(),
                 self.addresses.front.parser(&self.parser_limits),
@@ -274,18 +298,21 @@ impl RunnerEnv {
             )
         };
 
-        let metrics = B2buaMetrics::new();
+        let metrics = B2buaMetrics::new().counting_in(connections.traffic().clone());
         let net = RealSignalingNetwork::new();
         let first_at = if homes.len() > 1 { homes_env::canonical(listen_sa) } else { listen_sa };
-        let bound =
-            self.bind_socket(&net, (first_at, Transport::Udp), (brake_hook(), &metrics)).await?;
+        let opts = self.bind_opts(first_at, (self.queue_max, brake_hook(self.queue_max)));
+        let bound: Arc<dyn UdpEndpoint> =
+            net.bind_udp(opts).await.map_err(|e| unbound_socket(first_at, &e))?.into();
         let endpoint = capture_env::captured(bound, self.capture.as_deref(), name)?;
         let local = endpoint.local_addr();
         log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);
         let mut further_homes = Vec::with_capacity(self.further_homes.len());
-        for home in homes.iter().skip(1) {
-            let at = (homes_env::bound_at(home), home.transport);
-            let endpoint = self.bind_socket(&net, at, (brake_hook(), &metrics)).await?;
+        let stated = self.further_homes.iter().zip(further_queues);
+        for (home, (stated, queue_max)) in homes.iter().skip(1).zip(stated) {
+            let queue = (queue_max, brake_hook(queue_max));
+            let opts = self.bind_opts(homes_env::bound_at(home), queue);
+            let endpoint = connections.bind(&net, (home, stated.limits), opts).await?;
             log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);
             let address = endpoint.local_addr();
             further_homes.push(BoundHome { name: home.name.clone(), address, endpoint });
@@ -421,34 +448,27 @@ impl RunnerEnv {
         })
     }
 
-    /// A socket of `net` bound at `addr` over `transport` under the pre-ingress
-    /// hook `brake`, as every home's is: an inbound queue of `queue_max`, and
-    /// over UDP the socket buffers `udp_sndbuf` and `udp_rcvbuf` request; its connections
-    /// are counted by peer in `metrics`. `Err` is the boot
-    /// refusal of a bind failure.
-    async fn bind_socket(
+    /// What a socket is bound at `addr` with: an inbound queue of `queue_max` under
+    /// `brake`, and over UDP the buffers `udp_sndbuf` and `udp_rcvbuf` request.
+    fn bind_opts(
         &self,
-        net: &RealSignalingNetwork,
-        (addr, transport): (SocketAddr, Transport),
-        (brake, metrics): (sip_net::PreIngressHook, &B2buaMetrics),
-    ) -> Result<Arc<dyn UdpEndpoint>, String> {
-        let mut bind_opts = BindUdpOpts::new(addr, self.queue_max).with_pre_ingress(brake);
+        addr: SocketAddr,
+        (queue_max, brake): (usize, sip_net::PreIngressHook),
+    ) -> BindUdpOpts {
+        let mut opts = BindUdpOpts::new(addr, queue_max).with_pre_ingress(brake);
         if let Some(bytes) = self.udp_sndbuf {
-            bind_opts = bind_opts.with_send_buffer(bytes);
+            opts = opts.with_send_buffer(bytes);
         }
         if let Some(bytes) = self.udp_rcvbuf {
-            bind_opts = bind_opts.with_recv_buffer(bytes);
+            opts = opts.with_recv_buffer(bytes);
         }
-        let bound = match transport {
-            Transport::Udp => net.bind_udp(bind_opts).await,
-            Transport::Tcp => {
-                let opts = sip_net::BindStreamOpts::new(bind_opts);
-                net.bind_stream(opts.counted_in(metrics.traffic().clone())).await
-            }
-            Transport::Tls => return Err(format!("{addr}: this runner serves no TLS")),
-        };
-        Ok(bound.map_err(|e| format!("bind {addr} failed: {e:?}"))?.into())
+        opts
     }
+}
+
+/// The refusal of a boot whose socket at `addr` does not bind.
+pub(crate) fn unbound_socket(addr: SocketAddr, why: &sip_net::BindError) -> String {
+    format!("bind {addr} failed: {why:?}")
 }
 
 /// Comma-separated env list: trimmed, empties dropped.
