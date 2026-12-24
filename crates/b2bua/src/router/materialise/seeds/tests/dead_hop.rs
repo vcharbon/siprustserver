@@ -71,6 +71,18 @@ fn a_copy_holds_the_cancel_of_the_invites_own_branch_from_timer_b_to_the_end_of_
     assert!(!holds_cancel_on(&call, B_BRANCH, TIMER_B_AT_MS + 32_000));
 }
 
+#[test]
+fn a_copy_whose_invite_was_never_cancelled_holds_no_cancel() {
+    let mut call = rerouted(true);
+    let leg = call.b_legs.first_mut().expect("the dead hop's leg");
+    leg.outbound_invite_mut().expect("a dialled leg").cancel_sent = false;
+    assert_eq!(
+        held(&given_up_seeds(&call, TIMER_B_AT_MS, &ImageReads::default())),
+        [(32_000, false)]
+    );
+    assert!(!holds_cancel_on(&call, B_BRANCH, TIMER_B_AT_MS));
+}
+
 /// A 100 is not on record, so a hop not reported dead may have sent one: its
 /// INVITE stays in flight on the INVITE bound.
 #[test]

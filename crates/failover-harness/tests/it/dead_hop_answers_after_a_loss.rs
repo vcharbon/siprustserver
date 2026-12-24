@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use failover_harness::FailoverHarness;
 
-use crate::dead_hop_leg_taken_over::{Rerouted, PAST_TIMER_B};
+use crate::dead_hop_leg_taken_over::{Rerouted, PAST_THE_HOLD, PAST_TIMER_B};
 use crate::inflight_resend::REPLICATE;
 
 /// Inside the hold that follows the dead hop's Timer B, from its INVITE's send.
@@ -24,9 +24,6 @@ const INSIDE_TIMER_B: Duration = Duration::from_secs(20);
 /// How far b1's clock runs ahead of b2's: enough to read an INVITE inside its
 /// Timer B as past it.
 const B1_AHEAD_MS: i64 = 20_000;
-
-/// Past the hold, from the INVITE's send.
-const PAST_THE_HOLD: Duration = Duration::from_secs(66);
 
 /// The dead hop rings: the CANCEL held for it leaves, and its 487 is ACKed.
 async fn rings_and_is_cancelled(call: &mut Rerouted) {
@@ -110,6 +107,34 @@ async fn a_dead_hop_sending_a_100_alone_past_timer_b_is_cancelled_by_the_survivo
     call.hang_up(name).await;
 }
 
+/// The restarted primary holds the call parked: the 100 arms it, and the
+/// CANCEL leaves.
+#[tokio::test(start_paused = true)]
+async fn a_dead_hop_sending_a_100_alone_is_cancelled_by_a_primary_that_parks_the_call() {
+    let name = "dead-hop-tries-at-the-parked-primary";
+    let mut call = Rerouted::answered_by_carol(name).await;
+    call.advance_past_the_dial(PAST_TIMER_B).await;
+    call.primary_restarts_and_parks().await;
+    call.advance_past_the_dial(INSIDE_THE_HOLD).await;
+    sends_and_is_cancelled(&mut call, (100, "Trying")).await;
+    call.primary_is_routable();
+    call.fh.advance(REPLICATE).await;
+    call.hang_up(name).await;
+}
+
+/// The survivor's clock runs apart from the dead primary's: it reads the hold
+/// in its own.
+#[tokio::test(start_paused = true)]
+async fn a_100_inside_the_hold_draws_the_cancel_whatever_the_clocks() {
+    let name = "dead-hop-tries-skewed";
+    let mut call = rerouted_on_skewed_clocks(name).await;
+    call.advance_past_the_dial(PAST_TIMER_B).await;
+    call.kill_the_primary().await;
+    call.advance_past_the_dial(INSIDE_THE_HOLD).await;
+    sends_and_is_cancelled(&mut call, (100, "Trying")).await;
+    call.hang_up(name).await;
+}
+
 /// Its CANCEL no longer held, the 100 changes nothing: the quiet call stays
 /// quiet.
 #[tokio::test(start_paused = true)]
@@ -149,10 +174,12 @@ async fn a_100_routed_to_the_backup_behind_a_cut_costs_the_answered_call_nothing
     let name = "dead-hop-tries-at-the-backup-behind-a-cut";
     let mut call = Rerouted::answered_by_carol(name).await;
     call.advance_past_the_dial(PAST_TIMER_B).await;
+    let hydrated = call.survivor().metrics().repl_takeover_hydrated_total();
     call.workers_are_cut_apart();
     call.primary_is_read_dead();
     call.advance_past_the_dial(INSIDE_THE_HOLD).await;
     sends_and_is_cancelled(&mut call, (100, "Trying")).await;
+    assert_eq!(call.survivor().metrics().repl_takeover_hydrated_total(), hydrated + 1);
     call.primary_is_read_alive();
     call.workers_meet_again();
     call.fh.advance(REPLICATE).await;

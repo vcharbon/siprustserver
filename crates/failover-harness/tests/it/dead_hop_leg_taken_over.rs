@@ -116,7 +116,7 @@ async fn a_taken_over_call_whose_first_hop_was_dead_is_released_when_it_ends() {
 pub(crate) const PAST_TIMER_B: Duration = Duration::from_secs(36);
 
 /// Past Timer B and the give-up's hold, counted from the INVITE's send.
-const PAST_THE_HOLD: Duration = Duration::from_secs(66);
+pub(crate) const PAST_THE_HOLD: Duration = Duration::from_secs(66);
 
 /// A call answered by carol after bob's hop drew nothing, on its primary.
 pub(crate) struct Rerouted {
@@ -192,6 +192,26 @@ impl Rerouted {
         let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
         crash_serving_node(&mut self.fh, primary, survivor, &self.pri_ord);
         self.primary_returns().await;
+    }
+
+    /// The primary restarts and is ready itself, its endpoint not: it parks the
+    /// call, its transactions not rebuilt. The proxy hands it responses again.
+    pub(crate) async fn primary_restarts_and_parks(&mut self) {
+        let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
+        crash_serving_node(&mut self.fh, primary, survivor, &self.pri_ord);
+        let new_addr = primary.reboot().await;
+        self.proxy.set_address(&self.pri_ord, new_addr);
+        self.fh.note_worker_rebound(&self.pri_ord, new_addr);
+        self.fh.flap_not_ready(&self.pri_ord);
+        let step = Duration::from_millis(100);
+        let parked = async || primary.is_ready() && primary.parks(&self.call_ref);
+        assert!(self.fh.pump_until(step, Duration::from_secs(8), parked).await, "parked");
+        self.proxy.set_health(&self.pri_ord, WorkerHealth::Unknown);
+    }
+
+    pub(crate) fn primary_is_routable(&mut self) {
+        self.fh.flap_ready(&self.pri_ord);
+        self.primary_is_read_alive();
     }
 
     async fn primary_returns(&mut self) {
