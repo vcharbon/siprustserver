@@ -199,7 +199,25 @@ impl Rerouted {
         reboot_and_reclaim(&mut self.fh, primary, survivor, &self.pri_ord, &self.proxy).await;
     }
 
-    fn survivor(&self) -> &ReplicatedB2buaSut {
+    /// The proxy reads the primary dead while it runs.
+    pub(crate) fn primary_is_read_dead(&self) {
+        self.proxy.set_health(&self.pri_ord, WorkerHealth::Dead);
+    }
+
+    pub(crate) fn primary_is_read_alive(&self) {
+        self.proxy.set_health(&self.pri_ord, WorkerHealth::Alive);
+    }
+
+    /// Every replication stream between the two workers ends.
+    pub(crate) fn workers_are_cut_apart(&mut self) {
+        self.fh.cut_streams("b1", "b2");
+    }
+
+    pub(crate) fn workers_meet_again(&mut self) {
+        self.fh.heal("b1", "b2");
+    }
+
+    pub(crate) fn survivor(&self) -> &ReplicatedB2buaSut {
         survivor_of(&self.pri_ord, &self.w_b1, &self.w_b2)
     }
 
