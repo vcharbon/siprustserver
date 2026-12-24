@@ -410,9 +410,9 @@ pub static TABLE: &[Row] = &[
     Row {
         id: "W-stale-notify-after-terminated",
         tier: Tier::Degraded,
-        opens: Opens::any(STALE_COPY),
-        covers: "a copy whose record is behind the wire reports the transfer it runs again on \
-                 the subscription a NOTIFY of the dead primary ended",
+        opens: Opens::any(STALE_OR_TWO_COPIES),
+        covers: "a copy whose record is behind the wire, or one of two acting copies, reports \
+                 the transfer it runs on the subscription a NOTIFY of the other owner ended",
         kind: Kind::Rfc {
             rules: &[RULE_AFTER_TERMINATED],
             once_per_dialog: false,

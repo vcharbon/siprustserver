@@ -1015,7 +1015,9 @@ the re-anchor deadband of each other.
     the cap then a kill, where the copy's record is behind the wire, under
     `off`, or past the cap: the copy runs again the transfer the dead primary
     had finished, and its NOTIFY goes on the subscription the dead primary's
-    NOTIFY had ended (RFC 6665 §4.2.2); the peer answers it 481. A NOTIFY of
+    NOTIFY had ended (RFC 6665 §4.2.2); the peer answers it 481. So does, in
+    a split, healed or not, the copy that never hears the target's answer: it
+    reports 408 on the subscription the other copy ended. A NOTIFY of
     a node that itself ended the subscription, or whose own NOTIFY drew that
     481, keeps the finding;
   - `W-off-stale-reask`, off only, a kill of the primary or a stall past the

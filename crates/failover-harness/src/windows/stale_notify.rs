@@ -1,6 +1,6 @@
 //! The predicate of `W-stale-notify-after-terminated` (ADR-0055 §11): a copy
-//! re-runs the transfer the dead primary finished and reports it on the
-//! subscription the dead primary's NOTIFY ended (RFC 6665 §4.2.2).
+//! runs the transfer another owner finished and reports it on the
+//! subscription that owner's NOTIFY ended (RFC 6665 §4.2.2).
 
 use rfc_rules::rules::ENDING_FINALS;
 use sip_message::sniff;
