@@ -12,7 +12,14 @@ pub(crate) fn of_chain(error: &webpki::Error) -> Insecure {
     match error {
         Error::CertExpired { .. } | Error::CertNotValidYet { .. } => Insecure::Dates,
         Error::CertRevoked => Insecure::Revoked,
-        Error::UnknownRevocationStatus | Error::CrlExpired { .. } => Insecure::RevocationUnknown,
+        Error::UnknownRevocationStatus
+        | Error::CrlExpired { .. }
+        | Error::InvalidCrlSignatureForPublicKey
+        | Error::IssuerNotCrlSigner
+        | Error::UnsupportedCrlSignatureAlgorithmContext(_)
+        | Error::UnsupportedCrlSignatureAlgorithmForPublicKeyContext(_) => {
+            Insecure::RevocationUnknown
+        }
         _ => Insecure::Untrusted,
     }
 }
@@ -48,10 +55,12 @@ pub(crate) fn of_certificate(error: &Certificate) -> Insecure {
     }
 }
 
-fn of_tls(error: &Tls) -> Insecure {
+/// What the TLS library reports `error` for.
+pub(crate) fn of_tls(error: &Tls) -> Insecure {
     match error {
         Tls::NoCertificatesPresented => Insecure::NoCertificate,
         Tls::InvalidCertificate(why) => of_certificate(why),
+        Tls::InvalidCertRevocationList(_) => Insecure::RevocationUnknown,
         Tls::AlertReceived(_) => Insecure::RefusedByPeer,
         Tls::General(_)
         | Tls::Other(_)

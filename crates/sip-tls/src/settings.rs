@@ -11,9 +11,10 @@ use rustls::sign::CertifiedKey;
 use rustls::{ClientConfig, ServerConfig};
 use sip_net::stream::PeerName;
 
-use crate::authority::{Authority, Judging, KeyUse};
+use crate::authority::Authority;
 use crate::crypto::{provider, CertificateTime};
 use crate::dialled::{client_config, ServerChain};
+use crate::judging::{Judging, KeyUse, Purpose};
 use crate::own::OwnCertificate;
 use crate::policy::PeerPolicy;
 use crate::served::server_config;
@@ -36,6 +37,11 @@ pub struct TlsSettings {
     /// Accepts a revocation list past its next update: who is revoked since is
     /// not known. Refused otherwise, with every new peer it covers.
     pub stale_revocation_lists: bool,
+    /// Also reads the domain of a `sip:` URI a certificate states as a name of
+    /// its holder (RFC 5922 §7.1). An authority limited to some domains by name
+    /// constraints is not limited in its URIs, so leave it off where one is
+    /// trusted through a shared root.
+    pub sip_uri_names: bool,
     /// Which peer a certificate is.
     pub policy: Arc<dyn PeerPolicy>,
     /// The peers that may show no certificate, by the address they come from,
@@ -47,7 +53,7 @@ pub struct TlsSettings {
     /// equipment lacks.
     pub extended_master_secret_required: bool,
     /// How often an open connection's peer is judged again, so that an ended
-    /// certificate ends it.
+    /// certificate ends it: 1 s at least.
     pub judged_every: Duration,
 }
 
@@ -66,6 +72,7 @@ impl TlsSettings {
             authorities,
             key_use: KeyUse::default(),
             stale_revocation_lists: false,
+            sip_uri_names: false,
             policy,
             without_certificate: Vec::new(),
             destinations: Vec::new(),
@@ -110,8 +117,12 @@ pub enum SettingsRefused {
     Policy(String),
     #[error("the address {0} is stated twice")]
     SameAddress(String),
-    #[error("the time to judge a peer again is zero")]
-    JudgedAlways,
+    #[error("a peer is judged again every {0:?}: 1 s at least")]
+    JudgedAlways(Duration),
+    #[error("a server name is required and none is stated: nobody could connect")]
+    NoServerName,
+    #[error("the peer {peer} is also named {how}: one of them could pass for the other")]
+    NamedTwoWays { peer: PeerName, how: String },
     #[error("the clock tells no time a certificate can be judged at")]
     NoTime,
     #[error("the TLS library: {0}")]
@@ -132,6 +143,7 @@ pub(crate) struct Serving {
     pub server_name_required: bool,
     pub authorities: Arc<[Authority]>,
     pub judging: Judging,
+    pub sip_uri_names: bool,
     pub policy: Arc<dyn PeerPolicy>,
     pub without_certificate: HashMap<IpAddr, PeerName>,
     pub destinations: HashMap<SocketAddr, Ready>,
@@ -188,11 +200,14 @@ impl TlsSettings {
         let provider = provider();
         let judging = Judging {
             algorithms: provider.signature_verification_algorithms,
-            key_use: self.key_use,
+            purpose: Purpose::Peer(self.key_use),
             stale_lists: self.stale_revocation_lists,
         };
-        if self.judged_every.is_zero() {
-            return Err(SettingsRefused::JudgedAlways);
+        if self.judged_every < Duration::from_secs(1) {
+            return Err(SettingsRefused::JudgedAlways(self.judged_every));
+        }
+        if self.server_name_required && self.server_names.is_empty() {
+            return Err(SettingsRefused::NoServerName);
         }
         if self.authorities.is_empty() && self.without_certificate.is_empty() {
             return Err(SettingsRefused::NoAuthority);
@@ -200,6 +215,8 @@ impl TlsSettings {
         check_distinct(&self.authorities)?;
         let labels: Vec<Arc<str>> = self.authorities.iter().map(|a| a.label().clone()).collect();
         self.policy.check(&labels).map_err(SettingsRefused::Policy)?;
+        self.check_one_way(&labels)?;
+        self.warn_late(now);
 
         let names = self.server_names.iter().map(|name| domain(name));
         let names = names.collect::<Result<Vec<_>, _>>()?;
@@ -224,6 +241,7 @@ impl TlsSettings {
             server_names: names.iter().map(|name| name.to_str().into_owned()).collect(),
             server_name_required: self.server_name_required,
             judging,
+            sip_uri_names: self.sip_uri_names,
             policy: self.policy.clone(),
             without_certificate: by_address(
                 without.map(|(ip, peer)| (ip.to_canonical(), peer.clone())),
@@ -234,6 +252,50 @@ impl TlsSettings {
             authorities,
             judged_every: self.judged_every,
         })
+    }
+
+    /// The peers named by an address or a destination are not named by a
+    /// certificate another authority vouches for: what is meant for one goes on
+    /// any connection of its name.
+    fn check_one_way(&self, labels: &[Arc<str>]) -> Result<(), SettingsRefused> {
+        for (address, peer) in &self.without_certificate {
+            if let Some(label) = self.policy.authorities_of(peer, labels).first() {
+                let how = format!("by a certificate of {label:?} and by the address {address}");
+                return Err(SettingsRefused::NamedTwoWays { peer: peer.clone(), how });
+            }
+        }
+        for to in &self.destinations {
+            let naming = self.policy.authorities_of(&to.peer, labels);
+            let shares = |authority: &&Authority| {
+                let shared = |c| to.authorities.iter().any(|a| a.certificates().contains(c));
+                authority.certificates().iter().any(shared)
+            };
+            let own = self.authorities.iter().filter(|a| naming.contains(a.label()));
+            if let Some(other) = own.clone().find(|authority| !shares(authority)) {
+                let (label, address) = (other.label(), to.address);
+                let how = format!("by a certificate of {label:?}, not trusted for {address}");
+                return Err(SettingsRefused::NamedTwoWays { peer: to.peer.clone(), how });
+            }
+        }
+        Ok(())
+    }
+
+    /// Says which authorities have a revocation list out of date. That is no
+    /// refusal: it would hold back what else the settings change, a revocation
+    /// by another authority among it.
+    fn warn_late(&self, now: UnixTime) {
+        let now = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
+        let of_destinations = self.destinations.iter().flat_map(|to| &to.authorities);
+        for authority in self.authorities.iter().chain(of_destinations) {
+            if authority.is_late(now) {
+                let new_peers = if self.stale_revocation_lists { "accepted" } else { "refused" };
+                tracing::warn!(
+                    authority = %authority.label(),
+                    new_peers,
+                    "a revocation list is out of date"
+                );
+            }
+        }
     }
 
     fn ready(
@@ -266,3 +328,7 @@ impl TlsSettings {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "hardening_tests.rs"]
+mod hardening_tests;

@@ -1,17 +1,18 @@
 //! Who this side takes for the peer it connects to.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use rustls::crypto::ring::default_provider;
-use rustls::pki_types::{CertificateDer, UnixTime};
+use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::server::{ResolvesServerCert, ServerConfig};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
-use rustls::{DistinguishedName, Error, SupportedProtocolVersion};
+use rustls::{DistinguishedName, Error, HandshakeKind, SupportedProtocolVersion};
 use sip_net::stream::{ByteStream, Ends, Insecure, Secured, Securing};
-use sip_tls::{Destination, SettingsRefused, Tls};
-use sip_tls_testkit::{Holder, Issued, TestAuthority, DAY, NOW};
-use tokio::io::duplex;
+use sip_tls::{Destination, SettingsRefused, Tls, TlsSettings};
+use sip_tls_testkit::{Holder, Issued, Purpose, TestAuthority, DAY, NOW};
+use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
 use tokio_rustls::TlsAcceptor;
 
 use crate::setup::*;
@@ -136,7 +137,7 @@ async fn an_address_not_configured_is_refused_before_a_byte_is_written() {
     assert_eq!(refused.err(), Some(Insecure::Unnamed));
     let mut far = far;
     let mut sent = Vec::new();
-    tokio::io::AsyncReadExt::read_to_end(&mut far, &mut sent).await.expect("closed");
+    far.read_to_end(&mut sent).await.expect("closed");
     assert!(sent.is_empty());
 }
 
@@ -221,5 +222,119 @@ async fn a_configured_peer_is_not_taken_for_another() {
         let secured = dialled(&tls, to, server(shows, shows, V13)).await.0;
         let named = secured.as_ref().map(|s| s.peer.name.as_str()).map_err(|_| ());
         assert_eq!(named, expected, "{to}");
+    }
+}
+
+#[tokio::test]
+async fn a_server_is_judged_as_a_peer_that_connects_is() {
+    let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
+    let right = Holder::of(&[TRUNK]);
+    let sound = carriers.issue(&right);
+    let mut padded = carriers.issue(&right);
+    let padding = (0..5).map(|n| carriers.subordinate(&format!("s{n}")).certificate());
+    padded.chain.extend(padding);
+    let for_clients = carriers.issue(&Holder { purposes: vec![Purpose::ClientAuth], ..right });
+    let tls = dialler(&world, &carriers);
+    for refused in [&padded, &for_clients] {
+        let refused = dialled(&tls, 5, server(refused, refused, V13)).await.0.err();
+        assert_eq!(refused, Some(Insecure::Untrusted));
+    }
+    padded.chain.pop();
+    assert!(dialled(&tls, 5, server(&padded, &padded, V13)).await.0.is_ok());
+
+    let late = carriers.revoked(&[], NOW - 60);
+    let tls = Tls::new(&listing(&world, &carriers, late), clock()).expect("serves");
+    let refused = dialled(&tls, 5, server(&sound, &sound, V13)).await.0.err();
+    assert_eq!(refused, Some(Insecure::RevocationUnknown));
+}
+
+/// The settings of [`dialler`], `list` told of who the carriers revoked.
+fn listing(
+    world: &World,
+    carriers: &TestAuthority,
+    list: CertificateRevocationListDer<'static>,
+) -> TlsSettings {
+    let authority = trusted("carriers", carriers);
+    let authorities = vec![authority.with_revocation_lists(vec![list]).expect("reads")];
+    let destinations = vec![Destination { authorities, ..trunk(carriers) }];
+    TlsSettings { destinations, ..world.settings() }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_open_connection_to_a_server_is_judged_again() {
+    let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
+    let shows = carriers.issue(&Holder::of(&[TRUNK]));
+    let to = |change: fn(&mut Destination)| {
+        let mut destination = trunk(&carriers);
+        change(&mut destination);
+        TlsSettings { destinations: vec![destination], ..world.settings() }
+    };
+    let late = listing(&world, &carriers, carriers.revoked(&[], NOW - 60));
+    let mut late_and_another = late.clone();
+    late_and_another.destinations[0].server_name = "sip.other.example".to_string();
+    let revoking = listing(&world, &carriers, carriers.revoked(&[shows.serial()], NOW - 60));
+    for (what, settings, cut) in [
+        ("nothing changed", to(|_| {}), false),
+        ("a late list", late, false),
+        ("another server", to(|to| to.server_name = "sip.other.example".to_string()), true),
+        ("another server and a late list", late_and_another, true),
+        ("revoked by a late list", revoking, true),
+        ("another peer", to(|to| to.peer = name("another")), true),
+        ("another address", to(|to| to.address = at(6)), true),
+    ] {
+        let tls = dialler(&world, &carriers);
+        let open = dialled(&tls, 5, server(&shows, &shows, V13)).await.0.expect("secured");
+        tls.replace(&settings).expect("serves");
+        let ended = tokio::time::timeout(Duration::from_secs(7_200), open.unfit).await.is_ok();
+        assert_eq!(ended, cut, "{what}");
+    }
+}
+
+/// A resumed connection would not show the server's certificate again.
+#[tokio::test]
+async fn each_connection_to_a_server_is_a_full_handshake() {
+    let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
+    let (tls, shows) = (dialler(&world, &carriers), carriers.issue(&Holder::of(&[TRUNK])));
+    for versions in [V13, V12] {
+        let acceptor = TlsAcceptor::from(Arc::new(server(&shows, &shows, versions)));
+        for _ in 0..3 {
+            let (near, far) = duplex(64 * 1024);
+            let ends = Ends { local: at(1), peer: at(5) };
+            let connecting = tls.connect(Box::new(near), ends);
+            let (secured, accepted) = tokio::join!(connecting, acceptor.accept(far));
+            let (mut secured, mut there) = (secured.expect("secured"), accepted.expect("accepts"));
+            there.write_all(b"x").await.expect("writes");
+            there.flush().await.expect("flushes");
+            secured.stream.read_u8().await.expect("reads");
+            assert_eq!(there.get_ref().1.handshake_kind(), Some(HandshakeKind::Full));
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_address_written_as_ipv6_is_the_same_destination() {
+    let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
+    let mapped = "[::ffff:192.0.2.5]:5061".parse().expect("an address");
+    let destination = Destination { address: mapped, ..trunk(&carriers) };
+    let settings = TlsSettings { destinations: vec![destination], ..world.settings() };
+    for tls in [Tls::new(&settings, clock()).expect("serves"), dialler(&world, &carriers)] {
+        assert_eq!(tls.expected(at(5)), Some(name("trunk")));
+        assert_eq!(tls.expected(mapped), Some(name("trunk")));
+    }
+}
+
+#[test]
+fn a_destination_that_cannot_serve_is_refused() {
+    let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
+    let past = Holder { dates: (NOW - 9 * DAY, NOW - 60), ..Holder::of(&["us.trunk.example"]) };
+    let ended = Destination { own: Some(own(&carriers.issue(&past))), ..trunk(&carriers) };
+    let again = trusted("again", &carriers);
+    let twice = Destination {
+        authorities: vec![trusted("carriers", &carriers), again],
+        ..trunk(&carriers)
+    };
+    for refused in [ended, twice] {
+        let settings = TlsSettings { destinations: vec![refused], ..world.settings() };
+        assert!(Tls::new(&settings, clock()).is_err());
     }
 }

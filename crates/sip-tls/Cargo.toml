@@ -29,8 +29,9 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 # The chain is verified one authority at a time, which rustls's own verifier of
 # clients does not tell.
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
-# The dates of this side's own certificate alone: no peer's bytes reach it.
-x509-parser = { version = "0.18", default-features = false }
+# This side's own certificate and the lists its operator gives, as they are
+# loaded: no peer's bytes reach it.
+x509-parser = { version = "0.18", default-features = false, features = ["verify"] }
 
 [dev-dependencies]
 base64 = { workspace = true }

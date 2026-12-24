@@ -1,6 +1,6 @@
 //! Two listeners over the simulated network, TLS between them.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sip_net::stream::{CloseReason, Insecure};
@@ -8,7 +8,7 @@ use sip_net::types::SendErrorKind;
 use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork, UdpEndpoint, UdpPacket};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use sip_tls::{Destination, Tls, TlsSettings};
-use sip_tls_testkit::Holder;
+use sip_tls_testkit::{Holder, TestAuthority};
 
 use crate::setup::*;
 
@@ -107,5 +107,39 @@ async fn a_peer_dismissed_by_new_settings_is_cut_and_not_let_in_again() {
     pair.there.send_to(&message(0), at(1)).await.expect("waits");
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(counts().insecure(Insecure::Unnamed), 1);
+    assert!(here.try_recv().is_none());
+}
+
+/// In TLS 1.3 a server judges the certificate shown to it once the other side
+/// took the handshake for over: what was sent by then is told unreached, and so
+/// is why.
+#[tokio::test(start_paused = true)]
+async fn a_message_to_a_server_that_refuses_this_sides_certificate_is_told_unreached() {
+    let pair = Pair::new().await;
+    let (tls, here) = &pair.here;
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tap = told.clone();
+    pair.there.install_unreached_tap(Arc::new(move |message, to| {
+        tap.lock().unwrap().push((message, to));
+    }));
+    pair.there.send_to(&message(0), at(1)).await.expect("sends");
+    received(&**here).await;
+    assert!(told.lock().unwrap().is_empty());
+
+    let mut settings = pair.world.settings();
+    settings.authorities = vec![trusted("customers", &TestAuthority::new("customers"))];
+    tls.replace(&settings).expect("serves");
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(told.lock().unwrap().is_empty(), "the peer had what it was sent");
+    let counts = || pair.there.stream_counters().expect("a stream endpoint");
+    assert_eq!(counts().closed(CloseReason::RefusedByPeer), 0);
+
+    for body in [1, 2] {
+        pair.there.send_to(&message(body), at(1)).await.expect("waits");
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let told: Vec<_> = told.lock().unwrap().iter().map(|(m, to)| (m.to_vec(), *to)).collect();
+    assert_eq!(told, [(message(1), at(1)), (message(2), at(1))]);
+    assert_eq!((counts().closed(CloseReason::RefusedByPeer), counts().unsent), (1, 0));
     assert!(here.try_recv().is_none());
 }

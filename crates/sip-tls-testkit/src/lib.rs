@@ -5,8 +5,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rcgen::{
-    BasicConstraints, CertificateParams, CertificateRevocationListParams, DistinguishedName,
-    DnType, IsCa, Issuer, KeyIdMethod, KeyPair, KeyUsagePurpose, RevokedCertParams, SanType,
+    BasicConstraints, CertificateParams, CertificateRevocationListParams, CrlDistributionPoint,
+    CrlIssuingDistributionPoint, DistinguishedName, DnType, GeneralSubtree, IsCa, Issuer,
+    KeyIdMethod, KeyPair, KeyUsagePurpose, NameConstraints, RevokedCertParams, SanType,
     SerialNumber,
 };
 use rustls_pki_types::{
@@ -116,7 +117,21 @@ impl TestAuthority {
 
     /// An authority this one vouches for.
     pub fn subordinate(&self, name: &str) -> Self {
-        let (params, key) = (authority_params(name), KeyPair::generate().expect("a key"));
+        self.vouching_for(authority_params(name))
+    }
+
+    /// An authority this one vouches for, limited to the DNS names under
+    /// `domain`.
+    pub fn subordinate_for(&self, name: &str, domain: &str) -> Self {
+        let permitted_subtrees = vec![GeneralSubtree::DnsName(domain.to_string())];
+        let mut params = authority_params(name);
+        params.name_constraints =
+            Some(NameConstraints { permitted_subtrees, excluded_subtrees: Vec::new() });
+        self.vouching_for(params)
+    }
+
+    fn vouching_for(&self, params: CertificateParams) -> Self {
+        let key = KeyPair::generate().expect("a key");
         let certificate = params.signed_by(&key, &self.issuer).expect("signs").der().clone();
         let above = [vec![certificate.clone()], self.above.clone()].concat();
         let serial = params.serial_number.clone().expect("a serial");
@@ -140,6 +155,21 @@ impl TestAuthority {
         serials: &[Serial<'_>],
         next: i64,
     ) -> CertificateRevocationListDer<'static> {
+        self.revoked_at(serials, next, None)
+    }
+
+    /// The same, of the certificates that state the distribution point `point`
+    /// alone where there is one.
+    pub fn revoked_at(
+        &self,
+        serials: &[Serial<'_>],
+        next: i64,
+        point: Option<&str>,
+    ) -> CertificateRevocationListDer<'static> {
+        let scope = |point: &str| CrlIssuingDistributionPoint {
+            distribution_point: CrlDistributionPoint { uris: vec![point.to_string()] },
+            scope: None,
+        };
         let revoked = |serial: &Serial<'_>| RevokedCertParams {
             serial_number: serial.0.clone(),
             revocation_time: at(NOW - DAY),
@@ -150,7 +180,7 @@ impl TestAuthority {
             this_update: at(NOW - 2 * DAY),
             next_update: at(next),
             crl_number: next_serial(),
-            issuing_distribution_point: None,
+            issuing_distribution_point: point.map(scope),
             revoked_certs: serials.iter().map(revoked).collect(),
             key_identifier_method: KeyIdMethod::Sha256,
         };

@@ -11,12 +11,11 @@ use rustls::server::{NoServerSessionStorage, ServerConfig};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::Error;
 use sip_net::stream::{Insecure, PeerCertificate, PeerName};
-use webpki::EndEntityCert;
 
-use crate::authority::{Authority, Judging};
+use crate::authority::Authority;
 use crate::certificate;
 use crate::crypto::{CertificateTime, VERSIONS};
-use crate::reason;
+use crate::judging::{Judging, Shown, Untold};
 use crate::settings::Serving;
 use crate::verifier::ClientChain;
 
@@ -68,14 +67,15 @@ impl Serving {
         chain: &[CertificateDer<'_>],
         from: SocketAddr,
         now: UnixTime,
+        untold: Untold,
     ) -> Result<(PeerName, Option<PeerCertificate>), Insecure> {
         let Some((first, others)) = chain.split_first() else {
             let listed = self.without_certificate.get(&from.ip().to_canonical());
             return listed.map(|name| (name.clone(), None)).ok_or(Insecure::NoCertificate);
         };
-        let parsed = EndEntityCert::try_from(first).map_err(|e| reason::of_chain(&e))?;
-        let vouching = self.judging.vouching(&self.authorities, &parsed, others, now)?;
-        let facts = certificate::facts(first, &parsed, vouching)?;
+        let shown = Shown::read(first, others)?;
+        let vouching = self.judging.vouching(&self.authorities, &shown, now, untold)?;
+        let facts = certificate::facts(first, &shown, vouching, self.sip_uri_names)?;
         let named = catch_unwind(AssertUnwindSafe(|| self.policy.name(&facts, from)));
         match named {
             Ok(Some(name)) => Ok((name, Some(facts))),

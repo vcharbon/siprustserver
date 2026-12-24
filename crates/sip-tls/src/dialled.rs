@@ -13,25 +13,25 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::{DigitallySignedStruct, Error, RootCertStore, SignatureScheme};
 use sip_net::stream::{Insecure, PeerCertificate, PeerName};
-use webpki::EndEntityCert;
 
-use crate::authority::{among, check_length, Authority};
+use crate::authority::Authority;
 use crate::certificate;
 use crate::crypto::{CertificateTime, VERSIONS};
+use crate::judging::{among, Judging, Purpose, Shown, Untold};
 use crate::reason;
 use crate::settings::{Ready, SettingsRefused};
 
-/// Requires a chain and a name one of the authorities vouches for, each judged
-/// by the TLS library's own verifier of servers.
+/// Requires a chain and a name one of the authorities vouches for: in the
+/// handshake by the TLS library's own verifier of servers, one for each
+/// authority, and after it by [`Judging`], as a peer that connects is.
 pub(crate) struct ServerChain {
-    verifiers: Vec<(Arc<str>, Arc<WebPkiServerVerifier>)>,
-    algorithms: WebPkiSupportedAlgorithms,
+    verifiers: Vec<(Authority, Arc<WebPkiServerVerifier>)>,
+    judging: Judging,
 }
 
 impl fmt::Debug for ServerChain {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let labels = self.verifiers.iter().map(|(label, _)| label);
-        f.debug_list().entries(labels).finish()
+        f.debug_list().entries(self.verifiers.iter().map(|(authority, _)| authority)).finish()
     }
 }
 
@@ -62,29 +62,46 @@ impl ServerChain {
                 building = building.enforce_revocation_expiration();
             }
             let verifier = building.build().map_err(|e| bad(e.to_string()))?;
-            Ok((authority.label().clone(), verifier))
+            Ok((authority.clone(), verifier))
         };
         let verifiers = authorities.iter().map(verifier).collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { verifiers, algorithms })
+        let judging = Judging { algorithms, purpose: Purpose::Server, stale_lists };
+        Ok(Self { verifiers, judging })
     }
 
-    /// The authorities that vouch for `first` as the server `name`, one at
-    /// least.
-    fn vouching(
+    /// Refuses `first` as the server `name` unless the TLS library's verifier of
+    /// one authority accepts it.
+    fn check(
         &self,
         first: &CertificateDer<'_>,
         others: &[CertificateDer<'_>],
         name: &ServerName<'_>,
         now: UnixTime,
-    ) -> Result<Vec<Arc<str>>, Insecure> {
-        check_length(others)?;
-        among(self.verifiers.iter().map(|(label, verifier)| {
-            match verifier.verify_server_cert(first, others, name, &[], now) {
-                Ok(_) => Ok(label.clone()),
-                Err(Error::InvalidCertificate(why)) => Err(reason::of_certificate(&why)),
-                Err(_) => Err(Insecure::Untrusted),
+    ) -> Result<(), Insecure> {
+        let shown = Shown::read(first, others)?;
+        let verdicts = self.verifiers.iter().map(|(authority, verifier)| {
+            if shown.named(std::slice::from_ref(authority)).next().is_none() {
+                return Err(Insecure::Untrusted);
             }
-        }))
+            let verdict = verifier.verify_server_cert(first, others, name, &[], now);
+            verdict.map(|_| ()).map_err(|e| reason::of_tls(&e))
+        });
+        among(verdicts).map(|_| ())
+    }
+
+    /// The authorities that vouch for what is `shown` as the server `name`, one
+    /// at least.
+    fn vouching(
+        &self,
+        shown: &Shown<'_>,
+        name: &ServerName<'_>,
+        now: UnixTime,
+        untold: Untold,
+    ) -> Result<Vec<Arc<str>>, Insecure> {
+        let authorities: Vec<_> = self.verifiers.iter().map(|(a, _)| a.clone()).collect();
+        let vouching = self.judging.vouching(&authorities, shown, now, untold)?;
+        shown.own.verify_is_valid_for_subject_name(name).map_err(|_| Insecure::Unnamed)?;
+        Ok(vouching)
     }
 }
 
@@ -97,7 +114,7 @@ impl ServerCertVerifier for ServerChain {
         _ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        self.vouching(end_entity, intermediates, server_name, now).map_err(reason::to_tls)?;
+        self.check(end_entity, intermediates, server_name, now).map_err(reason::to_tls)?;
         Ok(ServerCertVerified::assertion())
     }
 
@@ -107,7 +124,7 @@ impl ServerCertVerifier for ServerChain {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        verify_tls12_signature(message, cert, dss, &self.algorithms)
+        verify_tls12_signature(message, cert, dss, &self.judging.algorithms)
     }
 
     fn verify_tls13_signature(
@@ -116,11 +133,11 @@ impl ServerCertVerifier for ServerChain {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, Error> {
-        verify_tls13_signature(message, cert, dss, &self.algorithms)
+        verify_tls13_signature(message, cert, dss, &self.judging.algorithms)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.algorithms.supported_schemes()
+        self.judging.algorithms.supported_schemes()
     }
 }
 
@@ -153,11 +170,12 @@ impl Ready {
         &self,
         chain: &[CertificateDer<'_>],
         now: UnixTime,
+        untold: Untold,
     ) -> Result<(PeerName, Option<PeerCertificate>), Insecure> {
         let (first, others) = chain.split_first().ok_or(Insecure::NoCertificate)?;
-        let vouching = self.chain.vouching(first, others, &self.name, now)?;
-        let parsed = EndEntityCert::try_from(first).map_err(|e| reason::of_chain(&e))?;
-        let facts = certificate::facts(first, &parsed, vouching)?;
+        let shown = Shown::read(first, others)?;
+        let vouching = self.chain.vouching(&shown, &self.name, now, untold)?;
+        let facts = certificate::facts(first, &shown, vouching, false)?;
         Ok((self.peer.clone(), Some(facts)))
     }
 }

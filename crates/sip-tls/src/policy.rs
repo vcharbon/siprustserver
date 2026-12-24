@@ -25,6 +25,11 @@ pub trait PeerPolicy: Send + Sync {
         let _ = authorities;
         Ok(())
     }
+
+    /// Those of `authorities` by which it may name some certificate `peer`; all
+    /// of them where it cannot tell. Settings that give a peer a second way to
+    /// be named are refused by it.
+    fn authorities_of(&self, peer: &PeerName, authorities: &[Arc<str>]) -> Vec<Arc<str>>;
 }
 
 /// One line of [`NamedPeers`].
@@ -140,6 +145,9 @@ impl PeerPolicy for NamedPeers {
     /// appears once under an authority, and no entry can give a peer that
     /// another authority vouches for its name.
     fn check(&self, authorities: &[Arc<str>]) -> Result<(), String> {
+        if self.entries.is_empty() && !authorities.is_empty() {
+            return Err("it is empty, so no certificate names a peer".to_string());
+        }
         for (nth, entry) in self.entries.iter().enumerate() {
             check_entry(entry, authorities)?;
             let under = |entry: &PeerEntry| {
@@ -161,6 +169,16 @@ impl PeerPolicy for NamedPeers {
             }
         }
         Ok(())
+    }
+
+    fn authorities_of(&self, peer: &PeerName, authorities: &[Arc<str>]) -> Vec<Arc<str>> {
+        let names = |entry: &&PeerEntry| match entry.peer_named(&entry.pattern) {
+            Some(its) => its == *peer,
+            None => entry.is_over(peer),
+        };
+        let naming: Vec<_> = self.entries.iter().filter(names).collect();
+        let by = |label: &&Arc<str>| naming.iter().any(|e| e.is_from(std::slice::from_ref(label)));
+        authorities.iter().filter(by).cloned().collect()
     }
 }
 

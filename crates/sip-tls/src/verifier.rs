@@ -8,9 +8,9 @@ use rustls::crypto::{verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{DigitallySignedStruct, DistinguishedName, Error, SignatureScheme};
-use webpki::EndEntityCert;
 
-use crate::authority::{Authority, Judging};
+use crate::authority::Authority;
+use crate::judging::{Judging, Shown, Untold};
 use crate::reason;
 
 /// Requires a chain one of the authorities vouches for. That the peer holds the
@@ -54,10 +54,9 @@ impl ClientCertVerifier for ClientChain {
         intermediates: &[CertificateDer<'_>],
         now: UnixTime,
     ) -> Result<ClientCertVerified, Error> {
-        let certificate = EndEntityCert::try_from(end_entity)
-            .map_err(|e| reason::to_tls(reason::of_chain(&e)))?;
+        let shown = Shown::read(end_entity, intermediates).map_err(reason::to_tls)?;
         self.judging
-            .vouching(&self.authorities, &certificate, intermediates, now)
+            .vouching(&self.authorities, &shown, now, Untold::Refused)
             .map_err(reason::to_tls)?;
         Ok(ClientCertVerified::assertion())
     }

@@ -129,7 +129,24 @@ async fn a_sound_certificate_that_names_no_peer_or_two_is_refused() {
     }
     let uri = Holder { uris: vec!["sip:c.boxes.example".to_string()], ..Holder::of(&[]) };
     let named_by_uri = world.customers.issue(&uri);
-    assert_eq!(verdict(&world.tls(), &named_by_uri).await.as_deref(), Ok("c.boxes.example"));
+    assert_eq!(verdict(&world.tls(), &named_by_uri).await, Err(Insecure::Unnamed));
+    let reading_uris = serving(&world, |s| s.sip_uri_names = true);
+    assert_eq!(verdict(&reading_uris, &named_by_uri).await.as_deref(), Ok("c.boxes.example"));
+}
+
+/// An authority limited to one domain signs any URI: a name constraint on DNS
+/// names says nothing of them (RFC 5280 §4.2.1.10).
+#[tokio::test]
+async fn an_authority_limited_to_a_domain_names_no_peer_out_of_it() {
+    let world = World::new();
+    let limited = world.customers.subordinate_for("limited", "a.boxes.example");
+    let by_name = |name: &str| limited.issue(&Holder::of(&[name]));
+    let uris = vec!["sip:b.boxes.example".to_string()];
+    let by_uri = limited.issue(&Holder { uris, ..Holder::of(&[]) });
+    let tls = world.tls();
+    assert_eq!(verdict(&tls, &by_name("a.boxes.example")).await.as_deref(), Ok("a.boxes.example"));
+    assert!(verdict(&tls, &by_name("b.boxes.example")).await.is_err());
+    assert_eq!(verdict(&tls, &by_uri).await, Err(Insecure::Unnamed));
 }
 
 /// An authority may sign any name, so each names its own customers alone.
@@ -159,11 +176,33 @@ async fn a_chain_is_followed_to_its_root_and_only_so_far() {
     assert_eq!(verdict(&world.tls(), &alone).await, Err(Insecure::Untrusted));
 
     let mut padded = world.a_box();
-    let padding = (0..9).map(|n| world.customers.subordinate(&format!("s{n}")).certificate());
+    let padding = (0..5).map(|n| world.customers.subordinate(&format!("s{n}")).certificate());
     padded.chain.extend(padding);
     assert_eq!(verdict(&world.tls(), &padded).await, Err(Insecure::Untrusted));
     padded.chain.pop();
     assert_eq!(verdict(&world.tls(), &padded).await.as_deref(), Ok("a.boxes.example"));
+
+    let long: Vec<String> = (0..1_200).map(|n| format!("n{n}.of.a.long.list.example")).collect();
+    let long: Vec<&str> = long.iter().map(String::as_str).collect();
+    padded.chain.truncate(1);
+    padded.chain.push(world.customers.issue(&Holder::of(&long)).chain.remove(0));
+    assert!(padded.chain.iter().map(|der| der.len()).sum::<usize>() > 32_768);
+    assert_eq!(verdict(&world.tls(), &padded).await, Err(Insecure::Untrusted));
+}
+
+/// Certificates of one name may each have issued the others, so a search for a
+/// path tries every order of them, before any signature.
+#[tokio::test]
+async fn a_chain_made_to_be_searched_for_long_is_refused_at_once() {
+    let world = World::new();
+    let maze: Vec<_> = (0..8).map(|_| TestAuthority::new("customers")).collect();
+    let lost = maze.first().expect("one").issue(&Holder::of(&["a.boxes.example"]));
+    for mut shows in [lost, world.a_box()] {
+        shows.chain.extend(maze.iter().map(TestAuthority::certificate));
+        let started = std::time::Instant::now();
+        assert_eq!(verdict(&world.tls(), &shows).await, Err(Insecure::Untrusted));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
 }
 
 fn listing(
@@ -191,6 +230,12 @@ async fn a_revoked_certificate_is_refused_and_so_is_one_no_list_tells_of() {
 
     let root_only = serving(&world, |s| s.authorities = vec![listing(&world, vec![root(due)])]);
     assert_eq!(verdict(&root_only, &good).await, Err(Insecure::RevocationUnknown));
+    let root_only_leniently = serving(&world, |s| {
+        s.authorities = vec![listing(&world, vec![root(late)])];
+        s.stale_revocation_lists = true;
+    });
+    let refused = verdict(&root_only_leniently, &good).await;
+    assert_eq!(refused, Err(Insecure::RevocationUnknown), "late lists are taken, none is not");
 
     let stale = [root(due), of_region(late)];
     let strict = serving(&world, |s| s.authorities = vec![listing(&world, stale.to_vec())]);
@@ -206,6 +251,37 @@ async fn a_revoked_certificate_is_refused_and_so_is_one_no_list_tells_of() {
     let lists = vec![no_region, of_region(due)];
     let cut_off = serving(&world, |s| s.authorities = vec![listing(&world, lists)]);
     assert_eq!(verdict(&cut_off, &good).await, Err(Insecure::Revoked), "its issuer is revoked");
+}
+
+/// The list of the authority above is late: that of the certificate's own issuer
+/// still tells it is revoked, and no other authority lets it in.
+#[tokio::test]
+async fn a_revocation_is_told_whatever_list_is_missing_and_whoever_else_vouches() {
+    let world = World::new();
+    let region = world.customers.subordinate("region");
+    let shows = region.issue(&Holder::of(&["a.boxes.example"]));
+    let of_region = || region.revoked(&[shows.serial()], NOW + DAY);
+    for above in [vec![], vec![world.customers.revoked(&[], NOW - 60)]] {
+        let lists = [above, vec![of_region()]].concat();
+        let tls = serving(&world, |s| {
+            s.authorities = vec![listing(&world, lists), trusted("region", &region)];
+            s.policy = peers(&[("a.boxes.example", "region")]);
+        });
+        assert_eq!(verdict(&tls, &shows).await, Err(Insecure::Revoked));
+    }
+}
+
+/// What is signed by an authority under the trusted one cannot be checked as it
+/// is loaded: it tells nothing, and is not taken for a revocation.
+#[tokio::test]
+async fn a_list_its_issuer_did_not_sign_leaves_the_revocation_unknown() {
+    let world = World::new();
+    let region = world.customers.subordinate("region");
+    let shows = region.issue(&Holder::of(&["a.boxes.example"]));
+    let forged = TestAuthority::new("region").revoked(&[shows.serial()], NOW + DAY);
+    let lists = vec![world.customers.revoked(&[], NOW + DAY), forged];
+    let tls = serving(&world, |s| s.authorities = vec![listing(&world, lists)]);
+    assert_eq!(verdict(&tls, &shows).await, Err(Insecure::RevocationUnknown));
 }
 
 #[tokio::test]
@@ -312,6 +388,10 @@ struct Faulty;
 impl PeerPolicy for Faulty {
     fn name(&self, _: &PeerCertificate, _: SocketAddr) -> Option<PeerName> {
         panic!("a fault of the policy")
+    }
+
+    fn authorities_of(&self, _: &PeerName, _: &[Arc<str>]) -> Vec<Arc<str>> {
+        Vec::new()
     }
 }
 

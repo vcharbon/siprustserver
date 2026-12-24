@@ -48,7 +48,15 @@ fn settings_that_cannot_serve_are_refused_with_what_is_wrong() {
         ("stated twice", Box::new(|s| s.without_certificate = listed)),
         ("stated twice", Box::new(|s| s.destinations = twice)),
         ("no server name", Box::new(|s| s.destinations = vec![unnamed])),
-        ("is zero", Box::new(|s| s.judged_every = Duration::ZERO)),
+        ("1 s at least", Box::new(|s| s.judged_every = Duration::from_millis(999))),
+        ("it is empty", Box::new(|s| s.policy = peers(&[]))),
+        (
+            "none is stated",
+            Box::new(|s| {
+                s.server_names.clear();
+                s.server_name_required = true;
+            }),
+        ),
     ];
     for (why, change) in cases {
         let mut settings = world.settings();
@@ -61,6 +69,58 @@ fn settings_that_cannot_serve_are_refused_with_what_is_wrong() {
     assert!(Authority::new("bad", vec![vec![1, 2, 3].into()]).is_err());
     assert!(trusted("none", &world.ours).with_revocation_lists(Vec::new()).is_err());
     assert!(trusted("bad", &world.ours).with_revocation_lists(vec![vec![1].into()]).is_err());
+}
+
+/// What is meant for a peer goes on any connection of its name.
+#[test]
+fn a_peer_named_two_ways_is_refused_unless_one_authority_stands_for_both() {
+    let world = World::new();
+    let to = |peer: &str, authorities| Destination {
+        address: at(5),
+        server_name: "sip.trunk.example".to_string(),
+        peer: name(peer),
+        authorities,
+        own: None,
+    };
+    let (ours, theirs) = (trusted("ours", &world.ours), trusted("again", &world.customers));
+    for peer in ["a.boxes.example", "elsewhere.example"] {
+        let usurps = peer == "a.boxes.example";
+        let mut settings = world.settings();
+        settings.without_certificate = vec![(at(9).ip(), name(peer))];
+        assert_eq!(Tls::new(&settings, clock()).is_err(), usurps, "{peer}, by its address");
+        let mut settings = world.settings();
+        settings.destinations = vec![to(peer, vec![ours.clone()])];
+        assert_eq!(Tls::new(&settings, clock()).is_err(), usurps, "{peer}, dialled");
+        settings.destinations = vec![to(peer, vec![ours.clone(), theirs.clone()])];
+        assert!(Tls::new(&settings, clock()).is_ok(), "{peer}, one authority for both ways");
+    }
+}
+
+/// One list alone would count of two that cover the same certificates, and one
+/// signed by another key would leave every certificate untold.
+#[test]
+fn a_revocation_list_that_would_not_count_is_refused() {
+    let authority = TestAuthority::new("customers");
+    let list = |point| authority.revoked_at(&[], NOW + DAY, point);
+    let with = |lists| trusted("customers", &authority).with_revocation_lists(lists);
+    assert!(with(vec![list(None), list(None)]).is_err());
+    let (one, other) = (Some("http://crl.example/1"), Some("http://crl.example/2"));
+    assert!(with(vec![list(one), list(one)]).is_err());
+    assert!(with(vec![list(one), list(other), list(None)]).is_ok());
+    assert!(with(vec![TestAuthority::new("customers").revoked(&[], NOW + DAY)]).is_err());
+    let under = authority.subordinate("region").revoked(&[], NOW + DAY);
+    assert!(with(vec![list(None), under]).is_ok());
+}
+
+/// Refusing it would hold back all else the settings change.
+#[test]
+fn a_revocation_list_out_of_date_is_loaded() {
+    let world = World::new();
+    let late = world.customers.revoked(&[], NOW - 60);
+    let authority = trusted("customers", &world.customers);
+    let mut settings = world.settings();
+    settings.authorities = vec![authority.with_revocation_lists(vec![late]).expect("reads")];
+    assert!(Tls::new(&settings, clock()).is_ok());
 }
 
 fn pem(label: &str, der: &[u8]) -> String {

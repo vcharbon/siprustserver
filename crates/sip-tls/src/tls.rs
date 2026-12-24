@@ -19,8 +19,10 @@ use tokio::sync::watch;
 use tokio_rustls::{LazyConfigAcceptor, TlsConnector};
 
 use crate::crypto::CertificateTime;
+use crate::judging::Untold;
 use crate::reason;
 use crate::settings::{Serving, SettingsRefused, TlsSettings};
+use crate::stream::Telling;
 
 /// Between two connections judged again as the settings change, so that many of
 /// them leave the calls their time.
@@ -52,12 +54,13 @@ impl Serving {
         chain: &[CertificateDer<'_>],
         peer: SocketAddr,
         now: UnixTime,
+        untold: Untold,
     ) -> Result<(PeerName, Option<PeerCertificate>), Insecure> {
         match opened_by {
-            OpenedBy::Peer => self.client(chain, peer, now),
+            OpenedBy::Peer => self.client(chain, peer, now, untold),
             OpenedBy::Us => {
                 let ready = self.destinations.get(&canonical(peer));
-                ready.ok_or(Insecure::Unnamed)?.server(chain, now)
+                ready.ok_or(Insecure::Unnamed)?.server(chain, now, untold)
             }
         }
     }
@@ -89,13 +92,11 @@ struct Watched {
 
 impl Watched {
     /// Whether the peer is still who it was. A revocation that cannot be told
-    /// ends no connection: a list nobody renewed would end them all.
+    /// ends no connection; one that can does, and so does all else.
     fn holds(&self, serving: &Serving) -> bool {
         let Some(now) = self.clock.now() else { return false };
-        match serving.judge(self.opened_by, &self.chain, self.peer, now) {
-            Ok((name, _)) => name == self.name,
-            Err(why) => why == Insecure::RevocationUnknown,
-        }
+        let judged = serving.judge(self.opened_by, &self.chain, self.peer, now, Untold::Passed);
+        judged.is_ok_and(|(name, _)| name == self.name)
     }
 
     /// Resolves once the peer is accepted no more.
@@ -153,7 +154,8 @@ impl Tls {
         let shown = session.peer_certificates().unwrap_or_default();
         let chain: Vec<_> = shown.iter().map(|der| der.clone().into_owned()).collect();
         let now = self.clock.now().ok_or(Insecure::Fault)?;
-        let (name, certificate) = serving.judge(opened_by, &chain, ends.peer, now)?;
+        let (name, certificate) =
+            serving.judge(opened_by, &chain, ends.peer, now, Untold::Refused)?;
         let nth = self.nth.fetch_add(1, Ordering::Relaxed) % JUDGED_IN_TURN;
         let watched = Watched {
             serving: self.serving.subscribe(),
@@ -166,7 +168,7 @@ impl Tls {
         };
         let unfit: Unfit = Box::pin(watched.until_unfit());
         let peer = PeerIdentity { name, certificate, ends, version };
-        Ok(Secured { stream: Box::new(stream), peer, unfit })
+        Ok(Secured { stream: Box::new(Telling(stream)), peer, unfit })
     }
 
     async fn accepted(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
@@ -191,20 +193,14 @@ impl Tls {
     }
 }
 
-/// Tells why `peer` was refused, for who sets a peer up: nothing it sent is told.
-fn told(refused: Insecure, peer: SocketAddr) -> Insecure {
-    tracing::debug!(%peer, reason = refused.label(), "TLS connection refused");
-    refused
-}
-
 #[async_trait]
 impl Securing for Tls {
     async fn accept(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
-        self.accepted(stream, ends).await.map_err(|why| told(why, ends.peer))
+        self.accepted(stream, ends).await
     }
 
     async fn connect(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
-        self.dialled(stream, ends).await.map_err(|why| told(why, ends.peer))
+        self.dialled(stream, ends).await
     }
 
     fn expected(&self, address: SocketAddr) -> Option<PeerName> {
