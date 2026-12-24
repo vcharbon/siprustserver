@@ -129,8 +129,7 @@ fn assert_ended_by_its_parties(s: &B2buaScene) {
     assert_eq!(s.b2bua.cdr_records().len(), 1, "one CDR");
 }
 
-/// alice's INVITE is answered the bare 503 at once, no call is born, and the
-/// admission and the CPS token are free for the next call.
+/// alice's INVITE is answered the bare 503 at once, and no call is born.
 #[tokio::test(start_paused = true)]
 async fn a_new_invite_is_refused_at_once() {
     let (s, probe) = panicking_on("ingress-new-invite", a_new_invite).await;

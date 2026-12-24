@@ -87,19 +87,20 @@ async fn a_copy_of_a_waiting_invite_is_not_refused() {
     assert!(own[0].starts_with("SIP/2.0 503"), "a new call's is refused: {own:?}");
 }
 
-/// An INVITE that panics again as its loss is judged may copy a call here: it
-/// is refused nothing, and no transaction is left to absorb its next copy.
+/// An INVITE that panics again as its loss is judged is refused on what it
+/// states alone, so no caller waits for ever; its next copy meets that final.
 #[tokio::test(start_paused = true)]
-async fn an_invite_whose_settling_panics_too_is_left_to_its_next_copy() {
+async fn an_invite_whose_settling_panics_too_is_refused() {
     let net = SimulatedSignalingNetwork::new(1);
     let n = panicking(&net, true).await;
     let finals = finals_to(&net, &invite("w1", "w2", "twice")).await;
-    assert!(finals.is_empty(), "nothing is sent: {finals:?}");
+    assert!(!finals.is_empty(), "the caller is answered");
+    assert!(finals.iter().all(|f| f.starts_with("SIP/2.0 503")), "refused: {finals:?}");
     let panics = n.metrics.handler_panics_total();
-    assert_eq!(panics, 4, "both copies are taken in, each panicking twice");
+    assert_eq!(panics, 2, "the first copy alone is taken in, panicking twice");
 }
 
-fn cancelled(cid: &str) -> CallEvent {
+pub(super) fn cancelled(cid: &str) -> CallEvent {
     CallEvent::Cancelled {
         call_id: format!("{cid}@10.0.0.9"),
         from_tag: "alicetag".into(),

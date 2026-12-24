@@ -167,6 +167,10 @@ pub enum SharedStep<'a> {
     Judge(&'a str),
     /// The expired body of the call is about to be paid what it is owed.
     Reap(&'a str),
+    /// The new INVITE of the call was admitted; its turn is not queued yet.
+    Admitted(&'a str),
+    /// This expired body, as it was stored, is decoded next.
+    Decode(&'a [u8]),
 }
 
 /// What a probe hands back to hold a turn: the turn goes on once it resolves.

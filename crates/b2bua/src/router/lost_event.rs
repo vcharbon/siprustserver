@@ -184,4 +184,10 @@ fn end_its_call(ctx: &Arc<RouterCtx>, event: CallEvent, call_ref: String) {
 }
 
 #[cfg(test)]
+mod admitted_tests;
+#[cfg(test)]
+mod notices_tests;
+#[cfg(test)]
+mod stale_tests;
+#[cfg(test)]
 mod tests;

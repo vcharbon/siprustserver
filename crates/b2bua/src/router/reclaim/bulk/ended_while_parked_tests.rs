@@ -97,3 +97,55 @@ async fn a_copy_waiting_as_the_parked_call_ends_is_answered_with_the_recorded_fi
     assert_eq!(s.asked.load(Ordering::SeqCst), 0, "no decision is asked");
     s.no_new_call(1).await;
 }
+
+/// Another bulk reclaim runs while the call waits behind the closed gate, its
+/// backup's ending stored and the reconcile of that ending held.
+async fn a_second_bulk_reclaim_over_the_ending() -> Scene {
+    let s = Scene::parked().await;
+    ended_by_the_backup(&s).await;
+    let sender = s.n.core.fail_back_sender().expect("a wired node");
+    let straggler = crate::router::ReplCommand::ReclaimCall(s.call.call_ref.clone());
+    sender.send(straggler).unwrap();
+    sip_clock::testkit::settle().await;
+    s.reclaim().await;
+    s
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_stored_ending_outlives_a_second_bulk_reclaim() {
+    let s = a_second_bulk_reclaim_over_the_ending().await;
+    let ctx = s.n.core.router_ctx();
+    let (stored, _) = ctx.state.peek_reclaimable_raw(&s.call.call_ref).await.expect("stored");
+    assert_eq!(stored.call.state, CallModelState::Terminated, "the backup's ending stands");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_ended_under_a_second_bulk_reclaim_asks_nothing() {
+    let s = a_second_bulk_reclaim_over_the_ending().await;
+    s.open();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(s.asked.load(Ordering::SeqCst), 0, "no decision for a call that ended");
+    let cdrs = s.n.cdr.snapshot();
+    let causes: Vec<_> = cdrs.iter().map(|c| c.termination.as_ref().map(|t| t.cause)).collect();
+    assert_eq!(causes, [Some(TerminationCause::RemoteFinal)], "the CDR of the backup's ending");
+}
+
+/// A second bulk reclaim whose park of the call waits for the turn holding its
+/// lock finds it parked: the backup heard of it already.
+#[tokio::test(start_paused = true)]
+async fn a_second_bulk_reclaim_writes_a_parked_call_no_more() {
+    let s = Scene::parked().await;
+    let ctx = s.n.core.router_ctx();
+    let written = || {
+        let held = ctx.state.peek_enveloped(&s.call.call_ref).expect("resident");
+        held.topology.expect("a replicated call").gen
+    };
+    let once = written();
+    let held = ctx.state.lock(&s.call.call_ref).await;
+    s.reclaim().await;
+    drop(held);
+    sip_clock::testkit::settle().await;
+    assert!(ctx.state.is_parked(&s.call.call_ref), "parked behind the gate");
+    assert_eq!(written(), once, "no second write");
+    s.answered_by_the_armed_call().await;
+}

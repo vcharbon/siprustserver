@@ -251,6 +251,9 @@ pub(super) async fn judge(
         }
     }
     let admitted = unborn.is_some();
+    if admitted {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Admitted(&call_ref));
+    }
     let length = ctx.config.call_control_timeout();
     let budget = if class.is_new_call() {
         SetupBudget::from_receipt(opened_at.unwrap_or_else(Instant::now), length)

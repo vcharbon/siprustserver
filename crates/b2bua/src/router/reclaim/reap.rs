@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use call::CallModelState;
+
 use super::super::ended_body::{self, Cause};
 use super::super::{dead_verdict, departure, RouterCtx};
 use crate::metrics::ReapedReplica;
@@ -13,7 +15,7 @@ use crate::store::Enveloped;
 use crate::turn_probe::SharedStep;
 
 /// Periodic replica-store maintenance: `reap_replica` evicts every expired
-/// body and hands back the **ghosts** (calls no node ended) and the
+/// body, and this pass settles each: the **ghosts** (calls no node ended) and the
 /// **deferred terminals** (calls a node ended and deferred to a primary that
 /// never reconciled them inside the TTL = `reboot_budget`), whichever
 /// partition holds the body (a replica its primary flushed, or a takeover
@@ -41,24 +43,41 @@ use crate::turn_probe::SharedStep;
 /// of its own ([`panicked`]), so one that panics costs no other its end.
 pub(crate) async fn reap_expired_replicas(ctx: &Arc<RouterCtx>, now_ms: i64) {
     let reaped = ctx.state.reap_replica(now_ms).await;
-    for ghost in reaped.ghosts {
-        if let Some(gone) = judged_gone(ctx, &ghost).await {
-            let kind = ReapedReplica::Ghost;
-            Box::pin(end(ctx, Reaped { body: ghost, kind, gone }, now_ms)).await;
+    for stored in &reaped.expired {
+        if let Some(body) = decoded(ctx, stored).await {
+            Box::pin(settle_expired(ctx, body, now_ms)).await;
         }
     }
-    for terminal in reaped.deferred_terminals {
-        match judged_gone(ctx, &terminal).await {
-            Some(gone) => {
-                let kind = ReapedReplica::DeferredTerminal;
-                Box::pin(end(ctx, Reaped { body: terminal, kind, gone }, now_ms)).await;
-            }
-            None => Box::pin(evict(ctx, terminal, now_ms)).await,
+    for stored in &reaped.displaced {
+        if let Some(terminal) = decoded(ctx, stored).await.filter(ended_or_ending) {
+            Box::pin(evict(ctx, terminal, now_ms)).await;
         }
     }
-    for terminal in reaped.displaced {
-        Box::pin(evict(ctx, terminal, now_ms)).await;
+}
+
+/// The call the evicted body `stored` holds.
+async fn decoded(ctx: &RouterCtx, stored: &[u8]) -> Option<Enveloped> {
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Decode(stored));
+    ctx.state.decode_body(stored)
+}
+
+/// Settle the expired `body`, a ghost or a deferred terminal, as its primary
+/// is gone or may still serve the call ([`reap_expired_replicas`]).
+async fn settle_expired(ctx: &Arc<RouterCtx>, body: Enveloped, now_ms: i64) {
+    let kind = match ended_or_ending(&body) {
+        true => ReapedReplica::DeferredTerminal,
+        false => ReapedReplica::Ghost,
+    };
+    match (judged_gone(ctx, &body).await, kind) {
+        (Some(gone), _) => Box::pin(end(ctx, Reaped { body, kind, gone }, now_ms)).await,
+        (None, ReapedReplica::DeferredTerminal) => Box::pin(evict(ctx, body, now_ms)).await,
+        (None, ReapedReplica::Ghost) => {}
     }
+}
+
+/// Whether `body` is of a call that ended or is ending.
+fn ended_or_ending(body: &Enveloped) -> bool {
+    matches!(body.call.state, CallModelState::Terminating | CallModelState::Terminated)
 }
 
 /// How the primary of `body`'s call is gone ([`primary_gone`]). A judgement

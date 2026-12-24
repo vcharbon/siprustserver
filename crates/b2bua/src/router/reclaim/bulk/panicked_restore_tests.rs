@@ -2,13 +2,13 @@
 //! parked or as it is armed (ADR-0051 §5): the pass goes on, the node reads
 //! its partition parked and serves the other calls, and the call's own queue
 //! takes the step again. One panic costs the call nothing. A restore that
-//! panics there too is left: a call not made resident stays in the store, for
-//! a later pass; a resident one is ended by the reaper, its CDR written and
-//! what it holds released.
+//! panics there too ends its call, its CDR written and what it holds released:
+//! off the wire when it was not made resident, by the reaper when it was.
 
+use std::iter::Peekable;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use call::Call;
@@ -21,7 +21,7 @@ use crate::router::test_support::{
     answered, caller_bye, heard, node_probed, put_body, src, Node, NODE_SIP_ADDR,
 };
 use crate::router::ReplCommand;
-use crate::store::PartitionRole;
+use crate::store::{CallStore, CallTopology, Enveloped, PartitionRole, PutOpts};
 use crate::turn_probe::{Hold, SharedStep, TurnMark, TurnProbe, TurnProbes};
 
 const PRI: PartitionRole = PartitionRole::Primary;
@@ -35,17 +35,24 @@ enum Step {
     Settle,
 }
 
-/// Panics at `step` of the restore of the call whose `callRef` holds `cid`,
-/// the first `left` times.
+/// Panics at each step of `next` in turn, of the restore of the call whose
+/// `callRef` holds `cid`.
 struct PanicsAt {
-    step: Step,
+    next: Mutex<Peekable<Box<dyn Iterator<Item = Step> + Send>>>,
     cid: &'static str,
-    left: AtomicUsize,
 }
 
 impl PanicsAt {
     fn times(step: Step, cid: &'static str, times: usize) -> TurnProbes {
-        TurnProbes::new(Arc::new(Self { step, cid, left: AtomicUsize::new(times) }))
+        Self::each(std::iter::repeat_n(step, times), cid)
+    }
+
+    fn each(
+        steps: impl IntoIterator<Item = Step, IntoIter: Send + 'static>,
+        cid: &'static str,
+    ) -> TurnProbes {
+        let steps: Box<dyn Iterator<Item = Step> + Send> = Box::new(steps.into_iter());
+        TurnProbes::new(Arc::new(Self { next: Mutex::new(steps.peekable()), cid }))
     }
 }
 
@@ -62,10 +69,8 @@ impl TurnProbe for PanicsAt {
             SharedStep::Settle(r) => (Step::Settle, r),
             _ => return,
         };
-        let one_less = |left: usize| left.checked_sub(1);
-        let picked = step == self.step
-            && call_ref.contains(self.cid)
-            && self.left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, one_less).is_ok();
+        let picked =
+            call_ref.contains(self.cid) && self.next.lock().unwrap().next_if_eq(&step).is_some();
         assert!(!picked, "probe: panic at {step:?}");
     }
 }
@@ -173,22 +178,99 @@ async fn an_undecided_call_whose_restore_panics_once_answers_its_caller() {
 }
 
 /// A call whose every park panics is tried once by the pass and once on its
-/// queue, then left where it was, its record undeleted, until a later
-/// reclaim, which tries it the same.
+/// queue, then ended with nothing sent: its record deleted, its CDR written
+/// and its limiter key released. A later reclaim finds nothing of it.
 #[tokio::test(start_paused = true)]
-async fn a_park_that_always_panics_leaves_its_call_in_the_store() {
+async fn a_park_that_always_panics_ends_its_call_off_the_wire() {
     let r = Restart::probed(PanicsAt::times(Step::Park, "poisoned", usize::MAX)).await;
+    let ctx = r.n.core.router_ctx();
+    ctx.limiter.hold_releases();
     for pass in 1..=2 {
         r.reclaim().await;
         assert!(r.all_parked(), "pass {pass}: the partition reads parked");
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        assert_eq!(r.n.metrics.handler_panics_total(), 2 * pass, "pass {pass}: two tries");
+        let sent = heard(r.caller.as_ref(), Duration::from_secs(5)).await;
+        assert!(sent.is_empty(), "pass {pass}: nothing is sent: {sent:?}");
+        assert_eq!(r.n.metrics.handler_panics_total(), 2, "pass {pass}: two tries in all");
+        let stored = ctx.state.partition_refs(PRI, "w0").contains(&r.poisoned.call_ref);
+        assert!(!stored, "pass {pass}: its record is deleted");
+        assert_eq!(r.cdrs_of(&r.poisoned), 1, "pass {pass}: its one CDR");
     }
+    assert_eq!(r.n.metrics.reaper_verdicts_total(), 0, "no verdict on the call");
+    let released = ctx.limiter.waiting_keys();
+    assert!(released.contains(&r.poisoned.limiter.key().to_string()), "its key: {released:?}");
+    r.serves_the_others().await;
+}
+
+/// The same for a call the second try had made resident as it panicked.
+#[tokio::test(start_paused = true)]
+async fn a_call_placed_as_its_second_park_panics_is_ended_off_the_wire() {
+    let probes = PanicsAt::each([Step::Park, Step::Placed], "poisoned");
+    let r = Restart::probed(probes).await;
     let ctx = r.n.core.router_ctx();
+    ctx.limiter.hold_releases();
+    r.reclaim().await;
+    let sent = heard(r.caller.as_ref(), Duration::from_secs(5)).await;
+    assert!(sent.is_empty(), "nothing is sent: {sent:?}");
+    assert_eq!(r.n.metrics.handler_panics_total(), 2, "two tries");
     assert!(!ctx.state.contains(&r.poisoned.call_ref), "it is not served here");
-    let stored = ctx.state.partition_refs(PRI, "w0").contains(&r.poisoned.call_ref);
-    assert!(stored, "its record stays");
-    assert_eq!(r.cdrs_of(&r.poisoned), 0, "no node ended it");
+    assert_eq!(r.cdrs_of(&r.poisoned), 1, "its one CDR");
+    let released = ctx.limiter.waiting_keys();
+    assert!(released.contains(&r.poisoned.limiter.key().to_string()), "its key: {released:?}");
+    r.serves_the_others().await;
+}
+
+/// The park a turn's lock deferred to the call's queue has its second try
+/// there too.
+#[tokio::test(start_paused = true)]
+async fn a_deferred_park_that_panics_once_is_taken_again() {
+    for step in [Step::Park, Step::Placed] {
+        let r = Restart::probed(PanicsAt::times(step, "poisoned", 1)).await;
+        let held = r.n.core.router_ctx().state.lock(&r.poisoned.call_ref).await;
+        r.reclaim().await;
+        drop(held);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(r.armed(&r.poisoned), "{step:?}: the call is restored");
+        assert_eq!(r.n.metrics.reaper_verdicts_total(), 0, "{step:?}: no verdict on the call");
+        r.hang_up(&r.poisoned).await;
+        r.serves_the_others().await;
+    }
+}
+
+/// `call` in the node's partition as the write (`p`, `b`) left it.
+async fn put_at(n: &Node, call: &Call, (p, b): (i64, i64)) {
+    let copy = Enveloped::new(call.clone(), Some(CallTopology::new("w0", "w1", p, b)));
+    let body = crate::router::reclaim::tests::body(&copy);
+    let (keys, opts) = (call::call_index_keys(call), PutOpts::default());
+    let put = n.store.put_call(PRI, "w0", &call.call_ref, body, &keys, 600_000, p, b, &opts);
+    put.await.expect("the body is stored");
+}
+
+/// An answered call its backup served, then ended while this node waits behind
+/// its closed gate, a second bulk reclaim running meanwhile: the ending is met
+/// as the gate opens, and the call is not served again.
+#[tokio::test(start_paused = true)]
+async fn an_answered_call_ended_by_its_backup_stays_ended() {
+    let r = Restart::probed(TurnProbes::default()).await;
+    let ctx = r.n.core.router_ctx();
+    let call_ref = &r.poisoned.call_ref;
+    r.n.membership.set_conditions("w0", false, false);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    put_at(&r.n, &r.poisoned, (2, 1)).await;
+    r.reclaim().await;
+    assert!(ctx.state.is_parked(call_ref), "parked behind the gate");
+    let live = ctx.state.peek_enveloped(call_ref).expect("resident");
+    let mut ended = live.call.clone();
+    call::testkit::stage_leg(&mut ended.a_leg, call::LegState::Terminated);
+    ended.state = call::CallModelState::Terminated;
+    call::helpers::record_termination(&mut ended, 0, call::TerminationCause::RemoteBye, None);
+    put_at(&r.n, &ended, (live.topology.expect("a replicated call").gen, 2)).await;
+    let sender = r.n.core.fail_back_sender().expect("a wired node");
+    sender.send(ReplCommand::ReclaimCall(call_ref.clone())).unwrap();
+    r.reclaim().await;
+    r.n.membership.set_conditions("w0", true, false);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(r.cdrs_of(&r.poisoned), 1, "the ended call's CDR is written");
+    assert!(!ctx.state.contains(call_ref), "the ended call is not served again");
     r.serves_the_others().await;
 }
 

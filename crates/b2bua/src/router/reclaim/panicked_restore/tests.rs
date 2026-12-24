@@ -4,11 +4,11 @@
 
 use std::time::Duration;
 
-use call::Call;
+use call::{Call, CallModelState};
 
 use super::{arm_again, park_again, Taken};
 use crate::router::test_support::{answered, node, Node};
-use crate::store::CallTopology;
+use crate::store::{CallStore, CallTopology, Enveloped, PartitionRole, PutOpts};
 
 async fn holding(call: &Call) -> Node {
     let n = node("w0").await;
@@ -33,7 +33,7 @@ async fn a_call_the_panicked_arming_ended_is_released_by_the_reaper() {
     let mut call = answered("w0", "w1", "ended");
     call.limiter.owe_release();
     call::testkit::stage_leg(&mut call.a_leg, call::LegState::Terminated);
-    call.state = call::CallModelState::Terminated;
+    call.state = CallModelState::Terminated;
     let n = holding(&call).await;
     let ctx = n.core.router_ctx();
     assert!(!arm_again(ctx, &call.call_ref, 0), "no arming is queued");
@@ -49,4 +49,27 @@ async fn a_call_the_panicked_arming_released_draws_nothing() {
     assert!(!arm_again(ctx, "gone", 0));
     assert_eq!(n.metrics.reaper_verdicts_total(), 0);
     assert_eq!(n.metrics.handler_panics_total(), 1, "the panic is counted");
+}
+
+/// The backup's ending of a call the panicked park placed, stored before its
+/// queue takes the park again, is not written over.
+#[tokio::test(start_paused = true)]
+async fn an_ending_stored_before_the_second_park_stands() {
+    let mut call = answered("w0", "w1", "placed");
+    let n = node("w0").await;
+    let ctx = n.core.router_ctx();
+    ctx.state.create(call.clone(), Some(CallTopology::new("w0", "w1", 1, 1)));
+    let taken = Taken { _guard: ctx.state.lock(&call.call_ref).await, absent: true };
+    call::testkit::stage_leg(&mut call.a_leg, call::LegState::Terminated);
+    call.state = CallModelState::Terminated;
+    let ended = Enveloped::new(call.clone(), Some(CallTopology::new("w0", "w1", 1, 2)));
+    let (pri, opts) = (PartitionRole::Primary, PutOpts::default());
+    let (r, body) = (&call.call_ref, crate::router::reclaim::tests::body(&ended));
+    let keys = call::call_index_keys(&call);
+    n.store.put_call(pri, "w0", r, body, &keys, 60_000, 1, 2, &opts).await.unwrap();
+    assert!(park_again(ctx, r, Some(taken)), "its queue takes the park");
+    sip_clock::testkit::settle().await;
+    assert!(ctx.state.is_parked(r), "parked");
+    let (stored, _) = ctx.state.peek_reclaimable_raw(r).await.expect("stored");
+    assert_eq!(stored.call.state, CallModelState::Terminated, "the backup's ending stands");
 }
