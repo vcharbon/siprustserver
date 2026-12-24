@@ -5,7 +5,7 @@
 
 use call::CdrEventType;
 
-use b2bua_sdk::model::{Match, RuleAction, RuleDefinition};
+use b2bua_sdk::model::{Match, RuleAction, RuleContext, RuleDefinition};
 
 use super::core_rules::{ok, rule};
 
@@ -24,9 +24,8 @@ pub(super) fn handle_reinvite_cancel() -> RuleDefinition {
         &["handle-cancel"],
         Match::cancelled().filter(|ctx| ctx.cancelled_in_dialog()),
         |ctx| {
-            let legs = std::iter::once(ctx.call.a_leg()).chain(ctx.call.b_legs());
-            let pending = |cseq| call::helpers::relayed_invite_to_cancel(legs, cseq);
-            let Some((leg_id, outbound_cseq)) = ctx.cancelled_invite_cseq().and_then(pending)
+            let Some((leg_id, outbound_cseq)) =
+                ctx.cancelled_invite_cseq().and_then(|c| find_pending_relayed_invite(ctx, c))
             else {
                 return ok(vec![]);
             };
@@ -78,4 +77,21 @@ pub(super) fn resolve_cancelled_reinvite_response() -> RuleDefinition {
             ok(vec![RuleAction::ResolveCancelledReinvite { leg_id, outbound_cseq }])
         },
     )
+}
+
+/// The leg carrying the still-pending relayed re-INVITE a CANCEL targets: the
+/// pending-relay snapshot whose `inbound_cseq` equals the CANCELled INVITE's
+/// CSeq (the canceller's own CSeq space), with the snapshot's `outbound_cseq`
+/// (the relayed transaction's CSeq on that leg's dialog). At most one relayed
+/// INVITE is in flight per call (`reinvite-glare` 491s a second), so the first
+/// match is the match; a snapshot already `cancelled`, or whose CANCEL was
+/// already relayed, is skipped (a retransmitted CANCEL must not re-CANCEL).
+fn find_pending_relayed_invite(ctx: &RuleContext, inbound_cseq: i64) -> Option<(String, i64)> {
+    std::iter::once(ctx.call.a_leg()).chain(ctx.call.b_legs().iter()).find_map(|leg| {
+        leg.dialogs.iter().find_map(|d| {
+            call::helpers::invite_relay(d)
+                .filter(|p| p.inbound_cseq == inbound_cseq && !p.cancelled && !p.cancel_relayed)
+                .map(|p| (leg.leg_id.clone(), p.outbound_cseq))
+        })
+    })
 }

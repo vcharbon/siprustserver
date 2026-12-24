@@ -91,8 +91,8 @@ pub use invite_records::{
     confirm_refused_invite, end_invite_at_timer_b, expire_refused_invites, hold_answered_2xx,
     invite_awaits_final, invite_image, invite_relay, invite_round_ended, invite_taken,
     invite_untaken, leave_invite_relay, note_refused_invite, offer_owed_in_ack, open_sent_invite,
-    relayed_ack_owed, relayed_invite_pending, relayed_invite_to_cancel, retain_ack_branch,
-    retain_emitted_ack, sent_exchange, sent_exchange_mut, sent_invite_image, set_awaited_ack_cseq,
+    relayed_ack_owed, relayed_invite_pending, retain_ack_branch, retain_emitted_ack, sent_exchange,
+    sent_exchange_mut, sent_invite_image, set_awaited_ack_cseq,
 };
 pub use leg::{
     add_b_leg, callee_dialog, callee_dialog_mut, caller_answered, caller_dialog, caller_dialog_mut,

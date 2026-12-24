@@ -41,15 +41,16 @@ use crate::setup_budget::SetupBudget;
 use crate::turn_probe::SharedStep;
 use b2bua_sdk::event::CallEvent;
 
-/// Queue `event`, a notice the router raises itself for the call it names,
-/// on that call's queue, never awaiting; whether it was queued. A queue is
+/// Queue `event`, a notice the router raises itself for the call it names or
+/// one it raised already, on that call's queue, never awaiting; whether it was
+/// queued. A queue is
 /// released under its call's lock only by the turn that ended the call or
 /// let a copy of it go, so a notice discarded behind that release owes
 /// nothing.
 pub(super) fn queue_notice(ctx: &Arc<RouterCtx>, event: CallEvent) -> bool {
     let res = resolve(ctx, &event);
     let Some(call_ref) = res.call_ref.clone() else { return false };
-    let class = DispatchClass::Internal;
+    let class = DispatchClass::of(&event, false).unwrap_or(DispatchClass::Internal);
     let (matched_client_txn, unborn, budget) = (false, None, SetupBudget::NONE);
     let turn = Turn { ctx: ctx.clone(), event, matched_client_txn, res, class, unborn, budget };
     matches!(ctx.dispatcher.offer(&call_ref, turn, class).outcome, Outcome::Queued)

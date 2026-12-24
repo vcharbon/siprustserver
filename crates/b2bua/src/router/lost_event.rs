@@ -1,5 +1,4 @@
-//! What an event whose intake panicked is owed (ADR-0051 §5). What the
-//! transaction layer holds for its turn is released. Then:
+//! What an event whose intake panicked is owed (ADR-0051 §5):
 //!
 //! - a new initial INVITE is answered the bare 503 (ADR-0022): no call is born
 //!   of it, and no other node answers it. So is one the judging of which
@@ -9,39 +8,44 @@
 //!   a provisional, and the 2xx of an INVITE, which its UAS repeats until its
 //!   ACK (RFC 3261 §13.3.1.4);
 //! - a notice of the router's own for the turn that sheds, drops or meets a
-//!   copy ([`is_own_notice`]) goes to that turn all the same;
+//!   copy, and the report of a CANCEL ([`goes_to_its_turn`]), go to that turn
+//!   all the same: a CANCEL's is judged behind the turn of the INVITE it names;
 //! - an event nobody sends again (a final its client transaction took, a
-//!   timeout, a CANCEL's report, a timer, an answer to a request the node
-//!   sent) ends the call whose turn would have taken it ([`taken_by`]), as a
-//!   panicked turn does (ADR-0020 X6): the call would wait for ever for what
-//!   it states. Two end nothing: a reaper's verdict, since another would
-//!   panic as it did and the sweep condemns a call left stale, and the answer
-//!   to a limiter refresh, which the call's timer asks again.
+//!   timeout, a timer, an answer to a request the node sent) ends the call
+//!   whose turn would have taken it ([`taken_by`]), as a panicked turn does
+//!   (ADR-0020 X6): the call would wait for ever for what it states. Two end
+//!   nothing: a reaper's verdict, since another would panic as it did and the
+//!   sweep condemns a call left stale, and the answer to a limiter refresh,
+//!   which the call's timer asks again.
+//!
+//! What the transaction layer holds for the event's turn is released when no
+//! turn has it.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use b2bua_core::rule_chain::timer_screen;
 use b2bua_sdk::event::CallEvent;
-use call::CallModelState;
 use futures_util::FutureExt;
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
 use sip_txn::ServerTxnKey;
 
-use super::commit::{commit_safepoint, release_untaken};
+use super::commit::{release_untaken, Steps};
 use super::deferred_parks::DeferredParks;
 use super::incarnation_gate::of_another_incarnation;
-use super::panicked::{refuse_the_unwritten, Failed};
+use super::panicked::{refuse_the_unwritten, settle_held, Failed};
 use super::resolve::{resolve, Resolution};
 use super::responses::build_unborn_503;
 use super::topology_cookie::foreign_primary;
 use super::txn_event::Arrival;
 use super::{admit, dropped_on_delete, flush_turn, ingress, quiesced, stand_down, RouterCtx};
 use crate::dispatch::HandlerFailure;
-use crate::effects::HandlerResult;
 use crate::limiter::refresh_batch::RefreshAnswered;
 use crate::reaper::REAPER_TOPIC;
 use crate::turn_probe::SharedStep;
+
+/// The write an event's loss makes on the record of the call it ends.
+const LOST: &&str = &"the safepoint of a call whose event was lost";
 
 /// What a lost event is owed ([module doc](self)).
 enum Debt {
@@ -60,40 +64,41 @@ enum Debt {
 }
 
 /// Settle `event`, which came with `arrival` amid the deferred `parks` and
-/// whose intake panicked before a turn had it. A panic of the settling itself
-/// is counted, and what it was paying is paid no further.
+/// whose intake panicked before a turn had it: what it is owed is judged, then
+/// paid, a panic of either counted and paid no further.
 pub(super) async fn settle(
     ctx: &Arc<RouterCtx>,
     event: CallEvent,
     arrival: Arrival,
     parks: Option<&DeferredParks>,
 ) {
-    let judging = async {
-        release_untaken(ctx, &event).await;
-        debt(ctx, &event, arrival, parks)
-    };
-    let owed = match AssertUnwindSafe(judging).catch_unwind().await {
-        Ok(owed) => owed,
-        Err(_) => {
-            panicked_too(ctx);
-            Debt::Unjudged
-        }
-    };
-    let paying = async {
-        match owed {
-            Debt::Refusal(call_ref) => {
-                let failed = Failed { call_ref: Some(&call_ref), event: &event, new_call: true };
-                refuse_the_unwritten(ctx, failed).await;
-            }
-            Debt::Unjudged if opens_a_dialog(&event) => refuse_unjudged(ctx, &event).await,
-            Debt::Unjudged | Debt::Forget => forget_its_transaction(ctx, &event).await,
-            Debt::Turn => _ = ingress::queue_notice(ctx, event),
-            Debt::End(call_ref, res) => end_its_call(ctx, event, call_ref, res),
-            Debt::Nothing => {}
-        }
-    };
-    if AssertUnwindSafe(paying).catch_unwind().await.is_err() {
+    let mut steps = Steps::default();
+    let mut owed = Debt::Unjudged;
+    steps.run(async { owed = debt(ctx, &event, arrival, parks) }).await;
+    if !matches!(owed, Debt::Turn) {
+        steps.run(release_untaken(ctx, &event)).await;
+    }
+    steps.run(pay(ctx, event, owed)).await;
+    if steps.panicked() {
         panicked_too(ctx);
+    }
+}
+
+async fn pay(ctx: &Arc<RouterCtx>, event: CallEvent, owed: Debt) {
+    match owed {
+        Debt::Refusal(call_ref) => {
+            let failed = Failed { call_ref: Some(&call_ref), event: &event, new_call: true };
+            refuse_the_unwritten(ctx, failed).await;
+        }
+        Debt::Unjudged if opens_a_dialog(&event) => refuse_unjudged(ctx, &event).await,
+        Debt::Unjudged | Debt::Forget => forget_its_transaction(ctx, &event).await,
+        Debt::Turn => {
+            if !ingress::queue_notice(ctx, event.clone()) {
+                release_untaken(ctx, &event).await;
+            }
+        }
+        Debt::End(call_ref, res) => end_its_call(ctx, event, call_ref, res),
+        Debt::Nothing => {}
     }
 }
 
@@ -126,7 +131,7 @@ fn debt(
             SipMessage::Response(_) => {}
         }
     }
-    if is_own_notice(event) {
+    if goes_to_its_turn(event) {
         return Debt::Turn;
     }
     match call_ref {
@@ -137,13 +142,19 @@ fn debt(
     }
 }
 
-/// Whether `event` is a notice the router raises itself for the turn that
-/// sheds, drops or meets a copy of the call: its loss ends no call, which
-/// another node may serve, and nothing raises it again.
-fn is_own_notice(event: &CallEvent) -> bool {
+/// Whether `event` is judged by its own turn alone: a notice the router raises
+/// itself for the turn that sheds, drops or meets a copy of the call, whose
+/// loss ends no call, which another node may serve, or the report of a CANCEL,
+/// whose INVITE a queued turn may still relay. Nothing raises either again.
+fn goes_to_its_turn(event: &CallEvent) -> bool {
     const TOPICS: [&str; 3] = [quiesced::TOPIC, stand_down::TOPIC, dropped_on_delete::TOPIC];
-    flush_turn::is_notice(event)
-        || matches!(event, CallEvent::InternalEvent { topic, .. } if TOPICS.contains(&topic.as_str()))
+    match event {
+        CallEvent::Cancelled { .. } => true,
+        CallEvent::InternalEvent { topic, .. } => {
+            flush_turn::is_notice(event) || TOPICS.contains(&topic.as_str())
+        }
+        _ => false,
+    }
 }
 
 /// Whether `event` is raised again, or its call does without it: a reaper's
@@ -205,37 +216,24 @@ fn is_repeated(resp: &SipResponse, arrival: Arrival) -> bool {
 
 /// Whether the turn of the call here on `call_ref` would take `event`,
 /// resolved as `res`, as [`process`](super::process) judges it: the event is
-/// not of another incarnation, the timer it fires is armed under that
-/// generation, and the INVITE a CANCEL's report names is the call's, waiting
-/// for its turn or relayed and pending.
+/// not of another incarnation, and the timer it fires is armed under that
+/// generation.
 fn taken_by(ctx: &RouterCtx, event: &CallEvent, call_ref: &str, res: &Resolution) -> bool {
     let differs = |stamp: &str| ctx.state.is_incarnation(call_ref, stamp) == Some(false);
     if of_another_incarnation(ctx, event, res, differs) {
         return false;
     }
-    if let CallEvent::Cancelled { in_dialog: false, invite_cseq: Some(cseq), .. } = event {
-        return admit::invite_here(ctx, call_ref, *cseq);
-    }
     let Some(call) = ctx.state.resident(call_ref) else { return false };
-    match event {
-        CallEvent::Cancelled { invite_cseq: Some(cseq), .. } => {
-            let legs = std::iter::once(&call.a_leg).chain(&call.b_legs);
-            call::helpers::relayed_invite_to_cancel(legs, i64::from(*cseq)).is_some()
-        }
-        CallEvent::Timer { .. } => {
-            let (mut call, now_ms) = (call.as_ref().clone(), ctx.clock.now_ms());
-            timer_screen::screen(&mut call, event, now_ms, &mut Default::default()).is_ok()
-        }
-        _ => true,
-    }
+    let CallEvent::Timer { .. } = event else { return true };
+    let (mut call, now_ms) = (call.as_ref().clone(), ctx.clock.now_ms());
+    timer_screen::screen(&mut call, event, now_ms, &mut Default::default()).is_ok()
 }
 
 /// End `call_ref` as a turn that panicked on `event`, resolved as `res`, does,
 /// if its turn would still take the event once the lock is held: the record
-/// takes what the transaction layer made true of the event, then the reaper
-/// hears, behind the turn of an INVITE still waiting. On a task of its own,
-/// which shutdown aborts: a turn may hold the call's lock, and the router loop
-/// waits on none.
+/// takes what the transaction layer made true of the event ([`settle_held`]),
+/// then the reaper hears. On a task of its own, which shutdown aborts: a turn
+/// may hold the call's lock, and the router loop waits on none.
 fn end_its_call(ctx: &Arc<RouterCtx>, event: CallEvent, call_ref: String, res: Resolution) {
     let task_ctx = ctx.clone();
     let (tracked, start) = tokio::sync::oneshot::channel::<()>();
@@ -248,7 +246,7 @@ fn end_its_call(ctx: &Arc<RouterCtx>, event: CallEvent, call_ref: String, res: R
         if !taken_by(ctx, &event, &call_ref, &res) {
             return;
         }
-        let writing = AssertUnwindSafe(write_the_loss(ctx, &call_ref, &event));
+        let writing = AssertUnwindSafe(settle_held(ctx, &call_ref, &event, LOST));
         if writing.catch_unwind().await.is_err() {
             panicked_too(ctx);
         }
@@ -256,25 +254,6 @@ fn end_its_call(ctx: &Arc<RouterCtx>, event: CallEvent, call_ref: String, res: R
     });
     ctx.dispatcher.track(task.abort_handle());
     let _ = tracked.send(());
-}
-
-/// Write on the live record of `call_ref`, its lock held, what the transaction
-/// layer made true of `event` ([`tripped_event`](super::tripped_event)), and
-/// that the call owes the release of its limiter key: the event may be the
-/// answer to its admit.
-async fn write_the_loss(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
-    let Some(safepoint) = ctx.state.peek(call_ref) else { return };
-    if safepoint.state == CallModelState::Terminated {
-        return;
-    }
-    let now_ms = ctx.clock.now_ms();
-    let mut settled = HandlerResult::new(safepoint.clone());
-    settled.call.limiter.owe_release();
-    super::tripped_event::settle(&mut settled, event, now_ms);
-    if settled.call != safepoint {
-        let label = &"the safepoint of a call whose event was lost";
-        commit_safepoint(ctx, call_ref, settled, now_ms, label).await;
-    }
 }
 
 #[cfg(test)]

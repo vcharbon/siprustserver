@@ -80,27 +80,6 @@ pub fn invite_relay(d: &Dialog) -> Option<&RequestRecord> {
     d.sent_invite.as_ref().filter(|r| r.is_relay() && !invite_taken(d))
 }
 
-/// The leg among `legs` carrying the still-pending relayed re-INVITE a CANCEL
-/// targets: the pending-relay snapshot whose `inbound_cseq` equals the
-/// CANCELled INVITE's CSeq (the canceller's own CSeq space), with the
-/// snapshot's `outbound_cseq` (the relayed transaction's CSeq on that leg's
-/// dialog). At most one relayed INVITE is in flight per call
-/// (`reinvite-glare` 491s a second), so the first match is the match; a
-/// snapshot already `cancelled`, or whose CANCEL was already relayed, is
-/// skipped (a retransmitted CANCEL must not re-CANCEL).
-pub fn relayed_invite_to_cancel<'a>(
-    legs: impl IntoIterator<Item = &'a Leg>,
-    inbound_cseq: i64,
-) -> Option<(String, i64)> {
-    legs.into_iter().find_map(|leg| {
-        leg.dialogs.iter().find_map(|d| {
-            invite_relay(d)
-                .filter(|p| p.inbound_cseq == inbound_cseq && !p.cancelled && !p.cancel_relayed)
-                .map(|p| (leg.leg_id.clone(), p.outbound_cseq))
-        })
-    })
-}
-
 /// Whether `d`'s last INVITE is a relay still awaiting its final, not
 /// CANCELled toward its target.
 pub fn relayed_invite_pending(d: &Dialog) -> bool {

@@ -31,6 +31,9 @@ const PAST_A_COPY: Duration = Duration::from_secs(1);
 
 /// Past the transit and the turn of a request.
 const TURN: Duration = Duration::from_millis(150);
+/// Past the 100 the layer sends an INVITE whose turn waits (RFC 3261 §17.2.1),
+/// ahead of which nothing is CANCELled (§9.1).
+const PAST_HER_100: Duration = Duration::from_millis(450);
 
 /// Panics as the router takes in each of the next `left` events `picks`
 /// names.
@@ -364,7 +367,7 @@ async fn a_cancel_s_report_waits_for_its_reinvite_s_turn() {
     let mut message = dialog.send_request(InDialogMethod::Message).send().await;
     s.h.advance(TURN).await;
     let mut round = dialog.reinvite(Some(OFFER_SDP)).await;
-    s.h.advance(TURN).await;
+    s.h.advance(PAST_HER_100).await;
     let mut cancel = round.cancel().await;
     s.h.advance(TURN).await;
     assert_eq!(s.b2bua.metrics().handler_panics_total(), 1, "her CANCEL's report");

@@ -75,17 +75,27 @@ pub(super) async fn refuse_the_unwritten(ctx: &RouterCtx, failed: Failed<'_>) {
     admit::send(&ctx.txn, resp, req, (*src, *home)).await;
 }
 
-/// Write on `call_ref`'s resident record, when it changes it, what the
-/// transaction layer made true of `event`, and that the call owes the release
-/// of its limiter key ([`settled`]); the write takes both to the backup.
+/// [`settle_held`] under the call's lock, taken here.
 async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
     let _guard = ctx.state.lock(call_ref).await;
+    settle_held(ctx, call_ref, event, &"the safepoint of a turn that panicked").await;
+}
+
+/// Write on `call_ref`'s resident record, its lock held and when it changes
+/// it, what the transaction layer made true of `event`, and that the call owes
+/// the release of its limiter key ([`settled`]); the write takes both to the
+/// backup. `label` names the write.
+pub(super) async fn settle_held(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    event: &CallEvent,
+    label: &'static &'static str,
+) {
     if fenced(ctx, call_ref) {
         return;
     }
     let now_ms = ctx.clock.now_ms();
     if let Some(settled) = settled(ctx, call_ref, event, now_ms) {
-        let label = &"the safepoint of a turn that panicked";
         commit_safepoint(ctx, call_ref, settled, now_ms, label).await;
     }
 }
