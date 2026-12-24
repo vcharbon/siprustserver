@@ -49,8 +49,8 @@ export const decodeWorkList = Schema.decodeUnknownSync(Schema.Array(CaptureWork)
 export const CaptureCut = Schema.Struct({
   capture: Schema.String,
   cut: Schema.Boolean,
-  /** How many cases it wrote; a generator that states none has its cases taken as found. */
-  cases: Schema.optionalKey(Schema.Number),
+  /** How many cases it wrote. */
+  cases: Schema.Number,
   error: Schema.optionalKey(Schema.String)
 })
 export interface CaptureCut extends Schema.Schema.Type<typeof CaptureCut> {}

@@ -55,7 +55,7 @@ const cutOf = async (capture: string) => {
   const [done] = await ingest(SIPFLOW, artifacts, capture, path.join(VENDORED, capture))
   expect([done?.capture, done?.broke], "ingested as it is").toEqual([capture, undefined])
   const out = path.join(work, capture, "cut")
-  expect(cut(artifacts, capture, out, "none"), "cut, under no Call-ID derivation").toMatchObject([{ capture, cut: true }])
+  expect(cut(artifacts, capture, out, "none"), "cut, under no Call-ID derivation").toEqual([{ capture, cut: true, cases: expect.any(Number) }])
   const excluded = path.join(out, "excluded.json")
   const refusals = fs.existsSync(excluded) ? JSON.parse(fs.readFileSync(excluded, "utf8")) as ReadonlyArray<Refusal> : []
   return {

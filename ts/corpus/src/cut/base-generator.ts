@@ -203,7 +203,7 @@ const command = Command.make("base-generator", flags, (input) =>
         const done = yield* cutCapture(work, stated.success).pipe(Effect.result)
         const line: CaptureCut = done._tag === "Success"
           ? { capture: work.capture, cut: true, cases: done.success.cases.length }
-          : { capture: work.capture, cut: false, error: done.failure.message }
+          : { capture: work.capture, cut: false, cases: 0, error: done.failure.message }
         if (done._tag === "Success") {
           for (const skipped of done.success.skipped) yield* Console.log(`[cut] ${work.capture}: ${skippedLine(skipped)}`)
           for (const record of done.success.refused) yield* Console.log(`[cut] ${record.caseId}: EXCLUDED ${record.reason}`)

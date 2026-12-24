@@ -394,6 +394,7 @@ describe("the base generator", () => {
     expect(lines).toEqual([{
       capture: "absent.pcap",
       cut: false,
+      cases: 0,
       error: "absent.pcap: the SUT statement cuts no call: no dialog-creating INVITE of the capture enters the stated set (198.51.100.7)"
     }])
     expect(stdout).toContain("[cut] absent.pcap: not cut: absent.pcap: the SUT statement cuts no call")

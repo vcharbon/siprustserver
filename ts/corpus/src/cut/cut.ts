@@ -127,19 +127,21 @@ const cutAll = (
 /**
  * The case ids one capture's cut produced, read for the endpoint their egress
  * leaves by. The directories are the scratch's, and live only until the rows
- * are written. Fails where fewer are there than the `written` the generator
- * states: what is left of a cut is never recorded as the whole of it.
+ * are written. Fails where `outDir` is gone or holds fewer than the `written`
+ * the generator states: what is left of a cut is never recorded as the whole
+ * of it.
  */
-export const casesOf = (outDir: string, written: number | undefined) =>
+export const casesOf = (outDir: string, written: number) =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const casesDir = path.join(outDir, "cases")
+    if (!(yield* fs.exists(outDir))) return yield* Effect.fail(new Error(`${outDir} is gone`))
     const entries = yield* fs.readDirectory(casesDir).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
     const ids: Array<string> = []
     for (const entry of entries) {
       if (yield* fs.exists(path.join(casesDir, entry, documentFile(entry)))) ids.push(entry)
     }
-    if (written !== undefined && ids.length < written) {
+    if (ids.length < written) {
       return yield* Effect.fail(new Error(`${ids.length} of the ${written} case(s) written are still in ${casesDir}`))
     }
     ids.sort()
@@ -294,8 +296,9 @@ const cutInto = Effect.fn("Cut.cutInto")(function*(request: CutRequest, scratch:
     // still lands.
     const outDir = work.get(slot.capture)!.outDir
     const read = yield* Effect.gen(function*() {
+      const cases = yield* casesOf(outDir, said.cases)
       yield* keepRefusals(slot, outDir)
-      return yield* casesOf(outDir, said.cases)
+      return cases
     }).pipe(
       Effect.map((cases) => ({ cases })),
       Effect.catchCause((cause) => Effect.succeed({ broke: messageOf(Cause.squash(cause)) }))
