@@ -34,15 +34,16 @@ impl ThawHold {
         &mut self,
         ctx: &RouterCtx,
         event: &mut Option<CallEvent>,
-        arrival: Arrival,
+        arrival: &Arrival,
     ) {
         let Some(fence) = &ctx.thaw else { return };
         if self.held.is_empty() && !fence.catching_up() {
             return;
         }
-        let Some(call_ref) = event.as_ref().and_then(|e| resolve(ctx, e).call_ref) else { return };
+        let resolved = event.as_ref().and_then(|e| resolve(ctx, e, arrival.sent_for()).call_ref);
+        let Some(call_ref) = resolved else { return };
         if let Some(taken) = event.take() {
-            *event = self.take_of(fence, call_ref, taken, arrival).map(|(event, _)| event);
+            *event = self.take_of(fence, call_ref, taken, arrival.clone()).map(|(event, _)| event);
         }
     }
 

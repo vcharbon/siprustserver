@@ -69,14 +69,14 @@ pub(super) async fn take(
             bulk.park_ahead(ctx, event, readmission, parks).await;
         }
         if let Some(thaw) = thaw {
-            thaw.take(ctx, &mut event, arrival);
+            thaw.take(ctx, &mut event, &arrival);
         }
         served &= event.is_some();
-        ingress::judge(ctx, &mut event, arrival, Some(parks)).await;
+        ingress::judge(ctx, &mut event, &arrival, Some(parks)).await;
     })
     .catch_unwind()
     .await;
-    match ended(ctx, taking, event, arrival, Some(parks)).await {
+    match ended(ctx, taking, event, &arrival, Some(parks)).await {
         Some(panic) => Intake::Panicked(panic),
         None if served => Intake::Served,
         None => Intake::Taken,
@@ -89,7 +89,7 @@ pub(super) async fn ended(
     ctx: &Arc<RouterCtx>,
     taking: Result<(), Box<dyn Any + Send>>,
     event: Option<CallEvent>,
-    arrival: Arrival,
+    arrival: &Arrival,
     parks: Option<&DeferredParks>,
 ) -> Option<Box<dyn Any + Send>> {
     let panic = taking.err()?;

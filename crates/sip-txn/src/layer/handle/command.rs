@@ -3,6 +3,7 @@
 //! (`layer::commands` runs them).
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use sip_message::{SipMessage, SipRequest, SipResponse};
@@ -152,13 +153,14 @@ pub(in crate::layer) enum Command {
         reply: oneshot::Sender<usize>,
     },
     /// Send the held answers to a CANCEL of the INVITE named by its Call-ID,
-    /// From-tag and CSeq number, of `home`; replies whether they left.
+    /// From-tag and CSeq number, of the home and the authenticated peer `whence`
+    /// states; replies whether they left.
     ReleaseCancel {
         call_id: String,
         from_tag: String,
         cseq: u32,
         invite: CancelledInvite,
-        home: HomeId,
+        whence: (HomeId, Option<Arc<str>>),
         reply: oneshot::Sender<bool>,
     },
     /// Send the held ACK of the client INVITE transaction at `branch`;

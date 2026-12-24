@@ -39,10 +39,6 @@ pub(crate) struct Judged {
     pub known: Result<Known, Insecure>,
 }
 
-pub(crate) fn canonical(address: SocketAddr) -> SocketAddr {
-    SocketAddr::new(address.ip().to_canonical(), address.port())
-}
-
 /// Resolves as what `changes` watches changes; never once nobody is left to change
 /// it.
 pub(crate) async fn told<T>(changes: Option<&mut watch::Receiver<T>>) {

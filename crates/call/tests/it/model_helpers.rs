@@ -671,11 +671,13 @@ fn the_answerable_shown_provisionals_are_grouped_per_shown_dialog() {
             AnswerableShown {
                 call_id: "call-id-deadbeef@example.com".into(),
                 tag: "a1".into(),
+                peer: None,
                 racks: vec![(a2, CSeq(1))],
             },
             AnswerableShown {
                 call_id: "call-id-deadbeef@example.com".into(),
                 tag: "a2".into(),
+                peer: None,
                 racks: vec![(f2, CSeq(1))],
             },
         ],

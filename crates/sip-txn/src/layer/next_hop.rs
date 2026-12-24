@@ -10,7 +10,7 @@ use sip_net::stream::PeerName;
 use super::home::{Arrival, HomeId, Homes};
 use super::owner::Owner;
 use super::txn::Transaction;
-use crate::event::TransactionEvent;
+use crate::event::{SentFor, TransactionEvent};
 
 /// Where a request goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,14 +70,24 @@ impl Owner {
     }
 
     /// The response `resp`, received where `arrival` says from the sender of this
-    /// turn, as it is handed up.
+    /// turn, as it is handed up; `sent_for` as [`Self::sent_for`] tells.
     pub(super) fn response_event(
         &self,
         resp: SipResponse,
         arrival: Arrival,
-        matched_client_txn: bool,
+        sent_for: Option<SentFor>,
     ) -> TransactionEvent {
-        TransactionEvent::response(resp, (arrival, self.sender.clone()), matched_client_txn)
+        TransactionEvent::response(resp, (arrival, self.sender.clone()), sent_for)
+    }
+
+    /// The call the request of the client transaction at `branch` was sent for;
+    /// `None` with no such transaction.
+    pub(super) fn sent_for(&self, branch: &str) -> Option<SentFor> {
+        self.clients.get(branch).map(|txn| SentFor {
+            call_ref: txn.call_ref.clone(),
+            leg_id: txn.leg_id.clone(),
+            incarnation_mark: txn.incarnation_mark.clone(),
+        })
     }
 
     fn answers_for_another(&self, resp: &SipResponse) -> bool {

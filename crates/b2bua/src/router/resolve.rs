@@ -14,6 +14,7 @@ use super::unrestored::copies_parked;
 use super::RouterCtx;
 use crate::store::StoreError;
 use b2bua_sdk::event::CallEvent;
+use sip_txn::SentFor;
 
 /// How an event resolves to a call + the leg it arrived on.
 pub(super) struct Resolution {
@@ -72,11 +73,52 @@ impl Resolution {
 }
 
 /// Resolve the `callRef`, source leg and incarnation for an event
-/// (synchronous, no blocking).
-pub(super) fn resolve(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
+/// (synchronous, no blocking). A response that answered a client transaction is
+/// of the call and the leg its request was sent for, `sent_for`, whatever its Via
+/// marks: the peer that answers writes that Via, and knows no other call by its
+/// branch.
+pub(super) fn resolve(
+    ctx: &RouterCtx,
+    event: &CallEvent,
+    sent_for: Option<&SentFor>,
+) -> Resolution {
+    if let Some(sent_for) = sent_for {
+        return resolve_answer(sent_for);
+    }
     let mut res = resolve_call(ctx, event);
     res.incarnation = incarnation(event, res.call_ref.as_deref());
     res
+}
+
+/// The call and the leg a request of this node was sent for; of no call where it
+/// marked none.
+fn resolve_answer(sent_for: &SentFor) -> Resolution {
+    let source_leg_id = sent_for.leg_id.clone().unwrap_or_else(|| "a".into());
+    let stated = sent_for.call_ref.as_deref().zip(sent_for.incarnation_mark.as_deref());
+    Resolution {
+        direction: leg_direction(&source_leg_id),
+        call_ref: sent_for.call_ref.clone(),
+        source_leg_id,
+        initial_invite: false,
+        incarnation: stated.map(|(call_ref, mark)| call::derive_incarnation(call_ref, mark)),
+        indexed: None,
+        unrestored_copy: false,
+    }
+}
+
+/// Whether the response `event` carries marks another call or leg on its Via than
+/// the one its request was `sent_for`. One that dropped the marks tells nothing.
+pub(super) fn marks_another_call(event: &CallEvent, sent_for: &SentFor) -> bool {
+    let CallEvent::Sip { message, .. } = event else { return false };
+    let SipMessage::Response(resp) = message.as_ref() else { return false };
+    let read = |name: &str| {
+        let mark = resp.top_via().param(name).and_then(ParamValue::as_str);
+        mark.map(crate::stack_identity::decode_param)
+    };
+    let differs = |marked: Option<String>, own: &Option<String>| {
+        marked.is_some_and(|marked| own.as_ref() != Some(&marked))
+    };
+    differs(read("cr"), &sent_for.call_ref) || differs(read("lg"), &sent_for.leg_id)
 }
 
 /// The incarnation `event` states for the call `call_ref` names
@@ -100,7 +142,7 @@ fn incarnation(event: &CallEvent, call_ref: Option<&str>) -> Option<String> {
 
 fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
     match event {
-        CallEvent::Sip { message, .. } => match message.as_ref() {
+        CallEvent::Sip { message, peer, .. } => match message.as_ref() {
             SipMessage::Request(req) => {
                 if req.method() == Method::Invite && req.to().tag().is_none() {
                     let call_ref = call::derive_call_ref(
@@ -141,7 +183,8 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                 match stated_call_ref(req) {
                     Some(call_ref) => res.call_ref = Some(call_ref),
                     None => {
-                        if let Some(hit) = ctx.state.resolve_from_sip_key_sync(request_lookup(req))
+                        if let Some(hit) =
+                            ctx.state.resolve_from_peer(request_lookup(req), peer.as_deref())
                         {
                             res.found_by_index(hit, event);
                         }
@@ -162,14 +205,16 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                     unrestored_copy: false,
                 };
                 if res.call_ref.is_none() {
-                    if let Some(hit) = ctx.state.resolve_from_sip_key_sync(response_lookup(resp)) {
+                    if let Some(hit) =
+                        ctx.state.resolve_from_peer(response_lookup(resp), peer.as_deref())
+                    {
                         res.found_by_index(hit, event);
                     }
                 }
                 res
             }
         },
-        CallEvent::Cancelled { call_id, from_tag, .. } => {
+        CallEvent::Cancelled { call_id, from_tag, peer, .. } => {
             // The index names the call when it holds the cancelled INVITE's
             // identity (see `IndexLookup::Cancel` for which keys qualify). On a
             // miss the callRef is derived as the INVITE derived it, so a CANCEL
@@ -178,7 +223,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
             // and takes the orphan path in `process`.
             let call_ref = ctx
                 .state
-                .resolve_from_sip_key_sync(IndexLookup::Cancel { call_id, from_tag })
+                .resolve_from_peer(IndexLookup::Cancel { call_id, from_tag }, peer.as_deref())
                 .map(|hit| hit.call_ref)
                 .unwrap_or_else(|| {
                     call::derive_call_ref(&ctx.config.self_ordinal, call_id, from_tag)

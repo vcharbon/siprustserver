@@ -9,14 +9,13 @@ use std::time::Duration;
 use rustls::pki_types::{DnsName, ServerName, UnixTime};
 use rustls::sign::CertifiedKey;
 use rustls::{ClientConfig, ServerConfig};
-use sip_net::stream::PeerName;
+use sip_net::stream::{canonical, PeerName};
 
 use crate::authority::Authority;
 use crate::crypto::{provider, CertificateTime};
 use crate::dialled::{client_config, ServerChain};
 use crate::judging::Judging;
 use crate::key_use::KeyUse;
-use crate::met::canonical;
 use crate::own::OwnCertificate;
 use crate::policy::PeerPolicy;
 use crate::revocation::RevocationCheck;

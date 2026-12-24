@@ -58,13 +58,13 @@ const RELEASED_TXN_REASON: &str = "txn-released-from-call";
 /// whether the lookups that found none all answered.
 pub(super) async fn on_unroutable(ctx: &RouterCtx, event: &CallEvent, lookup: Lookup) {
     match event {
-        CallEvent::Sip { message, src, home, .. } => match message.as_ref() {
+        CallEvent::Sip { message, src, home, peer, .. } => match message.as_ref() {
             SipMessage::Request(req) => {
                 let probe = ctx.store_faults.check(StoreFaultPoint::LiveInDialog);
                 if lookup == Lookup::Failed || probe.is_err() {
                     refuse_on_store_fault(ctx, req, (*src, *home), None).await;
                 } else {
-                    on_request(ctx, req, (*src, *home)).await;
+                    on_request(ctx, req, (*src, *home, peer.as_deref())).await;
                 }
             }
             SipMessage::Response(resp) => {
@@ -143,7 +143,7 @@ pub(super) async fn answer_vanished(ctx: &RouterCtx, event: &CallEvent, ids: &mu
     if let CallEvent::Sip { message, src, home, peer, .. } = event {
         match message.as_ref() {
             SipMessage::Request(req) => {
-                let answer = super::late_prack::answer(ctx, req)
+                let answer = super::late_prack::answer(ctx, req, peer.as_deref())
                     .or_else(|| refusal(ctx, req, || ids.new_tag()));
                 if let Some(answer) = answer {
                     answer_from(ctx, answer, req, (*src, *home)).await;
@@ -168,7 +168,7 @@ pub(super) async fn answer_no_call(ctx: &RouterCtx, event: &CallEvent, ids: &mut
     let CallEvent::Sip { message, src, home, peer, .. } = event else { return };
     match message.as_ref() {
         SipMessage::Request(req) => {
-            if let Some(answer) = super::late_prack::answer(ctx, req) {
+            if let Some(answer) = super::late_prack::answer(ctx, req, peer.as_deref()) {
                 answer_from(ctx, answer, req, (*src, *home)).await;
             } else if let Some(answer) = refusal(ctx, req, || stateless_tag(ctx, req)) {
                 send_no_call_answer(ctx, req, answer, (*src, *home)).await;
@@ -210,10 +210,15 @@ fn stateless_tag(ctx: &RouterCtx, req: &SipRequest) -> String {
     ctx.stateless_tagger.for_request(req)
 }
 
-/// Answer and count `req`, from `src` on the home at place `home`, a request
+/// Answer and count `req`, from `src` on the home at place `home`, sent by the
+/// authenticated `peer`, if any, a request
 /// naming no call here, from that home.
-async fn on_request(ctx: &RouterCtx, req: &SipRequest, (src, home): (SocketAddr, u8)) {
-    if let Some(answer) = super::late_prack::answer(ctx, req) {
+async fn on_request(
+    ctx: &RouterCtx,
+    req: &SipRequest,
+    (src, home, peer): (SocketAddr, u8, Option<&str>),
+) {
+    if let Some(answer) = super::late_prack::answer(ctx, req, peer) {
         answer_from(ctx, answer, req, (src, home)).await;
         return;
     }

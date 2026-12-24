@@ -495,3 +495,23 @@ async fn nothing_goes_to_a_named_peer_where_nobody_is_authenticated() {
     assert!(sent.is_err_and(|e| e.kind == sip_net::types::SendErrorKind::NotConnected));
     assert_eq!((bob.peer_at(at(1)), counts(&*bob).dialled), (None, 0));
 }
+
+/// An IPv4 address a peer connects from written as IPv6 is that address: what is sent
+/// there takes its connection.
+#[tokio::test(start_paused = true)]
+async fn an_address_written_as_ipv6_is_the_ipv4_one() {
+    let net = network();
+    let bob = bind(&net, 2).await;
+    let mapped = "[::ffff:192.0.2.9]:49152".parse().unwrap();
+    let mut peer = net.streams().connect(mapped, at(2)).await.expect("connects");
+    peer.write_all(&message(1, 0)).await.expect("writes");
+    let from = received(&*bob).await.src;
+    assert_eq!(from, "192.0.2.9:49152".parse().unwrap());
+    for (n, to) in [(2, from), (3, mapped)] {
+        bob.send_to(&message(n, 0), to).await.expect("sends");
+        let mut heard = vec![0; message(n, 0).len()];
+        peer.read_exact(&mut heard).await.expect("reads");
+        assert_eq!(heard, message(n, 0));
+    }
+    assert_eq!(counts(&*bob).dialled, 0);
+}

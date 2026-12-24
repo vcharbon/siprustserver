@@ -702,6 +702,21 @@ async fn a_message_for_a_peer_goes_on_a_connection_of_its_own_or_nowhere() {
     assert_eq!(heard(&mut bob).await, "");
 }
 
+/// What names a peer's address as IPv6 dials, finds and tells the IPv4 one.
+#[tokio::test(start_paused = true)]
+async fn a_peer_is_expected_at_its_address_however_it_is_written() {
+    let guarded = Guarded::new(&[(5, "east")], StreamLimits::default()).await;
+    let there = guarded.net.streams().listen(at(5)).await.expect("listens");
+    let mapped: SocketAddr = "[::ffff:192.0.2.5]:5061".parse().unwrap();
+    let (listener, east) = (&guarded.listener, Recipient::Peer(name("east")));
+    assert_eq!(listener.peer_at(mapped), Some(name("east")));
+    assert_eq!(listener.reached_on(&east, mapped), at(5));
+    listener.send_on(message(1).as_bytes(), mapped, &east).await.expect("waits");
+    let mut end = dialled(&*there).await;
+    end.write_all(b"east\n").await.expect("writes");
+    assert_eq!(heard(&mut end).await, message(1));
+}
+
 /// One address may serve several peers, as a hosting one does.
 #[tokio::test(start_paused = true)]
 async fn an_address_of_several_peers_is_dialled_for_one_by_its_name() {

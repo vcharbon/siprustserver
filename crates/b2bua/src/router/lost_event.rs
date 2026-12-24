@@ -69,7 +69,7 @@ enum Debt {
 pub(super) async fn settle(
     ctx: &Arc<RouterCtx>,
     event: CallEvent,
-    arrival: Arrival,
+    arrival: &Arrival,
     parks: Option<&DeferredParks>,
 ) {
     let mut steps = Steps::default();
@@ -110,11 +110,11 @@ fn panicked_too(ctx: &RouterCtx) {
 fn debt(
     ctx: &RouterCtx,
     event: &CallEvent,
-    arrival: Arrival,
+    arrival: &Arrival,
     parks: Option<&DeferredParks>,
 ) -> Debt {
     ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Lost(event));
-    let res = resolve(ctx, event);
+    let res = resolve(ctx, event, arrival.sent_for());
     let call_ref = res.call_ref.clone();
     tracing::error!(call_ref, "the intake of an event panicked: the event is lost");
     if let CallEvent::Sip { message, .. } = event {
@@ -209,7 +209,7 @@ async fn forget_its_transaction(ctx: &RouterCtx, event: &CallEvent) {
 
 /// Whether the peer sends `resp` again, or the call does without it: any
 /// response but the final a client transaction took, an INVITE's 2xx apart.
-fn is_repeated(resp: &SipResponse, arrival: Arrival) -> bool {
+fn is_repeated(resp: &SipResponse, arrival: &Arrival) -> bool {
     let accepts_an_invite = *resp.cseq().method() == Method::Invite && resp.status() < 300;
     !arrival.matched_client_txn || resp.status() < 200 || accepts_an_invite
 }

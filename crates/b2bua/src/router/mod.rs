@@ -98,6 +98,8 @@ mod possibly_confirmed_tests;
 pub(crate) use peer_metrics::outbound_proxy_target;
 mod message_budget;
 #[cfg(test)]
+mod of_another_peer_tests;
+#[cfg(test)]
 mod oversize_send_tests;
 mod process;
 #[cfg(test)]

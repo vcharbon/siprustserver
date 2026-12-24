@@ -10,9 +10,10 @@ use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
 use sip_txn::HomeId;
 
-use super::home_of;
+use super::{home_of, hop_of};
 use crate::config::{B2buaConfig, Home};
 use crate::initial_invite::build_initial_call;
+use crate::router::cannot_leave::CannotLeave;
 
 /// A node whose first home is north, at its own address, and whose second
 /// is south.
@@ -95,4 +96,30 @@ fn an_emission_naming_no_leg_leaves_from_the_first_home_of_one_and_from_none_of_
     let unnamed = bye("203.0.113.9:5060", None);
     assert_eq!(home_of(&two_homes(), &call, &unnamed), None);
     assert_eq!(home_of(&B2buaConfig::default(), &call, &unnamed), Some(HomeId::FIRST));
+}
+
+/// A leg that names its peer leaves to it: at the address stated, else where its
+/// first message went, else where the peer is connected from, else not at all.
+#[test]
+fn an_emission_for_a_peer_is_led_to_it_wherever_it_is_known_to_be() {
+    let mut call = call_with_leg_on(None);
+    let mut named = bye("192.0.2.10:5060", Some("b-1"));
+    let connected = "198.51.100.7:49152".parse().ok();
+    let led = |call: &Call, eff: &OutboundSipEffect, connected| {
+        let hop = hop_of(call, eff, |_| connected)?;
+        Ok::<_, CannotLeave>((hop.address.to_string(), hop.peer.map(|peer| peer.to_string())))
+    };
+    let to = |address: &str, peer: Option<&str>| (address.to_string(), peer.map(str::to_string));
+    call.b_legs[0].source = call::RemoteInfo { address: "192.0.2.7".into(), port: 5061 };
+    assert_eq!(led(&call, &named, connected).unwrap(), to("203.0.113.3:5070", None));
+    call.b_legs[0].peer = Some("box7".into());
+    let his = Some("box7");
+    assert_eq!(led(&call, &named, connected).unwrap(), to("203.0.113.3:5070", his));
+    named.destination = ("callee.example.com".into(), 5061);
+    assert_eq!(led(&call, &named, connected).unwrap(), to("192.0.2.7:5061", his));
+    call.b_legs[0].source.address = "callee.example.com".into();
+    assert_eq!(led(&call, &named, connected).unwrap(), to("198.51.100.7:49152", his));
+    assert!(matches!(led(&call, &named, None), Err(CannotLeave::NotConnected)));
+    call.b_legs[0].peer = None;
+    assert!(matches!(led(&call, &named, connected), Err(CannotLeave::Unaddressable)));
 }

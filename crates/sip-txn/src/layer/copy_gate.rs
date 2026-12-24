@@ -130,10 +130,10 @@ impl Owner {
         if let Some(copies) = cancel {
             let cancel_ok = txn.bound_to_tag().map(str::to_string);
             let cancel_key = key.under(&Method::Cancel);
-            budgets.retire(&txn.call_id, cancel_key, copies, cancel_ok, now);
+            budgets.retire(&txn.call_id, cancel_key, copies, (cancel_ok, txn.back.clone()), now);
         }
         if let Some(copies) = request {
-            budgets.retire(&txn.call_id, key, copies, None, now);
+            budgets.retire(&txn.call_id, key, copies, (None, txn.back.clone()), now);
         }
     }
 

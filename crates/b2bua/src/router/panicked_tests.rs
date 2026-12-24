@@ -167,7 +167,7 @@ async fn refused(resident: Resident, new_call: bool) -> bool {
     let raw = from_the_caller("INVITE");
     let parsed = |raw: &[u8]| CustomParser::new().parse(raw).expect("a SIP message");
     let event = CallEvent::sip(parsed(&raw), CALLER.parse().unwrap());
-    let call_ref = super::resolve::resolve(&ctx, &event).call_ref.expect("a keyed INVITE");
+    let call_ref = super::resolve::resolve(&ctx, &event, None).call_ref.expect("a keyed INVITE");
     let _held = ctx.state.lock(&call_ref).await;
     caller.send_to(&raw, SocketAddr::from(NODE_SIP_ADDR)).await.unwrap();
     tokio::time::sleep(AT_ONCE).await;

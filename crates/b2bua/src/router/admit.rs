@@ -81,6 +81,13 @@ impl Unborn {
         self.any(call_ref, |held| held.cseq == cseq && held.peer.as_deref() == peer)
     }
 
+    /// Whether a new call on `call_ref` is admitted and not born yet, sent by
+    /// another authenticated peer than `peer`, one of them being nobody known
+    /// included.
+    pub(super) fn holds_of_another(&self, call_ref: &str, peer: Option<&str>) -> bool {
+        self.any(call_ref, |held| held.peer.as_deref() != peer)
+    }
+
     fn any(&self, call_ref: &str, is: impl Fn(&HeldInvite) -> bool) -> bool {
         self.inner.lock().get(call_ref).is_some_and(|held| held.iter().any(is))
     }
@@ -147,16 +154,16 @@ pub(super) fn is_copy(ctx: &RouterCtx, call_ref: &str, req: &SipRequest) -> bool
 }
 
 /// Whether the INVITE of `call_ref` carrying CSeq `cseq` that `peer` cancels is
-/// here, as [`invite_here`] tells, and no other peer's: the live call's is judged
-/// before this is asked (`super::wrong_home`).
+/// here, as [`invite_here`] tells, and no other peer's.
 pub(super) fn cancelled_here(
     ctx: &RouterCtx,
     call_ref: &str,
     cseq: u32,
     peer: Option<&str>,
 ) -> bool {
-    invite_here(ctx, call_ref, cseq)
-        && (ctx.unborn.holds_of(call_ref, cseq, peer) || !ctx.unborn.holds(call_ref, cseq))
+    let its_own = |call: &Call| copies(call, cseq) && call.a_leg.peer.as_deref() == peer;
+    ctx.unborn.holds_of(call_ref, cseq, peer)
+        || ctx.state.resident(call_ref).is_some_and(|call| its_own(&call))
 }
 
 /// Whether the INVITE of `call_ref` carrying CSeq `cseq` is here: admitted

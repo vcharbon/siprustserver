@@ -68,6 +68,10 @@ plain_counters! {
         "b2bua_another_peer_responses_total",
         "responses of a call held here that no client transaction owned, sent by an authenticated peer no leg of the call is with. Each dropped unread, its call untouched. Zero where no peer is authenticated",
     ) => another_peer_responses, bump_another_peer_response, another_peer_responses_total;
+    RESPONSE_MARKS_REWRITTEN = (
+        "b2bua_response_marks_rewritten_total",
+        "responses that answered a client transaction and mark another call or leg on their Via than the request they answer. Each taken for the call its request was sent for. Zero with peers that copy the Via as RFC 3261 section 8.2.6.2 asks; a peer reaching for another call otherwise",
+    ) => response_marks_rewritten, bump_response_marks_rewritten, response_marks_rewritten_total;
     MESSAGE_CAP_LIFETIME_CROSSED = (
         "b2bua_message_cap_lifetime_crossed_total",
         "calls that crossed max_messages_per_call_lifetime: more events offered over the call's life than any healthy call sees, counted at dispatch until the call's release is queued; each is sent one verdict that ends it",

@@ -7,6 +7,7 @@
 //! every ownership move counts from zero (§5).
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -17,6 +18,7 @@ use crate::timers::{ms, TIMER_B};
 use super::copies::Copies;
 use super::home::HomeId;
 use super::key::{ServerTxnId, ServerTxnIdentity, ServerTxnKey};
+use super::reliable::Back;
 
 /// How long an entry outlives the last message it counted once no
 /// transaction of its Call-ID lives, and how long a mute outlives the last
@@ -93,6 +95,8 @@ struct Record {
     /// On the record of a CANCEL its INVITE answered 200 (RFC 3261 §9.2):
     /// that 200's To-tag, which each copy owed its answer draws again.
     cancel_ok: Option<String>,
+    /// Who opened the transaction, over connections.
+    by: Option<Arc<Back>>,
 }
 
 impl Entry {
@@ -365,15 +369,22 @@ impl Budgets {
         call_id: &str,
         key: ServerTxnKey,
         copies: Copies,
-        cancel_ok: Option<String>,
+        (cancel_ok, by): (Option<String>, Option<Arc<Back>>),
         now: Instant,
     ) {
         if copies.lapsed(now) {
             return;
         }
         let entry = self.entries.entry(call_id.to_string()).or_insert_with(|| Entry::new(now));
-        entry.retired.insert(key, Record { copies, cancel_ok });
+        entry.retired.insert(key, Record { copies, cancel_ok, by });
         entry.queued = None;
+    }
+
+    /// Who opened the retired transaction `id` names, of `call_id`, while its record
+    /// is kept, over connections.
+    pub(super) fn retired_by(&self, call_id: &str, id: ServerTxnId<'_>) -> Option<&Back> {
+        let key = &id as &dyn ServerTxnIdentity;
+        self.entries.get(call_id)?.retired.get(key)?.by.as_deref()
     }
 
     /// The copy of the request `id` names, of `call_id`, arriving at `now`
@@ -461,6 +472,14 @@ impl HomeBudgets {
     pub(super) fn new(budget: Option<CallIdBudget>) -> Self {
         let first = Budgets::of_home(budget, HomeId::FIRST);
         Self { budget, first, others: HashMap::new() }
+    }
+
+    /// The entries of `home`, `None` before its first message.
+    pub(super) fn get(&self, home: HomeId) -> Option<&Budgets> {
+        if home == HomeId::FIRST {
+            return Some(&self.first);
+        }
+        self.others.get(&home)
     }
 
     /// The entries of `home`.

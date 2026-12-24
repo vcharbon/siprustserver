@@ -27,23 +27,39 @@ pub(crate) fn resolve_in(
     lookup: &IndexLookup<'_>,
     key: &mut String,
 ) -> Option<IndexHit> {
+    resolve_accepted(index, lookup, key, |_| true)
+}
+
+/// [`resolve_in`], a hit `accepts` refuses passed over for the next probe's; the
+/// first of those when no probe finds one it accepts.
+fn resolve_accepted(
+    index: &HashMap<String, String>,
+    lookup: &IndexLookup<'_>,
+    key: &mut String,
+    accepts: impl Fn(&IndexHit) -> bool,
+) -> Option<IndexHit> {
+    let mut passed_over = None;
     for probe in lookup.probes() {
         match *probe {
             Probe::Resolve(kind) => {
                 lookup.write_key(kind, key);
                 if let Some(r) = index.get(key.as_str()) {
-                    return Some(IndexHit { call_ref: r.clone(), kind });
+                    let hit = IndexHit { call_ref: r.clone(), kind };
+                    if accepts(&hit) {
+                        return Some(hit);
+                    }
+                    passed_over.get_or_insert(hit);
                 }
             }
             Probe::Refuse(kind) => {
                 lookup.write_key(kind, key);
                 if index.contains_key(key.as_str()) {
-                    return None;
+                    return passed_over;
                 }
             }
         }
     }
-    None
+    passed_over
 }
 
 impl CallState {
@@ -55,6 +71,27 @@ impl CallState {
         let mut key = lookup.key_buffer();
         let inner = self.locked();
         resolve_in(&inner.sip_index, &lookup, &mut key)
+    }
+
+    /// [`resolve_from_sip_key_sync`](Self::resolve_from_sip_key_sync) for a message
+    /// the authenticated `peer` sent, if any: a key whose leg is with another peer
+    /// is that peer's call, whatever identity it states, and gives way to the key of
+    /// a leg with `peer`. Where there is none the first key found answers, for the
+    /// message to be refused of that call.
+    pub fn resolve_from_peer(
+        &self,
+        lookup: IndexLookup<'_>,
+        peer: Option<&str>,
+    ) -> Option<IndexHit> {
+        let mut key = lookup.key_buffer();
+        let inner = self.locked();
+        let is_with_the_peer = |hit: &IndexHit| {
+            let Some(call) = inner.calls.get(&hit.call_ref) else { return true };
+            let leg = lookup.owning_leg(hit.kind, call);
+            let leg = leg.and_then(|leg_id| call::helpers::find_leg(call, leg_id));
+            leg.is_none_or(|leg| leg.peer.as_deref() == peer)
+        };
+        resolve_accepted(&inner.sip_index, &lookup, &mut key, is_with_the_peer)
     }
 
     /// The resident calls holding `call_id` (ADR-0063 §4), each once: the

@@ -72,14 +72,14 @@ async fn past_the_cap_an_event_of_a_call_with_events_held_goes_behind_them() {
     let (fence, first, second) = fence_holding_two_calls();
     let mut hold = ThawHold::default();
     let arrival = Arrival::default();
-    assert!(hold.take_of(&fence, first.clone(), event(&first, 1), arrival).is_none());
+    assert!(hold.take_of(&fence, first.clone(), event(&first, 1), arrival.clone()).is_none());
     for n in 1..HELD_MAX {
         let filler = format!("filler-{n}");
-        hold.held.push_back((filler.clone(), event(&filler, 0), arrival));
+        hold.held.push_back((filler.clone(), event(&filler, 0), arrival.clone()));
     }
     assert_eq!(hold.held.len(), HELD_MAX, "the hold is at its cap");
 
-    let behind = hold.take_of(&fence, first.clone(), event(&first, 2), arrival);
+    let behind = hold.take_of(&fence, first.clone(), event(&first, 2), arrival.clone());
     assert!(behind.is_none(), "an event of a call with an event held goes behind it");
     assert_eq!(held_of(&hold, &first), ["1", "2"], "the call's events in arrival order");
     let none_held = hold.take_of(&fence, second.clone(), event(&second, 1), arrival);

@@ -300,9 +300,15 @@ async fn accept(shared: Arc<Shared>, listener: Box<dyn ByteListener>) {
             tokio::time::sleep(ACCEPT_PAUSE).await;
             continue;
         };
-        let shared = shared.clone();
+        let (shared, peer) = (shared.clone(), canonical(peer));
         tokio::spawn(async move { shared.admit(stream, peer).await });
     }
+}
+
+/// `address` in its one form, an IPv4 one written as IPv6 (RFC 4291 §2.5.5.2) being
+/// the IPv4 one: connections are held, sought and opened under it.
+pub fn canonical(address: SocketAddr) -> SocketAddr {
+    SocketAddr::new(address.ip().to_canonical(), address.port())
 }
 
 /// A bound stream listener. A message to an address goes on the most recent
@@ -415,6 +421,7 @@ impl UdpEndpoint for StreamEndpoint {
     /// `Ok` says the message waits on a connection to `dst`, one being opened
     /// included.
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+        let dst = canonical(dst);
         let message = Bytes::copy_from_slice(buf);
         let put = match self.put(&message, self.shared.way_to(dst)) {
             Err(Refused::Ending) => self.put(&message, self.shared.way_to(dst)),
@@ -432,6 +439,7 @@ impl UdpEndpoint for StreamEndpoint {
         dst: SocketAddr,
         recipient: &Recipient,
     ) -> Result<(), SendError> {
+        let dst = canonical(dst);
         let message = Bytes::copy_from_slice(buf);
         let shared = &self.shared;
         let open = shared.named_by(recipient).map(|open| (open, false));
@@ -448,11 +456,11 @@ impl UdpEndpoint for StreamEndpoint {
     }
 
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
-        self.shared.reached_on(recipient, dst)
+        self.shared.reached_on(recipient, canonical(dst))
     }
 
     fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
-        self.shared.peer_at(dst)
+        self.shared.peer_at(canonical(dst))
     }
 
     fn connected_from(&self, name: &PeerName) -> Option<SocketAddr> {

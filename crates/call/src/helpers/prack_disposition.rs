@@ -88,6 +88,8 @@ pub fn responder_dialog_carries_prack(call: &Call, p: &Provisional) -> bool {
 pub struct AnswerableShown {
     pub call_id: String,
     pub tag: String,
+    /// The authenticated peer the dialog is with, if any.
+    pub peer: Option<String>,
     pub racks: Vec<(RSeq, CSeq)>,
 }
 
@@ -104,16 +106,16 @@ pub fn answerable_shown(call: &Call) -> Vec<AnswerableShown> {
         {
             continue;
         }
-        let call_id = crate::helpers::leg_shown(call, &s.tag)
+        let leg = crate::helpers::leg_shown(call, &s.tag)
             .and_then(|id| crate::helpers::find_leg(call, id))
-            .unwrap_or(&call.a_leg)
-            .call_id
-            .clone();
+            .unwrap_or(&call.a_leg);
+        let call_id = leg.call_id.clone();
         match out.iter_mut().find(|u| u.call_id == call_id && u.tag == s.tag) {
             Some(u) => u.racks.push((s.rseq, s.invite_cseq)),
             None => out.push(AnswerableShown {
                 call_id,
                 tag: s.tag.clone(),
+                peer: leg.peer.clone(),
                 racks: vec![(s.rseq, s.invite_cseq)],
             }),
         }

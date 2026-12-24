@@ -44,6 +44,9 @@ async fn messages_and_their_answer_cross_one_connection() {
     assert_ne!(from, alice.local_addr(), "a client dials from a port of its own");
     bob.send_to(&message(99, 3), from).await.expect("sends");
     assert_eq!(&received(&*alice).await.raw[..], &message(99, 3)[..]);
+    let mapped = format!("[::ffff:{}]:{}", from.ip(), from.port()).parse().unwrap();
+    bob.send_to(&message(98, 3), mapped).await.expect("sends");
+    assert_eq!(&received(&*alice).await.raw[..], &message(98, 3)[..], "one address, written twice");
     let (alice, bob) = (alice.stream_counters().unwrap(), bob.stream_counters().unwrap());
     assert_eq!((alice.dialled, alice.accepted, alice.open), (1, 0, 1));
     assert_eq!((bob.dialled, bob.accepted, bob.open), (0, 1, 1));

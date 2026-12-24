@@ -36,7 +36,7 @@ fn trying(event: &CallEvent) -> Option<&SipResponse> {
 }
 
 async fn releases_a_held_cancel(ctx: &RouterCtx, event: &CallEvent, resp: &SipResponse) -> bool {
-    let Some(call_ref) = resolve(ctx, event).call_ref else { return false };
+    let Some(call_ref) = resolve(ctx, event, None).call_ref else { return false };
     let Some(branch) = resp.top_via().branch() else { return false };
     let now_ms = ctx.clock.now_ms();
     if let Some(call) = ctx.state.resident(&call_ref) {

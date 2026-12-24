@@ -31,7 +31,8 @@ use scenario_harness::Harness;
 use sip_message::{CustomParser, SipMessage, SipParser, SipRequest, SipResponse};
 use sip_net::{UaRole, UdpEndpoint};
 use sip_txn::{
-    Home, HomeId, IdGen, TransactionConfig, TransactionEvent, TransactionEvents, TransactionLayer,
+    CancelledInvite, Home, HomeId, IdGen, TransactionConfig, TransactionEvent, TransactionEvents,
+    TransactionLayer,
 };
 
 use crate::common::addr;
@@ -149,6 +150,16 @@ impl Node {
             }
             other => panic!("one request handed up: {other:?}"),
         }
+    }
+
+    /// Releases what is held of the CANCEL of the INVITE of CSeq `cseq` under
+    /// `call_id` that arrived on `home`, from the party there.
+    pub async fn release_cancel(&self, call_id: &str, cseq: u32, home: HomeId) -> bool {
+        let party = if home == ON_SECOND { PEER } else { OTHER };
+        let peer = self.txn.peer_at(addr(party), home).map(|name| name.shared());
+        let end = CancelledInvite::End;
+        let released = self.txn.release_cancel_from(call_id, "peer", cseq, end, home, peer);
+        released.await.expect("a home served")
     }
 
     pub async fn finish(self) {

@@ -8,21 +8,29 @@ use b2bua_sdk::event::{CallEvent, HOP_ALIVE_TOPIC};
 use call::{AuthenticatedPeer, CertificateFacts};
 use sip_message::{Method, SipMessage};
 use sip_net::stream::{PeerIdentity, TlsVersion};
-use sip_txn::TransactionEvent;
+use sip_txn::{SentFor, TransactionEvent};
 use tokio::time::Instant;
 
 use super::Work;
 
 /// What the transaction layer states of an event, beside the event. An event
 /// the node raised itself states nothing.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Arrival {
     /// A response it carries answered a client transaction the layer holds.
     pub(crate) matched_client_txn: bool,
+    /// The call the request that response answers was sent for ([`SentFor`]).
+    pub(crate) sent_for: Option<Box<SentFor>>,
     /// The receipt of a request it carries that opened a server transaction:
     /// the instant its datagram arrived
     /// ([`TransactionEvent::Message::opened_at`]).
     pub(crate) opened_at: Option<Instant>,
+}
+
+impl Arrival {
+    pub(crate) fn sent_for(&self) -> Option<&SentFor> {
+        self.sent_for.as_deref()
+    }
 }
 
 /// What the record of a call `message` opens keeps of `peer`, who sent it: `None`
@@ -69,11 +77,12 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             src,
             home,
             matched_client_txn,
+            sent_for,
             datagram,
             peer,
             opened_at,
         } => {
-            let arrival = Arrival { matched_client_txn, opened_at };
+            let arrival = Arrival { matched_client_txn, sent_for, opened_at };
             let home = home.index();
             let caller = caller_of(&message, peer.as_deref());
             let peer = name_of(peer);

@@ -120,8 +120,9 @@ pub(super) fn cancelled(cid: &str) -> CallEvent {
 async fn a_lost_cancel_naming_no_call_here_leaves_nothing() {
     let n = node("w0").await;
     let ctx = n.core.router_ctx();
-    let call_ref = super::resolve(ctx, &cancelled("gone")).call_ref.expect("a callRef of ours");
-    settle(ctx, cancelled("gone"), Arrival::default(), None).await;
+    let call_ref =
+        super::resolve(ctx, &cancelled("gone"), None).call_ref.expect("a callRef of ours");
+    settle(ctx, cancelled("gone"), &Arrival::default(), None).await;
     sip_clock::testkit::settle().await;
     assert_eq!(n.metrics.reaper_verdicts_total(), 0, "no call is here");
     assert!(!ctx.dispatcher.has_queue(&call_ref), "no queue is left behind");
@@ -150,7 +151,7 @@ async fn the_call_a_lost_event_ends_releases_its_key() {
     let call = answered("w0", "w1", "counted");
     assert!(call.limiter.owed_release().is_none(), "no admit is recorded");
     ctx.state.create(call.clone(), Some(CallTopology::new("w0", "w1", 1, 0)));
-    settle(ctx, raised(&call.call_ref), Arrival::default(), None).await;
+    settle(ctx, raised(&call.call_ref), &Arrival::default(), None).await;
     tokio::time::sleep(Duration::from_secs(40)).await;
     assert!(!ctx.state.contains(&call.call_ref), "the call is ended");
     assert_eq!(ctx.limiter.waiting_keys(), [call.limiter.key().to_string()]);
@@ -167,7 +168,8 @@ async fn a_lost_event_waits_for_its_call_s_turn_aside() {
     let call_ref = call.call_ref.clone();
     ctx.state.create(call, Some(CallTopology::new("w0", "w1", 1, 0)));
     let held = ctx.state.lock(&call_ref).await;
-    let settling = settle(ctx, raised(&call_ref), Arrival::default(), None);
+    let arrival = Arrival::default();
+    let settling = settle(ctx, raised(&call_ref), &arrival, None);
     let settled = tokio::time::timeout(Duration::from_secs(1), settling).await;
     assert!(settled.is_ok(), "the settling waits for no turn");
     sip_clock::testkit::settle().await;

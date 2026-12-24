@@ -11,7 +11,7 @@
 
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::SipMessage;
-use sip_txn::{CallIdBudget, CancelledInvite, HomeId, Reoffer, TransactionEvent};
+use sip_txn::{CallIdBudget, HomeId, Reoffer, TransactionEvent};
 
 use super::*;
 use crate::common::{addr, elapse_ms};
@@ -139,9 +139,7 @@ async fn a_cancel_from_the_other_network_while_the_answers_are_held_is_a_stray_t
     elapse_ms(20).await;
     assert_481_from(FIRST, &node.other_received());
 
-    let release = node.txn.release_cancel_on(call.1, "peer", 1, CancelledInvite::End, ON_SECOND);
-    let released = release.await;
-    assert_eq!(released, Ok(true));
+    assert!(node.release_cancel(call.1, 1, ON_SECOND).await);
     elapse_ms(20).await;
     let out = node.received();
     assert_eq!(wire_of(&out), ["200 CANCEL", "487 INVITE"]);

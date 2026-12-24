@@ -5,6 +5,7 @@
 //! INVITE on the first home, as in `homes::boundary`, and the TU answers it
 //! 481 under its own tag.
 
+use scenario_harness::WaiverScope;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::SipMessage;
 use sip_txn::{HomeId, ServerTxnKey};
@@ -78,6 +79,8 @@ async fn a_late_481_on_the_first_home_takes_no_tag_of_the_second_homes_invite() 
 #[tokio::test(start_paused = true)]
 async fn a_stateless_481_on_the_second_home_takes_the_tag_it_remembers() {
     let mut node = Node::spawn("homes-stateless-remembered-tag").await;
+    let why = "the peer cancels an INVITE it saw refused: the late CANCEL under test";
+    node.harness.waive(WaiverScope::rule("no-cancel-after-final", why).on_party("peer"));
     let call = ("z9hG4bK-in-stateless-tag", "in-stateless-tag@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(20).await;
@@ -90,7 +93,7 @@ async fn a_stateless_481_on_the_second_home_takes_the_tag_it_remembers() {
     assert_eq!(wire_of(&node.received()), ["180 INVITE", "486 INVITE"]);
     assert_eq!(node.txn.metrics().active_transactions(), 0, "Timer I ended the INVITE's");
 
-    node.send_as_other(SECOND, &peer_request("CANCEL", SECOND, call, None)).await;
+    node.send(SECOND, &peer_request("CANCEL", SECOND, call, None)).await;
     elapse_ms(20).await;
     let stray = match node.handed_up().as_slice() {
         [(home, SipMessage::Request(req))] if *home == ON_SECOND && req.method() == "CANCEL" => {
@@ -101,10 +104,9 @@ async fn a_stateless_481_on_the_second_home_takes_the_tag_it_remembers() {
     let untagged =
         generate_response(&stray, 481, "Call/Transaction Does Not Exist", &Default::default())
             .expect("a 481");
-    node.txn.send_stateless_response(untagged, addr(OTHER)).await.unwrap();
+    node.txn.send_stateless_response(untagged, addr(PEER)).await.unwrap();
     elapse_ms(20).await;
-    assert!(node.received().is_empty());
-    let out = node.other_received();
+    let out = node.received();
     assert_eq!(wire_of(&out), ["481 CANCEL"]);
     assert_all_from_second(&out);
     assert_eq!(response_of(&out, 481).to().tag(), Some("node"), "the INVITE's tag");

@@ -80,7 +80,7 @@ async fn the_serving_node_binds_the_leg_owning_the_matched_key() {
     ctx.state.create_placed(call.clone());
 
     let event = callee_bye();
-    let mut res = resolve(ctx, &event);
+    let mut res = resolve(ctx, &event, None);
     assert_eq!(res.call_ref.as_deref(), Some(call.call_ref.as_str()));
     assert_eq!(res.indexed, Some(KeyKind::BDialog));
     res.bind_indexed_leg(&call, &event);
@@ -88,7 +88,7 @@ async fn the_serving_node_binds_the_leg_owning_the_matched_key() {
     assert_eq!(res.direction, Direction::FromB);
 
     let event = caller_bye("cid-live");
-    let mut res = resolve(ctx, &event);
+    let mut res = resolve(ctx, &event, None);
     assert_eq!(res.indexed, Some(KeyKind::ALeg));
     res.bind_indexed_leg(&call, &event);
     assert_eq!(res.source_leg_id, "a", "the caller's BYE came on the incoming leg");
@@ -118,7 +118,7 @@ async fn an_acting_backup_binds_the_leg_from_the_replicated_index() {
         .unwrap();
 
     let event = callee_bye();
-    let mut res = resolve(ctx, &event);
+    let mut res = resolve(ctx, &event, None);
     assert_eq!(res.call_ref, None, "nothing live here");
     let hit = replica_takeover(ctx, &event).await.unwrap().expect("the replica is indexed");
     res.found_by_index(hit, &event);
@@ -144,7 +144,7 @@ async fn a_stated_leg_wins_over_the_index() {
     ctx.state.create_placed(call.clone());
 
     let event = bye_to("sip:127.0.0.2:5080;leg=a", B_CALL_ID, BOB_TAG, B_LOCAL_TAG);
-    let mut res = resolve(ctx, &event);
+    let mut res = resolve(ctx, &event, None);
     assert_eq!(res.call_ref.as_deref(), Some(call.call_ref.as_str()), "found by the index");
     assert_eq!(res.indexed, None, "the request stated its leg");
     res.bind_indexed_leg(&call, &event);

@@ -78,8 +78,8 @@ impl Owner {
             Command::HoldsClient { branch, reply } => {
                 let _ = reply.send(self.clients.contains_key(&branch));
             }
-            Command::ReleaseCancel { call_id, from_tag, cseq, invite, home, reply } => {
-                let key = (call_id, from_tag, cseq, home);
+            Command::ReleaseCancel { call_id, from_tag, cseq, invite, whence, reply } => {
+                let key = (call_id, from_tag, cseq, whence.0, whence.1);
                 let _ = reply.send(self.release_held_cancel(homes, &key, invite).await);
             }
             Command::ReleaseAck { branch, reply } => {

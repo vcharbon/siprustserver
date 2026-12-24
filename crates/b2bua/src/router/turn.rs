@@ -192,7 +192,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let event = CallEvent::sip(CustomParser::new().parse(&raw).unwrap(), PEER.parse().unwrap());
         let class = DispatchClass::of(&event, false).expect("a classed event");
-        let res = resolve(&ctx, &event);
+        let res = resolve(&ctx, &event, None);
         assert_eq!(res.call_ref.as_deref(), Some("c"));
         let budget = SetupBudget::NONE;
         let turn = Turn { ctx, event, matched_client_txn: false, res, class, unborn: None, budget };
@@ -292,7 +292,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let event = CallEvent::sip(CustomParser::new().parse(&raw).unwrap(), PEER.parse().unwrap());
         let class = DispatchClass::of(&event, false).expect("a classed event");
-        let res = resolve(&ctx, &event);
+        let res = resolve(&ctx, &event, None);
         let turn = Turn {
             ctx: ctx.clone(),
             event,

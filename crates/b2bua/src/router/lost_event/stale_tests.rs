@@ -28,7 +28,7 @@ fn create(n: &Node, call: &Call) {
 /// The verdicts the reaper drew once `event` was lost.
 async fn verdicts_on(n: &Node, event: CallEvent) -> u64 {
     let before = n.metrics.reaper_verdicts_total();
-    settle(n.core.router_ctx(), event, Arrival::default(), None).await;
+    settle(n.core.router_ctx(), event, &Arrival::default(), None).await;
     sip_clock::testkit::settle().await;
     n.metrics.reaper_verdicts_total() - before
 }

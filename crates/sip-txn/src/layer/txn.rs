@@ -171,8 +171,9 @@ pub(super) enum CancelWire {
 }
 
 /// What held answers to a CANCEL are released by: the INVITE's Call-ID,
-/// From-tag and CSeq number, and the home of its transaction.
-pub(super) type HeldAs = (String, String, u32, HomeId);
+/// From-tag and CSeq number, the home of its transaction, and the authenticated
+/// peer that cancelled it, if any: two peers may each state one identity.
+pub(super) type HeldAs = (String, String, u32, HomeId, Option<Arc<str>>);
 
 /// The answers to a CANCEL an INVITE server transaction holds: the CANCEL's
 /// 200 and the INVITE's 487, each as it leaves and where.

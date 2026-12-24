@@ -29,7 +29,8 @@ use super::deferred_parks::DeferredParks;
 use super::owed::OwedAnswer;
 use super::peer_metrics::classify_b2bua_peer;
 use super::resolve::{
-    attributed_on_resolution, initial_invite_copy, replica_takeover, resolve, InitialInvite,
+    attributed_on_resolution, initial_invite_copy, marks_another_call, replica_takeover, resolve,
+    InitialInvite,
 };
 use super::responses::{build_420, build_options_health_response};
 use super::turn::Turn;
@@ -48,7 +49,7 @@ use b2bua_sdk::event::CallEvent;
 /// let a copy of it go, so a notice discarded behind that release owes
 /// nothing.
 pub(super) fn queue_notice(ctx: &Arc<RouterCtx>, event: CallEvent) -> bool {
-    let res = resolve(ctx, &event);
+    let res = resolve(ctx, &event, None);
     let Some(call_ref) = res.call_ref.clone() else { return false };
     let class = DispatchClass::of(&event, false).unwrap_or(DispatchClass::Internal);
     let (matched_client_txn, unborn, budget) = (false, None, SetupBudget::NONE);
@@ -65,8 +66,8 @@ pub(super) async fn on_event(
     parks: Option<&DeferredParks>,
 ) {
     let mut event = Some(event);
-    let taking = AssertUnwindSafe(judge(ctx, &mut event, arrival, parks)).catch_unwind().await;
-    super::intake::ended(ctx, taking, event, arrival, parks).await;
+    let taking = AssertUnwindSafe(judge(ctx, &mut event, &arrival, parks)).catch_unwind().await;
+    super::intake::ended(ctx, taking, event, &arrival, parks).await;
 }
 
 /// Whether `event` is an out-of-dialog OPTIONS, the front proxy's keepalive.
@@ -87,11 +88,11 @@ pub(super) fn is_keepalive(event: &CallEvent) -> bool {
 pub(super) async fn judge(
     ctx: &Arc<RouterCtx>,
     held: &mut Option<CallEvent>,
-    arrival: Arrival,
+    arrival: &Arrival,
     parks: Option<&DeferredParks>,
 ) {
     let Some(event) = held.as_ref() else { return };
-    let Arrival { matched_client_txn, opened_at } = arrival;
+    let Arrival { matched_client_txn, opened_at, .. } = *arrival;
     if super::late_trying::is_moot(ctx, event).await {
         return;
     }
@@ -151,7 +152,10 @@ pub(super) async fn judge(
         }
     }
 
-    let mut res = resolve(ctx, event);
+    let mut res = resolve(ctx, event, arrival.sent_for());
+    if arrival.sent_for().is_some_and(|sent_for| marks_another_call(event, sent_for)) {
+        ctx.metrics.bump_response_marks_rewritten();
+    }
     let mut lookup = Lookup::Answered;
     match initial_invite_copy(ctx, event, &res, parks).await {
         InitialInvite::Own => {}

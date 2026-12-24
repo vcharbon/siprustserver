@@ -38,8 +38,18 @@ What an authenticated peer sends is of a leg only if that leg names it, on its h
 | any other response of a call here | dropped, a 2xx not acknowledged (`b2bua_another_peer_responses_total`) |
 
 A leg with no name on an authenticated home is nobody's: every one of these is refused. The router
-judges a message as it arrives, on the call in memory, and its turn judges it again on the call it
-runs on, which may have been born or restored since.
+judges a message as it arrives, on the call in memory or on the INVITE that waits to open one, and
+its turn judges it again on the call it runs on, which may have been born or restored since. What
+waits is judged as a call is: another peer neither fills its queue nor cancels it.
+
+An answer is of the call and the leg its request was sent for, as the transaction layer keeps them.
+The marks this node put in that request's Via are read only where no transaction is left: a peer
+returns them as it likes, and an answer that states others than it was sent is counted
+(`b2bua_response_marks_rewritten_total`).
+
+A dialog is found by its Call-ID and tags among the calls of the peer that asks: one that opens a
+call under the identifiers of another's takes nothing from it. What the node keeps past a
+transaction or a call, the answers of a CANCEL and of a late PRACK, is kept for its peer alone.
 
 ### 3. What is for the leg goes to that peer or nowhere
 

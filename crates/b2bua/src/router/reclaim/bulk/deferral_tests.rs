@@ -287,7 +287,7 @@ async fn an_arming_dropped_before_its_first_poll_is_armed_again() {
         body: Vec::new(),
         incarnation: None,
     };
-    let res = crate::router::resolve::resolve(ctx, &event);
+    let res = crate::router::resolve::resolve(ctx, &event, None);
     let turn = crate::router::turn::Turn {
         ctx: ctx.clone(),
         event,

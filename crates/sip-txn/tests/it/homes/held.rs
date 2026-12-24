@@ -5,7 +5,6 @@
 //! from the home of its transaction.
 
 use call::TxnKind;
-use sip_txn::CancelledInvite;
 
 use super::*;
 use crate::common::{addr, elapse_ms};
@@ -63,9 +62,7 @@ async fn held_cancel_answers(scenario: &str, leaving: Leaving) {
 
     match leaving {
         Leaving::Released => {
-            let end = CancelledInvite::End;
-            let released = node.txn.release_cancel_on(call.1, "peer", 1, end, ON_SECOND).await;
-            assert_eq!(released, Ok(true));
+            assert!(node.release_cancel(call.1, 1, ON_SECOND).await);
             elapse_ms(20).await;
         }
         Leaving::AtBound => elapse_ms(200).await,

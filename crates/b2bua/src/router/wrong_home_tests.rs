@@ -142,3 +142,34 @@ fn a_call_id_held_on_both_homes_is_either_homes() {
     assert!(!is_off_home(&config, &call, "alice-1555", None, SOUTH));
     assert!(holds_on_home(&config, &call, "alice-1555", SOUTH));
 }
+
+/// The call of [`call`], the caller's leg with `box7` and the dialled one with
+/// `box8`.
+fn call_of_peers() -> Call {
+    let mut call = call();
+    call.a_leg.peer = Some("box7".into());
+    call.b_legs[0].peer = Some("box8".into());
+    call
+}
+
+/// A message is of a leg when it comes from its peer on its home, both.
+#[test]
+fn a_message_of_a_known_peer_is_of_the_leg_it_has_on_that_home() {
+    let (config, mut call) = (config(), call_of_peers());
+    let strays = |call: &Call, id: &str, marked: Option<&str>, whence: Whence<'_>| {
+        is_of_another_peer(&config, call, id, marked, whence)
+    };
+    for marked in [None, Some("a")] {
+        assert!(!strays(&call, "alice-1555", marked, (NORTH, Some("box7"))));
+        assert!(strays(&call, "alice-1555", marked, (SOUTH, Some("box7"))));
+        assert!(strays(&call, "alice-1555", marked, (NORTH, Some("box8"))));
+        assert!(strays(&call, "alice-1555", marked, (NORTH, None)));
+    }
+    assert!(strays(&call, "alice-1555", Some("b-1"), (NORTH, Some("box7"))));
+    call.a_leg.peer = None;
+    assert!(strays(&call, "alice-1555", None, (NORTH, Some("box7"))), "nobody's");
+    assert!(!strays(&call, "alice-1555", None, (NORTH, None)));
+    call.b_legs[0].peer = None;
+    assert!(!strays(&call, "alice-1555", None, (SOUTH, None)), "homes alone are judged");
+    assert!(strays(&call, "alice-1555", None, (NORTH, Some("box7"))), "nobody's");
+}

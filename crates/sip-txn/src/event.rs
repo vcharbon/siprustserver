@@ -36,6 +36,9 @@ pub enum TransactionEvent {
         /// (it shares its INVITE's branch and is never handed to that
         /// transaction); always `false` for a request.
         matched_client_txn: bool,
+        /// A response that matched: the call its request was sent for, as this node
+        /// marked it. What the response's own Via marks is its sender's word.
+        sent_for: Option<Box<SentFor>>,
         /// The datagram the message arrived as, byte for byte. A request's
         /// `message` carries the top Via the server transport stamped on
         /// receipt (RFC 3261 §18.2.1); this is what the peer sent.
@@ -80,7 +83,7 @@ pub enum TransactionEvent {
         to_tag: Option<String>,
         /// The home of the INVITE's transaction, the one its CANCEL arrived
         /// on: the release of held answers names it
-        /// ([`TransactionLayer::release_cancel_on`](crate::TransactionLayer::release_cancel_on)).
+        /// ([`TransactionLayer::release_cancel_from`](crate::TransactionLayer::release_cancel_from)).
         home: HomeId,
         /// The authenticated peer that sent the CANCEL, the one its INVITE came
         /// from; `None` where peers are not authenticated.
@@ -161,20 +164,32 @@ pub struct CallIdBudgetTrip {
     pub call_refs: Vec<String>,
 }
 
+/// The call a request of this node was sent for, as its top Via marks it. A
+/// request sent for no call marks none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SentFor {
+    pub call_ref: Option<String>,
+    pub leg_id: Option<String>,
+    /// The mark of the call incarnation that sent it.
+    pub incarnation_mark: Option<String>,
+}
+
 impl TransactionEvent {
     /// The response `resp` received from `src` on `home`, sent by `peer`, its
-    /// datagram its own image.
+    /// datagram its own image; `sent_for` the call of the request it answers, `None`
+    /// where it matched no client transaction.
     pub(crate) fn response(
         resp: sip_message::SipResponse,
         ((src, home), peer): ((SocketAddr, HomeId), Option<Arc<PeerIdentity>>),
-        matched_client_txn: bool,
+        sent_for: Option<SentFor>,
     ) -> Self {
         let datagram = resp.image().clone();
         TransactionEvent::Message {
             message: Box::new(SipMessage::Response(resp)),
             src,
             home,
-            matched_client_txn,
+            matched_client_txn: sent_for.is_some(),
+            sent_for: sent_for.map(Box::new),
             datagram,
             peer,
             opened_at: None,

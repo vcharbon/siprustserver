@@ -690,33 +690,34 @@ impl TransactionLayer {
         cseq: u32,
         invite: CancelledInvite,
     ) -> Result<bool, TransactionLayerClosed> {
-        self.release_cancel_from((call_id, from_tag, cseq), invite, HomeId::FIRST).await
+        self.release_held((call_id, from_tag, cseq), invite, (HomeId::FIRST, None)).await
     }
 
-    /// [`release_cancel`](Self::release_cancel) of the INVITE of `home`, the
-    /// home its `Cancelled` event names; refused with nothing released when
-    /// the layer does not serve `home`.
-    pub async fn release_cancel_on(
+    /// [`release_cancel`](Self::release_cancel) of the INVITE of `home` that `peer`
+    /// cancelled, as its `Cancelled` event names both; refused with nothing
+    /// released when the layer does not serve `home`.
+    pub async fn release_cancel_from(
         &self,
         call_id: &str,
         from_tag: &str,
         cseq: u32,
         invite: CancelledInvite,
         home: HomeId,
+        peer: Option<Arc<str>>,
     ) -> Result<bool, HomeSendError> {
         self.serving(home)?;
-        Ok(self.release_cancel_from((call_id, from_tag, cseq), invite, home).await?)
+        Ok(self.release_held((call_id, from_tag, cseq), invite, (home, peer)).await?)
     }
 
-    async fn release_cancel_from(
+    async fn release_held(
         &self,
         (call_id, from_tag, cseq): (&str, &str, u32),
         invite: CancelledInvite,
-        home: HomeId,
+        whence: (HomeId, Option<Arc<str>>),
     ) -> Result<bool, TransactionLayerClosed> {
         let (call_id, from_tag) = (call_id.to_string(), from_tag.to_string());
         let release =
-            |reply| Command::ReleaseCancel { call_id, from_tag, cseq, invite, home, reply };
+            |reply| Command::ReleaseCancel { call_id, from_tag, cseq, invite, whence, reply };
         self.roundtrip(release).await
     }
 

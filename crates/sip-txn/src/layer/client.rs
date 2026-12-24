@@ -407,12 +407,14 @@ impl Owner {
                 }
             }
             if !reoffer && self.is_unopened_invite_response(&resp) {
-                self.emit(TransactionEvent::response(resp, arrival, false));
+                let event = self.response_event(resp, arrival, None);
+                self.emit(event);
             }
             return matched;
         }
 
         let mut matched_client_txn = false;
+        let mut sent_for = None;
         if !branch.is_empty() {
             // CANCEL responses reuse the INVITE branch — never match them to the
             // INVITE client txn (would tear it down on the 200 and miss the 487).
@@ -435,7 +437,7 @@ impl Owner {
                 };
                 self.cancel_timer(key);
                 if !reoffer {
-                    let event = self.response_event(resp, arrival, false);
+                    let event = self.response_event(resp, arrival, None);
                     self.emit(event);
                 }
                 return false;
@@ -459,6 +461,7 @@ impl Owner {
                     (t.kind, t.state, t.original_request.clone(), to, t.orphaned)
                 });
             matched_client_txn = client_match.is_some();
+            sent_for = client_match.as_ref().and_then(|_| self.sent_for(branch));
 
             if let Some((kind, state, original_request, destination, orphaned)) = client_match {
                 if state == TxnState::Accepted {
@@ -508,7 +511,7 @@ impl Owner {
                     }
                     self.accept_2xx(branch, &resp);
                     // Critical: the transaction's only delivery of its final.
-                    let event = self.response_event(resp, arrival, true);
+                    let event = self.response_event(resp, arrival, sent_for);
                     self.emit_critical(event);
                     return true;
                 } else {
@@ -518,7 +521,7 @@ impl Owner {
                     if orphaned {
                         return true;
                     }
-                    let event = self.response_event(resp, arrival, true);
+                    let event = self.response_event(resp, arrival, sent_for);
                     self.emit_critical(event);
                     return true;
                 }
@@ -531,7 +534,7 @@ impl Owner {
         // transaction's provisional has no consumer at all.
         let orphaned = self.clients.get(branch).is_some_and(|t| t.orphaned);
         if (matched_client_txn && !orphaned) || !reoffer {
-            let event = self.response_event(resp, arrival, matched_client_txn);
+            let event = self.response_event(resp, arrival, sent_for);
             self.emit(event);
         }
         matched_client_txn
