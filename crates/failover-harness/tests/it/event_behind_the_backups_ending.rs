@@ -25,11 +25,15 @@
 
 use std::time::Duration;
 
-use failover_harness::WorkerHealth;
+use b2bua::decision::test_adapter::route_to;
+use b2bua::decision::{CallTreatment, NewCallResponse, ScriptedDecisionEngine};
+use failover_harness::{FailoverHarness, WorkerHealth};
+use scenario_harness::ServerTxn;
 
+use crate::departure_support::bring_up_deciding;
 use crate::event_ahead_of_the_meeting::{ends, passes, restarts, RING, WRITTEN};
 use crate::ringing_call_taken_over_on_departure::{
-    depart, place_ringing_for, Callee, Placed, ANSWER,
+    depart, place_on, place_ringing_for, Callee, Cluster, Placed, ANSWER, OFFER,
 };
 
 /// The callee's message reaches the primary ahead of the backup's ending, and
@@ -43,7 +47,10 @@ const AT_ONCE: Duration = Duration::from_millis(400);
 
 /// Both calls taken over by the backup, and the primary back, [`WRITTEN`] ago.
 async fn returned(name: &str) -> Placed {
-    let mut p = place_ringing_for(name, Callee::Ringing, RING).await;
+    returned_from(place_ringing_for(name, Callee::Ringing, RING).await).await
+}
+
+async fn returned_from(mut p: Placed) -> Placed {
     depart(&mut p).await;
     restarts(&mut p).await;
     passes(WRITTEN).await;
@@ -66,7 +73,10 @@ async fn gives_up(p: &mut Placed) {
 /// The callee picks up as the caller gives up, his 200 on its way for
 /// `transit`: his dialog is ACKed and BYEd on that one 200.
 async fn picked_up(name: &str, transit: Duration) {
-    let mut p = returned(name).await;
+    picked_up_on(returned(name).await, transit).await;
+}
+
+async fn picked_up_on(mut p: Placed, transit: Duration) {
     far_callee(&mut p, transit);
     p.at_bob.respond(200, "OK").with_sdp(ANSWER).await;
     gives_up(&mut p).await;
@@ -149,4 +159,71 @@ async fn a_bye_behind_the_backups_ending_draws_its_final() {
 #[tokio::test(start_paused = true)]
 async fn a_bye_crossing_the_backups_ending_draws_its_final() {
     hung_up_by_both("bye-crossing-the-ending", UNREAD).await;
+}
+
+/// The primary's own endpoint reads ready ahead of the end: the call it took
+/// back runs its timers and holds its transactions.
+#[tokio::test(start_paused = true)]
+async fn a_200_behind_the_ending_is_served_on_an_armed_call() {
+    let mut p = returned("200-on-an-armed-call").await;
+    p.fh.flap_ready("b1");
+    p.proxy.set_health("b1", WorkerHealth::Dead);
+    passes(Duration::from_millis(1)).await;
+    assert!(!p.w_b1.parks(&p.ringing_ref), "the call is armed");
+    picked_up_on(p, READ).await;
+}
+
+/// The CANCEL the backup owes waits for the callee's first provisional (RFC
+/// 3261 §9.1), which reaches the primary.
+#[tokio::test(start_paused = true)]
+async fn a_first_180_behind_the_ending_draws_the_cancel() {
+    let silent = place_ringing_for("180-draws-the-cancel", Callee::Silent, RING).await;
+    let mut p = returned_from(silent).await;
+    far_callee(&mut p, READ);
+    gives_up(&mut p).await;
+    p.at_bob.respond(180, "Ringing").await;
+    passes(AT_ONCE).await;
+    let copy = p.bob.receive_tolerating("INVITE", &["OPTIONS"]).await;
+    let branch = |txn: &ServerTxn| txn.request().top_via().branch().map(str::to_owned);
+    assert_eq!(branch(&copy), branch(&p.at_bob), "a copy of the INVITE he took");
+    p.bob.receive_tolerating("CANCEL", &["OPTIONS"]).await.respond(200, "OK").await;
+    p.at_bob.respond(487, "Request Terminated").await;
+    p.bob.receive_tolerating("ACK", &["OPTIONS"]).await;
+    over(p).await;
+}
+
+/// The callee's 183 lands at the primary ahead of the backup's ending, so the
+/// two copies diverged. The primary ends the call too: his 487 dials no next
+/// route for a caller who has hers.
+#[tokio::test(start_paused = true)]
+async fn an_ending_the_primary_diverged_from_dials_no_next_route() {
+    let mut fh = FailoverHarness::new("diverged-ending-dials-no-one", &["b1", "b2"]);
+    let alice = fh.agent("alice", "127.0.0.1:5060").await;
+    let bob = fh.agent("bob", "127.0.0.1:5070").await;
+    let carol = fh.agent("carol", "127.0.0.1:5071").await;
+    let engine = ScriptedDecisionEngine::builder()
+        .fallback(|_| {
+            let mut route = route_to("127.0.0.1", 5070);
+            route.no_answer_ms = Some(RING.as_millis() as i64);
+            route.callback_context = Some("next".into());
+            NewCallResponse::Route(route)
+        })
+        .on_failure(|_| CallTreatment::Route(route_to("127.0.0.1", 5071)))
+        .build();
+    let (proxy, w_b1, w_b2) = bring_up_deciding(&mut fh, std::sync::Arc::new(engine)).await;
+    let cluster = Cluster { fh, alice, bob, proxy, w_b1, w_b2 };
+    let mut p = returned_from(place_on(cluster, Callee::Ringing, RING, Some(OFFER)).await).await;
+    far_callee(&mut p, Duration::from_millis(10));
+    p.at_bob.respond(183, "Session Progress").with_sdp(ANSWER).await;
+    gives_up(&mut p).await;
+    p.bob.receive_tolerating("CANCEL", &["OPTIONS"]).await.respond(200, "OK").await;
+    far_callee(&mut p, 3 * READ);
+    p.at_bob.respond(487, "Request Terminated").await;
+    passes(READ).await;
+    p.fh.flap_ready("b1");
+    passes(AT_ONCE).await;
+    let dialled = carol.try_receive_tolerating("INVITE", &["OPTIONS"]).await;
+    assert!(dialled.is_none(), "the next callee rings for a caller who gave up");
+    p.bob.receive_tolerating("ACK", &["OPTIONS"]).await;
+    over(p).await;
 }
