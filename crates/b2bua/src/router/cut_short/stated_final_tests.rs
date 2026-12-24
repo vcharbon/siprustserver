@@ -2,15 +2,19 @@
 //! not have been sent: the final leaves again, unless the call is a live
 //! takeover copy, whose primary owes it.
 
+use std::net::SocketAddr;
+use std::time::Duration;
+
 use call::CallModelState;
 use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
 use super::release_from_record;
-use crate::router::test_support::{first_final, given_up, node_on, src};
+use crate::router::test_support::{first_final, given_up, invite, node_on, src, NODE_SIP_ADDR};
 
 /// The final the caller hears once `w0` released from its record a call of
-/// `pri` reading `state`, which states her 408.
+/// `pri` reading `state`, which states her 408, her INVITE unanswered in its
+/// transaction layer.
 async fn heard(pri: &str, state: CallModelState) -> Option<u16> {
     let net = SimulatedSignalingNetwork::new(1);
     let node = node_on(&net, "w0", |_| {}, Vec::new()).await;
@@ -24,6 +28,9 @@ async fn heard(pri: &str, state: CallModelState) -> Option<u16> {
         ctx.state.mark_takeover(&call_ref);
     }
     let guard = ctx.state.lock(&call_ref).await;
+    let offered = invite(pri, bak, "stated-final@unit");
+    caller.send_to(offered.image(), SocketAddr::from(NODE_SIP_ADDR)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(10)).await;
     release_from_record(&ctx, &call_ref, ctx.clock.now_ms()).await;
     drop(guard);
     assert_eq!(node.metrics.handler_panics_total(), 0, "no step panicked");
