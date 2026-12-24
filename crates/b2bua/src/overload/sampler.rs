@@ -2,11 +2,21 @@
 //! bounded by the process's CPU budget.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use load_shed::{clamp01, LoadSampler};
 
 use super::cpu_budget::CpuBudget;
+use super::OverloadSignal;
 use crate::poison::{locked, OVERLOAD_SAMPLER};
+
+/// How long a CPU budget read stands, in real time: half the sample period, so
+/// every tick of a live clock takes a fresh one and the ticks a paused clock
+/// runs through in a burst share one.
+const BUDGET_STANDS: Duration = match OverloadSignal::SAMPLE_PERIOD.checked_div(2) {
+    Some(half) => half,
+    None => OverloadSignal::SAMPLE_PERIOD,
+};
 
 /// Production [`LoadSampler`] — a faithful tokio runtime busy-ratio.
 ///
@@ -26,8 +36,9 @@ use crate::poison::{locked, OVERLOAD_SAMPLER};
 /// proxy band classifier and the panic-ELU rung both key on. The
 /// capacity is [`CpuBudget::capacity`]: the cgroup CPU quota when it is below
 /// the worker count and the affinity set gives every worker a CPU, else the
-/// worker count. The budget is re-read on every `elu()`, so a resized limit
-/// takes effect at the next sample; a read that fails keeps the last one. The GC
+/// worker count. An `elu()` at least [`BUDGET_STANDS`] of real time after the
+/// last budget read takes a fresh one, so a resized limit takes effect at the
+/// next sample; a read that fails keeps the last one. The GC
 /// fraction is structurally `0`: Rust has no stop-the-world GC pauses to
 /// attribute.
 ///
@@ -61,6 +72,8 @@ struct BusySnapshot {
     busy_total: std::time::Duration,
     budget: CpuBudget,
     elu: f64,
+    /// How long that read still stands.
+    budget_stands: Duration,
 }
 
 impl LiveLoadSampler {
@@ -83,16 +96,16 @@ impl LiveLoadSampler {
                 busy_total,
                 budget: budget().unwrap_or(CpuBudget { quota: None, affinity: None }),
                 elu: 0.0,
+                budget_stands: BUDGET_STANDS,
             }),
         }
     }
 
-    /// The budget read now, or `last` when the read was voided; stored as `last`.
-    fn refresh_budget(&self, last: &mut CpuBudget) -> CpuBudget {
+    /// Read the budget now into `last`, which a voided read leaves as it is.
+    fn refresh_budget(&self, last: &mut CpuBudget) {
         if let Some(budget) = (self.budget)() {
             *last = budget;
         }
-        *last
     }
 
     /// Sum `worker_total_busy_duration` across all runtime workers (the cumulative
@@ -116,7 +129,8 @@ impl LoadSampler for LiveLoadSampler {
         let workers = handle.metrics().num_workers();
 
         let mut prev = locked(&self.prev, OVERLOAD_SAMPLER);
-        let wall = now.saturating_duration_since(prev.at).as_secs_f64();
+        let elapsed = now.saturating_duration_since(prev.at);
+        let wall = elapsed.as_secs_f64();
         // An empty window measures nothing: two reads in the same instant, or
         // a concurrent read that took `now` before this one and the lock
         // after it. It repeats the last ELU rather than reading an idle loop.
@@ -127,7 +141,12 @@ impl LoadSampler for LiveLoadSampler {
         prev.at = now;
         prev.busy_total = busy_now;
         // Busy fraction of the CPU the runtime may use over the interval.
-        let capacity = self.refresh_budget(&mut prev.budget).capacity(workers);
+        prev.budget_stands = prev.budget_stands.saturating_sub(elapsed);
+        if prev.budget_stands.is_zero() {
+            prev.budget_stands = BUDGET_STANDS;
+            self.refresh_budget(&mut prev.budget);
+        }
+        let capacity = prev.budget.capacity(workers);
         prev.elu = clamp01(busy / (capacity * wall));
         prev.elu
     }
@@ -142,7 +161,7 @@ impl LoadSampler for LiveLoadSampler {
 #[cfg(test)]
 mod sampler_tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     /// A voided budget read keeps the last full one; the next full read replaces it.
     #[test]
@@ -154,10 +173,32 @@ mod sampler_tests {
         }
         let s = LiveLoadSampler::with_budget(source);
         let mut last = CpuBudget { quota: None, affinity: None };
-        assert_eq!(s.refresh_budget(&mut last).capacity(1), 0.5);
+        s.refresh_budget(&mut last);
+        assert_eq!(last.capacity(1), 0.5);
         VOID.store(true, Ordering::Relaxed);
-        assert_eq!(s.refresh_budget(&mut last).capacity(1), 0.5);
+        s.refresh_budget(&mut last);
         assert_eq!(last.quota, Some(0.5));
+    }
+
+    /// Reads in a burst share one budget read; one past [`BUDGET_STANDS`] takes
+    /// a fresh one.
+    #[tokio::test]
+    async fn a_burst_of_reads_shares_one_budget_read() {
+        static READS: AtomicUsize = AtomicUsize::new(0);
+        fn source() -> Option<CpuBudget> {
+            READS.fetch_add(1, Ordering::Relaxed);
+            Some(CpuBudget { quota: None, affinity: None })
+        }
+        let s = LiveLoadSampler::with_budget(source);
+        s.prev.lock().unwrap().budget_stands = Duration::from_secs(3600);
+        for _ in 0..10 {
+            s.elu();
+        }
+        assert_eq!(READS.load(Ordering::Relaxed), 1, "the read at construction stands");
+        s.prev.lock().unwrap().budget_stands = Duration::ZERO;
+        s.elu();
+        assert_eq!(READS.load(Ordering::Relaxed), 2, "past it, a fresh one");
+        assert_eq!(s.prev.lock().unwrap().budget_stands, BUDGET_STANDS, "which stands in turn");
     }
 
     /// A read whose window is empty, as a concurrent read that locked first
