@@ -45,6 +45,10 @@ const DAVE: &str = "192.0.2.2:5060";
 /// Why a run whose merged copy comes from another party has unnamed peers.
 pub(super) const COPY_FROM_ANOTHER: &str = "a merged copy comes from another party";
 
+/// Why a run where one party states another's identity has unnamed peers: named ones
+/// do not meet under it, and each has a call of its own.
+pub(super) const ANOTHERS_IDENTITY: &str = "a party calls under the identity of another";
+
 /// alice's offer, her media on the north network.
 pub(super) const OFFER_SDP: &str =
     "v=0\r\no=alice 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";

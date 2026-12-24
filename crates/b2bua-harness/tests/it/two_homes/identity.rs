@@ -7,10 +7,15 @@
 
 use std::time::Duration;
 
+use scenario_harness::Harness;
 use sip_message::{SipMessage, SipResponse};
 
 use super::wrong_home::{answered, hang_up, routes, waive_writing, Stated};
-use super::{TwoHomes, SOUTH};
+use super::{TwoHomes, ANOTHERS_IDENTITY, SOUTH};
+
+fn unnamed(scenario: &str) -> Harness {
+    Harness::of_unnamed_peers(scenario, ANOTHERS_IDENTITY)
+}
 
 /// The statuses of the finals queued at carol, each ACKed on its INVITE's
 /// branch `branch_of(cseq)` to `target`; a request queued there fails the
@@ -48,7 +53,7 @@ fn target(run: &TwoHomes) -> String {
 /// sweep that would reap it without them.
 #[tokio::test(start_paused = true)]
 async fn invites_under_a_live_calls_identity_on_the_other_home_keep_no_idle_call_alive() {
-    let run = TwoHomes::start_with("two-homes-identity-idle", routes, |sut| {
+    let run = TwoHomes::start_on(unnamed("two-homes-identity-idle"), routes, |sut| {
         sut.tune(|c| {
             c.keepalive_interval_sec = 3_600;
             c.reaper_idle_max_sec = 60;
@@ -82,7 +87,7 @@ async fn invites_under_a_live_calls_identity_on_the_other_home_keep_no_idle_call
 /// the cap never ends, and none reaches bob; alice hangs up.
 #[tokio::test(start_paused = true)]
 async fn invites_under_a_live_calls_identity_on_the_other_home_spend_nothing_of_its_cap() {
-    let run = TwoHomes::start_with("two-homes-identity-cap", routes, |sut| {
+    let run = TwoHomes::start_on(unnamed("two-homes-identity-cap"), routes, |sut| {
         sut.tune(|c| {
             c.max_messages_per_call_lifetime = 20;
             c.reaper_sweep_interval_sec = 3_600;
@@ -122,7 +127,7 @@ fn naming_point(out: &b2bua::rewrite::Outbound<'_>) -> b2bua::rewrite::Rewrite {
 /// home is handed to the embedder for a message to the south network.
 #[tokio::test(start_paused = true)]
 async fn an_identity_refused_on_the_other_home_passes_no_rewrite_point() {
-    let run = TwoHomes::start_with("two-homes-identity-bare", routes, |sut| {
+    let run = TwoHomes::start_on(unnamed("two-homes-identity-bare"), routes, |sut| {
         sut.tune(|c| c.outbound_rewrite = Some(naming_point))
     })
     .await;

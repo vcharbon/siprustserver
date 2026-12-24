@@ -52,11 +52,16 @@ impl Owner {
 
     /// The output of the `Cancelled` of the INVITE server transaction `id`:
     /// the unattributed lane while that transaction is filed attributed to no
-    /// call and the layer runs the lane, so the event stays behind the INVITE
-    /// it cancels, which rode the lane; else the event queue.
+    /// call and its INVITE rode the lane, so the event stays behind the INVITE
+    /// it cancels; else the event queue. The INVITE of an authenticated peer is
+    /// filed so whatever call it states, and rides by what it states.
     pub(super) fn cancelled_lane(&self, id: ServerTxnId<'_>) -> Lane {
-        let filed = self.server(id).is_some_and(|txn| self.files_unattributed(&txn.call_id, id));
-        if self.unattributed_tx.is_some() && filed {
+        let rode_aside = self.server(id).is_some_and(|txn| {
+            let invite = txn.original_request.as_ref();
+            self.files_unattributed(&txn.call_id, id)
+                && invite.is_none_or(|invite| names_no_call(invite))
+        });
+        if self.unattributed_tx.is_some() && rode_aside {
             Lane::Unattributed
         } else {
             Lane::Events

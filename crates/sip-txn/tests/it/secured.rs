@@ -362,3 +362,33 @@ async fn a_trip_is_of_the_peer_that_spent_the_budget() {
     heard(&mut other).await;
     assert_eq!(layer.taken(), 1, "the other peer goes on");
 }
+
+/// The call an authenticated peer states is judged by the consumer, so its re-INVITE
+/// opens attributed to none. The re-INVITE rode the event queue all the same, and the
+/// word of its CANCEL stays behind it there.
+#[tokio::test(start_paused = true)]
+async fn the_cancel_of_a_peers_reinvite_stays_behind_it() {
+    let lane = TransactionConfig { unattributed_lane: Some(16), ..config() };
+    let mut layer = Layer::new(lane).await;
+    let mut aside = layer.events.take_unattributed_lane().expect("the layer runs a lane");
+    let mut caller = layer.peer(PEER_BOX).await;
+    for (branch, names_the_call) in [("z9hG4bK-named", true), ("z9hG4bK-bare", false)] {
+        for method in ["INVITE", "CANCEL"] {
+            let request = inbound_request(method, branch, branch, Some("ours"));
+            let request = String::from_utf8(request).expect("SIP text");
+            let stated = if names_the_call { ";callRef=c1 SIP/2.0" } else { " SIP/2.0" };
+            let request = request.replacen(" SIP/2.0", stated, 1);
+            caller.write_all(request.as_bytes()).await.expect("writes");
+        }
+    }
+    let _ = heard(&mut caller).await;
+    let told = |event: TransactionEvent| match event {
+        TransactionEvent::Message { .. } => "INVITE",
+        TransactionEvent::Cancelled { .. } => "Cancelled",
+        _ => "other",
+    };
+    let queued: Vec<_> = std::iter::from_fn(|| layer.events.try_recv().ok()).map(told).collect();
+    let apart: Vec<_> = std::iter::from_fn(|| aside.try_recv().ok()).map(told).collect();
+    assert_eq!(queued, ["INVITE", "Cancelled"], "the call the first states");
+    assert_eq!(apart, ["INVITE", "Cancelled"], "the second states none");
+}

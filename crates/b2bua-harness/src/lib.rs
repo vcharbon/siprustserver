@@ -658,12 +658,18 @@ impl B2buaSut {
     /// Cancel `key` in the SUT's timer driver, the record untouched: a
     /// stand-in for a fire the per-call queue dropped.
     pub async fn cancel_driver_timer(&self, call_ref: &str, key: &call::TimerKey) {
-        self._core.cancel_driver_timer(call_ref, key).await;
+        self._core.cancel_driver_timer(&self.held_ref(call_ref), key).await;
     }
 
     /// Post `event` to the SUT's router as its timer driver or a callout
-    /// posts one: a stand-in for an event already in flight when it is posted.
-    pub fn post_event(&self, event: b2bua::CallEvent) {
+    /// posts one: a stand-in for an event already in flight when it is posted. It
+    /// goes to the call [`held_ref`](Self::held_ref) finds.
+    pub fn post_event(&self, mut event: b2bua::CallEvent) {
+        if let b2bua::CallEvent::Timer { call_ref, .. }
+        | b2bua::CallEvent::InternalEvent { call_ref, .. } = &mut event
+        {
+            *call_ref = self.held_ref(call_ref);
+        }
         self._core.post_event(event);
     }
 

@@ -10,11 +10,11 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use b2bua_harness::stated_by_response;
-use scenario_harness::{Party, WaiverScope};
+use scenario_harness::{Harness, Party, WaiverScope};
 use sip_message::{SipMessage, SipResponse};
 
 use super::wrong_home::routes;
-use super::{TwoHomes, ANSWER_SDP, OFFER_SDP, SOUTH};
+use super::{TwoHomes, ANOTHERS_IDENTITY, ANSWER_SDP, OFFER_SDP, SOUTH};
 
 const CALL_ID: &str = "same-instant@192.0.2.1";
 const TAG: &str = "same-instant-alice";
@@ -60,10 +60,10 @@ async fn carols_finals(
     cseq_offset: u32,
     between: Duration,
 ) -> Vec<(u16, Option<String>)> {
-    let run = TwoHomes::start_with(name, routes, |sut| {
-        sut.tune(|c| c.outbound_rewrite = Some(naming_point))
-    })
-    .await;
+    let h = Harness::of_unnamed_peers(name, ANOTHERS_IDENTITY);
+    let run =
+        TwoHomes::start_on(h, routes, |sut| sut.tune(|c| c.outbound_rewrite = Some(naming_point)))
+            .await;
     let why = "carol sends an INVITE under alice's identity: the deviation under test";
     for rule in ["mid-dialog-wire-destination", "mid-dialog-tags"] {
         run.h.waive(WaiverScope::rule(rule, why).on_party("carol").conditional());

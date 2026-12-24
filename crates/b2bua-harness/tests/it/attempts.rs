@@ -142,6 +142,7 @@ fn watched(call: &Call) -> Vec<AttemptId> {
 
 /// The terminated record of `call_ref`.
 fn terminated(b2bua: &B2buaSut, call_ref: &str) -> Call {
+    let call_ref = b2bua.held_ref(call_ref);
     b2bua
         .terminated_calls()
         .into_iter()
