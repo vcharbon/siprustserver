@@ -45,6 +45,17 @@ use crate::store::CallGuard;
 use crate::turn_scope::TurnScope;
 use b2bua_sdk::event::CallEvent;
 
+/// Trace on a sampled `call` the datagram `event` brought, as the socket
+/// received it (ADR-0026): what the parser normalizes stays visible. Traced
+/// before any answer to it, so a takeover's trace holds what triggered it.
+fn trace_arrival(call: &Call, event: &CallEvent, now_ms: i64) {
+    if let CallEvent::Sip { src, datagram, .. } = event {
+        if crate::trace::sampled(call) {
+            crate::trace::emit::sip_in(call, now_ms, *src, datagram);
+        }
+    }
+}
+
 /// The per-call handler body: check the call out, run the handler, commit.
 /// `matched_client_txn`: a response `event` carries answered a client
 /// transaction the transaction layer holds. `admitted` is a new call admitted
@@ -159,18 +170,7 @@ pub(super) async fn process(
         if screened.is_err() {
             return false;
         }
-        // Traced call: the message as it arrived, raw (ADR-0026), before any
-        // answer to it — the re-offer's or the stray-CANCEL 481 — so the
-        // datagram that triggered a takeover is in the trace. `datagram` is the
-        // received datagram itself, before the transport's Via stamp, so a
-        // lenient-parser normalization — a folded header, an odd-cased name, a
-        // rewritten URI — stays visible in the very artifact that exists to
-        // diagnose it. Guarded, and it borrows: no copy either way.
-        if let CallEvent::Sip { src, datagram, .. } = event {
-            if crate::trace::sampled(&call) {
-                crate::trace::emit::sip_in(&call, now_ms, *src, datagram);
-            }
-        }
+        trace_arrival(&call, event, now_ms);
         if Box::pin(answer_copy(ctx, &call, event)).await {
             return false;
         }
