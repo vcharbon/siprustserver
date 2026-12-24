@@ -302,6 +302,62 @@ fn b_invite_timeout() -> RuleDefinition {
     )
 }
 
+/// `release-result-reroute`: the release consult answered with a route, whose
+/// replacement leg is dialled as the initial route's is, features and limiter
+/// holds included. A call going away, or one a reroute is under way on, dials
+/// none. One guard bounds the whole of it, so no reroute extends a call past its
+/// cap.
+fn result_reroute() -> RuleDefinition {
+    rule(
+        "release-result-reroute",
+        &[],
+        Match::internal_event().topic("call-release-result").outcome("reroute"),
+        |ctx| {
+            if super::defaults::fold_lands_on_going_away_call(ctx) {
+                return ok(vec![]);
+            }
+            if ctx.call.reroute_active() {
+                return ok(vec![]);
+            }
+            let payload = match ctx.event {
+                b2bua_sdk::event::CallEvent::InternalEvent { payload, .. } => payload,
+                _ => return None,
+            };
+            let fold = super::defaults::parse_route_fold(payload)?;
+            let new_leg_id = ctx.call.next_b_leg_id();
+            let mut actions = super::defaults::route_fold_parity_actions(&fold, ctx);
+            let leg_body = fold.leg_body(ctx);
+            let attempt = fold.attempt(call::AttemptCause::Reroute, payload);
+            actions.push(RuleAction::CreateLeg {
+                home: fold.dialled_from(ctx),
+                destination: fold.destination,
+                new_ruri: fold.new_ruri,
+                new_from: fold.new_from,
+                new_to: fold.new_to,
+                callback_context: fold.callback_context,
+                body_override: leg_body,
+                header_updates: fold.header_updates,
+                header_adds: fold.header_adds,
+                kind: None,
+                attempt: Some(attempt),
+            });
+            actions.push(RuleAction::SetReroute {
+                state: Some(RerouteState {
+                    phase: ReroutePhase::BLegDialing,
+                    new_leg_id,
+                    started_at_ms: ctx.now_ms,
+                    pending_a_realign: None,
+                }),
+            });
+            actions.push(RuleAction::arm(
+                guard_timer(),
+                TimerDelay::secs(ctx.config.release_reroute_guard_sec),
+            ));
+            ok(actions)
+        },
+    )
+}
+
 /// The release/reroute rule set (CORE; registered before the generic core
 /// rules in `defaults::default_rules_with`).
 pub fn release_reroute_rules() -> Vec<RuleDefinition> {
@@ -346,73 +402,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                 ok(actions)
             },
         ),
-        // ── release consult folded: `reroute` → replacement b-leg + slice.
-        // Output parity with the initial/failover route: the
-        // shared `route_fold_parity_actions` applies features (incl. the
-        // GlobalDuration re-arm — the rerouted call gets the route's fresh
-        // cap), service_ext, subscriptions, and the limiter holds (the
-        // reroute's admitted holds replace the call's); `CreateLeg` honors
-        // the identity/header/body rewrites.
-        rule(
-            "release-result-reroute",
-            &[],
-            Match::internal_event().topic("call-release-result").outcome("reroute"),
-            |ctx| {
-                // Fold landed on a going-away call: no replacement leg
-                // for a call whose parties already hung up (see
-                // `fold_lands_on_going_away_call`).
-                if super::defaults::fold_lands_on_going_away_call(ctx) {
-                    return ok(vec![]);
-                }
-                // A reroute already in progress answered the call's consult:
-                // this fold dials no second replacement.
-                if ctx.call.reroute_active() {
-                    return ok(vec![]);
-                }
-                let payload = match ctx.event {
-                    b2bua_sdk::event::CallEvent::InternalEvent { payload, .. } => payload,
-                    _ => return None,
-                };
-                let fold = super::defaults::parse_route_fold(payload)?;
-                // The slice's `new_leg_id` names the leg CreateLeg mints.
-                let new_leg_id = ctx.call.next_b_leg_id();
-                // The cap that raised the consult has fired; the reroute's
-                // features re-arm it where their anchor says: here at
-                // creation, else at the replacement leg's answer.
-                let mut actions = super::defaults::route_fold_parity_actions(&fold, ctx);
-                let leg_body = fold.leg_body(ctx);
-                let attempt = fold.attempt(call::AttemptCause::Reroute, payload);
-                actions.push(RuleAction::CreateLeg {
-                    home: fold.dialled_from(ctx),
-                    destination: fold.destination,
-                    new_ruri: fold.new_ruri,
-                    new_from: fold.new_from,
-                    new_to: fold.new_to,
-                    callback_context: fold.callback_context,
-                    body_override: leg_body,
-                    header_updates: fold.header_updates,
-                    header_adds: fold.header_adds,
-                    kind: None,
-                    attempt: Some(attempt),
-                });
-                actions.push(RuleAction::SetReroute {
-                    state: Some(RerouteState {
-                        phase: ReroutePhase::BLegDialing,
-                        new_leg_id,
-                        started_at_ms: ctx.now_ms,
-                        pending_a_realign: None,
-                    }),
-                });
-                // One overall guard bounding the whole treatment (dial +
-                // realign + old-leg BYE) — a wedged reroute must never extend
-                // the call past its cap.
-                actions.push(RuleAction::arm(
-                    guard_timer(),
-                    TimerDelay::secs(ctx.config.release_reroute_guard_sec),
-                ));
-                ok(actions)
-            },
-        ),
+        result_reroute(),
         rule(
             "reroute-b-200",
             &["confirm-dialog", "relay-reinvite-response"],
