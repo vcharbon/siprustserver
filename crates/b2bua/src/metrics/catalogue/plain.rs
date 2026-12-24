@@ -359,7 +359,7 @@ plain_counters! {
     ) => repl_stand_down, bump_repl_stand_down, repl_stand_down_total;
     REPL_TERMINAL_LOST = (
         "b2bua_repl_terminal_lost_total",
-        "backup-held deferred terminals whose primary, a member that reads ready here or that no dead verdict here holds, never reclaimed them past the replica TTL: limiter released + memory freed by the periodic reap, but NO CDR — the accepted lost-CDR double-failure (ADR-0020 X3) — or any replica whose reap panicked before its CDR was written. Stays ~0 in a healthy cluster",
+        "backup-held deferred terminals whose primary, a member that reads ready here or that no dead verdict here holds, never reclaimed them past the replica TTL: limiter released + memory freed by the periodic reap, but NO CDR — the accepted lost-CDR double-failure (ADR-0020 X3) — or a replica the reap could not decode, judge or write the CDR of. Stays ~0 in a healthy cluster",
     ) => repl_terminal_lost, bump_repl_terminal_lost, repl_terminal_lost_total;
     REPL_BOOTSTRAP_SEEDED = (
         "b2bua_repl_bootstrap_seeded_total",

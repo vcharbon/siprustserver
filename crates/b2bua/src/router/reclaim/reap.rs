@@ -39,8 +39,9 @@ use crate::turn_probe::SharedStep;
 /// hung turn, so it waits on no call's lock: a body whose lock a turn holds
 /// is ended by a task of its own once that turn let the lock go
 /// ([`end_after_its_holder`]). Each body is paid in a boxed future of its
-/// own, so the pass holds no body across an await, and behind a panic boundary
-/// of its own ([`panicked`]), so one that panics costs no other its end.
+/// own, so the pass holds no body across an await, its decode included behind
+/// panic boundaries of its own ([`panicked`]), so one that panics costs no
+/// other its end.
 pub(crate) async fn reap_expired_replicas(ctx: &Arc<RouterCtx>, now_ms: i64) {
     let reaped = ctx.state.reap_replica(now_ms).await;
     for stored in &reaped.expired {
@@ -55,23 +56,38 @@ pub(crate) async fn reap_expired_replicas(ctx: &Arc<RouterCtx>, now_ms: i64) {
     }
 }
 
-/// The call the evicted body `stored` holds.
+/// The call the evicted body `stored` holds. One that does not decode, or
+/// whose decode panics, names no call to release: its CDR is counted lost.
 async fn decoded(ctx: &RouterCtx, stored: &[u8]) -> Option<Enveloped> {
-    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Decode(stored));
-    ctx.state.decode_body(stored)
+    let decoding = async {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Decode(stored));
+        ctx.state.decode_body(stored)
+    };
+    let body = panicked::caught(ctx, "(not decoded)", decoding).await.flatten();
+    if body.is_none() {
+        ctx.metrics.bump_repl_terminal_lost();
+    }
+    body
 }
 
 /// Settle the expired `body`, a ghost or a deferred terminal, as its primary
-/// is gone or may still serve the call ([`reap_expired_replicas`]).
+/// is gone or may still serve the call ([`reap_expired_replicas`]). A
+/// judgement that panics is made once more; a second panic leaves the body
+/// alone as one whose primary may serve the call, its CDR counted lost.
 async fn settle_expired(ctx: &Arc<RouterCtx>, body: Enveloped, now_ms: i64) {
     let kind = match ended_or_ending(&body) {
         true => ReapedReplica::DeferredTerminal,
         false => ReapedReplica::Ghost,
     };
-    match (judged_gone(ctx, &body).await, kind) {
-        (Some(gone), _) => Box::pin(end(ctx, Reaped { body, kind, gone }, now_ms)).await,
-        (None, ReapedReplica::DeferredTerminal) => Box::pin(evict(ctx, body, now_ms)).await,
-        (None, ReapedReplica::Ghost) => {}
+    let judged = match judge(ctx, &body).await {
+        Err(Unjudged) => judge(ctx, &body).await,
+        judged => judged,
+    };
+    match (judged, kind) {
+        (Ok(Some(gone)), _) => Box::pin(end(ctx, Reaped { body, kind, gone }, now_ms)).await,
+        (_, ReapedReplica::DeferredTerminal) => Box::pin(evict(ctx, body, now_ms)).await,
+        (Ok(None), ReapedReplica::Ghost) => {}
+        (Err(Unjudged), ReapedReplica::Ghost) => ctx.metrics.bump_repl_terminal_lost(),
     }
 }
 
@@ -80,15 +96,17 @@ fn ended_or_ending(body: &Enveloped) -> bool {
     matches!(body.call.state, CallModelState::Terminating | CallModelState::Terminated)
 }
 
-/// How the primary of `body`'s call is gone ([`primary_gone`]). A judgement
-/// that panics reads it as one that may still serve the call.
-async fn judged_gone(ctx: &RouterCtx, body: &Enveloped) -> Option<Gone> {
+/// The judgement of a body's primary panicked.
+struct Unjudged;
+
+/// How the primary of `body`'s call is gone ([`primary_gone`]), if it is.
+async fn judge(ctx: &RouterCtx, body: &Enveloped) -> Result<Option<Gone>, Unjudged> {
     let call_ref = &body.call.call_ref;
     let judging = async {
         ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Judge(call_ref));
         primary_gone(ctx, call_ref)
     };
-    panicked::caught(ctx, call_ref, judging).await.flatten()
+    panicked::caught(ctx, call_ref, judging).await.ok_or(Unjudged)
 }
 
 /// How a call's primary is gone for the reap.
@@ -163,7 +181,7 @@ async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms
             ctx.metrics.count_read_dead_reap(kind);
         }
         Some(_) => {}
-        None => panicked::release(ctx, call_ref, &body.call).await,
+        None => panicked::release(ctx, call_ref, &body.call, now_ms).await,
     }
 }
 
@@ -204,7 +222,7 @@ fn end_after_its_holder(ctx: &Arc<RouterCtx>, reaped: Reaped) {
     let _ = tracked.send(());
 }
 
-mod panicked;
+pub(super) mod panicked;
 #[cfg(test)]
 mod panicked_judgement_tests;
 #[cfg(test)]
