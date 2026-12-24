@@ -146,6 +146,10 @@ pub struct TransactionConfig {
     /// transport and none is dropped. A datagram is taken whatever it holds.
     /// `None`, the default: half the queue.
     pub stream_events: Option<usize>,
+    /// Those at which the new calls of connections are refused, by the
+    /// [`new_call_gate`](Self::new_call_gate). `None`, the default: three
+    /// quarters of [`stream_events`](Self::stream_events).
+    pub stream_refuse_events: Option<usize>,
     /// The address every request the layer builds itself leaves for, whatever
     /// its Route or Request-URI says: the front proxy's, for an element behind
     /// one. `None`, the default: such a request goes to its own next hop.
@@ -201,6 +205,7 @@ impl TransactionConfig {
             keepalive_key: None,
             unattributed_lane: None,
             stream_events: None,
+            stream_refuse_events: None,
             first_hop: None,
             call_id_budget: None,
         }

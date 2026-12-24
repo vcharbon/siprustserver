@@ -33,22 +33,25 @@ pub(super) struct OnStream {
 /// The places of the events that connections raised.
 pub(super) struct StreamGate {
     places: Arc<Semaphore>,
-    max: usize,
+    /// The places free, or fewer, at which new calls are refused.
+    crowded_at: usize,
 }
 
 impl StreamGate {
-    /// `max` such events wait at most, one at least.
-    pub(super) fn new(max: usize) -> Self {
+    /// `max` such events wait at most, one at least, and new calls are refused
+    /// from `refuse` of them, three quarters unless stated.
+    pub(super) fn new(max: usize, refuse: Option<usize>) -> Self {
         let max = max.clamp(1, Semaphore::MAX_PERMITS);
+        let crowded_at = refuse.map_or(max / 4, |refuse| max.saturating_sub(refuse));
         #[expect(clippy::disallowed_methods, reason = "clamped to MAX_PERMITS")]
         let places = Semaphore::new(max);
-        Self { places: Arc::new(places), max }
+        Self { places: Arc::new(places), crowded_at }
     }
 
-    /// Whether the last quarter of the places is reached: it is kept for the
+    /// Whether the last places are reached: they are kept for the
     /// calls that exist, so new ones are refused before a connection stops.
     pub(super) fn is_crowded(&self) -> bool {
-        self.places.available_permits() <= self.max / 4
+        self.places.available_permits() <= self.crowded_at
     }
 
     /// The place of an event raised now; `None` past the bound, for the second

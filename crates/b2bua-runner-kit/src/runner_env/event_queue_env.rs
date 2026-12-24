@@ -14,6 +14,8 @@
 //! | `B2BUA_EVENT_QUEUE_REFUSE_INTERVAL_MS` | how long, ms, the delay stays at or past the refusal delay before new calls are refused | 150 |
 //! | `B2BUA_EVENT_QUEUE_ACCEPT_DELAY_MS` | the queue's delay, ms, at or below which they may be accepted again | 50 |
 //! | `B2BUA_EVENT_QUEUE_ACCEPT_HOLD_MS` | how long both accept bounds hold before new calls are accepted again | 3000 |
+//! | `B2BUA_EVENT_QUEUE_CONNECTION_REFUSE_DEPTH` | queued events of connections (TCP) at which their new calls are refused | 3/4 of the next |
+//! | `B2BUA_EVENT_QUEUE_CONNECTION_DEPTH` | queued events of connections at which none is read | half of the refuse depth |
 //!
 //! The delay is the larger of the age of the oldest event waiting in the
 //! event queue and the wait of the oldest datagram in the inbound UDP queue,
@@ -55,7 +57,8 @@
 //! Unset or blank takes the default. A value that is not a positive integer
 //! refuses the boot naming its variable, and so does each broken relation,
 //! naming both: an accept depth not below the refuse depth, a refuse depth
-//! past the event queue's bound, an accept delay not below the refuse delay,
+//! past the event queue's bound, a depth of connections not below the one it
+//! acts ahead of, an accept delay not below the refuse delay,
 //! and a refusal interval not below the hold (a refusal would end before a
 //! delay that persists could trip it again). The relation to the probe timers
 //! is the deployment's to keep: they are the proxy's settings, which a worker
@@ -71,6 +74,8 @@ const REFUSE_DELAY: &str = "B2BUA_EVENT_QUEUE_REFUSE_DELAY_MS";
 const REFUSE_INTERVAL: &str = "B2BUA_EVENT_QUEUE_REFUSE_INTERVAL_MS";
 const ACCEPT_DELAY: &str = "B2BUA_EVENT_QUEUE_ACCEPT_DELAY_MS";
 const ACCEPT_HOLD: &str = "B2BUA_EVENT_QUEUE_ACCEPT_HOLD_MS";
+const CONNECTION_DEPTH: &str = "B2BUA_EVENT_QUEUE_CONNECTION_DEPTH";
+const CONNECTION_REFUSE_DEPTH: &str = "B2BUA_EVENT_QUEUE_CONNECTION_REFUSE_DEPTH";
 
 /// The gate's bounds `lookup` states, checked against each other and the
 /// event queue's bound ([`EventQueueGateConfig::validate`]). `Err` names the
@@ -91,6 +96,7 @@ pub(crate) fn event_queue_gate_from_lookup(
         let n = positive(key, u64::try_from(default).unwrap_or(u64::MAX))?;
         usize::try_from(n).map_err(|_| format!("{key}={n}: out of range"))
     };
+    let stated_count = |key: &str| stated(lookup(key)).is_some().then(|| count(key, 0)).transpose();
     let gate = EventQueueGateConfig {
         refuse_depth: count(REFUSE_DEPTH, d.refuse_depth)?,
         accept_depth: count(ACCEPT_DEPTH, d.accept_depth)?,
@@ -98,6 +104,8 @@ pub(crate) fn event_queue_gate_from_lookup(
         refuse_interval_ms: positive(REFUSE_INTERVAL, d.refuse_interval_ms)?,
         accept_delay_ms: positive(ACCEPT_DELAY, d.accept_delay_ms)?,
         accept_hold_ms: positive(ACCEPT_HOLD, d.accept_hold_ms)?,
+        connection_depth: stated_count(CONNECTION_DEPTH)?,
+        connection_refuse_depth: stated_count(CONNECTION_REFUSE_DEPTH)?,
     };
     let named = |b: GateBound| match b {
         GateBound::RefuseDepth => (REFUSE_DEPTH, gate.refuse_depth.to_string()),
@@ -106,6 +114,10 @@ pub(crate) fn event_queue_gate_from_lookup(
         GateBound::RefuseInterval => (REFUSE_INTERVAL, gate.refuse_interval_ms.to_string()),
         GateBound::AcceptDelay => (ACCEPT_DELAY, gate.accept_delay_ms.to_string()),
         GateBound::AcceptHold => (ACCEPT_HOLD, gate.accept_hold_ms.to_string()),
+        GateBound::ConnectionDepth => (CONNECTION_DEPTH, gate.connection_depth().to_string()),
+        GateBound::ConnectionRefuseDepth => {
+            (CONNECTION_REFUSE_DEPTH, gate.connection_refuse_depth().to_string())
+        }
     };
     gate.validate().map_err(|violation| match violation {
         GateViolation::Zero(b) => format!("{}=0: must be a positive integer", named(b).0),
@@ -141,6 +153,8 @@ mod tests {
             refuse_interval_ms: 150,
             accept_delay_ms: 50,
             accept_hold_ms: 3_000,
+            connection_depth: None,
+            connection_refuse_depth: None,
         };
         assert_eq!(read(&[]), Ok(defaults));
         assert_eq!(read(&[(REFUSE_DEPTH, " ")]), Ok(defaults));
@@ -156,6 +170,8 @@ mod tests {
             (REFUSE_INTERVAL, "200"),
             (ACCEPT_DELAY, "100"),
             (ACCEPT_HOLD, "5000"),
+            (CONNECTION_DEPTH, "900"),
+            (CONNECTION_REFUSE_DEPTH, "800"),
         ])
         .unwrap();
         assert_eq!(
@@ -167,14 +183,24 @@ mod tests {
                 refuse_interval_ms: 200,
                 accept_delay_ms: 100,
                 accept_hold_ms: 5_000,
+                connection_depth: Some(900),
+                connection_refuse_depth: Some(800),
             }
         );
     }
 
     #[test]
     fn a_value_that_is_not_a_positive_integer_refuses_the_boot_naming_it() {
-        let keys =
-            [REFUSE_DEPTH, ACCEPT_DEPTH, REFUSE_DELAY, REFUSE_INTERVAL, ACCEPT_DELAY, ACCEPT_HOLD];
+        let keys = [
+            REFUSE_DEPTH,
+            ACCEPT_DEPTH,
+            REFUSE_DELAY,
+            REFUSE_INTERVAL,
+            ACCEPT_DELAY,
+            ACCEPT_HOLD,
+            CONNECTION_DEPTH,
+            CONNECTION_REFUSE_DEPTH,
+        ];
         for key in keys {
             for bad in ["0", "-1", "2s"] {
                 let err = read(&[(key, bad)]).unwrap_err();
@@ -187,6 +213,18 @@ mod tests {
     fn an_accept_depth_not_below_the_refuse_depth_refuses_the_boot_naming_both() {
         let err = read(&[(REFUSE_DEPTH, "300"), (ACCEPT_DEPTH, "300")]).unwrap_err();
         assert!(err.contains(REFUSE_DEPTH) && err.contains(ACCEPT_DEPTH), "{err}");
+    }
+
+    #[test]
+    fn a_depth_of_connections_past_the_one_it_precedes_refuses_the_boot_naming_both() {
+        assert!(read(&[(CONNECTION_DEPTH, "511"), (CONNECTION_REFUSE_DEPTH, "510")]).is_ok());
+        let err = read(&[(CONNECTION_DEPTH, "512")]).unwrap_err();
+        assert!(err.contains(CONNECTION_DEPTH) && err.contains(REFUSE_DEPTH), "{err}");
+        let err = read(&[(CONNECTION_REFUSE_DEPTH, "256")]).unwrap_err();
+        assert!(
+            err.contains(CONNECTION_REFUSE_DEPTH) && err.contains("CONNECTION_DEPTH=256"),
+            "{err}"
+        );
     }
 
     #[test]

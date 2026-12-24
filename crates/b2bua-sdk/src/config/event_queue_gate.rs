@@ -10,8 +10,7 @@
 /// have both stayed at or below their accept bounds for `accept_hold_ms`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EventQueueGateConfig {
-    /// Queued events at which the worker refuses new calls. Those raised by
-    /// connections hold half of it at most (ADR-0085 §5).
+    /// Queued events at which the worker refuses new calls.
     pub refuse_depth: usize,
     /// Queued events at or below which the worker may accept again.
     pub accept_depth: usize,
@@ -25,6 +24,12 @@ pub struct EventQueueGateConfig {
     pub accept_delay_ms: u64,
     /// How long, ms, both accept bounds hold before the worker accepts again.
     pub accept_hold_ms: u64,
+    /// Queued events raised by the messages of connections, all together, at
+    /// which none is read (ADR-0085 §5). `None`: half of `refuse_depth`.
+    pub connection_depth: Option<usize>,
+    /// Those at which the new calls of connections are refused. `None`: three
+    /// quarters of the depth at which none is read.
+    pub connection_refuse_depth: Option<usize>,
 }
 
 impl Default for EventQueueGateConfig {
@@ -36,6 +41,8 @@ impl Default for EventQueueGateConfig {
             refuse_interval_ms: 150,
             accept_delay_ms: 50,
             accept_hold_ms: 3_000,
+            connection_depth: None,
+            connection_refuse_depth: None,
         }
     }
 }
@@ -53,6 +60,8 @@ pub enum GateBound {
     RefuseInterval,
     AcceptDelay,
     AcceptHold,
+    ConnectionDepth,
+    ConnectionRefuseDepth,
 }
 
 impl GateBound {
@@ -65,6 +74,8 @@ impl GateBound {
             GateBound::RefuseInterval => "refuse_interval_ms",
             GateBound::AcceptDelay => "accept_delay_ms",
             GateBound::AcceptHold => "accept_hold_ms",
+            GateBound::ConnectionDepth => "connection_depth",
+            GateBound::ConnectionRefuseDepth => "connection_refuse_depth",
         }
     }
 
@@ -77,6 +88,8 @@ impl GateBound {
             GateBound::RefuseInterval => "B2BUA_EVENT_QUEUE_REFUSE_INTERVAL_MS",
             GateBound::AcceptDelay => "B2BUA_EVENT_QUEUE_ACCEPT_DELAY_MS",
             GateBound::AcceptHold => "B2BUA_EVENT_QUEUE_ACCEPT_HOLD_MS",
+            GateBound::ConnectionDepth => "B2BUA_EVENT_QUEUE_CONNECTION_DEPTH",
+            GateBound::ConnectionRefuseDepth => "B2BUA_EVENT_QUEUE_CONNECTION_REFUSE_DEPTH",
         }
     }
 }
@@ -102,10 +115,22 @@ impl EventQueueGateConfig {
         )
     }
 
+    /// The depth at which no connection is read.
+    pub fn connection_depth(&self) -> usize {
+        self.connection_depth.unwrap_or(self.refuse_depth / 2).max(1)
+    }
+
+    /// The depth at which the new calls of connections are refused.
+    pub fn connection_refuse_depth(&self) -> usize {
+        let depth = self.connection_depth();
+        self.connection_refuse_depth.unwrap_or(depth - depth / 4).max(1)
+    }
+
     /// The relations the gate needs: every bound positive, each accept bound
     /// below its refusal bound, the refusal depth within the queue's bound,
-    /// and the refusal interval below the hold, else a refusal would end
-    /// before a delay that persists could trip it again.
+    /// the refusal interval below the hold, else a refusal would end
+    /// before a delay that persists could trip it again, and the bounds of
+    /// connections, where stated, below the one each acts ahead of.
     pub fn validate(&self) -> Result<(), GateViolation> {
         let as_u64 = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
         let bounds = [
@@ -115,6 +140,8 @@ impl EventQueueGateConfig {
             (GateBound::RefuseInterval, self.refuse_interval_ms),
             (GateBound::AcceptDelay, self.accept_delay_ms),
             (GateBound::AcceptHold, self.accept_hold_ms),
+            (GateBound::ConnectionDepth, self.connection_depth.map_or(1, as_u64)),
+            (GateBound::ConnectionRefuseDepth, self.connection_refuse_depth.map_or(1, as_u64)),
         ];
         if let Some((bound, _)) = bounds.iter().find(|(_, v)| *v == 0) {
             return Err(GateViolation::Zero(*bound));
@@ -135,6 +162,20 @@ impl EventQueueGateConfig {
         }
         if self.refuse_depth > EVENT_QUEUE_CAPACITY {
             return Err(GateViolation::PastTheQueue);
+        }
+        if self.connection_depth.is_some_and(|depth| depth >= self.refuse_depth) {
+            return Err(GateViolation::NotBelow {
+                low: GateBound::ConnectionDepth,
+                high: GateBound::RefuseDepth,
+                why: "connections alone would have every caller refused",
+            });
+        }
+        if self.connection_refuse_depth.is_some_and(|depth| depth >= self.connection_depth()) {
+            return Err(GateViolation::NotBelow {
+                low: GateBound::ConnectionRefuseDepth,
+                high: GateBound::ConnectionDepth,
+                why: "connections would stop being read before a new call is refused",
+            });
         }
         Ok(())
     }

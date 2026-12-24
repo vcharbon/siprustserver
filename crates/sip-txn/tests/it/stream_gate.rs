@@ -233,6 +233,16 @@ async fn new_calls_of_connections_are_refused_before_their_share_is_full() {
     assert!(!is_refused(&*node.connection, "after", None).await, "room again: admitted");
 }
 
+#[tokio::test(start_paused = true)]
+async fn new_calls_of_connections_are_refused_from_the_depth_stated() {
+    let mut node =
+        Node::spawn(TransactionConfig { stream_refuse_events: Some(2), ..refusing() }, false).await;
+    send_infos(&*node.connection, &names("connection", 1)).await;
+    assert!(!is_refused(&*node.connection, "second", None).await);
+    assert!(is_refused(&*node.connection, "third", None).await);
+    while node.events.try_recv().is_ok() {}
+}
+
 /// A connection's events are bounded as its messages are: the share stays with
 /// the others.
 #[tokio::test(start_paused = true)]

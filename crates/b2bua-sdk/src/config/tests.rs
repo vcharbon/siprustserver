@@ -546,6 +546,9 @@ fn the_event_queue_gate_relations_are_checked() {
         EventQueueGateConfig { accept_delay_ms: d.refuse_delay_ms, ..d },
         EventQueueGateConfig { refuse_interval_ms: d.accept_hold_ms, ..d },
         EventQueueGateConfig { refuse_depth: EVENT_QUEUE_CAPACITY + 1, ..d },
+        EventQueueGateConfig { connection_depth: Some(0), ..d },
+        EventQueueGateConfig { connection_depth: Some(d.refuse_depth), ..d },
+        EventQueueGateConfig { connection_refuse_depth: Some(d.connection_depth()), ..d },
     ];
     for gate in refused {
         let err = with(gate).validate().unwrap_err();

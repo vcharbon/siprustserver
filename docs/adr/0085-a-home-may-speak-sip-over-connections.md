@@ -55,10 +55,10 @@ Each connection has 32 places, and connections are taken in turn, one message ea
 keeps its place until the call engine takes what it raised, so no connection fills the queue all
 of them share. The
 transaction layer takes a message only while the events that connections raised hold less than
-their share of the event queue (`TransactionConfig::stream_events`; the B2BUA gives them half the
-depth at which it refuses every new call). A connection past its places is not read, so its peer
+their share of the event queue (`TransactionConfig::stream_events`; in the B2BUA a setting,
+`connection_depth`, always below the depth at which it refuses every new call, half by default). A connection past its places is not read, so its peer
 is slowed by the transport and no message is dropped. New calls on connections draw 503 from
-three quarters of that share, and those of one connection that waited behind for the age at which
+a depth of their own below that share (`connection_refuse_depth`, three quarters by default), and those of one connection that waited behind for the age at which
 the event queue refuses. What a connection holds back counts against that connection
 alone: the node's own gate leaves out the messages that waited behind. A connection left unread for 8 s
 is closed. Datagrams are taken as if there were no connections.

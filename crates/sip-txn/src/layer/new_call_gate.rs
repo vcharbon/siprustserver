@@ -1,8 +1,8 @@
 //! [`NewCallGate`]: a consumer's switch on new calls, and the age of its queue,
 //! read at receipt. While the consumer holds the switch set, or while the
 //! oldest event it left in the queue has waited the gate's age, or, for an
-//! INVITE that came on a connection, while the events of connections hold three
-//! quarters of their share ([`stream_events`](crate::TransactionConfig::stream_events))
+//! INVITE that came on a connection, while the events of connections reach
+//! [`stream_refuse_events`](crate::TransactionConfig::stream_refuse_events)
 //! or that connection has been behind for the gate's age, an
 //! INVITE of the normal class that no transaction holds is refused before any 100 Trying
 //! or transaction exists, with the node's shared refusal

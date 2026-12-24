@@ -21,6 +21,7 @@ fn bounds() -> EventQueueGateConfig {
         refuse_interval_ms: 150,
         accept_delay_ms: 50,
         accept_hold_ms: 3_000,
+        ..EventQueueGateConfig::default()
     }
 }
 

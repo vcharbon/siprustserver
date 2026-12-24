@@ -51,9 +51,12 @@ Before check 3, the worker refuses a new INVITE with the Call-ID and From tag of
 peer ended after a stuck poll, for 212 s, normal or emergency. This is not a load check. See
 [ha.md](ha.md#incidents-and-timings).
 
-On a home over TCP, the messages of all connections hold at most half of the events of check 7 (256
-by default). At that limit, the worker reads no more from the connections, and TCP slows the
-peers. The worker refuses new calls from connections at three quarters of that limit (192). It
+On a home over TCP, two more limits apply before check 7. When the messages of all connections hold
+192 events, the worker refuses new calls from connections
+(`B2BUA_EVENT_QUEUE_CONNECTION_REFUSE_DEPTH`). When they hold 256 events, the worker reads no more
+from the connections, and TCP slows the peers (`B2BUA_EVENT_QUEUE_CONNECTION_DEPTH`). The defaults
+follow the limit of check 7: half of it, and three quarters of that half. Adjust them to your
+traffic: each limit must stay below the next one. The worker
 also refuses the new calls of a connection that sends more than the worker reads, when this
 continues for 450 ms or more. One connection holds at most 32 messages in the worker, so the calls
 of other connections and of UDP peers pass.

@@ -211,7 +211,10 @@ impl Owner {
             timers: DelayQueue::new(),
             parser,
             events_tx,
-            stream_gate: StreamGate::new(config.stream_event_capacity()),
+            stream_gate: StreamGate::new(
+                config.stream_event_capacity(),
+                config.stream_refuse_events,
+            ),
             reliable,
             on_stream: None,
             event_ages,
