@@ -32,6 +32,8 @@ pub(super) struct Lane {
     messages: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
     max_bytes: u32,
+    /// Half as many as `messages`, one at least.
+    aside: Arc<Semaphore>,
 }
 
 impl Lane {
@@ -41,6 +43,7 @@ impl Lane {
             messages: places(limits.max_queued),
             bytes: places(usize::try_from(max_bytes).unwrap_or(usize::MAX)),
             max_bytes,
+            aside: places(limits.max_queued.checked_div(2).unwrap_or(0)),
         }
     }
 
@@ -57,6 +60,7 @@ pub(super) struct Place {
     _message: OwnedSemaphorePermit,
     _bytes: OwnedSemaphorePermit,
     _endpoint: OwnedSemaphorePermit,
+    aside: Arc<Semaphore>,
 }
 
 /// The place a taken message still has in its connection's queue, until it and
@@ -65,12 +69,29 @@ pub(super) struct Place {
 /// part of that queue is bounded too. A clone holds none: a packet that is
 /// recorded or peeked at never stops its connection.
 #[derive(Debug, Default)]
-pub struct QueuePlace(Option<Arc<Place>>);
+pub struct QueuePlace {
+    held: Option<Arc<Place>>,
+    _aside: Option<OwnedSemaphorePermit>,
+}
 
 impl QueuePlace {
     /// The same place, held once more.
     pub fn share(&self) -> Self {
-        Self(self.0.clone())
+        Self { held: self.held.clone(), _aside: None }
+    }
+
+    /// The same, held for what waits behind the work of calls. Such messages keep
+    /// half of their connection's places at most, so its calls are read however
+    /// long they wait: `None` past it.
+    pub fn set_aside(&self) -> Option<Self> {
+        let Some(place) = self.held.as_ref() else { return Some(Self::default()) };
+        let aside = place.aside.clone().try_acquire_owned().ok()?;
+        Some(Self { held: self.held.clone(), _aside: Some(aside) })
+    }
+
+    /// Whether [`set_aside`](Self::set_aside) gives one now.
+    pub fn has_room_aside(&self) -> bool {
+        self.held.as_ref().is_none_or(|place| place.aside.available_permits() > 0)
     }
 }
 
@@ -139,7 +160,7 @@ impl Held {
         }
         self.depth = self.depth.saturating_sub(1);
         let behind = waiting.behind.map_or(Duration::ZERO, |since| since.elapsed());
-        let queued = QueuePlace(Some(Arc::new(waiting.place)));
+        let queued = QueuePlace { held: Some(Arc::new(waiting.place)), _aside: None };
         Some(UdpPacket { behind, queued, ..waiting.packet })
     }
 }
@@ -196,6 +217,7 @@ impl Inbound {
             _message: lane.messages.clone().try_acquire_owned().ok()?,
             _bytes: lane.bytes.clone().try_acquire_many_owned(lane.share(len)).ok()?,
             _endpoint: self.places.clone().try_acquire_owned().ok()?,
+            aside: lane.aside.clone(),
         })
     }
 
@@ -206,6 +228,7 @@ impl Inbound {
             _message: lane.messages.clone().acquire_owned().await.ok()?,
             _bytes: lane.bytes.clone().acquire_many_owned(lane.share(len)).await.ok()?,
             _endpoint: self.places.clone().acquire_owned().await.ok()?,
+            aside: lane.aside.clone(),
         })
     }
 

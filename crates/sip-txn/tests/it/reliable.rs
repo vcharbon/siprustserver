@@ -235,10 +235,11 @@ async fn the_answer_to_a_cancel_of_no_invite_here_goes_on_its_connection() {
 }
 
 /// Both lanes: one connection's messages hold no more places there than in its
-/// own queue, so another's still find room.
+/// own queue, half of them where they wait behind the work of calls, so another's
+/// still find room.
 #[tokio::test(start_paused = true)]
 async fn one_connection_never_fills_a_lane() {
-    for method in ["OPTIONS", "BYE"] {
+    for (method, most) in [("OPTIONS", 32), ("BYE", 16)] {
         let config = TransactionConfig {
             stateless_options: true,
             keepalive_lane: Some(64),
@@ -266,9 +267,10 @@ async fn one_connection_never_fills_a_lane() {
         while lane.try_recv().is_ok() {
             held += 1;
         }
-        assert!((32..=34).contains(&held), "{method}: {held}");
+        assert!((most..=most + 2).contains(&held), "{method}: {held}");
         elapse_ms(50).await;
-        assert!(lane.try_recv().is_ok(), "{method}: the rest comes as its places are given back");
+        let is_read_on = lane.try_recv().is_ok();
+        assert_eq!(is_read_on, method == "OPTIONS", "the BYEs past their share drew a 503");
         let _ = stack.drain_events();
     }
 }

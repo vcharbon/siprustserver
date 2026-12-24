@@ -34,6 +34,13 @@ impl Queued {
         let queued = on.map(|on| on.place.share()).unwrap_or_default();
         Self { event, _place: None, _queued: queued }
     }
+
+    /// [`on_lane`](Self::on_lane) for a lane served after the work of calls;
+    /// `None` where that connection has its share waiting there.
+    pub(super) fn aside(event: TransactionEvent, on: Option<&OnStream>) -> Option<Self> {
+        let queued = on.map_or_else(|| Some(QueuePlace::default()), |on| on.place.set_aside())?;
+        Some(Self { event, _place: None, _queued: queued })
+    }
 }
 
 /// The connection the packet of a turn came on.

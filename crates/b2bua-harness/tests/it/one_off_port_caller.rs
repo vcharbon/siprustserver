@@ -10,7 +10,8 @@ use std::time::Duration;
 use b2bua::config::Ceilings;
 use b2bua::decision::test_adapter::{reject, route_to};
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
-use b2bua_harness::{settle_until, B2buaSut};
+use b2bua::TurnProbes;
+use b2bua_harness::{settle_until, B2buaSut, Pace, RouterPace};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::{Harness, WaiverScope};
 use sip_message::sniff;
@@ -264,5 +265,56 @@ async fn she_cancels_her_call_after_another_peer_tried() {
     settle_until(|| sut.is_reaped()).await;
     sut.assert_fully_reaped();
     drop((alice, mallory));
+    let _ = h.finish().await;
+}
+
+/// Requests of hers that name no call here wait behind her calls' work without
+/// keeping it from being read on the connection they share.
+#[tokio::test(start_paused = true)]
+async fn the_strays_of_her_connection_hold_back_no_call_of_hers() {
+    let net = SimulatedSignalingNetwork::new(20);
+    let h = Harness::over_connections("strays-on-one-connection", net.clone());
+    let from: SocketAddr = FROM_PORT.parse().unwrap();
+    h.name_connection("alice", from);
+    let bob = h.agent("bob", BOB).await;
+    let decision = ScriptedDecisionEngine::builder()
+        .fallback(|_| NewCallResponse::Route(route_to("192.0.2.2", 5060)));
+    let pace = RouterPace::new();
+    let sut = B2buaSut::builder(Arc::new(decision.build()));
+    let sut = sut.turn_probe(TurnProbes::new(pace.clone())).start(&h, "b2bua", NODE).await;
+    let node: SocketAddr = NODE.parse().unwrap();
+    let mut alice = Caller(net.streams().connect(from, node).await.expect("connects"));
+    let someone = format!("sip:bob@{NODE}");
+    alice.send(invite("up", &someone, "1")).await;
+    bob.receive("INVITE").await.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    let ok = alice.answered(200, "INVITE").await;
+    let contact = header(&ok, "Contact");
+    let target = contact.trim_start_matches('<').split('>').next().unwrap().to_string();
+    let to = header(&ok, "To");
+    let in_dialog =
+        |method, cseq, branch| Sent { method, target: &target, call: "up", to: &to, cseq, branch };
+    alice.send(in_dialog("ACK", 1, "2")).await;
+    bob.receive("ACK").await;
+
+    pace.set("w0", Pace::PerTurn(Duration::from_millis(50)));
+    let calls: Vec<String> = (0..100).map(|n| format!("stray{n}")).collect();
+    for call in &calls {
+        let to = "<sip:bob@192.0.2.10>;tag=gone";
+        alice.send(Sent { method: "BYE", to, cseq: 7, ..invite(call, &someone, "1") }).await;
+    }
+    alice.send(in_dialog("BYE", 2, "3")).await;
+    let at_bob = tokio::time::timeout(Duration::from_millis(500), bob.receive("BYE")).await;
+    at_bob.expect("before the strays are done").respond(200, "OK").await;
+    pace.set("w0", Pace::Free);
+
+    let mut answers = alice.heard().await;
+    answers.extend(alice.heard().await);
+    let of = |status: &str| answers.iter().filter(|a| a.starts_with(status)).count();
+    assert_eq!(of("SIP/2.0 200 "), 1, "her BYE");
+    assert_eq!(of("SIP/2.0 481 ") + of("SIP/2.0 503 "), 100, "each stray has its answer");
+    assert!(of("SIP/2.0 481 ") >= 16, "those that waited are answered by the node");
+    settle_until(|| sut.is_reaped()).await;
+    sut.assert_fully_reaped();
+    drop(alice);
     let _ = h.finish().await;
 }

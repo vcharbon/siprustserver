@@ -57,12 +57,15 @@ impl Owner {
     }
 
     /// Whether a request riding `lane` may go on: `false` when the
-    /// unattributed lane is full, the request then dropped as a lost datagram
+    /// unattributed lane is full, or its connection's share of it
+    /// ([`QueuePlace::set_aside`](sip_net::stream::QueuePlace::set_aside)), the
+    /// request then dropped as a lost datagram
     /// is, before anything is made for it, and counted. The event queue
     /// always lets a request go on: its own discipline applies at the offer.
     pub(super) fn lane_has_room(&self, lane: Lane) -> bool {
-        let full = lane == Lane::Unattributed
-            && self.unattributed_tx.as_ref().is_some_and(|tx| tx.capacity() == 0);
+        let is_shared_out = || self.on_stream.as_ref().is_some_and(|on| !on.place.has_room_aside());
+        let is_full = |tx: &mpsc::Sender<Queued>| tx.capacity() == 0 || is_shared_out();
+        let full = lane == Lane::Unattributed && self.unattributed_tx.as_ref().is_some_and(is_full);
         if full {
             self.metrics.unattributed_lane_drops.fetch_add(1, Relaxed);
         }
@@ -110,13 +113,14 @@ impl Owner {
         let Some(tx) = self.unattributed_tx.as_ref().filter(|_| lane == Lane::Unattributed) else {
             return self.emit(event);
         };
-        match tx.try_send(Queued::on_lane(event, self.on_stream.as_ref())) {
-            Ok(()) => true,
-            Err(mpsc::error::TrySendError::Full(_)) => {
+        let queued = Queued::aside(event, self.on_stream.as_ref());
+        match queued.map(|queued| tx.try_send(queued)) {
+            Some(Ok(())) => true,
+            None | Some(Err(mpsc::error::TrySendError::Full(_))) => {
                 self.metrics.unattributed_lane_drops.fetch_add(1, Relaxed);
                 false
             }
-            Err(mpsc::error::TrySendError::Closed(_)) => false,
+            Some(Err(mpsc::error::TrySendError::Closed(_))) => false,
         }
     }
 }

@@ -64,6 +64,9 @@ the event queue refuses. What a connection holds back counts against that connec
 alone: the node's own gate leaves out the messages that waited behind. A connection left unread for 8 s
 is closed. Datagrams are taken as if there were no connections.
 
+Requests that name no call here wait behind the work of calls. Those of one connection hold half of
+its places at most, and the next draws 503: the BYE of its live call is read however many wait.
+
 ### 6. Nothing is sent twice, so nothing is dropped in silence
 
 Over a connection the layer runs no Timer A, E or G. A request the stack has no room for, or
@@ -79,6 +82,8 @@ PRACK waits past the bound of its call's queue. Departures:
   answers where its first copy came from.
 - **A request no response can be written for stays silent**: one whose lines cannot be echoed, or
   whose parse panicked.
+- **An answer given once its transaction is gone** goes nowhere over TLS (ADR-0086 §2). Its caller
+  gave up as long ago (64·T1, §17.1.2.2).
 
 ### 7. Framing is strict and bounded
 

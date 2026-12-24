@@ -13,6 +13,9 @@ use sip_message::generators::InDialogMethod;
 
 use crate::common::unrun::{one_permit_one_deep, one_permit_one_deep_with};
 
+/// The INFOs wait less than their sender does (64·T1, RFC 3261 §17.1.2.2).
+const BEFORE_THE_INFOS: Duration = Duration::from_secs(20);
+
 /// bob rings; while a parked call holds the only handler permit, two more
 /// of his provisionals fill alice's call's worker and queue, and he rejects
 /// the call 486. The layer ACKs the 486 and will not deliver it again, so it
@@ -114,11 +117,11 @@ async fn a_relayed_reinvite_timeout_on_a_full_per_call_queue_reaches_the_call() 
     let _b_reinvite = s.bob.receive("INVITE").await;
 
     let mut parked = carol.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
-    s.h.advance(Duration::from_millis(300)).await;
+    s.h.advance(BEFORE_THE_INFOS).await;
     let mut info1 = dialog.send_request(InDialogMethod::Info).send().await;
     s.h.advance(Duration::from_millis(300)).await;
     let mut info2 = dialog.send_request(InDialogMethod::Info).send().await;
-    s.h.advance(Duration::from_secs(33)).await;
+    s.h.advance(Duration::from_secs(33) - BEFORE_THE_INFOS).await;
     assert_eq!(s.b2bua.metrics().queue_drops_total(), 0, "the Timeout is not dropped");
     assert_eq!(s.b2bua.metrics().past_bound_total(), 1, "it waits past the full queue");
     s.h.advance(Duration::from_secs(6)).await;

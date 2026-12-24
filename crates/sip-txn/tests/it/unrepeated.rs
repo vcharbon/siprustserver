@@ -47,6 +47,34 @@ async fn a_request_that_finds_the_unattributed_lane_full_draws_a_503() {
     assert_eq!(stack.txn.metrics().active_transactions(), 2);
 }
 
+/// What names no call waits behind the work of calls: it keeps half of its
+/// connection's places at most, and the other half lets the calls there be read.
+#[tokio::test(start_paused = true)]
+async fn strays_that_wait_leave_their_connection_to_its_calls() {
+    let config = TransactionConfig { unattributed_lane: Some(1_024), ..config() };
+    let mut stack = Stack::over_connections(PEER, config).await;
+    let mut lane = stack.events.take_unattributed_lane().expect("the layer runs a lane");
+    let half = sip_net::stream::StreamLimits::default().max_queued / 2;
+    for n in 0..half {
+        sent(&stack, &stray("BYE", n)).await;
+    }
+    assert!(finals(&stack).is_empty());
+    for n in 0..3 * half {
+        sent(&stack, &stray("BYE", half + n)).await;
+        assert_eq!(finals(&stack), one(503, "BYE"));
+    }
+    let live = inbound_request("INVITE", "z9hG4bK-live", "live@u", None);
+    sent(&stack, &live).await;
+    let taken = stack.drain_events();
+    assert!(matches!(&taken[..], [TransactionEvent::Message { .. }]), "{taken:?}");
+
+    assert!(lane.try_recv().is_ok());
+    sent(&stack, &stray("BYE", 5_000)).await;
+    assert!(finals(&stack).is_empty(), "one was taken: there is room for one");
+    sent(&stack, &stray("BYE", 5_001)).await;
+    assert_eq!(finals(&stack), one(503, "BYE"));
+}
+
 /// The INVITE may belong to a call its consumer knows by its dialog: the event
 /// of its CANCEL waits for the lane's room, behind it.
 #[tokio::test(start_paused = true)]
