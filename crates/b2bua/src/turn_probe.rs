@@ -81,8 +81,14 @@ pub enum EntryStep {
     Ack,
     /// The answers to the CANCEL the layer holds for the turn are released.
     Cancel,
+    /// The first provisional of the re-INVITE the turn took is released.
+    Trying,
+    /// The server transaction of an answered INVITE is let go.
+    Relinquish,
     /// A limiter hold of the turn is handed to the release queue.
     LimiterRelease,
+    /// A request of the turn to an outside service is started.
+    Callout,
 }
 
 impl TurnPoint {

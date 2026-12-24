@@ -140,6 +140,7 @@ mod owed_ack_of_a_reinvite_2xx_at_the_kill;
 mod owed_ack_within_64t1;
 mod owed_reinvite_after_a_repeated_refusal;
 mod panic_behind_a_held_entry;
+mod panic_on_a_held_provisional;
 mod panic_on_a_held_rejection;
 mod panic_on_held_answers;
 mod panic_on_the_outbox;

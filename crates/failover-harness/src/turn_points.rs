@@ -134,6 +134,8 @@ pub struct TurnPoints {
     takeover_read_pace: Mutex<BTreeMap<String, std::time::Duration>>,
     /// The workers whose next message of a turn panics as it leaves.
     failing_sends: Mutex<std::collections::BTreeSet<String>>,
+    /// The workers whose next rider panics as it leaves.
+    failing_riders: Mutex<std::collections::BTreeSet<String>>,
     /// The step, no message of a turn, whose next run panics, by ordinal.
     failing_steps: Mutex<BTreeMap<String, EntryStep>>,
 }
@@ -213,6 +215,12 @@ impl TurnPoints {
     /// leaves; the later ones leave.
     pub fn fail_next_send(&self, node: &str) {
         locked(&self.failing_sends).insert(node.to_string());
+    }
+
+    /// The next rider `node` sends, what the router sends behind a call's write
+    /// outside a handler turn, panics as it leaves; the later ones leave.
+    pub fn fail_next_rider(&self, node: &str) {
+        locked(&self.failing_riders).insert(node.to_string());
     }
 
     /// The next `step` an outbox entry runs on `node` panics as it starts; the
@@ -430,6 +438,8 @@ impl TurnProbe for TurnPoints {
     }
 
     fn rider_step(&self, node: &str, _call_ref: &str) -> Option<Hold> {
+        let fails = locked(&self.failing_riders).remove(node);
+        assert!(!fails, "probe: a rider panics as it leaves {node}");
         let hold = locked(&self.rider_pace).get(node).copied()?;
         (!hold.is_zero()).then(|| Box::pin(tokio::time::sleep(hold)) as Hold)
     }

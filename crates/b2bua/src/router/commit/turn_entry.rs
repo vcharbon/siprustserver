@@ -95,7 +95,7 @@ impl TurnEntry {
         let ctx = &self.ctx;
         let call_ref = self.call_ref.as_str();
         if let Some(reinvite) = &self.trying {
-            steps.run(answer_trying(ctx, reinvite, superseded)).await;
+            steps.run(self.answer_trying(reinvite, superseded)).await;
         }
         if let Some(branch) = &self.ack {
             steps.run(self.release_ack(branch)).await;
@@ -104,7 +104,7 @@ impl TurnEntry {
             steps.run(self.release_cancel(held)).await;
         }
         for via in &self.relinquish {
-            steps.run(relinquish_answered(ctx, via)).await;
+            steps.run(self.relinquish_answered(via)).await;
         }
         if !superseded {
             for eff in &self.outbound {
@@ -114,7 +114,7 @@ impl TurnEntry {
                 steps.run(async { self.release_limiter(key) }).await;
             }
             for eff in callouts {
-                steps.run(async { call_out(ctx, &self.call, eff) }).await;
+                steps.run(async { self.call_out(eff) }).await;
             }
         }
         if steps.panicked() && !superseded {
@@ -155,6 +155,27 @@ impl TurnEntry {
         })
     }
 
+    /// Send the first provisional of `reinvite` or, for a turn its call's backup
+    /// `superseded`, let its server transaction go unanswered.
+    async fn answer_trying(&self, reinvite: &SipRequest, superseded: bool) {
+        self.starts(EntryStep::Trying);
+        if !superseded {
+            let _ = self.ctx.txn.release_trying(reinvite).await;
+        } else if let Some(key) = ServerTxnKey::of(reinvite) {
+            let _ = self.ctx.txn.relinquish_unanswered_server(key).await;
+        }
+    }
+
+    /// Let the server transaction of the answered INVITE received with `via` go.
+    async fn relinquish_answered(&self, via: &Via) {
+        self.starts(EntryStep::Relinquish);
+        if let Some(branch) = via.branch() {
+            let sent_by = sip_message::header::SentBy::of(via);
+            let key = ServerTxnKey::invite(branch.to_string(), sent_by);
+            let _ = self.ctx.txn.relinquish_server(key).await;
+        }
+    }
+
     /// Let the layer send the ACK it holds on the client INVITE at `branch`.
     async fn release_ack(&self, branch: &str) {
         self.starts(EntryStep::Ack);
@@ -187,6 +208,12 @@ impl TurnEntry {
             crate::trace::emit::limiter(&self.call, self.now_ms, "release queued", key);
         }
     }
+
+    /// Start the turn's request `eff` to an outside service.
+    fn call_out(&self, eff: FireAndForgetEffect) {
+        self.starts(EntryStep::Callout);
+        start_callout(&self.ctx, &self.call, eff);
+    }
 }
 
 /// Close the `steps` of an entry of `call_ref` released as `released`: a panic
@@ -212,27 +239,9 @@ pub(super) fn report_panicked(
     false
 }
 
-/// Send the first provisional of `reinvite` or, for a turn its call's backup
-/// `superseded`, let its server transaction go unanswered.
-async fn answer_trying(ctx: &RouterCtx, reinvite: &SipRequest, superseded: bool) {
-    if !superseded {
-        let _ = ctx.txn.release_trying(reinvite).await;
-    } else if let Some(key) = ServerTxnKey::of(reinvite) {
-        let _ = ctx.txn.relinquish_unanswered_server(key).await;
-    }
-}
-
-/// Let the server transaction of the answered INVITE received with `via` go.
-async fn relinquish_answered(ctx: &RouterCtx, via: &Via) {
-    if let Some(branch) = via.branch() {
-        let key = ServerTxnKey::invite(branch.to_string(), sip_message::header::SentBy::of(via));
-        let _ = ctx.txn.relinquish_server(key).await;
-    }
-}
-
 /// Start the off-turn request `eff` of `call` to an outside service, whose
 /// answer a later turn takes (see `callouts`).
-fn call_out(ctx: &Arc<RouterCtx>, call: &Call, eff: FireAndForgetEffect) {
+fn start_callout(ctx: &Arc<RouterCtx>, call: &Call, eff: FireAndForgetEffect) {
     match eff {
         FireAndForgetEffect::ReferAsyncHttp { call_ref, request } => {
             callouts::spawn_refer_callout(ctx, call, call_ref, request);
