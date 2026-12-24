@@ -104,6 +104,11 @@ list.
    retransmission may then draw 481.
 9. During an unannounced kill, a service deadline shorter than the takeover time may expire. The
    call then ends or continues cleanly.
+10. After a restart in place, the backup can still serve a call that the primary has taken back:
+   the backup changed the call while the primary read it, and the proxies do not route to the
+   primary yet. If the two workers change the call within one replication delay of each other,
+   the call gets a clean end. A service can also read an error in place of the answer to its
+   request (ADR-0055 §7).
 
 The price: every effect of a turn waits for the backup's apply, the 100 Trying included. The
 100 Trying of a new call waits up to one sync cap after the call's first write, 100 ms by
