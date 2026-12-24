@@ -321,3 +321,15 @@ async fn a_policy_that_panics_lets_nobody_in() {
     let tls = serving(&world, |s| s.policy = Arc::new(Faulty));
     assert_eq!(verdict(&tls, &world.a_box()).await, Err(Insecure::Fault));
 }
+
+/// A stranger is refused within the handshake, before it is told that it is
+/// over, not only once it is.
+#[tokio::test]
+async fn a_strangers_handshake_never_completes() {
+    let world = World::new();
+    let forged = TestAuthority::new("customers").issue(&Holder::of(&["a.boxes.example"]));
+    for resolver in [None, Some(shown(&forged, &forged))] {
+        let (refused, client) = met(&world.tls(), at(7), HERE, client_with(resolver, V12)).await;
+        assert!(refused.is_err() && client.is_err());
+    }
+}

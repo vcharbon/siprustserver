@@ -194,3 +194,32 @@ async fn a_destination_may_be_shown_a_certificate_of_its_own() {
     let refused = Tls::new(&settings, clock()).err();
     assert_eq!(refused, Some(SettingsRefused::NoAuthority));
 }
+
+/// Each address has its own peer: one configured peer is not another.
+#[tokio::test]
+async fn a_configured_peer_is_not_taken_for_another() {
+    let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
+    let second = Destination {
+        address: at(6),
+        server_name: "sip.second.example".to_string(),
+        peer: name("second"),
+        ..trunk(&carriers)
+    };
+    let mut settings = world.settings();
+    settings.destinations = vec![trunk(&carriers), second];
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    let (one, other) = (
+        carriers.issue(&Holder::of(&[TRUNK])),
+        carriers.issue(&Holder::of(&["sip.second.example"])),
+    );
+    for (to, shows, expected) in [
+        (5, &one, Ok("trunk")),
+        (6, &other, Ok("second")),
+        (5, &other, Err(())),
+        (6, &one, Err(())),
+    ] {
+        let secured = dialled(&tls, to, server(shows, shows, V13)).await.0;
+        let named = secured.as_ref().map(|s| s.peer.name.as_str()).map_err(|_| ());
+        assert_eq!(named, expected, "{to}");
+    }
+}
