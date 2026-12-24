@@ -72,5 +72,5 @@ pub use rfc_audit::{
     CrossMessageRules, Projections, RfcAudit, RfcFinding,
 };
 pub use simulated::{Fate, FlowPick, SendDelay, SendFate, SendFault, SimulatedSignalingNetwork};
-pub use stream_binds::StreamBinds;
+pub use stream_binds::{SecuringAt, StreamBinds};
 pub use streams::{Cutting, Dial, Dialling, SimulatedStreams};

@@ -47,8 +47,8 @@ pub enum HomesRefused {
         /// The endpoint's local address.
         bound: SocketAddr,
     },
-    /// A home states a transport its endpoint does not carry: datagrams for
-    /// UDP, connections for TCP. None carries TLS.
+    /// A home states another transport than its endpoint carries: one over TLS
+    /// needs an endpoint that secures its connections.
     Transport {
         /// The home's place, the first zero.
         place: usize,
@@ -92,8 +92,7 @@ pub(super) fn check_transports<'a>(
 ) -> Result<(), HomesRefused> {
     for (place, endpoint) in endpoints.enumerate() {
         let stated = config.homes.get(place).map_or(config.sip_transport, |home| home.transport);
-        let served = stated != Transport::Tls;
-        if !served || stated.is_reliable() != endpoint.stream_counters().is_some() {
+        if stated != endpoint.transport() {
             return Err(HomesRefused::Transport { place, stated });
         }
     }

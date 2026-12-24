@@ -437,9 +437,8 @@ impl RunnerEnv {
         }
         let bound = match transport {
             Transport::Udp => net.bind_udp(bind_opts).await,
-            Transport::Tcp | Transport::Tls => {
-                net.bind_stream(sip_net::BindStreamOpts::new(bind_opts)).await
-            }
+            Transport::Tcp => net.bind_stream(sip_net::BindStreamOpts::new(bind_opts)).await,
+            Transport::Tls => return Err(format!("{addr}: this runner serves no TLS")),
         };
         Ok(bound.map_err(|e| format!("bind {addr} failed: {e:?}"))?.into())
     }

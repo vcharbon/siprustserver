@@ -434,11 +434,8 @@ impl RecordingSignalingNetwork {
     ) -> Result<Box<dyn UdpEndpoint>, BindError> {
         let bind = opts.clone();
         let streams = self.0.sip_over_streams.as_ref().filter(|_| plane == BindPlane::Sip);
-        let endpoint = match streams.and_then(|streams| streams.limits_at(opts.addr)) {
-            Some(limits) => {
-                let opts = BindStreamOpts::new(opts).with_limits(limits);
-                self.0.inner.bind_stream(opts).await?
-            }
+        let endpoint = match streams.and_then(|streams| streams.opts_for(&opts)) {
+            Some(opts) => self.0.inner.bind_stream(opts).await?,
             None => self.0.inner.bind_udp(opts).await?,
         };
         Ok(self.recorded(endpoint, &bind, plane))

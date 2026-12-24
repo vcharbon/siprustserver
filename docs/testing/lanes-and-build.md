@@ -26,8 +26,8 @@ paused-clock test stays in the default lane: cut its timer churn at the source
 (clock guide, rule 5).
 
 `just test-connections [filterset]` runs the default lane of every crate that
-uses `scenario-harness` again with its SIP over connections
-(`SCENARIO_TRANSPORT=tcp`). It is part of `test-slow`, never of `test`. No
+uses `scenario-harness` again with its SIP over connections, then over TLS
+(`SCENARIO_TRANSPORT=tcp`, `tls`). It is part of `test-slow`, never of `test`. No
 test is listed: a harness whose network loses, holds or fails datagrams, or
 whose caller lent the network, keeps UDP by itself. A test that needs datagrams
 for a reason its network cannot tell declares it:

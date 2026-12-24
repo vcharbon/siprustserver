@@ -88,14 +88,13 @@ the connection is closed and the reason counted.
 
 ### 8. The suites run over both
 
-`just test-connections` (slow lane) replays every scenario crate over connections with its
-timers unchanged. A run that needs datagrams keeps UDP by itself; `over_datagrams(reason)`
+`just test-connections` (slow lane) replays every scenario crate over TCP, then over TLS
+(ADR-0086), its timers unchanged. A run that needs datagrams keeps UDP by itself; `over_datagrams(reason)`
 declares what a network cannot tell, and `with_hop_resends` a scenario that needs a message sent
 twice.
 
 ## Limits
 
-- TLS is stated as a transport and served by no endpoint: a node stating it is refused.
 - A relayed in-dialog request, and a rewritten message, stay within a datagram on every transport
   (513 past it), a few bytes short of the longest message a connection takes here.
 - A busy connection's 32 events delay the others in the event queue. A node that spends 9 ms on

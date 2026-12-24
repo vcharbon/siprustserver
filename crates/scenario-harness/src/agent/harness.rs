@@ -171,8 +171,8 @@ impl Harness {
         transport_kind: TransportKind,
         recv_timeout: Duration,
     ) -> Self {
-        let carrier = Carrier::asked_on_lent_network();
-        Self::build(scenario_name.into(), network, carrier, clock, transport_kind, recv_timeout)
+        let streams = Carrier::on_lent_network();
+        Self::build(scenario_name.into(), network, streams, clock, transport_kind, recv_timeout)
     }
 
     /// Shared constructor body: wrap the raw network in the recorder + the full
@@ -184,7 +184,7 @@ impl Harness {
     fn build(
         name: String,
         raw_network: Arc<dyn SignalingNetwork>,
-        carrier: Carrier,
+        sip_over_streams: Option<sip_net_testkit::StreamBinds>,
         clock: Clock,
         transport_kind: TransportKind,
         recv_timeout: Duration,
@@ -192,7 +192,7 @@ impl Harness {
         let recorder = Recorder::with_clock(transport_kind, clock);
         let audit_opts = sip_net_testkit::ScopedAuditOptions {
             cross_message_rules: sip_net_testkit::rfc_cross_message_rules(),
-            sip_over_streams: carrier.stream_binds(),
+            sip_over_streams,
             ..Default::default()
         };
         let wrapped = sip_net_testkit::with_all_contracts(

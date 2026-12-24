@@ -4456,6 +4456,8 @@ dependencies = [
  "sip-net",
  "sip-net-testkit",
  "sip-template",
+ "sip-tls",
+ "sip-tls-testkit",
  "tokio",
  "tracing",
 ]

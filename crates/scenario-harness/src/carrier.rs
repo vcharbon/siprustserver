@@ -1,17 +1,22 @@
 //! What carries the SIP of a run: UDP, or connections when
-//! `SCENARIO_TRANSPORT=tcp` replays the scenarios over them.
+//! `SCENARIO_TRANSPORT=tcp` replays the scenarios over them, TLS on them when
+//! it is `tls`.
 
 use std::io::Write;
 use std::net::SocketAddr;
 
 use sip_message::Transport;
 use sip_net::UdpEndpoint;
-use sip_net_testkit::{SimulatedSignalingNetwork, StreamBinds};
+use sip_net_testkit::{SimulatedSignalingNetwork, SimulatedStreams, StreamBinds};
+
+use crate::tls_mesh;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Carrier {
     Udp,
     Connections,
+    /// Connections, each secured by TLS.
+    Tls,
     /// Connections at these addresses, UDP elsewhere.
     ConnectionsAt(Vec<SocketAddr>),
 }
@@ -25,7 +30,8 @@ impl Carrier {
         match transport {
             "udp" => Self::Udp,
             "tcp" => Self::Connections,
-            other => panic!("SCENARIO_TRANSPORT is udp or tcp, not {other}"),
+            "tls" => Self::Tls,
+            other => panic!("SCENARIO_TRANSPORT is udp, tcp or tls, not {other}"),
         }
     }
 
@@ -35,10 +41,11 @@ impl Carrier {
         Self::asked().unless(net.needs_datagrams())
     }
 
-    /// The carrier the environment asks for, except on a network the harness
-    /// did not make: other sockets may be bound there, which reach UDP only.
-    pub fn asked_on_lent_network() -> Self {
-        Self::asked().unless(Some("its caller lent the network"))
+    /// UDP, on a network the harness did not make: other sockets may be bound
+    /// there, which reach UDP only.
+    pub fn on_lent_network() -> Option<StreamBinds> {
+        Self::asked().unless(Some("its caller lent the network"));
+        None
     }
 
     fn unless(self, needs_datagrams: Option<&str>) -> Self {
@@ -46,7 +53,7 @@ impl Carrier {
             return self;
         }
         let Some(reason) = needs_datagrams else {
-            note("over connections");
+            note(if self == Self::Tls { "over TLS" } else { "over connections" });
             return self;
         };
         eprintln!("[harness] this run is kept on UDP: {reason}");
@@ -54,11 +61,12 @@ impl Carrier {
         Self::Udp
     }
 
-    /// The SIP endpoints of the run bound as stream listeners.
-    pub fn stream_binds(self) -> Option<StreamBinds> {
+    /// The SIP endpoints of the run bound as listeners of `streams`.
+    pub fn stream_binds(self, streams: &SimulatedStreams) -> Option<StreamBinds> {
         match self {
             Self::Udp => None,
             Self::Connections => Some(StreamBinds::all()),
+            Self::Tls => Some(StreamBinds::all().secured(tls_mesh::securing(streams))),
             Self::ConnectionsAt(addrs) => Some(StreamBinds::at(addrs)),
         }
     }
@@ -66,10 +74,7 @@ impl Carrier {
 
 /// The transport `endpoint` carries, as what is sent from it states.
 pub fn transport_of(endpoint: &dyn UdpEndpoint) -> Transport {
-    match endpoint.stream_counters() {
-        Some(_) => Transport::Tcp,
-        None => Transport::Udp,
-    }
+    endpoint.transport()
 }
 
 /// Adds a run to the census `SCENARIO_CARRIERS` names, one line each, which
@@ -92,6 +97,7 @@ mod tests {
     fn a_run_leaves_udp_only_when_asked_and_free_to() {
         assert_eq!(Carrier::named("udp").unless(None), Carrier::Udp);
         assert_eq!(Carrier::named("tcp").unless(None), Carrier::Connections);
+        assert_eq!(Carrier::named("tls").unless(None), Carrier::Tls);
         assert_eq!(Carrier::named("tcp").unless(Some("a test of it")), Carrier::Udp);
     }
 

@@ -38,6 +38,7 @@ pub mod realcall;
 pub mod report;
 pub mod rfc_timers;
 pub mod run;
+mod tls_mesh;
 pub mod ugly_framing;
 
 /// Default one-hop transit delay (ms) the harness gives the simulated fabric.

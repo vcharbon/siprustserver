@@ -69,6 +69,7 @@ struct Fabric {
     dialling: Dialling,
     cutting: Option<Cutting>,
     timed_as_datagrams: bool,
+    handshakes_at_once: bool,
     /// Each dial that met no listener, from and to.
     unserved: Vec<(SocketAddr, SocketAddr)>,
     opened: u16,
@@ -142,6 +143,18 @@ impl SimulatedStreams {
     /// bytes, so a scenario written for datagrams keeps its instants.
     pub fn time_as_datagrams(&self) {
         self.lock().timed_as_datagrams = true;
+    }
+
+    /// Every later connection carries its bytes at once until its
+    /// [`handshake_over`](Self::handshake_over), so that one secured keeps the
+    /// instants of one that is not.
+    pub fn handshakes_at_once(&self) {
+        self.lock().handshakes_at_once = true;
+    }
+
+    /// What is written from now on between `a` and `b` takes the transit.
+    pub fn handshake_over(&self, a: SocketAddr, b: SocketAddr) {
+        self.pipes(a, b).iter().for_each(|pipe| pipe.arrive_at_once(false));
     }
 
     /// Every later dial of `to` meets `dial`.
@@ -227,6 +240,7 @@ impl SimulatedStreams {
         let way = |n| Pipe::new(self.transit, window, seed(n), self.awaited.clone());
         let out = Arc::new(way(0));
         let back = Arc::new(way(1));
+        [&out, &back].iter().for_each(|pipe| pipe.arrive_at_once(fabric.handshakes_at_once));
         fabric.connections.retain(|(_, _, pipes)| pipes.iter().any(|p| p.strong_count() > 0));
         fabric.connections.push((from, to, [Arc::downgrade(&out), Arc::downgrade(&back)]));
         accepted.send((Box::new(SimStream::new(out.clone(), back.clone())), from)).ok()?;

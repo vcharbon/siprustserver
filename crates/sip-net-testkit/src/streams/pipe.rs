@@ -31,6 +31,8 @@ struct State {
     unread: bool,
     broken: bool,
     silent: bool,
+    /// Bytes arrive as they are written.
+    at_once: bool,
     /// The state of the draws that cut reads; `None` reads all.
     draws: Option<u64>,
     reader: Option<Waker>,
@@ -94,6 +96,11 @@ impl Pipe {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether bytes written from now on arrive at once, or after the transit.
+    pub fn arrive_at_once(&self, at_once: bool) {
+        self.lock().at_once = at_once;
+    }
+
     pub fn reset(&self) {
         let mut state = self.lock();
         state.broken = true;
@@ -134,11 +141,15 @@ impl Pipe {
         }
         state.held += taken;
         if !state.silent {
-            let due = Instant::now() + self.transit;
-            state.in_flight.push_back((due, bytes[..taken].to_vec()));
+            let transit = if state.at_once { Duration::ZERO } else { self.transit };
+            state.in_flight.push_back((Instant::now() + transit, bytes[..taken].to_vec()));
             self.await_one_more(&mut state);
-            drop(state);
-            self.wake_reader_on_arrival();
+            if state.at_once {
+                state.reader.take().into_iter().for_each(Waker::wake);
+            } else {
+                drop(state);
+                self.wake_reader_on_arrival();
+            }
         }
         Poll::Ready(Ok(taken))
     }

@@ -74,9 +74,10 @@ impl Harness {
         carrier: Carrier,
     ) -> Self {
         net.streams().time_as_datagrams();
+        let streams = carrier.stream_binds(net.streams());
         let sim: Arc<dyn SignalingNetwork> = Arc::new(net);
         let clock = Clock::test_at(0);
-        Self::build(scenario_name.into(), sim, carrier, clock, TransportKind::Fake, RECV_TIMEOUT)
+        Self::build(scenario_name.into(), sim, streams, clock, TransportKind::Fake, RECV_TIMEOUT)
     }
 
     /// Like [`with_transit_delay`](Harness::with_transit_delay), plus an optional
