@@ -227,7 +227,8 @@ impl B2buaMetrics {
     }
 
     /// This registry, the node's peers counted in `traffic`: the one its endpoints
-    /// count their connections in.
+    /// count their connections in, every one of them. A peer of an endpoint that
+    /// counts elsewhere shows under `_overflow`, as one never met.
     pub fn counting_in(self, traffic: Arc<sip_net::Traffic>) -> Self {
         Self { traffic, ..self }
     }
