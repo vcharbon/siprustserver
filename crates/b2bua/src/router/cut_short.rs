@@ -49,16 +49,14 @@ pub(super) async fn release_ended(ctx: &Arc<RouterCtx>, call_ref: &str, call: &C
 
 /// Whether `call_ref` is a takeover copy whose primary has not departed: its
 /// primary owes its CDR, its keys and its delete.
-fn leaves_here_only(ctx: &RouterCtx, call_ref: &str) -> bool {
+pub(super) fn leaves_here_only(ctx: &RouterCtx, call_ref: &str) -> bool {
     ctx.state.is_takeover(call_ref) && !primary_departed(ctx, call_ref)
 }
 
-/// Run, each a step of `steps`, what the ended record `call` of `call_ref`
-/// owes off the node: the final the caller may not have been sent and, unless
-/// its primary owes them, the releases of its limiter key and of its relay
-/// session. What left already leaves again, to no effect.
-pub(super) async fn pay(ctx: &Arc<RouterCtx>, call_ref: &str, call: &Call, steps: &mut Steps) {
-    steps.run(owed_final::deliver(ctx, call_ref, call)).await;
+/// Run, each a step of `steps`, the releases the record `call` of the ended
+/// `call_ref` owes, unless its primary owes them: its limiter key's and its
+/// relay session's. One that left already leaves again, to no effect.
+pub(super) async fn release_owed(ctx: &RouterCtx, call_ref: &str, call: &Call, steps: &mut Steps) {
     if !leaves_here_only(ctx, call_ref) {
         steps.run(async { ctx.limiter.release(call.limiter.key()) }).await;
         steps.run(async { crate::anchor::release_owed(ctx, call) }).await;
@@ -67,11 +65,12 @@ pub(super) async fn pay(ctx: &Arc<RouterCtx>, call_ref: &str, call: &Call, steps
 
 /// Release `call_ref`, which neither the rules nor the shared ending could
 /// end, at `now_ms`: its CDR when none is written, her 503 for a caller whose
-/// INVITE has no final, what its record owes, its delete and its runtime
-/// state, each a step whatever panicked before it. A takeover copy whose
-/// primary has not departed leaves here only: a live one with its
-/// transactions relinquished, nothing sent, the call being its primary's. The
-/// caller holds the per-call lock; the panics of its steps strike nothing.
+/// INVITE has no final, the final its record states otherwise, the releases it
+/// owes, its delete and its runtime state, each a step whatever panicked
+/// before it. A takeover copy whose primary has not departed leaves here only:
+/// a live one with its transactions relinquished, nothing sent, the call being
+/// its primary's. The caller holds the per-call lock; the panics of its steps
+/// strike nothing.
 pub(super) async fn release_from_record(ctx: &Arc<RouterCtx>, call_ref: &str, now_ms: i64) {
     let Some(call) = ctx.state.peek(call_ref) else { return };
     tracing::error!(%call_ref, "no verdict could end the call: released from its record");
@@ -83,8 +82,9 @@ pub(super) async fn release_from_record(ctx: &Arc<RouterCtx>, call_ref: &str, no
         steps.run(refuse_unanswered(ctx, &call)).await;
     }
     if !(live && here_only) {
-        pay(ctx, call_ref, &call, &mut steps).await;
+        steps.run(owed_final::deliver(ctx, call_ref, &call)).await;
     }
+    release_owed(ctx, call_ref, &call, &mut steps).await;
     if !here_only {
         steps.run(async { ctx.state.log_delete(call_ref) }).await;
     }
@@ -105,8 +105,8 @@ fn forced(call: Call, now_ms: i64) -> Call {
     discharge_result(call, now_ms).call
 }
 
-/// Write, as a step of `steps`, the CDR of the live `call`, ended at `now_ms`
-/// as `end` has it.
+/// Write, a step of `steps`, the CDR of the live `call`, ended at `now_ms` as
+/// `end` has it or, when `end` panics, as its record stands.
 async fn write_cdr(
     ctx: &RouterCtx,
     call: &Call,
@@ -114,7 +114,9 @@ async fn write_cdr(
     end: fn(Call, i64) -> Call,
     steps: &mut Steps,
 ) {
-    steps.run(async { ctx.cdr.write(&end(call.clone(), now_ms), now_ms).await }).await;
+    let mut ended = None;
+    steps.run(async { ended = Some(end(call.clone(), now_ms)) }).await;
+    steps.run(ctx.cdr.write(ended.as_ref().unwrap_or(call), now_ms)).await;
 }
 
 /// Answer the caller's initial INVITE the bare 503 (ADR-0022) when `call`

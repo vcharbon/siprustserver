@@ -39,9 +39,10 @@ use crate::turn_probe::Released;
 
 /// What an entry does once released, told why it was. An entry does not
 /// panic: it runs what it sends under catches of its own and reports a panic
-/// itself, so its drainer goes on to the entries behind it.
+/// itself, so its drainer goes on to the entries behind it. It resolves to
+/// `false` when it reported one.
 pub(crate) type Effects =
-    Box<dyn FnOnce(Released) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
+    Box<dyn FnOnce(Released) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send>;
 
 /// How many entries are queued or being sent, published as it changes.
 struct Depth {
@@ -171,32 +172,33 @@ impl Outboxes {
     /// Queue `effects` of `call_ref`, waiting for `wait` (the backup applying
     /// the write that records them) under `applied`. They run here, before
     /// this returns, when the call has nothing queued and they wait for
-    /// nothing; otherwise the call's drainer runs them in turn.
+    /// nothing; otherwise the call's drainer runs them in turn. `false` when
+    /// they ran here and panicked.
     pub(crate) async fn push(
         self: &Arc<Self>,
         call_ref: &str,
         wait: Option<HoldTarget>,
         effects: Effects,
-    ) {
+    ) -> bool {
         let wait = wait.filter(|_| self.level == SyncLevel::Applied);
         if self.thaw.as_ref().is_some_and(|fence| fence.holds_effects(call_ref)) {
             let timed = wait.as_ref().is_some_and(|target| !self.applied(target));
             self.queue(call_ref, wait, timed, effects);
-            return;
+            return true;
         }
         let ready = match &wait {
             None => Released::AtOnce,
             Some(target) if self.applied(target) => Released::Applied,
             Some(_) => {
                 self.queue(call_ref, wait, true, effects);
-                return;
+                return true;
             }
         };
         // A call with entries queued keeps its order: this entry goes behind.
-        let Err(effects) = self.queue_behind(call_ref, wait, effects) else { return };
+        let Err(effects) = self.queue_behind(call_ref, wait, effects) else { return true };
         let _counted = self.depth.count_in();
         self.count(ready);
-        effects(ready).await;
+        effects(ready).await
     }
 
     /// Queue `effects`, which wait for no report, behind `call_ref`'s queued

@@ -21,6 +21,7 @@ use crate::effects::{FireAndForgetEffect, OutboundBody, OutboundSipEffect, Outbo
 use crate::router::callouts;
 use crate::router::cannot_leave::{self, CannotLeave};
 use crate::router::cut_short;
+use crate::router::owed_final;
 use crate::router::turn_mark::{reach, TurnKind};
 use crate::router::RouterCtx;
 use crate::turn_probe::{EntryStep, Released, TurnPoint};
@@ -82,13 +83,13 @@ impl TurnEntry {
 
     /// Send everything, then mark the turn left, `released` as it was. Never
     /// panics: each thing sent is a step of its own ([`Steps`]), and a panic
-    /// is reported once they all ran ([`report_panicked`]); the entry of the
-    /// turn that ended the call first sends again what the ended record owes
-    /// ([`cut_short::pay`]). [`Released::Superseded`]: the call's backup served
-    /// the call since, so none of the turn's SIP, limiter releases or outside
-    /// requests leaves; the transactions its turn took go as a turn landing
-    /// nothing leaves them ([`super::thaw_landing`]).
-    pub async fn run(mut self, released: Released) {
+    /// is reported once they all ran ([`report_panicked`]), what no other turn
+    /// sends again made good first ([`Self::make_good`]); `false` when a step
+    /// panicked. [`Released::Superseded`]: the call's backup served the call
+    /// since, so none of the turn's SIP, limiter releases or outside requests
+    /// leaves; the transactions its turn took go as a turn landing nothing
+    /// leaves them ([`super::thaw_landing`]).
+    pub async fn run(mut self, released: Released) -> bool {
         let mut steps = Steps::default();
         let superseded = released == Released::Superseded;
         let callouts = std::mem::take(&mut self.callouts);
@@ -116,14 +117,46 @@ impl TurnEntry {
             for eff in callouts {
                 steps.run(async { call_out(ctx, &self.call, eff) }).await;
             }
-            if steps.panicked() && self.call.state == CallModelState::Terminated {
-                cut_short::pay(ctx, call_ref, &self.call, &mut steps).await;
-            }
+        }
+        if steps.panicked() && !superseded {
+            Box::pin(self.make_good(&mut steps)).await;
         }
         let (version, wrote, kind) = self.mark;
         let left = reach(ctx, call_ref, TurnPoint::Left, version, wrote, kind, Some(released));
         steps.run(left).await;
-        report_panicked(ctx, call_ref, steps, released);
+        report_panicked(ctx, call_ref, steps, released)
+    }
+
+    /// Do again, each a step of `steps`, what an entry that panicked may have
+    /// kept from leaving and nothing else sends, to no effect where it left:
+    /// the non-2xx it carries to the caller's initial INVITE, from the record
+    /// whatever that reads ([`owed_final::deliver`]), and the releases a call
+    /// the turn ended owes ([`cut_short::release_owed`]). A live takeover copy
+    /// leaves the final to its primary. What the layer holds for the turn
+    /// leaves at the layer's bound, or with the call.
+    async fn make_good(&self, steps: &mut Steps) {
+        let (ctx, call_ref) = (&self.ctx, self.call_ref.as_str());
+        let ended = self.call.state == CallModelState::Terminated;
+        let owns = ended || !cut_short::leaves_here_only(ctx, call_ref);
+        if owns && self.refuses_the_caller() {
+            steps.run(owed_final::deliver(ctx, call_ref, &self.call)).await;
+        }
+        if ended {
+            cut_short::release_owed(ctx, call_ref, &self.call, steps).await;
+        }
+    }
+
+    /// Whether the entry carries a non-2xx final of an INVITE to the caller.
+    /// The record states one of her initial INVITE alone.
+    fn refuses_the_caller(&self) -> bool {
+        self.outbound.iter().any(|eff| match &eff.body {
+            OutboundBody::Response(resp) => {
+                resp.status() >= 300
+                    && *resp.cseq().method() == Method::Invite
+                    && eff.leg_id.as_ref() == Some(&self.call.a_leg.leg_id)
+            }
+            _ => false,
+        })
     }
 
     /// Let the layer send the ACK it holds on the client INVITE at `branch`.
@@ -165,15 +198,22 @@ impl TurnEntry {
 /// panicked turn does. A call that ended is released by the turn that ended
 /// it, one released here or served by its backup since needs no verdict, and
 /// a verdict sent for none of them could meet a later call of its identity.
-pub(super) fn report_panicked(ctx: &RouterCtx, call_ref: &str, steps: Steps, released: Released) {
+/// `true` when no step panicked.
+pub(super) fn report_panicked(
+    ctx: &RouterCtx,
+    call_ref: &str,
+    steps: Steps,
+    released: Released,
+) -> bool {
     if !steps.close(ctx, call_ref, "a call's outbox entry") {
-        return;
+        return true;
     }
     let gone = matches!(released, Released::CallReleased | Released::Superseded);
     let live = |state| state != CallModelState::Terminated;
     if !gone && ctx.state.model_state(call_ref).is_some_and(live) {
         ctx.reaper.report(call_ref, HandlerFailure::Panicked);
     }
+    false
 }
 
 /// Send the first provisional of `reinvite` or, for a turn its call's backup

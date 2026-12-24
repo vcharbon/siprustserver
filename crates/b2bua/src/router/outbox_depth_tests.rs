@@ -35,6 +35,7 @@ fn effects(end: End) -> Effects {
                 End::Panics => panic!("probe: effects panic"),
                 End::Hangs => std::future::pending().await,
             }
+            true
         })
     })
 }
@@ -89,7 +90,10 @@ async fn an_entry_run_at_once_is_counted_out() {
     for end in [End::Runs, End::Panics, End::Hangs] {
         let b = bench();
         let outboxes = b.outboxes.clone();
-        as_a_turn(async move { outboxes.push("c", None, effects(end)).await }).await;
+        let push = async move {
+            outboxes.push("c", None, effects(end)).await;
+        };
+        as_a_turn(push).await;
         assert_eq!(b.outboxes.depth(), 0, "{end:?}");
     }
 }

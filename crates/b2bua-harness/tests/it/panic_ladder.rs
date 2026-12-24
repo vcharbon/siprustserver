@@ -1,8 +1,9 @@
 //! What a panic in a turn's sends or in its CDR write brings the call (ADR-0020
-//! X6): a live call's parties are told at once by the first verdict, however
-//! many of the turn's messages panicked; a call no verdict can end is released
-//! by the third from its record, and none follows. What the call held is
-//! released, and its identity serves the next call.
+//! X6): the first verdict tells an active call's parties at once, however many
+//! of the turn's messages panicked, and ends a call already ending with
+//! nothing more sent; a call no verdict can end is released by the third from
+//! its record, and none follows. What the call held is released, and its
+//! identity serves the next call.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -20,18 +21,10 @@ use tokio::time::Instant;
 
 use crate::common::failover_scene::{assert_bare_503, ANSWERED_WITHIN};
 
-/// Panics on as many of what it hears of as it holds, the messages turns send
-/// and the riders apart.
+/// Panics on as many of the messages turns send as it holds.
 #[derive(Default)]
 struct Panics {
     sends: AtomicUsize,
-    riders: AtomicUsize,
-}
-
-/// Panic when `left` holds one, taken from it.
-fn panic_from(left: &AtomicUsize, what: &str) {
-    let taken = left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
-    assert!(taken.is_err(), "probe: panic on {what}");
 }
 
 impl TurnProbe for Panics {
@@ -40,12 +33,9 @@ impl TurnProbe for Panics {
     }
 
     fn send_step(&self, _: &str, _: &str) -> Option<Hold> {
-        panic_from(&self.sends, "a send");
-        None
-    }
-
-    fn rider_step(&self, _: &str, _: &str) -> Option<Hold> {
-        panic_from(&self.riders, "a rider");
+        let taken =
+            self.sends.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+        assert!(taken.is_err(), "probe: panic on a send");
         None
     }
 }
@@ -77,11 +67,17 @@ async fn assert_released(s: &B2buaScene, panics: u64, verdicts: u64, cdrs: usize
 }
 
 /// alice hangs up and neither message of that turn leaves: one panic, one
-/// strike, whose verdict ends the call at once.
+/// strike, whose verdict ends the call at once. The BYE bob is owed is not sent
+/// again: his own names no call any more.
 #[tokio::test(start_paused = true)]
 async fn an_entry_whose_every_message_panics_strikes_once() {
     let (s, probe) = probed("panic-on-every-send").await;
-    let mut dialog = s.establish().await;
+    let mut call = alice_calls(&s).await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
     probe.sends.store(2, Ordering::SeqCst);
     let mut bye = dialog.bye().await;
     assert_released(&s, 1, 1, 1).await;
@@ -89,6 +85,9 @@ async fn an_entry_whose_every_message_panics_strikes_once() {
     s.h.advance(Duration::from_millis(500)).await;
     assert!(s.alice.repeat_unanswered_requests().await, "alice's BYE went unanswered");
     bye.expect(481).await;
+    assert!(s.bob.try_receive_tolerating("BYE", &[]).await.is_none(), "bob was not hung up on");
+    uas.dialog().bye().await.expect(481).await;
+    let _ = s.finish().await;
 }
 
 /// Nothing the call sends leaves from alice's INFO on: the verdict's BYEs
@@ -128,19 +127,6 @@ async fn a_panicked_provisional_ends_the_setup() {
     let mut uas = s.bob.receive("INVITE").await;
     probe.sends.store(1, Ordering::SeqCst);
     uas.respond(180, "Ringing").await;
-    assert_setup_cancelled(&s, call, uas).await;
-    let _ = s.finish().await;
-}
-
-/// The caller's 100 panics behind the write that created the call: the setup
-/// ends as for any panicked turn.
-#[tokio::test(start_paused = true)]
-async fn a_panicked_rider_strikes_the_call() {
-    let (s, probe) = probed("panic-on-a-rider").await;
-    probe.riders.store(1, Ordering::SeqCst);
-    let call = alice_calls(&s).await;
-    let mut uas = s.bob.receive("INVITE").await;
-    uas.respond(100, "Trying").await;
     assert_setup_cancelled(&s, call, uas).await;
     let _ = s.finish().await;
 }

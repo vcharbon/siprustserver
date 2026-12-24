@@ -386,7 +386,7 @@ async fn a_stale_backup_holds_nothing_and_its_release_is_counted_no_live_backup(
         Default::default(),
     ));
     let wait = state.hold_target(&call.call_ref);
-    outboxes.push(&call.call_ref, wait, Box::new(|_| Box::pin(async {}))).await;
+    outboxes.push(&call.call_ref, wait, Box::new(|_| Box::pin(async { true }))).await;
     assert_eq!(metrics.outbox_released_total(Released::AtOnce), 1, "counted no_live_backup");
     assert_eq!(metrics.outbox_released_total(Released::Applied), 0);
     state.remove(&call.call_ref);

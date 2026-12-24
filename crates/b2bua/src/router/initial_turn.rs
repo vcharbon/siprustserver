@@ -33,7 +33,8 @@ use b2bua_sdk::event::CallEvent;
 
 /// Outcome of the initial-INVITE turn.
 pub(super) enum Turn {
-    /// Answered on a call still here, which keeps its per-call ephemera.
+    /// Answered on a call still here, or left to the verdict that ends it,
+    /// which keeps its per-call ephemera.
     Consumed,
     /// A final went on the wire and no call is here; the caller tears down
     /// the per-call ephemera this dispatch created (`ReleaseKind::Orphan`: no
@@ -89,11 +90,12 @@ pub(super) async fn arrived(
 /// INVITE refused on sight ([`crate::initial_invite::OnSight`]), which no
 /// decision is asked for and which is no admitted call. Only a consulted call
 /// sends its caller a 100 (ADR-0070): behind its creation write, or at the
-/// fallback bound armed as its decision request leaves. The probe's 500, the
-/// identity guard's 500, the cancelled setup, the cordon's, the start bound's
-/// or the budget's 503, the refusal on sight, or the accept counts the INVITE's
-/// outcome once ([`crate::new_calls`]); a copy is answered 482 and refused as a
-/// copy, one retransmitting the INVITE of a call here having been left to that
+/// fallback bound armed as its decision request leaves; one whose 100 panics
+/// as this turn sends it goes no further, the reaper's verdict on the panic
+/// ending it. The probe's 500, the identity guard's 500, the cancelled setup,
+/// the cordon's, the start bound's or the budget's 503, the refusal on sight,
+/// or the accept counts the INVITE's outcome once ([`crate::new_calls`]); a
+/// copy is answered 482 and refused as a copy, one retransmitting the INVITE of a call here having been left to that
 /// call before this turn (`super::unrestored`). `admitted` is the hold and the
 /// setup budget of a new call, `None` for a copy, whose budget only ends its
 /// wait for its permits: it asks nothing and answers at once. Every identifier
@@ -256,8 +258,8 @@ async fn initial_invite_turn(
     if backed {
         ctx.state.flush(&call);
     }
-    if consults {
-        trying_behind_the_creation_write(ctx, call_ref, req).await;
+    if consults && !trying_behind_the_creation_write(ctx, call_ref, req).await {
+        return Turn::Consumed;
     }
     // Born: the call counts as live from here.
     drop(unborn);
@@ -359,13 +361,13 @@ async fn initial_invite_turn(
 /// before the caller stops retransmitting, not from its decision (ADR-0047,
 /// ADR-0055 §3). Only a call that consults queues it: no 100 leaves before
 /// the consult (ADR-0070), where the fallback bound is armed too
-/// ([`arm_the_fallback_100`]).
+/// ([`arm_the_fallback_100`]). `false` when it was sent here and panicked.
 async fn trying_behind_the_creation_write(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     invite: &SipRequest,
-) {
-    behind_the_write(ctx, call_ref, Rider::Trying(Box::new(invite.clone()))).await;
+) -> bool {
+    behind_the_write(ctx, call_ref, Rider::Trying(Box::new(invite.clone()))).await
 }
 
 /// Arm the fallback 100 of the caller's INVITE `invite` (ADR-0070 §2), in the

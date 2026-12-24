@@ -36,14 +36,13 @@ async fn a_held_rejection_that_panics_past_the_end_of_its_call_reaches_the_calle
     let mut uas = bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
-    cluster.fh.advance(Duration::from_secs(4)).await;
+    tokio::time::sleep_until(sent + SETUP - CAP / 4).await;
     let call_ref = cluster.node("b1").scan_primary("b1").pop().expect("b1 holds the call");
 
     cluster.fh.stall("b1", "b2");
     cluster.fh.expect_handler_panics();
     cluster.fh.turn_points().fail_next_send("b1");
-    let past_the_deadline = SETUP + CAP / 4;
-    cluster.fh.advance(past_the_deadline - sent.elapsed()).await;
+    tokio::time::sleep_until(sent + SETUP + CAP / 4).await;
     uas.respond(486, "Busy Here").await;
     let (_, _) = call.try_expect_final(408).await.expect("alice is answered 408");
     assert!(sent.elapsed() >= SETUP + CAP, "the 408 waited for its cap");
