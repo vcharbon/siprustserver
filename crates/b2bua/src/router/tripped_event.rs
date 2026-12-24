@@ -1,12 +1,14 @@
-//! What the transaction layer made true of the event a turn past a per-call
-//! cap held, whatever became of the turn (ADR-0057 §4), written on the
-//! call's safepoint so the verdict's teardown starts from the wire as it
-//! stands: a non-2xx final to the INVITE that dialled a leg, which its
+//! What the transaction layer made true of the event a failed turn held, one
+//! past a per-call cap or one that panicked, whatever became of the turn
+//! (ADR-0057 §4), written on the call's safepoint so the verdict's teardown
+//! starts from the wire as it stands: a non-2xx final to the INVITE that dialled a leg, which its
 //! client transaction completed and ACKed (RFC 3261 §17.1.1.3); an INVITE's
 //! `Response` timeout (nothing answered it), whose CANCEL the transaction
 //! holds unsent (§9.1); the caller's CANCEL, answered 200 with her INVITE's
-//! 487 (§9.2); a 2xx to the INVITE this side last sent on a confirmed dialog,
-//! whose ACK the teardown sends ahead of its BYE (§13.2.2.4, §15).
+//! 487 (§9.2); a 2xx to the INVITE this side last sent on its own account on a
+//! confirmed dialog, whose ACK the teardown sends ahead of its BYE (§13.2.2.4,
+//! §15). A relayed INVITE its target answered 2xx stays pending: the teardown
+//! owes its originator a final (§15.1.2).
 
 use b2bua_core::rules::relay::{cancelled_final, owe_ack_of_untaken_2xx};
 use b2bua_core::turn_notes::TurnNotes;
@@ -61,7 +63,7 @@ fn record_completed_invite(call: &mut Call, resp: &SipResponse, now_ms: i64) {
 }
 
 /// Write on `call` that `resp`, a 2xx to the INVITE this side last sent on
-/// one of its legs' confirmed dialogs, awaits this side's ACK
+/// its own account on one of its legs' confirmed dialogs, awaits its ACK
 /// ([`owe_ack_of_untaken_2xx`]).
 fn record_untaken_2xx(call: &mut Call, resp: &SipResponse) {
     if !(200..300).contains(&resp.status()) || resp.cseq().method() != Method::Invite {

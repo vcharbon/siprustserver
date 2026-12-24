@@ -151,18 +151,19 @@ pub(crate) fn owe_answer_in_own_ack(call: &mut Call, leg_id: &str, resp: &SipRes
 }
 
 /// Note on `leg_id`'s confirmed dialog that `resp`, a 2xx to the INVITE
-/// this stack last sent there and no rule took, awaits this stack's ACK,
-/// owing the answer to the offer it made where that INVITE delayed it: the
-/// BYE that ends the dialog then leaves behind that ACK (RFC 3261
-/// §13.2.2.4, §15). Nothing where `resp` answers another INVITE, or a 2xx
-/// to that INVITE was taken already.
+/// this stack last sent there on its own account and no rule took, awaits
+/// this stack's ACK, owing the answer to the offer it made where that INVITE
+/// delayed it: the BYE that ends the dialog then leaves behind that ACK (RFC
+/// 3261 §13.2.2.4, §15). Nothing where `resp` answers another INVITE, a 2xx
+/// to that INVITE was taken already, or it is a relay: its originator still
+/// awaits a final, which only a relay left pending draws (§15.1.2).
 pub fn owe_ack_of_untaken_2xx(call: &mut Call, leg_id: &str, resp: &SipResponse) {
     let cseq = i64::from(resp.cseq().seq());
     let Some(d) = call::helpers::find_leg(call, leg_id).and_then(|l| l.dialogs.confirmed()) else {
         return;
     };
-    let last_sent = d.sent_invite.as_ref().map(|r| r.outbound_cseq);
-    if last_sent != Some(cseq) || call::helpers::invite_taken(d) {
+    let own = d.sent_invite.as_ref().filter(|r| !r.is_relay()).map(|r| r.outbound_cseq);
+    if own != Some(cseq) || call::helpers::invite_taken(d) {
         return;
     }
     call::helpers::set_awaited_ack_cseq(call, leg_id, Some(cseq));
