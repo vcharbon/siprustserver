@@ -62,6 +62,10 @@ fn on_a_bye_answer() -> Vec<RuleDefinition> {
     vec![rule_on(Match::response().method("BYE"), panics)]
 }
 
+fn on_an_ack() -> Vec<RuleDefinition> {
+    vec![rule_on(Match::request().method("ACK").direction(Direction::FromA), panics)]
+}
+
 fn on_a_cancelled() -> Vec<RuleDefinition> {
     vec![rule_on(Match::cancelled(), panics)]
 }
@@ -306,5 +310,55 @@ async fn a_panic_on_the_2xx_to_an_own_reinvite_acks_it_ahead_of_the_bye() {
     s.bob.try_receive("BYE").await.expect("bob is sent a BYE").respond(200, "OK").await;
     s.alice.try_receive("BYE").await.expect("alice is sent a BYE").respond(200, "OK").await;
     assert_ended_by_the_panic(&s).await;
+    let _ = s.finish().await;
+}
+
+fn panics_at_init(_: &RuleCall) -> Option<ServiceSeed> {
+    panic!("probe: panic of a service's init");
+}
+
+/// The turn of alice's INVITE panics once her route is admitted by the
+/// limiter, before bob is dialled: she is answered the bare 503 at once, and
+/// the admit is released with the call.
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_the_initial_invite_rejects_it_and_releases_its_admit() {
+    let s = B2buaScene::with_b2bua("panic-initial-invite", |bob_port| {
+        let panics = ServiceDef { id: "probe-panic", init: panics_at_init, rules: Vec::new };
+        B2buaSut::route_all_to("127.0.0.1", bob_port).services(vec![panics])
+    })
+    .await;
+    let sent = Instant::now();
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+    let (resp, _) = call.try_expect_final(503).await.expect("alice is answered 503");
+    assert_bare_503(&resp);
+    let waited = sent.elapsed();
+    assert!(waited <= ANSWERED_WITHIN, "alice's 503 is at once: {waited:?}");
+    s.h.advance(HOP).await;
+    assert_ended_by_the_panic(&s).await;
+    s.b2bua.assert_fully_reaped();
+    let _ = s.finish().await;
+}
+
+/// bob hangs up before alice ACKed her 200, and the turn of her ACK panics on
+/// the ending call: the call is released at once, with its CDR.
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_an_ending_call_releases_it_at_once() {
+    let s = B2buaScene::with_b2bua("panic-ending-call", |bob_port| {
+        B2buaSut::route_all_to("127.0.0.1", bob_port).services(panicking(on_an_ack))
+    })
+    .await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    call.expect(200).await;
+    let mut bob_dialog = uas.dialog();
+    let mut bob_bye = bob_dialog.bye().await;
+    s.bob.receive("ACK").await;
+    bob_bye.expect(200).await;
+    let _dialog = call.ack().await;
+    s.h.advance(HOP * 2).await;
+    assert!(s.b2bua.is_reaped(), "the call is released as its turn fails");
+    assert_ended_by_the_panic(&s).await;
+    s.b2bua.assert_fully_reaped();
     let _ = s.finish().await;
 }
