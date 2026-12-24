@@ -146,12 +146,13 @@ holds a final; past that transaction it leaves again, within Timer H of the call
 she re-ACKs it. A live takeover copy leaves it to its primary. A verdict no panic drew (stale,
 an abort, a trip, an overflow, a message cap, an operator's) sends nothing more.
 
-A stated 2xx is not made good. When the turn that answers the caller panics between its write
-and its entry, her 200 and its repeats are lost and the verdict hangs up on the callee: she
-hears no final, and gives up on her own. A 503 in its place could reach a caller who is, or
-is about to be, answered: it overtakes a 2xx still on the call's outbox, whose repeats then
-leave past the transaction (RFC 3261 §13.3.1.4), and it leaves on the transaction a late copy
-of the INVITE opens once Timer L ended the first (RFC 6026 §7.1).
+A stated 2xx is not made good. When the turn that answers the caller panics behind its write,
+the verdict hangs up on the callee. Where that turn had armed the repeats of her 200 (RFC 3261
+§13.3.1.4), they reach her from T1 on. Where it had not, she hears no final, her INVITE's
+transaction stays unanswered past the release, and she gives up on her own. A 503 could reach
+a caller who is, or is about to be, answered: it overtakes a 2xx still on the call's outbox or
+the first repeat, and it leaves on the transaction a late copy of the INVITE opens once Timer L
+ended the first (RFC 6026 §7.1).
 
 A turn past a per-call cap is reported through the same hook (ADR-0057 §4): it
 strikes a call not struck yet, its `fatal-error` verdict naming the cap; a later
@@ -169,8 +170,9 @@ releases of the key and the relay session again, each to no effect when the firs
 An entry that panicked with the non-2xx of the caller's initial INVITE in it hands that
 final to the transaction layer again from its record, whatever the record reads, and waits
 for no verdict: an entry held behind the replication may leave after a later turn ended the
-call, which none follows. The layer refuses a second final on a transaction that sent one. An entry superseded by the backup sends
-nothing, and a live takeover copy leaves the final to its primary.
+call, which none follows. The layer refuses a second final on a transaction that sent one.
+An entry superseded by the backup sends nothing, and a live takeover copy leaves the final
+to its primary.
 
 A BYE or CANCEL to the other party lost to a panic on a call already ending is not sent
 again. The other party of a confirmed call keeps its side until it hangs up, answered 481,

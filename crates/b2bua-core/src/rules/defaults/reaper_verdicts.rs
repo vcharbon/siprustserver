@@ -48,9 +48,10 @@ pub(super) fn reap_message_budget(ctx: &RuleContext) -> Option<RuleHandleResult>
 /// The `reaper-fatal-error` body: a turn of the call panicked, hung or
 /// crossed a per-call cap (ADR-0057 §4), its legs are alive. An Active call's
 /// live legs are torn down on the wire ([`teardown_on_the_wire`]); a
-/// terminating call's teardown is not sent again: it is forced terminal now,
-/// the router having sent the caller the rejection its record states. The CDR names the cap a trip crossed, which never
-/// reaches the wire.
+/// terminating call's teardown is not sent again: it is forced terminal now.
+/// The router sends the caller the rejection its record states, ahead of this
+/// rule, when a panic drew the verdict. The CDR names the cap a trip crossed,
+/// which never reaches the wire.
 pub(super) fn reap_handler_panic(ctx: &RuleContext) -> Option<RuleHandleResult> {
     let reason = tripped_cap(ctx).map_or("handler-panic", Cap::cdr_reason);
     match ctx.call.state() {
