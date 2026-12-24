@@ -260,6 +260,9 @@ async fn an_operators_own_check_decides_and_is_asked_only_as_it_may_answer_other
     let once = own.asked.load(Ordering::Relaxed);
     assert!(timeout(Duration::from_secs(7_200), &mut open).await.is_err());
     assert_eq!(own.asked.load(Ordering::Relaxed), once, "an open connection asks nothing");
+    tls.replace(&settings).expect("serves");
+    assert!(timeout(Duration::from_secs(7_200), &mut open).await.is_err());
+    assert_eq!(own.asked.load(Ordering::Relaxed), once + 1, "but once under new settings");
 
     for says in [1, FAILS] {
         own.says.send_replace(says);
@@ -344,4 +347,19 @@ async fn a_customer_revokes_no_server_dialled() {
     tls.replace(&settings(Some(revocation))).expect("serves");
     assert!(timeout(Duration::from_secs(20), &mut open).await.is_err());
     assert!(dialled(&tls, 5, server(&shows, &shows, V13)).await.0.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_set_while_connections_are_open_judges_them_from_then_on() {
+    let world = World::new();
+    let own = Arc::new(Own { says: watch::Sender::new(0), asked: AtomicUsize::new(0) });
+    let tls = world.tls();
+    let town = world.customers.subordinate("region").subordinate("town");
+    let shows = town.issue(&Holder::of(&[BOX]));
+    let mut open = met(&tls, at(7), HERE, client(&shows)).await.0.expect("secured").unfit;
+    tls.replace(&TlsSettings { revocation: Some(own.clone()), ..world.settings() })
+        .expect("serves");
+    assert!(timeout(Duration::from_secs(20), &mut open).await.is_err());
+    own.says.send_replace(2);
+    assert!(timeout(Duration::from_secs(6), &mut open).await.is_ok());
 }

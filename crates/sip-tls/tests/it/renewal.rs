@@ -281,7 +281,8 @@ async fn a_late_list_serves_where_none_in_date_does() {
     let kept = Kept::of(&world, Gives::These(vec![late.clone()])).await;
     assert_eq!(verdict(&kept.tls, &revoked).await, Err(Insecure::Revoked));
     assert_eq!(verdict(&kept.tls, &sound).await, Err(Insecure::RevocationUnknown));
-    kept.give(Gives::These([vec![late], lasting(&world.customers, 9)].concat()));
+    let newer_and_late = world.customers.issued_at(&[], NOW - DAY / 2, NOW - DAY / 4);
+    kept.give(Gives::These([vec![late, newer_and_late], lasting(&world.customers, 9)].concat()));
     sleep(Duration::from_secs(301)).await;
     assert!(verdict(&kept.tls, &sound).await.is_ok());
 }
@@ -295,4 +296,29 @@ async fn a_list_left_for_a_newer_one_makes_no_source_asked_sooner() {
     let kept = Kept::of(&world, Gives::These(lists)).await;
     sleep(hours(25)).await;
     assert_eq!(kept.asked(), [0, 24 * 60]);
+}
+
+/// Each authority under another tells of those it issued, and of no others: one a
+/// customer runs for a site signs no list in the name of the root.
+#[tokio::test(start_paused = true)]
+async fn an_authority_signs_no_list_in_the_name_of_another() {
+    let world = World::new();
+    let region = world.customers.subordinate("region");
+    let revoked = world.a_box();
+    let root = world.customers.revoked(&[revoked.serial()], NOW + DAY);
+    let named = world.customers.issued_at(&[], NOW - DAY, NOW + 9 * DAY);
+    let usurping = region.rewriting(&named, |_| {});
+    let kept = Kept::with(&world, &[&region], Gives::These(vec![root])).await;
+    kept.give(Gives::These(vec![usurping.into()]));
+    sleep(hours(13)).await;
+    assert_eq!(verdict(&kept.tls, &revoked).await, Err(Insecure::Revoked));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_source_that_gave_a_list_in_fault_is_asked_again_soon() {
+    let world = World::new();
+    let lists = [vec![vec![1, 2, 3].into()], lasting(&world.customers, 30)].concat();
+    let kept = Kept::of(&world, Gives::These(lists)).await;
+    sleep(Duration::from_secs(301)).await;
+    assert_eq!(kept.asked(), [0, 5]);
 }

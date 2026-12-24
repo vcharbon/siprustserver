@@ -3,6 +3,7 @@
 
 use scenario_harness::WaiverScope;
 use sip_message::HeaderName;
+use sip_net_testkit::SimulatedSignalingNetwork;
 
 use super::*;
 use crate::common::{addr, elapse_ms};
@@ -146,7 +147,29 @@ async fn a_copy_of_an_invite_on_its_home_draws_the_last_provisional_from_it() {
 
 #[tokio::test(start_paused = true)]
 async fn a_copy_of_an_invite_on_the_other_home_is_dropped_and_draws_nothing() {
-    let mut node = Node::spawn("homes-copy-on-other-home").await;
+    copied_on_the_other_home(Node::spawn("homes-copy-on-other-home").await).await;
+}
+
+/// Each endpoint numbers its own peers: one that reaches two homes is no stranger
+/// on the second.
+#[tokio::test(start_paused = true)]
+async fn a_known_peers_copy_on_the_other_home_is_dropped_as_any() {
+    let net = SimulatedSignalingNetwork::new(TRANSIT);
+    let harness = Harness::over_connections_of_known_peers("homes-known-peers-copy", net);
+    let mut node = Node::spawn_over(harness, config(), |first| first).await;
+    let first_there = ("z9hG4bK-in-other", "in-other@192.0.2.9");
+    let of_other = |method, tag| peer_request(method, FIRST, first_there, tag).replace(PEER, OTHER);
+    node.send_as_other(FIRST, &of_other("INVITE", None)).await;
+    elapse_ms(50).await;
+    assert_eq!(node.handed_up().len(), 1);
+    node.txn.send_response(node_response(486, "Busy", first_there), addr(OTHER)).await.unwrap();
+    elapse_ms(50).await;
+    node.send_as_other(FIRST, &of_other("ACK", Some("node"))).await;
+    elapse_ms(50).await;
+    copied_on_the_other_home(node).await;
+}
+
+async fn copied_on_the_other_home(mut node: Node) {
     let call = ("z9hG4bK-in-copy", "in-copy@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(50).await;

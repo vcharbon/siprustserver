@@ -120,6 +120,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_search_cut_short_is_no_verdict_on_its_authority() {
+        let cut_short = webpki::Error::MaximumPathBuildCallsExceeded;
+        assert_eq!(of_chain(&cut_short), Insecure::ChainTooLong);
+        assert_eq!(of_chain(&webpki::Error::UnknownIssuer), Insecure::Untrusted);
+    }
+
+    #[test]
     fn an_alert_that_judges_no_certificate_is_no_refusal() {
         let received = |alert| io::Error::other(Tls::AlertReceived(alert));
         for refusal in [Alert::UnknownCA, Alert::CertificateRequired, Alert::AccessDenied] {
