@@ -1,16 +1,18 @@
 //! Lists take a while to read: who reads long ones keeps nobody else waiting.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use rustls::pki_types::UnixTime;
-use sip_net::stream::Unfit;
+use sip_net::stream::{Insecure, Unfit};
 use sip_tls::{Revocation, RevocationCheck, Tls, TlsSettings, VerifiedPath};
-use sip_tls_testkit::{Holder, TestAuthority};
+use sip_tls_testkit::{Holder, TestAuthority, DAY, NOW};
 use tokio::sync::{mpsc, watch};
-use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
+use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::timeout;
 
 use crate::setup::*;
 
@@ -27,6 +29,12 @@ struct Slow {
     asked: mpsc::UnboundedSender<String>,
     held: Mutex<HashSet<String>>,
     freed: Condvar,
+    /// Revokes everyone, once it failed so many times.
+    revokes_after: Mutex<Option<u32>>,
+    /// Fails to tell where its changes are told.
+    is_deaf: AtomicBool,
+    /// Where it was asked that.
+    asked_on: Mutex<Vec<ThreadId>>,
 }
 
 impl Slow {
@@ -45,11 +53,21 @@ impl RevocationCheck for Slow {
         let _ = self.asked.send(path.authority.to_string());
         let held = self.held.lock().unwrap();
         let is_held = |held: &mut HashSet<String>| held.contains(path.authority);
-        let _held = self.freed.wait_timeout_while(held, LONG, is_held);
-        Revocation::Clear
+        drop(self.freed.wait_timeout_while(held, LONG, is_held));
+        let mut revokes_after = self.revokes_after.lock().unwrap_or_else(PoisonError::into_inner);
+        match revokes_after.as_mut() {
+            None => Revocation::Clear,
+            Some(0) => Revocation::Revoked,
+            Some(faults) => {
+                *faults -= 1;
+                panic!("a fault of the check");
+            }
+        }
     }
 
     fn changes(&self) -> watch::Receiver<u64> {
+        assert!(!self.is_deaf.load(Ordering::SeqCst), "a fault of the check");
+        self.asked_on.lock().unwrap().push(thread::current().id());
         self.changes.subscribe()
     }
 }
@@ -75,6 +93,9 @@ impl Three {
             asked: asking,
             held: Mutex::default(),
             freed: Condvar::new(),
+            revokes_after: Mutex::default(),
+            is_deaf: AtomicBool::new(false),
+            asked_on: Mutex::default(),
         });
         let [second, third] = &others;
         let settings = TlsSettings {
@@ -89,6 +110,7 @@ impl Three {
                 ("*.third.example", "third"),
             ]),
             revocation: Some(check.clone()),
+            judged_every: Duration::from_secs(1),
             ..world.settings()
         };
         let tls = Arc::new(Tls::new(&settings, clock()).expect("serves"));
@@ -125,9 +147,15 @@ impl Three {
     }
 
     /// A new connection of a customer of `label`, and whether it is let in.
-    fn comes(&self, label: &str) -> JoinHandle<bool> {
+    fn comes(&self, label: &str) -> JoinHandle<Result<(), Insecure>> {
         let (tls, shows) = (self.tls.clone(), self.holder(label));
-        tokio::spawn(async move { verdict(&tls, &shows).await.is_ok() })
+        tokio::spawn(async move { verdict(&tls, &shows).await.map(drop) })
+    }
+
+    /// The settings that know no customer any more.
+    fn dismissing(&self) -> TlsSettings {
+        let policy = peers(&[("*.elsewhere.example", "customers")]);
+        TlsSettings { policy, ..self.settings.clone() }
     }
 
     fn change(&self) {
@@ -168,24 +196,139 @@ async fn a_connection_that_closes_while_it_is_judged_keeps_its_turn() {
     three.asked(3).await;
 }
 
-/// Settings set right again cut nobody who waited meanwhile.
+/// Who it is needs no list: only its revocation waits.
 #[tokio::test]
-async fn a_connection_that_waits_its_turn_is_judged_by_the_settings_of_then() {
+async fn a_peer_is_dismissed_whatever_its_turn() {
     let mut three = Three::new();
-    let mut open = Vec::new();
-    for _ in 0..2 {
-        open.push(tokio::spawn(three.open("customers").await));
-    }
+    let judged = tokio::spawn(three.open("customers").await);
+    let waits = tokio::spawn(three.open("customers").await);
     three.check.hold(&["customers"]);
     three.change();
     three.asked(1).await;
-    let wrong = peers(&[("*.elsewhere.example", "customers")]);
-    three.tls.replace(&TlsSettings { policy: wrong, ..three.settings.clone() }).expect("serves");
-    sleep(QUIET).await;
-    three.tls.replace(&three.settings).expect("serves");
+    three.tls.replace(&three.dismissing()).expect("serves");
+    for one in [judged, waits] {
+        timeout(LONG / 2, one).await.expect("cut").expect("no panic");
+    }
     three.check.hold(&[]);
+}
+
+#[tokio::test]
+async fn a_certificate_ends_whatever_the_turn() {
+    let mut three = Three::new();
+    let _first = tokio::spawn(three.open("customers").await);
+    let ends = Holder { dates: (NOW - DAY, NOW + 3), ..Holder::of(&["b.boxes.example"]) };
+    let ends = three.world.customers.issue(&ends);
+    let ending = met(&three.tls, at(7), HERE, client(&ends)).await.0.expect("secured").unfit;
+    let ending = tokio::spawn(ending);
+    three.asked(1).await;
+    three.check.hold(&["customers"]);
+    three.change();
+    three.asked(1).await;
+    timeout(LONG / 2, ending).await.expect("cut").expect("no panic");
+    three.check.hold(&[]);
+}
+
+/// The settings it is let in by are those served as it is.
+#[tokio::test]
+async fn a_peer_dismissed_while_it_is_judged_is_not_let_in() {
+    let mut three = Three::new();
+    three.check.hold(&["customers"]);
+    let comes = three.comes("customers");
+    three.asked(1).await;
+    three.tls.replace(&three.dismissing()).expect("serves");
+    let refused = timeout(LONG / 2, comes).await.expect("told at once").expect("no panic");
+    assert_eq!(refused, Err(Insecure::Unnamed));
+    three.check.hold(&[]);
+}
+
+/// Settings read again from their files state each authority anew.
+#[tokio::test]
+async fn an_authority_stated_again_goes_on_with_its_turns() {
+    let mut three = Three::new();
+    let _open = tokio::spawn(three.open("customers").await);
+    three.check.hold(&["customers"]);
+    three.change();
+    three.asked(1).await;
+    let [second, third] = &three.others;
+    let authorities = vec![
+        trusted("customers", &three.world.customers),
+        trusted("second", second),
+        trusted("third", third),
+    ];
+    let again = TlsSettings { authorities, ..three.settings.clone() };
+    three.tls.replace(&again).expect("serves");
+    three.asked(0).await;
+    three.check.hold(&[]);
+    three.asked(1).await;
+}
+
+#[tokio::test]
+async fn a_check_taken_away_holds_nobody() {
+    let mut three = Three::new();
+    three.check.hold(&["customers"]);
+    let coming: Vec<_> = (0..3).map(|_| three.comes("customers")).collect();
     three.asked(2).await;
-    assert!(open.iter().all(|unfit| !unfit.is_finished()), "none is cut");
+    let without = TlsSettings { revocation: None, ..three.settings.clone() };
+    three.tls.replace(&without).expect("serves");
+    for one in coming {
+        assert_eq!(timeout(LONG / 2, one).await.expect("let in").expect("no panic"), Ok(()));
+    }
+    three.check.hold(&[]);
+}
+
+/// The listener's places are for the customers of all.
+#[tokio::test]
+async fn no_more_than_so_many_new_peers_of_one_authority_wait() {
+    let mut three = Three::new();
+    three.check.hold(&["customers"]);
+    let mut coming: JoinSet<_> = JoinSet::new();
+    for _ in 0..70 {
+        let comes = three.comes("customers");
+        coming.spawn(async move { comes.await.expect("no panic") });
+    }
+    three.asked(2).await;
+    for _ in 0..4 {
+        let refused = timeout(LONG / 2, coming.join_next()).await.expect("told at once");
+        assert_eq!(refused.expect("one").expect("no panic"), Err(Insecure::Crowded));
+    }
+    assert!(timeout(QUIET, coming.join_next()).await.is_err(), "the others wait");
+    three.check.hold(&[]);
+    while let Some(one) = coming.join_next().await {
+        assert_eq!(one.expect("no panic"), Ok(()));
+    }
+}
+
+/// It tells nothing as it fails, and is asked again though nothing changes.
+#[tokio::test]
+async fn a_revocation_the_check_failed_to_tell_is_told_later() {
+    let mut three = Three::new();
+    let open = tokio::spawn(three.open("customers").await);
+    *three.check.revokes_after.lock().unwrap() = Some(1);
+    three.change();
+    three.asked(2).await;
+    timeout(LONG / 2, open).await.expect("cut").expect("no panic");
+}
+
+#[tokio::test]
+async fn no_part_of_the_check_is_asked_on_the_runtime() {
+    let mut three = Three::new();
+    let _open = tokio::spawn(three.open("customers").await);
+    three.change();
+    three.asked(1).await;
+    let asked_on = three.check.asked_on.lock().unwrap().clone();
+    assert_eq!(asked_on.len(), 2);
+    assert!(!asked_on.contains(&thread::current().id()));
+}
+
+/// No list tells of a peer that shows no certificate.
+#[tokio::test]
+async fn a_peer_without_a_certificate_needs_no_check() {
+    let three = Three::new();
+    let without_certificate = vec![(at(9).ip(), name("old"))];
+    let settings = TlsSettings { without_certificate, ..three.settings.clone() };
+    three.tls.replace(&settings).expect("serves");
+    three.check.is_deaf.store(true, Ordering::SeqCst);
+    assert!(met(&three.tls, at(9), HERE, client_with(None, V13)).await.0.is_ok());
 }
 
 /// A list renewed has all that are open judged again, and new ones wait 5 s at most.
@@ -198,10 +341,10 @@ async fn a_new_peer_waits_for_no_open_connection_nor_for_another_customer() {
     three.asked(1).await;
     let slow: Vec<_> = (0..3).map(|_| three.comes("customers")).collect();
     assert_eq!(three.asked(2).await, ["customers"; 2]);
-    assert!(three.comes("second").await.expect("no panic"));
+    assert_eq!(three.comes("second").await.expect("no panic"), Ok(()));
     assert!(slow.iter().all(|one| !one.is_finished()));
     three.check.hold(&[]);
     for one in slow {
-        assert!(one.await.expect("no panic"));
+        assert_eq!(one.await.expect("no panic"), Ok(()));
     }
 }

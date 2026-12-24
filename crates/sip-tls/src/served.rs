@@ -55,6 +55,20 @@ impl Serving {
         told.map(Some).map_err(|_| Insecure::Fault)
     }
 
+    /// Goes on with the turns of `before`, where the check is the same: those it
+    /// still holds count. Another waits for none of them.
+    pub fn keep_turns(&mut self, before: &Self) {
+        let is_same = match (&self.judging.revocation, &before.judging.revocation) {
+            (Some(check), Some(before)) => Arc::ptr_eq(check, before),
+            _ => false,
+        };
+        for (label, turns) in self.turns.iter_mut().filter(|_| is_same) {
+            if let Some(before) = before.turns.get(label) {
+                *turns = before.clone();
+            }
+        }
+    }
+
     /// Whether a peer may ask for `name`.
     pub fn answers_to(&self, name: Option<&str>) -> bool {
         match name {

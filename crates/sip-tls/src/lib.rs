@@ -37,6 +37,7 @@ mod crypto;
 mod dialled;
 mod judging;
 mod lists;
+mod met;
 mod own;
 mod policy;
 mod reason;
@@ -47,6 +48,7 @@ mod stream;
 mod tls;
 mod turns;
 mod verifier;
+mod watched;
 
 pub use authority::Authority;
 pub use judging::KeyUse;

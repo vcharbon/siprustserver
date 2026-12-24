@@ -35,11 +35,12 @@ pub trait RevocationCheck: Send + Sync {
     fn check(&self, authorities: &[&str]) -> Result<(), String>;
 
     /// Called on a thread that may block, for three connections of an authority at
-    /// once. It must return: one that does not leaves the others of that authority
-    /// unjudged.
+    /// once on each listener. It must return: until it does, other connections of
+    /// that authority wait, and so does the runtime where it stops.
     fn status(&self, path: &VerifiedPath<'_>, now: UnixTime) -> Revocation;
 
     /// Told each time an answer may have become [`Revocation::Revoked`]. Open
-    /// connections are judged again then, and at no other time.
+    /// connections are asked about again then, and as the settings change. Called
+    /// where [`status`](Self::status) is.
     fn changes(&self) -> watch::Receiver<u64>;
 }

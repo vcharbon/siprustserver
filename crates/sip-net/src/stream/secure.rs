@@ -103,7 +103,8 @@ pub struct Secured {
 /// Why a connection was not secured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Insecure {
-    /// Too many connections were being secured: closed unread.
+    /// Too many connections were being secured: closed unread. Or too many of its
+    /// authority's were being judged.
     Crowded,
     /// Past [`secured_within`](super::StreamLimits::secured_within).
     Slow,

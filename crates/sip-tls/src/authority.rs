@@ -13,7 +13,6 @@ use x509_parser::public_key::PublicKey;
 
 use crate::crypto::provider;
 use crate::settings::SettingsRefused;
-use crate::turns::Turns;
 
 /// The sizes of an RSA key the signatures of which are read here, in bits.
 const RSA_BITS: std::ops::RangeInclusive<usize> = 2_048..=8_192;
@@ -24,8 +23,6 @@ pub struct Authority {
     label: Arc<str>,
     certificates: Vec<CertificateDer<'static>>,
     anchors: Vec<TrustAnchor<'static>>,
-    /// Of the connections it vouches for.
-    turns: Turns,
 }
 
 impl std::fmt::Debug for Authority {
@@ -51,7 +48,7 @@ impl Authority {
         }
         let bad = |why: String| SettingsRefused::BadAuthority { label: label.to_string(), why };
         let anchors = certificates.iter().map(anchor).collect::<Result<_, _>>().map_err(bad)?;
-        Ok(Self { label: label.into(), certificates, anchors, turns: Turns::new() })
+        Ok(Self { label: label.into(), certificates, anchors })
     }
 
     pub(crate) fn certificates(&self) -> &[CertificateDer<'static>] {
@@ -60,10 +57,6 @@ impl Authority {
 
     pub fn label(&self) -> &Arc<str> {
         &self.label
-    }
-
-    pub(crate) fn turns(&self) -> &Turns {
-        &self.turns
     }
 
     /// Whether one name and key is of both, under whatever certificates.

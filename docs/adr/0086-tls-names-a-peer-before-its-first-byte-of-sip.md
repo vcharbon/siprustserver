@@ -81,15 +81,15 @@ The versions, ciphers, groups, provider and clock are all written in `crypto.rs`
 ### 5. What a stranger can cost is bounded
 
 The server name is checked on the first message, before any costly work. At most 256 accepted
-connections are being secured (`StreamLimits::max_securing`), each for 5 s; the next is closed
-unread. A chain holds at most 4 certificates beside the peer's and 32 KB in all, and only an
+connections are being secured (`StreamLimits::max_securing`), each for 5 s, and 64 of one
+authority's wait; the next is closed. A chain holds at most 4 certificates beside the peer's and 32 KB in all, and only an
 authority one of them names as its issuer is asked. Handshakes may run on a runtime of their own
 (`securing_on`).
 
 ### 6. Settings are replaced whole
 
 `Tls::replace` checks the new settings as a start does and serves them at once, or refuses them
-and changes nothing. Each open connection is judged again under them within 5 s once its turn comes, and every 5 min, so
+and changes nothing. Each open connection is judged again under them within 5 s, and every 5 min, so
 an ended certificate ends its connection. Its revocation is asked again only as the settings or a
 list change, away from the runtime and in turns of its authority's own, so long lists delay no other
 customer. One that cannot be told cuts nobody: a list nobody renewed would cut all at once.

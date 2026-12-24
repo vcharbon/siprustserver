@@ -19,6 +19,7 @@ use crate::own::OwnCertificate;
 use crate::policy::PeerPolicy;
 use crate::revocation::RevocationCheck;
 use crate::served::server_config;
+use crate::turns::Turns;
 
 /// How a listener secures its connections, both ways.
 #[derive(Clone)]
@@ -157,6 +158,8 @@ pub(crate) struct Serving {
     /// For the addresses of [`without_certificate`](Self::without_certificate).
     pub one_way: Arc<ServerConfig>,
     pub judged_every: Duration,
+    /// Of the connections of each authority, by its label.
+    pub turns: HashMap<Arc<str>, Turns>,
 }
 
 fn domain(name: &str) -> Result<ServerName<'static>, SettingsRefused> {
@@ -253,7 +256,10 @@ impl TlsSettings {
             Ok((address, self.ready(to, &own, (clock, now), Arc::new(chain))?))
         };
         let destinations = self.destinations.iter().map(ready).collect::<Result<Vec<_>, _>>()?;
+        let of_servers = self.destinations.iter().flat_map(|to| &to.authorities);
+        let trusted = self.authorities.iter().chain(of_servers);
         Ok(Serving {
+            turns: trusted.map(|one| (one.label().clone(), Turns::new())).collect(),
             server_names: names.iter().map(|name| name.to_str().into_owned()).collect(),
             server_name_required: self.server_name_required,
             judging: judging.clone(),

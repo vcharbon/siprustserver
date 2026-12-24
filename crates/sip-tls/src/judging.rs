@@ -125,7 +125,7 @@ pub(crate) enum Asked {
     /// of is refused, unless the settings accept it.
     Whether,
     /// Of an open one: such a chain passes. A list nobody renewed would end every
-    /// connection at once.
+    /// connection at once. A check that fails is told as [`Insecure::Fault`].
     IfRevoked,
     /// Nothing: no answer changed since the last time, or the key is yet to be
     /// proved, and a stranger who replays a chain costs no reading of a list.
@@ -144,10 +144,15 @@ pub(crate) struct Judging {
 }
 
 impl Judging {
-    /// What the check tells of the verified `path` to `authority`. One that fails
-    /// tells nothing.
-    fn status(&self, authority: &Authority, path: &VerifiedPath<'_>, now: UnixTime) -> Revocation {
-        let Some(check) = &self.revocation else { return Revocation::Clear };
+    /// What the check tells of the verified `path` to `authority`; nothing where it
+    /// fails.
+    fn status(
+        &self,
+        authority: &Authority,
+        path: &VerifiedPath<'_>,
+        now: UnixTime,
+    ) -> Option<Revocation> {
+        let Some(check) = &self.revocation else { return Some(Revocation::Clear) };
         let above = path.intermediate_certificates().map(|certificate| certificate.der());
         let certificates: Vec<_> = std::iter::once(path.end_entity().der()).chain(above).collect();
         let path = revocation::VerifiedPath {
@@ -155,8 +160,7 @@ impl Judging {
             certificates: &certificates,
             anchor: path.anchor(),
         };
-        let told = catch_unwind(AssertUnwindSafe(|| check.status(&path, now)));
-        told.unwrap_or(Revocation::Unknown)
+        catch_unwind(AssertUnwindSafe(|| check.status(&path, now))).ok()
     }
 
     /// Whether `authority` vouches at `now` for what is `shown`: by one path that
@@ -170,13 +174,15 @@ impl Judging {
         now: UnixTime,
         asked: Asked,
     ) -> Result<(), Insecure> {
-        let worst = Cell::new(Revocation::Clear);
+        let (worst, is_faulty) = (Cell::new(Revocation::Clear), Cell::new(false));
         let passes = asked == Asked::IfRevoked || self.unknown_accepted;
         let ask = |path: &VerifiedPath<'_>| {
             if asked == Asked::Nothing {
                 return Ok(());
             }
             let told = self.status(authority, path, now);
+            is_faulty.set(is_faulty.get() || told.is_none());
+            let told = told.unwrap_or(Revocation::Unknown);
             worst.set(worst.get().max(told));
             match told {
                 Revocation::Clear => Ok(()),
@@ -193,6 +199,9 @@ impl Judging {
             None,
             Some(&ask),
         );
+        if is_faulty.get() && asked == Asked::IfRevoked && worst.get() != Revocation::Revoked {
+            return Err(Insecure::Fault);
+        }
         match (path, worst.get()) {
             (Ok(_), told) => {
                 if told == Revocation::Unknown && asked == Asked::Whether {
@@ -220,6 +229,7 @@ impl Judging {
         for authority in shown.named(authorities) {
             match self.vouches(authority, shown, now, asked) {
                 Ok(()) => vouching.push(authority.label().clone()),
+                Err(Insecure::Fault) => return Err(Insecure::Fault),
                 Err(Insecure::Revoked) => refused = Insecure::Revoked,
                 Err(why) if refused == Insecure::Untrusted => refused = why,
                 Err(_) => {}
