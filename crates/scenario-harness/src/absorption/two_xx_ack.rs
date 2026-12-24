@@ -65,7 +65,8 @@ pub(crate) enum Owed {
 }
 
 /// The per-endpoint cache of ACKs sent to 2xx finals. An entry's bytes past
-/// its 64·T1 are let go at the next use of the cache; its key stays.
+/// its 64·T1 are let go at the next use of the cache, or when the UA idles
+/// ([`release_expired`](TwoXxAcks::release_expired)); its key stays.
 #[derive(Default)]
 pub(crate) struct TwoXxAcks {
     sent: Mutex<HashMap<AckKey, SentAck>>,
@@ -94,6 +95,11 @@ impl TwoXxAcks {
             Some((wire, dst)) => Owed::Resend(wire.to_vec(), *dst),
             None => Owed::Discard,
         })
+    }
+
+    /// Let go of the bytes of every ACK past its 64·T1.
+    pub(crate) fn release_expired(&self) {
+        release_expired(&mut self.sent.lock().unwrap(), Instant::now());
     }
 
     /// How many ACKs the cache holds the bytes of.
@@ -165,8 +171,12 @@ mod tests {
         let sent = Owed::Resend(wire.as_bytes().to_vec(), dst);
         assert_eq!(owed, Some(sent), "the sent bytes, byte for byte");
 
+        acks.release_expired();
+        assert_eq!(acks.held(), 1, "an idle endpoint keeps what it still owes");
+
         tokio::time::advance(std::time::Duration::from_millis(1)).await;
-        assert_eq!(acks.owed_for(&final_(200)), Some(Owed::Discard), "past 64·T1 it is discarded");
+        acks.release_expired();
         assert_eq!(acks.held(), 0, "the bytes are let go");
+        assert_eq!(acks.owed_for(&final_(200)), Some(Owed::Discard), "past 64·T1 it is discarded");
     }
 }

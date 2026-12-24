@@ -46,7 +46,7 @@ use crate::StepError;
 pub enum Inbox {
     /// The actor owns its endpoint — it pulls the UA's receive view itself
     /// (the unshared default; behaviour identical to a direct `recv_any`).
-    Own(Agent),
+    Own(Box<Agent>),
     /// The actor shares its endpoint — the endpoint's ONE pump delivers here.
     Shared {
         role: &'static str,

@@ -7,8 +7,7 @@
 //! is judged by those counts ([`crate::actor::LateCopy`]).
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
 use tokio::time::Instant;
@@ -55,35 +54,31 @@ pub struct Answer {
     pub to_tag: String,
 }
 
-/// The kept messages of one endpoint; nothing is kept until [`Kept::keep`].
+/// The kept messages of one endpoint; nothing is kept, nor room held for it,
+/// until [`Kept::keep`].
 #[derive(Default)]
-pub(super) struct Kept {
-    on: AtomicBool,
-    view: Mutex<KeptView>,
-}
+pub(super) struct Kept(OnceLock<Box<Mutex<KeptView>>>);
 
 impl Kept {
     /// Keep from now on.
     pub(super) fn keep(&self) {
-        self.on.store(true, Ordering::Relaxed);
+        self.0.get_or_init(Box::default);
     }
 
     /// Whether anything is kept.
     pub(super) fn is_on(&self) -> bool {
-        self.on.load(Ordering::Relaxed)
+        self.0.get().is_some()
     }
 
     /// What is kept and counted so far.
     pub(super) fn view(&self) -> KeptView {
-        self.view.lock().unwrap().clone()
+        self.0.get().map(|view| view.lock().unwrap().clone()).unwrap_or_default()
     }
 
     /// Keep `msg`, sent as `wire` to `dst`, when it is the first of its kind.
     pub(super) fn note_sent(&self, msg: &SipMessage, wire: &[u8], dst: SocketAddr) {
-        if !self.on.load(Ordering::Relaxed) {
-            return;
-        }
-        let mut v = self.view.lock().unwrap();
+        let Some(view) = self.0.get() else { return };
+        let mut v = view.lock().unwrap();
         match msg {
             SipMessage::Request(r) => {
                 let (call_id, cseq) = (r.call_id().as_str(), r.cseq().seq());
@@ -105,10 +100,8 @@ impl Kept {
 
     /// Count `msg`, arrived at `arrived`, against what is kept.
     pub(super) fn sight(&self, msg: &SipMessage, arrived: Instant) {
-        if !self.on.load(Ordering::Relaxed) {
-            return;
-        }
-        let mut v = self.view.lock().unwrap();
+        let Some(view) = self.0.get() else { return };
+        let mut v = view.lock().unwrap();
         match msg {
             SipMessage::Request(r) if r.method() == Method::Ack && acks(&v, r) => v.acks_in += 1,
             SipMessage::Response(r) if answers(&v, r) => {

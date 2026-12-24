@@ -26,14 +26,6 @@ impl ActorState<'_> {
     }
 }
 
-/// Park until `at` (or forever if none).
-pub(super) async fn wait(at: Option<Instant>) {
-    match at {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
-    }
-}
-
 /// Send again every datagram whose timer is due, once the inbound already
 /// queued is handled: a final delivered before the rung ends its request's
 /// ladder (RFC 3261 §17.1.1.2, §17.1.2.2), and a PRACK its reliable

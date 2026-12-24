@@ -82,8 +82,12 @@ pub(super) async fn originate_initial_invite(
     plan: Option<crate::realcall::InvitePlan>,
     template: Option<MessageTemplate>,
 ) -> Result<(), StepError> {
-    let target =
-        st.invite_targets.get(callee).cloned().ok_or_else(|| StepError::UnexpectedKind {
+    let target = st
+        .invite_targets
+        .iter()
+        .find(|(role, _)| *role == callee)
+        .map(|(_, a)| a.clone())
+        .ok_or_else(|| StepError::UnexpectedKind {
             who: st.role.to_string(),
             detail: format!("Invite goal has no bound target {callee:?}"),
         })?;
@@ -334,14 +338,6 @@ pub(super) async fn originate_reinvite(
     Ok(())
 }
 
-/// Park until the pending §14.1 glare retry is due (or forever if none).
-pub(super) async fn wait_reinvite_retry(retry: &Option<Instant>) {
-    match retry {
-        Some(at) => tokio::time::sleep_until(*at).await,
-        None => std::future::pending().await,
-    }
-}
-
 /// Originate ONE in-dialog UPDATE (RFC 3311) carrying this leg's offer, opening
 /// the `Update` obligation and its [`Round::Update`]. Shared by
 /// [`GoalStep::Update`] and the S6 collision RETRY arm.
@@ -380,14 +376,6 @@ pub(super) async fn retry_update(st: &mut ActorState<'_>) -> Result<(), StepErro
         super::held::callee_early_request(st, InDialogMethod::Update, fork).await
     } else {
         originate_early(st, InDialogMethod::Update, None).await
-    }
-}
-
-/// Park until the pending S6 UPDATE-collision retry is due (or forever if none).
-pub(super) async fn wait_update_retry(retry: &Option<Instant>) {
-    match retry {
-        Some(at) => tokio::time::sleep_until(*at).await,
-        None => std::future::pending().await,
     }
 }
 

@@ -331,7 +331,7 @@ pub(super) async fn apply_disposition(
             };
             if reliable {
                 // The 200 waits for the WINNER fork's PRACK (see the PRACK arm).
-                st.fork_answer = Some(fork);
+                st.fork_answer = Some(Box::new(fork));
                 st.pending_prack_answer = Some(Box::new(uas));
             } else {
                 let at = st.dwell(Dwell::Ring, ring);

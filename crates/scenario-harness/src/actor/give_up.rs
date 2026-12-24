@@ -30,14 +30,6 @@ fn oldest(unpracked: &HashMap<String, Instant>) -> Option<(&str, Instant)> {
     unpracked.iter().map(|(tag, sent)| (tag.as_str(), *sent)).min_by_key(|&(tag, sent)| (sent, tag))
 }
 
-/// Park until `at` (or forever if none).
-pub(super) async fn sleep(at: Option<Instant>) {
-    match at {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
-    }
-}
-
 /// The give-up came due: first react to whatever landed with it, so a PRACK
 /// arriving at the same instant acknowledges its provisional, then reject
 /// the INVITE if it is still owed.

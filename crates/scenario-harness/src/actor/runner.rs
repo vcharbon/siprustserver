@@ -13,11 +13,13 @@
 //! loss (the ack-gated settle barrier, [`super::settle`]).
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::time::Instant;
+use futures::future::{BoxFuture, FutureExt, OptionFuture};
+use tokio::time::{sleep_until, Instant};
 
 use sip_message::{CseqDeviation, DelayedAutomatic};
 
@@ -33,7 +35,7 @@ use super::give_up;
 use super::goals::{GoalCursor, GoalStep, RequestKind};
 use super::held_acks::HeldAck;
 use super::ledger::ObligationKey;
-use super::originate::{originate_reinvite, retry_update, wait_reinvite_retry, wait_update_retry};
+use super::originate::{originate_reinvite, retry_update};
 use super::react::{default_react, react_queued};
 use super::script::{goal_arm_enabled, requeue_parked};
 use super::session::DialogKey;
@@ -84,7 +86,7 @@ pub struct ActorState<'c> {
     pub(super) scope: Arc<CallScope>,
     pub(super) ctx: &'c CallCtx,
     pub(super) step_timeout: Duration,
-    pub(super) invite_targets: HashMap<&'static str, Agent>,
+    pub(super) invite_targets: Vec<(&'static str, Agent)>,
     pub(super) via: Option<SocketAddr>,
     pub(super) feed: CtxFeed,
     /// Whether this caller has already seen (and anchored) a >100 provisional.
@@ -136,7 +138,7 @@ pub struct ActorState<'c> {
     /// `pending_prack_answer` by a RELIABLE [`Disposition::ForkingRing`], so the
     /// PRACK arm answers the INVITE only on the WINNER fork's PRACK (a losing
     /// fork's PRACK is 200'd but does not release the 200-to-INVITE).
-    pub(super) fork_answer: Option<ForkAnswer>,
+    pub(super) fork_answer: Option<Box<ForkAnswer>>,
     /// The client transaction of each outstanding originated re-INVITE, by
     /// CSeq, so a non-2xx final (a 491 glare reject) is hop-ACKed (§17.1.1.3).
     /// Cleared with its [`Round::Reinvite`](super::offer_rounds::Round) on the
@@ -300,7 +302,7 @@ impl<'c> ActorState<'c> {
             scope,
             ctx,
             step_timeout,
-            invite_targets: spec.invite_targets.into_iter().collect(),
+            invite_targets: spec.invite_targets,
             via: spec.via,
             feed: spec.feed,
             saw_provisional: false,
@@ -466,15 +468,11 @@ pub async fn run_actor(mut st: Box<ActorState<'_>>) -> Result<(), ActorFailure> 
 /// when the loop fails. Its reactions and inbox wait run boxed: a reaction's block
 /// is held while it runs, the inbox wait's for as long as the loop idles.
 pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), StepError> {
-    // Clone the Arc-backed handles the reactor arm needs, so the goal / timed
-    // arms can borrow disjoint fields of `st` in the same `select!`.
-    let agent = st.agent.clone();
-    let obs = st.obs.clone();
     let step_timeout = st.step_timeout;
     let role = st.role;
     // Inbound source: this actor's own UA, or — when several actors share the
     // endpoint — the seat its pump delivers to. Same vocabulary either way.
-    let mut inbox = st.inbox.take().unwrap_or_else(|| Inbox::Own(agent.clone()));
+    let mut inbox = st.inbox.take().unwrap_or_else(|| Inbox::Own(Box::new(st.agent.clone())));
     loop {
         super::side_acts::note_passed_strays(st);
         let give_up_at = give_up::due(st);
@@ -491,7 +489,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
                     // A reactor recv deadline is NOT fatal — loop again (a
                     // long_call / options_hold / the 32 s settle silence must
                     // not kill the actor). Only a closed queue is fatal.
-                    Err(StepError::Timeout { .. }) => {}
+                    Err(StepError::Timeout { .. }) => st.agent.release_expired(),
                     Err(StepError::QueueClosed { .. }) => return Ok(()),
                     Err(e) => return Err(e),
                 }
@@ -502,7 +500,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             // (a wait inside the body would starve the reactor: the documented
             // inline-pull hazard). Every consumable appears via this actor's
             // own loop body, so the gate is re-evaluated on each iteration.
-            ready = st.goals.next_ready(&obs, step_timeout, |s| s.caller_ended_cleanly() && s.leg_idle_or_ended(role)), if st.goals.has_pending() && goal_arm_enabled(st) => {
+            ready = st.goals.next_ready(&st.obs, step_timeout, |s| s.caller_ended_cleanly() && s.leg_idle_or_ended(role)), if st.goals.has_pending() && goal_arm_enabled(st) => {
                 if let Some(step) = ready?.map(Box::new) {
                     if matches!(*step, GoalStep::Invite { .. } | GoalStep::InviteTemplate { .. }) {
                         st.invite_goal = st.goals.pending();
@@ -521,20 +519,20 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             // The answer is due: first react to whatever landed with it, so a
             // CANCEL that arrived at the same instant 487s the INVITE and the
             // dropped answer never sends a 2xx after it (RFC 3261 §9.2).
-            _ = wait_timed_answer(st.pending_answer.as_deref()), if st.pending_answer.is_some() => {
+            _ = armed(st.pending_answer.as_ref().map(|a| a.at), sleep_until), if st.pending_answer.is_some() => {
                 tokio::task::yield_now().await;
                 Box::pin(react_queued(st, &mut inbox, |st| st.pending_answer.is_some())).await?;
                 Box::pin(fire_timed_answer(st)).await?;
             }
             // A reliable provisional went 64·T1 without its PRACK.
-            _ = give_up::sleep(give_up_at), if give_up_at.is_some() => {
+            _ = armed(give_up_at, sleep_until), if give_up_at.is_some() => {
                 Box::pin(give_up::fire(st, &mut inbox)).await?;
             }
             // Our non-2xx final's hop-ACK was sighted (the receive core claims
             // it below `recv_any`, so it never surfaces as an inbound) — close
             // the reject-final obligation. This arm is also the wake that lets
             // the exit check below run once the ledger closes.
-            i = wait_reject_ack(&agent, &st.pending_reject_acks), if !st.pending_reject_acks.is_empty() => {
+            i = wait_reject_ack(&st.agent, &st.pending_reject_acks), if !st.pending_reject_acks.is_empty() => {
                 let p = st.pending_reject_acks.remove(i);
                 st.obs.record(Observation::ResponseObserved { key: p.key }, Instant::now());
             }
@@ -542,50 +540,54 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             // re-INVITE now the owner/non-owner back-off has elapsed — the peer's
             // own re-INVITE was 491'd and is no longer pending, so this retry is
             // 200'd and the round completes.
-            _ = wait_reinvite_retry(&st.reinvite_retry), if st.reinvite_retry.is_some() && may_renegotiate(st) => {
+            _ = armed(st.reinvite_retry, sleep_until), if st.reinvite_retry.is_some() && may_renegotiate(st) => {
                 st.reinvite_retry = None;
                 let offers = st.reinvite_retry_offers;
                 Box::pin(originate_reinvite(st, offers)).await?;
             }
             // The S6 UPDATE-collision retry deadline (C4/S6): re-originate the
             // UPDATE now the peer's colliding offer has cleared.
-            _ = wait_update_retry(&st.update_retry), if st.update_retry.is_some() && may_renegotiate(st) => {
+            _ = armed(st.update_retry, sleep_until), if st.update_retry.is_some() && may_renegotiate(st) => {
                 st.update_retry = None;
                 Box::pin(retry_update(st)).await?;
             }
             // A held ACK-to-2xx (a declared delayed automatic) coming due: send
             // it and complete the bookkeeping the hold deferred — the eventual
             // send is THIS arm's obligation, so no call finishes un-ACKed.
-            _ = super::held_acks::wait_held_ack(&st.held_acks), if !st.held_acks.is_empty() => {
+            _ = armed(super::held_acks::due(&st.held_acks), sleep_until), if !st.held_acks.is_empty() => {
                 Box::pin(super::held_acks::fire_due_held_ack(st)).await?;
             }
-            _ = super::client_retransmit::wait(retransmit_at), if retransmit_at.is_some() => {
+            _ = armed(retransmit_at, sleep_until), if retransmit_at.is_some() => {
                 Box::pin(super::client_retransmit::fire(st, &mut inbox)).await?;
             }
-            _ = give_up::sleep(prack_200_at), if prack_200_at.is_some() => {
+            _ = armed(prack_200_at, sleep_until), if prack_200_at.is_some() => {
                 Box::pin(super::prack_hold::fire(st)).await?;
             }
-            _ = give_up::sleep(deferred_at), if deferred_at.is_some() => {
+            _ = armed(deferred_at, sleep_until), if deferred_at.is_some() => {
                 Box::pin(super::answers::fire(st, deferred_at)).await?;
                 Box::pin(super::held_pracks::fire(st, deferred_at)).await?;
             }
-            _ = super::re_ring::wait(&obs, role, re_ring.as_ref()), if re_ring.is_some() => {
+            _ = armed(re_ring.as_ref(), |ring| super::re_ring::wait(&st.obs, role, ring)), if re_ring.is_some() => {
                 Box::pin(super::re_ring::fire(st)).await?;
             }
-            _ = super::side_acts::wait(&obs, role, side_wake), if side_wake.is_some() => {
+            _ = armed(side_wake, |wake| super::side_acts::wait(&st.obs, role, wake)), if side_wake.is_some() => {
                 Box::pin(super::side_acts::fire(st)).await?;
             }
         }
     }
 }
 
-/// Park until the scheduled timed answer is due (or forever if none) — the
-/// interruptible ring→answer arm.
-async fn wait_timed_answer(pending: Option<&TimedAnswer>) {
-    match pending {
-        Some(ta) => tokio::time::sleep_until(ta.at).await,
-        None => std::future::pending().await,
-    }
+/// The wait of a reactor arm on what arms it, `None` for an arm this iteration
+/// leaves off. Most arms are off for most of a call, which holds their futures
+/// for as long as it idles: only an armed one is built, on the heap.
+fn armed<'a, A, F>(
+    on: Option<A>,
+    wait: impl FnOnce(A) -> F,
+) -> OptionFuture<BoxFuture<'a, F::Output>>
+where
+    F: Future + Send + 'a,
+{
+    on.map(|on| wait(on).boxed()).into()
 }
 
 /// Park until one of the pending reject-finals' hop-ACKs is sighted (forever

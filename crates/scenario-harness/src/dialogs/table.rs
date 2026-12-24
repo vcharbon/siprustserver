@@ -189,7 +189,8 @@ impl Dialog {
 #[derive(Debug, Default)]
 pub struct DialogTable {
     invites: HashMap<InviteKey, Invite>,
-    dialogs: HashMap<DialogId, Dialog>,
+    /// Boxed: a table holds room for more entries than its one or two dialogs.
+    dialogs: HashMap<DialogId, Box<Dialog>>,
     /// Dialog IDs the UA answered a request on without holding them (its
     /// `481`): the hop ACK of such a refused INVITE names them legitimately.
     refused: HashSet<DialogId>,
@@ -478,19 +479,21 @@ impl DialogTable {
             ending: Ending::Final { invite_cseq: invite.cseq, status },
             by_peer: key.role == Role::Uac,
         };
-        let fresh = |state| Dialog {
-            state,
-            invite: key.clone(),
-            remote_cseq,
-            pending_bye: None,
-            end: matches!(state, DialogState::EndedByFinal(_)).then_some(final_end),
-            stamps: None,
-            subscriptions: 0,
-            unsubscribed: BTreeSet::new(),
-            received: BTreeSet::new(),
-            answered: BTreeSet::new(),
-            sent_live: BTreeSet::new(),
-            final_unseen: false,
+        let fresh = |state| {
+            Box::new(Dialog {
+                state,
+                invite: key.clone(),
+                remote_cseq,
+                pending_bye: None,
+                end: matches!(state, DialogState::EndedByFinal(_)).then_some(final_end),
+                stamps: None,
+                subscriptions: 0,
+                unsubscribed: BTreeSet::new(),
+                received: BTreeSet::new(),
+                answered: BTreeSet::new(),
+                sent_live: BTreeSet::new(),
+                final_unseen: false,
+            })
         };
         match status {
             101..=199 => {

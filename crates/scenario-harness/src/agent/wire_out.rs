@@ -89,6 +89,13 @@ impl Agent {
         }
     }
 
+    /// Let go of what this UA holds for a repeat of a message (a response it
+    /// read, an ACK it sent) past that message's 64·T1.
+    pub(crate) fn release_expired(&self) {
+        self.txn.release_expired();
+        self.two_xx_acks.release_expired();
+    }
+
     /// Send again every final to an INVITE due for want of its ACK, as the
     /// UAS core does until the ACK or 64·T1 (RFC 3261 §13.3.1.4, §17.2.1)
     /// whatever its scenario still does; whether one still awaits its ACK.

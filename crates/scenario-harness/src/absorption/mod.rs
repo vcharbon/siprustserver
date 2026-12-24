@@ -445,6 +445,11 @@ impl Absorption {
         self.received_provisionals.repeats(r)
     }
 
+    /// Let go of the copies held past their 64·T1.
+    pub(crate) fn release_expired(&self) {
+        self.read_responses.release_expired();
+    }
+
     /// Note `r`, read by an expect as its own transaction's response.
     pub(crate) fn note_read(&self, r: &SipResponse) {
         self.read_responses.note(r);

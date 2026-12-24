@@ -13,12 +13,14 @@ fn future_size<A, R, F: FnOnce(A) -> R>(_: F) -> usize {
     size_of::<R>()
 }
 
-/// Every endpoint's live state: its transactions and dialogs live behind pointers.
-const ACTOR_STATE_MAX: usize = 3 * 1024;
-/// The reactor loop idling on its inbox: its arms' futures, no reaction inlined.
-const REACT_UNTIL_DONE_MAX: usize = 4 * 1024;
+/// Every endpoint's live state, its transactions and dialogs behind pointers: one
+/// allocator size class.
+const ACTOR_STATE_MAX: usize = 2560;
+/// The reactor loop idling on its inbox: the pending goal's wait and a pointer per
+/// other arm, no reaction inlined.
+const REACT_UNTIL_DONE_MAX: usize = 2 * 1024;
 /// The actor future held for the whole call: a pointer to its state plus the loop.
-const RUN_ACTOR_MAX: usize = 4 * 1024;
+const RUN_ACTOR_MAX: usize = 2 * 1024;
 /// The inbox wait an idle actor holds on the heap: its timer plus pointers.
 const INBOX_RECV_MAX: usize = 256;
 
