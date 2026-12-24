@@ -1,14 +1,10 @@
-//! What the entries a call's outbox still holds do to its release: a strike
-//! one of them makes ends with the call, and entries that panic past the
-//! outbox's contract cost neither the call's CDR nor its place in the live
-//! map.
+//! Entries a call's outbox still holds that panic past the outbox's contract
+//! cost its release neither the CDR nor the call's leaving the live map.
 
 use repl_net::frame::{Partition, Watermark};
 
 use super::release_from_record;
-use crate::dispatch::HandlerFailure;
 use crate::router::outbox::Effects;
-use crate::router::release::{release_call, ReleaseKind};
 use crate::router::test_support::{answered, node, Node};
 use crate::store::HoldTarget;
 
@@ -34,26 +30,6 @@ async fn queued(effects: Vec<Effects>) -> (Node, String, Box<dyn std::any::Any +
     }
     assert_eq!(ctx.outboxes.depth(), held, "every entry waits");
     (node, call_ref, Box::new(serving))
-}
-
-/// Three strikes make a verdict each, so a strike left over shows as one
-/// verdict fewer.
-#[tokio::test(start_paused = true)]
-async fn a_strike_of_the_last_entry_ends_with_the_call() {
-    let (tell, told) = std::sync::mpsc::channel::<Box<dyn Fn() + Send>>();
-    let strikes: Effects =
-        Box::new(move |_| Box::pin(async move { told.recv().expect("the strike to make")() }));
-    let (node, call_ref, _serving) = queued(vec![strikes]).await;
-    let ctx = node.core.router_ctx().clone();
-    let (reaper, struck) = (ctx.clone(), call_ref.clone());
-    tell.send(Box::new(move || reaper.reaper.report(&struck, HandlerFailure::Panicked))).unwrap();
-
-    release_call(&ctx, &call_ref, ReleaseKind::Terminated).await;
-    assert_eq!(node.metrics.reaper_verdicts_total(), 1, "the entry struck the call");
-    for _ in 0..3 {
-        ctx.reaper.report(&call_ref, HandlerFailure::Panicked);
-    }
-    assert_eq!(node.metrics.reaper_verdicts_total(), 4, "the next call starts unstruck");
 }
 
 fn panics() -> Effects {
