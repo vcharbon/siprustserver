@@ -223,3 +223,46 @@ async fn a_cancel_from_another_peer_ends_no_call() {
     drop((alice, mallory));
     let _ = h.finish().await;
 }
+
+/// The CANCEL another peer sent first takes nothing from hers.
+#[tokio::test(start_paused = true)]
+async fn she_cancels_her_call_after_another_peer_tried() {
+    let net = SimulatedSignalingNetwork::new(20);
+    let h = Harness::over_connections_of_known_peers("cancel-after-another", net.clone());
+    let (from, other): (SocketAddr, SocketAddr) =
+        (FROM_PORT.parse().unwrap(), "192.0.2.7:49152".parse().unwrap());
+    h.name_connection("alice", from);
+    h.name_connection("mallory", other);
+    let why = "mallory sends on the branch of alice, and each is answered alone";
+    h.waive(WaiverScope::rule("single-final-per-server-txn", why).on_party("b2bua"));
+    let bob = h.agent("bob", BOB).await;
+    let decision = ScriptedDecisionEngine::builder()
+        .fallback(|_| NewCallResponse::Route(route_to("192.0.2.2", 5060)));
+    let sut = B2buaSut::builder(Arc::new(decision.build())).start(&h, "b2bua", NODE).await;
+    let node: SocketAddr = NODE.parse().unwrap();
+    let mut alice = Caller(net.streams().connect(from, node).await.expect("connects"));
+    let mut mallory = Caller(net.streams().connect(other, node).await.expect("connects"));
+    let someone = format!("sip:bob@{NODE}");
+    let cancel = || Sent { method: "CANCEL", ..invite("up", &someone, "1") };
+
+    alice.send(invite("up", &someone, "1")).await;
+    let mut ringing = bob.receive("INVITE").await;
+    ringing.respond(180, "Ringing").await;
+    alice.answered(180, "INVITE").await;
+    mallory.send(cancel()).await;
+    mallory.answered(481, "CANCEL").await;
+
+    alice.send(cancel()).await;
+    let answers = alice.heard().await;
+    let of = |status: &str| answers.iter().find(|a| a.starts_with(status)).expect("an answer");
+    assert!(header(of("SIP/2.0 200 "), "CSeq").ends_with("CANCEL"));
+    let to = header(of("SIP/2.0 487 "), "To");
+    alice.send(Sent { method: "ACK", to: &to, ..invite("up", &someone, "1") }).await;
+    bob.receive("CANCEL").await.respond(200, "OK").await;
+    ringing.respond(487, "Request Terminated").await;
+    bob.receive("ACK").await;
+    settle_until(|| sut.is_reaped()).await;
+    sut.assert_fully_reaped();
+    drop((alice, mallory));
+    let _ = h.finish().await;
+}

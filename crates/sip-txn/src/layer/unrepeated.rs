@@ -30,17 +30,18 @@ pub(super) enum Dropped {
     Discarded,
     /// The call it belongs to is over here.
     CallOver,
+    /// Another authenticated peer holds the transaction it names.
+    OfAnotherPeer,
 }
 
 impl Dropped {
     fn refusal(self, method: &Method) -> (u16, &'static str) {
         match (self, method) {
             (Dropped::CallOver, _)
-            | (Dropped::Discarded, Method::Bye | Method::Prack | Method::Cancel) => {
-                (481, "Call/Transaction Does Not Exist")
-            }
+            | (Dropped::Discarded, Method::Bye | Method::Prack | Method::Cancel)
+            | (Dropped::OfAnotherPeer, Method::Cancel) => (481, "Call/Transaction Does Not Exist"),
             (Dropped::NoRoom, _) => (503, "Service Unavailable"),
-            (Dropped::Discarded, _) => (500, "Server Internal Error"),
+            (Dropped::Discarded | Dropped::OfAnotherPeer, _) => (500, "Server Internal Error"),
         }
     }
 }

@@ -29,7 +29,7 @@ use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Hold;
 use super::owner::Owner;
-use super::reliable::Toward;
+use super::reliable::{Back, Toward};
 use super::txn::{NewTransaction, Timer, TxnId, TxnRef, TxnState};
 use super::unattributed_lane::Lane;
 use super::unrepeated::Dropped;
@@ -224,7 +224,9 @@ impl Owner {
     /// (RFC 3261 §17.2.1): the TU may
     /// initiate its own INVITE on the dialog only from then on (§14.1 rule 2).
     /// Its copies in Confirmed, and the ACK of a non-2xx final its consumer
-    /// sent awaiting no ACK, are absorbed.
+    /// sent awaiting no ACK, are absorbed. A request naming a transaction
+    /// [another peer](Self::is_held_by_another_peer) opened meets none of this:
+    /// it is refused on its own connection, an ACK dropped.
     pub(super) async fn handle_inbound_request(
         &mut self,
         homes: &Homes,
@@ -238,6 +240,14 @@ impl Owner {
             self.hand_up(req, (src, home), datagram);
             return;
         };
+
+        if self.is_reliable(home) {
+            let back = self.answered_at(&req, src, home);
+            if self.is_held_by_another_peer(&req, back.back().as_deref()) {
+                self.owe_refusal(&req, (back, home), Dropped::OfAnotherPeer);
+                return;
+            }
+        }
 
         // ── ACK ──────────────────────────────────────────────────────────────
         if req.method() == Method::Ack {
@@ -442,6 +452,20 @@ impl Owner {
             datagram,
             opened_at: None,
         }
+    }
+
+    /// Whether the transaction `req` names, or for a CANCEL that of the INVITE it
+    /// names, was opened by another authenticated peer than `asker`'s. What names
+    /// no peer, a datagram or a transaction rebuilt from a record, is nobody's.
+    fn is_held_by_another_peer(&self, req: &SipRequest, asker: Option<&Back>) -> bool {
+        let Some(asker) = asker.filter(|asker| asker.is_of_a_known_peer()) else { return false };
+        let holds = |id: ServerTxnId<'_>| {
+            let holder = self.server(id).and_then(|txn| txn.back.as_deref());
+            holder.is_some_and(|own| own.is_of_a_known_peer() && !own.is_of_the_peer_of(asker))
+        };
+        let is_cancel = req.method() == Method::Cancel;
+        let cancelled = ServerTxnId::cancelled_invite(req.top_via()).filter(|_| is_cancel);
+        ServerTxnId::of_request(req).into_iter().chain(cancelled).any(holds)
     }
 
     /// The retransmission path (RFC 3261 §17.2.1): a request a server
