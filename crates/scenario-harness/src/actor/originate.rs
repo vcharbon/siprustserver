@@ -208,7 +208,7 @@ pub(super) async fn send_request_template(
     match method {
         InDialogMethod::Invite => {
             st.rounds.open(rode, Round::Reinvite, cseq);
-            st.sent_reinvite_txns.insert(cseq, txn);
+            st.sent_reinvite_txns.insert(cseq, Box::new(txn));
             // Consumes an ordinal in the actor's originated-INVITE space — a
             // scoped delayed automatic resolves against it at the 2xx.
             st.reinvite_ordinals.insert(cseq, st.originated_invites);
@@ -321,7 +321,7 @@ pub(super) async fn originate_reinvite(
         (key, dialog.clone(), txn)
     };
     st.rounds.open(session, Round::Reinvite, key.cseq);
-    st.sent_reinvite_txns.insert(key.cseq, txn);
+    st.sent_reinvite_txns.insert(key.cseq, Box::new(txn));
     // This origination consumes an ordinal in the actor's originated-INVITE
     // space — a scoped delayed automatic resolves against it at the 2xx.
     st.reinvite_ordinals.insert(key.cseq, st.originated_invites);
@@ -447,7 +447,7 @@ pub(super) fn schedule_reinvite_retry(st: &mut ActorState<'_>, resp: &SipRespons
     st.reinvite_retry_offers = st
         .sent_reinvite_txns
         .get(&resp.cseq().seq())
-        .and_then(crate::InDialogTxn::sent_invite)
+        .and_then(|txn| txn.sent_invite())
         .is_some_and(|req| req.sdp().is_some());
     st.reinvite_retry = Some(st.dwell(Dwell::Retry, delay));
     true

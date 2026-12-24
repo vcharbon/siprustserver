@@ -370,6 +370,29 @@ mod absorption_end_to_end {
         let _ = h.finish().await;
     }
 
+    /// An endpoint that absorbs no duplicate, as in the load lane, still keeps
+    /// the final it sent once asked to keep it for a late copy.
+    #[tokio::test(start_paused = true)]
+    async fn a_load_endpoint_keeps_the_final_it_sent_for_a_late_copy() {
+        let h = Harness::new("txn-view-off-kept");
+        let alice = h.agent("alice", "127.0.0.1:5060").await;
+        let server = h.agent("server", "127.0.0.1:5070").await;
+        server.drop_to_raw_wire();
+        server.keep_for_copy();
+
+        let mut call = alice.invite(&server).with_sdp(OFFER).send().await;
+        server.receive("INVITE").await.respond(200, "OK").with_sdp(OFFER).send().await;
+        call.expect(200).await;
+        let mut dialog = call.ack().await;
+        server.receive("ACK").await;
+        assert_eq!(server.kept().final_out.map(|(_, status)| status), Some(200));
+
+        let mut bye = dialog.bye().await;
+        server.receive("BYE").await.respond(200, "OK").send().await;
+        bye.expect(200).await;
+        let _ = h.finish().await;
+    }
+
     /// `drop_to_raw_wire()` restores the raw surface: the duplicate SURFACES
     /// again and the `receive_absorbing` idiom is once more the caller's job —
     /// the sanctioned escape hatch for a body that must pull each repeat.

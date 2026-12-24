@@ -68,6 +68,11 @@ impl Kept {
         self.on.store(true, Ordering::Relaxed);
     }
 
+    /// Whether anything is kept.
+    pub(super) fn is_on(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+
     /// What is kept and counted so far.
     pub(super) fn view(&self) -> KeptView {
         self.view.lock().unwrap().clone()

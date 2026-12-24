@@ -25,8 +25,10 @@ impl Agent {
     /// One datagram out, nothing fed but its record in the transaction layer
     /// ([`Absorption::note_sent`](crate::absorption::Absorption::note_sent)).
     pub(super) async fn send_bytes(&self, wire: &[u8], dst: SocketAddr) -> Result<(), StepError> {
-        if let Ok(msg) = self.txn.read(wire) {
-            self.txn.note_sent(&msg, wire, dst, self.ep.queue_depth());
+        if self.txn.notes_sends() {
+            if let Ok(msg) = self.txn.read(wire) {
+                self.txn.note_sent(&msg, wire, dst, self.ep.queue_depth());
+            }
         }
         self.ep
             .send_to(wire, dst)

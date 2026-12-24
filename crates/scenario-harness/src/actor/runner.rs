@@ -140,8 +140,8 @@ pub struct ActorState<'c> {
     /// The client transaction of each outstanding originated re-INVITE, by
     /// CSeq, so a non-2xx final (a 491 glare reject) is hop-ACKed (§17.1.1.3).
     /// Cleared with its [`Round::Reinvite`](super::offer_rounds::Round) on the
-    /// 2xx or the 491.
-    pub(super) sent_reinvite_txns: HashMap<u32, crate::InDialogTxn>,
+    /// 2xx or the 491; boxed, as the table outlives its entries.
+    pub(super) sent_reinvite_txns: HashMap<u32, Box<crate::InDialogTxn>>,
     /// A pending §14.1 re-INVITE glare RETRY (C4/S5): set when our re-INVITE
     /// drew a 491, fires after the owner/non-owner dwell to re-originate it.
     pub(super) reinvite_retry: Option<Instant>,

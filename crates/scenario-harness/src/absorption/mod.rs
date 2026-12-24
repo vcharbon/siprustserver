@@ -305,6 +305,12 @@ impl Absorption {
         sighting
     }
 
+    /// Whether [`note_sent`](Self::note_sent) notes anything now: a sender
+    /// reads a datagram back for it only then.
+    pub(crate) fn notes_sends(&self) -> bool {
+        self.dedup.load(Ordering::Relaxed) || self.kept.is_on()
+    }
+
     /// Note a datagram this endpoint sent, `msg` rendered as `wire` toward
     /// `dst`, while `queued` datagrams wait unsighted on its socket: a final
     /// to a non-INVITE request completes its server transaction (§17.2.2),
