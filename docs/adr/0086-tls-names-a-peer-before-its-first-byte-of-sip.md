@@ -66,7 +66,12 @@ and changes nothing. Each open connection is judged again under them within 5 s,
 so an ended certificate ends its connection. One whose revocation cannot be told is kept: a list
 nobody renewed would cut every customer at once.
 
-### 7. The suites run over it
+### 7. A `sips:` URI leaves over TLS
+
+A node that has a home over TLS refuses to dial one from another home (RFC 3261 §26.2.2), 503 to
+the caller. A node that has none dials it as any other.
+
+### 8. The suites run over it
 
 The long lane replays every scenario over TLS, each listener with a certificate for its address
 (`SCENARIO_TRANSPORT=tls`).

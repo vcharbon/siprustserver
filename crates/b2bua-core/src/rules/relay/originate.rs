@@ -227,7 +227,8 @@ pub fn build_b_leg(
 /// Errs when a decision-supplied address (`new_ruri` / `new_from` / `new_to`)
 /// does not read, or a stated From or To is one the INVITE cannot carry as
 /// stated (no header value, or a line past the next hop's first-ingress
-/// bound), and when the relayed one's line passes that bound: there is no
+/// bound), when the relayed one's line passes that bound, and when the target is
+/// a sips URI the home may not dial ([`B2buaConfig::may_dial`]): there is no
 /// b-leg to originate, and the caller answers the affected leg instead of
 /// dialing a fabricated target or an identity nobody stated.
 ///
@@ -323,6 +324,14 @@ pub fn build_b_leg_on(
         Some(text) => address("new_ruri", text)?,
         None => a_leg_invite.request_uri().clone(),
     };
+    if !config.may_dial(request_uri.is_secure(), home) {
+        return Err(UnreadableAddress {
+            field: "transport",
+            value: request_uri.to_string(),
+            reason: "a sips URI is dialled over TLS (RFC 3261 §26.2.2)".to_string(),
+            past: None,
+        });
+    }
     let from_addr = dialled_identity(
         stated_identity("new_from", new_from)?,
         NameAddr::new(a_leg_invite.from().uri().clone()),

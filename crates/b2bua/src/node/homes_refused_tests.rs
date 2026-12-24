@@ -171,9 +171,9 @@ fn an_endpoint_bound_to_a_wildcard_on_its_homes_port_is_its_homes() {
     assert_eq!(super::check_bound(&config(), bound.into_iter()), Ok(()));
 }
 
-/// No endpoint carries TLS: a node stating it would signal in clear.
+/// A node stating TLS on an endpoint that secures nothing would signal in clear.
 #[tokio::test(start_paused = true)]
-async fn a_node_stating_tls_is_refused_whatever_its_endpoint() {
+async fn a_node_stating_tls_is_refused_an_endpoint_that_secures_nothing() {
     let own = B2buaConfig { sip_transport: Transport::Tls, homes: Vec::new(), ..config() };
     let net = SimulatedSignalingNetwork::new(1);
     let bind = BindUdpOpts::new(SocketAddr::from(NORTH), 64);

@@ -202,3 +202,44 @@ fn a_route_naming_no_home_of_the_node_is_refused() {
     assert_eq!(dialled_home(&one_home, &call, by_name("inner")), Err(UnknownHome("inner".into())));
     assert_eq!(dialled_home(&one_home, &call, StatedHome::default()), Ok(None));
 }
+
+/// A caller who asks for a secure path is refused rather than dialled in clear
+/// (RFC 3261 §26.2.2), whether the route or the INVITE states the URI. A node
+/// that serves no TLS dials it as any other.
+#[test]
+fn a_sips_uri_leaves_a_node_with_tls_over_tls_alone() {
+    let dialled = |config: &B2buaConfig, home: Option<&str>, uri: &str| {
+        let call = arrived_on(config, 0);
+        super::build_b_leg_on(
+            super::CallMarks::of(&call, crate::owners::Owners::none()),
+            "b-1",
+            &invite("homes"),
+            ("203.0.113.5".into(), 5061),
+            Some(uri),
+            None,
+            None,
+            (config, home),
+            &mut sip_ids::TurnIds::fixed(2),
+            None,
+            &[],
+            &Default::default(),
+            None,
+            &[],
+            &[],
+            None,
+            true,
+            0,
+            &mut Vec::new(),
+        )
+        .map(|_| ())
+        .map_err(|refused| refused.field)
+    };
+    let (with_tls, without) = (homes_by_transport(), two_homes());
+    let tls = with_tls.homes.iter().find(|home| home.transport == Transport::Tls);
+    let tls = tls.map(|home| home.name.as_str());
+    let (secure, plain) = ("sips:bob@example.com", "sip:bob@example.com");
+    assert_eq!(dialled(&with_tls, tls, secure), Ok(()));
+    assert_eq!(dialled(&with_tls, None, secure), Err("transport"));
+    assert_eq!(dialled(&with_tls, None, plain), Ok(()));
+    assert_eq!(dialled(&without, None, secure), Ok(()));
+}

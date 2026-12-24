@@ -140,6 +140,16 @@ impl B2buaConfig {
         home.map_or(self.sip_transport, |home| home.transport)
     }
 
+    /// Whether a leg on the home `name` names may dial a URI that is `secure`,
+    /// a sips one. RFC 3261 §26.2.2 has it reached over TLS alone; a node with
+    /// no home over TLS has nothing to keep, and dials it as any other.
+    pub fn may_dial(&self, secure: bool, name: Option<&str>) -> bool {
+        let over_tls = |transport: Transport| transport == Transport::Tls;
+        let has_tls =
+            over_tls(self.sip_transport) || self.homes.iter().any(|h| over_tls(h.transport));
+        !secure || !has_tls || over_tls(self.home_transport(name))
+    }
+
     /// The home over `transport` beside the one `beside` names: that one, else
     /// the first other at the same IP address; `None` when the node serves
     /// none there.
