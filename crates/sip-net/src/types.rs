@@ -37,6 +37,11 @@ impl ConnectionId {
         Self { number, peer }
     }
 
+    /// Whether both are of one authenticated peer, or neither peer is known.
+    pub fn is_of_the_peer_of(self, other: Self) -> bool {
+        self.peer == other.peer
+    }
+
     pub const fn number(self) -> u64 {
         self.number
     }

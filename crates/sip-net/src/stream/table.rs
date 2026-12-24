@@ -104,11 +104,15 @@ impl Table {
         }
     }
 
-    /// The most recent connection of `who`, from any address, that still takes
-    /// messages.
-    pub fn newest_of(&self, who: PeerKey) -> Option<Arc<Connection>> {
+    /// The most recent open connection of `who` whose address `is_there`.
+    pub fn open_of(
+        &self,
+        who: PeerKey,
+        is_there: impl Fn(SocketAddr) -> bool,
+    ) -> Option<Arc<Connection>> {
         let held = poison::table(&self.held);
-        newest(held.by_peer.get(&who)?, None).cloned()
+        let open = |c: &&Arc<Connection>| c.serves(None) && c.outbox.is_open() && is_there(c.peer);
+        held.by_peer.get(&who)?.iter().rev().find(open).cloned()
     }
 
     /// The connection `id`, while it takes messages.

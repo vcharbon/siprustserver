@@ -10,14 +10,16 @@ use tokio_rustls::TlsStream;
 
 use crate::reason;
 
-/// A TLS stream that reads an alert as the peer's refusal. In TLS 1.3 a server
+/// A TLS stream that reads an alert on this side's certificate as the peer's
+/// refusal. In TLS 1.3 a server
 /// judges this side's certificate once this side took the handshake for over.
 pub(crate) struct Telling(pub TlsStream<ByteStream>);
 
 fn told(error: io::Error) -> io::Error {
-    match reason::of_handshake(&error) {
-        Insecure::RefusedByPeer => io::Error::other(Insecure::RefusedByPeer),
-        _ => error,
+    if reason::is_refusal(&error) {
+        io::Error::other(Insecure::RefusedByPeer)
+    } else {
+        error
     }
 }
 

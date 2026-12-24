@@ -35,9 +35,10 @@ pub trait UdpEndpoint: Send + Sync {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError>;
 
     /// Sends on `connection` while it is open, wherever `dst` points (RFC 3261
-    /// §18.2.2). Once it is gone, on another of the same authenticated peer, or
-    /// on one opened to `dst` where that peer is expected there: a message meant
-    /// for one peer reaches no other. Where nobody is authenticated, as
+    /// §18.2.2). Once it is gone, on another of the same authenticated peer at
+    /// `dst` or at its IP address, else on one opened to `dst` where that peer is
+    /// expected there, else on any other of that peer: a message meant for one
+    /// peer reaches no other. Where nobody is authenticated, as
     /// [`send_to`](Self::send_to) then, and always over UDP. An endpoint that
     /// wraps another forwards it.
     async fn send_on(

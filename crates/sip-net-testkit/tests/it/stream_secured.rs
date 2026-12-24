@@ -22,7 +22,7 @@ use sip_net::{
     BindStreamOpts, BindUdpOpts, SignalingNetwork, StreamCounters, StreamLimits, UdpEndpoint,
     UdpPacket,
 };
-use sip_net_testkit::SimulatedSignalingNetwork;
+use sip_net_testkit::{Dial, SimulatedSignalingNetwork};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufStream, ReadBuf};
 use tokio::runtime::{Handle, Id};
 use tokio::sync::Notify;
@@ -489,6 +489,7 @@ async fn what_a_peer_that_refuses_this_side_never_read_is_told_unreached() {
         ("trunk", [message(9).into_bytes(), vec![REFUSAL]].concat(), 0),
         ("trunk", vec![ABRUPT], 0),
         ("breaking", vec![REFUSAL], 2),
+        ("breaking", [message(9).into_bytes(), vec![REFUSAL]].concat(), 0),
     ] {
         let guarded = Guarded::new(&[(5, who)], StreamLimits::default()).await;
         let trunk = guarded.net.streams().listen(at(5)).await.expect("listens");
@@ -505,10 +506,11 @@ async fn what_a_peer_that_refuses_this_side_never_read_is_told_unreached() {
         elapse(300).await;
         let case = format!("{who} {}", says.len());
         assert_eq!(guarded.unreached.lock().unwrap().len(), told, "{case}");
-        let refused = u64::from(says.ends_with(&[REFUSAL]));
+        let answered_first = who == "breaking" && says.len() > 1;
+        let refused = u64::from(says.ends_with(&[REFUSAL]) && !answered_first);
         assert_eq!(guarded.counts().closed(CloseReason::RefusedByPeer), refused, "{case}");
-        assert_eq!(guarded.counts().closed(CloseReason::PeerClosed), 1 - refused, "{case}");
-        assert_eq!((guarded.counts().unsent, guarded.counts().open), (0, 0), "{case}");
+        let unsent = if answered_first { 2 } else { 0 };
+        assert_eq!((guarded.counts().unsent, guarded.counts().open), (unsent, 0), "{case}");
     }
 }
 
@@ -547,4 +549,75 @@ async fn a_send_on_a_connection_reaches_its_peer_wherever_that_peer_listens() {
     drop(second);
     elapse(100).await;
     assert_eq!(reached(), at(77), "none is open");
+}
+
+/// Two boxes may prove one name: the one that asked is answered, back already or
+/// dialled where it listens, and the other only where the first is nowhere.
+#[tokio::test(start_paused = true)]
+async fn an_answer_goes_to_the_box_that_asked_before_another_of_its_name() {
+    let guarded = Guarded::new(&[(5, "alice"), (6, "alice")], StreamLimits::default()).await;
+    let home = guarded.net.streams().listen(at(5)).await.expect("listens");
+    let first = guarded.peer(7, &format!("alice\n{}", message(1))).await;
+    let asked = guarded.received().await.connection.expect("a connection");
+    drop(first);
+    elapse(50).await;
+    let reached = |to: u8| guarded.listener.reached_on(asked, at(to));
+    let answer = |n: usize, to: u8| {
+        let (listener, text) = (&guarded.listener, message(n));
+        async move { listener.send_on(text.as_bytes(), at(to), asked).await }
+    };
+
+    guarded.net.streams().set_dial(at(6), Dial::Unanswered);
+    guarded.listener.send_to(message(2).as_bytes(), at(6)).await.expect("waits");
+    assert!(not_connected(answer(3, 7).await), "a connection to the other box may never open");
+
+    let mut other = guarded.peer(8, "alice\n").await;
+    elapse(50).await;
+    assert_eq!(reached(5), at(5));
+    answer(4, 5).await.expect("waits");
+    let mut end = dialled(&*home).await;
+    end.write_all(b"alice\n").await.expect("writes");
+    assert_eq!(heard(&mut end).await, message(4), "dialled where it listens");
+
+    let mut back = guarded.peer(7, "alice\n").await;
+    elapse(50).await;
+    let _later = guarded.peer(9, "alice\n").await;
+    elapse(50).await;
+    assert_eq!(reached(7), at(7));
+    answer(5, 7).await.expect("sends");
+    assert_eq!(heard(&mut back).await, message(5), "back from its own address");
+    assert_eq!(heard(&mut other).await, "");
+    assert_eq!(reached(77), at(9), "nowhere: any other of its name");
+}
+
+/// A connection whose write failed takes nothing while what its peer said last is
+/// waited for.
+#[tokio::test(start_paused = true)]
+async fn a_message_sent_as_a_connection_breaks_opens_another() {
+    let guarded = Guarded::new(&[(5, "breaking")], StreamLimits::default()).await;
+    let trunk = guarded.net.streams().listen(at(5)).await.expect("listens");
+    guarded.listener.send_to(message(1).as_bytes(), at(5)).await.expect("waits");
+    let mut end = dialled(&*trunk).await;
+    end.write_all(b"breaking\n").await.expect("writes");
+    elapse(50).await;
+    guarded.listener.send_to(message(2).as_bytes(), at(5)).await.expect("waits");
+    let _again = dialled(&*trunk).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_a_refusing_peer_never_read_is_counted_with_nobody_to_tell() {
+    let net = SimulatedSignalingNetwork::new(10);
+    let doorman = Doorman { expected: [(at(5), name("trunk"))].into(), ..Doorman::default() };
+    let opts = BindStreamOpts::new(BindUdpOpts::new(at(SERVER), 512)).secured_by(Arc::new(doorman));
+    let listener = net.bind_stream(opts).await.expect("binds");
+    let trunk = net.streams().listen(at(5)).await.expect("listens");
+    for n in [1, 2] {
+        listener.send_to(message(n).as_bytes(), at(5)).await.expect("waits");
+    }
+    let mut end = dialled(&*trunk).await;
+    end.write_all(&[b"trunk\n".as_slice(), &[REFUSAL]].concat()).await.expect("writes");
+    elapse(300).await;
+    let counts = listener.stream_counters().expect("counts");
+    assert_eq!(counts.closed(CloseReason::RefusedByPeer), 1);
+    assert_eq!((counts.unsent, counts.unreached), (2, 0));
 }

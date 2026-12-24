@@ -72,7 +72,8 @@ pub(super) async fn serve(shared: &Shared, connection: &Connection, held: Held) 
 const LAST_WORDS: Duration = Duration::from_millis(200);
 
 /// `reason`, or that the peer refused this side: it closes behind its refusal,
-/// so a write may fail before that is read.
+/// so a write may fail before that is read. A peer that says anything else took
+/// the connection.
 async fn told_by_peer(
     connection: &Connection,
     reason: CloseReason,
@@ -81,17 +82,12 @@ async fn told_by_peer(
     if reason != CloseReason::Broken || !connection.outbox.is_unheard() {
         return reason;
     }
+    connection.outbox.finish();
     let mut buf = vec![0_u8; READ_BYTES];
-    let last = async {
-        loop {
-            match reader.read(&mut buf).await {
-                Ok(0) => return reason,
-                Ok(_) => {}
-                Err(error) => return failed(&error, false),
-            }
-        }
-    };
-    timeout(LAST_WORDS, last).await.unwrap_or(reason)
+    match timeout(LAST_WORDS, reader.read(&mut buf)).await {
+        Ok(Err(error)) => failed(&error, false),
+        Ok(Ok(_)) | Err(_) => reason,
+    }
 }
 
 /// Why a read failed with `error`, `mid_message` or not. A secured stream closed

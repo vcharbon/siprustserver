@@ -12,7 +12,7 @@ use sip_message::{SipMessage, SipParser, SipRequest, SipResponse};
 use sip_net::UdpEndpoint;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::event::{ClientTransactionHandle, TransactionEvent};
+use crate::event::ClientTransactionHandle;
 use crate::metrics::{MetricsInner, TransactionMetrics};
 use crate::pulse::LoopPulse;
 use crate::seed::{Reoffer, TxnSeed};
@@ -20,7 +20,7 @@ use call::TxnKind;
 
 pub use super::config::TransactionConfig;
 use super::event_age::EventAges;
-pub use super::event_receiver::TransactionEvents;
+pub use super::event_receiver::{LaneEvents, TransactionEvents};
 use super::held_cancel::CancelledInvite;
 use super::home::{Home, HomeId, HomeSendError, Homes, SpawnError};
 use super::key::{ServerTxnId, ServerTxnKey};
@@ -121,15 +121,11 @@ impl TransactionLayer {
         let (events_tx, events_rx) = mpsc::channel::<Queued>(config.event_capacity());
         let ages = Arc::new(EventAges::new(config.event_capacity()));
         #[expect(clippy::disallowed_methods, reason = "the lane's bound is at least 1")]
-        let (keepalive_tx, keepalive_rx) = config
-            .keepalive_lane
-            .map(|bound| mpsc::channel::<TransactionEvent>(bound.max(1)))
-            .unzip();
+        let (keepalive_tx, keepalive_rx) =
+            config.keepalive_lane.map(|bound| mpsc::channel::<Queued>(bound.max(1))).unzip();
         #[expect(clippy::disallowed_methods, reason = "the lane's bound is at least 1")]
-        let (unattributed_tx, unattributed_rx) = config
-            .unattributed_lane
-            .map(|bound| mpsc::channel::<TransactionEvent>(bound.max(1)))
-            .unzip();
+        let (unattributed_tx, unattributed_rx) =
+            config.unattributed_lane.map(|bound| mpsc::channel::<Queued>(bound.max(1))).unzip();
         #[expect(clippy::disallowed_methods, reason = "COMMAND_CAPACITY is not zero")]
         let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(COMMAND_CAPACITY);
         let (forget_tx, forget_rx) = mpsc::unbounded_channel::<Forget>();

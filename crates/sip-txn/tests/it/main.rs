@@ -53,6 +53,7 @@ mod relinquish_unanswered;
 mod request_back_to_sender;
 mod response_destination;
 mod response_leaves_as_its_image;
+mod secured;
 mod seed;
 mod seed_non_invite;
 mod seed_occupant;

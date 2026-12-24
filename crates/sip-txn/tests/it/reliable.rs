@@ -233,3 +233,42 @@ async fn the_answer_to_a_cancel_of_no_invite_here_goes_on_its_connection() {
     assert_eq!(count_responses(&stack.drain_peer(), 200), 0);
     let _ = stack.drain_events();
 }
+
+/// Both lanes: one connection's messages hold no more places there than in its
+/// own queue, so another's still find room.
+#[tokio::test(start_paused = true)]
+async fn one_connection_never_fills_a_lane() {
+    for method in ["OPTIONS", "BYE"] {
+        let config = TransactionConfig {
+            stateless_options: true,
+            keepalive_lane: Some(64),
+            unattributed_lane: Some(64),
+            ..config()
+        };
+        let mut stack = Stack::over_connections(PEER, config).await;
+        let keepalive = stack.events.take_keepalive_lane().expect("a lane");
+        let unattributed = stack.events.take_unattributed_lane().expect("a lane");
+        let mut lane = if method == "BYE" { unattributed } else { keepalive };
+        let to_tag = (method == "BYE").then_some("t");
+        let mut busy = caller(&stack).await;
+        for n in 0..200 {
+            let call = format!("{method}{n}");
+            let stray = inbound_request(method, &format!("z9hG4bK-{call}"), &call, to_tag);
+            busy.write_all(&stray).await.expect("writes");
+        }
+        elapse_ms(50).await;
+        let from: SocketAddr = "10.0.0.2:49152".parse().expect("an address");
+        let mut other = stack.net.streams().connect(from, addr(B2BUA)).await.expect("connects");
+        let stray = inbound_request(method, "z9hG4bK-other", "other", to_tag);
+        other.write_all(&stray).await.expect("writes");
+        elapse_ms(50).await;
+        let mut held = 0;
+        while lane.try_recv().is_ok() {
+            held += 1;
+        }
+        assert!((32..=34).contains(&held), "{method}: {held}");
+        elapse_ms(50).await;
+        assert!(lane.try_recv().is_ok(), "{method}: the rest comes as its places are given back");
+        let _ = stack.drain_events();
+    }
+}

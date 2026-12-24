@@ -125,6 +125,11 @@ impl Served {
         self.over_streams
     }
 
+    /// Whether its peers are authenticated.
+    pub(super) fn is_secured(&self) -> bool {
+        self.endpoint.transport() == sip_message::Transport::Tls
+    }
+
     /// The endpoint every datagram of this home leaves from.
     pub(super) fn endpoint(&self) -> &dyn UdpEndpoint {
         self.endpoint.as_ref()

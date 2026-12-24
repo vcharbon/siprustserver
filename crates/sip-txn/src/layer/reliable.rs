@@ -13,7 +13,7 @@ use sip_message::received::{
     observed_source, reopened_destination, stamp_received, stamped_destination, Received,
 };
 use sip_message::{is_written_response, SipMessage, SipRequest, SipResponse};
-use sip_net::types::ConnectionId;
+use sip_net::types::{ConnectionId, SendErrorKind};
 use sip_net::SendError;
 use sip_retransmit::{Ladder, Schedule};
 
@@ -56,6 +56,12 @@ pub(super) struct Back {
     connection: ConnectionId,
     /// Where a connection is opened to it once that one is closed (§18.2.2).
     listening: SocketAddr,
+}
+
+impl Back {
+    pub(super) fn is_of_the_peer_of(&self, other: &Self) -> bool {
+        self.connection.is_of_the_peer_of(other.connection)
+    }
 }
 
 /// Where a message goes.
@@ -164,7 +170,8 @@ impl Owner {
 
     /// Send `buf` over `served`, whose messages go on connections. An answer goes
     /// on the one its request came in on or, once closed, to the same peer; one
-    /// whose request no transaction holds any more, to where its Via listens. A
+    /// whose request no transaction holds any more, to where its Via listens, and
+    /// nowhere where peers are authenticated, as a Via proves nobody. A
     /// request goes on any connection to its address.
     pub(super) async fn send_on_connection(
         &self,
@@ -176,6 +183,10 @@ impl Owner {
         match dest {
             Toward::Answer { back: Some(back), .. } => {
                 endpoint.send_on(buf, back.listening, back.connection).await
+            }
+            Toward::Answer { back: None, .. } if served.is_secured() => {
+                let message = "no transaction says which peer the answer is for".to_string();
+                Err(SendError { message, kind: SendErrorKind::NotConnected })
             }
             Toward::Answer { address, back: None } => {
                 let answer = self.answer_of(buf);

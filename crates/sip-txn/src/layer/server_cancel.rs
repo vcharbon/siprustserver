@@ -20,7 +20,7 @@ use super::copy_gate::opening_copies;
 use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
-use super::reliable::Toward;
+use super::reliable::{Back, Toward};
 use super::txn::{NewTransaction, Transaction, TxnId, TxnState, UnsentCancel};
 use super::unattributed_lane::Lane;
 use super::unrepeated::Dropped;
@@ -62,6 +62,7 @@ impl Owner {
         datagram: Option<Bytes>,
     ) -> bool {
         let cancel_dest = self.answered_at(&req, src, home);
+        let asker = cancel_dest.back();
         let call_id = req.call_id();
         let from = req.from();
         let from_tag = from.tag().unwrap_or_default();
@@ -70,7 +71,7 @@ impl Owner {
         // §9.1), the INVITE transaction's key (§9.2, §17.2.3): one lookup, and
         // a miss is no match. Call-ID and From-tag are confirmed on the hit.
         let cancel_via = req.top_via();
-        if self.cancel_answers_held(cancel_via, home) {
+        if self.cancel_answers_held(cancel_via, (asker.as_deref(), home)) {
             return true;
         }
         if self.cancel_answered_in_own_txn(&req, home) {
@@ -83,7 +84,7 @@ impl Owner {
                 && t.from_tag == from_tag
                 && t.state.is_active()
         };
-        let matched = self.cancelled_invite(cancel_via, home, is_cancel_target);
+        let matched = self.cancelled_invite(cancel_via, (asker.as_deref(), home), is_cancel_target);
 
         // A server INVITE txn that has sent its final is still held — Accepted
         // after a 2xx for Timer L (RFC 6026 §7.1), Completed after a non-2xx for
@@ -101,7 +102,9 @@ impl Owner {
                         TxnState::Completed | TxnState::Confirmed | TxnState::Accepted
                     )
             };
-            if let Some(key) = self.cancelled_invite(cancel_via, home, is_answered_target) {
+            if let Some(key) =
+                self.cancelled_invite(cancel_via, (asker.as_deref(), home), is_answered_target)
+            {
                 if !self.cancel_copy_owed(key.id()) {
                     return true;
                 }
@@ -337,14 +340,14 @@ impl Owner {
         }
     }
 
-    /// Whether the 200 to a CANCEL with top Via `via`, received on `home`, is
+    /// Whether the 200 to a CANCEL with top Via `via`, received `from` there, is
     /// still held: it answers the CANCEL's copies when released. Once it left
     /// with the 487 of an INVITE left open still held, a copy is answered
     /// again ([`Self::answer_cancel_copy`]).
-    fn cancel_answers_held(&self, via: &Via, home: HomeId) -> bool {
+    fn cancel_answers_held(&self, via: &Via, from: (Option<&Back>, HomeId)) -> bool {
         let held =
             |t: &Transaction| t.unsent_cancel.as_ref().is_some_and(|u| u.cancel_ok.is_some());
-        self.cancelled_invite(via, home, held).is_some()
+        self.cancelled_invite(via, from, held).is_some()
     }
 
     /// Whether the CANCEL `req`'s own server transaction (a stray CANCEL's,
@@ -375,16 +378,17 @@ impl Owner {
 
     /// The INVITE server transaction of `home` a CANCEL with top Via `via`
     /// received there names — the one on its branch and sent-by (§9.2,
-    /// §17.2.3) — when `pick` accepts it.
+    /// §17.2.3) — when the peer of `asker` opened it
+    /// and `pick` accepts it.
     fn cancelled_invite(
         &self,
         via: &Via,
-        home: HomeId,
+        (asker, home): (Option<&Back>, HomeId),
         pick: impl Fn(&Transaction) -> bool,
     ) -> Option<ServerTxnKey> {
         ServerTxnId::cancelled_invite(via)
             .and_then(|id| self.server_on(id, home))
-            .filter(|t| pick(t))
+            .filter(|t| !t.is_of_another_peer(asker) && pick(t))
             .and_then(Transaction::server_key)
     }
 }

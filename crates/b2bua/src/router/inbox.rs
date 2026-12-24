@@ -26,7 +26,7 @@
 use std::time::Duration;
 
 use b2bua_sdk::event::CallEvent;
-use sip_txn::{TransactionEvent, TransactionEvents};
+use sip_txn::{LaneEvents, TransactionEvent, TransactionEvents};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -69,8 +69,8 @@ enum Next {
 /// The router loop's sources.
 pub(super) struct Inbox {
     txn_rx: TransactionEvents,
-    keepalive: Option<mpsc::Receiver<TransactionEvent>>,
-    unattributed: Option<mpsc::Receiver<TransactionEvent>>,
+    keepalive: Option<LaneEvents>,
+    unattributed: Option<LaneEvents>,
     timer_rx: mpsc::UnboundedReceiver<CallEvent>,
     timers_open: bool,
     reentry_rx: mpsc::UnboundedReceiver<CallEvent>,
@@ -260,9 +260,7 @@ async fn next_other(
 
 /// The next event of a lane; pending forever when there is no lane, `None`
 /// once it closed.
-async fn next_on_lane(
-    lane: &mut Option<mpsc::Receiver<TransactionEvent>>,
-) -> Option<TransactionEvent> {
+async fn next_on_lane(lane: &mut Option<LaneEvents>) -> Option<TransactionEvent> {
     match lane {
         Some(lane) => lane.recv().await,
         None => std::future::pending().await,

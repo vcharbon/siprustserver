@@ -19,7 +19,7 @@ use super::counters::{bump, CloseReason, StreamCounters, Tally};
 use super::inbound::Inbound;
 use super::limits::{BindStreamOpts, StreamLimits};
 use super::outbox::Refused;
-use super::secure::{Ends, Insecure, PeerKeys, Secured, Securing};
+use super::secure::{Ends, Insecure, PeerKey, PeerKeys, Secured, Securing};
 use super::table::{Connection, Table};
 use crate::net::{Counters, UdpEndpoint};
 use crate::types::{
@@ -64,6 +64,21 @@ impl Drop for Served<'_> {
     }
 }
 
+/// Gives up a connection being opened once dropped, unless it opened.
+struct Dialling<'a> {
+    shared: &'a Shared,
+    connection: &'a Connection,
+    is_open: bool,
+}
+
+impl Drop for Dialling<'_> {
+    fn drop(&mut self) {
+        if !self.is_open {
+            self.shared.give_up(self.connection);
+        }
+    }
+}
+
 impl Shared {
     async fn run(&self, connection: &Connection, held: Held) {
         let mut served = Served { shared: self, connection, ended: CloseReason::Fault };
@@ -72,7 +87,7 @@ impl Shared {
             connection.outbox.finish();
             tracing::warn!(peer = %connection.peer, "the peer refused this side's connection");
             for message in connection.outbox.take_unheard() {
-                self.tell_unreached(message, connection.peer);
+                self.lose(message, connection.peer);
             }
         }
     }
@@ -90,10 +105,8 @@ impl Shared {
     fn give_up(&self, connection: &Connection) {
         bump(&self.tally.dial_failures);
         connection.outbox.finish();
-        if self.unreached.get().is_some() {
-            for message in connection.outbox.take_waiting() {
-                self.tell_unreached(message, connection.peer);
-            }
+        for message in connection.outbox.take_waiting() {
+            self.lose(message, connection.peer);
         }
         self.forget(connection);
     }
@@ -105,17 +118,24 @@ impl Shared {
         }
     }
 
-    async fn dial(&self, connection: &Connection) {
-        match self.opened(connection).await {
-            Some(held) => {
-                bump(&self.tally.dialled);
-                if held.peer.is_some() {
-                    connection.outbox.keep_until_heard();
-                }
-                self.run(connection, held).await;
-            }
-            None => self.give_up(connection),
+    /// Tells that `message`, which its sender takes for sent, never reached
+    /// `peer`, or counts it as unsent where nobody listens.
+    fn lose(&self, message: Bytes, peer: SocketAddr) {
+        if self.unreached.get().is_none() {
+            bump(&self.tally.unsent);
         }
+        self.tell_unreached(message, peer);
+    }
+
+    async fn dial(&self, connection: &Connection) {
+        let mut dialling = Dialling { shared: self, connection, is_open: false };
+        let Some(held) = self.opened(connection).await else { return };
+        dialling.is_open = true;
+        bump(&self.tally.dialled);
+        if held.peer.is_some() {
+            connection.outbox.keep_until_heard();
+        }
+        self.run(connection, held).await;
     }
 
     /// The bytes of `connection`, opened to its peer and secured as that peer's
@@ -198,17 +218,41 @@ impl Shared {
         Ok(self.table.newest_or_new(dst, Some(who)))
     }
 
-    /// The most recent connection a message for the peer of `gone` goes on, now
-    /// that `gone` is closed: that peer's, wherever it is opened from, else a new
-    /// one to `dst` where it is the peer expected there.
+    /// The connection a message for the peer of `gone` goes on, now that `gone` is
+    /// closed. Several boxes may prove one name: the one that asked is sought
+    /// first, at `dst`, where it listens, then at that IP address, then by opening
+    /// a connection to `dst` where the peer is expected there; and only then
+    /// wherever the peer is connected from.
     fn way_back(&self, gone: ConnectionId, dst: SocketAddr) -> Way {
         let Some(who) = gone.peer() else { return self.way_to(dst) };
-        if let Some(connection) = self.table.newest_of(who) {
+        if let Some(connection) = self.back_there(who, dst) {
             return Ok((connection, false));
         }
+        if self.is_expected(who, dst) {
+            return Ok(self.table.newest_or_new(dst, Some(who)));
+        }
+        self.table.open_of(who, |_| true).map(|open| (open, false)).ok_or(Refused::Unserved)
+    }
+
+    fn back_there(&self, who: PeerKey, dst: SocketAddr) -> Option<Arc<Connection>> {
+        let at_ip = || self.table.open_of(who, |at| at.ip() == dst.ip());
+        self.table.open_of(who, |at| at == dst).or_else(at_ip)
+    }
+
+    fn is_expected(&self, who: PeerKey, dst: SocketAddr) -> bool {
         let expected = self.securing.as_ref().and_then(|securing| securing.expected(dst));
-        let is_there = expected.is_some_and(|name| self.peers.of(&name) == who);
-        is_there.then(|| self.table.newest_or_new(dst, Some(who))).ok_or(Refused::Unserved)
+        expected.is_some_and(|name| self.peers.of(&name) == who)
+    }
+
+    /// The address of the connection a send on `connection` takes, or opens.
+    fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
+        if let Some(open) = self.table.get(connection) {
+            return open.peer;
+        }
+        let Some(who) = connection.peer() else { return dst };
+        let elsewhere =
+            || self.table.open_of(who, |_| true).filter(|_| !self.is_expected(who, dst));
+        self.back_there(who, dst).or_else(elsewhere).map_or(dst, |open| open.peer)
     }
 }
 
@@ -367,9 +411,7 @@ impl UdpEndpoint for StreamEndpoint {
     }
 
     fn reached_on(&self, connection: ConnectionId, dst: SocketAddr) -> SocketAddr {
-        let table = &self.shared.table;
-        let same_peer = || connection.peer().and_then(|who| table.newest_of(who));
-        table.get(connection).or_else(same_peer).map_or(dst, |open| open.peer)
+        self.shared.reached_on(connection, dst)
     }
 
     async fn recv(&self) -> Option<UdpPacket> {

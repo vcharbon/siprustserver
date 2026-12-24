@@ -15,6 +15,7 @@ use crate::event::TransactionEvent;
 
 use super::key::ServerTxnId;
 use super::owner::Owner;
+use super::stream_gate::Queued;
 
 /// The output an inbound request's event rides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,8 +30,9 @@ pub(super) enum Lane {
 
 impl Owner {
     /// The output of `req`, a request no transaction here holds: the keepalive
-    /// lane for a [probe](Self::rides_keepalive_lane); the unattributed lane when the layer runs one and `req` names no call
-    /// ([`names_no_call`]); else the event queue.
+    /// lane for a [probe](Self::rides_keepalive_lane); the unattributed lane
+    /// when the layer runs one and `req` names no call ([`names_no_call`]); else
+    /// the event queue.
     pub(super) fn lane_of(&self, req: &SipRequest) -> Lane {
         if self.rides_keepalive_lane(req) {
             Lane::Keepalive
@@ -85,10 +87,10 @@ impl Owner {
     pub(super) fn flush_deferred_unattributed(&mut self) -> bool {
         let Some(tx) = self.unattributed_tx.as_ref() else { return true };
         while let Some(event) = self.deferred_unattributed.pop_front() {
-            match tx.try_send(event) {
+            match tx.try_send(Queued::free(event)) {
                 Ok(()) => {}
-                Err(mpsc::error::TrySendError::Full(event)) => {
-                    self.deferred_unattributed.push_front(event);
+                Err(mpsc::error::TrySendError::Full(refused)) => {
+                    self.deferred_unattributed.push_front(refused.event);
                     self.arm_event_retry();
                     return false;
                 }
@@ -108,7 +110,7 @@ impl Owner {
         let Some(tx) = self.unattributed_tx.as_ref().filter(|_| lane == Lane::Unattributed) else {
             return self.emit(event);
         };
-        match tx.try_send(event) {
+        match tx.try_send(Queued::on_lane(event, self.on_stream.as_ref())) {
             Ok(()) => true,
             Err(mpsc::error::TrySendError::Full(_)) => {
                 self.metrics.unattributed_lane_drops.fetch_add(1, Relaxed);

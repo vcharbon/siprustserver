@@ -56,7 +56,7 @@ impl Owner {
         let Some(lane) = &self.keepalive_tx else {
             return self.emit(event);
         };
-        match lane.try_send(event) {
+        match lane.try_send(Queued::on_lane(event, self.on_stream.as_ref())) {
             Ok(()) => true,
             Err(mpsc::error::TrySendError::Full(_)) => {
                 self.metrics.keepalive_lane_drops.fetch_add(1, Relaxed);
@@ -126,11 +126,7 @@ impl Owner {
     pub(super) fn flush_deferred(&mut self) {
         while let Some(ev) = self.deferred_events.pop_front() {
             let place = self.event_ages.stamp();
-            match self.events_tx.try_send(Queued {
-                event: ev,
-                _place: None,
-                _queued: Default::default(),
-            }) {
+            match self.events_tx.try_send(Queued::free(ev)) {
                 Ok(()) => self.event_ages.entered(place),
                 Err(mpsc::error::TrySendError::Full(refused)) => {
                     self.deferred_events.push_front(refused.event);

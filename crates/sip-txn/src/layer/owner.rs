@@ -78,10 +78,10 @@ pub(super) struct Owner {
     pub(super) event_ages: Arc<EventAges>,
     /// The keepalive lane ([`TransactionConfig::keepalive_lane`](crate::TransactionConfig)),
     /// when the layer runs one.
-    pub(super) keepalive_tx: Option<mpsc::Sender<TransactionEvent>>,
+    pub(super) keepalive_tx: Option<mpsc::Sender<Queued>>,
     /// The unattributed lane ([`TransactionConfig::unattributed_lane`](crate::TransactionConfig)),
     /// when the layer runs one; the owner is its one sender.
-    pub(super) unattributed_tx: Option<mpsc::Sender<TransactionEvent>>,
+    pub(super) unattributed_tx: Option<mpsc::Sender<Queued>>,
     pub(super) metrics: Arc<MetricsInner>,
     pub(super) id_gen: Arc<IdGen>,
     /// The calls the consumer asked to be told about when their **last**
@@ -190,8 +190,8 @@ impl Owner {
         parser: Arc<dyn SipParser + Send + Sync>,
         (events_tx, event_ages): (mpsc::Sender<Queued>, Arc<EventAges>),
         (keepalive_tx, unattributed_tx): (
-            Option<mpsc::Sender<TransactionEvent>>,
-            Option<mpsc::Sender<TransactionEvent>>,
+            Option<mpsc::Sender<Queued>>,
+            Option<mpsc::Sender<Queued>>,
         ),
         metrics: Arc<MetricsInner>,
         reliable: Reliable,

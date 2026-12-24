@@ -22,6 +22,20 @@ pub(crate) struct Queued {
     pub _queued: QueuePlace,
 }
 
+impl Queued {
+    /// `event` with no place to give back.
+    pub(super) fn free(event: TransactionEvent) -> Self {
+        Self { event, _place: None, _queued: QueuePlace::default() }
+    }
+
+    /// `event` for a lane: raised by the packet that came `on` a connection, it
+    /// keeps that packet's place, so one connection never fills the lane.
+    pub(super) fn on_lane(event: TransactionEvent, on: Option<&OnStream>) -> Self {
+        let queued = on.map(|on| on.place.share()).unwrap_or_default();
+        Self { event, _place: None, _queued: queued }
+    }
+}
+
 /// The connection the packet of a turn came on.
 pub(super) struct OnStream {
     pub connection: Option<ConnectionId>,

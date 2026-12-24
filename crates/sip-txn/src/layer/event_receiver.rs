@@ -16,24 +16,39 @@ use super::event_age::EventAges;
 use super::stream_gate::Queued;
 use crate::event::TransactionEvent;
 
+/// The receiving end of one lane. Taking an event gives its place back to the
+/// connection it came on.
+pub struct LaneEvents(mpsc::Receiver<Queued>);
+
+impl LaneEvents {
+    /// The next event of the lane; `None` once the layer is gone and the lane is
+    /// drained.
+    pub async fn recv(&mut self) -> Option<TransactionEvent> {
+        self.0.recv().await.map(|queued| queued.event)
+    }
+
+    /// The next event of the lane if one is there now.
+    pub fn try_recv(&mut self) -> Result<TransactionEvent, TryRecvError> {
+        self.0.try_recv().map(|queued| queued.event)
+    }
+}
+
 /// The receiving end of the layer's event queue, and of its lanes until
 /// taken.
 pub struct TransactionEvents {
     events: mpsc::Receiver<Queued>,
-    keepalive: Option<mpsc::Receiver<TransactionEvent>>,
-    unattributed: Option<mpsc::Receiver<TransactionEvent>>,
+    keepalive: Option<LaneEvents>,
+    unattributed: Option<LaneEvents>,
     ages: Arc<EventAges>,
 }
 
 impl TransactionEvents {
     pub(crate) fn new(
         events: mpsc::Receiver<Queued>,
-        (keepalive, unattributed): (
-            Option<mpsc::Receiver<TransactionEvent>>,
-            Option<mpsc::Receiver<TransactionEvent>>,
-        ),
+        (keepalive, unattributed): (Option<mpsc::Receiver<Queued>>, Option<mpsc::Receiver<Queued>>),
         ages: Arc<EventAges>,
     ) -> Self {
+        let (keepalive, unattributed) = (keepalive.map(LaneEvents), unattributed.map(LaneEvents));
         Self { events, keepalive, unattributed, ages }
     }
 
@@ -55,14 +70,14 @@ impl TransactionEvents {
     /// The keepalive lane's receiver, once: `None` when the layer runs no
     /// lane, or on a second call. A lane nobody takes fills and drops what
     /// reaches it.
-    pub fn take_keepalive_lane(&mut self) -> Option<mpsc::Receiver<TransactionEvent>> {
+    pub fn take_keepalive_lane(&mut self) -> Option<LaneEvents> {
         self.keepalive.take()
     }
 
     /// The unattributed lane's receiver, once: `None` when the layer runs no
     /// lane, or on a second call. A lane nobody takes fills and drops what
     /// reaches it.
-    pub fn take_unattributed_lane(&mut self) -> Option<mpsc::Receiver<TransactionEvent>> {
+    pub fn take_unattributed_lane(&mut self) -> Option<LaneEvents> {
         self.unattributed.take()
     }
 }

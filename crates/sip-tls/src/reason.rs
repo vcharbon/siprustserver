@@ -2,6 +2,7 @@
 
 use std::io;
 
+use rustls::AlertDescription as Alert;
 use rustls::CertificateError as Certificate;
 use rustls::Error as Tls;
 use sip_net::stream::Insecure;
@@ -79,4 +80,43 @@ pub(crate) fn of_tls(error: &Tls) -> Insecure {
 pub(crate) fn of_handshake(error: &io::Error) -> Insecure {
     let tls = error.get_ref().and_then(|inner| inner.downcast_ref::<Tls>());
     tls.map_or(Insecure::Broken, of_tls)
+}
+
+/// Whether `error`, met on an open connection, is the peer's judgement of this
+/// side's certificate or access: any other alert may come from a peer that read
+/// what it was sent.
+pub(crate) fn is_refusal(error: &io::Error) -> bool {
+    let tls = error.get_ref().and_then(|inner| inner.downcast_ref::<Tls>());
+    let Some(Tls::AlertReceived(alert)) = tls else { return false };
+    matches!(
+        alert,
+        Alert::HandshakeFailure
+            | Alert::NoCertificate
+            | Alert::BadCertificate
+            | Alert::UnsupportedCertificate
+            | Alert::CertificateRevoked
+            | Alert::CertificateExpired
+            | Alert::CertificateUnknown
+            | Alert::UnknownCA
+            | Alert::AccessDenied
+            | Alert::DecryptError
+            | Alert::CertificateRequired
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_alert_that_judges_no_certificate_is_no_refusal() {
+        let received = |alert| io::Error::other(Tls::AlertReceived(alert));
+        for refusal in [Alert::UnknownCA, Alert::CertificateRequired, Alert::AccessDenied] {
+            assert!(is_refusal(&received(refusal)), "{refusal:?}");
+        }
+        for other in [Alert::InternalError, Alert::UserCanceled, Alert::BadRecordMac] {
+            assert!(!is_refusal(&received(other)), "{other:?}");
+        }
+        assert!(!is_refusal(&io::ErrorKind::ConnectionReset.into()));
+    }
 }
