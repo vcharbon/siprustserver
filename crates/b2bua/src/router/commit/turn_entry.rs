@@ -10,7 +10,6 @@
 use std::sync::Arc;
 
 use call::{Call, CallModelState, TxnKind};
-use futures_util::FutureExt;
 use sip_message::header::Via;
 use sip_message::{Method, SipRequest, SipResponse};
 use sip_txn::{HomeId, HomeSendError, ServerTxnKey};
@@ -24,7 +23,7 @@ use crate::router::cannot_leave::{self, CannotLeave};
 use crate::router::cut_short;
 use crate::router::turn_mark::{reach, TurnKind};
 use crate::router::RouterCtx;
-use crate::turn_probe::{Released, TurnPoint};
+use crate::turn_probe::{EntryStep, Released, TurnPoint};
 
 /// What one turn sends off the node.
 pub(super) struct TurnEntry {
@@ -99,10 +98,10 @@ impl TurnEntry {
             steps.run(answer_trying(ctx, reinvite, superseded)).await;
         }
         if let Some(branch) = &self.ack {
-            steps.run(ctx.txn.release_ack(branch).map(drop)).await;
+            steps.run(self.release_ack(branch)).await;
         }
         if let Some(held) = &self.cancel {
-            steps.run(held.release(ctx, &self.call)).await;
+            steps.run(self.release_cancel(held)).await;
         }
         for via in &self.relinquish {
             steps.run(relinquish_answered(ctx, via)).await;
@@ -127,6 +126,23 @@ impl TurnEntry {
         report_panicked(ctx, call_ref, steps, released);
     }
 
+    /// Let the layer send the ACK it holds on the client INVITE at `branch`.
+    async fn release_ack(&self, branch: &str) {
+        self.starts(EntryStep::Ack);
+        let _ = self.ctx.txn.release_ack(branch).await;
+    }
+
+    /// Let the layer send the answers to the CANCEL `held`.
+    async fn release_cancel(&self, held: &HeldCancel) {
+        self.starts(EntryStep::Cancel);
+        held.release(&self.ctx, &self.call).await;
+    }
+
+    /// Tell the turn probe that the entry starts `step`.
+    fn starts(&self, step: EntryStep) {
+        self.ctx.turn_probe.entry_step(&self.ctx.config.self_ordinal, &self.call_ref, step);
+    }
+
     /// Put the turn's message `eff` on the wire.
     async fn send(&self, eff: &OutboundSipEffect) {
         let (ctx, call_ref) = (&self.ctx, self.call_ref.as_str());
@@ -136,6 +152,7 @@ impl TurnEntry {
 
     /// Queue the release of the limiter hold `key`.
     fn release_limiter(&self, key: &str) {
+        self.starts(EntryStep::LimiterRelease);
         self.ctx.limiter.release(key);
         if crate::trace::sampled(&self.call) {
             crate::trace::emit::limiter(&self.call, self.now_ms, "release queued", key);
@@ -408,3 +425,11 @@ mod tests;
 #[cfg(test)]
 #[path = "entry_panic_tests.rs"]
 mod panic_tests;
+
+#[cfg(test)]
+#[path = "entry_final_tests.rs"]
+mod final_tests;
+
+#[cfg(all(test, feature = "media"))]
+#[path = "entry_release_tests.rs"]
+mod release_tests;

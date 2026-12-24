@@ -74,6 +74,17 @@ impl Released {
     }
 }
 
+/// A step of a turn's outbox entry that is no message of the turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryStep {
+    /// The ACK the transaction layer holds for the turn is released.
+    Ack,
+    /// The answers to the CANCEL the layer holds for the turn are released.
+    Cancel,
+    /// A limiter hold of the turn is handed to the release queue.
+    LimiterRelease,
+}
+
 impl TurnPoint {
     /// The point's name in a cell id.
     pub fn label(self) -> &'static str {
@@ -178,6 +189,9 @@ pub trait TurnProbe: Send + Sync {
     fn send_step(&self, _node: &str, _call_ref: &str) -> Option<Hold> {
         None
     }
+
+    /// Called on `node` as a turn's outbox entry of `call_ref` starts `step`.
+    fn entry_step(&self, _node: &str, _call_ref: &str, _step: EntryStep) {}
 }
 
 /// The handle a worker carries: no probe by default.
@@ -262,6 +276,13 @@ impl TurnProbes {
         };
         if let Some(hold) = probe.send_step(node, call_ref) {
             hold.await;
+        }
+    }
+
+    /// Report that an outbox entry of `call_ref` on `node` starts `step`.
+    pub(crate) fn entry_step(&self, node: &str, call_ref: &str, step: EntryStep) {
+        if let Some(probe) = &self.0 {
+            probe.entry_step(node, call_ref, step);
         }
     }
 

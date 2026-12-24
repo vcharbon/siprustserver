@@ -79,7 +79,7 @@ pub(super) async fn release_from_record(ctx: &Arc<RouterCtx>, call_ref: &str, no
     let live = call.state != CallModelState::Terminated;
     let here_only = leaves_here_only(ctx, call_ref);
     if live && !here_only {
-        steps.run(write_cdr(ctx, &call, now_ms)).await;
+        write_cdr(ctx, &call, now_ms, forced, &mut steps).await;
         steps.run(refuse_unanswered(ctx, &call)).await;
     }
     if !(live && here_only) {
@@ -100,10 +100,21 @@ pub(super) async fn release_from_record(ctx: &Arc<RouterCtx>, call_ref: &str, no
     steps.close(ctx, call_ref, "the release of a call from its record");
 }
 
-/// Write the CDR of the live `call`, forced terminal at `now_ms`.
-async fn write_cdr(ctx: &RouterCtx, call: &Call, now_ms: i64) {
-    let ended = discharge_result(call.clone(), now_ms).call;
-    ctx.cdr.write(&ended, now_ms).await;
+/// `call` forced terminal at `now_ms`.
+fn forced(call: Call, now_ms: i64) -> Call {
+    discharge_result(call, now_ms).call
+}
+
+/// Write, as a step of `steps`, the CDR of the live `call`, ended at `now_ms`
+/// as `end` has it.
+async fn write_cdr(
+    ctx: &RouterCtx,
+    call: &Call,
+    now_ms: i64,
+    end: fn(Call, i64) -> Call,
+    steps: &mut Steps,
+) {
+    steps.run(async { ctx.cdr.write(&end(call.clone(), now_ms), now_ms).await }).await;
 }
 
 /// Answer the caller's initial INVITE the bare 503 (ADR-0022) when `call`
@@ -128,4 +139,8 @@ async fn refuse_unanswered(ctx: &RouterCtx, call: &Call) {
 #[cfg(test)]
 mod queued_tests;
 #[cfg(test)]
+mod stated_final_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unforced_cdr_tests;

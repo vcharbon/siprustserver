@@ -327,6 +327,46 @@ pub fn answered(pri: &str, bak: &str, cid: &str) -> call::Call {
     call
 }
 
+/// A call `pri` owns and `bak` backs up, given up before anyone answered it,
+/// reading `state`: its record states the 408 returned with it.
+pub fn given_up(
+    pri: &str,
+    bak: &str,
+    cid: &str,
+    state: call::CallModelState,
+) -> (call::Call, sip_message::SipResponse) {
+    let config = B2buaConfig { self_ordinal: pri.into(), ..Default::default() };
+    let (invite, mut ids) = (invite(pri, bak, cid), sip_ids::TurnIds::fixed(1));
+    let mut call = crate::initial_invite::build_initial_call(&invite, src(), &config, &mut ids, 0);
+    let opts = sip_message::generators::GenerateResponseOpts::default();
+    let timeout =
+        sip_message::generators::generate_response(&invite, 408, "Request Timeout", &opts)
+            .expect("the caller's 408");
+    *call.a_leg.invite_final_sent_mut() = Some(408);
+    *call.a_leg.invite_rejection_mut() = Some(call::RetainedEmission::on_trigger(
+        timeout.image().to_vec(),
+        (src().ip().to_string(), src().port()),
+        call::Repeated::response("INVITE", 408),
+    ));
+    let cause = call::TerminationCause::Timeout(call::TimeoutKind::Setup);
+    call::helpers::record_termination(&mut call, 0, cause, None);
+    call.state = state;
+    (call, timeout)
+}
+
+/// The status of the first response the caller at `ep` hears within 1 s: past
+/// the T1 a final seeded with no transaction to take it waits (RFC 3261
+/// §17.2.1).
+pub async fn first_final(ep: &dyn sip_net::UdpEndpoint) -> Option<u16> {
+    use sip_message::SipParser;
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(1), ep.recv()).await;
+    let packet = heard.ok().flatten()?;
+    match sip_message::parser::custom::CustomParser::new().parse(&packet.raw) {
+        Ok(sip_message::SipMessage::Response(r)) => Some(r.status()),
+        other => panic!("the caller hears a response: {other:?}"),
+    }
+}
+
 /// The caller's BYE of `call`'s dialog ([`answered`]), naming no `callRef`
 /// of ours.
 pub fn caller_bye(call: &call::Call) -> Vec<u8> {

@@ -191,6 +191,8 @@ mod own_timer_past_bounds;
 mod panic_around_the_write;
 mod panic_ladder;
 mod panic_while_sending;
+mod panicked_final;
+mod panicked_first_provisional;
 mod panicked_turn_settles_its_event;
 mod parse_refusal_warning;
 mod peer_cseq_across_confirmation;
