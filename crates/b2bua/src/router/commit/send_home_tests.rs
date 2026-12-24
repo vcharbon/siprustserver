@@ -112,7 +112,7 @@ fn an_emission_for_a_peer_is_led_to_it_wherever_it_is_known_to_be() {
     let to = |address: &str, peer: Option<&str>| (address.to_string(), peer.map(str::to_string));
     call.b_legs[0].source = call::RemoteInfo { address: "192.0.2.7".into(), port: 5061 };
     assert_eq!(led(&call, &named, connected).unwrap(), to("203.0.113.3:5070", None));
-    call.b_legs[0].peer = Some(call::LegPeer::named("box7"));
+    call.b_legs[0].peer = Some(Box::new(call::LegPeer::named("box7")));
     let his = Some("box7");
     assert_eq!(led(&call, &named, connected).unwrap(), to("203.0.113.3:5070", his));
     named.destination = ("callee.example.com".into(), 5061);

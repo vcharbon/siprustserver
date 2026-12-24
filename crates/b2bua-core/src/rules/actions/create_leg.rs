@@ -129,7 +129,7 @@ impl ActionExecutor<'_> {
             Err(err) => return self.undialled(call, fx, ctx, &leg_id, &err),
         };
         effect.from_leg = Some(call.a_leg.leg_id.clone());
-        leg.peer = stated.leg_peer();
+        leg.peer = stated.leg_peer().map(Box::new);
         crate::rules::charging::uncharge_media_leg(
             call,
             kind,

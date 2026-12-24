@@ -90,7 +90,7 @@ pub(super) fn arb_leg() -> BoxedStrategy<Leg> {
                 sdp_session,
                 sdp_facts,
                 home,
-                peer,
+                peer: peer.map(Box::new),
             },
         )
         .boxed()

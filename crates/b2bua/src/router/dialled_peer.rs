@@ -32,7 +32,7 @@ pub(super) fn name(ctx: &RouterCtx, result: &mut HandlerResult) {
         let home = ctx.config.home_index(leg.home.as_deref()).map(HomeId::new);
         let address = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1);
         let peer = address.zip(home).and_then(|(address, home)| ctx.txn.peer_at(address, home));
-        leg.peer = peer.map(|name| call::LegPeer::named(name.as_str()));
+        leg.peer = peer.map(|name| Box::new(call::LegPeer::named(name.as_str())));
     }
 }
 

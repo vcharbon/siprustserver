@@ -142,7 +142,7 @@ pub struct Leg {
     /// certificate, each of which the peer may change during the call. `None` where
     /// peers are not authenticated. A body without this slot decodes it as `None`.
     #[serde(default)]
-    pub peer: Option<LegPeer>,
+    pub peer: Option<Box<LegPeer>>,
 }
 
 impl Leg {

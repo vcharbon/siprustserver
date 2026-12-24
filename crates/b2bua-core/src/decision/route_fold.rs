@@ -334,7 +334,7 @@ pub fn admitted(
         Err(err) => return undialled(call, a_invite, &err, fx, advertisement, now_ms),
     };
     effect.from_leg = Some(call.a_leg.leg_id.clone());
-    leg.peer = route.destination.stated_home().leg_peer();
+    leg.peer = route.destination.stated_home().leg_peer().map(Box::new);
 
     let dialled_by = match &route.update_body {
         BodyUpdate::Keep | BodyUpdate::AttachParts(_) => None,

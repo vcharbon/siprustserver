@@ -113,7 +113,7 @@ pub fn build_initial_call_as(
         sdp_session: Default::default(),
         sdp_facts: Default::default(),
         home: home.map(str::to_string),
-        peer: peer.map(|name| LegPeer { name: name.to_string(), last_at: Some(src) }),
+        peer: peer.map(|name| Box::new(LegPeer { name: name.to_string(), last_at: Some(src) })),
     };
     let a_leg_invite = ALegInviteSnapshot {
         uri: invite.request_uri().to_string(),

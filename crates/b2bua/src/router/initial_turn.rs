@@ -139,10 +139,7 @@ async fn initial_invite_turn(
         let resp = build_unborn_500(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
         if let Ok(mut resp) = resp {
             ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
-            let _ = ctx
-                .txn
-                .send_response_on(resp, reply_to(&ctx.txn, req, (src, home)), HomeId::new(home))
-                .await;
+            answer(ctx, resp, req, (src, home)).await;
         }
         ctx.metrics.bump_store_fault_rejected();
         if copy {
@@ -169,10 +166,7 @@ async fn initial_invite_turn(
         let merged = build_merged_482(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
         if let Ok(mut merged) = merged {
             ctx.rewrite_resident_answer(call_ref, req, src, &mut merged);
-            let _ = ctx
-                .txn
-                .send_response_on(merged, reply_to(&ctx.txn, req, (src, home)), HomeId::new(home))
-                .await;
+            answer(ctx, merged, req, (src, home)).await;
         }
         ctx.metrics.new_calls().refuse_copy();
         return if resident { Turn::Consumed } else { Turn::Shed };
@@ -201,10 +195,7 @@ async fn initial_invite_turn(
     let Ok(caller) = crate::rules::relay::rebuild_a_leg_invite(&call.a_leg_invite) else {
         let resp = build_unborn_500(&mut turn.ids, req, &ctx.config.minted_final_advertisement);
         if let Ok(resp) = resp {
-            let _ = ctx
-                .txn
-                .send_response_on(resp, reply_to(&ctx.txn, req, (src, home)), HomeId::new(home))
-                .await;
+            answer(ctx, resp, req, (src, home)).await;
         }
         ctx.metrics.new_calls().reject(Refusal::Unrecoverable, class);
         ctx.state.clear_setup_cancelled(call_ref, cseq);
@@ -395,6 +386,18 @@ async fn arm_the_fallback_100(ctx: &RouterCtx, invite: &SipRequest) {
     let _ = ctx.txn.arm_trying(invite).await;
 }
 
+/// Sends `resp` to where `req` came from, on the home at place `home`. One that does
+/// not leave is the caller's to ask again for.
+async fn answer(
+    ctx: &RouterCtx,
+    resp: sip_message::SipResponse,
+    req: &sip_message::SipRequest,
+    (src, home): (SocketAddr, u8),
+) {
+    let to = reply_to(&ctx.txn, req, (src, home));
+    let _ = ctx.txn.send_response_on(resp, to, HomeId::new(home)).await;
+}
+
 /// Refuse `req`, a new INVITE on the identity of the live call `call_ref`,
 /// from `src` on the home at place `home`: one call per identity, so it is
 /// answered the bare 500 under a To-tag drawn from `ids`, with no
@@ -415,10 +418,7 @@ pub(super) async fn refuse_identity_in_use(
         if let Some(call_ref) = rewritten_on {
             ctx.rewrite_resident_answer(call_ref, req, src, &mut resp);
         }
-        let _ = ctx
-            .txn
-            .send_response_on(resp, reply_to(&ctx.txn, req, (src, home)), HomeId::new(home))
-            .await;
+        answer(ctx, resp, req, (src, home)).await;
     }
     ctx.metrics.new_calls().reject(Refusal::IdentityInUse, class_of(req));
 }

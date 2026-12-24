@@ -82,8 +82,8 @@ fn a_matched_key_names_the_leg_that_owns_it() {
 fn a_key_names_the_authenticated_peer_of_its_leg() {
     let mut call = representative_call();
     let unnamed = call_index_keys(&call);
-    call.a_leg.peer = Some(LegPeer::named("box7"));
-    call.b_legs[0].peer = Some(LegPeer::named("box8"));
+    call.a_leg.peer = Some(Box::new(LegPeer::named("box7")));
+    call.b_legs[0].peer = Some(Box::new(LegPeer::named("box8")));
     let keys = call_index_keys(&call);
     let named = |at: usize, peer: &str| format!("{}\n{peer}", unnamed[at]);
     assert_eq!(keys[0], named(0, "box7"));

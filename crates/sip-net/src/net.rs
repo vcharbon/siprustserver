@@ -30,7 +30,7 @@ use crate::types::{
 pub trait UdpEndpoint: Send + Sync {
     /// Fire-and-forget send. Never suspends on the transport's readiness: a
     /// datagram the transport cannot take now fails with
-    /// [`SendErrorKind::WouldBlock`](crate::types::SendErrorKind::WouldBlock)
+    /// [`SendErrorKind::WouldBlock`]
     /// and is counted, so an ingress loop that sends inline is never parked by
     /// a peer it cannot reach (`docs/adr/0031`). The `async` is for the
     /// simulated fabric's own bookkeeping, not for waiting on a socket.

@@ -25,7 +25,7 @@ use crate::store::CallTopology;
 /// A node, and an answered call of `box7` it does not hold yet.
 async fn node_and_call() -> (Node, Call) {
     let mut call = answered("w0", "w1", "of-peers");
-    call.a_leg.peer = Some(call::LegPeer::named("box7"));
+    call.a_leg.peer = Some(Box::new(call::LegPeer::named("box7")));
     (node("w0").await, call)
 }
 

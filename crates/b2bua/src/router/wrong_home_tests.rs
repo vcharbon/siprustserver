@@ -147,8 +147,8 @@ fn a_call_id_held_on_both_homes_is_either_homes() {
 /// `box8`.
 fn call_of_peers() -> Call {
     let mut call = call();
-    call.a_leg.peer = Some(call::LegPeer::named("box7"));
-    call.b_legs[0].peer = Some(call::LegPeer::named("box8"));
+    call.a_leg.peer = Some(Box::new(call::LegPeer::named("box7")));
+    call.b_legs[0].peer = Some(Box::new(call::LegPeer::named("box8")));
     call
 }
 
