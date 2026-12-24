@@ -102,6 +102,7 @@ async fn panicking_on(name: &str, picks: fn(&CallEvent) -> bool) -> (B2buaScene,
         B2buaSut::route_all_to("127.0.0.1", bob_port).turn_probe(probes)
     })
     .await;
+    s.b2bua.expect_handler_panics();
     (s, probe)
 }
 
