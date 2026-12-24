@@ -644,13 +644,13 @@ What still ends the call in the fourth state above, or loses an answer:
   is lost, and the service reads an error at the deadline. A request the
   backup gives up before the primary's answer reads an error too.
 
-A primary that contains less than its copy's ending, the end not reached yet,
-takes it whole as any other copy and runs that end: it serves what the parties
-still send (a 200 crossing the CANCEL, a 487, a BYE,
-`event_behind_the_backups_ending.rs`), and the copy may shed before the end
-(ADR-0014). It waits for the copy's next write instead while that copy relays a
-request whose originator only the copy can answer
-(`round_the_primary_never_read.rs`), or where the two diverged.
+A primary that meets its copy's ending, the end not reached yet, runs that end:
+from the copy taken whole, or over the union where the two diverged. It serves
+what the parties still send (a 200 crossing the CANCEL, a 487, a BYE) and dials
+no next route (`event_behind_the_backups_ending.rs`), and the copy may shed
+before the end (ADR-0014). It waits for the copy's next write instead while that
+copy relays a request whose originator only the copy can answer
+(`round_the_primary_never_read.rs`).
 
 A node that meets the other copy's ending discharges it keeping every dialog
 either copy opened, at the higher of the two sequences. A dialog it holds

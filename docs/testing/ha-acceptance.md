@@ -60,11 +60,13 @@ Read a failure in this order:
    ([guide/ha.md](../guide/ha.md#the-guarantee), "What is a defect").
    - One worker lost, R1's preconditions holding: a SUT defect, unless R1's
      exceptions list it. It is never weighed against no HA.
-   - One worker lost beside a partition, a stall or a latency past R1's bound,
-     or faults that lose no worker: a SUT defect when it ends worse than the
-     same faults with no HA. Otherwise a limit of the design, which a sweep
-     cell accepts by a row of the window table, through an amendment of
+   - One worker lost outside them (beside a partition, a stall or a latency
+     past R1's bound, or at sync `off`), or faults that lose no worker: a SUT
+     defect when it ends worse than the same faults with no HA, R2's
+     exceptions aside. Otherwise a limit of the design, which a sweep cell
+     accepts by a row of the window table, through an amendment of
      ADR-0055 §11.
+   - Two workers lost: the calls they shared are lost, a limit of the design.
    - What R3 forbids: a SUT defect in every case.
 
    A call that ends cleanly once the incident struck is a pass outside the

@@ -28,8 +28,8 @@ HA makes two promises.
 
 1. **One worker is lost, inside R1's preconditions: the parties of an accepted call see no
    loss.** R1 lists the exceptions. A new call that the loss meets fails fast (R6).
-2. **Any other single fault: HA does no harm.** On a worker that the proxies still reach, a call
-   does at least as well as with the same fault and no HA. R2 lists the exceptions.
+2. **Any other fault, or several together: HA does no harm.** On a worker that the proxies still
+   reach, a call does at least as well as with the same faults and no HA. R2 lists the exceptions.
 
 A fault is one worker or one proxy lost, a partition, a cut link, a freeze, or a worker that is
 slow or has no CPU. A replication delay inside R1's bound is not a fault. The behaviour of an
@@ -43,9 +43,9 @@ leaves behind.
 - **One worker lost, the replication healthy** (R1's preconditions hold): the parties see no
   loss. Each departure from a rule that R1's exceptions do not list is a defect. That the same
   loss with no HA ends as badly, or worse, excuses nothing.
-- **One worker lost while the replication is not healthy**: a partition, a stalled or cut link, a
-  latency past R1's bound. An outcome worse than the same faults with no HA is a defect, except
-  for the exceptions of R2. Any other departure is a limit of the design.
+- **One worker lost outside R1's preconditions**: beside a partition, a stalled or cut link or a
+  latency past R1's bound, or at sync `off`. An outcome worse than the same faults with no HA is
+  a defect, except for the exceptions of R2. Any other departure is a limit of the design.
 - **Faults that lose no worker**: the same bar, no harm from HA.
 - **Two workers lost**: the calls they shared are lost. That is a limit of the design (R4).
 - What R3 forbids is a defect in every case.
@@ -121,7 +121,7 @@ default, when the backup is slow (ADR-0055 §3, ADR-0070).
 
 This holds on a worker that the proxies still reach.
 
-- Each party's outcome ranks at least as high as with the same fault on a call that has no
+- Each party's outcome ranks at least as high as with the same faults on a call that has no
   backup: goal met, then clean end, then a dialog left to its own timers.
 - A worker that the proxies still reach never loses or ends a call because of HA.
 - Extra signalling comes only from a row of the window table, and each extra message is closed
