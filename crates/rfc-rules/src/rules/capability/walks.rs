@@ -110,7 +110,7 @@ pub(super) fn rejections<'a>(
                 if msg.refused || !owes(msg) {
                     continue;
                 }
-                let Some(key) = walk_key(&sides, msg) else { continue };
+                let Some(key) = walk_key(sides, msg) else { continue };
                 if let Entry::Vacant(e) = opened.entry(key) {
                     e.insert(occasions.len());
                     occasions.push(Rejectable {
@@ -127,7 +127,7 @@ pub(super) fn rejections<'a>(
                 }
             }
             Kind::Response { status } if *status >= 200 => {
-                let Some(key) = walk_key(&sides, msg) else { continue };
+                let Some(key) = walk_key(sides, msg) else { continue };
                 if !opened.contains_key(&key) {
                     continue;
                 }
@@ -147,7 +147,7 @@ pub(super) fn rejections<'a>(
         .iter()
         .map(|occasion| {
             let answer =
-                walk_key(&sides, occasion.request).and_then(|key| answers.get(&key)).copied();
+                walk_key(sides, occasion.request).and_then(|key| answers.get(&key)).copied();
             let end_before_481 = dialog_of(occasion.request)
                 .and_then(|d| ended.get(&(occasion.emitter, d)))
                 .filter(|end| answer.is_some_and(|a| a.status == 481 && end.msg < a.msg));

@@ -274,7 +274,7 @@ impl<'a> Reading<'a> {
         let sides = wire.sides();
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
-            seen.absorb(&sides, mi, msg);
+            seen.absorb(sides, mi, msg);
         }
         seen
     }
@@ -353,7 +353,7 @@ impl Obligation for StrictRouteShuffleOnSend {
             let Some(head) = msg.head.as_deref() else { continue };
             let Some(routes) = sniff::route_uris(head, "Route") else { continue };
             let Some(first) = routes.first() else { continue };
-            let swap = if first.loose { Swap::Shown } else { swap(wire.msgs, &parties, mi, head) };
+            let swap = if first.loose { Swap::Shown } else { swap(wire.msgs, parties, mi, head) };
             let decision = match swap {
                 Swap::Shown => Decision::Compliant,
                 Swap::Unseen(why) => Decision::Undecidable(why),

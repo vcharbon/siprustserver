@@ -57,7 +57,7 @@ impl Obligation for RequestCopyAfterFinal {
             let Some(&first_copy) = copies.first() else { continue };
             let decisions = copies
                 .iter()
-                .map(|&copy| (copy, seen.decide(txn, &acks, sends[0], final_mi, copy, wire)));
+                .map(|&copy| (copy, seen.decide(txn, acks, sends[0], final_mi, copy, wire)));
             let decisions: Vec<(usize, Decision)> = decisions.collect();
             let (anchor, decision) = decisions
                 .iter()

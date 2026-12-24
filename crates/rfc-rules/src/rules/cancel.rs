@@ -185,7 +185,7 @@ impl<'a> Reading<'a> {
         let (sides, sent_bys) = (wire.sides(), wire.sent_bys());
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
-            seen.absorb(&sides, &sent_bys, mi, msg);
+            seen.absorb(sides, sent_bys, mi, msg);
         }
         seen
     }

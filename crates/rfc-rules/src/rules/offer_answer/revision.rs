@@ -70,7 +70,7 @@ impl Obligation for SdpOriginContinuity {
             let body_changed = !same_lines(before, now);
             let delta = i128::from(now.session_version) - i128::from(before.session_version);
             let ok = same_session && (delta == 1 || (delta == 0 && !body_changed));
-            let relayed = !ok && same_session && inherited_gap(wire, &seen, s, now, before);
+            let relayed = !ok && same_session && inherited_gap(wire, seen, s, now, before);
             let decision = if ok {
                 Decision::Compliant
             } else {

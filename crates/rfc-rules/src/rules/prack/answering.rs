@@ -136,13 +136,13 @@ impl Obligation for Prack2xxOr481 {
                         prack.ts_us,
                     )
                     .contains(&(rack.rseq, rack.cseq))
-                && !acknowledged_before(&seen, key, prack);
-            let ended = ended_before(&seen, wire, key, prack, rack.cseq);
+                && !acknowledged_before(seen, key, prack);
+            let ended = ended_before(seen, wire, key, prack, rack.cseq);
             let honoured = match (matched, ended) {
                 (true, true) => (200..300).contains(&a.status) || ends_nothing_named(a.status),
                 (true, false) => (200..300).contains(&a.status),
                 (false, _) => a.status == 481,
-            } || (a.status == 500 && out_of_order(&seen, wire, key, prack));
+            } || (a.status == 500 && out_of_order(seen, wire, key, prack));
             out.push(head(if honoured {
                 Decision::Compliant
             } else {

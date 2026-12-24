@@ -70,13 +70,13 @@ impl Obligation for RetryAfter491BacksOff {
                     }
                     let offers = msg.sdp().is_some();
                     offered.insert((sender, call, msg.cseq), offers);
-                    let Some(key) = key(&parties, msg, parties.sent_by(msg)) else { continue };
+                    let Some(key) = key(parties, msg, parties.sent_by(msg)) else { continue };
                     let Some(r) = refused.get(&key).copied() else { continue };
                     if msg.cseq <= r.cseq || (r.offered && !offers) {
                         continue;
                     }
                     refused.remove(&key);
-                    let decision = judge(wire, &parties, &opener, sender, mi, r);
+                    let decision = judge(wire, parties, &opener, sender, mi, r);
                     out.push(Finding {
                         rule: RuleId::RetryAfter491BacksOff,
                         emitter: msg.src.clone(),
@@ -89,7 +89,7 @@ impl Obligation for RetryAfter491BacksOff {
                 }
                 Kind::Response { status: 491 } if retried(&msg.cseq_method) => {
                     let uac = parties.agent(call, parties.took(msg));
-                    let Some(key) = key(&parties, msg, parties.took(msg)) else { continue };
+                    let Some(key) = key(parties, msg, parties.took(msg)) else { continue };
                     let was_offer = offered.get(&(uac, call, msg.cseq)).copied().unwrap_or(false);
                     let refusal =
                         Refusal { msg: mi, at_us: msg.at_us, cseq: msg.cseq, offered: was_offer };

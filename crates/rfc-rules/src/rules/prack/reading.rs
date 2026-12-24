@@ -136,7 +136,7 @@ impl<'a> Reading<'a> {
             if msg.repeat {
                 continue;
             }
-            seen.absorb(&sides, mi, msg);
+            seen.absorb(sides, mi, msg);
         }
         seen
     }

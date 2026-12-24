@@ -230,7 +230,7 @@ impl Obligation for ConcurrentReInvite500Or491 {
                     }
                     completed.insert(txn);
                 }
-                _ => cancels.absorb(&sides, &parties, mi, msg, branch),
+                _ => cancels.absorb(sides, parties, mi, msg, branch),
             }
         }
 
@@ -245,7 +245,7 @@ impl Obligation for ConcurrentReInvite500Or491 {
                 anchor: race.msg,
                 decision,
             };
-            let pending_msg = raced_pending_msg(wire.msgs, &parties, &race);
+            let pending_msg = raced_pending_msg(wire.msgs, parties, &race);
             let Some(answer) = answered.get(&race.txn) else {
                 // No final at all: an absence, decidable only once the
                 // observation demonstrably outlived the window.

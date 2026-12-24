@@ -248,7 +248,7 @@ impl Obligation for SecondAnswerRepeatsTheFirst {
             };
             let (first_plan, second_plan) = (media_plan(first), media_plan(second));
             let decision =
-                if first_plan == second_plan || repeats_an_early_exchange(&seen, wire.msgs, r) {
+                if first_plan == second_plan || repeats_an_early_exchange(seen, wire.msgs, r) {
                     Decision::Compliant
                 } else {
                     Decision::Violated(Evidence::SecondAnswerDiverged(SecondAnswerDiverged {

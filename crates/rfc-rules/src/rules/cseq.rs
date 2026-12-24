@@ -447,7 +447,7 @@ impl<'a> Reading<'a> {
         let parties = wire.parties();
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
-            seen.absorb(&parties, mi, msg);
+            seen.absorb(parties, mi, msg);
         }
         seen
     }

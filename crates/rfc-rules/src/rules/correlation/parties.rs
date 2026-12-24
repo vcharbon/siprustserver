@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::rules::sides::Sides;
-use crate::rules::via::sender_listens_at;
 use crate::wire::{Endpoint, Msg};
 
 /// The user agent each endpoint of a view acts as, per Call-ID.
@@ -35,7 +34,7 @@ impl<'m> Parties<'m> {
             let Some(request) = sides.request_of(msg) else { continue };
             let named = ua.entry(msg.call_id.as_str()).or_default();
             join(named, &msg.src, &request.dst);
-            if sender_listens_at(request, &msg.dst) {
+            if sides.request_reached(msg).is_some() {
                 join(named, &msg.dst, &request.src);
             }
         }

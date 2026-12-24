@@ -416,7 +416,7 @@ impl Obligation for ChallengeCarriesAuthenticate {
         let mut judged: BTreeSet<(TxnKey<'_>, u16)> = BTreeSet::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
-            let Some(key) = uas_key(&sides, msg) else { continue };
+            let Some(key) = uas_key(sides, msg) else { continue };
             let method = msg.cseq_method.as_str();
             let status = match &msg.kind {
                 Kind::Request { .. } => {
@@ -466,14 +466,14 @@ impl Obligation for OptionsResponseEchoes {
         // The OPTIONS transactions each endpoint took — a 2xx is judged only on
         // one of them.
         let sides = wire.sides();
-        let mut onward = OnwardAnswers::of(wire.msgs, &sides);
+        let mut onward = OnwardAnswers::of(wire.msgs, sides);
         let mut asked: BTreeMap<TxnKey<'_>, u64> = BTreeMap::new();
         let mut answered: BTreeMap<TxnKey<'_>, ()> = BTreeMap::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
             match &msg.kind {
                 Kind::Request { method } if method.eq_ignore_ascii_case("OPTIONS") => {
-                    if let Some(key) = uas_key(&sides, msg) {
+                    if let Some(key) = uas_key(sides, msg) {
                         asked.entry(key).or_insert(msg.at_us);
                     }
                 }
@@ -481,7 +481,7 @@ impl Obligation for OptionsResponseEchoes {
                     if !msg.cseq_method.eq_ignore_ascii_case("OPTIONS") {
                         continue;
                     }
-                    let Some(key) = uas_key(&sides, msg) else { continue };
+                    let Some(key) = uas_key(sides, msg) else { continue };
                     let Some(&took_us) = asked.get(&key) else { continue };
                     if answered.insert(key, ()).is_some() {
                         continue;

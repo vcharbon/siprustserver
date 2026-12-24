@@ -57,7 +57,7 @@ impl Obligation for NoCancelAfterFinal {
                     anchor: cancel.msg,
                     decision,
                 };
-                out.push(finding(match completed(&seen, key, invite, cancel) {
+                out.push(finding(match completed(seen, key, invite, cancel) {
                     None => Decision::Compliant,
                     Some(evidence) => Decision::Violated(evidence),
                 }));

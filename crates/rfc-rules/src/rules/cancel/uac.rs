@@ -82,7 +82,7 @@ impl<'a> UacReading<'a> {
         let sides = wire.sides();
         let mut seen = UacReading { sent_bys: wire.sent_bys().clone(), ..UacReading::default() };
         for (mi, msg) in msgs.iter().enumerate() {
-            seen.absorb(&sides, mi, msg);
+            seen.absorb(sides, mi, msg);
         }
         seen
     }

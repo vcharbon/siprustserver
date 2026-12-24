@@ -28,8 +28,8 @@ use super::Obligation;
 
 mod destination;
 
-pub(crate) use destination::sender_listens_at;
 pub use destination::ResponseDestination;
+pub(crate) use destination::{sender_listens_at, Listening};
 
 crate::registry::rules! {
     /// RFC 3581 §4: a server that took a request advertising a bare `;rport` echoes
@@ -69,13 +69,12 @@ impl Obligation for RportEcho {
                 Kind::Request { method } => {
                     if rport_of(msg) == ViaRport::Requested {
                         let source_port = endpoint_addr(&msg.src).map(|a| a.port());
-                        asked
-                            .insert(asked_key(&sides, msg, branch), (method.as_str(), source_port));
+                        asked.insert(asked_key(sides, msg, branch), (method.as_str(), source_port));
                     }
                 }
                 Kind::Response { status } => {
                     let Some((request_method, source_port)) =
-                        asked.get(&asked_key(&sides, msg, branch)).copied()
+                        asked.get(&asked_key(sides, msg, branch)).copied()
                     else {
                         continue;
                     };

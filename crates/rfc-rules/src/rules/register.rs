@@ -137,7 +137,7 @@ impl Obligation for SerialRegister {
             };
             let contact = sniff::list_values(head, "contact").join(",");
             let key = (sender, aor.clone());
-            if pending.get(&key).is_some_and(|p| p.answered_before(mi, &seen)) {
+            if pending.get(&key).is_some_and(|p| p.answered_before(mi, seen)) {
                 pending.remove(&key);
             }
             match pending.get(&key) {

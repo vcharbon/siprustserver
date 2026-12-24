@@ -7,10 +7,11 @@
 //! its own transaction therefore files a response under the socket its
 //! request used on the same side, never under the response's own socket.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 use crate::rules::branch::BranchName;
-use crate::rules::via::sender_listens_at;
+use crate::rules::via::Listening;
 use crate::wire::{Kind, Msg};
 
 /// The request each response of a view answers.
@@ -20,13 +21,20 @@ use crate::wire::{Kind, Msg};
 /// request: a relay that keeps the branch shows two transactions under one
 /// key. A repeat and a message with no Call-ID or branch name nothing.
 pub(crate) struct Sides<'m> {
-    requests: BTreeMap<TransactionKey<'m>, Option<&'m Msg>>,
+    requests: BTreeMap<TransactionKey<'m>, Option<Asked<'m>>>,
+}
+
+/// A request, with where its sender listens for the responses to it, read at
+/// the first question.
+struct Asked<'m> {
+    request: &'m Msg,
+    listening: OnceCell<Listening>,
 }
 
 impl<'m> Sides<'m> {
     /// The requests of `msgs`, a view's stream in observation order.
     pub(crate) fn of(msgs: impl IntoIterator<Item = &'m Msg>) -> Self {
-        let mut requests: BTreeMap<TransactionKey<'m>, Option<&'m Msg>> = BTreeMap::new();
+        let mut requests: BTreeMap<TransactionKey<'m>, Option<Asked<'m>>> = BTreeMap::new();
         for msg in msgs.into_iter().filter(|m| !m.repeat && !m.call_id.is_empty()) {
             if !matches!(msg.kind, Kind::Request { .. }) {
                 continue;
@@ -35,11 +43,12 @@ impl<'m> Sides<'m> {
             requests
                 .entry(key)
                 .and_modify(|seen| {
-                    if seen.is_some_and(|r| (&r.src, &r.dst) != (&msg.src, &msg.dst)) {
+                    let ends = seen.as_ref().map(|a| (&a.request.src, &a.request.dst));
+                    if ends.is_some_and(|ends| ends != (&msg.src, &msg.dst)) {
                         *seen = None;
                     }
                 })
-                .or_insert(Some(msg));
+                .or_insert_with(|| Some(Asked { request: msg, listening: OnceCell::new() }));
         }
         Sides { requests }
     }
@@ -48,23 +57,35 @@ impl<'m> Sides<'m> {
     /// response between the request's own endpoints in the request's own
     /// direction answers nothing.
     pub(crate) fn request_of(&self, response: &Msg) -> Option<&'m Msg> {
+        self.asked(response).map(|asked| asked.request)
+    }
+
+    /// [`request_of`](Self::request_of) `response`, where it reached an address
+    /// that request's sender wrote (`sender_listens_at`).
+    pub(crate) fn request_reached(&self, response: &Msg) -> Option<&'m Msg> {
+        let asked = self.asked(response)?;
+        let listening = asked.listening.get_or_init(|| Listening::of(asked.request));
+        listening.at(&response.dst).then_some(asked.request)
+    }
+
+    fn asked<'s>(&'s self, response: &'s Msg) -> Option<&'s Asked<'m>> {
         if !matches!(response.kind, Kind::Response { .. }) || response.call_id.is_empty() {
             return None;
         }
-        let request = self.requests.get(&transaction_key(response)?).copied().flatten()?;
-        ((&request.src, &request.dst) != (&response.src, &response.dst)).then_some(request)
+        let asked = self.requests.get(&transaction_key(response)?)?.as_ref()?;
+        let ends = (&asked.request.src, &asked.request.dst);
+        (ends != (&response.src, &response.dst)).then_some(asked)
     }
 
     /// The socket `msg`'s UAC side sent its request from: a request's source;
     /// a response's request's source where the response reached an address
-    /// that request's sender wrote (`sender_listens_at`), else the response's
-    /// destination.
+    /// that request's sender wrote, else the response's destination.
     pub(crate) fn uac<'a>(&self, msg: &'a Msg) -> &'a str
     where
         'm: 'a,
     {
-        match self.request_of(msg) {
-            Some(request) if sender_listens_at(request, &msg.dst) => request.src.as_str(),
+        match self.request_reached(msg) {
+            Some(request) => request.src.as_str(),
             _ if matches!(msg.kind, Kind::Request { .. }) => msg.src.as_str(),
             _ => msg.dst.as_str(),
         }

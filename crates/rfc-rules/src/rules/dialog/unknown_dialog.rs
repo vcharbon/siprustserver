@@ -97,7 +97,7 @@ impl Obligation for UnknownDialog481 {
         let mut unknown: Vec<usize> = Vec::new();
         let sides = wire.sides();
         let parties = wire.parties();
-        let cancelled_early = CancelledEarly::of(wire.msgs, &parties);
+        let cancelled_early = CancelledEarly::of(wire.msgs, parties);
         let mut answers: BTreeMap<(&str, &str, &str), u16> = BTreeMap::new();
         let mut out: Vec<Finding> = Vec::new();
 

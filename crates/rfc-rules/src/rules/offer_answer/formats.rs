@@ -47,7 +47,7 @@ impl Obligation for AnswerSharesAFormat {
         let msgs = wire.msgs;
         let seen = wire.offers();
         let mut out = Vec::new();
-        for round in closed_rounds(msgs, &seen) {
+        for round in closed_rounds(msgs, seen) {
             let (Some(offer), Some(answer)) =
                 (seen.docs[round.offer].as_ref(), seen.docs[round.answer].as_ref())
             else {

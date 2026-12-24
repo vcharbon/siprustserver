@@ -2,7 +2,7 @@
 //! address its own top Via names.
 
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use sip_message::header::Rport;
 use sip_message::ip_literal::ip_host;
@@ -127,15 +127,30 @@ fn via_target(resp: &Msg) -> ViaTarget {
 /// value is the answering side's stamp, not the sender's word, and a sent-by
 /// name resolves by RFC 3263 §5, which no view holds.
 pub(crate) fn sender_listens_at(request: &Msg, ep: &str) -> bool {
-    let canonical = |a: SocketAddr| SocketAddr::new(a.ip().to_canonical(), a.port());
-    let (Some(head), Some(at)) = (request.head.as_deref(), endpoint_addr(ep)) else {
-        return false;
-    };
-    let Some(via) = sniff::top_via(head) else { return false };
-    let (host, port) = via.host_port();
-    let sent_by = ip_host(host).map(|ip| SocketAddr::new(ip.to_canonical(), port));
-    let received = endpoint_addr(&request.src).map(|src| SocketAddr::new(src.ip(), port));
-    [sent_by, received].into_iter().flatten().map(canonical).any(|a| a == canonical(at))
+    Listening::of(request).at(ep)
+}
+
+/// The addresses the sender of one request wrote for its responses
+/// ([`sender_listens_at`]), canonical.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Listening([Option<SocketAddr>; 2]);
+
+impl Listening {
+    pub(crate) fn of(request: &Msg) -> Self {
+        let Some(via) = request.head.as_deref().and_then(sniff::top_via) else {
+            return Listening([None, None]);
+        };
+        let (host, port) = via.host_port();
+        let at = |ip: IpAddr| SocketAddr::new(ip.to_canonical(), port);
+        let received = endpoint_addr(&request.src).map(|src| at(src.ip()));
+        Listening([ip_host(host).map(at), received])
+    }
+
+    /// Whether `ep` is one of them.
+    pub(crate) fn at(&self, ep: &str) -> bool {
+        let at = endpoint_addr(ep).map(|a| SocketAddr::new(a.ip().to_canonical(), a.port()));
+        at.is_some() && self.0.contains(&at)
+    }
 }
 
 #[cfg(test)]

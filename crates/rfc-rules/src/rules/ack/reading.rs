@@ -183,7 +183,7 @@ impl<'a> Reading<'a> {
         let parties = wire.parties();
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
-            seen.absorb(&sides, &parties, mi, msg);
+            seen.absorb(sides, parties, mi, msg);
         }
         seen.parties = parties.clone();
         seen

@@ -77,9 +77,9 @@ impl Obligation for RelayedSessionPlanAgrees {
         let msgs = wire.msgs;
         let parties = wire.parties();
         let seen = wire.offers();
-        let mut out: Vec<Finding> = relays(msgs, &parties, &seen)
+        let mut out: Vec<Finding> = relays(msgs, parties, seen)
             .into_iter()
-            .flat_map(|r| r.judge(msgs, &seen, &parties))
+            .flat_map(|r| r.judge(msgs, seen, parties))
             .collect();
         out.sort_by_key(|f| f.anchor);
         out

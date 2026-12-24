@@ -173,7 +173,7 @@ impl<'a> BranchReading<'a> {
         let sides = wire.sides();
         let mut seen = BranchReading::default();
         for (mi, msg) in msgs.iter().enumerate() {
-            seen.absorb(&sides, mi, msg);
+            seen.absorb(sides, mi, msg);
         }
         seen
     }

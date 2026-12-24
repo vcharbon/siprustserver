@@ -79,7 +79,7 @@ impl Obligation for SessionExpiresAtLeastMinSe {
             let decision = match owed {
                 None => continue,
                 Some(Owed::Decided(decision)) => decision,
-                Some(Owed::Breach(_, row)) if passed_on(wire, &parties, mi, row.as_deref()) => {
+                Some(Owed::Breach(_, row)) if passed_on(wire, parties, mi, row.as_deref()) => {
                     Decision::Undecidable(
                         "the emitter passes on a response it took on another call",
                     )

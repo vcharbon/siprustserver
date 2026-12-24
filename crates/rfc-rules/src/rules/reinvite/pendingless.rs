@@ -48,7 +48,7 @@ impl Obligation for Update491WithoutABody {
             }
             match &msg.kind {
                 Kind::Request { method } => {
-                    if let Some(key) = dialog_key(&parties, msg, parties.sent_by(msg)) {
+                    if let Some(key) = dialog_key(parties, msg, parties.sent_by(msg)) {
                         let own = !["ACK", "CANCEL"].iter().any(|m| method.eq_ignore_ascii_case(m));
                         if own {
                             pending.entry(key).or_default().insert((msg.cseq, &msg.cseq_method));
@@ -57,13 +57,13 @@ impl Obligation for Update491WithoutABody {
                     if !method.eq_ignore_ascii_case("UPDATE") {
                         continue;
                     }
-                    let Some(key) = dialog_key(&parties, msg, parties.took(msg)) else { continue };
+                    let Some(key) = dialog_key(parties, msg, parties.took(msg)) else { continue };
                     let bodyless = msg.body.as_ref().map(Vec::is_empty);
                     let was_pending = pending.get(&key).is_some_and(|p| !p.is_empty());
                     taken.entry((key, msg.cseq)).or_insert((mi, bodyless, was_pending));
                 }
                 Kind::Response { status } => {
-                    let Some(key) = dialog_key(&parties, msg, parties.took(msg)) else { continue };
+                    let Some(key) = dialog_key(parties, msg, parties.took(msg)) else { continue };
                     if *status >= 200 {
                         if let Some(p) = pending.get_mut(&key) {
                             p.remove(&(msg.cseq, msg.cseq_method.as_str()));
@@ -72,7 +72,7 @@ impl Obligation for Update491WithoutABody {
                     if *status < 200 || !msg.cseq_method.eq_ignore_ascii_case("UPDATE") {
                         continue;
                     }
-                    let Some(uas) = dialog_key(&parties, msg, parties.sent_by(msg)) else {
+                    let Some(uas) = dialog_key(parties, msg, parties.sent_by(msg)) else {
                         continue;
                     };
                     let Some((update, bodyless, was_pending)) = taken.remove(&(uas, msg.cseq))

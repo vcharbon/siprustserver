@@ -92,7 +92,7 @@ impl Obligation for NoReInviteWhileInviteInProgress {
         let mut out = Vec::new();
 
         for (mi, msg) in wire.msgs.iter().enumerate() {
-            if let Some(txn) = answered_invite(msg, &sides, &parties) {
+            if let Some(txn) = answered_invite(msg, sides, parties) {
                 silence.answered(txn);
             }
             match &msg.kind {
@@ -196,7 +196,7 @@ impl Obligation for NoReInviteWhileInviteInProgress {
                                         prior_branch: prior_branch.to_string(),
                                         prior_msg: branch_msg(
                                             wire.msgs,
-                                            &parties,
+                                            parties,
                                             sender,
                                             prior_branch,
                                         ),
