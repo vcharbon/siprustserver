@@ -2,7 +2,8 @@
 //! One that already ended, whose discharge panics once its end is written: the
 //! copy that discharge made resident is released with the record, and no
 //! second park takes it for a call to arm. One still undecided: the key its
-//! admit may hold is released, and its caller hears nothing.
+//! admit may hold is released, and its caller is refused (ADR-0022), unless she
+//! CANCELed her INVITE.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -44,16 +45,40 @@ impl TurnProbe for PanicsOnEveryPark {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_undecided_call_that_cannot_be_parked_releases_its_key() {
+async fn an_undecided_call_that_cannot_be_parked_is_refused() {
     let s = Scene::probed(TurnProbes::new(Arc::new(PanicsOnEveryPark))).await;
     let ctx = s.n.core.router_ctx();
     ctx.limiter.hold_releases();
     s.record_arrives().await;
     s.reclaim().await;
-    let finals = s.finals().await;
-    assert!(finals.is_empty(), "nothing is sent: {finals:?}");
+    s.answered_once("SIP/2.0 503 Service Unavailable").await;
     assert_eq!(s.asked.load(Ordering::SeqCst), 0, "no decision is asked");
     assert_eq!(ctx.limiter.waiting_keys(), [s.call.limiter.key().to_string()]);
+    s.no_new_call(1).await;
+}
+
+/// Her copy waits on the call's queue, behind the park a turn's lock deferred.
+#[tokio::test(start_paused = true)]
+async fn a_copy_behind_a_park_that_always_panics_draws_the_one_refusal() {
+    let mut s = Scene::probed(TurnProbes::new(Arc::new(PanicsOnEveryPark))).await;
+    s.record_arrives().await;
+    s.hold().await;
+    s.reclaim().await;
+    s.retransmit().await;
+    s.let_go().await;
+    s.answered_once("SIP/2.0 503 Service Unavailable").await;
+    s.no_new_call(1).await;
+}
+
+/// The caller CANCELed the setup, and had her 487 from the node that took it.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_setup_that_cannot_be_parked_sends_nothing() {
+    let mut s = Scene::probed(TurnProbes::new(Arc::new(PanicsOnEveryPark))).await;
+    s.call.setup_cancelled = true;
+    s.record_arrives().await;
+    s.reclaim().await;
+    let finals = s.finals().await;
+    assert!(finals.is_empty(), "nothing is sent: {finals:?}");
     s.no_new_call(1).await;
 }
 

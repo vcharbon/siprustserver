@@ -156,8 +156,13 @@ pub enum SharedStep<'a> {
     Lost(&'a CallEvent),
     /// A stored call's body is read, to be parked.
     Park(&'a str),
+    /// The stored call is made resident next, to be parked.
+    Insert(&'a str),
     /// The call is made resident; it is not marked parked yet.
     Placed(&'a str),
+    /// The stored body of a call that cannot be parked is read next, to be
+    /// ended.
+    Unparkable(&'a str),
     /// The parked call's mark is cleared; nothing of it is armed yet.
     Arm(&'a str),
     /// The armed call is undecided, its transaction seeded; it is not settled

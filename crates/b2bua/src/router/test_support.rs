@@ -6,6 +6,7 @@
 //! spells out.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use repl_net::transport::ReplicationNetwork;
@@ -16,7 +17,7 @@ use sip_net_testkit::SimulatedSignalingNetwork;
 use sip_txn::IdGen;
 use topology::{Membership, Peer, SimulatedMembership};
 
-use crate::cdr::InMemoryCdrWriter;
+use crate::cdr::{CdrRecord, CdrWriter, InMemoryCdrWriter};
 use crate::config::B2buaConfig;
 use crate::decision::{CallDecisionEngine, ScriptedDecisionEngine};
 use crate::limiter::{
@@ -27,6 +28,26 @@ use crate::metrics::B2buaMetrics;
 use crate::repl::{AddrResolver, FnPeerResolver, PullerConfig, ReplicatingCallStore, ServeConfig};
 use crate::{B2buaCore, B2buaDeps, ReplicationSetup};
 
+/// Keeps the CDRs written, the next `panics` writes panicking instead.
+struct PanickyCdrs {
+    kept: InMemoryCdrWriter,
+    panics: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl CdrWriter for PanickyCdrs {
+    async fn write(&self, call: &call::Call, terminated_at: i64) {
+        let one_less = |left: usize| left.checked_sub(1);
+        let panics = self.panics.fetch_update(Ordering::SeqCst, Ordering::SeqCst, one_less);
+        assert!(panics.is_err(), "probe: panic in a CDR write");
+        self.kept.write(call, terminated_at).await;
+    }
+    async fn read_all(&self) -> Vec<CdrRecord> {
+        self.kept.read_all().await
+    }
+    async fn close(&self, _: tokio::time::Instant) {}
+}
+
 /// A running core for `ordinal` with its replicating store, CDR sink, counters
 /// and clock in hand.
 pub struct Node {
@@ -35,6 +56,8 @@ pub struct Node {
     pub membership: Arc<SimulatedMembership>,
     pub store: Arc<ReplicatingCallStore>,
     pub cdr: InMemoryCdrWriter,
+    /// The CDR writes still to panic, none by default.
+    pub cdr_panics: Arc<AtomicUsize>,
     pub metrics: B2buaMetrics,
     pub clock: Clock,
     /// The model-invariant record's mark at the node's start: the node fails
@@ -258,13 +281,14 @@ async fn node_given(
     let mut config = config;
     tune(&mut config);
     let cdr = InMemoryCdrWriter::new();
+    let cdr_panics = Arc::new(AtomicUsize::new(0));
     let metrics = B2buaMetrics::new();
     let deps = B2buaDeps {
         config,
         identity: String::new(),
         decision,
         limiter,
-        cdr: Arc::new(cdr.clone()),
+        cdr: Arc::new(PanickyCdrs { kept: cdr.clone(), panics: cdr_panics.clone() }),
         store_faults: Default::default(),
         wire_faults: Default::default(),
         turn_probe,
@@ -296,6 +320,7 @@ async fn node_given(
         membership: view,
         store,
         cdr,
+        cdr_panics,
         metrics,
         clock,
         since: crate::model_invariants::mark(),

@@ -64,7 +64,7 @@ impl Scene {
         let mut s = Self::before_the_reclaim(closed, tune).await;
         s.record_arrives().await;
         if deferred {
-            s.held = Some(s.n.core.router_ctx().state.lock(&s.call.call_ref).await);
+            s.hold().await;
         }
         s.reclaim().await;
         s
@@ -143,8 +143,13 @@ impl Scene {
         self.send(invite("w0", "w1", CID).image()).await;
     }
 
+    /// A turn takes the call's lock.
+    pub(super) async fn hold(&mut self) {
+        self.held = Some(self.n.core.router_ctx().state.lock(&self.call.call_ref).await);
+    }
+
     /// The turn holding the call's lock lets it go.
-    async fn let_go(&mut self) {
+    pub(super) async fn let_go(&mut self) {
         drop(self.held.take());
         sip_clock::testkit::settle().await;
     }

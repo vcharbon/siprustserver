@@ -224,6 +224,8 @@ fn end_after_its_holder(ctx: &Arc<RouterCtx>, reaped: Reaped) {
 
 pub(super) mod panicked;
 #[cfg(test)]
+mod panicked_entry_tests;
+#[cfg(test)]
 mod panicked_judgement_tests;
 #[cfg(test)]
 mod panicked_tests;

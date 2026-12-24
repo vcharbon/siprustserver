@@ -3,7 +3,7 @@
 //! released and leaves nothing on the node. One that does not decode holds no
 //! call to end: its CDR is counted lost.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,16 +26,19 @@ enum At {
     Logged,
 }
 
-/// Panics once `at` this step of the reap of the call whose `callRef` holds
-/// `poisoned`.
+/// Panics the first `left` times `at` this step of the reap of the call whose
+/// `callRef` holds `poisoned`.
 struct PanicsInTheReap {
     at: At,
-    armed: AtomicBool,
+    left: AtomicUsize,
 }
 
 impl PanicsInTheReap {
     fn meet(&self, at: At, poisoned: bool) {
-        let picked = at == self.at && poisoned && self.armed.swap(false, Ordering::SeqCst);
+        let one_less = |left: usize| left.checked_sub(1);
+        let picked = at == self.at
+            && poisoned
+            && self.left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, one_less).is_ok();
         assert!(!picked, "probe: panic in the reap");
     }
 }
@@ -62,9 +65,14 @@ impl TurnProbe for PanicsInTheReap {
 /// `w1`, whose sweep runs every second, backing up `w0`, a member until the
 /// test removes it; its releases stay queued, readable.
 async fn backup(at: At) -> Node {
+    backup_panicking(at, 1).await
+}
+
+/// The same, its reap panicking `times` times.
+async fn backup_panicking(at: At, times: usize) -> Node {
     let net = SimulatedSignalingNetwork::new(1);
     let decision = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9));
-    let probes = TurnProbes::new(Arc::new(PanicsInTheReap { at, armed: AtomicBool::new(true) }));
+    let probes = TurnProbes::new(Arc::new(PanicsInTheReap { at, left: AtomicUsize::new(times) }));
     let tune = |c: &mut crate::config::B2buaConfig| c.reaper_sweep_interval_sec = 1;
     let n = node_probed(&net, "w1", decision, tune, Vec::new(), probes).await;
     n.core.router_ctx().limiter.hold_releases();
@@ -197,18 +205,38 @@ async fn a_deferred_terminal_whose_discharge_panics_keeps_its_own_cdr() {
     panicked_once_and_nothing_left(&n);
 }
 
-/// A body whose decode panics holds no call to end: it is counted lost, and
-/// the pass ends the others.
-#[tokio::test(start_paused = true)]
-async fn a_body_whose_decode_panics_stops_no_other() {
-    let n = backup(At::Decode).await;
-    let ahead = replica(&n, "ahead", false).await;
-    replica(&n, "poisoned", false).await;
-    let last = replica(&n, "zlast", false).await;
+/// `w1` once its reap took three ghosts of the departed `w0`, the decode of the
+/// second panicking `times` times, and their keys.
+async fn decoded_past(times: usize) -> (Node, [String; 3]) {
+    let n = backup_panicking(At::Decode, times).await;
+    let keys = [
+        replica(&n, "ahead", false).await,
+        replica(&n, "poisoned", false).await,
+        replica(&n, "zlast", false).await,
+    ];
     n.membership.remove("w0");
     tokio::time::sleep(Duration::from_secs(3)).await;
+    (n, keys)
+}
+
+/// A decode that panics is made once more, and costs no body its end.
+#[tokio::test(start_paused = true)]
+async fn a_body_whose_decode_panics_once_is_ended() {
+    let (n, keys) = decoded_past(1).await;
+    assert_eq!(keys_released(&n), sorted(keys), "every key is released");
+    assert_eq!(n.cdr.snapshot().len(), 3, "one CDR each");
+    assert_eq!(n.metrics.repl_terminal_lost_total(), 0, "none is counted lost");
+    panicked_once_and_nothing_left(&n);
+}
+
+/// A body whose decode always panics holds no call to end: it is counted lost
+/// once, and the pass ends the others.
+#[tokio::test(start_paused = true)]
+async fn a_body_whose_decode_always_panics_stops_no_other() {
+    let (n, [ahead, _, last]) = decoded_past(usize::MAX).await;
     assert_eq!(keys_released(&n), sorted([ahead, last]), "the others' keys are released");
     assert_eq!(n.cdr.snapshot().len(), 2, "the others' CDRs");
     assert_eq!(n.metrics.repl_terminal_lost_total(), 1, "the third is counted lost");
-    panicked_once_and_nothing_left(&n);
+    assert_eq!(n.metrics.replica_reap_panics_total(), 2, "two tries");
+    assert_eq!(n.core.router_ctx().state.active_count(), 0, "no copy is left");
 }

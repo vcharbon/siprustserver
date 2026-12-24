@@ -21,6 +21,7 @@ use super::deferred;
 use super::reap::panicked::{caught, release, release_copy, release_evicted};
 use crate::dispatch::HandlerFailure;
 use crate::store::{CallGuard, CallTopology, MaterialiseOrigin};
+use crate::turn_probe::SharedStep;
 
 /// The lock a park took on its call.
 pub(super) struct Taken {
@@ -112,10 +113,13 @@ async fn announce_placed(ctx: &Arc<RouterCtx>, call: Call) {
 /// alone. A record whose read panics too holds no body to end and is left to
 /// its TTL.
 pub(super) async fn end_unparkable(ctx: &Arc<RouterCtx>, call_ref: &str) {
+    let probe = |step| ctx.turn_probe.shared_step(&ctx.config.self_ordinal, step);
     let reading = async {
+        probe(SharedStep::Unparkable(call_ref));
         let (mut copy, skew) = ctx.state.peek_reclaimable_raw(call_ref).await?;
         reanchor(&mut copy.call, skew);
         owe_unrecorded_admit(&mut copy.call);
+        probe(SharedStep::Insert(call_ref));
         ctx.state.materialize_if_absent(copy.clone(), MaterialiseOrigin::Reclaim);
         Some(copy.call)
     };

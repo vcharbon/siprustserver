@@ -1,5 +1,5 @@
 //! What an event whose intake panicked is owed when its call is not simply
-//! here: another worker's, admitted and not born, or held by a turn.
+//! here: another worker's, gone, or held by a turn.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -113,21 +113,47 @@ pub(super) fn cancelled(cid: &str) -> CallEvent {
     }
 }
 
-/// The CANCEL of an INVITE still waiting for its turn ends that call; one
-/// naming no call here ends nothing.
+/// The CANCEL of an INVITE whose call is no longer here goes to a turn that
+/// finds none, and leaves nothing.
 #[tokio::test(start_paused = true)]
-async fn a_lost_cancel_ends_a_call_not_born_yet() {
+async fn a_lost_cancel_naming_no_call_here_leaves_nothing() {
     let n = node("w0").await;
     let ctx = n.core.router_ctx();
-    settle(ctx, cancelled("waiting"), Arrival::default(), None).await;
+    let call_ref = super::resolve(ctx, &cancelled("gone")).call_ref.expect("a callRef of ours");
+    settle(ctx, cancelled("gone"), Arrival::default(), None).await;
     sip_clock::testkit::settle().await;
     assert_eq!(n.metrics.reaper_verdicts_total(), 0, "no call is here");
-    let call_ref = super::resolve(ctx, &cancelled("waiting")).call_ref.expect("a callRef of ours");
-    let waiting = ctx.unborn.admit(&call_ref, 1);
-    settle(ctx, cancelled("waiting"), Arrival::default(), None).await;
-    sip_clock::testkit::settle().await;
-    assert_eq!(n.metrics.reaper_verdicts_total(), 1, "the call is ended once its turn ran");
-    drop(waiting);
+    assert!(!ctx.dispatcher.has_queue(&call_ref), "no queue is left behind");
+    assert_eq!(ctx.state.lock_count(), 0, "no lock entry is left behind");
+    assert_eq!(ctx.state.setup_cancelled_count(), 0, "no mark is left behind");
+}
+
+fn raised(call_ref: &str) -> CallEvent {
+    CallEvent::InternalEvent {
+        call_ref: call_ref.to_string(),
+        topic: "raised".into(),
+        outcome: String::new(),
+        payload: serde_json::Value::Null,
+        body: Vec::new(),
+        incarnation: None,
+    }
+}
+
+/// The lost event may be the answer to the call's admit: its key is released
+/// though its record owed no release.
+#[tokio::test(start_paused = true)]
+async fn the_call_a_lost_event_ends_releases_its_key() {
+    let n = node("w0").await;
+    let ctx = n.core.router_ctx();
+    ctx.limiter.hold_releases();
+    let call = answered("w0", "w1", "counted");
+    assert!(call.limiter.owed_release().is_none(), "no admit is recorded");
+    ctx.state.create(call.clone(), Some(CallTopology::new("w0", "w1", 1, 0)));
+    settle(ctx, raised(&call.call_ref), Arrival::default(), None).await;
+    tokio::time::sleep(Duration::from_secs(40)).await;
+    assert!(!ctx.state.contains(&call.call_ref), "the call is ended");
+    assert_eq!(ctx.limiter.waiting_keys(), [call.limiter.key().to_string()]);
+    assert_eq!(n.metrics.handler_panics_total(), 0, "the settling panicked nowhere");
 }
 
 /// A lost event of a call whose lock a turn holds is settled once that turn
@@ -140,15 +166,7 @@ async fn a_lost_event_waits_for_its_call_s_turn_aside() {
     let call_ref = call.call_ref.clone();
     ctx.state.create(call, Some(CallTopology::new("w0", "w1", 1, 0)));
     let held = ctx.state.lock(&call_ref).await;
-    let raised = CallEvent::InternalEvent {
-        call_ref: call_ref.clone(),
-        topic: "raised".into(),
-        outcome: String::new(),
-        payload: serde_json::Value::Null,
-        body: Vec::new(),
-        incarnation: None,
-    };
-    let settling = settle(ctx, raised, Arrival::default(), None);
+    let settling = settle(ctx, raised(&call_ref), Arrival::default(), None);
     let settled = tokio::time::timeout(Duration::from_secs(1), settling).await;
     assert!(settled.is_ok(), "the settling waits for no turn");
     sip_clock::testkit::settle().await;

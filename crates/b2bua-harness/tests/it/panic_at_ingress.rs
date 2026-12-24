@@ -2,19 +2,21 @@
 //! call has it (ADR-0051 §5). A SIP datagram is then a datagram the network
 //! lost: its peer sends it again (RFC 3261 §17.1.1.2, §17.1.2.2, §13.3.1.4)
 //! and the call goes on. A new INVITE is answered the bare 503 instead
-//! (ADR-0022). An event nobody sends again ends its call, as a panicked turn
-//! does (ADR-0020 X6). The node serves on in every case.
+//! (ADR-0022). The report of a CANCEL goes to its turn all the same. Any other
+//! event nobody sends again ends its call, as a panicked turn does (ADR-0020
+//! X6). The node serves on in every case.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use b2bua::turn_probe::{Hold, SharedStep, TurnMark, TurnProbe};
+use b2bua::turn_probe::{Hold, SharedStep, TurnMark, TurnPoint, TurnProbe};
 use b2bua::{CallEvent, TurnProbes};
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use sip_message::generators::InDialogMethod;
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
+use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::common::failover_scene::{assert_bare_503, ANSWERED_WITHIN};
@@ -26,6 +28,9 @@ const T1: Duration = Duration::from_millis(500);
 const AHEAD_OF_THE_KEEPALIVE: Duration = Duration::from_secs(25);
 /// Past the second copy of a message sent again on T1 (RFC 3261 §17.1.2.2).
 const PAST_A_COPY: Duration = Duration::from_secs(1);
+
+/// Past the transit and the turn of a request.
+const TURN: Duration = Duration::from_millis(150);
 
 /// Panics as the router takes in each of the next `left` events `picks`
 /// names.
@@ -289,11 +294,11 @@ async fn a_timeout_ends_its_call() {
     let _ = s.finish().await;
 }
 
-/// alice CANCELs her ringing INVITE and the report of her CANCEL is lost: the
-/// 200 and the 487 the layer holds leave at once (RFC 3261 §9.2), and bob is
-/// CANCELled.
+/// alice CANCELs her ringing INVITE and the intake of its report panics: the
+/// 200 and the 487 the layer holds leave at once (RFC 3261 §9.2), bob is
+/// CANCELled, and her CANCEL ends the call.
 #[tokio::test(start_paused = true)]
-async fn a_cancel_s_report_ends_its_call() {
+async fn a_cancel_s_report_reaches_its_turn() {
     let (s, probe) =
         panicking_on("ingress-cancel", |e| matches!(e, CallEvent::Cancelled { .. })).await;
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
@@ -311,7 +316,72 @@ async fn a_cancel_s_report_ends_its_call() {
     bob_cancel.respond(200, "OK").await;
     uas.respond(487, "Request Terminated").await;
     s.bob.receive("ACK").await;
-    assert_ended_by_the_panic(&s).await;
+    settle_until(|| s.b2bua.is_reaped()).await;
+    assert_ended_by_its_parties(&s);
+    assert_serves_on(&s, 1).await;
+    let _ = s.finish().await;
+}
+
+/// Holds the first turn logged once armed, until `go`, and panics as `panics`
+/// does.
+struct HoldsATurn {
+    panics: Arc<PanicsOn>,
+    armed: AtomicBool,
+    go: Arc<Notify>,
+}
+
+impl TurnProbe for HoldsATurn {
+    fn reached(&self, mark: &TurnMark<'_>) -> Option<Hold> {
+        let _ = self.panics.reached(mark);
+        let holds = mark.point == TurnPoint::Logged && self.armed.swap(false, Ordering::SeqCst);
+        let go = self.go.clone();
+        holds.then(|| Box::pin(async move { go.notified().await }) as Hold)
+    }
+
+    fn shared_step(&self, node: &str, step: SharedStep<'_>) {
+        self.panics.shared_step(node, step);
+    }
+}
+
+/// alice re-INVITEs and CANCELs while her MESSAGE's turn holds the call, and
+/// the intake of her CANCEL's report panics: it is judged behind her
+/// re-INVITE's turn, which relays the re-INVITE, so bob is CANCELled and the
+/// call goes on (RFC 3261 §9.1, §14.1).
+#[tokio::test(start_paused = true)]
+async fn a_cancel_s_report_waits_for_its_reinvite_s_turn() {
+    let probe = PanicsOn::picking(|e| matches!(e, CallEvent::Cancelled { .. }));
+    let holds = HoldsATurn { panics: probe.clone(), armed: false.into(), go: Arc::default() };
+    let holds = Arc::new(holds);
+    let probes = TurnProbes::new(holds.clone());
+    let s = B2buaScene::with_b2bua("ingress-cancel-early", |bob_port| {
+        B2buaSut::route_all_to("127.0.0.1", bob_port).turn_probe(probes)
+    })
+    .await;
+    s.b2bua.expect_handler_panics();
+    let mut dialog = s.establish().await;
+    probe.arm(1);
+    holds.armed.store(true, Ordering::SeqCst);
+    let mut message = dialog.send_request(InDialogMethod::Message).send().await;
+    s.h.advance(TURN).await;
+    let mut round = dialog.reinvite(Some(OFFER_SDP)).await;
+    s.h.advance(TURN).await;
+    let mut cancel = round.cancel().await;
+    s.h.advance(TURN).await;
+    assert_eq!(s.b2bua.metrics().handler_panics_total(), 1, "her CANCEL's report");
+    holds.go.notify_one();
+    s.bob.receive("MESSAGE").await.respond(200, "OK").await;
+    message.expect(200).await;
+    let mut at_bob = s.bob.try_receive("INVITE").await.expect("bob is re-INVITEd");
+    at_bob.respond(100, "Trying").await;
+    let mut bob_cancel = s.bob.try_receive("CANCEL").await.expect("bob is CANCELled");
+    bob_cancel.respond(200, "OK").await;
+    at_bob.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    cancel.try_expect(200).await.expect("alice's CANCEL is answered 200");
+    round.try_expect(487).await.expect("alice's re-INVITE is answered 487");
+    s.hangup(&mut dialog).await;
+    settle_until(|| s.b2bua.is_reaped()).await;
+    assert_ended_by_its_parties(&s);
     assert_serves_on(&s, 1).await;
     let _ = s.finish().await;
 }

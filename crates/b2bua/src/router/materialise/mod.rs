@@ -269,6 +269,9 @@ pub(super) async fn materialise_after(
         Origin::Reclaim | Origin::Park => call::LegSpace::Creator,
     };
     let pb = format_pb(topology.as_ref());
+    if let Origin::Park = origin {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Insert(call_ref));
+    }
     if !ctx.state.materialize_if_absent(Enveloped::new(call.clone(), topology), origin.into()) {
         return Materialised::Resident(ctx.state.peek(call_ref).unwrap_or(call));
     }

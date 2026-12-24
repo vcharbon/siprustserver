@@ -87,6 +87,8 @@ mod panicked;
 mod panicked_events_tests;
 #[cfg(test)]
 mod panicked_tests;
+#[cfg(test)]
+mod panics_behind_the_thaw_tests;
 mod peer_metrics;
 mod pinned;
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! A lost event its call's own turn would not have taken ends no call
 //! (ADR-0051 §5): one of an earlier call on the ref, the fire of a timer the
-//! ledger does not hold, the CANCEL of another INVITE than the call's. Judged
+//! ledger does not hold, the CANCEL of a re-INVITE no longer pending. Judged
 //! as the loss is, and again once the turn holding the call lets it go.
 
 use b2bua_sdk::event::CallEvent;
@@ -96,25 +96,6 @@ async fn a_lost_fire_of_a_disarmed_timer_ends_no_call() {
     };
     assert_eq!(verdicts_on(&n, fire(1)).await, 0, "a superseded fire");
     assert_eq!(verdicts_on(&n, fire(2)).await, 1, "the armed timer's");
-}
-
-/// The CANCEL of an INVITE on another CSeq than the one that opened the call:
-/// that INVITE's own transaction answered it.
-#[tokio::test(start_paused = true)]
-async fn a_lost_cancel_of_another_invite_ends_no_call() {
-    let call = answered("w0", "w1", "cancelled");
-    let n = serving(&call).await;
-    let cancel_of = |cseq| {
-        let mut event = cancelled("cancelled");
-        if let CallEvent::Cancelled { invite_cseq, .. } = &mut event {
-            *invite_cseq = Some(cseq);
-        }
-        let resolved = super::resolve(n.core.router_ctx(), &event).call_ref;
-        assert_eq!(resolved.as_deref(), Some(call.call_ref.as_str()));
-        event
-    };
-    assert_eq!(verdicts_on(&n, cancel_of(2)).await, 0, "another INVITE's");
-    assert_eq!(verdicts_on(&n, cancel_of(1)).await, 1, "the call's own");
 }
 
 /// The CANCEL of a re-INVITE whose relay took its final meanwhile.
