@@ -311,8 +311,7 @@ async fn the_strays_of_her_connection_hold_back_no_call_of_hers() {
     answers.extend(alice.heard().await);
     let of = |status: &str| answers.iter().filter(|a| a.starts_with(status)).count();
     assert_eq!(of("SIP/2.0 200 "), 1, "her BYE");
-    assert_eq!(of("SIP/2.0 481 ") + of("SIP/2.0 503 "), 100, "each stray has its answer");
-    assert!(of("SIP/2.0 481 ") >= 16, "those that waited are answered by the node");
+    assert_eq!(of("SIP/2.0 481 "), 100, "each stray has its answer");
     settle_until(|| sut.is_reaped()).await;
     sut.assert_fully_reaped();
     drop(alice);

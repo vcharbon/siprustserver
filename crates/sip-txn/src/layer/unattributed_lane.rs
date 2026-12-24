@@ -15,7 +15,7 @@ use crate::event::TransactionEvent;
 
 use super::key::ServerTxnId;
 use super::owner::Owner;
-use super::stream_gate::Queued;
+use super::stream_gate::{OnStream, Queued};
 
 /// The output an inbound request's event rides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,13 @@ pub(super) enum Lane {
     Unattributed,
     /// The keepalive lane.
     Keepalive,
+}
+
+/// How many places of the unattributed lane `lane` one connection takes at most: a
+/// quarter, one at least. A connection carries the calls of many, so a burst of
+/// them is no flood.
+fn share(lane: &mpsc::Sender<Queued>) -> usize {
+    lane.max_capacity().div_ceil(4)
 }
 
 impl Owner {
@@ -57,14 +64,15 @@ impl Owner {
     }
 
     /// Whether a request riding `lane` may go on: `false` when the
-    /// unattributed lane is full, or its connection's share of it
-    /// ([`QueuePlace::set_aside`](sip_net::stream::QueuePlace::set_aside)), the
+    /// unattributed lane is full, or its connection's [share](share) of it, the
     /// request then dropped as a lost datagram
     /// is, before anything is made for it, and counted. The event queue
     /// always lets a request go on: its own discipline applies at the offer.
     pub(super) fn lane_has_room(&self, lane: Lane) -> bool {
-        let is_shared_out = || self.on_stream.as_ref().is_some_and(|on| !on.place.has_room_aside());
-        let is_full = |tx: &mpsc::Sender<Queued>| tx.capacity() == 0 || is_shared_out();
+        let is_full = |tx: &mpsc::Sender<Queued>| {
+            let is_past_its_share = |on: &OnStream| !on.place.has_room_aside(share(tx));
+            tx.capacity() == 0 || self.on_stream.as_ref().is_some_and(is_past_its_share)
+        };
         let full = lane == Lane::Unattributed && self.unattributed_tx.as_ref().is_some_and(is_full);
         if full {
             self.metrics.unattributed_lane_drops.fetch_add(1, Relaxed);
@@ -113,14 +121,17 @@ impl Owner {
         let Some(tx) = self.unattributed_tx.as_ref().filter(|_| lane == Lane::Unattributed) else {
             return self.emit(event);
         };
-        let queued = Queued::aside(event, self.on_stream.as_ref());
-        match queued.map(|queued| tx.try_send(queued)) {
-            Some(Ok(())) => true,
-            None | Some(Err(mpsc::error::TrySendError::Full(_))) => {
-                self.metrics.unattributed_lane_drops.fetch_add(1, Relaxed);
-                false
-            }
-            Some(Err(mpsc::error::TrySendError::Closed(_))) => false,
+        let queued = Queued::aside(event, self.on_stream.as_ref(), share(tx));
+        let refused = match queued {
+            None => true,
+            Some(queued) => match tx.try_send(queued) {
+                Ok(()) => return true,
+                Err(refused) => matches!(refused, mpsc::error::TrySendError::Full(_)),
+            },
+        };
+        if refused {
+            self.metrics.unattributed_lane_drops.fetch_add(1, Relaxed);
         }
+        false
     }
 }

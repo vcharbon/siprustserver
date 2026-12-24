@@ -235,8 +235,8 @@ async fn the_answer_to_a_cancel_of_no_invite_here_goes_on_its_connection() {
 }
 
 /// Both lanes: one connection's messages hold no more places there than in its
-/// own queue, half of them where they wait behind the work of calls, so another's
-/// still find room.
+/// own queue, or a quarter of the lane where they wait behind the work of calls, so
+/// another's still find room.
 #[tokio::test(start_paused = true)]
 async fn one_connection_never_fills_a_lane() {
     for (method, most) in [("OPTIONS", 32), ("BYE", 16)] {

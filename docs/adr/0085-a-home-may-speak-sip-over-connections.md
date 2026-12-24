@@ -64,8 +64,9 @@ the event queue refuses. What a connection holds back counts against that connec
 alone: the node's own gate leaves out the messages that waited behind. A connection left unread for 8 s
 is closed. Datagrams are taken as if there were no connections.
 
-Requests that name no call here wait behind the work of calls. Those of one connection hold half of
-its places at most, and the next draws 503: the BYE of its live call is read however many wait.
+Requests that name no call here wait behind the work of calls, and hold no place of their
+connection there: the BYE of its live call is read however many wait. One connection has a quarter
+of that lane at most, and the next draws 503.
 
 ### 6. Nothing is sent twice, so nothing is dropped in silence
 
@@ -111,6 +112,8 @@ twice.
 - The connection counters (`StreamCounters`) are on no metrics page.
 - Homes over connections serve a standalone node: the front proxy speaks UDP, and ADR-0080's
   Limits on several homes hold.
+- Peers are told apart on one home. A request on the branch another peer uses on another home is a
+  copy off its home there (ADR-0079).
 - A peer that opens several connections from one address is answered on the one its request came
   from, and sent requests at the address it listens on.
 - The load generator's callers bind sockets of their own and speak UDP in the replay.

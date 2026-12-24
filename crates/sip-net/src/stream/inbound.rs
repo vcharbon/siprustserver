@@ -9,6 +9,7 @@
 //! peer that sends more than is taken keeps its messages waiting, not others.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -32,8 +33,7 @@ pub(super) struct Lane {
     messages: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
     max_bytes: u32,
-    /// Half as many as `messages`, one at least.
-    aside: Arc<Semaphore>,
+    aside: Arc<AtomicUsize>,
 }
 
 impl Lane {
@@ -43,7 +43,7 @@ impl Lane {
             messages: places(limits.max_queued),
             bytes: places(usize::try_from(max_bytes).unwrap_or(usize::MAX)),
             max_bytes,
-            aside: places(limits.max_queued.checked_div(2).unwrap_or(0)),
+            aside: Arc::default(),
         }
     }
 
@@ -60,7 +60,26 @@ pub(super) struct Place {
     _message: OwnedSemaphorePermit,
     _bytes: OwnedSemaphorePermit,
     _endpoint: OwnedSemaphorePermit,
-    aside: Arc<Semaphore>,
+    aside: Arc<AtomicUsize>,
+}
+
+/// One of the messages of a connection that wait aside, no longer once dropped.
+#[derive(Debug)]
+struct Aside(Arc<AtomicUsize>);
+
+impl Aside {
+    /// `None` where `most` of them wait.
+    fn among(waiting: &Arc<AtomicUsize>, most: usize) -> Option<Self> {
+        let one_more = |n: usize| (n < most).then(|| n.saturating_add(1));
+        waiting.fetch_update(Relaxed, Relaxed, one_more).ok()?;
+        Some(Self(waiting.clone()))
+    }
+}
+
+impl Drop for Aside {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Relaxed);
+    }
 }
 
 /// The place a taken message still has in its connection's queue, until it and
@@ -71,7 +90,7 @@ pub(super) struct Place {
 #[derive(Debug, Default)]
 pub struct QueuePlace {
     held: Option<Arc<Place>>,
-    _aside: Option<OwnedSemaphorePermit>,
+    _aside: Option<Aside>,
 }
 
 impl QueuePlace {
@@ -80,18 +99,17 @@ impl QueuePlace {
         Self { held: self.held.clone(), _aside: None }
     }
 
-    /// The same, held for what waits behind the work of calls. Such messages keep
-    /// half of their connection's places at most, so its calls are read however
-    /// long they wait: `None` past it.
-    pub fn set_aside(&self) -> Option<Self> {
+    /// The place of what waits behind the work of calls: none in the connection's
+    /// queue, so its calls are read however long it waits. `None` where `most` of
+    /// that connection's messages wait so.
+    pub fn set_aside(&self, most: usize) -> Option<Self> {
         let Some(place) = self.held.as_ref() else { return Some(Self::default()) };
-        let aside = place.aside.clone().try_acquire_owned().ok()?;
-        Some(Self { held: self.held.clone(), _aside: Some(aside) })
+        Some(Self { held: None, _aside: Some(Aside::among(&place.aside, most)?) })
     }
 
     /// Whether [`set_aside`](Self::set_aside) gives one now.
-    pub fn has_room_aside(&self) -> bool {
-        self.held.as_ref().is_none_or(|place| place.aside.available_permits() > 0)
+    pub fn has_room_aside(&self, most: usize) -> bool {
+        self.held.as_ref().is_none_or(|place| place.aside.load(Relaxed) < most)
     }
 }
 

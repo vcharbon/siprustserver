@@ -35,10 +35,15 @@ impl Queued {
         Self { event, _place: None, _queued: queued }
     }
 
-    /// [`on_lane`](Self::on_lane) for a lane served after the work of calls;
-    /// `None` where that connection has its share waiting there.
-    pub(super) fn aside(event: TransactionEvent, on: Option<&OnStream>) -> Option<Self> {
-        let queued = on.map_or_else(|| Some(QueuePlace::default()), |on| on.place.set_aside())?;
+    /// `event` for a lane served after the work of calls, where a connection has
+    /// `most` waiting: `None` past them.
+    pub(super) fn aside(
+        event: TransactionEvent,
+        on: Option<&OnStream>,
+        most: usize,
+    ) -> Option<Self> {
+        let place = |on: &OnStream| on.place.set_aside(most);
+        let queued = on.map_or_else(|| Some(QueuePlace::default()), place)?;
         Some(Self { event, _place: None, _queued: queued })
     }
 }

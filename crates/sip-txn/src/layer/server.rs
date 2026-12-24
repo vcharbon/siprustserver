@@ -243,7 +243,7 @@ impl Owner {
 
         if self.is_reliable(home) {
             let back = self.answered_at(&req, src, home);
-            if self.is_held_by_another_peer(&req, back.back().as_deref()) {
+            if self.is_held_by_another_peer(&req, back.back().as_deref(), home) {
                 self.owe_refusal(&req, (back, home), Dropped::OfAnotherPeer);
                 return;
             }
@@ -455,12 +455,18 @@ impl Owner {
     }
 
     /// Whether the transaction `req` names, or for a CANCEL that of the INVITE it
-    /// names, was opened by another authenticated peer than `asker`'s. What names
-    /// no peer, a datagram or a transaction rebuilt from a record, is nobody's.
-    fn is_held_by_another_peer(&self, req: &SipRequest, asker: Option<&Back>) -> bool {
+    /// names, was opened on `home` by another authenticated peer than `asker`'s.
+    /// What names no peer, a datagram or a transaction rebuilt from a record, is
+    /// nobody's; the peers of two homes are not told apart.
+    fn is_held_by_another_peer(
+        &self,
+        req: &SipRequest,
+        asker: Option<&Back>,
+        home: HomeId,
+    ) -> bool {
         let Some(asker) = asker.filter(|asker| asker.is_of_a_known_peer()) else { return false };
         let holds = |id: ServerTxnId<'_>| {
-            let holder = self.server(id).and_then(|txn| txn.back.as_deref());
+            let holder = self.server_on(id, home).and_then(|txn| txn.back.as_deref());
             holder.is_some_and(|own| own.is_of_a_known_peer() && !own.is_of_the_peer_of(asker))
         };
         let is_cancel = req.method() == Method::Cancel;

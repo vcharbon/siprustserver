@@ -34,33 +34,31 @@ fn stray(method: &str, n: usize) -> Vec<u8> {
 
 #[tokio::test(start_paused = true)]
 async fn a_request_that_finds_the_unattributed_lane_full_draws_a_503() {
-    let config = TransactionConfig { unattributed_lane: Some(2), ..config() };
+    let config = TransactionConfig { unattributed_lane: Some(1), ..config() };
     let stack = Stack::over_connections(PEER, config).await;
-    for n in 0..2 {
-        sent(&stack, &stray("BYE", n)).await;
-    }
-    assert!(finals(&stack).is_empty(), "the two the lane holds are its consumer's");
+    sent(&stack, &stray("BYE", 0)).await;
+    assert!(finals(&stack).is_empty(), "the one the lane holds is its consumer's");
     sent(&stack, &stray("INVITE", 2)).await;
     assert_eq!(finals(&stack), one(503, "INVITE"));
     sent(&stack, &stray("ACK", 3)).await;
     assert!(finals(&stack).is_empty());
-    assert_eq!(stack.txn.metrics().active_transactions(), 2);
+    assert_eq!(stack.txn.metrics().active_transactions(), 1);
 }
 
-/// What names no call waits behind the work of calls: it keeps half of its
-/// connection's places at most, and the other half lets the calls there be read.
+/// What names no call waits behind the work of calls and stops no call of its
+/// connection from being read; one connection takes a quarter of the lane at most.
 #[tokio::test(start_paused = true)]
 async fn strays_that_wait_leave_their_connection_to_its_calls() {
-    let config = TransactionConfig { unattributed_lane: Some(1_024), ..config() };
+    const SHARE: usize = 64;
+    let config = TransactionConfig { unattributed_lane: Some(4 * SHARE), ..config() };
     let mut stack = Stack::over_connections(PEER, config).await;
     let mut lane = stack.events.take_unattributed_lane().expect("the layer runs a lane");
-    let half = sip_net::stream::StreamLimits::default().max_queued / 2;
-    for n in 0..half {
+    for n in 0..SHARE {
         sent(&stack, &stray("BYE", n)).await;
     }
-    assert!(finals(&stack).is_empty());
-    for n in 0..3 * half {
-        sent(&stack, &stray("BYE", half + n)).await;
+    assert!(finals(&stack).is_empty(), "past the places of its connection's queue");
+    for n in 0..SHARE {
+        sent(&stack, &stray("BYE", SHARE + n)).await;
         assert_eq!(finals(&stack), one(503, "BYE"));
     }
     let live = inbound_request("INVITE", "z9hG4bK-live", "live@u", None);
