@@ -33,6 +33,10 @@ pub(crate) const MAX_ARROWS: usize = 256;
 /// setup and teardown.
 const USUAL_ARROWS: usize = 16;
 
+/// The arrows it reserves room for each time it runs out: a doubling would hold
+/// a renegotiated call's few more at twice their size.
+const MORE_ARROWS: usize = 8;
+
 /// One arrow of a ladder: who sent what to whom, the how-many-th distinct
 /// occurrence of that `(from, to, label)` it is in its call (from 1).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -208,8 +212,9 @@ impl CallTally {
             let arrow = ArrowKey { from, to, label, nth };
             let offset_ms = now.saturating_duration_since(self.start).as_secs_f64() * 1000.0;
             let stat = ArrowStat { count: 1, offset_ms_sum: offset_ms, ..ArrowStat::default() };
-            if g.entries.capacity() == 0 {
-                g.entries.reserve_exact(USUAL_ARROWS);
+            if g.entries.len() == g.entries.capacity() {
+                let more = if g.entries.is_empty() { USUAL_ARROWS } else { MORE_ARROWS };
+                g.entries.reserve_exact(more);
             }
             g.entries.push(Entry { key, arrow, stat });
             Slot::Entry(g.entries.len() - 1)

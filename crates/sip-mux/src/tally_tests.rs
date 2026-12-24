@@ -216,4 +216,8 @@ async fn a_call_reserves_its_arrows_once() {
     let t = CallTally::new("alice");
     send(&t, None, Dir::Out, &req("INVITE", 1));
     assert_eq!(t.state.lock().unwrap().entries.capacity(), USUAL_ARROWS);
+    for cseq in 2..=USUAL_ARROWS as u32 + 1 {
+        send(&t, None, Dir::Out, &req("INFO", cseq));
+    }
+    assert_eq!(t.state.lock().unwrap().entries.capacity(), USUAL_ARROWS + MORE_ARROWS);
 }

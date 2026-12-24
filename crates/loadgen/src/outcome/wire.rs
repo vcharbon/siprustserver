@@ -158,6 +158,7 @@ pub struct WireFacts {
     pub received: Vec<LegRequest>,
     /// In-dialog requests answered with a non-2xx final.
     pub failures: Vec<WireFailure>,
+    /// Each callee leg opened, with no room for more: most calls open one.
     pub legs: Vec<LegFacts>,
     /// The caller's in-dialog requests awaiting a final, by CSeq number: their
     /// method and when they were first sent.
@@ -598,6 +599,7 @@ impl WireFacts {
                     let headers = leg_headers(&self.leg_headers, d.raw());
                     let opened =
                         LegFacts { role, invite_cseq, call_id, headers, ..LegFacts::default() };
+                    self.legs.reserve_exact(1);
                     self.legs.push(opened);
                 }
             }
