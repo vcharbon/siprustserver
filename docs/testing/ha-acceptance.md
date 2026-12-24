@@ -56,14 +56,16 @@ Read a failure in this order:
    (`FailoverHarness::tear_down`): the limiter at zero once the calls are
    over, no set freed by its lease while a surviving copy knew the call
    ended, then, past the copy lifetime, nothing of any call on any worker.
-5. **Anything else: count the faults**
+5. **Anything else: find the case**
    ([guide/ha.md](../guide/ha.md#the-guarantee), "What is a defect").
-   - One fault: a SUT defect, when it departs from a rule inside R1's
-     preconditions, or ends worse than the same fault with no HA.
-   - Two faults (a stall then a kill, a call with no backup then a kill), when
-     neither alone shows it: a limit of the design. A sweep cell accepts it by
-     a row of the window table, through an amendment of ADR-0055 §11.
-   - What R3 forbids: a SUT defect, whatever the number of faults.
+   - One worker lost, R1's preconditions holding: a SUT defect, unless R1's
+     exceptions list it. It is never weighed against no HA.
+   - One worker lost beside a partition, a stall or a latency past R1's bound,
+     or faults that lose no worker: a SUT defect when it ends worse than the
+     same faults with no HA. Otherwise a limit of the design, which a sweep
+     cell accepts by a row of the window table, through an amendment of
+     ADR-0055 §11.
+   - What R3 forbids: a SUT defect in every case.
 
    A call that ends cleanly once the incident struck is a pass outside the
    Guaranteed tier (ADR-0055 §1, §4); a request

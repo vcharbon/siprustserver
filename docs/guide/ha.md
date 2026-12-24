@@ -38,14 +38,17 @@ endpoint is not a fault.
 R1, R4, R5 and R6 state the first promise. R2 states the second. R3 bounds what any incident
 leaves behind.
 
-**What is a defect.** Count the faults first.
+**What is a defect.** Find the case first: the bar is not the same.
 
-- One worker lost, inside R1's preconditions: each departure from a rule is a defect.
-- One worker lost outside them, or any other single fault: an outcome worse than the same fault
-  with no HA is a defect, except for the exceptions of R2.
-- Two faults together, for example a stalled link and then a kill: a departure is a limit of the
-  design, unless one of the two faults alone also shows it.
-- What R3 forbids is a defect, whatever the number of faults.
+- **One worker lost, the replication healthy** (R1's preconditions hold): the parties see no
+  loss. Each departure from a rule that R1's exceptions do not list is a defect. That the same
+  loss with no HA ends as badly, or worse, excuses nothing.
+- **One worker lost while the replication is not healthy**: a partition, a stalled or cut link, a
+  latency past R1's bound. An outcome worse than the same faults with no HA is a defect, except
+  for the exceptions of R2. Any other departure is a limit of the design.
+- **Faults that lose no worker**: the same bar, no harm from HA.
+- **Two workers lost**: the calls they shared are lost. That is a limit of the design (R4).
+- What R3 forbids is a defect in every case.
 
 ### What no design can do
 
