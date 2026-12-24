@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -111,7 +112,7 @@ pub enum SettingsRefused {
     BadAuthority { label: String, why: String },
     #[error("the check of revocations: {0}")]
     Revocation(String),
-    #[error("two authorities are {0:?}, or share a certificate with it")]
+    #[error("two authorities are {0:?}, or share a key with it")]
     SameAuthority(String),
     #[error("no authority is stated and every peer must show a certificate: nobody could connect")]
     NoAuthority,
@@ -167,8 +168,7 @@ fn domain(name: &str) -> Result<ServerName<'static>, SettingsRefused> {
     Ok(ServerName::DnsName(read))
 }
 
-/// No two of `authorities` have one label or one certificate: revocations looked
-/// for under one label would be passed by under the other.
+/// No two of `authorities`, trusted together, have one label or one key.
 fn check_distinct(authorities: &[Authority]) -> Result<(), SettingsRefused> {
     for (nth, authority) in authorities.iter().enumerate() {
         let shares =
@@ -209,13 +209,17 @@ impl TlsSettings {
             return Err(SettingsRefused::NoAuthority);
         }
         check_distinct(&self.authorities)?;
+        self.check_one_label()?;
         let labels: Vec<Arc<str>> = self.authorities.iter().map(|a| a.label().clone()).collect();
         self.policy.check(&labels).map_err(SettingsRefused::Policy)?;
         self.check_one_way(&labels)?;
         if let Some(check) = &self.revocation {
             let of_servers = self.destinations.iter().flat_map(|to| &to.authorities);
             let trusted = self.authorities.iter().chain(of_servers).map(|a| &**a.label());
-            check.check(&trusted.collect::<Vec<_>>()).map_err(SettingsRefused::Revocation)?;
+            let trusted: Vec<_> = trusted.collect();
+            let checked = catch_unwind(AssertUnwindSafe(|| check.check(&trusted)));
+            let failed = |_| SettingsRefused::Revocation("the check fails".to_string());
+            checked.map_err(failed)?.map_err(SettingsRefused::Revocation)?;
         }
 
         let names = self.server_names.iter().map(|name| domain(name));
@@ -264,6 +268,19 @@ impl TlsSettings {
             authorities,
             judged_every: self.judged_every,
         })
+    }
+
+    /// No authority has one label for the peers that connect and another for a
+    /// destination, or for two: revocations are looked for under a label.
+    fn check_one_label(&self) -> Result<(), SettingsRefused> {
+        let of_servers = self.destinations.iter().flat_map(|to| &to.authorities);
+        let all: Vec<_> = self.authorities.iter().chain(of_servers).collect();
+        let is_other =
+            |one: &Authority, two: &Authority| one.label() != two.label() && one.shares_with(two);
+        match all.iter().find(|one| all.iter().any(|two| is_other(one, two))) {
+            Some(one) => Err(SettingsRefused::SameAuthority(one.label().to_string())),
+            None => Ok(()),
+        }
     }
 
     /// The peers named by an address or a destination are not named by a

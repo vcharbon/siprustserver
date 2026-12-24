@@ -7,5 +7,6 @@ mod renewal;
 mod revocation;
 mod settings;
 mod setup;
+mod several;
 mod strangers;
 mod watch;

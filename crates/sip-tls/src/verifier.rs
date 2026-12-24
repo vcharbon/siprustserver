@@ -14,7 +14,8 @@ use crate::judging::{Asked, Judging, Shown};
 use crate::reason;
 
 /// Requires a chain one of the authorities vouches for. That the peer holds the
-/// key is the TLS library's own check of each signature.
+/// key is the TLS library's own check of each signature, and revocation is asked
+/// about after it.
 ///
 /// It is shared by every connection, so it keeps nothing of one: who a peer is,
 /// is read again from its own connection.
@@ -56,7 +57,7 @@ impl ClientCertVerifier for ClientChain {
     ) -> Result<ClientCertVerified, Error> {
         let shown = Shown::read(end_entity, intermediates).map_err(reason::to_tls)?;
         self.judging
-            .vouching(&self.authorities, &shown, now, Asked::Whether)
+            .vouching(&self.authorities, &shown, now, Asked::Nothing)
             .map_err(reason::to_tls)?;
         Ok(ClientCertVerified::assertion())
     }

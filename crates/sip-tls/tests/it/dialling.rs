@@ -10,7 +10,7 @@ use rustls::server::{ResolvesServerCert, ServerConfig};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::{DistinguishedName, Error, HandshakeKind, SupportedProtocolVersion};
 use sip_net::stream::{ByteStream, Ends, Insecure, Secured, Securing};
-use sip_tls::{Destination, SettingsRefused, Tls, TlsSettings};
+use sip_tls::{Authority, Destination, SettingsRefused, Tls, TlsSettings};
 use sip_tls_testkit::{Holder, Issued, Purpose, TestAuthority, DAY, NOW};
 use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
 use tokio_rustls::TlsAcceptor;
@@ -297,5 +297,23 @@ fn a_destination_that_cannot_serve_is_refused() {
     for refused in [ended, twice] {
         let settings = TlsSettings { destinations: vec![refused], ..world.settings() };
         assert!(Tls::new(&settings, clock()).is_err());
+    }
+}
+
+/// Its revocations would be looked for under one label and not under the other.
+#[test]
+fn an_authority_has_one_label_whoever_opens_the_connection() {
+    let world = World::new();
+    let again = world.customers.certified_again("customers");
+    let labelled = |label, certificate| {
+        let authorities = vec![Authority::new(label, vec![certificate]).expect("reads")];
+        let destinations = vec![Destination { authorities, ..trunk(&world.customers) }];
+        let settings = TlsSettings { destinations, ..world.settings() };
+        Tls::new(&settings, clock()).map(drop)
+    };
+    assert!(labelled("customers", world.customers.certificate()).is_ok());
+    for certificate in [world.customers.certificate(), again] {
+        let refused = labelled("carriers", certificate);
+        assert!(matches!(refused, Err(SettingsRefused::SameAuthority(_))), "{refused:?}");
     }
 }

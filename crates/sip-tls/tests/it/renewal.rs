@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_net::stream::Insecure;
-use sip_tls::{ListSource, Renewal, RevocationLists, Tls, TlsSettings};
+use sip_tls::{
+    Authority, ListSource, ListedAuthority, Renewal, RevocationCheck, RevocationLists, Tls,
+    TlsSettings,
+};
 use sip_tls_testkit::{Holder, TestAuthority, DAY, NOW};
 use tokio::time::{sleep, timeout, Instant};
 
@@ -16,7 +19,7 @@ use crate::setup::*;
 
 /// What a source does when it is asked.
 #[derive(Clone)]
-enum Gives {
+pub enum Gives {
     These(Lists),
     Fails,
     Hangs,
@@ -24,7 +27,7 @@ enum Gives {
 }
 
 /// A source that tells when it was asked.
-struct Script {
+pub struct Script {
     gives: Mutex<Gives>,
     asked: Mutex<Vec<Duration>>,
     since: Instant,
@@ -50,33 +53,51 @@ impl ListSource for Script {
     }
 }
 
-struct Kept {
+pub struct Kept {
     source: Arc<Script>,
-    lists: Arc<RevocationLists>,
-    tls: Tls,
+    pub lists: Arc<RevocationLists>,
+    pub tls: Tls,
+    /// The same settings, but who is not told of is accepted.
+    pub lenient: Tls,
 }
 
 impl Kept {
-    async fn of(world: &World, gives: Gives) -> Self {
+    pub async fn of(world: &World, gives: Gives) -> Self {
         Self::with(world, &[], gives).await
     }
 
     /// Those `under` the customers sign lists too.
-    async fn with(world: &World, under: &[&TestAuthority], gives: Gives) -> Self {
+    pub async fn with(world: &World, under: &[&TestAuthority], gives: Gives) -> Self {
+        Self::rooted(world, &[&world.customers], under, gives).await
+    }
+
+    /// The customers trusted by the certificates of `roots`.
+    pub async fn rooted(
+        world: &World,
+        roots: &[&TestAuthority],
+        under: &[&TestAuthority],
+        gives: Gives,
+    ) -> Self {
         let source = Arc::new(Script {
             gives: Mutex::new(gives),
             asked: Mutex::default(),
             since: Instant::now(),
         });
-        let authorities = [&[&world.customers], under].concat();
-        let listed = vec![listed("customers", &authorities, source.clone())];
+        let certificates = |of: &[&TestAuthority]| of.iter().map(|a| a.certificate()).collect();
+        let authority = Authority::new("customers", certificates(roots)).expect("reads");
+        let listed = ListedAuthority::new(&authority, certificates(under), source.clone());
+        let listed = vec![listed.expect("reads")];
         let lists = RevocationLists::keep(listed, Renewal::default(), clock());
         lists.asked().await;
-        let settings = TlsSettings { revocation: Some(lists.clone()), ..world.settings() };
-        Self { source, lists, tls: Tls::new(&settings, clock()).expect("serves") }
+        let revocation: Option<Arc<dyn RevocationCheck>> = Some(lists.clone());
+        let authorities = vec![authority];
+        let settings = TlsSettings { authorities, revocation, ..world.settings() };
+        let lenient = TlsSettings { unknown_revocation_accepted: true, ..settings.clone() };
+        let serving = |settings| Tls::new(settings, clock()).expect("serves");
+        Self { source, lists, tls: serving(&settings), lenient: serving(&lenient) }
     }
 
-    fn give(&self, gives: Gives) {
+    pub fn give(&self, gives: Gives) {
         self.source.give(gives);
     }
 
@@ -87,11 +108,11 @@ impl Kept {
     }
 }
 
-fn hours(n: u64) -> Duration {
+pub fn hours(n: u64) -> Duration {
     Duration::from_secs(n * 3_600)
 }
 
-fn lasting(authority: &TestAuthority, days: i64) -> Lists {
+pub fn lasting(authority: &TestAuthority, days: i64) -> Lists {
     vec![authority.revoked(&[], NOW + days * DAY)]
 }
 
@@ -105,6 +126,9 @@ async fn a_source_is_asked_once_a_day_whoever_connects() {
     }
     sleep(hours(49)).await;
     assert_eq!(kept.asked(), [0, 24 * 60, 48 * 60]);
+    let changes = kept.lists.changes();
+    sleep(hours(49)).await;
+    assert!(changes.has_changed().is_ok_and(|told| !told), "the same lists judge nobody again");
 }
 
 /// Lists that last less than a day are asked again half way to their end.
@@ -184,8 +208,8 @@ async fn a_list_older_than_the_one_that_serves_is_not_taken() {
 async fn lists_nobody_uses_are_renewed_no_more() {
     let world = World::new();
     let kept = Kept::of(&world, Gives::These(lasting(&world.customers, 30))).await;
-    let Kept { source, lists, tls } = kept;
-    drop((lists, tls));
+    let Kept { source, lists, tls, lenient } = kept;
+    drop((lists, tls, lenient));
     sleep(hours(72)).await;
     assert_eq!(source.asked.lock().unwrap().len(), 1);
     assert_eq!(Arc::strong_count(&source), 1);

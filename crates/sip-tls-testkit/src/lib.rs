@@ -5,9 +5,10 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rcgen::{
-    BasicConstraints, CertificateParams, CertificateRevocationListParams, DistinguishedName,
-    DnType, GeneralSubtree, IsCa, Issuer, KeyIdMethod, KeyPair, KeyUsagePurpose, NameConstraints,
-    RevokedCertParams, SanType, SerialNumber, SigningKey,
+    BasicConstraints, CertificateParams, CertificateRevocationListParams, CrlDistributionPoint,
+    CrlIssuingDistributionPoint, CrlScope, DistinguishedName, DnType, GeneralSubtree, IsCa, Issuer,
+    KeyIdMethod, KeyPair, KeyUsagePurpose, NameConstraints, RevokedCertParams, SanType,
+    SerialNumber, SigningKey,
 };
 use rustls_pki_types::{
     CertificateDer, CertificateRevocationListDer, PrivateKeyDer, PrivatePkcs8KeyDer,
@@ -47,6 +48,8 @@ pub struct Holder {
     pub purposes: Vec<Purpose>,
     /// It says it is no authority, where most say nothing of it.
     pub denies_authority: bool,
+    /// Where it says the lists that may revoke it are; none states none.
+    pub points: Vec<String>,
 }
 
 impl Holder {
@@ -59,6 +62,7 @@ impl Holder {
             dates: (NOW - 30 * DAY, NOW + 30 * DAY),
             purposes: Vec::new(),
             denies_authority: false,
+            points: Vec::new(),
         }
     }
 
@@ -70,6 +74,7 @@ impl Holder {
             .chain(self.uris.iter().map(|uri| SanType::URI(ia5(uri))))
             .collect();
         params.extended_key_usages = self.purposes.clone();
+        params.crl_distribution_points = self.points.iter().map(|uri| point(uri)).collect();
         if self.denies_authority {
             params.is_ca = IsCa::ExplicitNoCa;
         }
@@ -78,6 +83,20 @@ impl Holder {
         params.not_after = at(self.dates.1);
         params
     }
+}
+
+fn point(uri: &str) -> CrlDistributionPoint {
+    CrlDistributionPoint { uris: vec![uri.to_string()] }
+}
+
+/// Whom a list may revoke, among those its authority issued.
+#[derive(Debug, Clone, Copy)]
+pub enum Covers {
+    All,
+    /// Those who state this point, or none.
+    Point(&'static str),
+    /// The authorities among them, by the list at this point.
+    Authorities(&'static str),
 }
 
 fn named(common_name: &str) -> DistinguishedName {
@@ -171,6 +190,23 @@ impl TestAuthority {
         params.signed_by(self.issuer.key(), &other.issuer).expect("signs").der().clone()
     }
 
+    /// `other` vouched for by this authority, between `dates`.
+    pub fn also_vouching(
+        &self,
+        other: &Self,
+        name: &str,
+        dates: (i64, i64),
+    ) -> CertificateDer<'static> {
+        let mut params = authority_params(name);
+        (params.not_before, params.not_after) = (at(dates.0), at(dates.1));
+        params.signed_by(other.issuer.key(), &self.issuer).expect("signs").der().clone()
+    }
+
+    /// The certificate of this root made again, for the same name and key.
+    pub fn certified_again(&self, name: &str) -> CertificateDer<'static> {
+        authority_params(name).self_signed(self.issuer.key()).expect("signs").der().clone()
+    }
+
     /// `der`, a certificate or a revocation list, the fields it signs changed by
     /// `change` and signed again by this authority.
     pub fn rewriting(&self, der: &[u8], change: impl FnOnce(&mut Vec<Vec<u8>>)) -> Vec<u8> {
@@ -206,6 +242,16 @@ impl TestAuthority {
         from: i64,
         next: i64,
     ) -> CertificateRevocationListDer<'static> {
+        self.listing(serials, (from, next), Covers::All)
+    }
+
+    /// The same, a list that covers no more than `covers`.
+    pub fn listing(
+        &self,
+        serials: &[Serial<'_>],
+        (from, next): (i64, i64),
+        covers: Covers,
+    ) -> CertificateRevocationListDer<'static> {
         let revoked = |serial: &Serial<'_>| RevokedCertParams {
             serial_number: serial.0.clone(),
             revocation_time: at(NOW - DAY),
@@ -216,7 +262,17 @@ impl TestAuthority {
             this_update: at(from),
             next_update: at(next),
             crl_number: next_serial(),
-            issuing_distribution_point: None,
+            issuing_distribution_point: match covers {
+                Covers::All => None,
+                Covers::Point(uri) => Some(CrlIssuingDistributionPoint {
+                    distribution_point: point(uri),
+                    scope: None,
+                }),
+                Covers::Authorities(uri) => Some(CrlIssuingDistributionPoint {
+                    distribution_point: point(uri),
+                    scope: Some(CrlScope::CaCertsOnly),
+                }),
+            },
             revoked_certs: serials.iter().map(revoked).collect(),
             key_identifier_method: KeyIdMethod::Sha256,
         };

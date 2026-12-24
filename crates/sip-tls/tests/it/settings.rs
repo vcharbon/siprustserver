@@ -2,9 +2,12 @@
 
 use base64::Engine;
 use sip_net::stream::PeerName;
-use sip_tls::{Authority, Destination, OwnCertificate, SettingsRefused, Tls, TlsSettings};
+use sip_tls::{
+    Authority, Destination, ListedAuthority, OwnCertificate, SettingsRefused, Tls, TlsSettings,
+};
 use sip_tls_testkit::der::{element, parts};
 use sip_tls_testkit::{Holder, TestAuthority, Usage, DAY, NOW};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::setup::*;
@@ -81,7 +84,7 @@ fn a_peer_named_two_ways_is_refused_unless_one_authority_stands_for_both() {
         authorities,
         own: None,
     };
-    let (ours, theirs) = (trusted("ours", &world.ours), trusted("again", &world.customers));
+    let (ours, theirs) = (trusted("ours", &world.ours), trusted("customers", &world.customers));
     for peer in ["a.boxes.example", "elsewhere.example"] {
         let usurps = peer == "a.boxes.example";
         let mut settings = world.settings();
@@ -159,6 +162,23 @@ fn an_authority_that_could_never_vouch_is_refused() {
         fields[7] = element(0xa3, &element(0x30, &[stated.concat(), constraints.clone()].concat()));
     });
     assert!(unread.is_err_and(|why| why.contains("does not read")));
+    let twice = loads(&|fields| {
+        let stated = parts(&parts(&fields[7])[0]).concat();
+        fields[7] = element(0xa3, &element(0x30, &[stated.clone(), stated].concat()));
+    });
+    assert!(twice.is_err_and(|why| why.contains("does not read")));
+    let followed = [&authority.certificate()[..], &[0]].concat();
+    let refused = Authority::new("customers", vec![followed.into()]).expect_err("refused");
+    assert!(refused.to_string().contains("more than a certificate"), "{refused}");
+}
+
+/// Its lists would never be taken, and whom it issued never be told of.
+#[test]
+fn an_authority_that_signs_lists_is_refused_where_it_does_not_read() {
+    let customers = trusted("customers", &TestAuthority::new("customers"));
+    let source = Arc::new(Lists::new());
+    let refused = ListedAuthority::new(&customers, vec![vec![1, 2, 3].into()], source);
+    assert!(matches!(refused.map(drop), Err(SettingsRefused::BadAuthority { .. })));
 }
 
 fn pem(label: &str, der: &[u8]) -> String {

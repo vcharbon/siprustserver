@@ -116,7 +116,9 @@ impl Watched {
             }
             let serving = self.serving.borrow_and_update().clone();
             let asked = if is_told || !Arc::ptr_eq(&serving, &self.under) {
-                self.revocations = serving.revocations();
+                if let Ok(revocations) = serving.revocations() {
+                    self.revocations = revocations;
+                }
                 Asked::IfRevoked
             } else {
                 Asked::Nothing
@@ -181,7 +183,7 @@ impl Tls {
         let now = self.clock.now().ok_or(Insecure::Fault)?;
         let mut current = self.serving.subscribe();
         let serving = current.borrow_and_update().clone();
-        let revocations = serving.revocations();
+        let revocations = serving.revocations()?;
         let (name, certificate) =
             serving.judge(opened_by, &chain, ends.peer, now, Asked::Whether)?;
         let nth = self.nth.fetch_add(1, Ordering::Relaxed) % JUDGED_IN_TURN;

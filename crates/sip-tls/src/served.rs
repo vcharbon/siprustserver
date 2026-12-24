@@ -47,9 +47,12 @@ pub(crate) fn server_config(
 }
 
 impl Serving {
-    /// Where the changes of what the check of revocations answers are told.
-    pub fn revocations(&self) -> Option<watch::Receiver<u64>> {
-        self.judging.revocation.as_ref().map(|check| check.changes())
+    /// Where the changes of what the check of revocations answers are told, if one
+    /// is set; [`Insecure::Fault`] where it fails.
+    pub fn revocations(&self) -> Result<Option<watch::Receiver<u64>>, Insecure> {
+        let Some(check) = &self.judging.revocation else { return Ok(None) };
+        let told = catch_unwind(AssertUnwindSafe(|| check.changes()));
+        told.map(Some).map_err(|_| Insecure::Fault)
     }
 
     /// Whether a peer may ask for `name`.

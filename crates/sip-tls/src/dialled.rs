@@ -19,7 +19,8 @@ use crate::judging::{Asked, Judging, Shown};
 use crate::reason;
 use crate::settings::Ready;
 
-/// Requires a chain one of the authorities vouches for, and the name.
+/// Requires a chain one of the authorities vouches for, and the name. Revocation is
+/// asked about once the server proved the key.
 #[derive(Clone)]
 pub(crate) struct ServerChain {
     pub authorities: Arc<[Authority]>,
@@ -60,7 +61,7 @@ impl ServerCertVerifier for ServerChain {
         now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
         let shown = Shown::read(end_entity, intermediates).map_err(reason::to_tls)?;
-        self.vouching(&shown, server_name, now, Asked::Whether).map_err(reason::to_tls)?;
+        self.vouching(&shown, server_name, now, Asked::Nothing).map_err(reason::to_tls)?;
         Ok(ServerCertVerified::assertion())
     }
 

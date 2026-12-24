@@ -8,10 +8,9 @@
 
 ## Context
 
-Customers' equipment connects from addresses that change and that a NAT shares, each with a
-certificate of its own authority or of a public one. Who a peer is must hold against a stranger, a
-customer who wants to pass for another, and an authority trusted for one customer that issues
-another's name.
+Customers' equipment connects from addresses that change and that a NAT shares, with certificates of
+their own authorities or of public ones. Who a peer is must hold against a stranger, a customer who
+wants to pass for another, and an authority that issues another customer's name.
 
 ## Decision
 
@@ -28,8 +27,7 @@ on one dialled, where what waits is written only once the peer proved that name.
 configured it is refused, whoever is connected from there. An answer goes on its request's
 connection, else to the **same peer**: on a connection it holds at the address it listens on or at
 that IP address, else on one dialled there where that peer is configured, else on any other it
-holds, else nowhere. A NAT gives one customer's address to the next, and several boxes may prove
-one name. An answer whose transaction is gone goes nowhere: a Via proves nobody. A CANCEL ends the
+holds, else nowhere. An answer whose transaction is gone goes nowhere: a Via proves nobody. A CANCEL ends the
 INVITE of its own peer alone; another's draws 481.
 
 A TLS 1.3 server judges this side's certificate after this side took the handshake for over. What
@@ -38,18 +36,18 @@ instead with an alert that judges this side's certificate or access.
 
 ### 3. Three steps, none replacing another
 
-- **The chain.** It is judged against one authority at a time, so what vouched is known. A server
-  connected to is judged by the same code.
-- **Its revocation** is asked of a `RevocationCheck`, a module the operator sets; without one none
-  is asked. It is given one path at a time, with the label of the authority it ends at, and
-  answers from memory: a stranger makes it fetch nothing. A path it tells revoked vouches for
-  nobody; another that is sound does. It says nothing of a path to another authority: a
-  customer revokes nobody of its neighbour's. §3.1 is the one built in.
+- **The chain.** It is judged against one authority at a time, so what vouched is known.
+- **Its revocation** is asked of a `RevocationCheck`, a module the operator sets, once the peer
+  proved the key: a stranger's replay costs nothing here. It is given one path at a
+  time, with the label of the authority it ends at, and answers from memory. A path it tells
+  revoked vouches for nobody; another that is sound does. A customer revokes nobody of its
+  neighbour's, so an authority has one label for all the connections of a listener. The peer
+  refused reads the end of the connection, and no alert. §3.1 is the check built in.
 - **What is loaded counts.** An authority's certificate is refused where it does not say it is an
   authority's, since its holder could issue its neighbour's, where an extension does not read, or
   where no signature by its key is accepted.
-- **The key.** The TLS library checks each handshake's signature. No session is resumed and no early
-  data taken: a resumed connection would not show its certificate.
+- **The key.** The TLS library checks each handshake's signature. No session is resumed, for it would
+  not show its certificate, and no early data taken.
 - **The name.** A `PeerPolicy`, replaceable, names the peer from what the connection's own
   certificate states, read after the handshake: its subjectAltName alone, DNS names and, where
   the settings say so (`sip_uri_names`), `sip:domain` (RFC 5922 §7.1): an authority limited to
@@ -57,26 +55,27 @@ instead with an alert that judges this side's certificate or access.
   authority, and refuses to load a list by which one authority could give another's peer its
   name. A certificate that names two peers is neither.
 
-A peer without a certificate is accepted only from an address listed with its name, which then
-proves it alone. That name is no destination's: one that is also dialled takes two names. Two
-destinations of one name have an authority in common.
+A peer without a certificate is accepted only from an address listed with its name, which is then no
+destination's. Two destinations of one name have an authority in common.
 
 #### 3.1 Revocation lists are kept, not looked up
 
 `RevocationLists` holds the lists of each authority it is set for, and the TLS library judges by
 them. A `ListSource`, the operator's own, gives them: only it knows the way to an authority's
 server. It is asked in the background, once a day, sooner where a list is due, 5 min after it
-failed; never for a connection or a call. What it gave last serves on. Most are fetched in
-clear, so each list is checked as it arrives: signed by a certificate the operator stated, and no
-older than that it replaces. Who forges one hides no revocation and refuses nobody.
+failed; never for a connection. What it gave last serves on. Most are fetched in
+clear, so each list is checked as it arrives: signed by a certificate the operator stated, at most
+32 MB, and taking the place of none but an older one of the same authority, key and distribution
+point. Who forges or replays one hides no revocation.
 
-A list past its date still tells who was revoked. Of the others nothing is told: a new
-connection is refused, unless `unknown_revocation_accepted`; an open one stays.
+The library reads the first alone of the lists that cover a certificate, and stops at one it cannot
+verify. So it is asked of each list by itself whether that revokes, in date or not, and
+then of all together whether they tell of the whole path. Where they do not, a new connection is
+refused, unless `unknown_revocation_accepted`; an open one stays.
 
 ### 4. Stated, never taken by default
 
-The versions, ciphers, groups, provider and clock are all written in `crypto.rs`. No default
-changes them.
+The versions, ciphers, groups, provider and clock are all written in `crypto.rs`.
 
 ### 5. What a stranger can cost is bounded
 
@@ -84,7 +83,7 @@ The server name is checked on the first message, before any costly work. At most
 connections are being secured (`StreamLimits::max_securing`), each for 5 s; the next is closed
 unread. A chain holds at most 4 certificates beside the peer's and 32 KB in all, and only an
 authority one of them names as its issuer is asked. Handshakes may run on a runtime of their own
-(`BindStreamOpts::securing_on`).
+(`securing_on`).
 
 ### 6. Settings are replaced whole
 
@@ -92,7 +91,7 @@ authority one of them names as its issuer is asked. Handshakes may run on a runt
 and changes nothing. Each open connection is judged again under them within 5 s, and every 5 min,
 so an ended certificate ends its connection. Its revocation is asked again only
 as the settings or a list change. One that cannot be told cuts nobody: a list nobody renewed would
-cut every customer at once. A revocation, a name or a date does.
+cut every customer at once.
 
 ### 7. A `sips:` URI leaves over TLS
 
@@ -101,8 +100,7 @@ the caller. A node that has none dials it as any other.
 
 ### 8. The suites run over it
 
-The long lane replays every scenario over TLS, each listener with a certificate for its address
-(`SCENARIO_TRANSPORT=tls`).
+The long lane replays every scenario over TLS (`SCENARIO_TRANSPORT=tls`).
 
 ## Departures
 
@@ -121,18 +119,17 @@ The long lane replays every scenario over TLS, each listener with a certificate 
   dialog goes to an address, and a peer that shares it could be sent another's.
 - Nothing bounds the connections of one address, nor how long an authenticated peer stays idle.
   Strangers that say nothing may hold the 256 places, 5 s each, and new peers wait outside.
-- **Lists are read as the TLS library reads them.** The first that covers a certificate alone counts,
-  so an authority that changed its key and keeps two lists under one name is told of by the newest
-  alone. A serial is compared byte for byte. Its signature is read again for each new
-  connection: 6 ms for 100,000 entries.
-- `RevocationLists` asks no OCSP.
+- **Lists are read as the TLS library reads them.** Where an authority changed its key and keeps two
+  lists under one name, the newest alone clears a peer; those of the other key are refused as
+  unknown. A serial is compared byte for byte. Each new connection, its key proved, has the
+  signature of its lists read twice: 5 ms for 100,000 entries, 45 ms for a million.
+- `RevocationLists` asks no OCSP, and forgets its lists as the process ends: an old one still in date
+  may then be replayed to it.
+- A stranger who replays a chain learns from the alert whether its authority is trusted.
 
 ## Alternatives considered
 
-- **Our own reading of the lists**, any key and any scope. Rejected: a list of one customer could
-  revoke another's peers, and the TLS library already has one.
-- **Asking the authority as a peer connects.** Rejected: its server would decide who calls, and a
-  stranger what this side fetches.
+- **Our own reading of the lists.** Rejected: the TLS library has one.
+- **Asking the authority as a peer connects.** Rejected: a stranger would choose what is fetched.
 - **The library's own verifier of clients.** Rejected: it takes all authorities as one, so a
   customer's could name another customer.
-- **Naming a peer by its address.** Rejected: a NAT shares one, and most change.

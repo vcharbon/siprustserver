@@ -59,9 +59,12 @@ impl Authority {
         &self.label
     }
 
-    /// Whether one certificate is of both.
+    /// Whether one name and key is of both, under whatever certificates.
     pub(crate) fn shares_with(&self, other: &Self) -> bool {
-        self.certificates.iter().any(|one| other.certificates.contains(one))
+        let is_one = |a: &TrustAnchor<'_>, b: &TrustAnchor<'_>| {
+            (&a.subject, &a.subject_public_key_info) == (&b.subject, &b.subject_public_key_info)
+        };
+        self.anchors.iter().any(|one| other.anchors.iter().any(|two| is_one(one, two)))
     }
 
     pub(crate) fn anchors(&self) -> &[TrustAnchor<'static>] {

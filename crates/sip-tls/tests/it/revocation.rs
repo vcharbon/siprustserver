@@ -2,16 +2,18 @@
 //! so is the operator's choice.
 
 use std::panic::panic_any;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::pki_types::UnixTime;
 use sip_net::stream::Insecure;
 use sip_tls::{
-    Authority, Destination, Revocation, RevocationCheck, Tls, TlsSettings, VerifiedPath,
+    Authority, Destination, Revocation, RevocationCheck, SettingsRefused, Tls, TlsSettings,
+    VerifiedPath,
 };
 use sip_tls_testkit::{Holder, Issued, TestAuthority, DAY, NOW};
+use tokio::io::AsyncReadExt;
 use tokio::sync::watch;
 use tokio::time::timeout;
 use webpki::EndEntityCert;
@@ -107,19 +109,14 @@ async fn a_revoked_server_is_cut_and_refused() {
     assert_eq!(refused, Some(Insecure::Revoked));
 }
 
-/// A list says nothing of what another authority issued, whatever names and keys
-/// come with it: to certify the public key of an authority under its name takes
-/// nothing of it.
+/// A list says nothing of what another authority issued, whatever its name. One that
+/// certifies the public key of another is not trusted for it.
 #[tokio::test(start_paused = true)]
 async fn a_customer_revokes_nobody_of_another() {
     let (world, rival) = (World::new(), TestAuthority::new("rival"));
     let namesake = rival.subordinate("customers");
     let shows = world.customers.issue(&Holder::of(&["x.a.example"]));
-    let certificates = vec![
-        rival.certificate(),
-        namesake.certificate(),
-        world.customers.also_under(&rival, "customers"),
-    ];
+    let certificates = vec![rival.certificate(), namesake.certificate()];
     for serial in [shows.serial(), world.customers.serial()] {
         let of_b = vec![rival.revoked(&[], DUE), namesake.revoked(&[serial], DUE)];
         let of_a = vec![world.customers.revoked(&[], DUE)];
@@ -136,6 +133,11 @@ async fn a_customer_revokes_nobody_of_another() {
             ..world.settings()
         };
         assert_eq!(after(&world, &shows, &settings).await, (false, None));
+        let usurping = world.customers.also_under(&rival, "customers");
+        let b = Authority::new("b", [certificates.clone(), vec![usurping]].concat());
+        let authorities = vec![b.expect("reads"), trusted("a", &world.customers)];
+        let refused = Tls::new(&TlsSettings { authorities, ..settings }, clock()).map(drop);
+        assert!(matches!(refused, Err(SettingsRefused::SameAuthority(_))));
     }
 }
 
@@ -294,18 +296,25 @@ async fn a_check_set_for_an_authority_not_trusted_is_refused() {
     }
 }
 
-/// To have no list is a fault of this side: a peer told its authority is unknown
-/// would look for one of its own.
+/// It is asked about once the handshake is over: the peer reads the end of the
+/// connection, and no reason.
 #[tokio::test]
-async fn a_peer_refused_for_want_of_a_list_is_not_told_its_authority_is_unknown() {
+async fn a_peer_refused_over_its_revocation_reads_no_byte() {
     let world = World::new();
-    let tls = Tls::new(&checking(&world, &[], Lists::new()).await, clock()).expect("serves");
     let shows = world.a_box();
-    let config = client_with(Some(shown(&shows, &shows)), V12);
-    let (refused, client) = met(&tls, at(7), HERE, config).await;
-    assert_eq!(refused.err(), Some(Insecure::RevocationUnknown));
-    let told = client.err().map(|e| e.to_string()).unwrap_or_default();
-    assert!(told.contains("alert") && !told.contains("UnknownCA"), "{told}");
+    for (lists, why) in [
+        (Lists::new(), Insecure::RevocationUnknown),
+        (vec![world.customers.revoked(&[shows.serial()], DUE)], Insecure::Revoked),
+    ] {
+        let tls = Tls::new(&checking(&world, &[], lists).await, clock()).expect("serves");
+        for versions in [V12, V13] {
+            let config = client_with(Some(shown(&shows, &shows)), versions);
+            let (refused, client) = met(&tls, at(7), HERE, config).await;
+            assert_eq!(refused.err(), Some(why));
+            let read = client.expect("a handshake").read(&mut [0; 1]).await;
+            assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -362,4 +371,94 @@ async fn a_check_set_while_connections_are_open_judges_them_from_then_on() {
     assert!(timeout(Duration::from_secs(20), &mut open).await.is_err());
     own.says.send_replace(2);
     assert!(timeout(Duration::from_secs(6), &mut open).await.is_ok());
+}
+
+/// One that fails as it is asked where its changes are told cuts nobody, and lets
+/// nobody in it could not be asked for later.
+#[tokio::test(start_paused = true)]
+async fn a_check_that_fails_to_tell_its_changes_cuts_nobody() {
+    let world = World::new();
+    let failing = Arc::new(AtomicBool::new(false));
+    let own = Failing { failing: failing.clone(), changes: watch::Sender::new(0) };
+    let own = Arc::new(own);
+    let settings = TlsSettings { revocation: Some(own.clone()), ..world.settings() };
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    let shows = world.a_box();
+    let open = met(&tls, at(7), HERE, client(&shows)).await.0.expect("secured").unfit;
+    failing.store(true, Ordering::Relaxed);
+    own.changes.send_modify(|nth| *nth += 1);
+    let told = tokio::spawn(timeout(Duration::from_secs(20), open)).await;
+    assert!(told.expect("no panic").is_err(), "not cut");
+    assert_eq!(verdict(&tls, &shows).await, Err(Insecure::Fault));
+    assert!(matches!(tls.replace(&settings), Err(SettingsRefused::Revocation(_))));
+}
+
+struct Failing {
+    failing: Arc<AtomicBool>,
+    changes: watch::Sender<u64>,
+}
+
+impl RevocationCheck for Failing {
+    fn check(&self, _: &[&str]) -> Result<(), String> {
+        assert!(!self.failing.load(Ordering::Relaxed), "a fault in the check");
+        Ok(())
+    }
+
+    fn status(&self, _: &VerifiedPath<'_>, _: UnixTime) -> Revocation {
+        Revocation::Clear
+    }
+
+    fn changes(&self) -> watch::Receiver<u64> {
+        assert!(!self.failing.load(Ordering::Relaxed), "a fault in the check");
+        self.changes.subscribe()
+    }
+}
+
+/// A stranger who replays the certificate of another costs no reading of a list,
+/// and is not told whether it is revoked.
+#[tokio::test(start_paused = true)]
+async fn revocation_is_asked_only_of_who_proved_a_key() {
+    let world = World::new();
+    let own = Arc::new(Own { says: watch::Sender::new(2), asked: AtomicUsize::new(0) });
+    let settings = TlsSettings { revocation: Some(own.clone()), ..world.settings() };
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    let town = world.customers.subordinate("region").subordinate("town");
+    let (shows, stranger) = (town.issue(&Holder::of(&[BOX])), TestAuthority::new("nobody"));
+    let key = stranger.issue(&Holder::of(&["a.boxes.example"]));
+    for versions in [V12, V13] {
+        let (refused, _) =
+            met(&tls, at(7), HERE, client_with(Some(shown(&shows, &key)), versions)).await;
+        assert_eq!(refused.err(), Some(Insecure::KeyNotProven));
+    }
+    assert_eq!(own.asked.load(Ordering::Relaxed), 0);
+    assert_eq!(verdict(&tls, &shows).await, Err(Insecure::Revoked));
+    assert_eq!(own.asked.load(Ordering::Relaxed), 1, "once a connection");
+}
+
+/// One authority says the chain is out of date, another that it is revoked.
+#[tokio::test(start_paused = true)]
+async fn a_revocation_is_told_whatever_else_is_wrong() {
+    let world = World::new();
+    let (one, two) = (TestAuthority::new("one"), TestAuthority::new("two"));
+    let region = two.subordinate("region");
+    let shows = region.issue(&Holder::of(&["a.boxes.example"]));
+    let past = one.also_vouching(&region, "region", (NOW - 9 * DAY, NOW - DAY));
+    let shows = shows.showing([shows.chain.clone(), vec![past]].concat());
+    let lists = [
+        vec![two.revoked(&[], NOW + 9 * DAY)],
+        vec![region.revoked(&[shows.serial()], NOW + 9 * DAY)],
+    ]
+    .concat();
+    let revocation = Some(kept(vec![("two", &[&two, &region], lists)]).await);
+    let (one, two) = (trusted("one", &one), trusted("two", &two));
+    for authorities in [vec![one.clone(), two.clone()], vec![two, one]] {
+        let settings = TlsSettings {
+            authorities,
+            policy: peers(&[("*.boxes.example", "two")]),
+            revocation: revocation.clone(),
+            ..world.settings()
+        };
+        let tls = Tls::new(&settings, clock()).expect("serves");
+        assert_eq!(verdict(&tls, &shows).await, Err(Insecure::Revoked));
+    }
 }

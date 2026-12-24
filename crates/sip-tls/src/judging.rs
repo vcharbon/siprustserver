@@ -121,13 +121,14 @@ impl<'a> Shown<'a> {
 /// What is asked of the revocation of a chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Asked {
-    /// Of a new connection: a chain it cannot be told of is refused, unless the
-    /// settings accept it.
+    /// Of a new connection, once its peer proved the key: a chain it cannot be told
+    /// of is refused, unless the settings accept it.
     Whether,
     /// Of an open one: such a chain passes. A list nobody renewed would end every
     /// connection at once.
     IfRevoked,
-    /// Nothing: no answer changed since the last time.
+    /// Nothing: no answer changed since the last time, or the key is yet to be
+    /// proved, and a stranger who replays a chain costs no reading of a list.
     Nothing,
 }
 
@@ -206,8 +207,8 @@ impl Judging {
         }
     }
 
-    /// The authorities that vouch for what is `shown`, one at least; else the most
-    /// telling reason one gave.
+    /// The authorities that vouch for what is `shown`, one at least; else a
+    /// revocation, or the first reason one gave.
     pub fn vouching(
         &self,
         authorities: &[Authority],
@@ -219,6 +220,7 @@ impl Judging {
         for authority in shown.named(authorities) {
             match self.vouches(authority, shown, now, asked) {
                 Ok(()) => vouching.push(authority.label().clone()),
+                Err(Insecure::Revoked) => refused = Insecure::Revoked,
                 Err(why) if refused == Insecure::Untrusted => refused = why,
                 Err(_) => {}
             }
