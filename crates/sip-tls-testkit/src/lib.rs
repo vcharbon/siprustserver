@@ -15,7 +15,7 @@ use rustls_pki_types::{
 };
 use time::OffsetDateTime;
 
-pub use rcgen::{CrlScope as Only, ExtendedKeyUsagePurpose as Purpose};
+pub use rcgen::{CrlScope as Only, ExtendedKeyUsagePurpose as Purpose, KeyUsagePurpose as Usage};
 
 /// 2027-01-01, in seconds since 1970.
 pub const NOW: i64 = 1_798_761_600;
@@ -42,6 +42,8 @@ pub struct Holder {
     pub dates: (i64, i64),
     /// Its extended key usages; none states none.
     pub purposes: Vec<Purpose>,
+    /// It says it is no authority, where most say nothing of it.
+    pub denies_authority: bool,
     /// Where it says its authority's revocation lists are.
     pub points: Vec<Point>,
 }
@@ -87,6 +89,7 @@ impl Holder {
             uris: Vec::new(),
             dates: (NOW - 30 * DAY, NOW + 30 * DAY),
             purposes: Vec::new(),
+            denies_authority: false,
             points: Vec::new(),
         }
     }
@@ -99,6 +102,9 @@ impl Holder {
             .chain(self.uris.iter().map(|uri| SanType::URI(ia5(uri))))
             .collect();
         params.extended_key_usages = self.purposes.clone();
+        if self.denies_authority {
+            params.is_ca = IsCa::ExplicitNoCa;
+        }
         if !self.points.is_empty() {
             params.custom_extensions.push(points(&self.points));
         }
@@ -150,10 +156,10 @@ impl TestAuthority {
         Self::root(authority_params(name))
     }
 
-    /// A root whose certificate lets it sign no revocation list.
-    pub fn signing_no_list(name: &str) -> Self {
+    /// A root whose certificate lets its key sign for `usage` alone.
+    pub fn signing_for(name: &str, usage: Usage) -> Self {
         let mut params = authority_params(name);
-        params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+        params.key_usages = vec![usage];
         Self::root(params)
     }
 
@@ -200,6 +206,13 @@ impl TestAuthority {
 
     pub fn certificate(&self) -> CertificateDer<'static> {
         self.certificate.clone()
+    }
+
+    /// This authority vouched for by `other` too, under a certificate of its
+    /// own.
+    pub fn also_under(&self, other: &Self, name: &str) -> CertificateDer<'static> {
+        let params = authority_params(name);
+        params.signed_by(self.issuer.key(), &other.issuer).expect("signs").der().clone()
     }
 
     pub fn issue(&self, holder: &Holder) -> Issued {

@@ -11,7 +11,7 @@ use sip_net::stream::{ByteStream, ByteStreams};
 use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{PeersByAddress, SimulatedSignalingNetwork};
 use sip_txn::timers::TIMER_B;
-use sip_txn::{TransactionConfig, TransactionEvent, TransactionLayer};
+use sip_txn::{TransactionConfig, TransactionEvent, TransactionLayer, TxnSeed};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct Layer {
@@ -76,6 +76,25 @@ async fn an_invite_is_cancelled_by_the_peer_that_sent_it_alone() {
     assert!(heard(&mut again).await.starts_with("SIP/2.0 200 "), "from another connection");
     assert!(heard(&mut caller).await.starts_with("SIP/2.0 487 "));
     assert!(layer.cancelled());
+}
+
+/// An INVITE rebuilt from a record states no peer: a peer that cancels it may be
+/// any.
+#[tokio::test(start_paused = true)]
+async fn an_invite_whose_peer_is_not_known_is_cancelled_by_none() {
+    let mut layer = Layer::new(config()).await;
+    let seed = TxnSeed::ServerInvite {
+        request: request_of(&inbound_request("INVITE", "z9hG4bK-rebuilt", "rebuilt", None)),
+        to_tag: None,
+        provisional: None,
+        leg_id: None,
+    };
+    assert_eq!(layer.txn.seed("w0|rebuilt|atag", vec![seed]).await.expect("open"), 1);
+    let mut peer = layer.peer("192.0.2.7:49152").await;
+    let cancel = inbound_request("CANCEL", "z9hG4bK-rebuilt", "rebuilt", None);
+    peer.write_all(&cancel).await.expect("writes");
+    assert_eq!(heard(&mut peer).await, "", "its consumer's to answer");
+    assert!(!layer.cancelled());
 }
 
 /// The Via of an answer names whoever its request said: with no transaction to

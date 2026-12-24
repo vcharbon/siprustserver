@@ -91,6 +91,31 @@ async fn a_revocation_counts_whichever_of_several_lists_states_it() {
     }
 }
 
+/// Two authorities vouch for one between them, and one takes it back.
+#[tokio::test]
+async fn a_revocation_by_one_authority_counts_whoever_else_vouches() {
+    let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
+    let region = world.customers.subordinate("region");
+    let mut shows = region.issue(&Holder::of(&[BOX]));
+    shows.chain.push(region.also_under(&carriers, "region"));
+    for (serials, expected) in [(vec![], Ok(BOX)), (vec![region.serial()], Err(Insecure::Revoked))]
+    {
+        let list = world.customers.revoked(&serials, DUE);
+        let lists = vec![list, region.revoked(&[], DUE)];
+        let of_customers = listed("customers", &world.customers, &[&region], lists);
+        for authorities in [
+            vec![of_customers.clone(), trusted("carriers", &carriers)],
+            vec![trusted("carriers", &carriers), of_customers],
+        ] {
+            let mut settings = trusting(&world, authorities);
+            settings.policy = peers(&[(BOX, "carriers")]);
+            let tls = Tls::new(&settings, clock()).expect("serves");
+            let verdict = verdict(&tls, &shows).await;
+            assert_eq!(verdict.as_deref().map_err(|why| *why), expected);
+        }
+    }
+}
+
 /// A certificate named as the authority `name`, its dates over.
 fn expired(name: &str) -> rustls::pki_types::CertificateDer<'static> {
     let past = Holder {

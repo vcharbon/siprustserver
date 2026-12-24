@@ -588,6 +588,11 @@ async fn an_answer_goes_to_the_box_that_asked_before_another_of_its_name() {
     assert_eq!(heard(&mut back).await, message(5), "back from its own address");
     assert_eq!(heard(&mut other).await, "");
     assert_eq!(reached(77), at(9), "nowhere: any other of its name");
+
+    let elsewhere = SocketAddr::from(([192, 0, 2, 7], 40_000));
+    assert_eq!(guarded.listener.reached_on(asked, elsewhere), at(7), "another port of it");
+    guarded.listener.send_on(message(6).as_bytes(), elsewhere, asked).await.expect("sends");
+    assert_eq!(heard(&mut back).await, message(6), "back at its IP address");
 }
 
 /// A connection whose write failed takes nothing while what its peer said last is
@@ -602,6 +607,34 @@ async fn a_message_sent_as_a_connection_breaks_opens_another() {
     elapse(50).await;
     guarded.listener.send_to(message(2).as_bytes(), at(5)).await.expect("waits");
     let _again = dialled(&*trunk).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_leaves_the_connection_that_breaks_for_an_older_one_open() {
+    let guarded = Guarded::new(&[(5, "breaking")], StreamLimits::default()).await;
+    let trunk = guarded.net.streams().listen(at(5)).await.expect("listens");
+    guarded.listener.send_to(message(1).as_bytes(), at(5)).await.expect("waits");
+    let mut end = dialled(&*trunk).await;
+    let _open = guarded.peer(5, "breaking\n").await;
+    elapse(50).await;
+    end.write_all(b"breaking\n").await.expect("writes");
+    elapse(15).await;
+    let before = guarded.listener.stream_counters().expect("counts").dialled;
+    guarded.listener.send_to(message(2).as_bytes(), at(5)).await.expect("waits");
+    assert_eq!(guarded.listener.stream_counters().expect("counts").dialled, before);
+}
+
+/// TLS tells a close cut short as an error; equipment that sends no word of it
+/// is common, and its connections do not count as broken.
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_closes_with_no_word_of_it_closed_its_connection() {
+    let guarded = Guarded::new(&[], StreamLimits::default()).await;
+    let mut peer = guarded.peer(7, "alice\n").await;
+    elapse(50).await;
+    peer.write_all(&[ABRUPT]).await.expect("writes");
+    elapse(50).await;
+    let counts = guarded.listener.stream_counters().expect("counts");
+    assert_eq!(counts.closed(CloseReason::PeerClosed), 1);
 }
 
 #[tokio::test(start_paused = true)]

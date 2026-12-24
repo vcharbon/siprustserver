@@ -4,7 +4,7 @@ use base64::Engine;
 use rustls::pki_types::CertificateRevocationListDer;
 use sip_net::stream::PeerName;
 use sip_tls::{Authority, Destination, OwnCertificate, SettingsRefused, Tls, TlsSettings};
-use sip_tls_testkit::{Holder, TestAuthority, DAY, NOW};
+use sip_tls_testkit::{Holder, TestAuthority, Usage, DAY, NOW};
 use std::time::Duration;
 
 use crate::setup::*;
@@ -137,17 +137,19 @@ fn a_revocation_list_that_could_never_count_is_refused() {
     places.iter().for_each(|at| of_sha224[at + 7] = 1);
     assert_eq!(places.len(), 2);
     let elsewhere = TestAuthority::new("elsewhere");
+    let usurper = TestAuthority::new("customers").subordinate("region");
     for (what, under, list, why) in [
         ("another key", vec![], TestAuthority::new("customers").revoked(&[], due), "not signed"),
         ("another algorithm", vec![], of_sha224.into(), "an algorithm not accepted"),
         ("nobody's", vec![], region.revoked(&[], due), "is not stated"),
         ("another's", vec![&elsewhere], elsewhere.revoked(&[], due), "not under it"),
+        ("one of the same name's", vec![&usurper], usurper.revoked(&[], due), "not under it"),
         ("under one not stated", vec![&village], village.revoked(&[], due), "not under it"),
     ] {
         let refused = refused(&under, list).expect(what);
         assert!(refused.contains(why), "{what}: {refused}");
     }
-    let silent = TestAuthority::signing_no_list("silent");
+    let silent = TestAuthority::signing_for("silent", Usage::KeyCertSign);
     let list = silent.revoked(&[], due);
     let refused = trusted("silent", &silent).with_revocation_lists(Vec::new(), vec![list]);
     assert!(refused.is_err_and(|why| why.to_string().contains("signs no list")));
@@ -158,8 +160,16 @@ fn a_revocation_list_that_could_never_count_is_refused() {
 fn what_is_no_authoritys_certificate_is_not_trusted_as_one() {
     let world = World::new();
     let issued = world.a_box().chain;
-    let refused = Authority::new("customers", issued.clone()).expect_err("refused");
-    assert!(refused.to_string().contains("not an authority's"), "{refused}");
+    let denying = Holder { denies_authority: true, ..Holder::of(&["a.boxes.example"]) };
+    let signs_no_certificate = TestAuthority::signing_for("lists", Usage::CrlSign);
+    for certificates in [
+        issued.clone(),
+        world.customers.issue(&denying).chain,
+        vec![signs_no_certificate.certificate()],
+    ] {
+        let refused = Authority::new("customers", certificates).expect_err("refused");
+        assert!(refused.to_string().contains("not an authority's"), "{refused}");
+    }
     let list = world.customers.revoked(&[], NOW + DAY);
     let as_issuer =
         trusted("customers", &world.customers).with_revocation_lists(issued, vec![list]);

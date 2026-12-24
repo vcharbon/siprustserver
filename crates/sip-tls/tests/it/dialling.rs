@@ -154,8 +154,9 @@ async fn a_server_that_is_not_the_configured_one_is_refused() {
         (world.customers.issue(&right), Insecure::Untrusted),
     ] {
         for versions in [V13, V12] {
-            let refused = dialled(&tls, 5, server(&issued, &issued, versions)).await.0.err();
-            assert_eq!(refused, Some(reason));
+            let (secured, shown) = dialled(&tls, 5, server(&issued, &issued, versions)).await;
+            assert_eq!(secured.err(), Some(reason));
+            assert_eq!(shown, None, "it is not told who dials");
         }
     }
     let (stolen, thief) = (carriers.issue(&right), carriers.issue(&right));
