@@ -89,7 +89,7 @@ authority one of them names as its issuer is asked. Handshakes may run on a runt
 ### 6. Settings are replaced whole
 
 `Tls::replace` checks the new settings as a start does and serves them at once, or refuses them
-and changes nothing. Each open connection is judged again under them within 5 s, and every 5 min, so
+and changes nothing. Each open connection is judged again under them within 5 s once its turn comes, and every 5 min, so
 an ended certificate ends its connection. Its revocation is asked again only as the settings or a
 list change, away from the runtime and in turns of its authority's own, so long lists delay no other
 customer. One that cannot be told cuts nobody: a list nobody renewed would cut all at once.

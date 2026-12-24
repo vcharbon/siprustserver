@@ -204,8 +204,9 @@ impl Tls {
     }
 
     /// Serves `settings` from now on. Refused where they do not serve, and then
-    /// nothing changes. Each open connection is judged again under them within
-    /// 5 s, and cut where its peer is accepted no more or is another.
+    /// nothing changes. Each open connection is judged again under them within 5 s,
+    /// or as those of its authority before it are, and cut where its peer is
+    /// accepted no more or is another.
     pub fn replace(&self, settings: &TlsSettings) -> Result<(), SettingsRefused> {
         let serving = Arc::new(settings.serving(&self.clock)?);
         self.serving.send_replace(serving);
