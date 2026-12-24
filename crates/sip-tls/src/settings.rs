@@ -1,0 +1,268 @@
+//! [`TlsSettings`], and what they become once checked whole.
+
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use rustls::crypto::WebPkiSupportedAlgorithms;
+use rustls::pki_types::{DnsName, ServerName, UnixTime};
+use rustls::sign::CertifiedKey;
+use rustls::{ClientConfig, ServerConfig};
+use sip_net::stream::PeerName;
+
+use crate::authority::{Authority, Judging, KeyUse};
+use crate::crypto::{provider, CertificateTime};
+use crate::dialled::{client_config, ServerChain};
+use crate::own::OwnCertificate;
+use crate::policy::PeerPolicy;
+use crate::served::server_config;
+
+/// How a listener secures its connections, both ways.
+#[derive(Clone)]
+pub struct TlsSettings {
+    /// What this side proves itself with, to those that connect and, unless a
+    /// destination states its own, to those it connects to.
+    pub own: OwnCertificate,
+    /// The names this listener answers to. A peer that asks for another is
+    /// dropped before any costly work.
+    pub server_names: Vec<String>,
+    /// Drops a peer that asks for no name. One configured with an address asks
+    /// for none.
+    pub server_name_required: bool,
+    /// Who may vouch for a peer that connects.
+    pub authorities: Vec<Authority>,
+    pub key_use: KeyUse,
+    /// Accepts a revocation list past its next update: who is revoked since is
+    /// not known. Refused otherwise, with every new peer it covers.
+    pub stale_revocation_lists: bool,
+    /// Which peer a certificate is.
+    pub policy: Arc<dyn PeerPolicy>,
+    /// The peers that may show no certificate, by the address they come from,
+    /// which alone names them. Empty: nobody may.
+    pub without_certificate: Vec<(IpAddr, PeerName)>,
+    /// The peers this side may connect to. No other address is dialled.
+    pub destinations: Vec<Destination>,
+    /// Refuses TLS 1.2 without the extended master secret (RFC 7627), which old
+    /// equipment lacks.
+    pub extended_master_secret_required: bool,
+    /// How often an open connection's peer is judged again, so that an ended
+    /// certificate ends it.
+    pub judged_every: Duration,
+}
+
+impl TlsSettings {
+    /// What every deployment states; all else as strict as the fields say.
+    pub fn new(
+        own: OwnCertificate,
+        server_names: Vec<String>,
+        authorities: Vec<Authority>,
+        policy: Arc<dyn PeerPolicy>,
+    ) -> Self {
+        Self {
+            own,
+            server_names,
+            server_name_required: false,
+            authorities,
+            key_use: KeyUse::default(),
+            stale_revocation_lists: false,
+            policy,
+            without_certificate: Vec::new(),
+            destinations: Vec::new(),
+            extended_master_secret_required: false,
+            judged_every: Duration::from_secs(300),
+        }
+    }
+}
+
+/// A peer this side connects to.
+#[derive(Debug, Clone)]
+pub struct Destination {
+    pub address: SocketAddr,
+    /// The name its certificate must be for: the configured one, never one a
+    /// lookup gave (RFC 5922 §4).
+    pub server_name: String,
+    pub peer: PeerName,
+    /// Who may vouch for it.
+    pub authorities: Vec<Authority>,
+    /// What this side proves itself with there; `None`: the listener's.
+    pub own: Option<OwnCertificate>,
+}
+
+/// Why settings do not serve. What served before them goes on.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SettingsRefused {
+    #[error("this side's certificate: {why}")]
+    OwnCertificate { why: String },
+    #[error("the authority {label:?} states no label or no certificate")]
+    EmptyAuthority { label: String },
+    #[error("the authority {label:?}: {why}")]
+    BadAuthority { label: String, why: String },
+    #[error("a revocation list of the authority {label:?}: {why}")]
+    BadRevocationList { label: String, why: String },
+    #[error("two authorities are {0:?}, or share a certificate with it")]
+    SameAuthority(String),
+    #[error("no authority is stated and every peer must show a certificate: nobody could connect")]
+    NoAuthority,
+    #[error("{0:?} is no server name")]
+    ServerName(String),
+    #[error("the peers' policy: {0}")]
+    Policy(String),
+    #[error("the address {0} is stated twice")]
+    SameAddress(String),
+    #[error("the time to judge a peer again is zero")]
+    JudgedAlways,
+    #[error("the clock tells no time a certificate can be judged at")]
+    NoTime,
+    #[error("the TLS library: {0}")]
+    Library(String),
+}
+
+/// One destination, ready to be dialled.
+pub(crate) struct Ready {
+    pub peer: PeerName,
+    pub name: ServerName<'static>,
+    pub chain: Arc<ServerChain>,
+    pub config: Arc<ClientConfig>,
+}
+
+/// Settings that serve.
+pub(crate) struct Serving {
+    pub server_names: HashSet<String>,
+    pub server_name_required: bool,
+    pub authorities: Arc<[Authority]>,
+    pub judging: Judging,
+    pub policy: Arc<dyn PeerPolicy>,
+    pub without_certificate: HashMap<IpAddr, PeerName>,
+    pub destinations: HashMap<SocketAddr, Ready>,
+    /// For a peer that must show a certificate.
+    pub mutual: Arc<ServerConfig>,
+    /// For the addresses of [`without_certificate`](Self::without_certificate).
+    pub one_way: Arc<ServerConfig>,
+    pub judged_every: Duration,
+}
+
+fn domain(name: &str) -> Result<ServerName<'static>, SettingsRefused> {
+    let refused = || SettingsRefused::ServerName(name.to_string());
+    let read = DnsName::try_from(name.to_ascii_lowercase()).map_err(|_| refused())?;
+    if name.ends_with('.') {
+        return Err(refused());
+    }
+    Ok(ServerName::DnsName(read))
+}
+
+/// No two of `authorities` have one label or one certificate: a list that one
+/// states and the other does not would be passed by.
+fn check_distinct(authorities: &[Authority]) -> Result<(), SettingsRefused> {
+    for (nth, authority) in authorities.iter().enumerate() {
+        let shares = |other: &Authority| {
+            let certificates = authority.certificates().iter();
+            other.label() == authority.label()
+                || certificates.clone().any(|one| other.certificates().contains(one))
+        };
+        if authorities.iter().take(nth).any(shares) {
+            return Err(SettingsRefused::SameAuthority(authority.label().to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// `pairs` by their address, in its one canonical form, each once.
+fn by_address<K, V>(pairs: impl Iterator<Item = (K, V)>) -> Result<HashMap<K, V>, SettingsRefused>
+where
+    K: std::hash::Hash + Eq + std::fmt::Display + Copy,
+{
+    let mut held = HashMap::new();
+    for (address, value) in pairs {
+        if held.insert(address, value).is_some() {
+            return Err(SettingsRefused::SameAddress(address.to_string()));
+        }
+    }
+    Ok(held)
+}
+
+impl TlsSettings {
+    /// These settings checked whole, at the time `clock` tells.
+    pub(crate) fn serving(&self, clock: &CertificateTime) -> Result<Serving, SettingsRefused> {
+        let now = clock.now().ok_or(SettingsRefused::NoTime)?;
+        let provider = provider();
+        let judging = Judging {
+            algorithms: provider.signature_verification_algorithms,
+            key_use: self.key_use,
+            stale_lists: self.stale_revocation_lists,
+        };
+        if self.judged_every.is_zero() {
+            return Err(SettingsRefused::JudgedAlways);
+        }
+        if self.authorities.is_empty() && self.without_certificate.is_empty() {
+            return Err(SettingsRefused::NoAuthority);
+        }
+        check_distinct(&self.authorities)?;
+        let labels: Vec<Arc<str>> = self.authorities.iter().map(|a| a.label().clone()).collect();
+        self.policy.check(&labels).map_err(SettingsRefused::Policy)?;
+
+        let names = self.server_names.iter().map(|name| domain(name));
+        let names = names.collect::<Result<Vec<_>, _>>()?;
+        let own = self.own.certified(&provider, now, &names)?;
+        let authorities: Arc<[Authority]> = self.authorities.clone().into();
+        let config = |mandatory: bool| {
+            let config = server_config(
+                (&provider, clock),
+                (authorities.clone(), judging, mandatory),
+                own.clone(),
+                self.extended_master_secret_required,
+            );
+            config.map(Arc::new).map_err(|e| SettingsRefused::Library(e.to_string()))
+        };
+        let without = self.without_certificate.iter();
+        let ready = |to: &Destination| {
+            let address = SocketAddr::new(to.address.ip().to_canonical(), to.address.port());
+            Ok((address, self.ready(to, &own, (clock, now), judging.algorithms)?))
+        };
+        let destinations = self.destinations.iter().map(ready).collect::<Result<Vec<_>, _>>()?;
+        Ok(Serving {
+            server_names: names.iter().map(|name| name.to_str().into_owned()).collect(),
+            server_name_required: self.server_name_required,
+            judging,
+            policy: self.policy.clone(),
+            without_certificate: by_address(
+                without.map(|(ip, peer)| (ip.to_canonical(), peer.clone())),
+            )?,
+            destinations: by_address(destinations.into_iter())?,
+            mutual: config(true)?,
+            one_way: config(false)?,
+            authorities,
+            judged_every: self.judged_every,
+        })
+    }
+
+    fn ready(
+        &self,
+        to: &Destination,
+        listeners: &Arc<CertifiedKey>,
+        (clock, now): (&CertificateTime, UnixTime),
+        algorithms: WebPkiSupportedAlgorithms,
+    ) -> Result<Ready, SettingsRefused> {
+        let provider = provider();
+        let own = match &to.own {
+            Some(own) => own.certified(&provider, now, &[])?,
+            None => listeners.clone(),
+        };
+        check_distinct(&to.authorities)?;
+        let chain =
+            ServerChain::new(&to.authorities, &provider, algorithms, self.stale_revocation_lists)?;
+        let chain = Arc::new(chain);
+        let config = client_config(
+            (&provider, clock),
+            chain.clone(),
+            own,
+            self.extended_master_secret_required,
+        );
+        Ok(Ready {
+            peer: to.peer.clone(),
+            name: domain(&to.server_name)?,
+            chain,
+            config: Arc::new(config.map_err(|e| SettingsRefused::Library(e.to_string()))?),
+        })
+    }
+}

@@ -1,0 +1,73 @@
+//! Why a connection was not secured, read from what the TLS library reports.
+
+use std::io;
+
+use rustls::CertificateError as Certificate;
+use rustls::Error as Tls;
+use sip_net::stream::Insecure;
+
+/// The refusal of a chain by the verification of one authority.
+pub(crate) fn of_chain(error: &webpki::Error) -> Insecure {
+    use webpki::Error;
+    match error {
+        Error::CertExpired { .. } | Error::CertNotValidYet { .. } => Insecure::Dates,
+        Error::CertRevoked => Insecure::Revoked,
+        Error::UnknownRevocationStatus | Error::CrlExpired { .. } => Insecure::RevocationUnknown,
+        _ => Insecure::Untrusted,
+    }
+}
+
+/// What a verifier here answers the TLS library for `reason`: the alert its peer
+/// draws, and what [`of_handshake`] reads back.
+pub(crate) fn to_tls(reason: Insecure) -> Tls {
+    let error = match reason {
+        Insecure::Dates => Certificate::Expired,
+        Insecure::Revoked => Certificate::Revoked,
+        Insecure::RevocationUnknown => Certificate::UnknownRevocationStatus,
+        Insecure::Unnamed => Certificate::NotValidForName,
+        _ => Certificate::UnknownIssuer,
+    };
+    Tls::InvalidCertificate(error)
+}
+
+pub(crate) fn of_certificate(error: &Certificate) -> Insecure {
+    match error {
+        Certificate::Expired
+        | Certificate::ExpiredContext { .. }
+        | Certificate::NotValidYet
+        | Certificate::NotValidYetContext { .. } => Insecure::Dates,
+        Certificate::Revoked => Insecure::Revoked,
+        Certificate::UnknownRevocationStatus
+        | Certificate::ExpiredRevocationList
+        | Certificate::ExpiredRevocationListContext { .. } => Insecure::RevocationUnknown,
+        Certificate::NotValidForName | Certificate::NotValidForNameContext { .. } => {
+            Insecure::Unnamed
+        }
+        Certificate::BadSignature => Insecure::KeyNotProven,
+        _ => Insecure::Untrusted,
+    }
+}
+
+fn of_tls(error: &Tls) -> Insecure {
+    match error {
+        Tls::NoCertificatesPresented => Insecure::NoCertificate,
+        Tls::InvalidCertificate(why) => of_certificate(why),
+        Tls::AlertReceived(_) => Insecure::RefusedByPeer,
+        Tls::General(_)
+        | Tls::Other(_)
+        | Tls::EncryptError
+        | Tls::FailedToGetCurrentTime
+        | Tls::FailedToGetRandomBytes
+        | Tls::InconsistentKeys(_)
+        | Tls::HandshakeNotComplete
+        | Tls::BadMaxFragmentSize => Insecure::Fault,
+        _ => Insecure::Protocol,
+    }
+}
+
+/// The reason a handshake failed with `error`: the network's where the TLS
+/// library gave none.
+pub(crate) fn of_handshake(error: &io::Error) -> Insecure {
+    let tls = error.get_ref().and_then(|inner| inner.downcast_ref::<Tls>());
+    tls.map_or(Insecure::Broken, of_tls)
+}

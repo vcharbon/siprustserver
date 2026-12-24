@@ -23,6 +23,8 @@ members = [
     "crates/layer-harness",
     "crates/sip-net",
     "crates/sip-net-testkit",
+    "crates/sip-tls",
+    "crates/sip-tls-testkit",
     "crates/sip-ids",
     "crates/sip-txn",
     "crates/call",

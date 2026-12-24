@@ -1,0 +1,183 @@
+//! A certification authority for tests, made anew in memory by each: no key is
+//! ever on disk. Dates are in seconds since 1970 around [`NOW`], the time a test
+//! sets its clock to.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use rcgen::{
+    BasicConstraints, CertificateParams, CertificateRevocationListParams, DistinguishedName,
+    DnType, IsCa, Issuer, KeyIdMethod, KeyPair, KeyUsagePurpose, RevokedCertParams, SanType,
+    SerialNumber,
+};
+use rustls_pki_types::{
+    CertificateDer, CertificateRevocationListDer, PrivateKeyDer, PrivatePkcs8KeyDer,
+};
+use time::OffsetDateTime;
+
+pub use rcgen::ExtendedKeyUsagePurpose as Purpose;
+
+/// 2027-01-01, in seconds since 1970.
+pub const NOW: i64 = 1_798_761_600;
+pub const DAY: i64 = 86_400;
+
+fn at(seconds: i64) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp(seconds).expect("a date")
+}
+
+fn next_serial() -> SerialNumber {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    SerialNumber::from(NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// What a certificate says.
+#[derive(Debug, Clone)]
+pub struct Holder {
+    pub common_name: String,
+    /// The DNS names of its subjectAltName.
+    pub names: Vec<String>,
+    /// The URIs of its subjectAltName.
+    pub uris: Vec<String>,
+    /// The dates between which it holds.
+    pub dates: (i64, i64),
+    /// Its extended key usages; none states none.
+    pub purposes: Vec<Purpose>,
+}
+
+impl Holder {
+    /// Holds `names` for a month around [`NOW`].
+    pub fn of(names: &[&str]) -> Self {
+        Self {
+            common_name: "holder".to_string(),
+            names: names.iter().map(|name| name.to_string()).collect(),
+            uris: Vec::new(),
+            dates: (NOW - 30 * DAY, NOW + 30 * DAY),
+            purposes: Vec::new(),
+        }
+    }
+
+    fn params(&self) -> CertificateParams {
+        let mut params = CertificateParams::default();
+        let ia5 = |text: &String| text.as_str().try_into().expect("ASCII");
+        params.distinguished_name = named(&self.common_name);
+        params.subject_alt_names = (self.names.iter().map(|name| SanType::DnsName(ia5(name))))
+            .chain(self.uris.iter().map(|uri| SanType::URI(ia5(uri))))
+            .collect();
+        params.extended_key_usages = self.purposes.clone();
+        params.serial_number = Some(next_serial());
+        params.not_before = at(self.dates.0);
+        params.not_after = at(self.dates.1);
+        params
+    }
+}
+
+fn named(common_name: &str) -> DistinguishedName {
+    let mut name = DistinguishedName::new();
+    name.push(DnType::CommonName, common_name);
+    name
+}
+
+/// A certificate with what leads to its authority, and its key.
+#[derive(Debug)]
+pub struct Issued {
+    pub chain: Vec<CertificateDer<'static>>,
+    pub key: PrivateKeyDer<'static>,
+    serial: SerialNumber,
+}
+
+/// An authority, a root or one under another.
+pub struct TestAuthority {
+    issuer: Issuer<'static, KeyPair>,
+    certificate: CertificateDer<'static>,
+    /// What one it issues is shown with.
+    above: Vec<CertificateDer<'static>>,
+    serial: SerialNumber,
+}
+
+fn authority_params(name: &str) -> CertificateParams {
+    let mut params = Holder::of(&[]).params();
+    params.distinguished_name = named(name);
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    params
+}
+
+fn der_of(key: &KeyPair) -> PrivateKeyDer<'static> {
+    PrivatePkcs8KeyDer::from(key.serialize_der()).into()
+}
+
+impl TestAuthority {
+    /// A root.
+    pub fn new(name: &str) -> Self {
+        let (params, key) = (authority_params(name), KeyPair::generate().expect("a key"));
+        let certificate = params.self_signed(&key).expect("signs").der().clone();
+        let serial = params.serial_number.clone().expect("a serial");
+        Self { issuer: Issuer::new(params, key), certificate, above: Vec::new(), serial }
+    }
+
+    /// An authority this one vouches for.
+    pub fn subordinate(&self, name: &str) -> Self {
+        let (params, key) = (authority_params(name), KeyPair::generate().expect("a key"));
+        let certificate = params.signed_by(&key, &self.issuer).expect("signs").der().clone();
+        let above = [vec![certificate.clone()], self.above.clone()].concat();
+        let serial = params.serial_number.clone().expect("a serial");
+        Self { issuer: Issuer::new(params, key), certificate, above, serial }
+    }
+
+    pub fn certificate(&self) -> CertificateDer<'static> {
+        self.certificate.clone()
+    }
+
+    pub fn issue(&self, holder: &Holder) -> Issued {
+        let (params, key) = (holder.params(), KeyPair::generate().expect("a key"));
+        let own = params.signed_by(&key, &self.issuer).expect("signs").der().clone();
+        let serial = params.serial_number.clone().expect("a serial");
+        Issued { chain: [vec![own], self.above.clone()].concat(), key: der_of(&key), serial }
+    }
+
+    /// This authority's list of what it revoked, due again at `next`.
+    pub fn revoked(
+        &self,
+        serials: &[Serial<'_>],
+        next: i64,
+    ) -> CertificateRevocationListDer<'static> {
+        let revoked = |serial: &Serial<'_>| RevokedCertParams {
+            serial_number: serial.0.clone(),
+            revocation_time: at(NOW - DAY),
+            reason_code: None,
+            invalidity_date: None,
+        };
+        let list = CertificateRevocationListParams {
+            this_update: at(NOW - 2 * DAY),
+            next_update: at(next),
+            crl_number: next_serial(),
+            issuing_distribution_point: None,
+            revoked_certs: serials.iter().map(revoked).collect(),
+            key_identifier_method: KeyIdMethod::Sha256,
+        };
+        list.signed_by(&self.issuer).expect("signs").der().clone()
+    }
+
+    pub fn serial(&self) -> Serial<'_> {
+        Serial(&self.serial)
+    }
+
+    /// This authority as the holder of an ordinary certificate would show it.
+    pub fn acting_as_issuer(issued: &Issued, holder: &Holder) -> Self {
+        let key = KeyPair::try_from(issued.key.secret_der()).expect("a key");
+        let above = issued.chain.clone();
+        let certificate = above.first().expect("a certificate").clone();
+        let mut params = holder.params();
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        Self { issuer: Issuer::new(params, key), certificate, above, serial: issued.serial.clone() }
+    }
+}
+
+/// What a revocation list names a certificate by.
+#[derive(Debug, Clone, Copy)]
+pub struct Serial<'a>(&'a SerialNumber);
+
+impl Issued {
+    pub fn serial(&self) -> Serial<'_> {
+        Serial(&self.serial)
+    }
+}
