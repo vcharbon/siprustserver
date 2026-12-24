@@ -21,7 +21,8 @@
 //! restore or the store-fault 500, absorbs as a retransmission of the call's
 //! INVITE, or discards unrun. A copy a live server transaction holds is that
 //! transaction's to answer. An INVITE carrying a To-tag the backlog refuses
-//! is counted under class `in_dialog`.
+//! is counted under class `in_dialog`. An INVITE whose turn panics ahead of its
+//! call's first write is answered 503 and counted only if the turn had counted it.
 //!
 //! Three sources compose the count ([`NewCallCounts::read`]): the router's
 //! [`NewCallTally`] (its rungs, the store-fault 500, the discards, every

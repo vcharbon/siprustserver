@@ -3,7 +3,8 @@
 //! the call (ADR-0020 X6). No rule ends an ended call again, so what that turn
 //! still owed is done here from the record: the final the caller may not have
 //! been sent, the release of the limiter key and of the relay session, the
-//! delete and the teardown. Its CDR was written with the record.
+//! delete and the teardown. Its CDR was written with the record, unless its
+//! write is what failed.
 
 use std::sync::Arc;
 

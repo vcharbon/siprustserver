@@ -132,8 +132,8 @@ never answered again.
 
 Two failed turns leave the verdict nothing the rules can end. One cut short behind
 the write that ends the call leaves a record that reads ended: the next verdict,
-whichever it is, sends the caller the final the record holds if hers never left,
-releases the limiter key and the relay session, and deletes the call. One that
+whichever it is, sends the caller the final the record holds, which one who had it
+already only re-ACKs (RFC 3261 §17.1.1.2), releases the limiter key and the relay session, and deletes the call. One that
 panics ahead of the call's first write leaves no record: the turn's body answers
 the INVITE it was admitted for the bare 503. No call was born, so there is no CDR.
 

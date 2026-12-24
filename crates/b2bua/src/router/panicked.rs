@@ -20,6 +20,7 @@ use sip_message::SipMessage;
 
 use super::admit;
 use super::commit::{commit_safepoint, fenced, release_untaken};
+use super::materialise::names_caller_invite;
 use super::responses::build_unborn_503;
 use super::RouterCtx;
 use crate::effects::HandlerResult;
@@ -42,13 +43,11 @@ pub(super) async fn settle_and_resume(
     failed: Failed<'_>,
     panic: Box<dyn Any + Send>,
 ) {
-    let Failed { call_ref, event, new_call } = failed;
+    let Failed { call_ref, event, .. } = failed;
     if let Some(call_ref) = call_ref {
         let settling = async {
             settle(ctx, call_ref, event).await;
-            if new_call && !ctx.state.contains(call_ref) {
-                refuse_the_unwritten(ctx, event).await;
-            }
+            refuse_the_unwritten(ctx, failed).await;
         };
         if AssertUnwindSafe(settling).catch_unwind().await.is_err() {
             tracing::error!(call_ref, "settling the event of a panicked turn panicked too");
@@ -58,13 +57,17 @@ pub(super) async fn settle_and_resume(
     resume_unwind(panic)
 }
 
-/// Answer the initial INVITE `event` carries, its call never written, the
-/// bare 503 (ADR-0022). A transaction that sent its final, the turn's or the
-/// 487 of a CANCEL, sends no second one. The turn may have counted the call's
-/// admission outcome, so none is counted here.
-async fn refuse_the_unwritten(ctx: &RouterCtx, event: &CallEvent) {
+/// Answer the initial INVITE of `failed`, admitted as a new call its turn
+/// never wrote, the bare 503 (ADR-0022): no call is resident, or the one
+/// that is opened on another INVITE. A transaction that sent its final, the
+/// turn's or the 487 of a CANCEL, sends no second one.
+pub(super) async fn refuse_the_unwritten(ctx: &RouterCtx, failed: Failed<'_>) {
+    let Failed { call_ref: Some(call_ref), event, new_call: true } = failed else { return };
     let CallEvent::Sip { message, src, home, .. } = event else { return };
     let SipMessage::Request(req) = message.as_ref() else { return };
+    if ctx.state.resident(call_ref).is_some_and(|call| names_caller_invite(&call, req)) {
+        return;
+    }
     let minted = ctx.stateless_tagger.for_request(req);
     let advertised = &ctx.config.minted_final_advertisement;
     let Ok(resp) = build_unborn_503(req, minted, advertised) else { return };

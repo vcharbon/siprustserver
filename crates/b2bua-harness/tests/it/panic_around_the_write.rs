@@ -1,4 +1,4 @@
-//! A turn that panics around the write of its call: behind the write that
+//! A turn that panics, or is aborted, around the write of its call: behind the write that
 //! ends it, where the record reads ended and nothing of the turn left yet, or
 //! ahead of the call's first write, where there is no record (ADR-0020 X6).
 //! Everything the call holds is released, its one CDR stands, and the caller
@@ -74,6 +74,41 @@ async fn a_panic_behind_the_ending_write_releases_the_call() {
         assert_released_by_the_verdict(&s).await;
         let _ = s.finish().await;
     }
+}
+
+/// Holds for ever, once armed, the first turn whose write was logged.
+struct HangsLogged(AtomicBool);
+
+impl TurnProbe for HangsLogged {
+    fn reached(&self, mark: &TurnMark<'_>) -> Option<Hold> {
+        let hangs = mark.point == TurnPoint::Logged && self.0.swap(false, Ordering::SeqCst);
+        hangs.then(|| Box::pin(std::future::pending()) as Hold)
+    }
+}
+
+/// The turn that ends the call hangs behind its write until the sweep aborts
+/// it: the call is released all the same.
+#[tokio::test(start_paused = true)]
+async fn an_abort_behind_the_ending_write_releases_the_call() {
+    let probe = Arc::new(HangsLogged(AtomicBool::new(false)));
+    let probes = TurnProbes::new(probe.clone());
+    let s = B2buaScene::with_b2bua("abort-logged-end", |bob_port| {
+        B2buaSut::route_all_to("127.0.0.1", bob_port).turn_probe(probes).tune(|c| {
+            c.reaper_idle_max_sec = 60;
+            c.reaper_sweep_interval_sec = 30;
+        })
+    })
+    .await;
+    let mut dialog = s.establish().await;
+    let mut bye = dialog.bye().await;
+    let mut bob_bye = s.bob.receive("BYE").await;
+    bye.expect(200).await;
+    probe.0.store(true, Ordering::SeqCst);
+    bob_bye.respond(200, "OK").await;
+    s.h.advance(Duration::from_secs(300)).await;
+    assert_eq!(s.b2bua.cdr_records().len(), 1, "one CDR");
+    s.b2bua.assert_fully_reaped();
+    let _ = s.finish().await;
 }
 
 /// bob's 486 ends the call, and that turn panics behind its write, before
