@@ -123,7 +123,7 @@ impl EventQueueGateConfig {
     /// The depth at which the new calls of connections are refused.
     pub fn connection_refuse_depth(&self) -> usize {
         let depth = self.connection_depth();
-        self.connection_refuse_depth.unwrap_or(depth - depth / 4).max(1)
+        self.connection_refuse_depth.unwrap_or(depth.saturating_sub(depth / 4)).max(1)
     }
 
     /// The relations the gate needs: every bound positive, each accept bound
