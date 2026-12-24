@@ -93,16 +93,20 @@ What a panic outside a call's own task costs, each counted once:
 - an event's intake (`router/intake.rs`, `router/lost_event.rs`): a new initial INVITE is
   answered the bare 503, one whose loss cannot be judged included; any other request, a
   provisional and an INVITE's 2xx are datagrams lost, sent again by their peer. A notice the
-  router raises to shed, drop or meet a copy goes to its turn all the same. An event nobody
-  sends again ends, through the reaper, the call whose turn would have taken it: its
-  incarnation, its timer's generation, the INVITE a CANCEL names;
+  router raises to shed, drop or meet a copy, and the report of a CANCEL, go to their turn all
+  the same, the CANCEL's behind the turn of the INVITE it names. Any other event nobody sends
+  again ends, through the reaper, the call whose turn would have taken it: its incarnation, its
+  timer's generation;
 - the park or the arming of one call (`router/reclaim/panicked_restore.rs`): its own queue takes
-  the step again once. A second panic of the arming is a turn's. A second panic of the park ends
-  the call off the wire: its CDR, its limiter key and relay session, its record. The second park
-  announces the call only while its record is the one it was parked from;
+  the step again once. A second panic of the arming is a turn's. A second panic of the park, or
+  a first one that ended the call or met it ending, ends it off the wire from its body
+  (`router/cut_short/stored.rs`), whatever step of that panics: its CDR, its limiter key and
+  relay session, its record. The caller of an undecided one is refused the bare 503 first. The
+  second park announces the call only while its record is the one it was parked from;
 - the reap of one expired replica (`router/reclaim/reap/panicked.rs`): what it owes is released
-  there and its CDR written. A judgement of the primary that panics is made once more. The CDR is
-  counted lost when the body does not decode, both judgements panic or that write does.
+  there and its CDR written. A decode or a judgement of the primary that panics is made once
+  more. The CDR is counted lost when the body does not decode, both tries of either panic or
+  that write does.
 
 The 32nd panicked event of a run ends the loop. A served SIP message ends the run, an
 out-of-dialog OPTIONS and the node's own events aside; so does 64·T1 with no panic.
@@ -111,9 +115,10 @@ Residuals:
 
 - a lost in-dialog INVITE whose 100 already left (the loop ran 200 ms late) is not sent again:
   its originator waits for its own bound;
-- the parties of a call ended because it cannot be parked hear nothing from this node: a copy its
-  backup serves answers them until it is quiesced;
-- a stored record whose read panics too stays until its TTL runs out.
+- the parties of a decided call ended because it cannot be parked hear nothing from this node: a
+  copy its backup serves answers them until it is quiesced;
+- a stored record whose read panics too stays until its TTL runs out, its CDR counted lost and
+  its limiter key left to its lease.
 
 A runner's boot returns its refusal to the binary's root, which logs it once through the running
 log writer and exits with a failure code.
