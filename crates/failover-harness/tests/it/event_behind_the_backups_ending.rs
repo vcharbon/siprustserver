@@ -25,8 +25,9 @@
 
 use std::time::Duration;
 
-use b2bua::decision::test_adapter::route_to;
+use b2bua::decision::test_adapter::{route_to, route_to_with_18x};
 use b2bua::decision::{CallTreatment, NewCallResponse, ScriptedDecisionEngine};
+use call::features::RelayFirst18xStrategy;
 use failover_harness::{FailoverHarness, WorkerHealth};
 use scenario_harness::ServerTxn;
 
@@ -193,8 +194,9 @@ async fn a_first_180_behind_the_ending_draws_the_cancel() {
 }
 
 /// The callee's 183 lands at the primary ahead of the backup's ending, so the
-/// two copies diverged. The primary ends the call too: his 487 dials no next
-/// route for a caller who has hers.
+/// two copies diverged; the route shows the caller his first 18x alone. The
+/// primary ends the call too: his 487 dials no next route for a caller who
+/// has hers.
 #[tokio::test(start_paused = true)]
 async fn an_ending_the_primary_diverged_from_dials_no_next_route() {
     let mut fh = FailoverHarness::new("diverged-ending-dials-no-one", &["b1", "b2"]);
@@ -203,7 +205,7 @@ async fn an_ending_the_primary_diverged_from_dials_no_next_route() {
     let carol = fh.agent("carol", "127.0.0.1:5071").await;
     let engine = ScriptedDecisionEngine::builder()
         .fallback(|_| {
-            let mut route = route_to("127.0.0.1", 5070);
+            let mut route = route_to_with_18x("127.0.0.1", 5070, RelayFirst18xStrategy::DropSdp);
             route.no_answer_ms = Some(RING.as_millis() as i64);
             route.callback_context = Some("next".into());
             NewCallResponse::Route(route)
