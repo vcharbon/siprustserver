@@ -14,8 +14,8 @@ the client transaction waits before reporting that, and a caller cannot be
 left in silence that long before the reroute to an alternate hop. The bound
 was tightened inside the transaction, which made it a Timer B deviation.
 
-Only the transaction layer sees a 100: it absorbs it and never hands it to the
-TU, so a TU timer of its own could not tell "nothing at all" from "a 100 and
+Only the transaction layer sees a 100 to an INVITE it sent: it absorbs it and
+never hands it to the TU, so a TU timer of its own could not tell "nothing at all" from "a 100 and
 silence".
 
 ## Decision

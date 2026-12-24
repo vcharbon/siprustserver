@@ -215,6 +215,7 @@ pub(super) async fn process(
         // is the layer's to answer and re-emit; this turn ends.
         let call = match reoffer_trigger(ctx, call, event, matched_client_txn).await {
             Offered::Absorbed => return false,
+            Offered::Turn(_) if super::late_trying::is_trying(event) => return false,
             Offered::Turn(call) => *call,
         };
         // A CANCEL reaches the router only when the transaction layer matched
