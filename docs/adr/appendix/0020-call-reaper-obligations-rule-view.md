@@ -109,7 +109,7 @@ hatch.
 The watermark makes the sweep's check-then-act safe against racing traffic. Without the guard
 the reaper could create the leak class it exists to kill.
 
-## Decision X6: two-strike escalation; hung handlers are aborted, never bypassed
+## Decision X6: three-strike escalation; hung handlers are aborted, never bypassed
 
 A handler that *hangs* holds both the worker and the per-call lock. Aborting the spawned body
 drops the lock guard cleanly. A lockless hard-reap was considered and rejected: it was the only
@@ -147,13 +147,28 @@ What a turn sends leaves from the call's outbox (ADR-0055 §3), past its rules. 
 message, limiter release and outside request is a step under a catch of its own, so one
 that panics costs neither the other party its BYE nor the call its releases. The entry
 then counts one panic and, on a call that lives on here, strikes it once. The entry of the
-turn that ended the call strikes nothing, that turn releasing the call: it sends the
-caller's final and the releases of the key and the relay session again, each to no effect
-when the first left.
+turn that ended the call strikes nothing, that turn releasing the call: it asks for the
+releases of the key and the relay session again, each to no effect when the first left.
+
+An entry that panicked with the non-2xx of the caller's initial INVITE in it hands that
+final to the transaction layer again from its record, whatever the record reads: no
+verdict on a terminating call answers her, and an entry held behind the replication may
+leave after a later turn ended the call, which no verdict follows. The layer refuses a
+second final on a transaction that sent one. An entry superseded by the backup sends
+nothing, and a live takeover copy leaves the final to its primary.
+
+A BYE or CANCEL to the other party lost to a panic on a call already ending is not sent
+again: that party ends by its own timers. The ACK of a refusal and the answers to a CANCEL
+stay with the transaction layer, which sends them at its own bound at the latest.
+
+A first provisional that panics as the turn that creates the call sends it ends the setup
+there: no routing decision, no limiter admit, nothing dialled, and the verdict answers the
+caller 503. One the call's drainer sends later only strikes the call.
 
 A discharge that failed is not sent again. The third strike releases the call from its
-record with no rule and no `enforce`: the CDR when the record is live, the bare 503 to a
-caller whose INVITE has no final, the limiter key, the relay session, the delete, the
+record with no rule and no `enforce`: the CDR when the record is live, from the record as
+it stands when it cannot be forced terminal, the bare 503 to a caller whose INVITE has no
+final or the final the record states, the limiter key, the relay session, the delete, the
 runtime state, each a step under its own catch. The other parties are told nothing. A
 takeover copy whose primary lives leaves here only, a live one with its transactions
 relinquished. No verdict follows; the paced sweep has what is left.

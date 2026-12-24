@@ -126,8 +126,9 @@ fn force_terminal(
 }
 
 /// The CORE_LAYER rules of the call reaper's verdicts, one per outcome but
-/// `discharge`, which the router's bypass owns (ADR-0020 X1/X6). Each records
-/// its reason on the CDR and begins termination.
+/// `discharge` and `release`, the second and third strikes, which the router
+/// runs with no rule (ADR-0020 X1/X6). Each records its reason on the CDR and
+/// begins termination.
 pub(super) fn reaper_verdict_rules() -> [RuleDefinition; 5] {
     [
         rule(

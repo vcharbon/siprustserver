@@ -25,9 +25,9 @@ A reaper verdict is a synthetic `CallEvent::InternalEvent { topic: "reaper" }` d
 re-entry channel, through the per-call FIFO and lock, handled by CORE_LAYER rules in
 `defaults.rs`. `reaper-stale` forces the legs terminal with no wire message.
 `reaper-fatal-error` (strike 1) tears an Active call down on the wire through the ordinary
-teardown and forces a terminating call terminal (ADR-0051 §5). Only the strike-2 discharge
-bypasses the rules, and it still runs `finalize → enforce → process_result →
-release_call(Terminated)`. Detail: [appendix X1](appendix/0020-call-reaper-obligations-rule-view.md#decision-x1-a-call-reaper-module-owning-released-exactly-once-one-cdr).
+teardown and forces a terminating call terminal (ADR-0051 §5). Two verdicts bypass the rules:
+the strike-2 discharge, which still runs `finalize → enforce → process_result →
+release_call(Terminated)`, and the strike-3 release (X6). Detail: [appendix X1](appendix/0020-call-reaper-obligations-rule-view.md#decision-x1-a-call-reaper-module-owning-released-exactly-once-one-cdr).
 
 ## Decision X2: in-process guarantee; the CDR lane reorder
 
@@ -69,7 +69,7 @@ The sweep records the stamp it observed and the reap event carries it as a water
 `process` discards the event under the per-call lock if the stamp has moved or the entry is
 gone, so a late reap event never resurrects a released call through on-demand reclaim.
 
-## Decision X6: two-strike escalation; hung handlers are aborted, never bypassed
+## Decision X6: three-strike escalation; hung handlers are aborted, never bypassed
 
 The dispatcher reports handler failures through a hook. Strike 1 (first panic, or first stale
 verdict) is a synthetic event through the rules. Strike 2 (the rules path failed, or the verdict
@@ -82,7 +82,7 @@ lets the queued verdict run. Strike 3, the last, releases the call from its reco
 
 A turn past a per-call cap is reported through the same hook (ADR-0057 §4) and strikes a call
 not struck yet. The hook acts whether or not the sweep runs, and a call's strikes are pruned at
-its release. Detail: [appendix X6](appendix/0020-call-reaper-obligations-rule-view.md#decision-x6-two-strike-escalation-hung-handlers-are-aborted-never-bypassed).
+its release. Detail: [appendix X6](appendix/0020-call-reaper-obligations-rule-view.md#decision-x6-three-strike-escalation-hung-handlers-are-aborted-never-bypassed).
 
 ## Decision X7: the obligation vocabulary: the Call is the ledger
 
