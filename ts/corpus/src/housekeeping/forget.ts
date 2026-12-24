@@ -5,7 +5,9 @@
  * then the cache pass collects the `_content/` entries no reading names.
  *
  * A capture is selected by its exact name or by a pattern over every name the
- * store keys a row by and every directory of the artifact store. Its files:
+ * store keys a row by and every directory of the artifact store that holds an
+ * ingest record. Any other directory a pattern matches (a lab's outputs) is
+ * named and left: only its exact name takes it. A capture's files:
  * the bundles of its runs; its session directory `<sessions>/<stem>`, or only
  * `<sessions>/<stem>/<capture>` where a capture that stays shares the stem;
  * its artifact directory; the pcaps under `_uploads` its ingest record names;
@@ -20,7 +22,7 @@
  * uploads, the seeds — then the session directories, the artifact
  * directories last. What a crash leaves
  * is then a capture's own directories, which a second forget naming the
- * capture, or a pattern matching it, finds on disk and removes.
+ * capture finds on disk and removes.
  */
 import { Citations, Forget, Resolver } from "@sip/store"
 import * as Effect from "effect/Effect"
@@ -28,6 +30,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
 import type * as ContentGc from "../content/content-gc.js"
 import * as Extraction from "../deployment/extraction.js"
+import { captureDir, INGEST } from "../ingest/record.js"
 import { unshared, uploadsHeld, uploadsOf } from "../ingest/retire.js"
 import { jobDir } from "../jobs/job.js"
 import { type Paths, prepDir, stemOf } from "../paths.js"
@@ -37,7 +40,7 @@ import { sizeOf } from "./retention.js"
 export interface Selection {
   /** Capture names, exactly as the stores key them. */
   readonly names: ReadonlyArray<string>
-  /** Patterns over every name the store or the artifact store holds. */
+  /** Patterns over every capture the store or the artifact store holds. */
   readonly patterns: ReadonlyArray<RegExp>
 }
 
@@ -81,6 +84,8 @@ export interface Plan {
   readonly store: Forget.Plan
   /** How many captures each pattern matched, in the order given. */
   readonly matched: ReadonlyArray<{ readonly pattern: string; readonly captures: number }>
+  /** The artifact store's directories a pattern matches that are no capture's, left where they are. */
+  readonly notCaptures: ReadonlyArray<string>
   /** Names given that neither store nor disk holds anything of. */
   readonly unknown: ReadonlyArray<string>
   readonly files: Files
@@ -103,7 +108,7 @@ const insideOne = (file: string, dirs: ReadonlySet<string>): boolean => {
   return false
 }
 
-/** The artifact store's capture directories, by name; none where the store does not exist. */
+/** The artifact store's entries that may be a capture's, by name; none where the store does not exist. */
 const artifactNames = (corpus: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readDirectory(corpus)).pipe(
     Effect.catch((error) =>
@@ -171,7 +176,12 @@ export const plan = Effect.fn("Forget.plan")(function*(request: Request) {
 
   const held = yield* store.names
   const dirs = yield* artifactNames(corpus)
-  const pool = [...new Set([...held, ...dirs])].sort()
+  const inStore = new Set(held)
+  const strangers = new Set<string>()
+  for (const dir of dirs) {
+    if (!inStore.has(dir) && !(yield* exists(path.join(captureDir(corpus, dir), INGEST)))) strangers.add(dir)
+  }
+  const pool = [...new Set([...held, ...dirs.filter((dir) => !strangers.has(dir))])].sort()
   const matched = request.patterns.map((pattern) => ({
     pattern: pattern.source,
     names: pool.filter((name) => pattern.test(name))
@@ -187,7 +197,6 @@ export const plan = Effect.fn("Forget.plan")(function*(request: Request) {
     return stays.has(stem) ? path.join(sessions, stem, capture) : path.join(sessions, stem)
   }
 
-  const inStore = new Set(held)
   const known: Array<string> = []
   const unknown: Array<string> = []
   const sessionDirs: Array<string> = []
@@ -239,6 +248,7 @@ export const plan = Effect.fn("Forget.plan")(function*(request: Request) {
   return {
     store: forgotten,
     matched: matched.map((one) => ({ pattern: one.pattern, captures: one.names.length })),
+    notCaptures: [...strangers].filter((dir) => !chosen.has(dir) && request.patterns.some((one) => one.test(dir))).sort(),
     unknown,
     files: {
       sessionDirs: yield* setOf(sessionDirs),
@@ -318,6 +328,7 @@ export const lines = (one: Plan): ReadonlyArray<string> => {
   return [
     `[forget] ${store.captures.length} capture(s)` +
     (one.matched.length === 0 ? "" : `; ${one.matched.map((m) => `/${m.pattern}/ matched ${m.captures}`).join(", ")}`),
+    ...one.notCaptures.map((name) => `[forget] ${name}: matched, but no capture (no ${INGEST}): left in place`),
     ...one.unknown.map((name) => `[forget] ${name}: nothing of it in the store or on disk`),
     ...(store.population.length === 0 ? [] : [`[forget] in the population: ${store.population.join(", ")}`]),
     "[forget] rows:",

@@ -210,7 +210,7 @@ describe.skipIf(!served || skipping)("the reference replay", () => {
 
       const out = path.join(work, name, "cut")
       expect(cut(artifacts, recorded.capture, out, "counter-prefix"), "the runner's legs joined by its Call-ID convention").toEqual([
-        { capture: recorded.capture, cut: true }
+        { capture: recorded.capture, cut: true, cases: 1 }
       ])
       const cases = fs.readdirSync(path.join(out, "cases"))
       expect(cases, "the one call between the caller and the callee side").toEqual([`${name}-1`])

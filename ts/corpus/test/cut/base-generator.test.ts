@@ -205,7 +205,7 @@ describe("the base generator", () => {
 
   it("cuts a capture not projecting the default rule's header without it, saying so once, naming the rule and both remedies", () => {
     const { lines, stdout, outDir } = run("unprojected", { ...serialHuntFlows(), emit_headers: [] }, ["--call-id-derivation", "counter-prefix"])
-    expect(lines).toEqual([{ capture: "unprojected.pcap", cut: true }])
+    expect(lines).toEqual([{ capture: "unprojected.pcap", cut: true, cases: 1 }])
     expect(fs.readdirSync(path.join(outDir, "cases")), "the derivation alone joins its legs").toEqual(["unprojected-1"])
     const said = stdout.split("\n").filter((line) => line.includes("is skipped"))
     expect(said).toEqual([
@@ -365,7 +365,7 @@ describe("the base generator", () => {
     )
     const statement = statementFile("unread.sut.json", ["unread.pcap"], ELEMENT_ADDRESSES)
     const { lines, stdout } = run("unread", throughElementFlows(), ["--stated-sut", statement], unread)
-    expect(lines).toEqual([{ capture: "unread.pcap", cut: true }])
+    expect(lines).toEqual([{ capture: "unread.pcap", cut: true, cases: 0 }])
     expect(stdout).toContain("[cut] unread-1: FAILED the lint could not read the document: schema/parse: no pivot")
   })
 

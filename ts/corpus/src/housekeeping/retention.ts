@@ -24,13 +24,16 @@
  * A cut's logs (`_preps/prep<N>`) survive while the store still stands behind
  * that cut — while some capture's standing reading, at or above the lowest
  * live ceiling, is that prep's. A cut a command can still be asked to replay
- * is never the wrong cut to hold a generator log for.
+ * is never the wrong cut to hold a generator log for. The directory of a cut
+ * in progress holds its working files too, and no reading names it yet, so one
+ * written within {@link GRACE_HOURS} survives whatever the store says of it.
  */
 import { Aside, Runs } from "@sip/store"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as path from "node:path"
 import { PREPS } from "../paths.js"
+import { lastWrite } from "./reap.js"
 
 /**
  * The tree's own children — its caches and its logs — are named with a leading
@@ -62,25 +65,32 @@ const listRunDirs = Effect.fn("Retention.listRunDirs")(function*(sessions: strin
   return out as ReadonlyArray<string>
 })
 
+/** How long a paused-clock bundle no other rule keeps, or a cut's directory, survives its last use. */
+export const GRACE_HOURS = 24
+
 /**
- * Cut log directories outside what the store still stands behind. A caller that
- * knows of no standing cut at all names none of them: an empty reading is a
- * store that cannot vouch for anything, not one that vouches for nothing.
+ * Cut log directories outside what the store still stands behind and not
+ * written within {@link GRACE_HOURS}. A caller that knows of no standing cut at
+ * all names none of them: an empty reading is a store that cannot vouch for
+ * anything, not one that vouches for nothing.
  */
-export const stalePreps = Effect.fn("Retention.stalePreps")(function*(
+const stalePreps = Effect.fn("Retention.stalePreps")(function*(
   sessions: string,
-  live: ReadonlySet<number> | null
+  live: ReadonlySet<number> | null,
+  now: number
 ) {
   const fs = yield* FileSystem.FileSystem
   const root = path.join(sessions, PREPS)
   if (live === null) return [] as ReadonlyArray<string>
   const entries = yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => [] as Array<string>))
-  return entries
-    .filter((entry) => {
-      const digits = /^prep(\d+)$/.exec(entry)?.[1]
-      return digits !== undefined && !live.has(Number(digits))
-    })
-    .map((entry) => path.join(root, entry)) as ReadonlyArray<string>
+  const stale: Array<string> = []
+  for (const entry of entries) {
+    const digits = /^prep(\d+)$/.exec(entry)?.[1]
+    if (digits === undefined || live.has(Number(digits))) continue
+    const dir = path.join(root, entry)
+    if ((yield* lastWrite(dir)) < now - GRACE_HOURS * 3_600_000) stale.push(dir)
+  }
+  return stale as ReadonlyArray<string>
 })
 
 /** What one pass over the tree found, and what it may remove. */
@@ -94,9 +104,6 @@ export interface Plan {
 
 /** Everything the plan drops, in the order a removal walks it. */
 export const dropped = (plan: Plan): ReadonlyArray<string> => [...plan.removable, ...plan.preps]
-
-/** How long a paused-clock bundle no other rule keeps survives its run's end. */
-export const GRACE_HOURS = 24
 
 export interface PlanRequest {
   readonly sessions: string
@@ -121,7 +128,8 @@ export const plan = Effect.fn("Retention.plan")(function*(request: PlanRequest) 
   const current = yield* runs.protectedBundles
   const recorded = new Map((yield* runs.allBundles).map((row) => [row.bundlePath, row]))
   const paused = new Set(request.pausedLanes)
-  const since = (request.now ?? Date.now()) - request.graceHours * 3_600_000
+  const now = request.now ?? Date.now()
+  const since = now - request.graceHours * 3_600_000
   const keeps = (row: Runs.RecordedBundle): boolean =>
     !paused.has(row.lane) ||
     current.has(row.bundlePath) ||
@@ -138,7 +146,7 @@ export const plan = Effect.fn("Retention.plan")(function*(request: PlanRequest) 
       const row = recorded.get(dir)
       return row === undefined ? request.forgetUnrecorded : !keeps(row)
     }),
-    preps: yield* stalePreps(request.sessions, request.livePreps)
+    preps: yield* stalePreps(request.sessions, request.livePreps, now)
   } satisfies Plan
 })
 

@@ -10,9 +10,10 @@
  * would be as conservative as the last killed sweep left it.
  *
  * It takes no lock. Every run bundle is named by the store, every cache entry
- * by its content and published by a rename, and what the store stands behind
- * is read from the same floor a live command reads its cut at — so a pass that
- * runs beside a cut, a replay or another pass can only name things nobody is
+ * by its content and published by a rename, what the store stands behind is
+ * read from the same floor a live command reads its cut at, and a cut's
+ * directory is named only a day after its last write — so a pass that runs
+ * beside a cut, a replay or another pass can only name things nobody is
  * writing.
  *
  * It runs at the end of a SWEEP unless the sweep turned it off, and nowhere
