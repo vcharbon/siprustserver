@@ -16,6 +16,7 @@ use super::super::home::{HomeId, Homes};
 use super::super::key::{ServerTxnId, ServerTxnKey};
 use super::super::lifetime::Hold;
 use super::super::owner::Owner;
+use super::super::reliable::Toward;
 use super::super::txn::{NewTransaction, TxnId, TxnRef, TxnState};
 use super::super::via_marks::{extract_via_custom_params, ViaMarks};
 
@@ -128,7 +129,7 @@ impl Owner {
         let (to, home) = match self.server(key.id()) {
             Some(occupant) if !occupant.state.is_active() => return false,
             Some(occupant) => {
-                let to = (occupant.destination.unwrap_or(dest), occupant.home);
+                let to = (occupant.toward().unwrap_or(Toward::answer(dest)), occupant.home);
                 self.attribute_server(key.id(), call_ref);
                 to
             }
@@ -150,7 +151,7 @@ impl Owner {
                     home: HomeId::FIRST,
                 });
                 self.hold_seeded_identity(TxnRef::Server(key.id()));
-                (destination, HomeId::FIRST)
+                (Toward::answer(destination), HomeId::FIRST)
             }
         };
         if let Some(txn) = self.server_mut(key.id()) {

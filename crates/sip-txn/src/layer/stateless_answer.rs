@@ -6,11 +6,12 @@
 use std::net::SocketAddr;
 
 use bytes::Bytes;
-use sip_message::SipResponse;
+use sip_message::{Method, SipResponse};
 
 use super::home::{HomeId, Homes};
 use super::key::ServerTxnId;
 use super::owner::Owner;
+use super::reliable::Toward;
 use super::txn::{Transaction, TxnState};
 
 impl Owner {
@@ -35,14 +36,36 @@ impl Owner {
             return self.do_send_response((homes, home), msg, dest).await;
         }
         let home = holder.map_or(home, |txn| txn.home);
-        let dest = holder.and_then(|txn| txn.destination).unwrap_or(dest);
+        let dest = holder.and_then(Transaction::toward).unwrap_or(Toward::answer(dest));
+        let options = self.keeps_no_trace_of(&msg);
         let msg = self.bind_to_tag(msg, home);
         if let Some(key) = &key {
             self.forsake_server(key.id());
         }
         let buf = msg.image().clone();
-        self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
+        if options {
+            self.send_uncounted((homes, home), &buf, dest).await;
+        } else {
+            self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
+        }
         buf
+    }
+
+    /// Whether `msg` is the final to an out-of-dialog OPTIONS held for its
+    /// connection alone: under
+    /// [`stateless_options`](crate::TransactionConfig) it is forgotten once
+    /// answered, as one received by datagram never was held.
+    pub(super) fn keeps_no_trace_of(&self, msg: &SipResponse) -> bool {
+        let out_of_dialog = |txn: &Transaction| {
+            let request = txn.original_request.as_ref();
+            self.is_reliable(txn.home) && request.is_some_and(|r| r.to().tag().is_none())
+        };
+        self.stateless_options
+            && msg.status() >= 200
+            && *msg.cseq().method() == Method::Options
+            && ServerTxnId::of_response(msg)
+                .and_then(|id| self.server(id))
+                .is_some_and(out_of_dialog)
     }
 }
 

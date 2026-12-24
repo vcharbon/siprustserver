@@ -21,6 +21,7 @@ use sip_net::{
 };
 use sip_net_testkit::SimulatedSignalingNetwork;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufStream};
+use tokio::runtime::{Handle, Id};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -40,6 +41,8 @@ fn name(text: &str) -> PeerName {
 struct Doorman {
     expected: HashMap<SocketAddr, PeerName>,
     dismissed: Arc<Notify>,
+    /// The runtime the last peer was let in on.
+    secured_on: Arc<Mutex<Option<Id>>>,
 }
 
 async fn named_line(stream: &mut ByteStream) -> Result<PeerName, Insecure> {
@@ -64,7 +67,12 @@ impl Doorman {
             version: TlsVersion::V1_3,
         };
         let dismissed = self.dismissed.clone();
-        let unfit = Box::pin(async move { dismissed.notified().await });
+        let faulty = peer.name.as_str() == "faulty";
+        let unfit = Box::pin(async move {
+            dismissed.notified().await;
+            assert!(!faulty, "a fault while a connection is served");
+        });
+        *self.secured_on.lock().unwrap() = Some(Handle::current().id());
         Ok(Secured { stream: Box::new(BufStream::new(stream)), peer, unfit })
     }
 }
@@ -93,7 +101,14 @@ struct Guarded {
 
 impl Guarded {
     async fn new(expected: &[(u8, &str)], limits: StreamLimits) -> Self {
-        let net = SimulatedSignalingNetwork::new(10);
+        Self::over(SimulatedSignalingNetwork::new(10), expected, limits).await
+    }
+
+    async fn over(
+        net: SimulatedSignalingNetwork,
+        expected: &[(u8, &str)],
+        limits: StreamLimits,
+    ) -> Self {
         let expected = expected.iter().map(|(last, who)| (at(*last), name(who))).collect();
         let doorman = Doorman { expected, ..Doorman::default() };
         let dismissed = doorman.dismissed.clone();
@@ -171,7 +186,6 @@ async fn a_peer_not_known_yet_is_neither_read_nor_found() {
     let mut stranger = guarded.peer(7, "").await;
     elapse(100).await;
     assert!(not_connected(guarded.listener.send_to(message(1).as_bytes(), at(7)).await));
-    assert!(not_connected(guarded.listener.send_open(message(1).as_bytes(), at(7)).await));
     assert_eq!((guarded.counts().accepted, guarded.counts().open), (0, 0));
 
     while !is_closed(&mut stranger).await {}
@@ -236,7 +250,8 @@ async fn a_dialled_peer_that_proves_another_gets_nothing() {
         assert!(ended.is_ok(), "{answer:?}: closed");
         assert_eq!(String::from_utf8_lossy(&all), "", "{answer:?}");
         assert_eq!(*guarded.unreached.lock().unwrap(), [at(5)], "{answer:?}");
-        assert_eq!(guarded.counts().insecure(reason), 1, "{answer:?}");
+        assert_eq!(guarded.counts().insecure_dialled(reason), 1, "{answer:?}");
+        assert_eq!(guarded.counts().insecure(reason), 0, "{answer:?}");
         assert_eq!(guarded.counts().dialled, 0, "{answer:?}");
     }
 }
@@ -312,4 +327,102 @@ async fn a_fault_while_one_connection_is_secured_leaves_the_others() {
     assert_eq!(guarded.counts().insecure(Insecure::Fault), 1);
     let _alice = guarded.peer(7, &format!("alice\n{}", message(1))).await;
     assert_eq!(guarded.received().await.src, at(7), "its place is free again");
+}
+
+/// Behind a NAT any peer may come from an address another had.
+#[tokio::test(start_paused = true)]
+async fn an_address_is_no_peers_unless_one_is_expected_there() {
+    let guarded = Guarded::new(&[], StreamLimits::default()).await;
+    let mut alice = guarded.peer(7, "alice\n").await;
+    elapse(100).await;
+    assert!(not_connected(guarded.listener.send_to(message(1).as_bytes(), at(7)).await));
+    assert_eq!(heard(&mut alice).await, "");
+    assert_eq!(*guarded.unreached.lock().unwrap(), [at(7)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_opens_a_connection_only_where_its_peer_is_expected() {
+    let guarded = Guarded::new(&[(5, "trunk"), (6, "alice")], StreamLimits::default()).await;
+    let (trunk, home) = (
+        guarded.net.streams().listen(at(5)).await.expect("listens"),
+        guarded.net.streams().listen(at(6)).await.expect("listens"),
+    );
+    let alice = guarded.peer(5, &format!("alice\n{}", message(1))).await;
+    let asked = guarded.received().await.connection.expect("a connection");
+    drop(alice);
+    elapse(100).await;
+    let answer = message(9);
+    let send_to = |to: u8| guarded.listener.send_on(answer.as_bytes(), at(to), asked);
+    assert!(not_connected(send_to(5).await), "the trunk's address");
+    assert!(tokio::time::timeout(Duration::from_secs(1), trunk.accept()).await.is_err());
+    send_to(6).await.expect("waits");
+    let mut end = dialled(&*home).await;
+    end.write_all(b"alice\n").await.expect("writes");
+    assert_eq!(heard(&mut end).await, answer);
+}
+
+/// A connection being opened may never be.
+#[tokio::test(start_paused = true)]
+async fn an_open_connection_is_taken_before_one_being_opened() {
+    let guarded = Guarded::new(&[(5, "alice")], StreamLimits::default()).await;
+    let _silent = guarded.net.streams().listen(at(5)).await.expect("listens");
+    let first = guarded.peer(7, &format!("alice\n{}", message(1))).await;
+    let asked = guarded.received().await.connection.expect("a connection");
+    let mut open = guarded.peer(8, "alice\n").await;
+    elapse(100).await;
+    guarded.listener.send_to(message(2).as_bytes(), at(5)).await.expect("waits");
+    drop(first);
+    elapse(100).await;
+    guarded.listener.send_on(message(3).as_bytes(), at(7), asked).await.expect("sends");
+    assert_eq!(heard(&mut open).await, message(3));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fault_while_a_connection_is_served_leaves_nothing_of_it() {
+    let guarded = Guarded::new(&[], StreamLimits::default()).await;
+    let _peer = guarded.peer(7, &format!("faulty\n{}", message(1))).await;
+    let asked = guarded.received().await.connection.expect("a connection");
+    guarded.dismissed.notify_one();
+    elapse(50).await;
+    assert_eq!((guarded.counts().open, guarded.counts().closed(CloseReason::Fault)), (0, 1));
+    assert!(not_connected(guarded.listener.send_on(b"x", at(7), asked).await));
+}
+
+/// The time to secure a dialled connection counts from the start of the dial.
+#[tokio::test(start_paused = true)]
+async fn a_dialled_peer_that_says_nothing_is_given_up_in_time() {
+    let slow = SimulatedSignalingNetwork::new(400);
+    let guarded = Guarded::over(slow, &[(5, "trunk")], StreamLimits::default()).await;
+    let trunk = guarded.net.streams().listen(at(5)).await.expect("listens");
+    let started = Instant::now();
+    guarded.listener.send_to(message(1).as_bytes(), at(5)).await.expect("waits");
+    let _silent = dialled(&*trunk).await;
+    while guarded.unreached.lock().unwrap().is_empty() {
+        elapse(10).await;
+    }
+    let after = started.elapsed().as_millis();
+    assert!((4_990..5_050).contains(&after), "{after} ms");
+}
+
+/// What a stranger makes the listener compute may be kept off the runtime that
+/// serves the calls.
+#[tokio::test]
+async fn connections_are_secured_on_the_runtime_stated_for_it() {
+    let apart = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let net = SimulatedSignalingNetwork::new(0);
+    let doorman = Arc::new(Doorman::default());
+    let secured_on = doorman.secured_on.clone();
+    let mut opts = BindStreamOpts::new(BindUdpOpts::new(at(SERVER), 512)).secured_by(doorman);
+    opts.securing_on = Some(apart.handle().clone());
+    let listener = net.bind_stream(opts).await.expect("binds");
+    let mut peer = net.streams().connect(at(7), at(SERVER)).await.expect("connects");
+    peer.write_all(format!("alice\n{}", message(1)).as_bytes()).await.expect("writes");
+    let packet = tokio::time::timeout(Duration::from_secs(5), listener.recv()).await;
+    assert!(packet.expect("in time").is_some());
+    assert_eq!(*secured_on.lock().unwrap(), Some(apart.handle().id()));
+    apart.shutdown_background();
 }

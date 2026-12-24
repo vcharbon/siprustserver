@@ -12,7 +12,7 @@ use call::TxnKind;
 use sip_message::SipMessage;
 use sip_net::stream::{ByteStream, ByteStreams};
 use sip_txn::timers::{TIMER_B, TIMER_H};
-use sip_txn::{HomeId, TransactionEvent};
+use sip_txn::{TransactionConfig, TransactionEvent};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const CALLEE: &str = "192.0.2.20:5060";
@@ -129,7 +129,7 @@ async fn an_answer_goes_on_the_connection_whatever_port_the_via_names() {
 }
 
 /// The consumer repeats its 200 raw until the ACK (RFC 3261 §13.3.1.4), and
-/// answers with no transaction held at the address the layer tells.
+/// answers a request of no call statelessly.
 #[tokio::test(start_paused = true)]
 async fn a_raw_repeat_and_a_stateless_answer_go_on_the_connection() {
     let mut stack = Stack::over_connections(PEER, config()).await;
@@ -140,11 +140,11 @@ async fn a_raw_repeat_and_a_stateless_answer_go_on_the_connection() {
     stack.txn.send_raw("ok", ok, addr(PEER)).await.expect("sent");
     assert_eq!(answers(&mut caller).await.matches("SIP/2.0 200 ").count(), 2);
 
-    let info = request_of(&inbound_request("INFO", "z9hG4bK-gone", "gone", None));
-    let from: SocketAddr = "10.0.0.1:49152".parse().expect("an address");
-    let to = stack.txn.answered_at(&info, from, HomeId::FIRST);
+    let info = inbound_request("INFO", "z9hG4bK-gone", "gone", None);
+    caller.write_all(&info).await.expect("writes");
+    elapse_ms(20).await;
     let gone = parse_response(&answer(481, "INFO", "gone"));
-    stack.txn.send_stateless_response(gone, to).await.expect("sent");
+    stack.txn.send_stateless_response(gone, addr(PEER)).await.expect("sent");
     assert!(answers(&mut caller).await.starts_with("SIP/2.0 481 "));
     assert!(stack.drain_peer().is_empty());
     let _ = stack.drain_events();
@@ -163,5 +163,45 @@ async fn an_answer_whose_connection_closed_opens_one_to_where_the_via_listens() 
     elapse_ms(20).await;
     assert_eq!(count_responses(&stack.drain_peer(), 486), 1);
     assert_eq!(stack.txn.metrics().send_errors(), 0);
+    let _ = stack.drain_events();
+}
+
+/// The address of a caller gone may be the next one's: behind a NAT, or a port
+/// used again.
+#[tokio::test(start_paused = true)]
+async fn an_answer_never_goes_to_the_next_caller_at_its_address() {
+    let mut stack = Stack::over_connections(PEER, config()).await;
+    let mut first = caller(&stack).await;
+    invited(&stack, &mut first, "first").await;
+    drop(first);
+    elapse_ms(20).await;
+    let mut next = caller(&stack).await;
+    elapse_ms(20).await;
+
+    let busy = parse_response(&answer(486, "INVITE", "first"));
+    stack.txn.send_response(busy, addr(PEER)).await.expect("sent");
+    assert_eq!(answers(&mut next).await, "");
+    assert_eq!(count_responses(&stack.drain_peer(), 486), 1, "where its Via listens");
+    let _ = stack.drain_events();
+}
+
+/// Its transaction knows the connection to answer on, and goes once answered.
+#[tokio::test(start_paused = true)]
+async fn an_out_of_dialog_options_is_answered_on_its_connection_and_forgotten() {
+    let config = TransactionConfig { stateless_options: true, ..config() };
+    let mut stack = Stack::over_connections(PEER, config).await;
+    let mut caller = caller(&stack).await;
+    for copy in ["one", "two"] {
+        let options = inbound_request("OPTIONS", &format!("z9hG4bK-{copy}"), "probe", None);
+        caller.write_all(&options).await.expect("writes");
+        elapse_ms(20).await;
+        assert_eq!(stack.txn.metrics().active_transactions(), 1);
+        let branch = format!("z9hG4bK-{copy}");
+        let ok = parse_response(&response_bytes(200, "OK", "OPTIONS", &branch, "probe", true));
+        stack.txn.send_response(ok, addr(PEER)).await.expect("sent");
+        assert!(answers(&mut caller).await.starts_with("SIP/2.0 200 "));
+        assert_eq!(stack.txn.metrics().active_transactions(), 0);
+    }
+    assert!(stack.drain_peer().is_empty());
     let _ = stack.drain_events();
 }

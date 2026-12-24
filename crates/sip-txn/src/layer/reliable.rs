@@ -1,7 +1,7 @@
 //! What a home whose messages come on connections changes for a transaction
 //! (RFC 3261 §17, §18.2.2): no message is sent twice hop by hop (Timers A, E
-//! and G), and an answer goes to the address its request came from, which names
-//! the connection. Every hold keeps its length, Timers D, I and J included:
+//! and G), and an answer goes on the connection its request came in on, never on
+//! another found by an address, which may be another peer's by then. Every hold keeps its length, Timers D, I and J included:
 //! each also keeps a second final off the wire and an ACK its consumer has yet
 //! to release.
 
@@ -9,9 +9,12 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sip_message::header::Via;
-use sip_message::received::{reopened_destination, stamp_received, stamped_destination, Received};
+use sip_message::received::{
+    observed_source, reopened_destination, stamp_received, stamped_destination, Received,
+};
 use sip_message::{is_written_response, SipMessage, SipRequest, SipResponse};
-use sip_net::{SendError, SendErrorKind};
+use sip_net::types::ConnectionId;
+use sip_net::SendError;
 use sip_retransmit::{Ladder, Schedule};
 
 use super::home::{HomeId, Homes, Served};
@@ -47,6 +50,50 @@ impl Reliable {
     }
 }
 
+/// The way back to who sent a request on a connection.
+#[derive(Debug)]
+pub(super) struct Back {
+    connection: ConnectionId,
+    /// Where a connection is opened to it once that one is closed (§18.2.2).
+    listening: SocketAddr,
+}
+
+/// Where a message goes.
+#[derive(Debug, Clone)]
+pub(super) enum Toward {
+    /// A request, to an address.
+    Address(SocketAddr),
+    /// An answer, to the address its request came from; over connections `back`
+    /// says how, and without it the answer goes where its Via listens.
+    Answer { address: SocketAddr, back: Option<Arc<Back>> },
+}
+
+impl From<SocketAddr> for Toward {
+    fn from(address: SocketAddr) -> Self {
+        Self::Address(address)
+    }
+}
+
+impl Toward {
+    /// The answer to a request of which nothing is held but its `address`.
+    pub(super) fn answer(address: SocketAddr) -> Self {
+        Self::Answer { address, back: None }
+    }
+
+    pub(super) fn address(&self) -> SocketAddr {
+        match self {
+            Self::Address(address) | Self::Answer { address, .. } => *address,
+        }
+    }
+
+    pub(super) fn back(&self) -> Option<Arc<Back>> {
+        match self {
+            Self::Address(_) => None,
+            Self::Answer { back, .. } => back.clone(),
+        }
+    }
+}
+
 impl Owner {
     pub(super) fn is_reliable(&self, home: HomeId) -> bool {
         self.reliable.is(home)
@@ -66,9 +113,30 @@ impl Owner {
         }
     }
 
-    /// [`Reliable::answered_at`].
-    pub(super) fn answered_at(&self, via: &Via, src: SocketAddr, home: HomeId) -> SocketAddr {
-        self.reliable.answered_at(via, src, home)
+    /// Where the answers to the request of this turn, whose top Via is `via` and
+    /// which came from `src` on `home`, go: over connections, back on its own.
+    pub(super) fn back_to_sender(&self, via: &Via, src: SocketAddr, home: HomeId) -> Toward {
+        let address = self.reliable.answered_at(via, src, home);
+        let connection = self.on_stream.as_ref().and_then(|on| on.connection);
+        let back = connection.map(|connection| {
+            let (host, port) = observed_source(src);
+            let stamped = via.clone().stamped_from(&host, port);
+            let listening = reopened_destination(&stamped).unwrap_or(src);
+            Arc::new(Back { connection, listening })
+        });
+        Toward::Answer { address, back }
+    }
+
+    /// [`back_to_sender`](Self::back_to_sender) for `req`, which its consumer may
+    /// have handed back: then on the connection its transaction was opened on.
+    pub(super) fn answered_at(&self, req: &SipRequest, src: SocketAddr, home: HomeId) -> Toward {
+        match self.back_to_sender(req.top_via(), src, home) {
+            Toward::Answer { address, back: None } => {
+                let held = ServerTxnId::of_request(req).and_then(|id| self.server_on(id, home));
+                Toward::Answer { address, back: held.and_then(|txn| txn.back.clone()) }
+            }
+            back => back,
+        }
     }
 
     /// `req`, received from `src` on `home`, stamped, with where its answers go.
@@ -81,41 +149,43 @@ impl Owner {
         }
     }
 
-    /// Where the repeat `buf` of an answer leaves for from `home`: where its
+    /// Where the repeat `buf` leaves for from `home`: an answer where its
     /// transaction answers while one is held, `dest` otherwise and for a
     /// request.
-    pub(super) fn repeated_at(&self, buf: &[u8], dest: SocketAddr, home: HomeId) -> SocketAddr {
-        if !self.is_reliable(home) {
-            return dest;
+    pub(super) fn repeated_at(&self, buf: &[u8], dest: SocketAddr, home: HomeId) -> Toward {
+        if !self.is_reliable(home) || !is_written_response(buf) {
+            return Toward::Address(dest);
         }
         let held = self.answer_of(buf).and_then(|answer| {
-            ServerTxnId::of_response(&answer).and_then(|id| self.server_on(id, home)?.destination)
+            ServerTxnId::of_response(&answer).and_then(|id| self.server_on(id, home)?.toward())
         });
-        held.unwrap_or(dest)
+        held.unwrap_or(Toward::answer(dest))
     }
 
-    /// Send `buf` over `served`, whose messages go on connections: an answer
-    /// on the connection open with `dest`, else on one opened to where its Via
-    /// listens; a request on any connection to `dest`.
+    /// Send `buf` over `served`, whose messages go on connections. An answer goes
+    /// on the one its request came in on or, once closed, to the same peer; one
+    /// whose request no transaction holds any more, to where its Via listens. A
+    /// request goes on any connection to its address.
     pub(super) async fn send_on_connection(
         &self,
         served: &Served,
         buf: &[u8],
-        dest: SocketAddr,
+        dest: &Toward,
     ) -> Result<(), SendError> {
         let endpoint = served.endpoint();
-        if !is_written_response(buf) {
-            return endpoint.send_to(buf, dest).await;
-        }
-        match endpoint.send_open(buf, dest).await {
-            Err(e) if e.kind == SendErrorKind::NotConnected => {
-                let answer = self.answer_of(buf);
-                match answer.and_then(|answer| reopened_destination(answer.top_via())) {
-                    Some(listening) => endpoint.send_to(buf, listening).await,
-                    None => Err(e),
-                }
+        match dest {
+            Toward::Answer { back: Some(back), .. } => {
+                endpoint.send_on(buf, back.listening, back.connection).await
             }
-            sent => sent,
+            Toward::Answer { address, back: None } => {
+                let answer = self.answer_of(buf);
+                let listening = answer.and_then(|a| reopened_destination(a.top_via()));
+                endpoint.send_to(buf, listening.unwrap_or(*address)).await
+            }
+            Toward::Address(address) => {
+                debug_assert!(!is_written_response(buf), "an answer sent by address alone");
+                endpoint.send_to(buf, *address).await
+            }
         }
     }
 

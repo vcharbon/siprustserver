@@ -109,7 +109,9 @@ pub struct TransactionConfig {
     /// Whether an out-of-dialog OPTIONS (no To-tag) opens no server
     /// transaction: every copy reaches the consumer as a `Message`, and the
     /// answer it sends leaves raw, so the consumer derives its To-tag from
-    /// the request (RFC 3261 §8.2.7). `false` — the default — holds one
+    /// the request (RFC 3261 §8.2.7). One that comes on a connection holds a
+    /// transaction, which knows that connection, until it is answered.
+    /// `false` — the default — holds one
     /// transaction per OPTIONS for 64·T1 like any other non-INVITE.
     pub stateless_options: bool,
     /// The bound of the keepalive lane, which carries every out-of-dialog

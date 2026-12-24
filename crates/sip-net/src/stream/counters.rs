@@ -31,11 +31,16 @@ pub enum CloseReason {
     /// Its peer is accepted no more: its certificate ended or was revoked, or
     /// the listener's settings changed.
     PeerUnfit,
+    /// The peer refused this side once it took the connection for secured, as
+    /// TLS 1.3 lets a server do.
+    RefusedByPeer,
+    /// A fault of this side ended it.
+    Fault,
 }
 
 impl CloseReason {
     /// Every reason, in counter order.
-    pub const ALL: [CloseReason; 8] = [
+    pub const ALL: [CloseReason; 10] = [
         CloseReason::PeerClosed,
         CloseReason::Broken,
         CloseReason::Framing,
@@ -44,6 +49,8 @@ impl CloseReason {
         CloseReason::NotReading,
         CloseReason::Released,
         CloseReason::PeerUnfit,
+        CloseReason::RefusedByPeer,
+        CloseReason::Fault,
     ];
 
     /// The metric-label spelling.
@@ -57,6 +64,8 @@ impl CloseReason {
             CloseReason::NotReading => "not_reading",
             CloseReason::Released => "released",
             CloseReason::PeerUnfit => "peer_unfit",
+            CloseReason::RefusedByPeer => "refused_by_peer",
+            CloseReason::Fault => "fault",
         }
     }
 }
@@ -77,8 +86,8 @@ pub struct StreamCounters {
     pub pings: u64,
     /// Messages a connection took and never wrote, their sender untold.
     pub unsent: u64,
-    /// Messages that waited on a connection that never opened, or found too much
-    /// waiting on theirs, each told to the endpoint's unreached tap.
+    /// Messages that waited on a connection that never opened or that its peer
+    /// refused, or found too much waiting on theirs, each told to the endpoint's unreached tap.
     pub unreached: u64,
     /// Connections not read now, because what they sent is not taken.
     pub unread: u64,
@@ -86,6 +95,7 @@ pub struct StreamCounters {
     pub unread_ms: u64,
     closed: [u64; CloseReason::ALL.len()],
     insecure: [u64; Insecure::ALL.len()],
+    insecure_dialled: [u64; Insecure::ALL.len()],
 }
 
 impl StreamCounters {
@@ -94,10 +104,14 @@ impl StreamCounters {
         self.closed.get(reason as usize).copied().unwrap_or_default()
     }
 
-    /// How many connections were not secured for `reason`, those a peer opened
-    /// and those opened to one.
+    /// How many connections that peers opened were not secured for `reason`.
     pub fn insecure(&self, reason: Insecure) -> u64 {
         self.insecure.get(reason as usize).copied().unwrap_or_default()
+    }
+
+    /// How many connections opened to a peer were not secured for `reason`.
+    pub fn insecure_dialled(&self, reason: Insecure) -> u64 {
+        self.insecure_dialled.get(reason as usize).copied().unwrap_or_default()
     }
 }
 
@@ -115,6 +129,7 @@ pub(super) struct Tally {
     unread_ms: AtomicU64,
     closed: [AtomicU64; CloseReason::ALL.len()],
     insecure: [AtomicU64; Insecure::ALL.len()],
+    insecure_dialled: [AtomicU64; Insecure::ALL.len()],
 }
 
 impl Tally {
@@ -126,6 +141,12 @@ impl Tally {
 
     pub fn insecure(&self, reason: Insecure) {
         if let Some(count) = self.insecure.get(reason as usize) {
+            bump(count);
+        }
+    }
+
+    pub fn insecure_dialled(&self, reason: Insecure) {
+        if let Some(count) = self.insecure_dialled.get(reason as usize) {
             bump(count);
         }
     }
@@ -153,6 +174,7 @@ impl Tally {
             unread_ms: at(&self.unread_ms),
             closed,
             insecure: self.insecure.each_ref().map(at),
+            insecure_dialled: self.insecure_dialled.each_ref().map(at),
         }
     }
 }

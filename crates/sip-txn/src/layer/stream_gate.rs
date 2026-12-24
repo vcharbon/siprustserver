@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sip_net::stream::QueuePlace;
+use sip_net::types::ConnectionId;
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 use crate::event::TransactionEvent;
@@ -23,6 +24,7 @@ pub(crate) struct Queued {
 
 /// The connection the packet of a turn came on.
 pub(super) struct OnStream {
+    pub connection: Option<ConnectionId>,
     /// How long it had been behind.
     pub behind: Duration,
     /// The packet's place in its queue, kept by each event the packet raises:

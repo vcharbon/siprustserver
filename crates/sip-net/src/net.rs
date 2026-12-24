@@ -35,8 +35,11 @@ pub trait UdpEndpoint: Send + Sync {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError>;
 
     /// Sends on `connection` while it is open, wherever `dst` points (RFC 3261
-    /// §18.2.2); as [`send_to`](Self::send_to) once it is gone, and always over
-    /// UDP. An endpoint that wraps another forwards it.
+    /// §18.2.2). Once it is gone, on another of the same authenticated peer, or
+    /// on one opened to `dst` where that peer is expected there: a message meant
+    /// for one peer reaches no other. Where nobody is authenticated, as
+    /// [`send_to`](Self::send_to) then, and always over UDP. An endpoint that
+    /// wraps another forwards it.
     async fn send_on(
         &self,
         buf: &[u8],
@@ -45,14 +48,6 @@ pub trait UdpEndpoint: Send + Sync {
     ) -> Result<(), SendError> {
         let _ = connection;
         self.send_to(buf, dst).await
-    }
-
-    /// Sends on the most recent connection open with `peer` and opens none:
-    /// [`SendErrorKind::NotConnected`](crate::types::SendErrorKind::NotConnected)
-    /// without one. As [`send_to`](Self::send_to) over UDP. An endpoint that
-    /// wraps another forwards it.
-    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
-        self.send_to(buf, peer).await
     }
 
     /// Await the next inbound packet. `None` once the
@@ -182,9 +177,6 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
         connection: ConnectionId,
     ) -> Result<(), SendError> {
         (**self).send_on(buf, dst, connection).await
-    }
-    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
-        (**self).send_open(buf, peer).await
     }
     async fn recv(&self) -> Option<UdpPacket> {
         (**self).recv().await

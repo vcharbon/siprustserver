@@ -92,6 +92,8 @@ pub type Unfit = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
 
 /// A connection whose peer is known.
 pub struct Secured {
+    /// An error it gives may hold the [`Insecure`] that says why the peer ends
+    /// the connection: [`Insecure::RefusedByPeer`] where it refuses this side.
     pub stream: ByteStream,
     pub peer: PeerIdentity,
     /// The connection is cut as it resolves.
@@ -171,6 +173,14 @@ impl Insecure {
         }
     }
 }
+
+impl std::fmt::Display for Insecure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+impl std::error::Error for Insecure {}
 
 /// How a listener secures its connections. The endpoint bounds the time and the
 /// number of what runs here.

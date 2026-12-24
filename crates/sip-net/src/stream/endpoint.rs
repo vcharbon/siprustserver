@@ -15,7 +15,7 @@ use tokio::time::Instant;
 
 use super::bytes::{ByteListener, ByteStream, ByteStreams};
 use super::connection::{serve, Held};
-use super::counters::{bump, StreamCounters, Tally};
+use super::counters::{bump, CloseReason, StreamCounters, Tally};
 use super::inbound::Inbound;
 use super::limits::{BindStreamOpts, StreamLimits};
 use super::outbox::Refused;
@@ -50,11 +50,31 @@ pub(super) struct Shared {
     peers: PeerKeys,
 }
 
+/// Leaves nothing of a connection served once dropped, however its task ends.
+struct Served<'a> {
+    shared: &'a Shared,
+    connection: &'a Connection,
+    ended: CloseReason,
+}
+
+impl Drop for Served<'_> {
+    fn drop(&mut self) {
+        self.shared.tally.closed(self.ended);
+        self.shared.forget(self.connection);
+    }
+}
+
 impl Shared {
     async fn run(&self, connection: &Connection, held: Held) {
-        let reason = serve(self, connection, held).await;
-        self.tally.closed(reason);
-        self.forget(connection);
+        let mut served = Served { shared: self, connection, ended: CloseReason::Fault };
+        served.ended = serve(self, connection, held).await;
+        if served.ended == CloseReason::RefusedByPeer {
+            connection.outbox.finish();
+            tracing::warn!(peer = %connection.peer, "the peer refused this side's connection");
+            for message in connection.outbox.take_unheard() {
+                self.tell_unreached(message, connection.peer);
+            }
+        }
     }
 
     /// Nothing is left on `connection` from here on.
@@ -89,6 +109,9 @@ impl Shared {
         match self.opened(connection).await {
             Some(held) => {
                 bump(&self.tally.dialled);
+                if held.peer.is_some() {
+                    connection.outbox.keep_until_heard();
+                }
                 self.run(connection, held).await;
             }
             None => self.give_up(connection),
@@ -105,19 +128,16 @@ impl Shared {
         let Some(securing) = self.securing.clone() else { return Some(Held::plain(stream)) };
         let ends = Ends { local: self.local, peer: connection.peer };
         let secured = self.secured(deadline, async move { securing.connect(stream, ends).await });
-        match secured.await {
+        let refused = match secured.await {
             Ok(secured) if Some(self.peers.of(&secured.peer.name)) == connection.id.peer() => {
-                Some(Held::secured(secured))
+                return Some(Held::secured(secured));
             }
-            Ok(_) => {
-                self.tally.insecure(Insecure::Unnamed);
-                None
-            }
-            Err(reason) => {
-                self.tally.insecure(reason);
-                None
-            }
-        }
+            Ok(_) => Insecure::Unnamed,
+            Err(reason) => reason,
+        };
+        self.tally.insecure_dialled(refused);
+        tracing::warn!(peer = %connection.peer, reason = %refused, "a connection to a peer was not secured");
+        None
     }
 
     /// What `securing` makes of a connection by `deadline`, on the runtime for
@@ -140,7 +160,7 @@ impl Shared {
             return self.serve_accepted(Held::plain(stream), peer).await;
         };
         let Ok(place) = self.securings.clone().try_acquire_owned() else {
-            return self.tally.insecure(Insecure::Crowded);
+            return self.turn_away(Insecure::Crowded, peer);
         };
         let deadline = Instant::now() + self.limits.secured_within;
         let ends = Ends { local: self.local, peer };
@@ -149,8 +169,14 @@ impl Shared {
         drop(place);
         match secured {
             Ok(secured) => self.serve_accepted(Held::secured(secured), peer).await,
-            Err(reason) => self.tally.insecure(reason),
+            Err(reason) => self.turn_away(reason, peer),
         }
+    }
+
+    /// Counts and tells why `peer` is not let in: nothing it sent is told.
+    fn turn_away(&self, reason: Insecure, peer: SocketAddr) {
+        self.tally.insecure(reason);
+        tracing::debug!(%peer, %reason, "a peer's connection was not secured");
     }
 
     async fn serve_accepted(&self, held: Held, peer: SocketAddr) {
@@ -161,39 +187,33 @@ impl Shared {
     }
 
     /// The most recent connection a message to `dst` goes on, or a new one its
-    /// caller opens (`true`). One that is secured is that of the peer expected
-    /// at `dst`; where none is, it was opened from there, and none is opened.
-    fn way_to(&self, dst: SocketAddr) -> Result<(Arc<Connection>, bool), Refused> {
+    /// caller opens (`true`). Where connections are secured it is that of the
+    /// peer expected at `dst`, and none where nobody is: an address says who is
+    /// there to nobody.
+    fn way_to(&self, dst: SocketAddr) -> Way {
         let Some(securing) = &self.securing else {
             return Ok(self.table.newest_or_new(dst, None));
         };
-        match securing.expected(dst) {
-            Some(name) => Ok(self.table.newest_or_new(dst, Some(self.peers.of(&name)))),
-            None => self.table.newest(dst).map(|c| (c, false)).ok_or(Refused::Unserved),
-        }
+        let who = self.peers.of(&securing.expected(dst).ok_or(Refused::Unserved)?);
+        Ok(self.table.newest_or_new(dst, Some(who)))
     }
 
     /// The most recent connection a message for the peer of `gone` goes on, now
-    /// that `gone` is closed: that peer's, wherever it is opened from.
+    /// that `gone` is closed: that peer's, wherever it is opened from, else a new
+    /// one to `dst` where it is the peer expected there.
     fn way_back(&self, gone: ConnectionId, dst: SocketAddr) -> Way {
-        let Some(who) = gone.peer() else { return Way::To(dst) };
+        let Some(who) = gone.peer() else { return self.way_to(dst) };
         if let Some(connection) = self.table.newest_of(who) {
-            return Way::On(connection);
+            return Ok((connection, false));
         }
         let expected = self.securing.as_ref().and_then(|securing| securing.expected(dst));
-        match expected {
-            Some(name) if self.peers.of(&name) == who => Way::To(dst),
-            _ => Way::None,
-        }
+        let is_there = expected.is_some_and(|name| self.peers.of(&name) == who);
+        is_there.then(|| self.table.newest_or_new(dst, Some(who))).ok_or(Refused::Unserved)
     }
 }
 
-/// Where a message goes whose connection is closed.
-enum Way {
-    On(Arc<Connection>),
-    To(SocketAddr),
-    None,
-}
+/// The connection a message goes on, and whether it is a new one to open.
+type Way = Result<(Arc<Connection>, bool), Refused>;
 
 async fn accept(shared: Arc<Shared>, listener: Box<dyn ByteListener>) {
     loop {
@@ -212,9 +232,9 @@ async fn accept(shared: Arc<Shared>, listener: Box<dyn ByteListener>) {
 /// the connection it came in on ([`UdpPacket::connection`]).
 ///
 /// Where the listener secures its connections, one is found and read once its
-/// peer is known, a message states that peer ([`UdpPacket::peer`]), and an
-/// address is dialled only if a peer is expected there: what goes to it goes to
-/// that peer or to nobody.
+/// peer is known, a message states that peer ([`UdpPacket::peer`]), and a send
+/// names a connection received on, or an address where a peer is expected: what
+/// is for a peer goes to it or to nobody.
 ///
 /// Dropped, it accepts nothing more, and each connection ends once what waited
 /// on it is written.
@@ -258,9 +278,9 @@ impl StreamEndpoint {
         Ok(Self { shared, accepting })
     }
 
-    /// Puts `message` on the most recent connection to `dst`, or on a new one.
-    fn put(&self, message: &Bytes, dst: SocketAddr) -> Result<(), Refused> {
-        let (connection, new) = self.shared.way_to(dst)?;
+    /// Puts `message` on the connection `way` gives, and opens a new one.
+    fn put(&self, message: &Bytes, way: Way) -> Result<(), Refused> {
+        let (connection, new) = way?;
         let put = connection.outbox.push(message.clone());
         if new {
             let shared = self.shared.clone();
@@ -318,8 +338,8 @@ impl UdpEndpoint for StreamEndpoint {
     /// included.
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
         let message = Bytes::copy_from_slice(buf);
-        let put = match self.put(&message, dst) {
-            Err(Refused::Ending) => self.put(&message, dst),
+        let put = match self.put(&message, self.shared.way_to(dst)) {
+            Err(Refused::Ending) => self.put(&message, self.shared.way_to(dst)),
             put => put,
         };
         if matches!(put, Err(Refused::Full | Refused::Unserved)) {
@@ -334,25 +354,16 @@ impl UdpEndpoint for StreamEndpoint {
         dst: SocketAddr,
         connection: ConnectionId,
     ) -> Result<(), SendError> {
-        let put = |c: Arc<Connection>| c.outbox.push(Bytes::copy_from_slice(buf));
-        let open = self.shared.table.get(connection);
-        match open.map_or(Err(Refused::Ending), put) {
-            Err(Refused::Ending) => {}
-            put => return put.map_err(refusal),
+        let message = Bytes::copy_from_slice(buf);
+        let shared = &self.shared;
+        let open = shared.table.get(connection).map(|open| (open, false));
+        let mut put = self.put(&message, open.ok_or(Refused::Ending));
+        for _ in 0..2 {
+            if put == Err(Refused::Ending) {
+                put = self.put(&message, shared.way_back(connection, dst));
+            }
         }
-        match self.shared.way_back(connection, dst) {
-            Way::On(connection) => put(connection).map_err(refusal),
-            Way::To(dst) => self.send_to(buf, dst).await,
-            Way::None => Err(refusal(Refused::Unserved)),
-        }
-    }
-
-    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
-        let put = |c: Arc<Connection>| c.outbox.push(Bytes::copy_from_slice(buf));
-        match self.shared.table.newest(peer).map_or(Err(Refused::Ending), put) {
-            Err(Refused::Ending) => Err(refusal(Refused::Unserved)),
-            put => put.map_err(refusal),
-        }
+        put.map_err(refusal)
     }
 
     async fn recv(&self) -> Option<UdpPacket> {

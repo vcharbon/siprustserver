@@ -23,14 +23,18 @@ pub(super) enum Lane {
     Events,
     /// The unattributed lane.
     Unattributed,
+    /// The keepalive lane.
+    Keepalive,
 }
 
 impl Owner {
-    /// The output of `req`, a request no transaction here holds: the
-    /// unattributed lane when the layer runs one and `req` names no call
+    /// The output of `req`, a request no transaction here holds: the keepalive
+    /// lane for a [probe](Self::rides_keepalive_lane); the unattributed lane when the layer runs one and `req` names no call
     /// ([`names_no_call`]); else the event queue.
     pub(super) fn lane_of(&self, req: &SipRequest) -> Lane {
-        if self.unattributed_tx.is_some() && names_no_call(req) {
+        if self.rides_keepalive_lane(req) {
+            Lane::Keepalive
+        } else if self.unattributed_tx.is_some() && names_no_call(req) {
             Lane::Unattributed
         } else {
             Lane::Events
@@ -68,7 +72,7 @@ impl Owner {
     /// the lane is full, so it stays behind the request it follows.
     pub(super) fn emit_critical_on(&mut self, lane: Lane, event: TransactionEvent) {
         match lane {
-            Lane::Events => self.emit_critical(event),
+            Lane::Events | Lane::Keepalive => self.emit_critical(event),
             Lane::Unattributed => {
                 self.deferred_unattributed.push_back(event);
                 self.flush_deferred_unattributed();
@@ -98,6 +102,9 @@ impl Owner {
     /// event queue, drop-newest and counted on the unattributed lane. `true`
     /// when the lane took the event.
     pub(super) fn emit_on(&mut self, lane: Lane, event: TransactionEvent) -> bool {
+        if lane == Lane::Keepalive {
+            return self.emit_keepalive(event);
+        }
         let Some(tx) = self.unattributed_tx.as_ref().filter(|_| lane == Lane::Unattributed) else {
             return self.emit(event);
         };

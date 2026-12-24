@@ -117,9 +117,6 @@ impl UdpEndpoint for Unwrapping {
     ) -> Result<(), SendError> {
         self.inner.send_on(buf, dst, connection).await
     }
-    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
-        self.inner.send_open(buf, peer).await
-    }
     fn transport(&self) -> sip_message::Transport {
         self.inner.transport()
     }

@@ -7,8 +7,6 @@
 //! INVITE here matches it. The rest of the server transaction lives in
 //! `layer::server`.
 
-use std::net::SocketAddr;
-
 use bytes::Bytes;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::header::Via;
@@ -22,6 +20,7 @@ use super::copy_gate::opening_copies;
 use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
+use super::reliable::Toward;
 use super::txn::{NewTransaction, Transaction, TxnId, TxnState, UnsentCancel};
 use super::unattributed_lane::Lane;
 use super::unrepeated::Dropped;
@@ -62,7 +61,7 @@ impl Owner {
         (src, home): Arrival,
         datagram: Option<Bytes>,
     ) -> bool {
-        let cancel_dest = self.answered_at(req.top_via(), src, home);
+        let cancel_dest = self.answered_at(&req, src, home);
         let call_id = req.call_id();
         let from = req.from();
         let from_tag = from.tag().unwrap_or_default();
@@ -163,16 +162,17 @@ impl Owner {
         let opts = GenerateResponseOpts { to_tag: uas_to_tag.clone(), ..Default::default() };
         let hold = self.holds_cancel_answers() || invite_open;
         let cancel_ok = generate_response(&req, 200, "OK", &opts).ok();
-        let cancel_ok = cancel_ok.map(|ok| (ok.image().clone(), cancel_dest));
+        let cancel_ok = cancel_ok.map(|ok| (ok.image().clone(), cancel_dest.clone()));
         if let Some((buf, _)) = cancel_ok.as_ref() {
             self.settle_cancel_txn(&req, home, buf);
         }
         if let Some((buf, dest)) = cancel_ok.as_ref().filter(|_| !hold) {
-            self.send_buffer(homed, call_id.as_str(), buf, *dest).await;
+            self.send_buffer(homed, call_id.as_str(), buf, dest.clone()).await;
         }
 
         // 487 Request Terminated on the matched INVITE.
-        let invite_dest = self.server(id).and_then(|t| t.destination).unwrap_or(cancel_dest);
+        let invite_dest =
+            self.server(id).and_then(Transaction::toward).unwrap_or(cancel_dest.clone());
         let original = self.server(id).and_then(|t| t.original_request.clone());
         let terminated =
             original.and_then(|o| generate_response(&o, 487, "Request Terminated", &opts).ok());
@@ -180,7 +180,7 @@ impl Owner {
         if let Some(terminated) = terminated {
             let terminated_buf = terminated.image().clone();
             if hold {
-                held_487 = Some((terminated_buf.clone(), invite_dest));
+                held_487 = Some((terminated_buf.clone(), invite_dest.clone()));
             } else {
                 self.send_buffer(homed, call_id.as_str(), &terminated_buf, invite_dest).await;
             }
@@ -231,7 +231,7 @@ impl Owner {
         homed: (&Homes, HomeId),
         req: &SipRequest,
         id: ServerTxnId<'_>,
-        dest: SocketAddr,
+        dest: Toward,
     ) -> bool {
         if !self.cancel_copy_owed(id) {
             return true;
@@ -249,7 +249,7 @@ impl Owner {
         homed: (&Homes, HomeId),
         req: &SipRequest,
         to_tag: Option<String>,
-        dest: SocketAddr,
+        dest: Toward,
     ) {
         let opts = GenerateResponseOpts { to_tag, ..Default::default() };
         if let Ok(ok) = generate_response(req, 200, "OK", &opts) {
@@ -294,13 +294,14 @@ impl Owner {
         match retired {
             Retired::Absorbed => return,
             Retired::Answered(to_tag) => {
-                let dest = self.answered_at(req.top_via(), src, home);
+                let dest = self.answered_at(&req, src, home);
                 self.send_cancel_ok((homes, home), &req, Some(to_tag), dest).await;
                 return;
             }
             Retired::Unknown | Retired::Reopens(_) => {}
         }
         let Some(key) = ServerTxnKey::of(&req) else { return };
+        let toward = self.answered_at(&req, src, home);
         let head = NewTransaction {
             id: TxnId::Server(key.clone()),
             kind: TxnKind::NonInvite,
@@ -313,12 +314,15 @@ impl Owner {
             leg_id: None,
             incarnation_mark: None,
             state: TxnState::Trying,
-            destination: Some(self.answered_at(req.top_via(), src, home)),
+            destination: Some(toward.address()),
             home,
         };
         let continued = matches!(retired, Retired::Reopens(_));
         let copies = opening_copies(&Method::Cancel, retired);
-        self.open_txn_with(head, |txn| txn.copies = Some(copies));
+        self.open_txn_with(head, |txn| {
+            txn.copies = Some(copies);
+            txn.back = toward.back();
+        });
         let event = TransactionEvent::Message {
             message: Box::new(SipMessage::Request(req)),
             src,

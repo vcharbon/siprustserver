@@ -5,7 +5,6 @@
 
 use std::sync::atomic::Ordering::Relaxed;
 
-use sip_message::received::response_destination;
 use sip_message::{SipParseError, SipRequest};
 use tokio::time::Instant;
 
@@ -59,12 +58,7 @@ impl Owner {
             served.is_over_streams() || cap.try_take(now)
         }) {
             ParseRefusal::Answer(response) => {
-                // §18.2.2: the stamped top Via's response target.
-                let dest = if served.is_over_streams() {
-                    src
-                } else {
-                    response_destination(response.top_via()).unwrap_or(src)
-                };
+                let dest = self.back_to_sender(response.top_via(), src, home);
                 self.send_uncounted((homes, home), response.image(), dest).await;
                 self.metrics.parse_refusals_answered.fetch_add(1, Relaxed);
             }

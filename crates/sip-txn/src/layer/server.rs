@@ -29,6 +29,7 @@ use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Hold;
 use super::owner::Owner;
+use super::reliable::Toward;
 use super::txn::{NewTransaction, Timer, TxnId, TxnRef, TxnState};
 use super::unattributed_lane::Lane;
 use super::unrepeated::Dropped;
@@ -74,15 +75,16 @@ impl Owner {
         let buf: Bytes = msg.image().clone();
 
         if cancel_unheld {
+            let dest = Toward::answer(dest);
             self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
             return buf;
         }
 
-        let mut dest = dest;
+        let mut dest = Toward::answer(dest);
         let mut home = home;
         let mut in_txn = false;
         if let Some(id) = ServerTxnId::of_response(&msg) {
-            if let Some((held, held_home)) = self.server(id).map(|t| (t.destination, t.home)) {
+            if let Some((held, held_home)) = self.server(id).map(|t| (t.toward(), t.home)) {
                 in_txn = true;
                 dest = held.unwrap_or(dest);
                 home = held_home;
@@ -121,7 +123,7 @@ impl Owner {
             }
         }
 
-        if !in_txn && self.answers_statelessly(&cseq_method, true) {
+        if !in_txn && self.answers_statelessly(&cseq_method, true, answering) {
             self.send_uncounted((homes, home), &buf, dest).await;
         } else {
             self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
@@ -290,20 +292,15 @@ impl Owner {
             return;
         }
 
-        // ── Out-of-dialog OPTIONS, stateless (RFC 3261 §8.2.7) ─────────────────
-        if self.rides_keepalive_lane(&req) {
-            self.hand_up_or_refuse(req, (src, home), datagram, Self::emit_keepalive);
-            return;
-        }
-
         let lane = self.lane_of(&req);
         if !self.lane_has_room(lane) {
-            self.owe_refusal(&req, (src, home), Dropped::NoRoom);
+            let back = self.answered_at(&req, src, home);
+            self.owe_refusal(&req, (back, home), Dropped::NoRoom);
             return;
         }
-        if self.answers_statelessly(req.method(), req.to().tag().is_none()) {
-            let on_lane = |owner: &mut Self, event| owner.emit_on(lane, event);
-            self.hand_up_or_refuse(req, (src, home), datagram, on_lane);
+        if self.answers_statelessly(req.method(), req.to().tag().is_none(), home) {
+            let event = self.upward(req, (src, home), datagram);
+            self.emit_on(lane, event);
             return;
         }
         let retired = self.retired_copy(&req, home);
@@ -322,12 +319,13 @@ impl Owner {
         let is_invite = matches!(kind, TxnKind::Invite);
         // Every response of the transaction leaves to one address: its
         // request's stamped response target (§18.2.2), fixed now.
+        let toward = self.answered_at(&req, src, home);
         let Received { request: req, destination, .. } = self.stamp(req, src, home);
         let Some(id) = ServerTxnId::of_request(&req) else { return };
         let continued = matches!(retired, Retired::Reopens(_));
         let copies = opening_copies(req.method(), retired);
         let held = if is_invite {
-            match self.judge_new_invite((homes, home), &req, destination).await {
+            match self.judge_new_invite((homes, home), &req, toward.clone()).await {
                 NewInvite::Refused => return,
                 NewInvite::Admitted { held } => held,
             }
@@ -358,6 +356,7 @@ impl Owner {
         };
         self.open_txn_with(head, |txn| {
             txn.held = held;
+            txn.back = toward.back();
             txn.copies = Some(copies);
             txn.arrived_at = arrived;
         });
@@ -431,25 +430,6 @@ impl Owner {
         self.emit_on(lane, event)
     }
 
-    /// Hand `req`, received as `datagram` where `arrival` says, to the TU with
-    /// no transaction, through `offer`; one that came on a connection and that
-    /// `offer` drops is refused.
-    fn hand_up_or_refuse(
-        &mut self,
-        req: SipRequest,
-        arrival: Arrival,
-        datagram: Bytes,
-        offer: impl FnOnce(&mut Self, TransactionEvent) -> bool,
-    ) {
-        let unrepeated = self.is_reliable(arrival.1).then(|| req.clone());
-        let event = self.upward(req, arrival, datagram);
-        if !offer(self, event) {
-            if let Some(req) = unrepeated {
-                self.owe_refusal(&req, arrival, Dropped::NoRoom);
-            }
-        }
-    }
-
     /// The event passing `req`, received from `src` on `home` as `datagram`,
     /// up to the consumer, its top Via stamped (RFC 3261 §18.2.1).
     fn upward(&self, req: SipRequest, (src, home): Arrival, datagram: Bytes) -> TransactionEvent {
@@ -518,8 +498,8 @@ impl Owner {
         let owes_trying =
             existing.kind == TxnKind::Invite && existing.state == TxnState::Proceeding;
         let homed = (homes, existing.home);
-        let held = existing.destination;
-        let dest = held.unwrap_or_else(|| self.answered_at(req.top_via(), src, home));
+        let held = existing.toward();
+        let dest = held.unwrap_or_else(|| self.answered_at(req, src, home));
         match replay {
             Some((cached, status, method)) => {
                 self.send_buffer(homed, req.call_id().as_str(), &cached, dest).await;

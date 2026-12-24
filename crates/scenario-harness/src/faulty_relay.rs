@@ -150,13 +150,6 @@ impl UdpEndpoint for FaultyEndpoint {
             None => Ok(()),
         }
     }
-    async fn send_open(&self, buf: &[u8], peer: SocketAddr) -> Result<(), SendError> {
-        match self.fault.send(peer) {
-            Some(to) if to == peer => self.inner.send_open(buf, peer).await,
-            Some(to) => self.inner.send_to(buf, to).await,
-            None => Ok(()),
-        }
-    }
     fn transport(&self) -> sip_message::Transport {
         self.inner.transport()
     }

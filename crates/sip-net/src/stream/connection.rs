@@ -1,6 +1,7 @@
 //! One connection's life: what arrives is split and queued, what waits is
 //! written, until either side ends it.
 
+use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use super::bytes::ByteStream;
 use super::counters::{bump, CloseReason};
 use super::endpoint::Shared;
 use super::inbound::{Behind, Lane, Place};
-use super::secure::{PeerIdentity, Secured, Unfit};
+use super::secure::{Insecure, PeerIdentity, Secured, Unfit};
 use super::table::Connection;
 use crate::arrival::Arrival;
 use crate::pre_ingress;
@@ -64,7 +65,44 @@ pub(super) async fn serve(shared: &Shared, connection: &Connection, held: Held) 
     if reason == CloseReason::Released {
         let _ = timeout(within, discard(&mut reader)).await;
     }
-    reason
+    told_by_peer(connection, reason, &mut reader).await
+}
+
+/// How long what a peer said last is read for, once a write to it fails.
+const LAST_WORDS: Duration = Duration::from_millis(200);
+
+/// `reason`, or that the peer refused this side: it closes behind its refusal,
+/// so a write may fail before that is read.
+async fn told_by_peer(
+    connection: &Connection,
+    reason: CloseReason,
+    reader: &mut (impl AsyncRead + Unpin),
+) -> CloseReason {
+    if reason != CloseReason::Broken || !connection.outbox.is_unheard() {
+        return reason;
+    }
+    let mut buf = vec![0_u8; READ_BYTES];
+    let last = async {
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) => return reason,
+                Ok(_) => {}
+                Err(error) => return failed(&error, false),
+            }
+        }
+    };
+    timeout(LAST_WORDS, last).await.unwrap_or(reason)
+}
+
+/// Why a read failed with `error`, `mid_message` or not. A secured stream closed
+/// with no word of it is an error to its reader, and usual.
+fn failed(error: &std::io::Error, mid_message: bool) -> CloseReason {
+    let refused = error.get_ref().and_then(|inner| inner.downcast_ref::<Insecure>());
+    match refused {
+        Some(Insecure::RefusedByPeer) => CloseReason::RefusedByPeer,
+        _ if error.kind() == ErrorKind::UnexpectedEof && !mid_message => CloseReason::PeerClosed,
+        _ => CloseReason::Broken,
+    }
 }
 
 /// Ends `within` after the connection was asked to end.
@@ -147,6 +185,7 @@ async fn read(
     };
     let mut buf = vec![0_u8; READ_BYTES];
     let mut started: Option<Instant> = None;
+    let mut heard = false;
     loop {
         let read = match started {
             None => reading.next_bytes(reader, &mut buf).await,
@@ -161,8 +200,11 @@ async fn read(
         let bytes = match read {
             Ok(0) => return CloseReason::PeerClosed,
             Ok(n) => buf.get(..n).unwrap_or(&buf),
-            Err(_) => return CloseReason::Broken,
+            Err(error) => return failed(&error, reading.splitter.mid_message()),
         };
+        if !std::mem::replace(&mut heard, true) {
+            connection.outbox.heard();
+        }
         reading.splitter.push(bytes);
         let messages = match hand_up(shared, connection, &mut reading).await {
             Ok(messages) => messages,

@@ -17,6 +17,7 @@ use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Hold;
 use super::owner::Owner;
+use super::reliable::Toward;
 use super::txn::{CancelWire, HeldCancel, NewTransaction, Timer, TxnId, TxnRef, TxnState};
 use super::via_marks::{extract_via_custom_params, ViaMarks};
 
@@ -161,7 +162,7 @@ impl Owner {
             txn.last_response = Some(provisional.image().clone());
             txn.last_response_status = Some(provisional.status());
         }
-        if let Some(dest) = destination {
+        if let Some(dest) = destination.map(Toward::answer) {
             let homed = (homes, HomeId::FIRST);
             self.send_buffer(homed, provisional.call_id().as_str(), provisional.image(), dest)
                 .await;
@@ -191,7 +192,7 @@ impl Owner {
             if !occupant.state.is_active() {
                 return false;
             }
-            let dest = occupant.destination.filter(|_| !occupant.seeded);
+            let dest = occupant.toward().filter(|_| !occupant.seeded);
             let homed = (homes, occupant.home);
             self.attribute_server(key.id(), call_ref);
             self.accept(key.id(), &response);
@@ -259,7 +260,7 @@ impl Owner {
         let occupant = match self.server(key.id()) {
             Some(occupant) if !occupant.state.is_active() => return false,
             Some(occupant) => {
-                let source = (occupant.destination.unwrap_or(dest), occupant.home);
+                let source = (occupant.toward().unwrap_or(Toward::answer(dest)), occupant.home);
                 self.attribute_server(key.id(), call_ref);
                 Some(source)
             }
@@ -291,8 +292,8 @@ impl Owner {
             txn.last_response_status = Some(response.status());
             txn.original_request = None;
         }
-        if let (Some((source, _)), Some(txn)) = (occupant, self.server_mut(key.id())) {
-            txn.destination = Some(source);
+        if let (Some((source, _)), Some(txn)) = (&occupant, self.server_mut(key.id())) {
+            txn.destination = Some(source.address());
         }
         if awaits_ack {
             self.await_refusal_ack(&response);

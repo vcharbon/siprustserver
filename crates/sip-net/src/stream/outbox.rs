@@ -34,7 +34,26 @@ struct Waiting {
     /// Whether the connection is open: until then a message past the bound is
     /// refused alone.
     opened: bool,
+    /// What was written while nothing came from the peer, `max_bytes` at most,
+    /// kept where the peer may yet refuse the connection.
+    unheard: Option<Unheard>,
     ending: Option<Ending>,
+}
+
+#[derive(Debug, Default)]
+struct Unheard {
+    messages: Vec<Bytes>,
+    bytes: usize,
+}
+
+impl Unheard {
+    fn keep(&mut self, message: &Bytes, max_bytes: usize) {
+        let bytes = self.bytes.saturating_add(message.len());
+        if bytes <= max_bytes {
+            self.bytes = bytes;
+            self.messages.push(message.clone());
+        }
+    }
 }
 
 /// Why a message was not taken.
@@ -73,6 +92,34 @@ impl Outbox {
 
     pub fn open(&self) {
         poison::outbox(&self.waiting).opened = true;
+    }
+
+    pub fn is_open(&self) -> bool {
+        poison::outbox(&self.waiting).opened
+    }
+
+    /// Keeps what is written from here on until the peer is [`heard`](Self::heard).
+    pub fn keep_until_heard(&self) {
+        poison::outbox(&self.waiting).unheard = Some(Unheard::default());
+    }
+
+    pub fn heard(&self) {
+        poison::outbox(&self.waiting).unheard = None;
+    }
+
+    pub fn is_unheard(&self) -> bool {
+        poison::outbox(&self.waiting).unheard.is_some()
+    }
+
+    /// Every message its peer, never heard, had no part of: written or not, the
+    /// oldest first. None where it was heard.
+    pub fn take_unheard(&self) -> Vec<Bytes> {
+        let mut waiting = poison::outbox(&self.waiting);
+        let Some(unheard) = waiting.unheard.take() else { return Vec::new() };
+        waiting.in_hand = false;
+        waiting.bytes = 0;
+        let rest = std::mem::take(&mut waiting.messages);
+        unheard.messages.into_iter().chain(rest).collect()
     }
 
     pub fn push(&self, message: Bytes) -> Result<(), Refused> {
@@ -144,6 +191,9 @@ impl Outbox {
                 }
                 if let Some(message) = waiting.messages.pop_front() {
                     waiting.in_hand = true;
+                    if let Some(unheard) = waiting.unheard.as_mut() {
+                        unheard.keep(&message, self.max_bytes);
+                    }
                     return Some(message);
                 }
                 if waiting.ending.is_some() {

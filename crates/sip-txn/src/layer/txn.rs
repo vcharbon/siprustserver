@@ -4,6 +4,7 @@
 //! `layer::server`; when a transaction leaves the map is `layer::lifetime`.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use sip_message::{Method, SipRequest};
@@ -16,6 +17,7 @@ use super::copies::{Copies, FinalCopies};
 use super::home::HomeId;
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Lifetime;
+use super::reliable::{Back, Toward};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TxnRole {
@@ -173,8 +175,8 @@ pub(super) type HeldAs = (String, String, u32, HomeId);
 /// The answers to a CANCEL an INVITE server transaction holds: the CANCEL's
 /// 200 and the INVITE's 487, each as it leaves and where.
 pub(super) struct UnsentCancel {
-    pub(super) cancel_ok: Option<(Bytes, SocketAddr)>,
-    pub(super) terminated: Option<(Bytes, SocketAddr)>,
+    pub(super) cancel_ok: Option<(Bytes, Toward)>,
+    pub(super) terminated: Option<(Bytes, Toward)>,
     /// The key the transaction is held under in `Owner::held_cancels`.
     pub(super) held_as: HeldAs,
     /// The INVITE is still active, its 487 not yet its final: the release
@@ -242,6 +244,12 @@ pub(super) struct NewTransaction {
 }
 
 impl Transaction {
+    /// Where a server transaction's answers go.
+    pub(super) fn toward(&self) -> Option<Toward> {
+        let back = self.back.clone();
+        self.destination.map(|address| Toward::Answer { address, back })
+    }
+
     /// The one constructor every path that puts a transaction in the map uses
     /// — a send, an admitted request, a seed — so the record's shape is written
     /// once. `lifetime` comes from `layer::lifetime`, which arms it.
@@ -263,6 +271,7 @@ impl Transaction {
             incarnation_mark: head.incarnation_mark,
             state: head.state,
             destination: head.destination,
+            back: None,
             home: head.home,
             created_at: now,
             arrived_at: now,
@@ -401,6 +410,9 @@ pub(super) struct Transaction {
     /// server transaction, its request's response target (RFC 3261 §18.2.2)
     /// fixed when it opened.
     pub(super) destination: Option<SocketAddr>,
+    /// The connection a request opened this server transaction on; `None` over
+    /// UDP and on a seed.
+    pub(super) back: Option<Arc<Back>>,
     /// The home everything it sends leaves from: a server transaction's, the
     /// one its request arrived on; a client transaction's, the one its request
     /// was sent on (ADR-0079). It does not key the transaction.

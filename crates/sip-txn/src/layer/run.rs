@@ -94,7 +94,7 @@ pub(super) async fn run(
             Work::Sweep => owner.sweep(),
             Work::Packet(mut p, home) => {
                 let place = std::mem::take(&mut p.queued);
-                let carried = OnStream { behind: p.behind, place };
+                let carried = OnStream { connection: p.connection, behind: p.behind, place };
                 owner.on_stream = owner.is_reliable(home).then_some(carried);
                 owner.handle_packet(&homes, p, home).await;
                 owner.on_stream = None;

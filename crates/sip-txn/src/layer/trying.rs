@@ -80,7 +80,7 @@ impl Owner {
         };
         let owed = txn.kind == TxnKind::Invite && silent;
         let home = txn.home;
-        let (Some(request), Some(dest)) = (txn.original_request.as_deref(), txn.destination) else {
+        let (Some(request), Some(dest)) = (txn.original_request.as_deref(), txn.toward()) else {
             return false;
         };
         if !owed {

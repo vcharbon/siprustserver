@@ -6,7 +6,6 @@
 //! [`InviteRefusals`]: every later copy of one INVITE draws the same refusal,
 //! whichever stage refused it first, and its ACK ends here.
 
-use std::net::SocketAddr;
 use std::sync::atomic::Ordering::Relaxed;
 
 use sip_message::SipRequest;
@@ -17,6 +16,7 @@ use super::home::{HomeId, Homes};
 use super::new_call_gate::Carried;
 use super::owner::Owner;
 use super::refusals::{Admission, RefusedCopy};
+use super::reliable::Toward;
 
 /// Ceilings on the deferred backlog (the critical events a full output queue
 /// holds for later), in events, and the classifier a new INVITE is judged
@@ -77,7 +77,7 @@ impl Owner {
         &mut self,
         (homes, home): (&Homes, HomeId),
         req: &SipRequest,
-        dest: SocketAddr,
+        dest: Toward,
     ) -> NewInvite {
         let Some(refusals) = self.refusals.clone() else {
             return NewInvite::Admitted { held: false };

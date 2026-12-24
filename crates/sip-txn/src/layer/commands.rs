@@ -17,7 +17,11 @@ impl Owner {
                 if awaits_ack {
                     self.await_refusal_ack(&msg);
                 }
-                let sent = self.do_send_response((homes, home), *msg, dest).await;
+                let sent = if self.keeps_no_trace_of(&msg) {
+                    self.do_send_stateless_response((homes, home), *msg, dest).await
+                } else {
+                    self.do_send_response((homes, home), *msg, dest).await
+                };
                 let _ = reply.send(sent);
             }
             Command::SendStatelessResponse { msg, dest, home, reply } => {

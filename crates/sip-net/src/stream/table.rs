@@ -40,6 +40,14 @@ fn unlist<K: Hash + Eq>(listed: &mut Listed<K>, under: &K, id: ConnectionId) {
     }
 }
 
+/// The most recent of `connections` that serves `who`: an open one where there
+/// is, as one being opened may never be.
+fn newest(connections: &[Arc<Connection>], who: Option<PeerKey>) -> Option<&Arc<Connection>> {
+    let mut serving = connections.iter().rev().filter(|c| c.serves(who)).peekable();
+    let latest = serving.peek().copied();
+    serving.find(|c| c.outbox.is_open()).or(latest)
+}
+
 #[derive(Debug, Default)]
 struct Held {
     by_id: HashMap<ConnectionId, Arc<Connection>>,
@@ -50,7 +58,7 @@ struct Held {
 
 impl Held {
     fn newest(&self, at: SocketAddr, who: Option<PeerKey>) -> Option<&Arc<Connection>> {
-        self.by_address.get(&at)?.iter().rev().find(|c| c.serves(who))
+        newest(self.by_address.get(&at)?, who)
     }
 }
 
@@ -96,17 +104,11 @@ impl Table {
         }
     }
 
-    /// The most recent connection with the address `peer` that still takes
-    /// messages.
-    pub fn newest(&self, peer: SocketAddr) -> Option<Arc<Connection>> {
-        poison::table(&self.held).newest(peer, None).cloned()
-    }
-
     /// The most recent connection of `who`, from any address, that still takes
     /// messages.
     pub fn newest_of(&self, who: PeerKey) -> Option<Arc<Connection>> {
         let held = poison::table(&self.held);
-        held.by_peer.get(&who)?.iter().rev().find(|c| c.serves(None)).cloned()
+        newest(held.by_peer.get(&who)?, None).cloned()
     }
 
     /// The connection `id`, while it takes messages.

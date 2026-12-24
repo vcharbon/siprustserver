@@ -6,7 +6,6 @@
 //! out-of-dialog OPTIONS and the stateless 400 of a refused parse are outside
 //! the budget.
 
-use std::net::SocketAddr;
 use std::sync::atomic::Ordering::Relaxed;
 
 use sip_message::{Method, SipMessage, SipRequest};
@@ -18,6 +17,7 @@ use super::call_id_budget::Admission;
 use super::home::{HomeId, Homes};
 use super::key::ServerTxnId;
 use super::owner::Owner;
+use super::reliable::Toward;
 
 /// The way a datagram crosses the layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,15 +54,19 @@ impl Owner {
     /// Whether a request of `method`, out of dialog when `tagless`, opens no
     /// transaction here, and its answer leaves raw: an out-of-dialog OPTIONS
     /// under [`stateless_options`](crate::TransactionConfig).
-    pub(super) fn answers_statelessly(&self, method: &Method, tagless: bool) -> bool {
+    pub(super) fn answers_statelessly(&self, method: &Method, tagless: bool, home: HomeId) -> bool {
+        !self.is_reliable(home) && self.is_stateless_options(method, tagless)
+    }
+
+    fn is_stateless_options(&self, method: &Method, tagless: bool) -> bool {
         self.stateless_options && *method == Method::Options && tagless
     }
 
-    /// Whether `req` rides the keepalive lane: one passed up with no
-    /// transaction that is a probe to the layer's
+    /// Whether `req` rides the keepalive lane: an out-of-dialog OPTIONS under
+    /// [`stateless_options`](crate::TransactionConfig) that is a probe to the layer's
     /// [`keepalive_key`](crate::TransactionConfig) ([`crate::is_probe`]).
     pub(super) fn rides_keepalive_lane(&self, req: &SipRequest) -> bool {
-        self.answers_statelessly(req.method(), req.to().tag().is_none())
+        self.is_stateless_options(req.method(), req.to().tag().is_none())
             && crate::is_probe(req, self.keepalive_key.as_ref())
     }
 
@@ -73,7 +77,7 @@ impl Owner {
         (homes, home): (&Homes, HomeId),
         call_id: &str,
         buf: &[u8],
-        dest: SocketAddr,
+        dest: impl Into<Toward>,
     ) {
         if self.within_budget((call_id, home), Direction::Out) {
             self.send_uncounted((homes, home), buf, dest).await;
@@ -87,13 +91,16 @@ impl Owner {
         &self,
         (homes, home): (&Homes, HomeId),
         buf: &[u8],
-        dest: SocketAddr,
+        dest: impl Into<Toward>,
     ) {
+        let dest = dest.into();
         match homes.get(home) {
             Some(served) if served.is_over_streams() => {
-                self.metrics.count_send(self.send_on_connection(served, buf, dest).await)
+                self.metrics.count_send(self.send_on_connection(served, buf, &dest).await)
             }
-            Some(served) => self.metrics.count_send(served.endpoint().send_to(buf, dest).await),
+            Some(served) => {
+                self.metrics.count_send(served.endpoint().send_to(buf, dest.address()).await)
+            }
             None => self.metrics.count_unserved_send(),
         }
     }

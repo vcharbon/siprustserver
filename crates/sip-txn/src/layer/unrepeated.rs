@@ -16,6 +16,7 @@ use tokio::time::Instant;
 use super::home::{HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
+use super::reliable::Toward;
 use super::txn::{Timer, TxnRef};
 use crate::timers::{ms, T1};
 
@@ -45,28 +46,28 @@ impl Dropped {
 }
 
 impl Owner {
-    /// Owe `req`, received from `src` on `home` and dropped as `why` says, its
-    /// refusal, when it came on a connection.
+    /// Owe `req`, received on `home`, answered at `dest` and dropped as `why`
+    /// says, its refusal, when it came on a connection.
     pub(super) fn owe_refusal(
         &mut self,
         req: &SipRequest,
-        (src, home): (SocketAddr, HomeId),
+        (dest, home): (Toward, HomeId),
         why: Dropped,
     ) {
         if !self.is_reliable(home) || req.method() == Method::Ack {
             return;
         }
-        if let Some(refusal) = self.refusal_of(req, src, why) {
+        if let Some(refusal) = self.refusal_of(req, dest.address(), why) {
             let call_id = req.call_id().as_str().to_string();
-            self.owed_sends.push((call_id, refusal.image().clone(), src, home));
+            self.owed_sends.push((call_id, refusal.image().clone(), dest, home));
         }
     }
 
     /// [`owe_refusal`](Self::owe_refusal) for the request the server
     /// transaction `id` holds and leaves with.
     pub(super) fn owe_refusal_of(&mut self, id: ServerTxnId<'_>, why: Dropped) {
-        if let Some((req, src, home)) = self.unanswered_request(id) {
-            self.owe_refusal(&req, (src, home), why);
+        if let Some((req, dest, home)) = self.unanswered_request(id) {
+            self.owe_refusal(&req, (dest, home), why);
         }
     }
 
@@ -97,15 +98,16 @@ impl Owner {
         if self.server(key.id()).is_none_or(|t| t.created_at != opened) {
             return;
         }
-        let Some((req, src, home)) = self.unanswered_request(key.id()) else { return };
+        let Some((req, dest, home)) = self.unanswered_request(key.id()) else { return };
+        let src = dest.address();
         if let Some(refusal) = self.refusal_of(&req, src, Dropped::CallOver) {
             self.do_send_response((homes, home), refusal, src).await;
         }
     }
 
-    fn unanswered_request(&self, id: ServerTxnId<'_>) -> Option<(SipRequest, SocketAddr, HomeId)> {
+    fn unanswered_request(&self, id: ServerTxnId<'_>) -> Option<(SipRequest, Toward, HomeId)> {
         let txn = self.server(id)?;
-        Some((txn.original_request.as_deref()?.clone(), txn.destination?, txn.home))
+        Some((txn.original_request.as_deref()?.clone(), txn.toward()?, txn.home))
     }
 
     fn refusal_of(&self, req: &SipRequest, src: SocketAddr, why: Dropped) -> Option<SipResponse> {

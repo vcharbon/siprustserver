@@ -31,7 +31,7 @@ use super::key::{ServerTxnId, ServerTxnIdentity, ServerTxnKey};
 use super::new_call_gate::NewCallGate;
 use super::parse_refusal::ParseRefusals;
 use super::refusals::InviteRefusals;
-use super::reliable::Reliable;
+use super::reliable::{Reliable, Toward};
 use super::self_release::SelfReleaseWatch;
 use super::shrink::{shrink_idle, SHRINK_MIN_CAPACITY};
 use super::stream_gate::{OnStream, Queued, StreamGate};
@@ -156,7 +156,7 @@ pub(super) struct Owner {
     /// Held answers to a CANCEL whose transaction left the map this turn,
     /// sent at its end (`layer::held_cancel`), each with its Call-ID and the
     /// home it leaves from.
-    pub(super) owed_sends: Vec<(String, Bytes, SocketAddr, HomeId)>,
+    pub(super) owed_sends: Vec<(String, Bytes, Toward, HomeId)>,
     /// The To-tag this node bound to a dialog it answered as UAS, by
     /// (Call-ID, From-tag) and the home of the transaction that bound it,
     /// with when, kept for Timer L past the transaction so a CANCEL or a
