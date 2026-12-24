@@ -21,7 +21,6 @@ use crate::effects::{FireAndForgetEffect, OutboundBody, OutboundSipEffect, Outbo
 use crate::router::callouts;
 use crate::router::cannot_leave::{self, CannotLeave};
 use crate::router::cut_short;
-use crate::router::owed_final;
 use crate::router::turn_mark::{reach, TurnKind};
 use crate::router::RouterCtx;
 use crate::turn_probe::{EntryStep, Released, TurnPoint};
@@ -130,18 +129,15 @@ impl TurnEntry {
     /// Do again, each a step of `steps`, what an entry that panicked may have
     /// kept from leaving and nothing else sends, to no effect where it left:
     /// the non-2xx it carries to the caller's initial INVITE, from the record
-    /// whatever that reads ([`owed_final::deliver`]), and the releases a call
-    /// the turn ended owes ([`cut_short::release_owed`]). A live takeover copy
-    /// leaves the final to its primary. What the layer holds for the turn
-    /// leaves at the layer's bound, or with the call.
+    /// whatever that reads ([`cut_short::send_stated_final`]), and the releases
+    /// a call the turn ended owes ([`cut_short::release_owed`]). What the layer
+    /// holds for the turn leaves at the layer's bound, or with the call.
     async fn make_good(&self, steps: &mut Steps) {
         let (ctx, call_ref) = (&self.ctx, self.call_ref.as_str());
-        let ended = self.call.state == CallModelState::Terminated;
-        let owns = ended || !cut_short::leaves_here_only(ctx, call_ref);
-        if owns && self.refuses_the_caller() {
-            steps.run(owed_final::deliver(ctx, call_ref, &self.call)).await;
+        if self.refuses_the_caller() {
+            cut_short::send_stated_final(ctx, call_ref, &self.call, steps).await;
         }
-        if ended {
+        if self.call.state == CallModelState::Terminated {
             cut_short::release_owed(ctx, call_ref, &self.call, steps).await;
         }
     }

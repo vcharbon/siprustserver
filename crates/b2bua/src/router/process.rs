@@ -361,6 +361,9 @@ async fn reaper_verdict_gate(
             if super::cut_short::release_if_ended(ctx, call_ref).await {
                 return Gate::Consumed;
             }
+            if crate::reaper::drawn_by_a_panic(payload) {
+                Box::pin(super::cut_short::answer_ahead_of_the_verdict(ctx, call_ref)).await;
+            }
             if outcome == crate::reaper::OUTCOME_DISCHARGE {
                 // Strike-2: the rules path itself failed. Force the last
                 // persisted snapshot terminal and run it through the ORDINARY

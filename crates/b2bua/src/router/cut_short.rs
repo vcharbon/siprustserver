@@ -49,7 +49,7 @@ pub(super) async fn release_ended(ctx: &Arc<RouterCtx>, call_ref: &str, call: &C
 
 /// Whether `call_ref` is a takeover copy whose primary has not departed: its
 /// primary owes its CDR, its keys and its delete.
-pub(super) fn leaves_here_only(ctx: &RouterCtx, call_ref: &str) -> bool {
+fn leaves_here_only(ctx: &RouterCtx, call_ref: &str) -> bool {
     ctx.state.is_takeover(call_ref) && !primary_departed(ctx, call_ref)
 }
 
@@ -61,6 +61,33 @@ pub(super) async fn release_owed(ctx: &RouterCtx, call_ref: &str, call: &Call, s
         steps.run(async { ctx.limiter.release(call.limiter.key()) }).await;
         steps.run(async { crate::anchor::release_owed(ctx, call) }).await;
     }
+}
+
+/// Send again, a step of `steps`, the non-2xx the record `call` of `call_ref`
+/// states to the caller's initial INVITE ([`owed_final::deliver`]). A live
+/// takeover copy whose primary has not departed leaves it to that primary.
+pub(super) async fn send_stated_final(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    call: &Call,
+    steps: &mut Steps,
+) {
+    let live = call.state != CallModelState::Terminated;
+    if !(live && leaves_here_only(ctx, call_ref)) {
+        steps.run(owed_final::deliver(ctx, call_ref, call)).await;
+    }
+}
+
+/// Send the caller of the live `call_ref` the final its record states ahead of
+/// the verdict a panicked turn drew: that turn may have panicked behind its
+/// write with the final unsent, and no rule answers her twice. The verdict
+/// goes on past a panic here, which strikes nothing. The caller holds the
+/// per-call lock.
+pub(super) async fn answer_ahead_of_the_verdict(ctx: &Arc<RouterCtx>, call_ref: &str) {
+    let Some(call) = ctx.state.peek(call_ref) else { return };
+    let mut steps = Steps::default();
+    send_stated_final(ctx, call_ref, &call, &mut steps).await;
+    steps.close(ctx, call_ref, "the caller's final ahead of a verdict");
 }
 
 /// Release `call_ref`, which neither the rules nor the shared ending could
@@ -81,9 +108,7 @@ pub(super) async fn release_from_record(ctx: &Arc<RouterCtx>, call_ref: &str, no
         write_cdr(ctx, &call, now_ms, forced, &mut steps).await;
         steps.run(refuse_unanswered(ctx, &call)).await;
     }
-    if !(live && here_only) {
-        steps.run(owed_final::deliver(ctx, call_ref, &call)).await;
-    }
+    send_stated_final(ctx, call_ref, &call, &mut steps).await;
     release_owed(ctx, call_ref, &call, &mut steps).await;
     if !here_only {
         steps.run(async { ctx.state.log_delete(call_ref) }).await;

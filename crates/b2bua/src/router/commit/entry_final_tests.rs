@@ -45,7 +45,8 @@ enum Holds {
 
 /// The final the caller hears once an entry `holds` as given, left as
 /// `released`, panicked on `w0`, its call `pri`'s and its record reading
-/// `state`.
+/// `state`. The call's lock is held, so the verdict the panic draws, which
+/// sends her the final too, does not run.
 async fn heard(pri: &str, state: CallModelState, released: Released, holds: Holds) -> Option<u16> {
     let net = SimulatedSignalingNetwork::new(1);
     let decision = Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9));
@@ -78,8 +79,10 @@ async fn heard(pri: &str, state: CallModelState, released: Released, holds: Hold
     let mark = ((1, 0), true, TurnKind::on_request());
     let entry =
         TurnEntry { ack, ..TurnEntry::new(&ctx, &call_ref, Arc::new(call), 0, outbound, mark) };
+    let guard = ctx.state.lock(&call_ref).await;
     entry.run(released).await;
     let status = first_final(caller.as_ref()).await;
+    drop(guard);
     assert_eq!(node.metrics.handler_panics_total(), 1, "the panic is counted once");
     status
 }
@@ -99,6 +102,12 @@ async fn an_owners_entry_sends_the_final_again_whatever_the_record_reads() {
 async fn a_live_copys_entry_leaves_the_final_to_its_primary() {
     let live = CallModelState::Terminating;
     assert_eq!(heard("w1", live, Released::AtOnce, Holds::HerFinal).await, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ended_copys_entry_sends_the_final_again() {
+    let ended = CallModelState::Terminated;
+    assert_eq!(heard("w1", ended, Released::AtOnce, Holds::HerFinal).await, Some(408));
 }
 
 #[tokio::test(start_paused = true)]

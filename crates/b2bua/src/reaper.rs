@@ -182,9 +182,8 @@ impl Reaper {
             HandlerFailure::Tripped(t) => {
                 serde_json::json!({ "strike": strike, "cap": t.cap.label() })
             }
-            HandlerFailure::Panicked | HandlerFailure::Aborted => {
-                serde_json::json!({ "strike": strike })
-            }
+            HandlerFailure::Panicked => serde_json::json!({ "strike": strike, "panicked": true }),
+            HandlerFailure::Aborted => serde_json::json!({ "strike": strike }),
         };
         self.send_verdict(call_ref, outcome, payload);
     }
@@ -409,6 +408,12 @@ pub fn verdict_confirmed(outcome: &str, watermark: Option<i64>, current: Option<
         OUTCOME_STALE => matches!((watermark, current), (Some(w), Some(cur)) if cur == w),
         _ => current.is_some(),
     }
+}
+
+/// Whether a panic drew the verdict carrying `payload` ([`Reaper::report`]):
+/// not a hung turn's abort, a trip, the sweep or an operator.
+pub fn drawn_by_a_panic(payload: &serde_json::Value) -> bool {
+    payload.get("panicked").is_some()
 }
 
 /// The strike-2 **discharge** (ADR-0020 X6): force the last persisted snapshot
