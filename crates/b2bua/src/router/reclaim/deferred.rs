@@ -138,13 +138,13 @@ async fn park_turn(ctx: &Arc<RouterCtx>, call_ref: &str, first: Try) {
     {
         let _guard = ctx.state.lock(call_ref).await;
         let live = ctx.state.contains(call_ref) && !ctx.state.is_parked(call_ref);
-        let mut parked = park_behind_a_boundary(ctx, call_ref, first).await;
+        let mut parked = Box::pin(park_behind_a_boundary(ctx, call_ref, first)).await;
         if !parked && first == Try::First && !live {
             parked = leave_for_the_second_try(ctx, call_ref)
-                && park_behind_a_boundary(ctx, call_ref, Try::Second).await;
+                && Box::pin(park_behind_a_boundary(ctx, call_ref, Try::Second)).await;
         }
         if !parked && !live {
-            end_unparkable(ctx, call_ref).await;
+            Box::pin(end_unparkable(ctx, call_ref)).await;
         }
     }
     release_if_left(ctx, call_ref).await;
