@@ -199,7 +199,7 @@ impl Judging {
             None,
             Some(&ask),
         );
-        if is_faulty.get() && asked == Asked::IfRevoked && worst.get() != Revocation::Revoked {
+        if is_faulty.get() && asked == Asked::IfRevoked {
             return Err(Insecure::Fault);
         }
         match (path, worst.get()) {

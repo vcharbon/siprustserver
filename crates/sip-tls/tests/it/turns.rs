@@ -200,6 +200,8 @@ async fn a_connection_that_closes_while_it_is_judged_keeps_its_turn() {
 #[tokio::test]
 async fn a_peer_is_dismissed_whatever_its_turn() {
     let mut three = Three::new();
+    let rarely = TlsSettings { judged_every: LONG * 9, ..three.settings.clone() };
+    three.tls.replace(&rarely).expect("serves");
     let judged = tokio::spawn(three.open("customers").await);
     let waits = tokio::spawn(three.open("customers").await);
     three.check.hold(&["customers"]);
@@ -263,17 +265,21 @@ async fn an_authority_stated_again_goes_on_with_its_turns() {
 }
 
 #[tokio::test]
-async fn a_check_taken_away_holds_nobody() {
-    let mut three = Three::new();
-    three.check.hold(&["customers"]);
-    let coming: Vec<_> = (0..3).map(|_| three.comes("customers")).collect();
-    three.asked(2).await;
-    let without = TlsSettings { revocation: None, ..three.settings.clone() };
-    three.tls.replace(&without).expect("serves");
-    for one in coming {
-        assert_eq!(timeout(LONG / 2, one).await.expect("let in").expect("no panic"), Ok(()));
+async fn a_check_taken_away_or_replaced_holds_nobody() {
+    for by_another in [false, true] {
+        let mut three = Three::new();
+        three.check.hold(&["customers"]);
+        let coming: Vec<_> = (0..3).map(|_| three.comes("customers")).collect();
+        three.asked(2).await;
+        let revocation = by_another.then(|| Three::new().check as Arc<dyn RevocationCheck>);
+        let settings = TlsSettings { revocation, ..three.settings.clone() };
+        three.tls.replace(&settings).expect("serves");
+        for one in coming {
+            let told = timeout(LONG / 2, one).await.expect("told").expect("no panic");
+            assert_eq!(told, Ok(()));
+        }
+        three.check.hold(&[]);
     }
-    three.check.hold(&[]);
 }
 
 /// The listener's places are for the customers of all.
