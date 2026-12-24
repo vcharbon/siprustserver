@@ -27,21 +27,33 @@ and no send finds it. The TLS library stays out of `sip-net`.
 A send to an address goes to the peer configured there, on a connection that peer opened from it or
 on one dialled, where what waits is written only once the peer proved that name. Where none is
 configured it is refused, whoever is connected from there. An answer goes on its request's
-connection, else on another of the **same peer**, wherever it is opened from, else nowhere: a NAT
-gives one customer's address to the next.
+connection, else to the **same peer**: on a connection it holds at the address it listens on or at
+that IP address, else on one dialled there where that peer is configured, else on any other it
+holds, else nowhere. A NAT gives one customer's address to the next, and several boxes may prove
+one name. An answer whose transaction is gone goes nowhere: a Via proves nobody. A CANCEL ends the
+INVITE of its own peer alone; another's draws 481.
 
 A TLS 1.3 server judges this side's certificate after this side took the handshake for over. What
 was written to a dialled peer is kept until its first byte, and told unreached where it answers
-with an alert instead. A connection that only breaks tells nothing (ADR-0085 §3).
+instead with an alert that judges this side's certificate or access. A connection that only breaks tells nothing (ADR-0085 §3).
 
 ### 3. Three steps, none replacing another
 
-- **The chain.** It is judged against one authority at a time, with that authority's own
-  revocation lists, so what vouched is known. One that states it revoked refuses it whoever else
-  vouches. An authority given lists refuses a certificate none of them covers, or that an
-  outdated one does; one given none checks no revocation. A list is refused as the settings load
-  where its issuer did not sign it, or where another has its issuer and scope: the library reads
-  one of the two and would not say which.
+- **The chain.** It is judged against one authority at a time, so what vouched is known. A server
+  connected to is judged by the same code as a peer that connects.
+- **Its revocation.** The TLS library is given no list: it reads the first of several and
+  reports one reason among those of every path, so the order of the lists, or what a peer shows
+  beside its certificate, could hide a revocation. `lists.rs` judges each path the library
+  verified, by the key that issued each certificate. One that **any** list of the settings names
+  is revoked, whichever authority or destination the list is stated for, whatever its date and
+  scope, and whoever else vouches. An authority given lists refuses a certificate no list in date
+  covers; a list for some distribution points covers the certificates that state one of them. One
+  given none checks no revocation, and no log line says so.
+- **What is loaded counts.** A list is refused unless its issuer is stated (`issuers`, for one
+  under the authority), may sign lists, and signed it by an algorithm accepted of a peer. An
+  authority of several keys under one name is one authority. A certificate that does not say it is
+  an authority's is not trusted as one: its holder could issue its neighbour's. A stated authority
+  that a list revokes vouches for nobody, and the log says so.
 - **The key.** The TLS library checks the signature of each handshake. No session is resumed, no
   ticket issued, no early data taken: a resumed connection would not show its certificate.
 - **The name.** A `PeerPolicy`, replaceable, names the peer from what the connection's own
@@ -52,7 +64,8 @@ with an alert instead. A connection that only breaks tells nothing (ADR-0085 §3
   name. A certificate that names two peers is neither.
 
 A peer without a certificate is accepted only from an address listed with its name, which then
-proves it alone.
+proves it alone. That name is no destination's: one that is also dialled takes two names. Two
+destinations of one name have an authority in common.
 
 ### 4. Stated, never taken by default
 
@@ -74,8 +87,8 @@ their own (`BindStreamOpts::securing_on`).
 `Tls::replace` checks the new settings as a start does and serves them at once, or refuses them
 and changes nothing. Each open connection is judged again under them within 5 s, and every 5 min,
 so an ended certificate ends its connection. One whose revocation cannot be told is kept: a list
-nobody renewed would cut every customer at once. Each list is then asked alone, so a revocation
-another list states, a name or a date still cuts. A list past its date is warned of in the log.
+nobody renewed would cut every customer at once. A revocation, a name or a date still cuts. A list
+past its date is warned of in the log.
 
 ### 7. A `sips:` URI leaves over TLS
 
@@ -91,9 +104,10 @@ The long lane replays every scenario over TLS, each listener with a certificate 
 
 - **RFC 5922 §7.2** compares a name whole, and has no wildcard: a pattern `*.` takes one label,
   since one entry stands for thousands of boxes. A certificate that itself states a wildcard is a
-  peer only by an entry for that very text.
+  peer only by an entry for that very text; that of a server connected to may state one.
 - **RFC 5924**: a key usage that is not for SIP is accepted unless `KeyUse::Authentication` is
-  set. That accepts a server's as well as a client's: public authorities issue no other.
+  set. That accepts a server's as well as a client's, public authorities issuing no other, and
+  not yet `id-kp-sipDomain`, nor does a server connected to.
 - **RFC 3261 §26.3.1** wants the certificate's subject to be the host of a `sips:` URI; here it is
   the configured name of the destination.
 
@@ -105,16 +119,16 @@ The long lane replays every scenario over TLS, each listener with a certificate 
   Strangers that say nothing may hold the 256 places, 5 s each, and new peers wait outside.
 - A connection cut for its peer closes with no `close_notify`.
 - A revocation is known by a list the operator gives. No list is fetched and no OCSP asked.
-- An authority without lists is not checked for revocation, and no log line says so.
-- The counters by reason (`StreamCounters::insecure`) are on no metrics page.
+
+- A certificate that a list of another authority of the same name states is refused as unknown,
+  and its open connection kept.
 
 ## Alternatives considered
 
+- **The library's own revocation check.** Rejected: see §3. It also has no way to serve an
+  authority that changed its key.
 - **The library's own verifier of clients.** Rejected: it takes all authorities as one, so a
   customer's could name another customer.
-- **The peer from the shared verifier.** Rejected: every connection shares it, and a mistake there
-  names one peer as another. It is read from the connection.
 - **Session resumption.** Rejected: it saves one signature per reconnection, and a certificate
   revoked since would still connect.
-- **Naming a peer by its address.** Rejected: a NAT shares one, and most customers have one that
-  changes.
+- **Naming a peer by its address.** Rejected: a NAT shares one, and most change.
