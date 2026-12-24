@@ -43,6 +43,7 @@ async fn panicking_at(name: &str, point: TurnPoint) -> (B2buaScene, Arc<PanicsAt
         B2buaSut::route_all_to("127.0.0.1", bob_port).turn_probe(probes)
     })
     .await;
+    s.b2bua.expect_handler_panics();
     (s, probe)
 }
 
@@ -150,6 +151,7 @@ async fn a_panic_ahead_of_the_creation_write_rejects_the_invite() {
         B2buaSut::route_all_to("127.0.0.1", bob_port).generations(Arc::new(PanicsAtThePin))
     })
     .await;
+    s.b2bua.expect_handler_panics();
     let sent = Instant::now();
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
     let (resp, _) = call.try_expect_final(503).await.expect("alice is answered 503");

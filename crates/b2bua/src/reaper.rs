@@ -15,11 +15,13 @@
 //! synthetic `CallEvent::InternalEvent { topic: "reaper" }` down the existing
 //! re-entry channel, through the per-call FIFO and per-call lock, handled by
 //! five CORE_LAYER rules (`reaper-stale`, `reaper-fatal-error`,
-//! `reaper-overflow`, `reaper-message-cap`, `reaper-message-budget`). Only the
+//! `reaper-overflow`, `reaper-message-cap`, `reaper-message-budget`). The
 //! strike-2 **discharge** bypasses the *rules* stage (rules are the thing that
 //! failed); it still runs `finalize → enforce → commit_turn` — the
 //! [`ObligationSet`](crate::obligations::ObligationSet) derivation, the CDR,
-//! and the propagated delete all ride the one funnel.
+//! and the propagated delete all ride the one funnel. The strike-3 **release**
+//! runs no shared ending, which failed too: the router releases the call from
+//! its record, step by step (`router::cut_short`).
 //!
 //! **Scope** (ADR-0020 X3): primary-served live calls + re-hydrated calls.
 //! `CallState::stale_candidates` excludes acting-backup takeover copies
@@ -64,7 +66,7 @@ fn prune<V: Default>(m: &Mutex<Ledger<V>>, judged: Vec<(String, Stamp)>) {
 
 pub use crate::reaper_verdict::{
     OUTCOME_DISCHARGE, OUTCOME_FATAL, OUTCOME_MESSAGE_BUDGET, OUTCOME_MESSAGE_CAP,
-    OUTCOME_OVERFLOW, OUTCOME_STALE, REAPER_TOPIC,
+    OUTCOME_OVERFLOW, OUTCOME_RELEASE, OUTCOME_STALE, REAPER_TOPIC,
 };
 
 /// Sweep pacing: at most this many verdicts per tick, so a mass-wedge (or a
@@ -93,7 +95,7 @@ pub struct Reaper {
     enabled: bool,
     sweep_interval_ms: u64,
     idle_max_ms: i64,
-    /// Panic/abort/trip strikes per call_ref (the X6 two-strike ladder).
+    /// Panic/abort/trip strikes per call_ref (the X6 ladder).
     /// Pruned at the call's release, and against the live map each sweep.
     strikes: Arc<Mutex<Ledger<u32>>>,
     /// Stale-verdict attempts per call_ref (the abort/discharge escalation).
@@ -151,7 +153,8 @@ impl Reaper {
     }
 
     /// A failed turn of `call_ref`, with the sweep on or off: strike 1 → a
-    /// `fatal-error` verdict, strike ≥ 2 → `discharge` (ADR-0020 X6). An abort
+    /// `fatal-error` verdict, strike 2 → `discharge`, strike 3 → `release`, and
+    /// none past it: the sweep, paced, has what is left (ADR-0020 X6). An abort
     /// the overflow ladder asked for strikes nothing; a trip strikes only a
     /// call not struck yet, or the verdict's own turn, its verdict naming the
     /// cap (ADR-0057 §4).
@@ -169,7 +172,12 @@ impl Reaper {
             *s += 1;
             *s
         };
-        let outcome = if strike == 1 { OUTCOME_FATAL } else { OUTCOME_DISCHARGE };
+        let outcome = match strike {
+            1 => OUTCOME_FATAL,
+            2 => OUTCOME_DISCHARGE,
+            3 => OUTCOME_RELEASE,
+            _ => return,
+        };
         let payload = match failure {
             HandlerFailure::Tripped(t) => {
                 serde_json::json!({ "strike": strike, "cap": t.cap.label() })
@@ -394,8 +402,8 @@ impl Reaper {
 ///   sweep observed it) — and the call is still resident. A gone call returns
 ///   `false`, which is also what prevents a late verdict from resurrecting it
 ///   from the replica store via on-demand reclaim.
-/// - **fatal-error / discharge** (failure-hook verdicts, no watermark): the
-///   call is still resident.
+/// - **fatal-error / discharge / release** (failure-hook verdicts, no
+///   watermark): the call is still resident.
 pub fn verdict_confirmed(outcome: &str, watermark: Option<i64>, current: Option<i64>) -> bool {
     match outcome {
         OUTCOME_STALE => matches!((watermark, current), (Some(w), Some(cur)) if cur == w),

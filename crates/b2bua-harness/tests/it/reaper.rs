@@ -180,6 +180,7 @@ async fn handler_panic_strike1_sends_bye_to_both_legs_of_a_confirmed_call() {
         B2buaSut::route_all_to("127.0.0.1", bob_port).services(vec![panic_on_info_service()])
     })
     .await;
+    s.b2bua.expect_handler_panics();
     let mut dialog = s.establish().await;
 
     let (mut info, info_req) = dialog
@@ -258,6 +259,7 @@ async fn handler_panic_strike1_on_a_reinvite_2xx_acks_its_retransmission() {
             .services(vec![panic_on_reinvite_2xx_service()])
     })
     .await;
+    s.b2bua.expect_handler_panics();
     let mut dialog = s.establish().await;
 
     let mut reinvite = dialog.reinvite(Some(REOFFER)).await;
@@ -298,6 +300,7 @@ async fn handler_panic_strike1_on_a_reinvite_2xx_acks_its_retransmission_after_r
             .services(vec![panic_on_reinvite_2xx_service()])
     })
     .await;
+    s.b2bua.expect_handler_panics();
     let mut dialog = s.establish().await;
 
     let mut reinvite = dialog.reinvite(Some(REOFFER)).await;
@@ -335,6 +338,7 @@ async fn handler_panic_strike1_cancels_an_early_callee_and_answers_the_caller() 
         B2buaSut::route_all_to("127.0.0.1", bob_port).services(vec![panic_on_183_service()])
     })
     .await;
+    s.b2bua.expect_handler_panics();
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
@@ -375,6 +379,7 @@ async fn second_panic_discharges_outside_the_rules() {
         .services(vec![panic_on_info_service(), panic_on_fatal_service()])
         .start(&h, "b2bua", "127.0.0.1:5080")
         .await;
+    b2bua.expect_handler_panics();
 
     let mut dialog = establish(&alice, &bob, b2bua.addr).await;
     let _txn = dialog.request(InDialogMethod::Info, None).await;

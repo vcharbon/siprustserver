@@ -15,6 +15,7 @@
 mod held;
 mod rider;
 mod send_home;
+mod steps;
 mod thaw_landing;
 mod turn_entry;
 
@@ -39,6 +40,7 @@ use crate::turn_scope::TurnScope;
 pub(super) use held::release_untaken;
 use held::HeldCancel;
 pub(super) use rider::{behind_the_write, Rider};
+pub(super) use steps::Steps;
 pub(super) use turn_entry::emit;
 use turn_entry::TurnEntry;
 
@@ -472,9 +474,11 @@ async fn write_and_send(
     }
 }
 
-/// Persist `call` as `commit` states, its CDR enqueued (`cdr`) where the
-/// commit ends the call, a write carrying the body `measured` built. `true`
-/// when the record was logged for the call's backup.
+/// Persist `call` as `commit` states, a write carrying the body `measured`
+/// built. A commit that ends the call enqueues its CDR (`cdr`) first: a record
+/// here that reads ended has its CDR written, and a CDR write that panics
+/// leaves the call live for the reaper's verdict, which writes it (ADR-0020
+/// X6). `true` when the record was logged for the call's backup.
 async fn persist(
     ctx: &RouterCtx,
     call_ref: &str,
@@ -484,6 +488,14 @@ async fn persist(
     measured: Option<Measured>,
     now_ms: i64,
 ) -> bool {
+    if commit.removes() {
+        if cdr {
+            ctx.cdr.write(call, now_ms).await;
+        }
+        if fenced(ctx, call_ref) {
+            return false;
+        }
+    }
     match commit {
         CommitKind::Quiet(kind) => {
             ctx.state.update_quiet(Arc::clone(call));
@@ -498,21 +510,10 @@ async fn persist(
             Some(measured) => ctx.state.write_measured(Arc::clone(call), measured),
             None => ctx.state.write(Arc::clone(call)),
         },
-        CommitKind::DeleteAfterDrain => {
-            if cdr {
-                ctx.cdr.write(call, now_ms).await;
-            }
-            if fenced(ctx, call_ref) {
-                return false;
-            }
-            ctx.state.write(Arc::clone(call))
-        }
+        CommitKind::DeleteAfterDrain => ctx.state.write(Arc::clone(call)),
         CommitKind::DeleteBeforeSend => {
             ctx.state.update(Arc::clone(call));
             let backed = ctx.state.backup_of(call_ref).is_some();
-            if cdr {
-                ctx.cdr.write(call, now_ms).await;
-            }
             ctx.state.log_delete(call_ref);
             backed
         }

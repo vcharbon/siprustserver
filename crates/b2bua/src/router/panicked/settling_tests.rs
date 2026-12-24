@@ -4,10 +4,9 @@
 use std::net::SocketAddr;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use b2bua_core::config_generation::{pin, ConfigGenerationId};
 use b2bua_sdk::event::CallEvent;
 use b2bua_sdk::rewrite::Rewrite;
@@ -23,12 +22,8 @@ use crate::cdr::InMemoryCdrWriter;
 use crate::config::{B2buaConfig, GenerationValues};
 use crate::dispatch::HandlerFailure;
 use crate::generation_source::ConfigGenerationSource;
-use crate::limiter::{
-    AdmitOutcome, CallLimiter, LimiterEntry, LimiterHeld, LimiterReports, RefreshAnswer,
-    RefreshCall, ReleaseAnswer,
-};
 use crate::node::test_deps::test_deps;
-use crate::router::test_support::{answered, caller_bye, NODE_SIP_ADDR};
+use crate::router::test_support::{answered, caller_bye, ReleasedKeys, NODE_SIP_ADDR};
 use crate::B2buaCore;
 
 /// Panics the first time it is asked a generation's values.
@@ -44,35 +39,6 @@ impl ConfigGenerationSource for FirstReadPanics {
         assert!(self.0.swap(true, Ordering::SeqCst), "probe: panic as the safepoint lands");
         Some(Arc::new(GenerationValues::default()))
     }
-}
-
-/// Grants nothing and keeps the keys released on it.
-#[derive(Default)]
-struct Released(Mutex<Vec<String>>);
-
-#[async_trait]
-impl CallLimiter for Released {
-    fn admit_budget(&self) -> Duration {
-        crate::limiter::LOCAL_ADMIT_BUDGET
-    }
-    async fn admit(
-        &self,
-        _: &str,
-        _: u64,
-        _: &LimiterHeld,
-        _: &[LimiterEntry],
-        _: bool,
-    ) -> AdmitOutcome {
-        AdmitOutcome::NotSent
-    }
-    async fn release(&self, keys: &[String]) -> ReleaseAnswer {
-        self.0.lock().unwrap().extend_from_slice(keys);
-        ReleaseAnswer::Released
-    }
-    async fn refresh(&self, _: &[RefreshCall]) -> RefreshAnswer {
-        RefreshAnswer::Unavailable
-    }
-    fn report_to(&self, _: LimiterReports) {}
 }
 
 /// The settling of the panicked turn on alice's BYE panics as it lands its
@@ -93,7 +59,7 @@ async fn a_settling_that_panics_leaves_the_limiter_release_owed() {
     let mut deps = test_deps(config, Clock::test_at(0), 1);
     deps.generations = Some(Arc::new(FirstReadPanics::default()));
     deps.cdr = Arc::new(cdr.clone());
-    let limiter = Arc::new(Released::default());
+    let limiter = Arc::new(ReleasedKeys::default());
     deps.limiter = limiter.clone();
     let core = B2buaCore::spawn(endpoint, deps).expect("one home");
     let ctx = core.router_ctx().clone();
@@ -113,5 +79,5 @@ async fn a_settling_that_panics_leaves_the_limiter_release_owed() {
     tokio::time::sleep(Duration::from_secs(60)).await;
     assert!(!ctx.state.contains(&call_ref), "the verdict ended the call");
     assert_eq!(cdr.snapshot().len(), 1, "with its CDR");
-    assert_eq!(*limiter.0.lock().unwrap(), vec![key], "and the release of its limiter key");
+    assert_eq!(limiter.keys(), vec![key], "and the release of its limiter key");
 }

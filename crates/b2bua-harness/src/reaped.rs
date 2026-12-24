@@ -9,16 +9,22 @@ use b2bua::metrics::B2buaMetrics;
 
 use crate::B2buaSut;
 
-/// The shell faults a run starts from, and whether its test declared some.
+/// The shell faults a run starts from, and whether its test declared some, or
+/// a panic of the SUT's turns.
 pub(crate) struct ShellFaults {
     since: u64,
     declared: AtomicBool,
+    panics_declared: AtomicBool,
 }
 
 impl ShellFaults {
     /// The process's shell faults now, none declared.
     pub(crate) fn from_now() -> Self {
-        Self { since: shell_faults(), declared: AtomicBool::new(false) }
+        Self {
+            since: shell_faults(),
+            declared: AtomicBool::new(false),
+            panics_declared: AtomicBool::new(false),
+        }
     }
 
     /// Assert, unless declared, that the store's sweep of `metrics` corrected
@@ -40,13 +46,19 @@ impl ShellFaults {
 }
 
 impl B2buaSut {
+    /// Declare that this test makes a turn of the SUT panic on purpose: the
+    /// calls-reaped oracle no longer asserts check 11.
+    pub fn expect_handler_panics(&self) {
+        self.shell.panics_declared.store(true, Ordering::Relaxed);
+    }
+
     /// Declare that this test injects a store, lock or task fault on purpose:
     /// the calls-reaped oracle no longer asserts check 8.
     pub fn expect_shell_faults(&self) {
         self.shell.declared.store(true, Ordering::Relaxed);
     }
 
-    /// Checks 1–5 and 8–10 of [`assert_fully_reaped`](Self::assert_fully_reaped): every
+    /// Checks 1–5 and 8–11 of [`assert_fully_reaped`](Self::assert_fully_reaped): every
     /// call created was reaped and no per-call state survives, the limiter
     /// aside. For a caller that judges the calls at one instant and the
     /// limiter after a later settle, which a release still in flight needs.
@@ -110,5 +122,10 @@ impl B2buaSut {
         // 8. the store's sweep corrected nothing, and no lock was poisoned nor
         //    a supervised task restarted: each is a defect unless declared.
         self.shell.assert_none(&self.metrics);
+        let panics = self.metrics.handler_panics_total();
+        assert!(
+            panics == 0 || self.shell.panics_declared.load(Ordering::Relaxed),
+            "handler defect: {panics} turn(s) of the SUT panicked"
+        );
     }
 }

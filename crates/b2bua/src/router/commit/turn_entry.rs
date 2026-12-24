@@ -4,19 +4,24 @@
 //! answers to the CANCEL it took, then the transactions it relinquishes, its
 //! SIP in emission order, each message from its home ([`super::send_home`]),
 //! its limiter releases and its requests to outside services, and marks the
-//! turn [`Left`](TurnPoint::Left) last.
+//! turn [`Left`](TurnPoint::Left) last. Each is a step of its own: one that
+//! panics keeps none behind it.
 
 use std::sync::Arc;
 
-use call::{Call, TxnKind};
+use call::{Call, CallModelState, TxnKind};
+use futures_util::FutureExt;
 use sip_message::header::Via;
 use sip_message::{Method, SipRequest, SipResponse};
 use sip_txn::{HomeId, HomeSendError, ServerTxnKey};
 
 use super::held::HeldCancel;
+use super::steps::Steps;
+use crate::dispatch::HandlerFailure;
 use crate::effects::{FireAndForgetEffect, OutboundBody, OutboundSipEffect, OutboundTxnMode};
 use crate::router::callouts;
 use crate::router::cannot_leave::{self, CannotLeave};
+use crate::router::cut_short;
 use crate::router::turn_mark::{reach, TurnKind};
 use crate::router::RouterCtx;
 use crate::turn_probe::{Released, TurnPoint};
@@ -76,76 +81,99 @@ impl TurnEntry {
         }
     }
 
-    /// Send everything, then mark the turn left, `released` as it was.
-    /// [`Released::Superseded`]: the call's backup served the call since, so
-    /// none of the turn's SIP, limiter releases or outside requests leaves;
-    /// the transactions its turn took go as a turn landing nothing leaves
-    /// them ([`super::thaw_landing`]).
-    pub async fn run(self, released: Released) {
-        if released == Released::Superseded {
-            return self.run_superseded().await;
-        }
+    /// Send everything, then mark the turn left, `released` as it was. Never
+    /// panics: each thing sent is a step of its own ([`Steps`]), and a panic
+    /// is reported once they all ran ([`report_panicked`]); the entry of the
+    /// turn that ended the call first sends again what the ended record owes
+    /// ([`cut_short::pay`]). [`Released::Superseded`]: the call's backup served
+    /// the call since, so none of the turn's SIP, limiter releases or outside
+    /// requests leaves; the transactions its turn took go as a turn landing
+    /// nothing leaves them ([`super::thaw_landing`]).
+    pub async fn run(mut self, released: Released) {
+        let mut steps = Steps::default();
+        let superseded = released == Released::Superseded;
+        let callouts = std::mem::take(&mut self.callouts);
         let ctx = &self.ctx;
         let call_ref = self.call_ref.as_str();
         if let Some(reinvite) = &self.trying {
-            let _ = ctx.txn.release_trying(reinvite).await;
+            steps.run(answer_trying(ctx, reinvite, superseded)).await;
         }
         if let Some(branch) = &self.ack {
-            let _ = ctx.txn.release_ack(branch).await;
+            steps.run(ctx.txn.release_ack(branch).map(drop)).await;
         }
         if let Some(held) = &self.cancel {
-            held.release(ctx, &self.call).await;
+            steps.run(held.release(ctx, &self.call)).await;
         }
-        self.relinquish_answered().await;
-        for eff in &self.outbound {
-            ctx.turn_probe.send_step(&ctx.config.self_ordinal, call_ref).await;
-            emit(ctx, call_ref, &self.call, eff, self.now_ms).await;
-        }
-        for key in &self.limiter_releases {
-            ctx.limiter.release(key);
-            if crate::trace::sampled(&self.call) {
-                crate::trace::emit::limiter(&self.call, self.now_ms, "release queued", key);
-            }
-        }
-        for eff in self.callouts {
-            call_out(ctx, &self.call, eff);
-        }
-        let (version, wrote, kind) = self.mark;
-        reach(ctx, call_ref, TurnPoint::Left, version, wrote, kind, Some(released)).await;
-    }
-
-    /// The entry of a turn its call's backup superseded: the re-INVITE whose
-    /// 100 the layer holds is relinquished unanswered, the ACK of the non-2xx
-    /// final and the CANCEL's answers are released as for a turn that took
-    /// nothing ([`super::release_untaken`]), the answered INVITEs' server
-    /// transactions go; no SIP of the turn, limiter release or outside
-    /// request leaves.
-    async fn run_superseded(self) {
-        let ctx = &self.ctx;
-        if let Some(key) = self.trying.as_ref().and_then(ServerTxnKey::of) {
-            let _ = ctx.txn.relinquish_unanswered_server(key).await;
-        }
-        if let Some(branch) = &self.ack {
-            let _ = ctx.txn.release_ack(branch).await;
-        }
-        if let Some(held) = &self.cancel {
-            held.release(ctx, &self.call).await;
-        }
-        self.relinquish_answered().await;
-        let (version, wrote, kind) = self.mark;
-        let released = Some(Released::Superseded);
-        reach(ctx, &self.call_ref, TurnPoint::Left, version, wrote, kind, released).await;
-    }
-
-    /// Let the server transactions of the answered INVITEs the turn names go.
-    async fn relinquish_answered(&self) {
         for via in &self.relinquish {
-            if let Some(branch) = via.branch() {
-                let key =
-                    ServerTxnKey::invite(branch.to_string(), sip_message::header::SentBy::of(via));
-                let _ = self.ctx.txn.relinquish_server(key).await;
+            steps.run(relinquish_answered(ctx, via)).await;
+        }
+        if !superseded {
+            for eff in &self.outbound {
+                steps.run(self.send(eff)).await;
+            }
+            for key in &self.limiter_releases {
+                steps.run(async { self.release_limiter(key) }).await;
+            }
+            for eff in callouts {
+                steps.run(async { call_out(ctx, &self.call, eff) }).await;
+            }
+            if steps.panicked() && self.call.state == CallModelState::Terminated {
+                cut_short::pay(ctx, call_ref, &self.call, &mut steps).await;
             }
         }
+        let (version, wrote, kind) = self.mark;
+        let left = reach(ctx, call_ref, TurnPoint::Left, version, wrote, kind, Some(released));
+        steps.run(left).await;
+        report_panicked(ctx, call_ref, steps, released);
+    }
+
+    /// Put the turn's message `eff` on the wire.
+    async fn send(&self, eff: &OutboundSipEffect) {
+        let (ctx, call_ref) = (&self.ctx, self.call_ref.as_str());
+        ctx.turn_probe.send_step(&ctx.config.self_ordinal, call_ref).await;
+        emit(ctx, call_ref, &self.call, eff, self.now_ms).await;
+    }
+
+    /// Queue the release of the limiter hold `key`.
+    fn release_limiter(&self, key: &str) {
+        self.ctx.limiter.release(key);
+        if crate::trace::sampled(&self.call) {
+            crate::trace::emit::limiter(&self.call, self.now_ms, "release queued", key);
+        }
+    }
+}
+
+/// Close the `steps` of an entry of `call_ref` released as `released`: a panic
+/// is counted once and, on a call that lives on here, strikes it once, as a
+/// panicked turn does. A call that ended is released by the turn that ended
+/// it, one released here or served by its backup since needs no verdict, and
+/// a verdict sent for none of them could meet a later call of its identity.
+pub(super) fn report_panicked(ctx: &RouterCtx, call_ref: &str, steps: Steps, released: Released) {
+    if !steps.close(ctx, call_ref, "a call's outbox entry") {
+        return;
+    }
+    let gone = matches!(released, Released::CallReleased | Released::Superseded);
+    let live = |state| state != CallModelState::Terminated;
+    if !gone && ctx.state.model_state(call_ref).is_some_and(live) {
+        ctx.reaper.report(call_ref, HandlerFailure::Panicked);
+    }
+}
+
+/// Send the first provisional of `reinvite` or, for a turn its call's backup
+/// `superseded`, let its server transaction go unanswered.
+async fn answer_trying(ctx: &RouterCtx, reinvite: &SipRequest, superseded: bool) {
+    if !superseded {
+        let _ = ctx.txn.release_trying(reinvite).await;
+    } else if let Some(key) = ServerTxnKey::of(reinvite) {
+        let _ = ctx.txn.relinquish_unanswered_server(key).await;
+    }
+}
+
+/// Let the server transaction of the answered INVITE received with `via` go.
+async fn relinquish_answered(ctx: &RouterCtx, via: &Via) {
+    if let Some(branch) = via.branch() {
+        let key = ServerTxnKey::invite(branch.to_string(), sip_message::header::SentBy::of(via));
+        let _ = ctx.txn.relinquish_server(key).await;
     }
 }
 
@@ -376,3 +404,7 @@ fn repeat_call_id<'a>(call: &'a Call, eff: &OutboundSipEffect) -> &'a str {
 #[cfg(test)]
 #[path = "unserved_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "entry_panic_tests.rs"]
+mod panic_tests;

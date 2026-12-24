@@ -199,13 +199,9 @@ plain_counters! {
         "b2bua_store_fault_audit_skipped_total",
         "keepalive/audit cycles skipped FAIL-OPEN on a store fault (call kept up, timer re-armed; 0 unless a fault is armed)",
     ) => store_fault_audit_skipped, bump_store_fault_audit_skipped, store_fault_audit_skipped_total;
-    // Call reaper (ADR-0020): `handler_panics` counts dispatcher-observed body
-    // panics; `reaper_verdicts` counts injected synthetic events (stale + fatal +
-    // discharge); `reaper_discharged` is the ALARM — the rules path itself
-    // failed twice for a call; expected ~0 in any healthy run.
     HANDLER_PANICS = (
         "b2bua_handler_panics_total",
-        "handler bodies that panicked (dispatcher-observed; each becomes a reaper strike instead of a silent call leak)",
+        "handler bodies, and outbox entries of a turn, that panicked (each on a live call becomes a reaper strike instead of a silent call leak)",
     ) => handler_panics, bump_handler_panic, handler_panics_total;
     REAPER_SWEEPS = (
         "b2bua_reaper_sweeps_total",
@@ -281,7 +277,7 @@ plain_counters! {
     ) => replica_reap_panics, bump_replica_reap_panic, replica_reap_panics_total;
     REAPER_VERDICTS = (
         "b2bua_reaper_verdicts_total",
-        "reaper verdicts injected (stale + fatal-error + discharge synthetic events)",
+        "reaper verdicts injected (stale + fatal-error + discharge + release synthetic events)",
     ) => reaper_verdicts, bump_reaper_verdict, reaper_verdicts_total;
     REAPER_DISCHARGED = (
         "b2bua_reaper_discharged_total",

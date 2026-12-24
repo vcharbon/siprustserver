@@ -4,6 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use b2bua::cdr::{CdrRecord, CdrWriter};
@@ -38,11 +39,13 @@ async fn the_messages_behind_a_panicked_one_leave() {
         B2buaSut::route_all_to("127.0.0.1", bob_port).turn_probe(probes)
     })
     .await;
+    s.b2bua.expect_handler_panics();
     let mut dialog = s.establish().await;
     probe.0.store(true, Ordering::SeqCst);
     let mut bye = dialog.bye().await;
     s.bob.receive("BYE").await.respond(200, "OK").await;
     settle_until(|| s.b2bua.is_reaped()).await;
+    s.h.advance(Duration::from_millis(500)).await;
     assert!(s.alice.repeat_unanswered_requests().await, "alice's BYE went unanswered");
     bye.expect(481).await;
     assert_eq!(s.b2bua.cdr_records().len(), 1, "one CDR");
@@ -73,12 +76,14 @@ impl CdrWriter for FirstWritePanics {
 
 /// A scene whose worker's first CDR write panics.
 async fn first_cdr_write_panics(name: &str) -> B2buaScene {
-    B2buaScene::with_b2bua(name, |bob_port| {
+    let s = B2buaScene::with_b2bua(name, |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).cdr_behind(Box::new(|inner| {
             Arc::new(FirstWritePanics { inner, panicked: AtomicBool::new(false) })
         }))
     })
-    .await
+    .await;
+    s.b2bua.expect_handler_panics();
+    s
 }
 
 /// One write panicked, and the call left its CDR and nothing held.

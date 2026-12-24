@@ -19,7 +19,10 @@ use topology::{Membership, Peer, SimulatedMembership};
 use crate::cdr::InMemoryCdrWriter;
 use crate::config::B2buaConfig;
 use crate::decision::{CallDecisionEngine, ScriptedDecisionEngine};
-use crate::limiter::NoopLimiter;
+use crate::limiter::{
+    AdmitOutcome, CallLimiter, LimiterEntry, LimiterHeld, LimiterReports, NoopLimiter,
+    RefreshAnswer, RefreshCall, ReleaseAnswer,
+};
 use crate::metrics::B2buaMetrics;
 use crate::repl::{AddrResolver, FnPeerResolver, PullerConfig, ReplicatingCallStore, ServeConfig};
 use crate::{B2buaCore, B2buaDeps, ReplicationSetup};
@@ -129,6 +132,61 @@ pub async fn node_probed(
     .await
 }
 
+/// A limiter that grants nothing and keeps the keys released on it.
+#[derive(Default)]
+pub struct ReleasedKeys(std::sync::Mutex<Vec<String>>);
+
+impl ReleasedKeys {
+    pub fn keys(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl CallLimiter for ReleasedKeys {
+    fn admit_budget(&self) -> std::time::Duration {
+        crate::limiter::LOCAL_ADMIT_BUDGET
+    }
+    async fn admit(
+        &self,
+        _: &str,
+        _: u64,
+        _: &LimiterHeld,
+        _: &[LimiterEntry],
+        _: bool,
+    ) -> AdmitOutcome {
+        AdmitOutcome::NotSent
+    }
+    async fn release(&self, keys: &[String]) -> ReleaseAnswer {
+        self.0.lock().unwrap().extend_from_slice(keys);
+        ReleaseAnswer::Released
+    }
+    async fn refresh(&self, _: &[RefreshCall]) -> RefreshAnswer {
+        RefreshAnswer::Unavailable
+    }
+    fn report_to(&self, _: LimiterReports) {}
+}
+
+/// [`node`] on `limiter`, reporting its turns to `turn_probe`.
+pub async fn node_limited(
+    ordinal: &str,
+    limiter: Arc<dyn CallLimiter>,
+    turn_probe: crate::turn_probe::TurnProbes,
+) -> Node {
+    node_given(
+        &SimulatedSignalingNetwork::new(1),
+        ordinal,
+        Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9)),
+        |_| {},
+        Vec::new(),
+        turn_probe,
+        limiter,
+        #[cfg(feature = "media")]
+        None,
+    )
+    .await
+}
+
 /// [`node_probed`] on `limiter`, given the media relay `anchor`
 /// ([`crate::anchor`]); `None` anchors nothing.
 #[cfg(feature = "media")]
@@ -140,7 +198,7 @@ pub async fn node_anchored(
     tune: impl FnOnce(&mut B2buaConfig),
     services: Vec<crate::rules::ServiceDef>,
     turn_probe: crate::turn_probe::TurnProbes,
-    limiter: Arc<dyn crate::limiter::CallLimiter>,
+    limiter: Arc<dyn CallLimiter>,
     anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
 ) -> Node {
     node_given(net, ordinal, decision, tune, services, turn_probe, limiter, anchor).await
@@ -156,7 +214,7 @@ async fn node_given(
     tune: impl FnOnce(&mut B2buaConfig),
     services: Vec<crate::rules::ServiceDef>,
     turn_probe: crate::turn_probe::TurnProbes,
-    limiter: Arc<dyn crate::limiter::CallLimiter>,
+    limiter: Arc<dyn CallLimiter>,
     #[cfg(feature = "media")] anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
 ) -> Node {
     let clock = Clock::test_at(0);

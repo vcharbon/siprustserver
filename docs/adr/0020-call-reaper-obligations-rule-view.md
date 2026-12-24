@@ -76,11 +76,9 @@ verdict) is a synthetic event through the rules. Strike 2 (the rules path failed
 never ran) is the discharge: under the per-call lock, the last persisted snapshot is forced
 terminal (`ByeDisposition::ByeTimeout` on unresolved legs and a reason-carrying `CdrEvent`)
 and run through `enforce`. For a hung handler, `InFlight::abort` aborts the spawned body and
-lets the queued verdict run. Exactly-once is carried by peek-under-lock and `enforce`'s
+lets the queued verdict run. Strike 3, the last, releases the call from its record without
+`enforce`. Exactly-once is carried by peek-under-lock and `enforce`'s
 `became_terminated` edge, never by reaper bookkeeping.
-
-What the transaction layer made true of a panicked turn's event is written on the call before
-the report (ADR-0057 §4).
 
 A turn past a per-call cap is reported through the same hook (ADR-0057 §4) and strikes a call
 not struck yet. The hook acts whether or not the sweep runs, and a call's strikes are pruned at

@@ -179,6 +179,7 @@ async fn panicking_decision_is_rejected_503_immediately() {
     let b2bua = B2buaSut::builder(Arc::new(PanickingDecisionEngine))
         .start(&h, "b2bua", "127.0.0.1:5081")
         .await;
+    b2bua.expect_handler_panics();
     let _ = bob; // never reached: the panic fires before any route exists
 
     let mut call = alice.invite(&bob).with_sdp(OFFER_SDP).through(b2bua.addr).send().await;

@@ -189,6 +189,7 @@ mod own_request_timeout_rule;
 mod own_timer_loop;
 mod own_timer_past_bounds;
 mod panic_around_the_write;
+mod panic_ladder;
 mod panic_while_sending;
 mod panicked_turn_settles_its_event;
 mod parse_refusal_warning;

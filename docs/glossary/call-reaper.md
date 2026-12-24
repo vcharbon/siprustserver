@@ -10,8 +10,9 @@ event, lost timer, wedged `Terminating`); a hard-crash window is out of scope.
 **Call reaper**:
 The module owning that promise. Two implementation legs, both funnelling into
 the *existing* teardown path (never a second teardown vocabulary): a handler
-panic becomes a synthetic event through the normal rules (two-strike: a second
-panic on the same call discharges **release obligations** directly and releases); a
+panic becomes a synthetic event through the normal rules (a second panic on the same
+call discharges **release obligations** directly and releases, a third releases the
+call from its record, step by step); a
 liveness sweep keyed off the **last-touched stamp** catches wedged calls; both
 ride the per-call FIFO + lock.
 _Avoid_: "garbage collector", "orphan sweep" (the source-era concept); reaping

@@ -60,7 +60,7 @@ pub enum HandlerFailure {
 /// body unwound (its per-call lock guard is released) and before the worker
 /// takes the next item, so notifications are FIFO-ordered with the call's
 /// own events. Must be cheap and non-blocking (it runs on the worker). The
-/// call reaper installs the only production hook (two-strike escalation).
+/// call reaper installs the only production hook (its strike ladder).
 pub type FailureHook = Arc<dyn Fn(&str, HandlerFailure) + Send + Sync>;
 
 /// The handler body each call has in flight (FIFO: at most one), by call,

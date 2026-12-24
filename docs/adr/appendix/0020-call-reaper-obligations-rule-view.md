@@ -143,6 +143,25 @@ turn's trip while that verdict is queued strikes nothing, and a verdict turn's
 own trip is the second strike. The hook acts whether or not the sweep runs, and
 a call's strikes are pruned at its release.
 
+What a turn sends leaves from the call's outbox (ADR-0055 §3), past its rules. Each
+message, limiter release and outside request is a step under a catch of its own, so one
+that panics costs neither the other party its BYE nor the call its releases. The entry
+then counts one panic and, on a call that lives on here, strikes it once. The entry of the
+turn that ended the call strikes nothing, that turn releasing the call: it sends the
+caller's final and the releases of the key and the relay session again, each to no effect
+when the first left.
+
+A discharge that failed is not sent again. The third strike releases the call from its
+record with no rule and no `enforce`: the CDR when the record is live, the bare 503 to a
+caller whose INVITE has no final, the limiter key, the relay session, the delete, the
+runtime state, each a step under its own catch. The other parties are told nothing. A
+takeover copy whose primary lives leaves here only, a live one with its transactions
+relinquished. No verdict follows; the paced sweep has what is left.
+
+The CDR is enqueued ahead of the write of a record that reads ended, so a panic of that
+write leaves a live call for the verdict. A turn cut short between the two leaves two CDRs.
+A CDR writer that panics every time leaves none, and everything else is released.
+
 ## Decision X7: the obligation vocabulary: the Call is the ledger
 
 The resource-release mechanism is an **extraction, not an addition**: `invariants::enforce`

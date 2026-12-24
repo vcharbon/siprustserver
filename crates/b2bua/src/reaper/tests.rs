@@ -365,3 +365,19 @@ async fn a_condemnation_written_while_judged_stays() {
     assert!(ledger(&reaper.condemned).contains(&refs[1]), "condemned again while judged");
     assert!(!ledger(&reaper.condemned).contains(&refs[2]), "its teardown is under way");
 }
+
+/// Each strike of a call sends the next verdict of the ladder, the third its
+/// last: however often the call's verdicts fail past it, none is sent. The
+/// call's release forgets them.
+#[tokio::test]
+async fn the_third_strike_sends_the_last_verdict() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let reaper = Reaper::new(false, 1, 3_600_000, tx, B2buaMetrics::new());
+    for _ in 0..5 {
+        reaper.report("c1", HandlerFailure::Panicked);
+    }
+    assert_eq!(outcomes(&mut rx), vec![OUTCOME_FATAL, OUTCOME_DISCHARGE, OUTCOME_RELEASE]);
+    reaper.forget("c1");
+    reaper.report("c1", HandlerFailure::Aborted);
+    assert_eq!(outcomes(&mut rx), vec![OUTCOME_FATAL]);
+}

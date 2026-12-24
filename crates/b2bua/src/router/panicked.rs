@@ -76,7 +76,9 @@ pub(super) async fn refuse_the_unwritten(ctx: &RouterCtx, failed: Failed<'_>) {
 
 /// Write on `call_ref`'s resident record, when it changes it, what the
 /// transaction layer made true of `event`, and that the call owes the release
-/// of its limiter key, which the lost turn may have counted.
+/// of its limiter key, which the lost turn may have counted. The live copy
+/// owes that release before the settling runs, which may panic too; the write
+/// takes both to the backup.
 async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
     let _guard = ctx.state.lock(call_ref).await;
     if fenced(ctx, call_ref) {
@@ -87,8 +89,10 @@ async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
         return;
     }
     let now_ms = ctx.clock.now_ms();
-    let mut settled = HandlerResult::new(safepoint.clone());
-    settled.call.limiter.owe_release();
+    let mut owing = safepoint.clone();
+    owing.limiter.owe_release();
+    ctx.state.update_quiet(owing.clone());
+    let mut settled = HandlerResult::new(owing);
     super::tripped_event::settle(&mut settled, event, now_ms);
     if settled.call != safepoint {
         let label = &"the safepoint of a turn that panicked";
@@ -96,5 +100,7 @@ async fn settle(ctx: &Arc<RouterCtx>, call_ref: &str, event: &CallEvent) {
     }
 }
 
+#[cfg(test)]
+mod owing_tests;
 #[cfg(test)]
 mod settling_tests;

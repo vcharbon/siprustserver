@@ -111,6 +111,7 @@ async fn an_opening_turn_that_panics_after_its_allocation_releases_the_session()
     let port = |anchor| Arc::new(Granted { anchor }) as Arc<dyn AnchorPort>;
     let anchored = anchored("anchored-opening-panic", port).await;
     let scene = &anchored.scene;
+    scene.b2bua.expect_handler_panics();
     let mut call =
         scene.alice.invite(&scene.bob).with_sdp(OFFER).through(scene.b2bua.addr).send().await;
     call.try_expect_final(503).await.expect("alice is answered 503");

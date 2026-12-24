@@ -332,7 +332,7 @@ pub(super) enum Gate {
 /// materialisation, plus the last-touched liveness stamp. A verdict is
 /// check-then-act made safe: it applies only if the call's last-touched stamp
 /// still matches what the sweep observed (stale) or the call is still resident
-/// (fatal-error/discharge, an operator's release ADR-0050 §10). Running before
+/// (fatal-error/discharge/release, an operator's release ADR-0050 §10). Running before
 /// the in-dialog lookup means a late verdict for a RELEASED call can never
 /// resurrect it from the replica store via on-demand reclaim.
 async fn reaper_verdict_gate(
@@ -352,6 +352,10 @@ async fn reaper_verdict_gate(
                     // orphan path so nothing ratchets.
                     return Gate::Shed;
                 }
+                return Gate::Consumed;
+            }
+            if topic == crate::reaper::REAPER_TOPIC && outcome == crate::reaper::OUTCOME_RELEASE {
+                Box::pin(super::cut_short::release_from_record(ctx, call_ref, now_ms)).await;
                 return Gate::Consumed;
             }
             if super::cut_short::release_if_ended(ctx, call_ref).await {

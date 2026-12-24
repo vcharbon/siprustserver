@@ -73,6 +73,7 @@ fn on_a_cancelled() -> Vec<RuleDefinition> {
 /// The call is reaped with one CDR naming the panic, one turn panicked, and
 /// no discharge forced the call terminal.
 async fn assert_ended_by_the_panic(s: &B2buaScene) {
+    s.b2bua.expect_handler_panics();
     settle_until(|| s.b2bua.is_reaped()).await;
     let cdrs = s.b2bua.cdr_records();
     assert_eq!(cdrs.len(), 1, "one CDR: {cdrs:?}");
@@ -218,6 +219,7 @@ async fn a_panic_on_a_bye_s_timeout_leaves_nothing_to_wait_for_on_that_leg() {
 #[tokio::test(start_paused = true)]
 async fn a_panic_on_the_caller_s_cancel_keeps_her_487() {
     let f = FailoverScene::serving("panic-cancel", |_| {}, panicking(on_a_cancelled)).await;
+    f.s.b2bua.expect_handler_panics();
     let (mut call, mut uas) = f.dial().await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;

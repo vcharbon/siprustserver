@@ -71,15 +71,16 @@ impl ReleaseKind {
 /// released-at-call-end invariant lives in ONE place instead of per-path
 /// hand-maintained copies. The per-call lock entry goes with the last guard
 /// of the call once it left the live map (`store::CallGuard`): a turn
-/// waiting on a release made under the lock runs after the whole release.
+/// waiting on a release made under the lock runs after the whole release. The
+/// reaper's strikes of the call end with it, sweep or no sweep, those of the
+/// entries its outbox still held included.
 pub(super) async fn release_call(ctx: &Arc<RouterCtx>, call_ref: &str, kind: ReleaseKind) {
     // A traced call's root span closes here — the ONE place every release funnels
     // through — so the active-trace slot returns exactly when the call's runtime
     // state does (ADR-0026). Idempotent, and a no-op for an unsampled call.
     crate::trace::traces().close(call_ref);
-    // The reaper's strikes of the call end with it, sweep or no sweep.
-    ctx.reaper.forget(call_ref);
     ctx.outboxes.release(call_ref, kind.leaves_queued()).await;
+    ctx.reaper.forget(call_ref);
     match kind {
         ReleaseKind::Terminated => {
             let origins = orphan_origins(ctx, call_ref);

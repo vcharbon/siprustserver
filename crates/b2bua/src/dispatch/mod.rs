@@ -87,7 +87,7 @@ impl<T: Runnable> PerCallDispatcher<T> {
     }
 
     /// Install the handler-failure hook (builder-style; the call reaper's
-    /// two-strike escalation — ADR-0020 X6).
+    /// strike ladder, ADR-0020 X6).
     pub fn with_failure_hook(mut self, hook: FailureHook) -> Self {
         self.failure_hook = Some(hook);
         self

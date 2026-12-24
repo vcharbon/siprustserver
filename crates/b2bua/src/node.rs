@@ -371,10 +371,6 @@ impl B2buaCore {
         // receiver exists only alongside the retained sender.
         let (repl_tx, repl_rx) = fail_back.unzip();
 
-        // The re-entry channel feeds both fire-and-forget results and the call
-        // reaper's verdicts; created before the dispatcher so the reaper's
-        // failure hook (two-strike panic escalation, ADR-0020 X6) can be wired
-        // into the per-call workers at construction.
         let (reentry_tx, reentry_rx) = tokio::sync::mpsc::unbounded_channel();
         let (reaper, dispatcher) = reaper_and_dispatcher(&config, &metrics, reentry_tx.clone());
         let awake = supervisor.as_ref().map(crate::repl::ReplicationSupervisor::awake);
@@ -585,7 +581,7 @@ impl B2buaCore {
 mod txn_config_tests;
 
 /// The call reaper and the per-call dispatcher it guards: the dispatcher's
-/// failure hook is the reaper's two-strike panic escalation (ADR-0020 X6),
+/// failure hook is the reaper's strike ladder (ADR-0020 X6),
 /// and the reaper's verdict ends a call past its lifetime cap.
 fn reaper_and_dispatcher<T: crate::dispatch::Runnable>(
     config: &B2buaConfig,
