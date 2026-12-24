@@ -6,8 +6,9 @@
 //! turn may have counted, and what the layer holds for the turn
 //! is released, no outbox entry being left to do it. A new call the turn never
 //! wrote has no record to end, so its caller is refused here. A record the
-//! turn wrote ended is left to the verdict ([`super::cut_short`]). The panic
-//! then goes on to the call's worker, which counts and reports it.
+//! turn wrote ended, or stating the caller's rejection, is left to the verdict
+//! ([`super::cut_short`]). The panic then goes on to the call's worker, which
+//! counts and reports it.
 
 use std::any::Any;
 use std::panic::{resume_unwind, AssertUnwindSafe};

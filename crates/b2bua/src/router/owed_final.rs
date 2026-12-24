@@ -6,10 +6,11 @@
 //! verdict, a primary at its reclaim or at a backup's reverse flush — cannot
 //! tell whether it left, so it sends it again on a Completed server transaction
 //! that repeats it until her ACK (RFC 3261 §17.2.1); a copy that did reach her
-//! draws only her re-ACK. A live copy whose ending turn was cut short
-//! ([`super::cut_short`]), or whose outbox entry panicked with the final in it
-//! ([`super::commit`]), cannot tell either, and sends it so too. The ACK of a callee's non-2xx may have died held with
-//! the node too: each copy of that final the callee repeats is ACKed
+//! draws only her re-ACK. A live copy whose ending turn was cut short or
+//! panicked ([`super::cut_short`]), or whose outbox entry panicked with the
+//! final in it ([`super::commit`]), cannot tell either, and sends it so too.
+//! The ACK of a callee's non-2xx may have died held with the node too: each
+//! copy of that final the callee repeats is ACKed
 //! (`materialise::rejected_dialled`).
 
 use std::sync::Arc;

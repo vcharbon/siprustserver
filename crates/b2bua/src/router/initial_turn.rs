@@ -95,9 +95,9 @@ pub(super) async fn arrived(
 /// ending it. The probe's 500, the identity guard's 500, the cancelled setup,
 /// the cordon's, the start bound's or the budget's 503, the refusal on sight,
 /// or the accept counts the INVITE's outcome once ([`crate::new_calls`]); a
-/// copy is answered 482 and refused as a copy, one retransmitting the INVITE of a call here having been left to that
-/// call before this turn (`super::unrestored`). `admitted` is the hold and the
-/// setup budget of a new call, `None` for a copy, whose budget only ends its
+/// copy is answered 482 and refused as a copy, one retransmitting the INVITE
+/// of a call here having been left to that call before this turn
+/// (`super::unrestored`). `admitted` is the hold and the setup budget of a new call, `None` for a copy, whose budget only ends its
 /// wait for its permits: it asks nothing and answers at once. Every identifier
 /// the turn mints is drawn from `turn`; `datagram` is the INVITE as it arrived on
 /// the home at place `home`, where the caller's leg lives (ADR-0080), what a

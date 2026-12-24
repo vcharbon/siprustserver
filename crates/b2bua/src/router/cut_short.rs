@@ -5,7 +5,9 @@
 //! still owed is done here: the final the caller may not have been sent, the
 //! release of the limiter key and of the relay session, the delete and the
 //! teardown. Its CDR was written ahead of the record. And of one the reaper's
-//! two verdicts both failed to end, live or ended, whatever panics on it.
+//! two verdicts both failed to end, live or ended, whatever panics on it. The
+//! verdict a panic drew on a live call also starts here, with the final that
+//! call's record states ([`answer_ahead_of_the_verdict`]).
 
 use std::sync::Arc;
 
