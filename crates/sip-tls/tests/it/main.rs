@@ -2,6 +2,7 @@
 
 mod dialling;
 mod endpoint;
+mod loopback;
 mod settings;
 mod setup;
 mod strangers;
