@@ -244,11 +244,14 @@ pub(super) struct NewTransaction {
 }
 
 impl Transaction {
-    /// Whether another authenticated peer than `asker`'s opened it: only the peer
-    /// that sent an INVITE cancels it.
+    /// Whether another authenticated peer than `asker`'s opened it, or may have:
+    /// only the peer that sent an INVITE cancels it.
     pub(super) fn is_of_another_peer(&self, asker: Option<&Back>) -> bool {
-        let both = self.back.as_deref().zip(asker);
-        both.is_some_and(|(own, asker)| !own.is_of_the_peer_of(asker))
+        match (self.back.as_deref(), asker) {
+            (Some(own), Some(asker)) => !own.is_of_the_peer_of(asker),
+            (Some(one), None) | (None, Some(one)) => one.is_of_a_known_peer(),
+            (None, None) => false,
+        }
     }
 
     /// Where a server transaction's answers go.

@@ -55,6 +55,15 @@ impl Harness {
         Self::on_simulated(scenario_name, net, Carrier::Connections)
     }
 
+    /// [`over_connections`](Self::over_connections), each peer known by its
+    /// address ([`PeersByAddress`](sip_net_testkit::PeersByAddress)).
+    pub fn over_connections_of_known_peers(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+    ) -> Self {
+        Self::on_simulated(scenario_name, net, Carrier::KnownPeers)
+    }
+
     /// [`with_simulated_network`](Self::with_simulated_network), its SIP over
     /// connections at `addrs` and over UDP elsewhere, whatever the environment
     /// asks.

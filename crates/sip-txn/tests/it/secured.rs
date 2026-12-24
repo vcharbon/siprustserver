@@ -4,48 +4,15 @@
 use crate::common;
 use common::*;
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use sip_message::parser::custom::CustomParser;
-use sip_net::stream::{
-    ByteStream, ByteStreams, Ends, Insecure, PeerIdentity, PeerName, Secured, Securing, TlsVersion,
-};
+use sip_net::stream::{ByteStream, ByteStreams};
 use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork};
-use sip_net_testkit::SimulatedSignalingNetwork;
+use sip_net_testkit::{PeersByAddress, SimulatedSignalingNetwork};
 use sip_txn::timers::TIMER_B;
 use sip_txn::{TransactionConfig, TransactionEvent, TransactionLayer};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-/// Knows each peer by the last byte of its IP address.
-struct ByAddress;
-
-fn named(at: SocketAddr) -> PeerName {
-    let ip = at.ip().to_string();
-    PeerName::new(&format!("box{}", ip.rsplit('.').next().unwrap_or_default())).expect("a name")
-}
-
-#[async_trait]
-impl Securing for ByAddress {
-    async fn accept(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
-        let peer = PeerIdentity {
-            name: named(ends.peer),
-            certificate: None,
-            ends,
-            version: TlsVersion::V1_3,
-        };
-        Ok(Secured { stream, peer, unfit: Box::pin(std::future::pending()) })
-    }
-
-    async fn connect(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
-        self.accept(stream, ends).await
-    }
-
-    fn expected(&self, address: SocketAddr) -> Option<PeerName> {
-        Some(named(address))
-    }
-}
 
 struct Layer {
     net: SimulatedSignalingNetwork,
@@ -57,7 +24,8 @@ impl Layer {
     async fn new(config: TransactionConfig) -> Self {
         let net = SimulatedSignalingNetwork::new(1);
         let opts = BindStreamOpts::new(BindUdpOpts::new(addr(B2BUA), 1_024));
-        let endpoint = net.bind_stream(opts.secured_by(Arc::new(ByAddress))).await.expect("binds");
+        let endpoint =
+            net.bind_stream(opts.secured_by(Arc::new(PeersByAddress))).await.expect("binds");
         let (txn, events) =
             TransactionLayer::spawn(endpoint, Arc::new(CustomParser::new()), config);
         Self { net, txn, events }

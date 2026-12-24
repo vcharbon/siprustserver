@@ -46,7 +46,7 @@ impl Caller {
             _ => ("", ""),
         };
         let contact = match method {
-            "BYE" | "ACK" => String::new(),
+            "BYE" | "ACK" | "CANCEL" => String::new(),
             _ => format!("Contact: <sip:alice@{NAMED};transport=tcp>\r\n"),
         };
         let text = format!(
@@ -178,5 +178,48 @@ async fn every_answer_comes_back_on_the_callers_own_connection() {
     settle_until(|| sut.is_reaped()).await;
     sut.assert_fully_reaped();
     drop(alice);
+    let _ = h.finish().await;
+}
+
+/// RFC 3261 §9.2: a peer that learned the Call-ID, the tag and the branch of
+/// another's INVITE has no transaction here to cancel.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_from_another_peer_ends_no_call() {
+    let net = SimulatedSignalingNetwork::new(20);
+    let h = Harness::over_connections_of_known_peers("cancel-from-another", net.clone());
+    let (from, other): (SocketAddr, SocketAddr) =
+        (FROM_PORT.parse().unwrap(), "192.0.2.7:49152".parse().unwrap());
+    h.name_connection("alice", from);
+    h.name_connection("mallory", other);
+    let bob = h.agent("bob", BOB).await;
+    let decision = ScriptedDecisionEngine::builder()
+        .fallback(|_| NewCallResponse::Route(route_to("192.0.2.2", 5060)));
+    let sut = B2buaSut::builder(Arc::new(decision.build())).start(&h, "b2bua", NODE).await;
+    let node: SocketAddr = NODE.parse().unwrap();
+    let mut alice = Caller(net.streams().connect(from, node).await.expect("connects"));
+    let mut mallory = Caller(net.streams().connect(other, node).await.expect("connects"));
+    let someone = format!("sip:bob@{NODE}");
+
+    alice.send(invite("up", &someone, "1")).await;
+    let mut ringing = bob.receive("INVITE").await;
+    mallory.send(Sent { method: "CANCEL", ..invite("up", &someone, "1") }).await;
+    mallory.answered(481, "CANCEL").await;
+    assert_eq!(alice.heard().await, Vec::<String>::new(), "her INVITE goes on");
+
+    ringing.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    let ok = alice.answered(200, "INVITE").await;
+    let contact = header(&ok, "Contact");
+    let target = contact.trim_start_matches('<').split('>').next().unwrap().to_string();
+    let to = header(&ok, "To");
+    let in_dialog =
+        |method, cseq, branch| Sent { method, target: &target, call: "up", to: &to, cseq, branch };
+    alice.send(in_dialog("ACK", 1, "2")).await;
+    bob.receive("ACK").await;
+    alice.send(in_dialog("BYE", 2, "3")).await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    alice.answered(200, "BYE").await;
+    settle_until(|| sut.is_reaped()).await;
+    sut.assert_fully_reaped();
+    drop((alice, mallory));
     let _ = h.finish().await;
 }

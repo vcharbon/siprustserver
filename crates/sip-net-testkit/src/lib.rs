@@ -36,6 +36,7 @@ pub mod media;
 mod media_view;
 mod paranoid;
 pub mod path;
+mod peers_by_address;
 pub mod repeat;
 pub mod report;
 pub mod rfc_audit;
@@ -59,6 +60,7 @@ pub use hold::holdable;
 pub use loss::RandomLoss;
 pub use media::{media_records, media_trace, MediaEvent, Settled, MEDIA_TAG};
 pub use media_view::MediaView;
+pub use peers_by_address::PeersByAddress;
 pub use report::{
     take_pairings, to_sip_entries, wire_positions_by_stamp, RecordedSipEntry, RecvNote,
 };

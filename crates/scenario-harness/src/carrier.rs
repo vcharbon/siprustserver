@@ -7,7 +7,9 @@ use std::net::SocketAddr;
 
 use sip_message::Transport;
 use sip_net::UdpEndpoint;
-use sip_net_testkit::{SimulatedSignalingNetwork, SimulatedStreams, StreamBinds};
+use sip_net_testkit::{
+    PeersByAddress, SecuringAt, SimulatedSignalingNetwork, SimulatedStreams, StreamBinds,
+};
 
 use crate::tls_mesh;
 
@@ -17,6 +19,8 @@ pub(crate) enum Carrier {
     Connections,
     /// Connections, each secured by TLS.
     Tls,
+    /// Connections, each peer known by its address.
+    KnownPeers,
     /// Connections at these addresses, UDP elsewhere.
     ConnectionsAt(Vec<SocketAddr>),
 }
@@ -67,6 +71,10 @@ impl Carrier {
             Self::Udp => None,
             Self::Connections => Some(StreamBinds::all()),
             Self::Tls => Some(StreamBinds::all().secured(tls_mesh::securing(streams))),
+            Self::KnownPeers => {
+                let by_address = SecuringAt::new(|_| std::sync::Arc::new(PeersByAddress));
+                Some(StreamBinds::all().secured(by_address))
+            }
             Self::ConnectionsAt(addrs) => Some(StreamBinds::at(addrs)),
         }
     }

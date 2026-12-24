@@ -62,6 +62,10 @@ impl Back {
     pub(super) fn is_of_the_peer_of(&self, other: &Self) -> bool {
         self.connection.is_of_the_peer_of(other.connection)
     }
+
+    pub(super) fn is_of_a_known_peer(&self) -> bool {
+        self.connection.is_of_a_known_peer()
+    }
 }
 
 /// Where a message goes.
