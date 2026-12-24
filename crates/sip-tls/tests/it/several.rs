@@ -245,12 +245,12 @@ async fn the_lists_of_two_keys_of_one_authority_clear_the_peers_of_each() {
 #[tokio::test(start_paused = true)]
 async fn a_list_signed_as_the_library_reads_none_is_not_taken() {
     const ECDSA_WITH_SHA1: &[u8] = &[6, 7, 0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 1];
-    const ECDSA_WITH_SHA256_NULL: &[u8] = &[6, 8, 0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 2, 5, 0];
+    const ECDSA_WITH_SHA384_NULL: &[u8] = &[6, 8, 0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 3, 5, 0];
     let world = World::new();
     let (sound, revoked) = (world.a_box(), world.a_box());
     let revoking = world.customers.issued_at(&[revoked.serial()], NOW - 2 * DAY, LATER);
     let newer = world.customers.issued_at(&[revoked.serial()], NOW - DAY, LATER);
-    for stated in [ECDSA_WITH_SHA1, ECDSA_WITH_SHA256_NULL] {
+    for stated in [ECDSA_WITH_SHA1, ECDSA_WITH_SHA384_NULL] {
         let unread = world.customers.misstating(&newer, stated);
         for kept in both_ways(&world, &vec![revoking.clone()], vec![unread.into()]).await {
             assert_eq!(kept.lists.held(), 1);
