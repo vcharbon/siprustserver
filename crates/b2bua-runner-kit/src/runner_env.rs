@@ -423,7 +423,7 @@ impl RunnerEnv {
                 "5",
             )?,
             max_messages_per_call: knob(lookup, "B2BUA_MAX_MESSAGES_PER_CALL", "200")?,
-            max_events_per_call: knob(lookup, "B2BUA_MAX_EVENTS_PER_CALL", "1000")?,
+            max_events_per_call: knob(lookup, "B2BUA_MAX_EVENTS_PER_CALL", "2000")?,
             max_messages_per_call_lifetime: knob(
                 lookup,
                 "B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME",

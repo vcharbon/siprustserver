@@ -1796,9 +1796,9 @@
           "legendFormat": "intervals over 100 messages {{pod}}"
         },
         {
-          "expr": "sum by (pod) (increase(b2bua_call_window_events_count[$__rate_interval])) - sum by (pod) (increase(b2bua_call_window_events_bucket{le=~\"500([.]0)?\"}[$__rate_interval]))",
+          "expr": "sum by (pod) (increase(b2bua_call_window_events_count[$__rate_interval])) - sum by (pod) (increase(b2bua_call_window_events_bucket{le=~\"1000([.]0)?\"}[$__rate_interval]))",
           "refId": "E",
-          "legendFormat": "intervals over 500 events {{pod}}"
+          "legendFormat": "intervals over 1000 events {{pod}}"
         }
       ],
       "fieldConfig": {

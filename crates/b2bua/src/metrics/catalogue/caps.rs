@@ -46,9 +46,9 @@ pub const RECORD_BYTES_BUCKETS: [f64; 8] =
 /// The upper bounds of the buckets of `b2bua_call_window_messages` and
 /// `b2bua_call_window_events`, ascending: 10 apart up to the default messages
 /// limit, then wider up to the default events limit.
-pub const WINDOW_BUCKETS: [f64; 25] = [
+pub const WINDOW_BUCKETS: [f64; 26] = [
     10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 110.0, 120.0, 130.0, 140.0, 150.0,
-    160.0, 170.0, 180.0, 190.0, 200.0, 300.0, 400.0, 500.0, 750.0, 1_000.0,
+    160.0, 170.0, 180.0, 190.0, 200.0, 300.0, 400.0, 500.0, 750.0, 1_000.0, 2_000.0,
 ];
 
 /// The `cap` of a call a Call-ID's message budget ended (ADR-0063 §6): a

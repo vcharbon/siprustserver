@@ -145,14 +145,14 @@ groups:
           description: "Half the default of B2BUA_MAX_MESSAGES_PER_CALL, past which a call is ended: a party that repeats without end, or a call flow that needs a higher limit."
       - alert: SiprustCallsNearAWindowLimit
         expr: >-
-          1 - sum by (namespace, pod) (rate(b2bua_call_window_events_bucket{le=~"500([.]0)?"}[15m]))
+          1 - sum by (namespace, pod) (rate(b2bua_call_window_events_bucket{le=~"1000([.]0)?"}[15m]))
           / sum by (namespace, pod) (rate(b2bua_call_window_events_count[15m])) > 0.001
           and sum by (namespace, pod) (increase(b2bua_call_window_events_count[15m]))
-          - sum by (namespace, pod) (increase(b2bua_call_window_events_bucket{le=~"500([.]0)?"}[15m])) >= 5
+          - sum by (namespace, pod) (increase(b2bua_call_window_events_bucket{le=~"1000([.]0)?"}[15m])) >= 5
         labels: { severity: warning, family: b2bua_call_window_events }
         annotations:
-          summary: "{{ $value | humanizePercentage }} of the keepalive intervals of the calls of {{ $labels.pod }} took over 500 events"
-          description: "Half the default of B2BUA_MAX_EVENTS_PER_CALL, past which a call is ended. With few messages, the worker's own timers and requests drive the call: a loop in a service, or a limiter lease of a few seconds."
+          summary: "{{ $value | humanizePercentage }} of the keepalive intervals of the calls of {{ $labels.pod }} took over 1000 events"
+          description: "Half the default of B2BUA_MAX_EVENTS_PER_CALL, past which a call is ended. With few messages, the worker's own timers and requests drive the call: a loop in a service, or a limiter lease of a second or two under a long keepalive interval."
 
       # ── The call limiter ──────────────────────────────────────────────────
       - alert: SiprustLimiterFailing

@@ -18,7 +18,7 @@ impl Default for B2buaConfig {
             new_call_permit_share_percent: 50,
             new_call_queue_headroom_percent: 5,
             max_messages_per_call: 200,
-            max_events_per_call: 1_000,
+            max_events_per_call: 2_000,
             max_messages_per_call_lifetime: 100_000,
             max_messages_per_call_id: 10_000_000,
             refer_subscription_expiry_sec: 60,

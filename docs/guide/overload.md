@@ -255,7 +255,7 @@ These bounds stop a call that grows without end, by a fault of a peer or a defec
 | Bound | Default | When passed |
 |---|---|---|
 | Messages of one call between two keepalives | 200 | The call is ended. The BYE carries `Reason: SIP;cause=503;text="message-cap-exceeded"`. |
-| Events of one call between two keepalives: its messages, its timers, the answers to the requests of the worker | 1 000 | The same, with `text="event-cap-exceeded"`. |
+| Events of one call between two keepalives: its messages, its timers, the answers to the requests of the worker | 2 000 | The same, with `text="event-cap-exceeded"`. |
 | Legs of one call | 1 200, plus 600 for each hour | The turn is cancelled and the call is ended. |
 | Timers of one call, open requests of one call | 400 each | The same. |
 | Dialogs of one leg | 100 | The same. |
@@ -264,7 +264,7 @@ These bounds stop a call that grows without end, by a fault of a peer or a defec
 | Events queued for one call | 64 | See [What is never refused](#what-is-never-refused). |
 
 `SiprustCallsNearAWindowLimit` fires when more than one interval in a thousand takes over half of
-one of the first two bounds (100 messages, 500 events), and at least five intervals did in 15
+one of the first two bounds (100 messages, 1 000 events), and at least five intervals did in 15
 minutes, before a call is ended for it. The first interval of a call starts at its INVITE and ends
 at its first keepalive.
 
