@@ -140,6 +140,7 @@ async fn a_panicked_rejection_still_reaches_the_caller() {
         assert_eq!(given_up.elapsed(), Duration::ZERO, "{how:?}: with the CANCEL");
         cancel.respond(200, "OK").await;
         uas.respond(487, "Request Terminated").await;
+        uas.expect_ack().await;
         assert_released(&s, 1).await;
         let alice = s.alice.addr();
         assert_eq!(finals_to(&s.finish().await, alice), [status], "one final");
@@ -198,6 +199,7 @@ async fn a_panic_on_the_answers_to_a_cancel_loses_no_message() {
     assert!(cancelled.elapsed() <= ROUND_TRIP, "answered after {:?}", cancelled.elapsed());
     s.bob.receive("CANCEL").await.respond(200, "OK").await;
     uas.respond(487, "Request Terminated").await;
+    uas.expect_ack().await;
     assert_released(&s, 1).await;
     let alice = s.alice.addr();
     assert_eq!(finals_to(&s.finish().await, alice), [487], "one final");
