@@ -56,14 +56,15 @@ pub(crate) async fn reap_expired_replicas(ctx: &Arc<RouterCtx>, now_ms: i64) {
     }
 }
 
-/// The call the evicted body `stored` holds. One that does not decode, or
-/// whose decode panics, names no call to release: its CDR is counted lost.
+/// The call the evicted body `stored` holds. A decode that panics is made once
+/// more; a body that does not decode, or whose decode panics twice, names no
+/// call to release: its CDR is counted lost.
 async fn decoded(ctx: &RouterCtx, stored: &[u8]) -> Option<Enveloped> {
-    let decoding = async {
+    let decoding = || {
         ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Decode(stored));
         ctx.state.decode_body(stored)
     };
-    let body = panicked::caught(ctx, "(not decoded)", decoding).await.flatten();
+    let body = panicked::caught_twice(ctx, "(not decoded)", decoding).await.flatten();
     if body.is_none() {
         ctx.metrics.bump_repl_terminal_lost();
     }
@@ -79,15 +80,11 @@ async fn settle_expired(ctx: &Arc<RouterCtx>, body: Enveloped, now_ms: i64) {
         true => ReapedReplica::DeferredTerminal,
         false => ReapedReplica::Ghost,
     };
-    let judged = match judge(ctx, &body).await {
-        Err(Unjudged) => judge(ctx, &body).await,
-        judged => judged,
-    };
-    match (judged, kind) {
-        (Ok(Some(gone)), _) => Box::pin(end(ctx, Reaped { body, kind, gone }, now_ms)).await,
+    match (judge(ctx, &body).await, kind) {
+        (Some(Some(gone)), _) => Box::pin(end(ctx, Reaped { body, kind, gone }, now_ms)).await,
         (_, ReapedReplica::DeferredTerminal) => Box::pin(evict(ctx, body, now_ms)).await,
-        (Ok(None), ReapedReplica::Ghost) => {}
-        (Err(Unjudged), ReapedReplica::Ghost) => ctx.metrics.bump_repl_terminal_lost(),
+        (Some(None), ReapedReplica::Ghost) => {}
+        (None, ReapedReplica::Ghost) => ctx.metrics.bump_repl_terminal_lost(),
     }
 }
 
@@ -96,17 +93,15 @@ fn ended_or_ending(body: &Enveloped) -> bool {
     matches!(body.call.state, CallModelState::Terminating | CallModelState::Terminated)
 }
 
-/// The judgement of a body's primary panicked.
-struct Unjudged;
-
-/// How the primary of `body`'s call is gone ([`primary_gone`]), if it is.
-async fn judge(ctx: &RouterCtx, body: &Enveloped) -> Result<Option<Gone>, Unjudged> {
+/// How the primary of `body`'s call is gone ([`primary_gone`]), if it is;
+/// `None` when the judgement panicked twice.
+async fn judge(ctx: &RouterCtx, body: &Enveloped) -> Option<Option<Gone>> {
     let call_ref = &body.call.call_ref;
-    let judging = async {
+    let judging = || {
         ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Judge(call_ref));
         primary_gone(ctx, call_ref)
     };
-    panicked::caught(ctx, call_ref, judging).await.ok_or(Unjudged)
+    panicked::caught_twice(ctx, call_ref, judging).await
 }
 
 /// How a call's primary is gone for the reap.
@@ -181,7 +176,7 @@ async fn end_locked(ctx: &Arc<RouterCtx>, call_ref: &str, reaped: Reaped, now_ms
             ctx.metrics.count_read_dead_reap(kind);
         }
         Some(_) => {}
-        None => panicked::release(ctx, call_ref, &body.call, now_ms).await,
+        None => panicked::release(ctx, &body, now_ms).await,
     }
 }
 
@@ -222,7 +217,7 @@ fn end_after_its_holder(ctx: &Arc<RouterCtx>, reaped: Reaped) {
     let _ = tracked.send(());
 }
 
-pub(super) mod panicked;
+mod panicked;
 #[cfg(test)]
 mod panicked_entry_tests;
 #[cfg(test)]

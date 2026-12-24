@@ -68,7 +68,7 @@ use crate::rules::relay::rebuild_a_leg_invite;
 /// flight: its record settles as a timeout ([`overdue_sent`]). Nor is a
 /// dialling INVITE a dead hop left unanswered past its Timer B; at `i64::MIN`
 /// every one of them reads in flight.
-pub(super) fn seeds_for(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
+pub(in crate::router) fn seeds_for(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
     seeds_reading(call, now_ms, &ImageReads::default())
 }
 

@@ -12,15 +12,16 @@ use std::sync::Arc;
 use call::{Call, CallModelState};
 use futures_util::FutureExt;
 
+use super::super::commit::Steps;
+use super::super::cut_short::stored::{cdr_written, refuse_undecided, release_stored};
 use super::super::materialise::{materialise, Materialised, Origin};
 use super::super::restore_hygiene::reanchor;
 use super::super::undecided::owe_unrecorded_admit;
 use super::super::RouterCtx;
 use super::bulk::announce_reclaim;
 use super::deferred;
-use super::reap::panicked::{caught, release, release_copy, release_evicted};
 use crate::dispatch::HandlerFailure;
-use crate::store::{CallGuard, CallTopology, MaterialiseOrigin};
+use crate::store::{CallGuard, CallTopology, Enveloped};
 use crate::turn_probe::SharedStep;
 
 /// The lock a park took on its call.
@@ -77,11 +78,11 @@ pub(super) async fn park_behind_a_boundary(ctx: &Arc<RouterCtx>, call_ref: &str,
 }
 
 /// Park `call_ref`, which a first try on its queue may have made resident as
-/// it panicked, for the second to announce; `false` when that try ended the
-/// call, which leaves nothing to park.
+/// it panicked, for the second to announce; `false` for a call that try ended or
+/// was ending, which leaves nothing to park.
 pub(super) fn leave_for_the_second_try(ctx: &RouterCtx, call_ref: &str) -> bool {
     match ctx.state.model_state(call_ref) {
-        Some(CallModelState::Terminated) => false,
+        Some(CallModelState::Terminating | CallModelState::Terminated) => false,
         None => true,
         Some(_) => {
             ctx.state.park(call_ref);
@@ -105,31 +106,46 @@ async fn announce_placed(ctx: &Arc<RouterCtx>, call: Call) {
 }
 
 /// End the stored call `call_ref`, whose park panicked twice or panicked as it
-/// ended the call, off the wire under its lock: its CDR written, its limiter
-/// key and relay session released, its record deleted ([`release`]). The
+/// ended the call, off the wire under its lock ([`release_stored`]), the
+/// caller of an undecided one refused first ([`refuse_undecided`]). The
 /// delete reaches its backup, whose takeover copy stands down or plays on
 /// until it is quiesced ([`stand_down`](super::super::stand_down)). A copy
-/// here whose record is gone had its end written, CDR included: it is released
-/// alone. A record whose read panics too holds no body to end and is left to
-/// its TTL.
+/// here whose record is gone had its end written, CDR included; one whose
+/// record's read panics stands for that record. A read that panics with no
+/// copy here leaves no body to end: the record is left to its TTL, its CDR
+/// counted lost.
 pub(super) async fn end_unparkable(ctx: &Arc<RouterCtx>, call_ref: &str) {
-    let probe = |step| ctx.turn_probe.shared_step(&ctx.config.self_ordinal, step);
-    let reading = async {
-        probe(SharedStep::Unparkable(call_ref));
-        let (mut copy, skew) = ctx.state.peek_reclaimable_raw(call_ref).await?;
-        reanchor(&mut copy.call, skew);
-        owe_unrecorded_admit(&mut copy.call);
-        probe(SharedStep::Insert(call_ref));
-        ctx.state.materialize_if_absent(copy.clone(), MaterialiseOrigin::Reclaim);
-        Some(copy.call)
-    };
     tracing::error!(call_ref, "a stored call that cannot be parked is ended");
-    if let Some(body) = caught(ctx, call_ref, reading).await.flatten() {
-        release(ctx, call_ref, &body, ctx.clock.now_ms()).await;
-    } else if let Some(ended) = ctx.state.resident(call_ref) {
-        release_evicted(ctx, &ended).await;
-        release_copy(ctx, call_ref).await;
+    let now_ms = ctx.clock.now_ms();
+    let mut steps = Steps::default();
+    let mut stored = None;
+    let read = steps.run(async { stored = own_stored(ctx, call_ref).await }).await;
+    let (body, written) = match stored {
+        Some(body) => {
+            let written = cdr_written(ctx, &body.call);
+            (Some(body), written)
+        }
+        None => (ctx.state.peek_enveloped(call_ref), read),
+    };
+    if let Some(body) = body {
+        if !written {
+            refuse_undecided(ctx, &body.call, now_ms, &mut steps).await;
+        }
+        release_stored(ctx, &body, written, now_ms, &mut steps).await;
+    } else if !read {
+        ctx.metrics.bump_repl_terminal_lost();
     }
+    steps.close(ctx, call_ref, "the ending of a stored call that cannot be parked");
+}
+
+/// The body stored for `call_ref`, its instants in this node's frame, owing
+/// the limiter release its record may not state.
+async fn own_stored(ctx: &RouterCtx, call_ref: &str) -> Option<Enveloped> {
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Unparkable(call_ref));
+    let (mut body, skew) = ctx.state.peek_reclaimable_raw(call_ref).await?;
+    reanchor(&mut body.call, skew);
+    owe_unrecorded_admit(&mut body.call);
+    Some(body)
 }
 
 /// Queue the arming of `call_ref`, which the pass's panicked; whether it was

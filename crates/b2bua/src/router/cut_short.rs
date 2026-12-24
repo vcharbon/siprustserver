@@ -7,7 +7,8 @@
 //! teardown. Its CDR was written ahead of the record. And of one the reaper's
 //! two verdicts both failed to end, live or ended, whatever panics on it. The
 //! verdict a panic drew on a live call also starts here, with the final that
-//! call's record states ([`answer_ahead_of_the_verdict`]).
+//! call's record states ([`answer_ahead_of_the_verdict`]). A stored call no
+//! copy of which is served here is released from its body ([`stored`]).
 
 use std::sync::Arc;
 
@@ -20,6 +21,8 @@ use super::responses::build_unborn_503;
 use super::{admit, owed_final, RouterCtx};
 use crate::reaper::discharge_result;
 use crate::rules::relay::rebuild_a_leg_invite;
+
+pub(super) mod stored;
 
 /// Release `call_ref` when its resident record reads ended; `false` when it
 /// is live, or not resident. The caller holds the per-call lock, so the turn
@@ -60,9 +63,15 @@ fn leaves_here_only(ctx: &RouterCtx, call_ref: &str) -> bool {
 /// relay session's. One that left already leaves again, to no effect.
 pub(super) async fn release_owed(ctx: &RouterCtx, call_ref: &str, call: &Call, steps: &mut Steps) {
     if !leaves_here_only(ctx, call_ref) {
-        steps.run(async { ctx.limiter.release(call.limiter.key()) }).await;
-        steps.run(async { crate::anchor::release_owed(ctx, call) }).await;
+        release_held(ctx, call, steps).await;
     }
+}
+
+/// Run, each a step of `steps`, the release of `call`'s limiter key and of its
+/// relay session.
+pub(super) async fn release_held(ctx: &RouterCtx, call: &Call, steps: &mut Steps) {
+    steps.run(async { ctx.limiter.release(call.limiter.key()) }).await;
+    steps.run(async { crate::anchor::release_owed(ctx, call) }).await;
 }
 
 /// Send again, a step of `steps`, the non-2xx the record `call` of `call_ref`
@@ -120,11 +129,17 @@ pub(super) async fn release_from_record(ctx: &Arc<RouterCtx>, call_ref: &str, no
         (true, false) => ReleaseKind::SelfRelease { ended: true },
         (false, _) => ReleaseKind::Terminated,
     };
+    leave(ctx, call_ref, kind, &mut steps).await;
+    steps.close(ctx, call_ref, "the release of a call from its record");
+}
+
+/// Release the runtime state of `call_ref` as `kind`, a step of `steps`; one
+/// that panics is taken again with the copy out of the live map.
+async fn leave(ctx: &Arc<RouterCtx>, call_ref: &str, kind: ReleaseKind, steps: &mut Steps) {
     if !steps.run(release_call(ctx, call_ref, kind)).await {
         ctx.state.drop_local(call_ref);
         steps.run(release_call(ctx, call_ref, ReleaseKind::Terminated)).await;
     }
-    steps.close(ctx, call_ref, "the release of a call from its record");
 }
 
 /// `call` forced terminal at `now_ms`.
@@ -132,18 +147,19 @@ fn forced(call: Call, now_ms: i64) -> Call {
     discharge_result(call, now_ms).call
 }
 
-/// Write, a step of `steps`, the CDR of the live `call`, ended at `now_ms` as
-/// `end` has it or, when `end` panics, as its record stands.
+/// Write, a step of `steps`, the CDR of `call`, ended at `now_ms` as `end` has
+/// it or, when `end` panics, as its record stands; `false` when the write
+/// panicked.
 async fn write_cdr(
     ctx: &RouterCtx,
     call: &Call,
     now_ms: i64,
     end: fn(Call, i64) -> Call,
     steps: &mut Steps,
-) {
+) -> bool {
     let mut ended = None;
     steps.run(async { ended = Some(end(call.clone(), now_ms)) }).await;
-    steps.run(ctx.cdr.write(ended.as_ref().unwrap_or(call), now_ms)).await;
+    steps.run(ctx.cdr.write(ended.as_ref().unwrap_or(call), now_ms)).await
 }
 
 /// Answer the caller's initial INVITE the bare 503 (ADR-0022) when `call`

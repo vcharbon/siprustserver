@@ -85,7 +85,7 @@ pub(in crate::router) use rejected_dialled::rejected_dialled_seeds;
 pub(in crate::router) use seed_images::unreadable_seed_image;
 pub(in crate::router) use seeds::{
     caller_invite_key, names_caller_invite, names_server_branch, names_unanswered_caller_invite,
-    rejected_seed, relayed_server_key,
+    rejected_seed, relayed_server_key, seeds_for,
 };
 pub(in crate::router) use settled_request::answer_copy;
 pub(in crate::router) use trigger::Trigger;
