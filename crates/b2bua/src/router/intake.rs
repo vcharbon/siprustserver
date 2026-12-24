@@ -9,9 +9,11 @@
 use std::any::Any;
 use std::panic::{resume_unwind, AssertUnwindSafe};
 use std::sync::Arc;
+use std::time::Duration;
 
 use b2bua_sdk::event::CallEvent;
 use futures_util::FutureExt;
+use tokio::time::Instant;
 
 use super::bulk_reclaim::BulkReclaim;
 use super::deferred_parks::DeferredParks;
@@ -26,11 +28,17 @@ use super::{ingress, lost_event, RouterCtx};
 /// enough that a loop broken under traffic ends within the second.
 const FATAL_IN_A_ROW: u32 = 32;
 
+/// How far apart two panicked events of one run are at most, 64·T1: every
+/// copy of what drew the first is spent by then (RFC 3261 §17.1.1.2,
+/// §17.1.2.2).
+const RUN_SPACING: Duration = Duration::from_millis(64 * sip_txn::timers::T1);
+
 /// How the intake of an event ended.
 pub(super) enum Intake {
-    /// The event was an out-of-dialog OPTIONS, whatever became of it.
-    Keepalive,
-    /// The event is queued, held, answered or dropped.
+    /// The event, a SIP message of a peer's, is queued, answered or dropped.
+    Served,
+    /// So is an out-of-dialog OPTIONS or an event of the node's own, or the
+    /// thaw fence holds the event.
     Taken,
     /// The intake unwound with this panic, the event settled as lost.
     Panicked(Box<dyn Any + Send>),
@@ -54,7 +62,7 @@ pub(super) async fn take(
     thaw: Option<&mut ThawHold>,
 ) -> Intake {
     let Reclaiming { bulk, readmission, parks } = reclaiming;
-    let keepalive = ingress::is_keepalive(&event);
+    let mut served = matches!(event, CallEvent::Sip { .. }) && !ingress::is_keepalive(&event);
     let mut event = Some(event);
     let taking = AssertUnwindSafe(async {
         if let Some(event) = &event {
@@ -63,19 +71,19 @@ pub(super) async fn take(
         if let Some(thaw) = thaw {
             thaw.take(ctx, &mut event, arrival);
         }
+        served &= event.is_some();
         ingress::judge(ctx, &mut event, arrival, Some(parks)).await;
     })
     .catch_unwind()
     .await;
-    let intake = ended(ctx, taking, event, arrival, Some(parks)).await;
-    if keepalive {
-        Intake::Keepalive
-    } else {
-        intake
+    match ended(ctx, taking, event, arrival, Some(parks)).await {
+        Some(panic) => Intake::Panicked(panic),
+        None if served => Intake::Served,
+        None => Intake::Taken,
     }
 }
 
-/// How the intake that ended as `taking` did ends, a panic counted and the
+/// The panic of the intake that ended as `taking`, if it did, counted, and the
 /// `event` it left with no turn settled as lost.
 pub(super) async fn ended(
     ctx: &Arc<RouterCtx>,
@@ -83,33 +91,46 @@ pub(super) async fn ended(
     event: Option<CallEvent>,
     arrival: Arrival,
     parks: Option<&DeferredParks>,
-) -> Intake {
-    let Err(panic) = taking else { return Intake::Taken };
+) -> Option<Box<dyn Any + Send>> {
+    let panic = taking.err()?;
     ctx.metrics.bump_handler_panic();
     match event {
         Some(event) => Box::pin(lost_event::settle(ctx, event, arrival, parks)).await,
         None => tracing::error!("the intake of an event panicked behind its queueing"),
     }
-    Intake::Panicked(panic)
+    Some(panic)
 }
 
-/// The panicked events in a row the loop took last. An out-of-dialog OPTIONS
-/// leaves the run as it stands: the proxy's probes answer on a loop that
-/// serves nothing else.
+/// The panicked events in a row the loop took last, any event's, each at most
+/// [`RUN_SPACING`] behind the one before. A SIP message served ends the run;
+/// what a loop that serves no peer still does leaves it as it stands: the
+/// answers to the proxy's probes, and the events it raises itself, the
+/// verdicts a panic draws among them. The clock is read on a panic alone.
 #[derive(Default)]
-pub(super) struct PanicRun(u32);
+pub(super) struct PanicRun {
+    panics: u32,
+    last: Option<Instant>,
+}
 
 impl PanicRun {
     /// Note how an event's intake ended; the panic that makes the run
     /// [`FATAL_IN_A_ROW`] long goes on.
     pub(super) fn note(&mut self, intake: Intake) {
         match intake {
-            Intake::Keepalive => {}
-            Intake::Taken => self.0 = 0,
+            Intake::Served => self.panics = 0,
+            Intake::Taken => {}
             Intake::Panicked(panic) => {
-                self.0 += 1;
-                if self.0 >= FATAL_IN_A_ROW {
-                    tracing::error!(in_a_row = self.0, "the router only panics: its loop ends");
+                let now = Instant::now();
+                if self.last.is_some_and(|last| now.duration_since(last) > RUN_SPACING) {
+                    self.panics = 0;
+                }
+                self.last = Some(now);
+                self.panics = self.panics.saturating_add(1);
+                if self.panics >= FATAL_IN_A_ROW {
+                    tracing::error!(
+                        in_a_row = self.panics,
+                        "the router only panics: its loop ends"
+                    );
                     resume_unwind(panic);
                 }
             }
