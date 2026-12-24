@@ -14,7 +14,7 @@ fn a_second_provisional_before_the_prack_charges_the_uas() {
         reliable(1_200_000, UAS, UAC, 183, 1, 6, "tb"),
     ];
     let closed = obs(&msgs, true);
-    let f = NoOverlappingReliableProvisionals.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoOverlappingReliableProvisionals.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1, "one occasion: the 183, not the retransmit: {f:?}");
     assert_eq!(f[0].emitter, UAS);
     assert_eq!(f[0].anchor, 3);
@@ -35,7 +35,7 @@ fn a_second_provisional_after_the_prack_is_compliant() {
         reliable(1_200_000, UAS, UAC, 183, 1, 6, "tb"),
     ];
     let closed = obs(&msgs, true);
-    let f = NoOverlappingReliableProvisionals.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoOverlappingReliableProvisionals.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1);
     assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
 }
@@ -51,7 +51,7 @@ fn an_rseq_gap_charges_the_uas_and_forks_number_independently() {
         reliable(1_200_000, UAS, UAC, 183, 1, 8, "tb"),
     ];
     let closed = obs(&msgs, true);
-    let f = NonContiguousRseq.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NonContiguousRseq.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].anchor, 2, "the offending message is the 183");
     let Decision::Violated(Evidence::RseqGap { prior_rseq, rseq, .. }) = &f[0].decision else {
@@ -66,7 +66,7 @@ fn an_rseq_gap_charges_the_uas_and_forks_number_independently() {
     ];
     let closed = obs(&forked, true);
     assert!(
-        NonContiguousRseq.eval(&WireView { msgs: &forked, obs: &closed }).is_empty(),
+        NonContiguousRseq.eval(&WireView::new(&forked, &closed)).is_empty(),
         "each fork's first provisional seeds its own RSeq space"
     );
 }

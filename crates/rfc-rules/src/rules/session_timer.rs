@@ -61,7 +61,7 @@ pub struct SessionExpiresAtLeastMinSe;
 
 impl Obligation for SessionExpiresAtLeastMinSe {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
             if msg.repeat {

@@ -34,7 +34,7 @@ impl CrossMessageAuditRule for Scoped {
         &self,
         events: &[Stamped<SignalingNetworkEvent>],
     ) -> Vec<PositionedFinding> {
-        self.check_pass(&AuditPass::new(events))
+        self.check_pass(&AuditPass::new(&Projections::default(), events))
     }
 
     fn check_pass(&self, pass: &AuditPass<'_>) -> Vec<PositionedFinding> {

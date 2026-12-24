@@ -8,7 +8,6 @@ use crate::rules::Obligation;
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, Msg, Observation, WireView};
 
-use super::parties::Parties;
 use super::to_tag::{tag_pair, TagPair};
 
 /// Methods that can legitimately OPEN a transaction outside a dialog. Every
@@ -49,7 +48,7 @@ pub struct NoToTagOnInitialRequest;
 
 impl Obligation for NoToTagOnInitialRequest {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut calls: BTreeMap<&str, Call<'_>> = BTreeMap::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
@@ -134,7 +133,7 @@ impl Stated {
     }
 }
 
-/// One Call-ID of a view, each party named as [`Parties`] names it.
+/// One Call-ID of a view, each party named as [`Parties`](crate::rules::correlation::Parties) names it.
 #[derive(Default)]
 struct Call<'a> {
     /// Whether the view holds it from its first message.

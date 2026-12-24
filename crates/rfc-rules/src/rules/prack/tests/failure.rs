@@ -47,7 +47,7 @@ fn at_b2b_on_the_callee_call(msgs: &[Msg]) -> Vec<crate::verdict::Finding> {
 /// them.
 fn decide_at(rule: &dyn Obligation, msgs: &[Msg], socket: &str) -> Vec<crate::verdict::Finding> {
     let obs = Observation { own_socket: Some(socket.to_string()), ..obs(msgs, true) };
-    rule.eval(&WireView { msgs, obs: &obs })
+    rule.eval(&WireView::new(msgs, &obs))
 }
 
 /// The callee's lane alone, recorded at the callee's socket: a UAC that took

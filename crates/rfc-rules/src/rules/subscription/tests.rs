@@ -84,7 +84,7 @@ fn obs(msgs: &[Msg]) -> Observation {
 }
 
 fn run(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
-    crate::registry::judged_alone(rule, &WireView { msgs, obs: &obs(msgs) })
+    crate::registry::judged_alone(rule, &WireView::new(msgs, &obs(msgs)))
 }
 
 /// The one decision `rule` states on `msg` alone.

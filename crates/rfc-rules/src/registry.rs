@@ -301,7 +301,7 @@ pub(crate) fn judged_alone(
     };
     let mut alone = Vec::new();
     for (at, msg) in wire.msgs.iter().enumerate().filter(|(_, m)| !m.repeat) {
-        let view = crate::WireView { msgs: std::slice::from_ref(msg), obs: wire.obs };
+        let view = crate::WireView::new(std::slice::from_ref(msg), wire.obs);
         alone.extend(keyed(&body.eval(&view), 0).into_iter().map(|f| (at, f)));
     }
     let mut seen: Vec<(usize, String)> = whole

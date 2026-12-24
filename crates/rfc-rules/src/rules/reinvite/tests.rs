@@ -98,11 +98,11 @@ fn obs(msgs: &[Msg]) -> Observation {
 fn eval_open(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
     let mut o = obs(msgs);
     o.closed = false;
-    rule.eval(&WireView { msgs, obs: &o })
+    rule.eval(&WireView::new(msgs, &o))
 }
 
 fn eval(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
-    rule.eval(&WireView { msgs, obs: &obs(msgs) })
+    rule.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 fn hits(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {

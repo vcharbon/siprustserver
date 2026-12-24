@@ -2,6 +2,7 @@
 //! relaying vantage gives.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use sip_message::sniff;
 
@@ -82,13 +83,13 @@ impl PeerDialog {
 /// `(user agent, Call-ID)` ([`Parties`]). A rule walks the view and reads the
 /// taker's entry as it stood before the message it is judging.
 pub(super) struct PeerDialogs<'a> {
-    parties: Parties<'a>,
+    parties: Rc<Parties<'a>>,
     by: HashMap<(String, String), PeerDialog>,
 }
 
 impl<'a> PeerDialogs<'a> {
     pub(super) fn new(wire: &WireView<'a>) -> Self {
-        PeerDialogs { parties: Parties::of(wire.msgs), by: HashMap::new() }
+        PeerDialogs { parties: wire.parties().clone(), by: HashMap::new() }
     }
 
     /// The taker's state for this message's dialog, as it stands now.

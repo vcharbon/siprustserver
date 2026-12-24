@@ -38,7 +38,7 @@ type Taken<'a> = BTreeMap<(DialogKey<'a>, u32), (usize, Option<bool>, bool)>;
 
 impl Obligation for Update491WithoutABody {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut pending: BTreeMap<DialogKey<'_>, BTreeSet<Pending<'_>>> = BTreeMap::new();
         let mut taken = Taken::new();
         let mut out = Vec::new();

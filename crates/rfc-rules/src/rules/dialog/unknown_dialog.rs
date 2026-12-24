@@ -5,8 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::verdict::{Decision, Evidence, Finding, RuleId, UnknownDialogRequest};
 use crate::wire::{Kind, Msg, WireView};
 
-use super::super::correlation::Parties;
-use super::super::sides::Sides;
 use super::super::Obligation;
 use super::cancelled_early::CancelledEarly;
 use super::message_facts::{local_tag_of, remote_tag_of};
@@ -43,7 +41,7 @@ pub const UNKNOWN_DIALOG_WINDOW_US: u64 = 1_000_000;
 /// this vantage carried at least one tagged answer it sent or took — without
 /// that there is nothing to say which dialogs the agent has, and the request is
 /// not an occasion at all. The agent is every socket its transactions tie on
-/// the call ([`Parties`]), so a dialog its answers created at one socket is
+/// the call ([`Parties`](crate::rules::correlation::Parties)), so a dialog its answers created at one socket is
 /// known at the socket it takes requests at. Charges the socket that took the
 /// request; the 481 discharges it, from whichever socket the taker answers its
 /// transaction (`Sides`).
@@ -97,8 +95,8 @@ impl Obligation for UnknownDialog481 {
         // Requests on an unknown dialog, awaiting the final the taker sent on
         // their transaction (0 = none yet).
         let mut unknown: Vec<usize> = Vec::new();
-        let sides = Sides::of(wire.msgs);
-        let parties = Parties::of(wire.msgs);
+        let sides = wire.sides();
+        let parties = wire.parties();
         let cancelled_early = CancelledEarly::of(wire.msgs, &parties);
         let mut answers: BTreeMap<(&str, &str, &str), u16> = BTreeMap::new();
         let mut out: Vec<Finding> = Vec::new();

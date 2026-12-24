@@ -5,8 +5,9 @@
 //! had ACKed the final first.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
-use crate::wire::{Kind, Msg};
+use crate::wire::{Kind, Msg, WireView};
 
 use super::super::sent_by::SentBys;
 use super::super::sides::Sides;
@@ -55,7 +56,7 @@ pub(crate) struct UacReading<'a> {
     /// dialog, with its branch, in view order: a 2xx's ACK rides a branch of
     /// its own, so the dialog is what ties it to the final.
     acks_2xx: BTreeMap<AckDialog<'a>, Vec<SentAck<'a>>>,
-    sent_bys: SentBys<'a>,
+    sent_bys: Rc<SentBys<'a>>,
 }
 
 /// The dialog a 2xx's ACK names (§13.2.2.4): its sender, the call, the
@@ -76,9 +77,10 @@ struct SentAck<'a> {
 }
 
 impl<'a> UacReading<'a> {
-    pub(crate) fn of(msgs: &'a [Msg]) -> Self {
-        let sides = Sides::of(msgs);
-        let mut seen = UacReading { sent_bys: SentBys::of(msgs), ..UacReading::default() };
+    pub(crate) fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let sides = wire.sides();
+        let mut seen = UacReading { sent_bys: wire.sent_bys().clone(), ..UacReading::default() };
         for (mi, msg) in msgs.iter().enumerate() {
             seen.absorb(&sides, mi, msg);
         }

@@ -49,6 +49,8 @@ mod reading;
 mod records;
 mod sequence;
 
+pub(crate) use reading::Reading;
+
 pub use acknowledgement::{
     NoPrackOf100Trying, NoPrackOfOutOfOrderRseq, RackWithoutKnownInvite,
     UnackedReliableProvisional, PRACK_WINDOW_US,

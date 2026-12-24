@@ -40,8 +40,7 @@ use sip_message::sniff;
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, Msg, WireView};
 
-use super::branch::{BranchKey, BranchReading};
-use super::correlation::Parties;
+use super::branch::BranchKey;
 use super::sides::Sides;
 use super::Obligation;
 
@@ -147,7 +146,7 @@ struct Answer {
 ///
 /// **Three exemptions, each because the message is not a re-offer.** The FIRST
 /// INVITE this vantage saw the user agent take on a call opens the negotiation,
-/// at whichever of its sockets ([`Parties`]) it took it. A
+/// at whichever of its sockets ([`Parties`](super::correlation::Parties)) it took it. A
 /// later INVITE repeating that branch is a §17.2.3 retransmission of it. And a
 /// dialog-ESTABLISHING INVITE — one carrying no To tag — is a fresh attempt on
 /// the call (the §22.2 retry after a 401), never an in-dialog re-offer.
@@ -157,7 +156,7 @@ impl Obligation for AllowSupportedOnInvite {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         // The first INVITE branch each endpoint took per call — the one that
         // opened the negotiation, and the branch its retransmissions repeat.
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut opened: BTreeMap<(&str, &str), &str> = BTreeMap::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
@@ -412,7 +411,7 @@ pub struct ChallengeCarriesAuthenticate;
 
 impl Obligation for ChallengeCarriesAuthenticate {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let sides = Sides::of(wire.msgs);
+        let sides = wire.sides();
         let mut in_dialog: BTreeSet<(TxnKey<'_>, &str)> = BTreeSet::new();
         let mut judged: BTreeSet<(TxnKey<'_>, u16)> = BTreeSet::new();
         let mut out = Vec::new();
@@ -466,7 +465,7 @@ impl Obligation for OptionsResponseEchoes {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         // The OPTIONS transactions each endpoint took — a 2xx is judged only on
         // one of them.
-        let sides = Sides::of(wire.msgs);
+        let sides = wire.sides();
         let mut onward = OnwardAnswers::of(wire.msgs, &sides);
         let mut asked: BTreeMap<TxnKey<'_>, u64> = BTreeMap::new();
         let mut answered: BTreeMap<TxnKey<'_>, ()> = BTreeMap::new();
@@ -518,7 +517,7 @@ pub struct NoRequireOnCancelOrAck;
 
 impl Obligation for NoRequireOnCancelOrAck {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let branches = BranchReading::of(wire.msgs);
+        let branches = wire.branches();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
             if msg.repeat {

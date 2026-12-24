@@ -17,6 +17,8 @@
 //! (`recv_info`): the 469 it owes an INFO naming a package outside that set
 //! ([`UndeclaredInfoPackage469`]).
 
+use std::rc::Rc;
+
 use sip_message::sniff;
 
 use crate::verdict::{Decision, Evidence, Finding, InfoPackageUnlisted, RuleId};
@@ -24,7 +26,6 @@ use crate::wire::{Msg, WireView};
 
 use super::charge::charge;
 use super::correlation::Parties;
-use super::subscription_reading::SubscriptionReading;
 use super::Obligation;
 use recv_info::{stated, Stated};
 
@@ -87,7 +88,7 @@ pub struct BadInfoPackageRecvInfo;
 
 impl Obligation for BadInfoPackageRecvInfo {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let mut relayed = Relayed469::of(wire.msgs);
+        let mut relayed = Relayed469::of(wire);
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate().filter(|(_, m)| is_fresh_469(m)) {
             let Some(head) = msg.head.as_deref() else {
@@ -125,13 +126,13 @@ fn is_fresh_469(msg: &Msg) -> bool {
 /// sends to; each carries onward one 469 at most.
 struct Relayed469<'m> {
     msgs: &'m [Msg],
-    parties: Parties<'m>,
+    parties: Rc<Parties<'m>>,
     paired: Vec<usize>,
 }
 
 impl<'m> Relayed469<'m> {
-    fn of(msgs: &'m [Msg]) -> Self {
-        Relayed469 { msgs, parties: Parties::of(msgs), paired: Vec::new() }
+    fn of(wire: &WireView<'m>) -> Self {
+        Relayed469 { msgs: wire.msgs, parties: wire.parties().clone(), paired: Vec::new() }
     }
 
     /// Whether the 469 at `at` carries onward one its emitter took with the
@@ -173,7 +174,7 @@ pub struct UndeclaredInfoPackage469;
 
 impl Obligation for UndeclaredInfoPackage469 {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = SubscriptionReading::of(wire.msgs);
+        let seen = wire.subscriptions();
         let mut out = Vec::new();
         for (at, msg) in wire.msgs.iter().enumerate() {
             if msg.repeat || !msg.is_request("INFO") || seen.first_copy(at) != at {

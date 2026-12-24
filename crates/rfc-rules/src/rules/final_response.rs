@@ -90,7 +90,7 @@ pub struct SingleFinalPerServerTxn;
 
 impl Obligation for SingleFinalPerServerTxn {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = Reading::of(wire);
         let mut out = Vec::new();
         for (key, finals) in &seen.txns {
             let taken_at = TxnKey { emitter: finals[0].taken_at, ..key.clone() };
@@ -312,8 +312,9 @@ struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    fn of(msgs: &'a [Msg]) -> Self {
-        let sides = Sides::of(msgs);
+    fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let sides = wire.sides();
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
             seen.absorb(&sides, mi, msg);

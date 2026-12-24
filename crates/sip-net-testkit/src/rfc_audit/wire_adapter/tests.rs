@@ -468,8 +468,9 @@ fn a_retransmission_of_a_lost_arrival_is_the_first_copy_the_view_holds() {
         sent(BOB, resp_sdp(200, 1, "INVITE", "z9hG4bK-i1", Some(AUDIO_ANSWER)), ALICE, 3),
         recv(BOB, req_sdp("ACK", "z9hG4bK-a1", 1, Some("bt"), None), ALICE, 4),
     ];
-    let pass = AuditPass::new(&evs);
-    let repeats: Vec<bool> = pass.views()[0].0.msgs.iter().map(|m| m.repeat).collect();
+    let projections = Projections::default();
+    let pass = AuditPass::new(&projections, &evs);
+    let repeats: Vec<bool> = pass.views()[0].view.msgs.iter().map(|m| m.repeat).collect();
     assert_eq!(repeats, vec![false, true, false, false], "only the second copy repeats");
     let findings = evaluate_rfc_findings(&evs);
     assert!(
@@ -485,8 +486,9 @@ fn a_retransmission_of_a_lost_arrival_is_the_first_copy_the_view_holds() {
 fn a_final_sent_again_past_the_capture_envelope_is_still_a_repeat() {
     let answer = resp(200, 1, "INVITE", "bt", "z9hG4bK-i1");
     let evs = vec![sent(BOB, answer.clone(), ALICE, 0), sent(BOB, answer, ALICE, 40_000)];
-    let pass = AuditPass::new(&evs);
-    let msgs = &pass.views()[0].0.msgs;
+    let projections = Projections::default();
+    let pass = AuditPass::new(&projections, &evs);
+    let msgs = &pass.views()[0].view.msgs;
     assert_eq!(msgs[1].at_us - msgs[0].at_us, 40_000_000);
     let repeats: Vec<bool> = msgs.iter().map(|m| m.repeat).collect();
     assert_eq!(repeats, vec![false, true]);
@@ -504,7 +506,8 @@ fn a_forked_2xx_sent_again_after_its_sibling_is_a_repeat_of_its_fork() {
         sent(BOB, fork("f1"), ALICE, 2),
         sent(BOB, fork("f1"), ALICE, 3),
     ];
-    let pass = AuditPass::new(&evs);
-    let repeats: Vec<bool> = pass.views()[0].0.msgs.iter().map(|m| m.repeat).collect();
+    let projections = Projections::default();
+    let pass = AuditPass::new(&projections, &evs);
+    let repeats: Vec<bool> = pass.views()[0].view.msgs.iter().map(|m| m.repeat).collect();
     assert_eq!(repeats, vec![false, false, true, true]);
 }

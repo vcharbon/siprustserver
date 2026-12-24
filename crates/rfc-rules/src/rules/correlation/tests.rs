@@ -156,7 +156,7 @@ fn obs(msgs: &[Msg]) -> Observation {
 }
 
 fn run(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
-    rule.eval(&WireView { msgs, obs: &obs(msgs) })
+    rule.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 /// Only the findings charged to `emitter` — the live consumer's vantage

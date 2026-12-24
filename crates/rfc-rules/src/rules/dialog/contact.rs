@@ -7,7 +7,6 @@ use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::WireView;
 
 use super::super::charge::charge;
-use super::super::sides::Sides;
 use super::super::Obligation;
 
 /// **§12.1.1 — a response that establishes a dialog, or answers a target
@@ -31,7 +30,7 @@ pub struct ContactOnDialogResponse;
 
 impl Obligation for ContactOnDialogResponse {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let sides = Sides::of(wire.msgs);
+        let sides = wire.sides();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
             let Some(status) = msg.status().filter(|_| !msg.repeat) else { continue };

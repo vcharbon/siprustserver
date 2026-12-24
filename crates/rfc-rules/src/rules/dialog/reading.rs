@@ -5,9 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sip_message::sniff::UriFacts;
 
-use crate::rules::correlation::Parties;
 use crate::verdict::{Decision, Finding, RuleId};
-use crate::wire::{Kind, Msg};
+use crate::wire::{Kind, Msg, WireView};
 
 use super::message_facts::{local_tag_of, record_route_set, remote_tag_of, set_if_empty};
 use super::target::PendingTarget;
@@ -17,7 +16,7 @@ use super::target::PendingTarget;
 /// tag. Spelled out as a struct so the parts can never swap places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct DialogKey<'a> {
-    /// The user agent whose dialog this is ([`Parties`]): a party sending from
+    /// The user agent whose dialog this is ([`Parties`](crate::rules::correlation::Parties)): a party sending from
     /// one socket and listening on another holds one dialog, not two.
     agent: &'a str,
     call_id: &'a str,
@@ -153,15 +152,16 @@ impl<'a> Sent<'a> {
 /// What one view's messages say about the dialogs on it: every request each
 /// agent sent, paired with the dialog state that held when it did.
 #[derive(Debug, Default)]
-pub(super) struct Reading<'a> {
+pub(crate) struct Reading<'a> {
     pub(super) requests: Vec<Sent<'a>>,
     /// Per dialog, keyed as §12 names it.
     dialogs: BTreeMap<DialogKey<'a>, Dialog>,
 }
 
 impl<'a> Reading<'a> {
-    pub(super) fn of(msgs: &'a [Msg]) -> Self {
-        let parties = Parties::of(msgs);
+    pub(crate) fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let parties = wire.parties();
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
             // A message with no call or no From tag names no dialog: it can key

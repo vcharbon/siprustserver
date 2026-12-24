@@ -73,7 +73,7 @@ fn obs(msgs: &[Msg]) -> Observation {
 }
 
 fn eval(msgs: &[Msg]) -> Vec<Finding> {
-    Proxy100TryingNotForwarded.eval(&WireView { msgs, obs: &obs(msgs) })
+    Proxy100TryingNotForwarded.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 fn hits(msgs: &[Msg]) -> Vec<Finding> {
@@ -232,7 +232,7 @@ fn hop_response(at_us: u64, src: &str, dst: &str, status: u16, branch: &str, cse
 /// DECLARED proxies is the consumer's `{Proxy}` subject, not the body's.
 fn charged_to(endpoint: &str, msgs: &[Msg]) -> Vec<Finding> {
     NoTarget404
-        .eval(&WireView { msgs, obs: &obs(msgs) })
+        .eval(&WireView::new(msgs, &obs(msgs)))
         .into_iter()
         .filter(|f| f.emitter == endpoint)
         .collect()
@@ -364,7 +364,7 @@ fn routed(at_us: u64, src: &str, dst: &str, branch: &str, request_uri: &str, rou
 /// the body's.
 fn strict_at(endpoint: &str, msgs: &[Msg]) -> Vec<Finding> {
     StrictRouteRewriteHandled
-        .eval(&WireView { msgs, obs: &obs(msgs) })
+        .eval(&WireView::new(msgs, &obs(msgs)))
         .into_iter()
         .filter(|f| f.emitter == endpoint)
         .collect()

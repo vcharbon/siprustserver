@@ -600,7 +600,7 @@ impl Harness {
         let events = self.recording.channel().snapshot();
         // The full RFC suite runs ONCE per finished run: this set feeds the hard
         // gate below and is seeded into the report so the projection reuses it.
-        let audit = sip_net_testkit::evaluate_rfc_audit(&events);
+        let audit = self.recording.rfc_audit(&events);
         let rfc_findings = audit.findings;
         // Hard gate on the RFC CSeq rule(s) BEFORE the structural close: a CSeq
         // violation must fail the test (a real UA would reject these). Skip if the

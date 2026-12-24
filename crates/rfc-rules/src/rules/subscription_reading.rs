@@ -39,14 +39,14 @@
 //! request, sent with no To tag, is missing.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use sip_message::header::SentBy;
 use sip_message::sniff;
 
-use crate::wire::Msg;
+use crate::wire::{Msg, WireView};
 
 use super::correlation::Parties;
-use super::sides::Sides;
 
 /// The finals to one of its NOTIFYs on which RFC 6665 §4.2.2 has the notifier
 /// remove the subscription.
@@ -147,7 +147,7 @@ type ForwardedKey<'m> = (&'m str, SentBy, String, u32, String);
 /// The subscriptions of one view, and which NOTIFY names which.
 pub(crate) struct SubscriptionReading<'m> {
     msgs: &'m [Msg],
-    parties: Parties<'m>,
+    parties: Rc<Parties<'m>>,
     /// Request index → the index of the first final its taker sent.
     finals: BTreeMap<usize, usize>,
     /// The first copy of each forwarded request, by its [`ForwardedKey`].
@@ -172,13 +172,14 @@ pub(crate) struct SubscriptionReading<'m> {
 }
 
 impl<'m> SubscriptionReading<'m> {
-    pub(crate) fn of(msgs: &'m [Msg]) -> Self {
-        let sides = Sides::of(msgs);
+    pub(crate) fn of(wire: &WireView<'m>) -> Self {
+        let msgs = wire.msgs;
+        let sides = wire.sides();
         let index: HashMap<*const Msg, usize> =
             msgs.iter().enumerate().map(|(i, m)| (m as *const Msg, i)).collect();
         let mut seen = SubscriptionReading {
             msgs,
-            parties: Parties::of(msgs),
+            parties: wire.parties().clone(),
             finals: BTreeMap::new(),
             first_copy: HashMap::new(),
             copy_of: BTreeMap::new(),

@@ -48,7 +48,7 @@ type Key<'a> = (&'a str, &'a str, &'a str, &'a str, String);
 
 impl Obligation for RetryAfter491BacksOff {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut opener: BTreeMap<&str, &str> = BTreeMap::new();
         let mut offered: BTreeMap<(&str, &str, u32), bool> = BTreeMap::new();
         let mut refused: BTreeMap<Key<'_>, Refusal> = BTreeMap::new();

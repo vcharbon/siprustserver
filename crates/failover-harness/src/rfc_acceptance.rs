@@ -281,7 +281,8 @@ impl RfcAcceptance {
         out: &mut Partitioned,
     ) {
         let capture = CaptureIndex::new(sip_net_testkit::audit_wire_entries(events));
-        let pass = sip_net_testkit::AuditPass::new(events);
+        let projections = sip_net_testkit::Projections::default();
+        let pass = sip_net_testkit::AuditPass::new(&projections, events);
         for rule in rules.filter(|r| !self.waived(r.name())) {
             let mut per_dialog = DialogRequests::default();
             for (lane, detail, offending, charged, counterpart) in rule.check_pass(&pass) {

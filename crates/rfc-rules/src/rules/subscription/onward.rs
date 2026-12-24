@@ -16,10 +16,11 @@
 //! not yet passed on is not told apart.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use sip_message::sniff;
 
-use crate::wire::Msg;
+use crate::wire::{Msg, WireView};
 
 use super::super::correlation::Parties;
 use super::super::subscription_reading::carried_event;
@@ -31,13 +32,13 @@ const CARRIED: [&str; 2] = ["Subscription-State", "Content-Type"];
 /// copies taken already paired with one sent onward.
 pub(super) struct Onward<'m> {
     msgs: &'m [Msg],
-    parties: Parties<'m>,
+    parties: Rc<Parties<'m>>,
     paired: BTreeSet<usize>,
 }
 
 impl<'m> Onward<'m> {
-    pub(super) fn of(msgs: &'m [Msg]) -> Self {
-        Onward { msgs, parties: Parties::of(msgs), paired: BTreeSet::new() }
+    pub(super) fn of(wire: &WireView<'m>) -> Self {
+        Onward { msgs: wire.msgs, parties: wire.parties().clone(), paired: BTreeSet::new() }
     }
 
     /// Whether the NOTIFY at `at` carries onward a fresh one its emitter took

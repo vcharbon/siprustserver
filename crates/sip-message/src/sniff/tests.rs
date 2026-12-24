@@ -621,3 +621,20 @@ fn recv_info_tells_an_empty_set_from_none_stated() {
     assert_eq!(recv_info(b"SIP/2.0 469 Bad Info Package\r\nRecv-Info:\r\n\r\n"), Some(vec![]));
     assert_eq!(recv_info(b"SIP/2.0 469 Bad Info Package\r\n\r\n"), None);
 }
+
+/// The first row of a header is the first of its rows, compact and folded
+/// spellings included, and none where the message holds none before its body.
+#[test]
+fn the_first_row_is_the_first_of_every_row() {
+    let raw = b"INVITE sip:b SIP/2.0\r\nv: SIP/2.0/UDP a;branch=z9hG4bK1\r\n ;rport\r\n\
+        Via: SIP/2.0/UDP b\r\nRequire:\r\n\r\nSubject: body\r\n";
+    for name in ["via", "Via", "require", "Subject", "To"] {
+        let rows = super::header_rows_compact(raw, name);
+        assert_eq!(super::first_row_compact(raw, name), rows.first().cloned(), "{name}");
+    }
+    assert_eq!(
+        super::first_row_compact(raw, "Via").as_deref(),
+        Some("SIP/2.0/UDP a;branch=z9hG4bK1 ;rport")
+    );
+    assert!(super::has_header(raw, "Require") && !super::has_header(raw, "Subject"));
+}

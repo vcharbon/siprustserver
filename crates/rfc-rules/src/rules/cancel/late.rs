@@ -41,7 +41,7 @@ pub struct NoCancelAfterFinal;
 
 impl Obligation for NoCancelAfterFinal {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = UacReading::of(wire.msgs);
+        let seen = wire.uac();
         let mut out = Vec::new();
         for (key, txn) in &seen.txns {
             for cancel in &txn.cancels {

@@ -75,7 +75,7 @@ fn obs(msgs: &[Msg], closed: bool) -> Observation {
 fn a_closed_observation_collapses_the_ack_window() {
     let msgs = vec![req(1_000_000, UAC, UAS, "INVITE", 1, None), ok200(1_200_000, 1)];
     let open = obs(&msgs, false);
-    let f = NoAckToDialogCreating2xx.eval(&WireView { msgs: &msgs, obs: &open });
+    let f = NoAckToDialogCreating2xx.eval(&WireView::new(&msgs, &open));
     assert_eq!(f.len(), 1);
     assert!(
         matches!(f[0].decision, Decision::Undecidable(_)),
@@ -84,7 +84,7 @@ fn a_closed_observation_collapses_the_ack_window() {
     );
 
     let closed = obs(&msgs, true);
-    let f = NoAckToDialogCreating2xx.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoAckToDialogCreating2xx.eval(&WireView::new(&msgs, &closed));
     assert!(f[0].violated(), "closed: nothing was in flight: {:?}", f[0].decision);
     assert_eq!(f[0].emitter, UAC, "the UAC owed the ACK");
 }
@@ -112,7 +112,7 @@ fn a_dialog_creating_invite_of_another_call_opens_no_occasion() {
         ),
     ];
     let closed = obs(&msgs, true);
-    let f = NoAckToDialogCreating2xx.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoAckToDialogCreating2xx.eval(&WireView::new(&msgs, &closed));
     assert!(f.iter().all(|f| !f.violated()), "{f:?}");
     assert_eq!(f.len(), 1, "call one's 2xx is the one occasion: {f:?}");
 }
@@ -140,7 +140,7 @@ fn a_b2buas_ack_held_behind_its_unacking_caller_is_undecided() {
         ),
     ];
     let closed = obs(&msgs, true);
-    let f = NoAckToDialogCreating2xx.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoAckToDialogCreating2xx.eval(&WireView::new(&msgs, &closed));
     let of = |who: &str| f.iter().find(|f| f.emitter == who).expect("an occasion");
     assert!(of(UAC).violated(), "the caller withheld its ACK: {f:?}");
     assert!(
@@ -174,7 +174,7 @@ fn another_calls_unacked_2xx_does_not_excuse_a_b2buas_missing_ack() {
         ok(1_400_000, B2BUA, OTHER, "tp", "p"),
     ];
     let closed = obs(&msgs, true);
-    let f = NoAckToDialogCreating2xx.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoAckToDialogCreating2xx.eval(&WireView::new(&msgs, &closed));
     let b2bua = f.iter().find(|f| f.emitter == B2BUA).expect("the B2BUA's occasion on y");
     assert!(b2bua.violated(), "x was ACKed, so y's missing ACK is the B2BUA's: {f:?}");
 }
@@ -197,7 +197,7 @@ fn a_two_socket_uac_owes_the_ack_of_its_own_invite() {
         via(ok200(1_200_000, 1), "z9hG4bK-i", UAC),
     ];
     let closed = obs(&msgs, true);
-    let f = NoAckToDialogCreating2xx.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoAckToDialogCreating2xx.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(f[0].violated(), "{:?}", f[0].decision);
     assert_eq!(f[0].emitter, UAC_SENDS, "the socket that opened the INVITE is charged");
@@ -250,7 +250,7 @@ fn a_two_socket_b2buas_ack_held_behind_its_unacking_caller_is_undecided() {
         ),
     ];
     let closed = obs(&msgs, true);
-    let f = NoAckToDialogCreating2xx.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoAckToDialogCreating2xx.eval(&WireView::new(&msgs, &closed));
     let of = |who: &str| f.iter().find(|f| f.emitter == who).expect("an occasion");
     assert!(of(UAC).violated(), "the caller withheld its ACK: {f:?}");
     assert!(
@@ -281,7 +281,7 @@ fn a_byed_but_unacked_2xx_charges_the_uac_and_clears_the_uas() {
         ),
     ];
     let closed = obs(&msgs, true);
-    let view = WireView { msgs: &msgs, obs: &closed };
+    let view = WireView::new(&msgs, &closed);
 
     let uac_half = NoAckToDialogCreating2xx.eval(&view);
     assert_eq!(uac_half.len(), 1);
@@ -311,7 +311,7 @@ fn a_byed_but_unacked_2xx_charges_the_uac_and_clears_the_uas() {
 fn a_2xx_neither_acked_nor_byed_charges_the_uas_too() {
     let msgs = vec![req(1_000_000, UAC, UAS, "INVITE", 1, None), ok200(1_200_000, 1)];
     let closed = obs(&msgs, true);
-    let f = Unacked2xxNotCleared.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = Unacked2xxNotCleared.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].rule, RuleId::Unacked2xxNotCleared);
     assert_eq!(f[0].emitter, UAS, "the UAS owed the clearing BYE");
@@ -332,7 +332,7 @@ fn a_re_invites_unacked_2xx_is_the_uas_halfs_occasion_only() {
         ok200(5_100_000, 2),
     ];
     let closed = obs(&msgs, true);
-    let view = WireView { msgs: &msgs, obs: &closed };
+    let view = WireView::new(&msgs, &closed);
     let uac_half = NoAckToDialogCreating2xx.eval(&view);
     assert_eq!(uac_half.len(), 1, "only the initial INVITE's 2xx: {uac_half:?}");
     assert!(matches!(uac_half[0].decision, Decision::Compliant));
@@ -354,7 +354,7 @@ fn a_forwarding_hops_uncleared_2xx_is_marked_relayed() {
         msg(1_210_000, HOP, UAC, Kind::Response { status: 200 }, 1, Some("fa"), Some("tb")),
     ];
     let closed = obs(&msgs, true);
-    let f = Unacked2xxNotCleared.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = Unacked2xxNotCleared.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 2, "{f:?}");
     let by_emitter = |ep: &str| f.iter().find(|x| x.emitter == ep).unwrap();
     assert!(!by_emitter(UAS).relayed, "the far UAS originated its 2xx");
@@ -382,11 +382,11 @@ fn on_branch(at_us: u64, method: &str, branch: &str, extra: &str) -> Msg {
 }
 
 fn requires(msgs: &[Msg]) -> Vec<Finding> {
-    AckRequireSubsetOfInvite.eval(&WireView { msgs, obs: &obs(msgs, true) })
+    AckRequireSubsetOfInvite.eval(&WireView::new(msgs, &obs(msgs, true)))
 }
 
 fn routes(msgs: &[Msg]) -> Vec<Finding> {
-    AckPreservesInviteRoute.eval(&WireView { msgs, obs: &obs(msgs, true) })
+    AckPreservesInviteRoute.eval(&WireView::new(msgs, &obs(msgs, true)))
 }
 
 /// The obligation met: the ACK requires a tag the INVITE required.
@@ -578,7 +578,7 @@ fn took(at_us: u64, method: &str, branch: &str) -> Msg {
 }
 
 fn unacked(msgs: &[Msg]) -> Vec<Finding> {
-    UnackedInviteNon2xxFinal.eval(&WireView { msgs, obs: &obs(msgs, true) })
+    UnackedInviteNon2xxFinal.eval(&WireView::new(msgs, &obs(msgs, true)))
 }
 
 /// §17.1.1.3: the ACK of a non-2xx final rides the INVITE's own branch, so
@@ -750,7 +750,7 @@ fn an_ack_preceding_the_reject_does_not_discharge_it() {
 #[test]
 fn a_closed_observation_collapses_the_reject_window() {
     let msgs = [took(1_000, "INVITE", "z9hG4bK-i"), reject(2_000, 486, "z9hG4bK-i")];
-    let open = UnackedInviteNon2xxFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs, false) });
+    let open = UnackedInviteNon2xxFinal.eval(&WireView::new(&msgs, &obs(&msgs, false)));
     assert_eq!(open.len(), 1, "{open:?}");
     assert!(!open[0].decided(), "{:?}", open[0].decision);
     assert!(unacked(&msgs)[0].violated());

@@ -8,7 +8,6 @@ use crate::wire::{Kind, Msg, WireView};
 
 use super::super::branch::BranchName;
 use super::super::cancel::uac::UacReading;
-use super::super::sides::Sides;
 use super::super::{Obligation, T1_US};
 
 /// **RFC 3261 §17.1.1.2, §17.1.2.2; RFC 6026 §7.2 — a UAC sends no copy of a
@@ -49,8 +48,8 @@ pub struct RequestCopyAfterFinal;
 
 impl Obligation for RequestCopyAfterFinal {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
-        let acks = UacReading::of(wire.msgs);
+        let seen = Reading::of(wire);
+        let acks = wire.uac();
         let mut out = Vec::new();
         for (txn, sends) in &seen.sends {
             let Some(&final_mi) = seen.finals.get(txn) else { continue };
@@ -118,8 +117,9 @@ struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    fn of(msgs: &'a [Msg]) -> Self {
-        let sides = Sides::of(msgs);
+    fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let sides = wire.sides();
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
             let Some(branch) = msg.via_branch.as_deref().filter(|b| !b.is_empty()) else {

@@ -6,7 +6,7 @@ use super::*;
 fn judged(msgs: &[Msg], closed: bool) -> Vec<Finding> {
     let mut o = obs(msgs);
     o.closed = closed;
-    NoToTagOnInitialRequest.eval(&WireView { msgs, obs: &o })
+    NoToTagOnInitialRequest.eval(&WireView::new(msgs, &o))
 }
 
 /// `from`'s `method` to `to` at `at_us`, From tag `ft`, To tag `tt`.

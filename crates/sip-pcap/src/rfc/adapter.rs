@@ -23,7 +23,7 @@ pub(super) fn detect(at: &Site<'_>, out: &mut Scan) {
         closed: false,
         own_socket: None,
     };
-    let view = WireView { msgs: &msgs, obs: &obs };
+    let view = WireView::new(&msgs, &obs);
     let partial = at.leg.opening_request_set_aside;
     for rule in rfc_rules::active_rules().filter(|rule| !partial || rule.one_message) {
         for f in rule.body.eval(&view) {

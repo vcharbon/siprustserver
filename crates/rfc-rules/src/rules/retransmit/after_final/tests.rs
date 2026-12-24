@@ -80,7 +80,7 @@ fn eval_at(msgs: &[Msg], own_socket: Option<&str>) -> Vec<Finding> {
     }
     let own_socket = own_socket.map(str::to_string);
     let obs = Observation { last_us, endpoint_last_us, closed: true, own_socket };
-    RequestCopyAfterFinal.eval(&WireView { msgs, obs: &obs })
+    RequestCopyAfterFinal.eval(&WireView::new(msgs, &obs))
 }
 
 /// The findings over `msgs` as the UAC's own socket recorded them.

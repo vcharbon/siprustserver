@@ -19,6 +19,8 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
+use crate::rules::Readings;
+
 /// `ip:port`, plus an optional `#label` for a logical endpoint sharing a
 /// socket. Compared as an opaque token; [`endpoint_addr`] is the one read
 /// inside it.
@@ -169,11 +171,21 @@ impl Observation {
     }
 }
 
-/// What a rule is handed: one vantage's stream and the observation around it.
+/// What a rule is handed: one vantage's stream and the observation around it,
+/// with the walks of the stream its rules share, each made once: an adapter
+/// hands one view to every rule it runs.
 pub struct WireView<'a> {
     /// The stream in observation order. A finding's anchor indexes into it.
     pub msgs: &'a [Msg],
     pub obs: &'a Observation,
+    pub(crate) readings: Readings<'a>,
+}
+
+impl<'a> WireView<'a> {
+    /// The view of `msgs`, observed as `obs` says.
+    pub fn new(msgs: &'a [Msg], obs: &'a Observation) -> Self {
+        WireView { msgs, obs, readings: Readings::default() }
+    }
 }
 
 #[cfg(test)]

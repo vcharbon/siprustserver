@@ -7,13 +7,13 @@ use crate::header::{Event, HeaderValue, ReferSub, SubscriptionState};
 use crate::parser::custom::structured_headers::top_level_comma_entries;
 use crate::sip_str::SipStr;
 
-use super::header_rows_compact;
+use super::{first_row_compact, header_rows_compact};
 
 /// The `Event` row (compact `o`, RFC 6665 §8.2.1) as its value reader reads it:
 /// the package as the leading token, `id` among the parameters. `None` where
 /// the message states none, or its first row does not read.
 pub fn event(raw: &[u8]) -> Option<Event> {
-    let row = header_rows_compact(raw, "Event").into_iter().next()?;
+    let row = first_row_compact(raw, "Event")?;
     Event::parse(&SipStr::owned(&row)).ok()
 }
 
@@ -22,7 +22,7 @@ pub fn event(raw: &[u8]) -> Option<Event> {
 /// parameters. `None` where the message states none, or its first row does
 /// not read.
 pub fn subscription_state(raw: &[u8]) -> Option<SubscriptionState> {
-    let row = header_rows_compact(raw, "Subscription-State").into_iter().next()?;
+    let row = first_row_compact(raw, "Subscription-State")?;
     SubscriptionState::parse(&SipStr::owned(&row)).ok()
 }
 
@@ -30,7 +30,7 @@ pub fn subscription_state(raw: &[u8]) -> Option<SubscriptionState> {
 /// `false` as the leading token. `None` where the message states none, or its
 /// first row does not read.
 pub fn refer_sub(raw: &[u8]) -> Option<ReferSub> {
-    let row = header_rows_compact(raw, "Refer-Sub").into_iter().next()?;
+    let row = first_row_compact(raw, "Refer-Sub")?;
     ReferSub::parse(&SipStr::owned(&row)).ok()
 }
 

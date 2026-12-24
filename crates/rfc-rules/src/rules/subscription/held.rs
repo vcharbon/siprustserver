@@ -1,5 +1,5 @@
 //! The family's rules that read which subscriptions a dialog carries
-//! ([`SubscriptionReading`]): the notifier's first NOTIFY, its silence once a
+//! ([`SubscriptionReading`](crate::rules::subscription_reading::SubscriptionReading)): the notifier's first NOTIFY, its silence once a
 //! subscription ended, and the subscriber's refusal of a NOTIFY naming none.
 //!
 //! **A party that relayed the request and passed its answer back** owes
@@ -13,7 +13,7 @@ use crate::verdict::{
 };
 use crate::wire::{Msg, WireView};
 
-use super::super::subscription_reading::{End, SubscriptionReading};
+use super::super::subscription_reading::End;
 use super::super::{Obligation, T1_64_US, T1_US};
 use super::Marks;
 
@@ -39,7 +39,7 @@ pub struct ReferImmediateNotify;
 
 impl Obligation for ReferImmediateNotify {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = SubscriptionReading::of(wire.msgs);
+        let seen = wire.subscriptions();
         let mut out = Vec::new();
         for sub in seen.subscriptions.iter().filter(|s| s.is_refer()) {
             let (Some(accepted), None) = (sub.accepted, sub.end.filter(never_formed)) else {
@@ -123,8 +123,8 @@ pub struct NoNotifyAfterTerminated;
 
 impl Obligation for NoNotifyAfterTerminated {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = SubscriptionReading::of(wire.msgs);
-        let mut marks = Marks::of(wire.msgs);
+        let seen = wire.subscriptions();
+        let mut marks = Marks::of(wire);
         let mut out = Vec::new();
         for (at, msg) in wire.msgs.iter().enumerate() {
             let Some(mut named) = seen.named_by(at) else { continue };
@@ -185,7 +185,7 @@ pub struct NotifyWithoutSubscription481;
 
 impl Obligation for NotifyWithoutSubscription481 {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = SubscriptionReading::of(wire.msgs);
+        let seen = wire.subscriptions();
         let mut out = Vec::new();
         for (at, msg) in wire.msgs.iter().enumerate() {
             let Some(mut named) = seen.named_by(at) else { continue };

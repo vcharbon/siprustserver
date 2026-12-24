@@ -30,7 +30,6 @@ use sip_message::sniff;
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Msg, WireView};
 
-use super::branch::BranchReading;
 use super::sent_by::SentBys;
 use super::sides::Sides;
 use super::Obligation;
@@ -41,6 +40,7 @@ mod relayed_answer;
 pub(crate) mod uac;
 use keys::TxnKey;
 pub use late::NoCancelAfterFinal;
+pub(crate) use uac::UacReading;
 
 crate::registry::rules! {
     /// RFC 3261 §9.2: a UAS that has taken a CANCEL for an INVITE answers that INVITE 487, never
@@ -98,7 +98,7 @@ pub struct No200AfterCancel;
 
 impl Obligation for No200AfterCancel {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = Reading::of(wire);
         let mut out = Vec::new();
         for (&TxnKey { emitter, .. }, txn) in &seen.txns {
             // Only the UAS side of a transaction this vantage actually saw
@@ -180,8 +180,9 @@ struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    fn of(msgs: &'a [Msg]) -> Self {
-        let (sides, sent_bys) = (Sides::of(msgs), SentBys::of(msgs));
+    fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let (sides, sent_bys) = (wire.sides(), wire.sent_bys());
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
             seen.absorb(&sides, &sent_bys, mi, msg);
@@ -301,7 +302,7 @@ pub struct CancelRouteEchoesInvite;
 
 impl Obligation for CancelRouteEchoesInvite {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = BranchReading::of(wire.msgs);
+        let seen = wire.branches();
         let mut out = Vec::new();
         for (key, branch) in &seen.branches {
             // No INVITE from this emitter on this branch: nothing to echo, so
@@ -371,7 +372,7 @@ pub struct CancelAfter1xx;
 
 impl Obligation for CancelAfter1xx {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = BranchReading::of(wire.msgs);
+        let seen = wire.branches();
         let mut out = Vec::new();
         for (key, branch) in &seen.branches {
             // An endpoint measured against an INVITE this vantage never saw it

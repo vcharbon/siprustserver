@@ -8,7 +8,6 @@ use crate::wire::{Kind, Msg, WireView};
 use crate::rules::charge::charge;
 use crate::rules::Obligation;
 
-use super::parties::Parties;
 use super::peer_dialogs::RELAYED;
 
 /// How long after an endpoint takes the first 2xx to its INVITE an early
@@ -37,7 +36,7 @@ pub struct InDialogFromTag;
 
 impl Obligation for InDialogFromTag {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut by: HashMap<(String, String), ConfirmedDialogs> = HashMap::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {

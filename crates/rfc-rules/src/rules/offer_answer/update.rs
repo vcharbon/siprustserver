@@ -2,12 +2,10 @@
 //! and what a UAS taking one while an offer or an UPDATE is pending answers
 //! (§5.2).
 
-use crate::rules::correlation::Parties;
 use crate::rules::Obligation;
 use crate::verdict::{Decision, EarlyOfferUnready, Evidence, Finding, RuleId, UpdateRefusalOwed};
 use crate::wire::WireView;
 
-use super::reading::Reading;
 use super::update_faces::{Readiness, UpdateFinal};
 
 /// **RFC 3311 §5.1 — an UPDATE offer in an early dialog waits for the
@@ -27,7 +25,7 @@ pub struct EarlyUpdateOfferAfterReliableAnswer;
 
 impl Obligation for EarlyUpdateOfferAfterReliableAnswer {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for e in &seen.early_offers {
             let msg = &wire.msgs[e.msg];
@@ -78,8 +76,8 @@ pub struct UpdateOfferRefusedWhileOfferPending;
 
 impl Obligation for UpdateOfferRefusedWhileOfferPending {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
-        let parties = Parties::of(wire.msgs);
+        let seen = wire.offers();
+        let parties = wire.parties();
         let mut out = Vec::new();
         for f in &seen.update_finals {
             let decision = match owed(f) {

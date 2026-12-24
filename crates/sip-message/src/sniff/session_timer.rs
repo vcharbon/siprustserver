@@ -1,7 +1,7 @@
 //! The RFC 4028 rows of a datagram: the session interval it asks in
 //! `Session-Expires` (compact `x`) and the floor it states in `Min-SE`.
 
-use super::header_rows_compact;
+use super::first_row_compact;
 use crate::header::{HeaderValue, MinSe, SessionExpires};
 use crate::sip_str::SipStr;
 
@@ -15,7 +15,7 @@ pub struct IntervalRow {
 
 /// The first `Session-Expires` row of `raw` (RFC 4028 §4), or `None`.
 pub fn session_expires(raw: &[u8]) -> Option<IntervalRow> {
-    let row = header_rows_compact(raw, "session-expires").into_iter().next()?;
+    let row = first_row_compact(raw, "session-expires")?;
     let seconds =
         SessionExpires::parse(&SipStr::owned(&row)).ok().and_then(|s| s.token().parse().ok());
     Some(IntervalRow { row, seconds })
@@ -23,7 +23,7 @@ pub fn session_expires(raw: &[u8]) -> Option<IntervalRow> {
 
 /// The first `Min-SE` row of `raw` (RFC 4028 §5), or `None`.
 pub fn min_se(raw: &[u8]) -> Option<IntervalRow> {
-    let row = header_rows_compact(raw, "min-se").into_iter().next()?;
+    let row = first_row_compact(raw, "min-se")?;
     let seconds = MinSe::parse(&SipStr::owned(&row)).ok().map(|m| m.value());
     Some(IntervalRow { row, seconds })
 }

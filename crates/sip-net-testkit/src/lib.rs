@@ -64,6 +64,6 @@ pub use rfc_audit::wire_adapter::{
 pub use rfc_audit::{
     audit_wire_entries, bind_roles_of, evaluate_rfc_audit, evaluate_rfc_findings,
     recorded_loss_facts, rfc_cross_message_rules, rfc_cross_message_rules_scoped, AuditPass,
-    CrossMessageRules, RfcAudit, RfcFinding,
+    CrossMessageRules, Projections, RfcAudit, RfcFinding,
 };
 pub use simulated::{Fate, FlowPick, SendDelay, SendFate, SendFault, SimulatedSignalingNetwork};

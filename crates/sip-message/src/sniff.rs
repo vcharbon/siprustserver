@@ -287,19 +287,23 @@ pub fn via_branches(raw: &[u8]) -> Vec<String> {
 /// Every row of `name`, resolving the RFC 3261 §7.3.3 compact spelling: a
 /// scanner asked for `Supported` also reads the `k` rows the wire may carry.
 pub(super) fn header_rows_compact(raw: &[u8], name: &str) -> Vec<String> {
-    let s = head_text(raw);
-    let mut out = Vec::new();
-    for line in s.lines() {
-        if line.is_empty() {
-            break; // end of headers
-        }
-        let Some((h, v)) = line.split_once(':') else { continue };
-        if crate::parser::custom::compact_forms::expanded_name(h.trim()).eq_ignore_ascii_case(name)
-        {
-            out.push(v.trim().to_string());
-        }
-    }
-    out
+    rows_compact(&head_text(raw), name).map(str::to_string).collect()
+}
+
+/// The first of [`header_rows_compact`], the rows after it left unread.
+pub(super) fn first_row_compact(raw: &[u8], name: &str) -> Option<String> {
+    let text = head_text(raw);
+    let first = rows_compact(&text, name).next().map(str::to_string);
+    first
+}
+
+/// The rows of `name` in `text`, a message as [`head_text`] reads it.
+fn rows_compact<'t>(text: &'t str, name: &'t str) -> impl Iterator<Item = &'t str> {
+    let head = text.lines().take_while(|line| !line.is_empty());
+    head.filter_map(|line| line.split_once(':')).filter_map(move |(h, v)| {
+        let row = crate::parser::custom::compact_forms::expanded_name(h.trim());
+        row.eq_ignore_ascii_case(name).then(|| v.trim())
+    })
 }
 
 /// Every header row of the head, past the start line, in wire order: its name
@@ -324,13 +328,13 @@ pub fn header_rows(raw: &[u8]) -> Vec<(String, String)> {
 /// rule that only asks whether a capability header was advertised, never what
 /// it listed. A header written with an empty value is PRESENT.
 pub fn has_header(raw: &[u8], name: &str) -> bool {
-    !header_rows_compact(raw, name).is_empty()
+    first_row_compact(raw, name).is_some()
 }
 
 /// The body length a message declares in `Content-Length` (compact `l`), or
 /// `None` where the header is absent or no reader accepts its value.
 pub fn content_length(raw: &[u8]) -> Option<u64> {
-    header_rows_compact(raw, "Content-Length").first()?.trim().parse().ok()
+    first_row_compact(raw, "Content-Length")?.trim().parse().ok()
 }
 
 /// Whether a message carries a body, read off its HEADER block alone — the read
@@ -426,7 +430,7 @@ pub fn option_tags(raw: &[u8], name: &str) -> Vec<String> {
 /// separates a dialog's peer URI from its tag.
 pub fn name_addr_uri(raw: &[u8], name: &str) -> Option<String> {
     use crate::header::{From as FromHeader, HeaderValue};
-    let row = header_rows_compact(raw, name).into_iter().next()?;
+    let row = first_row_compact(raw, name)?;
     // Read under the most permissive name-addr kind — every address header
     // shares one grammar, and only the header's OWN parameters differ, which
     // this read discards.
@@ -442,7 +446,7 @@ pub fn name_addr_uri(raw: &[u8], name: &str) -> Option<String> {
 /// and compares as written: RFC 3966 visual separators (`-`, `.`, `(`, `)`)
 /// are kept, so `+1-555-010` is not `+1555010`.
 pub fn from_user(raw: &[u8]) -> Option<String> {
-    address_user(&header_rows_compact(raw, "From").into_iter().next()?)
+    address_user(&first_row_compact(raw, "From")?)
 }
 
 /// The URI user of an address value — a `name-addr` or `addr-spec`, as a

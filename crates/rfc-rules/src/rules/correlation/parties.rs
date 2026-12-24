@@ -25,6 +25,11 @@ impl<'m> Parties<'m> {
     pub fn of(msgs: impl IntoIterator<Item = &'m Msg>) -> Self {
         let msgs: Vec<&'m Msg> = msgs.into_iter().collect();
         let sides = Sides::of(msgs.iter().copied());
+        Self::joining(msgs, &sides)
+    }
+
+    /// [`of`](Self::of), `sides` read off the same messages.
+    pub(crate) fn joining(msgs: impl IntoIterator<Item = &'m Msg>, sides: &Sides<'m>) -> Self {
         let mut ua: HashMap<&'m str, HashMap<&'m str, &'m str>> = HashMap::new();
         for msg in msgs.into_iter().filter(|m| !m.repeat) {
             let Some(request) = sides.request_of(msg) else { continue };

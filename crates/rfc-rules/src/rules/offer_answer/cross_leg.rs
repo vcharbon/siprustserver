@@ -75,8 +75,8 @@ pub struct RelayedSessionPlanAgrees;
 impl Obligation for RelayedSessionPlanAgrees {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let msgs = wire.msgs;
-        let parties = Parties::of(msgs);
-        let seen = Reading::of(msgs);
+        let parties = wire.parties();
+        let seen = wire.offers();
         let mut out: Vec<Finding> = relays(msgs, &parties, &seen)
             .into_iter()
             .flat_map(|r| r.judge(msgs, &seen, &parties))

@@ -1,6 +1,7 @@
 //! The one pass over the wire every rule of the family reads.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use sip_message::header::{HeaderValue, RAck};
 use sip_message::{sniff, SipStr};
@@ -10,7 +11,7 @@ use crate::rules::correlation::Parties;
 use crate::rules::sides::Sides;
 use crate::rules::SAME_INSTANT_US;
 
-use crate::wire::{Kind, Msg};
+use crate::wire::{Kind, Msg, WireView};
 
 use super::records::{
     Answer, Invite, ObligationKey, Prack, Rack, Reliable, Served, Trying, TxnKey,
@@ -28,9 +29,9 @@ type PrackKey<'a> = (&'a str, &'a str, &'a str, u32, u64);
 /// transactions (`served`, `answers`) stay keyed by the socket the request
 /// reached (`Sides`), and every row keeps the real sockets a finding names.
 #[derive(Debug, Default)]
-pub(super) struct Reading<'a> {
+pub(crate) struct Reading<'a> {
     /// Who acts as one user agent on each call.
-    pub(super) parties: Parties<'a>,
+    pub(super) parties: Rc<Parties<'a>>,
     /// (user agent, Call-ID, INVITE CSeq number) → the INVITE that agent SENT.
     pub(super) invite: BTreeMap<(&'a str, &'a str, u32), Invite>,
     /// (user agent, Call-ID, INVITE CSeq number) → when that agent SENT the
@@ -121,9 +122,10 @@ pub(super) struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    pub(super) fn of(msgs: &'a [Msg]) -> Self {
-        let sides = Sides::of(msgs);
-        let mut seen = Reading { parties: Parties::of(msgs), ..Reading::default() };
+    pub(crate) fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let sides = wire.sides();
+        let mut seen = Reading { parties: wire.parties().clone(), ..Reading::default() };
         for (mi, msg) in msgs.iter().enumerate() {
             seen.last_ts_us = seen.last_ts_us.max(msg.at_us);
             // A repeat is not a fresh ACT, but it is still a fact on the wire

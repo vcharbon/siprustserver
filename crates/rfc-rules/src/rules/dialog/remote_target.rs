@@ -7,7 +7,7 @@ use crate::rules::Obligation;
 use crate::verdict::{Decision, Evidence, Finding, RemoteTargetDiverged, RuleId};
 use crate::wire::WireView;
 
-use super::reading::{Reading, Sent};
+use super::reading::Sent;
 
 /// **§12.2.1.1 — an in-dialog request's Request-URI is the remote target.**
 /// "If the route set is empty, the UAC MUST place the remote target URI into
@@ -37,7 +37,7 @@ pub struct MidDialogRemoteTarget;
 
 impl Obligation for MidDialogRemoteTarget {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.dialogs();
         let mut out = Vec::new();
         for req in seen.requests.iter().filter(|r| owes_remote_target(r)) {
             let finding = |decision| req.finding(RuleId::MidDialogRemoteTarget, decision);

@@ -15,7 +15,7 @@ fn confirmed() -> Vec<Msg> {
 
 fn eval(msgs: &[Msg]) -> Vec<Finding> {
     let closed = obs(msgs, true);
-    NoAckToReinvite2xx.eval(&WireView { msgs, obs: &closed })
+    NoAckToReinvite2xx.eval(&WireView::new(msgs, &closed))
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn a_re_invites_2xx_inside_the_window_of_an_open_observation_is_undecided() {
     msgs.push(req(5_000_000, UAC, UAS, "INVITE", 2, Some("tb")));
     msgs.push(ok200(5_100_000, 2));
     let open = obs(&msgs, false);
-    let f = NoAckToReinvite2xx.eval(&WireView { msgs: &msgs, obs: &open });
+    let f = NoAckToReinvite2xx.eval(&WireView::new(&msgs, &open));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(matches!(f[0].decision, Decision::Undecidable(_)), "{:?}", f[0].decision);
 }

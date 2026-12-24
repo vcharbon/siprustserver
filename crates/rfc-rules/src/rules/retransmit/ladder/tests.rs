@@ -64,7 +64,7 @@ fn eval(msgs: &[Msg]) -> Vec<Finding> {
         }
     }
     let obs = Observation { last_us, endpoint_last_us, closed: true, own_socket: None };
-    Uas2xxRetransmittedUntilAck.eval(&WireView { msgs, obs: &obs })
+    Uas2xxRetransmittedUntilAck.eval(&WireView::new(msgs, &obs))
 }
 
 /// The single finding on the UAS's 2xx.

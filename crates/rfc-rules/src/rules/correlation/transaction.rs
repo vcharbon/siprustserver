@@ -11,7 +11,6 @@ use crate::wire::{Kind, WireView};
 use crate::rules::charge::charge;
 use crate::rules::Obligation;
 
-use super::parties::Parties;
 use super::peer_dialogs::{PeerDialogs, RELAYED};
 
 /// **§8.1.3 / §17.1.3 — a response reproduces its request's Via stack.** A UAC
@@ -48,7 +47,7 @@ struct SentVia {
 
 impl Obligation for ResponseEchoesRequestVia {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut sent: HashMap<(String, String), Vec<SentVia>> = HashMap::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
@@ -182,7 +181,7 @@ pub struct TagConsistency;
 
 impl Obligation for TagConsistency {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut committed: HashMap<ServerTransaction, Vec<String>> = HashMap::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {

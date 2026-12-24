@@ -82,7 +82,7 @@ fn obs(msgs: &[Msg]) -> Observation {
 }
 
 fn eval(msgs: &[Msg]) -> Vec<Finding> {
-    RungByteIdentical.eval(&WireView { msgs, obs: &obs(msgs) })
+    RungByteIdentical.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 fn violated(f: &Finding) -> &Evidence {

@@ -58,7 +58,7 @@ pub struct RportEcho;
 
 impl Obligation for RportEcho {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let sides = Sides::of(wire.msgs);
+        let sides = wire.sides();
         let mut asked: BTreeMap<AskKey<'_>, (&str, Option<u16>)> = BTreeMap::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
@@ -231,7 +231,7 @@ mod tests {
     }
 
     fn eval(msgs: &[Msg]) -> Vec<Finding> {
-        RportEcho.eval(&WireView { msgs, obs: &obs(msgs) })
+        RportEcho.eval(&WireView::new(msgs, &obs(msgs)))
     }
 
     fn hits(msgs: &[Msg]) -> Vec<Finding> {

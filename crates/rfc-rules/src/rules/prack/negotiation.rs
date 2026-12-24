@@ -5,8 +5,6 @@ use crate::wire::WireView;
 
 use crate::rules::Obligation;
 
-use super::reading::Reading;
-
 /// **RFC 3262 §3 — a UAS handed `Require: 100rel` answers reliably, or says it
 /// cannot.** The INVITE demanded the extension, so §3 leaves the UAS one
 /// choice of two: every non-100 provisional carries `Require: 100rel` AND an
@@ -21,7 +19,7 @@ pub struct RequireReliable1xxOnRequire;
 
 impl Obligation for RequireReliable1xxOnRequire {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for (key, served) in &seen.served {
             // A request the strict reading refuses owes its 400, not 100rel.
@@ -79,7 +77,7 @@ pub struct ReliableNeedsClientOptIn;
 
 impl Obligation for ReliableNeedsClientOptIn {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for (key, list) in &seen.answers {
             for a in list.iter().filter(|a| a.reliable_1xx()) {
@@ -126,7 +124,7 @@ pub struct NoReliable1xxOnNonInvite;
 
 impl Obligation for NoReliable1xxOnNonInvite {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for (key, list) in &seen.answers {
             for a in list {

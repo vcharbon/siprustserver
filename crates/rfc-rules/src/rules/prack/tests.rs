@@ -270,7 +270,7 @@ fn cancel(at_us: u64, cseq: u32) -> Msg {
 }
 
 fn decide(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<crate::verdict::Finding> {
-    rule.eval(&WireView { msgs, obs: &obs(msgs, true) })
+    rule.eval(&WireView::new(msgs, &obs(msgs, true)))
 }
 
 /// A reliable provisional on a chosen early dialog — what a fork looks like

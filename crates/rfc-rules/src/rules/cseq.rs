@@ -152,7 +152,7 @@ pub struct CseqInDialogOrder;
 
 impl Obligation for CseqInDialogOrder {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.cseqs();
         let mut out = Vec::new();
         for stream in seen.streams.values() {
             for (to_tag, dlg) in &stream.dialogs {
@@ -197,7 +197,7 @@ pub struct ResponseCseqMatchesTransaction;
 
 impl Obligation for ResponseCseqMatchesTransaction {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.cseqs();
         let mut out = Vec::new();
         for rsp in &seen.responses {
             let head = |decision| Finding {
@@ -252,7 +252,7 @@ pub struct AckCseqMatchesInvite;
 
 impl Obligation for AckCseqMatchesInvite {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.cseqs();
         let mut out = Vec::new();
         for (key, stream) in &seen.streams {
             for ack in &stream.acks {
@@ -306,7 +306,7 @@ struct StreamKey<'a> {
 /// What one view's messages say about the CSeq obligations on it — the walk all
 /// three rules read.
 #[derive(Debug, Default)]
-struct Reading<'a> {
+pub(super) struct Reading<'a> {
     streams: BTreeMap<StreamKey<'a>, Stream<'a>>,
     /// Top-Via branch → the `(CSeq number, CSeq method uppercased)` pairs the
     /// REQUESTS on that transaction carried. Both directions of the view feed
@@ -442,8 +442,9 @@ impl<'a> Dialog<'a> {
 }
 
 impl<'a> Reading<'a> {
-    fn of(msgs: &'a [Msg]) -> Self {
-        let parties = Parties::of(msgs);
+    pub(super) fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let parties = wire.parties();
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
             seen.absorb(&parties, mi, msg);

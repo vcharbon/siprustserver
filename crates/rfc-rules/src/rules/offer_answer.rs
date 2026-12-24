@@ -72,6 +72,7 @@ pub use answer::{
 pub use cross_leg::RelayedSessionPlanAgrees;
 pub use description::{C0PortNonZero, SdpBodyParseable};
 pub use formats::AnswerSharesAFormat;
+pub(crate) use reading::Reading;
 pub use revision::{PayloadTypeMappingStable, ReOfferMLineCountMonotonic, SdpOriginContinuity};
 pub use round::{
     AckBodyAfterCompleteOfferAnswer, DelayedOfferAnsweredInAck, Final2xxAnswersTheOffer,

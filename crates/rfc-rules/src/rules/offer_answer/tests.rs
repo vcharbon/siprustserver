@@ -135,7 +135,7 @@ fn view(msgs: &[Msg]) -> (Observation, &[Msg]) {
 
 fn run(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
     let (obs, msgs) = view(msgs);
-    crate::registry::judged_alone(rule, &WireView { msgs, obs: &obs })
+    crate::registry::judged_alone(rule, &WireView::new(msgs, &obs))
 }
 
 fn violations(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
@@ -149,7 +149,7 @@ fn violations_at(rule: &dyn Obligation, msgs: &[Msg], socket: &str) -> Vec<Findi
         own_socket: Some(socket.to_string()),
         ..Observation::default()
     };
-    crate::registry::judged_alone(rule, &WireView { msgs, obs: &obs })
+    crate::registry::judged_alone(rule, &WireView::new(msgs, &obs))
         .into_iter()
         .filter(Finding::violated)
         .collect()

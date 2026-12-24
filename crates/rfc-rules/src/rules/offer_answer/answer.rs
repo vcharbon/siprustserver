@@ -7,7 +7,6 @@ use crate::wire::WireView;
 use crate::rules::Obligation;
 
 use super::doc::stream_row;
-use super::reading::Reading;
 use super::records::Answered;
 use crate::verdict::{
     AnswerMLineCountDiffers, AnswerStreamRetyped, AnswerTLineDiffers, Decision,
@@ -45,7 +44,7 @@ pub struct AnswerStreamMatchesOffer;
 
 impl Obligation for AnswerStreamMatchesOffer {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for a in &seen.answers {
             let Some((offer, answer)) = seen.round_docs(a) else { continue };
@@ -91,7 +90,7 @@ pub struct AnswerMLineCountMatchesOffer;
 
 impl Obligation for AnswerMLineCountMatchesOffer {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for a in &seen.answers {
             let Some((offer, answer)) = seen.round_docs(a) else { continue };
@@ -128,7 +127,7 @@ pub struct AnswerTLineEqualsOffer;
 
 impl Obligation for AnswerTLineEqualsOffer {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for a in &seen.answers {
             let Some((offer, answer)) = seen.round_docs(a) else { continue };
@@ -180,7 +179,7 @@ pub struct AnswerDirectionMatchesOffer;
 
 impl Obligation for AnswerDirectionMatchesOffer {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for a in &seen.answers {
             let Some((offer, answer)) = seen.round_docs(a) else { continue };
@@ -232,7 +231,7 @@ pub struct RejectedStreamMinimalAnswer;
 
 impl Obligation for RejectedStreamMinimalAnswer {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for a in &seen.answers {
             let Some((_, answer)) = seen.round_docs(a) else { continue };
@@ -278,7 +277,7 @@ pub struct ZeroPortPropagation;
 
 impl Obligation for ZeroPortPropagation {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for a in &seen.answers {
             let Some((offer, answer)) = seen.round_docs(a) else { continue };

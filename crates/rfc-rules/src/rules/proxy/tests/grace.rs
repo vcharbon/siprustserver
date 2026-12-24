@@ -24,7 +24,7 @@ fn answered(at_us: u64, status: u16) -> Msg {
 }
 
 fn grace(msgs: &[Msg]) -> Vec<Finding> {
-    Proxy100WithinGrace.eval(&WireView { msgs, obs: &obs(msgs) })
+    Proxy100WithinGrace.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 /// The 100 went out: the obligation is met, and the endpoint charged is the
@@ -108,7 +108,7 @@ fn silence_on_a_closed_observation_is_violated() {
 fn silence_inside_the_grace_of_an_open_observation_is_undecidable() {
     let msgs = [invite(1_000, 1)];
     let open = Observation { last_us: 1_100, closed: false, ..Observation::default() };
-    let f = Proxy100WithinGrace.eval(&WireView { msgs: &msgs, obs: &open });
+    let f = Proxy100WithinGrace.eval(&WireView::new(&msgs, &open));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(!f[0].decided(), "{:?}", f[0].decision);
 }

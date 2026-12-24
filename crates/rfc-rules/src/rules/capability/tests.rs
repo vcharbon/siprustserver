@@ -102,7 +102,7 @@ fn obs(msgs: &[Msg]) -> Observation {
 }
 
 fn eval(msgs: &[Msg]) -> Vec<Finding> {
-    AllowSupportedOnInvite.eval(&WireView { msgs, obs: &obs(msgs) })
+    AllowSupportedOnInvite.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 fn hits(msgs: &[Msg]) -> Vec<Finding> {
@@ -271,7 +271,7 @@ fn answered(at_us: u64, status: u16, method: &str, branch: &str, cseq: u32, extr
 }
 
 fn run(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
-    crate::registry::judged_alone(rule, &WireView { msgs, obs: &obs(msgs) })
+    crate::registry::judged_alone(rule, &WireView::new(msgs, &obs(msgs)))
 }
 
 fn violations(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
@@ -415,7 +415,7 @@ fn a_recognised_method_is_not_an_occasion() {
 fn an_open_observation_inside_the_window_settles_nothing() {
     let msgs = [taken(1_000, "FROBNICATE", "z9hG4bK-x", 1, "")];
     let open = Observation { last_us: 1_500, closed: false, ..Observation::default() };
-    let all = UnknownMethodRefused.eval(&WireView { msgs: &msgs, obs: &open });
+    let all = UnknownMethodRefused.eval(&WireView::new(&msgs, &open));
     assert_eq!(all.len(), 1, "{all:?}");
     assert!(!all[0].decided(), "{:?}", all[0].decision);
     // The same stream CLOSED decides immediately: nothing was in flight.

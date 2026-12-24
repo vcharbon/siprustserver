@@ -82,7 +82,7 @@ pub struct Proxy100TryingNotForwarded;
 
 impl Obligation for Proxy100TryingNotForwarded {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = Reading::of(wire);
         let mut out = Vec::new();
         for (key, txn) in &seen.txns {
             // An endpoint measured against an INVITE this vantage never saw it
@@ -157,7 +157,7 @@ pub struct StrictRouteRewriteHandled;
 
 impl Obligation for StrictRouteRewriteHandled {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
             if msg.repeat {
@@ -269,8 +269,9 @@ struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    fn of(msgs: &'a [Msg]) -> Self {
-        let sides = Sides::of(msgs);
+    fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let sides = wire.sides();
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
             seen.absorb(&sides, mi, msg);
@@ -342,7 +343,7 @@ pub struct StrictRouteShuffleOnSend;
 
 impl Obligation for StrictRouteShuffleOnSend {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
             if msg.repeat {

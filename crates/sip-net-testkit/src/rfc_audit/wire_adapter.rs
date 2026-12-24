@@ -33,7 +33,7 @@ use layer_harness::{LaneKey, Stamped};
 
 use rfc_rules::loss::{Explanation, LossFacts};
 use rfc_rules::rules::Obligation;
-use rfc_rules::{Decision, Msg, Observation, RuleId, WireView};
+use rfc_rules::{Decision, Msg, RuleId};
 
 use crate::contracts::{CrossMessageAuditRule, PositionedFinding, SignalingNetworkEvent};
 use crate::types::UaRole;
@@ -62,7 +62,7 @@ mod via;
 mod view;
 mod wellformed;
 
-pub use pass::AuditPass;
+pub use pass::{AuditPass, Projections};
 
 /// Where the live audit reports a rule's finding. The charged party is always
 /// the finding's `emitter`; the vantage is the lane that REPORTS it. Subject
@@ -306,7 +306,7 @@ impl CrossMessageAuditRule for Live {
         &self,
         events: &[Stamped<SignalingNetworkEvent>],
     ) -> Vec<PositionedFinding> {
-        self.check_pass(&AuditPass::new(events))
+        self.check_pass(&AuditPass::new(&Projections::default(), events))
     }
 
     fn check_pass(&self, pass: &AuditPass<'_>) -> Vec<PositionedFinding> {

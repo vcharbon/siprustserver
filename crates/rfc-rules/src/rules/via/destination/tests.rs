@@ -49,7 +49,7 @@ fn eval(msgs: &[Msg]) -> Vec<Finding> {
         last_us: 1_000,
         own_socket: None,
     };
-    ResponseDestination.eval(&WireView { msgs, obs: &obs })
+    ResponseDestination.eval(&WireView::new(msgs, &obs))
 }
 
 fn decision(dst: &str, via: &str) -> Decision {

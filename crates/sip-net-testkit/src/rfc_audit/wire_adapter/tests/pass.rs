@@ -39,7 +39,8 @@ fn recorded_call() -> Vec<Stamped<SignalingNetworkEvent>> {
     ]
 }
 
-/// Every projection a pass offers, built once.
+/// Every projection a pass offers over a recording with no re-send below it,
+/// built once.
 fn each_once() -> builds::Built {
     [
         "loss_facts",
@@ -48,7 +49,6 @@ fn each_once() -> builds::Built {
         "proxy_only_lanes",
         "recorded",
         "relay_lanes",
-        "resent_views",
         "views",
         "whole_call",
     ]
@@ -71,6 +71,19 @@ fn an_audit_pass_builds_each_projection_once_whatever_the_row_count() {
     let built = builds::take();
     assert!(!audit.findings.is_empty(), "the trace exercises the suite");
     assert_eq!(built, each_once(), "builds over {rows} rows");
+}
+
+/// A pass over a recording that holds a re-sent request projects the views
+/// with it once, beside the views without it.
+#[test]
+fn an_audit_pass_projects_the_resent_requests_once() {
+    let mut evs = recorded_call();
+    evs.push(re_emit(ALICE, req("BYE", "z9hG4bK-b", 2, Some("bt")), SUT, 12));
+    builds::take();
+    let _ = evaluate_rfc_audit(&evs);
+    let mut expected = each_once();
+    expected.insert("resent_views", 1);
+    assert_eq!(builds::take(), expected);
 }
 
 /// A SIP message of `start` and `headers`, its Content-Length stated, with an
@@ -153,9 +166,9 @@ fn an_audit_pass_over_a_compliant_call_builds_no_wire_positions() {
     assert_eq!(built.get("positions"), None, "{built:?}");
 }
 
-/// The layer-close audit runs its rule list over one pass as well.
-#[tokio::test]
-async fn the_layer_close_audit_builds_each_projection_once() {
+/// A recorded network auditing with the default list, one INVITE delivered
+/// on it.
+async fn recorded_invite() -> crate::WrappedNetwork {
     let opts =
         ScopedAuditOptions { cross_message_rules: rfc_cross_message_rules(), ..Default::default() };
     let wrapped = with_all_contracts(
@@ -165,16 +178,60 @@ async fn the_layer_close_audit_builds_each_projection_once() {
         opts,
         false,
     );
+    deliver_invite(&wrapped, "z9hG4bK-i1").await;
+    wrapped
+}
+
+/// ALICE's INVITE on `branch` reaches the SUT over `wrapped`.
+async fn deliver_invite(wrapped: &crate::WrappedNetwork, branch: &str) {
     let net = wrapped.network.clone();
-    {
-        let a = net.bind_udp(BindUdpOpts::new(ALICE.parse().unwrap(), 64)).await.unwrap();
-        let b = net.bind_udp(BindUdpOpts::new(SUT.parse().unwrap(), 64)).await.unwrap();
-        a.send_to(&req("INVITE", "z9hG4bK-i1", 1, None), b.local_addr()).await.unwrap();
-        let _ = tokio::time::timeout(Duration::from_secs(1), b.recv()).await.unwrap();
-    }
+    let a = net.bind_udp(BindUdpOpts::new(ALICE.parse().unwrap(), 64)).await.unwrap();
+    let b = net.bind_udp(BindUdpOpts::new(SUT.parse().unwrap(), 64)).await.unwrap();
+    a.send_to(&req("INVITE", branch, 1, None), b.local_addr()).await.unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(1), b.recv()).await.unwrap();
+}
+
+/// The layer-close audit runs its rule list over one pass as well.
+#[tokio::test]
+async fn the_layer_close_audit_builds_each_projection_once() {
+    let wrapped = recorded_invite().await;
     builds::take();
     wrapped.recording.close().await.unwrap();
     assert_eq!(builds::take(), each_once());
+}
+
+/// A close judges the events the recording's audit already judged from that
+/// run, with the same findings, and the audit is the one the free evaluator
+/// makes of the same events.
+#[tokio::test]
+async fn a_close_after_the_audit_of_the_same_events_judges_none_again() {
+    let (audited, plain) = (recorded_invite().await, recorded_invite().await);
+    let audit = audited.recording.rfc_audit(&audited.recording.channel().snapshot());
+    let own = evaluate_rfc_audit(&audited.recording.channel().snapshot());
+    assert!(!audit.findings.is_empty(), "the unanswered INVITE exercises the suite");
+    assert_eq!(format!("{audit:?}"), format!("{own:?}"));
+    builds::take();
+    audited.recording.close().await.unwrap();
+    assert_eq!(builds::take(), builds::Built::new(), "nothing is judged again");
+    plain.recording.close().await.unwrap();
+    let anomalies = |w: &crate::WrappedNetwork| {
+        let found = w.recording.recorder().anomalies();
+        found.iter().map(|a| format!("{} {} {:?}", a.check, a.detail, a.bind_key)).collect()
+    };
+    let (reused, judged): (Vec<String>, Vec<String>) = (anomalies(&audited), anomalies(&plain));
+    assert!(!judged.is_empty(), "the close reports the suite's findings");
+    assert_eq!(reused, judged);
+}
+
+/// An event recorded after the audit is judged by the close.
+#[tokio::test]
+async fn a_close_judges_what_was_recorded_since_the_audit() {
+    let wrapped = recorded_invite().await;
+    let _ = wrapped.recording.rfc_audit(&wrapped.recording.channel().snapshot());
+    deliver_invite(&wrapped, "z9hG4bK-i2").await;
+    builds::take();
+    wrapped.recording.close().await.unwrap();
+    assert_eq!(builds::take().get("views"), Some(&1));
 }
 
 /// A hop that forwards the caller's dialog-establishing INVITE (a relay lane)
@@ -209,7 +266,8 @@ fn a_shared_pass_finds_what_a_pass_per_rule_finds() {
     let mut found = 0;
     let mut occasions = 0;
     for evs in [recorded_call(), relayed_call()] {
-        let shared = AuditPass::new(&evs);
+        let projections = Projections::default();
+        let shared = AuditPass::new(&projections, &evs);
         for rule in lists.iter().flatten() {
             let own = crate::rfc_audit::occasions::tallied(|| rule.check_positioned(&evs));
             let in_shared = crate::rfc_audit::occasions::tallied(|| rule.check_pass(&shared));
@@ -237,7 +295,8 @@ fn the_scoped_recording_of_a_pass_is_the_recording_built_scoped() {
         "lane-without-addr",
     ];
     for evs in [recorded_call(), relayed_call()] {
-        let pass = AuditPass::new(&evs);
+        let projections = Projections::default();
+        let pass = AuditPass::new(&projections, &evs);
         let visible: Vec<_> = evs
             .iter()
             .filter(|s| crate::contracts::audit_visible_event(&s.event))
@@ -291,10 +350,11 @@ fn a_party_view_merges_its_members_once_in_event_order() {
         recv(ALICE, req("OPTIONS", "z9hG4bK-o", 2, Some("bt")), ALICE_SEND, 7),
     ];
     events[3].at_ms = events[0].at_ms;
-    let pass = AuditPass::new(&events);
+    let projections = Projections::default();
+    let pass = AuditPass::new(&projections, &events);
     let views = pass.party_views();
     let of = |bind: &str| {
-        let (view, _) = views.iter().find(|(v, _)| v.bind == bind).expect("a view");
+        let view = views.iter().find(|j| j.view.bind == bind).expect("a view").view;
         let seqs: Vec<u64> = view.meta.iter().map(|(seq, _)| *seq).collect();
         let stamps: Vec<u64> = view.msgs.iter().map(|m| m.at_us).collect();
         (seqs, stamps)

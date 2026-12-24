@@ -128,14 +128,14 @@ fn method_of(msg: &Msg) -> String {
 
 /// One rule's relay marks over a view: the [`Onward`] reading, built when a
 /// first violated NOTIFY asks for it.
-struct Marks<'m> {
-    msgs: &'m [Msg],
+struct Marks<'w, 'm> {
+    wire: &'w WireView<'m>,
     onward: Option<Onward<'m>>,
 }
 
-impl<'m> Marks<'m> {
-    fn of(msgs: &'m [Msg]) -> Self {
-        Marks { msgs, onward: None }
+impl<'w, 'm> Marks<'w, 'm> {
+    fn of(wire: &'w WireView<'m>) -> Self {
+        Marks { wire, onward: None }
     }
 
     /// The finding on the NOTIFY at `mi`, marked relayed where it is violated
@@ -143,8 +143,8 @@ impl<'m> Marks<'m> {
     fn charge(&mut self, rule: RuleId, msg: &Msg, mi: usize, decision: Decision) -> Finding {
         let mut finding = charge(rule, msg, mi, decision);
         if finding.violated() {
-            let msgs = self.msgs;
-            finding.relayed = self.onward.get_or_insert_with(|| Onward::of(msgs)).relays(mi);
+            let wire = self.wire;
+            finding.relayed = self.onward.get_or_insert_with(|| Onward::of(wire)).relays(mi);
         }
         finding
     }
@@ -196,7 +196,7 @@ pub struct NotifyEventAndState;
 
 impl Obligation for NotifyEventAndState {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let mut marks = Marks::of(wire.msgs);
+        let mut marks = Marks::of(wire);
         let mut out = Vec::new();
         for (mi, msg, head) in fresh(wire, "NOTIFY") {
             let Some(head) = head else {
@@ -235,7 +235,7 @@ pub struct SubscriptionStateExpires;
 
 impl Obligation for SubscriptionStateExpires {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let mut marks = Marks::of(wire.msgs);
+        let mut marks = Marks::of(wire);
         let mut out = Vec::new();
         for (mi, msg, head) in fresh(wire, "NOTIFY") {
             let Some(head) = head else {
@@ -281,7 +281,7 @@ pub struct ReferTerminatedReason;
 
 impl Obligation for ReferTerminatedReason {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let mut marks = Marks::of(wire.msgs);
+        let mut marks = Marks::of(wire);
         let mut out = Vec::new();
         for (mi, msg, head) in fresh(wire, "NOTIFY") {
             let Some(head) = head else {
@@ -318,7 +318,7 @@ pub struct ReferNotifySipfrag;
 
 impl Obligation for ReferNotifySipfrag {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let mut marks = Marks::of(wire.msgs);
+        let mut marks = Marks::of(wire);
         let mut out = Vec::new();
         for (mi, msg, head) in fresh(wire, "NOTIFY") {
             let finding = |d| charge(RuleId::ReferNotifySipfrag, msg, mi, d);

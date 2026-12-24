@@ -104,7 +104,7 @@ pub struct SerialRegister;
 
 impl Obligation for SerialRegister {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = BranchReading::of(wire.msgs);
+        let seen = wire.branches();
         // (sender, AOR) → the REGISTER still outstanding for that binding.
         let mut pending: BTreeMap<(&str, String), Pending<'_>> = BTreeMap::new();
         let mut out = Vec::new();
@@ -261,11 +261,11 @@ mod tests {
     }
 
     fn routeless(msgs: &[Msg]) -> Vec<Finding> {
-        crate::registry::judged_alone(&RegisterNoRouteSet, &WireView { msgs, obs: &obs(msgs) })
+        crate::registry::judged_alone(&RegisterNoRouteSet, &WireView::new(msgs, &obs(msgs)))
     }
 
     fn serial(msgs: &[Msg]) -> Vec<Finding> {
-        SerialRegister.eval(&WireView { msgs, obs: &obs(msgs) })
+        SerialRegister.eval(&WireView::new(msgs, &obs(msgs)))
     }
 
     /// A REGISTER stating no path is the met occasion.

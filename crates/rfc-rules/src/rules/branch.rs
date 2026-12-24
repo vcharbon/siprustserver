@@ -38,7 +38,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use crate::wire::Msg;
+use crate::wire::{Msg, WireView};
 
 use super::sides::Sides;
 
@@ -78,6 +78,9 @@ impl PartialOrd for BranchName<'_> {
 
 impl Ord for BranchName<'_> {
     fn cmp(&self, other: &Self) -> Ordering {
+        if self.0 == other.0 {
+            return Ordering::Equal;
+        }
         self.folded().cmp(other.folded())
     }
 }
@@ -165,8 +168,9 @@ pub(super) struct BranchReading<'a> {
 }
 
 impl<'a> BranchReading<'a> {
-    pub fn of(msgs: &'a [Msg]) -> Self {
-        let sides = Sides::of(msgs);
+    pub fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let sides = wire.sides();
         let mut seen = BranchReading::default();
         for (mi, msg) in msgs.iter().enumerate() {
             seen.absorb(&sides, mi, msg);

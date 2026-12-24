@@ -180,7 +180,7 @@ pub(super) fn bind_views<'e>(
         // model's tiebreak); a µs bump inside the tied ms preserves it.
         let at_us = (s.at_ms * 1_000).max(view.msgs.last().map_or(0, |m| m.at_us + 1));
         view.meta.push((s.seq, facts.call_id.clone()));
-        let refused = strict.parse(&head).is_err();
+        let refused = matches!(facts.kind, Kind::Request { .. }) && strict.parse(&head).is_err();
         view.msgs.push(Msg {
             at_us,
             src,

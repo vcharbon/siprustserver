@@ -23,7 +23,7 @@ pub struct UnmatchedPrackProxied;
 
 impl Obligation for UnmatchedPrackProxied {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for p in &seen.pracks {
             let head = |decision| Finding {
@@ -100,7 +100,7 @@ pub struct Prack2xxOr481;
 
 impl Obligation for Prack2xxOr481 {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for (key, list) in &seen.answers {
             let Some(prack) = seen

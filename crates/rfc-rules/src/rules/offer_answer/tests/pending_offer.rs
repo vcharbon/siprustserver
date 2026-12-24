@@ -63,7 +63,7 @@ fn an_offer_taken_as_the_senders_own_leaves_is_undecided() {
         resp(1_001, ALICE, BOB, 491, 7, "UPDATE", None),
     ];
     let obs = Observation { own_socket: Some(ALICE.into()), ..Observation::default() };
-    let out = NoNewOfferWhileOfferPending.eval(&WireView { msgs: &crossing, obs: &obs });
+    let out = NoNewOfferWhileOfferPending.eval(&WireView::new(&crossing, &obs));
     let alice: Vec<_> = out.iter().filter(|f| f.emitter == ALICE).collect();
     assert_eq!(alice.len(), 1, "{out:?}");
     assert!(matches!(alice[0].decision, Decision::Undecidable(_)), "{out:?}");

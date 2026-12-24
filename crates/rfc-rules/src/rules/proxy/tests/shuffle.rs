@@ -34,7 +34,7 @@ fn forwarded(route: &str) -> Msg {
 }
 
 fn shuffle(msgs: &[Msg]) -> Vec<Finding> {
-    StrictRouteShuffleOnSend.eval(&WireView { msgs, obs: &obs(msgs) })
+    StrictRouteShuffleOnSend.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 #[test]
@@ -197,12 +197,12 @@ fn a_wrong_lift_after_popping_its_own_loose_route_is_violated() {
     let sent = forward_of("sip:s2@127.0.0.1:5096", &[S1, TARGET]);
     let msgs = [taken, sent];
     assert!(violated_at(&shuffle(&msgs), 1), "shuffle-on-send charges the wrong lift");
-    let rewrite = StrictRouteRewriteHandled.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let rewrite = StrictRouteRewriteHandled.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert!(violated_at(&rewrite, 0), "the rewrite was owed s1: {rewrite:?}");
 
     let right = forward_of("sip:s1@127.0.0.1:5095", &[S2, TARGET]);
     let msgs = [msgs[0].clone(), right];
-    let rewrite = StrictRouteRewriteHandled.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let rewrite = StrictRouteRewriteHandled.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert!(
         rewrite.iter().any(|f| f.anchor == 0 && matches!(f.decision, Decision::Compliant)),
         "{rewrite:?}"

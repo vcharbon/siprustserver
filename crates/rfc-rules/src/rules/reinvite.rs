@@ -57,9 +57,7 @@ use sip_message::sniff;
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, Msg, WireView};
 
-use super::branch::BranchReading;
 use super::correlation::Parties;
-use super::sides::Sides;
 use super::Obligation;
 
 crate::registry::rules! {
@@ -138,8 +136,8 @@ impl Obligation for ConcurrentReInvite500Or491 {
         // Per endpoint's view of a dialog: the branches of the INVITE
         // transactions still in progress at it. Built as the walk goes, so a
         // re-INVITE is judged against what was in flight BEFORE it.
-        let sides = Sides::of(wire.msgs);
-        let parties = Parties::of(wire.msgs);
+        let sides = wire.sides();
+        let parties = wire.parties();
         let mut in_progress: BTreeMap<PairKey<'_>, BTreeSet<&str>> = BTreeMap::new();
         let mut dialog_of: BTreeMap<TxnKey<'_>, PairKey<'_>> = BTreeMap::new();
         // Each INVITE transaction's From tag: who sent it on the dialog.
@@ -344,8 +342,8 @@ pub struct FailedReinviteTearsDownDialog;
 
 impl Obligation for FailedReinviteTearsDownDialog {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = BranchReading::of(wire.msgs);
-        let parties = Parties::of(wire.msgs);
+        let seen = wire.branches();
+        let parties = wire.parties();
         // The calls each endpoint saw a BYE on, in either direction — the
         // "another cause" escape.
         let mut byed: BTreeSet<(&str, &str)> = BTreeSet::new();

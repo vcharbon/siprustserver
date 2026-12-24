@@ -10,14 +10,15 @@ use super::*;
 /// not, is noted for the run's rule population.
 fn at_vantage(
     pass: &AuditPass<'_>,
-    views: &[(&view::BindView, &Observation)],
+    views: &[&pass::Judged<'_>],
     rule: &dyn Obligation,
     vantage: impl Fn(&rfc_rules::Finding, &view::BindView) -> bool,
     detail: impl Fn(&rfc_rules::Finding, &str) -> String,
 ) -> Vec<PositionedFinding> {
     let mut out = Vec::new();
-    for &(view, obs) in views {
-        for f in rule.eval(&WireView { msgs: &view.msgs, obs }) {
+    for judged in views {
+        let view = judged.view;
+        for f in rule.eval(&judged.wire) {
             let (seq, cid) = &view.meta[f.anchor];
             if f.relayed || !vantage(&f, view) {
                 continue;
@@ -47,7 +48,7 @@ impl Live {
         scoped_out: &HashSet<LaneKey>,
     ) -> Vec<PositionedFinding> {
         let recorded = pass.recorded().scoped(scoped_out);
-        let (view, obs) = pass.whole_call();
+        let pass::Judged { view, wire } = pass.whole_call();
         let explained = |f: &rfc_rules::Finding| match self.vantage {
             Vantage::EmitterUnlessLost(explained) => {
                 explained(pass.loss_facts(), view, f).excuses()
@@ -55,7 +56,7 @@ impl Live {
             _ => false,
         };
         let mut out = Vec::new();
-        for f in self.id.rule().body.eval(&WireView { msgs: &view.msgs, obs }) {
+        for f in self.id.rule().body.eval(wire) {
             if f.relayed || !(self.admits)(&f) || (f.violated() && explained(&f)) {
                 continue;
             }
@@ -92,12 +93,12 @@ impl Live {
         if self.whole_call {
             return self.found_on_whole_call(pass, scoped_out);
         }
-        let views = if self.per_party {
+        let views: Vec<_> = if self.per_party {
             pass.party_views()
         } else if self.resent {
-            pass.resent_views()
+            pass.resent_views().iter().collect()
         } else {
-            pass.views().iter().map(|(v, o)| (v, o)).collect()
+            pass.views().iter().collect()
         };
         let found = match self.vantage {
             Vantage::Emitter => {

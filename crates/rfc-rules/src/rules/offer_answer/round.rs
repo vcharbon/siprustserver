@@ -34,7 +34,7 @@ pub struct AckBodyAfterCompleteOfferAnswer;
 
 impl Obligation for AckBodyAfterCompleteOfferAnswer {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for ack in &seen.acks {
             let head = |decision| Finding {
@@ -108,7 +108,7 @@ pub struct Final2xxAnswersTheOffer;
 
 impl Obligation for Final2xxAnswersTheOffer {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for due in &seen.answers_due {
             let decision = if seen.unreadable(due.offer) {
@@ -167,7 +167,7 @@ pub struct DelayedOfferAnsweredInAck;
 
 impl Obligation for DelayedOfferAnsweredInAck {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out: Vec<Finding> = seen
             .delayed_acks
             .iter()
@@ -238,7 +238,7 @@ pub struct SecondAnswerRepeatsTheFirst;
 
 impl Obligation for SecondAnswerRepeatsTheFirst {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for r in &seen.re_answers {
             let (Some(first), Some(second)) =
@@ -336,7 +336,7 @@ fn unread(wire: &WireView<'_>, taken: usize, sent: usize) -> bool {
 
 impl Obligation for NoNewOfferWhileOfferPending {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for s in &seen.offer_steps {
             let decision = match s.pending {

@@ -7,6 +7,7 @@
 mod authorship;
 mod branch;
 mod charge;
+mod readings;
 mod sent_by;
 mod sides;
 mod subscription_reading;
@@ -31,6 +32,8 @@ pub mod via;
 pub mod wellformed;
 
 pub use subscription_reading::ENDING_FINALS;
+
+pub(crate) use readings::Readings;
 
 use crate::registry::Rule;
 use crate::verdict::Finding;

@@ -2,10 +2,11 @@
 //! INVITE, each 2xx taken and emitted, and every ACK and BYE.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use crate::rules::correlation::Parties;
 use crate::rules::sides::Sides;
-use crate::wire::Msg;
+use crate::wire::{Msg, WireView};
 
 /// One ACK obligation: the party it is read against and the dialog it belongs
 /// to. Spelled out as a struct so the three parts can never swap places.
@@ -26,7 +27,7 @@ pub(super) struct ObligationKey<'a> {
 /// What one view's messages say about the ACK obligations on it — the shared
 /// tracker both rules read.
 #[derive(Debug, Default)]
-pub(super) struct Reading<'a> {
+pub(crate) struct Reading<'a> {
     /// (endpoint, Call-ID, INVITE CSeq number) → when that endpoint SENT the
     /// dialog-creating INVITE.
     pub(super) invite: BTreeMap<(&'a str, &'a str, u32), u64>,
@@ -70,7 +71,7 @@ pub(super) struct Reading<'a> {
     pub(super) untagged_ack: BTreeSet<(&'a str, &'a str)>,
     /// Who acts as one user agent on each call: what ties a B2BUA's sockets
     /// on each of its legs.
-    pub(super) parties: Parties<'a>,
+    pub(super) parties: Rc<Parties<'a>>,
     /// Every BYE the view carried, in observation order — discharge for the
     /// UAS rule, corroboration for the UAC rule.
     pub(super) byes: Vec<Bye<'a>>,
@@ -176,14 +177,15 @@ impl<'a> Reading<'a> {
         })
     }
 
-    pub(super) fn of(msgs: &'a [Msg]) -> Self {
-        let sides = Sides::of(msgs);
-        let parties = Parties::of(msgs);
+    pub(crate) fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let sides = wire.sides();
+        let parties = wire.parties();
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
             seen.absorb(&sides, &parties, mi, msg);
         }
-        seen.parties = parties;
+        seen.parties = parties.clone();
         seen
     }
 

@@ -91,7 +91,7 @@ pub(super) fn rejections<'a>(
     owed_header: &str,
     judge: impl Fn(&Rejectable<'a>, Option<Answer>) -> (bool, Evidence),
 ) -> Vec<Finding> {
-    let sides = Sides::of(wire.msgs);
+    let sides = wire.sides();
     let mut occasions: Vec<Rejectable<'a>> = Vec::new();
     let mut opened: BTreeMap<WalkKey<'a>, usize> = BTreeMap::new();
     let mut answers: BTreeMap<WalkKey<'a>, Answer> = BTreeMap::new();

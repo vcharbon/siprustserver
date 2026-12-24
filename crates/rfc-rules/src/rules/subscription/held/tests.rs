@@ -136,7 +136,7 @@ impl View {
         }
         let last_us = self.msgs.last().map_or(0, |m| m.at_us);
         let obs = Observation { last_us, endpoint_last_us, closed: true, own_socket: None };
-        rule.eval(&WireView { msgs: &self.msgs, obs: &obs })
+        rule.eval(&WireView::new(&self.msgs, &obs))
     }
 
     /// Each finding of `rule` as `(charged, anchor, decision)`.
@@ -213,7 +213,7 @@ fn an_accepted_refer_never_notified_is_charged_to_its_uas() {
     );
 
     let open = Observation { last_us: v.msgs[ok].at_us + 1_000_000, ..Observation::default() };
-    let early = ReferImmediateNotify.eval(&WireView { msgs: &v.msgs, obs: &open });
+    let early = ReferImmediateNotify.eval(&WireView::new(&v.msgs, &open));
     assert!(undecidable(&early[0].decision), "an open observation inside 64·T1: {early:?}");
 }
 

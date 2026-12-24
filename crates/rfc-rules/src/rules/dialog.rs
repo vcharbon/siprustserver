@@ -65,7 +65,7 @@ use crate::wire::WireView;
 
 use super::Obligation;
 use message_facts::request_uri_target;
-use reading::Reading;
+pub(crate) use reading::Reading;
 
 mod cancelled_early;
 mod contact;
@@ -129,7 +129,7 @@ pub struct MidDialogUri;
 
 impl Obligation for MidDialogUri {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.dialogs();
         let mut out = Vec::new();
         for req in &seen.requests {
             // CANCEL is hop-by-hop (§9.1) and the dialog-creating INVITE
@@ -201,7 +201,7 @@ pub struct MidDialogRoute;
 
 impl Obligation for MidDialogRoute {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.dialogs();
         let mut out = Vec::new();
         for req in &seen.requests {
             if req.hop_by_hop() || req.initial_invite || !req.in_dialog {
@@ -283,7 +283,7 @@ pub struct MidDialogWireDestination;
 
 impl Obligation for MidDialogWireDestination {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.dialogs();
         let mut out = Vec::new();
         for req in &seen.requests {
             if req.hop_by_hop() || req.initial_invite || !req.confirmed {
@@ -378,7 +378,7 @@ pub struct NoByeOutsideOrEarlyDialog;
 
 impl Obligation for NoByeOutsideOrEarlyDialog {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.dialogs();
         let mut out = Vec::new();
         for bye in &seen.requests {
             if !bye.method.eq_ignore_ascii_case("BYE") || wire.msgs[bye.msg].repeat {

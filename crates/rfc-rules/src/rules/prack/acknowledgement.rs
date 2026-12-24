@@ -9,7 +9,6 @@ use crate::wire::WireView;
 use crate::rules::Obligation;
 
 use super::opener;
-use super::reading::Reading;
 use super::records::{ObligationKey, Reliable};
 
 /// How long an OPEN observation must run past an unPRACKed reliable
@@ -82,7 +81,7 @@ pub struct UnackedReliableProvisional;
 
 impl Obligation for UnackedReliableProvisional {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
 
         let mut out = Vec::new();
         for (key, p) in &seen.owed {
@@ -200,7 +199,7 @@ pub struct RackWithoutKnownInvite;
 
 impl Obligation for RackWithoutKnownInvite {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for p in &seen.pracks {
             let known = seen.invites_opened_by(p.src_agent, p.call_id);
@@ -252,7 +251,7 @@ pub struct NoPrackOfOutOfOrderRseq;
 
 impl Obligation for NoPrackOfOutOfOrderRseq {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for p in &seen.pracks {
             let Some((rseq, cseq)) = p.rack else { continue };
@@ -325,7 +324,7 @@ pub struct NoPrackOf100Trying;
 
 impl Obligation for NoPrackOf100Trying {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for ((uac, call), tryings) in &seen.trying_100rel {
             for t in tryings {

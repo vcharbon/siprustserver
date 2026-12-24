@@ -8,8 +8,6 @@ use crate::wire::{Kind, Msg, WireView};
 use crate::rules::charge::charge;
 use crate::rules::Obligation;
 
-use super::parties::Parties;
-
 /// A dialog's two tags, unordered: the caller's and the callee's request name
 /// the same dialog with From and To swapped.
 pub(super) type TagPair = (String, String);
@@ -204,7 +202,7 @@ pub struct InDialogToTag;
 
 impl Obligation for InDialogToTag {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut by: HashMap<(String, String), DialogWitness> = HashMap::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {

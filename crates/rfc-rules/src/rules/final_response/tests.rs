@@ -65,7 +65,7 @@ fn obs(msgs: &[Msg]) -> Observation {
 }
 
 fn eval(msgs: &[Msg]) -> Vec<crate::verdict::Finding> {
-    SingleFinalPerServerTxn.eval(&WireView { msgs, obs: &obs(msgs) })
+    SingleFinalPerServerTxn.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 /// The violation: the transaction answered 487, the caller ACKed and moved
@@ -334,7 +334,7 @@ fn early(at_us: u64, status: u16, to_tag: &str) -> Msg {
 }
 
 fn late_1xx(msgs: &[Msg]) -> Vec<crate::verdict::Finding> {
-    No1xxAfterFinal.eval(&WireView { msgs, obs: &obs(msgs) })
+    No1xxAfterFinal.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 /// The violation: 180, then the 200 that resolved the offer, then a NEW 181
@@ -423,7 +423,7 @@ fn from_relief(mut m: Msg) -> Msg {
 }
 
 fn taken(msgs: &[Msg]) -> Vec<crate::verdict::Finding> {
-    super::TakenFinalEndsInviteTxn.eval(&WireView { msgs, obs: &obs(msgs) })
+    super::TakenFinalEndsInviteTxn.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 /// A provisional and a 2xx from another sender after the taker's 487: both

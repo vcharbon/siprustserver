@@ -5,8 +5,6 @@ use crate::rules::{Obligation, SAME_INSTANT_US};
 use crate::verdict::{Decision, Evidence, Finding, PrackAfterFailure, RuleId};
 use crate::wire::WireView;
 
-use super::reading::Reading;
-
 /// **A UAC sends no PRACK naming a provisional of its dialog-creating INVITE
 /// once it has processed a 3xx–6xx final to that INVITE.** The final ended
 /// every early dialog the INVITE created (RFC 3261 §12.3, §13.2.2.3), and a
@@ -38,7 +36,7 @@ pub struct PrackAfterInviteFailure;
 
 impl Obligation for PrackAfterInviteFailure {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for p in &seen.pracks {
             let Some((rseq, cseq)) = p.rack else { continue };

@@ -7,7 +7,6 @@ use sip_message::sniff;
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, WireView};
 
-use super::super::sides::Sides;
 use super::super::Obligation;
 
 /// **§12.1.1 / §12.2.2 — Record-Route rides dialog-CREATING responses only.** A
@@ -37,7 +36,7 @@ pub struct RecordRoutePlacement;
 
 impl Obligation for RecordRoutePlacement {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let sides = Sides::of(wire.msgs);
+        let sides = wire.sides();
         let mut sent: BTreeMap<(&str, &str, &str, String), (&str, bool)> = BTreeMap::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {

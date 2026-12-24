@@ -37,7 +37,7 @@ impl Harness {
         self.settle_network().await;
         self.judge_unread();
         let events = self.recording.channel().snapshot();
-        let audit = sip_net_testkit::evaluate_rfc_audit(&events);
+        let audit = self.recording.rfc_audit(&events);
         let rfc_findings = audit.findings;
         let (gate, verdicts, media) = {
             let waivers = self.waivers.borrow();

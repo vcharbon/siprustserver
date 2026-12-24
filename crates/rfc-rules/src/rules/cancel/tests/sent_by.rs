@@ -16,7 +16,7 @@ fn via(sent_by: &str, mut m: Msg) -> Msg {
 }
 
 fn run(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
-    rule.eval(&WireView { msgs, obs: &obs(msgs) })
+    rule.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 /// An INVITE, a CANCEL on its branch as `cancel` writes it, and a 200.

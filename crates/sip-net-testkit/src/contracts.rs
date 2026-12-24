@@ -45,6 +45,7 @@ use rtp_trace::MediaTrace;
 
 use crate::media::{MediaPlane, Settled};
 use crate::net::{SignalingNetwork, UdpEndpoint};
+use crate::rfc_audit::{audit_view, dispatched, judge, rfc_cross_message_rules, Judged, RfcAudit};
 use crate::types::{
     all_ua_roles, BindError, BindUdpOpts, RecvDisposition, SendError, SendNote, SendTap, UaRole,
     UdpEndpointCounters, UdpPacket, UndeliveredPacket,
@@ -117,6 +118,9 @@ struct RecordingInner {
     should_audit: ShouldAuditBind,
     bind_roles: Mutex<HashMap<LaneKey, HashSet<UaRole>>>,
     closed: AtomicBool,
+    /// The cross-message rules' last run over the recording
+    /// ([`RecordingSignalingNetwork::rfc_audit`]).
+    judged: Mutex<Option<Arc<Judged>>>,
     /// Handed each `SendLost` once recorded ([`RecordingSignalingNetwork::watch_losses`]).
     loss_watch: Arc<Mutex<Option<LossWatch>>>,
     /// The media binds and where the datagrams between them go instead of
@@ -185,6 +189,7 @@ impl RecordingSignalingNetwork {
             should_audit,
             bind_roles: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
+            judged: Mutex::default(),
             loss_watch: Arc::default(),
             media,
             undelivered: Mutex::default(),
@@ -261,6 +266,32 @@ impl RecordingSignalingNetwork {
         self.0.channel.clone()
     }
 
+    /// [`evaluate_rfc_audit`](crate::evaluate_rfc_audit) over `events`, a
+    /// snapshot of this recording: a finding names its message by its place in
+    /// it. A recording that audits with the default rule list keeps the run,
+    /// and [`close`](Self::close) judges no event again unless one was recorded
+    /// since.
+    pub fn rfc_audit(&self, events: &[Stamped<SignalingNetworkEvent>]) -> RfcAudit {
+        let events = audit_view(events.iter().cloned());
+        let rules = rfc_cross_message_rules();
+        if Arc::ptr_eq(&rules, &self.0.cross_rules) {
+            return dispatched(&events, &self.judged(&events));
+        }
+        dispatched(&events, &judge(&rules, &events))
+    }
+
+    /// The recording's own rules run over `events`, its audit view: the last
+    /// run where that judged the same events.
+    fn judged(&self, events: &[Stamped<SignalingNetworkEvent>]) -> Arc<Judged> {
+        let mut last = self.0.judged.lock().unwrap();
+        if let Some(run) = last.as_ref().filter(|run| run.events == events.len()) {
+            return run.clone();
+        }
+        let run = Arc::new(judge(&self.0.cross_rules, events));
+        *last = Some(run.clone());
+        run
+    }
+
     /// Layer-close finalizer. Drains in-memory transit, runs the structural
     /// invariants (in-flight balance, undeliverable packets, residual queue
     /// leaks — simulated impl only) and the cross-message rules, then fails
@@ -314,21 +345,14 @@ impl RecordingSignalingNetwork {
         // Cross-message rules — one pass over the whole channel (consumption
         // markers out; modeled-loss arrivals in as evidence only).
         if !self.0.cross_rules.is_empty() {
-            let snapshot: Vec<Stamped<SignalingNetworkEvent>> = self
-                .0
-                .channel
-                .snapshot()
-                .into_iter()
-                .filter(|s| cross_audit_event(&s.event))
-                .collect();
+            let judged = self.judged(&audit_view(self.0.channel.snapshot()));
             let bind_roles = self.0.bind_roles.lock().unwrap().clone();
-            let pass = crate::AuditPass::new(&snapshot);
-            for rule in self.0.cross_rules.iter() {
-                for (bind_key, detail, ..) in rule.check_pass(&pass) {
-                    if !(self.0.should_audit)(&bind_key) {
+            for (rule, (found, _)) in self.0.cross_rules.iter().zip(&judged.rules) {
+                for (bind_key, detail, ..) in found {
+                    if !(self.0.should_audit)(bind_key) {
                         continue;
                     }
-                    let roles = bind_roles.get(&bind_key).cloned().unwrap_or_else(all_ua_roles);
+                    let roles = bind_roles.get(bind_key).cloned().unwrap_or_else(all_ua_roles);
                     if !subject_intersects(&rule.subject(), &roles) {
                         continue;
                     }
@@ -340,9 +364,9 @@ impl RecordingSignalingNetwork {
                     self.push_anomaly(
                         "signalingAudit",
                         rule.name(),
-                        detail,
+                        detail.clone(),
                         severity,
-                        Some(bind_key),
+                        Some(bind_key.clone()),
                     );
                 }
             }

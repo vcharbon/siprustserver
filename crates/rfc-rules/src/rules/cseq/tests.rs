@@ -97,7 +97,7 @@ fn obs(msgs: &[Msg]) -> Observation {
 }
 
 fn eval(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
-    rule.eval(&WireView { msgs, obs: &obs(msgs) })
+    rule.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 /// The violations of one rule, in observation order.

@@ -5,8 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sip_message::exchange::{DialogSide, ProvisionalId};
 use sip_message::sniff;
 
-use crate::rules::correlation::Parties;
-use crate::wire::{Kind, Msg};
+use crate::wire::{Kind, Msg, WireView};
 
 use super::doc::Doc;
 use super::records::{
@@ -65,7 +64,7 @@ fn offer_answer_method(method: &str) -> bool {
 /// accepts). The three readers of an agent's later descriptions against its
 /// earlier ones read those streams and nothing else.
 #[derive(Default)]
-pub(super) struct Reading<'a> {
+pub(crate) struct Reading<'a> {
     pub(super) docs: Vec<Option<Doc>>,
     /// Per message: it declared a session description (RFC 3261 §20.15).
     pub(super) described: Vec<bool>,
@@ -117,13 +116,14 @@ pub(super) struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    pub(super) fn of(msgs: &'a [Msg]) -> Self {
+    pub(crate) fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
         let mut seen = Reading {
             docs: msgs.iter().map(Doc::of).collect(),
             described: msgs.iter().map(|m| m.sdp().is_some()).collect(),
             ..Reading::default()
         };
-        let parties = Parties::of(msgs);
+        let parties = wire.parties();
         let mut agents: BTreeMap<AgentKey<'a>, AgentState<'a>> = BTreeMap::new();
         let mut reliables = BTreeSet::new();
         for (mi, msg) in msgs.iter().enumerate() {

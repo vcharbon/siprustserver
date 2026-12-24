@@ -10,7 +10,6 @@ use crate::verdict::{AnswerFormatsDisjoint, Decision, Evidence, Finding, RuleId}
 use crate::wire::WireView;
 
 use super::closed::closed_rounds;
-use super::reading::Reading;
 
 /// Encodings that carry no media of their own: DTMF events (RFC 4733), comfort
 /// noise (RFC 3389), redundancy (RFC 2198), forward error correction (RFC
@@ -46,7 +45,7 @@ pub struct AnswerSharesAFormat;
 impl Obligation for AnswerSharesAFormat {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let msgs = wire.msgs;
-        let seen = Reading::of(msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for round in closed_rounds(msgs, &seen) {
             let (Some(offer), Some(answer)) =
