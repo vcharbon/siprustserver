@@ -166,6 +166,8 @@ async fn refuse_unanswered(ctx: &RouterCtx, call: &Call) {
 }
 
 #[cfg(test)]
+mod operator_final_tests;
+#[cfg(test)]
 mod queued_tests;
 #[cfg(test)]
 mod stated_final_tests;
