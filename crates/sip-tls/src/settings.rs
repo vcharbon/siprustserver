@@ -16,6 +16,7 @@ use crate::dialled::{client_config, ServerChain};
 use crate::judging::{Judging, KeyUse, Purpose};
 use crate::own::OwnCertificate;
 use crate::policy::PeerPolicy;
+use crate::revocation::RevocationCheck;
 use crate::served::server_config;
 
 /// How a listener secures its connections, both ways.
@@ -33,9 +34,11 @@ pub struct TlsSettings {
     /// Who may vouch for a peer that connects.
     pub authorities: Vec<Authority>,
     pub key_use: KeyUse,
-    /// Accepts a revocation list past its next update: who is revoked since is
-    /// not known. Refused otherwise, with every new peer it covers.
-    pub stale_revocation_lists: bool,
+    /// Tells which certificates are revoked, both ways. `None`: none is asked for.
+    pub revocation: Option<Arc<dyn RevocationCheck>>,
+    /// Accepts a new peer of which it cannot tell. Refused otherwise; an open
+    /// connection stays.
+    pub unknown_revocation_accepted: bool,
     /// Also reads the domain of a `sip:` URI a certificate states as a name of
     /// its holder (RFC 5922 §7.1). An authority limited to some domains by name
     /// constraints is not limited in its URIs, so leave it off where one is
@@ -71,7 +74,8 @@ impl TlsSettings {
             server_name_required: false,
             authorities,
             key_use: KeyUse::default(),
-            stale_revocation_lists: false,
+            revocation: None,
+            unknown_revocation_accepted: false,
             sip_uri_names: false,
             policy,
             without_certificate: Vec::new(),
@@ -105,8 +109,8 @@ pub enum SettingsRefused {
     EmptyAuthority { label: String },
     #[error("the authority {label:?}: {why}")]
     BadAuthority { label: String, why: String },
-    #[error("a revocation list of the authority {label:?}: {why}")]
-    BadRevocationList { label: String, why: String },
+    #[error("the check of revocations: {0}")]
+    Revocation(String),
     #[error("two authorities are {0:?}, or share a certificate with it")]
     SameAuthority(String),
     #[error("no authority is stated and every peer must show a certificate: nobody could connect")]
@@ -163,8 +167,8 @@ fn domain(name: &str) -> Result<ServerName<'static>, SettingsRefused> {
     Ok(ServerName::DnsName(read))
 }
 
-/// No two of `authorities` have one label or one certificate: a list that one
-/// states and the other does not would be passed by.
+/// No two of `authorities` have one label or one certificate: revocations looked
+/// for under one label would be passed by under the other.
 fn check_distinct(authorities: &[Authority]) -> Result<(), SettingsRefused> {
     for (nth, authority) in authorities.iter().enumerate() {
         let shares =
@@ -208,22 +212,22 @@ impl TlsSettings {
         let labels: Vec<Arc<str>> = self.authorities.iter().map(|a| a.label().clone()).collect();
         self.policy.check(&labels).map_err(SettingsRefused::Policy)?;
         self.check_one_way(&labels)?;
-        self.warn_late(now);
+        if let Some(check) = &self.revocation {
+            let of_servers = self.destinations.iter().flat_map(|to| &to.authorities);
+            let trusted = self.authorities.iter().chain(of_servers).map(|a| &**a.label());
+            check.check(&trusted.collect::<Vec<_>>()).map_err(SettingsRefused::Revocation)?;
+        }
 
         let names = self.server_names.iter().map(|name| domain(name));
         let names = names.collect::<Result<Vec<_>, _>>()?;
         let own = self.own.certified(&provider, now, &names)?;
-        let all: Vec<Authority> = self.every_authority().cloned().collect();
-        let standing = |stated: &[Authority]| {
-            stated.iter().map(|one| one.standing(&all)).collect::<Result<Arc<[_]>, _>>()
-        };
         let judging = Judging {
             algorithms: provider.signature_verification_algorithms,
             purpose: Purpose::Peer(self.key_use),
-            stale_lists: self.stale_revocation_lists,
-            lists: all.iter().flat_map(|authority| authority.lists()).cloned().collect(),
+            revocation: self.revocation.clone(),
+            unknown_accepted: self.unknown_revocation_accepted,
         };
-        let authorities = standing(&self.authorities)?;
+        let authorities: Arc<[Authority]> = self.authorities.clone().into();
         let config = |mandatory: bool| {
             let config = server_config(
                 (&provider, clock),
@@ -241,7 +245,7 @@ impl TlsSettings {
                 return Err(SettingsRefused::NoAuthority);
             }
             let judging = Judging { purpose: Purpose::Server, ..judging.clone() };
-            let chain = ServerChain { authorities: standing(&to.authorities)?, judging };
+            let chain = ServerChain { authorities: to.authorities.clone().into(), judging };
             Ok((address, self.ready(to, &own, (clock, now), Arc::new(chain))?))
         };
         let destinations = self.destinations.iter().map(ready).collect::<Result<Vec<_>, _>>()?;
@@ -260,11 +264,6 @@ impl TlsSettings {
             authorities,
             judged_every: self.judged_every,
         })
-    }
-
-    /// Those trusted for either way.
-    fn every_authority(&self) -> impl Iterator<Item = &Authority> {
-        self.authorities.iter().chain(self.destinations.iter().flat_map(|to| &to.authorities))
     }
 
     /// The peers named by an address or a destination are not named by a
@@ -303,22 +302,6 @@ impl TlsSettings {
             }
         }
         Ok(())
-    }
-
-    /// Says which authorities have a revocation list out of date. That is no
-    /// refusal: it would hold back what else the settings change, a revocation
-    /// by another authority among it.
-    fn warn_late(&self, now: UnixTime) {
-        for authority in self.every_authority() {
-            if authority.is_late(now) {
-                let new_peers = if self.stale_revocation_lists { "accepted" } else { "refused" };
-                tracing::warn!(
-                    authority = %authority.label(),
-                    new_peers,
-                    "a revocation list is out of date"
-                );
-            }
-        }
     }
 
     fn ready(

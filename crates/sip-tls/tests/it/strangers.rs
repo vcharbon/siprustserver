@@ -205,76 +205,17 @@ async fn a_chain_made_to_be_searched_for_long_is_refused_at_once() {
     }
 }
 
+/// An authority that renews its key shows two certificates of its name; more only
+/// cost a search.
 #[tokio::test]
-async fn a_revoked_certificate_is_refused_and_so_is_one_no_list_tells_of() {
+async fn no_more_than_two_certificates_of_one_name_are_searched() {
     let world = World::new();
-    let region = world.customers.subordinate("region");
-    let holder = Holder::of(&["a.boxes.example"]);
-    let (good, bad) = (region.issue(&holder), region.issue(&holder));
-    let (due, late) = (NOW + DAY, NOW - 60);
-    let root = |due: i64| world.customers.revoked(&[], due);
-    let of_region = |due: i64| region.revoked(&[bad.serial()], due);
-
-    let both = serving(&world, |s| {
-        s.authorities = vec![listed(
-            "customers",
-            &world.customers,
-            &[&region],
-            vec![root(due), of_region(due)],
-        )];
-    });
-    assert_eq!(verdict(&both, &good).await.as_deref(), Ok("a.boxes.example"));
-    assert_eq!(verdict(&both, &bad).await, Err(Insecure::Revoked));
-
-    let root_only = serving(&world, |s| {
-        s.authorities = vec![listed("customers", &world.customers, &[&region], vec![root(due)])]
-    });
-    assert_eq!(verdict(&root_only, &good).await, Err(Insecure::RevocationUnknown));
-    let root_only_leniently = serving(&world, |s| {
-        s.authorities = vec![listed("customers", &world.customers, &[&region], vec![root(late)])];
-        s.stale_revocation_lists = true;
-    });
-    let refused = verdict(&root_only_leniently, &good).await;
-    assert_eq!(refused, Err(Insecure::RevocationUnknown), "late lists are taken, none is not");
-
-    let stale = [root(due), of_region(late)];
-    let strict = serving(&world, |s| {
-        s.authorities = vec![listed("customers", &world.customers, &[&region], stale.to_vec())]
-    });
-    assert_eq!(verdict(&strict, &good).await, Err(Insecure::RevocationUnknown));
-    let lenient = serving(&world, |s| {
-        s.authorities = vec![listed("customers", &world.customers, &[&region], stale.to_vec())];
-        s.stale_revocation_lists = true;
-    });
-    assert_eq!(verdict(&lenient, &good).await.as_deref(), Ok("a.boxes.example"));
-    assert_eq!(verdict(&lenient, &bad).await, Err(Insecure::Revoked));
-
-    let no_region = world.customers.revoked(&[region.serial()], due);
-    let lists = vec![no_region, of_region(due)];
-    let cut_off = serving(&world, |s| {
-        s.authorities = vec![listed("customers", &world.customers, &[&region], lists)]
-    });
-    assert_eq!(verdict(&cut_off, &good).await, Err(Insecure::Revoked), "its issuer is revoked");
-}
-
-/// The list of the authority above is late: that of the certificate's own issuer
-/// still tells it is revoked, and no other authority lets it in.
-#[tokio::test]
-async fn a_revocation_is_told_whatever_list_is_missing_and_whoever_else_vouches() {
-    let world = World::new();
-    let region = world.customers.subordinate("region");
-    let shows = region.issue(&Holder::of(&["a.boxes.example"]));
-    let of_region = || region.revoked(&[shows.serial()], NOW + DAY);
-    for above in [vec![], vec![world.customers.revoked(&[], NOW - 60)]] {
-        let lists = [above, vec![of_region()]].concat();
-        let tls = serving(&world, |s| {
-            s.authorities = vec![
-                listed("customers", &world.customers, &[&region], lists),
-                trusted("region", &region),
-            ];
-            s.policy = peers(&[("a.boxes.example", "region")]);
-        });
-        assert_eq!(verdict(&tls, &shows).await, Err(Insecure::Revoked));
+    let mut shows = world.a_box();
+    for (shown, expected) in [(2, Ok("a.boxes.example")), (3, Err(Insecure::ChainTooLong))] {
+        shows.chain.truncate(1);
+        shows.chain.extend((0..shown).map(|_| TestAuthority::new("customers").certificate()));
+        let told = verdict(&world.tls(), &shows).await;
+        assert_eq!(told.as_deref().map_err(|why| *why), expected);
     }
 }
 

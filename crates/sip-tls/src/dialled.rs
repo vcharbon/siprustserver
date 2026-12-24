@@ -15,7 +15,7 @@ use sip_net::stream::{Insecure, PeerCertificate, PeerName};
 use crate::authority::Authority;
 use crate::certificate;
 use crate::crypto::{CertificateTime, VERSIONS};
-use crate::judging::{Judging, Shown, Untold};
+use crate::judging::{Asked, Judging, Shown};
 use crate::reason;
 use crate::settings::Ready;
 
@@ -42,9 +42,9 @@ impl ServerChain {
         shown: &Shown<'_>,
         name: &ServerName<'_>,
         now: UnixTime,
-        untold: Untold,
+        asked: Asked,
     ) -> Result<Vec<Arc<str>>, Insecure> {
-        let vouching = self.judging.vouching(&self.authorities, shown, now, untold)?;
+        let vouching = self.judging.vouching(&self.authorities, shown, now, asked)?;
         shown.own.verify_is_valid_for_subject_name(name).map_err(|_| Insecure::Unnamed)?;
         Ok(vouching)
     }
@@ -60,7 +60,7 @@ impl ServerCertVerifier for ServerChain {
         now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
         let shown = Shown::read(end_entity, intermediates).map_err(reason::to_tls)?;
-        self.vouching(&shown, server_name, now, Untold::Refused).map_err(reason::to_tls)?;
+        self.vouching(&shown, server_name, now, Asked::Whether).map_err(reason::to_tls)?;
         Ok(ServerCertVerified::assertion())
     }
 
@@ -116,11 +116,11 @@ impl Ready {
         &self,
         chain: &[CertificateDer<'_>],
         now: UnixTime,
-        untold: Untold,
+        asked: Asked,
     ) -> Result<(PeerName, Option<PeerCertificate>), Insecure> {
         let (first, others) = chain.split_first().ok_or(Insecure::NoCertificate)?;
         let shown = Shown::read(first, others)?;
-        let vouching = self.chain.vouching(&shown, &self.name, now, untold)?;
+        let vouching = self.chain.vouching(&shown, &self.name, now, asked)?;
         let facts = certificate::facts(first, &shown, vouching, false)?;
         Ok((self.peer.clone(), Some(facts)))
     }

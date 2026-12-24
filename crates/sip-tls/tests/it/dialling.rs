@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::crypto::ring::default_provider;
-use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, UnixTime};
+use rustls::pki_types::{CertificateDer, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::server::{ResolvesServerCert, ServerConfig};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
@@ -167,20 +167,6 @@ async fn a_server_that_is_not_the_configured_one_is_refused() {
 }
 
 #[tokio::test]
-async fn a_revoked_server_is_refused() {
-    let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
-    let issued = carriers.issue(&Holder::of(&[TRUNK]));
-    let mut to = trunk(&carriers);
-    let list = carriers.revoked(&[issued.serial()], NOW + DAY);
-    to.authorities = vec![listed("carriers", &carriers, &[], vec![list])];
-    let mut settings = world.settings();
-    settings.destinations = vec![to];
-    let tls = Tls::new(&settings, clock()).expect("serves");
-    let refused = dialled(&tls, 5, server(&issued, &issued, V13)).await.0.err();
-    assert_eq!(refused, Some(Insecure::Revoked));
-}
-
-#[tokio::test]
 async fn a_destination_may_be_shown_a_certificate_of_its_own() {
     let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
     let for_trunk = carriers.issue(&Holder::of(&["us.trunk.example"]));
@@ -229,7 +215,6 @@ async fn a_configured_peer_is_not_taken_for_another() {
 async fn a_server_is_judged_as_a_peer_that_connects_is() {
     let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
     let right = Holder::of(&[TRUNK]);
-    let sound = carriers.issue(&right);
     let mut padded = carriers.issue(&right);
     let padding = (0..5).map(|n| carriers.subordinate(&format!("s{n}")).certificate());
     padded.chain.extend(padding);
@@ -241,22 +226,6 @@ async fn a_server_is_judged_as_a_peer_that_connects_is() {
     }
     padded.chain.pop();
     assert!(dialled(&tls, 5, server(&padded, &padded, V13)).await.0.is_ok());
-
-    let late = carriers.revoked(&[], NOW - 60);
-    let tls = Tls::new(&listing(&world, &carriers, late), clock()).expect("serves");
-    let refused = dialled(&tls, 5, server(&sound, &sound, V13)).await.0.err();
-    assert_eq!(refused, Some(Insecure::RevocationUnknown));
-}
-
-/// The settings of [`dialler`], `list` told of who the carriers revoked.
-fn listing(
-    world: &World,
-    carriers: &TestAuthority,
-    list: CertificateRevocationListDer<'static>,
-) -> TlsSettings {
-    let authorities = vec![listed("carriers", carriers, &[], vec![list])];
-    let destinations = vec![Destination { authorities, ..trunk(carriers) }];
-    TlsSettings { destinations, ..world.settings() }
 }
 
 #[tokio::test(start_paused = true)]
@@ -268,16 +237,9 @@ async fn an_open_connection_to_a_server_is_judged_again() {
         change(&mut destination);
         TlsSettings { destinations: vec![destination], ..world.settings() }
     };
-    let late = listing(&world, &carriers, carriers.revoked(&[], NOW - 60));
-    let mut late_and_another = late.clone();
-    late_and_another.destinations[0].server_name = "sip.other.example".to_string();
-    let revoking = listing(&world, &carriers, carriers.revoked(&[shows.serial()], NOW - 60));
     for (what, settings, cut) in [
         ("nothing changed", to(|_| {}), false),
-        ("a late list", late, false),
         ("another server", to(|to| to.server_name = "sip.other.example".to_string()), true),
-        ("another server and a late list", late_and_another, true),
-        ("revoked by a late list", revoking, true),
         ("another peer", to(|to| to.peer = name("another")), true),
         ("another address", to(|to| to.address = at(6)), true),
     ] {

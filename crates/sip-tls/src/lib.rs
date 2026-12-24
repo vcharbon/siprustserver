@@ -4,7 +4,8 @@
 //! [`Tls`] authenticates both sides. A peer that connects is known in three
 //! steps, none of which another replaces: its certificate chains to a stated
 //! [`Authority`] and it holds the key; a [`PeerPolicy`] names it from that
-//! certificate; the endpoint then lets its messages in. A peer connected to is
+//! certificate; the endpoint then lets its messages in. Whether a certificate was
+//! revoked is asked of a [`RevocationCheck`] where one is set. A peer connected to is
 //! one configured [`Destination`], and proves the name configured for it.
 //!
 //! The settings ([`TlsSettings`]) are checked whole before they serve, at the
@@ -34,12 +35,12 @@ mod authority;
 mod certificate;
 mod crypto;
 mod dialled;
-mod issuer;
 mod judging;
 mod lists;
 mod own;
 mod policy;
 mod reason;
+mod revocation;
 mod served;
 mod settings;
 mod stream;
@@ -48,7 +49,9 @@ mod verifier;
 
 pub use authority::Authority;
 pub use judging::KeyUse;
+pub use lists::{ListSource, Renewal, RevocationLists};
 pub use own::OwnCertificate;
 pub use policy::{NamedPeers, PeerEntry, PeerPolicy};
+pub use revocation::{Revocation, RevocationCheck, VerifiedPath};
 pub use settings::{Destination, SettingsRefused, TlsSettings};
 pub use tls::Tls;

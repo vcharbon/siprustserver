@@ -4,6 +4,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use rustls::client::ResolvesClientCert;
+use rustls::sign::CertifiedKey;
+use rustls::SignatureScheme;
 use sip_net::stream::{Insecure, Unfit};
 use sip_tls::{NamedPeers, PeerEntry, Tls, TlsSettings};
 use sip_tls_testkit::{Holder, Issued, DAY, NOW};
@@ -24,7 +27,6 @@ async fn ends_within(unfit: &mut Unfit, seconds: u64) -> bool {
 async fn a_peer_is_cut_once_the_settings_accept_it_no_more() {
     let world = World::new();
     let shows = world.a_box();
-    let revoked = world.customers.revoked(&[shows.serial()], NOW + DAY);
     type Change<'a> = Box<dyn Fn(&mut TlsSettings) + 'a>;
     let cases: Vec<(&str, bool, Change<'_>)> = vec![
         ("nothing changed", false, Box::new(|_| {})),
@@ -41,14 +43,6 @@ async fn a_peer_is_cut_once_the_settings_accept_it_no_more() {
             true,
             Box::new(|s| {
                 s.policy = peers(&[("b.boxes.example", "customers")]);
-            }),
-        ),
-        (
-            "it is revoked",
-            true,
-            Box::new(|s| {
-                let lists = vec![revoked.clone()];
-                s.authorities = vec![listed("customers", &world.customers, &[], lists)];
             }),
         ),
     ];
@@ -72,51 +66,6 @@ async fn a_peer_whose_certificate_ends_is_cut() {
     let mut open = connected(&tls, &world.customers.issue(&holder)).await;
     assert!(!ends_within(&mut open, 3_590).await);
     assert!(ends_within(&mut open, 320).await);
-}
-
-/// A list its authority did not renew in time refuses new connections and ends
-/// none.
-#[tokio::test(start_paused = true)]
-async fn a_revocation_list_out_of_date_ends_no_open_connection() {
-    let world = World::new();
-    let list = world.customers.revoked(&[], NOW + 600);
-    let mut settings = world.settings();
-    settings.authorities = vec![listed("customers", &world.customers, &[], vec![list])];
-    let tls = Tls::new(&settings, clock()).expect("serves");
-    let shows = world.a_box();
-    let mut open = connected(&tls, &shows).await;
-    assert!(!ends_within(&mut open, 7_200).await);
-    assert_eq!(verdict(&tls, &shows).await, Err(Insecure::RevocationUnknown));
-}
-
-/// A list out of date or missing ends no connection by itself, and hides nothing
-/// that ends one.
-#[tokio::test(start_paused = true)]
-async fn a_revocation_that_cannot_be_told_hides_no_other_reason() {
-    let world = World::new();
-    let region = world.customers.subordinate("region");
-    let town = region.subordinate("town");
-    let shows = town.issue(&Holder::of(&["a.boxes.example"]));
-    let (due, late) = (NOW + DAY, NOW - 60);
-    let root = |due| world.customers.revoked(&[], due);
-    let revoking = |due| town.revoked(&[shows.serial()], due);
-    let (boxes, dismissed) = ([("*.boxes.example", "customers")], [("b.example", "customers")]);
-    for (what, lists, policy, cut) in [
-        ("nothing told", vec![root(late)], &boxes, false),
-        ("revoked, the lists above late", vec![root(late), revoking(due)], &boxes, true),
-        ("revoked, those above missing", vec![revoking(due)], &boxes, true),
-        ("revoked by a late list", vec![root(due), revoking(late)], &boxes, true),
-        ("dismissed by the policy", vec![root(late)], &dismissed, true),
-    ] {
-        let tls = world.tls();
-        let mut open = connected(&tls, &shows).await;
-        let mut settings = world.settings();
-        settings.authorities =
-            vec![listed("customers", &world.customers, &[&region, &town], lists)];
-        settings.policy = peers(policy);
-        tls.replace(&settings).expect("serves");
-        assert_eq!(ends_within(&mut open, 7_200).await, cut, "{what}");
-    }
 }
 
 /// What is meant for a peer already goes on its connection: it does not become
@@ -187,4 +136,52 @@ async fn a_connection_made_under_the_old_settings_is_judged_under_the_new() {
     settings.policy = peers(&[("b.boxes.example", "customers")]);
     tls.replace(&settings).expect("serves");
     assert!(ends_within(&mut open, 1).await);
+}
+
+/// Replaces the settings as the peer is asked its certificate, and shows it.
+struct Meanwhile {
+    tls: Arc<Tls>,
+    settings: TlsSettings,
+    shows: Arc<dyn ResolvesClientCert>,
+}
+
+impl std::fmt::Debug for Meanwhile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Meanwhile")
+    }
+}
+
+impl ResolvesClientCert for Meanwhile {
+    fn resolve(&self, hints: &[&[u8]], schemes: &[SignatureScheme]) -> Option<Arc<CertifiedKey>> {
+        self.tls.replace(&self.settings).expect("serves");
+        self.shows.resolve(hints, schemes)
+    }
+
+    fn has_certs(&self) -> bool {
+        true
+    }
+}
+
+/// The handshake goes on under the settings it began with; its peer is let in by
+/// those served as it ends.
+#[tokio::test]
+async fn settings_replaced_during_a_handshake_decide_who_is_let_in() {
+    let world = World::new();
+    let shows = world.a_box();
+    let lists = vec![world.customers.revoked(&[shows.serial()], NOW + DAY)];
+    let revoking = kept(vec![("customers", lists)]).await;
+    let dismissing = TlsSettings { policy: peers(&[("b", "customers")]), ..world.settings() };
+    let revoking = TlsSettings { revocation: Some(revoking), ..world.settings() };
+    for (settings, why) in [(dismissing, Insecure::Unnamed), (revoking, Insecure::Revoked)] {
+        for versions in [V13, V12] {
+            let tls = Arc::new(world.tls());
+            let meanwhile = Meanwhile {
+                tls: tls.clone(),
+                settings: settings.clone(),
+                shows: shown(&shows, &shows),
+            };
+            let config = client_with(Some(Arc::new(meanwhile)), versions);
+            assert_eq!(met(&tls, at(7), HERE, config).await.0.err(), Some(why));
+        }
+    }
 }

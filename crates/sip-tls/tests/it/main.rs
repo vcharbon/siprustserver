@@ -3,6 +3,7 @@
 mod dialling;
 mod endpoint;
 mod loopback;
+mod renewal;
 mod revocation;
 mod settings;
 mod setup;

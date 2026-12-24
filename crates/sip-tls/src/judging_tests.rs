@@ -35,15 +35,15 @@ fn a_certificate_for_clients_alone_is_no_servers() {
     let judging = |purpose| Judging {
         algorithms: crate::crypto::provider().signature_verification_algorithms,
         purpose,
-        stale_lists: false,
-        lists: Arc::from([]),
+        revocation: None,
+        unknown_accepted: false,
     };
     let now = UnixTime::since_unix_epoch(Duration::from_secs(NOW.unsigned_abs()));
     let holder = Holder { purposes: vec![Stated::ClientAuth], ..Holder::of(&["a.example"]) };
     let issued = authority.issue(&holder);
     let (first, others) = issued.chain.split_first().expect("a chain");
     let shown = Shown::read(first, others).expect("reads");
-    let verdict = |purpose| judging(purpose).vouching(&trusted, &shown, now, Untold::Refused);
+    let verdict = |purpose| judging(purpose).vouching(&trusted, &shown, now, Asked::Whether);
     assert_eq!(verdict(Purpose::Server), Err(Insecure::Untrusted));
     assert!(verdict(Purpose::Peer(KeyUse::Authentication)).is_ok());
 }

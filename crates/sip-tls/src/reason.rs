@@ -14,19 +14,33 @@ pub(crate) fn of_chain(error: &webpki::Error) -> Insecure {
     use webpki::Error;
     match error {
         Error::CertExpired { .. } | Error::CertNotValidYet { .. } => Insecure::Dates,
+        error if is_unfinished(error) => Insecure::ChainTooLong,
         _ => Insecure::Untrusted,
     }
 }
 
+/// Whether the search for a path stopped at its bounds, some of it not seen.
+fn is_unfinished(error: &webpki::Error) -> bool {
+    use webpki::Error;
+    matches!(
+        error,
+        Error::MaximumSignatureChecksExceeded
+            | Error::MaximumPathBuildCallsExceeded
+            | Error::MaximumNameConstraintComparisonsExceeded
+    )
+}
+
 /// What a verifier here answers the TLS library for `reason`: the alert its peer
-/// draws, and what [`of_handshake`] reads back.
+/// draws, and what [`of_handshake`] reads back. A revocation that cannot be told
+/// is this side's lack of a list: the peer reads no fault of its authority.
 pub(crate) fn to_tls(reason: Insecure) -> Tls {
     let error = match reason {
         Insecure::Dates => Certificate::Expired,
         Insecure::Revoked => Certificate::Revoked,
-        Insecure::RevocationUnknown => Certificate::UnknownRevocationStatus,
         Insecure::Unnamed => Certificate::NotValidForName,
-        Insecure::ChainTooLong => Certificate::Other(OtherError(Arc::new(reason))),
+        Insecure::ChainTooLong | Insecure::RevocationUnknown => {
+            Certificate::Other(OtherError(Arc::new(reason)))
+        }
         _ => Certificate::UnknownIssuer,
     };
     Tls::InvalidCertificate(error)

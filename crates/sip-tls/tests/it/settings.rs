@@ -1,9 +1,9 @@
 //! Settings are checked whole, and tell no secret.
 
 use base64::Engine;
-use rustls::pki_types::CertificateRevocationListDer;
 use sip_net::stream::PeerName;
 use sip_tls::{Authority, Destination, OwnCertificate, SettingsRefused, Tls, TlsSettings};
+use sip_tls_testkit::der::{element, parts};
 use sip_tls_testkit::{Holder, TestAuthority, Usage, DAY, NOW};
 use std::time::Duration;
 
@@ -68,9 +68,6 @@ fn settings_that_cannot_serve_are_refused_with_what_is_wrong() {
     assert!(Authority::new("", vec![world.ours.certificate()]).is_err());
     assert!(Authority::new("empty", Vec::new()).is_err());
     assert!(Authority::new("bad", vec![vec![1, 2, 3].into()]).is_err());
-    assert!(trusted("none", &world.ours).with_revocation_lists(Vec::new(), Vec::new()).is_err());
-    let unread = vec![vec![1].into()];
-    assert!(trusted("bad", &world.ours).with_revocation_lists(Vec::new(), unread).is_err());
 }
 
 /// What is meant for a peer goes on any connection of its name.
@@ -112,49 +109,6 @@ fn a_peer_named_two_ways_is_refused_unless_one_authority_stands_for_both() {
     assert!(Tls::new(&settings, clock()).is_ok(), "one peer at two addresses");
 }
 
-/// Its operator would take for refused whoever it names.
-#[test]
-fn a_revocation_list_that_could_never_count_is_refused() {
-    let authority = TestAuthority::new("customers");
-    let (region, town) = (authority.subordinate("region"), authority.subordinate("town"));
-    let village = town.subordinate("village");
-    let due = NOW + DAY;
-    let refused = |under: &[&TestAuthority], list: CertificateRevocationListDer<'static>| {
-        let issuers = under.iter().map(|one| one.certificate()).collect();
-        let trusted = trusted("customers", &authority);
-        trusted.with_revocation_lists(issuers, vec![list]).err().map(|why| why.to_string())
-    };
-    let own = authority.revoked(&[], due);
-    assert_eq!(refused(&[], own.clone()), None);
-    assert_eq!(refused(&[&region], region.revoked(&[], due)), None);
-    assert_eq!(refused(&[&village, &town], village.revoked(&[], due)), None, "in any order");
-
-    let of_sha224: Vec<u8> = own.to_vec();
-    let sha384 = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
-    let places: Vec<_> =
-        (0..of_sha224.len()).filter(|at| of_sha224[*at..].starts_with(&sha384)).collect();
-    let mut of_sha224 = of_sha224;
-    places.iter().for_each(|at| of_sha224[at + 7] = 1);
-    assert_eq!(places.len(), 2);
-    let elsewhere = TestAuthority::new("elsewhere");
-    let usurper = TestAuthority::new("customers").subordinate("region");
-    for (what, under, list, why) in [
-        ("another key", vec![], TestAuthority::new("customers").revoked(&[], due), "not signed"),
-        ("another algorithm", vec![], of_sha224.into(), "an algorithm not accepted"),
-        ("nobody's", vec![], region.revoked(&[], due), "is not stated"),
-        ("another's", vec![&elsewhere], elsewhere.revoked(&[], due), "not under it"),
-        ("one of the same name's", vec![&usurper], usurper.revoked(&[], due), "not under it"),
-        ("under one not stated", vec![&village], village.revoked(&[], due), "not under it"),
-    ] {
-        let refused = refused(&under, list).expect(what);
-        assert!(refused.contains(why), "{what}: {refused}");
-    }
-    let silent = TestAuthority::signing_for("silent", Usage::KeyCertSign);
-    let list = silent.revoked(&[], due);
-    let refused = trusted("silent", &silent).with_revocation_lists(Vec::new(), vec![list]);
-    assert!(refused.is_err_and(|why| why.to_string().contains("signs no list")));
-}
-
 /// The holder of any other certificate could issue its neighbour's.
 #[test]
 fn what_is_no_authoritys_certificate_is_not_trusted_as_one() {
@@ -170,20 +124,41 @@ fn what_is_no_authoritys_certificate_is_not_trusted_as_one() {
         let refused = Authority::new("customers", certificates).expect_err("refused");
         assert!(refused.to_string().contains("not an authority's"), "{refused}");
     }
-    let list = world.customers.revoked(&[], NOW + DAY);
-    let as_issuer =
-        trusted("customers", &world.customers).with_revocation_lists(issued, vec![list]);
-    assert!(as_issuer.is_err());
 }
 
-/// Refusing it would hold back all else the settings change.
+/// Its peers would all be refused, for a reason that says nothing of it.
 #[test]
-fn a_revocation_list_out_of_date_is_loaded() {
-    let world = World::new();
-    let late = world.customers.revoked(&[], NOW - 60);
-    let mut settings = world.settings();
-    settings.authorities = vec![listed("customers", &world.customers, &[], vec![late])];
-    assert!(Tls::new(&settings, clock()).is_ok());
+fn an_authority_that_could_never_vouch_is_refused() {
+    let authority = TestAuthority::new("customers");
+    let key = |algorithm: &[&[u8]], key: &[u8]| {
+        let bits = element(0x03, &[&[0], key].concat());
+        element(0x30, &[element(0x30, &algorithm.concat()), bits].concat())
+    };
+    let rsa = |bytes: usize| {
+        let modulus = element(0x02, &[vec![0], vec![0xc5; bytes]].concat());
+        let numbers = element(0x30, &[modulus, element(0x02, &[1, 0, 1])].concat());
+        let of_rsa = element(0x06, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 1]);
+        key(&[&of_rsa, &[5, 0]], &numbers)
+    };
+    let elliptic = element(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 2, 1]);
+    let p521 = element(0x06, &[0x2b, 0x81, 4, 0, 0x23]);
+    let p521 = key(&[&elliptic, &p521], &[vec![4], vec![7; 132]].concat());
+    let loads = |change: &dyn Fn(&mut Vec<Vec<u8>>)| {
+        let changed = authority.rewriting(&authority.certificate(), |fields| change(fields));
+        Authority::new("customers", vec![changed.into()]).map(drop).map_err(|e| e.to_string())
+    };
+    assert_eq!(loads(&|_| {}), Ok(()));
+    for (what, key, serves) in
+        [("RSA 2048", rsa(256), true), ("RSA 1024", rsa(128), false), ("P-521", p521, false)]
+    {
+        assert_eq!(loads(&|fields| fields[6] = key.clone()).is_ok(), serves, "{what}");
+    }
+    let constraints = element(0x30, &[vec![0x06, 3, 0x55, 0x1d, 30], vec![4, 2, 5, 0]].concat());
+    let unread = loads(&|fields| {
+        let stated = parts(&parts(&fields[7])[0]);
+        fields[7] = element(0xa3, &element(0x30, &[stated.concat(), constraints.clone()].concat()));
+    });
+    assert!(unread.is_err_and(|why| why.contains("does not read")));
 }
 
 fn pem(label: &str, der: &[u8]) -> String {

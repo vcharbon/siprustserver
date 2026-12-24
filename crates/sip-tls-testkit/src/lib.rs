@@ -5,17 +5,20 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use rcgen::{
-    BasicConstraints, CertificateParams, CertificateRevocationListParams, CrlDistributionPoint,
-    CrlIssuingDistributionPoint, CustomExtension, DistinguishedName, DnType, GeneralSubtree, IsCa,
-    Issuer, KeyIdMethod, KeyPair, KeyUsagePurpose, NameConstraints, RevokedCertParams, SanType,
-    SerialNumber,
+    BasicConstraints, CertificateParams, CertificateRevocationListParams, DistinguishedName,
+    DnType, GeneralSubtree, IsCa, Issuer, KeyIdMethod, KeyPair, KeyUsagePurpose, NameConstraints,
+    RevokedCertParams, SanType, SerialNumber, SigningKey,
 };
 use rustls_pki_types::{
     CertificateDer, CertificateRevocationListDer, PrivateKeyDer, PrivatePkcs8KeyDer,
 };
 use time::OffsetDateTime;
 
-pub use rcgen::{CrlScope as Only, ExtendedKeyUsagePurpose as Purpose, KeyUsagePurpose as Usage};
+pub mod der;
+
+use der::{element, parts};
+
+pub use rcgen::{ExtendedKeyUsagePurpose as Purpose, KeyUsagePurpose as Usage};
 
 /// 2027-01-01, in seconds since 1970.
 pub const NOW: i64 = 1_798_761_600;
@@ -44,40 +47,6 @@ pub struct Holder {
     pub purposes: Vec<Purpose>,
     /// It says it is no authority, where most say nothing of it.
     pub denies_authority: bool,
-    /// Where it says its authority's revocation lists are.
-    pub points: Vec<Point>,
-}
-
-/// A distribution point of a certificate (RFC 5280 §4.2.1.13).
-#[derive(Debug, Clone, Default)]
-pub struct Point {
-    pub uri: String,
-    /// Its list is of some reasons for revoking alone.
-    pub of_some_reasons: bool,
-    /// Its list is of another authority than the certificate's.
-    pub of_another_issuer: bool,
-}
-
-/// `content` under `tag`, 127 bytes at most.
-fn der(tag: u8, content: &[u8]) -> Vec<u8> {
-    let length = u8::try_from(content.len()).ok().filter(|n| *n < 128).expect("a short one");
-    [&[tag, length], content].concat()
-}
-
-fn points(points: &[Point]) -> CustomExtension {
-    let one = |point: &Point| {
-        let uri = der(0x86, point.uri.as_bytes());
-        let mut stated = der(0xa0, &der(0xa0, &uri));
-        if point.of_some_reasons {
-            stated.extend(der(0x81, &[6, 0x40]));
-        }
-        if point.of_another_issuer {
-            stated.extend(der(0xa2, &uri));
-        }
-        der(0x30, &stated)
-    };
-    let all: Vec<u8> = points.iter().flat_map(one).collect();
-    CustomExtension::from_oid_content(&[2, 5, 29, 31], der(0x30, &all))
 }
 
 impl Holder {
@@ -90,7 +59,6 @@ impl Holder {
             dates: (NOW - 30 * DAY, NOW + 30 * DAY),
             purposes: Vec::new(),
             denies_authority: false,
-            points: Vec::new(),
         }
     }
 
@@ -104,9 +72,6 @@ impl Holder {
         params.extended_key_usages = self.purposes.clone();
         if self.denies_authority {
             params.is_ca = IsCa::ExplicitNoCa;
-        }
-        if !self.points.is_empty() {
-            params.custom_extensions.push(points(&self.points));
         }
         params.serial_number = Some(next_serial());
         params.not_before = at(self.dates.0);
@@ -177,15 +142,6 @@ impl TestAuthority {
         self.vouching_for(authority_params(name))
     }
 
-    /// An authority this one vouches for, whose certificate says the lists that
-    /// may name it are at `point`.
-    pub fn subordinate_at(&self, name: &str, point: &str) -> Self {
-        let mut params = authority_params(name);
-        let point = Point { uri: point.to_string(), ..Point::default() };
-        params.custom_extensions.push(points(&[point]));
-        self.vouching_for(params)
-    }
-
     /// An authority this one vouches for, limited to the DNS names under
     /// `domain`.
     pub fn subordinate_for(&self, name: &str, domain: &str) -> Self {
@@ -215,6 +171,18 @@ impl TestAuthority {
         params.signed_by(self.issuer.key(), &other.issuer).expect("signs").der().clone()
     }
 
+    /// `der`, a certificate or a revocation list, the fields it signs changed by
+    /// `change` and signed again by this authority.
+    pub fn rewriting(&self, der: &[u8], change: impl FnOnce(&mut Vec<Vec<u8>>)) -> Vec<u8> {
+        let [signed, algorithm, _] = &parts(der)[..] else { panic!("three elements") };
+        let mut fields = parts(signed);
+        change(&mut fields);
+        let signed = element(0x30, &fields.concat());
+        let signature = self.issuer.key().sign(&signed).expect("signs");
+        let signature = element(0x03, &[vec![0], signature].concat());
+        element(0x30, &[signed, algorithm.clone(), signature].concat())
+    }
+
     pub fn issue(&self, holder: &Holder) -> Issued {
         let (params, key) = (holder.params(), KeyPair::generate().expect("a key"));
         let own = params.signed_by(&key, &self.issuer).expect("signs").der().clone();
@@ -228,31 +196,16 @@ impl TestAuthority {
         serials: &[Serial<'_>],
         next: i64,
     ) -> CertificateRevocationListDer<'static> {
-        self.revoked_at(serials, next, None)
+        self.issued_at(serials, NOW - 2 * DAY, next)
     }
 
-    /// The same, of the certificates that state the distribution point `point`
-    /// alone where there is one.
-    pub fn revoked_at(
+    /// The same, issued at `from`.
+    pub fn issued_at(
         &self,
         serials: &[Serial<'_>],
+        from: i64,
         next: i64,
-        point: Option<&str>,
     ) -> CertificateRevocationListDer<'static> {
-        self.revoked_among(serials, next, point.map(|point| (point, None)))
-    }
-
-    /// The same, of the holders or of the authorities `Only` says where it does.
-    pub fn revoked_among(
-        &self,
-        serials: &[Serial<'_>],
-        next: i64,
-        scope: Option<(&str, Option<Only>)>,
-    ) -> CertificateRevocationListDer<'static> {
-        let stated = |(point, only): (&str, Option<Only>)| CrlIssuingDistributionPoint {
-            distribution_point: CrlDistributionPoint { uris: vec![point.to_string()] },
-            scope: only,
-        };
         let revoked = |serial: &Serial<'_>| RevokedCertParams {
             serial_number: serial.0.clone(),
             revocation_time: at(NOW - DAY),
@@ -260,10 +213,10 @@ impl TestAuthority {
             invalidity_date: None,
         };
         let list = CertificateRevocationListParams {
-            this_update: at(NOW - 2 * DAY),
+            this_update: at(from),
             next_update: at(next),
             crl_number: next_serial(),
-            issuing_distribution_point: scope.map(stated),
+            issuing_distribution_point: None,
             revoked_certs: serials.iter().map(revoked).collect(),
             key_identifier_method: KeyIdMethod::Sha256,
         };

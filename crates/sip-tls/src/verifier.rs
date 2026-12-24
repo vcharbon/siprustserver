@@ -10,7 +10,7 @@ use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{DigitallySignedStruct, DistinguishedName, Error, SignatureScheme};
 
 use crate::authority::Authority;
-use crate::judging::{Judging, Shown, Untold};
+use crate::judging::{Asked, Judging, Shown};
 use crate::reason;
 
 /// Requires a chain one of the authorities vouches for. That the peer holds the
@@ -56,7 +56,7 @@ impl ClientCertVerifier for ClientChain {
     ) -> Result<ClientCertVerified, Error> {
         let shown = Shown::read(end_entity, intermediates).map_err(reason::to_tls)?;
         self.judging
-            .vouching(&self.authorities, &shown, now, Untold::Refused)
+            .vouching(&self.authorities, &shown, now, Asked::Whether)
             .map_err(reason::to_tls)?;
         Ok(ClientCertVerified::assertion())
     }

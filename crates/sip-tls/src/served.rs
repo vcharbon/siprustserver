@@ -11,11 +11,12 @@ use rustls::server::{NoServerSessionStorage, ServerConfig};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::Error;
 use sip_net::stream::{Insecure, PeerCertificate, PeerName};
+use tokio::sync::watch;
 
 use crate::authority::Authority;
 use crate::certificate;
 use crate::crypto::{CertificateTime, VERSIONS};
-use crate::judging::{Judging, Shown, Untold};
+use crate::judging::{Asked, Judging, Shown};
 use crate::settings::Serving;
 use crate::verifier::ClientChain;
 
@@ -46,6 +47,11 @@ pub(crate) fn server_config(
 }
 
 impl Serving {
+    /// Where the changes of what the check of revocations answers are told.
+    pub fn revocations(&self) -> Option<watch::Receiver<u64>> {
+        self.judging.revocation.as_ref().map(|check| check.changes())
+    }
+
     /// Whether a peer may ask for `name`.
     pub fn answers_to(&self, name: Option<&str>) -> bool {
         match name {
@@ -67,14 +73,14 @@ impl Serving {
         chain: &[CertificateDer<'_>],
         from: SocketAddr,
         now: UnixTime,
-        untold: Untold,
+        asked: Asked,
     ) -> Result<(PeerName, Option<PeerCertificate>), Insecure> {
         let Some((first, others)) = chain.split_first() else {
             let listed = self.without_certificate.get(&from.ip().to_canonical());
             return listed.map(|name| (name.clone(), None)).ok_or(Insecure::NoCertificate);
         };
         let shown = Shown::read(first, others)?;
-        let vouching = self.judging.vouching(&self.authorities, &shown, now, untold)?;
+        let vouching = self.judging.vouching(&self.authorities, &shown, now, asked)?;
         let facts = certificate::facts(first, &shown, vouching, self.sip_uri_names)?;
         let named = catch_unwind(AssertUnwindSafe(|| self.policy.name(&facts, from)));
         match named {

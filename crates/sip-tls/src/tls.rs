@@ -19,7 +19,7 @@ use tokio::sync::watch;
 use tokio_rustls::{LazyConfigAcceptor, TlsConnector};
 
 use crate::crypto::CertificateTime;
-use crate::judging::Untold;
+use crate::judging::Asked;
 use crate::reason;
 use crate::settings::{Serving, SettingsRefused, TlsSettings};
 use crate::stream::Telling;
@@ -54,13 +54,13 @@ impl Serving {
         chain: &[CertificateDer<'_>],
         peer: SocketAddr,
         now: UnixTime,
-        untold: Untold,
+        asked: Asked,
     ) -> Result<(PeerName, Option<PeerCertificate>), Insecure> {
         match opened_by {
-            OpenedBy::Peer => self.client(chain, peer, now, untold),
+            OpenedBy::Peer => self.client(chain, peer, now, asked),
             OpenedBy::Us => {
                 let ready = self.destinations.get(&canonical(peer));
-                ready.ok_or(Insecure::Unnamed)?.server(chain, now, untold)
+                ready.ok_or(Insecure::Unnamed)?.server(chain, now, asked)
             }
         }
     }
@@ -81,6 +81,10 @@ fn version_of(session: &CommonState) -> Option<TlsVersion> {
 /// A connection after its handshake, judged again as long as it is open.
 struct Watched {
     serving: watch::Receiver<Arc<Serving>>,
+    /// The settings it was last judged under, and the changes of what their check
+    /// of revocations answers.
+    under: Arc<Serving>,
+    revocations: Option<watch::Receiver<u64>>,
     clock: CertificateTime,
     opened_by: OpenedBy,
     chain: Vec<CertificateDer<'static>>,
@@ -93,27 +97,47 @@ struct Watched {
 impl Watched {
     /// Whether the peer is still who it was. A revocation that cannot be told
     /// ends no connection; one that can does, and so does all else.
-    fn holds(&self, serving: &Serving) -> bool {
+    fn holds(&self, serving: &Serving, asked: Asked) -> bool {
         let Some(now) = self.clock.now() else { return false };
-        let judged = serving.judge(self.opened_by, &self.chain, self.peer, now, Untold::Passed);
+        let judged = serving.judge(self.opened_by, &self.chain, self.peer, now, asked);
         judged.is_ok_and(|(name, _)| name == self.name)
     }
 
-    /// Resolves once the peer is accepted no more.
+    /// Resolves once the peer, accepted as the watch began, is accepted no more.
     async fn until_unfit(mut self) {
         loop {
+            let is_told = tokio::select! {
+                () = told(Some(&mut self.serving)) => true,
+                () = told(self.revocations.as_mut()) => true,
+                () = tokio::time::sleep(self.under.judged_every) => false,
+            };
+            if is_told {
+                tokio::time::sleep(self.turn).await;
+            }
             let serving = self.serving.borrow_and_update().clone();
-            if !self.holds(&serving) {
+            let asked = if is_told || !Arc::ptr_eq(&serving, &self.under) {
+                self.revocations = serving.revocations();
+                Asked::IfRevoked
+            } else {
+                Asked::Nothing
+            };
+            if !self.holds(&serving, asked) {
                 return;
             }
-            tokio::select! {
-                changed = self.serving.changed() => match changed {
-                    Ok(()) => tokio::time::sleep(self.turn).await,
-                    Err(_) => tokio::time::sleep(serving.judged_every).await,
-                },
-                () = tokio::time::sleep(serving.judged_every) => {}
-            }
+            self.under = serving;
         }
+    }
+}
+
+/// Resolves as what `changes` watches changes; never once nobody is left to change
+/// it.
+async fn told<T>(changes: Option<&mut watch::Receiver<T>>) {
+    let is_told = match changes {
+        Some(changes) => changes.changed().await.is_ok(),
+        None => false,
+    };
+    if !is_told {
+        std::future::pending::<()>().await;
     }
 }
 
@@ -139,11 +163,12 @@ impl Tls {
         self.serving.borrow().clone()
     }
 
-    /// The connection `stream` after its handshake under `serving`, once its
-    /// peer is known from what it showed on that connection.
+    /// The connection `stream` after its handshake, once its peer is known from
+    /// what it showed on that connection, by the settings served now: they may
+    /// have changed since the handshake began, and later ones judge it as an open
+    /// connection.
     fn known(
         &self,
-        serving: &Serving,
         opened_by: OpenedBy,
         stream: impl Into<tokio_rustls::TlsStream<ByteStream>>,
         ends: Ends,
@@ -154,11 +179,16 @@ impl Tls {
         let shown = session.peer_certificates().unwrap_or_default();
         let chain: Vec<_> = shown.iter().map(|der| der.clone().into_owned()).collect();
         let now = self.clock.now().ok_or(Insecure::Fault)?;
+        let mut current = self.serving.subscribe();
+        let serving = current.borrow_and_update().clone();
+        let revocations = serving.revocations();
         let (name, certificate) =
-            serving.judge(opened_by, &chain, ends.peer, now, Untold::Refused)?;
+            serving.judge(opened_by, &chain, ends.peer, now, Asked::Whether)?;
         let nth = self.nth.fetch_add(1, Ordering::Relaxed) % JUDGED_IN_TURN;
         let watched = Watched {
-            serving: self.serving.subscribe(),
+            serving: current,
+            under: serving.clone(),
+            revocations,
             clock: self.clock.clone(),
             opened_by,
             chain,
@@ -180,7 +210,7 @@ impl Tls {
         }
         let stream = hello.into_stream(serving.config_for(ends.peer)).await;
         let stream = stream.map_err(|e| reason::of_handshake(&e))?;
-        self.known(&serving, OpenedBy::Peer, stream, ends)
+        self.known(OpenedBy::Peer, stream, ends)
     }
 
     async fn dialled(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
@@ -189,7 +219,7 @@ impl Tls {
         let connector = TlsConnector::from(ready.config.clone());
         let stream: io::Result<_> = connector.connect(ready.name.clone(), stream).await;
         let stream = stream.map_err(|e| reason::of_handshake(&e))?;
-        self.known(&serving, OpenedBy::Us, stream, ends)
+        self.known(OpenedBy::Us, stream, ends)
     }
 }
 
