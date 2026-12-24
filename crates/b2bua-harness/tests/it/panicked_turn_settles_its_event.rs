@@ -1,0 +1,219 @@
+//! A turn that panics on an event the transaction layer already acted on:
+//! the turn's result is gone, what the layer did stands (ADR-0020 X6,
+//! ADR-0057 §4). It ACKed the callee's non-2xx final (RFC 3261 §17.1.1.3),
+//! holds unsent the CANCEL of a dead hop (§9.1), answered a CANCELled INVITE
+//! 487 (§9.2), took a 2xx the call owes its ACK (§13.2.2.4). The verdict's
+//! teardown starts from there: where nothing more is coming from the callee,
+//! the caller, who holds a 100 Trying, is answered the bare 503 at once
+//! (§16.7, ADR-0022). The failover target is never dialled, and the call
+//! writes one CDR naming the panic and releases every limiter hold.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use b2bua::rules::{
+    Match, RuleCall, RuleContext, RuleDefinition, RuleHandleResult, ServiceDef, ServiceSeed,
+    SERVICE_LAYER,
+};
+use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
+use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
+use scenario_harness::ClientInvite;
+use sip_message::SipResponse;
+use tokio::time::Instant;
+
+use crate::common::failover_scene::{
+    assert_bare_503, retained_rejection_status, FailoverScene, ANSWERED_WITHIN,
+    FIRST_RESPONSE_DEADLINE, HOP, PAST_THE_TEARDOWN,
+};
+
+fn no_init(_: &RuleCall) -> Option<ServiceSeed> {
+    None
+}
+
+fn panics(_: &RuleContext) -> Option<RuleHandleResult> {
+    panic!("probe: handler panic");
+}
+
+fn rule_on(matcher: Match, handle: fn(&RuleContext) -> Option<RuleHandleResult>) -> RuleDefinition {
+    RuleDefinition::core("probe-panic", SERVICE_LAYER, &[], matcher, handle)
+}
+
+/// A service whose one rule outranks the core's and panics on what `rules`
+/// matches.
+fn panicking(rules: fn() -> Vec<RuleDefinition>) -> Vec<ServiceDef> {
+    vec![ServiceDef { id: "probe-panic", init: no_init, rules }]
+}
+
+fn on_a_486() -> Vec<RuleDefinition> {
+    vec![rule_on(Match::response().method("INVITE").status_code(486), panics)]
+}
+
+fn on_a_timeout() -> Vec<RuleDefinition> {
+    vec![rule_on(Match::timeout(), panics)]
+}
+
+fn on_a_cancelled() -> Vec<RuleDefinition> {
+    vec![rule_on(Match::cancelled(), panics)]
+}
+
+/// The call is reaped with one CDR naming the panic, one turn panicked, and
+/// no discharge forced the call terminal.
+async fn assert_ended_by_the_panic(s: &B2buaScene) {
+    settle_until(|| s.b2bua.is_reaped()).await;
+    let cdrs = s.b2bua.cdr_records();
+    assert_eq!(cdrs.len(), 1, "one CDR: {cdrs:?}");
+    let reasons: Vec<_> = cdrs[0].events.iter().filter_map(|e| e.reason.as_deref()).collect();
+    assert!(reasons.contains(&"handler-panic"), "the CDR names the panic: {reasons:?}");
+    let m = s.b2bua.metrics();
+    assert_eq!(m.handler_panics_total(), 1, "one turn panicked");
+    assert_eq!(m.reaper_discharged_total(), 0, "the verdict's teardown ended the call");
+}
+
+/// The turn of what ended bob's INVITE at `ended` panicked. alice's `call` is
+/// answered the bare 503 within [`ANSWERED_WITHIN`]; carol is never dialled,
+/// however long the scene runs on; bob draws nothing more, a CANCEL least of
+/// all (RFC 3261 §9.1).
+async fn assert_answered_at_once(f: FailoverScene, mut call: ClientInvite, ended: Instant) {
+    let answered = call.try_expect_final(503).await;
+    let waited = ended.elapsed();
+    f.s.h.advance(PAST_THE_TEARDOWN).await;
+    let carol_dialled = f.carol.try_receive_tolerating("INVITE", &[]).await.is_some();
+    let bob_drew = f.bob_drew().await;
+    let late = f.finals_queued_to_alice().await;
+    let facts = format!(
+        "alice's final {:?} after {waited:?}, then {late:?}; carol dialled: {carol_dialled}; \
+         bob drew: {bob_drew:?}; consults: {}; panics: {}; CDRs: {}",
+        answered.as_ref().map(|(r, _)| r.status()),
+        f.consults(),
+        f.s.b2bua.metrics().handler_panics_total(),
+        f.s.b2bua.cdr_records().len(),
+    );
+    let (resp, _) = answered.unwrap_or_else(|e| panic!("alice is answered 503 ({e}): {facts}"));
+    assert_bare_503(&resp);
+    assert!(waited <= ANSWERED_WITHIN, "alice's 503 is at once: {facts}");
+    assert!(!carol_dialled, "carol is never dialled: {facts}");
+    assert_eq!(bob_drew, None, "bob's INVITE is over: {facts}");
+    assert_eq!(f.consults(), 0, "the failure is never consulted: {facts}");
+    assert_ended_by_the_panic(&f.s).await;
+    let _ = f.s.finish().await;
+}
+
+/// bob refuses alice's call 486 and is ACKed; the turn of his 486 panics.
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_a_refusal_answers_the_caller_a_bare_503() {
+    let f = FailoverScene::serving("panic-refusal", |_| {}, panicking(on_a_486)).await;
+    let (call, mut uas) = f.dial().await;
+    let refused = Instant::now();
+    uas.respond(486, "Busy Here").await;
+    f.s.bob.receive("ACK").await;
+    assert_answered_at_once(f, call, refused).await;
+}
+
+/// The same after bob rang, his leg early when the turn panics.
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_a_refusal_after_ringing_cancels_nothing() {
+    let f = FailoverScene::serving("panic-refusal-ringing", |_| {}, panicking(on_a_486)).await;
+    let (mut call, mut uas) = f.dial().await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    let refused = Instant::now();
+    uas.respond(486, "Busy Here").await;
+    f.s.bob.receive("ACK").await;
+    assert_answered_at_once(f, call, refused).await;
+}
+
+/// bob answers nothing, not even a 100, and the turn of the first-response
+/// deadline's timeout (ADR-0044) panics: the teardown's CANCEL waits unsent
+/// for a provisional that never comes (RFC 3261 §9.1).
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_a_dead_hop_answers_the_caller_a_bare_503() {
+    let f = FailoverScene::serving("panic-dead-hop", |_| {}, panicking(on_a_timeout)).await;
+    let (call, _dead) = f.dial().await;
+    let deadline = Instant::now() + FIRST_RESPONSE_DEADLINE;
+    f.s.h.advance(FIRST_RESPONSE_DEADLINE).await;
+    assert_answered_at_once(f, call, deadline).await;
+}
+
+/// alice CANCELs her ringing INVITE and the turn of her CANCEL panics. The
+/// layer answered her CANCEL 200 and her INVITE 487 (RFC 3261 §9.2): that 487
+/// is her INVITE's one final (§17.2.1), the call retains it as her INVITE's
+/// rejection, the one a takeover re-arms, and the CDR states no 503 to her.
+/// bob, still ringing, is CANCELled.
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_the_caller_s_cancel_keeps_her_487() {
+    let f = FailoverScene::serving("panic-cancel", |_| {}, panicking(on_a_cancelled)).await;
+    let (mut call, mut uas) = f.dial().await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    let mut cancel = call.cancel().await;
+    f.s.h.advance(HOP + HOP / 10).await;
+    let retained = f.live_call().map(|c| retained_rejection_status(&c.a_leg));
+    let mut bob_cancel = f.s.bob.try_receive("CANCEL").await.expect("bob is CANCELled");
+    bob_cancel.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    f.s.bob.receive("ACK").await;
+    let cancel_answered = cancel.try_expect(200).await;
+    let answered = call.try_expect_final(487).await;
+    f.s.h.advance(PAST_THE_TEARDOWN).await;
+    settle_until(|| f.s.b2bua.is_reaped()).await;
+    let cdrs = f.s.b2bua.cdr_records();
+    let to_alice: Vec<_> = cdrs
+        .iter()
+        .flat_map(|r| r.events.iter())
+        .filter(|e| e.leg_id == "a")
+        .filter_map(|e| e.status_code)
+        .collect();
+    let facts = format!(
+        "the rejection the call retains for alice {retained:?}; alice's final {:?}; her CANCEL's \
+         {:?}; the CDR's statuses to alice {to_alice:?}",
+        answered.as_ref().map(|(r, _)| r.status()),
+        cancel_answered.as_ref().map(SipResponse::status),
+    );
+    cancel_answered.unwrap_or_else(|e| panic!("alice's CANCEL is answered 200 ({e}): {facts}"));
+    answered.unwrap_or_else(|e| panic!("alice's INVITE is answered 487 ({e}): {facts}"));
+    assert_eq!(retained, Some(Some(487)), "the call retains alice's 487: {facts}");
+    assert!(!to_alice.contains(&503), "the CDR states no 503 to alice: {facts}");
+    assert_ended_by_the_panic(&f.s).await;
+    let _ = f.s.finish().await;
+}
+
+/// Set once the re-INVITE's 2xx panicked its turn: the copies of that 2xx
+/// run theirs.
+static REINVITE_2XX_PANICKED: AtomicBool = AtomicBool::new(false);
+
+fn panics_on_the_first_reinvite_2xx(ctx: &RuleContext) -> Option<RuleHandleResult> {
+    let answers_a_reinvite = ctx.response().is_some_and(|r| r.cseq().seq() > 1);
+    if answers_a_reinvite && !REINVITE_2XX_PANICKED.swap(true, Ordering::SeqCst) {
+        panic!("probe: handler panic on a re-INVITE's 2xx");
+    }
+    None
+}
+
+fn on_the_first_reinvite_2xx() -> Vec<RuleDefinition> {
+    let answers = Match::response().method("INVITE").status_class(2);
+    vec![rule_on(answers, panics_on_the_first_reinvite_2xx)]
+}
+
+/// The turn of bob's 200 to alice's re-INVITE panics: bob's dialog is ended
+/// by a BYE that follows the ACK of that 200 (RFC 3261 §13.2.2.4, §15), with
+/// no copy of the 200 needed.
+#[tokio::test(start_paused = true)]
+async fn a_panic_on_a_reinvite_s_2xx_acks_it_ahead_of_the_bye() {
+    let s = B2buaScene::with_b2bua("panic-reinvite-2xx", |bob_port| {
+        B2buaSut::route_all_to("127.0.0.1", bob_port).services(panicking(on_the_first_reinvite_2xx))
+    })
+    .await;
+    let mut dialog = s.establish().await;
+    let mut reinvite = dialog.reinvite(Some(OFFER_SDP)).await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+    s.h.advance(HOP * 2).await;
+
+    s.bob.receive("ACK").await;
+    s.bob.try_receive("BYE").await.expect("bob is sent a BYE").respond(200, "OK").await;
+    reinvite.try_expect(487).await.expect("alice's re-INVITE is answered 487");
+    s.alice.try_receive("BYE").await.expect("alice is sent a BYE").respond(200, "OK").await;
+    s.h.advance(Duration::from_secs(1)).await;
+    assert_ended_by_the_panic(&s).await;
+    let _ = s.finish().await;
+}

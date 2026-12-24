@@ -188,6 +188,7 @@ mod own_request_overtaken;
 mod own_request_timeout_rule;
 mod own_timer_loop;
 mod own_timer_past_bounds;
+mod panicked_turn_settles_its_event;
 mod parse_refusal_warning;
 mod peer_cseq_across_confirmation;
 mod peer_dialog_ending;
