@@ -690,7 +690,7 @@ impl TransactionLayer {
         self.roundtrip(release).await
     }
 
-    /// Ask to be notified (via [`TransactionEvent::CallQuiesced`]) when the last
+    /// Ask to be notified (via [`crate::TransactionEvent::CallQuiesced`]) when the last
     /// transaction serving `call_ref` clears — the push signal the B2BUA
     /// acting-backup self-release (ADR-0014) arms when it takes a dialog over.
     /// What serves it is what
