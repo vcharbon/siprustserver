@@ -45,9 +45,10 @@ its timer, since its peer may have it; so does one queued on a connection that b
 
 ### 4. Answers
 
-An answer goes on the connection open with the source of its request, else on one opened to where
-the top Via listens (§18.2.2). It never goes to a port the peer dialled from on a new
-connection.
+An answer goes on the connection its request came in on, which the transaction keeps, else on one
+opened to where the top Via listens (§18.2.2). It is never sent to the address the request came
+from: a NAT, or a port used again, may have given that to another peer. An out-of-dialog OPTIONS
+that is answered with no transaction over UDP has one here until its final.
 
 ### 5. A connection is pulled
 
