@@ -158,11 +158,14 @@ async fn a_known_peers_copy_on_the_other_home_is_dropped_as_any() {
     let harness = Harness::over_connections_of_known_peers("homes-known-peers-copy", net);
     let mut node = Node::spawn_over(harness, config(), |first| first).await;
     let first_there = ("z9hG4bK-in-other", "in-other@192.0.2.9");
-    let of_other = |method, tag| peer_request(method, FIRST, first_there, tag).replace(PEER, OTHER);
+    let of_other = |method, tag| party_request(OTHER, method, FIRST, first_there, tag);
     node.send_as_other(FIRST, &of_other("INVITE", None)).await;
     elapse_ms(50).await;
     assert_eq!(node.handed_up().len(), 1);
-    node.txn.send_response(node_response(486, "Busy", first_there), addr(OTHER)).await.unwrap();
+    node.txn
+        .send_response(node_response_to(OTHER, 486, "Busy", first_there), addr(OTHER))
+        .await
+        .unwrap();
     elapse_ms(50).await;
     node.send_as_other(FIRST, &of_other("ACK", Some("node"))).await;
     elapse_ms(50).await;

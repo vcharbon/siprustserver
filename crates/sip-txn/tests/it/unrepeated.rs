@@ -72,6 +72,7 @@ async fn strays_that_wait_leave_their_connection_to_its_calls() {
             sent(&stack, &stray(SHARE + n)).await;
             assert_eq!(finals(&stack), one(503, method));
         }
+        assert_eq!(stack.txn.metrics().active_transactions(), SHARE, "none for the refused");
         let live = inbound_request("INVITE", "z9hG4bK-live", "live@u", None);
         sent(&stack, &live).await;
         let taken = stack.drain_events();
