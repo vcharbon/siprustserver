@@ -238,6 +238,7 @@ mod thaw_drops_a_request_turn;
 mod thaw_with_a_dial_on_the_outbox;
 mod three_worker_rollout;
 mod three_worker_support;
+mod timer_due_before_the_copies_meet;
 mod timer_generation_takeover;
 mod transparent_v1;
 mod turn_point_verbs;

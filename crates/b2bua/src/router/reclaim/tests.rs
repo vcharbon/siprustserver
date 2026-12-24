@@ -12,7 +12,7 @@ use sip_net::{BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
 use super::parked_probe_tests::backups_probe;
-use super::{meet_refused_flush, reconcile_reverse_flush, FlushDirection};
+use super::{meet_live, meet_refused_flush, reconcile_reverse_flush, FlushDirection};
 use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::router::test_support::{heard, invite, node, node_on, src, Node};
@@ -361,6 +361,67 @@ async fn a_kept_copy_leaves_its_own_timers_where_it_armed_them() {
     let after = ctx.state.peek(&call_ref).expect("the call plays on");
     let kept = after.timers.iter().find(|t| t.key == own.key).expect("the own timer stays");
     assert_eq!(kept.fire_at, own.fire_at, "not re-anchored by the other owner's skew");
+}
+
+/// `copy` with its maximum duration past due at `now_ms`, on the ledger alone:
+/// its fire is spent, no driver holds it.
+fn past_its_duration(mut copy: Enveloped, now_ms: i64) -> Enveloped {
+    copy.call.timers.push(call::TimerEntry {
+        key: call::TimerKey::call(call::TimerType::GlobalDuration),
+        generation: 3,
+        fire_at: now_ms - 1,
+    });
+    copy
+}
+
+/// **A timer whose turn landed nothing fires again once the copies met.** The
+/// thaw fence dropped the turn of the call's maximum duration, which the
+/// record's ledger still holds: the meeting arms it whichever copy it keeps,
+/// and the call ends.
+#[tokio::test(start_paused = true)]
+async fn a_meeting_arms_again_a_timer_its_dropped_turn_consumed() {
+    let active = CallModelState::Active;
+    let kept = (answered(6, 1, active), stamped(answered(4, 2, active), 4, 1));
+    let taken = (stamped(answered(5, 1, active), 4, 1), answered(4, 2, active));
+    for (met, (live, copy)) in [("the record kept", kept), ("the copy taken", taken)] {
+        let n = node("w0").await;
+        let now = n.core.router_ctx().clock.now_ms();
+        let (live, copy) = (past_its_duration(live, now), past_its_duration(copy, now));
+        meet(&n, &live, &copy, FlushDirection::Reverse, MaterialiseOrigin::Reclaim).await;
+        assert!(ending(&n, &live.call.call_ref), "{met}: the call ends at its maximum duration");
+        assert_eq!(n.metrics.repl_copies_diverged_total(), 0, "{met}: the copies agree");
+    }
+}
+
+/// **A timer armed again beside its own fire runs once.** The fire waits for
+/// the call while the copies meet: the ledger gives its entry to the first of
+/// the two fires, and one round runs.
+#[tokio::test(start_paused = true)]
+async fn a_timer_armed_again_beside_its_own_fire_runs_once() {
+    let n = node("w0").await;
+    let ctx = n.core.router_ctx();
+    let now = ctx.clock.now_ms();
+    let mut live = answered(6, 1, CallModelState::Active);
+    let key = call::TimerKey::call(call::TimerType::Keepalive);
+    let due = call::helpers::arm_timer(&mut live.call, key, now);
+    let copy = stamped(answered(4, 2, CallModelState::Active), 4, 1);
+    let call_ref = live.call.call_ref.clone();
+    let incarnation = live.call.incarnation().to_string();
+    assert!(ctx.state.materialize_if_absent(live.clone(), MaterialiseOrigin::Reclaim));
+
+    let guard = ctx.state.lock(&call_ref).await;
+    ctx.timers.restore(vec![due.clone()], call_ref.clone(), &incarnation).await;
+    sip_clock::testkit::settle().await;
+    meet_live(ctx, FlushDirection::Reverse, &call_ref, &live, copy, now).await;
+    sip_clock::testkit::settle().await;
+    let held = ctx.state.peek(&call_ref).expect("the call plays on");
+    assert!(held.timers.contains(&due), "its fire still waits");
+    drop(guard);
+    sip_clock::testkit::settle().await;
+
+    let after = ctx.state.peek(&call_ref).expect("the call plays on");
+    let armed = after.timers.iter().find(|t| t.key == due.key).expect("the keepalive goes on");
+    assert_eq!(armed.generation, due.generation + 1, "one round ran");
 }
 
 /// The direction must match the role this node plays for the ref: a
