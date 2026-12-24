@@ -68,6 +68,13 @@ pub(super) async fn reconcile_reverse_flush(ctx: &Arc<RouterCtx>, call_ref: &str
 /// ([`meets_ahead`](crate::repl::ThawFence::meets_ahead)). The meeting the
 /// readmission gate holds (ADR-0055 §8) finds the copies met.
 pub(super) async fn meet_ahead(ctx: &Arc<RouterCtx>, call_ref: &str) {
+    if ctx.thaw.as_ref().is_some_and(|fence| fence.rechecks(call_ref)) {
+        Box::pin(meet_rechecked(ctx, call_ref)).await;
+    }
+}
+
+/// [`meet_ahead`] of a call the thaw fence rechecks.
+async fn meet_rechecked(ctx: &Arc<RouterCtx>, call_ref: &str) {
     let Some(fence) = &ctx.thaw else { return };
     let Some(read) = ctx.state.topology(call_ref) else { return };
     if fence.meets_ahead(call_ref, read.bak_gen).await {
@@ -205,6 +212,8 @@ pub(super) async fn discharge_as_own(ctx: &Arc<RouterCtx>, call_ref: &str, now_m
     off_wire::end(ctx, call_ref, ending, off_wire::Caller::Answer, now_ms, label).await;
 }
 
+#[cfg(test)]
+mod meet_ahead_tests;
 #[cfg(test)]
 mod parked_probe_tests;
 #[cfg(test)]

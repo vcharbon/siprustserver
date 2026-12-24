@@ -86,7 +86,7 @@ fn callers_sequence(call: &Call) -> i64 {
 }
 
 /// The vector and the stamp of the live copy `n` holds for `call_ref`.
-fn live_versions(n: &Node, call_ref: &str) -> ((i64, i64), (i64, i64)) {
+pub(super) fn live_versions(n: &Node, call_ref: &str) -> ((i64, i64), (i64, i64)) {
     let state = &n.core.router_ctx().state;
     assert!(state.peek(call_ref).is_some(), "the copy is live");
     let t = state.topology(call_ref).expect("the copy is replicable");

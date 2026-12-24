@@ -27,7 +27,7 @@
 
 use std::time::Duration;
 
-use failover_harness::WorkerHealth;
+use failover_harness::{FailoverHarness, ReplicatedB2buaSut, WorkerHealth};
 use scenario_harness::{Dialog, Inbound};
 use sip_message::generators::InDialogMethod;
 
@@ -38,19 +38,19 @@ use crate::ringing_call_taken_over_on_departure::{
 };
 
 /// The ring deadline, past every step of a cell.
-const RING: Duration = Duration::from_secs(60);
+pub(crate) const RING: Duration = Duration::from_secs(60);
 /// One way of the replication between the two owners, inside the bound of one
 /// round trip (`docs/guide/ha.md`, R1).
 const LINK: u64 = 20;
 /// The backup's write: past the primary's read of its partition, ahead of the
 /// primary's own write at the backup.
-const WRITTEN: Duration = Duration::from_millis(40);
+pub(crate) const WRITTEN: Duration = Duration::from_millis(40);
 /// The proxy reads the primary alive.
-const ALIVE: Duration = Duration::from_millis(500);
+pub(crate) const ALIVE: Duration = Duration::from_millis(500);
 /// The event reaches the primary.
-const EVENT: Duration = Duration::from_millis(1_000);
+pub(crate) const EVENT: Duration = Duration::from_millis(1_000);
 /// The primary's own endpoint reads ready.
-const READY: Duration = Duration::from_millis(1_500);
+pub(crate) const READY: Duration = Duration::from_millis(1_500);
 /// More calls than one batch of the bulk reclaim takes.
 const PAST_A_BATCH: usize = 130;
 
@@ -78,20 +78,29 @@ async fn with_crowd(p: &mut Placed, n: usize) -> Vec<Dialog> {
 
 /// `span` goes by a millisecond at a time, the proxy's verdict on `b1` the
 /// cell's own.
-async fn passes(span: Duration) {
+pub(crate) async fn passes(span: Duration) {
     for _ in 0..span.as_millis() {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
 }
 
 /// `b1` restarts at its address, its own endpoint not ready.
-async fn restarts(p: &mut Placed) {
-    p.fh.flap_not_ready("b1");
-    let at = p.w_b1.restart_in_place().await;
-    p.fh.note_worker_rebound("b1", at);
-    p.w_b2.simulate_peer_added("b1");
-    p.fh.delay("b1", "b2", LINK);
-    p.fh.delay("b2", "b1", LINK);
+pub(crate) async fn restarts(p: &mut Placed) {
+    restart(&mut p.fh, &mut p.w_b1, &p.w_b2).await;
+}
+
+/// [`restarts`], of the bare cluster.
+pub(crate) async fn restart(
+    fh: &mut FailoverHarness,
+    b1: &mut ReplicatedB2buaSut,
+    b2: &ReplicatedB2buaSut,
+) {
+    fh.flap_not_ready("b1");
+    let at = b1.restart_in_place().await;
+    fh.note_worker_rebound("b1", at);
+    b2.simulate_peer_added("b1");
+    fh.delay("b1", "b2", LINK);
+    fh.delay("b2", "b1", LINK);
 }
 
 /// The ringing call taken over by the backup, which writes it as the callee's

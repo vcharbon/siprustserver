@@ -218,7 +218,8 @@ fn keep(ctx: &Arc<RouterCtx>, live: &Enveloped, kept: Enveloped) {
 /// final of one the live copy awaits, draws one write ([`announce_reclaim`]):
 /// the other owner took it as a takeover copy, and stands down on the write;
 /// the requests it awaited that the live copy did not are sent again here,
-/// the only owner of their answers now (ADR-0047 D7, ADR-0039 decision 5).
+/// the only owner of their answers now (ADR-0047 D7, ADR-0039 decision 5); a
+/// parked call's arming sends every request it awaits.
 async fn take_whole(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -256,8 +257,8 @@ async fn take_whole(
         let adopted: Vec<_> =
             taken.awaited.iter().filter(|r| !live.call.awaited.contains(r)).cloned().collect();
         let active = taken.state == CallModelState::Active;
-        let notice =
-            (active && !adopted.is_empty()).then(|| resend::notice_of_only(&taken, &adopted));
+        let notice = (active && !parked && !adopted.is_empty())
+            .then(|| resend::notice_of_only(&taken, &adopted));
         announce_reclaim(ctx, taken);
         if let Some(notice) = notice {
             let _ = ctx.reentry_tx.send(notice);
