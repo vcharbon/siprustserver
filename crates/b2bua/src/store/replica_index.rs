@@ -47,25 +47,26 @@ impl CallState {
 
     /// The call `lookup` names in the replicating store's SIP index, read
     /// as [`resolve_from_replica_index`](Self::resolve_from_replica_index)
-    /// reads it, counting nothing.
+    /// reads it, counting nothing: among the legs of no authenticated peer, the only
+    /// ones replicated.
     pub async fn replica_index_hit(
         &self,
         lookup: IndexLookup<'_>,
     ) -> Result<Option<IndexHit>, StoreError> {
         let Some(repl) = self.repl_store() else { return Ok(None) };
-        let mut key = lookup.key_buffer();
+        let mut key = lookup.key_buffer(None);
         let mut hit = None;
         for probe in lookup.probes() {
             match *probe {
                 Probe::Resolve(kind) => {
-                    lookup.write_key(kind, &mut key);
+                    lookup.write_key(kind, None, &mut key);
                     hit = repl.get_index(&key).await?.map(|call_ref| IndexHit { call_ref, kind });
                     if hit.is_some() {
                         break;
                     }
                 }
                 Probe::Refuse(kind) => {
-                    lookup.write_key(kind, &mut key);
+                    lookup.write_key(kind, None, &mut key);
                     if repl.get_index(&key).await?.is_some() {
                         break;
                     }

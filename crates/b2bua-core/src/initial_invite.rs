@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 use call::helpers::{add_cdr_event, mark_decision, record_termination};
 use call::{
     ALegInviteSnapshot, Call, CallLimiterState, CallModelState, CdrEvent, CdrEventType,
-    DecisionKind, Leg, LegKind, RemoteInfo, TerminationCause,
+    DecisionKind, Leg, LegKind, LegPeer, RemoteInfo, TerminationCause,
 };
 use sip_ids::TurnIds;
 use sip_message::emergency::is_emergency_request;
@@ -56,12 +56,25 @@ pub fn build_initial_call_on(
     ids: &mut TurnIds,
     now_ms: i64,
 ) -> Call {
-    let home = config.home_name(home);
     let call_ref = call::derive_call_ref(
         &config.self_ordinal,
         invite.call_id().as_str(),
         invite.from().tag().unwrap_or(""),
     );
+    build_initial_call_as(invite, src, (config, home), (call_ref, None), ids, now_ms)
+}
+
+/// [`build_initial_call_on`] under `call_ref`, its caller's leg with `peer`, the
+/// authenticated one that sent the INVITE from `src`, if any.
+pub fn build_initial_call_as(
+    invite: &SipRequest,
+    src: SocketAddr,
+    (config, home): (&B2buaConfig, u8),
+    (call_ref, peer): (String, Option<&str>),
+    ids: &mut TurnIds,
+    now_ms: i64,
+) -> Call {
+    let home = config.home_name(home);
     // The limiter key is the call's incarnation: the call_ref plus a mark,
     // unique over time where the call_ref is not (a retried INVITE reuses its
     // Call-ID and From tag).
@@ -100,7 +113,7 @@ pub fn build_initial_call_on(
         sdp_session: Default::default(),
         sdp_facts: Default::default(),
         home: home.map(str::to_string),
-        peer: None,
+        peer: peer.map(|name| LegPeer { name: name.to_string(), last_at: Some(src) }),
     };
     let a_leg_invite = ALegInviteSnapshot {
         uri: invite.request_uri().to_string(),

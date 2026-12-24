@@ -310,7 +310,7 @@ pub(super) async fn judge(
 }
 
 /// Attribute the server transaction of the request `event` carries to
-/// `call_ref`, the call it resolved to, when its Request-URI named none
+/// `call_ref`, the call it resolved to, when the transaction layer could not
 /// ([`attributed_on_resolution`]), as the transaction layer attributes one
 /// whose Request-URI names it: the self-release count (ADR-0014) and the
 /// call's release then reach it. Queued to the layer before the request's
@@ -321,9 +321,9 @@ pub(super) async fn judge(
 /// transaction by its Call-ID until it is attributed; the watch the turn
 /// re-arms holds on it the same way.
 async fn attach_arrival(ctx: &RouterCtx, event: &CallEvent, call_ref: &str) {
-    let CallEvent::Sip { message, .. } = event else { return };
+    let CallEvent::Sip { message, peer, .. } = event else { return };
     let SipMessage::Request(req) = message.as_ref() else { return };
-    if !attributed_on_resolution(req) {
+    if !attributed_on_resolution(req, peer.is_some()) {
         return;
     }
     if let Some(key) = sip_txn::ServerTxnKey::of(req) {

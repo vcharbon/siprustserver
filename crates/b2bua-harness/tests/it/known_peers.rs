@@ -27,6 +27,7 @@ use crate::common::connected_caller::{header, invite, target_and_to, Caller, Sen
 use crate::common::spawn_lb_proxy;
 
 mod forged;
+mod shared_identity;
 
 const NODE: &str = "192.0.2.10:5060";
 const BOB: &str = "192.0.2.2:5060";
@@ -185,43 +186,6 @@ async fn the_callees_dialog_is_the_callees_alone() {
     s.finish().await;
 }
 
-/// An INVITE of another peer on the identity of a call is that peer's: refused to
-/// it, and its CANCEL, whichever comes first at the call, ends it alone.
-#[tokio::test(start_paused = true)]
-async fn the_identity_of_a_call_is_held_by_its_caller() {
-    let mut s = Scene::new("known-peers-identity").await;
-    s.mallory_breaks(&["cseq-in-dialog-order", "cancel-after-1xx"]);
-    s.alice.send(invite("up", SOMEONE, "1")).await;
-    let mut ringing = s.bob.receive("INVITE").await;
-    for (cseq, branch) in [(1, "m1"), (2, "m2")] {
-        s.mallory.send(Sent { cseq, ..invite("up", SOMEONE, branch) }).await;
-        let refused = s.mallory.answered(500, "INVITE").await;
-        let to = header(&refused, "To");
-        let ack = Sent { method: "ACK", to: &to, cseq, ..invite("up", SOMEONE, branch) };
-        s.mallory.send(ack).await;
-    }
-    for (cseq, branch) in [(1, "m3"), (3, "m4")] {
-        let sent = |method| Sent { method, cseq, ..invite("up", SOMEONE, branch) }.text();
-        s.mallory.write(&[sent("INVITE"), sent("CANCEL")].concat()).await;
-        let answers = s.mallory.heard().await;
-        let of = |method: &str| answers.iter().find(|a| header(a, "CSeq").ends_with(method));
-        let to = header(of("INVITE").expect("its INVITE is answered"), "To");
-        assert!(of("CANCEL").is_some(), "{answers:#?}");
-        let ack = Sent { method: "ACK", to: &to, cseq, ..invite("up", SOMEONE, branch) };
-        s.mallory.send(ack).await;
-    }
-    assert_eq!(s.alice.heard().await, Vec::<String>::new(), "her INVITE goes on");
-
-    ringing.respond(200, "OK").with_sdp(ANSWER_SDP).await;
-    let ok = s.alice.answered(200, "INVITE").await;
-    let (target, to) = target_and_to(&ok);
-    let hers = Names { target, to };
-    s.alice.send(hers.sent("ACK", 1, "2")).await;
-    s.bob.receive("ACK").await;
-    s.hangs_up(&hers).await;
-    s.finish().await;
-}
-
 /// A response no transaction asked for ends or answers nothing of the callee's.
 #[tokio::test(start_paused = true)]
 async fn an_answer_of_another_peer_answers_nothing() {
@@ -252,7 +216,7 @@ async fn an_answer_of_another_peer_answers_nothing() {
     s.mallory.write(&unknown).await;
     assert_eq!(s.mallory.heard().await, Vec::<String>::new(), "not even an ACK");
     assert_eq!(s.alice.heard().await, Vec::<String>::new());
-    assert_eq!(s.of_others(), (0, 1), "the layer dropped the one on the branch");
+    assert_eq!(s.of_others(), (0, 0), "the layer dropped one, the other names no call of its");
 
     ringing.respond(200, "OK").with_sdp(ANSWER_SDP).await;
     let ok = s.alice.answered(200, "INVITE").await;
@@ -528,7 +492,6 @@ async fn a_leg_over_udp_and_a_leg_with_a_known_peer_make_one_call() {
     );
     mallory.write(&bye).await;
     mallory.answered(481, "BYE").await;
-    assert_eq!(sut.metrics().another_peer_requests_total(), 1);
 
     hangup(&mut dialog, &bob).await;
     settle_until(|| sut.is_reaped()).await;

@@ -3,6 +3,8 @@
 //! internals live in [`crate::model::dialog`]; the enclosing call record in
 //! [`crate::model::record`].
 
+use std::net::SocketAddr;
+
 use serde::{Deserialize, Serialize};
 
 use super::dialogs::Dialogs;
@@ -16,6 +18,23 @@ use super::services::ExtMap;
 pub struct RemoteInfo {
     pub address: String,
     pub port: u16,
+}
+
+/// The authenticated peer a leg is with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegPeer {
+    pub name: String,
+    /// Where it last wrote on the leg from. Several boxes may prove one name: what is
+    /// for the leg goes to this one before the others, while it is connected.
+    #[serde(default)]
+    pub last_at: Option<SocketAddr>,
+}
+
+impl LegPeer {
+    /// The peer `name`, not heard yet.
+    pub fn named(name: impl Into<String>) -> Self {
+        Self { name: name.into(), last_at: None }
+    }
 }
 
 /// Explicit per-leg role (ADR-0014). Read via [`crate::helpers::leg_kind`],
@@ -117,12 +136,18 @@ pub struct Leg {
     /// as `None`.
     #[serde(default)]
     pub home: Option<String>,
-    /// The name of the authenticated peer the leg is with, the one its caller's
-    /// INVITE came from or its own went to: nobody else's message is of the leg,
-    /// and what is for the leg goes to nobody else. A name rather than an address,
-    /// a connection or a certificate, each of which the peer may change during the
-    /// call. `None` where peers are not authenticated. A body without this slot
-    /// decodes it as `None`.
+    /// The authenticated peer the leg is with, the one its caller's INVITE came from or
+    /// its own went to: nobody else's message is of the leg, and what is for the leg
+    /// goes to nobody else. A name rather than an address, a connection or a
+    /// certificate, each of which the peer may change during the call. `None` where
+    /// peers are not authenticated. A body without this slot decodes it as `None`.
     #[serde(default)]
-    pub peer: Option<String>,
+    pub peer: Option<LegPeer>,
+}
+
+impl Leg {
+    /// The name of the authenticated peer the leg is with, if any.
+    pub fn peer_name(&self) -> Option<&str> {
+        self.peer.as_ref().map(|peer| peer.name.as_str())
+    }
 }

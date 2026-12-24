@@ -168,8 +168,8 @@ async fn a_kept_element_keeps_its_own_index_keys() {
     let keepalive = body_at(None, Active, (6, 2), (5, 2));
     assert_eq!(forward(&p, keepalive).await, ApplyOutcome::Refused, "the Element contains it");
     let leg = call::IndexLookup::Leg { call_id: "1-kept" };
-    let mut key = leg.key_buffer();
-    leg.write_key(call::KeyKind::BLeg, &mut key);
+    let mut key = leg.key_buffer(None);
+    leg.write_key(call::KeyKind::BLeg, None, &mut key);
     let resolved = store.get_index(&key).await.expect("the index reads");
     assert_eq!(resolved.as_deref(), Some("w0|split|t"), "the Element's own key stays");
 }

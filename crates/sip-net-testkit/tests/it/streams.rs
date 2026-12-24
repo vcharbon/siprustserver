@@ -490,7 +490,8 @@ async fn nothing_goes_to_a_named_peer_where_nobody_is_authenticated() {
     let net = network();
     let bob = bind(&net, 2).await;
     let _alice = bind(&net, 1).await;
-    let alice = sip_net::Recipient::Peer(sip_net::stream::PeerName::new("alice").expect("a name"));
+    let alice =
+        sip_net::Recipient::Peer(sip_net::stream::PeerName::new("alice").expect("a name").into());
     let sent = bob.send_on(b"for alice", at(1), &alice).await;
     assert!(sent.is_err_and(|e| e.kind == sip_net::types::SendErrorKind::NotConnected));
     assert_eq!((bob.peer_at(at(1)), counts(&*bob).dialled), (None, 0));

@@ -74,7 +74,7 @@ impl Owner {
             self.ack_first_non_2xx((homes, home), branch, call_id, ack).await;
         }
         self.complete_non_2xx(branch);
-        let event = self.response_event(resp, arrival, self.sent_for(branch));
+        let event = self.response_event(resp, arrival, (true, self.sent_for(branch)));
         self.emit_critical(event);
     }
 

@@ -173,18 +173,22 @@ fn request(method: &str, request_uri: &str, to_tag: Option<&str>) -> sip_message
 }
 
 /// The router attributes the server transaction of a request it resolves
-/// only where the Request-URI states no `callRef` and the request opens a
-/// transaction of the call: never an ACK's (none opens), a CANCEL's, or an
+/// only where the Request-URI states no `callRef`, or an authenticated peer sent
+/// it, and the request opens a transaction of the call: never an ACK's (none opens), a CANCEL's, or an
 /// out-of-dialog INVITE's, which opens or copies a call.
 #[test]
 fn only_a_dialogs_request_stating_no_call_ref_is_attributed_on_resolution() {
     let bare = "sip:127.0.0.2:5080";
     let stamped = "sip:127.0.0.2:5080;callRef=w0%7Ccid%7Ctag;leg=a";
-    assert!(attributed_on_resolution(&request("BYE", bare, Some("t"))));
-    assert!(attributed_on_resolution(&request("INVITE", bare, Some("t"))));
-    assert!(attributed_on_resolution(&request("INFO", bare, Some("t"))));
-    assert!(!attributed_on_resolution(&request("BYE", stamped, Some("t"))), "the layer did");
-    assert!(!attributed_on_resolution(&request("ACK", bare, Some("t"))));
-    assert!(!attributed_on_resolution(&request("CANCEL", bare, None)));
-    assert!(!attributed_on_resolution(&request("INVITE", bare, None)));
+    assert!(attributed_on_resolution(&request("BYE", bare, Some("t")), false));
+    assert!(attributed_on_resolution(&request("INVITE", bare, Some("t")), false));
+    assert!(attributed_on_resolution(&request("INFO", bare, Some("t")), false));
+    assert!(!attributed_on_resolution(&request("BYE", stamped, Some("t")), false), "the layer did");
+    assert!(!attributed_on_resolution(&request("ACK", bare, Some("t")), false));
+    assert!(!attributed_on_resolution(&request("CANCEL", bare, None), false));
+    assert!(!attributed_on_resolution(&request("INVITE", bare, None), false));
+    let of_a_peer = |method, tag| attributed_on_resolution(&request(method, stamped, tag), true);
+    assert!(of_a_peer("BYE", Some("t")), "the layer leaves a peer's word to be judged");
+    assert!(!of_a_peer("ACK", Some("t")) && !of_a_peer("CANCEL", None));
+    assert!(!of_a_peer("INVITE", None));
 }

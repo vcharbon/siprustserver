@@ -7,7 +7,8 @@
 //! spiral (RFC 3261 §16.3) one call's outgoing leg and another call's
 //! incoming leg carry the same Call-ID and From-tag; the namespaces keep the
 //! two entries apart, so neither call's index write removes or shadows the
-//! other's.
+//! other's. The key of a leg with an authenticated peer names that peer: two peers may
+//! each hold a dialog under one identity, and neither finds the other's.
 
 use crate::model::Call;
 
@@ -27,8 +28,13 @@ pub enum KeyKind {
     BLeg,
 }
 
-/// Write the `kind` key of `(call_id, tag)` into `buf`, replacing its content.
-pub(crate) fn write_key(buf: &mut String, kind: KeyKind, call_id: &str, tag: &str) {
+/// What a key names of a dialog or a leg: its Call-ID, a tag, and the authenticated
+/// peer it is with, if any.
+pub(crate) type Named<'a> = (&'a str, &'a str, Option<&'a str>);
+
+/// Write the `kind` key of `named` into `buf`, replacing its content. A line end,
+/// which neither a Call-ID nor a tag holds, comes before the peer's name.
+pub(crate) fn write_key(buf: &mut String, kind: KeyKind, (call_id, tag, peer): Named<'_>) {
     buf.clear();
     let (prefix, tagged) = match kind {
         KeyKind::ALeg => ("a:", true),
@@ -42,50 +48,38 @@ pub(crate) fn write_key(buf: &mut String, kind: KeyKind, call_id: &str, tag: &st
         buf.push('|');
         buf.push_str(tag);
     }
+    if let Some(peer) = peer {
+        buf.push('\n');
+        buf.push_str(peer);
+    }
 }
 
-/// The length `write_key` needs at most for `(call_id, tag)`.
-pub(crate) fn key_capacity(call_id: &str, tag: &str) -> usize {
-    "bl:|".len().saturating_add(call_id.len()).saturating_add(tag.len())
+/// The length `write_key` needs at most for `named`.
+pub(crate) fn key_capacity((call_id, tag, peer): Named<'_>) -> usize {
+    let held = [call_id, tag, peer.unwrap_or_default()];
+    held.iter().fold("bl:|\n".len(), |sum, part| sum.saturating_add(part.len()))
 }
 
-fn key(kind: KeyKind, call_id: &str, tag: &str) -> String {
-    let mut buf = String::with_capacity(key_capacity(call_id, tag));
-    write_key(&mut buf, kind, call_id, tag);
+fn key(kind: KeyKind, named: Named<'_>) -> String {
+    let mut buf = String::with_capacity(key_capacity(named));
+    write_key(&mut buf, kind, named);
     buf
-}
-
-/// The incoming (a-) leg's key.
-pub(crate) fn a_leg_key(call_id: &str, caller_tag: &str) -> String {
-    key(KeyKind::ALeg, call_id, caller_tag)
-}
-
-/// An outgoing dialog's key.
-pub(crate) fn b_dialog_key(call_id: &str, peer_tag: &str) -> String {
-    key(KeyKind::BDialog, call_id, peer_tag)
-}
-
-/// An outgoing leg's Call-ID-only key.
-pub(crate) fn b_leg_key(call_id: &str) -> String {
-    key(KeyKind::BLeg, call_id, "")
-}
-
-/// An outgoing leg's own-tag key.
-pub(crate) fn b_local_key(call_id: &str, local_tag: &str) -> String {
-    key(KeyKind::BLocal, call_id, local_tag)
 }
 
 /// Every index key a call owns.
 pub fn call_index_keys(call: &Call) -> Vec<String> {
-    let mut keys = vec![a_leg_key(&call.a_leg.call_id, &call.a_leg_invite.from_tag)];
+    let a = &call.a_leg;
+    let caller = (a.call_id.as_str(), call.a_leg_invite.from_tag.as_str(), a.peer_name());
+    let mut keys = vec![key(KeyKind::ALeg, caller)];
     for b in &call.b_legs {
+        let own = |kind, tag: &str| key(kind, (&b.call_id, tag, b.peer_name()));
         if let Some(invite) = b.outbound_invite() {
-            keys.push(b_local_key(&b.call_id, &invite.our_tag));
+            keys.push(own(KeyKind::BLocal, &invite.our_tag));
         }
-        keys.push(b_leg_key(&b.call_id));
+        keys.push(own(KeyKind::BLeg, ""));
         for d in &b.dialogs {
             if !d.peer_tag.is_empty() {
-                keys.push(b_dialog_key(&b.call_id, &d.peer_tag));
+                keys.push(own(KeyKind::BDialog, &d.peer_tag));
             }
         }
     }
@@ -158,16 +152,17 @@ impl IndexLookup<'_> {
         }
     }
 
-    /// Write this lookup's `kind` key into `buf`, replacing its content.
-    pub fn write_key(&self, kind: KeyKind, buf: &mut String) {
+    /// Write this lookup's `kind` key among the legs with `peer`, the authenticated
+    /// one that asks, if any, into `buf`, replacing its content.
+    pub fn write_key(&self, kind: KeyKind, peer: Option<&str>, buf: &mut String) {
         let (call_id, tag) = self.identity();
-        write_key(buf, kind, call_id, tag);
+        write_key(buf, kind, (call_id, tag, peer));
     }
 
-    /// A buffer that holds any of this lookup's keys without growing.
-    pub fn key_buffer(&self) -> String {
+    /// A buffer that holds any of this lookup's keys with `peer` without growing.
+    pub fn key_buffer(&self, peer: Option<&str>) -> String {
         let (call_id, tag) = self.identity();
-        String::with_capacity(key_capacity(call_id, tag))
+        String::with_capacity(key_capacity((call_id, tag, peer)))
     }
 
     /// The leg of `call` that owns this lookup's `kind` key: the incoming

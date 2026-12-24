@@ -1,15 +1,16 @@
-//! The entry of each Call-ID each home carries (ADR-0063 §1, §3, §4; ADR-0079): how
-//! many datagrams it received and sent under it, the mute a Call-ID past its
-//! budget is under, what its trip reports, and the copy records its server
+//! The entry of each Call-ID each home carries (ADR-0063 §1, §3, §4; ADR-0079),
+//! one for each peer that is authenticated ([`counted_as`]): how many datagrams
+//! it received and sent under it, the mute a Call-ID past its budget is under, what its trip reports, and the copy records its server
 //! transactions left behind. The map is bounded: a Call-ID new to a full map
 //! takes the place of an idle entry, and an entry that is muted, counts a
 //! resident transaction or keeps a copy record is never evicted. Node-local:
 //! every ownership move counts from zero (§5).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
 use std::time::Duration;
 
+use sip_net::stream::PeerName;
 use tokio::time::Instant;
 
 use crate::event::CallIdBudgetTrip;
@@ -18,7 +19,6 @@ use crate::timers::{ms, TIMER_B};
 use super::copies::Copies;
 use super::home::HomeId;
 use super::key::{ServerTxnId, ServerTxnIdentity, ServerTxnKey};
-use super::reliable::Back;
 
 /// How long an entry outlives the last message it counted once no
 /// transaction of its Call-ID lives, and how long a mute outlives the last
@@ -49,6 +49,16 @@ impl CallIdBudget {
     /// The Call-IDs counted at once by default: every Call-ID of 100 000
     /// two-leg calls, and 64·T1 of ended ones at 800 calls a second.
     pub const ENTRIES: usize = 262_144;
+}
+
+/// What the entry of `call_id` with the authenticated `peer`, if any, is held under:
+/// what one peer sends under a Call-ID it learned spends nothing of another's, and
+/// mutes nobody else.
+pub(super) fn counted_as<'a>(call_id: &'a str, peer: Option<&PeerName>) -> Cow<'a, str> {
+    match peer {
+        Some(peer) => Cow::Owned(format!("{call_id}\n{peer}")),
+        None => Cow::Borrowed(call_id),
+    }
 }
 
 /// What the budget decided for one datagram under a Call-ID.
@@ -95,8 +105,6 @@ struct Record {
     /// On the record of a CANCEL its INVITE answered 200 (RFC 3261 §9.2):
     /// that 200's To-tag, which each copy owed its answer draws again.
     cancel_ok: Option<String>,
-    /// Who opened the transaction, over connections.
-    by: Option<Arc<Back>>,
 }
 
 impl Entry {
@@ -237,6 +245,7 @@ fn count(
     entry.queued = None;
     Admission::Tripped(CallIdBudgetTrip {
         call_id: call_id.to_string(),
+        peer: None,
         home,
         caller_tags: entry.caller_tags.clone(),
         call_refs: entry.call_refs.clone(),
@@ -369,22 +378,15 @@ impl Budgets {
         call_id: &str,
         key: ServerTxnKey,
         copies: Copies,
-        (cancel_ok, by): (Option<String>, Option<Arc<Back>>),
+        cancel_ok: Option<String>,
         now: Instant,
     ) {
         if copies.lapsed(now) {
             return;
         }
         let entry = self.entries.entry(call_id.to_string()).or_insert_with(|| Entry::new(now));
-        entry.retired.insert(key, Record { copies, cancel_ok, by });
+        entry.retired.insert(key, Record { copies, cancel_ok });
         entry.queued = None;
-    }
-
-    /// Who opened the retired transaction `id` names, of `call_id`, while its record
-    /// is kept, over connections.
-    pub(super) fn retired_by(&self, call_id: &str, id: ServerTxnId<'_>) -> Option<&Back> {
-        let key = &id as &dyn ServerTxnIdentity;
-        self.entries.get(call_id)?.retired.get(key)?.by.as_deref()
     }
 
     /// The copy of the request `id` names, of `call_id`, arriving at `now`
@@ -472,14 +474,6 @@ impl HomeBudgets {
     pub(super) fn new(budget: Option<CallIdBudget>) -> Self {
         let first = Budgets::of_home(budget, HomeId::FIRST);
         Self { budget, first, others: HashMap::new() }
-    }
-
-    /// The entries of `home`, `None` before its first message.
-    pub(super) fn get(&self, home: HomeId) -> Option<&Budgets> {
-        if home == HomeId::FIRST {
-            return Some(&self.first);
-        }
-        self.others.get(&home)
     }
 
     /// The entries of `home`.

@@ -471,7 +471,7 @@ impl Owner {
         message: SipMessage,
         arrival: Arrival,
     ) -> Reoffer {
-        if !self.not_muted((message.call_id().as_str(), arrival.1), Direction::In) {
+        if !self.not_muted((message.call_id().as_str(), None, arrival.1), Direction::In) {
             return Reoffer::Muted;
         }
         if self.is_answer_of_another_peer(&message) {

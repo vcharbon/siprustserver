@@ -53,7 +53,9 @@ pub mod testkit;
 pub mod txn;
 
 // callRef derivation + parsing (a-leg identity → replicated key).
-pub use callref::{call_ref_primary, derive_call_ref, parse_call_ref, ParsedCallRef};
+pub use callref::{
+    call_ref_primary, derive_call_ref, derive_call_ref_of, parse_call_ref, ParsedCallRef,
+};
 // Which of the successive calls on one callRef: `{call_ref}#{mark}`.
 pub use incarnation::{derive_incarnation, incarnation_mark};
 // The SIP routing index: a call's keys and the lookups that read them.
@@ -80,9 +82,9 @@ pub use model::{
 // Leg + dialog state.
 pub use model::{
     ByeDisposition, Dialog, DialogEnd, DialogId, DialogSdpSession, DialogState, Dialogs, Direction,
-    EarlierAck, EndingBy, HostPort, InviteExchange, LegDisposition, LegKind, LegSdpFacts, LegSpace,
-    LegState, OutboundInvite, OwnedSent, PeerDescribed, PeerDialog, PendingTarget, ReAckedCopy,
-    RelayOwner, RemoteInfo, Ring, SentDescription, Unacked2xx, EARLIER_ACKS_PER_CALL,
+    EarlierAck, EndingBy, HostPort, InviteExchange, LegDisposition, LegKind, LegPeer, LegSdpFacts,
+    LegSpace, LegState, OutboundInvite, OwnedSent, PeerDescribed, PeerDialog, PendingTarget,
+    ReAckedCopy, RelayOwner, RemoteInfo, Ring, SentDescription, Unacked2xx, EARLIER_ACKS_PER_CALL,
     EARLIER_ACKS_PER_DIALOG, PENDING_TARGETS_PER_DIALOG,
 };
 // The request records a call's dialogs hold (ADR-0055 §2).

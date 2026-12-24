@@ -12,6 +12,7 @@ use tokio_util::time::delay_queue::Key;
 
 use call::{TxnKind, TxnTimeoutKind};
 use sip_net::stream::PeerName;
+use sip_net::PeerAt;
 use sip_retransmit::Ladder;
 
 use super::copies::{Copies, FinalCopies};
@@ -247,6 +248,12 @@ pub(super) struct NewTransaction {
 }
 
 impl Transaction {
+    /// The authenticated peer it is with, if any.
+    pub(super) fn with_peer(&self) -> Option<&PeerName> {
+        let opened_by = || self.back.as_ref()?.peer();
+        self.peer.as_ref().map(|peer| &peer.name).or_else(opened_by)
+    }
+
     /// Whether another authenticated peer than `asker`'s opened it, or may have:
     /// only the peer that sent an INVITE cancels it.
     pub(super) fn is_of_another_peer(&self, asker: Option<&Back>) -> bool {
@@ -427,7 +434,7 @@ pub(super) struct Transaction {
     /// A client transaction's: the authenticated peer its request went to, to whom
     /// all it sends goes and whose answers alone it takes; `None` where peers are
     /// not authenticated, and where none is known.
-    pub(super) peer: Option<PeerName>,
+    pub(super) peer: Option<PeerAt>,
     /// The connection a request opened this server transaction on; `None` over
     /// UDP and on a seed.
     pub(super) back: Option<Arc<Back>>,

@@ -12,10 +12,14 @@ use sip_net::stream::{ByteStream, ByteStreams, PeerName};
 use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork};
 use sip_net_testkit::{PeersByAddress, SimulatedSignalingNetwork};
 use sip_txn::timers::TIMER_B;
-use sip_txn::{HomeId, NextHop, TransactionConfig, TransactionEvent, TransactionLayer, TxnSeed};
+use sip_txn::{
+    CallIdBudget, HomeId, NextHop, TransactionConfig, TransactionEvent, TransactionLayer, TxnSeed,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 mod late;
+
+const PEER_BOX: &str = "192.0.2.7:49152";
 
 struct Layer {
     net: SimulatedSignalingNetwork,
@@ -227,7 +231,7 @@ async fn a_request_for_a_peer_goes_to_it_or_to_nobody() {
     let mut other = layer.peer("192.0.2.8:49152").await;
     let to = |name: &str| NextHop {
         address: "192.0.2.8:49152".parse().unwrap(),
-        peer: Some(PeerName::new(name).unwrap()),
+        peer: Some(PeerName::new(name).unwrap().into()),
     };
     let request = |call: &str| {
         request_of(&inbound_request("OPTIONS", &format!("z9hG4bK-{call}"), call, None))
@@ -272,4 +276,89 @@ async fn the_cancel_and_the_ack_of_an_invite_go_to_its_peer() {
     callee.write_all(&refused).await.expect("writes");
     assert_eq!(heard(&mut callee).await.matches("ACK ").count(), 1);
     assert_eq!(heard(&mut stranger).await, "");
+}
+
+/// Two boxes prove one name: the ACK of a refusal goes to the one that refused, though
+/// the address dialled is neither's and the other connected later.
+#[tokio::test(start_paused = true)]
+async fn the_ack_of_a_refusal_goes_to_the_box_that_refused() {
+    let layer = Layer::new(config()).await;
+    let mut first = layer.peer("192.0.2.7:49152").await;
+    let nowhere = NextHop {
+        address: "203.0.113.1:5061".parse().unwrap(),
+        peer: Some(PeerName::new("box7").unwrap().into()),
+    };
+    let invite = request_of(&inbound_request("INVITE", "z9hG4bK-boxes", "boxes", None));
+    layer.txn.send_request_on(invite, nowhere, TxnKind::Invite, HomeId::FIRST).await.expect("sent");
+    assert!(heard(&mut first).await.starts_with("INVITE "));
+    let mut second = layer.peer("198.51.100.7:49152").await;
+    let refused = response_bytes(486, "Busy Here", "INVITE", "z9hG4bK-boxes", "boxes", true);
+    first.write_all(&refused).await.expect("writes");
+    assert!(heard(&mut first).await.starts_with("ACK "));
+    assert_eq!(heard(&mut second).await, "");
+}
+
+/// What the layer tells of the call a response answers is told of an authenticated
+/// peer's alone.
+#[tokio::test(start_paused = true)]
+async fn a_response_states_the_call_it_was_sent_for_where_its_peer_is_known() {
+    let sent_for = |event: TransactionEvent| match event {
+        TransactionEvent::Message { matched_client_txn: true, sent_for, .. } => {
+            Some(sent_for.and_then(|sent_for| sent_for.call_ref))
+        }
+        _ => None,
+    };
+    let mut layer = Layer::new(config()).await;
+    let mut callee = layer.peer(PEER_BOX).await;
+    let invite = || invite_with_cr_lg("w0|told", "told", "z9hG4bK-told", "b-1");
+    let ringing = response_bytes(180, "Ringing", "INVITE", "z9hG4bK-told", "told", true);
+    layer.txn.send_request(invite(), PEER_BOX.parse().unwrap(), TxnKind::Invite).await.unwrap();
+    heard(&mut callee).await;
+    callee.write_all(&ringing).await.expect("writes");
+    heard(&mut callee).await;
+    let told = std::iter::from_fn(|| layer.events.try_recv().ok()).find_map(sent_for);
+    assert_eq!(told, Some(Some("w0|told".to_string())));
+
+    let mut plain = Stack::build(0, 1_024, 1_024).await;
+    plain.txn.send_request(invite(), addr(PEER), TxnKind::Invite).await.expect("sent");
+    plain.inject(&ringing).await;
+    elapse_ms(50).await;
+    let told = plain.drain_events().into_iter().find_map(sent_for);
+    assert_eq!(told, Some(None), "taken, its Via read as ever");
+}
+
+/// The trip of a Call-ID states the peer that spent its budget and the calls its own
+/// transactions were attributed to; the other peer under that Call-ID is served on.
+#[tokio::test(start_paused = true)]
+async fn a_trip_is_of_the_peer_that_spent_the_budget() {
+    let budget = CallIdBudget { messages: 6, entries: CallIdBudget::ENTRIES };
+    let config = TransactionConfig { call_id_budget: Some(budget), ..config() };
+    let mut layer = Layer::new(config).await;
+    let mut spender = layer.peer(PEER_BOX).await;
+    let mut other = layer.peer("192.0.2.8:49152").await;
+    let info = |branch: &str| inbound_request("INFO", branch, "shared", Some("b2bua-tag"));
+    for (n, call) in [("z9hG4bK-his", "his"), ("z9hG4bK-theirs", "theirs")] {
+        let whose = if call == "his" { &mut spender } else { &mut other };
+        whose.write_all(&info(n)).await.expect("writes");
+        heard(whose).await;
+        layer.txn.attach_server_to_call(key_of(&info(n)), call).await.expect("the layer runs");
+    }
+    for n in 0..8 {
+        spender.write_all(&info(&format!("z9hG4bK-{n}"))).await.expect("writes");
+    }
+    heard(&mut spender).await;
+    let events = std::iter::from_fn(|| layer.events.try_recv().ok());
+    let trips: Vec<_> = events
+        .filter_map(|event| match event {
+            TransactionEvent::CallIdBudgetTripped(trip) => Some(trip),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(trips.len(), 1, "{trips:?}");
+    let named = trips[0].peer.as_ref().map(PeerName::as_str);
+    assert_eq!((trips[0].call_id.as_str(), named), ("shared", Some("box7")));
+    assert_eq!(trips[0].call_refs, ["his"]);
+    other.write_all(&info("z9hG4bK-more")).await.expect("writes");
+    heard(&mut other).await;
+    assert_eq!(layer.taken(), 1, "the other peer goes on");
 }

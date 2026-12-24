@@ -22,7 +22,7 @@ use crate::metrics::MetricsInner;
 use crate::rng::IdGen;
 
 use super::backlog::DeferredBound;
-use super::call_id_budget::HomeBudgets;
+use super::call_id_budget::{counted_as, HomeBudgets};
 use super::call_txns::CallTxns;
 use super::client_key::ClientMap;
 use super::event_age::EventAges;
@@ -298,7 +298,8 @@ impl Owner {
         let id = txn.id.clone();
         let now = tokio::time::Instant::now();
         let budgets = self.budgets.of(txn.home);
-        budgets.opened(&txn.call_id, txn.call_ref.as_deref(), txn.caller_tag(), now);
+        let under = counted_as(&txn.call_id, txn.with_peer());
+        budgets.opened(&under, txn.call_ref.as_deref(), txn.caller_tag(), now);
         // A re-insert of the same identity (a client send reusing a live
         // branch) must not double-count: drop the displaced txn's contribution
         // before adding the new one.
@@ -310,7 +311,7 @@ impl Owner {
             // A request matching a server transaction is absorbed by it, and a
             // seed skips an occupied identity: only a client is displaced.
             debug_assert!(old.role() == TxnRole::Client, "a server transaction was displaced");
-            self.budgets.of(old.home).closed(&old.call_id);
+            self.budgets.of(old.home).closed(&counted_as(&old.call_id, old.with_peer()));
             // The displaced txn's queue entries are keyed by the SAME identity
             // the replacement now owns; left in the wheel they would fire
             // against the new txn (spurious retransmit/timeout/cleanup) and their
@@ -414,7 +415,7 @@ impl Owner {
                 if trace == Trace::Records {
                     self.retire_copies(&mut t);
                 }
-                self.budgets.of(t.home).closed(&t.call_id);
+                self.budgets.of(t.home).closed(&counted_as(&t.call_id, t.with_peer()));
                 if t.role() == TxnRole::Server {
                     if let Some(tag) = t.bound_to_tag() {
                         self.remember_uas_tag((&t.call_id, &t.from_tag), tag, t.home);

@@ -14,6 +14,19 @@ pub fn derive_call_ref(primary_ordinal: &str, a_leg_call_id: &str, a_leg_from_ta
     format!("{primary_ordinal}|{a_leg_call_id}|{a_leg_from_tag}")
 }
 
+/// [`derive_call_ref`] for a caller that is authenticated: the call is kept apart from
+/// one of another peer under the same Call-ID and From-tag by `mark`, which is the
+/// caller's own and names nobody, as every party of the call reads its `callRef`. It
+/// is part of the from-tag segment, no token holding a `|`.
+pub fn derive_call_ref_of(
+    primary_ordinal: &str,
+    a_leg_call_id: &str,
+    a_leg_from_tag: &str,
+    mark: &str,
+) -> String {
+    format!("{primary_ordinal}|{a_leg_call_id}|{a_leg_from_tag}|{mark}")
+}
+
 /// Split a `callRef` into its three **borrowed** segments. Returns `None` on
 /// malformed input — two-segment refs (no ordinal) round-trip as `None` so
 /// callers can detect and upgrade them at the boundary. The single source of the

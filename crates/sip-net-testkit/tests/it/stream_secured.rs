@@ -27,6 +27,8 @@ use tokio::runtime::{Handle, Id};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+mod ends;
+
 pub const SERVER: u8 = 1;
 
 pub fn at(last: u8) -> SocketAddr {
@@ -678,7 +680,7 @@ async fn a_message_for_a_peer_goes_on_a_connection_of_its_own_or_nowhere() {
             stream
         }
     };
-    let to_alice = Recipient::Peer(name("alice"));
+    let to_alice = Recipient::Peer(name("alice").into());
     let send = |n: usize| {
         let (listener, text, whom) = (&guarded.listener, message(n), &to_alice);
         async move { listener.send_on(text.as_bytes(), at(7), whom).await }
@@ -708,7 +710,7 @@ async fn a_peer_is_expected_at_its_address_however_it_is_written() {
     let guarded = Guarded::new(&[(5, "east")], StreamLimits::default()).await;
     let there = guarded.net.streams().listen(at(5)).await.expect("listens");
     let mapped: SocketAddr = "[::ffff:192.0.2.5]:5061".parse().unwrap();
-    let (listener, east) = (&guarded.listener, Recipient::Peer(name("east")));
+    let (listener, east) = (&guarded.listener, Recipient::Peer(name("east").into()));
     assert_eq!(listener.peer_at(mapped), Some(name("east")));
     assert_eq!(listener.reached_on(&east, mapped), at(5));
     listener.send_on(message(1).as_bytes(), mapped, &east).await.expect("waits");
@@ -726,7 +728,8 @@ async fn an_address_of_several_peers_is_dialled_for_one_by_its_name() {
     assert!(not_connected(guarded.listener.send_to(message(1).as_bytes(), at(5)).await));
 
     let to = |who: &str, n: usize| {
-        let (listener, text, whom) = (&guarded.listener, message(n), Recipient::Peer(name(who)));
+        let (listener, text, whom) =
+            (&guarded.listener, message(n), Recipient::Peer(name(who).into()));
         async move { listener.send_on(text.as_bytes(), at(5), &whom).await }
     };
     to("east", 2).await.expect("waits");

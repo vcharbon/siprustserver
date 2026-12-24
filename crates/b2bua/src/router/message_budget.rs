@@ -1,9 +1,10 @@
 //! A Call-ID's message-budget trip (ADR-0063 §4): the transaction layer
-//! muted the Call-ID on the home it tripped on, and every call this node
-//! holds under it there ends as the message cap's call does, through the
+//! muted the Call-ID on the home it tripped on, with the authenticated peer that
+//! spent it, if any, and every call this node holds under it there ends as the message cap's call does, through the
 //! reaper's `message-budget` verdict. A trip after the calls' removal finds
 //! none and only mutes.
 
+use sip_net::stream::PeerName;
 use sip_txn::CallIdBudgetTrip;
 
 use super::RouterCtx;
@@ -14,7 +15,8 @@ use super::RouterCtx;
 /// leg of which, holding that Call-ID, lives on the trip's home
 /// ([`held_on_trip_home`]). Each is counted once.
 pub(super) fn end_calls_holding(ctx: &RouterCtx, trip: &CallIdBudgetTrip) {
-    let calls = ctx.state.calls_holding(&trip.call_id, &trip.caller_tags, &trip.call_refs);
+    let under = (trip.call_id.as_str(), trip.peer.as_ref().map(PeerName::as_str));
+    let calls = ctx.state.calls_holding(under, &trip.caller_tags, &trip.call_refs);
     let calls: Vec<String> =
         calls.into_iter().filter(|call_ref| held_on_trip_home(ctx, call_ref, trip)).collect();
     tracing::warn!(

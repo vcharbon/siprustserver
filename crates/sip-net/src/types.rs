@@ -63,7 +63,23 @@ pub enum Recipient {
     /// Whoever is on this connection.
     Connection(ConnectionId),
     /// This authenticated peer, on any connection of its own, and nobody else.
-    Peer(PeerName),
+    Peer(PeerAt),
+}
+
+/// An authenticated peer, and which of the boxes that may prove its name is meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerAt {
+    pub name: PeerName,
+    /// The address of the connection it was last heard on, if any: where a message
+    /// finds nobody at the address it goes to, this one is preferred to the others of
+    /// that name.
+    pub last_at: Option<SocketAddr>,
+}
+
+impl From<PeerName> for PeerAt {
+    fn from(name: PeerName) -> Self {
+        Self { name, last_at: None }
+    }
 }
 
 /// One received datagram, or one message of a connection, handed up from an

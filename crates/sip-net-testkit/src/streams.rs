@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sip_net::stream::{ByteListener, ByteStream, ByteStreams};
+use sip_net::stream::{ByteListener, ByteStream, ByteStreams, Ends};
 use tokio::sync::mpsc;
 
 use pipe::{Pipe, SimStream};
@@ -58,7 +58,7 @@ pub enum Dial {
     Unanswered,
 }
 
-type Accepted = (ByteStream, SocketAddr);
+type Accepted = (ByteStream, Ends);
 
 #[derive(Default)]
 struct Fabric {
@@ -243,7 +243,8 @@ impl SimulatedStreams {
         [&out, &back].iter().for_each(|pipe| pipe.arrive_at_once(fabric.handshakes_at_once));
         fabric.connections.retain(|(_, _, pipes)| pipes.iter().any(|p| p.strong_count() > 0));
         fabric.connections.push((from, to, [Arc::downgrade(&out), Arc::downgrade(&back)]));
-        accepted.send((Box::new(SimStream::new(out.clone(), back.clone())), from)).ok()?;
+        let ends = Ends { local: to, peer: from };
+        accepted.send((Box::new(SimStream::new(out.clone(), back.clone())), ends)).ok()?;
         Some(Box::new(SimStream::new(back, out)))
     }
 }

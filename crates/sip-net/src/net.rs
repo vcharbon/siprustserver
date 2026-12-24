@@ -52,7 +52,7 @@ pub trait UdpEndpoint: Send + Sync {
         match recipient {
             Recipient::Connection(_) => self.send_to(buf, dst).await,
             Recipient::Peer(peer) => Err(SendError {
-                message: format!("no peer is authenticated here, {peer} neither"),
+                message: format!("no peer is authenticated here, {} neither", peer.name),
                 kind: SendErrorKind::NotConnected,
             }),
         }

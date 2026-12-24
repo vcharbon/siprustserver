@@ -345,7 +345,7 @@ impl Owner {
 
         // ── New server transaction ─────────────────────────────────────────────
 
-        let call_ref = extract_ruri_call_ref(&req);
+        let call_ref = self.believed_call_ref(&req);
         let unattributed = call_ref.is_none() && req.to().tag().is_some();
         let bound_at_opening = is_invite && self.trying_bound_at_opening(&req);
 
@@ -458,9 +458,14 @@ impl Owner {
         }
     }
 
+    /// The call the Request-URI of `req` states, `None` where an authenticated peer
+    /// states it: the consumer attributes the transaction once it judged that word.
+    fn believed_call_ref(&self, req: &SipRequest) -> Option<String> {
+        self.sender.is_none().then(|| extract_ruri_call_ref(req)).flatten()
+    }
+
     /// Whether the transaction `req` names, or for a CANCEL that of the INVITE it
-    /// names, was opened on `home` by another authenticated peer than `asker`'s,
-    /// and is here or left its copy record.
+    /// names, is here, opened on `home` by another authenticated peer than `asker`'s.
     /// What names no peer, a datagram or a transaction rebuilt from a record, is
     /// nobody's; the peers of two homes are not told apart.
     fn is_held_by_another_peer(
@@ -470,10 +475,8 @@ impl Owner {
         home: HomeId,
     ) -> bool {
         let Some(asker) = asker.filter(|asker| asker.is_of_a_known_peer()) else { return false };
-        let call_id = req.call_id().as_str();
         let holds = |id: ServerTxnId<'_>| {
-            let live = self.server_on(id, home).and_then(|txn| txn.back.as_deref());
-            let holder = live.or_else(|| self.budgets.get(home)?.retired_by(call_id, id));
+            let holder = self.server_on(id, home).and_then(|txn| txn.back.as_deref());
             holder.is_some_and(|own| own.is_of_a_known_peer() && !own.is_of_the_peer_of(asker))
         };
         let is_cancel = req.method() == Method::Cancel;

@@ -118,7 +118,7 @@ impl Node {
     }
 
     async fn send(&self, n: usize, to: u8, who: &str) -> Result<(), sip_net::SendError> {
-        let whom = Recipient::Peer(name(who));
+        let whom = Recipient::Peer(name(who).into());
         self.listener.send_on(message(n).as_bytes(), at(to), &whom).await
     }
 
@@ -153,7 +153,7 @@ async fn what_waits_for_a_peer_goes_to_the_first_of_its_places_that_answers() {
     );
     assert_eq!(node.listener.address_of(&name("trunk")), Some(at(5)), "nothing is open");
     assert_eq!(node.listener.address_of(&name("nobody")), None);
-    let trunk = Recipient::Peer(name("trunk"));
+    let trunk = Recipient::Peer(name("trunk").into());
     assert_eq!(node.listener.reached_on(&trunk, at(NOWHERE)), at(5));
 
     for n in 0..3 {
@@ -267,7 +267,7 @@ async fn what_an_open_connection_has_no_room_for_is_told_and_leaves_it_open() {
     let node = Node::new(&[("trunk", 5), ("trunk", 6)], &[]).await;
     node.dials(5, Dial::Unanswered);
     let there = node.serve(6, "trunk", Duration::ZERO).await;
-    let trunk = Recipient::Peer(name("trunk"));
+    let trunk = Recipient::Peer(name("trunk").into());
     let long = message(1).replace("Content-Length: 0", "Content-Length: 1000") + &"x".repeat(1_000);
     let send = |to: u8| node.listener.send_on(long.as_bytes(), at(to), &trunk);
     send(6).await.expect("waits");

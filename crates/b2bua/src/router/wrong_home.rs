@@ -9,10 +9,10 @@
 //! that names no peer is nobody's. A leg lives on its home and with its peer
 //! whatever its state.
 //! Each is judged at ingress, against the call here or the INVITE that waits to
-//! open it, before the router stamps its call, counts it
-//! toward a cap or attributes its transaction: a request answered 481 from
-//! the home it reached (RFC 3261 §12.2.2), the new INVITE 500 as an identity
-//! in use, an ACK and a response dropped, and counted. A new INVITE that
+//! open it, before the router stamps its call, counts it toward a cap or
+//! attributes its transaction: a request answered 481 from the home it reached
+//! (RFC 3261 §12.2.2), the new INVITE 500 as an identity in use, an ACK and a
+//! response dropped, and counted. A new INVITE that
 //! queued before its identity's call was resident is judged again by its own
 //! turn, first.
 
@@ -96,7 +96,7 @@ fn is_of_another_peer(
     if peer.is_none() && legs(call).all(|leg| leg.peer.is_none()) {
         return false;
     }
-    let is_of = |leg: &Leg| leg.peer.as_deref() == peer && lives_on(config, leg, home);
+    let is_of = |leg: &Leg| leg.peer_name() == peer && lives_on(config, leg, home);
     names_no_leg(call, call_id, marked, is_of)
 }
 
@@ -147,9 +147,10 @@ fn here(ctx: &RouterCtx, call_ref: &str, (_, peer): Whence<'_>) -> Here {
 /// Whether `req`, an initial INVITE that comes from `whence`, falls on the
 /// identity of the resident call `call_ref` from another home or another peer: no
 /// leg of that call holding its Call-ID lives there ([`stray`]); or on that of a
-/// call another peer's INVITE waits to open. Such an INVITE is
-/// refused as an identity in use from its arrival home, bare: no rewrite point is
-/// handed the call for it, and nothing of the call is touched.
+/// call another peer's INVITE waits to open. Such an INVITE is refused as an
+/// identity in use from its arrival home, bare: no rewrite point is handed the
+/// call for it, and nothing of the call is touched. The `callRef` of an
+/// authenticated caller's call is its own: only homes with none meet here.
 pub(super) fn falls_on_a_call_of_others(
     ctx: &RouterCtx,
     call_ref: &str,
@@ -166,9 +167,9 @@ pub(super) fn falls_on_a_call_of_others(
 
 /// Refuse the message `event` carries, resolved by `res` to the resident
 /// call `call_ref`, or to one its INVITE waits to open, when it names no leg of
-/// that call where it comes from ([`stray`]), the leg its mark names being the one `res` states
-/// unless the SIP index found the call; whether it was. A response that
-/// answered a client transaction, `matched_client_txn`, is its home's and its
+/// that call where it comes from ([`stray`]), the leg its mark names being the
+/// one `res` states unless the SIP index found the call; whether it was. A
+/// response that answered a client transaction, `matched_client_txn`, is its home's and its
 /// peer's. An initial INVITE is judged by [`falls_on_a_call_of_others`]. The
 /// report of a CANCEL another peer sent ends here, what the layer holds of its
 /// answers released. A call not resident here is judged by its turn

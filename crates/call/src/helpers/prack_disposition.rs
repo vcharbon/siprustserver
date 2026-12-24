@@ -115,7 +115,7 @@ pub fn answerable_shown(call: &Call) -> Vec<AnswerableShown> {
             None => out.push(AnswerableShown {
                 call_id,
                 tag: s.tag.clone(),
-                peer: leg.peer.clone(),
+                peer: leg.peer_name().map(str::to_string),
                 racks: vec![(s.rseq, s.invite_cseq)],
             }),
         }

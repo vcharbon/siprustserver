@@ -620,7 +620,7 @@ pub(super) async fn commit_cancel(
     reach(ctx, call_ref, TurnPoint::Logged, version, wrote, kind, None).await;
     let now_ms = ctx.clock.now_ms();
     let home = ctx.config.home_index(call.a_leg.home.as_deref()).unwrap_or_default();
-    let whence = (sip_txn::HomeId::new(home), call.a_leg.peer.as_deref().map(Arc::from));
+    let whence = (sip_txn::HomeId::new(home), call.a_leg.peer_name().map(Arc::from));
     let entry = TurnEntry {
         cancel: Some(HeldCancel::of(invite, whence)),
         ..TurnEntry::new(ctx, call_ref, call, now_ms, Vec::new(), (version, wrote, kind))

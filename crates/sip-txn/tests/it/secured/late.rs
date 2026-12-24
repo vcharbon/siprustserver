@@ -48,7 +48,7 @@ async fn the_answers_held_for_a_cancel_are_released_for_the_peer_that_sent_it() 
 }
 
 /// The CANCEL of an INVITE long answered draws its 200 again for the peer that
-/// sent it alone.
+/// sent it alone: from another it names nothing, which is the consumer's to answer.
 #[tokio::test(start_paused = true)]
 async fn a_late_cancel_of_another_peer_draws_nothing_of_the_callers() {
     let mut layer = Layer::new(config()).await;
@@ -64,12 +64,12 @@ async fn a_late_cancel_of_another_peer_draws_nothing_of_the_callers() {
     assert_eq!(layer.txn.metrics().active_transactions(), 0);
     layer.cancelled();
 
-    other.write_all(&of("CANCEL", None)).await.expect("writes");
-    let answers = heard(&mut other).await;
-    assert_eq!((count(&answers, "SIP/2.0 481 "), layer.taken()), (1, 0), "{answers}");
     caller.write_all(&of("CANCEL", None)).await.expect("writes");
     let answers = heard(&mut caller).await;
-    assert_eq!(count(&answers, "SIP/2.0 200 "), 1, "{answers}");
+    assert_eq!((count(&answers, "SIP/2.0 200 "), layer.taken()), (1, 0), "{answers}");
+    other.write_all(&of("CANCEL", None)).await.expect("writes");
+    let answers = heard(&mut other).await;
+    assert_eq!((answers.as_str(), layer.taken()), ("", 1));
 }
 
 /// The layer ends alone what a released call left: the ACK and the BYE of a 2xx go

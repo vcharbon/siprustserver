@@ -98,7 +98,7 @@ fn a_leg_for_a_named_peer_is_dialled_where_peers_are_known_or_not_at_all() {
     let call = arrived_on(&config, 0);
     let to_peer = StatedHome { peer: Some("Carrier"), ..StatedHome::default() };
     assert_eq!(dialled_home(&config, &call, to_peer), Ok(Some("tls".into())), "TLS, unstated");
-    assert_eq!(to_peer.leg_peer().as_deref(), Some("carrier"), "as its connection names it");
+    assert_eq!(to_peer.leg_peer(), Some(call::LegPeer::named("carrier")), "in small letters");
     for elsewhere in ["udp", "tcp"] {
         let over = StatedHome { transport: Some(elsewhere), ..to_peer };
         assert!(dialled_home(&config, &call, over).is_err(), "over {elsewhere}");

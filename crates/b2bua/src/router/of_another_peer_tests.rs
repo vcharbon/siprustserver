@@ -25,7 +25,7 @@ use crate::store::CallTopology;
 /// A node, and an answered call of `box7` it does not hold yet.
 async fn node_and_call() -> (Node, Call) {
     let mut call = answered("w0", "w1", "of-peers");
-    call.a_leg.peer = Some("box7".into());
+    call.a_leg.peer = Some(call::LegPeer::named("box7"));
     (node("w0").await, call)
 }
 
@@ -149,5 +149,25 @@ async fn the_invite_of_a_call_is_copied_by_its_peer_alone() {
         let mut turn = off_wire::scope(ctx);
         let judged = judge(ctx, &call.call_ref, (&copy, (0, peer)), false, &event, &mut turn);
         assert_eq!(matches!(judged.await, Judged::Left), is_a_copy, "{peer:?}");
+    }
+}
+
+/// The budget of a Call-ID is one peer's: its trip ends the calls that peer holds under
+/// it, by its caller's tag alone where no transaction named the call.
+#[tokio::test(start_paused = true)]
+async fn a_trip_ends_the_calls_of_the_peer_that_spent_the_budget_alone() {
+    let (n, call) = node_and_call().await;
+    hold(&n, &call);
+    let ctx = n.core.router_ctx();
+    let trip = |peer: Option<&str>| sip_txn::CallIdBudgetTrip {
+        call_id: call.a_leg.call_id.clone(),
+        peer: peer.map(|name| sip_net::stream::PeerName::new(name).expect("a name")),
+        home: sip_txn::HomeId::FIRST,
+        caller_tags: vec![call.a_leg_invite.from_tag.clone()],
+        call_refs: Vec::new(),
+    };
+    for (peer, trips) in [(Some("box8"), 0), (None, 0), (Some("box7"), 1)] {
+        super::message_budget::end_calls_holding(ctx, &trip(peer));
+        assert_eq!(n.metrics.message_budget_trips(), trips, "{peer:?}");
     }
 }

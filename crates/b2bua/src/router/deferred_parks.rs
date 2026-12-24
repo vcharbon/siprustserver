@@ -85,7 +85,8 @@ impl DeferredParks {
         let call_id = req.call_id().as_str();
         let from_tag = req.from().tag().unwrap_or("");
         let lookup = IndexLookup::Invite { call_id, from_tag };
-        let Some(hit) = resolve_in(&self.index, &lookup, &mut lookup.key_buffer()) else {
+        let Some(hit) = resolve_in(&self.index, (&lookup, None), &mut lookup.key_buffer(None))
+        else {
             return false;
         };
         let Some(deferred) = self.calls.get(&hit.call_ref) else { return false };

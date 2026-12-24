@@ -3,7 +3,7 @@
 
 use super::*;
 
-const MALLORYS: &str = "sip:mallory@192.0.2.10:5060";
+pub(super) const MALLORYS: &str = "sip:mallory@192.0.2.10:5060";
 const NOBODY: &str = "sip:nobody@192.0.2.10:5060";
 const MARKS: [&str; 3] = ["cr=", "lg=", "ci="];
 
@@ -17,10 +17,28 @@ fn under_the_marks_of(victim: &str, own: &str) -> String {
 impl Scene {
     /// The callers are written to on their connections, their Contacts naming where
     /// nothing listens.
-    fn reached_where_connected(&self) {
+    pub(super) fn reached_where_connected(&self) {
         let why = "what is for a peer goes to it alone, wherever its Contact says (ADR-0087)";
         let waiver = WaiverScope::rule("mid-dialog-wire-destination", why).on_party("b2bua");
         self.h.waive(waiver);
+    }
+
+    /// Alice's first try, which Bob refuses: what a request marks the call with that her
+    /// next try under the same identity opens.
+    async fn marks_of_a_first_try(&mut self, release: &watch::Sender<bool>) -> String {
+        release.send_replace(true);
+        self.alice.send(invite("up", SOMEONE, "1")).await;
+        let mut ringing = self.bob.receive("INVITE").await;
+        ringing.respond(180, "Ringing").await;
+        let (target, _) = target_and_to(&self.alice.answered(180, "INVITE").await);
+        ringing.respond(486, "Busy Here").await;
+        self.bob.receive("ACK").await;
+        let to = header(&self.alice.answered(486, "INVITE").await, "To");
+        let ack = Sent { method: "ACK", to: &to, ..invite("up", SOMEONE, "1") };
+        self.alice.send(ack).await;
+        settle_until(|| self.sut.is_reaped()).await;
+        release.send_replace(false);
+        target
     }
 
     /// Its call nobody answers ends at the node's setup bound: `sent`, its INVITE,
@@ -35,7 +53,7 @@ impl Scene {
     }
 }
 
-fn to_mallory_or_to_bob() -> impl CallDecisionEngine {
+pub(super) fn to_mallory_or_to_bob() -> impl CallDecisionEngine {
     let route = |req: &NewCallRequest| {
         let host = if req.ruri.contains("mallory") { "192.0.2.7" } else { "192.0.2.2" };
         let port = if req.ruri.contains("mallory") { 49152 } else { 5060 };
@@ -45,7 +63,7 @@ fn to_mallory_or_to_bob() -> impl CallDecisionEngine {
 }
 
 /// The first request of `method` among what `party` heard.
-async fn asked(party: &mut Caller, method: &str) -> String {
+pub(super) async fn asked(party: &mut Caller, method: &str) -> String {
     let heard = party.heard().await;
     let asked = heard.iter().find(|m| m.starts_with(&format!("{method} ")));
     asked.unwrap_or_else(|| panic!("no {method} in {heard:#?}")).clone()
@@ -151,6 +169,7 @@ async fn what_another_peer_sends_a_call_that_waits_costs_it_nothing() {
         c.max_messages_per_call_lifetime = 50;
     })
     .await;
+    let target = s.marks_of_a_first_try(&release).await;
     let mut holders = Vec::new();
     for (n, call) in [(3, "first"), (4, "second")] {
         let mut holder = connect(&s.net, &format!("192.0.2.{n}:49152")).await;
@@ -158,14 +177,14 @@ async fn what_another_peer_sends_a_call_that_waits_costs_it_nothing() {
         holders.push((holder, call));
     }
     s.h.advance(Duration::from_millis(300)).await;
-    s.alice.send(invite("up", SOMEONE, "1")).await;
+    s.alice.send(Sent { cseq: 2, ..invite("up", SOMEONE, "r") }).await;
     s.h.advance(Duration::from_millis(100)).await;
 
-    let target = "sip:b2bua@192.0.2.10:5060;callRef=w0%7Cup%40192.0.2.1%7Cup;leg=a";
     let to = "<sip:bob@192.0.2.10>;tag=x";
     for n in 0..200 {
         let (call, branch) = (format!("m{n}"), format!("f{n}"));
-        let bye = Sent { method: "BYE", target, call: &call, to, cseq: 1, branch: &branch };
+        let bye =
+            Sent { method: "BYE", target: &target, call: &call, to, cseq: 1, branch: &branch };
         s.mallory.send(bye).await;
     }
     let refused = s.mallory.heard().await;
@@ -181,11 +200,13 @@ async fn what_another_peer_sends_a_call_that_waits_costs_it_nothing() {
     ringing.respond(200, "OK").with_sdp(ANSWER_SDP).await;
     let (target, to) = target_and_to(&s.alice.answered(200, "INVITE").await);
     let hers = Names { target, to };
-    s.alice.send(hers.sent("ACK", 1, "2")).await;
+    s.alice.send(hers.sent("ACK", 2, "2")).await;
     s.bob.receive("ACK").await;
     s.h.advance(Duration::from_secs(5)).await;
     assert!(s.bob.take_queued().await.is_none(), "the call is up");
-    s.hangs_up(&hers).await;
+    s.alice.send(hers.sent("BYE", 3, "bye")).await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    s.alice.answered(200, "BYE").await;
     drop(holders);
     s.finish().await;
 }

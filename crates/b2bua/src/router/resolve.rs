@@ -73,10 +73,10 @@ impl Resolution {
 }
 
 /// Resolve the `callRef`, source leg and incarnation for an event
-/// (synchronous, no blocking). A response that answered a client transaction is
-/// of the call and the leg its request was sent for, `sent_for`, whatever its Via
-/// marks: the peer that answers writes that Via, and knows no other call by its
-/// branch.
+/// (synchronous, no blocking). A response of an authenticated peer that answered a
+/// client transaction is of the call and the leg its request was sent for, `sent_for`,
+/// whatever its Via marks: the peer that answers writes that Via, and knows no other
+/// call by its branch.
 pub(super) fn resolve(
     ctx: &RouterCtx,
     event: &CallEvent,
@@ -140,16 +140,28 @@ fn incarnation(event: &CallEvent, call_ref: Option<&str>) -> Option<String> {
     Some(call::derive_incarnation(call_ref?, &mark))
 }
 
+/// The `callRef` of the call an INVITE of `call_id` and `from_tag` opens here: of the
+/// authenticated `peer` that sent it, if any, and apart from another's under the same
+/// two.
+fn call_ref_of(ctx: &RouterCtx, (call_id, from_tag): (&str, &str), peer: Option<&str>) -> String {
+    let node = &ctx.config.self_ordinal;
+    match peer {
+        None => call::derive_call_ref(node, call_id, from_tag),
+        Some(peer) => {
+            let mark = ctx.stateless_tagger.for_caller(peer, call_id, from_tag);
+            call::derive_call_ref_of(node, call_id, from_tag, &mark)
+        }
+    }
+}
+
 fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
     match event {
         CallEvent::Sip { message, peer, .. } => match message.as_ref() {
             SipMessage::Request(req) => {
                 if req.method() == Method::Invite && req.to().tag().is_none() {
-                    let call_ref = call::derive_call_ref(
-                        &ctx.config.self_ordinal,
-                        req.call_id().as_str(),
-                        req.from().tag().unwrap_or(""),
-                    );
+                    let from_tag = req.from().tag().unwrap_or("");
+                    let call_ref =
+                        call_ref_of(ctx, (req.call_id().as_str(), from_tag), peer.as_deref());
                     return Resolution {
                         call_ref: Some(call_ref),
                         source_leg_id: "a".into(),
@@ -225,9 +237,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                 .state
                 .resolve_from_peer(IndexLookup::Cancel { call_id, from_tag }, peer.as_deref())
                 .map(|hit| hit.call_ref)
-                .unwrap_or_else(|| {
-                    call::derive_call_ref(&ctx.config.self_ordinal, call_id, from_tag)
-                });
+                .unwrap_or_else(|| call_ref_of(ctx, (call_id, from_tag), peer.as_deref()));
             Resolution {
                 call_ref: Some(call_ref),
                 source_leg_id: "a".into(),
@@ -415,19 +425,20 @@ fn stated_call_ref(req: &sip_message::SipRequest) -> Option<String> {
 
 /// Whether the router attributes the server transaction of `req` to the call
 /// it resolves `req` to: `req` states no `callRef` (an element rewrote its
-/// Request-URI, so the call is found by dialog identity) and opens a
-/// transaction the transaction layer attributes by the Request-URI when it
-/// states one. An ACK opens none and a CANCEL's transaction is attributed to
+/// Request-URI, so the call is found by dialog identity), or an authenticated peer
+/// sent it, whose word on it is judged first (`is_of_a_peer`); and it opens a
+/// transaction the transaction layer attributes by the Request-URI when nobody is
+/// authenticated and it states one. An ACK opens none and a CANCEL's transaction is attributed to
 /// no call. An out-of-dialog INVITE's is not attributed here: one that opens
 /// a call is attributed to none, and one that copies a call's INVITE is
 /// relinquished or takes the attribution of the seed whose final it takes.
-pub(super) fn attributed_on_resolution(req: &sip_message::SipRequest) -> bool {
+pub(super) fn attributed_on_resolution(req: &sip_message::SipRequest, is_of_a_peer: bool) -> bool {
     let method = req.method();
     let opens_call = method == Method::Invite && req.to().tag().is_none();
     !opens_call
         && method != Method::Ack
         && method != Method::Cancel
-        && stated_call_ref(req).is_none()
+        && (is_of_a_peer || stated_call_ref(req).is_none())
 }
 
 /// The index lookup for a request that carries no `callRef` of ours: a CANCEL

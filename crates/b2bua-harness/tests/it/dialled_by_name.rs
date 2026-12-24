@@ -23,6 +23,8 @@ use sip_net_testkit::SimulatedSignalingNetwork;
 
 use crate::common::connected_caller::{header, invite, target_and_to, Caller, Sent};
 
+mod two_boxes;
+
 const NODE: &str = "192.0.2.10:5060";
 const ALICE: &str = "192.0.2.5:5060";
 /// Where the phone system's connection comes from, and the name that proves.

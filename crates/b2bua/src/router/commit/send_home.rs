@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 
 use call::Call;
 use sip_net::stream::PeerName;
+use sip_net::PeerAt;
 use sip_txn::{HomeId, NextHop};
 
 use crate::config::B2buaConfig;
@@ -35,8 +36,9 @@ pub(super) fn home_of(
 }
 
 /// Where `eff`, an emission of `call`, goes. For a leg that names its peer it goes
-/// to that peer whatever the address: one that is no IP literal, a name or
-/// nothing, gives way to where the leg's first message came from or went to, else
+/// to that peer whatever the address, the box of it that last wrote on the leg first:
+/// an address that is no IP literal, a name or nothing, gives way to where that one
+/// wrote from, else to where the leg's first message came from or went to, else
 /// to where the peer is `connected` from now. Refused where there is no address, or
 /// the leg names what is no peer's name.
 pub(super) fn hop_of(
@@ -46,14 +48,15 @@ pub(super) fn hop_of(
 ) -> Result<NextHop, CannotLeave> {
     let address = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1);
     let leg = eff.leg_id.as_deref().and_then(|leg_id| call::helpers::find_leg(call, leg_id));
-    let Some((leg, peer)) = leg.and_then(|leg| Some((leg, leg.peer.as_deref()?))) else {
+    let Some((leg, peer)) = leg.and_then(|leg| Some((leg, leg.peer.as_ref()?))) else {
         return address.map(NextHop::from).ok_or(CannotLeave::Unaddressable);
     };
-    let peer = PeerName::new(peer).map_err(|_| CannotLeave::Unaddressable)?;
+    let last_at = peer.last_at;
+    let name = PeerName::new(&peer.name).map_err(|_| CannotLeave::Unaddressable)?;
     let first = || sip_net::ip_socket_addr(&leg.source.address, leg.source.port);
-    let address = address.or_else(first).or_else(|| connected(&peer));
+    let address = address.or(last_at).or_else(first).or_else(|| connected(&name));
     let address = address.ok_or(CannotLeave::NotConnected)?;
-    Ok(NextHop { address, peer: Some(peer) })
+    Ok(NextHop { address, peer: Some(PeerAt { name, last_at }) })
 }
 
 #[cfg(test)]

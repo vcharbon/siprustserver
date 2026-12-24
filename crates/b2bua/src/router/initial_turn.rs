@@ -21,7 +21,7 @@ use crate::admission::{class_of, Class};
 use crate::caps::{Checked, Gauge, Tripped};
 use crate::effects::{HandlerEffects, HandlerResult};
 use crate::initial_consult::{cancelled_setup, handle_initial_invite, Consulted};
-use crate::initial_invite::build_initial_call_on;
+use crate::initial_invite::build_initial_call_as;
 use crate::new_calls::Refusal;
 use crate::repl::ReadinessState;
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
@@ -185,8 +185,9 @@ async fn initial_invite_turn(
         return Turn::Consumed;
     }
 
-    let mut call = build_initial_call_on(req, src, (&ctx.config, home), &mut turn.ids, now_ms);
-    call.a_leg.peer = peer.map(str::to_string);
+    let named = (call_ref.to_string(), peer);
+    let mut call =
+        build_initial_call_as(req, src, (&ctx.config, home), named, &mut turn.ids, now_ms);
     call.caller_peer = caller.cloned().map(Box::new);
     call.received_at = budget.received_ms(&ctx.clock).map_or(now_ms, |at| at.min(now_ms));
     crate::generation_source::pin_at_creation(ctx.generations.as_ref(), &mut call);

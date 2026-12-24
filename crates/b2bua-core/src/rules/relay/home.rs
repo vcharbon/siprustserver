@@ -30,8 +30,8 @@ pub struct StatedHome<'a> {
 impl StatedHome<'_> {
     /// The peer the leg dialled is with, as its record names it: in small letters,
     /// as the connection of that peer names it.
-    pub fn leg_peer(self) -> Option<String> {
-        self.peer.map(str::to_ascii_lowercase)
+    pub fn leg_peer(self) -> Option<call::LegPeer> {
+        self.peer.map(|name| call::LegPeer::named(name.to_ascii_lowercase()))
     }
 
     /// [`home_place`](Self::home_place), refused for a named peer where the node

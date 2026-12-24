@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use call::TxnTimeoutKind;
 use sip_message::{Method, SipHeader, SipMessage};
-use sip_net::stream::PeerIdentity;
+use sip_net::stream::{PeerIdentity, PeerName};
 use tokio::time::Instant;
 
 use crate::layer::HomeId;
@@ -36,8 +36,9 @@ pub enum TransactionEvent {
         /// (it shares its INVITE's branch and is never handed to that
         /// transaction); always `false` for a request.
         matched_client_txn: bool,
-        /// A response that matched: the call its request was sent for, as this node
-        /// marked it. What the response's own Via marks is its sender's word.
+        /// A response of an authenticated peer that matched: the call its request was
+        /// sent for, as this node marked it. What the response's own Via marks is its
+        /// sender's word.
         sent_for: Option<Box<SentFor>>,
         /// The datagram the message arrived as, byte for byte. A request's
         /// `message` carries the top Via the server transport stamped on
@@ -153,6 +154,9 @@ pub enum TransactionEvent {
 pub struct CallIdBudgetTrip {
     /// The Call-ID muted.
     pub call_id: String,
+    /// The authenticated peer it is muted with, and with no other; `None` where peers
+    /// are not authenticated.
+    pub peer: Option<PeerName>,
     /// The home whose budget of the Call-ID tripped (ADR-0079): the Call-ID
     /// is muted there alone, its calls of another home untouched.
     pub home: HomeId,
@@ -176,19 +180,19 @@ pub struct SentFor {
 
 impl TransactionEvent {
     /// The response `resp` received from `src` on `home`, sent by `peer`, its
-    /// datagram its own image; `sent_for` the call of the request it answers, `None`
-    /// where it matched no client transaction.
+    /// datagram its own image; whether it matched a client transaction, and the call
+    /// of the request it answers.
     pub(crate) fn response(
         resp: sip_message::SipResponse,
         ((src, home), peer): ((SocketAddr, HomeId), Option<Arc<PeerIdentity>>),
-        sent_for: Option<SentFor>,
+        (matched_client_txn, sent_for): (bool, Option<SentFor>),
     ) -> Self {
         let datagram = resp.image().clone();
         TransactionEvent::Message {
             message: Box::new(SipMessage::Response(resp)),
             src,
             home,
-            matched_client_txn: sent_for.is_some(),
+            matched_client_txn,
             sent_for: sent_for.map(Box::new),
             datagram,
             peer,

@@ -14,6 +14,11 @@ fn arb_remote_info() -> impl Strategy<Value = RemoteInfo> {
     ("[a-z0-9.]{1,15}", any::<u16>()).prop_map(|(address, port)| RemoteInfo { address, port })
 }
 
+fn arb_leg_peer() -> impl Strategy<Value = LegPeer> {
+    ("[a-z][a-z0-9-]{0,11}", proptest::option::of(any::<std::net::SocketAddr>()))
+        .prop_map(|(name, last_at)| LegPeer { name, last_at })
+}
+
 fn arb_leg_kind() -> impl Strategy<Value = LegKind> {
     prop_oneof![
         Just(LegKind::A),
@@ -49,10 +54,7 @@ pub(super) fn arb_leg() -> BoxedStrategy<Leg> {
         (
             proptest::option::of((0usize..4).prop_map(AttemptId)),
             arb_ring(),
-            (
-                proptest::option::of("[a-z][a-z0-9-]{0,11}"),
-                proptest::option::of("[a-z][a-z0-9-]{0,11}"),
-            ),
+            (proptest::option::of("[a-z][a-z0-9-]{0,11}"), proptest::option::of(arb_leg_peer())),
         ),
     )
         .prop_map(

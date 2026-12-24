@@ -1,7 +1,10 @@
-//! Whom a leg this node dialled by address alone is with ([`name`]): where peers
-//! are authenticated a leg names its peer from its first request on (ADR-0087).
+//! Whom a leg this node dialled by address alone is with ([`name`]), and where a leg's
+//! peer was last heard ([`note_heard`]): where peers are authenticated a leg names its
+//! peer from its first request on (ADR-0087).
 
 use b2bua_core::effects::{HandlerResult, OutboundBody};
+use b2bua_sdk::event::CallEvent;
+use call::Call;
 use sip_txn::HomeId;
 
 use super::RouterCtx;
@@ -29,6 +32,21 @@ pub(super) fn name(ctx: &RouterCtx, result: &mut HandlerResult) {
         let home = ctx.config.home_index(leg.home.as_deref()).map(HomeId::new);
         let address = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1);
         let peer = address.zip(home).and_then(|(address, home)| ctx.txn.peer_at(address, home));
-        leg.peer = peer.map(|name| name.to_string());
+        leg.peer = peer.map(|name| call::LegPeer::named(name.as_str()));
+    }
+}
+
+/// Record where the peer of the leg `leg_id` of `call` wrote `event` from, a message of
+/// that leg: of the boxes that may prove its name, the one the leg is with now.
+pub(super) fn note_heard(call: &mut Call, event: &CallEvent, leg_id: &str) {
+    let CallEvent::Sip { src, peer: Some(sender), .. } = event else { return };
+    let leg = if call.a_leg.leg_id == leg_id {
+        Some(&mut call.a_leg)
+    } else {
+        call.b_legs.iter_mut().find(|leg| leg.leg_id == leg_id)
+    };
+    let peer = leg.and_then(|leg| leg.peer.as_mut());
+    if let Some(peer) = peer.filter(|peer| *peer.name == **sender) {
+        peer.last_at = Some(*src);
     }
 }

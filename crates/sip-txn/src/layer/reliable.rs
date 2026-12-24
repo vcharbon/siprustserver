@@ -13,6 +13,7 @@ use sip_message::received::{
     observed_source, reopened_destination, stamp_received, stamped_destination, Received,
 };
 use sip_message::{is_written_response, SipMessage, SipRequest, SipResponse};
+use sip_net::stream::{PeerIdentity, PeerName};
 use sip_net::types::{ConnectionId, Recipient, SendErrorKind};
 use sip_net::{SendError, UdpEndpoint};
 use sip_retransmit::{Ladder, Schedule};
@@ -57,11 +58,17 @@ pub(super) struct Back {
     connection: ConnectionId,
     /// Where a connection is opened to it once that one is closed (§18.2.2).
     listening: SocketAddr,
+    /// The authenticated peer on it, if any.
+    peer: Option<Arc<PeerIdentity>>,
 }
 
 impl Back {
     pub(super) fn is_of_the_peer_of(&self, other: &Self) -> bool {
         self.connection.is_of_the_peer_of(other.connection)
+    }
+
+    pub(super) fn peer(&self) -> Option<&PeerName> {
+        self.peer.as_ref().map(|peer| &peer.name)
     }
 
     pub(super) fn is_of_a_known_peer(&self) -> bool {
@@ -103,6 +110,14 @@ impl Toward {
         match self {
             Self::Request(hop) => hop.address,
             Self::Answer { address, .. } => *address,
+        }
+    }
+
+    /// The authenticated peer it is for, if any.
+    pub(super) fn peer(&self) -> Option<&PeerName> {
+        match self {
+            Self::Request(hop) => hop.peer.as_ref().map(|peer| &peer.name),
+            Self::Answer { back, .. } => back.as_ref()?.peer(),
         }
     }
 
@@ -155,7 +170,7 @@ impl Owner {
             let (host, port) = observed_source(src);
             let stamped = via.clone().stamped_from(&host, port);
             let listening = reopened_destination(&stamped).unwrap_or(src);
-            Arc::new(Back { connection, listening })
+            Arc::new(Back { connection, listening, peer: self.sender.clone() })
         });
         Toward::Answer { address, back }
     }

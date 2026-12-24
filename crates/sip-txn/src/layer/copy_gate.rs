@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use crate::metrics::CopyKind;
 
-use super::call_id_budget::Retired;
+use super::call_id_budget::{counted_as, Retired};
 use super::copies::{request_class, Copies};
 use super::home::HomeId;
 use super::key::ServerTxnId;
@@ -93,8 +93,9 @@ impl Owner {
     /// past the schedule is absorbed and counted.
     pub(super) fn retired_copy(&mut self, req: &SipRequest, home: HomeId) -> Retired {
         let Some(id) = ServerTxnId::of_request(req) else { return Retired::Unknown };
-        let call_id = req.call_id().as_str();
-        let retired = self.budgets.of(home).copy_retired(call_id, id, Instant::now());
+        let peer = self.sender.as_ref().map(|sender| &sender.name);
+        let under = counted_as(req.call_id().as_str(), peer);
+        let retired = self.budgets.of(home).copy_retired(&under, id, Instant::now());
         if matches!(retired, Retired::Absorbed) {
             self.metrics.copies_past_schedule.add(copy_kind(req.method()).index());
         }
@@ -127,13 +128,14 @@ impl Owner {
         }
         let Some(key) = txn.server_key() else { return };
         let budgets = self.budgets.of(txn.home);
+        let under = counted_as(&txn.call_id, txn.with_peer()).into_owned();
         if let Some(copies) = cancel {
             let cancel_ok = txn.bound_to_tag().map(str::to_string);
             let cancel_key = key.under(&Method::Cancel);
-            budgets.retire(&txn.call_id, cancel_key, copies, (cancel_ok, txn.back.clone()), now);
+            budgets.retire(&under, cancel_key, copies, cancel_ok, now);
         }
         if let Some(copies) = request {
-            budgets.retire(&txn.call_id, key, copies, (None, txn.back.clone()), now);
+            budgets.retire(&under, key, copies, None, now);
         }
     }
 

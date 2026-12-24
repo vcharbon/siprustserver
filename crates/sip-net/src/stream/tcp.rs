@@ -9,6 +9,7 @@ use socket2::{Domain, Protocol, SockRef, Socket, TcpKeepalive, Type};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 
 use super::bytes::{ByteListener, ByteStream, ByteStreams};
+use super::secure::Ends;
 
 /// The connections the kernel holds complete before they are accepted, capped
 /// by `net.core.somaxconn`.
@@ -83,10 +84,15 @@ struct Listening {
 
 #[async_trait]
 impl ByteListener for Listening {
-    async fn accept(&self) -> io::Result<(ByteStream, SocketAddr)> {
-        let (stream, peer) = self.listener.accept().await?;
-        self.streams.settle(&stream)?;
-        Ok((Box::new(stream), peer))
+    /// A connection its peer left already is passed over: the fault is its own.
+    async fn accept(&self) -> io::Result<(ByteStream, Ends)> {
+        loop {
+            let (stream, peer) = self.listener.accept().await?;
+            let local = self.streams.settle(&stream).and_then(|()| stream.local_addr());
+            if let Ok(local) = local {
+                return Ok((Box::new(stream), Ends { local, peer }));
+            }
+        }
     }
 
     fn local_addr(&self) -> SocketAddr {

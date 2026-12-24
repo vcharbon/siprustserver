@@ -16,6 +16,7 @@ use b2bua_sdk::event::CallEvent;
 use sip_ids::TurnIds;
 use sip_message::{Method, SipMessage, SipResponse};
 use sip_net::stream::PeerName;
+use sip_net::PeerAt;
 use sip_txn::{HomeId, NextHop};
 
 use super::RouterCtx;
@@ -63,7 +64,8 @@ pub(super) async fn answer(
 /// when what it names is no IP address. `None` where that leads nowhere.
 fn hop_of(stated: &(String, u16), (src, peer): (SocketAddr, Option<&str>)) -> Option<NextHop> {
     let address = sip_net::ip_socket_addr(&stated.0, stated.1).or_else(|| peer.map(|_| src))?;
-    Some(NextHop { address, peer: peer.map(PeerName::new).transpose().ok()? })
+    let named = peer.map(PeerName::new).transpose().ok()?;
+    Some(NextHop { address, peer: named.map(|name| PeerAt { name, last_at: Some(src) }) })
 }
 
 /// Send what `event` is owed when it is a final to an INVITE that matched
@@ -98,7 +100,7 @@ mod tests {
         let named = ("callee.example.com".to_string(), 5061);
         let toward = |stated, peer| {
             hop_of(stated, (src, peer))
-                .map(|hop| (hop.address.to_string(), hop.peer.map(|name| name.to_string())))
+                .map(|hop| (hop.address.to_string(), hop.peer.map(|peer| peer.name.to_string())))
         };
         let him = || Some("box7".to_string());
         assert_eq!(toward(&elsewhere, Some("box7")), Some(("192.0.2.8:5061".into(), him())));

@@ -198,14 +198,14 @@ fn a_retired_record_meets_a_copy_until_64_t1_after_its_last_copy() {
     let mut b = Budgets::new(None);
     let key = invite_key("z9hG4bK-retired");
     b.opened("c1", None, None, t0);
-    b.retire("c1", key.clone(), Copies::first(Class::InviteClient, t0), (None, None), t0);
+    b.retire("c1", key.clone(), Copies::first(Class::InviteClient, t0), None, t0);
     b.closed("c1");
     let reopened = b.copy_retired("c1", key.id(), t0 + WINDOW - ms(1));
     assert!(matches!(reopened, Retired::Reopens(_)), "a copy inside 64·T1 re-opens it");
 
     let mut copied = Copies::first(Class::InviteClient, t0);
     copied.copy(t0 + WINDOW / 2);
-    b.retire("c1", key.clone(), copied, (None, None), t0 + WINDOW / 2);
+    b.retire("c1", key.clone(), copied, None, t0 + WINDOW / 2);
     let late = t0 + WINDOW;
     assert!(matches!(b.copy_retired("c1", key.id(), late), Retired::Absorbed), "past 64·T1");
     b.expire(late + WINDOW - ms(1));
@@ -225,7 +225,7 @@ fn a_cancels_record_answers_its_copies_until_64_t1_and_stays() {
     let key = invite_key("z9hG4bK-cancel").under(&sip_message::Method::Cancel);
     b.opened("c1", None, None, t0);
     let copies = Copies::first(Class::CancelClient, t0);
-    b.retire("c1", key.clone(), copies, (Some("dlg".to_string()), None), t0 + ms(5_000));
+    b.retire("c1", key.clone(), copies, Some("dlg".to_string()), t0 + ms(5_000));
     b.closed("c1");
     for at in [ms(6_000), WINDOW - ms(1)] {
         let answered = b.copy_retired("c1", key.id(), t0 + at);
@@ -242,7 +242,7 @@ fn a_full_map_keeps_an_entry_with_a_copy_record() {
     let mut b = budgets(5, 1);
     b.opened("kept", None, None, t0);
     let copies = Copies::first(Class::InviteClient, t0);
-    b.retire("kept", invite_key("z9hG4bK-kept"), copies, (None, None), t0);
+    b.retire("kept", invite_key("z9hG4bK-kept"), copies, None, t0);
     b.closed("kept");
     assert_eq!(b.admit("new", t0), Admission::Uncounted, "the record holds its place");
     b.expire(t0 + WINDOW);

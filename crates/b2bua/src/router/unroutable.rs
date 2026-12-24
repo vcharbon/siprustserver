@@ -211,8 +211,7 @@ fn stateless_tag(ctx: &RouterCtx, req: &SipRequest) -> String {
 }
 
 /// Answer and count `req`, from `src` on the home at place `home`, sent by the
-/// authenticated `peer`, if any, a request
-/// naming no call here, from that home.
+/// authenticated `peer`, if any, a request naming no call here, from that home.
 async fn on_request(
     ctx: &RouterCtx,
     req: &SipRequest,

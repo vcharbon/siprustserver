@@ -161,7 +161,7 @@ pub(super) fn cancelled_here(
     cseq: u32,
     peer: Option<&str>,
 ) -> bool {
-    let its_own = |call: &Call| copies(call, cseq) && call.a_leg.peer.as_deref() == peer;
+    let its_own = |call: &Call| copies(call, cseq) && call.a_leg.peer_name() == peer;
     ctx.unborn.holds_of(call_ref, cseq, peer)
         || ctx.state.resident(call_ref).is_some_and(|call| its_own(&call))
 }

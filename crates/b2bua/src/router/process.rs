@@ -172,6 +172,7 @@ pub(super) async fn process(
         if super::wrong_home::refused_in_turn(ctx, (event, matched_client_txn), res, &call).await {
             return false;
         }
+        super::dialled_peer::note_heard(&mut call, event, &res.source_leg_id);
         // A timer fire reaches the call only while its ledger holds the fired
         // instance, which leaves the ledger as it is delivered.
         let screened =

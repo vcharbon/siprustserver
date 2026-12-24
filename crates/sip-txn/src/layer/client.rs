@@ -376,6 +376,7 @@ impl Owner {
     ) -> bool {
         let top_via = resp.top_via();
         let branch = top_via.branch().unwrap_or_default();
+        self.heard_from(branch, arrival.0);
 
         // 100 Trying: absorb after nudging the matching client txn's state. An
         // INVITE client stops retransmitting on a provisional (§17.1.1.2); a
@@ -407,7 +408,7 @@ impl Owner {
                 }
             }
             if !reoffer && self.is_unopened_invite_response(&resp) {
-                let event = self.response_event(resp, arrival, None);
+                let event = self.response_event(resp, arrival, (false, None));
                 self.emit(event);
             }
             return matched;
@@ -437,7 +438,7 @@ impl Owner {
                 };
                 self.cancel_timer(key);
                 if !reoffer {
-                    let event = self.response_event(resp, arrival, None);
+                    let event = self.response_event(resp, arrival, (false, None));
                     self.emit(event);
                 }
                 return false;
@@ -511,7 +512,7 @@ impl Owner {
                     }
                     self.accept_2xx(branch, &resp);
                     // Critical: the transaction's only delivery of its final.
-                    let event = self.response_event(resp, arrival, sent_for);
+                    let event = self.response_event(resp, arrival, (matched_client_txn, sent_for));
                     self.emit_critical(event);
                     return true;
                 } else {
@@ -521,7 +522,7 @@ impl Owner {
                     if orphaned {
                         return true;
                     }
-                    let event = self.response_event(resp, arrival, sent_for);
+                    let event = self.response_event(resp, arrival, (matched_client_txn, sent_for));
                     self.emit_critical(event);
                     return true;
                 }
@@ -534,7 +535,7 @@ impl Owner {
         // transaction's provisional has no consumer at all.
         let orphaned = self.clients.get(branch).is_some_and(|t| t.orphaned);
         if (matched_client_txn && !orphaned) || !reoffer {
-            let event = self.response_event(resp, arrival, sent_for);
+            let event = self.response_event(resp, arrival, (matched_client_txn, sent_for));
             self.emit(event);
         }
         matched_client_txn

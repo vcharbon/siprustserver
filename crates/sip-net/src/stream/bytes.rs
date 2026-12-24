@@ -6,6 +6,8 @@ use std::net::SocketAddr;
 use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use super::secure::Ends;
+
 /// The bytes of one connection, both ways.
 pub trait ByteDuplex: AsyncRead + AsyncWrite + Send + Unpin {}
 
@@ -28,8 +30,9 @@ pub trait ByteStreams: Send + Sync {
 /// An address that accepts connections.
 #[async_trait]
 pub trait ByteListener: Send + Sync {
-    /// The next connection and its peer's address.
-    async fn accept(&self) -> io::Result<(ByteStream, SocketAddr)>;
+    /// The next connection and its two addresses: the local one is the one its peer
+    /// reached, whatever is listened on.
+    async fn accept(&self) -> io::Result<(ByteStream, Ends)>;
 
     /// The address listened on.
     fn local_addr(&self) -> SocketAddr;
