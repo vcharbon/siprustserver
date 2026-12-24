@@ -409,10 +409,25 @@ fn a_metrics_render_past_its_bound_answers_503() {
         ProbeServer::serve_std_rendering_on(&control, render, listener, routes, None).unwrap();
     let metrics = get_within(server.addr(), "/metrics", Duration::from_secs(2));
     assert!(
-        metrics.as_deref().is_some_and(|r| r.contains("503") && r.contains("render timed out")),
+        metrics.as_deref().is_some_and(|r| r.contains("503") && r.contains("not rendered")),
         "answered past the bound: {metrics:?}"
     );
     let ready = get_within(server.addr(), "/ready", Duration::from_millis(300));
     assert!(ready.is_some_and(|r| r.contains("200 OK")), "/ready answers");
     drop(main);
+}
+
+/// A scraper takes a body as whole: a render that failed gives none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_metrics_render_that_panics_answers_503() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let ready = always(ProbeState::Ready);
+    let routes = ProbeRoutes { metrics: Arc::new(|| panic!("no body")), ..routes("", ready) };
+    let on = Handle::current();
+    let render = RenderOn { runtime: on.clone(), bound: Duration::from_secs(2) };
+    let server = ProbeServer::serve_std_rendering_on(&on, render, listener, routes, None).unwrap();
+    let addr = server.addr();
+    let get = move || get_within(addr, "/metrics", Duration::from_secs(2));
+    let metrics = tokio::task::spawn_blocking(get).await.unwrap();
+    assert!(metrics.as_deref().is_some_and(|r| r.contains("503")), "{metrics:?}");
 }

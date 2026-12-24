@@ -61,9 +61,14 @@ impl OwnCertificate {
         Ok((validity.not_before.timestamp(), validity.not_after.timestamp()))
     }
 
-    /// How long after 1970 the certificate ends.
+    /// How long after 1970 the chain shown stops holding: the first of its
+    /// certificates to end.
     pub fn ends_at(&self) -> Result<Duration, SettingsRefused> {
-        let (_, not_after) = self.dates()?;
+        let (_, own) = self.dates()?;
+        let not_after = self.chain.iter().skip(1).try_fold(own, |first, der| {
+            let (_, read) = X509Certificate::from_der(der).map_err(refused)?;
+            Ok(first.min(read.validity().not_after.timestamp()))
+        })?;
         u64::try_from(not_after).map(Duration::from_secs).map_err(refused)
     }
 

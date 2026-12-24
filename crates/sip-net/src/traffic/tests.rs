@@ -21,7 +21,7 @@ fn series(text: &str) -> usize {
 
 /// Counts something in every family for `peer`.
 fn meet(traffic: &Traffic, peer: Option<&PeerName>) {
-    let row = traffic.of(peer);
+    let row = traffic.met(peer);
     let mut connection = Counted::open(row.clone(), TLS_IN);
     connection.ended = CloseReason::PeerClosed;
     row.message(Transport::Tls, Direction::In, MessageKind::of_written(b"INVITE sip:a SIP/2.0"));
@@ -47,11 +47,28 @@ fn the_number_of_series_is_bounded_whatever_the_number_of_peers() {
     assert_eq!(first.dials(DialResult::Opened), 1, "one met before the bound keeps its own");
 }
 
+/// A route may state any name, one a caller chose included.
+#[test]
+fn a_name_no_endpoint_met_takes_no_label() {
+    let traffic = Traffic::of_at_most(8);
+    for n in 0..100 {
+        let ghost = name(&format!("ghost-{n}.example.net"));
+        traffic.of(Some(&ghost)).unreached();
+        assert_eq!(traffic.label(&ghost), OVERFLOW);
+    }
+    assert_eq!(traffic.past_the_bound.messages_unreached(), 100);
+    let trunk = name("trunk.example.net");
+    traffic.met(Some(&trunk));
+    traffic.of(Some(&trunk)).unreached();
+    assert_eq!(traffic.label(&trunk), "trunk.example.net");
+    assert_eq!(series(&traffic.prometheus_text()), 2);
+}
+
 #[test]
 fn the_labels_kept_for_other_uses_name_no_peer() {
     let traffic = Traffic::default();
     for kept in [NOBODY, OVERFLOW] {
-        traffic.of(Some(&name(kept))).unreached();
+        traffic.met(Some(&name(kept))).unreached();
     }
     assert_eq!(traffic.of(None).messages_unreached(), 0);
     assert_eq!(traffic.past_the_bound.messages_unreached(), 2);
@@ -66,7 +83,7 @@ fn a_group_shares_one_label_and_a_grouping_that_fails_loses_no_count() {
     });
     let traffic = Traffic::of_at_most(2).grouped_by(grouping);
     for peer in ["a.small.example", "b.small.example", "large", "broken"] {
-        traffic.of(Some(&name(peer))).unreached();
+        traffic.met(Some(&name(peer))).unreached();
     }
     let of = |label: &str| traffic.apart(name(label)).map(|row| row.messages_unreached());
     assert_eq!((of("small"), of("large"), of("third")), (Some(2), Some(1), None));

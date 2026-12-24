@@ -10,12 +10,14 @@
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_message::Transport;
 
 use crate::stream::{BindStreamOpts, PeerName, StreamCounters};
+use crate::traffic::Traffic;
 use crate::types::{
     BindError, BindErrorReason, BindUdpOpts, Recipient, SendError, SendErrorKind,
     UdpEndpointCounters, UdpPacket, UndeliveredPacket,
@@ -141,6 +143,13 @@ pub trait UdpEndpoint: Send + Sync {
         None
     }
 
+    /// Where a stream endpoint counts its connections by peer, and so where its node
+    /// counts their messages; `None` over UDP. An endpoint that wraps another forwards
+    /// it.
+    fn traffic(&self) -> Option<Arc<Traffic>> {
+        None
+    }
+
     /// The buffer sizes the kernel granted this endpoint's socket. `None` for
     /// an endpoint with no kernel socket of its own (the simulated fabric, test
     /// doubles, logical sub-endpoints).
@@ -252,6 +261,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn stream_counters(&self) -> Option<StreamCounters> {
         (**self).stream_counters()
+    }
+    fn traffic(&self) -> Option<Arc<Traffic>> {
+        (**self).traffic()
     }
     fn socket_buffers(&self) -> Option<crate::types::SocketBuffers> {
         (**self).socket_buffers()

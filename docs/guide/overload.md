@@ -360,7 +360,9 @@ its count falls. With a mean call duration `T`, `L` live calls and a ceiling `C`
 | `b2bua_udp_queue_wait_ms` | The wait of the oldest datagram in the UDP input queue. |
 | `sip_net_listener_unread_connections{listener}` | Connections a worker does not read now, because it takes messages too slowly. |
 | `sip_net_listener_handshakes_total{listener,result}` | Connections that a TLS listener secured, or why it refused them. `crowded` shows a flood. |
-| `sip_net_messages_total{peer,transport,direction,kind}` | The messages of each authenticated peer: which one sends too much. |
+| `sip_net_messages_total{peer,transport,direction,kind}` | The messages of each authenticated peer, those that the overload brake answers included: which one sends too much. |
+| `sip_net_listener_pre_ingress_total{listener,action}` | What the overload brake did with the messages of a TCP or TLS home. `replied` is the 503 of the brake. |
+| `sip_net_messages_unreached_total{peer}` | Messages that no connection took to a peer. `_overflow` includes the peers that the worker never connected to. |
 | `b2bua_cap_trips_total{cap}` | Calls ended for a bound. |
 | `b2bua_cap_peak{cap}`, `b2bua_call_record_bytes` | How near calls come to each bound. The histogram gives the size of each call record that a worker writes. |
 | `b2bua_limiter_breaker_open`, `b2bua_limiter_uncounted_calls` | The limiter is unreachable, and how many calls run without a count. |

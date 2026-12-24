@@ -16,12 +16,23 @@ const LISTENER: Dim = Dim::new("listener", &[]);
 /// `secured`, or the label of an [`Insecure`].
 const RESULT: Dim = Dim::new("result", &[]);
 
+/// What a pre-ingress hook, the overload brake, made of a message.
+const ACTIONS: [&str; 4] = ["dropped", "panicked", "replied", "reply_failed"];
+const ACTION: Dim = Dim::new("action", &ACTIONS);
+
 const BY_LISTENER: Labels = Labels::Product(&[LISTENER]);
 
 const HANDSHAKES: Family = Family::counter(
     "sip_net_listener_handshakes_total",
     Labels::Product(&[LISTENER, RESULT]),
     "Connections peers opened to a listener that secures them, by result: secured, or why not. crowded: closed unread, too many being secured.",
+)
+.semi_open();
+
+const PRE_INGRESS: Family = Family::counter(
+    "sip_net_listener_pre_ingress_total",
+    Labels::Product(&[LISTENER, ACTION]),
+    "Messages the overload brake did not pass on: dropped, or answered by itself (replied; reply_failed: counted there too, no room for the answer). panicked: a defect of the brake, the message was passed on.",
 )
 .semi_open();
 
@@ -75,6 +86,7 @@ const ACCEPT_ERRORS: Family =
 /// The families of the listeners, in exposition order.
 pub const FAMILIES: &[Family] = &[
     HANDSHAKES,
+    PRE_INGRESS,
     SECURING,
     SECURING_MAX,
     CERTIFICATE_END,
@@ -100,6 +112,18 @@ fn handshakes((name, _, counted): &Read<'_>) -> Vec<(Vec<String>, u64)> {
     results.map(|(result, count)| (vec![name.to_string(), result.to_string()], count)).collect()
 }
 
+fn pre_ingress((name, listener, _): &Read<'_>) -> Vec<(Vec<String>, u64)> {
+    let counted = listener.counters();
+    let counts = [
+        counted.pre_ingress_dropped,
+        counted.pre_ingress_panics,
+        counted.pre_ingress_replies,
+        counted.pre_ingress_reply_failures,
+    ];
+    let actions = ACTIONS.into_iter().zip(counts);
+    actions.map(|(action, count)| (vec![name.to_string(), action.to_string()], count)).collect()
+}
+
 /// The exposition of [`FAMILIES`] over `listeners`; an endpoint that carries datagrams
 /// has no row.
 pub fn prometheus_text(listeners: &[Listener]) -> String {
@@ -111,6 +135,7 @@ pub fn prometheus_text(listeners: &[Listener]) -> String {
     let number = |of: usize| u64::try_from(of).unwrap_or(u64::MAX);
     let mut text = String::new();
     HANDSHAKES.render_rows(&mut text, secured().flat_map(handshakes).collect::<Vec<_>>());
+    PRE_INGRESS.render_rows(&mut text, read.iter().flat_map(pre_ingress).collect::<Vec<_>>());
     let mut of_each = |family: &Family,
                        is_of_tls: bool,
                        value: &dyn Fn(&Read<'_>) -> Option<u64>| {

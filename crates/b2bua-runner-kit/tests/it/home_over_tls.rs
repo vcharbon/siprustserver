@@ -4,16 +4,17 @@
 //! never served plain: the boot is refused instead.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{NewCallResponse, ScriptedDecisionEngine};
 use b2bua::B2buaCore;
 use b2bua_runner_kit::{ConfigCheck, Connections, FurtherHome, RunnerBase, RunnerEnv};
 use sip_clock::Clock;
 use sip_message::{sniff, Transport};
-use sip_net::stream::{PeerName, Securing};
+use sip_net::stream::{ByteStream, Ends, Insecure, PeerName, Secured, Securing};
 use sip_net::{
     BindStreamOpts, BindUdpOpts, RealSignalingNetwork, SignalingNetwork, Traffic, UdpEndpoint,
 };
@@ -59,6 +60,31 @@ fn tls(
         )
     };
     Arc::new(Tls::new(&settings, Clock::test_at(NOW * 1_000)).expect("serves"))
+}
+
+/// Its `Tls`, noting the thread each peer is let in on.
+struct Noting(Arc<Tls>, Arc<Mutex<Vec<String>>>);
+
+#[async_trait]
+impl Securing for Noting {
+    async fn accept(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
+        let on = std::thread::current().name().unwrap_or("unnamed").to_string();
+        self.1.lock().expect("notes").push(on);
+        self.0.accept(stream, ends).await
+    }
+
+    async fn connect(
+        &self,
+        stream: ByteStream,
+        ends: Ends,
+        to: &PeerName,
+    ) -> Result<Secured, Insecure> {
+        self.0.connect(stream, ends, to).await
+    }
+
+    fn expected(&self, address: SocketAddr) -> Vec<PeerName> {
+        self.0.expected(address)
+    }
 }
 
 /// An address of `ip` no socket holds, over UDP or TCP.
@@ -178,9 +204,10 @@ async fn a_peers_call_goes_through_and_a_stranger_is_let_in_nowhere() {
     let callee = UdpSocket::bind("127.0.0.92:0").await.expect("the callee binds");
     let (first, second) = (free("127.0.0.90"), free("127.0.0.91"));
     let traffic = Arc::new(Traffic::of_at_most(4));
-    let connections = Connections::default()
-        .secured("trunks", tls(NODE_NAME, (&carriers, &carriers), None))
-        .counted_in(traffic);
+    let let_in_on = Arc::new(Mutex::new(Vec::new()));
+    let noting = Noting(tls(NODE_NAME, (&carriers, &carriers), None), let_in_on.clone());
+    let connections =
+        Connections::default().secured("trunks", Arc::new(noting)).counted_in(traffic);
     let env = env(first, second, Transport::Tls);
     let metrics = env.metrics_addr.parse().expect("an address");
     let (base, core) = node(env, &connections, callee.local_addr().expect("bound")).await;
@@ -211,6 +238,9 @@ async fn a_peers_call_goes_through_and_a_stranger_is_let_in_nowhere() {
     let ended = timeout(SOON, plain.read_to_end(&mut said)).await.expect("closed");
     assert!(ended.is_err() || !String::from_utf8_lossy(&said).contains("SIP/2.0"), "{said:?}");
     assert!(timeout(Duration::from_millis(500), stranger.recv()).await.is_err());
+
+    let on = let_in_on.lock().expect("notes").clone();
+    assert_eq!(on, ["securing"; 3], "a flood of handshakes takes no time of a call");
 
     let body = scraped(metrics).await;
     let says = |line: &str| assert!(body.lines().any(|told| told == line), "{line}:\n{body}");
@@ -263,6 +293,12 @@ async fn a_home_over_tls_is_served_secured_or_not_at_all() {
             assert!(std::net::TcpListener::bind(home).is_ok(), "{home} is bound: {why}");
         }
     }
+    let mut unserved = env(free("127.0.0.96"), free("127.0.0.97"), Transport::Tls);
+    unserved.further_homes[0].limits.max_securing = 0;
+    let refused = unserved.bind_with("home-over-tls", &with("trunks")).await.err();
+    let why = "max_securing is 0: no connection would be served";
+    let is_told = |said: &str| said.starts_with("home \"trunks\" at ") && said.ends_with(why);
+    assert!(refused.as_deref().is_some_and(is_told), "{refused:?}");
     let mut unread = env(free("127.0.0.96"), free("127.0.0.97"), Transport::Tls);
     unread.further_homes[0].contact_host = Some("no host".to_string());
     let refused = unread.bind_with("home-over-tls", &with("trunks")).await.err();

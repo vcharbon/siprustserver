@@ -2,8 +2,11 @@
 
 use sip_message::Transport;
 use sip_net::listeners;
-use sip_net::traffic::{DialResult, OpenedBy};
+use sip_net::traffic::{DialResult, Direction, MessageKind, OpenedBy};
+use sip_net::types::PreIngressAction;
+use sip_net::PeerAt;
 
+use super::held::Held;
 use super::*;
 
 const IN: (Transport, OpenedBy) = (Transport::Tls, OpenedBy::Peer);
@@ -123,4 +126,68 @@ async fn a_listener_tells_what_it_secured_and_refused_under_its_own_name() {
     for absent in ["mallory", "192.0.2.", "datagrams", "_securing{listener=\"plain\"}"] {
         assert!(!text.contains(absent), "{absent}:\n{text}");
     }
+}
+
+/// The overload brake ends a message before any consumer has it: the peer that sent
+/// too much is seen all the same.
+#[tokio::test(start_paused = true)]
+async fn what_the_brake_ends_counts_for_the_peer_that_sent_it() {
+    let traffic = Arc::new(Traffic::default());
+    let mut bind = BindUdpOpts::new(at(SERVER), 512);
+    bind.pre_ingress = Some(Arc::new(|arrival, to, _| {
+        let raw = String::from_utf8_lossy(arrival.raw());
+        assert!(!raw.contains("CSeq: 3 "), "a defect of the brake");
+        if raw.contains("CSeq: 1 ") {
+            let datagram = b"SIP/2.0 503 Busy\r\nContent-Length: 0\r\n\r\n".to_vec();
+            return PreIngressAction::Reply { datagram, to };
+        }
+        PreIngressAction::Drop
+    }));
+    let opts = BindStreamOpts::new(bind).counted_in(traffic.clone());
+    let net = SimulatedSignalingNetwork::new(10);
+    let listener = net.bind_stream(opts.secured_by(Arc::new(Doorman::default()))).await;
+    let listener: Arc<dyn UdpEndpoint> = listener.expect("binds").into();
+    let mut alice = net.streams().connect(at(7), at(SERVER)).await.expect("connects");
+    let sent = format!("alice\n{}{}{}", message(1), message(2), message(3));
+    alice.write_all(sent.as_bytes()).await.expect("writes");
+    assert!(heard(&mut alice).await.starts_with("SIP/2.0 503 "));
+
+    let row = traffic.of(Some(&name("alice")));
+    let count = |way, line: &str| {
+        row.messages(Transport::Tls, way, MessageKind::of_written(line.as_bytes()))
+    };
+    assert_eq!(count(Direction::In, "MESSAGE sip:a SIP/2.0"), 2, "the third is its consumer's");
+    assert_eq!(count(Direction::Out, "SIP/2.0 503 Busy"), 1);
+    let text = listeners::prometheus_text(&[("trunks".to_string(), listener)]);
+    for (action, count) in [("dropped", 1), ("panicked", 1), ("replied", 1), ("reply_failed", 0)] {
+        let of = format!("{{listener=\"trunks\",action=\"{action}\"}} {count}\n");
+        assert!(text.contains(&format!("sip_net_listener_pre_ingress_total{of}")), "{of}{text}");
+    }
+}
+
+/// A peer this side has yet to reach is counted by name from its first message on.
+#[tokio::test(start_paused = true)]
+async fn a_peer_being_dialled_has_its_label_and_one_expected_nowhere_has_none() {
+    let guarded = Guarded::new(&[(5, "trunk")], StreamLimits::default()).await;
+    let _listening = guarded.net.streams().listen(at(5)).await.expect("listens");
+    let send = |who: &str, to: SocketAddr| {
+        let to_peer = Recipient::Peer(PeerAt { name: name(who), last_at: None });
+        let listener = &guarded.listener;
+        async move { listener.send_on(message(1).as_bytes(), to, &to_peer).await }
+    };
+    send("trunk", at(5)).await.expect("waits");
+    assert_eq!(guarded.traffic.label(&name("trunk")), "trunk", "as soon as it is dialled");
+    assert!(not_connected(send("ghost", at(5)).await));
+    assert_eq!(guarded.traffic.label(&name("ghost")), "_overflow");
+}
+
+/// A fault in telling the certificate's end hides that figure alone.
+#[tokio::test(start_paused = true)]
+async fn a_certificates_end_that_cannot_be_told_hides_nothing_else() {
+    let net = SimulatedSignalingNetwork::new(0);
+    let opts = BindStreamOpts::new(BindUdpOpts::new(at(SERVER), 512));
+    let listener = net.bind_stream(opts.secured_by(Arc::new(Held::default()))).await;
+    let text = listeners::prometheus_text(&[("trunks".into(), listener.expect("binds").into())]);
+    assert!(text.contains("sip_net_listener_queue_max{listener=\"trunks\"} 512\n"), "{text}");
+    assert!(!text.contains("certificate_end_seconds{"), "{text}");
 }

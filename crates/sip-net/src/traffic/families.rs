@@ -62,14 +62,14 @@ const DIALS: Family = Family::counter(
 const MESSAGES: Family = Family::counter(
     "sip_net_messages_total",
     Labels::Product(&[PEER, TRANSPORT, WAY, KIND]),
-    "SIP messages the transaction layer took or handed to a transport, copies included, by peer, transport, direction and kind: the method of a request, other for one this stack does not know, or the class of a response. A message no parser reads and one a pre-ingress hook ended are not counted.",
+    "SIP messages the transaction layer took or handed to a transport, copies included, by peer, transport, direction and kind: the method of a request, other for one this stack does not know, or the class of a response. A message no parser reads is not counted, nor is a datagram a pre-ingress hook ended.",
 )
 .semi_open();
 
 const UNREACHED: Family = Family::counter(
     "sip_net_messages_unreached_total",
     Labels::Product(&[PEER]),
-    "Messages for a peer that no connection took to it: none was open and none could be opened, or the one they waited on did not open.",
+    "Messages for a peer that no connection took to it: none was open and none could be opened, the one they waited on did not open, or it had no room for them.",
 )
 .semi_open();
 

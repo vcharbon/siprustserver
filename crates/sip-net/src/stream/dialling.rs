@@ -10,6 +10,7 @@ use tokio::time::Instant;
 use super::connection::Held;
 use super::counters::bump;
 use super::endpoint::Shared;
+use super::limits::from_now;
 use super::secure::{Ends, Insecure};
 use super::table::Connection;
 use crate::traffic::{DialResult, OpenedBy};
@@ -35,9 +36,9 @@ impl Shared {
     /// connection its peer has open as the address fails. A place with others after
     /// it has half of the time left, so that one that never answers hides none.
     pub async fn dial(&self, connection: Arc<Connection>, others: Vec<SocketAddr>) {
-        let deadline = Instant::now() + self.limits.secured_within;
-        let mut others = others.into_iter();
         let mut dialling = Dialling { shared: self, connection, is_open: false };
+        let deadline = self.limits.secured_by();
+        let mut others = others.into_iter();
         let held = loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let kept_for_others = if others.len() == 0 { Duration::ZERO } else { left / 2 };
@@ -84,7 +85,7 @@ impl Shared {
     /// The bytes of `connection`, opened to its peer and secured as that peer's
     /// where the listener secures connections, by `deadline`; or why not.
     async fn opened(&self, connection: &Connection, deadline: Instant) -> Result<Held, DialResult> {
-        let connected_by = deadline.min(Instant::now() + self.limits.connect_within);
+        let connected_by = deadline.min(from_now(self.limits.connect_within));
         let opening = self.streams.connect(self.local, connection.peer);
         let opening = tokio::time::timeout_at(connected_by, opening).await;
         let Ok(Ok(stream)) = opening else { return Err(DialResult::NotConnected) };

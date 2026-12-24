@@ -162,6 +162,7 @@ pub(crate) fn spawn_core(
         ..Default::default()
     };
     tune(&mut config);
+    let traffic = endpoints.0.traffic().unwrap_or_default();
     let refusals =
         b2bua::admission::Refusals::new(sip_txn::REFUSED_MEMO_MAX, &IdGen::seeded(0x0503));
     let deps = B2buaDeps {
@@ -178,7 +179,7 @@ pub(crate) fn spawn_core(
         refusals: Some(refusals),
         deferred_ceilings,
         replication,
-        metrics: B2buaMetrics::new(),
+        metrics: B2buaMetrics::new().counting_in(traffic),
         adaptation_http,
         compose,
         capacity,

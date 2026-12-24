@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::runtime::Handle;
+use tokio::time::Instant;
 
 use super::secure::Securing;
 use crate::traffic::Traffic;
@@ -55,6 +56,46 @@ impl Default for StreamLimits {
             max_securing: 256,
         }
     }
+}
+
+/// Past any deadline a connection has.
+const A_YEAR: Duration = Duration::from_secs(365 * 24 * 3_600);
+
+impl StreamLimits {
+    /// `Err` says which limit would serve no connection.
+    pub fn validate(&self) -> Result<(), String> {
+        let counts = [
+            ("max_message", self.max_message),
+            ("max_queued", self.max_queued),
+            ("max_queued_bytes", self.max_queued_bytes),
+            ("max_unwritten", self.max_unwritten),
+            ("max_securing", self.max_securing),
+        ];
+        let times = [
+            ("message_within", self.message_within),
+            ("unread_within", self.unread_within),
+            ("write_within", self.write_within),
+            ("connect_within", self.connect_within),
+            ("secured_within", self.secured_within),
+        ];
+        let none = counts.into_iter().filter(|(_, most)| *most == 0).map(|(name, _)| name);
+        let never = times.into_iter().filter(|(_, most)| most.is_zero()).map(|(name, _)| name);
+        match none.chain(never).next() {
+            Some(name) => Err(format!("{name} is 0: no connection would be served")),
+            None => Ok(()),
+        }
+    }
+
+    /// When a connection accepted or dialled now is to be secured by.
+    pub(super) fn secured_by(&self) -> Instant {
+        from_now(self.secured_within)
+    }
+}
+
+/// The instant `within` from now, or a year from now where there is none so far.
+pub(super) fn from_now(within: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(within).or_else(|| now.checked_add(A_YEAR)).unwrap_or(now)
 }
 
 /// Options of a stream listener.

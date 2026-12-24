@@ -337,7 +337,8 @@ home on TCP or TLS can have its own (`queue_max`) and its own bounds for each co
 For a home on TLS, call `bind_with` in place of `bind`, with `Connections::default().secured(name,
 tls)`. `tls` is a `sip_tls::Tls`: keep it, and call `replace` on it to change certificates or
 peers while the worker runs. The worker never serves a TLS home without it. `counted_in` gives the
-number of peers that the metrics show apart, and their groups.
+number of peers that the metrics show apart, and their groups. Group the peers of an authority
+that can name many: each name it proves takes one of these places for the life of the worker.
 
 Then `spawn` and `spawn_anchored` start the worker on one socket for each home. A worker of several homes binds
 the address that each home shows: it cannot bind a private address and show a public one. The
@@ -346,6 +347,7 @@ gives the cause, when:
 
 - a home is set and the worker is behind the front proxy;
 - two homes have one name, or one address on one transport, a name is empty, or a home has port 0;
+- a bound in `limits` is 0;
 - nothing secures a home on TLS, or a `secured` name is not a home on TLS;
 - a further home has a wildcard address or a group address;
 - there is a further home, and the first home has no name, `B2BUA_LISTEN` is not

@@ -131,11 +131,14 @@ pub(crate) fn checked(env: &RunnerEnv) -> Result<Vec<Home>, String> {
 
 /// `home` as the node's configuration states it; `Err` names it and why no
 /// socket binds it, or no Contact states its host: a wildcard or a group address, or a
-/// text that is no host.
+/// text that is no host, or a bound that serves no connection.
 fn further_home(home: &FurtherHome) -> Result<Home, String> {
     let (name, address) = (&home.name, home.address);
     let ip = HomeAddress::try_from(address.ip())
         .map_err(|why| format!("home {name:?} at {address}: {why}"))?;
+    if home.transport != Transport::Udp {
+        home.limits.validate().map_err(|why| format!("home {name:?} at {address}: {why}"))?;
+    }
     let contact_host = home.contact_host.as_deref().map(str::parse).transpose();
     let contact_host = contact_host.map_err(|why| format!("home {name:?} at {address}: {why}"))?;
     Ok(Home {

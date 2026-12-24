@@ -284,13 +284,14 @@ struct RenderOn {
 
 impl Served {
     /// The `/metrics` body, rendered on `metrics_on` when set; empty when
-    /// that runtime is shutting down, `None` when its render is not done
-    /// within its bound (the render is then aborted).
+    /// that runtime is shutting down, `None` when its render panics or is not
+    /// done within its bound (the render is then aborted).
     async fn metrics(&self) -> Option<String> {
         let render = self.routes.metrics.clone();
         let Some(on) = &self.metrics_on else { return Some(render()) };
         let mut rendering = on.runtime.spawn(async move { render() });
         match tokio::time::timeout(on.bound, &mut rendering).await {
+            Ok(Err(failed)) if failed.is_panic() => None,
             Ok(rendered) => Some(rendered.unwrap_or_default()),
             Err(_) => {
                 rendering.abort();
@@ -322,7 +323,7 @@ pub(crate) async fn handle_conn(
     let (status, content_type, body) = match request.path.as_str() {
         "/metrics" => match metrics {
             Some(body) => ("200 OK", "text/plain; version=0.0.4", body),
-            None => ("503 Service Unavailable", "text/plain", "render timed out\n".to_string()),
+            None => ("503 Service Unavailable", "text/plain", "not rendered\n".to_string()),
         },
         "/healthz" => match live.as_ref().is_none_or(|live| live()) {
             true => ("200 OK", "text/plain", "ok\n".to_string()),

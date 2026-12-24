@@ -241,6 +241,9 @@ impl UdpEndpoint for SubEndpoint {
     fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
         self.shared.peer_at(dst)
     }
+    fn traffic(&self) -> Option<std::sync::Arc<sip_net::Traffic>> {
+        self.shared.traffic()
+    }
     fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
         self.shared.address_of(name)
     }

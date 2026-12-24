@@ -31,6 +31,13 @@ impl Agent {
         *self.advertised.lock().unwrap_or_else(PoisonError::into_inner) = Some(advertised);
     }
 
+    /// What a node counts this UA under: the name it proves where the run secures its
+    /// connections, else its address.
+    pub fn counted_as(&self) -> String {
+        let named = self.ep.peer_at(self.addr).map(|name| name.to_string());
+        named.unwrap_or_else(|| self.addr.to_string())
+    }
+
     pub(super) fn branch(&self) -> String {
         format!("z9hG4bK-{}-{}", self.name, self.ids.next())
     }

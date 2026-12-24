@@ -2,7 +2,7 @@
 
 use sip_message::Transport;
 use sip_net::traffic::{Direction, MessageKind};
-use sip_net::Traffic;
+use sip_net::{StreamLimits, Traffic};
 
 use super::*;
 
@@ -58,6 +58,34 @@ async fn a_message_nobody_receives_counts_as_unreached_for_the_peer_it_was_for()
         let row = traffic.of(Some(&PeerName::new(peer).expect("a peer name")));
         assert_eq!((out > 0, row.messages_unreached()), (written, 1), "{peer}: {out}");
     }
+}
+
+/// A peer that takes connections and reads nothing leaves no room for more: what is
+/// refused then is counted, as what it took is.
+#[tokio::test(start_paused = true)]
+async fn a_message_refused_for_want_of_room_counts_as_unreached() {
+    let traffic = Arc::new(Traffic::default());
+    let net = SimulatedSignalingNetwork::new(1);
+    let limits = StreamLimits { max_unwritten: 2_000, ..StreamLimits::default() };
+    let opts = BindStreamOpts::new(BindUdpOpts::new(addr(B2BUA), 1_024)).with_limits(limits);
+    let opts = opts.counted_in(traffic.clone()).secured_by(Arc::new(PeersByAddress));
+    let endpoint = net.bind_stream(opts).await.expect("binds");
+    let config = TransactionConfig { traffic: traffic.clone(), ..config() };
+    let (txn, _events) = TransactionLayer::spawn(endpoint, Arc::new(CustomParser::new()), config);
+    let _silent = net.streams().listen(addr("192.0.2.8:5061")).await.expect("listens");
+    for n in 0..100 {
+        let (branch, call) = (format!("z9hG4bK-{n}"), format!("room-{n}"));
+        let asked = request_of(&inbound_request("OPTIONS", &branch, &call, None));
+        let name = PeerName::new("box8").expect("a peer name");
+        let to = NextHop { address: addr("192.0.2.8:5061"), peer: Some(name.into()) };
+        let sent = txn.send_request_on(asked, to, TxnKind::NonInvite, HomeId::FIRST);
+        let _ = sent.await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let row = traffic.of(Some(&PeerName::new("box8").expect("a peer name")));
+    let out = of(&traffic, "box8", (Direction::Out, "OPTIONS sip:a SIP/2.0"));
+    assert!(row.messages_unreached() > 0, "{out} taken");
+    assert_eq!(out + row.messages_unreached(), 100);
 }
 
 /// A flood under one Call-ID is muted, and still seen.

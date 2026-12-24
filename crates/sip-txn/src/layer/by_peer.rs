@@ -5,7 +5,6 @@
 use sip_message::SipMessage;
 use sip_net::stream::PeerName;
 use sip_net::traffic::{Direction, MessageKind};
-use sip_net::types::SendErrorKind;
 use sip_net::SendError;
 
 use super::home::{HomeId, Homes, Served};
@@ -26,7 +25,7 @@ impl Owner {
                 let kind = MessageKind::of_written(buf);
                 row.message(served.transport(), Direction::Out, kind)
             }
-            Err(e) if e.kind == SendErrorKind::NotConnected && peer.is_some() => row.unreached(),
+            Err(_) if served.transport().is_reliable() => row.unreached(),
             Err(_) => {}
         }
     }

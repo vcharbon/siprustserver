@@ -152,6 +152,9 @@ impl UdpEndpoint for PacedInbound {
     fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
         self.inner.peer_at(dst)
     }
+    fn traffic(&self) -> Option<std::sync::Arc<sip_net::Traffic>> {
+        self.inner.traffic()
+    }
     fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
         self.inner.address_of(name)
     }

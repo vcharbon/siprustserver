@@ -201,6 +201,11 @@ fn a_certificate_and_its_one_key_are_read_from_pem() {
     assert_eq!(read.ends_at(), Ok(Duration::from_secs((NOW + 30 * DAY).unsigned_abs())));
     let settings = TlsSettings { own: read, ..world.settings() };
     assert!(Tls::new(&settings, clock()).is_ok());
+    let long = Holder { dates: (NOW - DAY, NOW + 300 * DAY), ..Holder::of(&[HERE]) };
+    let below = world.ours.subordinate("below").issue(&long);
+    let read = OwnCertificate::new(below.chain, below.key);
+    let end = Duration::from_secs((NOW + 30 * DAY).unsigned_abs());
+    assert_eq!(read.ends_at(), Ok(end), "its issuer ends first");
 
     let two = format!("{key}{key}");
     for bad in [two.as_str(), chain.as_str(), "", "-----BEGIN PRIVATE KEY-----\nxx"] {

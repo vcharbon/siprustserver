@@ -18,6 +18,7 @@ use super::secure::{Insecure, PeerIdentity, Secured, Unfit};
 use super::table::Connection;
 use crate::arrival::Arrival;
 use crate::pre_ingress;
+use crate::traffic::{Direction, MessageKind, Row};
 use crate::types::PreIngressAction;
 
 /// The bytes one read takes at most.
@@ -148,6 +149,11 @@ struct Reading<'a> {
 }
 
 impl Reading<'_> {
+    /// The counts of the peer read.
+    fn row(&self, shared: &Shared) -> Arc<Row> {
+        shared.traffic.of(self.peer.as_ref().map(|identity| &identity.name))
+    }
+
     /// Reads what is there now, else waits for it, caught up.
     async fn next_bytes(
         &mut self,
@@ -274,12 +280,20 @@ async fn deliver<'a>(
     let mut arrival = Arrival::on_connection(message);
     let load = shared.inbound.load();
     let hook = shared.pre_ingress.as_ref();
-    match pre_ingress::judge(hook, &mut arrival, connection.peer, load, counters) {
+    let verdict = pre_ingress::judge(hook, &mut arrival, connection.peer, load, counters);
+    if matches!(verdict, PreIngressAction::Drop | PreIngressAction::Reply { .. }) {
+        let kind = MessageKind::of_written(arrival.raw());
+        reading.row(shared).message(shared.transport(), Direction::In, kind);
+    }
+    match verdict {
         PreIngressAction::Drop => bump(&counters.pre_ingress_dropped),
         PreIngressAction::Reply { datagram, .. } => {
             bump(&counters.pre_ingress_replies);
+            let kind = MessageKind::of_written(&datagram);
             if connection.outbox.push(Bytes::from(datagram)).is_err() {
                 bump(&counters.pre_ingress_reply_failures);
+            } else {
+                reading.row(shared).message(shared.transport(), Direction::Out, kind);
             }
         }
         PreIngressAction::Accept | PreIngressAction::AcceptAhead => {

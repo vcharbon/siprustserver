@@ -239,6 +239,7 @@ b2bua-runner sip_net_messages_total counter semi_open {peer,transport,direction,
 b2bua-runner sip_net_messages_unreached_total counter semi_open {peer}
 b2bua-runner sip_net_messages_stray_total counter semi_open {peer}
 b2bua-runner sip_net_listener_handshakes_total counter semi_open {listener,result}
+b2bua-runner sip_net_listener_pre_ingress_total counter semi_open {listener,action}
 b2bua-runner sip_net_listener_securing gauge semi_open {listener}
 b2bua-runner sip_net_listener_securing_max gauge semi_open {listener}
 b2bua-runner sip_net_listener_certificate_end_seconds gauge semi_open {listener}
