@@ -160,6 +160,7 @@ pub struct Row {
     messages: [[[AtomicU64; KINDS.len()]; WAYS]; TRANSPORTS.len()],
     dialled: [AtomicU64; Insecure::ALL.len() + 2],
     unreached: AtomicU64,
+    strays: AtomicU64,
 }
 
 fn bump(count: Option<&AtomicU64>) {
@@ -200,6 +201,12 @@ impl Row {
         bump(Some(&self.unreached));
     }
 
+    /// Counts one message the peer sent for a call or a transaction that is another's,
+    /// and that was refused to it.
+    pub fn strayed(&self) {
+        bump(Some(&self.strays));
+    }
+
     /// The connections open now.
     pub fn open_now(&self, carried: (Transport, OpenedBy)) -> u64 {
         let closed = CloseReason::ALL.map(|reason| self.closed_for(carried, reason));
@@ -221,6 +228,10 @@ impl Row {
 
     pub fn dials(&self, result: DialResult) -> u64 {
         read(self.dialled.get(result.index()))
+    }
+
+    pub fn strays(&self) -> u64 {
+        read(Some(&self.strays))
     }
 
     pub fn messages_unreached(&self) -> u64 {

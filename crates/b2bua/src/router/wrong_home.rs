@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use call::{Call, Leg};
 use sip_message::{Method, SipMessage, SipRequest};
+use sip_net::stream::PeerName;
 use sip_txn::HomeId;
 
 use super::initial_turn::refuse_identity_in_use;
@@ -224,7 +225,7 @@ pub(super) async fn refused_in_turn(
     if let CallEvent::Cancelled { call_id, .. } = event {
         let refused = judge(call_id, None).is_some();
         if refused {
-            ctx.metrics.bump_another_peer_request();
+            count_request_of_another(ctx, event);
         }
         return refused;
     }
@@ -249,7 +250,10 @@ async fn end_stray(
             match judge(resp.call_id().as_str(), marked) {
                 None => return false,
                 Some(Stray::OffHome) => ctx.metrics.bump_wrong_home_response(),
-                Some(Stray::OfAnotherPeer) => ctx.metrics.bump_another_peer_response(),
+                Some(Stray::OfAnotherPeer) => {
+                    ctx.metrics.bump_another_peer_response();
+                    count_stray(ctx, event);
+                }
             }
             return true;
         }
@@ -257,7 +261,7 @@ async fn end_stray(
     match judge(req.call_id().as_str(), marked) {
         None => return false,
         Some(Stray::OffHome) => ctx.metrics.bump_wrong_home_request(),
-        Some(Stray::OfAnotherPeer) => ctx.metrics.bump_another_peer_request(),
+        Some(Stray::OfAnotherPeer) => count_request_of_another(ctx, event),
     }
     if req.method() != Method::Ack {
         answer_481(ctx, req, (*src, *home)).await;
@@ -283,9 +287,22 @@ async fn refused_cancel(
     if !is_of_another {
         return false;
     }
-    ctx.metrics.bump_another_peer_request();
+    count_request_of_another(ctx, event);
     super::commit::release_untaken(ctx, event).await;
     true
+}
+
+fn count_request_of_another(ctx: &RouterCtx, event: &CallEvent) {
+    ctx.metrics.bump_another_peer_request();
+    count_stray(ctx, event);
+}
+
+/// Counts what `event` carries among the messages its sender sent for the calls of
+/// another peer.
+fn count_stray(ctx: &RouterCtx, event: &CallEvent) {
+    let (CallEvent::Sip { peer, .. } | CallEvent::Cancelled { peer, .. }) = event else { return };
+    let peer = peer.as_deref().and_then(|name| PeerName::new(name).ok());
+    ctx.metrics.traffic().of(peer.as_ref()).strayed();
 }
 
 /// Answer `req`, from `src` on the home at place `home`, 481 from that home.

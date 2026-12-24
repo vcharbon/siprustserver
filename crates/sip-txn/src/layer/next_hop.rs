@@ -65,6 +65,7 @@ impl Owner {
         if other {
             let count = &self.metrics.responses_of_another_peer;
             count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.count_stray();
         }
         other
     }

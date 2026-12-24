@@ -73,8 +73,15 @@ const UNREACHED: Family = Family::counter(
 )
 .semi_open();
 
+const STRAYS: Family = Family::counter(
+    "sip_net_messages_stray_total",
+    Labels::Product(&[PEER]),
+    "Messages a peer sent for a call or a transaction that is another peer's, each refused to it: a sign of a box that forges, or of two boxes that share an identity.",
+)
+.semi_open();
+
 /// The families of a [`Traffic`], in exposition order.
-pub const FAMILIES: &[Family] = &[OPEN, OPENED, CLOSED, DIALS, MESSAGES, UNREACHED];
+pub const FAMILIES: &[Family] = &[OPEN, OPENED, CLOSED, DIALS, MESSAGES, UNREACHED, STRAYS];
 
 type Counts = Vec<(Vec<String>, u64)>;
 
@@ -124,17 +131,20 @@ impl Traffic {
             });
             named.filter(|(_, count)| *count > 0).collect()
         });
-        let unreached = of_each(&|peer, row| {
-            let count = row.messages_unreached();
-            (count > 0).then(|| (labels(peer, []), count)).into_iter().collect()
-        });
+        let by_peer = |count: fn(&Row) -> u64| {
+            of_each(&|peer, row| {
+                let met = Some(count(row)).filter(|count| *count > 0);
+                met.map(|count| (labels(peer, []), count)).into_iter().collect()
+            })
+        };
         let mut text = String::new();
         OPEN.render_rows(&mut text, by_connection(Row::open_now));
         OPENED.render_rows(&mut text, by_connection(Row::opened_so_far));
         CLOSED.render_rows(&mut text, closed);
         DIALS.render_rows(&mut text, dials);
         MESSAGES.render_rows(&mut text, messages);
-        UNREACHED.render_rows(&mut text, unreached);
+        UNREACHED.render_rows(&mut text, by_peer(Row::messages_unreached));
+        STRAYS.render_rows(&mut text, by_peer(Row::strays));
         text
     }
 }

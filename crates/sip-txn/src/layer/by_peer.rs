@@ -37,4 +37,10 @@ impl Owner {
         let row = self.traffic.of(self.sender.as_ref().map(|sender| &sender.name));
         row.message(served.transport(), Direction::In, MessageKind::of(message));
     }
+
+    /// Counts what this turn received among the messages its sender sent for a
+    /// transaction of another peer.
+    pub(super) fn count_stray(&self) {
+        self.traffic.of(self.sender.as_ref().map(|sender| &sender.name)).strayed();
+    }
 }

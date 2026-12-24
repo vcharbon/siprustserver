@@ -27,6 +27,7 @@ fn meet(traffic: &Traffic, peer: Option<&PeerName>) {
     row.message(Transport::Tls, Direction::In, MessageKind::of_written(b"INVITE sip:a SIP/2.0"));
     row.dialled(DialResult::Opened);
     row.unreached();
+    row.strayed();
 }
 
 #[test]

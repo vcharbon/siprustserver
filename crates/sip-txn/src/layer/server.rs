@@ -244,6 +244,7 @@ impl Owner {
         if self.is_reliable(home) {
             let back = self.answered_at(&req, src, home);
             if self.is_held_by_another_peer(&req, back.back().as_deref(), home) {
+                self.count_stray();
                 self.owe_refusal(&req, (back, home), Dropped::OfAnotherPeer);
                 return;
             }

@@ -19,7 +19,7 @@ use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::{Agent, Dialog, Harness, WaiverScope};
 use sip_message::header::HeaderName;
 use sip_message::Transport;
-use sip_net::stream::ByteStreams;
+use sip_net::stream::{ByteStreams, PeerName};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use tokio::sync::watch;
 
@@ -118,6 +118,12 @@ impl Scene {
         (metrics.another_peer_requests_total(), metrics.another_peer_responses_total())
     }
 
+    /// How many messages `peer` sent for what is another's.
+    fn strays_of(&self, peer: &str) -> u64 {
+        let peer = PeerName::new(peer).expect("a peer name");
+        self.sut.metrics().traffic().of(Some(&peer)).strays()
+    }
+
     async fn finish(self) {
         settle_until(|| self.sut.is_reaped()).await;
         self.sut.assert_fully_reaped();
@@ -141,6 +147,7 @@ async fn whoever_learned_the_identifiers_of_a_dialog_is_no_party_to_it() {
     s.mallory.send(hers.sent("ACK", 10, "ack")).await;
     assert_eq!(s.mallory.heard().await, Vec::<String>::new());
     assert_eq!(s.of_others(), (6, 0));
+    assert_eq!(s.strays_of("box7"), 6);
     assert_eq!(s.alice.heard().await, Vec::<String>::new());
     assert!(s.bob.take_queued().await.is_none(), "nothing of it was relayed");
     s.hangs_up(&hers).await;
