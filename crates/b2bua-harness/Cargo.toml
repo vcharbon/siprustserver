@@ -52,6 +52,9 @@ call-limiter = { path = "../call-limiter" }
 observe = { path = "../observe", default-features = false }
 
 [dev-dependencies]
+# Real TLS between the parties of a call, its authority and its names in memory.
+sip-tls = { path = "../sip-tls" }
+sip-tls-testkit = { path = "../sip-tls-testkit" }
 # The no-panic property lane of the replicated call body: its runner and the
 # shared MessagePack mutations.
 proptest.workspace = true

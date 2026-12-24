@@ -13,6 +13,8 @@ side = "blind"
 workspace = true
 
 [dependencies]
+async-trait = { workspace = true }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 rustls-pki-types = "1"
+sip-tls = { path = "../sip-tls" }
 time = { version = "0.3", default-features = false }

@@ -25,6 +25,7 @@ members = [
     "crates/sip-net-testkit",
     "crates/sip-tls",
     "crates/sip-tls-testkit",
+    "crates/sip-dns",
     "crates/sip-ids",
     "crates/sip-txn",
     "crates/call",

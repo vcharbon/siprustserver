@@ -1,5 +1,6 @@
 //! Who this side takes for the peer it connects to.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,11 +22,12 @@ pub const TRUNK: &str = "sip.trunk.example";
 
 pub fn trunk(carriers: &TestAuthority) -> Destination {
     Destination {
-        address: at(5),
+        place: at(5).into(),
         server_name: TRUNK.to_string(),
         peer: name("trunk"),
         authorities: vec![trusted("carriers", carriers)],
         own: None,
+        stay_connected: false,
     }
 }
 
@@ -199,7 +201,7 @@ async fn a_destination_may_be_shown_a_certificate_of_its_own() {
 async fn a_configured_peer_is_not_taken_for_another() {
     let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
     let second = Destination {
-        address: at(6),
+        place: at(6).into(),
         server_name: "sip.second.example".to_string(),
         peer: name("second"),
         ..trunk(&carriers)
@@ -289,7 +291,7 @@ async fn an_open_connection_to_a_server_is_judged_again() {
         ("nothing changed", to(|_| {}), false),
         ("another server", to(|to| to.server_name = "sip.other.example".to_string()), true),
         ("another peer", to(|to| to.peer = name("another")), true),
-        ("another address", to(|to| to.address = at(6)), true),
+        ("another address", to(|to| to.place = at(6).into()), true),
     ] {
         let tls = dialler(&world, &carriers);
         let open = dialled(&tls, 5, server(&shows, &shows, V13)).await.0.expect("secured");
@@ -324,8 +326,8 @@ async fn each_connection_to_a_server_is_a_full_handshake() {
 #[tokio::test]
 async fn an_address_written_as_ipv6_is_the_same_destination() {
     let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
-    let mapped = "[::ffff:192.0.2.5]:5061".parse().expect("an address");
-    let destination = Destination { address: mapped, ..trunk(&carriers) };
+    let mapped: SocketAddr = "[::ffff:192.0.2.5]:5061".parse().expect("an address");
+    let destination = Destination { place: mapped.into(), ..trunk(&carriers) };
     let settings = TlsSettings { destinations: vec![destination], ..world.settings() };
     for tls in [Tls::new(&settings, clock()).expect("serves"), dialler(&world, &carriers)] {
         assert_eq!(tls.expected(at(5)), [name("trunk")]);

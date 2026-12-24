@@ -3,7 +3,8 @@
 use base64::Engine;
 use sip_net::stream::PeerName;
 use sip_tls::{
-    Authority, Destination, ListedAuthority, OwnCertificate, SettingsRefused, Tls, TlsSettings,
+    Authority, Destination, ListedAuthority, OwnCertificate, Place, SettingsRefused, Tls,
+    TlsSettings,
 };
 use sip_tls_testkit::der::{element, parts};
 use sip_tls_testkit::{Holder, TestAuthority, Usage, DAY, NOW};
@@ -28,11 +29,12 @@ fn settings_that_cannot_serve_are_refused_with_what_is_wrong() {
     let copy = Authority::new("copy", vec![world.customers.certificate()]).expect("reads");
     let namesake = trusted("customers", &TestAuthority::new("another"));
     let to = |address: &str| Destination {
-        address: address.parse().expect("an address"),
+        place: Place::Address(address.parse().expect("an address")),
         server_name: "sip.trunk.example".to_string(),
         peer: name("trunk"),
         authorities: vec![trusted("ours", &world.ours)],
         own: None,
+        stay_connected: false,
     };
     let unnamed = Destination { server_name: "192.0.2.5".to_string(), ..to("192.0.2.5:5061") };
     let twice = vec![to("192.0.2.5:5061"), to("[::ffff:192.0.2.5]:5061")];
@@ -78,11 +80,12 @@ fn settings_that_cannot_serve_are_refused_with_what_is_wrong() {
 fn a_peer_named_two_ways_is_refused_unless_one_authority_stands_for_both() {
     let world = World::new();
     let to = |peer: &str, authorities| Destination {
-        address: at(5),
+        place: at(5).into(),
         server_name: "sip.trunk.example".to_string(),
         peer: name(peer),
         authorities,
         own: None,
+        stay_connected: false,
     };
     let (ours, theirs) = (trusted("ours", &world.ours), trusted("customers", &world.customers));
     for peer in ["a.boxes.example", "elsewhere.example"] {
@@ -104,7 +107,7 @@ fn a_peer_named_two_ways_is_refused_unless_one_authority_stands_for_both() {
     settings.without_certificate = vec![(at(9).ip(), name("trunk-in"))];
     assert!(Tls::new(&settings, clock()).is_ok(), "two names");
 
-    let second = |authority| Destination { address: at(6), ..to("trunk", vec![authority]) };
+    let second = |authority| Destination { place: at(6).into(), ..to("trunk", vec![authority]) };
     settings.destinations.push(second(theirs));
     assert!(refusal(&settings).contains("no authority in common"));
     settings.destinations.pop();

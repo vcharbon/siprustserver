@@ -186,9 +186,9 @@ impl TransactionLayer {
 
     /// Where the authenticated peer `name` is connected to `home` from, on the most
     /// recent of its connections; `None` where it holds none.
-    pub fn connected_from(&self, name: &PeerName, home: HomeId) -> Option<SocketAddr> {
+    pub fn address_of(&self, name: &PeerName, home: HomeId) -> Option<SocketAddr> {
         let endpoint = self.secured.as_ref()?.get(usize::from(home.index()))?;
-        endpoint.upgrade()?.connected_from(name)
+        endpoint.upgrade()?.address_of(name)
     }
 
     /// Where every answer to `req`, received from `src` on `home`, goes (RFC

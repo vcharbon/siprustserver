@@ -13,6 +13,7 @@ use sip_clock::Clock;
 use sip_net::stream::{
     ByteStream, Ends, Insecure, PeerIdentity, PeerName, Secured, Securing, TlsVersion, Unfit,
 };
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio_rustls::{LazyConfigAcceptor, TlsConnector};
 
@@ -35,6 +36,9 @@ const JUDGED_IN_TURN: u32 = 250;
 /// TLS for the connections of one listener.
 pub struct Tls {
     serving: watch::Sender<Arc<Serving>>,
+    /// The peers a connection is kept open to.
+    kept: watch::Sender<Arc<[PeerName]>>,
+    names_on: Option<Handle>,
     clock: CertificateTime,
     /// Numbers the connections, so they are judged again in turn.
     nth: AtomicU32,
@@ -50,21 +54,32 @@ fn version_of(session: &CommonState) -> Option<TlsVersion> {
 
 impl Tls {
     /// Serves `settings`, certificates judged at the time `clock` tells: that of
-    /// the listener. Refused where they do not serve.
+    /// the listener. Refused where they do not serve. The names of destinations,
+    /// those of later settings too, are looked up on the runtime it is called on.
     pub fn new(settings: &TlsSettings, clock: Clock) -> Result<Self, SettingsRefused> {
         let clock = CertificateTime(clock);
-        let serving = Arc::new(settings.serving(&clock)?);
-        Ok(Self { serving: watch::Sender::new(serving), clock, nth: AtomicU32::new(0) })
+        let names_on = Handle::try_current().ok();
+        let serving = Arc::new(settings.serving(&clock, (names_on.as_ref(), None))?);
+        let kept = watch::Sender::new(serving.destinations.kept());
+        let (serving, nth) = (watch::Sender::new(serving), AtomicU32::new(0));
+        Ok(Self { serving, kept, names_on, clock, nth })
     }
 
     /// Serves `settings` from now on. Refused where they do not serve, and then
     /// nothing changes. Each open connection is judged again under them within 5 s,
     /// and cut where its peer is accepted no more or is another.
     pub fn replace(&self, settings: &TlsSettings) -> Result<(), SettingsRefused> {
-        let mut serving = settings.serving(&self.clock)?;
+        let before = self.now_serving();
+        let mut serving = settings.serving(&self.clock, (self.names_on.as_ref(), Some(&before)))?;
+        let kept = serving.destinations.kept();
         self.serving.send_modify(|current| {
             serving.keep_turns(current);
             *current = Arc::new(serving);
+        });
+        self.kept.send_if_modified(|before| {
+            let is_other = *before != kept;
+            *before = kept;
+            is_other
         });
         Ok(())
     }
@@ -120,7 +135,7 @@ impl Tls {
         to: &PeerName,
     ) -> Result<Secured, Insecure> {
         let serving = self.now_serving();
-        let ready = serving.destination(to, ends.peer).ok_or(Insecure::Unnamed)?;
+        let ready = serving.destinations.to(to, ends.peer).ok_or(Insecure::Unnamed)?;
         let connector = TlsConnector::from(ready.config.clone());
         let stream: io::Result<_> = connector.connect(ready.name.clone(), stream).await;
         let stream = stream.map_err(|e| reason::of_handshake(&e))?;
@@ -144,6 +159,18 @@ impl Securing for Tls {
     }
 
     fn expected(&self, address: SocketAddr) -> Vec<PeerName> {
-        self.serving.borrow().destinations_at(address).map(|to| to.peer.clone()).collect()
+        self.serving.borrow().destinations.at(address)
+    }
+
+    fn named_by(&self, address: SocketAddr) -> Option<PeerName> {
+        self.serving.borrow().destinations.named_by(address)
+    }
+
+    fn places(&self, peer: &PeerName) -> Vec<SocketAddr> {
+        self.serving.borrow().destinations.places(peer)
+    }
+
+    fn kept(&self) -> Option<watch::Receiver<Arc<[PeerName]>>> {
+        Some(self.kept.subscribe())
     }
 }

@@ -38,11 +38,12 @@ impl Pair {
         let (world, net) = (World::new(), SimulatedSignalingNetwork::new(10));
         let here = bound(&net, 1, &world.settings()).await;
         let to_here = Destination {
-            address: at(1),
+            place: at(1).into(),
             server_name: HERE.to_string(),
             peer: name("here"),
             authorities: vec![trusted("ours", &world.ours)],
             own: None,
+            stay_connected: false,
         };
         let theirs = TlsSettings {
             destinations: vec![to_here],

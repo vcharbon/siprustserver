@@ -38,8 +38,8 @@ pub trait UdpEndpoint: Send + Sync {
     /// `dst` points (RFC 3261 §18.2.2). Once it is gone, and for a peer, the
     /// message goes on one of the same authenticated peer at `dst` or at its IP
     /// address, else on one opened to `dst` where that peer is expected there,
-    /// else on any other of that peer: a message meant for one peer reaches no
-    /// other. Where nobody is authenticated, a connection that is gone, and any
+    /// else on any other of that peer, else on one opened where this side connects
+    /// to it: a message meant for one peer reaches no other. Where nobody is authenticated, a connection that is gone, and any
     /// over UDP, is as [`send_to`](Self::send_to), and a peer is refused
     /// ([`NotConnected`](crate::types::SendErrorKind::NotConnected)). An endpoint
     /// that wraps another forwards it.
@@ -74,10 +74,11 @@ pub trait UdpEndpoint: Send + Sync {
         None
     }
 
-    /// The address of the most recent open connection of the authenticated peer
-    /// `name`. `None` where it holds none, or nobody is authenticated. An endpoint
-    /// that wraps another forwards it.
-    fn connected_from(&self, name: &PeerName) -> Option<SocketAddr> {
+    /// Where a message for the authenticated peer `name` goes: the address of its
+    /// most recent open connection, else the first one this side connects to it at.
+    /// `None` where there is neither, or nobody is authenticated. An endpoint that
+    /// wraps another forwards it.
+    fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
         let _ = name;
         None
     }
@@ -216,8 +217,8 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
         (**self).peer_at(dst)
     }
-    fn connected_from(&self, name: &PeerName) -> Option<SocketAddr> {
-        (**self).connected_from(name)
+    fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
+        (**self).address_of(name)
     }
     async fn recv(&self) -> Option<UdpPacket> {
         (**self).recv().await

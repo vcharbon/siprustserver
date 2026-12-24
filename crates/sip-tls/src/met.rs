@@ -57,8 +57,7 @@ impl Met {
         match &self.opened_by {
             OpenedBy::Peer => serving.client(&self.chain, self.peer, now, asked),
             OpenedBy::Us(to) => {
-                let ready = serving.destination(to, self.peer).ok_or(Insecure::Unnamed)?;
-                ready.server(&self.chain, now, asked)
+                serving.destinations.server((to, self.peer), &self.chain, now, asked)
             }
         }
     }

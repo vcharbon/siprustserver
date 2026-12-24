@@ -59,11 +59,12 @@ impl Mesh {
         let trusted = trusted.expect("the run's authority reads");
         let entry = PeerEntry { pattern: format!("*.{DOMAIN}"), authority: None, peer: None };
         let destination = |address: SocketAddr| Destination {
-            address,
+            place: address.into(),
             server_name: name_of(address),
             peer: PeerName::new(&name_of(address)).expect("a listener's name"),
             authorities: vec![trusted.clone()],
             own: None,
+            stay_connected: false,
         };
         let settings = TlsSettings {
             destinations: to.into_iter().map(destination).collect(),

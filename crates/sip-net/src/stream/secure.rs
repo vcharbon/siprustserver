@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use tokio::sync::watch;
 
 use super::bytes::ByteStream;
 
@@ -211,6 +212,24 @@ pub trait Securing: Send + Sync {
     /// The peers that listen at `address`, each once: a connection is opened there
     /// for these alone. Where there are several the address tells none of them.
     fn expected(&self, address: SocketAddr) -> Vec<PeerName>;
+
+    /// The peer `address` tells by itself: the only one expected there.
+    fn named_by(&self, address: SocketAddr) -> Option<PeerName> {
+        <[PeerName; 1]>::try_from(self.expected(address)).ok().map(|[name]| name)
+    }
+
+    /// The addresses this side connects to `peer` at, the first to try first. None
+    /// for a peer that only connects here.
+    fn places(&self, peer: &PeerName) -> Vec<SocketAddr> {
+        let _ = peer;
+        Vec::new()
+    }
+
+    /// The peers a connection is kept open to, whatever there is to send, told again
+    /// as they change. `None` where that is never asked.
+    fn kept(&self) -> Option<watch::Receiver<Arc<[PeerName]>>> {
+        None
+    }
 }
 
 /// A peer's name as one endpoint numbers it, equal for equal names. Its key is

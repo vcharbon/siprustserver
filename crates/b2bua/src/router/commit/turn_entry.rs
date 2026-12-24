@@ -317,7 +317,7 @@ pub(in crate::router) async fn emit(
     now_ms: i64,
 ) {
     let home = super::send_home::home_of(&ctx.config, call, eff);
-    let connected = |peer: &PeerName| ctx.txn.connected_from(peer, home?);
+    let connected = |peer: &PeerName| ctx.txn.address_of(peer, home?);
     let hop = match super::send_home::hop_of(call, eff, connected) {
         Ok(hop) => hop,
         Err(why) => return cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, why),

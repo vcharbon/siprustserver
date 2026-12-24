@@ -27,13 +27,13 @@ use tokio::runtime::{Handle, Id};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-const SERVER: u8 = 1;
+pub const SERVER: u8 = 1;
 
-fn at(last: u8) -> SocketAddr {
+pub fn at(last: u8) -> SocketAddr {
     SocketAddr::from(([192, 0, 2, last], 5061))
 }
 
-fn name(text: &str) -> PeerName {
+pub fn name(text: &str) -> PeerName {
     PeerName::new(text).expect("a peer name")
 }
 
@@ -88,7 +88,7 @@ impl AsyncWrite for Spoken {
 
 /// Takes the line a peer opens with for its name.
 #[derive(Default)]
-struct Doorman {
+pub struct Doorman {
     expected: Vec<(SocketAddr, PeerName)>,
     dismissed: Arc<Notify>,
     /// The runtime the last peer was let in on.
@@ -197,12 +197,12 @@ impl Guarded {
     }
 }
 
-fn message(n: usize) -> String {
+pub fn message(n: usize) -> String {
     format!("MESSAGE sip:a@192.0.2.1 SIP/2.0\r\nCSeq: {n} MESSAGE\r\nContent-Length: 0\r\n\r\n")
 }
 
 /// What `stream` receives within a second.
-async fn heard(stream: &mut ByteStream) -> String {
+pub async fn heard(stream: &mut ByteStream) -> String {
     let mut bytes = Vec::new();
     let _ = tokio::time::timeout(Duration::from_secs(1), stream.read_to_end(&mut bytes)).await;
     String::from_utf8(bytes).expect("text")
@@ -213,16 +213,16 @@ async fn is_closed(stream: &mut ByteStream) -> bool {
     tokio::time::timeout(Duration::from_millis(100), stream.read_to_end(&mut rest)).await.is_ok()
 }
 
-async fn dialled(trunk: &dyn ByteListener) -> ByteStream {
+pub async fn dialled(trunk: &dyn ByteListener) -> ByteStream {
     let accepted = tokio::time::timeout(Duration::from_secs(5), trunk.accept()).await;
     accepted.expect("dialled in time").expect("listens").0
 }
 
-async fn elapse(ms: u64) {
+pub async fn elapse(ms: u64) {
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }
 
-fn not_connected(sent: Result<(), sip_net::SendError>) -> bool {
+pub fn not_connected(sent: Result<(), sip_net::SendError>) -> bool {
     sent.is_err_and(|e| e.kind == SendErrorKind::NotConnected)
 }
 

@@ -16,9 +16,11 @@ use rustls_pki_types::{
 use time::OffsetDateTime;
 
 pub mod der;
+mod names;
 
 use der::{element, parts};
 
+pub use names::{Behaves, MemoryNames};
 pub use rcgen::{ExtendedKeyUsagePurpose as Purpose, KeyUsagePurpose as Usage};
 
 /// 2027-01-01, in seconds since 1970.

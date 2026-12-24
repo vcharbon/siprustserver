@@ -40,11 +40,12 @@ async fn messages_of_every_size_cross_whole_and_in_order_and_a_stranger_gets_not
     let world = World::new();
     let here = bound(&world.settings()).await;
     let to_here = Destination {
-        address: here.local_addr(),
+        place: here.local_addr().into(),
         server_name: HERE.to_string(),
         peer: name("here"),
         authorities: vec![trusted("ours", &world.ours)],
         own: None,
+        stay_connected: false,
     };
     let theirs = TlsSettings {
         destinations: vec![to_here],

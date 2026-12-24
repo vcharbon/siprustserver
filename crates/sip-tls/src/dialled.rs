@@ -15,9 +15,9 @@ use sip_net::stream::{Insecure, PeerCertificate, PeerName};
 use crate::authority::Authority;
 use crate::certificate;
 use crate::crypto::{CertificateTime, VERSIONS};
+use crate::destination::Ready;
 use crate::judging::{Asked, Judging, Shown};
 use crate::reason;
-use crate::settings::Ready;
 
 /// Requires a chain one of the authorities vouches for, and the name. Revocation is
 /// asked about once the server proved the key.

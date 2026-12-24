@@ -151,8 +151,8 @@ impl UdpEndpoint for ParanoidEndpoint {
     fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
         self.inner.peer_at(dst)
     }
-    fn connected_from(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
-        self.inner.connected_from(name)
+    fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
+        self.inner.address_of(name)
     }
     async fn recv(&self) -> Option<UdpPacket> {
         self.inner.recv().await

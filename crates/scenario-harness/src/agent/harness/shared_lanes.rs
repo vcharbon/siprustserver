@@ -10,6 +10,7 @@ use std::sync::Arc;
 use layer_harness::{NetworkTag, TransportKind};
 use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
+use sip_net_testkit::StreamBinds;
 
 use super::{Harness, RECV_TIMEOUT, SUT_QUEUE_MAX};
 use crate::carrier::Carrier;
@@ -95,13 +96,31 @@ impl Harness {
         Self::on_simulated(scenario_name, net, Carrier::KnownPeersAt(parsed(addrs)))
     }
 
+    /// [`over_connections`](Self::over_connections), those of the listener at each
+    /// address secured by what `securing` gives it.
+    pub fn over_connections_secured_by(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        securing: sip_net_testkit::SecuringAt,
+    ) -> Self {
+        Self::on_streams(scenario_name, net, Some(StreamBinds::all().secured(securing)))
+    }
+
     fn on_simulated(
         scenario_name: impl Into<String>,
         net: sip_net_testkit::SimulatedSignalingNetwork,
         carrier: Carrier,
     ) -> Self {
-        net.streams().time_as_datagrams();
         let streams = carrier.stream_binds(net.streams());
+        Self::on_streams(scenario_name, net, streams)
+    }
+
+    fn on_streams(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        streams: Option<StreamBinds>,
+    ) -> Self {
+        net.streams().time_as_datagrams();
         let sim: Arc<dyn SignalingNetwork> = Arc::new(net);
         let clock = Clock::test_at(0);
         Self::build(scenario_name.into(), sim, streams, clock, TransportKind::Fake, RECV_TIMEOUT)

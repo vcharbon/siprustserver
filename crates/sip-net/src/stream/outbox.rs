@@ -38,6 +38,7 @@ struct Waiting {
     /// kept where the peer may yet refuse the connection.
     unheard: Option<Unheard>,
     ending: Option<Ending>,
+    is_gone: bool,
 }
 
 #[derive(Debug, Default)]
@@ -76,6 +77,8 @@ pub(super) struct Outbox {
     cut: Notify,
     /// Woken for that task when the connection begins to end.
     ended: Notify,
+    /// Woken for whoever waits for the connection to be gone.
+    gone: Notify,
     max_bytes: usize,
 }
 
@@ -86,6 +89,7 @@ impl Outbox {
             changed: Notify::new(),
             cut: Notify::new(),
             ended: Notify::new(),
+            gone: Notify::new(),
             max_bytes,
         }
     }
@@ -136,6 +140,21 @@ impl Outbox {
             drop(waiting);
             self.cut.notify_one();
             return Err(Refused::Full);
+        }
+        waiting.bytes = bytes;
+        waiting.messages.push_back(message);
+        drop(waiting);
+        self.changed.notify_one();
+        Ok(())
+    }
+
+    /// Takes `message` where an open connection has room for it, and gives it back
+    /// where not: the connection goes on either way.
+    pub fn push_within(&self, message: Bytes) -> Result<(), Bytes> {
+        let mut waiting = poison::outbox(&self.waiting);
+        let bytes = waiting.bytes.saturating_add(message.len());
+        if waiting.ending.is_some() || bytes > self.max_bytes {
+            return Err(message);
         }
         waiting.bytes = bytes;
         waiting.messages.push_back(message);
@@ -215,6 +234,24 @@ impl Outbox {
     pub async fn until_ending(&self) {
         while !self.is_ending() {
             self.ended.notified().await;
+        }
+    }
+
+    /// The connection is no more.
+    pub fn leave(&self) {
+        poison::outbox(&self.waiting).is_gone = true;
+        self.gone.notify_waiters();
+    }
+
+    /// Waits until the connection is no more.
+    pub async fn until_gone(&self) {
+        loop {
+            let mut told = std::pin::pin!(self.gone.notified());
+            told.as_mut().enable();
+            if poison::outbox(&self.waiting).is_gone {
+                return;
+            }
+            told.await;
         }
     }
 

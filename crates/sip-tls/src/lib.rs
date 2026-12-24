@@ -6,7 +6,8 @@
 //! [`Authority`] and it holds the key; a [`PeerPolicy`] names it from that
 //! certificate; the endpoint then lets its messages in. Whether a certificate was
 //! revoked is asked of a [`RevocationCheck`] where one is set. A peer connected to is
-//! one configured [`Destination`], and proves the name configured for it.
+//! one configured [`Destination`], and proves the name configured for it. Where it
+//! is stated by a name, a [`NameLookup`] tells its addresses.
 //!
 //! The settings ([`TlsSettings`]) are checked whole before they serve, at the
 //! start and at each [`Tls::replace`], and every open connection is judged again
@@ -34,11 +35,13 @@
 mod authority;
 mod certificate;
 mod crypto;
+mod destination;
 mod dialled;
 mod judging;
 mod key_use;
 mod lists;
 mod met;
+mod names;
 mod own;
 mod policy;
 mod reason;
@@ -52,10 +55,12 @@ mod verifier;
 mod watched;
 
 pub use authority::Authority;
+pub use destination::{Destination, Place};
 pub use key_use::{KeyUse, KeyUsePolicy, StatedUses};
 pub use lists::{ListSource, ListedAuthority, Renewal, RevocationLists};
+pub use names::{Answer, NameLookup, Service};
 pub use own::OwnCertificate;
 pub use policy::{NamedPeers, PeerEntry, PeerPolicy};
 pub use revocation::{Revocation, RevocationCheck, VerifiedPath};
-pub use settings::{Destination, SettingsRefused, TlsSettings};
+pub use settings::{SettingsRefused, TlsSettings};
 pub use tls::Tls;

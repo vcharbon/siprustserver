@@ -538,6 +538,8 @@ dependencies = [
  "sip-net-testkit",
  "sip-proxy",
  "sip-retransmit",
+ "sip-tls",
+ "sip-tls-testkit",
  "sip-txn",
  "tokio",
  "wire-mutations",
@@ -4766,6 +4768,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sip-dns"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "hickory-resolver",
+ "sip-tls",
+ "tokio",
+]
+
+[[package]]
 name = "sip-ids"
 version = "0.1.0"
 dependencies = [
@@ -4980,8 +4992,10 @@ dependencies = [
 name = "sip-tls-testkit"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "rcgen",
  "rustls-pki-types",
+ "sip-tls",
  "time",
 ]
 

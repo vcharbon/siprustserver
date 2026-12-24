@@ -16,8 +16,10 @@
 mod bytes;
 mod connection;
 mod counters;
+mod dialling;
 mod endpoint;
 mod inbound;
+mod keeping;
 mod limits;
 mod outbox;
 mod secure;
