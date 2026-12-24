@@ -268,6 +268,9 @@ pub(super) async fn materialise_after(
     if !ctx.state.materialize_if_absent(Enveloped::new(call.clone(), topology), origin.into()) {
         return Materialised::Resident(ctx.state.peek(call_ref).unwrap_or(call));
     }
+    if let (Origin::Reclaim | Origin::Park, Some(fence)) = (origin, &ctx.thaw) {
+        fence.reclaimed(call_ref);
+    }
     if let Origin::Park = origin {
         ctx.state.park(call_ref);
         ctx.metrics.bump_repl_reclaimed();

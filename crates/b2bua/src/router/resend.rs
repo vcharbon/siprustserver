@@ -67,6 +67,7 @@ pub(super) async fn resend_turn(
     only: Option<Vec<OffTurnRequest>>,
 ) {
     let _guard = ctx.state.lock(call_ref).await;
+    Box::pin(super::reclaim::meet_ahead(ctx, call_ref)).await;
     let Some(mut call) = ctx.state.peek(call_ref) else { return };
     let passed = count_own(&ctx.config, &mut call);
     let Some(result) = resend::fold(call, only.as_deref()) else { return };

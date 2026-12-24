@@ -5,7 +5,8 @@
 //! write whole, as though the turn had not run. Landed, the turn would make
 //! the two copies diverge, and the meeting would end the call. A turn of a
 //! call the fence rechecks once caught up reads the stored record the same
-//! way, whatever ran it ahead of that meeting. The request a turn landing
+//! way: the copies met at its start ([`super::super::reclaim::meet_ahead`]),
+//! and the backup may have written since. The request a turn landing
 //! nothing took leaves its server transaction unanswered and relinquished,
 //! so its next copy reaches the router and the met call serves it; the timer
 //! whose fire it took stays on the live copy's ledger, which that meeting arms

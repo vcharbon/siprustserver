@@ -23,11 +23,13 @@
 //!   its SIP). A
 //!   turn acts off the node only through its commit and the outbox, so the
 //!   dispatcher holds nothing.
-//! - **After the answer**, each call the peer backs reads its stored record
-//!   before a turn of it lands, until one finds no write of the backup past
-//!   its live copy ([`rechecks`](ThawFence::rechecks)): a turn its worker took
-//!   before the catch-up ended, ahead of the turn that meets the backup's
-//!   write, lands nothing over that write.
+//! - **After the answer**, each call the peer backs, and each call this node
+//!   reclaims whenever it does, reads its stored record at the start of a turn
+//!   and before that turn lands, until one finds no write of the backup past
+//!   its live copy ([`rechecks`](ThawFence::rechecks)). At the start, the
+//!   copies meet ahead of the turn (`router::reclaim::meet_ahead`); a turn its
+//!   worker took before the catch-up ended, or that such a write reached while
+//!   it ran, lands nothing over that write.
 //!   While the node reads as not running (the router's pulse older than the
 //!   freeze bound, a heartbeat gap open, the node held) the commit and the
 //!   outbox hold too, for at most the catch-up bound of running time.
@@ -204,13 +206,14 @@ impl ThawFence {
         if !self.0.state.borrow().peers.get(peer).is_some_and(|e| asked > e.answered) {
             return;
         }
-        let mut rechecked = self.0.state.borrow().rechecked.clone();
-        rechecked.retain(|call_ref| self.0.calls.topology(call_ref).is_some());
-        rechecked.extend(self.0.calls.backed_by(&self.0.self_ordinal, peer));
+        let mut gone = self.0.state.borrow().rechecked.clone();
+        gone.retain(|call_ref| self.0.calls.topology(call_ref).is_none());
+        let backed = self.0.calls.backed_by(&self.0.self_ordinal, peer);
         self.0.state.send_if_modified(|s| match s.peers.get_mut(peer) {
             Some(entry) if asked > entry.answered => {
                 entry.answered = asked;
-                s.rechecked = rechecked;
+                s.rechecked.retain(|call_ref| !gone.contains(call_ref));
+                s.rechecked.extend(backed);
                 true
             }
             _ => false,
@@ -243,8 +246,9 @@ impl ThawFence {
     }
 
     /// Whether a turn of `call_ref` reads the call's stored record before it
-    /// lands: the call's backup answered a catch-up since a turn of it last
-    /// found no write of that backup past its live copy.
+    /// lands: the call's backup answered a catch-up, or this node reclaimed the
+    /// call, since a turn of it last found no write of that backup past its
+    /// live copy.
     pub(crate) fn rechecks(&self, call_ref: &str) -> bool {
         self.0.state.borrow().rechecked.contains(call_ref)
     }
@@ -254,6 +258,16 @@ impl ThawFence {
     pub(crate) fn recheck_passed(&self, call_ref: &str) {
         self.0.state.send_if_modified(|s| {
             s.rechecked.remove(call_ref);
+            false
+        });
+    }
+
+    /// This node made its own call `call_ref` resident from its stored record:
+    /// it is rechecked from now, whenever its backup answered. No waiter is
+    /// woken: none waits on the rechecks.
+    pub(crate) fn reclaimed(&self, call_ref: &str) {
+        self.0.state.send_if_modified(|s| {
+            s.rechecked.insert(call_ref.to_string());
             false
         });
     }

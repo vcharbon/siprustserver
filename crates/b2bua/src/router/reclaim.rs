@@ -58,8 +58,28 @@ pub(super) async fn reconcile_reverse_flush(ctx: &Arc<RouterCtx>, call_ref: &str
         return;
     }
     let _guard = ctx.state.lock(call_ref).await;
-    // Read again under the lock: a turn that held it may have ended the call
-    // and deleted the body, its CDR written; the body read before is stale.
+    meet_stored(ctx, call_ref).await;
+}
+
+/// The two copies of `call_ref` meet ahead of a turn of it, under the per-call
+/// lock its caller holds, when the thaw fence rechecks the call and its backup
+/// wrote it past the live copy (ADR-0045 item 12): the turn then runs on the
+/// met call, or finds it gone. The meeting the readmission gate holds
+/// (ADR-0055 §8) finds the copies met.
+pub(super) async fn meet_ahead(ctx: &Arc<RouterCtx>, call_ref: &str) {
+    let Some(fence) = ctx.thaw.as_ref().filter(|fence| fence.rechecks(call_ref)) else { return };
+    let Some(read) = ctx.state.topology(call_ref) else { return };
+    if fence.backup_wrote_since(call_ref, read.bak_gen).await {
+        tracing::debug!(node = observe::node(), call_ref, "the copies meet ahead of a turn");
+        ctx.metrics.bump_repl_met_ahead();
+        meet_stored(ctx, call_ref).await;
+    }
+}
+
+/// The stored body of `call_ref` meets the live copy, or is paid as an ended
+/// one with no live copy left, under the per-call lock. The body is read here:
+/// a turn that held the lock before may have ended the call and deleted it.
+async fn meet_stored(ctx: &Arc<RouterCtx>, call_ref: &str) {
     let Some((mut replica, skew_offset_ms)) = ctx.state.peek_reclaimable_raw(call_ref).await else {
         return;
     };

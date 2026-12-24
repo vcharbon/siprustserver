@@ -82,6 +82,7 @@ pub(super) async fn process(
         return false;
     };
     let _guard = ctx.state.lock(&call_ref).await;
+    Box::pin(super::reclaim::meet_ahead(ctx, &call_ref)).await;
     let now_ms = ctx.clock.now_ms();
     // The turn opens before its gates: their refusals draw identifiers too.
     let mut turn = TurnScope::of(ctx.id_gen.turn()).with_faults(ctx.wire_faults.snapshot());

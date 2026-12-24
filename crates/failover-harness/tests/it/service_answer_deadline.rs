@@ -186,7 +186,7 @@ mod awaiter {
     }
 }
 
-fn awaiter_services() -> Vec<ServiceDef> {
+pub(crate) fn awaiter_services() -> Vec<ServiceDef> {
     vec![awaiter::service_def()]
 }
 

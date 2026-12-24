@@ -31,7 +31,7 @@ use failover_harness::WorkerHealth;
 use scenario_harness::{Dialog, Inbound};
 use sip_message::generators::InDialogMethod;
 
-use crate::departure_support::call_id_placed_on;
+use crate::departure_support::{call_id_placed_on, kill_announced};
 use crate::inflight_resend::settle_to_one_cdr;
 use crate::ringing_call_taken_over_on_departure::{
     depart, place_ringing_for, Callee, Placed, ANSWER, OFFER,
@@ -139,13 +139,17 @@ async fn ends(mut p: Placed, mut crowd: Vec<Dialog>) {
 /// The caller gives up: the callee stops ringing at once.
 async fn cancelled(name: &str, crowd: usize) {
     let (mut p, crowd) = written_behind_the_read(name, crowd).await;
-    let mut cancel = p.ringing.cancel().await;
-    cancel.expect(200).await;
-    p.ringing.expect(487).await;
-    p.bob.receive("CANCEL").await.respond(200, "OK").await;
-    p.at_bob.respond(487, "Request Terminated").await;
-    p.bob.receive("ACK").await;
+    gives_up(&mut p).await;
     ends(p, crowd).await;
+}
+
+/// The caller CANCELs the ringing call, which the callee hears at once.
+async fn gives_up(p: &mut Placed) {
+    p.ringing.cancel().await.expect(200).await;
+    p.ringing.expect(487).await;
+    p.bob.receive_tolerating("CANCEL", &["OPTIONS"]).await.respond(200, "OK").await;
+    p.at_bob.respond(487, "Request Terminated").await;
+    p.bob.receive_tolerating("ACK", &["OPTIONS"]).await;
 }
 
 /// The callee refuses: the caller hears it at once.
@@ -198,12 +202,7 @@ async fn served_on(name: &str, crowd: usize) {
             txn.respond(200, "OK").await;
         }
     }
-    let mut cancel = p.ringing.cancel().await;
-    cancel.expect(200).await;
-    p.ringing.expect(487).await;
-    p.bob.receive_tolerating("CANCEL", &["OPTIONS"]).await.respond(200, "OK").await;
-    p.at_bob.respond(487, "Request Terminated").await;
-    p.bob.receive_tolerating("ACK", &["OPTIONS"]).await;
+    gives_up(&mut p).await;
     ends(p, crowd).await;
 }
 
@@ -222,4 +221,25 @@ async fn an_established_call_written_behind_the_read_goes_on() {
 #[tokio::test(start_paused = true)]
 async fn an_established_call_written_behind_the_read_goes_on_past_a_batch() {
     served_on("info-ahead-of-the-meeting-past-a-batch", PAST_A_BATCH).await;
+}
+
+/// The callee's refusal of a re-INVITE the primary relayed before its death
+/// reaches the caller, and the call goes on.
+#[tokio::test(start_paused = true)]
+async fn a_refused_reinvite_ahead_of_the_meeting_reaches_the_caller() {
+    let mut p = place_ringing_for("reinvite-ahead-of-the-meeting", Callee::Ringing, RING).await;
+    let mut round = p.quiet.reinvite(Some(OFFER)).await;
+    let mut asked = p.bob.receive("INVITE").await;
+    asked.respond(100, "Trying").await;
+    p.fh.advance(Duration::from_millis(200)).await;
+    kill_announced(&mut p.fh, &mut p.w_b1, &p.w_b2, "b1", &p.proxy).await;
+    restarts(&mut p).await;
+    passes(WRITTEN).await;
+    info(&mut p).await;
+    until_the_event(&mut p).await;
+    asked.respond(488, "Not Acceptable Here").await;
+    p.bob.receive("ACK").await;
+    round.expect(488).await;
+    gives_up(&mut p).await;
+    ends(p, Vec::new()).await;
 }

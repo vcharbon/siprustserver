@@ -183,6 +183,7 @@ pub(super) fn reask_budget(ctx: &RouterCtx, event: &CallEvent) -> Option<SetupBu
 /// clock's reading after its consult, as the initial INVITE's does.
 pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: SetupBudget) {
     let _guard = ctx.state.lock(call_ref).await;
+    Box::pin(super::reclaim::meet_ahead(ctx, call_ref)).await;
     let Some(call) = ctx.state.peek(call_ref) else { return };
     let cseq = call.a_leg_invite.cseq;
     let cancelled = || ctx.state.is_setup_cancelled(call_ref, cseq);

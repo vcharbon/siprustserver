@@ -330,6 +330,10 @@ plain_counters! {
         "b2bua_repl_reverse_flush_refused_total",
         "a backup's reverse flush for a call this primary serves live that the live copy contains (ADR-0055 §7): the primary kept its own copy",
     ) => repl_reverse_flush_refused, bump_repl_reverse_flush_refused, repl_reverse_flush_refused_total;
+    REPL_MET_AHEAD = (
+        "b2bua_repl_met_ahead_total",
+        "a call this node took back met its backup's later write ahead of a turn of it (ADR-0045 item 12)",
+    ) => repl_met_ahead, bump_repl_met_ahead, repl_met_ahead_total;
     // Copies of one call that met diverged; the meeting is `router::reclaim`.
     REPL_COPIES_DIVERGED = (
         "b2bua_repl_copies_diverged_total",

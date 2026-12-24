@@ -93,12 +93,12 @@ failed accept can end the replication server. [Detail](appendix/0045-replication
    dispatcher holds nothing), and none when the backup wrote the call
    meanwhile: the backup's write is the record. A turn's outbox entry queued
    before that write sends none of the turn's SIP.
-   After the answer, each call the backup backs keeps that check until a turn
-   finds no backup write past its live copy, so a turn taken before the
-   answer and run ahead of the meeting lands nothing either. A request whose
-   turn lands nothing leaves its server transaction unanswered and
-   relinquished: its next copy is served on the met call. A timer whose turn
-   lands nothing stays on the ledger, and the meeting arms it again.
+   After the answer, each call the backup backs or this node reclaims keeps
+   that check until a turn finds no backup write past its live copy. The copies also meet at the start of such a turn, under its
+   lock, so an event nobody repeats is served. A request whose turn lands
+   nothing leaves its server transaction unanswered and relinquished: its
+   next copy is served on the met call. A timer whose turn lands nothing
+   stays on the ledger, and the meeting arms it again.
    An unanswered catch-up starts no other on a reconnect until one answers.
    Once caught up, the node writes once, on the call's own queue behind the
    flushes the catch-up brought, each such call with an INVITE to serve its
