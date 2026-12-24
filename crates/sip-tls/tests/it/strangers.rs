@@ -8,7 +8,7 @@ use rustls::client::ResolvesClientCert;
 use rustls::sign::CertifiedKey;
 use rustls::{HandshakeKind, SignatureScheme};
 use sip_net::stream::{Ends, Insecure, PeerCertificate, PeerName, Securing, TlsVersion};
-use sip_tls::{Authority, KeyUse, PeerPolicy, Tls, TlsSettings};
+use sip_tls::{KeyUse, PeerPolicy, Tls, TlsSettings};
 use sip_tls_testkit::{Holder, Purpose, TestAuthority, DAY, NOW};
 use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
 
@@ -178,7 +178,7 @@ async fn a_chain_is_followed_to_its_root_and_only_so_far() {
     let mut padded = world.a_box();
     let padding = (0..5).map(|n| world.customers.subordinate(&format!("s{n}")).certificate());
     padded.chain.extend(padding);
-    assert_eq!(verdict(&world.tls(), &padded).await, Err(Insecure::Untrusted));
+    assert_eq!(verdict(&world.tls(), &padded).await, Err(Insecure::ChainTooLong));
     padded.chain.pop();
     assert_eq!(verdict(&world.tls(), &padded).await.as_deref(), Ok("a.boxes.example"));
 
@@ -187,7 +187,7 @@ async fn a_chain_is_followed_to_its_root_and_only_so_far() {
     padded.chain.truncate(1);
     padded.chain.push(world.customers.issue(&Holder::of(&long)).chain.remove(0));
     assert!(padded.chain.iter().map(|der| der.len()).sum::<usize>() > 32_768);
-    assert_eq!(verdict(&world.tls(), &padded).await, Err(Insecure::Untrusted));
+    assert_eq!(verdict(&world.tls(), &padded).await, Err(Insecure::ChainTooLong));
 }
 
 /// Certificates of one name may each have issued the others, so a search for a
@@ -200,16 +200,9 @@ async fn a_chain_made_to_be_searched_for_long_is_refused_at_once() {
     for mut shows in [lost, world.a_box()] {
         shows.chain.extend(maze.iter().map(TestAuthority::certificate));
         let started = std::time::Instant::now();
-        assert_eq!(verdict(&world.tls(), &shows).await, Err(Insecure::Untrusted));
+        assert_eq!(verdict(&world.tls(), &shows).await, Err(Insecure::ChainTooLong));
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
-}
-
-fn listing(
-    world: &World,
-    lists: Vec<rustls::pki_types::CertificateRevocationListDer<'static>>,
-) -> Authority {
-    trusted("customers", &world.customers).with_revocation_lists(lists).expect("reads")
 }
 
 #[tokio::test]
@@ -223,25 +216,34 @@ async fn a_revoked_certificate_is_refused_and_so_is_one_no_list_tells_of() {
     let of_region = |due: i64| region.revoked(&[bad.serial()], due);
 
     let both = serving(&world, |s| {
-        s.authorities = vec![listing(&world, vec![root(due), of_region(due)])];
+        s.authorities = vec![listed(
+            "customers",
+            &world.customers,
+            &[&region],
+            vec![root(due), of_region(due)],
+        )];
     });
     assert_eq!(verdict(&both, &good).await.as_deref(), Ok("a.boxes.example"));
     assert_eq!(verdict(&both, &bad).await, Err(Insecure::Revoked));
 
-    let root_only = serving(&world, |s| s.authorities = vec![listing(&world, vec![root(due)])]);
+    let root_only = serving(&world, |s| {
+        s.authorities = vec![listed("customers", &world.customers, &[&region], vec![root(due)])]
+    });
     assert_eq!(verdict(&root_only, &good).await, Err(Insecure::RevocationUnknown));
     let root_only_leniently = serving(&world, |s| {
-        s.authorities = vec![listing(&world, vec![root(late)])];
+        s.authorities = vec![listed("customers", &world.customers, &[&region], vec![root(late)])];
         s.stale_revocation_lists = true;
     });
     let refused = verdict(&root_only_leniently, &good).await;
     assert_eq!(refused, Err(Insecure::RevocationUnknown), "late lists are taken, none is not");
 
     let stale = [root(due), of_region(late)];
-    let strict = serving(&world, |s| s.authorities = vec![listing(&world, stale.to_vec())]);
+    let strict = serving(&world, |s| {
+        s.authorities = vec![listed("customers", &world.customers, &[&region], stale.to_vec())]
+    });
     assert_eq!(verdict(&strict, &good).await, Err(Insecure::RevocationUnknown));
     let lenient = serving(&world, |s| {
-        s.authorities = vec![listing(&world, stale.to_vec())];
+        s.authorities = vec![listed("customers", &world.customers, &[&region], stale.to_vec())];
         s.stale_revocation_lists = true;
     });
     assert_eq!(verdict(&lenient, &good).await.as_deref(), Ok("a.boxes.example"));
@@ -249,7 +251,9 @@ async fn a_revoked_certificate_is_refused_and_so_is_one_no_list_tells_of() {
 
     let no_region = world.customers.revoked(&[region.serial()], due);
     let lists = vec![no_region, of_region(due)];
-    let cut_off = serving(&world, |s| s.authorities = vec![listing(&world, lists)]);
+    let cut_off = serving(&world, |s| {
+        s.authorities = vec![listed("customers", &world.customers, &[&region], lists)]
+    });
     assert_eq!(verdict(&cut_off, &good).await, Err(Insecure::Revoked), "its issuer is revoked");
 }
 
@@ -264,24 +268,14 @@ async fn a_revocation_is_told_whatever_list_is_missing_and_whoever_else_vouches(
     for above in [vec![], vec![world.customers.revoked(&[], NOW - 60)]] {
         let lists = [above, vec![of_region()]].concat();
         let tls = serving(&world, |s| {
-            s.authorities = vec![listing(&world, lists), trusted("region", &region)];
+            s.authorities = vec![
+                listed("customers", &world.customers, &[&region], lists),
+                trusted("region", &region),
+            ];
             s.policy = peers(&[("a.boxes.example", "region")]);
         });
         assert_eq!(verdict(&tls, &shows).await, Err(Insecure::Revoked));
     }
-}
-
-/// What is signed by an authority under the trusted one cannot be checked as it
-/// is loaded: it tells nothing, and is not taken for a revocation.
-#[tokio::test]
-async fn a_list_its_issuer_did_not_sign_leaves_the_revocation_unknown() {
-    let world = World::new();
-    let region = world.customers.subordinate("region");
-    let shows = region.issue(&Holder::of(&["a.boxes.example"]));
-    let forged = TestAuthority::new("region").revoked(&[shows.serial()], NOW + DAY);
-    let lists = vec![world.customers.revoked(&[], NOW + DAY), forged];
-    let tls = serving(&world, |s| s.authorities = vec![listing(&world, lists)]);
-    assert_eq!(verdict(&tls, &shows).await, Err(Insecure::RevocationUnknown));
 }
 
 #[tokio::test]

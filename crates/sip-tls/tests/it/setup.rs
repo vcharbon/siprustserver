@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::ResolvesClientCert;
 use rustls::crypto::ring::default_provider;
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::pki_types::{CertificateDer, CertificateRevocationListDer, ServerName, UnixTime};
 use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use rustls::{
     ClientConfig, DigitallySignedStruct, Error, SignatureScheme, SupportedProtocolVersion,
@@ -42,6 +42,17 @@ pub fn own(issued: &Issued) -> OwnCertificate {
 
 pub fn trusted(label: &str, authority: &TestAuthority) -> Authority {
     Authority::new(label, vec![authority.certificate()]).expect("reads")
+}
+
+/// [`trusted`] with `lists`, some of which those `under` it may have issued.
+pub fn listed(
+    label: &str,
+    authority: &TestAuthority,
+    under: &[&TestAuthority],
+    lists: Vec<CertificateRevocationListDer<'static>>,
+) -> Authority {
+    let issuers = under.iter().map(|one| one.certificate()).collect();
+    trusted(label, authority).with_revocation_lists(issuers, lists).expect("loads")
 }
 
 pub fn peers(entries: &[(&str, &str)]) -> Arc<NamedPeers> {

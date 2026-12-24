@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rcgen::{
     BasicConstraints, CertificateParams, CertificateRevocationListParams, CrlDistributionPoint,
-    CrlIssuingDistributionPoint, DistinguishedName, DnType, GeneralSubtree, IsCa, Issuer,
-    KeyIdMethod, KeyPair, KeyUsagePurpose, NameConstraints, RevokedCertParams, SanType,
+    CrlIssuingDistributionPoint, CustomExtension, DistinguishedName, DnType, GeneralSubtree, IsCa,
+    Issuer, KeyIdMethod, KeyPair, KeyUsagePurpose, NameConstraints, RevokedCertParams, SanType,
     SerialNumber,
 };
 use rustls_pki_types::{
@@ -15,7 +15,7 @@ use rustls_pki_types::{
 };
 use time::OffsetDateTime;
 
-pub use rcgen::ExtendedKeyUsagePurpose as Purpose;
+pub use rcgen::{CrlScope as Only, ExtendedKeyUsagePurpose as Purpose};
 
 /// 2027-01-01, in seconds since 1970.
 pub const NOW: i64 = 1_798_761_600;
@@ -42,6 +42,40 @@ pub struct Holder {
     pub dates: (i64, i64),
     /// Its extended key usages; none states none.
     pub purposes: Vec<Purpose>,
+    /// Where it says its authority's revocation lists are.
+    pub points: Vec<Point>,
+}
+
+/// A distribution point of a certificate (RFC 5280 §4.2.1.13).
+#[derive(Debug, Clone, Default)]
+pub struct Point {
+    pub uri: String,
+    /// Its list is of some reasons for revoking alone.
+    pub of_some_reasons: bool,
+    /// Its list is of another authority than the certificate's.
+    pub of_another_issuer: bool,
+}
+
+/// `content` under `tag`, 127 bytes at most.
+fn der(tag: u8, content: &[u8]) -> Vec<u8> {
+    let length = u8::try_from(content.len()).ok().filter(|n| *n < 128).expect("a short one");
+    [&[tag, length], content].concat()
+}
+
+fn points(points: &[Point]) -> CustomExtension {
+    let one = |point: &Point| {
+        let uri = der(0x86, point.uri.as_bytes());
+        let mut stated = der(0xa0, &der(0xa0, &uri));
+        if point.of_some_reasons {
+            stated.extend(der(0x81, &[6, 0x40]));
+        }
+        if point.of_another_issuer {
+            stated.extend(der(0xa2, &uri));
+        }
+        der(0x30, &stated)
+    };
+    let all: Vec<u8> = points.iter().flat_map(one).collect();
+    CustomExtension::from_oid_content(&[2, 5, 29, 31], der(0x30, &all))
 }
 
 impl Holder {
@@ -53,6 +87,7 @@ impl Holder {
             uris: Vec::new(),
             dates: (NOW - 30 * DAY, NOW + 30 * DAY),
             purposes: Vec::new(),
+            points: Vec::new(),
         }
     }
 
@@ -64,6 +99,9 @@ impl Holder {
             .chain(self.uris.iter().map(|uri| SanType::URI(ia5(uri))))
             .collect();
         params.extended_key_usages = self.purposes.clone();
+        if !self.points.is_empty() {
+            params.custom_extensions.push(points(&self.points));
+        }
         params.serial_number = Some(next_serial());
         params.not_before = at(self.dates.0);
         params.not_after = at(self.dates.1);
@@ -109,15 +147,37 @@ fn der_of(key: &KeyPair) -> PrivateKeyDer<'static> {
 impl TestAuthority {
     /// A root.
     pub fn new(name: &str) -> Self {
-        let (params, key) = (authority_params(name), KeyPair::generate().expect("a key"));
+        Self::root(authority_params(name))
+    }
+
+    /// A root whose certificate lets it sign no revocation list.
+    pub fn signing_no_list(name: &str) -> Self {
+        let mut params = authority_params(name);
+        params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+        Self::root(params)
+    }
+
+    /// It signs lists here whatever its certificate says.
+    fn root(mut params: CertificateParams) -> Self {
+        let key = KeyPair::generate().expect("a key");
         let certificate = params.self_signed(&key).expect("signs").der().clone();
         let serial = params.serial_number.clone().expect("a serial");
+        params.key_usages.push(KeyUsagePurpose::CrlSign);
         Self { issuer: Issuer::new(params, key), certificate, above: Vec::new(), serial }
     }
 
     /// An authority this one vouches for.
     pub fn subordinate(&self, name: &str) -> Self {
         self.vouching_for(authority_params(name))
+    }
+
+    /// An authority this one vouches for, whose certificate says the lists that
+    /// may name it are at `point`.
+    pub fn subordinate_at(&self, name: &str, point: &str) -> Self {
+        let mut params = authority_params(name);
+        let point = Point { uri: point.to_string(), ..Point::default() };
+        params.custom_extensions.push(points(&[point]));
+        self.vouching_for(params)
     }
 
     /// An authority this one vouches for, limited to the DNS names under
@@ -166,9 +226,19 @@ impl TestAuthority {
         next: i64,
         point: Option<&str>,
     ) -> CertificateRevocationListDer<'static> {
-        let scope = |point: &str| CrlIssuingDistributionPoint {
+        self.revoked_among(serials, next, point.map(|point| (point, None)))
+    }
+
+    /// The same, of the holders or of the authorities `Only` says where it does.
+    pub fn revoked_among(
+        &self,
+        serials: &[Serial<'_>],
+        next: i64,
+        scope: Option<(&str, Option<Only>)>,
+    ) -> CertificateRevocationListDer<'static> {
+        let stated = |(point, only): (&str, Option<Only>)| CrlIssuingDistributionPoint {
             distribution_point: CrlDistributionPoint { uris: vec![point.to_string()] },
-            scope: None,
+            scope: only,
         };
         let revoked = |serial: &Serial<'_>| RevokedCertParams {
             serial_number: serial.0.clone(),
@@ -180,7 +250,7 @@ impl TestAuthority {
             this_update: at(NOW - 2 * DAY),
             next_update: at(next),
             crl_number: next_serial(),
-            issuing_distribution_point: point.map(scope),
+            issuing_distribution_point: scope.map(stated),
             revoked_certs: serials.iter().map(revoked).collect(),
             key_identifier_method: KeyIdMethod::Sha256,
         };
@@ -207,6 +277,11 @@ impl TestAuthority {
 pub struct Serial<'a>(&'a SerialNumber);
 
 impl Issued {
+    /// Its holder, who shows `chain`.
+    pub fn showing(&self, chain: Vec<CertificateDer<'static>>) -> Self {
+        Self { chain, key: self.key.clone_key(), serial: self.serial.clone() }
+    }
+
     pub fn serial(&self) -> Serial<'_> {
         Serial(&self.serial)
     }

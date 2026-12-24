@@ -17,9 +17,9 @@ use tokio_rustls::TlsAcceptor;
 
 use crate::setup::*;
 
-const TRUNK: &str = "sip.trunk.example";
+pub const TRUNK: &str = "sip.trunk.example";
 
-fn trunk(carriers: &TestAuthority) -> Destination {
+pub fn trunk(carriers: &TestAuthority) -> Destination {
     Destination {
         address: at(5),
         server_name: TRUNK.to_string(),
@@ -79,7 +79,7 @@ impl ClientCertVerifier for AnyClient {
 }
 
 /// A server that shows `chain` with `key`, which may not be its own.
-fn server(
+pub fn server(
     chain: &Issued,
     key: &Issued,
     versions: &[&'static SupportedProtocolVersion],
@@ -96,7 +96,7 @@ fn server(
 }
 
 /// What `tls` makes of `server`, dialled at `to`, and the certificate it showed.
-async fn dialled(
+pub async fn dialled(
     tls: &Tls,
     to: u8,
     server: ServerConfig,
@@ -171,8 +171,7 @@ async fn a_revoked_server_is_refused() {
     let issued = carriers.issue(&Holder::of(&[TRUNK]));
     let mut to = trunk(&carriers);
     let list = carriers.revoked(&[issued.serial()], NOW + DAY);
-    to.authorities =
-        vec![trusted("carriers", &carriers).with_revocation_lists(vec![list]).expect("reads")];
+    to.authorities = vec![listed("carriers", &carriers, &[], vec![list])];
     let mut settings = world.settings();
     settings.destinations = vec![to];
     let tls = Tls::new(&settings, clock()).expect("serves");
@@ -235,9 +234,9 @@ async fn a_server_is_judged_as_a_peer_that_connects_is() {
     padded.chain.extend(padding);
     let for_clients = carriers.issue(&Holder { purposes: vec![Purpose::ClientAuth], ..right });
     let tls = dialler(&world, &carriers);
-    for refused in [&padded, &for_clients] {
+    for (refused, why) in [(&padded, Insecure::ChainTooLong), (&for_clients, Insecure::Untrusted)] {
         let refused = dialled(&tls, 5, server(refused, refused, V13)).await.0.err();
-        assert_eq!(refused, Some(Insecure::Untrusted));
+        assert_eq!(refused, Some(why));
     }
     padded.chain.pop();
     assert!(dialled(&tls, 5, server(&padded, &padded, V13)).await.0.is_ok());
@@ -254,8 +253,7 @@ fn listing(
     carriers: &TestAuthority,
     list: CertificateRevocationListDer<'static>,
 ) -> TlsSettings {
-    let authority = trusted("carriers", carriers);
-    let authorities = vec![authority.with_revocation_lists(vec![list]).expect("reads")];
+    let authorities = vec![listed("carriers", carriers, &[], vec![list])];
     let destinations = vec![Destination { authorities, ..trunk(carriers) }];
     TlsSettings { destinations, ..world.settings() }
 }

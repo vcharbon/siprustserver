@@ -34,6 +34,7 @@ mod authority;
 mod certificate;
 mod crypto;
 mod dialled;
+mod issuer;
 mod judging;
 mod lists;
 mod own;

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use sip_net::stream::{Insecure, Unfit};
 use sip_tls::{NamedPeers, PeerEntry, Tls, TlsSettings};
-use sip_tls_testkit::{Holder, Issued, TestAuthority, DAY, NOW};
+use sip_tls_testkit::{Holder, Issued, DAY, NOW};
 use tokio::time::timeout;
 
 use crate::setup::*;
@@ -47,9 +47,8 @@ async fn a_peer_is_cut_once_the_settings_accept_it_no_more() {
             "it is revoked",
             true,
             Box::new(|s| {
-                let authority = trusted("customers", &world.customers);
-                s.authorities =
-                    vec![authority.with_revocation_lists(vec![revoked.clone()]).unwrap()];
+                let lists = vec![revoked.clone()];
+                s.authorities = vec![listed("customers", &world.customers, &[], lists)];
             }),
         ),
     ];
@@ -81,9 +80,8 @@ async fn a_peer_whose_certificate_ends_is_cut() {
 async fn a_revocation_list_out_of_date_ends_no_open_connection() {
     let world = World::new();
     let list = world.customers.revoked(&[], NOW + 600);
-    let authority = trusted("customers", &world.customers);
     let mut settings = world.settings();
-    settings.authorities = vec![authority.with_revocation_lists(vec![list]).expect("reads")];
+    settings.authorities = vec![listed("customers", &world.customers, &[], vec![list])];
     let tls = Tls::new(&settings, clock()).expect("serves");
     let shows = world.a_box();
     let mut open = connected(&tls, &shows).await;
@@ -91,8 +89,8 @@ async fn a_revocation_list_out_of_date_ends_no_open_connection() {
     assert_eq!(verdict(&tls, &shows).await, Err(Insecure::RevocationUnknown));
 }
 
-/// A list out of date, missing or not signed by its issuer ends no connection by
-/// itself, and hides nothing that ends one.
+/// A list out of date or missing ends no connection by itself, and hides nothing
+/// that ends one.
 #[tokio::test(start_paused = true)]
 async fn a_revocation_that_cannot_be_told_hides_no_other_reason() {
     let world = World::new();
@@ -101,23 +99,20 @@ async fn a_revocation_that_cannot_be_told_hides_no_other_reason() {
     let shows = town.issue(&Holder::of(&["a.boxes.example"]));
     let (due, late) = (NOW + DAY, NOW - 60);
     let root = |due| world.customers.revoked(&[], due);
-    let forged = || TestAuthority::new("region").revoked(&[], due);
     let revoking = |due| town.revoked(&[shows.serial()], due);
     let (boxes, dismissed) = ([("*.boxes.example", "customers")], [("b.example", "customers")]);
     for (what, lists, policy, cut) in [
         ("nothing told", vec![root(late)], &boxes, false),
-        ("a forged list", vec![root(due), forged()], &boxes, false),
         ("revoked, the lists above late", vec![root(late), revoking(due)], &boxes, true),
         ("revoked, those above missing", vec![revoking(due)], &boxes, true),
         ("revoked by a late list", vec![root(due), revoking(late)], &boxes, true),
-        ("revoked, one above forged", vec![root(due), forged(), revoking(due)], &boxes, true),
         ("dismissed by the policy", vec![root(late)], &dismissed, true),
     ] {
         let tls = world.tls();
         let mut open = connected(&tls, &shows).await;
         let mut settings = world.settings();
-        let authority = trusted("customers", &world.customers);
-        settings.authorities = vec![authority.with_revocation_lists(lists).expect("reads")];
+        settings.authorities =
+            vec![listed("customers", &world.customers, &[&region, &town], lists)];
         settings.policy = peers(policy);
         tls.replace(&settings).expect("serves");
         assert_eq!(ends_within(&mut open, 7_200).await, cut, "{what}");

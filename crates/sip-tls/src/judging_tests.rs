@@ -36,6 +36,7 @@ fn a_certificate_for_clients_alone_is_no_servers() {
         algorithms: crate::crypto::provider().signature_verification_algorithms,
         purpose,
         stale_lists: false,
+        lists: Arc::from([]),
     };
     let now = UnixTime::since_unix_epoch(Duration::from_secs(NOW.unsigned_abs()));
     let holder = Holder { purposes: vec![Stated::ClientAuth], ..Holder::of(&["a.example"]) };

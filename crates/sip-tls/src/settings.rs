@@ -5,7 +5,6 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{DnsName, ServerName, UnixTime};
 use rustls::sign::CertifiedKey;
 use rustls::{ClientConfig, ServerConfig};
@@ -45,7 +44,8 @@ pub struct TlsSettings {
     /// Which peer a certificate is.
     pub policy: Arc<dyn PeerPolicy>,
     /// The peers that may show no certificate, by the address they come from,
-    /// which alone names them. Empty: nobody may.
+    /// which alone names them, and names none of [`destinations`](Self::destinations):
+    /// one that is also connected to takes two names. Empty: nobody may.
     pub without_certificate: Vec<(IpAddr, PeerName)>,
     /// The peers this side may connect to. No other address is dialled.
     pub destinations: Vec<Destination>,
@@ -167,11 +167,8 @@ fn domain(name: &str) -> Result<ServerName<'static>, SettingsRefused> {
 /// states and the other does not would be passed by.
 fn check_distinct(authorities: &[Authority]) -> Result<(), SettingsRefused> {
     for (nth, authority) in authorities.iter().enumerate() {
-        let shares = |other: &Authority| {
-            let certificates = authority.certificates().iter();
-            other.label() == authority.label()
-                || certificates.clone().any(|one| other.certificates().contains(one))
-        };
+        let shares =
+            |other: &Authority| other.label() == authority.label() || authority.shares_with(other);
         if authorities.iter().take(nth).any(shares) {
             return Err(SettingsRefused::SameAuthority(authority.label().to_string()));
         }
@@ -198,11 +195,6 @@ impl TlsSettings {
     pub(crate) fn serving(&self, clock: &CertificateTime) -> Result<Serving, SettingsRefused> {
         let now = clock.now().ok_or(SettingsRefused::NoTime)?;
         let provider = provider();
-        let judging = Judging {
-            algorithms: provider.signature_verification_algorithms,
-            purpose: Purpose::Peer(self.key_use),
-            stale_lists: self.stale_revocation_lists,
-        };
         if self.judged_every < Duration::from_secs(1) {
             return Err(SettingsRefused::JudgedAlways(self.judged_every));
         }
@@ -221,11 +213,21 @@ impl TlsSettings {
         let names = self.server_names.iter().map(|name| domain(name));
         let names = names.collect::<Result<Vec<_>, _>>()?;
         let own = self.own.certified(&provider, now, &names)?;
-        let authorities: Arc<[Authority]> = self.authorities.clone().into();
+        let all: Vec<Authority> = self.every_authority().cloned().collect();
+        let standing = |stated: &[Authority]| {
+            stated.iter().map(|one| one.standing(&all)).collect::<Result<Arc<[_]>, _>>()
+        };
+        let judging = Judging {
+            algorithms: provider.signature_verification_algorithms,
+            purpose: Purpose::Peer(self.key_use),
+            stale_lists: self.stale_revocation_lists,
+            lists: all.iter().flat_map(|authority| authority.lists()).cloned().collect(),
+        };
+        let authorities = standing(&self.authorities)?;
         let config = |mandatory: bool| {
             let config = server_config(
                 (&provider, clock),
-                (authorities.clone(), judging, mandatory),
+                (authorities.clone(), judging.clone(), mandatory),
                 own.clone(),
                 self.extended_master_secret_required,
             );
@@ -234,13 +236,19 @@ impl TlsSettings {
         let without = self.without_certificate.iter();
         let ready = |to: &Destination| {
             let address = SocketAddr::new(to.address.ip().to_canonical(), to.address.port());
-            Ok((address, self.ready(to, &own, (clock, now), judging.algorithms)?))
+            check_distinct(&to.authorities)?;
+            if to.authorities.is_empty() {
+                return Err(SettingsRefused::NoAuthority);
+            }
+            let judging = Judging { purpose: Purpose::Server, ..judging.clone() };
+            let chain = ServerChain { authorities: standing(&to.authorities)?, judging };
+            Ok((address, self.ready(to, &own, (clock, now), Arc::new(chain))?))
         };
         let destinations = self.destinations.iter().map(ready).collect::<Result<Vec<_>, _>>()?;
         Ok(Serving {
             server_names: names.iter().map(|name| name.to_str().into_owned()).collect(),
             server_name_required: self.server_name_required,
-            judging,
+            judging: judging.clone(),
             sip_uri_names: self.sip_uri_names,
             policy: self.policy.clone(),
             without_certificate: by_address(
@@ -254,9 +262,15 @@ impl TlsSettings {
         })
     }
 
+    /// Those trusted for either way.
+    fn every_authority(&self) -> impl Iterator<Item = &Authority> {
+        self.authorities.iter().chain(self.destinations.iter().flat_map(|to| &to.authorities))
+    }
+
     /// The peers named by an address or a destination are not named by a
-    /// certificate another authority vouches for: what is meant for one goes on
-    /// any connection of its name.
+    /// certificate another authority vouches for, nor by both, nor by two
+    /// destinations no authority is common to: what is meant for one goes on any
+    /// connection of its name.
     fn check_one_way(&self, labels: &[Arc<str>]) -> Result<(), SettingsRefused> {
         for (address, peer) in &self.without_certificate {
             if let Some(label) = self.policy.authorities_of(peer, labels).first() {
@@ -264,17 +278,28 @@ impl TlsSettings {
                 return Err(SettingsRefused::NamedTwoWays { peer: peer.clone(), how });
             }
         }
-        for to in &self.destinations {
-            let naming = self.policy.authorities_of(&to.peer, labels);
-            let shares = |authority: &&Authority| {
-                let shared = |c| to.authorities.iter().any(|a| a.certificates().contains(c));
-                authority.certificates().iter().any(shared)
+        for (nth, to) in self.destinations.iter().enumerate() {
+            let twice = |how| Err(SettingsRefused::NamedTwoWays { peer: to.peer.clone(), how });
+            let mut listed = self.without_certificate.iter().filter(|(_, peer)| *peer == to.peer);
+            if let Some((address, _)) = listed.next() {
+                return twice(format!("by {address} alone and as the server at {}", to.address));
+            }
+            let related = |other: &Destination| {
+                other.authorities.iter().any(|a| to.authorities.iter().any(|b| a.shares_with(b)))
             };
+            let mut before = self.destinations.iter().take(nth).filter(|o| o.peer == to.peer);
+            if let Some(other) = before.find(|other| !related(other)) {
+                let (one, two) = (other.address, to.address);
+                return twice(format!("as {one} and as {two}, with no authority in common"));
+            }
+            let naming = self.policy.authorities_of(&to.peer, labels);
+            let shares =
+                |authority: &&Authority| to.authorities.iter().any(|a| a.shares_with(authority));
             let own = self.authorities.iter().filter(|a| naming.contains(a.label()));
             if let Some(other) = own.clone().find(|authority| !shares(authority)) {
                 let (label, address) = (other.label(), to.address);
                 let how = format!("by a certificate of {label:?}, not trusted for {address}");
-                return Err(SettingsRefused::NamedTwoWays { peer: to.peer.clone(), how });
+                return twice(how);
             }
         }
         Ok(())
@@ -284,9 +309,7 @@ impl TlsSettings {
     /// refusal: it would hold back what else the settings change, a revocation
     /// by another authority among it.
     fn warn_late(&self, now: UnixTime) {
-        let now = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
-        let of_destinations = self.destinations.iter().flat_map(|to| &to.authorities);
-        for authority in self.authorities.iter().chain(of_destinations) {
+        for authority in self.every_authority() {
             if authority.is_late(now) {
                 let new_peers = if self.stale_revocation_lists { "accepted" } else { "refused" };
                 tracing::warn!(
@@ -303,17 +326,13 @@ impl TlsSettings {
         to: &Destination,
         listeners: &Arc<CertifiedKey>,
         (clock, now): (&CertificateTime, UnixTime),
-        algorithms: WebPkiSupportedAlgorithms,
+        chain: Arc<ServerChain>,
     ) -> Result<Ready, SettingsRefused> {
         let provider = provider();
         let own = match &to.own {
             Some(own) => own.certified(&provider, now, &[])?,
             None => listeners.clone(),
         };
-        check_distinct(&to.authorities)?;
-        let chain =
-            ServerChain::new(&to.authorities, &provider, algorithms, self.stale_revocation_lists)?;
-        let chain = Arc::new(chain);
         let config = client_config(
             (&provider, clock),
             chain.clone(),

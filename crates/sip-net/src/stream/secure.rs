@@ -118,6 +118,8 @@ pub enum Insecure {
     /// No configured authority vouches for the certificate, or it is malformed
     /// or not for this use.
     Untrusted,
+    /// The peer showed more certificates than are searched.
+    ChainTooLong,
     /// The certificate is outside its dates.
     Dates,
     Revoked,
@@ -136,7 +138,7 @@ pub enum Insecure {
 
 impl Insecure {
     /// Every reason, in counter order.
-    pub const ALL: [Insecure; 14] = [
+    pub const ALL: [Insecure; 15] = [
         Insecure::Crowded,
         Insecure::Slow,
         Insecure::Broken,
@@ -144,6 +146,7 @@ impl Insecure {
         Insecure::ServerName,
         Insecure::NoCertificate,
         Insecure::Untrusted,
+        Insecure::ChainTooLong,
         Insecure::Dates,
         Insecure::Revoked,
         Insecure::RevocationUnknown,
@@ -163,6 +166,7 @@ impl Insecure {
             Insecure::ServerName => "server_name",
             Insecure::NoCertificate => "no_certificate",
             Insecure::Untrusted => "untrusted",
+            Insecure::ChainTooLong => "chain_too_long",
             Insecure::Dates => "dates",
             Insecure::Revoked => "revoked",
             Insecure::RevocationUnknown => "revocation_unknown",

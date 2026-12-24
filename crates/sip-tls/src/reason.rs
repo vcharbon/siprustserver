@@ -1,10 +1,12 @@
 //! Why a connection was not secured, read from what the TLS library reports.
 
 use std::io;
+use std::sync::Arc;
 
 use rustls::AlertDescription as Alert;
 use rustls::CertificateError as Certificate;
 use rustls::Error as Tls;
+use rustls::OtherError;
 use sip_net::stream::Insecure;
 
 /// The refusal of a chain by the verification of one authority.
@@ -12,15 +14,6 @@ pub(crate) fn of_chain(error: &webpki::Error) -> Insecure {
     use webpki::Error;
     match error {
         Error::CertExpired { .. } | Error::CertNotValidYet { .. } => Insecure::Dates,
-        Error::CertRevoked => Insecure::Revoked,
-        Error::UnknownRevocationStatus
-        | Error::CrlExpired { .. }
-        | Error::InvalidCrlSignatureForPublicKey
-        | Error::IssuerNotCrlSigner
-        | Error::UnsupportedCrlSignatureAlgorithmContext(_)
-        | Error::UnsupportedCrlSignatureAlgorithmForPublicKeyContext(_) => {
-            Insecure::RevocationUnknown
-        }
         _ => Insecure::Untrusted,
     }
 }
@@ -33,6 +26,7 @@ pub(crate) fn to_tls(reason: Insecure) -> Tls {
         Insecure::Revoked => Certificate::Revoked,
         Insecure::RevocationUnknown => Certificate::UnknownRevocationStatus,
         Insecure::Unnamed => Certificate::NotValidForName,
+        Insecure::ChainTooLong => Certificate::Other(OtherError(Arc::new(reason))),
         _ => Certificate::UnknownIssuer,
     };
     Tls::InvalidCertificate(error)
@@ -52,6 +46,9 @@ pub(crate) fn of_certificate(error: &Certificate) -> Insecure {
             Insecure::Unnamed
         }
         Certificate::BadSignature => Insecure::KeyNotProven,
+        Certificate::Other(OtherError(why)) => {
+            why.downcast_ref().copied().unwrap_or(Insecure::Untrusted)
+        }
         _ => Insecure::Untrusted,
     }
 }

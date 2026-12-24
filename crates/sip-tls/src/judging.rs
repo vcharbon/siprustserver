@@ -1,17 +1,19 @@
 //! The verdict of the trusted authorities on a chain, one authority at a time.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{CertificateDer, UnixTime};
 use sip_net::stream::Insecure;
 use webpki::{
-    CertRevocationList, EndEntityCert, ExpirationPolicy, ExtendedKeyUsageValidator,
-    KeyPurposeIdIter, KeyUsage, RequiredEkuNotFoundContext, RevocationCheckDepth,
-    RevocationOptionsBuilder, UnknownStatusPolicy,
+    Cert, EndEntityCert, ExtendedKeyUsageValidator, KeyPurposeIdIter, KeyUsage,
+    RequiredEkuNotFoundContext, VerifiedPath,
 };
 
 use crate::authority::Authority;
+use crate::issuer::key_of;
+use crate::lists::{Below, List, Told};
 use crate::reason;
 
 /// What the key usage a peer's certificate states must allow, when it states
@@ -87,7 +89,7 @@ impl<'a> Shown<'a> {
     ) -> Result<Self, Insecure> {
         let bytes = others.iter().fold(first.len(), |sum, der| sum.saturating_add(der.len()));
         if others.len() > OTHERS_MAX || bytes > BYTES_MAX {
-            return Err(Insecure::Untrusted);
+            return Err(Insecure::ChainTooLong);
         }
         let own = EndEntityCert::try_from(first).map_err(|e| reason::of_chain(&e))?;
         let above = others.iter().filter_map(|der| EndEntityCert::try_from(der).ok());
@@ -118,93 +120,82 @@ pub(crate) enum Untold {
     Passed,
 }
 
-/// What the revocation lists asked must tell.
-#[derive(Clone, Copy)]
-enum Asked {
-    /// Of every certificate below the authority, by a list not out of date
-    /// unless `stale` ones are taken.
-    OfEach { stale: bool },
-    /// Who is revoked, out of date or not; nothing of what they do not cover.
-    WhoIsRevoked,
-}
-
 /// How a chain is judged, whatever the authority.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Judging {
     pub algorithms: WebPkiSupportedAlgorithms,
     pub purpose: Purpose,
     /// A revocation list past its next update still tells who is not revoked.
     pub stale_lists: bool,
+    /// Every list of the settings, whatever the authority it is stated for: who
+    /// one names is revoked for all.
+    pub lists: Arc<[Arc<List>]>,
 }
 
 impl Judging {
-    fn verify(
-        self,
+    /// What the lists tell of the verified `path` to `authority`: the worst of
+    /// each certificate below it. Each must be covered where the authority has
+    /// lists.
+    fn told(&self, authority: &Authority, path: &VerifiedPath<'_>, now: UnixTime) -> Told {
+        let above: Vec<_> = path.intermediate_certificates().collect();
+        let mut keys: Vec<_> =
+            above.iter().map(|c| key_of(c.subject_public_key_info().as_ref())).collect();
+        keys.push(path.anchor().subject_public_key_info.to_vec());
+        let own: &Cert<'_> = path.end_entity();
+        let mut worst = Told::Clear;
+        for (nth, (certificate, key)) in std::iter::once(own).chain(above).zip(&keys).enumerate() {
+            let below = Below { certificate, issued_with: key, is_authority: nth > 0 };
+            let named = self.lists.iter().map(|list| list.tells(&below)).max();
+            let serves = |list: &&Arc<List>| self.stale_lists || !list.is_late(now);
+            let mut serving = authority.lists().iter().filter(serves);
+            let covered = authority.lists().is_empty() || serving.any(|list| list.covers(&below));
+            let coverage = if covered { Told::Clear } else { Told::Unknown };
+            worst = worst.max(coverage).max(named.unwrap_or(Told::Clear));
+        }
+        worst
+    }
+
+    /// Whether `authority` vouches at `now` for what is `shown`. The lists are
+    /// asked of each path the TLS library verified, so by the key that issued
+    /// each certificate, and their verdict is kept apart from that library's,
+    /// which reports one reason among those of every path it tried.
+    fn vouches(
+        &self,
         authority: &Authority,
         shown: &Shown<'_>,
         now: UnixTime,
-        (lists, asked): (&[&CertRevocationList<'_>], Asked),
+        untold: Untold,
     ) -> Result<(), Insecure> {
-        let (unknown, expiry) = match asked {
-            Asked::OfEach { stale: false } => {
-                (UnknownStatusPolicy::Deny, ExpirationPolicy::Enforce)
+        let worst = Cell::new(Told::Clear);
+        let ask = |path: &VerifiedPath<'_>| {
+            let told = self.told(authority, path, now);
+            worst.set(worst.get().max(told));
+            match (told, untold) {
+                (Told::Clear, _) | (Told::Unknown, Untold::Passed) => Ok(()),
+                _ => Err(webpki::Error::UnknownRevocationStatus),
             }
-            Asked::OfEach { stale: true } => (UnknownStatusPolicy::Deny, ExpirationPolicy::Ignore),
-            Asked::WhoIsRevoked => (UnknownStatusPolicy::Allow, ExpirationPolicy::Ignore),
         };
-        let options = RevocationOptionsBuilder::new(lists).ok().map(|options| {
-            options
-                .with_depth(RevocationCheckDepth::Chain)
-                .with_status_policy(unknown)
-                .with_expiration_policy(expiry)
-                .build()
-        });
         let path = shown.own.verify_for_usage(
             self.algorithms.all,
             authority.anchors(),
             shown.others,
             now,
             self.purpose,
-            options,
             None,
+            Some(&ask),
         );
-        path.map(|_| ()).map_err(|e| reason::of_chain(&e))
-    }
-
-    /// Whether `authority` vouches at `now` for what is `shown`. The search ends
-    /// at the first certificate no list tells of, before the lists that would
-    /// tell of the others, so each list is then asked alone: one that does not
-    /// serve hides no revocation another states.
-    fn vouches(
-        self,
-        authority: &Authority,
-        shown: &Shown<'_>,
-        now: UnixTime,
-        untold: Untold,
-    ) -> Result<(), Insecure> {
-        let lists = authority.lists();
-        let of_each = Asked::OfEach { stale: self.stale_lists };
-        let first = self.verify(authority, shown, now, (&lists, of_each));
-        if first != Err(Insecure::RevocationUnknown) {
-            return first;
-        }
-        let revokes = |list: &&CertRevocationList<'_>| {
-            let alone = self.verify(authority, shown, now, (&[*list], Asked::WhoIsRevoked));
-            alone == Err(Insecure::Revoked)
-        };
-        if lists.iter().any(revokes) {
-            return Err(Insecure::Revoked);
-        }
-        match untold {
-            Untold::Refused => first,
-            Untold::Passed => self.verify(authority, shown, now, (&[], Asked::WhoIsRevoked)),
+        match (path, worst.get()) {
+            (_, Told::Revoked) => Err(Insecure::Revoked),
+            (Ok(_), _) => Ok(()),
+            (Err(_), Told::Unknown) => Err(Insecure::RevocationUnknown),
+            (Err(why), Told::Clear) => Err(reason::of_chain(&why)),
         }
     }
 
     /// The authorities that vouch for what is `shown`, one at least. One that
     /// states it revoked refuses it, whoever else vouches.
     pub fn vouching(
-        self,
+        &self,
         authorities: &[Authority],
         shown: &Shown<'_>,
         now: UnixTime,
@@ -219,9 +210,7 @@ impl Judging {
 
 /// Who vouches among the `verdicts` of several authorities: none, for the most
 /// telling reason one gave, or once one states a revocation.
-pub(crate) fn among<T>(
-    verdicts: impl Iterator<Item = Result<T, Insecure>>,
-) -> Result<Vec<T>, Insecure> {
+fn among<T>(verdicts: impl Iterator<Item = Result<T, Insecure>>) -> Result<Vec<T>, Insecure> {
     let mut vouching = Vec::new();
     let mut refused = Insecure::Untrusted;
     for verdict in verdicts {
