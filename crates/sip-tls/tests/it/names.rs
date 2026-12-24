@@ -2,6 +2,7 @@
 //! what becomes of the connections as it leads elsewhere.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -334,6 +335,48 @@ async fn a_peer_of_two_names_is_judged_as_the_one_it_proves() {
         assert!(timeout(within, &mut unfit).await.is_ok(), "revoked");
         dialler.names.point(TRUNK, &["192.0.2.5"]);
     }
+}
+
+/// Clear until told, then in turn a fault and a revocation.
+struct FailsInTurn(watch::Sender<u64>, AtomicUsize);
+
+impl RevocationCheck for FailsInTurn {
+    fn check(&self, _: &[&str]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn status(&self, _: &VerifiedPath<'_>, _: UnixTime) -> Revocation {
+        if *self.0.borrow() == 0 {
+            return Revocation::Clear;
+        }
+        let nth = self.1.fetch_add(1, Ordering::Relaxed);
+        assert_ne!(nth % 2, 0, "a fault in the check");
+        Revocation::Revoked
+    }
+
+    fn changes(&self) -> watch::Receiver<u64> {
+        self.0.subscribe()
+    }
+}
+
+/// Of two names one certificate proves, a check that failed for one may yet clear it:
+/// it is asked again, whatever it told of the other.
+#[tokio::test(start_paused = true)]
+async fn a_check_that_fails_for_one_name_ends_nothing() {
+    let dialler = Dialler::new();
+    dialler.names.point(TRUNK, &["192.0.2.5"]);
+    let all = [Some(5_061), None].map(|port| dialler.to(named(port))).to_vec();
+    let check = Arc::new(FailsInTurn(watch::Sender::new(0), AtomicUsize::new(0)));
+    let settings = TlsSettings { revocation: Some(check.clone()), ..dialler.settings(all) };
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    settled().await;
+    let shows = dialler.carriers.issue(&Holder::of(&[TRUNK]));
+    let mut unfit = dialled(&tls, 5, server(&shows, &shows, V13)).await.0.expect("open").unfit;
+    dialler.names.point(TRUNK, &["192.0.2.6"]);
+    sleep(Duration::from_secs(400)).await;
+    check.0.send_replace(1);
+    assert!(timeout(Duration::from_secs(400), &mut unfit).await.is_err());
+    assert!(check.1.load(Ordering::Relaxed) > 1);
 }
 
 #[tokio::test(start_paused = true)]

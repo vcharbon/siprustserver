@@ -203,7 +203,8 @@ impl Destinations {
     /// `peer`, connected to at `address`, that showed `chain` there. Its name may lead
     /// elsewhere by now, so one that is not stated by its address is judged as each
     /// of the names stated for it that `chain` proves: what the others make of it says
-    /// nothing of its revocation.
+    /// nothing of its revocation. One that accepts it is enough, and a check that
+    /// failed for one is told whatever the others tell.
     pub fn server(
         &self,
         (peer, address): (&PeerName, SocketAddr),
@@ -219,7 +220,7 @@ impl Destinations {
         let is_it = |to: &&Ready| to.server(chain, now, Asked::Nothing).is_ok();
         for named in self.of(peer).filter(|to| to.followed.is_some()).filter(is_it) {
             judged = named.server(chain, now, asked);
-            if judged.is_ok() {
+            if matches!(judged, Ok(_) | Err(Insecure::Fault)) {
                 break;
             }
         }
