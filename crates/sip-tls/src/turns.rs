@@ -24,10 +24,14 @@ pub(crate) struct Turns {
 /// its connection closes.
 pub(crate) type Turn = OwnedSemaphorePermit;
 
+#[expect(clippy::disallowed_methods, reason = "asked for NEW and AGAIN alone")]
+fn places(number: usize) -> Arc<Semaphore> {
+    Arc::new(Semaphore::new(number))
+}
+
 impl Turns {
-    #[expect(clippy::disallowed_methods, reason = "NEW and AGAIN are far below its bound")]
     pub fn new() -> Self {
-        Self { new: Arc::new(Semaphore::new(NEW)), again: Arc::new(Semaphore::new(AGAIN)) }
+        Self { new: places(NEW), again: places(AGAIN) }
     }
 
     pub async fn of_a_new_one(&self) -> Result<Turn, Insecure> {
