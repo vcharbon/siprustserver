@@ -75,7 +75,7 @@ pub(super) async fn fail_answering(
             super::tripped_event::settle(&mut result, event, now_ms);
         }
         let label = &"the safepoint of a turn past a per-call cap";
-        commit_safepoint(ctx, call_ref, result, now_ms, label).await;
+        Box::pin(commit_safepoint(ctx, call_ref, result, now_ms, label)).await;
     }
     if let Some((event, answer)) = in_hand {
         super::process::answer_after_the_write(ctx, call_ref, event, answer).await;

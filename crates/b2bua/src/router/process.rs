@@ -45,6 +45,12 @@ use crate::store::CallGuard;
 use crate::turn_scope::TurnScope;
 use b2bua_sdk::event::CallEvent;
 
+/// The tag this side holds on `leg_id` of `call`.
+fn own_tag_of(call: &Call, leg_id: &str) -> Option<String> {
+    let leg = call::helpers::find_leg(call, leg_id)?;
+    call::helpers::leg_own_tag(leg).map(str::to_string)
+}
+
 /// Trace on a sampled `call` the datagram `event` brought, as the socket
 /// received it (ADR-0026): what the parser normalizes stays visible. Traced
 /// before any answer to it, so a takeover's trace holds what triggered it.
@@ -145,7 +151,8 @@ pub(super) async fn process(
             }
             return release_no_call(ctx, &call_ref, _guard).await;
         }
-        let Some(call) = resident_or_materialised(ctx, &call_ref, Trigger::of(event)).await else {
+        let Some(mut call) = resident_or_materialised(ctx, &call_ref, Trigger::of(event)).await
+        else {
             if !left_for_the_restore(ctx, &call_ref, event).await {
                 answer_no_call(ctx, event, &mut turn.ids).await;
             }
@@ -163,7 +170,6 @@ pub(super) async fn process(
         }
         // A timer fire reaches the call only while its ledger holds the fired
         // instance, which leaves the ledger as it is delivered.
-        let mut call = call;
         let screened =
             crate::rule_chain::timer_screen::screen(&mut call, event, now_ms, &mut turn.notes);
         super::notes::drain(ctx, &call_ref, &mut turn);
@@ -214,9 +220,7 @@ pub(super) async fn process(
         // no INVITE for it; the re-offer above was the seeded INVITE's chance.
         // Otherwise RFC 3261 §9.2: 481, and no effect on the call. The rules
         // never see a CANCEL request.
-        let own_tag = call::helpers::find_leg(&call, &res.source_leg_id)
-            .and_then(call::helpers::leg_own_tag)
-            .map(str::to_string);
+        let own_tag = own_tag_of(&call, &res.source_leg_id);
         if let Some(answer) =
             reject_stray_cancel(ctx, &call, &res.source_leg_id, own_tag.as_deref(), event)
         {
