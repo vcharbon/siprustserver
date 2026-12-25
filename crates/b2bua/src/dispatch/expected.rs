@@ -53,6 +53,7 @@ impl Expected {
         match why {
             Discard::Capped => self.capped,
             Discard::Released(RemovalClass::Terminated) => self.ended,
+            Discard::Released(_) if self.ended == Owed::HandBack => Owed::HandBack,
             _ => self.unrun,
         }
     }

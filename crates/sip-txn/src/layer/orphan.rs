@@ -82,10 +82,9 @@ impl Owner {
     /// checked as it arrived.
     pub(super) async fn take_back_2xx(&mut self, homes: &Homes, resp: &SipResponse) {
         let branch = resp.top_via().branch().unwrap_or_default();
-        let answers_an_orphan = (200..300).contains(&resp.status())
-            && self.clients.get(branch).is_some_and(|t| {
-                t.orphaned && t.state == TxnState::Accepted && t.method == *resp.cseq().method()
-            });
+        let answers_an_orphan = self.clients.get(branch).is_some_and(|t| {
+            t.orphaned && t.state == TxnState::Accepted && t.method == *resp.cseq().method()
+        });
         if answers_an_orphan && self.final_copy_owed(branch, resp.to().tag(), resp.status()) {
             self.release_2xx(homes, branch, resp).await;
         }

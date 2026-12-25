@@ -18,9 +18,9 @@
 //! | `Ack` | B | S | C | yes | no | nothing | nothing |
 //! | `OtherRequest` | B | S | C | yes | no | forget the transaction | BYE 200, other 481 |
 //! | `StrayCancel` | B | S | C | yes | no | nothing | 481 stateless |
-//! | `Response` | B | S | C | yes | yes | nothing (handed back behind a terminated call's release) | — |
+//! | `Response` | B | S | C | yes | yes | nothing (handed back behind a release) | — |
 //! | `EndingOnce` | PB | S | C | yes | no | forget | capped refusal |
-//! | `TxnOutcome` | A | S | C | yes | yes | nothing (handed back behind a terminated call's release) | — |
+//! | `TxnOutcome` | A | S | C | yes | yes | nothing (handed back behind a release) | — |
 //! | `Cancelled` | PB | S | C | yes | yes | nothing | — |
 //! | `Timer` | A | S | C | no | yes | nothing | — |
 //! | `Internal` | A | S | C | no | yes | nothing | — |
@@ -356,11 +356,13 @@ impl Row {
         Row { counted: true, ..self }
     }
 
-    /// What a discard for `why` owes.
+    /// What a discard for `why` owes. A handing back is owed behind any
+    /// release: the transaction layer sends nothing for a call that lives on.
     pub fn owed(&self, why: Discard) -> Owed {
         match why {
             Discard::Capped => self.capped,
             Discard::Released(RemovalClass::Terminated) => self.ended,
+            Discard::Released(_) if self.ended == Owed::HandBack => Owed::HandBack,
             Discard::QueueFull | Discard::AtCap | Discard::Released(_) => self.unrun,
         }
     }
