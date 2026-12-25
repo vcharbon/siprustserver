@@ -43,7 +43,7 @@ struct Rerouting {
     dialled: ServerTxn,
 }
 
-/// A INVITEs B under `strategy`, hears his 180 and is answered; the release
+/// A, stating `100rel`, INVITEs B under `strategy`, hears his 180 and is answered; the release
 /// consult's route to C states `body`.
 async fn rerouting(name: &str, strategy: RelayFirst18xStrategy, body: BodyUpdate) -> Rerouting {
     let h = Harness::with_transit_delay(name, 1);
@@ -75,7 +75,7 @@ async fn rerouting(name: &str, strategy: RelayFirst18xStrategy, body: BodyUpdate
         .await;
 
     let to_bob = alice.invite(&bob).with_sdp(&sdp("alice", 1, 10000)).through(b2bua.addr);
-    let mut call = to_bob.send().await;
+    let mut call = to_bob.with_header("Supported", "100rel").send().await;
     let mut uas = bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
