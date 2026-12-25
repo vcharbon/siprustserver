@@ -308,6 +308,7 @@ mod release_reroute_awaits_final;
 mod release_reroute_current_session;
 mod release_reroute_delayed_offer;
 mod release_reroute_during_promotion_resync;
+mod release_reroute_masked_18x;
 mod release_reroute_silent_replacement;
 mod release_while_the_answer_is_owed_in_ack;
 mod reliable_1xx_crossing_cancel;
