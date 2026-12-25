@@ -71,4 +71,5 @@ and not BYEd.
   (`crates/b2bua-harness/tests/it/reinvite_final_after_teardown_is_acked.rs`,
   `crates/sip-txn/tests/it/cancel_on_evict.rs`); the ACK owner rule is pinned
   by `crates/sip-txn/tests/it/accepted_client.rs` and
-  `crates/b2bua-harness/tests/it/two_xx_after_release.rs`.
+  `crates/b2bua-harness/tests/it/two_xx_after_release.rs`; the 2xx handed back
+  by `crates/b2bua-harness/tests/it/forked_2xx_after_first_fork_ended.rs`.

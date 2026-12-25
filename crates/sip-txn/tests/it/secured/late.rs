@@ -97,6 +97,28 @@ async fn a_late_2xx_is_acknowledged_and_ended_with_the_peer_that_sent_it() {
     assert_eq!(heard(&mut other).await, "");
 }
 
+/// A 2xx handed up while its call held the INVITE and handed back once the call
+/// released it is ended with the peer that sent it, and no answer of another peer
+/// is counted.
+#[tokio::test(start_paused = true)]
+async fn a_2xx_handed_back_is_acknowledged_and_ended_with_the_peer_that_sent_it() {
+    let layer = Layer::new(config()).await;
+    let mut callee = layer.peer(HIS).await;
+    let (call_ref, branch) = ("w0|back", "z9hG4bK-handed");
+    let invite = invite_with_cr_lg(call_ref, "back", branch, "b-1");
+    layer.txn.send_request(invite, HIS.parse().unwrap(), TxnKind::Invite).await.expect("sent");
+    heard(&mut callee).await;
+    let ok = response_bytes(200, "OK", "INVITE", branch, "back", true);
+    callee.write_all(&ok).await.expect("writes");
+    assert_eq!(heard(&mut callee).await, "", "the call holds the INVITE");
+
+    layer.txn.cancel_txns_for_call(call_ref).await.expect("open");
+    layer.txn.take_back_2xx(parse_response(&ok)).await.expect("open");
+    let taken = heard(&mut callee).await;
+    assert_eq!((count(&taken, "ACK "), count(&taken, "BYE ")), (1, 1), "{taken}");
+    assert_eq!(layer.txn.metrics().responses_of_another_peer(), 0);
+}
+
 /// A CANCEL that waits for the first provisional goes, and goes again, to the peer
 /// its INVITE went to.
 #[tokio::test(start_paused = true)]

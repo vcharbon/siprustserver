@@ -3,8 +3,9 @@
 //! (ADR-0055 §4, [`b2bua_core::unheld_response`]): a 2xx is ACKed and BYEd, a
 //! non-2xx INVITE final ACKed at the Request-URI its via-extension states, so
 //! the peer stops retransmitting it (RFC 3261 §13.3.1.4, §17.2.1). A response
-//! to a request this node sent is owed nothing here: its own transaction and
-//! call absorbed the final and its repeats while they lived (§17.1.1.2). An
+//! to a request this node sent is its transaction layer's: the layer ACKed a
+//! non-2xx as it arrived (§17.1.1.3), and a 2xx it handed up to a call
+//! released before its turn is handed back to it (ADR-0034). An
 //! INVITE final no client transaction here matched, on a call this node
 //! holds, that names no leg or dialog this node holds, is answered the same
 //! way. Every copy of one final is answered through the node's book
@@ -17,7 +18,7 @@ use sip_ids::TurnIds;
 use sip_message::{Method, SipMessage, SipResponse};
 use sip_net::stream::PeerName;
 use sip_net::PeerAt;
-use sip_txn::{HomeId, NextHop};
+use sip_txn::{HomeId, NextHop, TransactionLayer};
 
 use super::RouterCtx;
 use crate::effects::{OutboundBody, OutboundTxnMode};
@@ -25,6 +26,7 @@ use crate::effects::{OutboundBody, OutboundTxnMode};
 /// Send what `resp`, received from `src` on the home at place `home`, is owed
 /// with no call to hold it, from that home (ADR-0080), to `peer`, the
 /// authenticated one that sent it, and to no other. `ids` draws the branches.
+/// A 2xx to an INVITE this node sent goes back to the transaction layer.
 pub(super) async fn answer(
     ctx: &RouterCtx,
     resp: &SipResponse,
@@ -32,7 +34,7 @@ pub(super) async fn answer(
     ids: &mut TurnIds,
 ) {
     if ctx.config.home_stated_by(resp.top_via()).is_some() {
-        return;
+        return hand_back(&ctx.txn, resp).await;
     }
     let from = (src.ip().to_string(), src.port());
     let now_ms = ctx.clock.now_ms();
@@ -56,6 +58,16 @@ pub(super) async fn answer(
                 let _ = ctx.txn.send_raw_on(call_id, image, dest, home).await;
             }
         }
+    }
+}
+
+/// Hand `resp`, a response `txn` handed up for a call no longer here, back to
+/// it when it is a 2xx to an INVITE: its ACK is the layer's once the call
+/// released the INVITE's transaction ([`TransactionLayer::take_back_2xx`]).
+/// Any other response is owed nothing.
+pub(super) async fn hand_back(txn: &TransactionLayer, resp: &SipResponse) {
+    if (200..300).contains(&resp.status()) && resp.cseq().method() == Method::Invite {
+        let _ = txn.take_back_2xx(resp.clone()).await;
     }
 }
 

@@ -19,7 +19,7 @@ use super::home::Homes;
 use super::key::ServerTxnId;
 use super::next_hop::NextHop;
 use super::owner::Owner;
-use super::txn::TxnRef;
+use super::txn::{TxnRef, TxnState};
 
 /// The origin an orphaned INVITE client transaction's ACK states when it
 /// answers an offer its 2xx makes: `origin`, an `o=` value, the next version
@@ -73,6 +73,21 @@ impl Owner {
         }
         if !byed {
             self.bye_unheld_dialog(homes, branch, &invite, resp).await;
+        }
+    }
+
+    /// `resp`, a 2xx its consumer hands back, its call released since: closed
+    /// as one arriving now ([`Owner::release_2xx`]) on the orphaned Accepted
+    /// INVITE client txn it answers, nothing without one. Its sender was
+    /// checked as it arrived.
+    pub(super) async fn take_back_2xx(&mut self, homes: &Homes, resp: &SipResponse) {
+        let branch = resp.top_via().branch().unwrap_or_default();
+        let answers_an_orphan = (200..300).contains(&resp.status())
+            && self.clients.get(branch).is_some_and(|t| {
+                t.orphaned && t.state == TxnState::Accepted && t.method == *resp.cseq().method()
+            });
+        if answers_an_orphan && self.final_copy_owed(branch, resp.to().tag(), resp.status()) {
+            self.release_2xx(homes, branch, resp).await;
         }
     }
 

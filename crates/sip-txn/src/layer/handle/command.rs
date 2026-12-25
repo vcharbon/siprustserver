@@ -70,6 +70,11 @@ pub(in crate::layer) enum Command {
         home: HomeId,
         reply: oneshot::Sender<Reoffer>,
     },
+    /// Take back a 2xx this layer handed up, its call released since.
+    TakeBack2xx {
+        resp: Box<SipResponse>,
+        reply: oneshot::Sender<()>,
+    },
     CancelTxnsForCall {
         call_ref: String,
         origins: Vec<OrphanOrigin>,

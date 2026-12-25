@@ -78,6 +78,7 @@ Severity = operational risk if the behaviour is wrong.
 | ACK-6 | 17.1.1.2 | Retransmit non-2xx after ACK | Resend same ACK (Timer D) | med | ✅ | sip-txn `non_2xx_invite_final_absorbs_retransmits_for_timer_d` |
 | ACK-7 | 13.2.2.4 | Orphan/mismatched ACK | Absorb silently, no phantom dialog | med | 🟡 | sip-txn `ack_for_non_2xx_is_absorbed`; add explicit orphan-ACK case |
 | ACK-8 | 13.2.2.4, 15 | BYE arrives while a 2xx on either leg awaits its ACK | The callee's 2xx is ACKed before its BYE is answered or relayed; no BYE reaches the caller before her ACK of the 2xx she holds; her late ACK goes no further | high | ✅ | bye_reinvite_2xx_ack_cross `callee_byes_across_the_initial_2xx_draws_the_ack_and_the_caller_is_byed_after_hers`, `caller_byes_across_the_reinvite_2xx_and_the_callee_is_acked_before_the_bye` |
+| ACK-9 | 13.2.2.4; 6026 §7.2 | A second fork's 2xx once the first fork's BYE is answered: the call still held, ending on that very answer, or failed over to another destination | One ACK on its own dialog (an offer in it answered rejecting every stream), one BYE, the same ACK to a repeat, nothing to A | high | ✅ | b2bua-harness `forked_2xx_after_first_fork_ended::*`; after the release, `two_xx_after_release::a_forked_2xx_after_release_is_acked_and_its_dialog_byed`; b2bua `owed::tests::a_forks_2xx_queued_behind_the_release_is_acked_and_byed`; sip-txn `accepted_client::a_2xx_handed_back_is_acked_and_byed_once_its_call_released_it`, `secured::late::a_2xx_handed_back_is_acknowledged_and_ended_with_the_peer_that_sent_it` |
 
 ### CANCEL & 487
 
