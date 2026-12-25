@@ -1,7 +1,8 @@
 //! An offer refused inside a dialog, by any non-2xx final to its re-INVITE or
 //! UPDATE, leaves the session as it was (RFC 3261 §14.1, RFC 3311 §5.2, RFC
 //! 3264 §8): no stream it added, removed or changed is part of what either
-//! party receives afterwards.
+//! party receives afterwards, unless a provisional had previewed its answer
+//! to the offerer.
 //!
 //! A test whose party breaks a rule on purpose waives that rule on that party
 //! alone, never on the B2BUA.
