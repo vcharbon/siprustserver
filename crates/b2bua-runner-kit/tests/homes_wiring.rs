@@ -79,14 +79,18 @@ impl CallDecisionEngine for RouteOn {
     }
 }
 
-/// A port below the ephemeral range, free on each of `ips` when asked: no
-/// bind on port 0 takes it before the kit binds it.
+/// A port below the ephemeral range, free on each of `ips` over UDP and TCP when asked:
+/// no bind on port 0 takes it before the kit binds it.
 fn free_port(ips: &[&str]) -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
     let base = 20_000 + u16::try_from(std::process::id() % 4_000).expect("below 4000") * 2;
     for _ in 0..1_000 {
         let port = base + NEXT.fetch_add(1, Ordering::Relaxed);
-        if ips.iter().all(|ip| std::net::UdpSocket::bind(format!("{ip}:{port}")).is_ok()) {
+        let is_free = |ip: &&str| {
+            std::net::UdpSocket::bind(format!("{ip}:{port}")).is_ok()
+                && std::net::TcpListener::bind(format!("{ip}:{port}")).is_ok()
+        };
+        if ips.iter().all(is_free) {
             return port;
         }
     }
