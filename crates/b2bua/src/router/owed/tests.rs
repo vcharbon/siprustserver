@@ -424,3 +424,75 @@ async fn an_ack_is_owed_nothing() {
     let row = DispatchClass::of(&event, false).expect("classed").row();
     assert_eq!((row.unrun, row.ended, row.capped), (Owed::Nothing, Owed::Nothing, Owed::Nothing));
 }
+
+/// The INVITE this node sent the peer for call `c`, on `branch`.
+fn dialled(branch: &str) -> SipRequest {
+    let raw = format!(
+        "INVITE sip:bob@10.0.0.1:5060 SIP/2.0\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5080;branch={branch};cr=c;lg=b-1\r\n\
+             Max-Forwards: 70\r\n\
+             From: <sip:alice@127.0.0.1>;tag=ours\r\n\
+             To: <sip:bob@10.0.0.1>\r\n\
+             Call-ID: dialled@unit\r\n\
+             CSeq: 1 INVITE\r\n\
+             Contact: <sip:b2bua@127.0.0.1:5080>\r\n\
+             Content-Length: 0\r\n\r\n"
+    );
+    match CustomParser::new().parse(raw.as_bytes()).expect("parses") {
+        SipMessage::Request(invite) => invite,
+        SipMessage::Response(_) => unreachable!("an INVITE"),
+    }
+}
+
+/// The 200 of the peer's fork `tag` to [`dialled`] on `branch`.
+fn answered(branch: &str, tag: &str) -> Vec<u8> {
+    format!(
+        "SIP/2.0 200 OK\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5080;branch={branch};cr=c;lg=b-1\r\n\
+             From: <sip:alice@127.0.0.1>;tag=ours\r\n\
+             To: <sip:bob@10.0.0.1>;tag={tag}\r\n\
+             Call-ID: dialled@unit\r\n\
+             CSeq: 1 INVITE\r\n\
+             Contact: <sip:bob@10.0.0.1:5060>\r\n\
+             Content-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// The methods and To-tags of the requests `rig.peer` receives within `wait`.
+async fn requests_at_peer(rig: &Rig, wait: u64) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(wait);
+    while let Ok(Some(p)) = tokio::time::timeout_at(deadline, rig.peer.recv()).await {
+        if let Ok(SipMessage::Request(r)) = CustomParser::new().parse(&p.raw) {
+            let tag = r.to().tag().unwrap_or_default().to_string();
+            out.push((r.method().as_str().to_string(), tag));
+        }
+    }
+    out
+}
+
+/// A fork's 2xx the layer handed up while the call held its INVITE, offered
+/// behind the call's release: it is ACKed and its dialog BYEd (RFC 3261
+/// §13.2.2.4), as one arriving after the release is.
+#[tokio::test(start_paused = true)]
+async fn a_forks_2xx_queued_behind_the_release_is_acked_and_byed() {
+    const BRANCH: &str = "z9hG4bK-dialled";
+    let mut rig = rig().await;
+    rig.txn.send_request(dialled(BRANCH), addr(PEER), call::TxnKind::Invite).await.unwrap();
+    for fork in ["first", "second"] {
+        rig.peer.send_to(&answered(BRANCH, fork), addr(LAYER)).await.unwrap();
+    }
+    next_event(&mut rig, 100).await.expect("the first fork's 2xx reaches the router");
+    let late = next_event(&mut rig, 100).await.expect("and the second's");
+    requests_at_peer(&rig, 10).await;
+
+    rig.txn.cancel_txns_for_call("c").await.unwrap();
+    let gate = park_with_release_of(&rig, RemovalClass::Terminated).await;
+    rig.offer(&late, Box::pin(async {})).await;
+    gate.notify_one();
+    rig.drained().await;
+    let sent = requests_at_peer(&rig, 100).await;
+    let owed = ["ACK", "BYE"].map(|method| (method.to_string(), "second".to_string()));
+    assert_eq!(sent, owed, "the second fork is ACKed and BYEd");
+}
