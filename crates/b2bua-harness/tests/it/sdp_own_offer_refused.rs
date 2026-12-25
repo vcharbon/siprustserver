@@ -80,7 +80,7 @@ async fn a_stream_of_an_own_offer_refused_for_good_is_gone() {
     own.respond(488, "Not Acceptable Here").await;
     bob.receive("ACK").await;
 
-    let offer = audio("alice", 3, 10006);
+    let offer = audio("alice", 2, 10006);
     let mut reinvite = dialog.request(InDialogMethod::Invite, Some(&offer)).await;
     let mut at_bob = bob.receive("INVITE").await;
     let received = String::from_utf8_lossy(at_bob.request().body()).into_owned();

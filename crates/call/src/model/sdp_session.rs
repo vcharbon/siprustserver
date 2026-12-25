@@ -158,10 +158,10 @@ pub struct SentDescription {
     /// The leg whose peer wrote it; `None` for one this stack wrote.
     pub author: Option<String>,
     /// Where it is an offer inside the dialog: the streams the dialog carried
-    /// as it left, which it carries again once the peer refuses the offer (RFC
-    /// 3264 §8). `None` for an answer, and once an exchange this stack relays
-    /// or a PRACK or ACK of the peer's answered it. The record's last field,
-    /// left out while `None`.
+    /// as it left, which it carries again once the peer refuses the offer or
+    /// lets its request time out (RFC 3264 §8). `None` for an answer, and once
+    /// the peer answered the offer. The record's last field, left out while
+    /// `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub displaced: Option<Box<StreamLayout>>,
 }
@@ -200,14 +200,14 @@ impl DialogSdpSession {
     }
 
     /// The streams the offer this stack last sent on the dialog displaced, no
-    /// longer kept: the peer answered it or refused it.
+    /// longer kept: its exchange is over.
     pub fn take_displaced(&mut self) -> Option<Box<StreamLayout>> {
         self.sent_description.as_mut()?.displaced.take()
     }
 
     /// The dialog carries again the streams the offer this stack last sent
     /// there displaced ([`SentDescription::displaced`]), the peer having
-    /// refused it. The version and the description that offer stated stay the
+    /// refused it or let its request time out. The version and the description that offer stated stay the
     /// last sent: a later description goes past them (RFC 3264 §8). One offer
     /// of this stack's is open on a dialog at a time (RFC 3264 §4), so the last
     /// sent is the refused one.

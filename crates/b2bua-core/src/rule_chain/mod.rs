@@ -23,10 +23,10 @@ use crate::effects::{HandlerEffects, HandlerResult, QuietTurn};
 use crate::obligations::ObligationSet;
 use crate::owners::Owners;
 use crate::rules::actions::{
-    possibly_confirmed, refer_settled, target_refresh, Owed, Settle, Taken,
+    offer_answered, possibly_confirmed, refer_settled, target_refresh, Owed, Settle, Taken,
 };
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
-use crate::rules::relay::CountedCopy;
+use crate::rules::relay::{note_offer_settled, CountedCopy};
 use crate::rules::{execute_turn, ActionExecutor, RuleCall, RuleContext, RuleDefinition};
 use crate::turn_notes::TurnNotes;
 use crate::turn_scope::TurnScope;
@@ -187,10 +187,8 @@ fn chain_turn(
         if let SipMessage::Response(resp) = message.as_ref() {
             let leg = source_leg_id;
             let fx = &mut ladder_fx;
-            if let Some((holder, record)) = resolved.record.as_deref() {
-                if resp.status() >= 300 && !held {
-                    crate::rules::relay::note_offer_refused(&mut call, leg, holder, record);
-                }
+            if !held {
+                offer_answered(&mut call, leg, &resolved, resp);
             }
             response_facts::record(&mut exec, &mut call, fx, leg, resp, screened);
             // Only the final on this stack's NOTIFY's own transaction ends
@@ -213,6 +211,7 @@ fn chain_turn(
     // §4.2.2) and no longer holds the requests behind it.
     if let (CallEvent::Timeout { .. }, Some((holder, record))) = (event, resolved.record.as_deref())
     {
+        note_offer_settled(&mut call, source_leg_id, (holder, record), None);
         exec.notify_settled(&mut call, &mut ladder_fx, source_leg_id, holder, record, None);
         refer_settled(&mut call, source_leg_id, holder, record, None);
     }

@@ -24,7 +24,7 @@
 use b2bua_sdk::glare_wait::{glare_wait_ms, GlareBand, WAIT_STEP_MS};
 use call::helpers::{
     bump_our_cseq, leg_is_going_away, open_sent_invite, refusal_unacknowledged, update_dialog,
-    Resolved,
+    RecordHolder, Resolved,
 };
 use call::{Call, Dialog, DialogId, InviteExchange, RequestRecord, TimerKey, TimerType, TxnKind};
 use sip_message::header::retry_after_seconds;
@@ -33,6 +33,7 @@ use sip_message::{HeaderName, Method, SipMessage, SipResponse};
 use crate::effects::{
     HandlerEffects, OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance,
 };
+use crate::rules::relay::note_offer_settled;
 use b2bua_sdk::event::CallEvent;
 
 use super::request_record::sent_request;
@@ -68,7 +69,7 @@ impl ActionExecutor<'_> {
         if refuses_earlier_send(d, resp) {
             return true;
         }
-        let Some(record) = refused_last_sent(d, resp) else { return false };
+        let Some(record) = untaken_last_sent(d, resp) else { return false };
         let retries = record.invite.as_ref().map_or(0, |x| x.retries_left);
         if retries == 0 || !may_retry(call, leg_id) {
             return false;
@@ -262,9 +263,43 @@ fn refuses_earlier_send(d: &Dialog, resp: &SipResponse) -> bool {
     kept || replaced
 }
 
+/// Record what `resp`, not kept from the rules by
+/// [`ActionExecutor::hold_refused_reinvite`], makes of the offer in the
+/// request it answers on `leg_id` ([`note_offer_settled`]): the answered
+/// record `resolved` names, or this stack's own re-INVITE.
+pub(crate) fn offer_answered(
+    call: &mut Call,
+    leg_id: &str,
+    resolved: &Resolved,
+    resp: &SipResponse,
+) {
+    let own = own_reinvite_answered(call, leg_id, resolved, resp);
+    if let Some((holder, record)) = resolved.record.as_deref().or(own.as_ref()) {
+        note_offer_settled(call, leg_id, (holder, record), Some(resp.status()));
+    }
+}
+
+/// The re-INVITE of this stack's own that `resp`, resolved to the dialog
+/// `resolved` names on `leg_id`, answers, no 2xx taken for it yet, and where
+/// it is kept: its dialog's INVITE exchange settles it, so no answered record
+/// names it ([`RequestRecord::awaits_final`]).
+fn own_reinvite_answered(
+    call: &Call,
+    leg_id: &str,
+    resolved: &Resolved,
+    resp: &SipResponse,
+) -> Option<(RecordHolder, RequestRecord)> {
+    if resp.cseq().method() != Method::Invite {
+        return None;
+    }
+    let id = resolved.dialog.as_ref()?;
+    let d = leg_at(call, leg_id)?.dialogs.by_tags(&id.our_tag, &id.peer_tag)?;
+    Some((RecordHolder::Dialog(id.clone()), untaken_last_sent(d, resp)?))
+}
+
 /// The own re-INVITE `d` last sent, when `resp` answers it with no 2xx
 /// taken for it.
-fn refused_last_sent(d: &Dialog, resp: &SipResponse) -> Option<RequestRecord> {
+fn untaken_last_sent(d: &Dialog, resp: &SipResponse) -> Option<RequestRecord> {
     let last = d.sent_invite.as_ref()?;
     let untaken = !last.invite.as_ref().is_some_and(InviteExchange::taken);
     (last.is_own() && untaken && answers(last, resp)).then(|| last.clone())
