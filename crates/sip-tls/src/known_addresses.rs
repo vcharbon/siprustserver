@@ -4,10 +4,10 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use sip_net::stream::{site_of, PeerName};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 /// Which addresses are known beside those of the destinations and of the peers without a
@@ -35,7 +35,7 @@ struct Proved {
 /// no other has it forgotten.
 pub struct RecentPeers {
     kept_for: Duration,
-    proved: Mutex<HashMap<IpAddr, Proved>>,
+    proved: watch::Sender<HashMap<IpAddr, Proved>>,
 }
 
 impl Default for RecentPeers {
@@ -47,11 +47,23 @@ impl Default for RecentPeers {
 impl RecentPeers {
     /// Each address known for `kept_for` from the last connection of a peer there.
     pub fn kept_for(kept_for: Duration) -> Self {
-        Self { kept_for, proved: Mutex::default() }
+        Self { kept_for, proved: watch::Sender::default() }
     }
 
-    fn proved_at(&self) -> MutexGuard<'_, HashMap<IpAddr, Proved>> {
-        self.proved.lock().unwrap_or_else(PoisonError::into_inner)
+    fn enter(&self, proved: &mut HashMap<IpAddr, Proved>, site: IpAddr, peer: &PeerName) {
+        let fresh = |one: &&mut Proved| one.peer != *peer && one.at.elapsed() < self.kept_for;
+        if let Some(of_another) = proved.get_mut(&site).filter(fresh) {
+            of_another.at = Instant::now();
+            return;
+        }
+        proved.remove(&site);
+        if proved.values().filter(|one| one.peer == *peer).count() >= MOST_OF_ONE {
+            forget_oldest(proved, |one| one.peer == *peer);
+        }
+        if proved.len() >= MOST {
+            forget_oldest(proved, |_| true);
+        }
+        proved.insert(site, Proved { peer: peer.clone(), at: Instant::now() });
     }
 }
 
@@ -66,25 +78,11 @@ fn forget_oldest(proved: &mut HashMap<IpAddr, Proved>, among: impl Fn(&Proved) -
 
 impl KnownAddresses for RecentPeers {
     fn proved(&self, address: IpAddr, peer: &PeerName) {
-        let mut proved = self.proved_at();
-        let site = site_of(address);
-        let fresh = |one: &&mut Proved| one.peer != *peer && one.at.elapsed() < self.kept_for;
-        if let Some(of_another) = proved.get_mut(&site).filter(fresh) {
-            of_another.at = Instant::now();
-            return;
-        }
-        proved.remove(&site);
-        if proved.values().filter(|one| one.peer == *peer).count() >= MOST_OF_ONE {
-            forget_oldest(&mut proved, |one| one.peer == *peer);
-        }
-        if proved.len() >= MOST {
-            forget_oldest(&mut proved, |_| true);
-        }
-        proved.insert(site, Proved { peer: peer.clone(), at: Instant::now() });
+        self.proved.send_modify(|proved| self.enter(proved, site_of(address), peer));
     }
 
     fn knows(&self, address: IpAddr) -> bool {
-        let proved = self.proved_at();
+        let proved = self.proved.borrow();
         proved.get(&site_of(address)).is_some_and(|one| one.at.elapsed() < self.kept_for)
     }
 }
@@ -160,7 +158,7 @@ mod tests {
             tokio::time::advance(Duration::from_millis(1)).await;
             known.proved(ip(n), &name(&format!("box{n}")));
         }
-        assert_eq!(known.proved_at().len(), MOST);
+        assert_eq!(known.proved.borrow().len(), MOST);
         assert!(known.knows(ip(4_999)) && !known.knows(ip(0)));
     }
 }
