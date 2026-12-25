@@ -67,7 +67,7 @@ pub struct AckRouteDiverged {
     pub invite_msg: usize,
     pub invite_hop: usize,
     pub invite_ts_us: u64,
-    /// The Route rows each message carried, in wire order.
+    /// The Route values each message carried, in wire order.
     pub ack_routes: Vec<String>,
     pub invite_routes: Vec<String>,
     /// The top-Via branch the ACK shares with its INVITE (§17.1.1.3).
@@ -128,4 +128,21 @@ pub struct NoAck {
     /// Who sent that BYE, `ip:port`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bye_by: Option<String>,
+}
+
+/// The 2xx the UAS emitted and then neither saw ACKed nor cleared.
+///
+/// Untagged: its keys are [`NoAck`]'s less `retransmits` and
+/// `emitter_window_us`, so the earlier variant never absorbs it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Uncleared {
+    /// Index into the view's `msgs` of the 2xx the emitter sent.
+    pub final_msg: usize,
+    pub final_hop: usize,
+    pub final_ts_us: u64,
+    /// The dialog that 2xx confirmed — the To tag the emitter minted.
+    pub to_tag: String,
+    pub status: u16,
+    /// How long the observation kept running after the 2xx, microseconds.
+    pub window_us: u64,
 }

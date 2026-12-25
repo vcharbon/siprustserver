@@ -28,6 +28,7 @@ use std::time::Duration;
 use call::{Call, CallModelState, TimerKey, TimerType};
 
 use crate::config::B2buaConfig;
+use crate::consult_budget::{self, ConsultBudget, CONSULT_SPENT};
 use crate::decision_log::FAILURE_TOPIC;
 use crate::effects::{CriticalStateEffect, FireAndForgetEffect, HandlerEffects, HandlerResult};
 use crate::limiter::report::LimiterAdmitResult;
@@ -42,34 +43,16 @@ pub const MARGIN: Duration = Duration::from_secs(2);
 #[expect(clippy::disallowed_macros, reason = "checked at compile time")]
 const _: () = assert!(ADMIT_SLACK.as_millis() * 4 <= MARGIN.as_millis());
 
-/// The `/call/failure` consults one failover chain may send: the first, and
-/// one per limiter refusal it re-consults on.
-pub const FAILURE_CHAIN: u32 = crate::decision::MAX_LIMITER_FAILOVER + 1;
-
-/// The budget a `/call/failure` consult is answered in, `decision` being the
-/// decision engine's per-consult deadline and `admit` the limiter's admit
-/// budget: each consult of the chain, then its route's admit (bounded just
-/// past the admit budget).
-pub fn failure_budget(decision: Duration, admit: Duration) -> Duration {
-    (decision + admit + ADMIT_SLACK) * FAILURE_CHAIN
-}
-
 /// The budget a release event's consult is answered in: the consult, then
 /// the admit of the route it may answer (bounded just past the admit
-/// budget).
+/// budget). It saturates at `Duration::MAX`.
 pub fn release_budget(decision: Duration, admit: Duration) -> Duration {
-    decision + admit + ADMIT_SLACK
+    decision.saturating_add(admit).saturating_add(ADMIT_SLACK)
 }
 
 /// [`release_budget`] under `config`'s decision deadline.
 pub fn release_budget_under(config: &B2buaConfig, admit: Duration) -> Duration {
     release_budget(config.call_control_timeout(), admit)
-}
-
-/// [`failure_budget`] under `config`'s decision deadline
-/// ([`B2buaConfig::call_control_timeout`]).
-pub fn failure_budget_under(config: &B2buaConfig, admit: Duration) -> Duration {
-    failure_budget(config.call_control_timeout(), admit)
 }
 
 /// The payload key a `/call/failure` fold states the deadline it answers
@@ -94,23 +77,28 @@ pub struct AnswerBudgets {
     pub http: Duration,
     /// An admit's budget.
     pub admit: Duration,
-    /// A `/call/failure` consult's chain ([`failure_budget`]).
-    pub failure: Duration,
+    /// The decision engine's deadline, which a `/call/failure` consult's
+    /// chain is budgeted under, by its call ([`ConsultBudget::chain`]).
+    pub decision: Duration,
     /// A release event's consult ([`release_budget`]).
     pub release: Duration,
 }
 
 /// `result` with the deadline of every request its turn sends off the call's
 /// turn — a service's request, a `/call/failure` consult — armed on the
-/// record and scheduled, `now_ms` being the turn's time; a failure consult's
+/// record and scheduled, `now_ms` being the turn's start; a failure consult's
 /// effect names the deadline armed for it, the one place that decides it. A
-/// turn that ends the call arms nothing.
+/// turn that ends the call arms nothing. The turn awaited nothing before it
+/// raised the request: a service's `init`, run after the initial INVITE's
+/// route, raises none, or the route's wait would come off the deadline.
 pub fn arm(mut result: HandlerResult, budgets: &AnswerBudgets, now_ms: i64) -> HandlerResult {
     if result.call.state == CallModelState::Terminated {
         return result;
     }
+    let chain = ConsultBudget::of(&result.call, budgets.decision).chain(budgets.admit);
+    let sent = result.effects.fire_and_forget.iter();
     let deadlines: Vec<(TimerType, Duration)> =
-        result.effects.fire_and_forget.iter().filter_map(|fx| deadline_of(fx, budgets)).collect();
+        sent.filter_map(|fx| deadline_of(fx, budgets, chain)).collect();
     for fx in &mut result.effects.fire_and_forget {
         match fx {
             FireAndForgetEffect::FailureAsyncHttp { limiter, deadline, .. } => {
@@ -136,8 +124,12 @@ pub fn arm(mut result: HandlerResult, budgets: &AnswerBudgets, now_ms: i64) -> H
 
 /// The deadline a sent effect awaits its answer by, and the budget it is
 /// answered in: a request's, or none for an answer the turn re-enters itself
-/// (an admit that sent nothing).
-fn deadline_of(fx: &FireAndForgetEffect, budgets: &AnswerBudgets) -> Option<(TimerType, Duration)> {
+/// (an admit that sent nothing). `chain` is a `/call/failure` consult's.
+fn deadline_of(
+    fx: &FireAndForgetEffect,
+    budgets: &AnswerBudgets,
+    chain: Duration,
+) -> Option<(TimerType, Duration)> {
     match fx {
         FireAndForgetEffect::ServiceHttpRequest { correlation_id, timeout_ms, .. } => Some((
             TimerType::ServiceHttpAnswer { correlation_id: correlation_id.clone() },
@@ -152,10 +144,7 @@ fn deadline_of(fx: &FireAndForgetEffect, budgets: &AnswerBudgets) -> Option<(Tim
         )),
         FireAndForgetEffect::FailureAsyncHttp { request, limiter, .. } => {
             let unanswered = crate::failure_unavailable::payload(request);
-            Some((
-                TimerType::FailureAnswer { change: limiter.first_change, unanswered },
-                budgets.failure,
-            ))
+            Some((TimerType::FailureAnswer { change: limiter.first_change, unanswered }, chain))
         }
         FireAndForgetEffect::ReleaseAsyncHttp { limiter, .. } => {
             Some((TimerType::ReleaseAnswer { change: limiter.first_change }, budgets.release))
@@ -245,7 +234,9 @@ pub enum Screened {
 /// fire (the timer screen already took it off the ledger) is read as its lost
 /// answer; an answer takes the deadline it closes off `call`'s ledger and
 /// cancels it on `fx`. Either takes the request it answers off the record of
-/// awaited requests ([`crate::off_turn::settle`]).
+/// awaited requests ([`crate::off_turn::settle`]). A failure consult's answer
+/// charges the call the time its chain took, a lost one its whole consult
+/// budget ([`crate::consult_budget`]), before any rule reads the event.
 pub fn screen(call: &mut Call, fx: &mut HandlerEffects, event: &CallEvent) -> Screened {
     if !of_another_call(call, event) {
         crate::off_turn::settle(call, event);
@@ -259,6 +250,7 @@ pub fn screen(call: &mut Call, fx: &mut HandlerEffects, event: &CallEvent) -> Sc
                 Screened::Expired(lost_admit_answer(call, correlation_id, *change))
             }
             TimerType::FailureAnswer { unanswered, .. } => {
+                consult_budget::exhaust(call);
                 Screened::Expired(lost_failure_answer(call, unanswered))
             }
             _ => Screened::Other,
@@ -275,7 +267,20 @@ pub fn screen(call: &mut Call, fx: &mut HandlerEffects, event: &CallEvent) -> Sc
         return Screened::Unawaited;
     };
     fx.critical.push(CriticalStateEffect::CancelTimer { key: entry.key });
+    if let Some(spent_ms) = consult_spent(event) {
+        consult_budget::charge(call, spent_ms);
+    }
     Screened::Awaited
+}
+
+/// The time a `/call/failure` fold states its chain took ([`CONSULT_SPENT`]).
+fn consult_spent(event: &CallEvent) -> Option<u64> {
+    match event {
+        CallEvent::InternalEvent { topic, payload, .. } if topic == FAILURE_TOPIC => {
+            payload.get(CONSULT_SPENT)?.as_u64()
+        }
+        _ => None,
+    }
 }
 
 /// Is `event` an admit report under another limiter key — an earlier call

@@ -12,6 +12,7 @@ use b2bua::overload::OverloadSignal;
 use b2bua::repl::Readiness;
 use b2bua::B2buaCore;
 use metric_catalogue::Catalogue;
+use sip_net::listeners::{self, Listener};
 
 /// The metric sources of one worker. Clone-cheap: every field shares its
 /// counters with the worker that feeds it.
@@ -23,6 +24,8 @@ pub struct WorkerMetrics {
     pub txn: sip_txn::TransactionMetrics,
     /// The UDP transport and its ingress brake.
     pub udp: UdpTransportMetrics,
+    /// The homes that take connections, by their names.
+    pub listeners: Arc<[Listener]>,
     /// The overload signal: the panic-ELU and bucket rungs' inputs, and
     /// X-Overload.
     pub overload: OverloadSignal,
@@ -62,6 +65,8 @@ pub const CATALOGUE: Catalogue = Catalogue {
         catalogue::WORKER,
         catalogue::TXN,
         catalogue::UDP,
+        sip_net::traffic::FAMILIES,
+        listeners::FAMILIES,
         catalogue::OVERLOAD,
         catalogue::CAPACITY,
         catalogue::LOOPS,
@@ -104,14 +109,17 @@ impl WorkerMetrics {
     }
 
     /// The worker's families as Prometheus text: core registry, txn
-    /// backpressure, UDP transport, overload signal, capacity gate, the loops'
-    /// stall gauge, the cordon gauge, then every new call's admission outcome,
-    /// every rung composed. The store map gauges are sampled first.
+    /// backpressure, UDP transport, connections and messages by peer, the listeners of
+    /// connections, overload signal, capacity gate, the loops' stall gauge, the cordon
+    /// gauge, then every new call's admission outcome, every rung composed. The store map
+    /// gauges are sampled first.
     pub fn prometheus_text(&self) -> String {
         (self.sample_maps)();
         let mut text = self.core.prometheus_text();
         text.push_str(&txn_metrics_text(&self.txn));
         text.push_str(&self.udp.prometheus_text());
+        text.push_str(&self.core.traffic().prometheus_text());
+        text.push_str(&listeners::prometheus_text(&self.listeners));
         text.push_str(&self.overload.prometheus_text());
         text.push_str(&self.capacity.prometheus_text());
         text.push_str(&self.loops.prometheus_text(self.loop_stall));
@@ -139,6 +147,7 @@ pub fn txn_metrics_text(m: &sip_txn::TransactionMetrics) -> String {
     c::SERVER_FINAL_UNSEEN_BRANCH.render_value(&mut s, m.server_final_unseen_branch());
     c::LATE_2XX_DROPPED.render_value(&mut s, m.late_2xx_dropped());
     c::RESPONSES_OFF_HOME.render_value(&mut s, m.responses_off_home());
+    c::RESPONSES_OF_ANOTHER_PEER.render_value(&mut s, m.responses_of_another_peer());
     c::COPIES_OFF_HOME.render_value(&mut s, m.copies_off_home());
     c::VIA_STAMPS_UNWRITTEN.render_value(&mut s, m.via_stamps_unwritten());
     c::PARSE_ERRORS.render_value(&mut s, m.parse_errors());
@@ -229,6 +238,7 @@ mod tests {
             core: B2buaMetrics::new(),
             txn: txn.metrics().clone(),
             udp,
+            listeners: Arc::default(),
             overload: OverloadSignal::new(Arc::new(sampler)),
             capacity: CapacityGate::new(Arc::new(probe)),
             loops: WorkerLoops::new((pulse(), parked()), (pulse(), parked())),

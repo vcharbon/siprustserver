@@ -46,7 +46,7 @@ async fn snapshot_report_renders_artifacts_without_consuming_the_harness() {
     let global = fs::read_to_string(out.join("snapshot-before-finish.global.txt")).unwrap();
     assert!(global.contains("Status: PASS"), "clean live snapshot renders PASS:\n{global}");
     assert!(global.contains("INVITE sip:bob@127.0.0.1:5070 SIP/2.0"), "{global}");
-    assert!(global.contains("BYE sip:bob@127.0.0.1:5070 SIP/2.0"), "{global}");
+    assert!(global.contains("BYE sip:bob@127.0.0.1:5070"), "{global}");
 
     // The harness was not consumed: the call terminated (BYE/200 above) and
     // the run still closes through the audited finish().

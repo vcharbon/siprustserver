@@ -26,6 +26,7 @@
 #![cfg_attr(
     not(test),
     deny(
+        clippy::arithmetic_side_effects,
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
         clippy::cast_sign_loss,
@@ -53,6 +54,7 @@ pub use b2bua_sdk::caller_tags;
 pub mod caps;
 pub mod config;
 pub mod config_generation;
+pub mod consult_budget;
 pub mod copy_schedule;
 pub(crate) mod core_slot;
 pub mod decision;

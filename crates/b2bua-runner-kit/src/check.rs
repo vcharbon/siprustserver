@@ -30,6 +30,7 @@
 
 use b2bua::config::B2buaConfig;
 use b2bua::B2buaDeps;
+use sip_message::Transport;
 
 use crate::{liveness_env, validate_ingress_brake_pct, RunnerEnv};
 
@@ -128,6 +129,22 @@ impl ConfigCheck {
                 env.queue_max
             )
         });
+        for home in &env.further_homes {
+            let Some(queue_max) = home.queue_max else { continue };
+            self.require(home.transport != Transport::Udp, || {
+                format!(
+                    "home {:?} is over UDP and states a queue: B2BUA_QUEUE bounds it",
+                    home.name
+                )
+            });
+            self.require(queue_max >= MIN_INGRESS_QUEUE, || {
+                format!(
+                    "home {:?} states a queue of {queue_max} < {MIN_INGRESS_QUEUE}: one burst would \
+                     leave its connections unread",
+                    home.name
+                )
+            });
+        }
         self.require(env.concurrency >= 1 && env.call_cap >= 1, || {
             format!(
                 "B2BUA_CONCURRENCY={} / B2BUA_CALL_CAP={}: a worker with no handler or no call \

@@ -52,6 +52,23 @@ datagram, release does not check overflow, and a wrapped offset meets a checked 
 becomes a parse error. Rewriting every `i + 1` to checked or saturating form would add error
 branches no input reaches and invite silent defaults.
 
+In the other pure crates `arithmetic_side_effects` is at `deny` at each lib and bin root, test
+code exempt, beside the panic set; a crate the ratchet still counts carries it in a
+`cfg_attr(not(test), deny(…))` of its own. A site is written by what its value means:
+
+- a counter saturates, or returns the function's error through `checked_` where sticking at
+  the top is not safe; a generation matched on equality wraps, so two consecutive instances
+  differ;
+- a deadline, `Duration` or configured-seconds sum saturates in place: a `Duration` operator
+  panics in release too. An `Instant` deadline goes through the clock crate's `deadline`
+  helpers, which hold it at their ceiling;
+- a size or an index bounded by memory saturates where that reads as clearly as the operator;
+- an operation bounded by construction (a constant divisor, the guard just before it) keeps
+  the operator under `#[expect(clippy::arithmetic_side_effects, reason = "…")]`, the reason
+  stating the bound, on the smallest item that holds it.
+
+`Iterator::sum` and `product` are outside the lint.
+
 ## 3. Mechanics
 
 The ratchet pass runs clippy with the set force-warned on the lib and bin targets of the
@@ -70,6 +87,38 @@ of the lists keeps its attribute. No attribute states the loop and recursion sit
 
 A datagram is parsed once, by the parser only: a receive-path hook's parse travels with the
 queued packet and the loop takes it.
+
+What a panic outside a call's own task costs, each counted once:
+
+- an event's intake (`router/intake.rs`, `router/lost_event.rs`): a new initial INVITE is
+  answered the bare 503, one whose loss cannot be judged included; any other request, a
+  provisional and an INVITE's 2xx are datagrams lost, sent again by their peer. A notice the
+  router raises to shed, drop or meet a copy, and the report of a CANCEL, go to their turn all
+  the same, the CANCEL's behind the turn of the INVITE it names. Any other event nobody sends
+  again ends, through the reaper, the call whose turn would have taken it: its incarnation, its
+  timer's generation;
+- the park or the arming of one call (`router/reclaim/panicked_restore.rs`): its own queue takes
+  the step again once. A second panic of the arming is a turn's. A second panic of the park, or
+  a first one that ended the call or met it ending, ends it off the wire from its body
+  (`router/cut_short/stored.rs`), whatever step of that panics: its CDR, its limiter key and
+  relay session, its record. The caller of an undecided one is refused the bare 503 first. The
+  second park announces the call only while its record is the one it was parked from;
+- the reap of one expired replica (`router/reclaim/reap/panicked.rs`): what it owes is released
+  there and its CDR written. A decode or a judgement of the primary that panics is made once
+  more. The CDR is counted lost when the body does not decode, both tries of either panic or
+  that write does.
+
+The 32nd panicked event of a run ends the loop. A served SIP message ends the run, an
+out-of-dialog OPTIONS and the node's own events aside; so does 64·T1 with no panic.
+
+Residuals:
+
+- a lost in-dialog INVITE whose 100 already left (the loop ran 200 ms late) is not sent again:
+  its originator waits for its own bound;
+- the parties of a decided call ended because it cannot be parked hear nothing from this node: a
+  copy its backup serves answers them until it is quiesced;
+- a stored record whose read panics too stays until its TTL runs out, its CDR counted lost and
+  its limiter key left to its lease.
 
 A runner's boot returns its refusal to the binary's root, which logs it once through the running
 log writer and exits with a failure code.

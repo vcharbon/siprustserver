@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sip_message::header::SentBy;
 use sip_message::sniff;
 
 use crate::rules::branch::BranchName;
+use crate::rules::sent_by::SentByKey;
 use crate::wire::Msg;
 
 use super::TxnKey;
@@ -16,7 +16,7 @@ use super::TxnKey;
 /// (§16.6), so the INVITE by another path (§16.3) is told by them.
 #[derive(Default)]
 pub(super) struct Origins<'a> {
-    of: BTreeMap<TxnKey<'a>, (SentBy, String, u32)>,
+    of: BTreeMap<TxnKey<'a>, (SentByKey, String, u32)>,
 }
 
 impl<'a> Origins<'a> {
@@ -45,7 +45,7 @@ impl<'a> Origins<'a> {
 
 /// `msg`'s bottom Via sent-by and branch, and its CSeq number, or `None` where
 /// the vantage carried no header block or the bottom Via names no branch.
-fn origin(msg: &Msg) -> Option<(SentBy, String, u32)> {
+fn origin(msg: &Msg) -> Option<(SentByKey, String, u32)> {
     let bottom = msg.head.as_deref().and_then(sniff::bottom_via)?;
-    Some((bottom.sent_by, bottom.branch?, msg.cseq))
+    Some((SentByKey::from(&bottom.sent_by), bottom.branch?, msg.cseq))
 }

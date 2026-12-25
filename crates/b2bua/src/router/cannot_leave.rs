@@ -1,6 +1,6 @@
 //! An outbound emission that cannot leave: its next hop is not an IP literal
 //! (the worker resolves no name; a name reaches the wire through the outbound
-//! proxy), it is a request opening a client transaction whose datagram is
+//! proxy), it is a request opening a client transaction by a datagram
 //! past the largest UDP payload of its destination's family (ADR-0001), or no
 //! home the worker serves is its own (ADR-0080). A
 //! request that would open a client transaction draws no response, so the
@@ -32,6 +32,9 @@ pub(super) enum CannotLeave {
     /// does not serve, or, on a worker of several homes, its call holds no
     /// leg it names (ADR-0080).
     UnservedHome,
+    /// It is for an authenticated peer that holds no connection, and no address
+    /// it listens on is known.
+    NotConnected,
 }
 
 impl CannotLeave {
@@ -40,13 +43,14 @@ impl CannotLeave {
             CannotLeave::Unaddressable => "unaddressable",
             CannotLeave::TooLong => "too_long",
             CannotLeave::UnservedHome => "unserved_home",
+            CannotLeave::NotConnected => "not_connected",
         }
     }
 }
 
-/// Whether `eff`, bound for `dest`, is a request opening a client transaction
-/// whose datagram is past the largest UDP payload of `dest`'s family. Its image
-/// is the datagram the transaction layer sends.
+/// Whether `eff`, bound for `dest` as a datagram, is a request opening a client
+/// transaction past the largest UDP payload of `dest`'s family. Its image is
+/// the datagram the transaction layer sends.
 pub(super) fn too_long(eff: &OutboundSipEffect, dest: SocketAddr) -> bool {
     match (&eff.body, &eff.mode) {
         (OutboundBody::Request(req), OutboundTxnMode::NewClient(_)) => {

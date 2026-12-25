@@ -42,12 +42,12 @@ def stream(name: str, start: str = "run", hold_s: float = 20) -> Json:
     }
 
 
-def one_event(tmp_path: Path, name: str) -> Content:
+def one_event(tmp_path: Path, name: str, event: Json | None = None) -> Content:
     root = tmp_path / "entry"
     budget(root, "any")
-    event: Json = {"at_s": AT_S, "incident": name, "budget": "any"}
+    event = event or {"at_s": AT_S, "incident": name, "budget": "any"}
     streams = [stream("basic")]
-    if BASE.incidents[name].kind == "load":
+    if name and BASE.incidents[name].kind == "load":
         streams.append(stream("extra", "incident", hold_s=2))
         event["stream"] = "extra"
     doc: Json = {
@@ -62,6 +62,9 @@ def one_event(tmp_path: Path, name: str) -> Content:
         "streams": streams,
         "schedule": {"at": [event]},
     }
+    inc = BASE.incidents.get(name)
+    if inc is not None and inc.holds_target_away and inc.target is not None:
+        doc["backup_forget"] = [{"selector": inc.target.selector, "after_s": 32}]
     write_yaml(root / "profiles" / "one.yaml", doc)
     return discover([BASE_CONTENT, root], SCHEMAS)
 
@@ -147,3 +150,16 @@ def test_the_hold_counts_from_the_instant_the_fault_was_applied(tmp_path: Path) 
     at = dict(phases(r.run("one")))
     assert at["injected"] - applied[0] >= 10_000
     assert at["heal"] - applied[0] == int(inc.duration_s * 1000)
+
+
+def test_a_staggered_event_strikes_each_incident_its_stagger_after_the_one_before(tmp_path: Path) -> None:
+    """`stagger_s` waits between one incident's inject step and the next's, so
+    the second strikes under the first's fault; the heals run in reverse."""
+    event: Json = {"at_s": AT_S, "incidents": ["net_delay", "kill_worker"], "stagger_s": 12, "duration_s": 20, "budget": "any"}
+    clock, fake = simulated()
+    r = Runner(one_event(tmp_path, "", event), SCHEMAS, lab_from_env({}), fake, clock, tmp_path / "results", say=lambda _m: None)
+    lines = [e for e in read_jsonl(r.run("one") / "events.jsonl") if e.get("kind") == "phase"]
+    at = {(str(e["step"]), str(e["phase"])): int(str(e["at_ms"])) for e in lines}
+    assert at[("kill_worker", "inject")] - at[("net_delay", "injected")] == 12_000
+    heals = [str(e["step"]) for e in lines if e["phase"] == "heal"]
+    assert heals == ["kill_worker", "net_delay"]

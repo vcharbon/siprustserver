@@ -330,6 +330,7 @@ async fn a_callee_info_behind_the_self_release_notice_holds_the_takeover_copy() 
 async fn a_callee_reinvite_without_our_request_uri_whose_handler_died_is_answered_481() {
     let name = "takeover-request-uri-rewritten-reinvite";
     let mut c = crashed(name, panic_on_reinvite_services).await;
+    c.fh.expect_handler_panics();
 
     let mut reinvite = c.bob_dialog.reinvite(Some(ANSWER)).await;
     let forwarded = c.rewriter.forward_request_altered(addr(LB), rewritten).await;

@@ -6,21 +6,25 @@
 //! call ref even once the call is gone and takes the orphan path. One with no
 //! key and no index entry is unroutable. On either path a request other than
 //! ACK is one a peer waits on and draws its RFC answer: 405 with `Allow` for a
-//! method this node does not serve (RFC 3261 §8.2.1), 481 for any other
-//! (§12.2.2, §15.1.2, §9.2), under a To-tag minted here when it came untagged
+//! method this node does not serve (RFC 3261 §8.2.1), 501 for one it does not
+//! recognise (§21.5.2), 481 for any other (§12.2.2, §15.1.2, §9.2), under a
+//! To-tag minted here when it came untagged
 //! (§8.2.6.2). An ACK or a response is dropped. A client transaction released
 //! from its call that later times out (Timer F) is an internal event: no peer
 //! waits on it and it is no wire drop.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use b2bua::store::{StoreFaultPoint, StoreFaults};
-use b2bua_harness::{establish, settle_until, B2buaScene, B2buaSut};
+use b2bua_harness::{establish, settle_until, B2buaScene, B2buaSut, ALICE_PORT};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
-use scenario_harness::{Agent, Harness, WaiverScope};
+use scenario_harness::{Agent, Harness, WaiverScope, SIMULATED_TRANSIT_DELAY_MS};
 use sip_message::generators::InDialogMethod;
-use sip_message::{SipMessage, SipResponse};
+use sip_message::{sniff, SipMessage, SipResponse};
+use sip_net_testkit::SendDelay;
 
 /// What a confirmed dialog's caller side needs to write a request in it by hand.
 struct DialogIds {
@@ -182,9 +186,11 @@ async fn an_unkeyed_in_dialog_request_for_an_ended_dialog_draws_481() {
     let _ = s.finish().await;
 }
 
-/// An untagged request naming no call: a BYE draws 481 (RFC 3261 §15.1.2),
-/// a method this node does not serve draws 405 with its `Allow` (§8.2.1), and
-/// both carry a To-tag this node minted (§8.2.6.2).
+/// An untagged request naming no call: a BYE or a MESSAGE, methods this node
+/// serves in a dialog only, draws 481 (RFC 3261 §15.1.2), a method this node
+/// does not serve draws 405 with its `Allow` (§8.2.1), one it does not
+/// recognise 501 (§21.5.2), and each carries a To-tag this node minted
+/// (§8.2.6.2).
 #[tokio::test(start_paused = true)]
 async fn an_untagged_request_naming_no_call_draws_its_rfc_answer_under_a_fresh_tag() {
     let s = B2buaScene::new("b2bua-unroutable-untagged").await;
@@ -211,19 +217,30 @@ async fn an_untagged_request_naming_no_call_draws_its_rfc_answer_under_a_fresh_t
     let msgs = responses_to(&s.h, &s.alice, "MESSAGE", Duration::from_millis(1000)).await;
     assert_eq!(
         msgs.iter().map(SipResponse::status).collect::<Vec<_>>(),
+        vec![481],
+        "a method the node serves in a dialog names no dialog here (RFC 3261 §12.2.2)"
+    );
+    assert!(msgs[0].to().tag().is_some(), "a response to an untagged request carries a To-tag");
+    send_raw(&s.alice, s.b2bua.addr, "PUBLISH", &ids.remote_target, &ids, None, 5, "publish").await;
+    let publishes = responses_to(&s.h, &s.alice, "PUBLISH", Duration::from_millis(1000)).await;
+    assert_eq!(
+        publishes.iter().map(SipResponse::status).collect::<Vec<_>>(),
         vec![405],
         "a method outside the node's Allow is refused 405 (RFC 3261 §8.2.1)"
     );
-    assert!(msgs[0].to().tag().is_some(), "a response to an untagged request carries a To-tag");
-    let allow = b2bua_harness::stated_by_response(&msgs[0], "Allow")
+    assert!(
+        publishes[0].to().tag().is_some(),
+        "a response to an untagged request carries a To-tag"
+    );
+    let allow = b2bua_harness::stated_by_response(&publishes[0], "Allow")
         .expect("a 405 states the methods the node allows (RFC 3261 §21.4.6)");
-    assert!(allow.contains("INVITE") && !allow.contains("MESSAGE"), "Allow: {allow}");
+    assert!(allow.contains("MESSAGE") && !allow.contains("PUBLISH"), "Allow: {allow}");
     send_raw(&s.alice, s.b2bua.addr, "FROB", &ids.remote_target, &ids, None, 4, "frob").await;
     let frobs = responses_to(&s.h, &s.alice, "FROB", Duration::from_millis(1000)).await;
     assert_eq!(
         frobs.iter().map(SipResponse::status).collect::<Vec<_>>(),
-        vec![405],
-        "an extension method outside Allow is refused 405 (RFC 3261 §8.2.1)"
+        vec![501],
+        "a method this node does not recognise is refused 501 (RFC 3261 §21.5.2)"
     );
 
     // Carrying a routing key that names no call takes the orphan path, which
@@ -241,9 +258,10 @@ async fn an_untagged_request_naming_no_call_draws_its_rfc_answer_under_a_fresh_t
 
     let m = s.b2bua.metrics();
     assert_eq!(m.unroutable_refused_of("BYE", 481), 1, "the keyed BYE was routable");
-    assert_eq!(m.unroutable_refused_of("MESSAGE", 405), 1);
+    assert_eq!(m.unroutable_refused_of("MESSAGE", 481), 1);
+    assert_eq!(m.unroutable_refused_of("PUBLISH", 405), 1);
     assert_eq!(
-        m.unroutable_refused_of("FROB", 405),
+        m.unroutable_refused_of("FROB", 501),
         1,
         "an extension method keeps its own label, under the family's cap"
     );
@@ -254,15 +272,35 @@ async fn an_untagged_request_naming_no_call_draws_its_rfc_answer_under_a_fresh_t
     let _ = s.finish().await;
 }
 
+/// How long the fabric holds the B2BUA's first 200 to the caller's BYE: past
+/// the copy she sends 5 s on, so her client transaction still owes it.
+const FIRST_BYE_ANSWER_HELD: Duration = Duration::from_secs(10);
+
 /// Late messages of a released call that carry this node's routing key are
-/// not unroutable. A BYE repeated inside Timer J is the server transaction's
-/// to absorb: it re-draws the 200 and never reaches the router (a UAC's Timer
-/// F ends its repeats before a UAS's Timer J, RFC 3261 §17.1.2.2, §17.2.2). A
-/// new request in the ended dialog resolves its call ref, finds no call and
-/// draws the orphan 481. Nothing is counted unroutable.
+/// not unroutable. A BYE repeated inside Timer J, its first 200 still held on
+/// the wire, is the server transaction's to absorb: it re-draws the 200 and
+/// never reaches the router (a UAC's Timer F ends its repeats before a UAS's
+/// Timer J, RFC 3261 §17.1.2.2, §17.2.2). A new request in the ended dialog
+/// resolves its call ref, finds no call and draws the orphan 481. Nothing is
+/// counted unroutable.
 #[tokio::test(start_paused = true)]
 async fn keyed_late_messages_take_the_transaction_layer_or_the_orphan_path() {
-    let s = B2buaScene::new("b2bua-unroutable-keyed-late").await;
+    let held = Arc::new(AtomicBool::new(false));
+    let first_answer_held = Arc::clone(&held);
+    let delay: SendDelay = Arc::new(move |_, dst: SocketAddr, raw: &[u8]| {
+        let bye_answer = dst.port() == ALICE_PORT
+            && sniff::resp_status(raw) == Some(200)
+            && sniff::cseq_method_token(raw).as_deref() == Some("BYE");
+        (bye_answer && !first_answer_held.swap(true, Ordering::SeqCst))
+            .then_some(FIRST_BYE_ANSWER_HELD)
+    });
+    let h = Harness::with_transit_delay_and_send_delay(
+        "b2bua-unroutable-keyed-late",
+        SIMULATED_TRANSIT_DELAY_MS,
+        delay,
+    );
+    let s =
+        B2buaScene::on_harness(h, |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port)).await;
     let mut dialog = s.establish().await;
     let (mut bye, sent) = dialog
         .send_request(InDialogMethod::Bye)
@@ -270,13 +308,14 @@ async fn keyed_late_messages_take_the_transaction_layer_or_the_orphan_path() {
         .await
         .expect("the BYE leaves");
     s.bob.receive("BYE").await.respond(200, "OK").await;
-    bye.expect(200).await;
     settle_until(|| s.b2bua.is_reaped()).await;
+    assert!(held.load(Ordering::SeqCst), "the first 200 to the BYE is held on the wire");
 
     let calls_seen = s.b2bua.metrics().creations_total();
     s.h.advance(Duration::from_secs(5)).await;
     s.alice.try_send_datagram(sent.image(), s.b2bua.addr).await.expect("the repeat leaves");
     s.h.advance(Duration::from_millis(1000)).await;
+    bye.expect(200).await;
     s.alice.drain().await;
     assert_eq!(
         s.b2bua.metrics().creations_total(),

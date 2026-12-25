@@ -23,7 +23,6 @@ use sip_net_testkit::{
     SignalingAuditViolation, SignalingNetworkEvent, SimulatedSignalingNetwork,
 };
 
-use crate::anchors::AnchorTag;
 use crate::dsl::{Match, Scenario, Step};
 
 /// Default per-`Expect` wait. Generous because the simulated fabric delivers
@@ -57,10 +56,6 @@ pub struct RunReport {
     pub extra_anomalies: Vec<seq_report::Anomaly>,
     recorder: Recorder,
     events: Vec<Stamped<SignalingNetworkEvent>>,
-    /// `(agent, anchor)` message labels the scenario attached via
-    /// [`Harness::tag_anchor`](crate::agent::Harness::tag_anchor) (the data-DSL
-    /// driver tags nothing). See [`crate::anchors`].
-    anchors: Vec<AnchorTag>,
     /// The full RFC-suite finding set over `events`, computed at most once per
     /// report — the suite re-parses every recorded frame, so every consumer
     /// (gate, report projection) shares this set via [`Self::rfc_findings`].
@@ -90,7 +85,6 @@ impl RunReport {
         recorder: Recorder,
         events: Vec<Stamped<SignalingNetworkEvent>>,
         audit: Result<(), SignalingAuditViolation>,
-        anchors: Vec<AnchorTag>,
     ) -> Self {
         Self {
             scenario_name,
@@ -100,7 +94,6 @@ impl RunReport {
             extra_anomalies: Vec::new(),
             recorder,
             events,
-            anchors,
             rfc_findings: std::sync::OnceLock::new(),
             waived_sut_findings: std::collections::BTreeMap::new(),
             media: std::sync::OnceLock::new(),
@@ -224,12 +217,6 @@ impl RunReport {
     pub fn events(&self) -> &[Stamped<SignalingNetworkEvent>] {
         &self.events
     }
-
-    /// The scenario's `(agent, anchor)` message labels, in tag order — the E2E
-    /// check engine resolves `<agent>.<anchor>` through these (ADR-0019).
-    pub fn anchors(&self) -> &[AnchorTag] {
-        &self.anchors
-    }
 }
 
 fn matches(msg: &SipMessage, matcher: &Match) -> bool {
@@ -321,7 +308,7 @@ pub async fn run(scenario: &Scenario) -> RunReport {
 
     let name = scenario.name.clone();
     let description = scenario.description.clone();
-    let report = RunReport::from_recording(name, description, recorder, events, audit, Vec::new());
+    let report = RunReport::from_recording(name, description, recorder, events, audit);
     RunReport { expects, ..report }
 }
 

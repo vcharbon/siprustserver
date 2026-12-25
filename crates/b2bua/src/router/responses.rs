@@ -45,6 +45,12 @@ pub(super) fn build_200_advertising(
     generate_response(req, 200, "OK", &opts)
 }
 
+/// `400 Bad Request` to `req`, a REFER stating zero or several Refer-To
+/// values (RFC 3515 §2.4.2).
+pub(super) fn build_400(req: &SipRequest) -> Result<SipResponse, GenerateError> {
+    generate_response(req, 400, "Bad Request", &GenerateResponseOpts::default())
+}
+
 /// `487 Request Terminated` to `req`, a request in a dialog this stack is
 /// ending by a BYE or a CANCEL (RFC 3261 §21.4.25).
 pub(super) fn build_487(req: &SipRequest) -> Result<SipResponse, GenerateError> {
@@ -68,6 +74,17 @@ pub(super) fn build_420(
     generate_response(req, 420, "Bad Extension", &opts)
 }
 
+/// `422 Session Interval Too Small` to `req`, a session refresh supporting
+/// the timer that asks an interval below `floor`: its `Min-SE` states that
+/// floor (RFC 4028 §6, §8.1). `req`'s To is tagged, and echoed as it came.
+pub(super) fn build_422(req: &SipRequest, floor: u32) -> Result<SipResponse, GenerateError> {
+    let opts = GenerateResponseOpts {
+        extra_headers: vec![hdr(HeaderName::MinSe.as_wire_str(), floor.to_string())],
+        ..Default::default()
+    };
+    generate_response(req, 422, "Session Interval Too Small", &opts)
+}
+
 /// `481 Call/Transaction Does Not Exist` to `req`: an in-dialog request naming
 /// no dialog this node holds (RFC 3261 §12.2.2), or a CANCEL matching no INVITE
 /// transaction here (§9.2). `to_tag` is the tag this node's final to the
@@ -89,17 +106,14 @@ pub(super) fn build_bare_500(req: &SipRequest) -> Result<SipResponse, GenerateEr
     generate_response(req, 500, "Server Internal Error", &GenerateResponseOpts::default())
 }
 
-/// `500 Server Internal Error` to `req` with `Retry-After: retry_after_sec`,
-/// floored at 1 s: a request this node took but could not process now, which
-/// the UAC may retry (RFC 3261 §14.2 for a re-INVITE, §21.5.1). `to_tag` is
-/// the tag minted for a request whose To has none (§8.2.6.2).
+/// `500 Server Internal Error` to `req`, an in-dialog INVITE, with
+/// `Retry-After: retry_after_sec` floored at 1 s: a request this node took
+/// but could not process now, which the UAC may retry (RFC 3261 §14.2).
 pub(super) fn build_retry_later_500(
     req: &SipRequest,
-    to_tag: Option<String>,
     retry_after_sec: u32,
 ) -> Result<SipResponse, GenerateError> {
     let opts = GenerateResponseOpts {
-        to_tag,
         extra_headers: vec![hdr(
             "Retry-After",
             load_shed::retry_after::floored(retry_after_sec).to_string(),
@@ -129,6 +143,17 @@ pub(super) fn build_merged_482(
 /// The deployment's minted-final advertisement as header lines.
 pub(crate) fn minted_final_lines(advertisement: &CapabilitySet) -> Vec<SipHeader> {
     advertisement.lines().into_iter().map(|(name, value)| hdr(name.as_wire_str(), value)).collect()
+}
+
+/// `501 Not Implemented` to `req`, a request of a method this stack does not
+/// recognise (RFC 3261 §21.5.2), under `to_tag` when `req`'s To has none
+/// (§8.2.6.2).
+pub(super) fn build_501(
+    req: &SipRequest,
+    to_tag: Option<&str>,
+) -> Result<SipResponse, GenerateError> {
+    let opts = GenerateResponseOpts { to_tag: to_tag.map(str::to_owned), ..Default::default() };
+    generate_response(req, 501, "Not Implemented", &opts)
 }
 
 /// `405 Method Not Allowed` to `req`, a request of a method the node does not
@@ -201,7 +226,7 @@ pub(crate) fn build_options_health_response(
         status,
         reason,
         &GenerateResponseOpts {
-            to_tag: Some(tagger.for_request(req).0),
+            to_tag: Some(tagger.for_request(req)),
             extra_headers,
             ..Default::default()
         },
@@ -210,7 +235,8 @@ pub(crate) fn build_options_health_response(
 
 /// Build the fail-closed **500 Server Internal Error** for an initial INVITE
 /// no call is born for: one whose dialog-existence store lookup failed
-/// (ADR-0023), or whose snapshot does not rebuild it (ADR-0052 §11). Call-layer
+/// (ADR-0023), whose snapshot does not rebuild it (ADR-0052 §11), or on the
+/// identity of a call still live. Call-layer
 /// stateless like an admission refusal: sent through the INVITE server txn (`send_response` supersedes the cached 100, retransmits the final
 /// and absorbs the ACK) with **no** call/dialog/CDR/limiter state born. Fresh
 /// To-tag — this codebase enforces a tag on every non-100 final (RFC 3261

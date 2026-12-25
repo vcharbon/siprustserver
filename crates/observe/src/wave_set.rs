@@ -259,8 +259,7 @@ impl<P: Clone + Send + 'static> WaveSet<P> {
     /// Give back one burning episode. Saturating: `is_active` must never wrap
     /// to "always burning" and pin the hot paths on the map lock.
     fn release_active(&self) {
-        let _ =
-            self.active.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+        let _ = self.active.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
     }
 
     /// Drive one episode's periodic summary and idle close. Exits at the

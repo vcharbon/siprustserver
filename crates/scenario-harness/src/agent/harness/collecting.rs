@@ -37,7 +37,7 @@ impl Harness {
         self.settle_network().await;
         self.judge_unread();
         let events = self.recording.channel().snapshot();
-        let audit = sip_net_testkit::evaluate_rfc_audit(&events);
+        let audit = self.recording.rfc_audit(&events);
         let rfc_findings = audit.findings;
         let (gate, verdicts, media) = {
             let waivers = self.waivers.borrow();
@@ -69,17 +69,10 @@ impl Harness {
         };
         gating.extend(collected);
         let audit = self.recording.close().await;
-        let anchors = self.anchors.borrow().clone();
         let description = self.description.borrow().clone();
-        let mut report = RunReport::from_recording(
-            self.name,
-            description,
-            self.recorder,
-            events,
-            audit,
-            anchors,
-        )
-        .reading_streams_with(self.stream_options.get());
+        let mut report =
+            RunReport::from_recording(self.name, description, self.recorder, events, audit)
+                .reading_streams_with(self.stream_options.get());
         report.seed_rfc_findings([rfc_findings, refused, measured, listened].concat());
         report.seed_waived_sut_findings(gate.waived_sut);
         if let Some((trace, findings, forwarding)) = media {

@@ -16,7 +16,7 @@
 use std::cell::RefCell;
 use std::net::SocketAddr;
 
-use alloc_counter::{measure, CountingAlloc};
+use alloc_counter::{events_on_this_thread, CountingAlloc};
 use b2bua::config::B2buaConfig;
 use b2bua::initial_invite::build_initial_call;
 use b2bua::trace;
@@ -65,17 +65,17 @@ fn unsampled_call() -> Call {
 /// One named emission site, as the router calls it.
 type Site<'a> = (&'a str, Box<dyn Fn() + 'a>);
 
-/// The allocation cost of running `op` [`ITERS`] times, after one warm-up call
+/// The allocations this thread makes running `op` [`ITERS`] times, after one warm-up call
 /// so any one-time initialization is charged outside the region.
 fn cost_of(mut op: impl FnMut()) -> usize {
     op();
-    let ((), total) = measure(|| {
+    let ((), events) = events_on_this_thread(|| {
         for _ in 0..ITERS {
             op();
             std::hint::black_box(());
         }
     });
-    total.allocs
+    events
 }
 
 #[test]

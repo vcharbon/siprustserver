@@ -51,28 +51,35 @@
 //! module reads a description, it never parses one.
 
 mod answer;
+mod closed;
 mod cross_leg;
 mod description;
 mod doc;
+mod formats;
 mod plan;
 mod reading;
 mod records;
 mod revision;
 mod round;
 mod stream;
+mod update;
+mod update_faces;
 
 pub use answer::{
-    AnswerMLineCountMatchesOffer, AnswerMediaTypeMatchesOffer, AnswerStreamMatchesOffer,
-    AnswerTLineEqualsOffer, DirectionPairValid, RejectedStreamMinimalAnswer, ZeroPortPropagation,
+    AnswerDirectionMatchesOffer, AnswerMLineCountMatchesOffer, AnswerStreamMatchesOffer,
+    AnswerTLineEqualsOffer, RejectedStreamMinimalAnswer, ZeroPortPropagation,
 };
 pub use cross_leg::RelayedSessionPlanAgrees;
 pub use description::{C0PortNonZero, SdpBodyParseable};
+pub use formats::AnswerSharesAFormat;
+pub(crate) use reading::Reading;
 pub use revision::{PayloadTypeMappingStable, ReOfferMLineCountMonotonic, SdpOriginContinuity};
 pub use round::{
     AckBodyAfterCompleteOfferAnswer, DelayedOfferAnsweredInAck, Final2xxAnswersTheOffer,
     NoNewOfferWhileOfferPending, SecondAnswerRepeatsTheFirst,
 };
 pub(crate) use stream::rides_a_session_step;
+pub use update::{EarlyUpdateOfferAfterReliableAnswer, UpdateOfferRefusedWhileOfferPending};
 
 crate::registry::rules! {
     /// RFC 3261 §13.2.2.4: an ACK closing a completed offer/answer exchange carries no body — the
@@ -90,49 +97,58 @@ crate::registry::rules! {
     /// the transport plan the first stated, or repeats byte for byte the session an UPDATE or
     /// PRACK exchange since moved to, never another one. Charges its sender.
     SecondAnswerRepeatsTheFirst = "second-answer-repeats-the-first";
-    /// RFC 3264 §6: the `m=` line an answer sends back for an offered stream re-states that
+    /// RFC 3264 §6, §6.1: the `m=` line an answer sends back at an offered position re-states that
     /// stream's media type and transport — rejecting it means port 0, never re-typing it. Charges
     /// the answerer.
-    AnswerStreamMatchesOffer = "answer-stream-matches-offer";
+    AnswerStreamMatchesOffer = "answer-stream-matches-offer", description_borne;
+    /// RFC 3264 §6.1: an answered live stream lists at least one media codec of its offered
+    /// stream — a shared telephone-event, comfort noise, redundancy, FEC or retransmission format
+    /// alone carries no media. Charges the answerer.
+    AnswerSharesAFormat = "answer-shares-a-format", relayable, description_borne;
     /// RFC 4566 §5.2 / RFC 3264 §8: every session description an agent sends on one dialog keeps
     /// the `o=` identity and moves `sess-version` by exactly what changed. Charges the
     /// description's sender.
-    SdpOriginContinuity = "sdp-origin-continuity";
-    /// RFC 3264 §5: an agent holds one offer of its own outstanding at a time on a call — the next
-    /// waits for the answer to the last. Charges the offer's sender.
+    SdpOriginContinuity = "sdp-origin-continuity", description_borne;
+    /// RFC 3264 §5 / RFC 3311 §5.1: an agent holds one offer of its own outstanding at a time on a
+    /// call — the next waits for the answer to the last — and answers an offer it took before it
+    /// makes one. Charges the offer's sender.
     NoNewOfferWhileOfferPending = "no-new-offer-while-offer-pending";
+    /// RFC 3311 §5.1: an UPDATE offer in an early dialog waits for the INVITE's offer/answer to
+    /// complete through a reliable provisional — at the callee, until it took the PRACK of its
+    /// reliable answer. Charges the UPDATE's sender.
+    EarlyUpdateOfferAfterReliableAnswer = "early-update-offer-after-reliable-answer";
+    /// RFC 3311 §5.2: an UPDATE offer taken over a pending UPDATE or a taken unanswered offer draws
+    /// 500, and over the UAS's own unanswered offer 491, never a 2xx. Charges the UAS.
+    UpdateOfferRefusedWhileOfferPending = "update-offer-refused-while-offer-pending";
     /// RFC 3264 §6: an answer holds exactly one `m=` line per offered stream — a rejected stream
     /// keeps its slot at port 0, it never disappears. Charges the answerer.
-    AnswerMLineCountMatchesOffer = "answer-m-line-count-matches-offer";
+    AnswerMLineCountMatchesOffer = "answer-m-line-count-matches-offer", description_borne;
     /// RFC 3264 §6: an answer repeats the offer's `t=` line — the two ends state one session time.
     /// Charges the answerer.
-    AnswerTLineEqualsOffer = "answer-t-line-equals-offer";
-    /// RFC 3264 §6.1: the answer's `m=` line at each offered position states that position's media
-    /// type — the per-stream pairing both ends index on. Charges the answerer.
-    AnswerMediaTypeMatchesOffer = "answer-media-type-matches-offer";
+    AnswerTLineEqualsOffer = "answer-t-line-equals-offer", description_borne;
     /// RFC 3264 §6.1: an answer's direction attribute is one the offer's admits — `sendonly` draws
     /// `recvonly`/`inactive`, `inactive` draws `inactive`. Charges the answerer.
-    DirectionPairValid = "direction-pair-valid";
+    AnswerDirectionMatchesOffer = "answer-direction-matches-offer", description_borne;
     /// RFC 3264 §6: an answer rejecting a stream still lists a media format on its `m=` line — a
     /// bare `m=audio 0 RTP/AVP` is no description at all. Charges the answerer.
-    RejectedStreamMinimalAnswer = "rejected-stream-minimal-answer";
+    RejectedStreamMinimalAnswer = "rejected-stream-minimal-answer", description_borne;
     /// RFC 3264 §8: an agent's later description on a dialog carries at least as many `m=` lines
     /// as the one before — a removed stream keeps its slot at port 0. Charges the description's
     /// sender.
-    ReOfferMLineCountMonotonic = "re-offer-m-line-count-monotonic";
+    ReOfferMLineCountMonotonic = "re-offer-m-line-count-monotonic", description_borne;
     /// RFC 3264 §8: a stream offered at port 0 is answered at port 0 — a disabled stream stays
     /// disabled. Charges the answerer.
-    ZeroPortPropagation = "zero-port-propagation";
+    ZeroPortPropagation = "zero-port-propagation", description_borne;
     /// RFC 3264 §8.3.2: once an agent's description binds a payload type to an encoding, its later
     /// descriptions on that dialog keep the binding — the peer caches it. Charges the
     /// description's sender.
-    PayloadTypeMappingStable = "payload-type-mapping-stable", relayable;
+    PayloadTypeMappingStable = "payload-type-mapping-stable", relayable, description_borne;
     /// RFC 3264 §5-6 / RFC 4566 §5: a body sent as `application/sdp` satisfies the offer/answer
     /// grammar. Charges the sender that minted it.
-    SdpBodyParseable = "sdp-body-parseable", one_message;
+    SdpBodyParseable = "sdp-body-parseable", one_message, description_borne;
     /// RFC 3264 §6 / §8.4: a stream held at `c=0.0.0.0` is not ALSO rejected at port 0 — the two
     /// together state no disposition a peer can act on. Charges the sender.
-    C0PortNonZero = "c0-port-non-zero", one_message;
+    C0PortNonZero = "c0-port-non-zero", one_message, description_borne;
     /// RFC 3264 §5-6 / RFC 7092 §3: a back-to-back user agent's two legs at rest agree one session
     /// plan — the same streams, rejected alike, carrying the same payload formats. Charges the
     /// relay.

@@ -19,9 +19,6 @@ import * as Schema from "effect/Schema"
 import { isCallIdHeader } from "./flows.js"
 import { STRICT } from "./strict.js"
 
-/** The `version` this contract models. */
-export const RULE_FILE_VERSION = 0
-
 /**
  * A call-level identity set a `retry` rule may match on. Two calls match when
  * their digits-normalized sets intersect.

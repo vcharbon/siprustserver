@@ -7,11 +7,14 @@ mod answer;
 mod cross_leg;
 mod description;
 mod final_after_reliable_offer;
+mod formats;
+mod pending_offer;
 mod reliable_offer;
 mod revision;
 mod round;
 mod second_answer;
 mod stream;
+mod update;
 
 const ALICE: &str = "10.0.0.1:5060";
 const BOB: &str = "10.0.0.2:5070";
@@ -132,11 +135,24 @@ fn view(msgs: &[Msg]) -> (Observation, &[Msg]) {
 
 fn run(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
     let (obs, msgs) = view(msgs);
-    crate::registry::judged_alone(rule, &WireView { msgs, obs: &obs })
+    crate::registry::judged_alone(rule, &WireView::new(msgs, &obs))
 }
 
 fn violations(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
     run(rule, msgs).into_iter().filter(Finding::violated).collect()
+}
+
+/// The violations of `rule` over `msgs` as recorded at `socket`'s own bind.
+fn violations_at(rule: &dyn Obligation, msgs: &[Msg], socket: &str) -> Vec<Finding> {
+    let obs = Observation {
+        closed: true,
+        own_socket: Some(socket.to_string()),
+        ..Observation::default()
+    };
+    crate::registry::judged_alone(rule, &WireView::new(msgs, &obs))
+        .into_iter()
+        .filter(Finding::violated)
+        .collect()
 }
 
 /// INVITE(offer) → 180(answer) → 200 → ACK, then a T.38 re-INVITE(offer) →
@@ -211,4 +227,13 @@ fn one_round(offer: &str, answer: &str) -> Vec<Msg> {
         resp(2, BOB, ALICE, 200, 1, "INVITE", Some(answer)),
         req(3, ALICE, BOB, "ACK", 1, Some("bt"), None),
     ]
+}
+
+/// A reliable provisional: `Require: 100rel` and an `RSeq`, so its
+/// description BINDS (RFC 3262 §5).
+fn reliable_1xx(at_us: u64, status: u16, cseq: u32, body: Option<&str>) -> Msg {
+    Msg {
+        head: Some(head(&status_line(status), "Require: 100rel\r\nRSeq: 1\r\n", body)),
+        ..resp(at_us, BOB, ALICE, status, cseq, "INVITE", body)
+    }
 }

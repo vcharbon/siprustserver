@@ -5,7 +5,6 @@
 //! from the home of its transaction.
 
 use call::TxnKind;
-use sip_txn::CancelledInvite;
 
 use super::*;
 use crate::common::{addr, elapse_ms};
@@ -19,7 +18,7 @@ enum Leaving {
 
 #[tokio::test(start_paused = true)]
 async fn a_cancel_held_for_the_first_provisional_and_its_ladder_leave_from_the_invites_home() {
-    let mut node = Node::spawn_with("homes-held-client-cancel", held()).await;
+    let mut node = Node::spawn_resending("homes-held-client-cancel", held()).await;
     let call = ("z9hG4bK-out-held-cancel", "out-held-cancel@192.0.2.2");
     let invite = node_request("INVITE", call);
     node.txn.send_request_on(invite, addr(PEER), TxnKind::Invite, ON_SECOND).await.unwrap();
@@ -63,9 +62,7 @@ async fn held_cancel_answers(scenario: &str, leaving: Leaving) {
 
     match leaving {
         Leaving::Released => {
-            let end = CancelledInvite::End;
-            let released = node.txn.release_cancel_on(call.1, "peer", 1, end, ON_SECOND).await;
-            assert_eq!(released, Ok(true));
+            assert!(node.release_cancel(call.1, 1, ON_SECOND).await);
             elapse_ms(20).await;
         }
         Leaving::AtBound => elapse_ms(200).await,

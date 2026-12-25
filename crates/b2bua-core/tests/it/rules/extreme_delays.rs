@@ -68,7 +68,8 @@ fn a_rule_arming_the_largest_delay_arms_a_deadline_in_the_future() {
 /// supported maximum, the clamp noted on the turn.
 #[test]
 fn a_rule_snoozing_by_the_largest_delay_re_arms_a_deadline_in_the_future() {
-    let snooze = RuleAction::snooze(global_duration(), TimerDelay::millis(i64::MAX));
+    let snooze = snooze(&test_call(), global_duration(), TimerDelay::millis(i64::MAX), 1);
+    let snooze = snooze.expect("a first snooze");
     let (result, defects) = run(&[snooze]);
     assert_eq!(armed_deadline(&result, &global_duration()), NOW_MS + 2_147_483_647);
     assert_eq!(defects, [DELAY_WITHIN_MAXIMUM], "the clamped delay is one defect on the turn");

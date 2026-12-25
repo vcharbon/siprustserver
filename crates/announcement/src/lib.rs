@@ -190,6 +190,7 @@ fn on_mscml_done(ctx: &RuleContext) -> Option<RuleHandleResult> {
         // will answer the caller with its SDP and bridge on its 200.
         RuleAction::CreateLeg {
             home: None,
+            peer: None,
             new_ruri: Some(format!("sip:{}:{}", request.dest_host, request.dest_port)),
             destination: (request.dest_host, request.dest_port),
             new_from: None,
@@ -334,6 +335,7 @@ define_service! {
             seed.with_actions(vec![
                 RuleAction::CreateLeg {
                     home: None,
+                    peer: None,
                     destination: (data.mrf_host.clone(), data.mrf_port),
                     new_ruri: Some(format!("sip:mrf@{}:{}", data.mrf_host, data.mrf_port)),
                     new_from: None,

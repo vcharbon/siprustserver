@@ -15,11 +15,13 @@
 mod held;
 mod rider;
 mod send_home;
+mod steps;
 mod thaw_landing;
 mod turn_entry;
 
 use std::sync::Arc;
 
+use b2bua_core::rule_chain::message_cap::Window;
 use b2bua_sdk::event::CallEvent;
 use call::{Call, CallModelState};
 use sip_message::{Method, SipMessage, SipRequest};
@@ -38,6 +40,7 @@ use crate::turn_scope::TurnScope;
 pub(super) use held::release_untaken;
 use held::HeldCancel;
 pub(super) use rider::{behind_the_write, Rider};
+pub(super) use steps::Steps;
 pub(super) use turn_entry::emit;
 use turn_entry::TurnEntry;
 
@@ -233,9 +236,10 @@ fn drain_notes(ctx: &RouterCtx, call_ref: &str, notes: Option<&mut TurnScope>) {
     }
 }
 
-/// Commit `result`, the safepoint of `call_ref`'s turn past a per-call cap,
-/// as [`commit_turn`] does with the record-size cap off: the record is the
-/// call before that turn, as [`super::tripped::fail_turn`] states it.
+/// Commit `result`, the safepoint of `call_ref`'s failed turn, past a
+/// per-call cap ([`super::tripped::fail_turn`]) or panicked
+/// ([`super::panicked`]), as [`commit_turn`] does with the record-size cap
+/// off: the record is the call before that turn, its event settled.
 pub(super) async fn commit_safepoint(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -280,7 +284,8 @@ fn prepare<'a>(
     let (ack, cancel) = trigger.map_or((None, None), held::of);
     let (result, admission) = super::unheld_book::admit_turn(ctx, result, now_ms);
     let config = ctx.landing_config_of(&result.call);
-    let result = crate::landing::land(result, &ctx.landing_under(&config), now_ms);
+    let mut result = crate::landing::land(result, &ctx.landing_under(&config), now_ms);
+    super::dialled_peer::name(ctx, &mut result);
     let kind = TurnKind::of(&result, received);
     let awaited_before = ctx.state.resident(call_ref).is_some_and(|c| !c.awaited.is_empty());
     let commit = classify(Landed::of(&result), || Residency::of(ctx, call_ref));
@@ -423,6 +428,7 @@ async fn write_and_send(
     }
     if commit.removes() {
         ctx.late_pracks.remember(&call, now_ms);
+        ctx.metrics.observe_call_window(Window::of(&call));
     }
     let incarnation = call.incarnation().to_string();
     let (reentries, callouts): (Vec<_>, Vec<_>) = effects
@@ -469,9 +475,11 @@ async fn write_and_send(
     }
 }
 
-/// Persist `call` as `commit` states, its CDR enqueued (`cdr`) where the
-/// commit ends the call, a write carrying the body `measured` built. `true`
-/// when the record was logged for the call's backup.
+/// Persist `call` as `commit` states, a write carrying the body `measured`
+/// built. A commit that ends the call enqueues its CDR (`cdr`) first: a record
+/// here that reads ended has its CDR written, and a CDR write that panics
+/// leaves the call live for the reaper's verdict, which writes it (ADR-0020
+/// X6). `true` when the record was logged for the call's backup.
 async fn persist(
     ctx: &RouterCtx,
     call_ref: &str,
@@ -481,6 +489,14 @@ async fn persist(
     measured: Option<Measured>,
     now_ms: i64,
 ) -> bool {
+    if commit.removes() {
+        if cdr {
+            ctx.cdr.write(call, now_ms).await;
+        }
+        if fenced(ctx, call_ref) {
+            return false;
+        }
+    }
     match commit {
         CommitKind::Quiet(kind) => {
             ctx.state.update_quiet(Arc::clone(call));
@@ -495,21 +511,10 @@ async fn persist(
             Some(measured) => ctx.state.write_measured(Arc::clone(call), measured),
             None => ctx.state.write(Arc::clone(call)),
         },
-        CommitKind::DeleteAfterDrain => {
-            if cdr {
-                ctx.cdr.write(call, now_ms).await;
-            }
-            if fenced(ctx, call_ref) {
-                return false;
-            }
-            ctx.state.write(Arc::clone(call))
-        }
+        CommitKind::DeleteAfterDrain => ctx.state.write(Arc::clone(call)),
         CommitKind::DeleteBeforeSend => {
             ctx.state.update(Arc::clone(call));
             let backed = ctx.state.backup_of(call_ref).is_some();
-            if cdr {
-                ctx.cdr.write(call, now_ms).await;
-            }
             ctx.state.log_delete(call_ref);
             backed
         }
@@ -615,8 +620,9 @@ pub(super) async fn commit_cancel(
     reach(ctx, call_ref, TurnPoint::Logged, version, wrote, kind, None).await;
     let now_ms = ctx.clock.now_ms();
     let home = ctx.config.home_index(call.a_leg.home.as_deref()).unwrap_or_default();
+    let whence = (sip_txn::HomeId::new(home), call.a_leg.peer_name().map(Arc::from));
     let entry = TurnEntry {
-        cancel: Some(HeldCancel::of(invite, sip_txn::HomeId::new(home))),
+        cancel: Some(HeldCancel::of(invite, whence)),
         ..TurnEntry::new(ctx, call_ref, call, now_ms, Vec::new(), (version, wrote, kind))
     };
     if fenced(ctx, call_ref) {
@@ -641,5 +647,7 @@ async fn push(ctx: &Arc<RouterCtx>, call_ref: &str, entry: TurnEntry) {
     ctx.outboxes.push(call_ref, wait, Box::new(|released| Box::pin(entry.run(released)))).await;
 }
 
+#[cfg(test)]
+mod cdr_first_tests;
 #[cfg(test)]
 mod tests;

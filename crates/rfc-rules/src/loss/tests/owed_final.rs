@@ -44,6 +44,12 @@ fn only_the_owed_rejection_lost_explains_its_absence() {
         owed_final_lost(&facts(vec![unsupported]), &frobnicate(), owed_420),
         Explanation::Explained
     );
+    let bare_501 = lost_final(501, ("FROBNICATE", 1), false);
+    assert_eq!(
+        owed_final_lost(&facts(vec![bare_501]), &frobnicate(), (501, Owed::Nothing)),
+        Explanation::Explained,
+        "a 501 owes no row"
+    );
 }
 
 /// §17.2.2: a copy of the request Bob took after the rejection's first copy

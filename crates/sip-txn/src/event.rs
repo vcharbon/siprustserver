@@ -2,10 +2,12 @@
 //! B2BUA's router), and the client-transaction handles `send_request` returns.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use call::TxnTimeoutKind;
 use sip_message::{Method, SipHeader, SipMessage};
+use sip_net::stream::{PeerIdentity, PeerName};
 use tokio::time::Instant;
 
 use crate::layer::HomeId;
@@ -15,6 +17,9 @@ use crate::layer::HomeId;
 #[derive(Debug, Clone)]
 pub enum TransactionEvent {
     /// A SIP message that survived dedup/absorption and should reach the app.
+    /// A 100 never matches: the layer absorbs one its client transaction
+    /// takes, and hands up only the 100 to an INVITE it holds no transaction
+    /// for, which another node may have sent.
     Message {
         message: Box<SipMessage>,
         src: SocketAddr,
@@ -31,14 +36,24 @@ pub enum TransactionEvent {
         /// (it shares its INVITE's branch and is never handed to that
         /// transaction); always `false` for a request.
         matched_client_txn: bool,
+        /// A response of an authenticated peer that matched: the call its request was
+        /// sent for, as this node marked it. What the response's own Via marks is its
+        /// sender's word.
+        sent_for: Option<Box<SentFor>>,
         /// The datagram the message arrived as, byte for byte. A request's
         /// `message` carries the top Via the server transport stamped on
         /// receipt (RFC 3261 §18.2.1); this is what the peer sent.
         datagram: Bytes,
-        /// A request that opened a server transaction: the instant it opened,
-        /// the request's receipt, however long the event then waited in the
-        /// queue. A retransmission the transaction absorbs (§17.2.3) draws no
-        /// event. `None` for a response and a request with no transaction.
+        /// The authenticated peer that sent it, or that sent the one handed back;
+        /// `None` where peers are not authenticated.
+        peer: Option<Arc<PeerIdentity>>,
+        /// A request that opened a server transaction: its receipt, the
+        /// instant its datagram arrived at the endpoint's reader, however long
+        /// it then waited in the inbound queue and its event in this one. The
+        /// time it spent in the kernel's socket buffer is not in it. A
+        /// retransmission the transaction absorbs (§17.2.3) draws no event;
+        /// one that opens it, the first copy lost, states its own arrival.
+        /// `None` for a response and a request with no transaction.
         opened_at: Option<Instant>,
     },
     /// A CANCEL matched a server INVITE txn; this layer sent the 200/487, or
@@ -69,8 +84,11 @@ pub enum TransactionEvent {
         to_tag: Option<String>,
         /// The home of the INVITE's transaction, the one its CANCEL arrived
         /// on: the release of held answers names it
-        /// ([`TransactionLayer::release_cancel_on`](crate::TransactionLayer::release_cancel_on)).
+        /// ([`TransactionLayer::release_cancel_from`](crate::TransactionLayer::release_cancel_from)).
         home: HomeId,
+        /// The authenticated peer that sent the CANCEL, the one its INVITE came
+        /// from; `None` where peers are not authenticated.
+        peer: Option<Arc<PeerIdentity>>,
     },
     /// A client transaction's Timer B/F (or the configured out-of-dialog
     /// INVITE bound, default 158 s) fired with no final response — the
@@ -92,6 +110,8 @@ pub enum TransactionEvent {
         /// recorded one (legacy/server paths) — consumers then skip per-peer
         /// attribution rather than fabricate an address.
         destination: Option<SocketAddr>,
+        /// The authenticated peer it was sent to, if any.
+        peer: Option<PeerName>,
         /// Which timeout fired: the short response-detection timer (Timer B/F,
         /// or an initial INVITE's first-response deadline,
         /// `TransactionConfig::invite_first_response_timeout_ms`) vs
@@ -136,6 +156,9 @@ pub enum TransactionEvent {
 pub struct CallIdBudgetTrip {
     /// The Call-ID muted.
     pub call_id: String,
+    /// The authenticated peer it is muted with, and with no other; `None` where peers
+    /// are not authenticated.
+    pub peer: Option<PeerName>,
     /// The home whose budget of the Call-ID tripped (ADR-0079): the Call-ID
     /// is muted there alone, its calls of another home untouched.
     pub home: HomeId,
@@ -147,13 +170,24 @@ pub struct CallIdBudgetTrip {
     pub call_refs: Vec<String>,
 }
 
+/// The call a request of this node was sent for, as its top Via marks it. A
+/// request sent for no call marks none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SentFor {
+    pub call_ref: Option<String>,
+    pub leg_id: Option<String>,
+    /// The mark of the call incarnation that sent it.
+    pub incarnation_mark: Option<String>,
+}
+
 impl TransactionEvent {
-    /// The response `resp` received from `src` on `home`, its datagram its
-    /// own image.
+    /// The response `resp` received from `src` on `home`, sent by `peer`, its
+    /// datagram its own image; whether it matched a client transaction, and the call
+    /// of the request it answers.
     pub(crate) fn response(
         resp: sip_message::SipResponse,
-        (src, home): (SocketAddr, HomeId),
-        matched_client_txn: bool,
+        ((src, home), peer): ((SocketAddr, HomeId), Option<Arc<PeerIdentity>>),
+        (matched_client_txn, sent_for): (bool, Option<SentFor>),
     ) -> Self {
         let datagram = resp.image().clone();
         TransactionEvent::Message {
@@ -161,7 +195,9 @@ impl TransactionEvent {
             src,
             home,
             matched_client_txn,
+            sent_for: sent_for.map(Box::new),
             datagram,
+            peer,
             opened_at: None,
         }
     }

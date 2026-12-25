@@ -28,10 +28,12 @@ use async_trait::async_trait;
 use layer_harness::time::now_ms;
 use sip_clock::Clock;
 use sip_message::Bytes;
-use sip_net::Arrival;
+use sip_net::stream::{StreamEndpoint, StreamWatch};
+use sip_net::{Arrival, BindStreamOpts, StreamCounters};
 
 use crate::net::{Counters, SignalingNetwork, UdpEndpoint};
 use crate::queue::PacketQueue;
+use crate::streams::SimulatedStreams;
 use crate::types::{
     BindError, BindErrorReason, BindUdpOpts, PreIngressAction, PreIngressHook, SendError, SendNote,
     SendTap, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
@@ -95,6 +97,16 @@ impl Route {
         }
     }
 
+    /// The endpoint bound in slot `member` of a shared address, or alone at
+    /// its address when `member` is `None`.
+    fn bound(&self, member: Option<usize>) -> Option<&BoundEndpoint> {
+        match (self, member) {
+            (Route::One(b), None) => Some(b),
+            (Route::Shared { members, .. }, Some(slot)) => members.get(slot)?.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Every endpoint bound at the address.
     fn endpoints(&self) -> Box<dyn Iterator<Item = &BoundEndpoint> + '_> {
         match self {
@@ -111,12 +123,16 @@ struct SimShared {
     transit_delay_ms: u64,
     send_fault: Option<SendFault>,
     send_fate: Option<SendFate>,
+    datagrams_only: Option<&'static str>,
+    unnamed_peers: Option<&'static str>,
 }
 
 /// The simulated network. Clone shares the routing fabric.
 #[derive(Clone)]
 pub struct SimulatedSignalingNetwork {
     shared: Arc<SimShared>,
+    streams: SimulatedStreams,
+    stream_binds: Arc<Mutex<Vec<StreamWatch>>>,
 }
 
 impl SimulatedSignalingNetwork {
@@ -132,6 +148,8 @@ impl SimulatedSignalingNetwork {
     pub fn new(transit_delay_ms: u64) -> Self {
         let transit_delay_ms = transit_delay_ms.max(1);
         Self {
+            streams: SimulatedStreams::new(Duration::from_millis(transit_delay_ms)),
+            stream_binds: Arc::default(),
             shared: Arc::new(SimShared {
                 routing: Mutex::new(HashMap::new()),
                 undeliverable: Mutex::new(Vec::new()),
@@ -139,8 +157,48 @@ impl SimulatedSignalingNetwork {
                 transit_delay_ms,
                 send_fault: None,
                 send_fate: None,
+                datagrams_only: None,
+                unnamed_peers: None,
             }),
         }
+    }
+
+    /// The connections of this network, which its stream binds open, for a test
+    /// to break. The datagram faults of the network do not touch them.
+    pub fn streams(&self) -> &SimulatedStreams {
+        &self.streams
+    }
+
+    /// A run on this network never moves to connections, for `reason`: what a
+    /// scenario declares when it holds only over datagrams and the network
+    /// cannot tell.
+    pub fn datagrams_only(mut self, reason: &'static str) -> Self {
+        Arc::get_mut(&mut self.shared)
+            .expect("datagrams_only must run before the fabric is shared")
+            .datagrams_only = Some(reason);
+        self
+    }
+
+    /// Why a run on this network needs datagrams: it declares so, or it fails,
+    /// loses or holds chosen ones, what no connection does to a message.
+    pub fn needs_datagrams(&self) -> Option<&'static str> {
+        let faults = self.shared.send_fault.is_some() || self.shared.send_fate.is_some();
+        self.shared.datagrams_only.or(faults.then_some("its network faults datagrams"))
+    }
+
+    /// The peers of a run on this network are never authenticated, for `reason`:
+    /// what a scenario declares when a party of it writes from an address that is
+    /// another peer's where each address proves a name.
+    pub fn unnamed_peers(mut self, reason: &'static str) -> Self {
+        Arc::get_mut(&mut self.shared)
+            .expect("unnamed_peers must run before the fabric is shared")
+            .unnamed_peers = Some(reason);
+        self
+    }
+
+    /// Why a run on this network needs peers nobody authenticates, if it does.
+    pub fn needs_unnamed_peers(&self) -> Option<&'static str> {
+        self.shared.unnamed_peers
     }
 
     /// Install a per-pair send-fault injector.
@@ -242,8 +300,28 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
         }))
     }
 
+    async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let streams = Arc::new(self.streams.clone());
+        let endpoint = StreamEndpoint::bind(streams, opts).await?;
+        self.stream_binds.lock().unwrap().push(endpoint.watch());
+        Ok(Box::new(endpoint))
+    }
+
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
-        std::mem::take(&mut *self.shared.undeliverable.lock().unwrap())
+        let mut undeliverable = std::mem::take(&mut *self.shared.undeliverable.lock().unwrap());
+        let unserved = self.streams.take_unserved().into_iter();
+        undeliverable.extend(unserved.map(|(src, dst)| UndeliveredPacket {
+            raw: Vec::new(),
+            src,
+            dst,
+            timestamp_ms: now_ms(),
+        }));
+        undeliverable
+    }
+
+    fn stream_counters(&self) -> Vec<(SocketAddr, StreamCounters)> {
+        let binds = self.stream_binds.lock().unwrap();
+        binds.iter().map(|bind| (bind.local_addr(), bind.counters())).collect()
     }
 
     fn transit_delay_ms(&self) -> Option<u64> {
@@ -251,7 +329,7 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
     }
 
     fn in_flight(&self) -> i64 {
-        self.shared.in_flight.load(Ordering::Relaxed)
+        self.shared.in_flight.load(Ordering::Relaxed) + self.streams.in_flight()
     }
 
     fn bump_in_flight(&self, delta: i64) {
@@ -259,18 +337,21 @@ impl SignalingNetwork for SimulatedSignalingNetwork {
     }
 
     fn queue_depths(&self) -> Vec<(SocketAddr, usize)> {
+        let binds = self.stream_binds.lock().unwrap();
+        let streams = binds.iter().map(|bind| (bind.local_addr(), bind.queue_depth()));
         self.shared
             .routing
             .lock()
             .unwrap()
             .iter()
             .flat_map(|(addr, route)| route.endpoints().map(|b| (*addr, b.queue.depth())))
+            .chain(streams)
             .collect()
     }
 
     async fn await_in_flight(&self, timeout: Duration) {
         let deadline = tokio::time::Instant::now() + timeout;
-        while self.shared.in_flight.load(Ordering::Relaxed) > 0 {
+        while self.in_flight() > 0 {
             if tokio::time::Instant::now() >= deadline {
                 return;
             }
@@ -308,7 +389,7 @@ fn deliver(shared: Arc<SimShared>, raw: Vec<u8>, src: SocketAddr, dst: SocketAdd
         let load = queue.load();
         let mut arrival = Arrival::new(Bytes::from(raw));
         match crate::pre_ingress::judge(pre.as_ref(), &mut arrival, src, load, &counters) {
-            PreIngressAction::Drop => {
+            PreIngressAction::Drop | PreIngressAction::Close => {
                 counters.pre_ingress_dropped.fetch_add(1, Ordering::Relaxed);
             }
             PreIngressAction::Reply { datagram, to } => {
@@ -406,6 +487,15 @@ impl UdpEndpoint for SimEndpoint {
 
     fn queue_wait(&self) -> Duration {
         self.queue.wait()
+    }
+
+    /// Read on the clock the fabric's route holds and stamps this bind's
+    /// arrivals on; the route lasts as long as the endpoint.
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        let routing = self.shared.routing.lock().unwrap();
+        let bound = routing.get(&self.addr).and_then(|route| route.bound(self.member));
+        let clock = &bound.expect("an endpoint is routed until it drops").clock;
+        sip_net::types::arrival_age(arrival_ms, clock)
     }
 
     fn queue_max(&self) -> usize {

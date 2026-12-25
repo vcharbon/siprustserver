@@ -549,3 +549,92 @@ CSeq :\t7\r\n INVITE\r\n\r\nv=0\r\n";
     assert_eq!(id.call_id, Some("c1@h"));
     assert_eq!((id.cseq, id.cseq_method), (Some(7), Some("INVITE")));
 }
+
+/// The Event and Subscription-State a NOTIFY states read through their value
+/// readers: compact `o` included, the package compared byte by byte, the
+/// parameters as written; an absent or unreadable row reads as none.
+#[test]
+fn a_notify_states_its_event_and_subscription_state() {
+    let raw = b"NOTIFY sip:a@h SIP/2.0\r\n\
+o: refer;id=7\r\n\
+Subscription-State: pending ; expires=3600\r\n\
+Content-Type: message/sipfrag;version=2.0\r\n\
+Content-Length: 20\r\n\r\nSIP/2.0 100 Trying\r\n";
+    let package = event(raw).expect("compact o reads");
+    assert!(package.is("refer") && !package.is("Refer"), "RFC 6665 §8.2.1: byte by byte");
+    assert_eq!(package.params().value("id"), Some("7"));
+    let state = subscription_state(raw).expect("the state reads");
+    assert!(state.is("pending"));
+    assert_eq!(state.params().value("expires"), Some("3600"));
+    assert!(content_type_is(raw, "message/sipfrag"), "the media type, its parameters aside");
+
+    let terminated =
+        b"NOTIFY sip:a@h SIP/2.0\r\nSubscription-State: terminated;reason=noresource\r\n\r\n";
+    assert_eq!(event(terminated), None, "no Event row");
+    let state = subscription_state(terminated).unwrap();
+    assert_eq!((state.token(), state.params().value("reason")), ("terminated", Some("noresource")));
+    assert_eq!(
+        subscription_state(b"NOTIFY sip:a@h SIP/2.0\r\nSubscription-State: ;x\r\n\r\n"),
+        None
+    );
+}
+
+/// The Refer-Sub a REFER or its 2xx states reads through its value reader, in
+/// any case; an absent row reads as none.
+#[test]
+fn a_refer_transaction_states_its_refer_sub() {
+    let raw = b"SIP/2.0 202 Accepted\r\nRefer-Sub: FALSE;x=1\r\n\r\n";
+    assert!(refer_sub(raw).expect("the row reads").is("false"));
+    assert!(refer_sub(b"REFER sip:b@h SIP/2.0\r\nRefer-Sub: true\r\n\r\n").unwrap().is("true"));
+    assert_eq!(refer_sub(b"REFER sip:b@h SIP/2.0\r\n\r\n"), None);
+}
+
+/// A list header's values are counted per value, not per row: a comma inside
+/// `<...>` or a quoted string is data, and an unreadable value still counts.
+#[test]
+fn list_values_split_each_row_at_its_top_level_commas() {
+    let raw = b"REFER sip:b@h SIP/2.0\r\n\
+Refer-To: <sip:c@h?X=a,b>, \"C, D\" <sip:d@h>\r\n\
+r: <sip:e@h\r\n\r\n";
+    assert_eq!(
+        list_values(raw, "Refer-To"),
+        vec!["<sip:c@h?X=a,b>", "\"C, D\" <sip:d@h>", "<sip:e@h"],
+    );
+    assert!(list_values(b"REFER sip:b@h SIP/2.0\r\n\r\n", "Refer-To").is_empty());
+}
+
+/// An INFO names one package by its name; a legacy INFO names none.
+#[test]
+fn an_info_names_its_package_by_name() {
+    let raw = b"INFO sip:b@h SIP/2.0\r\nInfo-Package: Foo;p=1\r\n\r\n";
+    assert_eq!(info_package(raw).as_deref(), Some("foo"));
+    assert_eq!(info_package(b"INFO sip:b@h SIP/2.0\r\n\r\n"), None);
+    assert_eq!(info_package(b"INFO sip:b@h SIP/2.0\r\nInfo-Package: \r\n\r\n"), None);
+}
+
+/// Recv-Info states a set over every row; an empty row states the empty set,
+/// which differs from no Recv-Info at all (RFC 6086 §5.2.2).
+#[test]
+fn recv_info_tells_an_empty_set_from_none_stated() {
+    let raw = b"INVITE sip:b@h SIP/2.0\r\nRecv-Info: foo, Bar;x=1\r\nRecv-Info: baz\r\n\r\n";
+    assert_eq!(recv_info(raw), Some(vec!["foo".into(), "bar".into(), "baz".into()]));
+    assert_eq!(recv_info(b"SIP/2.0 469 Bad Info Package\r\nRecv-Info:\r\n\r\n"), Some(vec![]));
+    assert_eq!(recv_info(b"SIP/2.0 469 Bad Info Package\r\n\r\n"), None);
+}
+
+/// The first row of a header is the first of its rows, compact and folded
+/// spellings included, and none where the message holds none before its body.
+#[test]
+fn the_first_row_is_the_first_of_every_row() {
+    let raw = b"INVITE sip:b SIP/2.0\r\nv: SIP/2.0/UDP a;branch=z9hG4bK1\r\n ;rport\r\n\
+        Via: SIP/2.0/UDP b\r\nRequire:\r\n\r\nSubject: body\r\n";
+    for name in ["via", "Via", "require", "Subject", "To"] {
+        let rows = super::header_rows_compact(raw, name);
+        assert_eq!(super::first_row_compact(raw, name), rows.first().cloned(), "{name}");
+    }
+    assert_eq!(
+        super::first_row_compact(raw, "Via").as_deref(),
+        Some("SIP/2.0/UDP a;branch=z9hG4bK1 ;rport")
+    );
+    assert!(super::has_header(raw, "Require") && !super::has_header(raw, "Subject"));
+}

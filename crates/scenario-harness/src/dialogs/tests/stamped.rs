@@ -8,7 +8,7 @@ use super::*;
 /// read a copy of each request `lost` names (CSeq, method) of the caller's
 /// lost on its way, at places 0, 1, … in order.
 fn stamping_uas(lost: &[(u32, &'static str)], now: &Arc<AtomicU64>) -> DialogTable {
-    let mut t = ringing_uas(BackwardsCseq::Verdict);
+    let mut t = ringing_uas();
     let lost = lost.iter().map(|&(c, m)| (c, m, "A1", "B1")).collect();
     t.set_losses(Lane { lost, learned: None, now: Some(now.clone()) }.vantage());
     t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
@@ -74,7 +74,7 @@ fn a_request_on_a_dialog_the_uas_own_final_ended_is_read_against_the_stamp() {
         (&[][..], 5, (VerdictKind::Ended { by: Some(487) }, None)),
     ] {
         let now = Arc::new(AtomicU64::new(final_at));
-        let mut t = ringing_uas(BackwardsCseq::Verdict);
+        let mut t = ringing_uas();
         let lost = lost.iter().map(|&(c, m)| (c, m, "A1", "B1")).collect();
         t.set_losses(Lane { lost, learned: None, now: Some(now.clone()) }.vantage());
         t.note_sent_response(&response(487, "INVITE", 1, "A1", "B1"), 0);
@@ -140,7 +140,7 @@ fn a_cseq_gone_backwards_is_read_against_the_stamped_higher_arrival() {
 #[test]
 fn a_crossing_verdict_carries_the_explanation_of_the_rule_it_broke() {
     let now = Arc::new(AtomicU64::new(5));
-    let mut t = ringing_uas(BackwardsCseq::Verdict);
+    let mut t = ringing_uas();
     let lost = vec![(2, "INFO", "A1", "B1"), (3, "INFO", "A1", "B1")];
     t.set_losses(Lane { lost, learned: None, now: Some(now) }.vantage());
     t.note_sent_response(&response(487, "INVITE", 1, "A1", "B1"), 0);

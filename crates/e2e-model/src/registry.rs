@@ -29,7 +29,7 @@ use scenario_harness::actor::ActorScenario;
 use crate::shape::{Anchor, ShapeSpec};
 
 mod source;
-pub use source::{intern, intern_legs, intern_prefixes, ShapeSource};
+pub use source::{intern, intern_legs, ShapeSource};
 
 /// Per-run **scenario inputs** — SUT auth data (and any future non-topology
 /// per-run value) fed into load-body *construction*. Deliberately NOT part of

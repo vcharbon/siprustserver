@@ -92,11 +92,7 @@ fn panic_elu_sheds_when_offered_work_nears_the_cpu_quota() {
     let sig = run_offered(0.9, one_core_quota);
     let elu = sig.metrics().elu_ewma;
     assert!(elu > 0.75, "elu {elu} must read against a one-core quota, not {WORKERS} workers");
-    assert_eq!(
-        super::tests::admit(&sig, false).err().map(|r| r.reason),
-        Some(Refusal::PanicElu),
-        "elu {elu}"
-    );
+    assert_eq!(super::tests::admit(&sig, false).err(), Some(Refusal::PanicElu), "elu {elu}");
 }
 
 /// A light load against the same quota reads light and admits.
@@ -118,9 +114,5 @@ fn live_signal_sheds_under_a_real_one_core_quota() {
     let sig = run_offered(0.9, OverloadSignal::live);
     let elu = sig.metrics().elu_ewma;
     assert!(elu > 0.75, "elu {elu}");
-    assert_eq!(
-        super::tests::admit(&sig, false).err().map(|r| r.reason),
-        Some(Refusal::PanicElu),
-        "elu {elu}"
-    );
+    assert_eq!(super::tests::admit(&sig, false).err(), Some(Refusal::PanicElu), "elu {elu}");
 }

@@ -167,6 +167,14 @@ impl Cluster {
         addr
     }
 
+    /// Restart the killed `ordinal` empty, at a new incarnation and the address
+    /// it held, as a container restarts inside its pod.
+    pub async fn restart_in_place(&mut self, ordinal: &str) {
+        self.fh.mark(ordinal, None, "reboot", "restart empty, higher gen, same address");
+        let addr = self.node_mut(ordinal).restart_in_place().await;
+        self.fh.note_worker_rebound(ordinal, addr);
+    }
+
     /// Split the two owners of the placed call: the replication between them
     /// is cut and the proxy reads the primary dead, so the backup takes the
     /// call's traffic while the primary runs on (ADR-0055 §8).

@@ -19,24 +19,25 @@ impl Inner {
     }
 }
 
-/// Resolve `lookup` against `index`, a SIP index of key → callRef, probing in
+/// Resolve `lookup` against `index`, a SIP index of key → callRef, among the legs with
+/// `peer`, the authenticated one that asks, if any, probing in
 /// [`IndexLookup::probes`] order; `key` is the buffer each probe's key is
 /// written into ([`IndexLookup::key_buffer`]).
 pub(crate) fn resolve_in(
     index: &HashMap<String, String>,
-    lookup: &IndexLookup<'_>,
+    (lookup, peer): (&IndexLookup<'_>, Option<&str>),
     key: &mut String,
 ) -> Option<IndexHit> {
     for probe in lookup.probes() {
         match *probe {
             Probe::Resolve(kind) => {
-                lookup.write_key(kind, key);
+                lookup.write_key(kind, peer, key);
                 if let Some(r) = index.get(key.as_str()) {
                     return Some(IndexHit { call_ref: r.clone(), kind });
                 }
             }
             Probe::Refuse(kind) => {
-                lookup.write_key(kind, key);
+                lookup.write_key(kind, peer, key);
                 if index.contains_key(key.as_str()) {
                     return None;
                 }
@@ -52,18 +53,28 @@ impl CallState {
     /// needs), probing in [`IndexLookup::probes`] order. The hit names the
     /// namespace that matched.
     pub fn resolve_from_sip_key_sync(&self, lookup: IndexLookup<'_>) -> Option<IndexHit> {
-        let mut key = lookup.key_buffer();
-        let inner = self.locked();
-        resolve_in(&inner.sip_index, &lookup, &mut key)
+        self.resolve_from_peer(lookup, None)
     }
 
-    /// The resident calls holding `call_id` (ADR-0063 §4), each once: the
-    /// incoming leg opened by each of `caller_tags`, the outgoing leg on
-    /// `call_id`, and each of `call_refs` still resident. A spiral's middle
-    /// Call-ID names two calls.
+    /// [`resolve_from_sip_key_sync`](Self::resolve_from_sip_key_sync) for a message
+    /// the authenticated `peer` sent, if any: among the legs with that peer alone.
+    pub fn resolve_from_peer(
+        &self,
+        lookup: IndexLookup<'_>,
+        peer: Option<&str>,
+    ) -> Option<IndexHit> {
+        let mut key = lookup.key_buffer(peer);
+        let inner = self.locked();
+        resolve_in(&inner.sip_index, (&lookup, peer), &mut key)
+    }
+
+    /// The resident calls holding `call_id` with the authenticated `peer`, if any
+    /// (ADR-0063 §4), each once: the incoming leg opened by each of
+    /// `caller_tags`, the outgoing leg on `call_id`, and each of `call_refs`
+    /// still resident. A spiral's middle Call-ID names two calls.
     pub fn calls_holding(
         &self,
-        call_id: &str,
+        (call_id, peer): (&str, Option<&str>),
         caller_tags: &[String],
         call_refs: &[String],
     ) -> Vec<String> {
@@ -73,7 +84,7 @@ impl CallState {
         let inner = self.locked();
         let indexed = std::iter::once(leg)
             .chain(callers)
-            .filter_map(|lookup| resolve_in(&inner.sip_index, &lookup, &mut key))
+            .filter_map(|lookup| resolve_in(&inner.sip_index, (&lookup, peer), &mut key))
             .map(|hit| hit.call_ref);
         let resident = call_refs.iter().filter(|r| inner.calls.contains_key(r.as_str())).cloned();
         let mut found: Vec<String> = Vec::new();

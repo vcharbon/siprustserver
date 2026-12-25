@@ -292,13 +292,10 @@ async fn a_background_answer_to_a_via_naming_no_reachable_sent_by_reaches_the_ca
 #[tokio::test(start_paused = true)]
 async fn a_481_to_a_via_naming_no_reachable_sent_by_reaches_the_called_side() {
     let h = Harness::new("pivot-two-sided-foreign");
-    h.waive(
-        WaiverScope::rule(
-            "in-dialog-from-tag",
-            "the system's request under a stale tag is the deviation under test",
-        )
-        .on_party("back"),
-    );
+    for rule in ["in-dialog-from-tag", "no-to-tag-on-initial-request"] {
+        let why = "the system's request under a stale tag is the deviation under test";
+        h.waive(WaiverScope::rule(rule, why).on_party("back"));
+    }
     let alice = h.agent("alice", "127.0.0.1:5165").await;
     let bob = h.agent("bob", "127.0.0.1:5175").await;
     let front = h.agent("front", "127.0.0.1:5192").await;

@@ -38,6 +38,18 @@ refuse_other_major() {
   exec s6-pause
 }
 
+# A postmaster.pid left by a container that was killed can name a process of this one, and
+# postgres then refuses to start. It goes unless that process is a postgres; a file naming no
+# live process is postgres's own to judge.
+drop_stale_pid() {
+  local pid
+  pid="$(head -n 1 "$pgdata/postmaster.pid" 2>/dev/null)" || return 0
+  [ -n "$pid" ] && [ -r "/proc/$pid/comm" ] || return 0
+  [ "$(cat "/proc/$pid/comm")" != postgres ] || return 0
+  echo "postgres: $pgdata/postmaster.pid names $pid, no postgres: removed"
+  rm -f "$pgdata/postmaster.pid"
+}
+
 serve_own_user
 if [ ! -s "$pgdata/PG_VERSION" ]; then
   echo "postgres: initialising $pgdata (postgres $major)"
@@ -46,6 +58,7 @@ fi
 stated="$(cat "$pgdata/PG_VERSION")"
 [ "$stated" = "$major" ] || refuse_other_major "$stated"
 mkdir -p "$PG_HOST"
+drop_stale_pid
 exec postgres -D "$pgdata" -p "$PG_PORT" \
   -c listen_addresses= \
   -c "unix_socket_directories=$PG_HOST" \

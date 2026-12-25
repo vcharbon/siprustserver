@@ -6,6 +6,7 @@
 
 use std::sync::atomic::Ordering::Relaxed;
 
+use super::call_id_budget::counted_as;
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
 use super::txn::{TxnId, TxnRef};
@@ -39,8 +40,9 @@ impl Owner {
             return;
         }
         txn.call_ref = Some(call_ref.to_string());
+        let under = counted_as(&txn.call_id, txn.with_peer()).into_owned();
         let (call_id, home) = (txn.call_id.clone(), txn.home);
-        self.budgets.of(home).attributed(&call_id, call_ref);
+        self.budgets.of(home).attributed(&under, call_ref);
         self.track_call_ref(&Some(call_ref.to_string()), &TxnId::Server(id.to_key()));
         if self.unattributed.left(&call_id, TxnRef::Server(id)) {
             self.unattributed_settled(&call_id);

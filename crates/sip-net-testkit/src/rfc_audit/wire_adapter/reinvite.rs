@@ -1,4 +1,9 @@
 //! The live surfacing of the re-INVITE family rules.
+//!
+//! `update-491-without-a-body` answers no MUST: a peer's 491 is reported, the
+//! stack's own gates. `retry-after-491-backs-off` is a SHOULD: a peer's early
+//! retry is reported, the stack's own gates; a relayed retry is undecided in
+//! the rule.
 
 use super::*;
 
@@ -15,7 +20,39 @@ pub(super) const LIVE: &[Live] = &[
     ),
     // No relay skip: a relaying lane opens its own client transaction on its own branch.
     Live::emitter(RuleId::FailedReinviteTearsDownDialog, failed_reinvite_tears_down_dialog),
+    Live::emitter(RuleId::Update491WithoutABody, update_491_without_a_body)
+        .advisory()
+        .gating_the_sut()
+        .skip(Skip::RelayLanes),
+    Live::emitter(RuleId::RetryAfter491BacksOff, retry_after_491_backs_off)
+        .advisory()
+        .gating_the_sut(),
 ];
+
+fn retry_after_491_backs_off(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::RetryInsideBackoff(early)) = &f.decision else {
+        return String::new();
+    };
+    format!(
+        "Retried (callId {cid}, CSeq {cseq}) {ms} ms after the 491 to its previous request, \
+         as the UAC that owns the Call-ID — its back-off runs 2.1 to 4 s (RFC 3261 §14.1, \
+         RFC 3311 §5.3)",
+        cseq = f.cseq,
+        ms = early.gap_us / 1_000,
+    )
+}
+
+fn update_491_without_a_body(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::PendinglessRefusal(_)) = &f.decision else {
+        return String::new();
+    };
+    format!(
+        "Answered 491 to a bodyless UPDATE (callId {cid}, CSeq {cseq}) with no request of its \
+         own pending within the dialog — an UPDATE with no offer crosses nothing, and 491 names \
+         a pending request (RFC 3261 §21.4.27, RFC 3311 §5.2)",
+        cseq = f.cseq,
+    )
+}
 
 fn concurrent_re_invite_500_or_491(f: &rfc_rules::Finding, cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::ConcurrentReInvite {

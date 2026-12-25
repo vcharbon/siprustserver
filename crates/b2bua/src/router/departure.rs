@@ -263,11 +263,11 @@ async fn take_over_one(ctx: &Arc<RouterCtx>, call_ref: &str, cause: Cause) -> Sw
         return Swept::PeerReturned;
     }
     let Ok((mut copy, skew)) = ctx.state.peek_replica(call_ref).await else { return Swept::Left };
+    reanchor(&mut copy.call, skew);
     if finished(&copy.call) {
         return match cause {
             Cause::Departed => discharge_finished(ctx, call_ref).await,
             Cause::ReadDead { .. } => {
-                reanchor(&mut copy.call, skew);
                 let still = super::dead_verdict::primary_read_dead(ctx, call_ref);
                 let owed = ended_body::Cause::ReadDead { still };
                 let paid = ended_body::pay(ctx, call_ref, owed, copy, ctx.clock.now_ms()).await;
@@ -281,7 +281,7 @@ async fn take_over_one(ctx: &Arc<RouterCtx>, call_ref: &str, cause: Cause) -> Sw
     }
     let call = copy.call;
     let ending = call.state == CallModelState::Terminating;
-    let at_once = has_invite_to_serve(&call) || (ending && ending_work(&call));
+    let at_once = has_invite_to_serve(&call, ctx.clock.now_ms()) || (ending && ending_work(&call));
     let awaited = call.state == CallModelState::Active && !call.awaited.is_empty();
     if !at_once && !names_request_in_flight(&call) && !awaited {
         return Swept::Left;

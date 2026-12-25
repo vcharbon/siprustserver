@@ -10,7 +10,7 @@
 //! |---|---|---|---|
 //! | BYE | ends the dialog | passes | — |
 //! | PRACK | the session | passes | 200 (RFC 3262 §3) |
-//! | NOTIFY | carries a subscription's state; never on a subscription that is terminated (RFC 6665 §4.2.2) | 200 | 481 |
+//! | NOTIFY | carries a subscription's state; never on a subscription that is terminated (RFC 6665 §4.2.2) | 200 on a subscription this stack is the subscriber of, else 481 (§4.1.3; the dialog gate) | 481 |
 //! | REFER | opens an implicit subscription (RFC 3515 §2.4.4) | 487 | 487 |
 //! | INFO, MESSAGE, OPTIONS | the session | 200 | 487 |
 //! | UPDATE, SUBSCRIBE, any other | the session | 487 (§21.4.25) | 487 |
@@ -38,7 +38,9 @@ use sip_message::{Method, SipRequest};
 pub enum OnEnding {
     /// It reaches the rules: a BYE crossing ours, a PRACK.
     Pass,
-    /// The dialog takes it and nothing carries it further: 200.
+    /// The dialog takes it and nothing carries it further: 200. A NOTIFY is
+    /// taken only on a subscription this stack is the subscriber of there
+    /// (the dialog gate).
     Absorb,
     /// The dialog acts on it no more: 487 (§21.4.25).
     Terminate,

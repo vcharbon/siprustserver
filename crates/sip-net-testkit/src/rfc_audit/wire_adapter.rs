@@ -23,8 +23,9 @@
 //! severity and detail line, the detail a fn named after the rule's token. A
 //! detail reads `<charged party>: <what it did>`, the same on whichever lane
 //! reports it.
-//! Every rule has a row: `every_merged_rule_has_a_live_adapter` names one
-//! without.
+//! Every active rule ([`RuleId::active`]) has a row and no deactivated one
+//! has: `every_active_rule_and_no_deactivated_one_has_a_live_row` names the
+//! offender.
 
 use std::collections::HashSet;
 
@@ -32,7 +33,7 @@ use layer_harness::{LaneKey, Stamped};
 
 use rfc_rules::loss::{Explanation, LossFacts};
 use rfc_rules::rules::Obligation;
-use rfc_rules::{Decision, Msg, Observation, RuleId, WireView};
+use rfc_rules::{Decision, Msg, RuleId};
 
 use crate::contracts::{CrossMessageAuditRule, PositionedFinding, SignalingNetworkEvent};
 use crate::types::UaRole;
@@ -44,6 +45,7 @@ mod correlation;
 mod cseq;
 mod dialog;
 mod final_response;
+mod info;
 mod offer_answer;
 mod party_view;
 mod pass;
@@ -53,12 +55,14 @@ mod register;
 mod reinvite;
 mod retransmit;
 mod scoped;
+mod session_timer;
+mod subscription;
 mod vantage;
 mod via;
 mod view;
 mod wellformed;
 
-pub use pass::AuditPass;
+pub use pass::{AuditPass, Projections};
 
 /// Where the live audit reports a rule's finding. The charged party is always
 /// the finding's `emitter`; the vantage is the lane that REPORTS it. Subject
@@ -302,7 +306,7 @@ impl CrossMessageAuditRule for Live {
         &self,
         events: &[Stamped<SignalingNetworkEvent>],
     ) -> Vec<PositionedFinding> {
-        self.check_pass(&AuditPass::new(events))
+        self.check_pass(&AuditPass::new(&Projections::default(), events))
     }
 
     fn check_pass(&self, pass: &AuditPass<'_>) -> Vec<PositionedFinding> {
@@ -319,12 +323,15 @@ const FAMILIES: &[&[Live]] = &[
     cseq::LIVE,
     dialog::LIVE,
     final_response::LIVE,
+    info::LIVE,
     offer_answer::LIVE,
     prack::LIVE,
     proxy::LIVE,
     register::LIVE,
     reinvite::LIVE,
     retransmit::LIVE,
+    session_timer::LIVE,
+    subscription::LIVE,
     via::LIVE,
     wellformed::LIVE,
 ];
@@ -372,11 +379,10 @@ pub fn rfc_finding_inside_sut(
 }
 
 /// The merged-rule cross checks this adapter contributes to the default suite:
-/// the live rows of every rule of [`RuleId::ALL`].
+/// the live rows of every active rule ([`RuleId::active`]).
 pub fn cross_rules() -> Vec<std::sync::Arc<dyn CrossMessageAuditRule>> {
-    RuleId::ALL
-        .iter()
-        .flat_map(|&id| rows_of(id))
+    RuleId::active()
+        .flat_map(rows_of)
         .map(|live| std::sync::Arc::new(live) as std::sync::Arc<dyn CrossMessageAuditRule>)
         .collect()
 }

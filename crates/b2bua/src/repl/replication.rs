@@ -34,9 +34,7 @@
 //! on the encoded body; this module only routes the already-stamped gen to the
 //! right partition/peer/direction.
 
-use crate::store::{
-    partition_of, CallStore, PartitionRole, PropagateDirection, PutOpts, StoreError,
-};
+use crate::store::{partition_of, PartitionRole, PropagateDirection, PutOpts};
 use call::parse_call_ref;
 
 /// Resolve a `callRef`'s primary ordinal, mirroring [`partition_of`]'s ownership
@@ -125,42 +123,6 @@ impl ReplicationPlan {
             None => PutOpts::default(),
         }
     }
-}
-
-/// Flush a call's already-encoded body to `store` under the write-side policy:
-/// resolve the partition + propagate target for `call_ref`, then `put_call` with
-/// the matching `(role, primary)` and [`PutOpts`].
-///
-/// The caller supplies the body / indexes / ttl / `call_gen` (the primary counter
-/// `p` of the `(p,b)` version vector, = `CallTopology.gen`); this routes them.
-#[allow(clippy::too_many_arguments)]
-pub async fn flush_replicated(
-    store: &dyn CallStore,
-    self_ordinal: &str,
-    call_ref: &str,
-    body: Vec<u8>,
-    indexes: &[String],
-    ttl_ms: i64,
-    call_gen: i64,
-    call_bgen: i64,
-    backup_resolver: &dyn Fn(&str) -> Option<String>,
-) -> Result<ReplicationPlan, StoreError> {
-    let plan = ReplicationPlan::resolve(self_ordinal, call_ref, backup_resolver);
-    let opts = plan.put_opts();
-    store
-        .put_call(
-            plan.role,
-            &plan.primary,
-            call_ref,
-            body,
-            indexes,
-            ttl_ms,
-            call_gen,
-            call_bgen,
-            &opts,
-        )
-        .await?;
-    Ok(plan)
 }
 
 #[cfg(test)]

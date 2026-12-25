@@ -3,8 +3,8 @@
 //! (`add`/`remove`/`set_health`/`set_acceptance`/`set_address`).
 //!
 //! It wraps the shared `WorkerSet`: the identity (ordinal and host) is a
-//! [`topology::SimulatedMembership`] sharing the injected [`Clock`]; the
-//! per-worker port, health and acceptance are annotation presets. Each mutator
+//! [`topology::SimulatedMembership`]; the per-worker port, health and
+//! acceptance are annotation presets. Each mutator
 //! drives the membership or the overlay, then recomposes before it returns, so a
 //! test asserts right after a mutation with no `.await`. The recompose reads the
 //! membership snapshot, so no delta can be lost.
@@ -50,7 +50,7 @@ impl SimulatedWorkerRegistry {
     fn build(initial: Vec<WorkerEntry>, clock: Clock) -> Self {
         let peers =
             initial.iter().map(|e| Peer::new(e.id.clone(), e.address.host.clone())).collect();
-        let membership = SimulatedMembership::with_clock(peers, clock.clone());
+        let membership = SimulatedMembership::new(peers);
         let set =
             Arc::new(WorkerSet::new(Arc::new(membership.clone()), DEFAULT_PORT, clock.clone()));
         let ports = initial.iter().map(|e| (e.id.clone(), e.address.port)).collect();

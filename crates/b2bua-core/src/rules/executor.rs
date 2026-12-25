@@ -356,11 +356,14 @@ pub(super) fn check_declared_effects(
         } else {
             match action {
                 RuleAction::ScheduleTimer { key, .. }
-                | RuleAction::SnoozeTimer { key, .. }
+                | RuleAction::ScheduleGlareWait { key, .. }
                 | RuleAction::CancelTimer { key }
                     if !declares_timer(rule, key) =>
                 {
                     Some(format!("timer {key:?}"))
+                }
+                RuleAction::SnoozeTimer(snooze) if !declares_timer(rule, snooze.key()) => {
+                    Some(format!("timer {:?}", snooze.key()))
                 }
                 _ => None,
             }

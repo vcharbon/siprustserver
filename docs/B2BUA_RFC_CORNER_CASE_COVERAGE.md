@@ -22,6 +22,7 @@ bugs are *one leg's identity/numbering/SDP leaking onto the other leg*.
 | 3891 | Replaces | Attended transfer dialog match |
 | 6665 / 3265 | Events / SUBSCRIBE-NOTIFY | REFER implicit subscription |
 | 3326 | Reason header | Cross-leg teardown cause propagation |
+| 6086 | INFO & Info Packages | In-dialog INFO relay, Recv-Info sets, 469 |
 | 4028 | Session Timers | Session-Expires/Min-SE/refresh keepalive |
 | 4566 | SDP | Body parsing/validation for bridging |
 | 3550/3551/5761/5009/4733 | RTP/RTCP/mux/early-media/DTMF | Media bridging (signalling-only today) |
@@ -55,13 +56,15 @@ Severity = operational risk if the behaviour is wrong.
 | INV-TXN-4 | 17.1.1.2 | Response stops Timer A | First response halts retransmit | med | ✅ | sip-txn `provisional_response_stops_retransmit` |
 | INV-TXN-5 | 17.1.1.2 | Non-2xx → Timer D absorb | Completed absorbs retransmitted final | med | ✅ | sip-txn `non_2xx_invite_final_absorbs_retransmits_for_timer_d` |
 | INV-TXN-6 | 17.1.1.2, 9.1 | B-leg INVITE draws no response at all, not even a 100 | The TU gives up on the leg at the first-response deadline (5 s default, ADR-0044), before Timer B, while the transaction's Timer A ladder runs on; no CANCEL to the silent hop; the failure reads as a response timeout | high | ✅ | sip-txn `the_first_response_deadline_tells_the_tu_while_timer_a_runs_to_timer_b`; b2bua-harness `decision_context::b_leg_that_draws_nothing_fails_at_the_first_response_bound_as_response` |
-| INV-100-1 | 17.2.1 | Slow first response on A-leg | Send 100 Trying locally (≤T1) | med | ✅ | sip-txn `absorbs_100_for_invite_cseq` |
-| INV-100-2 | 8.1.1.7 | B-leg 100 Trying | Absorbed, not mapped to A-leg | low | 🟡 | sip-txn `absorbs_100_for_invite_cseq` (the b-leg client transaction takes it; the rules never see it); add B2BUA `bleg_100_not_forwarded` |
+| INV-100-1 | 17.2.1 | Slow first response on A-leg | Send 100 Trying locally (≤T1) | med | ✅ | sip-txn `absorbs_100_for_its_own_invite` |
+| INV-100-2 | 8.1.1.7 | B-leg 100 Trying | Absorbed, not mapped to A-leg | low | 🟡 | sip-txn `absorbs_100_for_its_own_invite` (the b-leg client transaction takes it; the rules never see it); add B2BUA `bleg_100_not_forwarded` |
 | NIT-1 | 17.1.2.2 | B-leg BYE/OPTIONS no reply → Timer E | Non-INVITE retransmit to T2 | high | ✅ | sip-txn `non_invite_timer_e_resets_to_t2_on_a_proceeding_fire` |
 | NIT-2 | 17.1.2.2 | B-leg non-INVITE → Timer F | Give up request, still tear down | high | 🟡 | bye_no_200_reap covers wedged BYE; add `bleg_bye_timerF_timeout_still_tears_down` |
 | NIT-3 | 17.2.2 | A-leg BYE retransmit → Timer J | Absorb; one B-leg BYE only | high | ✅ | sip-txn `cancel_txns_for_call_spares_server_timer_j_absorption` |
 | RTX-4 | 17 | Terminal state releases all leg timers | CancelAll physically frees queue slots | high | ✅ | b2bua `cancel_physically_reclaims_the_queue_slot`, rules `invariants_append_cleanup_on_terminated` |
 | RTX-5 | 13.3.1.4 | 2xx resend exhausted, no ACK | Give up → BYE, release both legs | high | ✅ | unacked_2xx_reap `unacked_2xx_is_retransmitted_then_byes_both_legs` |
+| RTX-6 | 13.3.1.4; 6026 §8 | 2xx to an INVITE or re-INVITE un-ACKed past T1 | Re-sent at T1 doubling to T2 until the ACK, a BYE on the dialog, or 64·T1; on any transport (the stack's SIP transport is UDP only) | high | ✅ | rfc-audit `uas-2xx-retransmitted-until-ack` (advisory for simulated parties, gating the SUT at its own lane); unacked_2xx_retransmit_is_faithful, response_destination `every_2xx_repeat_reaches_the_callers_socket` |
+| RTX-7 | 17.1.1.2; 17.1.2.2; 6026 §7.2 | B-leg request answered, its final processed | No copy of the request leaves after it: an INVITE's after the UAC's ACK of the final, any other T1 after the final or after a later request | high | ✅ | rfc-audit `request-copy-after-final` (gating every recorded UAC at its own lane, the copies its transaction layer re-sent included; a copy that may have crossed the final is never charged; a non-INVITE copy is judged only where the stream was recorded at the UAC's own socket, so a capture judges INVITE copies alone) |
 
 ### ACK handling (the 2xx vs non-2xx split)
 
@@ -120,6 +123,14 @@ Severity = operational risk if the behaviour is wrong.
 | BYE-7 | 15.1.1 | BYE mid B-leg re-INVITE | Abort in-flight re-INVITE, BYE | med | 🟡 | refer a-bye-during-realign analogue; add `bye_during_reinvite_aborts_reinvite` |
 | BYE-8 | 16.6, 20.11 | A/B BYE carries a body | The minted BYE carries the body verbatim with its Content-Type and descriptors (Content-Disposition, MIME-Version, Content-Transfer-Encoding); a minted CANCEL carries no body and no descriptor | med | ✅ | teardown_header_relay `a_releasing_*_body_rides_*`, `a_minted_cancel_carries_no_body_descriptor` |
 
+### INFO (RFC 6086)
+
+| ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
+|----|---|----------|--------------------------|-----|--------|------------------------|
+| INFO-1 | 6086 §4.2.1 | INFO with no To tag | Sent only inside an invite dialog usage; a tagless one draws 481, never relayed | med | ✅ | rfc-audit `info-inside-dialog`; tagless_request_on_a_live_call |
+| INFO-2 | 6086 §4.2.2 | 469 to an INFO | Carries a Recv-Info, empty for no package; a relayed 469 charges its writer | med | ✅ | rfc-audit `bad-info-package-recv-info` |
+| INFO-3 | 6086 §4.2.2, §5.2 | INFO naming a package the taker's latest settled Recv-Info does not list | 469, never a 2xx; a relay that passed the far answer back is not charged | med | ✅ | rfc-audit `undeclared-info-package-469` |
+
 ### Per-leg identity / Via / Max-Forwards (the load-bearing B2BUA invariants)
 
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
@@ -132,7 +143,8 @@ Severity = operational risk if the behaviour is wrong.
 | VIA-3 | 8.1.1.5 | Max-Forwards reset to 70 | B2BUA originates, not decrements | med | 🟡 | proxy decrements; add B2BUA `bleg_maxforwards_reset_70` |
 | HDR-2 | 20.5 | **Contact rewritten to B2BUA per leg** | Far-end Contact never passed through | high | 🟡 | implicit (in-dialog returns to B2BUA works); add explicit `contact_rewritten_to_b2bua_per_leg` |
 | HDR-5 | 12.1.1 | Record-Route not cross-leg leaked | Each leg's RR is leg-local | high | ✅ | b2bua-core `confirm_dialog_*record_route*` |
-| HDR-7 | 8.1.1.8 | Contact on all dialog-forming msgs | INVITE/2xx carry B2BUA Contact | high | ✅ | rfc-audit `contact-presence`, proxy_b2bua |
+| HDR-7 | 8.1.1.8; RFC 3311 Table 1; RFC 6665 §3.2 | Contact on dialog-forming and target-refresh requests | INVITE, re-INVITE, UPDATE, SUBSCRIBE and a tagged NOTIFY carry the B2BUA's Contact | high | ✅ | rfc-audit `contact-presence` (gating, every party), proxy_b2bua |
+| HDR-8 | 12.1.1; RFC 3311 Table 1 | Contact on dialog-establishing and refresh responses | A tagged 1xx to the dialog-creating INVITE, a 2xx to an INVITE or re-INVITE, and a 2xx to an UPDATE carry the B2BUA's Contact; Table 2's `o` on an INVITE 1xx yields to §12.1.1's MUST for the one that creates an early dialog | high | ✅ | rfc-audit `contact-on-dialog-response` (gating, every party) |
 
 ### Routing edge cases, redirects, header policy, auth
 
@@ -146,9 +158,10 @@ Severity = operational risk if the behaviour is wrong.
 | MERGE-1 | 8.2.2.2 | Forked dup A-INVITE | 482 Loop Detected on 2nd copy | med | ✅ | `retry_on_an_ending_identity::a_merged_copy_of_a_ringing_calls_invite_is_answered_482` (a new CSeq is a new request: `a_retry_inside_the_challenged_calls_last_turn_is_routed_as_a_new_call`) |
 | RDR-1 | 8.1.3.4 | B-leg returns 3xx | Follow redirect or map; don't leak B Contacts to A | high | 🟡 | numbering_plan B2BUA-emitted 302 only; add `bleg_3xx_followed_not_leaked_to_aleg` |
 | RDR-2 | 8.1.3.4 | 3xx loop | Bounded redirect recursion | med | ❌ | add `redirect_recursion_bounded` |
-| OOD-2 | 8.2.1 | Unknown method on a leg | 405 + Allow | med | ✅ | rfc-audit `unsupported-method-405-allow` |
+| OOD-2 | 8.2.1/21.5.2 | Unknown method on a leg | 501 (a method the node recognises and does not serve: 405 + Allow) | med | ✅ | b2bua-harness `unknown_method_501::an_unknown_method_naming_no_call_draws_501`, `unknown_method_501::an_unknown_method_in_a_dialog_draws_501_and_the_call_goes_on`; rfc-audit `unknown-method-refused` admits 501 or 405 + Allow omitting it |
 | HDR-1 | 8.2.2 | Unsupported Require/Proxy-Require | 420 + Unsupported, don't forward | high | ✅ | rfc-audit `unsupported-extension-420` |
-| HDR-3 | 20.2 | Allow/Supported reflect B2BUA | Advertise own caps, not peer's | med | ❌ | add `capabilities_reflect_b2bua_not_peer` |
+| HDR-1a | 4412 §4.3 | `resource-priority` required of the B2BUA or the proxy | Served on the call's Resource-Priority, no 420 | high | ✅ | `required_resource_priority::*`, `rfc_proxy_compliance::a_proxy_require_of_resource_priority_is_forwarded`; an unknown value is taken at default priority, no 417 (§4.6.2) |
+| HDR-3 | 20.5, 20.37 | Allow/Supported reflect B2BUA | Advertise own caps, not peer's | med | 🟡 | relayed lines lose unserved methods and withheld tags: `served_advertisement::a_relayed_invite_and_its_2xx_name_only_what_the_stack_serves`, `served_advertisement::a_relayed_in_dialog_request_and_its_final_name_only_what_the_stack_serves`; a tag neither withheld nor understood still rides (ADR-0083) |
 | AUTH-1 | 22.1 | B-leg 401/407 to the initial INVITE | Answer locally with creds or map; don't leak nonce | high | ⛔ | non-goal: auth challenge / relay |
 | AUTH-5 | 21.4.2/21.4.8/21.4.4 | Peer 401/407 to an in-dialog request | The challenge stays behind; the final relayed without it leaves as 403 | med | ✅ | `in_dialog_challenge_relay::*`, rfc-audit `challenge-carries-authenticate` |
 | AUTH-2 | 22.2 | B2BUA challenges A-leg | Validate credentialed retry before B-leg | med | ⛔ | non-goal: auth challenge / relay |
@@ -169,7 +182,7 @@ Severity = operational risk if the behaviour is wrong.
 | OA-PLACE-4 | 3262 §5 | Offer in reliable 1xx → answer in PRACK | Answer rides PRACK | high | ✅ | prack, fake_prack; rfc-audit `prack-answers-1xx-offer` |
 | OA-PLACE-5 | 3262 §5 | Offer in PRACK → answer in 2xx-of-PRACK | Answer in PRACK 2xx | high | 🟡 | rfc-audit `prack-2xx-or-481`; relayed: `an_update_offer_crossing_a_relayed_prack_offer_draws_491`; the stack's own answer laid on the offer: `an_own_answer_to_a_prack_offer_is_laid_on_that_offer` (unit; no shipped rule answers a PRACK with a description); a PRACK offer the stack takes reaches no other leg, its version accounted: `a_prack_offer_answered_here_spends_a_version_no_other_leg_receives` |
 | OA-ANSWER-UNREL-1 | 3262 §5 | Answer in unreliable 18x | Forbidden; only reliable carriers | high | 🟡 | rfc-audit reliability rules; add negative test |
-| OA-NO-PENDING-1 | 3264 §4 | New offer while one outstanding (same leg) | Queue until answered | high | ✅ (advisory) | rfc-audit `no-new-offer-while-offer-pending` |
+| OA-NO-PENDING-1 | 3264 §4 | New offer while one outstanding (same leg) | Queue until answered | high | ✅ | rfc-audit `no-new-offer-while-offer-pending` (gates the system under test) |
 | OA-EMPTY-2XX-1 | 3264 §5 | 2xx to offered INVITE has empty body | Must answer | high | 🟡 | sdp_answer NoAliceSdp; add wire-level assert |
 
 ### 100rel negotiation & PRACK mechanics
@@ -187,6 +200,7 @@ Severity = operational risk if the behaviour is wrong.
 | PRACK-RTX-1 | 3262 §4 | Dup reliable 1xx (same RSeq) | No duplicate PRACK | med | ✅ | reliable_provisional_repeat_prack `a_repeat_of_a_stack_pracked_provisional_draws_no_second_prack`, `a_repeat_behind_the_18x_mask_draws_no_second_prack` |
 | PRACK-RTX-2 | 3262 §3 | Retransmitted PRACK after 2xx | Resend cached 2xx, no re-process | med | ❌ | add `prack_rtx_absorbed` |
 | PRACK-LATE-1 | 3262 §3 | PRACK after INVITE final | 2xx on a match, 481 without | med | ✅ | rfc-audit `prack-2xx-or-481` |
+| PRACK-FAIL-1 | 3261 §13.2.2.3, 3262 §4 | A 3xx–6xx final to the dialling INVITE over an unPRACKed reliable 1xx | No PRACK toward the callee once the final ended the early dialog; a re-INVITE's failure and a 2xx keep their PRACK | high | ✅ | b2bua-harness `no_prack_after_invite_failure::a_rejection_over_an_unpracked_reliable_183_draws_no_prack`; rfc-audit `prack-after-invite-failure` (undecidable where the provisional, or the caller's PRACK of it, came in the final's own instant) |
 | DELAY-2XX-1 | 3262 §3 | Un-PRACKed reliable 1xx with SDP | Delay 2xx until PRACK lands | high | ✅ | rfc-audit `delay-2xx-on-unacked-reliable-1xx-with-sdp` |
 
 ### Forking & early media
@@ -199,6 +213,7 @@ Severity = operational risk if the behaviour is wrong.
 | PRACK-FORK-5 | 3262 §4, 3261 §13.2.2.4 | A sibling fork's reliable 1xx reaches the B2BUA after another fork's 2xx: a new fork, one the answer retired, one opened behind a CANCEL the answer outran, or one a service tracked early | PRACKed once per RSeq on its own early dialog (an offer in it answered rejecting every stream, never again in its 2xx's ACK), nothing to A, the dialog retired (a tracked one stays early); none past 64·T1 of the answer or of the evidence proving it, none once its own 2xx was released | high | ✅ | b2bua-harness `prack_late_sibling_fork::*` (transparent, fake-prack, repeat, offer, the early fork's next RSeq, past the bound, after a crossed CANCEL, after its released 2xx, a 481 to the PRACK, while the call ends, before the caller's ACK); b2bua-core `fork_straggler_rules::a_late_fork_a_service_tracked_is_pracked_when_it_rings_reliably`, `fork_straggler_rules::the_answer_the_evidence_proves_bounds_the_late_forks_early_dialogs`; sip-txn `accepted_client::an_accepted_transaction_hands_a_sibling_forks_reliable_1xx_up`, `accepted_client::after_release_a_sibling_forks_2xx_after_its_reliable_offer_is_acked_bare`, `accepted_client::after_release_a_sibling_forks_reliable_1xx_is_absorbed` |
 | EARLY-MEDIA-1 | 3262 §5 | Reliable 183+SDP early media | Bridge to A-leg before 200 | high | ✅ | promote_pem suite, fake_prack |
 | EARLY-MEDIA-2 | 3264 §8 | Early→final SDP change | Re-anchor without dropping media | med | ✅ | promote_pem `resync_sdp_changed` |
+| EARLY-MEDIA-3 | 3261 §9.1, 3326 | Early media promoted to the caller's 200, the callee never answers | At his ring deadline, or his INVITE's bound: CANCEL to him, BYE stating 480 to her, no failover consult | high | ✅ | promote_pem_ring_deadline, promote_pem_invite_bound, promote_pem_cancelled_sibling |
 | EARLY-MEDIA-4 | 3262 §5 | 183-SDP is the answer (not offer) | PRACK carries no body | high | ✅ | rfc-audit `prack-answers-1xx-offer` |
 | EARLY-MEDIA-5 | 3261 §12.1.2, 3264 §8 | A media leg's early media, then the callee's answer | The media leg's early media rides a caller-facing early dialog of its own; the callee rings and answers under another tag, its 2xx confirming that dialog alone | high | ✅ | `announcement_happy_path`, media_leg_provisional suite |
 | EARLY-MEDIA-6 | 3264 §8 | A second author's description on one caller-facing early dialog | Restated as the next version of the session the dialog carries | med | ✅ | `another_authors_opening_description_continues_the_early_dialogs_session` |
@@ -210,23 +225,24 @@ Severity = operational risk if the behaviour is wrong.
 
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
-| UPDATE-EARLY-1 | 3311 §5.1 | UPDATE in early dialog to change media | Process O/A, propagate to other leg | high | ✅ | prack_update_forking |
+| UPDATE-EARLY-1 | 3311 §5.1 | UPDATE in early dialog to change media | Process O/A, propagate to other leg; an offerless one relayed both ways after any tagged 1xx; a callee's offer before the caller PRACKed the reliable answer shown to her: 500 with `Retry-After`, never relayed | high | ✅ | prack_update_forking; b2bua-harness `early_offerless_update_relay::an_offerless_early_update_is_relayed_both_ways_after_an_unreliable_180`, `early_update_offer_before_the_callers_prack::a_callee_offer_before_the_callers_prack_draws_500_and_is_not_relayed`; rfc-audit `early-update-offer-after-reliable-answer` |
 | UPDATE-ALLOWED-1 | 3311 §5 | UPDATE without peer `Allow: UPDATE` | Must not send; fall back to re-INVITE | high | ❌ | add `no_update_without_allow` |
 | UPDATE-REJECT-1 | 3311 §5.2 | UPDATE offer can't be honoured | 488, session unchanged | high | ✅ | fake_prack `update_codec_mismatch` |
 | UPDATE-OA-1 | 3311/3264 §8 | UPDATE O/A on established dialog | Full §8 rules, re-anchor | high | 🟡 | fake_prack `update_happy` (early); add established-dialog UPDATE |
-| UPDATE-PENDING-1 | 3311/3264 §4 | UPDATE while O/A outstanding | 491 Request Pending | high | ❌ | add `update_491_when_oa_pending` |
-| GLARE-UPDATE-1 | 3311/3261 §14.2 | Both ends UPDATE/re-INVITE | Loser 491 + backoff, no deadlock | high | 🟡 | reinvite glare covers re-INVITE; add UPDATE-glare |
-| GLARE-UPDATE-2 | 3311 §5.2 | UPDATE while the sender's previous UPDATE awaits its final (any body), or an offer while the sender's INVITE offer (re-INVITE or initial) has no final and no reliable provisional carried its answer | 500 with a 0–10 s `Retry-After`, never relayed; an offer after the sender CANCELled that INVITE, its relayed copy still open: 491; an offerless INVITE: relayed | med | ✅ | update_offer_pending, update_matrix, promote_pem |
+| UPDATE-PENDING-1 | 3311 §5.2/3264 §4 | UPDATE offer while O/A outstanding | 491 over the stack's own unanswered offer, 500 over one it took and has not answered; never relayed. A bodyless UPDATE with nothing of the stack's pending on the dialog: 200 | high | ✅ | b2bua-harness `offer_across_an_unanswered_offer::an_update_offer_crossing_an_own_update_offer_draws_491`, `update_offer_pending::an_update_offer_while_the_offer_in_a_reliable_183_is_unanswered_is_refused_491`, `offerless_update_without_relay_peer::an_offerless_update_during_a_pending_reroute_is_answered_200`, `promote_pem::in_dialog_rejection`; rfc-audit `update-offer-refused-while-offer-pending`, `no-new-offer-while-offer-pending`, `update-491-without-a-body` |
+| GLARE-UPDATE-1 | 3311/3261 §14.2 | Both ends UPDATE/re-INVITE | Loser 491 + backoff, no deadlock | high | 🟡 | reinvite glare covers re-INVITE; add UPDATE-glare; rfc-audit `retry-after-491-backs-off` |
+| GLARE-UPDATE-2 | 3311 §5.2 | UPDATE while the sender's previous UPDATE awaits its final (any body), or an offer while the sender's INVITE offer (re-INVITE or initial) has no final and no reliable provisional carried its answer | 500 with a 0–10 s `Retry-After`, never relayed; an offer after the sender CANCELled that INVITE, its relayed copy still open: 491; an offerless INVITE: relayed | med | ✅ | update_offer_pending, update_matrix, promote_pem; rfc-audit `update-offer-refused-while-offer-pending` |
 
 ### SDP bridging (RFC 3264 §6/§8, RFC 4566)
 
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
-| SDP-HOLD-1 | 3264 §6.1 | `a=sendonly` hold | Answer recvonly/inactive, translate cross-leg | high | ✅ | media sdp_negotiation, rfc-audit `direction-pair-valid` |
-| SDP-HOLD-3 | 3264 §8.4 | `c=0.0.0.0` non-zero port | Recognize hold, not reject | med | ✅ | rfc-audit `c0-port-non-zero`, media port-0 hold |
+| SDP-HOLD-1 | 3264 §6.1 | `a=sendonly` hold | Answer recvonly/inactive, translate cross-leg | high | ✅ | media sdp_negotiation, rfc-audit `answer-direction-matches-offer` |
+| SDP-HOLD-3 | 3264 §8.4 | `c=0.0.0.0` non-zero port | Recognize hold, not reject | med | ✅ | media port-0 hold |
 | SDP-MLINE-COUNT-1 | 3264 §6 | Answer m-line count = offer | Every answer leaves laid on the peer's offer: its m-lines, position by position, a stream the far side left out at port 0, one it added dropped; in a 2xx, a PRACK or an ACK, relayed, restated, the stack's own, on an early dialog of several, or to a replaced offer; a later response to an INVITE whose offer a reliable provisional answered, from the callee that answered, repeats byte for byte the far side of the last completed exchange on the caller's dialog, or carries no description once an offer left toward her after it, refused or open (3261 §13.2.1, RFC 6337 §3.1.1); another destination's is laid on the INVITE's offer; the final to an offerless INVITE whose reliable offer the caller's PRACK answered repeats that offer, whatever its author states, and carries no description once an offer left toward her after it or from another destination (a reroute behind that provisional), before her PRACK too; an answer on an early dialog returns in the stream order the stack laid its offer in on that dialog; the stack's own answer to a PRACK offer is laid on it | high | ✅ | rfc-audit `answer-m-line-count-matches-offer`, `second-answer-repeats-the-first`, media, `a_final_repeating_the_pracked_offer_reaches_the_caller_as_that_offer`, `a_final_changing_the_session_reaches_the_caller_as_the_pracked_offer`, `a_final_after_a_reroute_behind_a_reliable_offer_carries_no_description`, `a_final_after_a_reroute_behind_an_offer_pracked_after_the_refusal_carries_no_description`, `a_rerouted_final_before_the_prack_of_a_reliable_offer_carries_no_description`, `a_reinvite_final_after_a_refused_offer_carries_no_description`, `an_early_answer_to_an_offer_laid_with_a_dropped_slot_returns_in_the_offers_order`, `an_own_answer_to_a_prack_offer_is_laid_on_that_offer`, `an_answer_reaches_the_offerer_stream_by_stream_where_the_streams_share_a_media_type`, `a_prack_answer_with_fewer_m_lines_reaches_the_offerer_with_them_rejected`, `an_answer_on_one_early_dialog_keeps_its_offers_m_lines_while_another_dialog_offers`, `a_final_after_an_early_update_reaches_the_caller_as_the_session_it_holds`, `a_final_changing_the_session_after_an_early_update_reaches_the_caller_unchanged`, `a_final_after_an_early_offer_the_caller_answered_repeats_that_offer`, `a_final_after_a_refused_early_offer_carries_no_description`, `a_final_crossed_by_the_answerers_open_offer_carries_no_description`, `a_final_crossed_by_an_offer_refused_after_it_carries_no_description`, `a_final_after_a_reroute_behind_a_reliable_answer_is_laid_on_the_invites_offer`, `an_answer_to_an_unread_offer_keeps_every_m_line_its_answerer_wrote`, `a_final_after_a_reliable_answer_to_an_unread_offer_repeats_that_answer`, `a_version_spent_in_an_ignored_final_is_skipped_on_the_next_offer` |
 | SDP-MLINE-ORDER-1 | 3264 §8 | Re-offer m-line count monotonic | Don't drop slots: a description shorter than what the peer holds leaves with the missing m-lines at port 0; a description that is no answer leaves with every m-line its author wrote, one the receiver never described after its own (§8.1); an answer matching a shorter offer is the offerer's decrease | high | ✅ | rfc-audit `re-offer-m-line-count-monotonic`, `a_reoffer_dropping_an_m_line_reaches_the_far_party_with_it_rejected`, `a_reoffer_keeping_a_slot_the_far_party_dropped_reaches_it_with_the_slot`, `a_reoffer_reaches_a_destination_in_its_order_with_the_slots_it_never_described` |
 | SDP-NOINTERSECT-1 | 3264 §6.1 | Empty codec intersection | Reject stream; all-reject → 488 | high | 🟡 | media `empty_codec_intersection_is_rejected` (unit); add call-level 488 |
+| SDP-ANSWER-CODEC-1 | 3264 §6.1 | An answer keeps a stream live | On at least one media codec its offer listed, in a response, an ACK or a PRACK; a shared telephone-event, comfort noise, redundancy, FEC or retransmission format alone does not count | high | ✅ | rfc-audit `answer-shares-a-format` (gating, every party) |
 | SDP-CANTBRIDGE-1 | 3264 §6 | Unbridgeable transport (e.g. SCTP) | Reject/488, never relay dead media | high | ❌ | add `unbridgeable_media_488` |
 | SDP-PT-STABLE-1 | 3264 §8.3.2 | Re-offer rebinds dynamic PT | PT→codec map stable for session | med | ✅ | rfc-audit `payload-type-mapping-stable` |
 | SDP-ORIGIN-1 | 3264 §8 | `o=` continuity per dialog (each forked dialog its own session; OPTIONS and failure-final bodies no step) | Same `o=` identity, version +1 (or unchanged when identical) | med | ✅ | rfc-audit `sdp-origin-continuity` (gating), sdp_diff |
@@ -241,8 +257,8 @@ Severity = operational risk if the behaviour is wrong.
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
 | REFER-ACCEPT-1 | 3515 §2.4.2 | In-dialog REFER on bridged B-leg | 202 + immediate NOTIFY | high | ✅ | refer_allow `refer_allow_happy` |
-| REFER-ACCEPT-2 | 3515 §3 | Zero or ≥2 Refer-To | 400 Bad Request | high | ❌ | add `refer_zero_or_two_refer_to_400` |
-| REFER-ACCEPT-3 | 3515 §2 | REFER missing Contact | 400 | med | 🟡 | parser-level only; add end-to-end |
+| REFER-ACCEPT-2 | 3515 §2.4.1 | Zero or ≥2 Refer-To | 400 Bad Request | high | 🟡 | rfc-audit `refer-one-refer-to` charges the REFER's sender; refer_reject `refer_unreadable_refer_to_rejected_400` (none → 400); the audit does not judge the 400 (no response-semantics rule); add `refer_two_refer_to_400` |
+| REFER-ACCEPT-3 | 3515 §2 | REFER missing Contact | 400 | med | 🟡 | rfc-audit `contact-presence` charges the sender of a REFER outside a dialog; the 400 is parser-level only; add end-to-end |
 | REFER-SCOPE-1 | 5589 §6 | Out-of-dialog REFER | 481 (don't create call) | high | ✅ | refer_reject `refer_out_of_dialog` |
 | REFER-SCOPE-2 | 3515 §2.4.1 | REFER on A-leg | 501 | med | ✅ | refer_reject (a-leg reject) |
 | REFER-SCOPE-3 | 3515 §2 | REFER on early/unconfirmed B-leg | Don't arm transfer; reject | med | ❌ | add `refer_on_early_b_leg_rejected` |
@@ -252,14 +268,21 @@ Severity = operational risk if the behaviour is wrong.
 
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
-| REFER-NOTIFY-1 | 3515 §2.4.4 | Immediate NOTIFY after 202 | active;expires, sipfrag 100 Trying | high | ✅ | refer_allow, refer_reject |
+| REFER-NOTIFY-1 | 3515 §2.4.4 | Immediate NOTIFY after 202 | active;expires, sipfrag 100 Trying | high | ✅ | refer_allow, refer_reject, `refer_subscription_state::the_first_notify_states_the_armed_subscription_duration` |
+| REFER-NOTIFY-2 | 3515 §2.4.5, §2.4.7; 6665 §4.2.2 | Every NOTIFY sent or relayed | Event and Subscription-State stated, `expires` on active/pending, a `reason` on a terminated refer subscription, a refer sipfrag led by a Status-Line closed by CRLF; a relayed copy charges its writer | high | ✅ | rfc-audit `notify-event-and-state`, `subscription-state-expires`, `refer-terminated-reason`, `refer-notify-sipfrag` |
 | REFER-NOTIFY-3 | 3515 §2.4.4 | C-leg 1xx → NOTIFY, dedupe repeats | active + 1xx sipfrag, dedupe | med | ✅ | refer_allow `c_multiple_18x` |
 | REFER-NOTIFY-4 | 3515 §2.4.7 | Transfer success | terminated;reason=noresource, 200 sipfrag | high | ✅ | refer_full_transfer |
-| REFER-NOTIFY-5 | 3515 §2.4.7 | Transfer target fails | terminated + real failure sipfrag | high | ✅ | refer_allow `refer_allow_c486`, `refer_allow_c603` |
+| REFER-NOTIFY-5 | 3515 §2.4.7 | Transfer target fails or never answers | terminated;reason=noresource + real failure sipfrag (408 on no answer) | high | ✅ | refer_allow `refer_allow_c486`, `refer_allow_c603`, `refer_subscription_state::a_target_that_never_answers_ends_the_subscription_noresource`, `refer_unanswered_target::a_silent_target_fails_the_transfer_at_the_first_response_deadline` |
 | REFER-NOTIFY-6 | 6665 §4.1.3 | Subscription expiry (HTTP hung) | terminated;reason=timeout | high | ✅ | refer_reject `refer_http_timeout` |
-| REFER-NOTIFY-7 | 6665 §4.1.3 | `expires` matches real timer | Advertised expires = actual lifetime | med | ❌ | hard-coded `active;expires=60`; add `notify_expires_matches_timer` |
+| REFER-NOTIFY-7 | 6665 §4.2.2 | `expires` matches real timer | Advertised expires = the armed `refer_subscription_expiry_sec` | med | ✅ | `refer_subscription_state::the_first_notify_states_the_armed_subscription_duration` |
 | REFER-NOTIFY-8 | 6665 §4.4.1 | NOTIFY 481/408 from referrer | Stop subscription, no NOTIFY into void | med | ❌ | add `notify_481_stops_subscription` |
 | REFER-NOTIFY-9 | 3265 §3.2.4 | Late C 1xx after terminal NOTIFY | No NOTIFY after terminated | med | ✅ | refer_no_notify_after_terminated `no_notify_after_terminated` |
+| REFER-NOTIFY-10 | 3515 §2.4.4; 6665 §4.2.1.2 | Every accepted REFER, own or relayed | A NOTIFY on the implicit subscription within 64·T1 of the 2xx; a relayed REFER charges the far party that stayed silent | high | ✅ | rfc-audit `refer-immediate-notify` |
+| REFER-NOTIFY-11 | 6665 §4.2.2, §4.1.3 | NOTIFY after a terminated NOTIFY or an ending final | No further NOTIFY on that subscription; a relayed copy charges its writer | high | ✅ | rfc-audit `no-notify-after-terminated` |
+| REFER-NOTIFY-12 | 6665 §4.1.3 | NOTIFY naming no subscription held (none opened, never formed, ended) | 481, or another 4xx/5xx; a relay that passed the far answer back is not charged | high | ✅ | rfc-audit `notify-without-subscription-481` |
+| REFER-ID-2 | 3515 §2.4.6 | NOTIFY `id` across a transparent REFER relay | The relayed NOTIFY names the transferor's REFER by its own CSeq | high | ✅ | refer_transparent_relay `a_relayed_notify_names_the_refer_its_receiver_sent` |
+| REFER-ID-3 | 3515 §2.4.6 | NOTIFY naming no `id` relayed after the transferor's first REFER was answered locally | The relayed NOTIFY names the transferor's REFER by `id`; where that REFER is its dialog's first, it leaves as it came | high | ✅ | refer_id_after_a_local_answer `*` |
+| REFER-ID-4 | 3515 §2.4.6; 6086 §4.2 | Two nodes in series, REFER/NOTIFY and INFO each way, relayed by both or the REFER taken by the far node | Each NOTIFY reaching the referrer names its own REFER; INFO answered end to end | high | ✅ | two_b2buas_in_series `*` |
 
 ### Refer-To, Replaces (attended), Refer-Sub
 
@@ -281,13 +304,13 @@ Severity = operational risk if the behaviour is wrong.
 |----|---|----------|--------------------------|-----|--------|------------------------|
 | REFER-TXN-1 | 3261 §14 | A re-INVITE during transfer phases | 491 in realigning, relay earlier | high | ✅ | refer_gating `a_reinvite_*` |
 | REFER-TXN-4 | 5589 | A BYE during a-realign | Begin-termination BYEs B+C | high | ✅ | refer_full_transfer `refer_allow_full_a_bye_during_a_realign` |
-| REFER-TXN-7 | 5589 §6.1 | Referrer BYE after the success NOTIFY (realign phases) | 200, B's leg ends alone, the transfer completes | high | ✅ | refer_transferor_hangup |
+| REFER-TXN-7 | 5589 §6.1 | Referrer BYE after the success NOTIFY (realign phases) | 200, B's leg ends alone, the transfer completes; the transferee's 2xx he left un-ACKed is ACKed by the stack | high | ✅ | refer_transferor_hangup, refer_referrer_leaves_unacked |
 | REFER-TXN-8 | 5589 §6.1, 3261 §15.1.2 | Transfer completes, referrer still up | Merge releases B (BYE); B's crossing BYE answered 200; A↔C stay up | high | ✅ | refer_transferor_hangup |
 | REFER-TXN-5 | 3515 | C answers but realign fails/timeout | Rollback BYE all 3 + CDR rollback | high | ✅ | refer_c_realign / refer_full_transfer reject+timeout |
 | REFER-TXN-9 | 3261 §13.2.2.4, 3725 §4.1 | Transferee made no offer: the target offers in its 2xx to the offerless realign re-INVITE | The ACK waits for the transferee's answer and carries it (flow I); her refusal, her BYE or her watchdog (at most 60·T1 after the 2xx) answers the offer rejecting every stream before the BYE; the target's own BYE leaves it owed no ACK | high | ✅ | refer_delayed_offer_realign |
-| REFER-TXN-6 | 6665 §4.1 | Overall watchdog fires | Cancel all transfer timers, terminate | high | ✅ | refer_timers `refer_overall_safety_fires` |
-| REASON-1 | 3326 §2 | A/C BYE/CANCEL carries Reason | Propagate across legs; a CANCEL restates a leading Q.850 value's cause alone where the deployment asks (`relayed_cancel_reason`); no Reason toward a media leg | med | ✅ | teardown_header_relay, early_dialog_bye, release_reason `a_relayed_cancel_*`, `a_relayed_cause_never_reaches_a_media_leg` |
-| REASON-3 | 3326 §2, 3261 §9.1, §13.2.2.4 | A 2xx crosses the stack's CANCEL, each fork's included | The BYE ending each such dialog states the `Reason` lines that CANCEL carried, as the deployment restated them, and none of its other lines; where it carried none, it is a release of the stack's own: `own_release_reason` | med | ✅ | release_reason `the_bye_replacing_a_crossed_cancel_*`, `each_forks_bye_replacing_a_crossed_cancel_states_the_cancels_reason` |
+| REFER-TXN-6 | 6665 §4.1 | Overall watchdog fires | Before the target answered: the transfer fails alone (408 sipfrag, target CANCELled), the call stands; the call ends where the transferee has no peer left. After: cancel all transfer timers, terminate | high | ✅ | refer_unanswered_target, refer_referrer_gone_target_silent, refer_target_silent_after_reroute, refer_timers `refer_overall_safety_fires` |
+| REASON-1 | 3326 §2 | A/C BYE/CANCEL carries Reason | Propagate across legs, every line as it came; no Reason toward a media leg | med | ✅ | teardown_header_relay, early_dialog_bye, release_reason `a_relayed_cancel_states_each_of_the_cancellers_reason_lines_as_it_came`, `a_relayed_cause_never_reaches_a_media_leg` |
+| REASON-3 | 3326 §2, 3261 §9.1, §13.2.2.4 | A 2xx crosses the stack's CANCEL, each fork's included | The BYE ending each such dialog states the `Reason` lines that CANCEL carried, and none of its other lines; where it carried none, it is a release of the stack's own: `own_release_reason` | med | ✅ | release_reason `the_bye_replacing_a_crossed_cancel_*`, `each_forks_bye_replacing_a_crossed_cancel_states_the_cancels_reason` |
 | REASON-4 | 3326 §2 | A release no peer's BYE or CANCEL asked for (timer, duration cap, decision, DestroyLeg, a fork straggler's 2xx) | The deployment's one `own_release_reason` on each BYE where no other Reason is stated; never toward a media leg | med | ✅ | release_reason `an_own_release_*`, `a_peer_asked_release_*`, `a_fork_stragglers_bye_states_the_deployments_own_cause` |
 | REASON-2 | 3326 §2 | B2BUA-initiated rollback/Replaces BYE | Include Reason header | med | ❌ | add `transfer_rollback_bye_reason` |
 | LOOP-1 | 5589 §6.1 | Refer-To target == self/A-leg | Detect & reject self-transfer | med | ❌ | add `refer_to_self_loop_rejected` |
@@ -302,7 +325,7 @@ Severity = operational risk if the behaviour is wrong.
 | ID | § | Scenario | Expected B2BUA behaviour | Sev | Status | Where / suggested test |
 |----|---|----------|--------------------------|-----|--------|------------------------|
 | SESSTIMER-1 | §7.2/9 | One leg supports ST, other doesn't | Bridge: originate refresh on supporting leg | high | ⛔ | non-goal: a session timer of our own |
-| SESSTIMER-2 | §4/10 | Session-Expires below Min-SE | 422 + Min-SE | high | ⛔ | non-goal: a session timer of our own |
+| SESSTIMER-2 | §5/8.1 | Session-Expires below Min-SE or 90 s | With `timer`: 422 + Min-SE, the callee not dialled, a refresh not relayed; without: relayed raised to the floor | high | ✅ | b2bua-harness `session_timer_floor::a_sub_floor_interval_with_timer_draws_422_with_the_floor`, `session_timer_floor::a_sub_floor_interval_without_timer_is_raised_to_the_floor`, `session_timer_floor::a_sub_floor_reinvite_with_timer_draws_422_and_never_reaches_the_peer`; rfc-audit `session-expires-at-least-min-se` |
 | SESSTIMER-3 | §6 | B-leg returns 422 | Transparent: the 422 and its Min-SE reach A, which retries | high | ✅ | `session_timer_transparency::a_refused_interval_reaches_the_caller_with_the_callee_floor` |
 | SESSTIMER-4 | §7.4 | refresher=uac/uas assignment | Track refresher duty per leg | high | ⛔ | non-goal: a session timer of our own |
 | SESSTIMER-5 | §10 | Missed refresh | Teardown timer → BYE both legs | high | ⛔ | non-goal: a session timer of our own |
@@ -313,7 +336,10 @@ Severity = operational risk if the behaviour is wrong.
 > Note: the B2BUA relays `Session-Expires`, `Min-SE`, the `timer` tag of a
 > session request's `Require`, and the re-INVITE / UPDATE refreshes, so two
 > endpoints that both support the timer negotiate and refresh it end to end
-> (`session_timer_transparency`). Running a timer of its own stays a
+> (`session_timer_transparency`). It holds the 90 s floor of §5 as a proxy
+> does (§8.1): a session request supporting the timer below its floor draws
+> 422 stating it, one that does not support it is relayed raised to the floor
+> (`session_timer_floor`). Running a timer of its own stays a
 > **deliberate non-goal for now** (see Deliberate non-goals section): where one
 > endpoint does not support it, nobody refreshes. A leg whose answers never
 > reach the caller (a media leg, a leg dialled after the caller's INVITE
@@ -359,4 +385,4 @@ reconsidered.
 |------|-----|-------------------|----------|
 | **Attended transfer / Replaces** | 3515 + 3891 | REFER carrying `Replaces=` is rejected **501**; no dialog-replacement flow | Not supported on purpose. Blind transfer only. |
 | **Auth challenge / relay** | 3261 §22 | No challenge of its own, no Digest challenge-response, no credentialed B-leg retry. A peer's `WWW-Authenticate` / `Proxy-Authenticate` is never relayed; its in-dialog 401/407 reaches the requester as 403 (AUTH-5) | Not supported on purpose for now. |
-| **Session timers (Session-Expires / Min-SE)** | 4028 | Transparent: the negotiation and the refreshes are relayed end to end; no timer of our own, no 422 of our own, no refresh of our own. Liveness handled by the B2BUA's own OPTIONS keepalive | Own timer out of scope for now; keepalive is the liveness mechanism. Revisit if a strict-ST peer facing a non-ST peer is required. |
+| **Session timers (Session-Expires / Min-SE)** | 4028 | Transparent: the negotiation and the refreshes are relayed end to end, held to the 90 s floor (422 or a raise, as a proxy, §8.1); no timer of our own, no refresh of our own. Liveness handled by the B2BUA's own OPTIONS keepalive | Own timer out of scope for now; keepalive is the liveness mechanism. Revisit if a strict-ST peer facing a non-ST peer is required. |

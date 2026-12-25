@@ -1,13 +1,19 @@
-//! A failed call-outcome record as its findings: one mapping whatever lane
-//! judged the record, so one failure mode signs alike on every lane.
+//! A failed call-outcome record, and a call its run lost count of, as their
+//! findings: one mapping whatever lane judged the run, so one failure mode
+//! signs alike on every lane.
 
 use serde_json::Value;
 
-use super::finding::{Finding, TIMEOUT};
+use super::finding::{seed_text, Finding, TIMEOUT};
+use crate::join::Joined;
 
 /// The check of a call's outcome record: an ending its call accepts, no
 /// failure its draw did not ask for, the final inside its bound.
 pub const OUTCOME: &str = "outcome";
+
+/// The check of the run's own files: each call drawn recorded once, no line
+/// of the message log lost.
+pub const ACCOUNTING: &str = "accounting";
 
 /// The findings of a joined line (`{record, seed, draw, unasked,
 /// late_final}`, [`crate::join()`]): its ending when the call does not accept
@@ -49,6 +55,29 @@ pub fn record_findings(line: &Value) -> Vec<Finding> {
         });
     }
     out
+}
+
+/// The findings of a run whose records and draws do not match one to one
+/// ([`crate::join()`]): each record no draw names, and each draw no record
+/// names, its call drawn and never recorded.
+pub fn join_findings(joined: &Joined) -> Vec<Finding> {
+    let found = |clause: &str, observed: &str| Finding {
+        check: ACCOUNTING.into(),
+        clause: clause.into(),
+        observed: Some(observed.into()),
+        ..Finding::default()
+    };
+    let unjoined = joined.unjoined.iter().map(|record| Finding {
+        call_id: record["call_id"].as_str().map(str::to_string),
+        ..found("unjoined", "a record no draw names")
+    });
+    let undrawn = joined.undrawn.iter().map(|d| Finding {
+        seed: Some(seed_text(d.seed)),
+        call_id: Some(d.call_id.clone()),
+        draw: Some(d.desc.clone()),
+        ..found("undrawn", "a draw no record names")
+    });
+    unjoined.chain(undrawn).collect()
 }
 
 /// The `rule` a call-outcome record gives a step of an answered call that

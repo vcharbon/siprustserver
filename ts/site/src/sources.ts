@@ -6,13 +6,14 @@
  * jobs holding the capture. The page confirms on those numbers; the retire
  * itself is a job.
  */
-import { Fingerprint } from "@sip/corpus"
 import * as Retire from "@sip/corpus/ingest/retire"
 import * as Source from "@sip/corpus/ingest/source"
 import { Removal, Sources } from "@sip/store"
 import { Effect, Layer } from "effect"
 import * as Context from "effect/Context"
+import type { SourcesUncomposed } from "./api.ts"
 import { ViewerConfig } from "./config.ts"
+import { Fingerprints } from "./fingerprints.ts"
 import type { Host } from "./host.ts"
 import { pathsOf } from "./paths.ts"
 import { SitePack } from "./site-pack.ts"
@@ -44,7 +45,7 @@ export interface RetirePlan {
 }
 
 export interface Interface {
-  readonly list: (query: Query) => Effect.Effect<Page>
+  readonly list: (query: Query) => Effect.Effect<Page, SourcesUncomposed>
   readonly retirePlan: (capture: string) => Effect.Effect<RetirePlan>
 }
 
@@ -77,10 +78,9 @@ export const layer = Layer.effect(
         ...(query.q === undefined || query.q === "" ? {} : { q: query.q }),
         limit,
         offset,
-        extractorHash: yield* Fingerprint.extractorNow.pipe(Effect.provide(host), Effect.orDie),
-        cutFingerprint: yield* Fingerprint.cutNow.pipe(Effect.provide(host), Effect.orDie)
+        ...(yield* Fingerprints.current.pipe(Effect.provide(host)))
       }).pipe(Effect.orDie)
-      return { ...page, limit, offset, roots: yield* Source.roots(paths).pipe(Effect.provide(host), Effect.orDie) } satisfies Page
+      return { ...page, limit, offset, roots: yield* Fingerprints.composed(Source.roots(paths)).pipe(Effect.provide(host)) } satisfies Page
     })
 
     const retirePlan = Effect.fn("SourceList.retirePlan")(function*(capture: string) {

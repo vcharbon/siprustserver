@@ -134,7 +134,7 @@ impl ActionExecutor<'_> {
         let Some(bye) = self.bye_on_dialog(marks, leg, &straggler, reason, relayed, None) else {
             return;
         };
-        straggler.our_cseq += 1;
+        straggler.our_cseq = straggler.next_cseq();
         let ack_cseq = i64::from(invite_cseq);
         let exchange = straggler
             .sent_invite

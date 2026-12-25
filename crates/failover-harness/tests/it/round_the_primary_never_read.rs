@@ -72,7 +72,32 @@ async fn a_round_opened_across_a_cut_ends_with_the_call_once_healed() {
     est.fh.tear_down().await;
 }
 
-/// The cut heals as in the cell above, but the callee answers the primary's
+/// The copy relays the caller's INFO in place of a round, and the primary's
+/// own teardown is over when the callee answers it: the caller's INFO draws
+/// his answer from the copy, the only worker holding it (RFC 3261 §17.2.2).
+#[tokio::test(start_paused = true)]
+async fn an_info_relayed_across_a_cut_draws_its_final_once_healed() {
+    let mut est = establish("info-relayed-across-a-cut").await;
+    est.fh.partition(&est.primary_ord, &est.bak_ord);
+    est.proxy.set_health(&est.primary_ord, WorkerHealth::Dead);
+    est.fh.advance(Duration::from_millis(200)).await;
+    let mut info = est.dialog.request(InDialogMethod::Info, None).await;
+    let mut at_bob = est.bob.receive("INFO").await;
+    est.fh.advance(Duration::from_millis(300)).await;
+    est.proxy.set_health(&est.primary_ord, WorkerHealth::Alive);
+    info_through_the_primary(&est.alice, &mut est.bob_dialog).await;
+    accept_the_clean_end(&mut est);
+    est.fh.heal(&est.primary_ord, &est.bak_ord);
+    est.bob.receive("BYE").await.respond(200, "OK").await;
+    est.alice.receive("BYE").await.respond(200, "OK").await;
+    est.fh.advance(Duration::from_millis(300)).await;
+    at_bob.respond(200, "OK").await;
+    info.expect_tolerating(200, &["BYE"]).await;
+    answer_the_clean_end(&mut est).await;
+    est.fh.tear_down().await;
+}
+
+/// The cut heals as in the first cell, but the callee answers the primary's
 /// BYE, with no provisional sent to the round: the primary's ending
 /// completes, its terminated write and delete reaching the copy while the
 /// copy's client transaction of the round is still open. The callee then

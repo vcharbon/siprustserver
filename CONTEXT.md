@@ -36,18 +36,20 @@ Definitions: [retransmission.md](docs/glossary/retransmission.md).
 - **Method table**: what differs by method for a request record when its dialog ends or its relay meets an ended leg.
 - **PRACK disposition**: what a received PRACK draws from the face its provisional was shown.
 - **Dialog owed answer**: the RFC 3264 answer this side still owes a dialog's responder.
-- **Message ring**: a leg's capped, replicated history of the distinct SIP messages it received or sent.
-- **Decision log**: every decision the decision layer returned and this stack applied, one mark each.
-- **Termination record**: who ended the call and why, written once by the first termination.
-- **Message budget**: a Call-ID's datagram cap, then a mute. ADR-0063.
-- **Home**: one local address a transaction layer serves. ADR-0079.
-- **Leg's home**: the home a call's leg lives on and every send of the leg leaves from. ADR-0080.
-- **Snooze**: a timer fire a rule puts off by one short step, counted per key.
-- **Admission ladder**: the ordered rungs that may refuse a new INVITE, ending at the CPS bucket. ADR-0037.
+- **Message ring**: a leg's capped, replicated history of its distinct SIP messages.
+- **Decision log**: every decision returned and applied, one mark each.
+- **Termination record**: who ended the call and why, written once.
+- **Call window**: what a call takes between two keepalives. ADR-0057.
+- **Message budget**: a Call-ID's datagram cap, then mute. ADR-0063.
+- **Home**: a local address a transaction layer serves. ADR-0079, 0085.
+- **Leg's home**: the home a leg's messages leave from. ADR-0080.
+- **Leg's peer**: the authenticated peer it is with. ADR-0087.
+- **Snooze**: a timer fire a rule puts off one step, counted per key.
+- **Admission ladder**: ordered rungs that may refuse a new INVITE, CPS last. ADR-0037.
 - **Copy** (of a new INVITE): an initial INVITE matching a live call's Call-ID.
 - **Capacity gate**: the worker's normal and emergency ceilings on calls. ADR-0037.
 - **CPS bucket**: the worker's token bucket on new-dialog INVITEs, the admission ladder's last rung.
-- **Load-shedding primitives**: the token bucket, EWMA, `LoadSampler` seam and `Retry-After` policy every shedding process shares.
+- **Load-shedding primitives**: the token bucket, EWMA and `LoadSampler` seam every shedding process shares.
 - **Proxy refusal**: the front proxy's own 503 at its self-gate or for a failed worker selection.
 - **First worker view**: a starting proxy's first worker listing plus one completed OPTIONS round. ADR-0050.
 - **Metric catalogue**: a process's Prometheus families declared as data.
@@ -58,6 +60,7 @@ Definitions: [retransmission.md](docs/glossary/retransmission.md).
 - **Overload signal** (`X-Overload`): the `elu`, `gc` and `adm` a worker puts on every OPTIONS 200.
 - **ELU band**: the proxy's hysteretic class of a worker's `elu`.
 - **Per-worker cap**: one proxy's AIMD-tuned rate of non-emergency new-dialog INVITEs toward one worker.
+- **Route rank**: the AS-path prepends of a front proxy's node; the lowest carries the traffic. ADR-0084.
 - **Proxy self-gate**: the proxy's binary gate on external new-dialog non-emergency INVITEs.
 
 ## HA replication glossary
@@ -194,7 +197,7 @@ Definitions: [dialog-model.md](docs/glossary/dialog-model.md).
 - **Outbound INVITE**: the dialog-creating INVITE a leg sent.
 - **Leg state**: read off the leg's dialogs and its INVITE's facts, never stored.
 - **Dialog gate**: the engine step resolving a message to its dialog before any rule.
-- **Not now**: a relayed request no dialog can carry yet while its own dialog lives: 500 with `Retry-After`.
+- **Not now**: a request on a live dialog, not relayable yet or held off by a service: 500 with `Retry-After`.
 - **Owned origin**: the `o=` identity the stack states on a dialog under `LegOrigin::Owned` (RFC 3264 §8). Avoid: SBC origin.
 
 ## Call reaper vocabulary

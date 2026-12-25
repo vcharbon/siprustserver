@@ -147,8 +147,11 @@ impl ActionExecutor<'_> {
         }
 
         let target_face = capabilities::Face::of_leg(target_leg);
-        let (extra_headers, advertised) =
+        let (mut extra_headers, advertised) =
             relayed_request_headers(call, req, target_leg, target_face, self.config, self.now_ms);
+        if method == InDialogMethod::Notify {
+            relay::restate_refer_id(&mut extra_headers, ctx.dialog(), &target_dialog, req);
+        }
         if let Some(unsupported) = sip_message::option_tags::dropped_on_relay(req, &extra_headers) {
             self.refuse_unserved(call, fx, ctx, &unsupported);
             return;
@@ -159,12 +162,12 @@ impl ActionExecutor<'_> {
         let target_invite_cseq = leg_at(call, target_leg)
             .and_then(|leg| invite_cseq_from_handle(leg, &target_dialog))
             .unwrap_or(target_dialog.our_cseq);
-        let outbound_cseq = target_dialog.our_cseq + 1;
+        let outbound_cseq = target_dialog.next_cseq();
         let t_id = target_dialog.id();
         // The call as it stands before the relay records anything: a request
         // that is not built leaves it so.
         let unrelayed = call.clone();
-        bump_our_cseq(call, target_leg, &t_id, 1);
+        bump_our_cseq(call, target_leg, &t_id);
 
         // RFC 3262 §7.2: RAck names the reliable 1xx and the INVITE that drew it
         // *on the target leg* — the CSeq token becomes the target's INVITE CSeq
@@ -300,6 +303,7 @@ impl ActionExecutor<'_> {
                 source_vias: req.raw(HeaderName::Via).map(str::to_string).collect(),
                 source_call_id: req.call_id().as_str().to_string(),
                 source_from: req.raw(HeaderName::From).next().unwrap_or_default().to_string(),
+                source_dialog: relay::received_on(req).map(Box::new),
                 source_to: req.raw(HeaderName::To).next().unwrap_or_default().to_string(),
                 offered_100rel: relay::offers_100rel(req),
                 offered: relay::carries_sdp(req) && prack_answers.is_none(),
@@ -342,9 +346,10 @@ impl ActionExecutor<'_> {
     /// Answer `req`, a request of a method this stack relays in no dialog,
     /// so its sender is not left to run out Timer F (RFC 3261 §8.2,
     /// §17.2.2): a SUBSCRIBE draws `489 Bad Event`, as this stack serves no
-    /// event package (RFC 6665 §4.2.1.2); any other method `405` with the
-    /// node's `Allow` (§8.2.1), the node's answer to a method it does not
-    /// serve.
+    /// event package (RFC 6665 §4.2.1.2); a method this stack does not
+    /// recognise, an extension method, `501` (§21.5.2); any other method
+    /// `405` with the node's `Allow` (§8.2.1), the node's answer to a method
+    /// it does not serve.
     pub(super) fn refuse_unrelayable(
         &mut self,
         call: &mut Call,
@@ -354,6 +359,10 @@ impl ActionExecutor<'_> {
     ) {
         if req.method() == Method::Subscribe {
             self.respond(call, fx, ctx, 489, "Bad Event", &[], None, vec![]);
+            return;
+        }
+        if matches!(req.method(), Method::Other(_)) {
+            self.respond(call, fx, ctx, 501, "Not Implemented", &[], None, vec![]);
             return;
         }
         let allow = self
@@ -386,13 +395,16 @@ fn bye_ended(call: &Call, leg_id: &str) -> bool {
 /// What a request relayed in dialog toward `target_leg` carries, and the
 /// capability set the generator stamps for that face. The source's end-to-end
 /// headers ride bar the halves the face declares and the advertisement headers
-/// the method does not admit. The call's withheld option
-/// tags govern the INVITEs the stack originates; on a relayed request the
-/// peers negotiate end to end (RFC 3262 per transaction), so only their
-/// `timer` half reaches it, toward a leg the call originated; and the session
-/// timer rides only to a leg dialled into it, as far as the leg offers it
-/// (`relay::settle_session_timer`). A `Timestamp` the source stated is
-/// restated with the turn's clock, `now_ms` (RFC 3261 §20.38).
+/// the method does not admit. The call's withheld option tags govern the
+/// INVITEs the stack originates; on a relayed request the peers negotiate end
+/// to end (RFC 3262 per transaction), so only their `timer` half reaches it,
+/// toward a leg the call originated, and a `100rel` its sender offers rides. An
+/// INVITE that solicits no reliable provisional
+/// ([`capabilities::solicits_no_reliable_provisional`]) states no `100rel` the
+/// face declares either. The session timer rides only to a leg dialled into
+/// it, as far as the leg offers it (`relay::settle_session_timer`). A
+/// `Timestamp` the source stated is restated with the turn's clock, `now_ms`
+/// (RFC 3261 §20.38).
 fn relayed_request_headers(
     call: &Call,
     req: &SipRequest,
@@ -407,22 +419,24 @@ fn relayed_request_headers(
     let stamp = generators::timestamp_value(now_ms);
     let scope = config.relay_scope(RelayScope::request(), situation).stamped(Some(&stamp));
     let mut headers = b2bua_sdk::in_dialog_relay::relayed_request_lines(req, &declared, scope);
-    let mut advertised = capabilities::advertised(call, face, sent);
     let leg = find_b_leg(call, target_leg);
-    let withheld = match (face, leg) {
-        // The offer state decides only `100rel`, which never reaches here.
+    let mut withheld: Vec<String> = match (face, leg) {
         (capabilities::Face::Originated, Some(leg)) => {
-            capabilities::withheld_option_tags(call, Some(leg_kind(leg)), true)
+            let kind = Some(leg_kind(leg));
+            capabilities::withheld_option_tags_in(call.features.as_deref(), kind, true)
                 .into_iter()
                 .filter(|tag| tag.eq_ignore_ascii_case(relay::TIMER))
                 .collect()
         }
         _ => Vec::new(),
     };
-    relay::apply_withheld_option_tags(&mut headers, &withheld);
-    for tag in &withheld {
-        advertised = advertised.without_option_tag(tag);
+    if *req.method() == Method::Invite
+        && capabilities::solicits_no_reliable_provisional(req, relay::carries_sdp(req))
+    {
+        withheld.push("100rel".to_string());
     }
+    relay::apply_withheld_option_tags(&mut headers, &withheld);
+    let advertised = capabilities::advertised(call, face, sent).withholding(&withheld);
     // The leg's part was fixed when it was dialled, the call's `timer` withhold
     // and the strategy's included.
     let takes_part = leg.and_then(|l| l.in_session_timer) != Some(false);

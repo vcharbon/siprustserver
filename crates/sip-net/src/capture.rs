@@ -5,7 +5,7 @@
 //! Each capture opened on a file appends a section of its own, so a file that
 //! several runs of a process captured to stays one readable capture. A
 //! datagram is recorded when it is delivered to the consumer (`recv`,
-//! `try_recv`) or handed to the transport (`send_to`), stamped with the wall
+//! `try_recv`) or handed to the transport (`send_to`, `send_on`), stamped with the wall
 //! clock then: what a pre-ingress hook answers or drops on the receive path
 //! never reaches the consumer and is not recorded.
 
@@ -21,7 +21,10 @@ use async_trait::async_trait;
 
 use crate::net::UdpEndpoint;
 use crate::pcapng;
-use crate::types::{RecvTap, SendError, SendTap, SocketBuffers, UdpEndpointCounters, UdpPacket};
+use crate::stream::StreamCounters;
+use crate::types::{
+    Recipient, RecvTap, SendError, SendTap, SocketBuffers, UdpEndpointCounters, UdpPacket,
+};
 
 /// An endpoint whose datagrams are appended to a capture file, every other
 /// call forwarded to the endpoint it wraps.
@@ -123,6 +126,9 @@ impl UdpEndpoint for CaptureEndpoint {
     fn queue_wait(&self) -> std::time::Duration {
         self.inner.queue_wait()
     }
+    fn arrival_age(&self, arrival_ms: u64) -> std::time::Duration {
+        self.inner.arrival_age(arrival_ms)
+    }
     fn queue_max(&self) -> usize {
         self.inner.queue_max()
     }
@@ -135,10 +141,39 @@ impl UdpEndpoint for CaptureEndpoint {
     fn install_recv_tap(&self, tap: RecvTap) -> bool {
         self.inner.install_recv_tap(tap)
     }
+
+    fn install_unreached_tap(&self, tap: crate::types::UnreachedTap) -> bool {
+        self.inner.install_unreached_tap(tap)
+    }
     fn install_send_tap(&self, tap: SendTap) -> bool {
         self.inner.install_send_tap(tap)
     }
     fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
         self.inner.answer_options_after_release(hold)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        recipient: &Recipient,
+    ) -> Result<(), SendError> {
+        let to = self.inner.reached_on(recipient, dst);
+        self.record(self.inner.egress_local_addr(to), to, buf);
+        self.inner.send_on(buf, dst, recipient).await
+    }
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<crate::stream::PeerName> {
+        self.inner.peer_at(dst)
+    }
+    fn address_of(&self, name: &crate::stream::PeerName) -> Option<SocketAddr> {
+        self.inner.address_of(name)
+    }
+    fn transport(&self) -> sip_message::Transport {
+        self.inner.transport()
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
     }
 }

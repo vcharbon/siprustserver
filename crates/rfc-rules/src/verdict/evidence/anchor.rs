@@ -3,10 +3,12 @@
 use super::Evidence;
 use crate::verdict::{
     AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
-    AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
-    DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams, NoAck,
+    AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerStreamRetyped, AnswerTLineDiffers,
+    CancelBranchUnmatched, CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid,
+    HeldAndRejectedStreams, InfoPackageUnlisted, NoAck, NotifyAfterEnd, NotifyUnsubscribed,
     OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
     RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
+    UnnotifiedSubscription,
 };
 
 impl Evidence {
@@ -21,11 +23,11 @@ impl Evidence {
             Evidence::UnknownRack { prack_msg, .. }
             | Evidence::OutOfOrderRack { prack_msg, .. } => *prack_msg,
             Evidence::NoAck(NoAck { final_msg, .. }) => *final_msg,
-            Evidence::Uncleared { final_msg, .. } => *final_msg,
+            Evidence::Uncleared(u) => u.final_msg,
             Evidence::MultipleFinals { second_msg, .. } => *second_msg,
             Evidence::CancelRouteDiverged { cancel_msg, .. }
-            | Evidence::EagerCancel { cancel_msg, .. }
-            | Evidence::LateCancel { cancel_msg, .. } => *cancel_msg,
+            | Evidence::EagerCancel { cancel_msg, .. } => *cancel_msg,
+            Evidence::LateCancel(late) => late.cancel_msg,
             Evidence::CseqReused { reuse_msg, .. } => *reuse_msg,
             Evidence::CseqNotContiguous { skip_msg, .. } => *skip_msg,
             Evidence::ResponseCseqUnmatched { mismatch_msg, .. } => *mismatch_msg,
@@ -64,13 +66,18 @@ impl Evidence {
             Evidence::LateProvisional { late_provisional_msg, .. } => *late_provisional_msg,
             Evidence::Unreliable1xx { unreliable_1xx_msg, .. } => *unreliable_1xx_msg,
             Evidence::UnsolicitedReliable1xx { unsolicited_1xx_msg, .. } => *unsolicited_1xx_msg,
-            Evidence::InDialogReliable1xx { in_dialog_1xx_msg, .. } => *in_dialog_1xx_msg,
+            Evidence::NonInviteReliable1xx { non_invite_1xx_msg, .. } => *non_invite_1xx_msg,
             Evidence::PrackAbsorbed { absorbed_prack_msg, .. } => *absorbed_prack_msg,
             Evidence::PrackAnsweredWrongly { prack_answer_msg, .. } => *prack_answer_msg,
             Evidence::AnsweredOverUnackedOffer { early_2xx_msg, .. } => *early_2xx_msg,
             Evidence::Reliable1xxAfterFinal { stray_1xx_msg, .. } => *stray_1xx_msg,
             Evidence::PrackedTrying { trying_prack_msg, .. } => *trying_prack_msg,
             Evidence::PrackWithoutAnswer { bodiless_prack_msg, .. } => *bodiless_prack_msg,
+            Evidence::PrackAfterFailure(p) => p.late_prack_msg,
+            Evidence::EarlyOfferUnready(e) => e.early_offer_msg,
+            Evidence::UpdateRefusalOwed(u) => u.update_final_msg,
+            Evidence::PendinglessRefusal(p) => p.pendingless_491_msg,
+            Evidence::RetryInsideBackoff(r) => r.early_retry_msg,
             Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound { ack_body_msg, .. }) => {
                 *ack_body_msg
             }
@@ -87,16 +94,15 @@ impl Evidence {
             Evidence::AnswerStreamRetyped(AnswerStreamRetyped { answer_stream_msg, .. }) => {
                 *answer_stream_msg
             }
+            Evidence::AnswerFormatsDisjoint(AnswerFormatsDisjoint {
+                disjoint_answer_msg, ..
+            }) => *disjoint_answer_msg,
             Evidence::SdpOriginDiverged(SdpOriginDiverged { origin_msg, .. }) => *origin_msg,
             Evidence::OfferWhilePending(OfferWhilePending { new_offer_msg, .. }) => *new_offer_msg,
             Evidence::AnswerMLineCountDiffers(AnswerMLineCountDiffers { m_count_msg, .. }) => {
                 *m_count_msg
             }
             Evidence::AnswerTLineDiffers(AnswerTLineDiffers { t_line_msg, .. }) => *t_line_msg,
-            Evidence::AnswerMediaTypeMismatched(AnswerMediaTypeMismatched {
-                media_type_msg,
-                ..
-            }) => *media_type_msg,
             Evidence::DirectionPairInvalid(DirectionPairInvalid { direction_msg, .. }) => {
                 *direction_msg
             }
@@ -121,8 +127,12 @@ impl Evidence {
             Evidence::DialogRemoteTagForeign { foreign_from_msg, .. } => *foreign_from_msg,
             Evidence::PeerUriRewritten { peer_uri_msg, .. } => *peer_uri_msg,
             Evidence::DialogCallIdChanged { call_id_msg, .. } => *call_id_msg,
-            Evidence::CancelUriDiverged { cancel_uri_msg, .. } => *cancel_uri_msg,
-            Evidence::CancelBranchUnmatched { cancel_branch_msg, .. } => *cancel_branch_msg,
+            Evidence::CancelUriDiverged(CancelUriDiverged { cancel_uri_msg, .. }) => {
+                *cancel_uri_msg
+            }
+            Evidence::CancelBranchUnmatched(CancelBranchUnmatched {
+                cancel_branch_msg, ..
+            }) => *cancel_branch_msg,
             Evidence::UasTagFlipped { tag_flip_msg, .. } => *tag_flip_msg,
             Evidence::Reliable1xx { reliable_1xx_msg, .. } => *reliable_1xx_msg,
             Evidence::SdpBodyRejected { sdp_body_msg, .. } => *sdp_body_msg,
@@ -130,6 +140,18 @@ impl Evidence {
                 held_stream_msg, ..
             }) => *held_stream_msg,
             Evidence::RungDiverged { rung_msg, .. } => *rung_msg,
+            Evidence::UnnotifiedSubscription(UnnotifiedSubscription { unnotified_msg, .. }) => {
+                *unnotified_msg
+            }
+            Evidence::NotifyAfterEnd(NotifyAfterEnd { after_end_msg, .. }) => *after_end_msg,
+            Evidence::NotifyUnsubscribed(NotifyUnsubscribed { unsubscribed_msg, .. }) => {
+                *unsubscribed_msg
+            }
+            Evidence::InfoPackageUnlisted(InfoPackageUnlisted { unlisted_msg, .. }) => {
+                *unlisted_msg
+            }
+            Evidence::TwoXxRungMissed(m) => m.unrepeated_2xx_msg,
+            Evidence::RequestCopiedAfterFinal(c) => c.request_copy_msg,
         }
     }
 }

@@ -84,7 +84,6 @@ fn render_header(
     let transport = match transport_kind {
         TransportKind::Fake => "FAKE NET",
         TransportKind::Live => "LIVE UDP",
-        TransportKind::Hybrid => "HYBRID",
     };
     let mut lines = vec![
         "=".repeat(SEP_WIDTH),

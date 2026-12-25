@@ -267,9 +267,10 @@ pub enum QuietTurn {
     /// again and the body records nothing but the in-dialog message count and
     /// the final's copy count.
     ReAck,
-    /// An inbound ACK the rules absorb: it discharges nothing this node awaits
-    /// and no ACK is owed toward the peer for it (§13.2.2.4), so nothing
-    /// leaves and the body records nothing but the in-dialog message count.
+    /// An inbound ACK the rules absorb: it discharges nothing this node awaits,
+    /// neither a 2xx's ACK nor a refusal's (§17.2.1), and no ACK is owed
+    /// toward the peer for it (§13.2.2.4), so nothing leaves and the body
+    /// records nothing but the in-dialog message count.
     AbsorbedAck,
     /// A copy of such a final owed no re-ACK (ADR-0057 §10), or of a final no
     /// leg holds whose answer the shell's book absorbed (ADR-0063 §2): nothing

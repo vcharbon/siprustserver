@@ -16,6 +16,12 @@ enum Stray {
     After,
 }
 
+/// The rule reads where the answer to a datagram goes; one over a connection
+/// goes back on it.
+fn by_datagram(name: &str) -> Harness {
+    Harness::over_datagrams(name, 100, "a response's address is a datagram's rule")
+}
+
 /// Alice sends an OPTIONS to the SUT, which answers 480 to her Via target,
 /// with a copy to an address no one listens on where `stray` says.
 async fn sut_answers(h: &Harness, stray: Stray) {
@@ -54,7 +60,7 @@ fn response_destination_advisory(run: &RunReport) -> Option<bool> {
 #[tokio::test(start_paused = true)]
 #[should_panic(expected = "red because RFC audit rule response-destination fired (charged to sut)")]
 async fn a_sut_answering_past_the_via_target_fails_the_run() {
-    let h = Harness::new("response-destination-sut-strays");
+    let h = by_datagram("response-destination-sut-strays");
     sut_answers(&h, Stray::First).await;
     h.finish().await;
 }
@@ -62,14 +68,14 @@ async fn a_sut_answering_past_the_via_target_fails_the_run() {
 #[tokio::test(start_paused = true)]
 #[should_panic(expected = "red because RFC audit rule response-destination fired (charged to sut)")]
 async fn a_sut_repeating_its_answer_past_the_via_target_fails_the_run() {
-    let h = Harness::new("response-destination-sut-strays-after");
+    let h = by_datagram("response-destination-sut-strays-after");
     sut_answers(&h, Stray::After).await;
     h.finish().await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_sut_answering_the_via_target_passes() {
-    let h = Harness::new("response-destination-sut-aims");
+    let h = by_datagram("response-destination-sut-aims");
     sut_answers(&h, Stray::None).await;
     h.finish().await;
 }
@@ -86,7 +92,7 @@ To: <sip:bob@127.0.0.1>\r\n\
 Call-ID: sut-dest@127.0.0.1\r\n\
 CSeq: 1 OPTIONS\r\n\
 Content-Length: 0\r\n\r\n";
-    let h = Harness::new("response-destination-peer-strays");
+    let h = by_datagram("response-destination-peer-strays");
     let bob = h.agent("bob", "127.0.0.1:5070").await;
     let (sut, _) = h.bind_sut("sut", "127.0.0.1:5080").await;
     sut.send_to(OPTIONS.as_bytes(), bob.addr()).await.expect("the OPTIONS leaves");

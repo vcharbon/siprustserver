@@ -23,7 +23,7 @@ use crate::common::fork_answer as fork;
 /// The originator face's `Supported`, the 2xx kind's, the re-INVITE 2xx
 /// kind's and the re-INVITE kind's.
 const FACE: &str = "path";
-const ANSWERED: &str = "replaces";
+const ANSWERED: &str = "path";
 const REANSWERED: &str = "histinfo";
 const REOFFERED: &str = "norefersub";
 /// What the callee advertises on its own messages.
@@ -34,7 +34,7 @@ fn supported(supported: &str) -> AdvertisedCapabilities {
 }
 
 /// The originator face declares `Supported: path`; the 2xx to her INVITE
-/// declares `Supported: replaces` and `Accept: application/sdp`, the 2xx to
+/// declares `Supported: path` and `Accept: application/sdp`, the 2xx to
 /// her re-INVITE `Supported: histinfo`.
 fn advertising_on_the_answer(route: &mut RouteDecision) {
     route.features.advertise_capabilities = Some(AdvertiseCapabilitiesFeature {

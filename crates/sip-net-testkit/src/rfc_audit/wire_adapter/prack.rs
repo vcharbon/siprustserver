@@ -1,4 +1,9 @@
 //! The live surfacing of the RFC 3262 family rules.
+//!
+//! `prack-after-invite-failure` gates from the emitter's own ACK of the failure
+//! on: a PRACK before it may have crossed the final, one called for in
+//! the final's own instant may have waited behind that ACK, and a lane
+//! forwarding a PRACK never ACKed that final itself.
 
 use super::*;
 
@@ -27,11 +32,7 @@ pub(super) const LIVE: &[Live] = &[
     Live::emitter(RuleId::ReliableNeedsClientOptIn, reliable_needs_client_opt_in)
         .roles(&[UaRole::Uas])
         .skip(Skip::RelayLanes),
-    Live::emitter(RuleId::NoReliable1xxOnInDialog, no_reliable_1xx_on_in_dialog)
-        .skip(Skip::RelayLanes),
-    Live::emitter(RuleId::UnmatchedPrackProxied, unmatched_prack_proxied)
-        .roles(&[UaRole::Proxy])
-        .advisory()
+    Live::emitter(RuleId::NoReliable1xxOnNonInvite, no_reliable_1xx_on_non_invite)
         .skip(Skip::RelayLanes),
     Live::emitter_unless(RuleId::Prack2xxOr481, prack_held_behind_by_loss, prack_2xx_or_481)
         .skip(Skip::RelayLanes),
@@ -47,6 +48,8 @@ pub(super) const LIVE: &[Live] = &[
     )
     .skip(Skip::RelayLanes),
     Live::emitter(RuleId::NoPrackOf100Trying, no_prack_of_100_trying).skip(Skip::RelayLanes),
+    Live::emitter(RuleId::PrackAfterInviteFailure, prack_after_invite_failure)
+        .skip(Skip::RelayLanes),
     // Gates: each offer is read within its own call and early dialog, so a B2BUA's two legs never
     // meet in it.
     Live::either_end(RuleId::PrackAnswers1xxOffer, prack_answers_1xx_offer)
@@ -199,9 +202,12 @@ fn reliable_needs_client_opt_in(f: &rfc_rules::Finding, cid: &str) -> String {
     )
 }
 
-fn no_reliable_1xx_on_in_dialog(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::InDialogReliable1xx {
-        status, method, branch, ..
+fn no_reliable_1xx_on_non_invite(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::NonInviteReliable1xx {
+        status,
+        method,
+        branch,
+        ..
     }) = &f.decision
     else {
         return String::new();
@@ -210,29 +216,6 @@ fn no_reliable_1xx_on_in_dialog(f: &rfc_rules::Finding, cid: &str) -> String {
         "Sent reliable 1xx on a non-INVITE request (status {status}, callId {cid}, \
          branch {branch}, method {method}) — forbidden per RFC 3262 §3 / \
          RFC3262-MUST-005",
-    )
-}
-
-fn unmatched_prack_proxied(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::PrackAbsorbed {
-        rack_rseq,
-        rack_cseq,
-        rack_method,
-        known_rseqs,
-        ..
-    }) = &f.decision
-    else {
-        return String::new();
-    };
-    let known = match known_rseqs.as_slice() {
-        [] => "none".to_string(),
-        seqs => seqs.iter().map(u64::to_string).collect::<Vec<_>>().join(", "),
-    };
-    format!(
-        "Received PRACK with RAck={rack_rseq} {rack_cseq} {rack_method} on proxy bind \
-         (callId {cid}) — no matching reliable 1xx it took (RSeq taken: \
-         {known}) AND no outgoing PRACK observed (proxy must forward unmatched PRACKs, \
-         not absorb) — RFC 3262 §3 / RFC3262-MUST-006",
     )
 }
 
@@ -354,6 +337,21 @@ fn no_prack_of_100_trying(f: &rfc_rules::Finding, cid: &str) -> String {
         "Sent PRACK references RSeq {rseq} from a received 100 Trying carrying \
          Require:100rel (callId {cid}) — UAC MUST ignore 100rel on 100 Trying (RFC 3262 \
          §4 / RFC3262-MUST-019)",
+    )
+}
+
+fn prack_after_invite_failure(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::PrackAfterFailure(late)) = &f.decision else {
+        return String::new();
+    };
+    format!(
+        "Sent PRACK (RAck RSeq={rseq}, callId {cid}, INVITE CSeq {cseq}) {ms} ms after ACKing \
+         the {status} final of that INVITE — the final ended the early dialog the PRACK names \
+         (RFC 3261 §13.2.2.3, RFC 3262 §4)",
+        rseq = late.rack_rseq,
+        cseq = f.cseq,
+        ms = late.since_ack_us / 1_000,
+        status = late.final_status,
     )
 }
 

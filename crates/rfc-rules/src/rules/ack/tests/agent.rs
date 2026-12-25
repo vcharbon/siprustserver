@@ -25,7 +25,7 @@ fn a_b2bua_listening_at_a_socket_per_call_holds_its_ack_behind_its_caller() {
         on(via(ok(1_210_000, B2BUA_SENDS, UAC, "ta"), "z9hG4bK-a", UAC), "a"),
     ];
     let closed = obs(&msgs, true);
-    let f = NoAckToDialogCreating2xx.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoAckToDialogCreating2xx.eval(&WireView::new(&msgs, &closed));
     let of = |who: &str| f.iter().find(|f| f.emitter == who).expect("an occasion");
     assert!(of(UAC).violated(), "the caller withheld its ACK: {f:?}");
     assert!(
@@ -47,7 +47,7 @@ fn a_two_socket_uac_s_untagged_ack_from_its_sent_by_may_be_the_one() {
         req(1_210_000, UAC, UAS, "ACK", 1, None),
     ];
     let closed = obs(&msgs, true);
-    let f = NoAckToDialogCreating2xx.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoAckToDialogCreating2xx.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(
         matches!(
@@ -70,7 +70,7 @@ fn a_two_socket_uac_s_untagged_ack_leaves_the_uas_obligation_undecided() {
         req(1_210_000, UAC, UAS, "ACK", 1, None),
     ];
     let closed = obs(&msgs, true);
-    let f = Unacked2xxNotCleared.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = Unacked2xxNotCleared.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(
         matches!(
@@ -110,7 +110,7 @@ fn a_failover_tie_on_another_call_does_not_pick_the_relayed_call() {
         on(req(6_010_000, CAROL, B1, "ACK", 1, Some("tc")), "c"),
     ];
     let closed = obs(&msgs, true);
-    let f = NoAckToDialogCreating2xx.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoAckToDialogCreating2xx.eval(&WireView::new(&msgs, &closed));
     let on_b = f.iter().find(|f| f.anchor == 6).expect("B2's obligation on its dialled call");
     assert_eq!(on_b.emitter, B2);
     assert!(

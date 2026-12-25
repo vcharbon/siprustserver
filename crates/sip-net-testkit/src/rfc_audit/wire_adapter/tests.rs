@@ -15,7 +15,9 @@ mod correlation;
 mod cseq;
 mod dialog;
 mod final_response;
+mod info;
 mod offer_answer;
+mod own_socket;
 mod pass;
 mod prack;
 mod proxy;
@@ -23,6 +25,8 @@ mod register;
 mod reinvite;
 mod relayed_plan;
 mod retransmit;
+mod session_timer;
+mod subscription;
 mod via;
 mod wellformed;
 
@@ -281,17 +285,29 @@ fn proxy_declared_lane_is_out_of_subject() {
     assert!(fired(&proxy).is_empty(), "a {{Proxy}} bind is not the subject");
 }
 
-/// Every merged rule reaches the live suite. A rung that gives a rule a
+/// Every active rule reaches the live suite. A rung that gives a rule a
 /// body and forgets to surface it here would otherwise run nowhere and say
 /// nothing — the adapter is the ONLY live consumer, so the two registries
-/// are one fact stated twice.
+/// are one fact stated twice. A deactivated rule has no row: the registry
+/// states why it is off, and no row here turns it back on.
 ///
 /// One token may carry SEVERAL adapters: a live policy that waives part of
 /// an obligation states the waived arm and the gating arm separately, and
 /// they answer to the same rule. Two adapters agreeing on severity are a
 /// duplicate, not a split, and the rung says so.
 #[test]
-fn every_merged_rule_has_a_live_adapter() {
+fn every_active_rule_and_no_deactivated_one_has_a_live_row() {
+    let revived: Vec<&str> = rfc_rules::registry::DEACTIVATED
+        .iter()
+        .filter(|d| !rows_of(d.id).is_empty())
+        .map(|d| d.id.token())
+        .collect();
+    assert!(
+        revived.is_empty(),
+        "deactivated rules with a live row (rfc_rules::registry::DEACTIVATED states why they \
+         are off): {}",
+        revived.join(", ")
+    );
     let mut by_token: std::collections::BTreeMap<&str, Vec<bool>> =
         std::collections::BTreeMap::new();
     for rule in cross_rules() {
@@ -303,14 +319,11 @@ fn every_merged_rule_has_a_live_adapter() {
         severities.dedup();
         assert_eq!(arms, severities.len(), "{token} is surfaced twice at one severity");
     }
-    let missing: Vec<&str> = rfc_rules::RuleId::ALL
-        .iter()
-        .map(|r| r.token())
-        .filter(|t| !by_token.contains_key(t))
-        .collect();
+    let missing: Vec<&str> =
+        RuleId::active().map(|r| r.token()).filter(|t| !by_token.contains_key(t)).collect();
     assert!(
         missing.is_empty(),
-        "rules with no live row (add one to the LIVE table of wire_adapter/<family>.rs): {}",
+        "active rules with no live row (add one to the LIVE table of wire_adapter/<family>.rs): {}",
         missing.join(", ")
     );
 }
@@ -394,10 +407,13 @@ fn req_sdp(
     v
 }
 
-/// A response carrying an optional SDP body.
+/// A response carrying an optional SDP body, and the responder's Contact on a
+/// 101–299 (RFC 3261 §12.1.1).
 fn resp_sdp(status: u16, cseq: u32, method: &str, branch: &str, body: Option<&str>) -> Vec<u8> {
     let body = body.unwrap_or("");
     let ctype = if body.is_empty() { "" } else { "Content-Type: application/sdp\r\n" };
+    let contact =
+        if (101..300).contains(&status) { "Contact: <sip:bob@127.0.0.1:5070>\r\n" } else { "" };
     let mut v = format!(
         "SIP/2.0 {status} Response\r\n\
              Via: SIP/2.0/UDP 127.0.0.1:5060;branch={branch}\r\n\
@@ -405,7 +421,7 @@ fn resp_sdp(status: u16, cseq: u32, method: &str, branch: &str, body: Option<&st
              To: <{B}>;tag=bt\r\n\
              Call-ID: cid-1@127.0.0.1\r\n\
              CSeq: {cseq} {method}\r\n\
-             {ctype}Content-Length: {}\r\n\r\n",
+             {contact}{ctype}Content-Length: {}\r\n\r\n",
         body.len(),
     )
     .into_bytes();
@@ -452,8 +468,9 @@ fn a_retransmission_of_a_lost_arrival_is_the_first_copy_the_view_holds() {
         sent(BOB, resp_sdp(200, 1, "INVITE", "z9hG4bK-i1", Some(AUDIO_ANSWER)), ALICE, 3),
         recv(BOB, req_sdp("ACK", "z9hG4bK-a1", 1, Some("bt"), None), ALICE, 4),
     ];
-    let pass = AuditPass::new(&evs);
-    let repeats: Vec<bool> = pass.views()[0].0.msgs.iter().map(|m| m.repeat).collect();
+    let projections = Projections::default();
+    let pass = AuditPass::new(&projections, &evs);
+    let repeats: Vec<bool> = pass.views()[0].view.msgs.iter().map(|m| m.repeat).collect();
     assert_eq!(repeats, vec![false, true, false, false], "only the second copy repeats");
     let findings = evaluate_rfc_findings(&evs);
     assert!(
@@ -469,8 +486,9 @@ fn a_retransmission_of_a_lost_arrival_is_the_first_copy_the_view_holds() {
 fn a_final_sent_again_past_the_capture_envelope_is_still_a_repeat() {
     let answer = resp(200, 1, "INVITE", "bt", "z9hG4bK-i1");
     let evs = vec![sent(BOB, answer.clone(), ALICE, 0), sent(BOB, answer, ALICE, 40_000)];
-    let pass = AuditPass::new(&evs);
-    let msgs = &pass.views()[0].0.msgs;
+    let projections = Projections::default();
+    let pass = AuditPass::new(&projections, &evs);
+    let msgs = &pass.views()[0].view.msgs;
     assert_eq!(msgs[1].at_us - msgs[0].at_us, 40_000_000);
     let repeats: Vec<bool> = msgs.iter().map(|m| m.repeat).collect();
     assert_eq!(repeats, vec![false, true]);
@@ -488,7 +506,8 @@ fn a_forked_2xx_sent_again_after_its_sibling_is_a_repeat_of_its_fork() {
         sent(BOB, fork("f1"), ALICE, 2),
         sent(BOB, fork("f1"), ALICE, 3),
     ];
-    let pass = AuditPass::new(&evs);
-    let repeats: Vec<bool> = pass.views()[0].0.msgs.iter().map(|m| m.repeat).collect();
+    let projections = Projections::default();
+    let pass = AuditPass::new(&projections, &evs);
+    let repeats: Vec<bool> = pass.views()[0].view.msgs.iter().map(|m| m.repeat).collect();
     assert_eq!(repeats, vec![false, false, true, true]);
 }

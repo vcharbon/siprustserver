@@ -14,18 +14,23 @@
 //! from: its `Accept` is the declared one; else, on a leg it dialled, it
 //! restates the one the dialling INVITE stated as it left, edits applied
 //! ([`for_reinvite`]), and toward the originator it states none. An
-//! advertisement is a claim about the party that makes it: a
-//! back-to-back UA relays the peer's verbatim and never widens, narrows or
-//! invents one, and what a peer left unsaid stays unsaid. The one claim the
+//! advertisement is a claim about the UA that generates the message, here the
+//! back-to-back UA (RFC 3261 §20.5, §20.37): it relays the peer's less the
+//! methods this stack does not serve and the option tags it withholds
+//! (`CapabilitySet::served`), and never widens or invents one; what a peer
+//! left unsaid stays unsaid (ADR-0083). The one claim the
 //! stack states on its own behalf is an extension it exercises itself: an
 //! INVITE it originates under the `fake-prack` strategy offers `100rel`,
 //! because the stack — not the originator — acknowledges the reliable
-//! provisionals that offer solicits ([`offered_option_tags`]); and the one
-//! narrowing it makes on its own behalf is the twin of that offer: a strategy
-//! that acknowledges none withholds `100rel` from every leg it originates
-//! ([`withheld_by_strategy_in`]). The node's own set
-//! (`B2buaConfig::node_capabilities`) is stated on every 200 it answers to an
-//! OPTIONS, since that 200 describes this UA (RFC 3261 §11.2); on a relayed
+//! provisionals that offer solicits ([`offered_option_tags`]). It withholds
+//! `100rel`, whoever stated it, where a reliable provisional would find no
+//! party to acknowledge it: from every leg it originates under a strategy that
+//! acknowledges none ([`withheld_by_strategy_in`]), and from an INVITE that
+//! makes no offer, dialled or relayed in dialog toward either face, whose
+//! author offered no `100rel` ([`solicits_no_reliable_provisional`]) or, where
+//! it is dialled, made an offer the INVITE drops ([`withheld_option_tags`]). The
+//! node's own set (`B2buaConfig::node_capabilities`) is stated on every 200 it
+//! answers to an OPTIONS, since that 200 describes this UA (RFC 3261 §11.2); on a relayed
 //! one where `B2buaConfig::relayed_options_advertisement` names it, else that
 //! 200 carries the answerer's lines as they came; and on nothing else it
 //! relays. A
@@ -36,7 +41,18 @@
 //! A declared set is stated on the INVITEs the stack mints or relays (the
 //! dialled INVITE, a re-INVITE) and on the 2xx to an INVITE; a kind naming
 //! any other message is left out where the call's features are folded
-//! ([`can_advertise`], [`crate::rules::kinds_held`]).
+//! ([`can_advertise`], [`crate::rules::kinds_held`]), and so is a declared set
+//! naming a method the stack refuses or an option tag it withholds
+//! ([`unserved_in`]). A media leg is no exception: its INVITE states the
+//! declared `Allow` and `Supported` (less `100rel` and `timer`), its requests
+//! of other methods state none. That INVITE states no `Accept`, neither the
+//! originator's nor a declared one, unless a header update states it
+//! (`create_leg.rs`).
+//!
+//! Where a face's declared `Supported` lacks `timer`, a relayed re-INVITE or
+//! UPDATE whose sender offers `timer` leaves with no `Session-Expires`
+//! (`relay_request.rs`, RFC 4028 §7.1). The stack runs no session timer of its
+//! own, so it adds no `timer` to a declared list.
 //!
 //! The halves resolve independently — an undeclared `Allow` is relayed while
 //! a declared `Supported` narrows the option tags, a kind's `Supported` stands
@@ -131,6 +147,14 @@ pub fn can_advertise(kind: &KindAdvertisement) -> bool {
     states && read && kind.kind.can_be_sent(Some(kind.toward))
 }
 
+/// What `declared` states that the stack does not serve: the methods it
+/// refuses and the option tags it withholds
+/// ([`CapabilitySet::unserved`]). A declaration naming any is left out where
+/// the call's features are folded ([`crate::rules::kinds_held`]).
+pub fn unserved_in(declared: &AdvertisedCapabilities) -> Vec<String> {
+    typed(declared).unserved()
+}
+
 /// The set the call DECLARED for `sent` on `face`, or `None` when it declared
 /// none.
 pub fn declared(call: &Call, face: Face, sent: SentMessage<'_>) -> Option<CapabilitySet> {
@@ -157,9 +181,9 @@ pub fn for_leg(call: &Call, leg_id: &str, sent: SentMessage<'_>) -> CapabilitySe
 /// `Accept` (RFC 3261 §20.1) is the declared half, else the one the dialling
 /// INVITE stated on a leg the stack dialled, so that peer reads one statement
 /// of acceptable bodies over the dialog's life; toward the originator, none.
-/// A re-INVITE that makes no offer (`offers` false) states no `100rel`, so
-/// its peer offers in the 2xx, whose ACK carries the answer, never in a
-/// reliable provisional (RFC 3262 §3).
+/// A re-INVITE that makes no offer (`offers` false) withholds `100rel`
+/// ([`CapabilitySet::withholding`]), so its peer offers in the 2xx, whose ACK
+/// carries the answer, never in a reliable provisional (RFC 3262 §3).
 pub fn for_reinvite(
     call: &Call,
     leg_id: &str,
@@ -167,8 +191,8 @@ pub fn for_reinvite(
     offers: bool,
 ) -> CapabilitySet {
     let own = for_leg(call, leg_id, REINVITE);
-    let own = if offers { own } else { own.without_option_tag("100rel") };
-    let carried = creating.map(|invite| CapabilitySet::relayed(invite.headers()));
+    let own = if offers { own } else { own.withholding(&["100rel".to_string()]) };
+    let carried = creating.map(|invite| CapabilitySet::relayed(invite.headers()).served());
     let allow = own.allow().cloned().or_else(|| carried.as_ref()?.allow().cloned());
     let accept = own.accept().map(<[_]>::to_vec).or_else(|| match Face::of_leg(leg_id) {
         Face::Originator => None,
@@ -180,8 +204,9 @@ pub fn for_reinvite(
 /// The set advertised on `face` for `sent`, a message that carries the peer's
 /// own advertisement across the back-to-back UA, `received` being that peer's
 /// header lines. Per half: a DECLARED half is the more specific statement and
-/// stands; an undeclared half states exactly what the peer advertised
-/// ([`CapabilitySet::relayed`]), and no line where the peer advertised none.
+/// stands; an undeclared half states what the peer advertised less what this
+/// stack does not serve ([`CapabilitySet::served`]), and no line where the
+/// peer advertised none or nothing served.
 pub fn relaying_in(
     features: Option<&FeatureActivations>,
     face: Face,
@@ -189,7 +214,7 @@ pub fn relaying_in(
     received: &[SipHeader],
 ) -> CapabilitySet {
     let declared_set = declared_in(features, face, sent).unwrap_or_else(CapabilitySet::silent);
-    let relayed = CapabilitySet::relayed(received);
+    let relayed = CapabilitySet::relayed(received).served();
     CapabilitySet::stating(
         declared_set.allow().or(relayed.allow()).cloned(),
         declared_set.supported().or(relayed.supported()).cloned(),
@@ -296,28 +321,48 @@ pub fn withheld_by_strategy_in(
     }
 }
 
-/// Every option tag withheld from an INVITE `call` originates toward a leg of
-/// `kind`: the call-scoped declaration (`features.withhold_option_tags`), the
-/// armed strategy's own ([`withheld_by_strategy_in`]) and, toward a media leg,
-/// `100rel` — a media leg's provisionals are shown to no one, so none is
-/// invited reliably (RFC 3262 §3) — and `100rel` toward any leg an INVITE
-/// offering nothing dials once the originator holds this stack's final: an
-/// offer a reliable provisional made would be owed its answer in the PRACK
-/// (RFC 3262 §5), which the answered originator has no transaction to give,
-/// so the offer comes in the 2xx (§3), answered in its ACK. That covers a
-/// release reroute's replacement leg and a transfer target's first INVITE
-/// alike. One set: what `build_b_leg` narrows the assembled
+/// Whether an INVITE sent on behalf of the party that sent `authored`, making
+/// an offer where `offers_sdp`, solicits no reliable provisional: it makes no
+/// offer and `authored` offers no `100rel`. A peer's offer in a reliable
+/// provisional is answered in the PRACK (RFC 3262 §5), and a party that offered
+/// no `100rel` is shown none to PRACK (§3): the peer offers in its 2xx, whose
+/// ACK carries that party's answer (RFC 3261 §13.2.1).
+pub fn solicits_no_reliable_provisional(authored: &SipRequest, offers_sdp: bool) -> bool {
+    !offers_sdp && !crate::rules::relay::offers_100rel(authored)
+}
+
+/// Every option tag withheld from the INVITE `call` originates toward a leg of
+/// `kind` on behalf of the originator, whose own is `originator_invite`: the
+/// call-scoped declaration (`features.withhold_option_tags`), the armed
+/// strategy's own ([`withheld_by_strategy_in`]), toward a media leg `100rel` —
+/// a media leg's provisionals are shown to no one, so none is invited reliably
+/// (RFC 3262 §3) — and toward any leg `100rel` where the INVITE makes no offer
+/// (`offers_sdp` false) and no PRACK of the originator would answer one: she
+/// offered no `100rel` ([`solicits_no_reliable_provisional`]), she holds this
+/// stack's final (a release reroute's replacement leg, a transfer target's
+/// first INVITE), or her own INVITE made the offer this one drops, which her
+/// PRACK takes as answered; a `100rel` she requires is not withheld for that
+/// last reason. One set: what `build_b_leg` narrows the assembled
 /// `Supported`/`Require` lines by.
-pub fn withheld_option_tags(call: &Call, kind: Option<LegKind>, offers_sdp: bool) -> Vec<String> {
+pub fn withheld_option_tags(
+    call: &Call,
+    kind: Option<LegKind>,
+    originator_invite: &SipRequest,
+    offers_sdp: bool,
+) -> Vec<String> {
     let mut withheld = withheld_option_tags_in(call.features.as_deref(), kind, offers_sdp);
     let answered = call.a_leg.invite_final_sent().is_some();
-    if !offers_sdp && answered && !withheld.iter().any(|t| t.eq_ignore_ascii_case("100rel")) {
+    let drops_her_offer = !offers_sdp && crate::rules::relay::carries_sdp(originator_invite);
+    let unanswerable = (!offers_sdp && answered)
+        || (drops_her_offer && !crate::rules::relay::requires_100rel(originator_invite))
+        || solicits_no_reliable_provisional(originator_invite, offers_sdp);
+    if unanswerable && !withheld.iter().any(|t| t.eq_ignore_ascii_case("100rel")) {
         withheld.push("100rel".to_string());
     }
     withheld
 }
 
-/// [`withheld_option_tags`] for the call-scoped `features`.
+/// The part of [`withheld_option_tags`] the call-scoped `features` decide.
 pub fn withheld_option_tags_in(
     features: Option<&FeatureActivations>,
     kind: Option<LegKind>,

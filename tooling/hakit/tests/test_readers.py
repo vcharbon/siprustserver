@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
@@ -17,7 +18,7 @@ from hakit.executor import Call, FakeExecutor, HttpResult, ProcResult
 from hakit.jsonval import Json
 from hakit.readers.chart import ChartRequest, chart
 from hakit.readers.drift import Drift, with_labels
-from hakit.readers.drift_spec import DriftSpec, load_spec
+from hakit.readers.drift_spec import DriftBounds, DriftSpec, load_spec
 from hakit.readers.logs import format_line, incarnations, query
 from hakit.readers.obs_check import BASE_SCOPES, check, load_scopes, selectors
 from hakit.readers.run_view import read_run
@@ -173,10 +174,128 @@ def test_a_signal_without_series_is_na(tmp_path: Path) -> None:
     doc = drift(tmp_path, Lab())
     c = checks(doc)
     assert c["call-limiter RSS"]["verdict"] == "na"
+    assert (c["call-limiter jemalloc allocated"]["verdict"], c["call-limiter jemalloc allocated"]["counts"]) == ("na", True)
     assert c["worker jemalloc allocated b2bua-worker-0"]["verdict"] == "na"
     assert doc["verdict"] == "fail"  # the slow shape; an na ranks below a fail
     assert (tmp_path / "run" / "drift" / "drift.json").is_file()
     assert (tmp_path / "run" / "drift" / "process_resident_memory_bytes.svg").read_text().startswith("<svg")
+
+
+LOAD_START_S = T0 / 1000
+
+
+def mib_over(value: Callable[[float], float], since: float = 0, until: float = LOAD_S + 1) -> Callable[[float], float]:
+    """A series in bytes of `value` MiB at each instant (s of the load), read in [since, until) alone."""
+
+    def at(t: float) -> float:
+        at_s = t - LOAD_START_S
+        return value(at_s) * MIB if since <= at_s < until else math.nan
+
+    return at
+
+
+class LimiterLab(Lab):
+    """One limiter pod: the RSS series of each of its container instances, in
+    the order they are answered, the allocated figure the pod exports and, where
+    given, the start of the process that states it."""
+
+    def __init__(
+        self,
+        rss: list[Callable[[float], float]],
+        allocated: Callable[[float], float],
+        process_start: Callable[[float], float] = lambda _t: math.nan,
+    ) -> None:
+        super().__init__()
+        self.rss = rss
+        self.exported = {"jemalloc_allocated_bytes": allocated, "process_start_time_seconds": process_start}
+
+    def rule(self, c: Call) -> HttpResult | None:
+        if c.kind == "http" and "/query_range" in c.url:
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(c.url).query)
+            q = qs["query"][0]
+            start, end, step = (float(qs[k][0]) for k in ("start", "end", "step"))
+            if 'container="call-limiter"' in q:
+                pod = {"pod": "call-limiter-x"}
+                if "container_memory_rss" in q:
+                    return HttpResult(200, matrix([({**pod, "id": f"/c{i}"}, f) for i, f in enumerate(self.rss)], start, end, step))
+                for metric, f in self.exported.items():
+                    if metric in q:
+                        return HttpResult(200, matrix([(pod, f)], start, end, step))
+        return super().rule(c)
+
+
+@pytest.mark.parametrize(("allocated_mib_per_h", "verdict"), [(0, "pass"), (20, "fail")])
+def test_a_growing_rss_is_a_leak_only_where_the_allocated_figure_grows(tmp_path: Path, allocated_mib_per_h: float, verdict: str) -> None:
+    lab = LimiterLab([mib_over(lambda t: 50 + 20 * t / 3600)], mib_over(lambda t: 30 + allocated_mib_per_h * t / 3600))
+    c = checks(drift(tmp_path, lab))
+    assert c["call-limiter RSS"]["verdict"] == "fail"
+    assert c["call-limiter jemalloc allocated"]["verdict"] == verdict, c["call-limiter jemalloc allocated"]["detail"]
+
+
+def test_an_instance_whose_gauge_is_not_exported_is_a_counted_na(tmp_path: Path) -> None:
+    c = checks(drift(tmp_path, LimiterLab([mib_over(lambda _t: 50)], lambda _t: math.nan)))
+    assert c["call-limiter RSS"]["verdict"] == "pass"
+    allocated = c["call-limiter jemalloc allocated"]
+    assert (allocated["verdict"], allocated["counts"]) == ("na", True)
+
+
+RESTART_AT = 3 * 3600
+
+
+@pytest.mark.parametrize(("before", "after"), [(40, 10), (10, 40)])
+@pytest.mark.parametrize(("old_until", "new_since"), [(RESTART_AT + 120, RESTART_AT), (RESTART_AT, RESTART_AT + 120)])
+def test_a_container_restarted_in_place_is_judged_as_two_instances(
+    tmp_path: Path, before: float, after: float, old_until: float, new_since: float
+) -> None:
+    """The exported series steps at the restart, whether the old instance's RSS
+    still reads past it or the new one's reads late: neither gets the other's figures."""
+    rss = [mib_over(lambda _t: 50, until=old_until), mib_over(lambda _t: 50, since=new_since)]
+    lab = LimiterLab(rss, mib_over(lambda t: before if t < RESTART_AT else after))
+    d = soak_dir(tmp_path, True)
+    spec = DriftSpec(bounds=DriftBounds(instance_late_span_s=1200))
+    c = checks(Drift(read_run(d), Vm(FakeExecutor([lab.rule]), "vm"), spec, d / "drift").run())["call-limiter jemalloc allocated"]
+    instances = jv.objs(c, "instances")
+    fits = [jv.as_obj(i["fit"]) for i in instances]
+    assert [i["verdict"] for i in instances] == ["pass", "pass"]
+    assert [(f["first"], f["last"], f["slope_per_h"]) for f in fits] == [(before, before, 0), (after, after, 0)]
+
+
+@pytest.mark.parametrize(
+    ("old_until", "new_since", "exported_from"),
+    [(RESTART_AT + 120, RESTART_AT + 180, RESTART_AT), (RESTART_AT, RESTART_AT, RESTART_AT + 60)],
+    ids=["the old RSS lingers and the new one reads late", "the exported series still states the old process"],
+)
+def test_a_leak_on_each_side_of_a_restart_in_place_keeps_its_own_slope(
+    tmp_path: Path, old_until: float, new_since: float, exported_from: float
+) -> None:
+    """Each process leaks 6 MiB/h from its own start; the exported series passes
+    to the new one at `exported_from`, off the edges of the RSS series."""
+
+    def since_start(t: float) -> float:
+        return t if t < exported_from else t - RESTART_AT
+
+    rss = [mib_over(lambda _t: 50, until=old_until), mib_over(lambda _t: 50, since=new_since)]
+    allocated = mib_over(lambda t: 10 + 6 * since_start(t) / 3600)
+    lab = LimiterLab(rss, allocated, lambda t: LOAD_START_S + (0 if t - LOAD_START_S < exported_from else RESTART_AT))
+    d = soak_dir(tmp_path, True)
+    spec = DriftSpec(bounds=DriftBounds(instance_late_span_s=1200))
+    c = checks(Drift(read_run(d), Vm(FakeExecutor([lab.rule]), "vm"), spec, d / "drift").run())["call-limiter jemalloc allocated"]
+    instances = jv.objs(c, "instances")
+    assert [i["verdict"] for i in instances] == ["fail", "fail"], c["detail"]
+    assert [jv.as_obj(i["fit"])["late_slope_per_h"] for i in instances] == [pytest.approx(6), pytest.approx(6)]
+
+
+@pytest.mark.parametrize("long_first", [True, False])
+def test_two_instances_first_seen_together_are_judged_apart(tmp_path: Path, long_first: bool) -> None:
+    """The load starts within a restart: the ended instance and the leaking one
+    both read at its first instant, answered in either order."""
+    ended, leaking = mib_over(lambda _t: 50, until=60), mib_over(lambda t: 50 + 20 * t / 3600)
+    process_start = mib_over(lambda t: 1 if t < 60 else 2)
+    lab = LimiterLab([leaking, ended] if long_first else [ended, leaking], leaking, process_start)
+    c = checks(drift(tmp_path, lab))
+    for name in ("call-limiter RSS", "call-limiter jemalloc allocated"):
+        assert [i["verdict"] for i in jv.objs(c[name], "instances")] == ["na", "fail"], c[name]["detail"]
+        assert c[name]["verdict"] == "fail"
 
 
 def test_selectors_take_extra_labels() -> None:
@@ -186,9 +305,11 @@ def test_selectors_take_extra_labels() -> None:
 
 def test_a_spec_overrides_only_what_it_names(tmp_path: Path) -> None:
     p = tmp_path / "spec.yaml"
-    p.write_text("namespace: prod\nbounds:\n  memory: [2, 4]\ninstance_containers: [db]\n")
+    p.write_text("namespace: prod\nbounds:\n  memory: [2, 4]\ninstance_containers: [db]\n"
+        "instance_metrics:\n  - {container: db, metric: db_heap_bytes, title: db heap}\n")
     s = load_spec(p)
     assert (s.namespace, s.bounds.memory, s.instance_containers, s.worker_pods) == ("prod", (2.0, 4.0), ["db"], "b2bua-worker-.*")
+    assert s.instance_metrics == [("db", "db_heap_bytes", "db heap")]
 
 
 def test_a_run_chart_shades_its_windows_and_marks_its_phases(tmp_path: Path) -> None:

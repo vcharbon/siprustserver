@@ -71,13 +71,14 @@
 //!   B2BUA_SETUP_TIMEOUT_MS a-leg total setup deadline in ms, reroutes included (default 150000, strictly below B2BUA_INVITE_TXN_TIMEOUT_SEC; <= 0 disables)
 //!   B2BUA_INVITE_TXN_TIMEOUT_SEC out-of-dialog INVITE txn bound, both call halves (default 158; range 33..=600)
 //!   B2BUA_INVITE_FIRST_RESPONSE_TIMEOUT_SEC the worker gives up on a b-leg hop when NOTHING answers its initial INVITE, not even a 100 (default 5; range 2..=32; ADR-0044: the transaction keeps Timer A/B; in-dialog INVITE and non-INVITE never read it)
-//!   B2BUA_CALL_CONTROL_TIMEOUT_MS setup budget from an INVITE's receipt to its final, an off-turn consult's deadline per round trip (default 5000; positive — ADR-0022 X1)
+//!   B2BUA_CALL_CONTROL_TIMEOUT_MS setup budget from an INVITE's receipt to its final, whose rest a later failure consult gets, at least 200 ms (default 5000; positive — ADR-0022 X1)
 //!   WORKER_ALLOWED_TARGET_SUFFIXES b-leg destination allow-list, comma-separated (default .svc.cluster.local; `*` = allow all, rollback sentinel; non-IP non-matching hosts are 503'd pre-leg)
 //!   B2BUA_PRIVACY_SERVICE on (default) = this worker is the RFC 3323 privacy service and withholds the asserted identity a concealing Privacy names; off = the next hop is the trust boundary and the identity rides
 //!   B2BUA_RELAY_HEADERS opt-in transparent header relay, comma-separated names copied from the a-leg INVITE onto every originated b-leg INVITE (default empty = no relay; structural headers never relayable)
 //!   B2BUA_CDR_MESSAGE_RING per-leg message-ring cap on the call record: a leg keeps its opening (the initial INVITE up to its first final, the 2xx ACK) and the last N distinct SIP messages after it (default 0 = off)
 //!   B2BUA_CDR_CAPTURED_HEADERS header names whose values every ring entry captures, comma-separated (default empty)
 //!   B2BUA_CDR_FINAL_RESPONSE_HEADERS header names an INVITE final response's entry captures instead, comma-separated (default the captured ones)
+//!   B2BUA_CDR_HEADER_VALUE_BYTES / _ENTRY_BYTES the most bytes a ring entry keeps of one captured value (default 512) and of all its header lines (default 2048); what is cut is marked truncated
 //!   B2BUA_EVENT_QUEUE_REFUSE_DEPTH / _ACCEPT_DEPTH / _REFUSE_DELAY_MS / _REFUSE_INTERVAL_MS /
 //!   _ACCEPT_DELAY_MS / _ACCEPT_HOLD_MS
 //!                   a backed-up transaction event queue (by depth, or by its oldest event's

@@ -203,11 +203,12 @@ pub fn relayed_ack_owed(leg: &Leg, cseq: i64) -> bool {
 /// names nothing in flight for it and holds again the INVITE before it, from
 /// the newest earlier ACK the closed one carried. Only an INVITE no 2xx was taken for is
 /// closed: one taken stays for the ACK and its re-ACKs, whatever a later
-/// final on the same branch says; the dialling INVITE of a leg holding no
-/// confirmed dialog stays for the CANCEL.
+/// final on the same branch says. A final behind the 2xx of a BYE closes it
+/// too (§15.1.2). The dialling INVITE of a leg no 2xx established stays for
+/// the CANCEL.
 pub fn close_rejected_invite_round(call: &mut Call, leg_id: &str, branch: &str) {
     update_leg(call, leg_id, |leg| {
-        if leg.dialogs.confirmed().is_none() {
+        if leg.dialogs.established().is_none() {
             return;
         }
         let dialled = leg.dialled_sent().map(|s| s.branch.clone());
@@ -280,8 +281,9 @@ pub fn hold_answered_2xx(d: &mut Dialog, cseq: i64, answer: crate::model::Unacke
 
 /// Note on `leg_id`'s dialog `id` that this side answered the peer's INVITE
 /// numbered `cseq` with a final of 300 or more: its ACK is awaited until
-/// `timer_h_at_ms`, the end of Timer H (RFC 3261 §17.2.1). Only a confirmed
-/// dialog notes it: a dialling INVITE's refusal ends its early dialogs.
+/// `timer_h_at_ms`, the end of Timer H (RFC 3261 §17.2.1). Only a dialog a
+/// 2xx established notes it, one a BYE of the same turn ended included
+/// (§15.1.2): a dialling INVITE's refusal ends its early dialogs.
 pub fn note_refused_invite(
     call: &mut Call,
     leg_id: &str,
@@ -290,7 +292,7 @@ pub fn note_refused_invite(
     timer_h_at_ms: i64,
 ) {
     update_dialog(call, leg_id, id, |d| {
-        if d.is_confirmed() {
+        if d.was_established() {
             d.refused_invite = Some(RefusedInvite { cseq, timer_h_at_ms });
         }
     })
@@ -298,11 +300,14 @@ pub fn note_refused_invite(
 
 /// The peer's ACK on `leg_id`'s dialog `id`, numbered `cseq`, confirms the
 /// refusal [`note_refused_invite`] noted there with that number (RFC 3261
-/// §17.2.1): the dialog no longer awaits it.
-pub fn confirm_refused_invite(call: &mut Call, leg_id: &str, id: &DialogId, cseq: i64) {
+/// §17.2.1): the dialog no longer awaits it. Answers whether
+/// it did.
+pub fn confirm_refused_invite(call: &mut Call, leg_id: &str, id: &DialogId, cseq: i64) -> bool {
+    let mut confirmed = false;
     update_dialog(call, leg_id, id, |d| {
-        d.refused_invite = d.refused_invite.filter(|r| r.cseq != cseq);
-    })
+        confirmed = d.refused_invite.take_if(|r| r.cseq == cseq).is_some();
+    });
+    confirmed
 }
 
 /// Drop every refusal whose ACK wait ended by `now_ms` (Timer H, RFC 3261

@@ -19,12 +19,23 @@ pub enum MessageDirection {
     Authored,
 }
 
+/// One header line an entry keeps of its message. `truncated` says that a
+/// bound on what an entry keeps left out the end of `value`, or later lines of
+/// the same name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryHeader {
+    /// The header's canonical name.
+    pub name: String,
+    pub value: String,
+    pub truncated: bool,
+}
+
 /// One message of a leg's history. `seq` is per call and monotonic across
 /// legs, so the rings of two legs interleave by it; `at_ms` is the clock of
 /// the turn that handled the message and `turn` its number, which tells apart
-/// two turns sharing a millisecond. `headers` holds every value, in wire
-/// order, of each configured header name, in the order the names are
-/// configured — `(canonical name, value)` pairs, one per header line.
+/// two turns sharing a millisecond. `headers` holds the lines, in wire order,
+/// of each configured header name, in the order the names are configured,
+/// within the configured bounds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageEntry {
     pub seq: u32,
@@ -46,7 +57,7 @@ pub struct MessageEntry {
     /// late message of an earlier leg — its 487 arriving after a failover
     /// folded — is stamped with the failover's ordinal.
     pub decision_ordinal: u32,
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<EntryHeader>,
     /// The turn that handled the message (`Call::message_turn` at the
     /// append): the message handled, what the transaction layer answered it
     /// with on its own and what the turn sent share one number. Turns count
@@ -80,22 +91,22 @@ impl MessageRing {
         self.entries.push(entry);
         let opening = self.opening();
         let evicted: Vec<usize> = if opening.closed {
-            let pinned = opening.len + usize::from(opening.ack.is_some());
+            let pinned = opening.len.saturating_add(usize::from(opening.ack.is_some()));
             let excess = self.entries.len().saturating_sub(pinned.saturating_add(cap));
             (opening.len..self.entries.len())
                 .filter(|i| Some(*i) != opening.ack)
                 .take(excess)
                 .collect()
         } else {
-            (1..self.entries.len().saturating_sub(cap - 1)).collect()
+            (1..self.entries.len().saturating_sub(cap.saturating_sub(1))).collect()
         };
         if evicted.is_empty() {
             return;
         }
-        let mut index = 0;
+        let mut index = 0usize;
         self.entries.retain(|_| {
             let kept = !evicted.contains(&index);
-            index += 1;
+            index = index.saturating_add(1);
             kept
         });
         let count = u32::try_from(evicted.len()).unwrap_or(u32::MAX);
@@ -116,7 +127,7 @@ impl MessageRing {
         let Some((at, response)) = final_at else {
             return Opening { len: self.entries.len(), closed: false, ack: None };
         };
-        let len = at + 1;
+        let len = at.saturating_add(1);
         let answered = response.code.is_some_and(|c| (200..300).contains(&c));
         let ack = answered
             .then(|| {

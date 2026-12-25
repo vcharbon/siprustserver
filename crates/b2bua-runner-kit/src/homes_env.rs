@@ -2,7 +2,7 @@
 //! [`bind`](crate::RunnerEnv::bind) before any socket is bound: the first is
 //! the one `B2BUA_LISTEN` binds and `B2BUA_ADVERTISE` states, named by
 //! [`RunnerEnv::first_home`]; each further one binds the one address its legs
-//! state ([`RunnerEnv::further_homes`]). A host that names its first home
+//! state, over the transport they do ([`RunnerEnv::further_homes`]). A host that names its first home
 //! states a home. A node of several homes binds the address each home
 //! states, so it never binds a private address while its legs state a public
 //! one.
@@ -10,6 +10,8 @@
 use std::net::SocketAddr;
 
 use b2bua::config::{B2buaConfig, Front, Home, HomeAddress};
+use sip_message::Transport;
+use sip_net::StreamLimits;
 
 use crate::{ConfigCheck, RunnerEnv};
 
@@ -22,6 +24,32 @@ pub struct FurtherHome {
     /// The `ip:port` the home's socket binds and every Via and Contact of a
     /// leg on it states; an IPv4-mapped address is the IPv4 one.
     pub address: SocketAddr,
+    /// What its socket carries: datagrams over UDP, connections over TCP and TLS. One
+    /// over TLS is bound with what secures it ([`Connections`](crate::Connections)).
+    pub transport: Transport,
+    /// The host the Contact of a leg on it states, where it is not `address`'s: the
+    /// name of the certificate it shows, or a public address ([`Home::contact_host`]).
+    pub contact_host: Option<String>,
+    /// The messages that may wait on its socket, its brake engaging at the node's share
+    /// of it. `None`: as many as on each socket of the node (`B2BUA_QUEUE`).
+    pub queue_max: Option<usize>,
+    /// The bounds of each of its connections; a home over UDP reads none.
+    pub limits: StreamLimits,
+}
+
+impl FurtherHome {
+    /// The home `name` at `address` over `transport`, all else as a home has it by
+    /// default.
+    pub fn new(name: &str, address: SocketAddr, transport: Transport) -> Self {
+        Self {
+            name: name.to_string(),
+            address,
+            transport,
+            contact_host: None,
+            queue_max: None,
+            limits: StreamLimits::default(),
+        }
+    }
 }
 
 /// Why `env`, whose `B2BUA_LISTEN` resolved to `listen`, cannot be a node of
@@ -84,7 +112,8 @@ pub(crate) fn checked(env: &RunnerEnv) -> Result<Vec<Home>, String> {
     let advertise = env.addresses.advertise;
     let ip = HomeAddress::try_from(advertise.ip())
         .map_err(|why| format!("B2BUA_ADVERTISE={advertise}: {why}"))?;
-    let first = Home { name, ip, port: advertise.port() };
+    let first =
+        Home { name, ip, port: advertise.port(), transport: Transport::Udp, contact_host: None };
     let homes = std::iter::once(Ok(first))
         .chain(env.further_homes.iter().map(further_home))
         .collect::<Result<Vec<_>, _>>()?;
@@ -101,12 +130,24 @@ pub(crate) fn checked(env: &RunnerEnv) -> Result<Vec<Home>, String> {
 }
 
 /// `home` as the node's configuration states it; `Err` names it and why no
-/// socket binds it: a wildcard or a group address.
+/// socket binds it, or no Contact states its host: a wildcard or a group address, or a
+/// text that is no host, or a bound that serves no connection.
 fn further_home(home: &FurtherHome) -> Result<Home, String> {
     let (name, address) = (&home.name, home.address);
     let ip = HomeAddress::try_from(address.ip())
         .map_err(|why| format!("home {name:?} at {address}: {why}"))?;
-    Ok(Home { name: name.clone(), ip, port: address.port() })
+    if home.transport != Transport::Udp {
+        home.limits.validate().map_err(|why| format!("home {name:?} at {address}: {why}"))?;
+    }
+    let contact_host = home.contact_host.as_deref().map(str::parse).transpose();
+    let contact_host = contact_host.map_err(|why| format!("home {name:?} at {address}: {why}"))?;
+    Ok(Home {
+        name: name.clone(),
+        ip,
+        port: address.port(),
+        transport: home.transport,
+        contact_host,
+    })
 }
 
 /// `address` with its IP canonical: an IPv4-mapped address is the IPv4 one.
@@ -119,9 +160,10 @@ pub(crate) fn bound_at(home: &Home) -> SocketAddr {
     SocketAddr::new(home.ip.ip(), home.port)
 }
 
-/// The homes `homes` lists, each as `name=ip:port` (an IPv6 address
-/// bracketed), for the start line.
+/// The homes `homes` lists, each as `name=ip:port/transport` (an IPv6
+/// address bracketed), for the start line.
 pub(crate) fn listed(homes: &[Home]) -> String {
-    let each = homes.iter().map(|home| format!("{}={}", home.name, bound_at(home)));
+    let each =
+        homes.iter().map(|home| format!("{}={}/{}", home.name, bound_at(home), home.transport));
     each.collect::<Vec<_>>().join(" ")
 }

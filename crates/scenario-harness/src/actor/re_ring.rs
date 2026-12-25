@@ -87,11 +87,9 @@ fn lost_rings(s: &StateInner, role: &str, invite: &InviteId) -> Vec<LostMessage>
 }
 
 /// Until a ring of `role` on the round's INVITE beyond those already rung
-/// again is lost and the round's instant has come; never without a round.
-pub(super) async fn wait(obs: &ObservedState, role: &'static str, round: Option<&Round>) {
-    let Some(Round { invite, rung, at }) = round else {
-        return std::future::pending().await;
-    };
+/// again is lost and the round's instant has come.
+pub(super) async fn wait(obs: &ObservedState, role: &'static str, round: &Round) {
+    let Round { invite, rung, at } = round;
     let far = Instant::now() + Duration::from_secs(3600);
     let lost = |s: &StateInner| lost_rings(s, role, invite).len() > *rung;
     let _ = await_pred(obs, "re_ring", lost, far).await;

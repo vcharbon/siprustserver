@@ -16,6 +16,7 @@ use crate::timers::ms;
 
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::owner::Owner;
+use super::stream_gate::Queued;
 use super::txn::Timer;
 
 /// Retry cadence for deferred critical-event delivery. Short — the router drains
@@ -55,7 +56,7 @@ impl Owner {
         let Some(lane) = &self.keepalive_tx else {
             return self.emit(event);
         };
-        match lane.try_send(event) {
+        match lane.try_send(Queued::on_lane(event, self.on_stream.as_ref())) {
             Ok(()) => true,
             Err(mpsc::error::TrySendError::Full(_)) => {
                 self.metrics.keepalive_lane_drops.fetch_add(1, Relaxed);
@@ -75,14 +76,20 @@ impl Owner {
         }
         let class = EventQueueClass::of(&event);
         let place = self.event_ages.stamp();
-        match self.events_tx.try_send(event) {
+        let on = self.on_stream.as_ref();
+        let queued = Queued {
+            event,
+            _place: on.and_then(|_| self.stream_gate.place()),
+            _queued: on.map_or_else(Default::default, |on| on.place.share()),
+        };
+        match self.events_tx.try_send(queued) {
             Ok(()) => {
                 self.event_ages.entered(place);
                 true
             }
-            Err(mpsc::error::TrySendError::Full(ev)) => {
+            Err(mpsc::error::TrySendError::Full(refused)) => {
                 if critical {
-                    self.defer(ev);
+                    self.defer(refused.event);
                 } else {
                     // Ordinary event: drop-newest, counted.
                     self.metrics.event_queue_drops.add(class.index());
@@ -107,7 +114,7 @@ impl Owner {
         self.arm_event_retry();
     }
 
-    fn arm_event_retry(&mut self) {
+    pub(super) fn arm_event_retry(&mut self) {
         if !self.event_retry_armed {
             self.arm(Timer::EventRetry, ms(EVENT_RETRY_MS));
             self.event_retry_armed = true;
@@ -119,10 +126,10 @@ impl Owner {
     pub(super) fn flush_deferred(&mut self) {
         while let Some(ev) = self.deferred_events.pop_front() {
             let place = self.event_ages.stamp();
-            match self.events_tx.try_send(ev) {
+            match self.events_tx.try_send(Queued::free(ev)) {
                 Ok(()) => self.event_ages.entered(place),
-                Err(mpsc::error::TrySendError::Full(ev)) => {
-                    self.deferred_events.push_front(ev);
+                Err(mpsc::error::TrySendError::Full(refused)) => {
+                    self.deferred_events.push_front(refused.event);
                     break;
                 }
                 Err(mpsc::error::TrySendError::Closed(_)) => {
@@ -132,7 +139,7 @@ impl Owner {
                 }
             }
         }
-        if self.deferred_events.is_empty() {
+        if self.flush_deferred_unattributed() && self.deferred_events.is_empty() {
             self.event_retry_armed = false;
         } else {
             self.arm_event_retry();

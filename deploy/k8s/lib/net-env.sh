@@ -100,7 +100,7 @@ export SIPEXT_UAC_BASE_IP
 
 # The lab's top-of-rack router (deploy/k8s/tor/): FRR in a host-network
 # container, eBGP with the edge nodes' MetalLB speakers on both bridges, BFD,
-# multipath over the announcing nodes. TOR_ASN is the router's AS,
+# the shortest AS path of the announcing nodes (ADR-0084). TOR_ASN is the router's AS,
 # PROXY_NODE_ASN the edge nodes' (the kind values' proxy.announce.metallb
 # restates both; the chart check asserts they agree). TOR_NAME names the
 # container.

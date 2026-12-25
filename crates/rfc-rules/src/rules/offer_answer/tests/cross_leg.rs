@@ -125,6 +125,44 @@ fn two_live_outbound_legs_decide_nothing() {
     assert!(all[0].anchor == 4);
 }
 
+/// Bob hangs up beside Carol's leg. The relay's bodyless re-INVITE to Carol is
+/// refused, the relay ACKs the refusal and gives Carol up with its BYE
+/// `after_us` after it; Alice hangs up later.
+fn refused_then_given_up(after_us: u64) -> Vec<Msg> {
+    let mut msgs = relayed(OFFER_1AUDIO, OFFER_1AUDIO, ANSWER_1AUDIO, ANSWER_1AUDIO);
+    msgs.truncate(6);
+    msgs.extend([
+        on(req(10, RELAY, CAROL, "INVITE", 1, None, Some(OFFER_1AUDIO)), "c", "rc", None),
+        on(resp(11, CAROL, RELAY, 200, 1, "INVITE", Some(ANSWER_PCMU)), "c", "rc", Some("ct")),
+        on(req(12, RELAY, CAROL, "ACK", 1, Some("ct"), None), "c", "rc", Some("ct")),
+        on(req(50_000, BOB, RELAY, "BYE", 1, Some("rt"), None), "b", "bt", Some("rt")),
+        on(resp(50_001, RELAY, BOB, 200, 1, "BYE", None), "b", "bt", Some("rt")),
+        on(req(250_000, RELAY, CAROL, "INVITE", 2, Some("ct"), None), "c", "rc", Some("ct")),
+        on(resp(800_000, CAROL, RELAY, 488, 2, "INVITE", None), "c", "rc", Some("ct")),
+        on(req(800_001, RELAY, CAROL, "ACK", 2, Some("ct"), None), "c", "rc", Some("ct")),
+        on(
+            req(800_000 + after_us, RELAY, CAROL, "BYE", 3, Some("ct"), None),
+            "c",
+            "rc",
+            Some("ct"),
+        ),
+        on(req(5_000_000, ALICE, RELAY, "BYE", 2, Some("ra"), None), "a", "at", Some("ra")),
+    ]);
+    msgs
+}
+
+/// The refusal begins a rest the relay's own BYE ends within T1: the relay
+/// gave that leg up at once, and the rest is no occasion. Kept past T1, the
+/// rest is the relay's to carry, and it is judged.
+#[test]
+fn a_rest_the_relay_ends_with_the_called_leg_is_no_occasion() {
+    assert_eq!(differences(&refused_then_given_up(100_000)), Vec::<String>::new());
+    assert_eq!(
+        differences(&refused_then_given_up(500_001)),
+        ["stream 0: opus/48000/2 agreed on the calling leg, not on the called leg"]
+    );
+}
+
 /// The relay answers Alice before it realigns her: the rest its own re-offer
 /// ends is not judged, the realigned one is.
 #[test]
@@ -708,3 +746,5 @@ fn a_live_line_past_the_offer_in_the_relays_answer_is_flagged() {
         ["the called leg's stream 3: live on the called leg, absent from the other"]
     );
 }
+
+mod hand_over;

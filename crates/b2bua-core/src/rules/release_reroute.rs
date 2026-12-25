@@ -15,13 +15,13 @@
 //!     body), on its 2xx **re-INVITE the a-leg** with the new leg's
 //!     description (the bridge — same one-way-audio discipline as the
 //!     REFER machine's a-realign, `refer_transfer.rs`), and on A's 2xx
-//!     `Merge(a, new)` + **BYE the old b-leg**. The new leg's 2xx is ACKed
-//!     at once where it answers an offer; where the INVITE offered nothing
-//!     its 2xx makes the offer, and the ACK waits for A's 2xx and carries
-//!     her answer (RFC 3725 §4.1, flow I), at most 60·T1
-//!     (`held_ack::HELD_ACK_BOUND_MS`). While A's dialog awaits an
-//!     ACK, hers or the old b-leg's of her 2xx, that re-INVITE waits in the
-//!     slice and leaves on that ACK (ADR-0064 §3). The whole treatment is
+//!     `Merge(a, new)` + **BYE the b-leg she is bridged to**. The new leg's
+//!     2xx is ACKed at once where it answers an offer; where the INVITE
+//!     offered nothing its 2xx makes the offer, and the ACK waits for A's 2xx
+//!     and carries her answer (RFC 3725 §4.1, flow I), at most 60·T1
+//!     (`held_ack::HELD_ACK_BOUND_MS`). While an INVITE is in progress on
+//!     A's dialog, that re-INVITE waits in the slice and leaves as that INVITE
+//!     ends (ADR-0064 §3). The whole treatment is
 //!     bounded by one overall guard timer (`release_reroute_guard_sec`).
 //!
 //! **Failure policy (documented choice):** any failure of the treatment — the
@@ -44,8 +44,11 @@
 //! document the displacement. The replacement leg's provisionals are the
 //! core's (`relay-provisional`): A is answered, so it absorbs them. In-dialog INVITEs from
 //! either original party are 491'd while the reroute is in flight (RFC 5407
-//! §3.1 retry-later, the same treatment the transfer machine applies); a BYE
-//! from either party still rides `relay-bye` and ends the call.
+//! §3.1 retry-later, the same treatment the transfer machine applies), and a
+//! REFER this stack would process with them; a BYE from either party still
+//! rides `relay-bye` and ends the call. A transfer in progress ends at the
+//! replacement's 2xx unless its re-INVITE is at A, where the realign waits for
+//! it (`refer_transfer::give_way_to_replacement`).
 
 use call::{
     CdrEventType, Direction, LegState, ReleaseEventKind, ReroutePhase, RerouteState,
@@ -57,7 +60,7 @@ use b2bua_sdk::model::{
     RuleHandleResult, TimerDelay, CORE_LAYER,
 };
 
-use super::{held_ack, pending_reinvite, relay};
+use super::{held_ack, pending_reinvite, refer_transfer, relay};
 
 /// The `call-release-result` payload key holding the `(name, value)` header
 /// lines a `release` decision states on its teardown BYEs.
@@ -131,13 +134,14 @@ fn offers_to_its_ack(ctx: &RuleContext, resp: &sip_message::SipResponse) -> bool
 /// within [`held_ack::HELD_ACK_BOUND_MS`], or where the guard already ends
 /// the treatment, whichever comes first.
 fn guard_bounding_held_ack(ctx: &RuleContext, st: &RerouteState) -> RuleAction {
-    let guard_ends = st.started_at_ms + ctx.config.release_reroute_guard_sec * 1000;
+    let guard_ms = ctx.config.release_reroute_guard_sec.saturating_mul(1000);
+    let guard_left = st.started_at_ms.saturating_add(guard_ms).saturating_sub(ctx.now_ms);
     let bound = i64::try_from(held_ack::HELD_ACK_BOUND_MS).unwrap_or(i64::MAX);
-    RuleAction::arm(guard_timer(), TimerDelay::millis((guard_ends - ctx.now_ms).min(bound)))
+    RuleAction::arm(guard_timer(), TimerDelay::millis(guard_left.min(bound)))
 }
 
 /// The a-realign re-INVITE has left toward A: the reroute realigns her and
-/// none waits for her ACK. Only then can a response of hers answer it.
+/// none waits in the slice. Only then can a response of hers answer it.
 fn a_realign_sent(ctx: &RuleContext) -> bool {
     ctx.call
         .reroute_state()
@@ -168,6 +172,23 @@ fn fail_teardown(ctx: &RuleContext, reason: &'static str) -> Vec<RuleAction> {
     ]
 }
 
+/// The replacement leg gave no final: its silence recorded and the leg
+/// CANCELled, the reroute fails ([`fail_teardown`]).
+fn replacement_unanswered(ctx: &RuleContext) -> Option<RuleHandleResult> {
+    let new_leg_id = ctx.call.reroute_state()?.new_leg_id.clone();
+    let mut actions = vec![
+        RuleAction::AddCdrEvent {
+            event_type: CdrEventType::Timeout,
+            leg_id: new_leg_id.clone(),
+            status_code: None,
+            reason: Some("release-reroute-failed".into()),
+        },
+        RuleAction::DestroyLeg { leg_id: new_leg_id, headers: vec![] },
+    ];
+    actions.extend(fail_teardown(ctx, "release-reroute-failed"));
+    ok(actions)
+}
+
 /// What ended the call when a release consult folds `release`: the decision
 /// layer's release, or a route it answered that the limiter refused — the
 /// layer ended the call either way; an unanswered consult (engine error,
@@ -196,6 +217,37 @@ fn a_realign(body: Body) -> RuleAction {
     }
 }
 
+/// The re-INVITE parked in the slice leaves toward A, carrying the description
+/// of the replacement leg's 2xx; `None` when none waits. It follows the action
+/// taking the message that freed her dialog (ADR-0064 §3).
+pub(crate) fn parked_a_realign(ctx: &RuleContext) -> Option<[RuleAction; 2]> {
+    let mut st = ctx.call.reroute_state()?.clone();
+    let parked = *st.pending_a_realign.take()?;
+    let leaving = a_realign(pending_reinvite::offer(parked));
+    Some([leaving, RuleAction::SetReroute { state: Some(st) }])
+}
+
+/// `taking`, then the re-INVITE it frees ([`parked_a_realign`]).
+fn release_a_realign(ctx: &RuleContext, taking: RuleAction) -> Option<RuleHandleResult> {
+    let [leaving, state] = parked_a_realign(ctx)?;
+    ok(vec![taking, leaving, state])
+}
+
+/// `reroute-a-realign-on-final` — A's final that ends the displaced b-leg's
+/// re-INVITE toward her ([`pending_reinvite::final_freeing_her_dialog`]): her
+/// refusal, relayed to it. The parked a-realign re-INVITE leaves in that turn.
+fn a_realign_on_final() -> RuleDefinition {
+    rule(
+        "reroute-a-realign-on-final",
+        &["relay-reinvite-response", "resolve-cancelled-reinvite-response"],
+        Match::response().method("INVITE").direction(Direction::FromA).filter(|ctx| {
+            ctx.call.reroute_state().is_some_and(|r| r.pending_a_realign.is_some())
+                && pending_reinvite::final_freeing_her_dialog(ctx).is_some()
+        }),
+        |ctx| release_a_realign(ctx, pending_reinvite::final_freeing_her_dialog(ctx)?),
+    )
+}
+
 /// `reroute-a-realign-on-ack` — the ACK the a-realign re-INVITE waits for
 /// (`reroute-b-200`): A's, or the displaced b-leg's ACK of her 2xx. The ACK
 /// is relayed to its peer as `relay-ack` relays it, then the parked
@@ -212,15 +264,97 @@ fn a_realign_on_ack() -> RuleDefinition {
                 && pending_reinvite::ack_frees_her_dialog(ctx)
         }),
         |ctx| {
-            let mut st = ctx.call.reroute_state()?.clone();
-            let parked = st.pending_a_realign.take()?;
-            let lines = pending_reinvite::lines(&parked);
-            let body = Body::from_leg(parked.body, parked.leg_id).described_by(&lines);
-            ok(vec![
-                RuleAction::RelayToPeer { transform: MessageTransform::default() },
-                a_realign(body),
-                RuleAction::SetReroute { state: Some(st) },
-            ])
+            let relay = RuleAction::RelayToPeer { transform: MessageTransform::default() };
+            release_a_realign(ctx, relay)
+        },
+    )
+}
+
+/// `reroute-b-no-answer` — the replacement leg rings past its route's ring
+/// deadline: the reroute fails ([`replacement_unanswered`]). It displaces
+/// `no-answer`, whose `/call/failure` consult is the setup's.
+fn b_no_answer() -> RuleDefinition {
+    rule(
+        "reroute-b-no-answer",
+        &["no-answer"],
+        Match::timer().timer_type(TimerType::NoAnswer).filter(|ctx| {
+            let timer_leg = ctx.timer_key().and_then(TimerKey::leg_id);
+            ctx.call.reroute_state().is_some_and(|r| Some(r.new_leg_id.as_str()) == timer_leg)
+        }),
+        replacement_unanswered,
+    )
+}
+
+/// `reroute-b-invite-timeout` — the INVITE dialling the replacement leg gave
+/// up: the reroute fails as [`b_no_answer`] fails it. It displaces
+/// `handle-timeout`, which would end that leg alone and leave the call past
+/// its cap until the guard.
+fn b_invite_timeout() -> RuleDefinition {
+    rule(
+        "reroute-b-invite-timeout",
+        &["handle-timeout"],
+        Match::timeout().method("INVITE").filter(|ctx| {
+            let dialling =
+                ctx.call.reroute_state().is_some_and(|r| r.phase == ReroutePhase::BLegDialing);
+            dialling && is_new_leg(ctx)
+        }),
+        replacement_unanswered,
+    )
+}
+
+/// `release-result-reroute`: the release consult answered with a route, whose
+/// replacement leg is dialled as the initial route's is, features and limiter
+/// holds included. A call going away, or one a reroute is under way on, dials
+/// none. One guard bounds the whole of it, so no reroute extends a call past its
+/// cap.
+fn result_reroute() -> RuleDefinition {
+    rule(
+        "release-result-reroute",
+        &[],
+        Match::internal_event().topic("call-release-result").outcome("reroute"),
+        |ctx| {
+            if super::defaults::fold_lands_on_going_away_call(ctx) {
+                return ok(vec![]);
+            }
+            if ctx.call.reroute_active() {
+                return ok(vec![]);
+            }
+            let payload = match ctx.event {
+                b2bua_sdk::event::CallEvent::InternalEvent { payload, .. } => payload,
+                _ => return None,
+            };
+            let fold = super::defaults::parse_route_fold(payload)?;
+            let new_leg_id = ctx.call.next_b_leg_id();
+            let mut actions = super::defaults::route_fold_parity_actions(&fold, ctx);
+            let leg_body = fold.leg_body(ctx);
+            let attempt = fold.attempt(call::AttemptCause::Reroute, payload);
+            actions.push(RuleAction::CreateLeg {
+                home: fold.dialled_from(ctx),
+                peer: fold.peer,
+                destination: fold.destination,
+                new_ruri: fold.new_ruri,
+                new_from: fold.new_from,
+                new_to: fold.new_to,
+                callback_context: fold.callback_context,
+                body_override: leg_body,
+                header_updates: fold.header_updates,
+                header_adds: fold.header_adds,
+                kind: None,
+                attempt: Some(attempt),
+            });
+            actions.push(RuleAction::SetReroute {
+                state: Some(RerouteState {
+                    phase: ReroutePhase::BLegDialing,
+                    new_leg_id,
+                    started_at_ms: ctx.now_ms,
+                    pending_a_realign: None,
+                }),
+            });
+            actions.push(RuleAction::arm(
+                guard_timer(),
+                TimerDelay::secs(ctx.config.release_reroute_guard_sec),
+            ));
+            ok(actions)
         },
     )
 }
@@ -269,75 +403,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                 ok(actions)
             },
         ),
-        // ── release consult folded: `reroute` → replacement b-leg + slice.
-        // Output parity with the initial/failover route: the
-        // shared `route_fold_parity_actions` applies features (incl. the
-        // GlobalDuration re-arm — the rerouted call gets the route's fresh
-        // cap), service_ext, subscriptions, and the limiter holds (the
-        // reroute's admitted holds replace the call's); `CreateLeg` honors
-        // the identity/header/body rewrites.
-        rule(
-            "release-result-reroute",
-            &[],
-            Match::internal_event().topic("call-release-result").outcome("reroute"),
-            |ctx| {
-                // Fold landed on a going-away call: no replacement leg
-                // for a call whose parties already hung up (see
-                // `fold_lands_on_going_away_call`).
-                if super::defaults::fold_lands_on_going_away_call(ctx) {
-                    return ok(vec![]);
-                }
-                // A reroute already in progress answered the call's consult:
-                // this fold dials no second replacement.
-                if ctx.call.reroute_active() {
-                    return ok(vec![]);
-                }
-                let payload = match ctx.event {
-                    b2bua_sdk::event::CallEvent::InternalEvent { payload, .. } => payload,
-                    _ => return None,
-                };
-                let fold = super::defaults::parse_route_fold(payload)?;
-                // The slice's `new_leg_id` names the leg CreateLeg mints.
-                let new_leg_id = ctx.call.next_b_leg_id();
-                let old_leg_id = ctx.call.active_peer().map(|p| p.leg_b.clone());
-                // The cap that raised the consult has fired; the reroute's
-                // features re-arm it where their anchor says: here at
-                // creation, else at the replacement leg's answer.
-                let mut actions = super::defaults::route_fold_parity_actions(&fold, ctx);
-                let leg_body = fold.leg_body(ctx);
-                let attempt = fold.attempt(call::AttemptCause::Reroute, payload);
-                actions.push(RuleAction::CreateLeg {
-                    home: fold.home,
-                    destination: fold.destination,
-                    new_ruri: fold.new_ruri,
-                    new_from: fold.new_from,
-                    new_to: fold.new_to,
-                    callback_context: fold.callback_context,
-                    body_override: leg_body,
-                    header_updates: fold.header_updates,
-                    header_adds: fold.header_adds,
-                    kind: None,
-                    attempt: Some(attempt),
-                });
-                actions.push(RuleAction::SetReroute {
-                    state: Some(RerouteState {
-                        phase: ReroutePhase::BLegDialing,
-                        new_leg_id,
-                        old_leg_id,
-                        started_at_ms: ctx.now_ms,
-                        pending_a_realign: None,
-                    }),
-                });
-                // One overall guard bounding the whole treatment (dial +
-                // realign + old-leg BYE) — a wedged reroute must never extend
-                // the call past its cap.
-                actions.push(RuleAction::arm(
-                    guard_timer(),
-                    TimerDelay::secs(ctx.config.release_reroute_guard_sec),
-                ));
-                ok(actions)
-            },
-        ),
+        result_reroute(),
         rule(
             "reroute-b-200",
             &["confirm-dialog", "relay-reinvite-response"],
@@ -365,8 +431,9 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                         RuleAction::cancel(TimerKey::leg(TimerType::NoAnswer, &new_leg)),
                     ])
                     .chain(held_ack_bound)
+                    .chain(refer_transfer::give_way_to_replacement(ctx))
                     .collect();
-                if pending_reinvite::ack_awaited_on_her_dialog(ctx) {
+                if pending_reinvite::her_dialog_is_held(ctx) {
                     let parked = pending_reinvite::park(&new_leg, resp.body(), resp.headers());
                     new_state.pending_a_realign = Some(Box::new(parked));
                 } else {
@@ -387,6 +454,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
             },
         ),
         a_realign_on_ack(),
+        a_realign_on_final(),
         // ── replacement leg fails (3xx–6xx) → the documented fail-teardown.
         rule(
             "reroute-b-fail",
@@ -413,31 +481,8 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                 ok(actions)
             },
         ),
-        // ── replacement leg rings unanswered (its route's NoAnswer fires) →
-        // the fail-teardown, displacing the CORE `no-answer` rule whose
-        // `/call/failure` consult belongs to the setup path.
-        rule(
-            "reroute-b-no-answer",
-            &["no-answer"],
-            Match::timer().timer_type(TimerType::NoAnswer).filter(|ctx| {
-                let timer_leg = ctx.timer_key().and_then(TimerKey::leg_id);
-                ctx.call.reroute_state().is_some_and(|r| Some(r.new_leg_id.as_str()) == timer_leg)
-            }),
-            |ctx| {
-                let st = ctx.call.reroute_state()?.clone();
-                let mut actions = vec![
-                    RuleAction::AddCdrEvent {
-                        event_type: CdrEventType::Timeout,
-                        leg_id: st.new_leg_id.clone(),
-                        status_code: None,
-                        reason: Some("release-reroute-failed".into()),
-                    },
-                    RuleAction::DestroyLeg { leg_id: st.new_leg_id.clone(), headers: vec![] },
-                ];
-                actions.extend(fail_teardown(ctx, "release-reroute-failed"));
-                ok(actions)
-            },
-        ),
+        b_no_answer(),
+        b_invite_timeout(),
         // ── A answers the realign re-INVITE → bridge complete: ACK A,
         // merge(a, new), BYE the old b-leg, clear the slice. The call
         // continues A↔new under the route's re-armed cap; a later hangup
@@ -445,13 +490,11 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
         rule(
             "reroute-a-realign-200",
             &[],
-            Match::response().method("INVITE").status_class(2).direction(Direction::FromA).filter(
-                |ctx| {
-                    ctx.source_leg_id == "a"
-                        && a_realign_sent(ctx)
-                        && ctx.answers_last_sent_invite()
-                },
-            ),
+            Match::response()
+                .method("INVITE")
+                .status_class(2)
+                .direction(Direction::FromA)
+                .filter(|ctx| a_realign_sent(ctx) && pending_reinvite::answers_own_reinvite(ctx)),
             |ctx| {
                 let st = ctx.call.reroute_state()?.clone();
                 let resp = ctx.response()?;
@@ -463,7 +506,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                     RuleAction::cancel(guard_timer()),
                     RuleAction::Merge { leg_a: "a".to_string(), leg_b: st.new_leg_id.clone() },
                 ]);
-                if let Some(old) = st.old_leg_id.clone() {
+                if let Some(old) = ctx.call.active_peer().map(|p| p.leg_b.clone()) {
                     // BYE the displaced b-leg (DestroyLeg: confirmed → BYE +
                     // `bye_sent`; its 200 resolves via `resolve-bye-response`).
                     actions.push(RuleAction::DestroyLeg { leg_id: old, headers: vec![] });
@@ -485,8 +528,8 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
             &[],
             Match::response().method("INVITE").direction(Direction::FromA).filter(|ctx| {
                 ctx.response().map(|r| r.status() >= 300).unwrap_or(false)
-                    && ctx.source_leg_id == "a"
                     && a_realign_sent(ctx)
+                    && pending_reinvite::answers_own_reinvite(ctx)
             }),
             |ctx| {
                 let resp = ctx.response()?;

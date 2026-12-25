@@ -129,7 +129,7 @@ async fn a_datagram_reads_the_same_whichever_stage_parses_it() {
             else {
                 panic!("a request");
             };
-            let _ = refusals.memo().refuse(&invite);
+            let _ = refusals.memo().refuse(&invite, None);
             assert!(refusals.memo().remembers());
         },
     )

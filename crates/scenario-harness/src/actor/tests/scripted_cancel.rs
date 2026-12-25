@@ -1,4 +1,4 @@
-use sip_template::{EmitOpts, MessageTemplate, TemplateHeader};
+use sip_template::{MessageTemplate, TemplateHeader};
 use std::time::Duration;
 
 use super::testkit::*;
@@ -40,7 +40,6 @@ async fn cancel_consumed_parked_invite_fails_respond_fast() {
                     Barrier::pred("caller_gone", |s| s.leg_at_least("alice", LegPhase::Terminated)),
                     GoalStep::RespondTemplate {
                         template: response_template(200, "OK", true),
-                        opts: EmitOpts::default(),
                         early: None,
                     },
                 )],
@@ -52,7 +51,6 @@ async fn cancel_consumed_parked_invite_fails_respond_fast() {
         // the CANCEL follows a provisional (RFC 3261 §9.1).
         automatics: Automatics { answer_100_trying: true, ..Default::default() },
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -138,7 +136,6 @@ async fn scripted_cancel_reception_487_rides_bound_invite() {
                         Barrier::None,
                         GoalStep::RespondTemplate {
                             template: response_template(180, "Ringing", false),
-                            opts: EmitOpts::default(),
                             early: None,
                         },
                     ),
@@ -153,11 +150,7 @@ async fn scripted_cancel_reception_487_rides_bound_invite() {
                     ),
                     Goal::new(
                         Barrier::None,
-                        GoalStep::RespondTemplate {
-                            template: cap487_template(),
-                            opts: EmitOpts::default(),
-                            early: None,
-                        },
+                        GoalStep::RespondTemplate { template: cap487_template(), early: None },
                     ),
                 ],
             ),
@@ -166,7 +159,6 @@ async fn scripted_cancel_reception_487_rides_bound_invite() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -228,7 +220,6 @@ async fn cancel_automatic_487s_script_bound_invite() {
                         Barrier::None,
                         GoalStep::RespondTemplate {
                             template: response_template(180, "Ringing", false),
-                            opts: EmitOpts::default(),
                             early: None,
                         },
                     ),
@@ -239,7 +230,6 @@ async fn cancel_automatic_487s_script_bound_invite() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let ctx = CallCtx::new();
@@ -311,7 +301,6 @@ async fn parked_cancel_waits_for_dwelling_cancel_expectation() {
                         Barrier::None,
                         GoalStep::RespondTemplate {
                             template: response_template(180, "Ringing", false),
-                            opts: EmitOpts::default(),
                             early: None,
                         },
                     ),
@@ -336,7 +325,6 @@ async fn parked_cancel_waits_for_dwelling_cancel_expectation() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let ctx = CallCtx::new();

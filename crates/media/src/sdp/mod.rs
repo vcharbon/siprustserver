@@ -9,7 +9,7 @@ pub mod negotiator;
 
 pub use negotiator::{
     is_early_media_authorized, NegotiatedMedia, NegotiationState, OfferAnswerEngine,
-    ProvisionalSignals, SdpNegotiationError, SdpRule,
+    SdpNegotiationError, SdpRule,
 };
 
 /// Media stream direction (RFC 3264 §6.1).
@@ -202,11 +202,6 @@ pub fn build_sdp(sdp: &Sdp) -> String {
         lines.push(format!("a={}", m.direction.as_str()));
     }
     lines.join("\r\n") + "\r\n"
-}
-
-/// Serialise to bytes (the wire body).
-pub fn encode_sdp(sdp: &Sdp) -> Vec<u8> {
-    build_sdp(sdp).into_bytes()
 }
 
 #[cfg(test)]

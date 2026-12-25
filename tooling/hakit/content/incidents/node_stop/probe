@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Recovered when every pod of the namespace bound to a stopped node is Ready
 # again and as many target pods are live as before, and with internal_vip set
-# both VIPs are routed over every live target's node. Exit 75 while not yet,
+# both VIPs are announced by every live target's node. Exit 75 while not yet,
 # or while the pods cannot be read.
 # shellcheck source=incident.sh
 source "$HAKIT_LIB/incident.sh"
@@ -18,5 +18,5 @@ done <<<"$nodes"
 live="$(hk_live_pods)" || exit "$HK_NOT_YET"
 [ "$(hk_count <<<"$live")" -ge "$(cat "$HAKIT_EVENT_DIR/live_before")" ] || exit "$HK_NOT_YET"
 routes=null
-if [ -n "$HAKIT_PARAM_INTERNAL_VIP" ]; then routes="$(hk_probe_routed_over_live)"; fi
-jq -cn --argjson at "$(hk_now_ms)" --argjson r "$routes" '{all_ready_at_ms: $at, next_hops: $r}'
+if [ -n "$HAKIT_PARAM_INTERNAL_VIP" ]; then routes="$(hk_probe_routed_over_live "$HAKIT_TARGET_SELECTOR")"; fi
+jq -cn --argjson at "$(hk_now_ms)" --argjson r "$routes" '{all_ready_at_ms: $at, announced_by: $r}'

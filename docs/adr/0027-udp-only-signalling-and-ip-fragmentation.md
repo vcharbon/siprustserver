@@ -1,12 +1,11 @@
-# UDP-only signalling, and oversize messages fragment at IP
+# UDP signalling, and oversize messages fragment at IP
 
-**Status:** accepted
+**Status:** accepted. ADR-0085 supersedes the part of X1 that says no TCP transport exists: a home
+may speak SIP over connections. No message changes transport for its size.
 
 ## Context
 
-This stack speaks SIP over UDP only. The only TCP the runners open is HA
-replication (`repl-net`) and the HTTP decision/limiter seams. Every signalling socket is a
-`bind_udp` on the one network layer (`sip-net`), simulated or real.
+This stack speaks SIP over UDP unless a home states another transport.
 
 SIP messages routinely outgrow a 1 500-byte Ethernet path. Measured over a
 production SIP corpus: 279 messages exceed 1 472 bytes (the largest UDP payload
@@ -30,19 +29,17 @@ How the tree handles it:
 
 ## Decision
 
-### X1. Signalling is UDP-only, deliberately, with no TCP fallback
+### X1. A UDP peer stays on UDP, deliberately, with no TCP fallback
 
-**This stack deviates from RFC 3261 §18.1.1 deliberately:** signalling is UDP-only; a datagram exceeding the path MTU fragments at the IP
+**This stack deviates from RFC 3261 §18.1.1 deliberately:** a datagram exceeding the path MTU fragments at the IP
 layer (`IP_PMTUDISC_DONT`, DF clear) and is reassembled by the receiving
-kernel; **no TCP fallback exists or is planned**. §18.1.1's "if the request is within 200 bytes of the path
+kernel; **size selects no transport**. §18.1.1's "if the request is within 200 bytes of the path
 MTU, or larger than 1300 bytes and the path MTU is unknown, the request MUST be
 sent over a congestion-controlled transport" is the clause being declined.
 
-Why: the corpus shows fragmented SIP carried and reassembled in production,
-and a second transport is a second transaction layer,
-a second connection lifecycle and a second failure surface for a back-to-back UA
-whose whole state model is datagram-shaped. **The precondition a deploying
-system must satisfy:** every signalling peer sits on a path that carries IP
+Why: the corpus shows fragmented SIP carried and reassembled in production, and
+whether a peer listens on TCP is the route's to state, not a size's to guess. **The precondition a deploying
+system must satisfy:** every UDP peer sits on a path that carries IP
 fragments end to end: a carrier SBC or gateway on a controlled path, not an
 arbitrary internet endpoint behind a fragment-dropping middlebox.
 
@@ -117,10 +114,6 @@ rather than a misbehaving path. A pool must exceed the node's
 
 ## Alternatives considered
 
-- **Implement a SIP TCP transport.** Rejected, and the rejection is the
-  point of X1: it is a second transaction layer and connection lifecycle for a
-  stack whose peers are carrier gateways on controlled paths. A deployment
-  that needs it supersedes this ADR.
 - **Leave the socket at the kernel default (`WANT`).** Rejected as the *stated*
   design although it behaves the same: it depends on a default that a sysctl,
   container runtime or library can change under the stack, and the failure mode
@@ -133,7 +126,7 @@ rather than a misbehaving path. A pool must exceed the node's
   modes diverge by family only after the same veth-namespace measurement on an
   IPv6 path.
 - **Reject oversize messages at the application layer** (refuse to send past
-  1 300 bytes, per §18.1.1's threshold). Rejected: with no second transport, a
+  1 300 bytes, per §18.1.1's threshold). Rejected: a
   refusal is a dropped call where fragmentation is a delivered one.
 - **Trim messages to fit** (drop optional headers past a size threshold).
   Rejected: it makes the stack lossy exactly where the corpus shows the payload

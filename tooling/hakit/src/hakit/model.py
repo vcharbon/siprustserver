@@ -49,6 +49,8 @@ class Incident:
     expected_s: float
     timeouts: Timeouts
     requires: list[str]
+    # The target pod is gone for the event's whole duration: no endpoint names it.
+    holds_target_away: bool = False
 
     def executable(self, step: str) -> Path | None:
         p = self.directory / step
@@ -98,6 +100,7 @@ def parse_incident(d: Json, directory: Path) -> Incident:
             probe_interval_s=jv.number(t, "probe_interval_s", 2),
         ),
         requires=jv.strings(d, "requires"),
+        holds_target_away=jv.boolean(d, "holds_target_away"),
     )
 
 
@@ -110,18 +113,18 @@ class Allowance:
     reason: str
     max_calls: int | None
     max_seconds: float | None
-    # Whether the final carried a `Retry-After` (None: either).
-    retry_after: bool | None = None
     # Whether `max_seconds` counts beyond the window's outage, from its first
     # `inject` to its last `recovered`.
     over_outage: bool = False
 
     def matches(self, stream: str, code: int, reason: str, retry_after: bool = False) -> bool:
+        """A final that carried a `Retry-After` matches no entry: a new call's
+        final never asks the previous hop to stop sending (RFC 3261 §21.5.4)."""
         return (
             (self.stream == "*" or self.stream == stream)
             and self.code == code
             and (self.reason == "*" or self.reason == reason)
-            and (self.retry_after is None or self.retry_after == retry_after)
+            and not retry_after
         )
 
     def allowed(self, cps: float, outage_s: float = 0.0) -> float:
@@ -172,16 +175,41 @@ class SetupSlowAllowance:
 
 
 @dataclass(frozen=True)
+class FinalLateAllowance:
+    """The `final_late` allowance: `max_calls`, or `max_seconds` of the
+    stream's offered rate, of finals each at most `max_late_s` past the
+    setup deadline (None: any lateness); a later one is allowed none."""
+
+    max_calls: int | None = None
+    max_seconds: float | None = None
+    max_late_s: float | None = None
+
+    def allowed(self, cps: float) -> float:
+        if self.max_calls is not None:
+            return float(self.max_calls)
+        return (self.max_seconds or 0.0) * cps
+
+    def within(self, late_ms: float) -> bool:
+        """Whether a final `late_ms` past the deadline may take the allowance."""
+        return self.max_late_s is None or late_ms <= self.max_late_s * 1000
+
+
+@dataclass(frozen=True)
 class CountAllowance:
     """One kind of a counted class's allowance (a `cdr_mismatch` kind):
     `max_calls`, or `max_seconds` of an offered rate, optionally beyond the
     window's outage; `excess_ms` also allows every impact whose excess past
-    the join's tolerance is at most that much."""
+    the join's tolerance is at most that much; `unpublished` every missing
+    CDR of a call that ended within the sink's in-flight span before the
+    window's strike, `unaccepted_s` every missing CDR of a call refused
+    before any 100 or provisional within that many seconds after it."""
 
     max_calls: int | None = 0
     max_seconds: float | None = None
     over_outage: bool = False
     excess_ms: float | None = None
+    unpublished: bool = False
+    unaccepted_s: float | None = None
 
     def allowed(self, cps: float, outage_s: float = 0.0) -> float:
         if self.max_calls is not None:
@@ -212,12 +240,14 @@ class Budget:
     cdr_mismatch: dict[str, CountAllowance] = field(default_factory=lambda: {})
     recovery: RecoveryRule = RecoveryRule()
     classes: dict[str, float] = field(default_factory=lambda: {})
-    # The calls up at the window's first inject that must end whole, at
-    # least this many of them (established.py); None: not judged.
+    # The calls up at the window's strike that must end whole, at least
+    # this many of them (established.py); None: not judged.
     established_min: int | None = None
     in_dialog: list[InDialogAllowance] = field(default_factory=lambda: [])
     # Finals later than the stream's setup deadline after the first provisional.
-    final_late: SetupSlowAllowance = SetupSlowAllowance(None, None, None)
+    final_late: FinalLateAllowance = FinalLateAllowance()
+    # The window is labelled with its tier (tiers.py).
+    tier_measured: bool = False
 
 
 NO_BUDGET =Budget("", [], [], SetupSlowAllowance(None, None, None), raw={})
@@ -234,7 +264,6 @@ def _allowances(d: Json, key: str) -> list[Allowance]:
                 reason=jv.string(e, "reason"),
                 max_calls=jv.opt_int(e, "max_calls"),
                 max_seconds=jv.opt_number(e, "max_seconds"),
-                retry_after=jv.opt_bool(e, "retry_after"),
                 over_outage=jv.boolean(e, "over_outage"),
             )
         )
@@ -249,6 +278,8 @@ def _count_allowance(d: Json) -> CountAllowance:
         max_seconds=seconds,
         over_outage=jv.boolean(d, "over_outage"),
         excess_ms=jv.opt_number(d, "excess_ms"),
+        unpublished=jv.boolean(d, "unpublished"),
+        unaccepted_s=jv.opt_number(d, "unaccepted_s"),
     )
 
 
@@ -276,12 +307,13 @@ def parse_budget(d: Json) -> Budget:
             latency_slack_ms=jv.number(rec, "latency_slack_ms", 50),
         ),
         classes={k: jv.number(jv.as_obj(v, k), "max") for k, v in jv.obj(d, "classes").items()},
-        final_late=SetupSlowAllowance(
-            threshold_ms=None,
+        final_late=FinalLateAllowance(
             max_calls=jv.opt_int(late, "max_calls"),
             max_seconds=jv.opt_number(late, "max_seconds"),
+            max_late_s=jv.opt_number(late, "max_late_s"),
         ),
         established_min=jv.opt_int(jv.obj(d, "established"), "min_calls"),
+        tier_measured=jv.opt_string(d, "tier") == "measured",
         in_dialog=[
             InDialogAllowance(
                 stream=jv.string(e, "stream"),

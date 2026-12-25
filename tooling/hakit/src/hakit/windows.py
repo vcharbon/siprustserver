@@ -46,6 +46,33 @@ class Window:
     def last(self, phase: str) -> int | None:
         return max((p.at_ms for p in self.phases if p.phase == phase), default=None)
 
+    def lived_through_inject(self, started_at_ms: float, until_ms: float) -> bool:
+        """Whether a call up from `started_at_ms` to `until_ms` met one of the
+        window's injects."""
+        return any(p.phase == "inject" and started_at_ms <= p.at_ms <= until_ms for p in self.phases)
+
+    def lived_through_strike(self, started_at_ms: float, until_ms: float) -> bool:
+        """Whether a call up from `started_at_ms` to `until_ms` met the
+        window's strike."""
+        strike = self.strike()
+        return strike is not None and started_at_ms <= strike <= until_ms
+
+    def strike(self) -> int | None:
+        """The window's strike: its last incident's `inject`, the fault its
+        calls met under every fault injected before it (a crash after the
+        delay that sets its stage); None for a window never injected."""
+        return self.last("inject")
+
+    def struck(self) -> int | None:
+        """The strike's own `injected` (the fault proven applied), else the
+        strike itself."""
+        strike = self.strike()
+        if strike is None:
+            return None
+        step = next(p.step for p in self.phases if p.phase == "inject" and p.at_ms == strike)
+        done = [p.at_ms for p in self.phases if p.phase == "injected" and p.step == step and p.at_ms >= strike]
+        return min(done, default=strike)
+
     def close_on_recovery(self, back_at_ms: list[float | None], limit_ms: int) -> None:
         """Close `settle_s` after the latest stream's return when it is after the
         probe's; at `limit_ms` (the maximum, or the next window's opening) when a
@@ -61,13 +88,11 @@ class Window:
 
 def candidate_windows(windows: list[Window], started_at_ms: float, at_ms: float) -> list[Window]:
     """The windows an in-dialog loss at `at_ms` of a call started at
-    `started_at_ms` may belong to, in the order given: each whose first inject
-    the call lived through before the loss, and each holding the loss's instant."""
-    return [
-        w
-        for w in windows
-        if ((inj := w.first("inject")) is not None and started_at_ms <= inj <= at_ms) or w.holds(at_ms)
-    ]
+    `started_at_ms` may belong to, in the order given: each with an inject
+    the call lived through before the loss (its strike included, for a call
+    born after a compound event's first fault), and each holding the loss's
+    instant."""
+    return [w for w in windows if w.lived_through_inject(started_at_ms, at_ms) or w.holds(at_ms)]
 
 
 def event_line(

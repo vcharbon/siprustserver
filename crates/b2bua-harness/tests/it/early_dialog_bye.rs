@@ -418,6 +418,7 @@ async fn caller_bye_on_one_of_two_forked_early_dialogs_ends_the_whole_setup() {
 /// from the INVITE it cancels (§9.1) and relays no request of another method.
 #[tokio::test(start_paused = true)]
 async fn only_the_callers_early_bye_reason_rides_the_cancel_minted_for_the_callee() {
+    const REASON: &str = "Q.850;cause=16;text=\"Normal call clearing\"";
     let h = Harness::new("b2bua-early-dialog-bye-reason");
     let alice = h.agent("alice", "127.0.0.1:5066").await;
     let bob = h.agent("bob", "127.0.0.1:5076").await;
@@ -431,7 +432,7 @@ async fn only_the_callers_early_bye_reason_rides_the_cancel_minted_for_the_calle
 
     let mut bye = call
         .send_request(InDialogMethod::Bye)
-        .with_header("Reason", "Q.850;cause=16")
+        .with_header("Reason", REASON)
         .with_header("P-Asserted-Identity", "<sip:+15550001@op.example>")
         .with_header("X-Vendor-Thing", "opaque-42")
         .send()
@@ -442,7 +443,7 @@ async fn only_the_callers_early_bye_reason_rides_the_cancel_minted_for_the_calle
     let mut b_cxl = bob.receive("CANCEL").await;
     assert_eq!(
         stated(b_cxl.request(), "Reason").as_deref(),
-        Some("Q.850;cause=16"),
+        Some(REASON),
         "the caller's cause reaches the callee on the minted CANCEL"
     );
     for name in ["P-Asserted-Identity", "X-Vendor-Thing"] {
@@ -466,7 +467,9 @@ async fn only_the_callers_early_bye_reason_rides_the_cancel_minted_for_the_calle
 /// The callee BYEs its early dialog (§15 forbids it; the deviation under
 /// test) before the caller PRACKed its reliable 180. The teardown CANCELs
 /// the INVITE (§9.1) and sends nothing more in the dialog that BYE ended
-/// (§15.1.2): no PRACK rides it.
+/// (§15.1.2): no PRACK rides it. The caller is answered 503 at once; her
+/// PRACK crosses it and is answered 200, the stack holding the 180
+/// acknowledged.
 #[tokio::test(start_paused = true)]
 async fn no_prack_rides_an_early_dialog_its_callee_byed() {
     let h = Harness::with_transit_delay("early-bye-100rel", 1);
@@ -497,10 +500,9 @@ async fn no_prack_rides_an_early_dialog_its_callee_byed() {
     b_inv.adopt_to_tag("fork1");
     let mut fork1 = b_inv.dialog();
     fork1.send_request(InDialogMethod::Bye).send().await.expect(200).await;
-    call.expect(503).await; // the caller is answered at once
-                            // Her late PRACK is answered here: the stack holds the 180 acknowledged.
     let mut late = call.try_prack(&ringing).await.expect("alice PRACKs the reliable 180");
     late.expect(200).await;
+    call.expect(503).await;
 
     h.advance(Duration::from_millis(50)).await;
     let after_bye: Vec<String> =

@@ -4,9 +4,8 @@
 //! Updates consume `self` and return `Self`, so a multi-phase construction
 //! splits across plain functions over the draft and still compiles to in-place
 //! mutation. `freeze` renders once and hands back a message that carries its
-//! own image; `render_unchecked` emits bytes from any state at all, which is
-//! how a deliberately invalid datagram leaves the stack without ever existing
-//! as a typed message.
+//! own image; `freeze_bytes` hands back the image alone. Both refuse a draft
+//! that is no valid message, and a draft leaves the stack no other way.
 
 use bytes::Bytes;
 
@@ -147,11 +146,9 @@ impl<S: StartKind> Draft<S> {
     ///
     /// `freeze` still gates the mandatory headers and reads the ones the typed
     /// core comes from, so a raw line in one of those, one holding a CR or LF,
-    /// or a second line of a single-valued header, fails the freeze; a value
-    /// that must go out invalid leaves through
-    /// [`render_unchecked`](Self::render_unchecked). A line from outside the
-    /// stack goes in through [`Entry::checked_raw`], which refuses it before
-    /// it is written, so only that line is lost.
+    /// or a second line of a single-valued header, fails the freeze. A line
+    /// from outside the stack goes in through [`Entry::checked_raw`], which
+    /// refuses it before it is written, so only that line is lost.
     pub fn push_raw(mut self, name: HeaderName, value: impl Into<SipStr>) -> Self {
         self.entries.push(Entry::raw(name, value));
         self
@@ -391,19 +388,6 @@ impl<S: StartKind> Draft<S> {
         render_bytes::<S>(&draft.start, &draft.entries, &draft.body)
             .map(Bytes::from)
             .map_err(IncompleteDraft::Unwritable)
-    }
-
-    /// The wire bytes of this draft in whatever state it is in: no mandatory
-    /// header check, no line check, no Content-Length correction, no typed
-    /// message produced.
-    /// Invalidity can leave the stack this way and no other, which is what
-    /// keeps "a typed message is always valid" true.
-    ///
-    /// SUT paths freeze; this is the test lanes' seam — the peer-side
-    /// `allow_violation` scenarios, the RFC-compliance invalid corpus, the
-    /// deviation fixtures — and the reviewable grep target that says so.
-    pub fn render_unchecked(self) -> Bytes {
-        Bytes::from(render::<S>(&self.start, &self.entries, &self.body).bytes)
     }
 
     /// This draft, refused when it holds a single-valued header on two lines.

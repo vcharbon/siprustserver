@@ -51,7 +51,7 @@ fn rport_echo_advisory(run: &RunReport) -> Option<bool> {
 /// The report reads the SUT's finding as gating, as the gate does.
 #[tokio::test(start_paused = true)]
 async fn the_report_reads_a_sut_finding_as_gating() {
-    let h = Harness::new("rport-echo-sut-report");
+    let h = Harness::over_datagrams("rport-echo-sut-report", 100, "rport is a datagram's");
     sut_answers_an_rport_ask(&h, false).await;
     assert_eq!(rport_echo_advisory(&h.snapshot_report()), Some(false));
     h.waive(

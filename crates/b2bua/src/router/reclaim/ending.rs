@@ -12,6 +12,7 @@ use call::{Call, RelayOwner, RequestRecord};
 use super::super::commit::{behind_the_write, Rider};
 use super::super::materialise::relayed_server_key;
 use super::super::off_wire::{self, Actions};
+use super::super::owed_final;
 use super::super::RouterCtx;
 use crate::store::Enveloped;
 
@@ -19,8 +20,9 @@ use crate::store::Enveloped;
 /// ([`off_wire::Ending::Met`]), from `before`, the live record, so its edge
 /// is this turn's: the CDR, the limiter release and the propagated delete
 /// ride the commit as a primary-served BYE's would. The discharged body
-/// keeps the higher of both views' dialog sequences, and the dialogs only
-/// this node's copy holds.
+/// keeps the higher of both views' dialog sequences, the dialogs only this
+/// node's copy holds, and on a dialog both hold the REFERs this node's copy
+/// sent or took there.
 ///
 /// Every re-INVITE this node relayed and the record holds open draws one
 /// final for its originator (RFC 3261 §15.1.2), from the server transaction
@@ -33,6 +35,10 @@ use crate::store::Enveloped;
 ///
 /// A round the other copy relayed has its server transaction there, and its
 /// ending answers it. The record takes the ending body's envelope.
+///
+/// A call parked here holds no transaction for its caller: it is owed the
+/// final the ending body holds ([`owed_final`]), as a body met with no live
+/// copy is.
 pub(super) async fn discharge_met_ending(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -41,6 +47,9 @@ pub(super) async fn discharge_met_ending(
     now_ms: i64,
 ) {
     let Enveloped { call: terminal, topology } = terminal;
+    if ctx.state.is_parked(call_ref) {
+        owed_final::deliver(ctx, call_ref, &terminal).await;
+    }
     let by = &ctx.relay_owner;
     let (answered_there, ours) = own_open_rounds(before, &terminal, by);
     // Behind the sends the call's outbox still holds (ADR-0055 §3).

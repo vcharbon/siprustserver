@@ -52,5 +52,5 @@ _Avoid_: "foreign-dialog check" (the gate refuses by state, not only by
 absence).
 
 **Not now**:
-A relayed request no dialog can carry yet while its own dialog lives on:
-500 with `Retry-After`, never silence and never 481.
+A request no dialog can carry yet, or that a service holds off, while its own
+dialog lives on: 500 with `Retry-After`, never silence and never 481.

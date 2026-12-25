@@ -68,13 +68,6 @@ impl NameAddr {
         self
     }
 
-    /// The address alone — what a header whose grammar has no parameters can
-    /// carry.
-    pub fn without_params(mut self) -> Self {
-        self.params = Params::new();
-        self
-    }
-
     /// Read `( name-addr / addr-spec ) *( SEMI generic-param )` — the
     /// [`AddrForm::NameAddrOrSpec`], [`UriRole::Target`] reading of
     /// [`parse_as`](Self::parse_as).

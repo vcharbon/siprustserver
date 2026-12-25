@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod counterpart;
 mod loss;
 
 const T38_OFFER: &str = "v=0\r\n\
@@ -208,6 +209,45 @@ fn an_answer_re_typing_the_offered_stream_is_flagged_on_the_answerer() {
     assert_eq!(out[0].2, Some(2), "offending points at the answering 200");
 }
 
+/// A PCMA offer, and an answer keeping the stream live on PCMU alone.
+const PCMA_OFFER: &str =
+    "v=0\r\no=alice 1 1 IN IP4 10.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 49170 RTP/AVP 8\r\n";
+const PCMU_ANSWER: &str =
+    "v=0\r\no=bob 2 2 IN IP4 10.0.0.2\r\ns=-\r\nt=0 0\r\nm=audio 50000 RTP/AVP 0\r\n";
+
+#[test]
+fn an_answer_on_no_offered_codec_gates_on_the_answerer() {
+    assert!(!live(RuleId::AnswerSharesAFormat).force_advisory(), "a gating row");
+    let answered = |answer| {
+        vec![
+            recv(BOB, req_sdp("INVITE", "z9hG4bK-i1", 1, None, Some(PCMA_OFFER)), ALICE, 0),
+            sent(BOB, resp_sdp(200, 1, "INVITE", "z9hG4bK-i1", Some(answer)), ALICE, 1),
+            recv(BOB, req_sdp("ACK", "z9hG4bK-a1", 1, Some("bt"), None), ALICE, 2),
+        ]
+    };
+    assert!(live(RuleId::AnswerSharesAFormat).check(&answered(PCMA_OFFER)).is_empty());
+    let out = live(RuleId::AnswerSharesAFormat).check_positioned(&answered(PCMU_ANSWER));
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, BOB);
+    assert!(out[0].1.contains("offered [pcma/8000/1], answered [pcmu/8000/1]"), "{}", out[0].1);
+    assert!(out[0].1.contains("§6.1"), "{}", out[0].1);
+    assert_eq!(out[0].2, Some(2), "offending points at the answering 200");
+}
+
+/// A relay lane passing a disjoint answer on is the answerer's, not its own.
+#[test]
+fn a_relay_lane_passing_a_disjoint_answer_on_is_not_judged() {
+    let inv = req_sdp("INVITE", "z9hG4bK-i1", 1, None, Some(PCMA_OFFER));
+    let ok = resp_sdp(200, 1, "INVITE", "z9hG4bK-i1", Some(PCMU_ANSWER));
+    let evs = vec![
+        recv(SUT, inv.clone(), ALICE, 0),
+        sent(SUT, inv, BOB, 1),
+        recv(SUT, ok.clone(), BOB, 2),
+        sent(SUT, ok, ALICE, 3),
+    ];
+    assert!(live(RuleId::AnswerSharesAFormat).check(&evs).is_empty());
+}
+
 #[test]
 fn an_origin_that_leaves_the_session_gates_and_is_positioned() {
     assert!(!live(RuleId::SdpOriginContinuity).force_advisory(), "a MUST gates");
@@ -309,9 +349,45 @@ fn sdp_round(offer: &str, answer: &str) -> Vec<Stamped<SignalingNetworkEvent>> {
     ]
 }
 
+/// A caller's UPDATE offer after an unreliable 183 is hers to answer for, on
+/// her own bind (RFC 3311 §5.1).
 #[test]
-fn a_second_offer_over_an_unanswered_one_is_advisory_at_either_end() {
+fn an_early_update_offer_before_a_reliable_answer_is_named_at_its_sender() {
+    let evs = vec![
+        sent(ALICE, req_sdp("INVITE", "z9hG4bK-i1", 1, None, Some(AUDIO_OFFER)), BOB, 0),
+        recv(ALICE, resp_sdp(183, 1, "INVITE", "z9hG4bK-i1", Some(AUDIO_ANSWER)), BOB, 1),
+        sent(ALICE, req_sdp("UPDATE", "z9hG4bK-u2", 2, Some("bt"), Some(AUDIO_OFFER)), BOB, 2),
+    ];
+    let out = live(RuleId::EarlyUpdateOfferAfterReliableAnswer).check_positioned(&evs);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, ALICE);
+    assert!(out[0].1.contains("RFC 3311 §5.1"), "{}", out[0].1);
+    assert_eq!(out[0].2, Some(3), "offending points at the UPDATE");
+}
+
+/// An UPDATE taken before the final to the previous one draws 500; a 2xx is
+/// the UAS's breach, named on its bind (RFC 3311 §5.2).
+#[test]
+fn a_2xx_to_an_update_over_a_pending_one_is_named_at_the_uas() {
+    let evs = vec![
+        recv(BOB, req_sdp("INVITE", "z9hG4bK-i1", 1, None, Some(AUDIO_OFFER)), ALICE, 0),
+        sent(BOB, resp_sdp(200, 1, "INVITE", "z9hG4bK-i1", Some(AUDIO_ANSWER)), ALICE, 1),
+        recv(BOB, req_sdp("ACK", "z9hG4bK-a1", 1, Some("bt"), None), ALICE, 2),
+        recv(BOB, req_sdp("UPDATE", "z9hG4bK-u2", 2, Some("bt"), Some(AUDIO_OFFER)), ALICE, 3),
+        recv(BOB, req_sdp("UPDATE", "z9hG4bK-u3", 3, Some("bt"), Some(AUDIO_OFFER)), ALICE, 4),
+        sent(BOB, resp_sdp(200, 3, "UPDATE", "z9hG4bK-u3", Some(AUDIO_ANSWER)), ALICE, 5),
+    ];
+    let out = live(RuleId::UpdateOfferRefusedWhileOfferPending).check_positioned(&evs);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, BOB);
+    assert!(out[0].1.contains("demands 500"), "{}", out[0].1);
+    assert_eq!(out[0].2, Some(6), "offending points at the 2xx");
+}
+
+#[test]
+fn a_second_offer_over_an_unanswered_one_gates_the_sut_at_either_end() {
     assert!(live(RuleId::NoNewOfferWhileOfferPending).force_advisory());
+    assert!(crate::rfc_rule_gates_sut("no-new-offer-while-offer-pending"));
     assert!(live(RuleId::NoNewOfferWhileOfferPending).check(&t38_call(None, None)).is_empty());
 
     let glare = vec![
@@ -349,7 +425,7 @@ fn a_bad_answer_is_named_at_the_offerers_lane() {
             "video/RTP/AVP",
         ),
         (Box::new(live(RuleId::AnswerTLineEqualsOffer)), "MUST-019", "100 200"),
-        (Box::new(live(RuleId::AnswerMediaTypeMatchesOffer)), "MUST-022", "m=[0]"),
+        (Box::new(live(RuleId::AnswerStreamMatchesOffer)), "MUST-022", "m=[0]"),
         (Box::new(live(RuleId::RejectedStreamMinimalAnswer)), "MUST-021", "m=[1]"),
     ] {
         let out = rule.check_positioned(&evs);
@@ -375,20 +451,21 @@ fn a_bad_answer_is_named_at_the_offerers_lane() {
 /// advisory for the simulated parties.
 #[test]
 fn the_direction_and_zero_port_pairings_gate_the_sut() {
-    assert!(live(RuleId::DirectionPairValid).force_advisory());
-    assert!(crate::rfc_rule_gates_sut("direction-pair-valid"));
+    assert!(live(RuleId::AnswerDirectionMatchesOffer).force_advisory());
+    assert!(crate::rfc_rule_gates_sut("answer-direction-matches-offer"));
     assert!(live(RuleId::ZeroPortPropagation).force_advisory());
     assert!(crate::rfc_rule_gates_sut("zero-port-propagation"));
 
     let held = OFFER_1AUDIO.replace("a=sendrecv", "a=inactive");
-    let out = live(RuleId::DirectionPairValid).check_positioned(&sdp_round(&held, ANSWER_1AUDIO));
+    let out = live(RuleId::AnswerDirectionMatchesOffer)
+        .check_positioned(&sdp_round(&held, ANSWER_1AUDIO));
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(out[0].1.contains("MUST-023"), "{}", out[0].1);
     assert!(out[0].1.contains("answer 'sendrecv' invalid for offer 'inactive'"), "{}", out[0].1);
     assert_eq!(out[0].2, Some(2));
 
     let disabled = OFFER_1AUDIO.replace("m=audio 49170 RTP/AVP 0 96", "m=audio 0 RTP/AVP 0 96");
-    assert!(live(RuleId::DirectionPairValid)
+    assert!(live(RuleId::AnswerDirectionMatchesOffer)
         .check(&sdp_round(OFFER_1AUDIO, ANSWER_1AUDIO))
         .is_empty());
     let out =
@@ -476,8 +553,8 @@ fn a_relay_lane_carrying_a_negotiation_is_not_judged_on_it() {
         Box::new(live(RuleId::NoNewOfferWhileOfferPending)),
         Box::new(live(RuleId::AnswerMLineCountMatchesOffer)),
         Box::new(live(RuleId::AnswerTLineEqualsOffer)),
-        Box::new(live(RuleId::AnswerMediaTypeMatchesOffer)),
-        Box::new(live(RuleId::DirectionPairValid)),
+        Box::new(live(RuleId::AnswerStreamMatchesOffer)),
+        Box::new(live(RuleId::AnswerDirectionMatchesOffer)),
         Box::new(live(RuleId::RejectedStreamMinimalAnswer)),
         Box::new(live(RuleId::ReOfferMLineCountMonotonic)),
         Box::new(live(RuleId::ZeroPortPropagation)),

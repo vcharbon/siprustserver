@@ -255,7 +255,7 @@ fn invites_delivered_to(report: &scenario_harness::RunReport, to: SocketAddr) ->
 /// bob, the call is bridged, hung up, and fully reaped.
 #[tokio::test(start_paused = true)]
 async fn b_leg_that_draws_nothing_fails_at_the_first_response_bound_as_response() {
-    let h = Harness::with_transit_delay("first-response-bound-dead-hop", 1);
+    let h = Harness::with_hop_resends("first-response-bound-dead-hop", 1);
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let carol = h.agent("carol", "127.0.0.1:5070").await; // dead air from the start
     let bob = h.agent("bob", "127.0.0.1:5071").await; // reroute target

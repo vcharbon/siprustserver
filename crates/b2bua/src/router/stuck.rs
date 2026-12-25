@@ -7,8 +7,7 @@ use std::sync::Arc;
 
 use call::CallModelState;
 
-use super::departure::primary_departed;
-use super::release::{release_call, ReleaseKind};
+use super::cut_short::release_ended;
 use super::{off_wire, RouterCtx};
 
 /// Discharge `call_ref` at `now_ms`, its parties left connected: no rule
@@ -30,14 +29,7 @@ pub(crate) async fn discharge_stuck(ctx: &Arc<RouterCtx>, call_ref: &str, now_ms
     tracing::error!(%call_ref, "the call a stuck poll holds: discharged");
     ctx.state.mark_discharging(call_ref);
     if call.state == CallModelState::Terminated {
-        if ctx.state.is_takeover(call_ref) && !primary_departed(ctx, call_ref) {
-            release_call(ctx, call_ref, ReleaseKind::SelfRelease { ended: true }).await;
-        } else {
-            ctx.limiter.release(call.limiter.key());
-            crate::anchor::release_owed(ctx, &call);
-            ctx.state.log_delete(call_ref);
-            release_call(ctx, call_ref, ReleaseKind::Terminated).await;
-        }
+        release_ended(ctx, call_ref, &call).await;
     } else {
         call.limiter.owe_release();
         let label = &"the discharge of a call a stuck poll holds";

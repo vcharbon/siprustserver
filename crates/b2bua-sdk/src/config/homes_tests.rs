@@ -1,3 +1,5 @@
+use sip_message::Transport;
+
 use super::*;
 
 fn address(text: &str) -> HomeAddress {
@@ -5,7 +7,8 @@ fn address(text: &str) -> HomeAddress {
 }
 
 fn home(name: &str, ip: &str, port: u16) -> Home {
-    Home { name: name.to_string(), ip: address(ip), port }
+    let transport = Transport::Udp;
+    Home { name: name.to_string(), ip: address(ip), port, transport, contact_host: None }
 }
 
 fn two_homes() -> B2buaConfig {
@@ -40,9 +43,9 @@ fn each_home_is_found_by_its_name_and_states_its_own_address() {
     assert_eq!(config.home_name(0), None, "a leg on the first home records none");
     assert_eq!(config.home_name(1), Some("outer"));
     assert_eq!(config.home_name(2), None);
-    assert!(config.is_home_address("198.51.100.10", 5080));
-    assert!(config.is_home_address("192.0.2.10", 5060));
-    assert!(!config.is_home_address("198.51.100.10", 5060));
+    assert!(config.home_at("198.51.100.10", 5080, Transport::Udp).is_some());
+    assert!(config.home_at("192.0.2.10", 5060, Transport::Udp).is_some());
+    assert!(!config.home_at("198.51.100.10", 5060, Transport::Udp).is_some());
     assert!(config.validate().is_ok());
 }
 
@@ -135,8 +138,8 @@ fn home_addresses_are_compared_as_addresses() {
     let refused = config.validate_homes().expect_err("one address written twice");
     assert!(!refused.contains("is the first home"), "the first home's address: {refused}");
     assert!(refused.contains("homes \"inner\" and \"third\" share the address"), "{refused}");
-    assert_eq!(config.home_at("[2001:db8::10]", 5060), Some(0));
-    assert_eq!(config.home_at("2001:db8:0:0::10", 5060), Some(0));
+    assert_eq!(config.home_at("[2001:db8::10]", 5060, Transport::Udp), Some(0));
+    assert_eq!(config.home_at("2001:db8:0:0::10", 5060, Transport::Udp), Some(0));
 }
 
 /// A host read off a message that is a home's address in another spelling,
@@ -145,10 +148,10 @@ fn home_addresses_are_compared_as_addresses() {
 #[test]
 fn a_host_naming_a_home_in_another_spelling_is_that_homes() {
     let config = two_homes();
-    assert_eq!(config.home_at("::ffff:198.51.100.10", 5080), Some(1));
-    assert_eq!(config.home_at("[::ffff:198.51.100.10]", 5080), Some(1));
-    assert_eq!(config.home_at("::ffff:192.0.2.10", 5060), Some(0));
-    assert_eq!(config.home_at("::ffff:198.51.100.11", 5080), None);
+    assert_eq!(config.home_at("::ffff:198.51.100.10", 5080, Transport::Udp), Some(1));
+    assert_eq!(config.home_at("[::ffff:198.51.100.10]", 5080, Transport::Udp), Some(1));
+    assert_eq!(config.home_at("::ffff:192.0.2.10", 5060, Transport::Udp), Some(0));
+    assert_eq!(config.home_at("::ffff:198.51.100.11", 5080, Transport::Udp), None);
 }
 
 #[test]
@@ -169,4 +172,38 @@ fn homes_beyond_the_first_serve_a_node_alone() {
     assert!(refused.contains("behind the front proxy"), "{refused}");
     config.homes.truncate(1);
     assert!(config.validate_homes().is_ok(), "one home behind the proxy is today's node");
+}
+
+/// Two homes at one address and port differ by their transport, and a Via
+/// tells which it states.
+#[test]
+fn homes_of_one_address_are_told_apart_by_their_transport() {
+    let over = |name: &str, transport| Home { transport, ..home(name, "192.0.2.10", 5060) };
+    let mut config = two_homes();
+    config.homes = vec![over("udp", Transport::Udp), over("tcp", Transport::Tcp)];
+    assert_eq!(config.validate_homes(), Ok(()));
+    let place = |via: Via| config.home_stated_by(&via);
+    assert_eq!(place(Via::udp("192.0.2.10", 5060)), Some(0));
+    assert_eq!(place(Via::tcp("192.0.2.10", 5060)), Some(1));
+    assert_eq!(place(Via::tls("192.0.2.10", 5060)), None);
+    assert_eq!(config.home_over(Transport::Tcp, None), Some(1));
+    assert_eq!(config.home_over(Transport::Tls, Some("tcp")), None);
+
+    config.homes.push(over("again", Transport::Tcp));
+    let refused = config.validate_homes().unwrap_err();
+    assert!(refused.contains("192.0.2.10:5060 over TCP"), "{refused}");
+    config.homes = vec![over("tcp", Transport::Tcp)];
+    let refused = config.validate_homes().unwrap_err();
+    assert!(refused.contains("the node's own transport UDP"), "{refused}");
+}
+
+#[test]
+fn the_host_of_a_contact_is_a_name_or_an_address_one_node_is_reached_at() {
+    let read = |text: &str| text.parse::<ContactHost>().map(|host| host.as_str().to_string());
+    assert_eq!(read("sbc1.example.com").as_deref(), Ok("sbc1.example.com"));
+    assert_eq!(read("203.0.113.5").as_deref(), Ok("203.0.113.5"));
+    assert_eq!(read("[2001:db8::5]").as_deref(), Ok("2001:db8::5"));
+    for refused in ["", "a b", "sbc1.example.com:5061", "2001:db8::5", "0.0.0.0", "a;x=y", "a>"] {
+        assert!(read(refused).is_err(), "{refused:?}");
+    }
 }

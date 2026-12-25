@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use sip_message::emergency::is_emergency_request;
 use sip_message::header::{ProxyRequire, Unsupported, Via};
+use sip_message::option_tags::RESOURCE_PRIORITY;
 use sip_message::{hops, Method, SipMessage};
 
 use crate::addr::ProxyAddr;
@@ -30,6 +31,13 @@ use super::super::ProxyCore;
 use super::reply::extra_header;
 use super::target::{repeat_hop, Chosen};
 use super::{received_branch, Arrival, RouteOutcome};
+
+/// Whether `tag`, required of this proxy, names an extension it does not
+/// support (RFC 3261 §16.3 step 5). It supports `resource-priority` alone: it
+/// admits a call on its `Resource-Priority` (RFC 4412).
+fn unsupported_by_proxy(tag: &str) -> bool {
+    !tag.eq_ignore_ascii_case(RESOURCE_PRIORITY)
+}
 
 impl ProxyCore {
     /// What a send to `target` tells just before its packet is handed to the
@@ -123,12 +131,14 @@ impl ProxyCore {
         }
 
         match req.token_set::<ProxyRequire>() {
-            Some(Ok(required)) if !required.is_empty() => {
+            Some(Ok(required)) if required.iter().any(unsupported_by_proxy) => {
                 if method == Method::Ack {
                     self.metrics.record_reject("ack_proxy_require_unsupported");
                     return RouteOutcome { decision: RoutingDecisionKind::Reject, target: None };
                 }
-                let extra = [extra_header(Unsupported::of(required.iter()))];
+                let extra = [extra_header(Unsupported::of(
+                    required.iter().filter(|tag| unsupported_by_proxy(tag)),
+                ))];
                 return self
                     .reply_reject(
                         req,

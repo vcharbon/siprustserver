@@ -44,8 +44,8 @@ fn a_plain_18x_from_a_second_uas_socket_charges_the_uas() {
 }
 
 /// `require-reliable-1xx-on-require`: the INVITE demanded the extension, so
-/// a plain 18x is neither half of §3's disjunction — and the 420 rejecting
-/// the extension discharges the transaction whenever on it it goes out.
+/// a plain 18x is neither half of §3's disjunction, whether or not a 420
+/// rejects the extension after it; the 420 discharges what follows it.
 #[test]
 fn a_plain_18x_against_require_100rel_charges_the_uas() {
     let msgs = vec![
@@ -71,15 +71,15 @@ fn a_plain_18x_against_require_100rel_charges_the_uas() {
         Decision::Compliant
     ));
 
-    let rejected = vec![
+    let around_the_420 = vec![
         invite_on(1_000_000, "Require: 100rel\r\n", None, false),
         inv_resp(1_100_000, 180, "", false),
         inv_resp(1_200_000, 420, "Unsupported: 100rel\r\n", false),
+        inv_resp(1_300_000, 183, "", false),
     ];
-    assert!(
-        decide(&RequireReliable1xxOnRequire, &rejected).iter().all(|f| !f.violated()),
-        "the 420 discharges the transaction",
-    );
+    let f = decide(&RequireReliable1xxOnRequire, &around_the_420);
+    let charged: Vec<(usize, bool)> = f.iter().map(|f| (f.anchor, f.violated())).collect();
+    assert_eq!(charged, [(1, true), (3, false)], "the 180 was out before the 420: {f:?}");
 }
 
 /// A request the strict reading refuses owes its 400, not the reliable
@@ -119,7 +119,82 @@ fn a_reliable_1xx_without_client_opt_in_charges_the_uas() {
     ));
 }
 
-/// `no-reliable-1xx-on-in-dialog`: the METHOD of the request it answers is
+/// The ACK or the CANCEL the UAC sends on the INVITE's own branch (RFC 3261
+/// §17.1.1.3, §9.1).
+fn on_the_invites_branch(at_us: u64, method: &str) -> Msg {
+    let head = format!(
+        "{method} sip:b@h SIP/2.0\r\nMax-Forwards: 70\r\nVia: SIP/2.0/UDP h;branch={INV_BRANCH}\r\n\
+             From: <sip:a@h>;tag=fa\r\nTo: <sip:b@h>;tag=tb\r\nCSeq: 1 {method}\r\n\
+             Content-Length: 0\r\n\r\n"
+    );
+    let mut m =
+        msg(at_us, UAC, UAS, Kind::Request { method: method.to_string() }, 1, Some("tb"), head);
+    m.cseq_method = method.to_string();
+    m.via_branch = Some(INV_BRANCH.to_string());
+    m
+}
+
+/// What the two rules that read the answered request say of `msgs`.
+fn negotiated(msgs: &[Msg]) -> Vec<crate::verdict::Finding> {
+    let mut found = decide(&ReliableNeedsClientOptIn, msgs);
+    found.extend(decide(&NoReliable1xxOnNonInvite, msgs));
+    found
+}
+
+/// A capture that opens on the reliable provisional never carried its INVITE:
+/// the ACK of the failure, on the same branch, is not the request the
+/// provisional answers.
+#[test]
+fn the_ack_of_a_failure_is_not_the_request_a_provisional_answers() {
+    let f = negotiated(&[
+        inv_resp(1_000_000, 180, &reliable_rows(1), false),
+        inv_resp(1_100_000, 480, "", false),
+        on_the_invites_branch(1_200_000, "ACK"),
+    ]);
+    assert_eq!(f.len(), 2, "one occasion per rule, the 180: {f:?}");
+    assert!(f.iter().all(|x| matches!(x.decision, Decision::Undecidable(_))), "{f:?}");
+}
+
+/// The same with a CANCEL, which rides the INVITE's branch as a transaction
+/// of its own (RFC 3261 §9.1, §17.2.3).
+#[test]
+fn a_cancel_is_not_the_request_a_provisional_answers() {
+    let f = negotiated(&[
+        inv_resp(1_000_000, 180, &reliable_rows(1), false),
+        on_the_invites_branch(1_100_000, "CANCEL"),
+        inv_resp(1_200_000, 487, "", false),
+        on_the_invites_branch(1_300_000, "ACK"),
+    ]);
+    assert_eq!(f.len(), 2, "one occasion per rule, the 180: {f:?}");
+    assert!(f.iter().all(|x| matches!(x.decision, Decision::Undecidable(_))), "{f:?}");
+}
+
+/// Repeated `Supported` rows are one list (RFC 3261 §7.3.1), the compact `k`
+/// among them (§7.3.3): `100rel` on any of them opts the client in.
+#[test]
+fn a_100rel_on_any_supported_row_opts_the_client_in() {
+    let decision = |rows: &str| {
+        let msgs = vec![
+            invite_on(1_000_000, rows, None, false),
+            inv_resp(1_100_000, 180, &reliable_rows(1), false),
+        ];
+        let mut found = decide(&ReliableNeedsClientOptIn, &msgs);
+        assert_eq!(found.len(), 1, "{rows:?}: {found:?}");
+        found.remove(0).decision
+    };
+    for opted in [
+        "Supported: resource-priority\r\nSupported: timer,replaces,100rel\r\n",
+        "Supported: timer\r\nk: 100rel\r\n",
+        "k: timer\r\nk: 100rel\r\n",
+    ] {
+        let d = decision(opted);
+        assert!(matches!(d, Decision::Compliant), "{opted:?}: {d:?}");
+    }
+    let d = decision("Supported: resource-priority\r\nSupported: timer\r\n");
+    assert!(matches!(d, Decision::Violated(_)), "no row lists 100rel: {d:?}");
+}
+
+/// `no-reliable-1xx-on-non-invite`: the METHOD of the request it answers is
 /// what makes the provisional an offence (RFC 3262 §3 — "any method but
 /// INVITE"), so an UPDATE is charged and a re-INVITE is not.
 #[test]
@@ -128,9 +203,9 @@ fn a_reliable_1xx_to_a_non_invite_request_charges_the_uas() {
         update_on(1_000_000, "Supported: 100rel\r\n"),
         update_resp(1_100_000, 183, &reliable_rows(1)),
     ];
-    let f = decide(&NoReliable1xxOnInDialog, &msgs);
+    let f = decide(&NoReliable1xxOnNonInvite, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
-    let Decision::Violated(Evidence::InDialogReliable1xx { method, request_msg, .. }) =
+    let Decision::Violated(Evidence::NonInviteReliable1xx { method, request_msg, .. }) =
         &f[0].decision
     else {
         panic!("non-INVITE evidence: {:?}", f[0].decision)
@@ -141,7 +216,7 @@ fn a_reliable_1xx_to_a_non_invite_request_charges_the_uas() {
         invite_on(1_000_000, "Supported: 100rel\r\n", None, false),
         inv_resp(1_100_000, 180, &reliable_rows(1), false),
     ];
-    assert!(matches!(decide(&NoReliable1xxOnInDialog, &initial)[0].decision, Decision::Compliant));
+    assert!(matches!(decide(&NoReliable1xxOnNonInvite, &initial)[0].decision, Decision::Compliant));
 }
 
 /// A re-INVITE is an INVITE: RFC 3262 §3's To-tag prohibition is written
@@ -153,7 +228,7 @@ fn a_reliable_1xx_to_a_re_invite_is_compliant() {
         invite_on(1_000_000, "Supported: 100rel\r\n", Some("tb"), false),
         inv_resp(1_100_000, 183, &reliable_rows(1), false),
     ];
-    let f = decide(&NoReliable1xxOnInDialog, &msgs);
+    let f = decide(&NoReliable1xxOnNonInvite, &msgs);
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
 }

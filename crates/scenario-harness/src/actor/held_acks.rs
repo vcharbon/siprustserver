@@ -21,13 +21,9 @@ pub(super) struct HeldAck {
     pub(super) sdp: Option<String>,
 }
 
-/// Park until the earliest held ACK is due (or forever if none) — the delayed
-/// automatic's own reactor arm.
-pub(super) async fn wait_held_ack(held: &[HeldAck]) {
-    match held.iter().map(|h| h.at).min() {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
-    }
+/// When the earliest held ACK is due: the delayed automatic's own reactor arm.
+pub(super) fn due(held: &[HeldAck]) -> Option<Instant> {
+    held.iter().map(|h| h.at).min()
 }
 
 /// Fire the earliest held ACK: send it on the confirmed dialog (idempotent,

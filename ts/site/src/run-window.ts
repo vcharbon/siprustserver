@@ -18,6 +18,8 @@ export interface Window {
   readonly finishedAt: string
   /** What the bounds were read from: the `runs` row, or the bundle's mtimes. */
   readonly source: string
+  /** The lane the run ran on, as its row states it; absent where the database holds none. */
+  readonly lane?: string
 }
 
 export interface Interface {
@@ -34,6 +36,7 @@ export class Service extends Context.Service<Service, Interface>()("@sip/site/Ru
 interface RunRow {
   readonly started_at: Date
   readonly finished_at: Date | null
+  readonly lane: string
 }
 
 export const layer = Layer.effect(
@@ -45,7 +48,7 @@ export const layer = Layer.effect(
 
     const row = Effect.fn("RunWindow.row")(function*(runId: number) {
       const rows = yield* sql<RunRow>`
-        SELECT started_at, finished_at FROM runs WHERE id = ${runId}
+        SELECT started_at, finished_at, lane FROM runs WHERE id = ${runId}
       `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<RunRow>))
       return rows[0]
     })
@@ -80,7 +83,8 @@ export const layer = Layer.effect(
         return {
           startedAt: record.started_at.toISOString(),
           finishedAt: (record.finished_at ?? new Date()).toISOString(),
-          source: `runs row ${runId}`
+          source: `runs row ${runId}`,
+          lane: record.lane
         } satisfies Window
       }
       const found = yield* stamps(runDir)

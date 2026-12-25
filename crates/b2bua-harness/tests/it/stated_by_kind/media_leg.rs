@@ -37,7 +37,7 @@ fn announcing(route: &mut RouteDecision, bob_port: u16) {
         toward_originator: None,
         toward_originated: Some(AdvertisedCapabilities {
             allow: split(FACE_ALLOW),
-            supported: tokens(&["replaces"]),
+            supported: tokens(&["path"]),
             accept: tokens(&["application/sdp"]),
         }),
         by_kind: vec![KindAdvertisement {
@@ -93,7 +93,7 @@ async fn the_legs_a_service_dials_take_the_dialog_creating_invite_kind() {
 
     let mut mrf_uas = mrf.receive("INVITE").await;
     assert_eq!(lines(&mrf_uas, HeaderName::Allow), [DIALLED_ALLOW], "the media leg's INVITE");
-    assert_eq!(lines(&mrf_uas, HeaderName::Supported), ["replaces"], "the media leg's INVITE");
+    assert_eq!(lines(&mrf_uas, HeaderName::Supported), ["path"], "the media leg's INVITE");
     assert!(lines(&mrf_uas, HeaderName::Accept).is_empty(), "the media leg's INVITE");
     mrf_uas.respond(200, "OK").with_sdp(ANSWER).await;
     mrf.receive("ACK").await;
@@ -113,7 +113,7 @@ async fn the_legs_a_service_dials_take_the_dialog_creating_invite_kind() {
 
     let mut uas = s.bob.receive("INVITE").await;
     assert_eq!(lines(&uas, HeaderName::Allow), [DIALLED_ALLOW], "the destination's INVITE");
-    assert_eq!(lines(&uas, HeaderName::Supported), ["replaces"], "the destination's INVITE");
+    assert_eq!(lines(&uas, HeaderName::Supported), ["path"], "the destination's INVITE");
     assert_eq!(lines(&uas, HeaderName::Accept), ["application/sdp"], "the destination's INVITE");
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     call.expect(200).await;

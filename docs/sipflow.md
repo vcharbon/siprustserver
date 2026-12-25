@@ -29,7 +29,7 @@ uses (`sip_message::ToolReading`); without it, the RFC and the default bounds.
 ## Review mode: the RFC rules on the selected calls
 
 `--rfc` reviews the calls the selection chose in the same run, under every rule
-`rfc-rules` holds (`--list-rules` prints their tokens). Every hit prints under
+`rfc-rules` runs, the deactivated ones left out (`--list-rules` prints their tokens). Every hit prints under
 its ladder (or as `rfc #n …` lines with `--list`); the per-rule summary, the
 rules that had an occasion, goes to stderr. The review runs over every
 selected group whatever `--limit` prints.

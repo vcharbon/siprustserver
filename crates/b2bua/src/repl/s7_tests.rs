@@ -347,8 +347,7 @@ async fn supervisor_readiness_flips_not_ready_to_ready_to_draining() {
 
     // Before start/catch-up: no peers known yet OR not current → NotReady. We
     // start the supervisor first so a peer exists and is genuinely not-current.
-    a_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
     let resp =
         build_options_health_response(&readiness, &ov(), &tagger, &req, &CapabilitySet::default());
     assert_eq!(resp.status(), 503, "before catch-up: NotReady");
@@ -398,7 +397,7 @@ async fn own_endpoint_withdrawn_latches_without_sigterm() {
     let mut own = a_sup.self_endpoint();
 
     // Not yet published: the informer shows the pool without this worker.
-    let membership = SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone());
+    let membership = SimulatedMembership::new(vec![Peer::new("B", "B")]);
     a_sup.start(Arc::new(membership.clone()));
     tick(100).await;
     assert!(!a_sup.is_withdrawn(), "absent before publication is not a withdrawal");
@@ -495,8 +494,7 @@ async fn departed_unreachable_peer_does_not_wedge_readiness_not_ready() {
     );
 
     // Boot seeing the peer once (its pre-restart, now-stale identity).
-    let membership =
-        Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone()));
+    let membership = Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")]));
     a_sup.start(membership.clone());
 
     // Let the Reclaim puller spawn + fail its first connect. Stay well under the
@@ -594,8 +592,7 @@ async fn a_not_ready_member_is_pulled_but_does_not_gate_readiness() {
         resolve,
         fast_config(),
     );
-    let membership =
-        Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone()));
+    let membership = Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")]));
     a_sup.start(membership.clone());
     tick(100).await;
     assert!(!a_sup.all_current(), "a ready peer still pending gates readiness (sanity)");

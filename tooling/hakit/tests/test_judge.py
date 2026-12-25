@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from kit import T0, record, rejected, timed_out
 
+from hakit import jsonval as jv
 from hakit.classify import Impact, SetupLatency, classify
 from hakit.judge import judge
 from hakit.jsonval import Json
@@ -160,6 +161,30 @@ def test_a_window_injected_after_the_failure_is_no_candidate() -> None:
     assert [i["candidate_windows"] for i in in_dialog] == [["001-kill_worker"], ["001-kill_worker"]]
 
 
+def compound(event: str, delay_at: int, strike_at: int, closed: int) -> Window:
+    """A delay injected at `delay_at`, then a crash at `strike_at`, its strike."""
+    phases = [Phase("inject", delay_at, "net_delay"), Phase("inject", strike_at, "kill_worker")]
+    return Window(event, "schedule", ["net_delay", "kill_worker"], "kill", "ok", delay_at, closed, phases)
+
+
+def test_a_call_born_between_a_compound_window_s_injects_and_lost_after_it_closed_is_its_candidate() -> None:
+    """Both calls are born under the delay, before the crash: `held`'s BYE
+    draws 481 after the close, `gave-up`'s caller gives up on a step long
+    after it. Each lived through the strike, so the window is its candidate."""
+    w = compound("001-net_delay+kill_worker", T0, T0 + 75_000, T0 + 180_000)
+    held = record("held", T0 + 7_000, "cut", ended=190_000, failures=[{"at_ms": T0 + 193_000, "kind": "dialog_request", "method": "BYE", "code": 481}])
+    gave_up = record("gave-up", T0 + 70_000, "cut", ended=255_000, failures=[{"at_ms": T0 + 325_000, "kind": "protocol", "rule": "step-timeout"}])
+    _, in_dialog, unatt = run([held, gave_up], [w])
+    assert unatt == []
+    entries = sorted((jv.string(i, "call_id"), jv.string(i, "class"), jv.strings(i, "candidate_windows")) for i in in_dialog)
+    assert entries == [
+        ("gave-up", "call_cut", ["001-net_delay+kill_worker"]),
+        ("gave-up", "protocol_anomaly", ["001-net_delay+kill_worker"]),
+        ("held", "call_cut", ["001-net_delay+kill_worker"]),
+        ("held", "dialog_request_failed", ["001-net_delay+kill_worker"]),
+    ]
+
+
 def test_a_window_holding_the_failure_is_a_candidate_for_a_call_started_after_its_inject() -> None:
     w = window("001-kill_worker", T0 + 5_000, T0 + 60_000)
     late = record("a", T0 + 5_093, "cut", ended=30_000, failures=[{"at_ms": T0 + 13_000, "kind": "dialog_request", "method": "BYE", "code": 503}])
@@ -275,7 +300,43 @@ def test_an_in_dialog_impact_no_entry_names_stays_an_in_dialog_finding() -> None
     ]
 
 
-def test_an_in_dialog_impact_after_the_window_takes_no_allowance() -> None:
+def test_an_in_dialog_impact_after_the_window_takes_its_allowance_only_if_its_call_lived_through_the_strike() -> None:
     w = window("001-outage", T0 + 10_000, T0 + 40_000, budget="outage")
-    _, in_dialog, _ = run([stranded("s", T0, T0 + 45_000)], [w])
-    assert [i["class"] for i in in_dialog] == ["call_stranded", "dialog_request_failed"]
+    per, in_dialog, _ = run([stranded("s", T0, T0 + 45_000)], [w])
+    assert [(r["class"], r["count"], r["finding"]) for r in per["001-outage"]] == [
+        ("call_stranded", 1, False),
+        ("dialog_request_failed", 1, False),
+    ]
+    assert in_dialog == []
+    per, in_dialog, unatt = run([stranded("born-after", T0 + 12_000, T0 + 45_000)], [w])
+    assert per["001-outage"] == [] and in_dialog == []
+    assert [u["class"] for u in unatt] == ["call_stranded", "dialog_request_failed"]
+
+
+def test_a_loss_held_by_a_later_window_is_charged_to_the_strike_its_call_lived_through() -> None:
+    """The call lived through the outage's strike; its BYE fails inside a
+    strict compound window, under its delay, before its crash: the outage's
+    allowance takes it, the later window holds nothing."""
+    outage = window("001-outage", T0 + 10_000, T0 + 40_000, budget="outage")
+    phases = [Phase("inject", T0 + 100_000, "net_delay"), Phase("inject", T0 + 150_000, "kill_worker")]
+    later = Window("002-net_delay+kill_worker", "schedule", ["net_delay", "kill_worker"], "strict", "ok", T0 + 100_000, T0 + 200_000, phases)
+    per, in_dialog, unatt = run([stranded("s", T0, T0 + 120_000)], [outage, later])
+    assert [(r["class"], r["count"], r["finding"]) for r in per["001-outage"]] == [
+        ("call_stranded", 1, False),
+        ("dialog_request_failed", 1, False),
+    ]
+    assert per["002-net_delay+kill_worker"] == [] and in_dialog == [] and unatt == []
+
+
+def test_a_later_window_s_allowance_never_excuses_a_loss_an_earlier_strike_does_not_allow() -> None:
+    """The call lived through a strict crash, then an outage whose window
+    holds its failed BYE and allows it: the crash's budget does not, so the
+    loss stays an in-dialog finding naming both windows."""
+    crash = window("001-kill_worker", T0 + 10_000, T0 + 40_000, budget="strict")
+    outage = window("002-outage", T0 + 100_000, T0 + 160_000, budget="outage")
+    per, in_dialog, _ = run([stranded("s", T0, T0 + 120_000)], [crash, outage])
+    assert per["002-outage"] == []
+    assert [(i["class"], i["candidate_windows"]) for i in in_dialog] == [
+        ("call_stranded", ["001-kill_worker", "002-outage"]),
+        ("dialog_request_failed", ["001-kill_worker", "002-outage"]),
+    ]

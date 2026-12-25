@@ -1,7 +1,7 @@
 //! A new INVITE refused before any transaction exists draws one answer,
 //! whichever stage judges each of its copies: the ingress brake on arrival or
 //! the transaction layer's deferred-backlog ceiling behind the queue. Every
-//! copy gets the same bytes — one To-tag, one `Retry-After`, no `Reason` — as
+//! copy gets the same bytes — one To-tag, no `Retry-After`, no `Reason` — as
 //! a stateless UAS owes a retransmission (RFC 3261 §8.2.7), and the INVITE is
 //! counted once on `b2bua_new_calls_total`. A copy of an INVITE a live server
 //! transaction holds is that transaction's to answer, never the brake's
@@ -18,16 +18,10 @@ use sip_message::{CustomParser, Method, SipMessage, SipParser};
 
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 
-/// A SUT whose brake engages at `threshold_pct` of `queue_max`, refusing
-/// under a jittered `Retry-After`, so two independently phrased answers to one
-/// INVITE would differ.
+/// A SUT whose brake engages at `threshold_pct` of `queue_max`.
 fn braked(bob_port: u16, queue_max: usize, threshold_pct: u32) -> B2buaSutBuilder {
     B2buaSut::route_all_to("127.0.0.1", bob_port)
         .ingress_brake(IngressBrakeConfig::by_depth(queue_max, threshold_pct))
-        .tune(|c| {
-            c.retry_after_base_sec = 5;
-            c.retry_after_jitter_sec = 30;
-        })
 }
 
 /// Every final to an INVITE `agent` received, as it came off the wire.
@@ -76,8 +70,8 @@ async fn received(agent: &Agent, n: usize, finals: bool) {
     }
 }
 
-/// The two 503s `agent` received are one answer: the same bytes, a To-tag, a
-/// `Retry-After`, no `Reason`.
+/// The two 503s `agent` received are one answer: the same bytes, a To-tag,
+/// no `Retry-After`, no `Reason`.
 async fn assert_one_answer(agent: &Agent) {
     let finals = invite_finals(agent).await;
     assert_eq!(finals.len(), 2, "one 503 per copy: {finals:?}");
@@ -87,7 +81,11 @@ async fn assert_one_answer(agent: &Agent) {
     assert_eq!(text[0], text[1], "every copy of one INVITE draws the same bytes (RFC 3261 §8.2.7)");
     let to = text[0].lines().find(|l| l.starts_with("To:")).expect("a To line");
     assert!(to.contains(";tag="), "{to}");
-    assert!(text[0].contains("\r\nRetry-After: "), "{}", text[0]);
+    assert!(
+        !text[0].contains("\r\nRetry-After:"),
+        "a refused INVITE's 503 carries no Retry-After: {}",
+        text[0]
+    );
     assert!(!text[0].contains("\r\nReason:"), "a refused INVITE's 503 carries no Reason");
 }
 

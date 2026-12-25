@@ -108,6 +108,11 @@ impl DialogIds {
         }
     }
 
+    /// These identifiers under the To-tag `tag`.
+    pub fn under_to_tag(self, tag: &str) -> Self {
+        Self { to_tag: tag.to_string(), ..self }
+    }
+
     /// The BYE `from` sends in this dialog, as one datagram.
     pub fn bye(&self, from: &Agent, cseq: u32, branch: &str) -> Vec<u8> {
         self.request(from, "BYE", cseq, branch, "")

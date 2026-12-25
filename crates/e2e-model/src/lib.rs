@@ -23,10 +23,7 @@ pub mod registry;
 pub mod shape;
 
 pub use bindings::{validate_bindings, BindingMode, BindingPool, BindingResolver, ResolvedBinding};
-pub use checks::{
-    all_passed, evaluate_blocks, evaluate_blocks_over, evaluate_case, evaluate_case_over, Bindings,
-    CheckVerdict,
-};
+pub use checks::{all_passed, evaluate_blocks_over, evaluate_case_over, Bindings, CheckVerdict};
 pub use egress::{
     ApiCall, ApiCallDestination, ApiCallRoute, CalleeTarget, EgressPolicy, EgressRewrite,
 };
@@ -43,7 +40,7 @@ pub use model::{
     ModelError, TestCase,
 };
 pub use registry::{
-    intern, intern_legs, intern_prefixes, LegSpec, LoadFactory, Scenario, ScenarioInputs,
-    ShapeDescriptor, ShapeRegistry, ShapeSource,
+    intern, intern_legs, LegSpec, LoadFactory, Scenario, ScenarioInputs, ShapeDescriptor,
+    ShapeRegistry, ShapeSource,
 };
 pub use shape::{Anchor, CoreInput, ShapeCatalog, ShapeSpec};

@@ -37,9 +37,9 @@ use sip_message::SipRequest;
 use tokio::time::Instant;
 
 use super::cancel_in_consult::consult_writing_its_cancel;
-use super::commit::commit_turn;
 use super::off_wire;
 use super::pinned::{Missing, TurnConfig};
+use super::runaway::{commit_counted, counted_own};
 use super::turn_mark::TurnKind;
 use super::RouterCtx;
 use crate::caps::{hold, Checked, Gauge};
@@ -49,7 +49,7 @@ use crate::rules::invariants::{enforce, finalize, UnansweredCaller};
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
 use crate::rules::ActionExecutor;
 use crate::setup_budget::SetupBudget;
-use crate::turn_probe::TurnPoint;
+use crate::turn_probe::{SharedStep, TurnPoint};
 use crate::undecided::Settled;
 use b2bua_sdk::event::CallEvent;
 
@@ -96,6 +96,7 @@ pub(super) async fn settle_undecided(
     mut call: Call,
     seeded: usize,
 ) {
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Settle(call_ref));
     // A CANCEL the layer took for the INVITE before the call was resident
     // marked its setup: the call ends cancelled.
     if ctx.state.is_setup_cancelled(call_ref, call.a_leg_invite.cseq) {
@@ -183,6 +184,7 @@ pub(super) fn reask_budget(ctx: &RouterCtx, event: &CallEvent) -> Option<SetupBu
 /// clock's reading after its consult, as the initial INVITE's does.
 pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: SetupBudget) {
     let _guard = ctx.state.lock(call_ref).await;
+    super::reclaim::meet_ahead(ctx, call_ref).await;
     let Some(call) = ctx.state.peek(call_ref) else { return };
     let cseq = call.a_leg_invite.cseq;
     let cancelled = || ctx.state.is_setup_cancelled(call_ref, cseq);
@@ -289,7 +291,8 @@ pub(super) async fn reask_turn(ctx: &Arc<RouterCtx>, call_ref: &str, budget: Set
     // A decision another node may have asked.
     result.effects.reasked = !refused;
     let turn_label = &"the re-ask of an undecided call's decision";
-    commit_turn(ctx, call_ref, result, now_ms, turn_label, None, Some(&mut turn)).await;
+    let counted = counted_own(ctx, result);
+    commit_counted(ctx, call_ref, counted, now_ms, turn_label, None, &mut turn).await;
 }
 
 /// Report at the turn-point seam the re-ask turn of `call_ref` that asked

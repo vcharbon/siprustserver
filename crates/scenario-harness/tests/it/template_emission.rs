@@ -14,7 +14,7 @@
 //! SUT-less — the §17.1.1.3 ACK-to-final and the minted To-tag, neither present
 //! in any template — are pinned in [`automatics_fire_though_absent_from_templates`].
 
-use scenario_harness::{EmitOpts, Harness, MatchOpts, MessageTemplate, Mismatch, TemplateHeader};
+use scenario_harness::{Harness, MatchOpts, MessageTemplate, Mismatch, TemplateHeader};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{Method, SipHeader, SipMessage, SipParser};
 
@@ -90,7 +90,7 @@ async fn template_invite_regenerates_dialog_fields_and_freezes_headers() {
     ));
     let tmpl = MessageTemplate::from_message(&captured);
 
-    let mut call = alice.invite(&bob).template(&tmpl, EmitOpts::default()).send().await;
+    let mut call = alice.invite(&bob).template(&tmpl).send().await;
 
     let mut uas = bob.receive("INVITE").await;
     let req = uas.request().clone();
@@ -184,7 +184,7 @@ async fn template_in_dialog_update_reuses_dialog_identifiers() {
         ],
         OFFER.as_bytes().to_vec(),
     );
-    let mut upd_txn = dialog.send_template(&update, EmitOpts::default()).await;
+    let mut upd_txn = dialog.send_template(&update).await;
 
     let mut ubob = bob.receive("UPDATE").await;
     let ureq = ubob.request().clone();
@@ -239,7 +239,7 @@ async fn template_response_freezes_unusual_headers() {
         ],
         ANSWER.as_bytes().to_vec(),
     );
-    uas.respond_template(&answer, EmitOpts::default()).send().await;
+    uas.respond_template(&answer).send().await;
 
     let ok = call.expect(200).await;
     // To-tag regenerated (minted by the stack), not carried by the template.
@@ -280,7 +280,7 @@ async fn template_compact_via_does_not_duplicate_on_the_wire() {
         ],
         OFFER.as_bytes().to_vec(),
     );
-    let mut call = alice.invite(&bob).template(&tmpl, EmitOpts::default()).send().await;
+    let mut call = alice.invite(&bob).template(&tmpl).send().await;
 
     let mut uas = bob.receive("INVITE").await;
     let req = uas.request().clone();
@@ -329,7 +329,7 @@ async fn template_frozen_non_sdp_content_type_emits_exactly_one() {
         vec![TemplateHeader::frozen("Content-Type", "application/xml")],
         body.clone(),
     );
-    let mut info_txn = dialog.send_template(&info, EmitOpts::default()).await;
+    let mut info_txn = dialog.send_template(&info).await;
 
     let mut ibob = bob.receive("INFO").await;
     let ireq = ibob.request().clone();
@@ -376,7 +376,7 @@ async fn template_body_without_content_type_emits_no_content_type() {
         vec![TemplateHeader::frozen("Subject", "no-ct")],
         b"opaque-bytes-no-ct".to_vec(),
     );
-    let _call = alice.invite(&bob).template(&tmpl, EmitOpts::default()).send().await;
+    let _call = alice.invite(&bob).template(&tmpl).send().await;
 
     let refused = bob.try_receive("INVITE").await.err().expect("bob refuses the INVITE");
     assert!(
@@ -406,12 +406,7 @@ async fn template_preserves_prior_with_header() {
         ],
         OFFER.as_bytes().to_vec(),
     );
-    let mut call = alice
-        .invite(&bob)
-        .with_header("X-Pre", "kept")
-        .template(&tmpl, EmitOpts::default())
-        .send()
-        .await;
+    let mut call = alice.invite(&bob).with_header("X-Pre", "kept").template(&tmpl).send().await;
 
     let mut uas = bob.receive("INVITE").await;
     let req = uas.request().clone();
@@ -449,8 +444,7 @@ async fn out_of_dialog_template_method_mismatch_panics() {
 
     // An INVITE template handed to an OPTIONS builder must panic.
     let invite_tmpl = MessageTemplate::request(Method::Invite, Vec::new(), Vec::new());
-    let _ =
-        alice.request(OutOfDialogMethod::Options, &bob).template(&invite_tmpl, EmitOpts::default());
+    let _ = alice.request(OutOfDialogMethod::Options, &bob).template(&invite_tmpl);
 }
 
 /// Compact-name fidelity: an INVITE captured with all-compact names (v/f/t/i/m/c/l) replays with
@@ -483,7 +477,7 @@ l: {}\r\n\r\n{}",
     );
     let tmpl = MessageTemplate::from_message(&parse(compact.as_bytes()));
 
-    let mut call = alice.invite(&bob).template(&tmpl, EmitOpts::default()).send().await;
+    let mut call = alice.invite(&bob).template(&tmpl).send().await;
     let mut uas = bob.receive("INVITE").await;
     let req = uas.request().clone();
     let text = String::from_utf8_lossy(req.image()).into_owned();
@@ -549,7 +543,7 @@ async fn template_full_name_capture_replays_full_names() {
     );
     let tmpl = MessageTemplate::from_message(&parse(&full));
 
-    let mut call = alice.invite(&bob).template(&tmpl, EmitOpts::default()).send().await;
+    let mut call = alice.invite(&bob).template(&tmpl).send().await;
     let mut uas = bob.receive("INVITE").await;
     let text = String::from_utf8_lossy(uas.request().image()).into_owned();
 
@@ -610,7 +604,7 @@ Content-Length: {}\r\n\r\n{}",
     let mut uas = bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
-    uas.respond_template(&tmpl, EmitOpts::default()).send().await;
+    uas.respond_template(&tmpl).send().await;
 
     let ok = call.expect(200).await;
     let text = String::from_utf8_lossy(ok.image()).into_owned();
@@ -664,7 +658,7 @@ async fn template_reinvite_compact_supported_not_duplicated() {
         ],
         OFFER.as_bytes().to_vec(),
     );
-    let mut re = dialog.send_template(&reinvite, EmitOpts::default()).await;
+    let mut re = dialog.send_template(&reinvite).await;
 
     let mut rbob = bob.receive("INVITE").await;
     let rreq = rbob.request().clone();
@@ -752,7 +746,7 @@ async fn expect_template_response_unchanged_replay_passes() {
     let mut uas = bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
-    uas.respond_template(&tmpl, EmitOpts::default()).send().await;
+    uas.respond_template(&tmpl).send().await;
 
     let ok = call.expect(200).await;
     let got = SipMessage::Response(ok);
@@ -787,7 +781,7 @@ async fn expect_template_response_frozen_drift_returns_mismatch() {
     let mut uas = bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
-    uas.respond_template(&tmpl_drift, EmitOpts::default()).send().await;
+    uas.respond_template(&tmpl_drift).send().await;
 
     let ok = call.expect(200).await;
     let got = SipMessage::Response(ok);
@@ -821,7 +815,7 @@ async fn server_txn_expect_template_matches_and_detects_drift() {
 
     let tmpl = captured_invite_tmpl("plan-a");
     let drift = captured_invite_tmpl("plan-b");
-    let mut call = alice.invite(&bob).template(&tmpl, EmitOpts::default()).send().await;
+    let mut call = alice.invite(&bob).template(&tmpl).send().await;
     let mut uas = bob.receive("INVITE").await;
 
     assert_eq!(
@@ -877,7 +871,7 @@ Content-Length: {}\r\n\r\n{}",
     );
     let tmpl = MessageTemplate::from_message(&parse(raw.as_bytes()));
 
-    let mut call = alice.invite(&bob).template(&tmpl, EmitOpts::default()).send().await;
+    let mut call = alice.invite(&bob).template(&tmpl).send().await;
     let mut uas = bob.receive("INVITE").await;
 
     // Round-trip: the received INVITE matches its own template.
@@ -937,7 +931,7 @@ Content-Length: {}\r\n\r\n{}",
     let mut uas = bob.receive("INVITE").await;
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
-    uas.respond_template(&tmpl, EmitOpts::default()).send().await;
+    uas.respond_template(&tmpl).send().await;
 
     let ok = call.expect(200).await;
     let contact = ok
@@ -988,7 +982,7 @@ async fn automatics_fire_though_absent_from_templates() {
         ],
         OFFER.as_bytes().to_vec(),
     );
-    let mut call = alice.invite(&bob).template(&invite, EmitOpts::default()).send().await;
+    let mut call = alice.invite(&bob).template(&invite).send().await;
 
     let mut uas = bob.receive("INVITE").await;
     let busy = MessageTemplate::response(
@@ -997,7 +991,7 @@ async fn automatics_fire_though_absent_from_templates() {
         vec![TemplateHeader::frozen("Retry-After", "30")],
         Vec::new(),
     );
-    uas.respond_template(&busy, EmitOpts::default()).send().await;
+    uas.respond_template(&busy).send().await;
 
     // The UAC auto-ACKs the non-2xx final (RFC 3261 §17.1.1.3) — an automatic
     // that appears in NO template.

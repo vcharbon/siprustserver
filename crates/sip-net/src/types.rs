@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use sip_clock::Clock;
 use sip_message::Bytes;
@@ -15,8 +16,74 @@ use sip_message::Bytes;
 use crate::arrival::Arrival;
 use crate::parse_guard::ParseOutcome;
 pub use crate::queue::QueueLoad;
+use crate::stream::PeerName;
+use crate::stream::{PeerIdentity, PeerKey, QueuePlace};
 
-/// One received datagram handed up from an endpoint's inbound queue.
+/// One connection of a stream endpoint, by a number no other connection of that
+/// endpoint ever has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ConnectionId {
+    number: u64,
+    /// Its authenticated peer: once the connection is gone, what was for it goes
+    /// to that peer or to nobody.
+    peer: Option<PeerKey>,
+}
+
+impl ConnectionId {
+    pub const fn new(number: u64) -> Self {
+        Self { number, peer: None }
+    }
+
+    pub(crate) const fn of_peer(number: u64, peer: Option<PeerKey>) -> Self {
+        Self { number, peer }
+    }
+
+    /// Whether both are of one authenticated peer, or neither peer is known.
+    pub fn is_of_the_peer_of(self, other: Self) -> bool {
+        self.peer == other.peer
+    }
+
+    /// Whether its peer is authenticated.
+    pub const fn is_of_a_known_peer(self) -> bool {
+        self.peer.is_some()
+    }
+
+    pub const fn number(self) -> u64 {
+        self.number
+    }
+
+    pub(crate) const fn peer(self) -> Option<PeerKey> {
+        self.peer
+    }
+}
+
+/// Whom a message is for, beside the address it goes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recipient {
+    /// Whoever is on this connection.
+    Connection(ConnectionId),
+    /// This authenticated peer, on any connection of its own, and nobody else.
+    Peer(PeerAt),
+}
+
+/// An authenticated peer, and which of the boxes that may prove its name is meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerAt {
+    pub name: PeerName,
+    /// The address of the connection it was last heard on, if any: where a message
+    /// finds nobody at the address it goes to, this one is preferred to the others of
+    /// that name.
+    pub last_at: Option<SocketAddr>,
+}
+
+impl From<PeerName> for PeerAt {
+    fn from(name: PeerName) -> Self {
+        Self { name, last_at: None }
+    }
+}
+
+/// One received datagram, or one message of a connection, handed up from an
+/// endpoint's inbound queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UdpPacket {
     pub raw: Bytes,
@@ -26,6 +93,9 @@ pub struct UdpPacket {
     /// drive the self-gate's ELU arm — so an age MUST be taken against that
     /// same monotonic-anchored `Clock`: differencing it against a raw
     /// `SystemTime` reading folds unbounded wall-vs-monotonic drift into it.
+    /// The endpoint reads it so
+    /// ([`UdpEndpoint::arrival_age`](crate::UdpEndpoint::arrival_age)). `0`
+    /// states no arrival.
     pub arrival_ms: u64,
     /// The parse of `raw` a pre-ingress hook made on the receive path
     /// ([`Arrival::parse`]). The consumer takes it and parses `raw` itself
@@ -35,14 +105,48 @@ pub struct UdpPacket {
     /// order of the copies it carried, where it keeps one; `None` from a
     /// socket. An order, never a time.
     pub place: Option<u64>,
+    /// The connection a stream endpoint received it on; `None` over UDP.
+    pub connection: Option<ConnectionId>,
+    /// The authenticated peer that sent it; `None` where the endpoint
+    /// authenticates nobody.
+    pub peer: Option<Arc<PeerIdentity>>,
+    /// How long before this message was taken its connection fell behind: the
+    /// message waited that long at most, unread and then queued. Zero over UDP
+    /// and for one that entered the queue while its connection was not behind.
+    pub behind: Duration,
+    /// The place it keeps in its connection's queue, none over UDP and in a
+    /// clone. Once dropped, the connection may send one more.
+    pub queued: QueuePlace,
 }
 
 impl UdpPacket {
-    /// The datagram `raw` from `src` stamped `arrival_ms`, with no parse and
-    /// no place.
+    /// The datagram `raw` from `src` stamped `arrival_ms`, with no parse,
+    /// no place and no connection.
     pub fn unparsed(raw: impl Into<Bytes>, src: SocketAddr, arrival_ms: u64) -> Self {
-        Self { raw: raw.into(), src, arrival_ms, parsed: None, place: None }
+        Self {
+            raw: raw.into(),
+            src,
+            arrival_ms,
+            parsed: None,
+            place: None,
+            connection: None,
+            peer: None,
+            behind: Duration::ZERO,
+            queued: QueuePlace::default(),
+        }
     }
+}
+
+/// How long before `clock`'s reading now a datagram stamped `arrival_ms` on it
+/// ([`UdpPacket::arrival_ms`]) arrived. Zero for `0`, which states no arrival,
+/// and for a stamp ahead of the reading. The stamp and the reading are whole
+/// milliseconds, so the age is within 1 ms of the time passed, over or under.
+pub fn arrival_age(arrival_ms: u64, clock: &Clock) -> Duration {
+    if arrival_ms == 0 {
+        return Duration::ZERO;
+    }
+    let now_ms = u64::try_from(clock.now_ms()).unwrap_or(0);
+    Duration::from_millis(now_ms.saturating_sub(arrival_ms))
 }
 
 /// How an inbound datagram fared at the receiving endpoint's inbox, recorded on
@@ -137,6 +241,10 @@ pub enum SendNote {
 /// endpoint re-emits or its loss model drops, both below the recording.
 pub type SendTap = Arc<dyn Fn(&[u8], SocketAddr, SendNote) + Send + Sync>;
 
+/// Told of each message an endpoint took for a peer no connection could be
+/// opened to, and of that peer: the message never left.
+pub type UnreachedTap = Arc<dyn Fn(Bytes, SocketAddr) + Send + Sync>;
+
 /// Per-endpoint counters: the live atomics behind an endpoint, plus the
 /// kernel's own drop count for a real socket, read at snapshot time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -204,6 +312,8 @@ pub enum PreIngressAction {
     /// `pre_ingress_replies`). The ingress brake's stateless 503 path, whose
     /// `to` is the request's response target (RFC 3261 §18.2.2).
     Reply { datagram: Vec<u8>, to: SocketAddr },
+    /// End the connection it came on, nothing answered; a datagram is dropped.
+    Close,
 }
 
 /// Arrival-time filter installed at `bind_udp`. Receives the datagram (its
@@ -401,6 +511,8 @@ pub enum SendErrorKind {
     /// would have suspended the sender. The datagram is dropped instead — an
     /// endpoint never waits on the transport (see `docs/adr/0031`).
     WouldBlock,
+    /// No connection is open with the peer, and the send may not open one.
+    NotConnected,
     /// Everything else — buffer exhaustion, a filter's `EPERM`, a closed fd.
     #[default]
     Other,
@@ -430,6 +542,7 @@ impl SendErrorKind {
             SendErrorKind::MessageTooLong => "message_too_long",
             SendErrorKind::Unreachable => "unreachable",
             SendErrorKind::WouldBlock => "would_block",
+            SendErrorKind::NotConnected => "not_connected",
             SendErrorKind::Other => "other",
         }
     }
@@ -502,5 +615,19 @@ mod send_error_tests {
             SendErrorKind::Other.label(),
         ];
         assert_eq!(labels.len(), std::collections::HashSet::from(labels).len());
+    }
+}
+
+#[cfg(test)]
+mod arrival_age_tests {
+    use super::*;
+
+    #[test]
+    fn a_stamp_ages_on_its_clock_and_none_or_one_ahead_of_it_ages_nothing() {
+        let clock = Clock::test_at(10_000);
+        let past = arrival_age(7_000, &clock);
+        assert!((3_000..4_000).contains(&past.as_millis()), "{past:?}");
+        assert_eq!(arrival_age(0, &clock), Duration::ZERO, "no stamp");
+        assert_eq!(arrival_age(3_600_000, &clock), Duration::ZERO, "ahead of the clock");
     }
 }

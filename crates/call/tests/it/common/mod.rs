@@ -198,6 +198,7 @@ fn representative_a_leg() -> Leg {
             has_restated: true,
         },
         home: None,
+        peer: None,
     };
     a_leg.dialogs.confirmed_mut().expect("the answered dialog").fronts =
         vec![PeerDialog { leg_id: "b-1".into(), peer_tag: "bob-to-tag-007".into() }];
@@ -251,6 +252,7 @@ fn representative_b_leg() -> Leg {
         sdp_session: DialogSdpSession::default(),
         sdp_facts: LegSdpFacts::default(),
         home: None,
+        peer: None,
     };
     let b_dialog = b_leg.dialogs.confirmed_mut().expect("the confirmed dialog");
     let mut b_invite =
@@ -371,6 +373,7 @@ pub fn representative_call() -> Call {
         ]),
         ext: Some(ext),
         message_count: Some(7),
+        event_count: Some(12),
         terminating_refresh_legs: None,
         relay_first_18x: None,
         promote_pem: None,
@@ -379,7 +382,6 @@ pub fn representative_call() -> Call {
         reroute: Some(RerouteState {
             phase: ReroutePhase::ARealigning,
             new_leg_id: "b-2".into(),
-            old_leg_id: Some("b-1".into()),
             started_at_ms: 1_779_440_050_000,
             pending_a_realign: None,
         }),
@@ -395,7 +397,21 @@ pub fn representative_call() -> Call {
         leg_space: call::LegSpace::Creator,
         answered: Vec::new(),
         awaited: Vec::new(),
+        consult_spent_ms: 1_200,
         snoozes: vec![Snoozed { key: TimerKey::call(TimerType::GlobalDuration), count: 2 }],
+        caller_peer: Some(Box::new(call::AuthenticatedPeer {
+            name: "carrier.example.com".to_string(),
+            certificate: Some(call::CertificateFacts::new(
+                vec!["customers".to_string()],
+                &["sip.carrier.example.com".to_string()],
+                &[0x30, 0x00],
+                &[7],
+                &[9; 32],
+            )),
+            from: "192.0.2.1:49152".parse().unwrap(),
+            reached: "192.0.2.10:5061".parse().unwrap(),
+            tls: "1.3".to_string(),
+        })),
     }
 }
 
@@ -668,7 +684,7 @@ pub fn arb_call() -> impl Strategy<Value = Call> {
         arb_policy_body(),
         proptest::option::of(proptest::collection::vec(arb_active_rule(), 0..3)),
         arb_ext(),
-        proptest::option::of(any::<i64>()),
+        (proptest::option::of(any::<i64>()), proptest::option::of(any::<i64>())),
         proptest::option::of(proptest::collection::vec(arb_tag(), 0..3)),
         arb_sm_cursors(),
         any::<u32>(),
@@ -681,26 +697,17 @@ pub fn arb_call() -> impl Strategy<Value = Call> {
         arb_termination(),
         proptest::collection::vec(Just(ReleaseEventKind::MaxCallDuration), 0..2),
         proptest::option::of(
-            (
-                arb_tag(),
-                proptest::option::of(arb_tag()),
-                any::<i64>(),
-                any::<bool>(),
-                proptest::option::of(arb_pending_resync()),
-            )
-                .prop_map(
-                    |(new_leg_id, old_leg_id, started_at_ms, realigning, parked)| RerouteState {
-                        phase: if realigning {
-                            ReroutePhase::ARealigning
-                        } else {
-                            ReroutePhase::BLegDialing
-                        },
-                        new_leg_id,
-                        old_leg_id,
-                        started_at_ms,
-                        pending_a_realign: parked,
+            (arb_tag(), any::<i64>(), any::<bool>(), proptest::option::of(arb_pending_resync()))
+                .prop_map(|(new_leg_id, started_at_ms, realigning, parked)| RerouteState {
+                    phase: if realigning {
+                        ReroutePhase::ARealigning
+                    } else {
+                        ReroutePhase::BLegDialing
                     },
-                ),
+                    new_leg_id,
+                    started_at_ms,
+                    pending_a_realign: parked,
+                }),
         ),
         any::<u32>(),
     );
@@ -718,7 +725,7 @@ pub fn arb_call() -> impl Strategy<Value = Call> {
                 policy_update_body,
                 active_rules,
                 ext,
-                message_count,
+                (message_count, event_count),
                 terminating_refresh_legs,
                 sm_cursors,
                 message_seq,
@@ -751,6 +758,7 @@ pub fn arb_call() -> impl Strategy<Value = Call> {
             active_rules,
             ext,
             message_count,
+            event_count,
             terminating_refresh_legs,
             relay_first_18x: None,
             promote_pem: None,
@@ -769,7 +777,9 @@ pub fn arb_call() -> impl Strategy<Value = Call> {
             leg_space: call::LegSpace::Creator,
             answered: Vec::new(),
             awaited: Vec::new(),
+            consult_spent_ms: 0,
             snoozes: Vec::new(),
+            caller_peer: None,
         },
     )
 }

@@ -16,7 +16,7 @@
 //!   - `EluCpsGate` self-gate: EWMA-smoothed intake pressure
 //!     (packet age at dequeue, recorded by every recv shard) + a per-class CPS
 //!     token bucket shed external new-dialog non-emergency INVITEs under
-//!     self-overload (a stateless 503 + `Retry-After`, the same for every copy). A 100 ms
+//!     self-overload (a stateless bare 503, the same for every copy). A 100 ms
 //!     `tokio::time::interval` task drives its load sampler. `PROXY_SELF_GATE=0`
 //!     reverts to the always-admit gate.
 //!   - Prometheus `/metrics` + `/healthz` + `/readyz` + `/fitz` (`probe-http`),
@@ -90,6 +90,14 @@
 //!   PROXY_EXT_INTERFACE / PROXY_EXT_NEXT_HOPS / PROXY_EXT_FACE_CHECK_MS  the
 //!                    external interface, its IPv4 next hops, read every 500 ms:
 //!                    /readyz wants it up, one hop resolved (default: no check)
+//!   PROXY_RANK_NODES  the proxy nodes in order, the preferred one first: this
+//!                    proxy ranks its node's routes by the workers it sees
+//!                    (ADR-0084; default none). It needs PROXY_NODE_NAME,
+//!                    PROXY_RANK_ADVERTISEMENTS (BGPAdvertisement names, each
+//!                    before its `-<node>`), PROXY_RANK_NAMESPACE and
+//!                    PROXY_RANK_WORKERS (the deployment's workers)
+//!   PROXY_RANK_HOLD_MS  the least time between the rank changes of two
+//!                    neighbours in that list, ms (default 8000)
 //!   PROXY_HMAC_KID   stickiness cookie key id              (default k0)
 //!   PROXY_HMAC_KEY   stickiness cookie secret, ≥ 32 bytes  (REQUIRED, no
 //!                    default; every proxy of a cluster shares it); a key
@@ -130,9 +138,6 @@
 //!                    above the deployment's whole new-call rate: when one
 //!                    proxy of an active pair is lost, the other admits all
 //!                    of it
-//!   PROXY_RETRY_AFTER_JITTER_SEC  spread added to a refusal's Retry-After
-//!                    base, seconds 0..3600; every copy of one request draws
-//!                    the same value                           (default 5)
 //!   PROXY_BRANCH_MEMO_MAX_BYTES / _MAX_ENTRIES  accounted bytes and entries of
 //!                    the CANCEL/ACK/retransmission memo, ≥ 1 (default 192 MiB
 //!                    and the 78 643 heaviest entries it holds); at
@@ -185,6 +190,7 @@ use sip_proxy_runner::discovery::worker_pool;
 use sip_proxy_runner::external_face::FaceMonitor;
 use sip_proxy_runner::health_sampler::HealthSampler;
 use sip_proxy_runner::listening::log_listening;
+use sip_proxy_runner::route_rank::{self, KubeAdvertisements, RankSources};
 use sip_proxy_runner::shards::SharedRouting;
 use sip_proxy_runner::signal::sigterm;
 use sip_proxy_runner::sweeps::{spawn_self_gate_sampler, spawn_stale_floor_sweep};
@@ -285,8 +291,7 @@ async fn run() -> Result<i32, String> {
     ));
     let metrics_memo = cancel_lru.clone();
     let tagger = own_final_tagger(cfg.hmac_key.as_bytes(), &id_gen);
-    let jitter = cfg.retry_after_jitter_sec;
-    let refusals = Arc::new(Refusals::keyed(tagger.clone(), jitter, REFUSED_MEMO_MAX));
+    let refusals = Arc::new(Refusals::keyed(tagger.clone(), REFUSED_MEMO_MAX));
     let parse_refusals = Arc::new(sip_proxy::parse_refusals::ParseRefusals::keyed(tagger));
 
     let resolver_cfg = cfg.resolver;
@@ -353,6 +358,16 @@ async fn run() -> Result<i32, String> {
         external_face: face,
     }
     .spawn();
+
+    if let Some(rank) = cfg.route_rank.clone() {
+        let sources = RankSources {
+            registry: registry.clone(),
+            first_view: shared.first_view.clone(),
+            metrics: metrics.clone(),
+        };
+        let to = KubeAdvertisements::new(rank.namespace, rank.advertisements);
+        route_rank::spawn(rank.rule, sources, Arc::new(to));
+    }
 
     spawn_stale_floor_sweep(sweep_observer, registry.clone(), clock.clone(), metrics.clone());
     if let Some(gate) = self_gate.clone() {

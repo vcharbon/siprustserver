@@ -157,6 +157,17 @@ fn user_identity_is_scheme_host_and_separator_insensitive() {
     );
 }
 
+// The password is no part of the user (RFC 3261 §19.1.1): it neither tells
+// two identities apart nor shows in one, and its digits are not dialled.
+#[test]
+fn user_identity_leaves_the_password_out() {
+    assert_eq!(uri("sip:alice:pw@example.com").user_identity().as_deref(), Some("alice"));
+    assert!(uri("sip:alice:pw@example.com").same_user_identity(&uri("sip:alice@example.com")));
+    let phone = uri("sip:+1-555-0100:42@example.com");
+    assert_eq!(phone.user_identity().as_deref(), Some("+15550100"));
+    assert_eq!(phone.user_digits().as_deref(), Some("15550100"));
+}
+
 // A non-phone user is compared byte-exact (RFC 3261 §19.1.4), and a URI
 // naming no user names no identity — so two userless URIs never match.
 #[test]
@@ -195,7 +206,7 @@ fn user_digits_are_absent_where_the_identity_has_no_digit() {
 fn functional_updates_compose() {
     let u = Uri::sip_user("bob", "biloxi.com").with_port(5070).with_flag("lr");
     assert_eq!(u.to_string(), "sip:bob@biloxi.com:5070;lr");
-    assert_eq!(u.without_param("lr").without_user().to_string(), "sip:biloxi.com:5070");
+    assert_eq!(u.without_param("lr").to_string(), "sip:bob@biloxi.com:5070");
 }
 
 // RFC 3261 §25.1: `user-unreserved` admits `;` and `=` in the user part, and

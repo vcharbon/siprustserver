@@ -26,7 +26,7 @@ pinned by `metallb.io/loadBalancerIPs`, the proxy pods as endpoints. MetalLB in 
 (Ready, or Serving while it terminates), so each VIP's route follows `/readyz` while the kubelet
 reports it. A node whose heartbeats are lost has its pod marked not ready by the node controller,
 whatever `/readyz` answers, and its speaker withdraws it: an open limit, that path has no answer
-here. The routers spread flows over the announcing nodes (ECMP): the pair is active-active.
+here. Of the announcing nodes the routers use the one of the lowest rank (ADR-0084).
 
 ## 2. kube-proxy runs in iptables or nftables mode
 
@@ -63,7 +63,7 @@ ties the two faces together: a node whose caller-facing uplink is gone stops ann
 internal VIP as well. No component detects the reachability of a peer beyond the first router: a
 fault in the routed network hits both proxies alike and is the network's to converge.
 Consequences:
-- a proxy with no live worker answers a new call `503` with a `Retry-After` until its route is
+- a proxy with no live worker answers a new call the bare `503` until its route is
  withdrawn, so the caller may retry elsewhere at once; a short loss is answered rather than
  left to time out;
 - a proxy that loses every worker, or its external uplink, while its peer does not, withdraws
@@ -118,7 +118,7 @@ unreachable sourced from the VIPs.
 Each peer session runs BFD (300 ms × 3 by default), so a
 node's death is withdrawn within about a second. Graceful restart would keep a dead node's
 routes after its BFD session went down; it stays off. A restart of the speaker or of frr-k8s
-on a node ends its sessions, withdraws the node and rehashes its flows.
+on a node ends its sessions, withdraws the node and moves its flows.
 
 ## 7. No worker runs on a node that runs or ran a proxy
 
@@ -128,21 +128,19 @@ instead of the announcing ones. The chart requires `proxy.nodeSelector` and give
 a required node affinity off every node it names (one `NotIn` term per label, ANDed into the
 workers' own terms); the proxy pods also carry a required anti-affinity to the worker pods.
 
-## 8. What ECMP does to flows
+## 8. What a flow move does
 
 One peer address and port is one flow, so one proxy carries all
 of a single-flow peer's traffic and each proxy is sized for all of it (`PROXY_*` budgets stay
-per proxy, ADR-0046, ADR-0009). Removing a next hop moves only its flows; adding one moves
-about half of them with hash-threshold multipath, few with resilient hashing. Production
-routers hash on layer 4 and preferably resiliently. The transactions a move splits across the
-proxies are ADR-0009 X7's.
+per proxy, ADR-0046, ADR-0009). The traffic moves whole from one proxy to the other
+(ADR-0084). The transactions a move splits across the proxies are ADR-0009 X7's.
 
 ## 9. The MetalLB objects ship with the chart, behind a value
 
 With
 `proxy.announce.metallb.enabled` the chart renders, in MetalLB's namespace, one /32
-`IPAddressPool` per VIP (`autoAssign: false`), one `BGPAdvertisement` per pool to that face's
-peers only, one `BGPPeer` per router selected by `proxy.nodeSelector`, and one `BFDProfile`;
+`IPAddressPool` per VIP (`autoAssign: false`), one `BGPAdvertisement` per pool and proxy
+node to that face's peers only (ADR-0084), one `BGPPeer` per router selected by `proxy.nodeSelector`, and one `BFDProfile`;
 a render without MetalLB's APIs fails naming them. Off, the operator keeps them.
 
 ## 10. A route guard withdraws an unfit node within 3.4 s
@@ -184,7 +182,7 @@ stays down.
   (`fib_multipath_use_neigh`, set by the same step, over the table of §11), so a worker's retransmitted final reaches its caller inside Timer
   H. With no next hop left two face readings latch the face, up to 1 s: the proxy reads unfit
   from about 4 s to about 12 s after the death. The guard's two readings and the BFD detection
-  then take the node out of the routers' ECMP, 13.1 s at most. The render checks that chain
+  then take the node out of the routers' routes, 13.1 s at most. The render checks that chain
   against 32 s, without the guard's terms when the guard is off. The timers rest on the solicit
   (§3): without it a shorter cycle reaches a latch nothing clears sooner. Measured on the lab
   (`next_hop_dead`, one next hop, kernel 7.2): the proxy unfit 6.0 to 8.0 s after the death, the
@@ -264,9 +262,6 @@ its refresh and falsely withdraw the node. The render requires next hops and a p
   address and both faces would collapse onto one node address.
 - **An FRR or GoBGP sidecar in the proxy pod.** A second session from the node's address to the
   same router collides with the cluster's own speaker.
-- **Active/passive announcement** (one node preferred by AS-path or community). It needs routing
-  policy on the routers, outside the chart, and the flow moves of ADR-0009 X7 happen at failover
-  anyway; active-active also spreads load across the peers.
 - **Keeping the layer-2 virtual address** as a fallback: no second mechanism is kept. A VRRP
   pair needs both proxies in one layer-2 domain, so they cannot sit in different racks, which is
   the proxy's own failure-domain separation. Its health coupling leaves gaps: the address holder
@@ -288,7 +283,9 @@ The kind lab simulates the top-of-rack router with FRR in a host-network contain
 bridges, BFD and multipath on, the internal VIP accepted from the internal bridge only and the
 external VIP from the external bridge only. Both VIPs lie outside their bridge's subnet, so
 every sender reaches them through its default route to the host, where the router's /32 routes
-win. Docker's isolation between the bridges keeps each VIP off the other plane. A one-time host
+win. Docker's isolation between the bridges keeps each VIP off the other plane, and the router's own
+policy rules drop what the external bridge sends to the pod and service networks, which the host has
+no route to and would send out its uplink. A one-time host
 setup (`deploy/k8s/lab-host-setup.sh`, with sudo) sets layer-4 multipath hashing, no ICMP
 redirects and loose reverse-path filtering on the bridges, and the firewall rules BGP, BFD and
 same-bridge forwarding need. `deploy/README.md` lists the production requirements.

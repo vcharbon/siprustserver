@@ -12,9 +12,8 @@ use sip_retransmit::Class;
 use tokio::sync::mpsc;
 
 use crate::event::EventQueueClass;
-use crate::event::TransactionEvent;
 use crate::invite_class::InviteClass;
-use crate::layer::{EventAges, InviteRefusals};
+use crate::layer::{EventAges, InviteRefusals, Queued};
 
 mod by_class;
 mod client_invite;
@@ -164,6 +163,9 @@ pub(crate) struct MetricsInner {
     /// Responses dropped because they arrived on another home than the one
     /// their client transaction sent its request from (counter).
     pub responses_off_home: AtomicU64,
+    /// Responses dropped because another authenticated peer sent them than the
+    /// one their client transaction's request went to (counter).
+    pub responses_of_another_peer: AtomicU64,
     /// Copies of a request dropped because they arrived on another home than
     /// the one their server transaction's request arrived on (counter).
     pub copies_off_home: AtomicU64,
@@ -223,6 +225,7 @@ impl MetricsInner {
             call_attach_refused: AtomicU64::new(0),
             send_errors: AtomicU64::new(0),
             responses_off_home: AtomicU64::new(0),
+            responses_of_another_peer: AtomicU64::new(0),
             copies_off_home: AtomicU64::new(0),
             message_budget_trips: AtomicU64::new(0),
             message_budget_uncounted: AtomicU64::new(0),
@@ -252,7 +255,7 @@ pub struct TransactionMetrics {
     inner: Arc<MetricsInner>,
     /// A clone of the output `events` sender — its capacity is how we read the
     /// bounded queue's depth/capacity without owning the receiver.
-    events_tx: mpsc::Sender<TransactionEvent>,
+    events_tx: mpsc::Sender<Queued>,
     /// The entry stamps of the events in that queue.
     ages: Arc<EventAges>,
     /// The endpoint of each home the owner reads, one per home since each
@@ -267,7 +270,7 @@ pub struct TransactionMetrics {
 impl TransactionMetrics {
     pub(crate) fn new(
         inner: Arc<MetricsInner>,
-        events_tx: mpsc::Sender<TransactionEvent>,
+        events_tx: mpsc::Sender<Queued>,
         (ages, inbound): (Arc<EventAges>, Vec<Weak<dyn UdpEndpoint>>),
         refusals: Option<InviteRefusals>,
     ) -> Self {
@@ -517,6 +520,12 @@ impl TransactionMetrics {
     /// top Via names (RFC 3261 §18.1.2), the home the request left from.
     pub fn responses_off_home(&self) -> u64 {
         self.inner.responses_off_home.load(Ordering::Relaxed)
+    }
+
+    /// Responses dropped because another authenticated peer sent them than the
+    /// one their client transaction's request went to (counter).
+    pub fn responses_of_another_peer(&self) -> u64 {
+        self.inner.responses_of_another_peer.load(Ordering::Relaxed)
     }
 
     /// Copies of a request dropped because they arrived on another home than

@@ -37,8 +37,8 @@ lost the same way and leaves a caller in setup waiting until the setup deadline.
    service reads it as it reads a timeout. An expiry whose deadline is gone reaches no rule.
 4. **A `/call/failure` consult is answered by its deadline too**: `FailureAnswer { change,
    unanswered }`, named by the first change number the consult reserved, which its fold states
-   as `consult_change`. Its budget is the whole failover chain: `FAILURE_CHAIN` rounds of
-   `call_control_timeout_ms` plus the route's admit, plus the margin. The expiry is the fold an
+   as `consult_change`. Its budget is the longest the failover chain runs on this call
+   (ADR-0022 X1), plus the margin. The expiry is the fold an
    unanswered consult resolves to, the stack's bare 503 (ADR-0043 §10), ending the call.
    Detail: [appendix §4](appendix/0039-a-request-sent-off-the-calls-turn-is-answered-by-its-deadline.md#4-a-callfailure-consult-is-answered-by-its-deadline-too).
 5. **A node serving an `Active` call from its record sends every awaited request again.** The

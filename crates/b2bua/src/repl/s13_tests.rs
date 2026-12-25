@@ -142,7 +142,7 @@ async fn a_late_reverse_flush_of_the_first_of_two_challenged_calls(at: LateRever
     let a_sup =
         supervisor_for("A", &a.store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
     if let LateReverse::InTheTail = at {
-        a_sup.start(one_peer("B", &clock));
+        a_sup.start(one_peer("B"));
         tick(300).await;
     }
 
@@ -165,7 +165,7 @@ async fn a_late_reverse_flush_of_the_first_of_two_challenged_calls(at: LateRever
 
     match at {
         LateReverse::InTheBootstrap => {
-            a_sup.start(one_peer("B", &clock));
+            a_sup.start(one_peer("B"));
         }
         LateReverse::InTheTail => {
             takeover_write(&b.store, &nth("s13-two", 1, CallModelState::Terminated), 2, 1).await;
@@ -208,7 +208,7 @@ async fn primary_and_backup(
     let b = Node::spawn("B", addr(base + 1), 1, net, clock).await;
     let b_sup =
         supervisor_for("B", &b.store, net, clock, vec![("A".into(), a.addr)], fast_config());
-    b_sup.start(one_peer("A", clock));
+    b_sup.start(one_peer("A"));
     tick(200).await;
     (a, b, b_sup)
 }
@@ -324,7 +324,7 @@ async fn a_delete_of_a_replaced_call_leaves_the_retry() {
     let b = Node::spawn("B", addr(14), 1, &net, &clock).await;
     let a_sup =
         supervisor_for("A", &a.store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a_sup.start(one_peer("B", &clock));
+    a_sup.start(one_peer("B"));
     tick(300).await;
 
     let first = nth("s13-delete", 1, CallModelState::Active);

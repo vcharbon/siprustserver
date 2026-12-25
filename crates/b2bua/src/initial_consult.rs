@@ -12,6 +12,7 @@ use sip_clock::Clock;
 use sip_message::SipRequest;
 
 use crate::config::B2buaConfig;
+use crate::consult_budget;
 use crate::decision::apply_route::apply_route;
 use crate::decision::route_fold::Routed;
 use crate::decision::{DeadlineDecisionEngine, NewCallOrigin, NewCallResponse};
@@ -49,14 +50,16 @@ pub enum Consulted {
 }
 
 /// Run the initial-INVITE decision + route/reject. `call` must already carry the
-/// a-leg (from [`crate::initial_invite::build_initial_call`]), and `a_invite` is
+/// a-leg (from [`crate::initial_invite::build_initial_call_on`]), and `a_invite` is
 /// its snapshot rebuilt; `invite_wire` is the datagram it arrived as, which only
 /// the router holds (the call carries a header snapshot, not bytes). `now_ms` is
 /// the turn's instant (the INVITE's on the initial turn): the decision and the
 /// route read it, so the setup deadlines run from it. `clock` measures the
 /// decision round trip, and the services seed at its reading once the route is
 /// applied, so a deadline a seed arms runs from the legs it dials. `budget`
-/// bounds every await of the consult and the failover chain behind it.
+/// bounds every await of the consult and the failover chain behind it, and what
+/// it took by then is charged to the call ([`consult_budget`]); a re-asked
+/// call's runs from its re-ask, so the first asking's time is not charged.
 /// With the `media` feature, `anchor`, when the worker is given a media
 /// relay, grants a routed call its session before the route is applied, so
 /// the INVITE it dials names the relay (`anchor::allocated`). `cancelled`
@@ -129,7 +132,10 @@ pub async fn handle_initial_invite(
         }
         Initial::Final(result) => (Routed::final_only(*result), false),
     };
-    let Routed { result, route } = applied;
+    let Routed { mut result, route } = applied;
+    if let Some(took) = budget.elapsed() {
+        consult_budget::charge(&mut result.call, call::millis_u64(took));
+    }
     if cancelled() {
         return Consulted::Cancelled(Box::new(result.call));
     }

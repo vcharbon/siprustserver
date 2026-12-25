@@ -536,6 +536,9 @@ impl UdpEndpoint for MuxEndpoint {
     fn queue_depth(&self) -> usize {
         self.queue.depth()
     }
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        sip_net::types::arrival_age(arrival_ms, &self.mux.clock)
+    }
     fn queue_max(&self) -> usize {
         self.queue_max
     }

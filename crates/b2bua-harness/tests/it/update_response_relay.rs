@@ -10,20 +10,12 @@
 //!    is still reaped by the keepalive-OPTIONS 481 → `handle-481` path, which
 //!    is unaffected — B2BUA-originated requests leave no pending-relay
 //!    snapshot).
-//! 2. **UPDATE during a pending failover reroute gets a local 491**
-//!    (`update-peer-unavailable`): the b-leg failed, `/call/failure`
-//!    produced a reroute, the replacement leg is not usable yet — relaying the
-//!    UPDATE would fire into a dead dialog (or be silently dropped against a
-//!    tag-less one), so the B2BUA answers 491 Request Pending locally and the
-//!    requester retries once the reroute settles.
 //!
 //! The 2xx-relay happy paths (early + confirmed UPDATE, INFO) are pinned by
-//! `prack_update_forking.rs`; these tests cover the failure halves.
+//! `prack_update_forking.rs`; an UPDATE with no peer to relay to by
+//! `offerless_update_without_relay_peer.rs`; these tests cover the failure
+//! halves.
 
-use std::sync::Arc;
-
-use b2bua::decision::test_adapter::route_to;
-use b2bua::decision::{CallTreatment, NewCallResponse, ScriptedDecisionEngine};
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::Harness;
 use sip_message::generators::InDialogMethod;
@@ -99,75 +91,6 @@ async fn relayed_update_481_from_answering_side_reaches_bob() {
 
     // ── teardown still works ──
     let mut bye = alice_dialog.bye().await;
-    bob.receive("BYE").await.respond(200, "OK").await;
-    bye.expect(200).await;
-
-    settle_until(|| b2bua.is_reaped()).await;
-    b2bua.assert_fully_reaped();
-    let _report = h.finish().await;
-}
-
-/// An UPDATE arriving on the surviving early dialog while a
-/// failover reroute is pending is answered **491 Request Pending** locally
-/// (`update-peer-unavailable`) — the failed b-leg is terminated and the
-/// replacement leg has no usable dialog yet, so relaying would go into the
-/// void. The reroute then completes normally and the call establishes. The
-/// UPDATE is bodyless: an offer there would meet alice's own unanswered INVITE
-/// offer and draw RFC 3311 §5.2's 500 (`update_offer_pending.rs`).
-#[tokio::test(start_paused = true)]
-async fn update_during_pending_reroute_gets_491_and_reroute_completes() {
-    let h = Harness::new("b2bua-update-failover-491");
-    let alice = h.agent("alice", "127.0.0.1:5060").await;
-    let carol = h.agent("carol", "127.0.0.1:5070").await; // first target — fails
-    let bob = h.agent("bob", "127.0.0.1:5071").await; // reroute target
-
-    let decision = Arc::new(
-        ScriptedDecisionEngine::builder()
-            .fallback(|_| {
-                // The callback context is what makes the 486 consult
-                // /call/failure instead of relaying immediately.
-                let mut r = route_to("127.0.0.1", 5070);
-                r.callback_context = Some("ctx-update-491".into());
-                NewCallResponse::Route(r)
-            })
-            .on_failure(|_| CallTreatment::Route(route_to("127.0.0.1", 5071)))
-            .build(),
-    );
-    let b2bua = B2buaSut::builder(decision).start(&h, "b2bua", "127.0.0.1:5080").await;
-
-    // ── alice INVITEs; carol rings (early dialog toward alice), then fails ──
-    let mut call = alice.invite(&bob).with_sdp(OFFER).through(b2bua.addr).send().await;
-    let mut carol_uas = carol.receive("INVITE").await;
-    carol_uas.respond(180, "Ringing").await;
-    let ringing = call.expect(180).await;
-    let early_atag = ringing.to().tag().expect("a-facing early-dialog tag").to_string();
-
-    carol_uas.respond(486, "Busy Here").await;
-    carol.receive("ACK").await; // b2bua ACKs the failed b-leg final
-
-    // The reroute INVITE reaches bob — the replacement leg exists but is still
-    // Trying (no usable dialog): the failover is PENDING.
-    let mut bob_uas = bob.receive("INVITE").await;
-
-    // ── alice UPDATEs the surviving early dialog mid-reroute → local 491 ──
-    let mut update =
-        call.send_request(InDialogMethod::Update).with_to_tag(&early_atag).send().await;
-    update.expect(491).await;
-
-    // Neither target saw the UPDATE — it was answered locally.
-    // (bob would receive it on his pristine INVITE txn; carol is dead.)
-
-    // ── the reroute completes normally ──
-    bob_uas.respond(180, "Ringing").await;
-    call.expect(180).await;
-    bob_uas.respond(200, "OK").with_sdp(ANSWER).await;
-    call.expect(200).await;
-    let mut dialog = call.ack().await;
-    bob.receive("ACK").await;
-    assert_eq!(b2bua.active_calls(), 1, "reroute established after the 491'd UPDATE");
-
-    // ── teardown ──
-    let mut bye = dialog.bye().await;
     bob.receive("BYE").await.respond(200, "OK").await;
     bye.expect(200).await;
 

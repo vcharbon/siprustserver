@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use scenario_harness::dialogs::DIALOG_CSEQ_SKIP;
 use scenario_harness::{
-    CseqOp, CseqOpAt, CseqPattern, EmitOpts, Harness, MessageTemplate, TemplateHeader, WaiverScope,
+    CseqOp, CseqOpAt, CseqPattern, Harness, MessageTemplate, TemplateHeader, WaiverScope,
 };
 use sip_message::generators::InDialogMethod;
 use sip_message::Method;
@@ -391,7 +391,7 @@ async fn templated_in_dialog_request_honors_the_pattern() {
         vec![TemplateHeader::frozen("Content-Type", "application/xml")],
         b"<info/>".to_vec(),
     );
-    let mut i = dialog.send_template(&info, EmitOpts::default()).await;
+    let mut i = dialog.send_template(&info).await;
     let mut r = bob.receive("INFO").await;
     assert_eq!(r.request().cseq().seq(), C + 49, "the templated INFO honours the jump");
     assert_eq!(

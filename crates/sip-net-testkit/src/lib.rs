@@ -2,7 +2,8 @@
 //!
 //! Every type here implements or wraps the
 //! [`SignalingNetwork`](sip_net::SignalingNetwork) seam:
-//!   - [`SimulatedSignalingNetwork`] — in-memory routing fabric ([`simulated`]).
+//!   - [`SimulatedSignalingNetwork`] — in-memory routing fabric ([`simulated`]),
+//!     and its connections ([`streams`]).
 //!   - [`RecordingSignalingNetwork`] — the decorator ([`contracts`]) that wraps
 //!     either impl with the typed `layer-harness` `Recorder` channel and the
 //!     RFC audit over the recording ([`rfc_audit`], whose rule bodies live once
@@ -25,6 +26,7 @@
 
 mod audit_rules;
 mod audit_view;
+mod audit_violation;
 pub mod contracts;
 mod event;
 pub mod flood;
@@ -34,10 +36,14 @@ pub mod media;
 mod media_view;
 mod paranoid;
 pub mod path;
+mod peers_by_address;
 pub mod repeat;
 pub mod report;
 pub mod rfc_audit;
 pub mod simulated;
+mod stream_binds;
+mod stream_losses;
+pub mod streams;
 mod wire_stamp;
 
 // sip-net's modules, imported under the paths this crate's modules read them by.
@@ -54,6 +60,7 @@ pub use hold::holdable;
 pub use loss::RandomLoss;
 pub use media::{media_records, media_trace, MediaEvent, Settled, MEDIA_TAG};
 pub use media_view::MediaView;
+pub use peers_by_address::PeersByAddress;
 pub use report::{
     take_pairings, to_sip_entries, wire_positions_by_stamp, RecordedSipEntry, RecvNote,
 };
@@ -64,6 +71,8 @@ pub use rfc_audit::wire_adapter::{
 pub use rfc_audit::{
     audit_wire_entries, bind_roles_of, evaluate_rfc_audit, evaluate_rfc_findings,
     recorded_loss_facts, rfc_cross_message_rules, rfc_cross_message_rules_scoped, AuditPass,
-    CrossMessageRules, RfcAudit, RfcFinding,
+    CrossMessageRules, Projections, RfcAudit, RfcFinding,
 };
 pub use simulated::{Fate, FlowPick, SendDelay, SendFate, SendFault, SimulatedSignalingNetwork};
+pub use stream_binds::{SecuringAt, StreamBinds};
+pub use streams::{Cutting, Dial, Dialling, SimulatedStreams};

@@ -367,7 +367,6 @@ impl ShapePlan {
             automatics: Default::default(),
             ceiling,
             delta_policy: None,
-            reception_observer: None,
         })
     }
 

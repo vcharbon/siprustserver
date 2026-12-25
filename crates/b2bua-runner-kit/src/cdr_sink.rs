@@ -6,14 +6,11 @@
 use std::env;
 use std::sync::Arc;
 
-use b2bua::cdr::{BufferedCdrWriter, CdrEncoder, CdrWriter};
+use b2bua::cdr::{BufferedCdrWriter, CdrWriter};
 use b2bua::metrics::B2buaMetrics;
 
 use crate::cdr_file::{file_cdr_writer_from_lookup, FileCdrWriter};
-use crate::cdr_rabbitmq::{
-    rabbitmq_cdr_writer_from_lookup, rabbitmq_cdr_writer_from_lookup_with_encoder,
-    RabbitMqCdrWriter,
-};
+use crate::cdr_rabbitmq::{rabbitmq_cdr_writer_from_lookup, RabbitMqCdrWriter};
 use crate::RunnerBase;
 
 /// `sink` behind a buffer of `depth` records whose drainer runs on the CDR
@@ -48,18 +45,6 @@ impl RunnerBase {
     /// value.
     pub fn rabbitmq_cdr_sink_from_env(&self) -> Result<Option<Arc<dyn CdrWriter>>, String> {
         let writer = rabbitmq_cdr_writer_from_lookup(|k| env::var(k).ok(), &self.metrics)
-            .map_err(|e| format!("invalid B2BUA config: {e}"))?;
-        Ok(writer.map(|w| self.wired_cdr_sink(w)))
-    }
-
-    /// [`Self::rabbitmq_cdr_sink_from_env`] publishing the bytes `encoder`
-    /// produces: the runner chooses the record format, the kit owns delivery.
-    pub fn rabbitmq_cdr_sink_from_env_with_encoder(
-        &self,
-        encoder: Arc<dyn CdrEncoder>,
-    ) -> Result<Option<Arc<dyn CdrWriter>>, String> {
-        let lookup = |k: &str| env::var(k).ok();
-        let writer = rabbitmq_cdr_writer_from_lookup_with_encoder(lookup, encoder, &self.metrics)
             .map_err(|e| format!("invalid B2BUA config: {e}"))?;
         Ok(writer.map(|w| self.wired_cdr_sink(w)))
     }

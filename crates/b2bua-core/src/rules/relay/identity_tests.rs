@@ -8,7 +8,7 @@
 use call::RelayOwner;
 use sip_message::header::ParamValue;
 
-use super::identity::{dialling_via, leg_via, CallMarks, RequestFacts};
+use super::identity::{dialling_via_on, leg_via_on, CallMarks, RequestFacts};
 use crate::config::B2buaConfig;
 use crate::owners::Owners;
 
@@ -23,7 +23,7 @@ fn stated(other: Option<&str>) -> Option<String> {
         is_emergency: false,
         owners: &owners,
     };
-    let via = leg_via(&config, marks, "b-1", None, "z9hG4bKowner".to_string());
+    let via = leg_via_on((&config, None), marks, "b-1", None, "z9hG4bKowner".to_string());
     via.param("bak").and_then(ParamValue::as_str).map(str::to_string)
 }
 
@@ -68,7 +68,7 @@ fn dialling(this: &str, primary: &str, backup: &str) -> (Option<String>, Option<
     };
     let facts =
         RequestFacts { method: "INVITE", uri: "sip:bob@192.0.2.1", route: "", offer: false };
-    let via = dialling_via(&config, marks, "b-1", facts, "z9hG4bKdial".to_string());
+    let via = dialling_via_on((&config, None), marks, "b-1", facts, "z9hG4bKdial".to_string());
     let param = |name: &str| via.param(name).and_then(ParamValue::as_str).map(str::to_string);
     (param("pri"), param("bak"))
 }
@@ -100,7 +100,7 @@ fn an_in_dialog_request_states_no_primary() {
         is_emergency: false,
         owners: &owners,
     };
-    let via = leg_via(&config, marks, "b-1", None, "z9hG4bKreinvite".to_string());
+    let via = leg_via_on((&config, None), marks, "b-1", None, "z9hG4bKreinvite".to_string());
     assert_eq!(via.param("pri"), None);
     assert_eq!(via.param("bak").and_then(ParamValue::as_str), Some("w0"));
 }

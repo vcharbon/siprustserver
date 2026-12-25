@@ -2,6 +2,8 @@
 
 **Status:** accepted (2026-10-11). Replaces the first-response amendment of
 ADR-0032. Amended (2026-10-29): default 5 s, the alive report, the 480.
+Amended by ADR-0085 §3: a hop no connection opens to is reported at once, `"unreachable"`,
+and let stand is a 503.
 
 **Owner:** `crates/sip-txn/src/layer/client.rs` (`fire_first_response`),
 `B2buaConfig::invite_first_response_timeout_sec`.
@@ -14,8 +16,8 @@ the client transaction waits before reporting that, and a caller cannot be
 left in silence that long before the reroute to an alternate hop. The bound
 was tightened inside the transaction, which made it a Timer B deviation.
 
-Only the transaction layer sees a 100: it absorbs it and never hands it to the
-TU, so a TU timer of its own could not tell "nothing at all" from "a 100 and
+Only the transaction layer sees a 100 to an INVITE it sent: it absorbs it and
+never hands it to the TU, so a TU timer of its own could not tell "nothing at all" from "a 100 and
 silence".
 
 ## Decision
@@ -45,7 +47,9 @@ silence".
 4. **The abandoned INVITE stays a transaction.** The TU's CANCEL on it is held
    (ADR-0058 X1); a late provisional sends it, a late final is ACKed, and no
    later timeout of the transaction is reported. A provisional after the
-   report leaves Timer B armed: the long INVITE bound is not swapped in.
+   report leaves Timer B armed: the long INVITE bound is not swapped in. A
+   node that takes the call over reads the same end from the record
+   (`OutboundInvite::timer_b_at_ms`).
 5. **Only the initial INVITE reads it.** An in-dialog INVITE and every
    non-INVITE keep Timer B / Timer F, and a provisional before the deadline
    swaps in the long `invite_txn_timeout_sec` bound as before.

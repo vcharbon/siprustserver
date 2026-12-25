@@ -298,10 +298,10 @@ async fn the_stale_sweep_floors_a_silent_worker_and_never_a_refusing_one() {
     }
     assert!(floored > 0, "the silent worker is floored");
     let now = clock.now_ms();
-    assert!(observer.try_consume_for("silent", now).is_ok());
-    assert!(observer.try_consume_for("silent", now).is_err(), "floored to one call");
+    assert!(observer.try_consume_for("silent", now));
+    assert!(!observer.try_consume_for("silent", now), "floored to one call");
     for n in 0..10 {
-        assert!(observer.try_consume_for("refusing", now).is_ok(), "call {n}: never floored");
+        assert!(observer.try_consume_for("refusing", now), "call {n}: never floored");
     }
     task.abort();
     let _ = h.finish().await;
@@ -346,7 +346,7 @@ impl sip_proxy::registry::control::WorkerRegistryControl for RecordingControl {
 /// never marked `Dead`, even at a miss threshold of one.
 #[tokio::test(start_paused = true)]
 async fn single_packet_loss_is_absorbed_by_timer_e_retransmit() {
-    let h = Harness::with_transit_delay("options-retransmit", 0);
+    let h = Harness::with_hop_resends("options-retransmit", 0);
     let worker_addr = "127.0.0.1:5072";
     let (worker_ep, worker_sock) = h.bind_peer("b2b-rtx", worker_addr).await;
 

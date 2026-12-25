@@ -15,11 +15,6 @@ use super::super::ua::media_type;
 use super::ClientInvite;
 
 impl ClientInvite {
-    /// Fallible [`ack`](Self::ack).
-    pub async fn try_ack(&mut self) -> Result<Dialog, StepError> {
-        self.try_ack_with_stating(None, &[]).await
-    }
-
     /// Fallible [`ack_with_stating`](Self::ack_with_stating).
     pub async fn try_ack_with_stating(
         &mut self,

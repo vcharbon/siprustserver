@@ -1,7 +1,6 @@
 //! The fixed sample of [`cells`] a default lane runs, covering every
 //! combination of dimensions a compatible cell holds.
 
-use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use super::{
@@ -32,8 +31,17 @@ pub fn sample() -> Vec<Cell> {
 }
 
 /// The `(dimension, value index)` coordinates the sample covers together:
-/// three of the call's dimensions, or the transfer and one other.
-type Combo = Vec<(usize, usize)>;
+/// three of the call's dimensions, or the transfer and one other, a byte pair
+/// each.
+type Combo = u64;
+
+/// The combination of `coordinates`, in dimension order.
+fn combo(coordinates: &[(usize, usize)]) -> Combo {
+    coordinates.iter().fold(0, |combo, &(dimension, value)| {
+        debug_assert!(value < 1 << 8, "a dimension holds more values than a byte names");
+        (combo << 16) | ((dimension as Combo + 1) << 8) | value as Combo
+    })
+}
 
 /// The greedy cover's state over the compatible cells, each named by its index
 /// among them, and their combinations, each named by an index of its own.
@@ -92,9 +100,13 @@ impl Cover {
     /// The cell holding the most uncovered combinations, the earliest among
     /// equals.
     fn best(&self) -> usize {
-        (0..self.gain.len())
-            .max_by_key(|&cell| (self.gain[cell], Reverse(cell)))
-            .expect("some cell is compatible")
+        let mut best = 0;
+        for (cell, gain) in self.gain.iter().enumerate() {
+            if *gain > self.gain[best] {
+                best = cell;
+            }
+        }
+        best
     }
 }
 
@@ -124,9 +136,9 @@ fn combos(c: &Cell) -> impl Iterator<Item = Combo> {
     let co = coordinates(c);
     let n = TRANSFER_DIM;
     let triples = (0..n).flat_map(move |i| {
-        ((i + 1)..n).flat_map(move |j| ((j + 1)..n).map(move |k| vec![co[i], co[j], co[k]]))
+        ((i + 1)..n).flat_map(move |j| ((j + 1)..n).map(move |k| combo(&[co[i], co[j], co[k]])))
     });
-    let pairs = (0..n).map(move |i| vec![co[i], co[TRANSFER_DIM]]);
+    let pairs = (0..n).map(move |i| combo(&[co[i], co[TRANSFER_DIM]]));
     triples.chain(pairs)
 }
 

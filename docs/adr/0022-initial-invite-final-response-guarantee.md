@@ -34,15 +34,15 @@ deadline, never a switch. `B2buaConfig::validate` refuses `<= 0`, and the one re
 It bounds `new_call` and `call_failure`. `call_refer` passes through, bounded by the REFER
 subscription timers.
 
-One setup budget runs from the INVITE's receipt (`TransactionEvent::Message::opened_at`) to
-its final (`b2bua::setup_budget`). It covers the wait for the handler permits, the decision
-round trips with their retries, the limiter's admits and the failover chain they start.
+One setup budget runs from the INVITE's receipt (`TransactionEvent::Message::opened_at`, as
+ADR-0070 item 3 defines it) to its final (`b2bua::setup_budget`). It covers the waits in the
+inbound queue and for the handler permits, the decision round trips with their retries, the
+limiter's admits and the failover chain they start.
 
 - **At the permit.** A turn stops waiting at its start bound (ADR-0070) and runs holding no
   permit. A turn past it asks nothing: its caller gets the X3 503, counted `start_bound` on
   `b2bua_new_calls_total` (`setup_budget` once spent: a guard a valid config never meets).
-  A setup its caller CANCELed first ends cancelled. No ADR-0037 rung reads the budget, and an
-  emergency INVITE is held to it too.
+  No ADR-0037 rung reads the budget, and an emergency INVITE is held to it too.
 - **On the turn.** A consult is bounded by what is left of the budget, and each route's admit
   is cut there as an unavailable limiter. A route the budget ran out on ends `Refused`, its
   caller gets the bare 503 (ADR-0043 §10), and the record owes the release of any admit
@@ -50,8 +50,8 @@ round trips with their retries, the limiter's admits and the failover chain they
 
 Under the `applied` sync level the final may leave up to the sync cap after the deadline
 (ADR-0055 §3). A re-ask after a takeover (ADR-0047 D4) gets a fresh budget from its notice.
-The off-turn `/call/failure` consult keeps one deadline per round trip under its answer
-deadline (ADR-0039). Detail: [appendix X1](appendix/0022-initial-invite-final-response-guarantee.md#decision-x1-a-core-level-decision-deadline-deadlinedecisionengine).
+An off-turn `/call/failure` consult gets what the call has left of the deadline, at least
+200 ms, and all of it once the caller is answered. Detail: [appendix X1](appendix/0022-initial-invite-final-response-guarantee.md#decision-x1-a-core-level-decision-deadline-deadlinedecisionengine).
 
 ## Decision X2: one central "terminated-but-unanswered a-leg ⇒ 503" invariant
 
@@ -66,8 +66,8 @@ endings (X5). Detail: [appendix X2](appendix/0022-initial-invite-final-response-
 
 `503 Service Unavailable` with no Reason is the one code for every server-side inability to
 complete call setup: decision error or timeout, destination allow-list reject, bogus route,
-and the X2 synthesis. A new INVITE refused at admission gets the 503 with a jittered `Retry-After`
-(ADR-0037 item 3). A route the limiter refused with no way to fail over (past
+and the X2 synthesis. A new INVITE refused at admission gets the same bare 503 (ADR-0037
+item 3). A route the limiter refused with no way to fail over (past
 `MAX_LIMITER_FAILOVER` or with no callback context, on the turn or off it) gets the same bare
 503, and its record still owes the release of the admits that left.
 
@@ -91,23 +91,23 @@ by the backup's takeover (ADR-0047). Detail: [appendix X4](appendix/0022-initial
 The per-call dispatcher refuses an event for a call with no queue once the live-queue map is
 at `per_call_queue_cap` (the SDK default 200 000; the runner's `B2BUA_CALL_CAP`, 1 000 000), a normal new INVITE at the cap less the new-call
 headroom (ADR-0037 item 10). No call exists there for X1 or X2 to reach. A refused new INVITE
-gets the X3 503 with a To-tag and a jittered `Retry-After`, through its server transaction,
+gets the bare X3 503 with a To-tag, through its server transaction,
 counted as a cap-shed new call. Detail: [appendix X6](appendix/0022-initial-invite-final-response-guarantee.md#decision-x6-the-per-call-cap-shed-a-new-invite-at-capacity-gets-a-503-not-a-silent-drop).
 
-## Decision X5: HA interaction: reclaim-discharge stays OFF the SIP wire
+## Decision X5: HA interaction: reclaim-discharge mints no final
 
 The node that holds the live transaction answers. The node that merely holds terminal state
-settles silently. The live-serving funnels (initial-INVITE, the rule chain, limiter-refresh,
+mints no final. The live-serving funnels (initial-INVITE, the rule chain, limiter-refresh,
 the reaper's `discharge_as_own`) pass `UnansweredCaller::Answer`.
-The off-wire endings (`invariants.rs`, `UnansweredCaller::Leave`) settle
-CDR and limiter obligations and propagate the delete, never touching the SIP wire. A node
-that dies mid-setup leaves a live body, and whoever materialises it rebuilds the caller's
-server transaction and answers it 503 (ADR-0047 D4). Detail: [appendix X5](appendix/0022-initial-invite-final-response-guarantee.md#decision-x5-ha-interaction-reclaim-discharge-stays-off-the-sip-wire).
+The off-wire endings (`Leave`) settle CDR and limiter obligations and propagate the delete,
+sending at most what the worker composed and may not have sent (ADR-0055 §3). A node that
+dies mid-setup leaves a live body, and whoever materialises it rebuilds the caller's server
+transaction and answers it 503 (ADR-0047 D4). Detail: [appendix X5](appendix/0022-initial-invite-final-response-guarantee.md#decision-x5-ha-interaction-reclaim-discharge-mints-no-final).
 
 ## Consequences
 
 - The guarantee is structural and pinned by `b2bua-harness/tests/it/decision_deadline.rs`.
-- A call-control adapter needs no timeout of its own to be safe.
+- A call-control adapter needs no timeout of its own.
 
 ## Alternatives considered
 

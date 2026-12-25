@@ -1,6 +1,6 @@
 use super::*;
 use crate::runner_env::{cdr_ring_from_lookup, switch};
-use b2bua::config::CdrConfig;
+use b2bua::config::{CaptureLimits, CdrConfig};
 
 fn suffixes(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
@@ -80,6 +80,7 @@ fn ring(cap: usize, captured: &[&str], finals: Option<&[&str]>) -> CdrConfig {
         message_ring: cap,
         captured_headers: names(captured),
         final_response_headers: finals.map(names),
+        ..Default::default()
     }
 }
 
@@ -104,13 +105,34 @@ fn the_ring_knobs_read_blank_as_unset() {
     );
 }
 
+/// The two bounds on what an entry keeps are read each on its own.
+#[test]
+fn the_capture_bounds_are_read_from_their_own_knobs() {
+    let read = |vars: &[(&str, &str)]| {
+        cdr_ring_from_lookup(lookup(vars)).expect("parsable").capture_limits
+    };
+    let unset = CaptureLimits::default();
+    assert_eq!(
+        read(&[("B2BUA_CDR_HEADER_VALUE_BYTES", "100")]),
+        CaptureLimits { value_bytes: 100, ..unset }
+    );
+    assert_eq!(
+        read(&[("B2BUA_CDR_HEADER_ENTRY_BYTES", "9000"), ("B2BUA_CDR_HEADER_VALUE_BYTES", "")]),
+        CaptureLimits { entry_bytes: 9_000, ..unset }
+    );
+}
+
 /// An unparsable knob is a boot refusal returned to the runner, naming the
 /// variable, never a panic.
 #[test]
-fn an_unparsable_ring_cap_is_a_boot_refusal_naming_it() {
-    let refused = cdr_ring_from_lookup(lookup(&[("B2BUA_CDR_MESSAGE_RING", "lots")]))
-        .expect_err("an unparsable cap refuses the boot");
-    assert!(refused.contains("B2BUA_CDR_MESSAGE_RING"), "{refused}");
+fn an_unparsable_ring_count_is_a_boot_refusal_naming_it() {
+    for key in
+        ["B2BUA_CDR_MESSAGE_RING", "B2BUA_CDR_HEADER_VALUE_BYTES", "B2BUA_CDR_HEADER_ENTRY_BYTES"]
+    {
+        let refused = cdr_ring_from_lookup(lookup(&[(key, "lots")]))
+            .expect_err("an unparsable count refuses the boot");
+        assert!(refused.contains(key), "{refused}");
+    }
 }
 
 /// The CDR buffer's depth reads up to its ceiling; one above it, or past

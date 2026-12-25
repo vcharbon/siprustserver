@@ -88,7 +88,7 @@ fn turn_on(
 /// The callee's BYE on a call `ordinal` serves.
 fn bob_hangs_up_at(node: &super::test_support::Node) -> HandlerResult {
     let on_bob = DialogId { our_tag: "b2bua-b-tag".into(), peer_tag: "bob-tag".into() };
-    let resolved = Resolved { dialog: Some(on_bob), record: None, acked_refusal: false };
+    let resolved = Resolved { dialog: Some(on_bob), record: None, ..Default::default() };
     turn_on(node, ringing(), &bye_from_bob(), "b-1", resolved, 1_000)
 }
 

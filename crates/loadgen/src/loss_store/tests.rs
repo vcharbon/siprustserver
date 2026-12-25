@@ -75,7 +75,7 @@ fn depart(store: &LossStore, lane: &Lane, raw: &str) {
 fn take(store: &LossStore, lane: &Lane, raw: &str, fate: Fate) {
     let d = Datagram::sniff(raw.as_bytes());
     if fate == Fate::Delivered {
-        store.arrived(lane, &d);
+        store.arrived(lane, &d, sut());
     }
     store.received(lane, &d, sut(), fate);
 }

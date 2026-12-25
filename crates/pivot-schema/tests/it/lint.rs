@@ -132,7 +132,7 @@ fn detector_roster_unchecked_on_an_authored_document() {
 
 /// The base document restated as a CAPTURE: provenance, span, and a coordinate
 /// on every step it already carries.
-fn captured_base(document: &mut Value) {
+pub(crate) fn captured_base(document: &mut Value) {
     document["case"]["origin"] = json!("capture");
     document["case"]["source"] =
         json!({ "capture": "c.pcap", "call_groups": [0], "anonymized": true });
@@ -144,7 +144,7 @@ fn captured_base(document: &mut Value) {
     }
 }
 
-fn flow(document: &mut Value) -> &mut Vec<Value> {
+pub(crate) fn flow(document: &mut Value) -> &mut Vec<Value> {
     document["flow"].as_array_mut().expect("a flow")
 }
 
@@ -152,7 +152,7 @@ fn flow(document: &mut Value) -> &mut Vec<Value> {
 /// ACK that confirms it (`s4`). Every step a test appends after this one is
 /// in-dialog by §6.1, which is what makes the marker testable on a document
 /// whose base has no dialog at all.
-fn answered(document: &mut Value) {
+pub(crate) fn answered(document: &mut Value) {
     flow(document).push(json!({
         "id": "s3", "leg": "B", "op": "send",
         "msg": { "status": 200, "reason": "OK", "cseq-method": "INVITE" },

@@ -10,6 +10,7 @@ impl Default for B2buaConfig {
             cluster_key: None,
             sip_local_ip: "127.0.0.1".to_string(),
             sip_local_port: 5060,
+            sip_transport: sip_message::Transport::Udp,
             homes: Vec::new(),
             front: Front::Standalone,
             event_dispatch_concurrency: 1024,
@@ -17,11 +18,8 @@ impl Default for B2buaConfig {
             per_call_queue_cap: 200_000,
             new_call_permit_share_percent: 50,
             new_call_queue_headroom_percent: 5,
-            // Loop/runaway guard, per keepalive interval (the tick resets the
-            // counter — see the field doc): 200, so a legitimate per-interval
-            // burst stays well under it while a flood/glare loop is still capped
-            // inside one window. Override with `B2BUA_MAX_MESSAGES_PER_CALL`.
             max_messages_per_call: 200,
+            max_events_per_call: 2_000,
             max_messages_per_call_lifetime: 100_000,
             max_messages_per_call_id: 10_000_000,
             refer_subscription_expiry_sec: 60,
@@ -63,13 +61,13 @@ impl Default for B2buaConfig {
             relay_headers: Vec::new(),
             privacy_service: true,
             relay_policy: sip_message::generators::RelayPolicy::transparent(),
-            relayed_cancel_reason: crate::release_reason::CancelReason::Verbatim,
             own_release_reason: None,
             own_release_reason_by_cause: Vec::new(),
             default_sdp: None,
             sdp_form: std::sync::Arc::new(AsWritten),
             leg_origin: super::LegOrigin::Authored,
-            node_capabilities: sip_message::generators::CapabilitySet::default(),
+            node_capabilities: sip_message::generators::CapabilitySet::default()
+                .with_option_tag(sip_message::option_tags::RESOURCE_PRIORITY),
             relayed_options_advertisement: super::RelayedOptionsAdvertisement::NodeSet,
             minted_final_advertisement: sip_message::generators::CapabilitySet::silent(),
             cdr: CdrConfig::default(),

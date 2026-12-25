@@ -29,7 +29,7 @@ impl Harness {
     /// [`bind_sut`](Self::bind_sut) with explicit bind roles for RFC-rule
     /// subject dispatch: a `ProxyCore` SUT declares `{Proxy}`, a B2BUA SUT
     /// `{Uac, Uas}` (it terminates each leg as a UA — proxy-subject rules like
-    /// no-target-404 do not govern it). The roles ride the recorded
+    /// the strict-route rewrite do not govern it). The roles ride the recorded
     /// `BindAcquire` summary, so the hard gate and the report projection
     /// dispatch rules per endpoint with no extra plumbing.
     pub async fn bind_sut_with_roles(

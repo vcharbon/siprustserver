@@ -9,6 +9,7 @@ use std::fmt::Debug;
 
 use super::typed_read::{own_reading, values, ReadLines};
 use super::{break_rule, echo, readable};
+use sip_message::capture::{captured_headers, CaptureLimits};
 use sip_message::generators::cancel::generate_cancel;
 use sip_message::generators::generate_invalid_request;
 use sip_message::generators::response::{generate_response, retag_response, GenerateResponseOpts};
@@ -380,10 +381,13 @@ fn raw_text(msg: &SipMessage, name: HeaderName) -> Vec<sip_message::SipStr> {
 }
 
 fn helpers(msg: &SipMessage, d: &mut Digest) {
-    let reasons = header::readable_reasons(raw_text(msg, HeaderName::Reason));
+    let reasons: Vec<header::Reason> = raw_text(msg, HeaderName::Reason)
+        .iter()
+        .filter_map(|line| header::Reason::parse_line(line).ok())
+        .flatten()
+        .collect();
     d.note("reasons", &reasons);
     d.note("reason-q850", &header::reason_for(&reasons, "Q.850"));
-    d.note("q850-alone", &header::q850_cause_alone(&reasons));
     d.note("cause-key", &header::cause_key(raw_text(msg, HeaderName::Reason)));
     d.note("retry-after", &header::retry_after_seconds(raw_text(msg, HeaderName::RetryAfter)));
     for w in raw_text(msg, HeaderName::Warning) {
@@ -413,7 +417,12 @@ fn helpers(msg: &SipMessage, d: &mut Digest) {
         d.note("name", &HeaderName::from(name.as_str()));
     }
     let wanted = [HeaderName::Via, HeaderName::Contact, HeaderName::from("X-Trace-Sample")];
-    d.note("captured", &sip_message::capture::captured_headers(msg.headers(), &wanted));
+    let unbounded = CaptureLimits { value_bytes: usize::MAX, entry_bytes: usize::MAX };
+    let captured: Vec<(String, String)> = captured_headers(msg.headers(), &wanted, &[], unbounded)
+        .into_iter()
+        .map(|line| (line.name, line.value))
+        .collect();
+    d.note("captured", &captured);
 }
 
 fn body(msg: &SipMessage, d: &mut Digest) {

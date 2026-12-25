@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Restart the targets' Deployment and watch the rollout to its end: every
-# 100 ms the host's next hops of both VIPs, every second the pods. Per old
+# 100 ms the nodes that announce both VIPs, every second the pods. Per old
 # pod: the instant its proxy logged the drain (read while it terminates), the
-# first instant its node left each VIP's next hops, the instant its successor
+# first instant its node stopped announcing each VIP, the instant its successor
 # on that node turned Ready (its Ready condition's transition) and the first
-# instant the node rejoined the next hops. Facts: those per pod, the
+# instant the node announced both VIPs again. Facts: those per pod, the
 # drain-to-withdrawal and Ready-to-announced latencies per pod and VIP, and
 # their maxima. A replaced pod whose drain line was never read fails the
 # step: the measurement it exists for is missing.
@@ -32,8 +32,8 @@ while :; do
   for pod in "${pods[@]}"; do
     while read -r vip addr; do
       k="$pod $vip"
-      hk_routed_via "$vip" "$addr" && rc=0 || rc=$?
-      [ "$rc" -le 1 ] || hk_die "the next hops of $vip cannot be read"
+      hk_announced_by "$vip" "$addr" && rc=0 || rc=$?
+      [ "$rc" -le 1 ] || hk_die "the nodes announcing $vip cannot be read"
       if [ "$rc" -eq 1 ] && [ -z "${gone[$k]:-}" ]; then gone[$k]="$now"; fi
       if [ "$rc" -eq 0 ] && [ -n "${gone[$k]:-}" ] && [ -z "${back[$k]:-}" ]; then back[$k]="$now"; fi
     done <<<"${pairs[$pod]}"

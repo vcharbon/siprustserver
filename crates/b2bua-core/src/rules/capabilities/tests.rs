@@ -238,9 +238,11 @@ fn fake_prack_withholds_100rel_only_without_an_offer() {
     assert_eq!(withheld_by_strategy_in(Some(&features), None, false), ["100rel"]);
 }
 
-/// No strategy at all withholds nothing.
+/// Where no strategy is armed none withholds anything, offer or not: `100rel`
+/// then rides or not by the INVITE and its author
+/// ([`solicits_no_reliable_provisional`]).
 #[test]
-fn no_strategy_withholds_nothing() {
+fn an_unarmed_call_has_no_strategy_withhold() {
     for offers_sdp in [true, false] {
         assert!(withheld_by_strategy_in(None, None, offers_sdp).is_empty());
     }
@@ -327,7 +329,7 @@ fn declaring_for_the_answer() -> FeatureActivations {
                 toward: Face::Originator,
                 set: AdvertisedCapabilities {
                     allow: None,
-                    supported: tokens(&["replaces"]),
+                    supported: tokens(&["path"]),
                     accept: tokens(&["application/sdp"]),
                 },
             }],
@@ -345,7 +347,7 @@ fn a_kinds_halves_stand_on_the_message_it_names_alone() {
     let answer = SentMessage::response(200, "INVITE", true);
     let caps = relaying_in(Some(&features), Face::Originator, answer, &peer);
     assert_eq!(caps.allow_text().as_deref(), Some("INVITE, ACK, BYE"));
-    assert_eq!(caps.supported_text().as_deref(), Some("replaces"));
+    assert_eq!(caps.supported_text().as_deref(), Some("path"));
     assert_eq!(caps.accept_text().as_deref(), Some("application/sdp"));
     let reinvite_answer = SentMessage::response(200, "INVITE", false);
     let caps = relaying_in(Some(&features), Face::Originator, reinvite_answer, &peer);

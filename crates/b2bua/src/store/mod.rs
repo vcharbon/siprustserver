@@ -36,6 +36,7 @@ mod setup_cancel;
 mod setup_cancel_tests;
 #[cfg(test)]
 mod spiral_index_tests;
+mod stored_delete;
 mod takeover;
 #[cfg(test)]
 mod test_support;
@@ -526,7 +527,16 @@ impl CallState {
     /// local-only path: `(partition_of, PutOpts::default())`, no peer → the
     /// replicating store makes NO changelog bump.
     fn store_target(&self, call_ref: &str) -> (PartitionRole, String, PutOpts) {
-        match self.backup_of(call_ref) {
+        self.target_backed_by(call_ref, self.backup_of(call_ref))
+    }
+
+    /// The store target of `call_ref`, backed by `bak` or by no one.
+    fn target_backed_by(
+        &self,
+        call_ref: &str,
+        bak: Option<String>,
+    ) -> (PartitionRole, String, PutOpts) {
+        match bak {
             Some(bak) => {
                 let plan =
                     ReplicationPlan::resolve(&self.self_ordinal, call_ref, &|_| Some(bak.clone()));

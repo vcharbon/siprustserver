@@ -300,6 +300,20 @@ async fn a_failover_redirect_that_is_not_a_3xx_is_refused() {
     assert_eq!(decision, ["redirect"], "the decision's header rides the 500");
 }
 
+/// A failover redirect stating no phrase wears the one of its code (§21.3.2).
+#[tokio::test(start_paused = true)]
+async fn a_failover_redirect_without_a_phrase_wears_the_one_of_its_code() {
+    let moved = final_after_peer_refusal(
+        "failover-redirect-301",
+        Ports(7143, 7144, 7145),
+        (486, "Busy Here", &[]),
+        redirect(301, "sip:x@10.0.0.11"),
+        301,
+    )
+    .await;
+    assert_eq!(moved.reason(), "Moved Permanently");
+}
+
 /// A new-call redirect stating a non-3xx code is refused the same way.
 #[tokio::test(start_paused = true)]
 async fn an_initial_redirect_that_is_not_a_3xx_is_refused() {

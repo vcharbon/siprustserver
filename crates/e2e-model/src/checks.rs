@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
-use scenario_harness::{AnchorTag, RunReport};
+use scenario_harness::AnchorTag;
 use sip_message::header::kind::NameAddrKind;
 use sip_message::header::{self, HeaderName, NameAddr, NameAddrHeader, ParamValue, Uri};
 use sip_message::parser::custom::CustomParser;
@@ -54,21 +54,10 @@ pub struct Bindings<'a> {
 }
 
 /// Evaluate every check a Test case binds (inline blocks + its Check sets)
-/// against a finished run. Unknown check-set ids yield failed verdicts (the
-/// loader validation catches them earlier; this is the run-time backstop).
-pub fn evaluate_case(
-    case: &TestCase,
-    check_sets: &BTreeMap<String, CheckSet>,
-    report: &RunReport,
-    bindings: &Bindings<'_>,
-) -> Vec<CheckVerdict> {
-    evaluate_case_over(case, check_sets, &report.entries(), report.anchors(), bindings)
-}
-
-/// [`evaluate_case`] over a raw `(entries, anchors)` pair instead of a
-/// [`RunReport`] — the ONE engine both run surfaces share: the e2e executor
-/// passes its report's projection; the load driver passes a sampled call's
-/// `AgentBinder::recorded_entries()` + `CallCtx::take_anchors()`.
+/// over a finished call's recorded entries and anchors: a sampled call's
+/// `AgentBinder::recorded_entries()` + `CallCtx::take_anchors()`. Unknown
+/// check-set ids yield failed verdicts (the loader validation catches them
+/// earlier; this is the run-time backstop).
 pub fn evaluate_case_over(
     case: &TestCase,
     check_sets: &BTreeMap<String, CheckSet>,
@@ -102,17 +91,8 @@ pub fn all_passed(verdicts: &[CheckVerdict]) -> bool {
     verdicts.iter().all(|v| v.passed)
 }
 
-/// Evaluate explicit blocks against a finished run.
-pub fn evaluate_blocks(
-    blocks: &[&CheckBlock],
-    report: &RunReport,
-    bindings: &Bindings<'_>,
-) -> Vec<CheckVerdict> {
-    evaluate_blocks_over(blocks, &report.entries(), report.anchors(), bindings)
-}
-
-/// [`evaluate_blocks`] over a raw `(entries, anchors)` pair (see
-/// [`evaluate_case_over`]).
+/// Evaluate explicit blocks over a finished call's recorded entries and
+/// anchors.
 pub fn evaluate_blocks_over(
     blocks: &[&CheckBlock],
     entries: &[RecordedSipEntry],

@@ -83,7 +83,6 @@ type Projector = Box<dyn Fn() -> Vec<RecordedAnomaly> + Send + Sync>;
 
 struct RecorderState {
     lanes: LaneRegistry,
-    pending_kills: HashMap<LaneKey, Vec<u64>>,
     /// Eagerly-recorded findings (layer-close pushes, lane conflicts).
     anomalies: Vec<RecordedAnomaly>,
     /// Type-erased channel buffers keyed by tag. The concrete type is
@@ -135,7 +134,6 @@ impl Recorder {
         Self {
             state: Arc::new(Mutex::new(RecorderState {
                 lanes: LaneRegistry::new(),
-                pending_kills: HashMap::new(),
                 anomalies: Vec::new(),
                 channels: HashMap::new(),
                 projectors: HashMap::new(),
@@ -153,10 +151,6 @@ impl Recorder {
     pub fn live() -> Self {
         Self::new(TransportKind::Live)
     }
-    pub fn hybrid() -> Self {
-        Self::new(TransportKind::Hybrid)
-    }
-
     /// The shared sequencer, so a layer can stamp `seq` on findings it builds
     /// outside a channel (e.g. layer-close anomalies) from the same counter.
     pub fn sequencer(&self) -> Arc<EventSequencer> {
@@ -248,11 +242,7 @@ impl Recorder {
         let mut st = self.state.lock().unwrap();
         match st.lanes.get_mut(&key) {
             None => {
-                let initial_kills = st.pending_kills.remove(&key).unwrap_or_default();
-                st.lanes.insert(
-                    key,
-                    MutableLane { addr, names: vec![name], network, killed_at: initial_kills },
-                );
+                st.lanes.insert(key, MutableLane { addr, names: vec![name], network });
             }
             Some(lane) => {
                 if lane.names.contains(&name) {
@@ -277,23 +267,6 @@ impl Recorder {
         }
     }
 
-    /// `register_lane` with the network defaulted to `ext`.
-    pub fn label_lane(&self, addr: SocketAddr, name: impl Into<String>) {
-        self.register_lane(addr, name, NetworkTag::Ext);
-    }
-
-    /// Mark a lane killed at `at`. On an unregistered lane the timestamp is
-    /// buffered and merged when the lane is later registered.
-    pub fn mark_lane_killed(&self, addr: SocketAddr, at: u64) {
-        let key = lane_key(addr);
-        let mut st = self.state.lock().unwrap();
-        if let Some(lane) = st.lanes.get_mut(&key) {
-            lane.killed_at.push(at);
-        } else {
-            st.pending_kills.entry(key).or_default().push(at);
-        }
-    }
-
     // ---- drain ----------------------------------------------------------
 
     /// Drain into the renderer-facing snapshot: lanes + the merged anomaly
@@ -308,7 +281,6 @@ impl Recorder {
                 addr: l.addr,
                 names: l.names.clone(),
                 network: l.network,
-                killed_at: l.killed_at.clone(),
             })
             .collect();
         let mut anomalies = st.anomalies.clone();

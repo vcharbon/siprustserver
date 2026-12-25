@@ -2,7 +2,7 @@
 //! the call, not progress"): the candidate a turn names after its rules ran,
 //! and the class its whole effect set decides.
 
-use call::{Call, CallModelState, Obligation, TimerType};
+use call::{Call, CallModelState, TimerType};
 use sip_message::{Method, SipMessage};
 
 use crate::effects::{
@@ -12,8 +12,9 @@ use b2bua_sdk::event::CallEvent;
 
 /// Name the turn's quiet candidate once the rules ran over `read`, the body
 /// they read. A re-ACK whose rule also wrote into the body (a CDR event, a
-/// disposition) is no candidate. An ACK that discharged nothing here and left
-/// the body as the rules read it is an absorbed-ACK candidate; a final's copy
+/// disposition) is no candidate. An ACK that settled nothing before the rules
+/// (`settled`: a ladder it discharged, a refusal it confirmed) and left the
+/// body as they read it is an absorbed-ACK candidate; a final's copy
 /// the count absorbed (`absorbed_copy`) that left it so, an absorbed-copy one;
 /// and so is a turn naming no candidate whose rules left the body so and drew
 /// unheld answers, which the shell's book may absorb whole (ADR-0063 §2).
@@ -21,12 +22,12 @@ pub(super) fn name_candidate(
     result: &mut HandlerResult,
     read: &Call,
     event: &CallEvent,
-    (discharged, absorbed_copy): (Option<&Obligation>, bool),
+    (settled, absorbed_copy): (bool, bool),
 ) {
     if result.effects.quiet == Some(QuietTurn::ReAck) && result.call != *read {
         result.effects.quiet = None;
     }
-    if received_ack(event) && discharged.is_none() && result.call == *read {
+    if received_ack(event) && !settled && result.call == *read {
         result.effects.quiet = Some(QuietTurn::AbsorbedAck);
     }
     if absorbed_copy && result.call == *read {

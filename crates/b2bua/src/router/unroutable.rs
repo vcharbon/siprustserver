@@ -28,11 +28,10 @@ use sip_message::{Method, SipMessage, SipRequest, SipResponse};
 use sip_txn::HomeId;
 
 use super::reply_to::reply_to;
-use super::responses::{build_405, build_481, build_unborn_503};
+use super::responses::{build_405, build_481, build_501, build_unborn_503};
 use super::store_fault_gate::refuse_on_store_fault;
 use super::RouterCtx;
-use crate::repl::ReadinessState;
-use crate::store::{partition_of, PartitionRole, StoreFaultPoint};
+use crate::store::StoreFaultPoint;
 use b2bua_sdk::event::CallEvent;
 
 /// How the dialog lookups that found no call ended.
@@ -59,13 +58,13 @@ const RELEASED_TXN_REASON: &str = "txn-released-from-call";
 /// whether the lookups that found none all answered.
 pub(super) async fn on_unroutable(ctx: &RouterCtx, event: &CallEvent, lookup: Lookup) {
     match event {
-        CallEvent::Sip { message, src, home, .. } => match message.as_ref() {
+        CallEvent::Sip { message, src, home, peer, .. } => match message.as_ref() {
             SipMessage::Request(req) => {
                 let probe = ctx.store_faults.check(StoreFaultPoint::LiveInDialog);
                 if lookup == Lookup::Failed || probe.is_err() {
                     refuse_on_store_fault(ctx, req, (*src, *home), None).await;
                 } else {
-                    on_request(ctx, req, (*src, *home)).await;
+                    on_request(ctx, req, (*src, *home, peer.as_deref())).await;
                 }
             }
             SipMessage::Response(resp) => {
@@ -107,8 +106,8 @@ pub(super) async fn on_unroutable(ctx: &RouterCtx, event: &CallEvent, lookup: Lo
     }
 }
 
-/// A copy of the caller's initial INVITE of a call whose bulk park was
-/// deferred, the call gone by the copy's turn, draws the bare 503 of a caller
+/// A copy of the caller's initial INVITE of a call awaiting its restore, the
+/// call gone by the copy's turn, draws the bare 503 of a caller
 /// never answered (ADR-0022 X2/X3) on the transaction the copy kept, from
 /// the home it arrived on, its To-tag `minted`: a request with no To-tag is
 /// in no dialog (RFC 3261 §12.2.2).
@@ -129,7 +128,10 @@ async fn answer_from(
     req: &SipRequest,
     (src, home): (SocketAddr, u8),
 ) {
-    let _ = ctx.txn.send_response_on(answer, reply_to(req, src), HomeId::new(home)).await;
+    let _ = ctx
+        .txn
+        .send_response_on(answer, reply_to(&ctx.txn, req, (src, home)), HomeId::new(home))
+        .await;
 }
 
 /// A request for a vanished call draws the 200 of a PRACK its released call
@@ -138,17 +140,17 @@ async fn answer_from(
 /// `ids`; a final to an INVITE draws what an unknown dialog owes it
 /// ([`super::unheld::answer`]); an ACK or any other response draws nothing.
 pub(super) async fn answer_vanished(ctx: &RouterCtx, event: &CallEvent, ids: &mut TurnIds) {
-    if let CallEvent::Sip { message, src, home, .. } = event {
+    if let CallEvent::Sip { message, src, home, peer, .. } = event {
         match message.as_ref() {
             SipMessage::Request(req) => {
-                let answer = super::late_prack::answer(ctx, req)
+                let answer = super::late_prack::answer(ctx, req, peer.as_deref())
                     .or_else(|| refusal(ctx, req, || ids.new_tag()));
                 if let Some(answer) = answer {
                     answer_from(ctx, answer, req, (*src, *home)).await;
                 }
             }
             SipMessage::Response(resp) => {
-                super::unheld::answer(ctx, resp, (*src, *home), ids).await
+                super::unheld::answer(ctx, resp, (*src, *home, peer.as_deref()), ids).await
             }
         }
     }
@@ -163,39 +165,19 @@ pub(super) async fn answer_vanished(ctx: &RouterCtx, event: &CallEvent, ids: &mu
 /// ([`super::unheld::answer`]), its ACK drawn from the turn's `ids`; an ACK or
 /// any other response draws nothing.
 pub(super) async fn answer_no_call(ctx: &RouterCtx, event: &CallEvent, ids: &mut TurnIds) {
-    let CallEvent::Sip { message, src, home, .. } = event else { return };
+    let CallEvent::Sip { message, src, home, peer, .. } = event else { return };
     match message.as_ref() {
         SipMessage::Request(req) => {
-            if let Some(answer) = super::late_prack::answer(ctx, req) {
+            if let Some(answer) = super::late_prack::answer(ctx, req, peer.as_deref()) {
                 answer_from(ctx, answer, req, (*src, *home)).await;
             } else if let Some(answer) = refusal(ctx, req, || stateless_tag(ctx, req)) {
                 send_no_call_answer(ctx, req, answer, (*src, *home)).await;
             }
         }
-        SipMessage::Response(resp) => super::unheld::answer(ctx, resp, (*src, *home), ids).await,
+        SipMessage::Response(resp) => {
+            super::unheld::answer(ctx, resp, (*src, *home, peer.as_deref()), ids).await
+        }
     }
-}
-
-/// Whether `event`, a request whose `call_ref` names this node the call's
-/// primary and finds no call here, is left unanswered: the node has not yet
-/// read ready, so its bootstrap may still reclaim the call (ADR-0055 §8). Its
-/// server transaction is relinquished, so the sender's next copy reaches the
-/// reclaimed call; a 481 would end the sender's dialog alone.
-pub(super) async fn left_for_the_reclaim(
-    ctx: &RouterCtx,
-    call_ref: &str,
-    event: &CallEvent,
-) -> bool {
-    let CallEvent::Sip { message, .. } = event else { return false };
-    let SipMessage::Request(req) = message.as_ref() else { return false };
-    let own = partition_of(&ctx.config.self_ordinal, call_ref).0 == PartitionRole::Primary;
-    if !own || ctx.readiness.state() != ReadinessState::NotReady {
-        return false;
-    }
-    if let Some(key) = sip_txn::ServerTxnKey::of(req) {
-        let _ = ctx.txn.relinquish_unanswered_server(key).await;
-    }
-    true
 }
 
 /// Send `answer` to `req`, from `src` on the home at place `home`, a request
@@ -217,7 +199,7 @@ async fn send_no_call_answer(
     if reinvite && ctx.takeover_window.open() {
         answer_from(ctx, answer, req, (src, home)).await;
     } else {
-        let dest = reply_to(req, src);
+        let dest = reply_to(&ctx.txn, req, (src, home));
         let _ = ctx.txn.send_stateless_response_on(answer, dest, HomeId::new(home)).await;
     }
 }
@@ -225,13 +207,17 @@ async fn send_no_call_answer(
 /// The To-tag a request with none draws when answered statelessly: derived
 /// from the request, so every copy draws the same one (RFC 3261 §8.2.7).
 fn stateless_tag(ctx: &RouterCtx, req: &SipRequest) -> String {
-    ctx.stateless_tagger.for_request(req).0
+    ctx.stateless_tagger.for_request(req)
 }
 
-/// Answer and count `req`, from `src` on the home at place `home`, a request
-/// naming no call here, from that home.
-async fn on_request(ctx: &RouterCtx, req: &SipRequest, (src, home): (SocketAddr, u8)) {
-    if let Some(answer) = super::late_prack::answer(ctx, req) {
+/// Answer and count `req`, from `src` on the home at place `home`, sent by the
+/// authenticated `peer`, if any, a request naming no call here, from that home.
+async fn on_request(
+    ctx: &RouterCtx,
+    req: &SipRequest,
+    (src, home, peer): (SocketAddr, u8, Option<&str>),
+) {
+    if let Some(answer) = super::late_prack::answer(ctx, req, peer) {
         answer_from(ctx, answer, req, (src, home)).await;
         return;
     }
@@ -270,11 +256,10 @@ fn wave_label(method: &Method) -> &str {
 /// - A CANCEL matching no INVITE: 481 (§9.2), its To echoed when tagged
 ///   (§8.2.6.2), else under the tag the transaction layer binds from the
 ///   INVITE's final, so none is chosen here.
-/// - Any other untagged request, under a To-tag minted here (§8.2.6.2): 481
-///   for a method in the node's `Allow` (a BYE, §15.1.2), else 405 with
-///   `Allow` (§8.2.1, extension methods included, as the stack's
-///   `unsupported-method-405-allow` rule holds). Methods compare
-///   case-sensitively (§7.1).
+/// - Any other untagged request, under a To-tag minted here (§8.2.6.2): 501
+///   for a method this stack does not recognise, an extension method
+///   (§21.5.2); 481 for a method in the node's `Allow` (a BYE, §15.1.2); else
+///   405 with `Allow` (§8.2.1). Methods compare case-sensitively (§7.1).
 ///
 /// A request whose lines no response can echo draws none, as an ACK. `mint`
 /// draws the minted To-tag: the turn's own source for an answer through a
@@ -295,6 +280,7 @@ pub(super) fn refusal(
     let caps = &ctx.config.node_capabilities;
     let allowed = caps.allow().map(|a| a.iter().any(|m| m == method.as_str()));
     match allowed {
+        _ if matches!(method, Method::Other(_)) => build_501(req, Some(&minted)),
         Some(false) => build_405(req, Some(&minted), &caps.allow_text().unwrap_or_default()),
         Some(true) | None => build_481(req, Some(&minted)),
     }

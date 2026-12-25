@@ -37,6 +37,9 @@ impl UdpEndpoint for ParkingSends {
     fn queue_depth(&self) -> usize {
         self.0.queue_depth()
     }
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        self.0.arrival_age(arrival_ms)
+    }
     fn queue_max(&self) -> usize {
         self.0.queue_max()
     }

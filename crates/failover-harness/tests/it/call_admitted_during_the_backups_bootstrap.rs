@@ -29,6 +29,7 @@
 
 use std::time::Duration;
 
+use b2bua::metrics::Unbacked;
 use b2bua::repl::BacklogMarks;
 use failover_harness::{total_cdrs_for, FailoverHarness, Partition, WorkerHealth};
 
@@ -75,8 +76,8 @@ async fn a_call_admitted_during_the_backups_bootstrap_reaches_it() {
     assert_eq!(late.cookie, ("b2".to_string(), "b1".to_string()), "the late call names a too");
     calls.push(late);
     assert_eq!(
-        b.metrics().repl_new_calls_unbacked_total(),
-        0,
+        Unbacked::ALL.map(|why| b.metrics().repl_new_calls_unbacked_total(why)),
+        [0, 0],
         "the bootstrapping backup's flow left no call unbacked"
     );
 
@@ -151,8 +152,8 @@ async fn a_call_admitted_while_the_backup_bootstraps_a_backlog_over_high_water_s
     let late = answered_on(&fh, &alice, &bob, &proxy, &b).await;
     assert_eq!(late.cookie, ("b2".to_string(), "b1".to_string()), "the late call names a");
     assert_eq!(
-        b.metrics().repl_new_calls_unbacked_total(),
-        0,
+        Unbacked::ALL.map(|why| b.metrics().repl_new_calls_unbacked_total(why)),
+        [0, 0],
         "a bootstrapping backup is no slow consumer: the late call is backed"
     );
     calls.push(late);

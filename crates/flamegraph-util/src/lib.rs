@@ -34,7 +34,7 @@ mod fold;
 use std::time::Duration;
 
 /// Sample the current process for `seconds` at `freq` Hz and return a flamegraph
-/// SVG.
+/// SVG; a window with no sample gives an SVG that says so.
 ///
 /// Blocking (it `thread::sleep`s the window and renders synchronously) — call it
 /// from `tokio::task::spawn_blocking` so it never parks an async worker. Errs if
@@ -52,15 +52,25 @@ pub fn capture_svg(seconds: u64, freq: i32) -> Result<Vec<u8>, String> {
     let report = guard.report().build().map_err(|e| format!("report build failed: {e}"))?;
     let lines: Vec<String> =
         report.data.iter().map(|(frames, count)| fold::folded_line(frames, *count)).collect();
-    let mut svg = Vec::new();
-    if !lines.is_empty() {
-        inferno::flamegraph::from_lines(
-            &mut inferno::flamegraph::Options::default(),
-            lines.iter().map(String::as_str),
-            &mut svg,
+    render(&lines, seconds)
+}
+
+/// The flamegraph SVG of folded `lines`; of none, an SVG saying the window of
+/// `seconds` held no CPU sample.
+fn render(lines: &[String], seconds: u64) -> Result<Vec<u8>, String> {
+    if lines.is_empty() {
+        return Ok(format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="480" height="60"><text x="20" y="35" font-family="sans-serif" font-size="16">no CPU sample in {seconds} s</text></svg>"#
         )
-        .map_err(|e| format!("flamegraph render failed: {e}"))?;
+        .into_bytes());
     }
+    let mut svg = Vec::new();
+    inferno::flamegraph::from_lines(
+        &mut inferno::flamegraph::Options::default(),
+        lines.iter().map(String::as_str),
+        &mut svg,
+    )
+    .map_err(|e| format!("flamegraph render failed: {e}"))?;
     Ok(svg)
 }
 
@@ -92,6 +102,13 @@ mod tests {
     }
 
     #[test]
+    fn a_window_with_no_sample_is_an_svg_that_says_so() {
+        let svg = String::from_utf8(render(&[], 3).expect("render")).expect("UTF-8");
+        assert!(svg.starts_with("<svg") && svg.ends_with("</svg>"), "{svg}");
+        assert!(svg.contains("no CPU sample in 3 s"), "{svg}");
+    }
+
+    #[test]
     #[ignore = "slow lane: real clock >= 1 s"]
     fn capture_produces_an_svg() {
         // Burn CPU in worker threads for the whole window so the sampler has
@@ -115,5 +132,7 @@ mod tests {
         // inferno emits a standalone SVG document; the `<svg` tag always appears.
         assert!(!svg.is_empty(), "empty svg");
         assert!(svg.windows(4).any(|w| w == b"<svg"), "no <svg tag in {} bytes", svg.len());
+        let text = String::from_utf8_lossy(&svg);
+        assert!(!text.contains("no CPU sample"), "the sampler saw none of the burn");
     }
 }

@@ -53,10 +53,11 @@ impl Family {
             return fail(format!("HELP is {help:?}, want {want_help:?}"));
         }
         let want_type = format!("# TYPE {} {}", self.name, self.kind.as_str());
-        if lines.get(at + 1) != Some(&want_type.as_str()) {
-            return fail(format!("line after HELP is {:?}, want {want_type:?}", lines.get(at + 1)));
+        let type_line = lines.get(at.saturating_add(1));
+        if type_line != Some(&want_type.as_str()) {
+            return fail(format!("line after HELP is {type_line:?}, want {want_type:?}"));
         }
-        let mut end = at + 2;
+        let mut end = at.saturating_add(2);
         let mut series: Vec<Pairs> = Vec::new();
         // Each series takes a line at least: the exposition's length bounds them.
         for _ in 0..lines.len() {
@@ -136,7 +137,7 @@ impl Family {
             return Ok(None);
         };
         if self.kind != Kind::Histogram {
-            return Ok(Some((pairs, i + 1)));
+            return Ok(Some((pairs, i.saturating_add(1))));
         }
         let le = |p: &Pairs| p.last().filter(|(n, _)| n == "le").map(|(_, v)| v.clone());
         // A bucket's labels: its pairs before its `le`.
@@ -151,7 +152,7 @@ impl Family {
             match self.sample(line) {
                 Some(("_bucket", p)) if before_le(&p).unwrap_or_default() == labels => {
                     closed = le(&p).as_deref() == Some("+Inf");
-                    j += 1;
+                    j = j.saturating_add(1);
                     if closed {
                         break;
                     }
@@ -164,7 +165,7 @@ impl Family {
         }
         for suffix in ["_sum", "_count"] {
             match lines.get(j).and_then(|l| self.sample(l)) {
-                Some((s, p)) if s == suffix && p == labels => j += 1,
+                Some((s, p)) if s == suffix && p == labels => j = j.saturating_add(1),
                 _ => return Err(format!("series {labels:?} has no {suffix} after its buckets")),
             }
         }

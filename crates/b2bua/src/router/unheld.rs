@@ -15,22 +15,23 @@ use std::net::SocketAddr;
 use b2bua_sdk::event::CallEvent;
 use sip_ids::TurnIds;
 use sip_message::{Method, SipMessage, SipResponse};
-use sip_txn::HomeId;
+use sip_net::stream::PeerName;
+use sip_net::PeerAt;
+use sip_txn::{HomeId, NextHop};
 
 use super::RouterCtx;
 use crate::effects::{OutboundBody, OutboundTxnMode};
 
 /// Send what `resp`, received from `src` on the home at place `home`, is owed
-/// with no call to hold it, from that home (ADR-0080). `ids` draws the
-/// branches.
+/// with no call to hold it, from that home (ADR-0080), to `peer`, the
+/// authenticated one that sent it, and to no other. `ids` draws the branches.
 pub(super) async fn answer(
     ctx: &RouterCtx,
     resp: &SipResponse,
-    (src, home): (SocketAddr, u8),
+    (src, home, peer): (SocketAddr, u8, Option<&str>),
     ids: &mut TurnIds,
 ) {
-    let (host, port) = resp.top_via().host_port();
-    if ctx.config.is_home_address(host, port) {
+    if ctx.config.home_stated_by(resp.top_via()).is_some() {
         return;
     }
     let from = (src.ip().to_string(), src.port());
@@ -42,9 +43,7 @@ pub(super) async fn answer(
         return;
     };
     for eff in super::unheld_book::admitted(ctx, answer, now_ms) {
-        let Some(dest) = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1) else {
-            continue;
-        };
+        let Some(dest) = hop_of(&eff.destination, (src, peer)) else { continue };
         let OutboundBody::Request(req) = &eff.body else { continue };
         ctx.metrics.record_request_out(req.method().as_str());
         let home = HomeId::new(home);
@@ -60,6 +59,15 @@ pub(super) async fn answer(
     }
 }
 
+/// Where a request owed to a response that came from `src` goes: to `stated`, the
+/// address the response names, and to `peer` alone where one sent it, back to `src`
+/// when what it names is no IP address. `None` where that leads nowhere.
+fn hop_of(stated: &(String, u16), (src, peer): (SocketAddr, Option<&str>)) -> Option<NextHop> {
+    let address = sip_net::ip_socket_addr(&stated.0, stated.1).or_else(|| peer.map(|_| src))?;
+    let named = peer.map(PeerName::new).transpose().ok()?;
+    Some(NextHop { address, peer: named.map(|name| PeerAt { name, last_at: Some(src) }) })
+}
+
 /// Send what `event` is owed when it is a final to an INVITE that matched
 /// none of this node's client transactions (`matched_client_txn` false) on a
 /// call this node holds, whose dialog gate found no leg or dialog for it: a
@@ -73,10 +81,32 @@ pub(super) async fn answer_unheld_final(
     matched_client_txn: bool,
     ids: &mut TurnIds,
 ) {
-    let CallEvent::Sip { message, src, home, .. } = event else { return };
+    let CallEvent::Sip { message, src, home, peer, .. } = event else { return };
     let SipMessage::Response(resp) = message.as_ref() else { return };
     if matched_client_txn || resp.status() < 200 || resp.cseq().method() != Method::Invite {
         return;
     }
-    answer(ctx, resp, (*src, *home), ids).await;
+    answer(ctx, resp, (*src, *home, peer.as_deref()), ids).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_peers_response_is_owed_goes_to_that_peer_alone() {
+        let src: SocketAddr = "192.0.2.7:49152".parse().unwrap();
+        let elsewhere = ("192.0.2.8".to_string(), 5061);
+        let named = ("callee.example.com".to_string(), 5061);
+        let toward = |stated, peer| {
+            hop_of(stated, (src, peer))
+                .map(|hop| (hop.address.to_string(), hop.peer.map(|peer| peer.name.to_string())))
+        };
+        let him = || Some("box7".to_string());
+        assert_eq!(toward(&elsewhere, Some("box7")), Some(("192.0.2.8:5061".into(), him())));
+        assert_eq!(toward(&named, Some("box7")), Some(("192.0.2.7:49152".into(), him())));
+        assert_eq!(toward(&elsewhere, None), Some(("192.0.2.8:5061".into(), None)));
+        assert_eq!(toward(&named, None), None);
+        assert_eq!(toward(&elsewhere, Some("no name")), None);
+    }
 }

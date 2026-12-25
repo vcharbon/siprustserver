@@ -228,9 +228,10 @@ impl B2buaCore {
         if others.len() + 1 != stated {
             return Err(HomesRefused::Endpoints { stated, given: others.len() + 1 });
         }
+        let endpoints = || std::iter::once(&first).chain(&others).map(|e| &**e);
+        homes_refused::check_transports(&deps.config, endpoints())?;
         if stated > 1 {
-            let bound = std::iter::once(&first).chain(&others).map(|e| e.local_addr());
-            homes_refused::check_bound(&deps.config, bound)?;
+            homes_refused::check_bound(&deps.config, endpoints().map(|e| e.local_addr()))?;
         }
         let layer = move |config: &B2buaConfig, first: Home, parser, txn_config| {
             let others = others.into_iter().enumerate().map(|(place, endpoint)| Home {
@@ -266,6 +267,7 @@ impl B2buaCore {
     ) -> Result<Self, HomesRefused> {
         deps.config.validate_homes().map_err(HomesRefused::Config)?;
         homes_refused::check_one_endpoint(&deps.config)?;
+        homes_refused::check_transports(&deps.config, std::iter::once(&*endpoint))?;
         let layer = |_: &B2buaConfig, home, parser, txn_config| {
             Ok(TransactionLayer::spawn_on(home, parser, txn_config))
         };
@@ -317,18 +319,14 @@ impl B2buaCore {
         let node = NodeScope::current();
 
         let parser: Arc<dyn SipParser + Send + Sync> = Arc::new(config.parser());
-        let refusals = refusals.unwrap_or_else(|| {
-            Refusals::new(
-                config.retry_after_base_sec,
-                config.retry_after_jitter_sec,
-                sip_txn::REFUSED_MEMO_MAX,
-                &id_gen,
-            )
-        });
+        let refusals =
+            refusals.unwrap_or_else(|| Refusals::new(sip_txn::REFUSED_MEMO_MAX, &id_gen));
         refusals.advertise(&config.minted_final_advertisement);
         let (verdict_bounds, path) = ReplicationSetup::bounds_of(replication.as_ref());
         let (txn_config, switch) =
             txn_config(&config, &id_gen, &refusals, deferred_ceilings, &path, &turn_probe);
+        let txn_config =
+            sip_txn::TransactionConfig { traffic: metrics.traffic().clone(), ..txn_config };
         let endpoint: Box<dyn UdpEndpoint> = match (&replication, &config.cluster_key) {
             (Some(_), Some(key)) => Box::new(crate::relay::Unwrapping::new(
                 endpoint,
@@ -377,10 +375,6 @@ impl B2buaCore {
         // receiver exists only alongside the retained sender.
         let (repl_tx, repl_rx) = fail_back.unzip();
 
-        // The re-entry channel feeds both fire-and-forget results and the call
-        // reaper's verdicts; created before the dispatcher so the reaper's
-        // failure hook (two-strike panic escalation, ADR-0020 X6) can be wired
-        // into the per-call workers at construction.
         let (reentry_tx, reentry_rx) = tokio::sync::mpsc::unbounded_channel();
         let (reaper, dispatcher) = reaper_and_dispatcher(&config, &metrics, reentry_tx.clone());
         let awake = supervisor.as_ref().map(crate::repl::ReplicationSupervisor::awake);
@@ -591,7 +585,7 @@ impl B2buaCore {
 mod txn_config_tests;
 
 /// The call reaper and the per-call dispatcher it guards: the dispatcher's
-/// failure hook is the reaper's two-strike panic escalation (ADR-0020 X6),
+/// failure hook is the reaper's strike ladder (ADR-0020 X6),
 /// and the reaper's verdict ends a call past its lifetime cap.
 fn reaper_and_dispatcher<T: crate::dispatch::Runnable>(
     config: &B2buaConfig,

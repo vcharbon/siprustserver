@@ -67,6 +67,10 @@ class EventSpec:
     duration_s: float | None
     expected_s: float | None
     settle_s: float | None
+    # Seconds between one incident's inject step and the next's.
+    stagger_s: float = 0.0
+    # The window must measure Guaranteed (tiers.py).
+    require_tier: bool = False
 
     @property
     def label(self) -> str:
@@ -114,18 +118,20 @@ class Capture:
 @dataclass(frozen=True)
 class CdrRequired:
     """A call never answered that must still have a CDR: its ending, and
-    optionally its final's code and whether that final carried a Retry-After."""
+    optionally its final's code, or the code whose final needs none (a refusal
+    no call is born for)."""
 
     ending: str
     code: int | None = None
-    retry_after: bool | None = None
+    except_code: int | None = None
 
     def matches(self, r: Json) -> bool:
         if jv.string(r, "ending") != self.ending or jv.opt_number(r, "answered_at_ms") is not None:
             return False
-        if self.code is not None and jv.opt_int(r, "final_code") != self.code:
+        final = jv.opt_int(r, "final_code")
+        if self.code is not None and final != self.code:
             return False
-        return self.retry_after is None or (jv.opt_int(r, "retry_after_s") is not None) == self.retry_after
+        return self.except_code is None or final != self.except_code
 
 
 @dataclass(frozen=True)
@@ -151,6 +157,15 @@ class OneAtATime:
 
 
 @dataclass(frozen=True)
+class BackupForget:
+    """Pods whose peers stop naming one of them as a backup once it has been
+    gone `after_s` (backup_forget.py)."""
+
+    selector: str
+    after_s: float
+
+
+@dataclass(frozen=True)
 class Placement:
     """Pods of a selector that must run on nodes of a node selector (placement.py)."""
 
@@ -162,10 +177,40 @@ class Placement:
 @dataclass(frozen=True)
 class ReportMetric:
     """A series the run's report reads per window, per pod (report_metrics.py):
-    a counter's `increase`, or a gauge's `max`."""
+    a counter's `increase`, a gauge's `max`, or a histogram's `p50` or `p99`;
+    as a tier read, the value above which the window is Degraded (None: only
+    reported)."""
 
     metric: str
     read: str
+    degraded_above: float | None = None
+    # As a tier read, its own span up to the strike (None: the tier's).
+    lookback_s: float | None = None
+
+
+@dataclass(frozen=True)
+class TierSpec:
+    """How a window's tier is read at its strike (tiers.py)."""
+
+    lookback_s: float
+    reads: list[ReportMetric]
+
+
+@dataclass(frozen=True)
+class ZeroGauge:
+    """A gauge every pod of `pods` (a label selector) must read 0 once the
+    load ended (end_check.py); a pod faulted within `exempt_faulted_s` of the
+    read is exempt."""
+
+    metric: str
+    pods: str
+    exempt_faulted_s: float | None = None
+
+
+@dataclass(frozen=True)
+class EndCheck:
+    wait_s: float
+    zero: list[ZeroGauge]
 
 
 @dataclass(frozen=True)
@@ -191,8 +236,13 @@ class Profile:
     record_shortfall_pct: float = 0.1
     limiters: list[LimiterSpec] = field(default_factory=lambda: [])
     one_at_a_time: list[OneAtATime] = field(default_factory=lambda: [])
+    backup_forget: list[BackupForget] = field(default_factory=lambda: [])
     report_metrics: list[ReportMetric] = field(default_factory=lambda: [])
     placement: list[Placement] = field(default_factory=lambda: [])
+    tier: TierSpec | None = None
+    end_check: EndCheck | None = None
+    # The crash incidents whose windows owners.py checks.
+    owner_check: list[str] = field(default_factory=lambda: [])
 
     def stream(self, name: str) -> Stream | None:
         return next((s for s in self.streams if s.name == name), None)
@@ -221,6 +271,8 @@ def _event(d: Json) -> EventSpec:
         duration_s=jv.opt_number(d, "duration_s"),
         expected_s=jv.opt_number(d, "expected_s"),
         settle_s=jv.opt_number(d, "settle_s"),
+        stagger_s=jv.number(d, "stagger_s", 0),
+        require_tier=jv.opt_string(d, "require_tier") == "guaranteed",
     )
 
 
@@ -246,7 +298,27 @@ def _stream(d: Json, final_wait_s: float | None) -> Stream:
 
 
 def _report_metric(d: Json) -> ReportMetric:
-    return ReportMetric(metric=jv.string(d, "metric"), read=jv.string(d, "read"))
+    return ReportMetric(
+        metric=jv.string(d, "metric"),
+        read=jv.string(d, "read"),
+        degraded_above=jv.opt_number(d, "degraded_above"),
+        lookback_s=jv.opt_number(d, "lookback_s"),
+    )
+
+
+def _tier(d: Json | None) -> TierSpec | None:
+    if d is None:
+        return None
+    return TierSpec(lookback_s=jv.number(d, "lookback_s"), reads=[_report_metric(m) for m in jv.objs(d, "reads")])
+
+
+def _end_check(d: Json | None) -> EndCheck | None:
+    if d is None:
+        return None
+    zero = [
+        ZeroGauge(jv.string(z, "metric"), jv.string(z, "pods"), jv.opt_number(z, "exempt_faulted_s")) for z in jv.objs(d, "zero")
+    ]
+    return EndCheck(wait_s=jv.number(d, "wait_s"), zero=zero)
 
 
 def parse_profile(d: Json) -> Profile:
@@ -272,7 +344,7 @@ def parse_profile(d: Json) -> Profile:
         generator_stall_ms=jv.number(d, "generator_stall_ms", 500),
         cdr_join=jv.boolean(d, "cdr_join"),
         cdr_required=[
-            CdrRequired(jv.string(m, "ending"), jv.opt_int(m, "code"), jv.opt_bool(m, "retry_after"))
+            CdrRequired(jv.string(m, "ending"), jv.opt_int(m, "code"), jv.opt_int(m, "except_code"))
             for m in jv.objs(d, "cdr_required")
         ],
         cdr_in_flight_s=jv.number(d, "cdr_in_flight_s", 0),
@@ -285,6 +357,7 @@ def parse_profile(d: Json) -> Profile:
             OneAtATime(jv.string(e, "selector"), int(jv.number(e, "min_ready", 2)), jv.number(e, "gap_s"))
             for e in jv.objs(d, "one_at_a_time")
         ],
+        backup_forget=[BackupForget(jv.string(e, "selector"), jv.number(e, "after_s")) for e in jv.objs(d, "backup_forget")],
         capture=_capture(jv.opt_obj(d, "capture")),
         catalogs=jv.strings(d, "catalogs"),
         preflight=Preflight(
@@ -301,6 +374,9 @@ def parse_profile(d: Json) -> Profile:
         defaults={k: jv.as_obj(v, k) for k, v in jv.obj(d, "defaults").items()},
         raw=d,
         report_metrics=[_report_metric(m) for m in jv.objs(d, "report_metrics")],
+        tier=_tier(jv.opt_obj(d, "tier")),
+        end_check=_end_check(jv.opt_obj(d, "end_check")),
+        owner_check=jv.strings(jv.obj(d, "owner_check"), "incidents"),
         placement=[
             Placement(jv.string(p, "selector"), jv.string(p, "node_selector"), jv.opt_int(p, "min_pods") or 1)
             for p in jv.objs(d, "placement")

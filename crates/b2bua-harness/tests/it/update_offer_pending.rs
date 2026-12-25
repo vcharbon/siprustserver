@@ -280,6 +280,13 @@ async fn an_early_update_offer_over_the_unanswered_initial_invite_is_refused_500
         .on_party("alice")
         .conditional(),
     );
+    h.waive(
+        WaiverScope::rule(
+            "early-update-offer-after-reliable-answer",
+            "alice deliberately offers in an early UPDATE after an unreliable 180",
+        )
+        .on_party("alice"),
+    );
     let alice = h.agent("alice", "127.0.0.1:6340").await;
     let bob = h.agent("bob", "127.0.0.1:6341").await;
     let b2bua =
@@ -392,6 +399,13 @@ async fn an_update_offer_after_a_reliable_provisional_without_sdp_is_refused_500
         .on_party("alice")
         .conditional(),
     );
+    h.waive(
+        WaiverScope::rule(
+            "early-update-offer-after-reliable-answer",
+            "alice deliberately offers in an early UPDATE after a reliable provisional with no answer",
+        )
+        .on_party("alice"),
+    );
     let alice = h.agent("alice", "127.0.0.1:6346").await;
     let bob = h.agent("bob", "127.0.0.1:6347").await;
     let b2bua =
@@ -454,6 +468,13 @@ async fn an_update_offer_while_the_offer_in_a_reliable_183_is_unanswered_is_refu
         .on_party("alice")
         .conditional(),
     );
+    h.waive(
+        WaiverScope::rule(
+            "early-update-offer-after-reliable-answer",
+            "alice deliberately offers in an early UPDATE before her PRACK answers the 183's offer",
+        )
+        .on_party("alice"),
+    );
     let alice = h.agent("alice", "127.0.0.1:6349").await;
     let bob = h.agent("bob", "127.0.0.1:6350").await;
     let b2bua =
@@ -508,6 +529,13 @@ async fn an_update_offer_while_the_offer_in_a_reliable_183_is_unanswered_is_refu
 #[tokio::test(start_paused = true)]
 async fn an_update_offer_after_a_reroute_whose_new_leg_has_not_answered_is_refused_491() {
     let h = Harness::new("b2bua-update-offer-after-reroute");
+    h.waive(
+        WaiverScope::rule(
+            "early-update-offer-after-reliable-answer",
+            "alice deliberately offers in the rerouted early dialog no reliable answer reached",
+        )
+        .on_party("alice"),
+    );
     let alice = h.agent("alice", "127.0.0.1:6352").await;
     let carol = h.agent("carol", "127.0.0.1:6353").await;
     let bob = h.agent("bob", "127.0.0.1:6354").await;

@@ -133,8 +133,12 @@ pub struct Call {
     /// Per-service opaque extension slot (ADR-0016); key presence activates the
     /// owning service.
     pub ext: Option<ExtMap>,
-    /// Per-call message counter for cap-defense (defaults to 0).
+    /// The SIP messages the call took in its window, the time since its last
+    /// keepalive fire (none: 0).
     pub message_count: Option<i64>,
+    /// The events the call handled in its window, its messages among them
+    /// (none: 0).
+    pub event_count: Option<i64>,
     /// Leg IDs that already triggered one safety-timer refresh while terminating.
     pub terminating_refresh_legs: Option<Vec<String>>,
     /// Per-call runtime state for the `relayFirst18xTo180` service (typed slice;
@@ -217,21 +221,32 @@ pub struct Call {
     /// node's from the call's birth, set by whichever node acts on it.
     #[serde(default)]
     pub leg_space: super::leg_space::LegSpace,
-    /// The received non-INVITE requests answered with a final whose server
-    /// transaction is still Completed, oldest first: what a copy of one draws
-    /// again (RFC 3261 §17.2.2), bounded by the messages the call may take over
-    /// Timer J (`max_messages_per_call`).
+    /// The received non-INVITE requests and re-INVITEs answered with a final
+    /// at most 64·T1 ago, oldest first: what a copy of one draws (RFC 3261
+    /// §17.2.1, §17.2.2), bounded by the messages the call may take over that
+    /// time (`max_messages_per_call`).
     #[serde(default)]
     pub answered: Vec<super::answered_request::AnsweredRequest>,
     /// The requests sent off the call's turn whose answers it awaits, in
     /// sending order: what a node serving the call sends again.
     #[serde(default)]
     pub awaited: Vec<super::off_turn::OffTurnRequest>,
+    /// The time, in ms, the decision engine and the limiter took of this call
+    /// before its caller was answered: the initial INVITE's turn and each
+    /// failure chain since. `u64::MAX` once a consult's answer was lost
+    /// (ADR-0022 X1).
+    #[serde(default)]
+    pub consult_spent_ms: u64,
     /// The timers a rule snoozed since each was last armed fresh, one entry
     /// per key ([`crate::helpers::snooze_timer`] counts, [`crate::helpers::arm_timer`]
     /// drops): what bounds how long a rule puts a deadline off.
     #[serde(default)]
     pub snoozes: Vec<super::timer::Snoozed>,
+    /// Who sent the caller's INVITE, as its connection proved it: what the
+    /// decision engine is told of the caller on every node that asks. `None`
+    /// where peers are not authenticated.
+    #[serde(default)]
+    pub caller_peer: Option<Box<super::authenticated_peer::AuthenticatedPeer>>,
 }
 
 impl Call {

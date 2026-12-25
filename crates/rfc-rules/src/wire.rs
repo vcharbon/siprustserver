@@ -19,6 +19,8 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
+use crate::rules::Readings;
+
 /// `ip:port`, plus an optional `#label` for a logical endpoint sharing a
 /// socket. Compared as an opaque token; [`endpoint_addr`] is the one read
 /// inside it.
@@ -137,12 +139,25 @@ pub struct Observation {
     /// Per endpoint: the last timestamp the observation carries that
     /// endpoint's own traffic — evidence about the vantage, never a gate.
     pub endpoint_last_us: BTreeMap<Endpoint, u64>,
-    /// End-of-stream is end-of-world: nothing was left in flight when the
-    /// observation stopped, so absence needs no window.
+    /// The stream is the whole world, both ends: the recording began before
+    /// the first message crossed, and nothing was left in flight when it
+    /// stopped, so absence needs no window. An open one may have joined a call
+    /// under way.
     pub closed: bool,
+    /// The endpoint whose own socket recorded this stream: a live bind's
+    /// view. `None` on a capture, whose tap is no endpoint's socket, and on a
+    /// view merged from several binds. Only at that endpoint does the stream
+    /// witness what it took and the order it took and sent in; elsewhere a
+    /// message seen reaching it may still be in flight or lost.
+    pub own_socket: Option<Endpoint>,
 }
 
 impl Observation {
+    /// Whether this stream was recorded at `endpoint`'s own socket.
+    pub fn recorded_at(&self, endpoint: &str) -> bool {
+        self.own_socket.as_deref() == Some(endpoint)
+    }
+
     /// The last time the observation carried `endpoint`'s own traffic, or 0
     /// where it never names it.
     pub fn last_seen(&self, endpoint: &str) -> u64 {
@@ -156,11 +171,21 @@ impl Observation {
     }
 }
 
-/// What a rule is handed: one vantage's stream and the observation around it.
+/// What a rule is handed: one vantage's stream and the observation around it,
+/// with the walks of the stream its rules share, each made once: an adapter
+/// hands one view to every rule it runs.
 pub struct WireView<'a> {
     /// The stream in observation order. A finding's anchor indexes into it.
     pub msgs: &'a [Msg],
     pub obs: &'a Observation,
+    pub(crate) readings: Readings<'a>,
+}
+
+impl<'a> WireView<'a> {
+    /// The view of `msgs`, observed as `obs` says.
+    pub fn new(msgs: &'a [Msg], obs: &'a Observation) -> Self {
+        WireView { msgs, obs, readings: Readings::default() }
+    }
 }
 
 #[cfg(test)]

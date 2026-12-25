@@ -18,14 +18,31 @@ use crate::config::B2buaConfig;
 use sip_ids::SigningKey;
 use sip_message::header::{ParamValue, Uri, Via};
 use sip_message::via_extension::{self, ViaExtension};
-use sip_message::SipStr;
+use sip_message::{SipStr, Transport};
 // The cr/lg/callRef param codec lives in sip-message so the encoder and its
 // inverse can't drift across crates; re-export so existing `stack_identity::`
 // callers (the router's read path) are unchanged.
 pub use sip_message::param_codec::{decode_param, encode_param};
 
+/// A local address of the node, as a Via states it.
+#[derive(Clone, Copy, Debug)]
+pub struct LocalAddress<'a> {
+    pub ip: &'a str,
+    pub port: u16,
+    pub transport: Transport,
+}
+
+impl<'a> LocalAddress<'a> {
+    /// The address of the home `home` names under `config`.
+    pub fn of(config: &'a B2buaConfig, home: Option<&str>) -> Self {
+        let (ip, port) = config.home_address(home);
+        Self { ip, port, transport: config.home_transport(home) }
+    }
+}
+
 /// Inputs of the Via builder.
 pub struct StackIdentityOpts<'a> {
+    pub transport: Transport,
     pub local_ip: &'a str,
     pub local_port: u16,
     pub call_ref: &'a str,
@@ -72,7 +89,7 @@ fn encoded(value: &str) -> ParamValue {
 /// route alone is what does not).
 pub fn build_call_via(opts: &StackIdentityOpts, branch: String) -> Via {
     let cr = encode_param(opts.call_ref);
-    let mut via = Via::udp(SipStr::owned(opts.local_ip), opts.local_port)
+    let mut via = Via::over(opts.transport, SipStr::owned(opts.local_ip), opts.local_port)
         .with_branch(SipStr::owned(&branch))
         .with_param("cr", ParamValue::Token(SipStr::owned(&cr)))
         .with_param("lg", encoded(opts.leg))
@@ -111,17 +128,18 @@ pub fn build_call_via(opts: &StackIdentityOpts, branch: String) -> Via {
     via
 }
 
-/// This node's Via, at `local_ip:local_port` on `branch`, for a request of the
+/// This node's Via, at `local` on `branch`, for a request of the
 /// call and leg another of the stack's Vias names — the one a final for a
 /// call no node holds rides (ADR-0055 §4): the call, leg, incarnation and
 /// emergency marks `via` carries, decoded and stamped again, no other owner
 /// and no via-extension. `None` when `via` names no call.
-pub fn call_via_of(via: &Via, local_ip: &str, local_port: u16, branch: String) -> Option<Via> {
+pub fn call_via_of(via: &Via, local: LocalAddress, branch: String) -> Option<Via> {
     let decoded = |name: &str| via.param(name).and_then(ParamValue::as_str).map(decode_param);
     let (call_ref, leg, incarnation_mark) = (decoded("cr")?, decoded("lg")?, decoded("ci")?);
     let opts = StackIdentityOpts {
-        local_ip,
-        local_port,
+        transport: local.transport,
+        local_ip: local.ip,
+        local_port: local.port,
         call_ref: &call_ref,
         leg: &leg,
         incarnation_mark: &incarnation_mark,
@@ -188,6 +206,7 @@ fn signed_parts<'a>(stated: &'a Stated, ext: &'a ViaExtension) -> [&'a [u8]; 9] 
 pub struct ContactFacts<'a> {
     pub host: &'a str,
     pub port: u16,
+    pub transport: Transport,
     pub call_ref: &'a str,
     pub leg: &'a str,
     /// The call's [`call::Call::incarnation_mark`].
@@ -195,10 +214,15 @@ pub struct ContactFacts<'a> {
     pub is_emergency: bool,
 }
 
-/// Build the B2BUA Contact URI of a leg (with `callRef`/`leg`/`ci` params).
+/// Build the B2BUA Contact URI of a leg (with `callRef`/`leg`/`ci` params, and
+/// `transport` where it is not UDP).
 pub fn build_call_contact(facts: &ContactFacts) -> Uri {
     let mut uri = Uri::sip_user(SipStr::from_static("b2bua"), SipStr::owned(facts.host))
-        .with_port(facts.port)
+        .with_port(facts.port);
+    if let Some(transport) = facts.transport.in_uri() {
+        uri = uri.with_param("transport", ParamValue::Token(SipStr::from_static(transport)));
+    }
+    uri = uri
         .with_param("callRef", encoded(facts.call_ref))
         .with_param("leg", encoded(facts.leg))
         .with_param("ci", encoded(facts.incarnation_mark));
@@ -381,6 +405,7 @@ mod tests {
 
     fn opts(is_emergency: bool) -> StackIdentityOpts<'static> {
         StackIdentityOpts {
+            transport: Transport::Udp,
             local_ip: "10.0.0.1",
             local_port: 5060,
             call_ref: "w0|cid|tag",
@@ -395,6 +420,7 @@ mod tests {
 
     fn contact_facts(is_emergency: bool) -> ContactFacts<'static> {
         ContactFacts {
+            transport: Transport::Udp,
             host: "10.0.0.1",
             port: 5060,
             call_ref: "w0|cid|tag",

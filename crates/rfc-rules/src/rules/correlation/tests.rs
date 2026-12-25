@@ -12,6 +12,7 @@ use super::*;
 mod cancel_target;
 mod dialog_id;
 mod from_tag;
+mod initial_to_tag;
 mod parties;
 mod to_tag;
 mod transaction;
@@ -151,11 +152,11 @@ fn obs(msgs: &[Msg]) -> Observation {
             *at = (*at).max(m.at_us);
         }
     }
-    Observation { last_us, endpoint_last_us, closed: true }
+    Observation { last_us, endpoint_last_us, closed: true, own_socket: None }
 }
 
 fn run(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
-    rule.eval(&WireView { msgs, obs: &obs(msgs) })
+    rule.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 /// Only the findings charged to `emitter` — the live consumer's vantage

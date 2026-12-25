@@ -73,3 +73,45 @@ fn an_abandoned_re_invite_surfaces_unless_the_dialog_was_byed() {
     ];
     assert!(live(RuleId::FailedReinviteTearsDownDialog).check_positioned(&byed).is_empty());
 }
+
+/// A 491 to a bodyless UPDATE with nothing of the UAS's pending surfaces on
+/// the UAS's lane; the row gates only a system under test.
+#[test]
+fn a_491_to_a_bodyless_update_with_nothing_pending_surfaces_at_the_uas() {
+    assert!(live(RuleId::Update491WithoutABody).force_advisory());
+    assert!(crate::rfc_rule_gates_sut("update-491-without-a-body"));
+    let evs = vec![
+        recv(BOB, req("INVITE", "z9hG4bK-1", 1, None), ALICE, 0),
+        sent(BOB, resp(200, 1, "INVITE", "bt", "z9hG4bK-1"), ALICE, 1),
+        recv(BOB, req("ACK", "z9hG4bK-a", 1, Some("bt")), ALICE, 2),
+        recv(BOB, req("UPDATE", "z9hG4bK-u", 2, Some("bt")), ALICE, 3),
+        sent(BOB, resp(491, 2, "UPDATE", "bt", "z9hG4bK-u"), ALICE, 4),
+    ];
+    let out = live(RuleId::Update491WithoutABody).check_positioned(&evs);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, BOB);
+    assert!(out[0].1.contains("§21.4.27"), "{}", out[0].1);
+    assert_eq!(out[0].2, Some(5), "offending points at the 491");
+}
+
+/// The owner's retry 1 ms after the 491 surfaces on its own lane; the row
+/// gates only a system under test.
+#[test]
+fn an_owners_retry_inside_the_backoff_surfaces_at_the_uac() {
+    assert!(live(RuleId::RetryAfter491BacksOff).force_advisory());
+    assert!(crate::rfc_rule_gates_sut("retry-after-491-backs-off"));
+    let evs = vec![
+        sent(ALICE, req("INVITE", "z9hG4bK-1", 1, None), BOB, 0),
+        recv(ALICE, resp(200, 1, "INVITE", "bt", "z9hG4bK-1"), BOB, 1),
+        sent(ALICE, req("ACK", "z9hG4bK-a1", 1, Some("bt")), BOB, 2),
+        sent(ALICE, req("INVITE", "z9hG4bK-2", 2, Some("bt")), BOB, 3),
+        recv(ALICE, resp(491, 2, "INVITE", "bt", "z9hG4bK-2"), BOB, 4),
+        sent(ALICE, req("ACK", "z9hG4bK-2", 2, Some("bt")), BOB, 5),
+        sent(ALICE, req("INVITE", "z9hG4bK-3", 3, Some("bt")), BOB, 6),
+    ];
+    let out = live(RuleId::RetryAfter491BacksOff).check_positioned(&evs);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].0, ALICE);
+    assert!(out[0].1.contains("§14.1"), "{}", out[0].1);
+    assert_eq!(out[0].2, Some(7), "offending points at the retry");
+}

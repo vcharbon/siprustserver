@@ -95,10 +95,10 @@ second party to converge with. Its token bucket refills on a `tokio::time::Insta
 
 ## Decision X7. Two active instances: the memo, and every path without it
 
-Two proxy instances run active behind one advertised address. An ECMP hop hashes each
-flow on its own, so the requests and responses of one transaction cross different
-instances in steady state (the caller's flow on one, the worker's on the other), and a
-flow moves to the other instance when a next hop is added or removed.
+Two proxy instances serve one advertised address. One carries the traffic (ADR-0084), and all
+of it moves to the other when the first is lost, returns or sees fewer workers. A router that
+spreads the flows instead makes the requests and responses of one transaction cross different
+instances in steady state (the caller's flow on one, the worker's on the other).
 
 **Stateless by default, a memo for the exceptions.** A call placed on its rendezvous
 winner routes from either instance with no memo. The spill and the band filter are a
@@ -168,7 +168,7 @@ measures it:
 
 - *A proxy restarted in place.* A proxy that crashes and restarts on its node inside the
   route guard's dead bound plus the routers' BFD detection keeps the node in the routers'
-  ECMP (ADR-0056 §10): its flows come back to an empty memo, the paths above with no
+  routes (ADR-0056 §10): its flows come back to an empty memo, the paths above with no
   entry. The hakit incident `kill_proxy` accepts a restart inside that bound.
 - *A client that varies its source port.* An upstream client sending one call's requests
   from several source ports or addresses spreads them over flows the routers hash apart:

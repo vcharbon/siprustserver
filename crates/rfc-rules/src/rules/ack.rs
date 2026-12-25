@@ -61,16 +61,16 @@ use sip_message::sniff;
 
 use crate::wire::WireView;
 
-use super::branch::BranchReading;
 use super::{Obligation, T1_64_US};
 
 mod non_2xx;
 mod reading;
 use crate::verdict::{
-    AckRequireNotSubset, AckRouteDiverged, Decision, Evidence, Finding, NoAck, RuleId,
+    AckRequireNotSubset, AckRouteDiverged, Decision, Evidence, Finding, NoAck, RuleId, Uncleared,
 };
 pub use non_2xx::{UnackedInviteNon2xxFinal, REJECT_ACK_WINDOW_US};
-use reading::{ObligationKey, Reading};
+use reading::ObligationKey;
+pub(crate) use reading::Reading;
 
 crate::registry::rules! {
     /// RFC 3261 §13.2.2.4: a UAC that took a dialog-creating 2xx to its own INVITE answers it with
@@ -119,7 +119,7 @@ pub struct NoAckToDialogCreating2xx;
 
 impl Obligation for NoAckToDialogCreating2xx {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.acks();
         let mut out = Vec::new();
         for (key, f) in &seen.owed {
             let ObligationKey { party: uac, call, cseq, dialog } = *key;
@@ -197,7 +197,7 @@ pub struct NoAckToReinvite2xx;
 
 impl Obligation for NoAckToReinvite2xx {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.acks();
         let mut out = Vec::new();
         for (key, f) in &seen.owed {
             let ObligationKey { party: uac, call, cseq, dialog } = *key;
@@ -277,7 +277,7 @@ pub struct Unacked2xxNotCleared;
 
 impl Obligation for Unacked2xxNotCleared {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.acks();
         let mut out = Vec::new();
         for (key, f) in &seen.emitted {
             let ObligationKey { party: uas, call, cseq, dialog } = *key;
@@ -313,14 +313,14 @@ impl Obligation for Unacked2xxNotCleared {
             }
             out.push(head(
                 relayed,
-                Decision::Violated(Evidence::Uncleared {
+                Decision::Violated(Evidence::Uncleared(Uncleared {
                     final_msg: f.msg,
                     final_hop: f.hop,
                     final_ts_us: f.ts_us,
                     to_tag: dialog.to_string(),
                     status: f.status,
                     window_us: wire.obs.last_us.saturating_sub(f.ts_us),
-                }),
+                })),
             ));
         }
         out.sort_by_key(|f| f.anchor);
@@ -355,7 +355,7 @@ pub struct AckRequireSubsetOfInvite;
 
 impl Obligation for AckRequireSubsetOfInvite {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = BranchReading::of(wire.msgs);
+        let seen = wire.branches();
         let mut out = Vec::new();
         for (key, branch) in &seen.branches {
             let Some(invite) = branch.first_sent("INVITE") else { continue };
@@ -416,8 +416,8 @@ impl Obligation for AckRequireSubsetOfInvite {
 /// set comes from the dialog, so it pairs with no INVITE here and is no
 /// occasion of this rule at all.
 ///
-/// **The comparison is the Route ROWS, in order** — a re-folded or reordered
-/// set is a different path statement, and §17.1.1.3 asks for the INVITE's.
+/// **The comparison is the Route VALUES, in order**, however the rows fold them
+/// (§7.3.1): a reordered set, or one missing a value, is another path.
 ///
 /// **An unreadable header block is `Undecidable`, never clean.**
 ///
@@ -426,7 +426,7 @@ pub struct AckPreservesInviteRoute;
 
 impl Obligation for AckPreservesInviteRoute {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = BranchReading::of(wire.msgs);
+        let seen = wire.branches();
         let mut out = Vec::new();
         for (key, branch) in &seen.branches {
             let Some(invite) = branch.first_sent("INVITE") else { continue };
@@ -446,8 +446,8 @@ impl Obligation for AckPreservesInviteRoute {
                     out.push(finding(Decision::Undecidable("no header block at this vantage")));
                     continue;
                 };
-                let ack_routes = sniff::header_values(ack_head, "route");
-                let invite_routes = sniff::header_values(invite_head, "route");
+                let ack_routes = sniff::list_values(ack_head, "route");
+                let invite_routes = sniff::list_values(invite_head, "route");
                 if ack_routes == invite_routes {
                     out.push(finding(Decision::Compliant));
                     continue;

@@ -182,7 +182,15 @@ CASES = [
     Case("reinvite-after-bye-final", "peer-reinvite-after-bye-final.xml", "answered", "answered", calls=4),
     Case("setup-timeout-vs-uas", UAS, "timeout", "setup_timeout", {"setup_ms": "1000"}, {"ring_ms": "5000"}, phase="provisional"),
 ]
-RACE = Case("options-on-hold-deadline", "peer-uas-options-on-hold-deadline.xml", "answered", "answered", {"hold_ms": "2000"}, calls=300, rate=50)
+RACE = Case(
+    "options-on-hold-deadline",
+    "peer-uas-options-on-hold-deadline.xml",
+    "answered",
+    "answered",
+    {"hold_ms": "2000", "setup_ms": "15000", "final_ms": "15000"},
+    calls=300,
+    rate=50,
+)
 
 
 @pytest.fixture(scope="module")
@@ -215,7 +223,8 @@ def test_each_path_writes_its_record(case: Case, pairings: dict[str, Pairing]) -
 
 def test_options_on_the_hold_deadline_never_cost_a_call(pairings: dict[str, Pairing]) -> None:
     """Across 300 calls the peer's OPTIONS lands before, on and across the
-    caller's BYE: every call is answered, every OPTIONS answered."""
+    caller's BYE: every call is answered, every OPTIONS answered. The waits of
+    both sides outlast a box that stalls for seconds."""
     p = pairings[RACE.id]
     assert (p.uac_rc, p.peer_rc) == (0, 0), f"sipp {p.uac_exit}, the peer {p.peer_exit}"
     assert len(p.records) == RACE.calls
@@ -227,6 +236,13 @@ def test_a_pairing_names_a_peer_killed_by_a_signal() -> None:
     note = exit_note(-11, 4242)
     assert note.startswith("was killed by SIGSEGV") and "coredumpctl info 4242" in note
     assert exit_note(1, 4242) == "exited 1"
+
+
+def test_a_failed_peer_names_the_call_it_aborted() -> None:
+    """The abort is named whatever SIPp logs after it, a multi-line warning included."""
+    log = "Call-Id: 7@127.0.0.1, receive timeout: aborting call\nDead call 6@127.0.0.1, received 'BYE sip:x SIP/2.0\n'\n"
+    assert Pairing([], 0, 1, {}, peer_errors=log).peer_exit == "exited 1: Call-Id: 7@127.0.0.1, receive timeout: aborting call"
+    assert Pairing([], 0, 0, {}, peer_errors=log).peer_exit == "exited 0"
 
 
 @pytest.mark.parametrize(

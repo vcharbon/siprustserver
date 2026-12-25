@@ -10,11 +10,16 @@
 //! together and once for the advertisements
 //! ([`BufferedObservabilityEffect::StatedTextSkipped`]); the decision stands.
 //! A tree of sets past the header-updates gauge's walk is held as far as the
-//! walk reaches: the gauge reads it past every cap.
+//! walk reaches: the gauge reads it past every cap. An advertisement, a face's
+//! or a kind's, naming a method the stack refuses or an option tag it
+//! withholds is left out and reported the same way, before the bound
+//! ([`capabilities::unserved_in`]).
 
 use std::ops::ControlFlow;
 
-use call::features::{FeatureActivations, StatedHeaders};
+use call::features::{
+    AdvertiseCapabilitiesFeature, AdvertisedCapabilities, FeatureActivations, StatedHeaders,
+};
 use call::message_kind::KINDS_MAX;
 
 use crate::caps::STATED_SETS_MAX;
@@ -26,6 +31,16 @@ use crate::rules::{capabilities, stated_headers};
 pub fn hold(features: &mut FeatureActivations) -> Vec<BufferedObservabilityEffect> {
     let mut reports = features.stated_headers.as_mut().map(hold_stated).unwrap_or_default();
     if let Some(arm) = features.advertise_capabilities.as_mut() {
+        let unserved = hold_served(arm);
+        if unserved > 0 {
+            reports.push(BufferedObservabilityEffect::StatedTextSkipped {
+                detail: format!(
+                    "advertisement: {} naming a method this stack refuses or an option tag it \
+                     withholds: left out of the call",
+                    entries(unserved)
+                ),
+            });
+        }
         let mut left = Left::default();
         left.keep(&mut arm.by_kind, capabilities::can_advertise);
         reports.extend(left.reported(
@@ -34,6 +49,23 @@ pub fn hold(features: &mut FeatureActivations) -> Vec<BufferedObservabilityEffec
         ));
     }
     reports
+}
+
+/// Leaves out of `arm` each declaration, a face's or a kind's, that names
+/// what the stack does not serve ([`capabilities::unserved_in`]), handing back
+/// how many it left out.
+fn hold_served(arm: &mut AdvertiseCapabilitiesFeature) -> usize {
+    let serves = |set: &AdvertisedCapabilities| capabilities::unserved_in(set).is_empty();
+    let mut left_out = 0usize;
+    for face in [&mut arm.toward_originator, &mut arm.toward_originated] {
+        if face.as_ref().is_some_and(|set| !serves(set)) {
+            *face = None;
+            left_out = left_out.saturating_add(1);
+        }
+    }
+    let listed = arm.by_kind.len();
+    arm.by_kind.retain(|kind| serves(&kind.set));
+    left_out.saturating_add(listed.saturating_sub(arm.by_kind.len()))
 }
 
 /// [`hold`] for the statements by kind of `root` and of every set it holds.

@@ -1,30 +1,30 @@
-//! The RFC audit gates of a [`FailoverHarness`] run: the endpoint-scoped
-//! cross-message audit every cell runs, and the full per-bind suite a via-LB
+//! The RFC audit gates of a [`FailoverHarness`] run: the cross-message audit
+//! every cell runs over the views [`AuditedEvents`] holds, and the full per-bind suite a via-LB
 //! test opts into. A deviation an incident causes is accepted only by the
 //! window a strike opened ([`FailoverHarness::strike`]).
 
 use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
 
-use layer_harness::{NetworkTag, Stamped};
-use sip_net_testkit::{cross_audit_event, SignalingNetworkEvent};
+use layer_harness::NetworkTag;
 
 use super::FailoverHarness;
-use crate::rfc_acceptance::{lane_details, Accepted, Finding, Partitioned, ServingChanges};
+use crate::rfc_acceptance::{lane_details, Accepted, AuditedEvents, Partitioned, ServingChanges};
 
 impl FailoverHarness {
     /// Run the FULL RFC audit suite — the per-bind **peer** rules (Via echo /
     /// response↔transaction correlation, tags, CANCEL/RAck correlation, …) on
     /// top of the cross-message rules — over the recorded trace and panic on
-    /// any non-advisory finding, honouring
+    /// any finding that gates, an advisory one of a rule that gates the system
+    /// under test included when it is charged to one of its parties, honouring
     /// [`allow_rfc_violation`](Self::allow_rfc_violation) waivers. A finding
     /// informative inside the system under test, on a hop between two of its
     /// parties ([`sut_addrs`](Self::sut_addrs)), does not gate, nor does one
-    /// a promise of ADR-0055 §11 explains.
+    /// a promise of ADR-0055 explains.
     ///
-    /// The Drop-time gate deliberately runs only the endpoint-scoped
-    /// cross-message rules (a transparent failover splits one dialog's CSeq
-    /// stream across worker binds, so per-bind peer rules would report phantom
+    /// The Drop-time gate deliberately judges the worker binds by the rules
+    /// decided at one node alone (a transparent failover splits one dialog's CSeq
+    /// stream across worker binds, so every other rule would report phantom
     /// findings on the internal nodes). A NON-failover via-LB test — where no
     /// call ever changes workers — can and should opt into the full per-bind
     /// suite, which is exactly what gates the downstream e2e runs:
@@ -32,8 +32,12 @@ impl FailoverHarness {
     /// transactions (e.g. `response-echoes-request-via` §8.1.3/§17.1.3 response matching).
     pub fn assert_full_rfc_clean(&self, cell: &str) {
         let events = self.harness.recording().channel().snapshot();
-        let findings =
-            self.rfc_acceptance.full_suite_gating(&events, self.is_sut(), self.serving_changes());
+        let findings = self.rfc_acceptance.full_suite_gating(
+            &events,
+            self.is_sut(),
+            self.serving_changes(),
+            &self.views.owner_facts(),
+        );
         assert!(
             findings.is_empty(),
             "[{cell}] full-suite RFC audit violation(s) on the recorded trace:\n{}",
@@ -78,11 +82,15 @@ impl FailoverHarness {
         lane_details(self.partition_rfc_findings().gating)
     }
 
-    /// Classify the endpoint-scoped cross-message audit — see
+    /// Classify the cross-message audit of the run — see
     /// [`RfcAcceptance::partition`](crate::rfc_acceptance::RfcAcceptance::partition).
     pub(super) fn partition_rfc_findings(&self) -> Partitioned {
-        let (events, scoped_out) = self.audited_events();
-        self.rfc_acceptance.partition(&events, &scoped_out, self.is_sut(), self.serving_changes())
+        self.rfc_acceptance.partition(
+            &self.audited_events(),
+            self.is_sut(),
+            self.serving_changes(),
+            &self.views.owner_facts(),
+        )
     }
 
     /// What this run did so far that may explain a caller's extra 100: a
@@ -120,18 +128,10 @@ impl FailoverHarness {
         self.partition_rfc_findings().accepted
     }
 
-    /// The findings this run recorded as informative: a rule informative
-    /// inside the system under test, on a hop between two of its parties.
-    /// A finding a promise of ADR-0055 §11 explains is not one of them. They
-    /// never gate; the unified report lists them as advisory anomalies.
-    pub fn informative_rfc_findings(&self) -> Vec<Finding> {
-        self.partition_rfc_findings().informative
-    }
-
     /// Fold the run's RFC status into `doc`: a trace that violates a gating
     /// rule never shows PASS, so each gating finding is a gating anomaly and
     /// `passed` turns false. A window-accepted finding, a finding a promise
-    /// of ADR-0055 §11 explains, a finding informative inside the system
+    /// of ADR-0055 explains, a finding informative inside the system
     /// under test, and each rule waived for the whole run (with its
     /// justification) are listed as advisory: classified, never masked, and
     /// they do not fail the run.
@@ -144,39 +144,29 @@ impl FailoverHarness {
         doc.anomalies.extend(anomalies);
     }
 
-    /// The recorded SIP events the audit judges — the endpoint-scoped view —
-    /// and the worker binds taken out of it.
-    fn audited_events(&self) -> (Vec<Stamped<SignalingNetworkEvent>>, HashSet<String>) {
-        // RFC 3261 conformance is only observable from OUTSIDE the proxy/LB — at
-        // the real UAs (alice/bob). A *transparent* failover legitimately splits
-        // ONE logical dialog across several cluster workers: alice's in-dialog
-        // CSeq stream 1→2→3 can land 1 on the primary, 2 on the backup (takeover),
-        // 3 on the reclaimed primary. Auditing per **worker** bind then reports a
-        // phantom "CSeq 3 skips ahead of CSeq 1" on the worker that happened to
-        // serve 1 and 3 — even though alice SENT 1,2,3 contiguously and bob
-        // RECEIVED 1,2,3 contiguously on its leg. No real UA ever sees that gap.
-        //
-        // So scope the audit to the dialog as observed at the endpoints, not at
-        // the internal cluster nodes: drop the worker binds. Equivalent to
-        // regrouping per dialog independent of which worker handled each request —
-        // the surviving streams (alice, bob, and the proxy, which forwards EVERY
-        // request and so sees the whole 1,2,3 sequence) are each CSeq-monotonic.
-        // The endpoint/proxy binds still catch a genuine same-leg CSeq collision
-        // (e.g. a keepalive OPTIONS and a later BYE reusing one CSeq toward bob).
-        let incarnation_binds = self.views.all_sip_addrs();
-        let worker_binds: HashSet<String> = self
+    /// The recorded SIP events the Drop gate judges.
+    ///
+    /// A takeover splits one dialog between workers: a caller's CSeq 1, 2, 3
+    /// may reach the primary, its backup, then the primary again, and each
+    /// reads a gap no party made. A relay lane, a face of a dual-face proxy or
+    /// one of a proxy pair, carries part of a dialog too. So these binds are
+    /// judged only by the rules decided on one message or one transaction at
+    /// one node: `response-destination`, `rport-echo` and
+    /// `update-491-without-a-body`. Every other rule, the rest of the advisory
+    /// rules that gate the system under test included
+    /// (`no-new-offer-while-offer-pending`, `answer-direction-matches-offer`,
+    /// `zero-port-propagation`, `retry-after-491-backs-off`,
+    /// `uas-2xx-retransmitted-until-ack`), judges the callers, the callees and
+    /// a single-face proxy, which each hold the whole dialog.
+    fn audited_events(&self) -> AuditedEvents {
+        let scoped_out: HashSet<String> = self
             .all_worker_sip_addrs
             .iter()
-            .chain(incarnation_binds.iter())
+            .chain(self.views.all_sip_addrs().iter())
             .map(|a| a.to_string())
             .chain(self.relay_lanes.iter().cloned())
             .collect();
-        let snapshot = self.harness.recording().channel().snapshot();
-        let events = snapshot
-            .into_iter()
-            .filter(|s| !worker_binds.contains(s.event.bind_key()) && cross_audit_event(&s.event))
-            .collect();
-        (events, worker_binds)
+        AuditedEvents::of(self.harness.recording().channel().snapshot(), scoped_out)
     }
 }
 

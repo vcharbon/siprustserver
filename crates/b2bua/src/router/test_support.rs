@@ -6,6 +6,7 @@
 //! spells out.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use repl_net::transport::ReplicationNetwork;
@@ -16,13 +17,36 @@ use sip_net_testkit::SimulatedSignalingNetwork;
 use sip_txn::IdGen;
 use topology::{Membership, Peer, SimulatedMembership};
 
-use crate::cdr::InMemoryCdrWriter;
+use crate::cdr::{CdrRecord, CdrWriter, InMemoryCdrWriter};
 use crate::config::B2buaConfig;
 use crate::decision::{CallDecisionEngine, ScriptedDecisionEngine};
-use crate::limiter::NoopLimiter;
+use crate::limiter::{
+    AdmitOutcome, CallLimiter, LimiterEntry, LimiterHeld, LimiterReports, NoopLimiter,
+    RefreshAnswer, RefreshCall, ReleaseAnswer,
+};
 use crate::metrics::B2buaMetrics;
 use crate::repl::{AddrResolver, FnPeerResolver, PullerConfig, ReplicatingCallStore, ServeConfig};
 use crate::{B2buaCore, B2buaDeps, ReplicationSetup};
+
+/// Keeps the CDRs written, the next `panics` writes panicking instead.
+struct PanickyCdrs {
+    kept: InMemoryCdrWriter,
+    panics: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl CdrWriter for PanickyCdrs {
+    async fn write(&self, call: &call::Call, terminated_at: i64) {
+        let one_less = |left: usize| left.checked_sub(1);
+        let panics = self.panics.fetch_update(Ordering::SeqCst, Ordering::SeqCst, one_less);
+        assert!(panics.is_err(), "probe: panic in a CDR write");
+        self.kept.write(call, terminated_at).await;
+    }
+    async fn read_all(&self) -> Vec<CdrRecord> {
+        self.kept.read_all().await
+    }
+    async fn close(&self, _: tokio::time::Instant) {}
+}
 
 /// A running core for `ordinal` with its replicating store, CDR sink, counters
 /// and clock in hand.
@@ -32,6 +56,8 @@ pub struct Node {
     pub membership: Arc<SimulatedMembership>,
     pub store: Arc<ReplicatingCallStore>,
     pub cdr: InMemoryCdrWriter,
+    /// The CDR writes still to panic, none by default.
+    pub cdr_panics: Arc<AtomicUsize>,
     pub metrics: B2buaMetrics,
     pub clock: Clock,
     /// The model-invariant record's mark at the node's start: the node fails
@@ -84,7 +110,8 @@ pub async fn node_serving(
 /// The SIP address a test node listens on.
 pub const NODE_SIP_ADDR: ([u8; 4], u16) = ([127, 0, 0, 2], 5080);
 
-/// [`node_serving`] on the SIP fabric `net`, where a test may bind peers.
+/// [`node_serving`] on the SIP fabric `net`, where a test may bind peers: over
+/// connections when `tune` states such a transport.
 pub async fn node_on(
     net: &SimulatedSignalingNetwork,
     ordinal: &str,
@@ -129,6 +156,61 @@ pub async fn node_probed(
     .await
 }
 
+/// A limiter that grants nothing and keeps the keys released on it.
+#[derive(Default)]
+pub struct ReleasedKeys(std::sync::Mutex<Vec<String>>);
+
+impl ReleasedKeys {
+    pub fn keys(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl CallLimiter for ReleasedKeys {
+    fn admit_budget(&self) -> std::time::Duration {
+        crate::limiter::LOCAL_ADMIT_BUDGET
+    }
+    async fn admit(
+        &self,
+        _: &str,
+        _: u64,
+        _: &LimiterHeld,
+        _: &[LimiterEntry],
+        _: bool,
+    ) -> AdmitOutcome {
+        AdmitOutcome::NotSent
+    }
+    async fn release(&self, keys: &[String]) -> ReleaseAnswer {
+        self.0.lock().unwrap().extend_from_slice(keys);
+        ReleaseAnswer::Released
+    }
+    async fn refresh(&self, _: &[RefreshCall]) -> RefreshAnswer {
+        RefreshAnswer::Unavailable
+    }
+    fn report_to(&self, _: LimiterReports) {}
+}
+
+/// [`node`] on `limiter`, reporting its turns to `turn_probe`.
+pub async fn node_limited(
+    ordinal: &str,
+    limiter: Arc<dyn CallLimiter>,
+    turn_probe: crate::turn_probe::TurnProbes,
+) -> Node {
+    node_given(
+        &SimulatedSignalingNetwork::new(1),
+        ordinal,
+        Arc::new(ScriptedDecisionEngine::route_all_to("127.0.0.2", 9)),
+        |_| {},
+        Vec::new(),
+        turn_probe,
+        limiter,
+        #[cfg(feature = "media")]
+        None,
+    )
+    .await
+}
+
 /// [`node_probed`] on `limiter`, given the media relay `anchor`
 /// ([`crate::anchor`]); `None` anchors nothing.
 #[cfg(feature = "media")]
@@ -140,7 +222,7 @@ pub async fn node_anchored(
     tune: impl FnOnce(&mut B2buaConfig),
     services: Vec<crate::rules::ServiceDef>,
     turn_probe: crate::turn_probe::TurnProbes,
-    limiter: Arc<dyn crate::limiter::CallLimiter>,
+    limiter: Arc<dyn CallLimiter>,
     anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
 ) -> Node {
     node_given(net, ordinal, decision, tune, services, turn_probe, limiter, anchor).await
@@ -156,19 +238,15 @@ async fn node_given(
     tune: impl FnOnce(&mut B2buaConfig),
     services: Vec<crate::rules::ServiceDef>,
     turn_probe: crate::turn_probe::TurnProbes,
-    limiter: Arc<dyn crate::limiter::CallLimiter>,
+    limiter: Arc<dyn CallLimiter>,
     #[cfg(feature = "media")] anchor: Option<Arc<dyn crate::anchor::AnchorPort>>,
 ) -> Node {
     let clock = Clock::test_at(0);
     let sip_addr = SocketAddr::from(NODE_SIP_ADDR);
-    let endpoint = net
-        .bind_udp(BindUdpOpts::new(sip_addr, 256))
-        .await
-        .expect("bind the simulated SIP endpoint");
     let store = Arc::new(ReplicatingCallStore::new(1, clock.clone()));
     // The node's own endpoint is published, so it reads itself routable.
     let own = Peer::new(ordinal, ordinal);
-    let view = Arc::new(SimulatedMembership::with_clock(vec![own], clock.clone()));
+    let view = Arc::new(SimulatedMembership::new(vec![own]));
     let membership: Arc<dyn Membership> = view.clone();
     let addr_resolver: AddrResolver =
         Arc::new(FnPeerResolver(|_: &Peer| SocketAddr::from(([127, 0, 0, 2], 1))));
@@ -199,14 +277,22 @@ async fn node_given(
     };
     let mut config = config;
     tune(&mut config);
+    let bind = BindUdpOpts::new(sip_addr, 256);
+    let endpoint = if config.sip_transport.is_reliable() {
+        net.bind_stream(sip_net::BindStreamOpts::new(bind)).await
+    } else {
+        net.bind_udp(bind).await
+    };
+    let endpoint = endpoint.expect("bind the simulated SIP endpoint");
     let cdr = InMemoryCdrWriter::new();
+    let cdr_panics = Arc::new(AtomicUsize::new(0));
     let metrics = B2buaMetrics::new();
     let deps = B2buaDeps {
         config,
         identity: String::new(),
         decision,
         limiter,
-        cdr: Arc::new(cdr.clone()),
+        cdr: Arc::new(PanickyCdrs { kept: cdr.clone(), panics: cdr_panics.clone() }),
         store_faults: Default::default(),
         wire_faults: Default::default(),
         turn_probe,
@@ -238,6 +324,7 @@ async fn node_given(
         membership: view,
         store,
         cdr,
+        cdr_panics,
         metrics,
         clock,
         since: crate::model_invariants::mark(),
@@ -267,6 +354,46 @@ pub fn answered(pri: &str, bak: &str, cid: &str) -> call::Call {
     dialog.peer_cseq = Some(1);
     dialog.remote_target = "sip:alice@10.0.0.9:5060".into();
     call
+}
+
+/// A call `pri` owns and `bak` backs up, given up before anyone answered it,
+/// reading `state`: its record states the 408 returned with it.
+pub fn given_up(
+    pri: &str,
+    bak: &str,
+    cid: &str,
+    state: call::CallModelState,
+) -> (call::Call, sip_message::SipResponse) {
+    let config = B2buaConfig { self_ordinal: pri.into(), ..Default::default() };
+    let (invite, mut ids) = (invite(pri, bak, cid), sip_ids::TurnIds::fixed(1));
+    let mut call = crate::initial_invite::build_initial_call(&invite, src(), &config, &mut ids, 0);
+    let opts = sip_message::generators::GenerateResponseOpts::default();
+    let timeout =
+        sip_message::generators::generate_response(&invite, 408, "Request Timeout", &opts)
+            .expect("the caller's 408");
+    *call.a_leg.invite_final_sent_mut() = Some(408);
+    *call.a_leg.invite_rejection_mut() = Some(call::RetainedEmission::on_trigger(
+        timeout.image().to_vec(),
+        (src().ip().to_string(), src().port()),
+        call::Repeated::response("INVITE", 408),
+    ));
+    let cause = call::TerminationCause::Timeout(call::TimeoutKind::Setup);
+    call::helpers::record_termination(&mut call, 0, cause, None);
+    call.state = state;
+    (call, timeout)
+}
+
+/// The status of the first response the caller at `ep` hears within 1 s: past
+/// the T1 a final seeded with no transaction to take it waits (RFC 3261
+/// §17.2.1).
+pub async fn first_final(ep: &dyn sip_net::UdpEndpoint) -> Option<u16> {
+    use sip_message::SipParser;
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(1), ep.recv()).await;
+    let packet = heard.ok().flatten()?;
+    match sip_message::parser::custom::CustomParser::new().parse(&packet.raw) {
+        Ok(sip_message::SipMessage::Response(r)) => Some(r.status()),
+        other => panic!("the caller hears a response: {other:?}"),
+    }
 }
 
 /// The caller's BYE of `call`'s dialog ([`answered`]), naming no `callRef`

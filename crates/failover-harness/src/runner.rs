@@ -78,18 +78,6 @@ fn seq_reports_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/seq-reports")
 }
 
-/// The concrete method for a `Generic` event chosen from a seed (the seeded
-/// `{method}` pick used when a generated table rotates coverage; hand-written
-/// cells set the method explicitly on the `Event`).
-pub fn generic_method(seed: u64) -> InDialogMethod {
-    match seed % 4 {
-        0 => InDialogMethod::Invite,
-        1 => InDialogMethod::Update,
-        2 => InDialogMethod::Info,
-        _ => InDialogMethod::Options,
-    }
-}
-
 /// Run one matrix cell to completion. `inject` selects baseline (false) vs the
 /// failover variant (true). Returns the external observation + the end-state
 /// teardown sweep. Panics on any protocol surprise (a failed `expect`/`receive`).

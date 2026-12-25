@@ -6,7 +6,6 @@
 //! [`InviteRefusals`]: every later copy of one INVITE draws the same refusal,
 //! whichever stage refused it first, and its ACK ends here.
 
-use std::net::SocketAddr;
 use std::sync::atomic::Ordering::Relaxed;
 
 use sip_message::SipRequest;
@@ -14,8 +13,10 @@ use sip_message::SipRequest;
 use crate::invite_class::InviteClass;
 
 use super::home::{HomeId, Homes};
+use super::new_call_gate::Carried;
 use super::owner::Owner;
-use super::refusals::{Admission, RefusedCopy};
+use super::refusals::{Admission, HeldInvite, RefusedCopy};
+use super::reliable::Toward;
 
 /// Ceilings on the deferred backlog (the critical events a full output queue
 /// holds for later), in events, and the classifier a new INVITE is judged
@@ -58,7 +59,7 @@ pub(super) enum NewInvite {
     Refused,
     /// Admitted; `held` when the shared refusals hold its identity for the
     /// transaction about to open.
-    Admitted { held: bool },
+    Admitted { held: Option<HeldInvite> },
 }
 
 impl Owner {
@@ -76,17 +77,23 @@ impl Owner {
         &mut self,
         (homes, home): (&Homes, HomeId),
         req: &SipRequest,
-        dest: SocketAddr,
+        dest: Toward,
     ) -> NewInvite {
         let Some(refusals) = self.refusals.clone() else {
-            return NewInvite::Admitted { held: false };
+            return NewInvite::Admitted { held: None };
         };
         let backlog = self.backlog_refuses(req);
         let gate = match backlog {
             Some(_) => None,
-            None => self.new_call_gate.as_ref().and_then(|g| g.refuses(req, &self.event_ages)),
+            None => {
+                let on = self.on_stream.as_ref().map(|on| Carried {
+                    behind: on.behind,
+                    crowded: self.stream_gate.is_crowded(),
+                });
+                self.new_call_gate.as_ref().and_then(|g| g.refuses(req, &self.event_ages, on))
+            }
         };
-        match refusals.admit(req, backlog.is_some() || gate.is_some()) {
+        match refusals.admit((req, dest.peer()), backlog.is_some() || gate.is_some()) {
             Admission::Admit { held } => return NewInvite::Admitted { held },
             Admission::Repeat(RefusedCopy::Absorbed) => return NewInvite::Refused,
             Admission::Repeat(RefusedCopy::Answered) => {
@@ -126,14 +133,7 @@ impl Owner {
     /// last 64·T1: it ends here, as a transaction's ACK to its non-2xx final
     /// would (RFC 3261 §17.2.1).
     pub(super) fn acknowledges_refusal(&self, ack: &SipRequest) -> bool {
-        self.refusals.as_ref().is_some_and(|r| r.remembers() && r.refused(ack))
-    }
-
-    /// Release the shared refusals' hold on the identity of a leaving
-    /// transaction that [`judge_new_invite`](Self::judge_new_invite) admitted.
-    pub(super) fn release_hold(&self, branch: &str, call_id: &str, from_tag: &str) {
-        if let Some(refusals) = &self.refusals {
-            refusals.release(branch, call_id, from_tag);
-        }
+        let of = self.sender.as_ref().map(|peer| &peer.name);
+        self.refusals.as_ref().is_some_and(|r| r.remembers() && r.refused(ack, of))
     }
 }

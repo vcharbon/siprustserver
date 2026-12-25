@@ -90,7 +90,7 @@ async fn primary_and_backup(
     let b = Node::spawn("B", addr(base + 1), 1, net, clock).await;
     let b_sup =
         supervisor_for("B", &b.store, net, clock, vec![("A".into(), a.addr)], fast_config());
-    b_sup.start(one_peer("A", clock));
+    b_sup.start(one_peer("A"));
     tick(200).await;
     (a, b, b_sup)
 }
@@ -720,7 +720,7 @@ async fn a_bulk_re_seed_after_a_reset_still_refuses_a_regressing_put() {
 
     let b_sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a_addr)], fast_config());
-    b_sup.start(one_peer("A", &clock));
+    b_sup.start(one_peer("A"));
     tick(1_500).await;
 
     assert_eq!(
@@ -765,7 +765,7 @@ async fn bootstrap_takes_a_replica_the_forward_rule_would_refuse() {
     // import, not a forward update.
     let a_sup =
         supervisor_for("A", &a.store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a_sup.start(one_peer("B", &clock));
+    a_sup.start(one_peer("B"));
     tick(400).await;
 
     assert_eq!(
@@ -800,7 +800,7 @@ async fn reverse_delete_still_wins_over_the_primarys_own_backup_progress() {
     // A pulls B, so B's reverse flushes for A's own calls land in A's `pri:A`.
     let a_sup =
         supervisor_for("A", &a.store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a_sup.start(one_peer("B", &clock));
+    a_sup.start(one_peer("B"));
     tick(300).await;
 
     let answered = call_in("A", "B", "s12-rev-del", LegState::Confirmed, CallModelState::Active);

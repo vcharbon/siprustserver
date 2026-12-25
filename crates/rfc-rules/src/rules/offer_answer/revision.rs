@@ -45,7 +45,7 @@ pub struct SdpOriginContinuity;
 
 impl Obligation for SdpOriginContinuity {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         let head = |s: &OriginStep<'_>, decision| Finding {
             rule: RuleId::SdpOriginContinuity,
@@ -70,7 +70,7 @@ impl Obligation for SdpOriginContinuity {
             let body_changed = !same_lines(before, now);
             let delta = i128::from(now.session_version) - i128::from(before.session_version);
             let ok = same_session && (delta == 1 || (delta == 0 && !body_changed));
-            let relayed = !ok && same_session && inherited_gap(wire, &seen, s, now, before);
+            let relayed = !ok && same_session && inherited_gap(wire, seen, s, now, before);
             let decision = if ok {
                 Decision::Compliant
             } else {
@@ -166,7 +166,7 @@ pub struct ReOfferMLineCountMonotonic;
 
 impl Obligation for ReOfferMLineCountMonotonic {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let follows_its_offer = |msg: usize, m_lines: usize| {
             seen.answers.iter().filter(|a| a.msg == msg).any(|a| {
                 seen.round_docs(a).is_some_and(|(offer, _)| offer.doc.media.len() == m_lines)
@@ -239,7 +239,7 @@ pub struct PayloadTypeMappingStable;
 
 impl Obligation for PayloadTypeMappingStable {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.offers();
         let mut out = Vec::new();
         for stream in &seen.sent_streams {
             // Payload type → the encoding text this agent first bound it to.

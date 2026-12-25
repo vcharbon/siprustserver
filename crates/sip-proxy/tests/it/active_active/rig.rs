@@ -140,7 +140,7 @@ impl Instance {
     /// Spend every token of this instance's AIMD bucket for `worker`.
     pub fn empty_bucket(&self, worker: Party) {
         let now = self.clock.now_ms();
-        while self.observer.try_consume_for(worker.ordinal(), now).is_ok() {}
+        while self.observer.try_consume_for(worker.ordinal(), now) {}
     }
 
     /// This instance reads `worker` in the above-critical band.
@@ -302,7 +302,7 @@ async fn instance(
     ));
     let id_gen = Arc::new(IdGen::seeded(seed));
     let tagger = own_final_tagger(&COOKIE_KEY, &id_gen);
-    let refusals = Arc::new(Refusals::keyed(tagger, 0, sip_proxy::refusals::REFUSED_MEMO_MAX));
+    let refusals = Arc::new(Refusals::keyed(tagger, sip_proxy::refusals::REFUSED_MEMO_MAX));
     let memo = Arc::new(CancelBranchLru::with_bounds(clock.clone(), opts.memo));
     let advertised = ProxyAddr::new(SHARED.0, SHARED.1);
     let core = ProxyCoreBuilder::new(

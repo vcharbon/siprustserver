@@ -15,8 +15,7 @@ use crate::common;
 use common::*;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::SipMessage;
-use sip_txn::{IdGen, TransactionConfig, TransactionEvent};
-use tokio::sync::mpsc;
+use sip_txn::{IdGen, LaneEvents, TransactionConfig, TransactionEvent};
 
 const TRANSIT: u64 = 5;
 /// A request's flight in and its answer's flight back.
@@ -60,7 +59,7 @@ fn label(ev: &TransactionEvent) -> String {
 }
 
 /// Everything waiting on `lane` now, by [`label`].
-fn drain(lane: &mut mpsc::Receiver<TransactionEvent>) -> Vec<String> {
+fn drain(lane: &mut LaneEvents) -> Vec<String> {
     let mut out = Vec::new();
     while let Ok(ev) = lane.try_recv() {
         out.push(label(&ev));

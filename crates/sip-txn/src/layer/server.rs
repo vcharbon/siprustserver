@@ -14,12 +14,13 @@ use bytes::Bytes;
 use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::header::ParamValue;
 use sip_message::param_codec::decode_param;
-use sip_message::received::{stamp_received, stamped_destination, Received, Stamp};
+use sip_message::received::{Received, Stamp};
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
+use tokio::time::Instant;
 
 use crate::event::TransactionEvent;
 use call::TxnKind;
-use sip_retransmit::{Class, Ladder, Schedule};
+use sip_retransmit::{Class, Schedule};
 
 use super::backlog::NewInvite;
 use super::call_id_budget::Retired;
@@ -28,8 +29,10 @@ use super::home::{Arrival, HomeId, Homes};
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Hold;
 use super::owner::Owner;
+use super::reliable::{Back, Toward};
 use super::txn::{NewTransaction, Timer, TxnId, TxnRef, TxnState};
 use super::unattributed_lane::Lane;
+use super::unrepeated::Dropped;
 
 impl Owner {
     /// Send a TU response through its server transaction and return the
@@ -72,15 +75,16 @@ impl Owner {
         let buf: Bytes = msg.image().clone();
 
         if cancel_unheld {
+            let dest = Toward::answer(dest);
             self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
             return buf;
         }
 
-        let mut dest = dest;
+        let mut dest = Toward::answer(dest);
         let mut home = home;
         let mut in_txn = false;
         if let Some(id) = ServerTxnId::of_response(&msg) {
-            if let Some((held, held_home)) = self.server(id).map(|t| (t.destination, t.home)) {
+            if let Some((held, held_home)) = self.server(id).map(|t| (t.toward(), t.home)) {
                 in_txn = true;
                 dest = held.unwrap_or(dest);
                 home = held_home;
@@ -119,7 +123,7 @@ impl Owner {
             }
         }
 
-        if !in_txn && self.answers_statelessly(&cseq_method, true) {
+        if !in_txn && self.answers_statelessly(&cseq_method, true, answering) {
             self.send_uncounted((homes, home), &buf, dest).await;
         } else {
             self.send_buffer((homes, home), msg.call_id().as_str(), &buf, dest).await;
@@ -187,9 +191,9 @@ impl Owner {
             },
         );
         let arm_timer_g = matches!(kind, TxnKind::Invite) && status >= 300;
-        let armed = arm_timer_g
-            .then(|| Ladder::armed(Schedule::rfc(Class::InviteServerFinal)))
-            .flatten()
+        let home = self.server(id).map(|t| t.home).filter(|_| arm_timer_g);
+        let armed = home
+            .and_then(|home| self.ladder_on(home, Schedule::rfc(Class::InviteServerFinal)))
             .map(|(ladder, first)| (ladder, self.arm(Timer::ServerRetransmit(id.to_key()), first)));
         if let Some((ladder, g_key)) = armed {
             if let Some(txn) = self.server_mut(id) {
@@ -199,7 +203,8 @@ impl Owner {
         }
     }
 
-    /// Admit a request received from `src`. A copy a transaction absorbs is
+    /// Admit a request received from `src`, its datagram arrived at `arrived`:
+    /// the receipt a transaction it opens states. A copy a transaction absorbs is
     /// matched as it arrived (§17.2.3 reads no `received`/`rport`); a request
     /// that goes on — handed to the TU, opening a transaction, a CANCEL, a
     /// refused INVITE — is first stamped with what the transport observed
@@ -219,12 +224,15 @@ impl Owner {
     /// (RFC 3261 §17.2.1): the TU may
     /// initiate its own INVITE on the dialog only from then on (§14.1 rule 2).
     /// Its copies in Confirmed, and the ACK of a non-2xx final its consumer
-    /// sent awaiting no ACK, are absorbed.
+    /// sent awaiting no ACK, are absorbed. A request naming a transaction
+    /// [another peer](Self::is_held_by_another_peer) opened meets none of this:
+    /// it is refused on its own connection, an ACK dropped.
     pub(super) async fn handle_inbound_request(
         &mut self,
         homes: &Homes,
         req: SipRequest,
         (src, home): Arrival,
+        arrived: Instant,
     ) {
         let datagram = req.image().clone();
         let Some(id) = ServerTxnId::of_request(&req) else {
@@ -232,6 +240,15 @@ impl Owner {
             self.hand_up(req, (src, home), datagram);
             return;
         };
+
+        if self.is_reliable(home) {
+            let back = self.answered_at(&req, src, home);
+            if self.is_held_by_another_peer(&req, back.back().as_deref(), home) {
+                self.count_stray();
+                self.owe_refusal(&req, (back, home), Dropped::OfAnotherPeer);
+                return;
+            }
+        }
 
         // ── ACK ──────────────────────────────────────────────────────────────
         if req.method() == Method::Ack {
@@ -276,7 +293,7 @@ impl Owner {
 
         // ── CANCEL ─────────────────────────────────────────────────────────────
         if req.method() == Method::Cancel {
-            let cancel = self.stamp(req, src).request;
+            let cancel = self.stamp(req, src, home).request;
             self.handle_cancel(homes, cancel, (src, home), Some(datagram)).await;
             return;
         }
@@ -286,18 +303,13 @@ impl Owner {
             return;
         }
 
-        // ── Out-of-dialog OPTIONS, stateless (RFC 3261 §8.2.7) ─────────────────
-        if self.rides_keepalive_lane(&req) {
-            let event = self.upward(req, (src, home), datagram);
-            self.emit_keepalive(event);
-            return;
-        }
-
         let lane = self.lane_of(&req);
         if !self.lane_has_room(lane) {
+            let back = self.answered_at(&req, src, home);
+            self.owe_refusal(&req, (back, home), Dropped::NoRoom);
             return;
         }
-        if self.answers_statelessly(req.method(), req.to().tag().is_none()) {
+        if self.answers_statelessly(req.method(), req.to().tag().is_none(), home) {
             let event = self.upward(req, (src, home), datagram);
             self.emit_on(lane, event);
             return;
@@ -318,22 +330,23 @@ impl Owner {
         let is_invite = matches!(kind, TxnKind::Invite);
         // Every response of the transaction leaves to one address: its
         // request's stamped response target (§18.2.2), fixed now.
-        let Received { request: req, destination, .. } = self.stamp(req, src);
+        let toward = self.answered_at(&req, src, home);
+        let Received { request: req, destination, .. } = self.stamp(req, src, home);
         let Some(id) = ServerTxnId::of_request(&req) else { return };
         let continued = matches!(retired, Retired::Reopens(_));
         let copies = opening_copies(req.method(), retired);
         let held = if is_invite {
-            match self.judge_new_invite((homes, home), &req, destination).await {
+            match self.judge_new_invite((homes, home), &req, toward.clone()).await {
                 NewInvite::Refused => return,
                 NewInvite::Admitted { held } => held,
             }
         } else {
-            false
+            None
         };
 
         // ── New server transaction ─────────────────────────────────────────────
 
-        let call_ref = extract_ruri_call_ref(&req);
+        let call_ref = self.believed_call_ref(&req);
         let unattributed = call_ref.is_none() && req.to().tag().is_some();
         let bound_at_opening = is_invite && self.trying_bound_at_opening(&req);
 
@@ -344,7 +357,7 @@ impl Owner {
             cseq: req.cseq().seq(),
             call_id: req.call_id().as_str().to_string(),
             from_tag: req.from().tag().unwrap_or_default().to_string(),
-            original_request: is_invite.then(|| req.clone()),
+            original_request: (is_invite || self.is_reliable(home)).then(|| req.clone()),
             call_ref,
             leg_id: None,
             incarnation_mark: None,
@@ -354,7 +367,9 @@ impl Owner {
         };
         self.open_txn_with(head, |txn| {
             txn.held = held;
+            txn.back = toward.back();
             txn.copies = Some(copies);
+            txn.arrived_at = arrived;
         });
         if unattributed {
             self.unattributed.opened(req.call_id().as_str(), id.to_key());
@@ -362,8 +377,8 @@ impl Owner {
 
         // An INVITE's first provisional is its consumer's to release, or this
         // layer's at the §17.2.1 bound (`layer::trying`).
-        let opened_at = self.server(id).map(|t| t.created_at);
-        if let (true, Some(opened)) = (bound_at_opening, opened_at) {
+        let opened = self.server(id).map(|t| t.created_at);
+        if let (true, Some(opened)) = (bound_at_opening, opened) {
             self.arm_trying_bound(id.to_key(), opened);
         }
 
@@ -373,8 +388,10 @@ impl Owner {
             src,
             home,
             matched_client_txn: false,
+            sent_for: None,
             datagram,
-            opened_at,
+            peer: self.sender.clone(),
+            opened_at: Some(arrived),
         };
         self.hand_up_opened(event, lane, forgettable, continued);
     }
@@ -382,8 +399,8 @@ impl Owner {
     /// Hand the request a new server transaction opened on up as `event`, on
     /// `lane`. `forgettable` names a transaction whose event may be lost: one
     /// the lane drops is not admitted but forgotten, so the UAC's copy (Timer
-    /// E, §17.1.2.2, or Timer A, §17.1.1.2; UDP-only, ADR-0027) is admitted
-    /// afresh rather than absorbed unanswered. That is a non-INVITE's, and an
+    /// E, §17.1.2.2, or Timer A, §17.1.1.2) is admitted afresh rather than
+    /// absorbed unanswered, and on a connection refused. That is a non-INVITE's, and an
     /// INVITE's on the unattributed lane, which found room before its
     /// transaction opened. An INVITE's on the event queue (`None`) is never
     /// dropped: its transaction absorbs its copies, so it is the consumer's
@@ -399,16 +416,18 @@ impl Owner {
             None => self.emit_critical(event),
             Some(key) => {
                 if !self.emit_on(lane, event) {
+                    self.owe_refusal_of(key.id(), Dropped::NoRoom);
                     self.forget_unqueued(key.id(), continued);
                 }
             }
         }
     }
 
-    /// `req`, received from `src`, stamped on receipt ([`stamp_received`]);
+    /// `req`, received from `src` on `home`, stamped on receipt
+    /// ([`received`](Self::received));
     /// a stamp the render cannot write is counted.
-    fn stamp(&self, req: SipRequest, src: SocketAddr) -> Received {
-        let received = stamp_received(req, src);
+    fn stamp(&self, req: SipRequest, src: SocketAddr, home: HomeId) -> Received {
+        let received = self.received(req, src, home);
         if received.stamp == Stamp::Unwritten {
             self.metrics.via_stamps_unwritten.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
@@ -427,15 +446,43 @@ impl Owner {
     /// The event passing `req`, received from `src` on `home` as `datagram`,
     /// up to the consumer, its top Via stamped (RFC 3261 §18.2.1).
     fn upward(&self, req: SipRequest, (src, home): Arrival, datagram: Bytes) -> TransactionEvent {
-        let req = self.stamp(req, src).request;
+        let req = self.stamp(req, src, home).request;
         TransactionEvent::Message {
             message: Box::new(SipMessage::Request(req)),
             src,
             home,
             matched_client_txn: false,
+            sent_for: None,
             datagram,
+            peer: self.sender.clone(),
             opened_at: None,
         }
+    }
+
+    /// The call the Request-URI of `req` states, `None` where an authenticated peer
+    /// states it: the consumer attributes the transaction once it judged that word.
+    fn believed_call_ref(&self, req: &SipRequest) -> Option<String> {
+        self.sender.is_none().then(|| extract_ruri_call_ref(req)).flatten()
+    }
+
+    /// Whether the transaction `req` names, or for a CANCEL that of the INVITE it
+    /// names, is here, opened on `home` by another authenticated peer than `asker`'s.
+    /// What names no peer, a datagram or a transaction rebuilt from a record, is
+    /// nobody's; the peers of two homes are not told apart.
+    fn is_held_by_another_peer(
+        &self,
+        req: &SipRequest,
+        asker: Option<&Back>,
+        home: HomeId,
+    ) -> bool {
+        let Some(asker) = asker.filter(|asker| asker.is_of_a_known_peer()) else { return false };
+        let holds = |id: ServerTxnId<'_>| {
+            let holder = self.server_on(id, home).and_then(|txn| txn.back.as_deref());
+            holder.is_some_and(|own| own.is_of_a_known_peer() && !own.is_of_the_peer_of(asker))
+        };
+        let is_cancel = req.method() == Method::Cancel;
+        let cancelled = ServerTxnId::cancelled_invite(req.top_via()).filter(|_| is_cancel);
+        ServerTxnId::of_request(req).into_iter().chain(cancelled).any(holds)
     }
 
     /// The retransmission path (RFC 3261 §17.2.1): a request a server
@@ -491,8 +538,9 @@ impl Owner {
             .map(|(cached, status)| (cached, status, existing.method.clone()));
         let owes_trying =
             existing.kind == TxnKind::Invite && existing.state == TxnState::Proceeding;
-        let dest = existing.destination.unwrap_or_else(|| stamped_destination(req.top_via(), src));
         let homed = (homes, existing.home);
+        let held = existing.toward();
+        let dest = held.unwrap_or_else(|| self.answered_at(req, src, home));
         match replay {
             Some((cached, status, method)) => {
                 self.send_buffer(homed, req.call_id().as_str(), &cached, dest).await;
@@ -501,7 +549,7 @@ impl Owner {
             None if owes_trying => {
                 // The 100 answers the copy (its Timestamp, §8.2.6.1), stamped
                 // on receipt.
-                let request = self.stamp(req.clone(), src).request;
+                let request = self.stamp(req.clone(), src, home).request;
                 let opts = GenerateResponseOpts::default();
                 let Ok(trying) = generate_response(&request, 100, "Trying", &opts) else {
                     return true;

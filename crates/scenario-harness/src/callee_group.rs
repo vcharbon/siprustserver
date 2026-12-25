@@ -40,7 +40,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use layer_harness::NetworkTag;
 use sip_net::{
-    BindUdpOpts, PreIngressHook, SendError, UaRole, UdpEndpoint, UdpEndpointCounters, UdpPacket,
+    BindUdpOpts, PreIngressHook, Recipient, SendError, StreamCounters, UaRole, UdpEndpoint,
+    UdpEndpointCounters, UdpPacket,
 };
 
 use crate::agent::{decide_rr_fold, Agent, Harness};
@@ -211,6 +212,10 @@ impl UdpEndpoint for SubEndpoint {
         own + self.shared.queue_depth()
     }
 
+    fn arrival_age(&self, arrival_ms: u64) -> std::time::Duration {
+        self.shared.arrival_age(arrival_ms)
+    }
+
     fn queue_max(&self) -> usize {
         self.shared.queue_max()
     }
@@ -221,6 +226,32 @@ impl UdpEndpoint for SubEndpoint {
 
     fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
         self.shared.answer_options_after_release(hold)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        recipient: &Recipient,
+    ) -> Result<(), SendError> {
+        self.shared.send_on(buf, dst, recipient).await
+    }
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.shared.reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
+        self.shared.peer_at(dst)
+    }
+    fn traffic(&self) -> Option<std::sync::Arc<sip_net::Traffic>> {
+        self.shared.traffic()
+    }
+    fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
+        self.shared.address_of(name)
+    }
+    fn transport(&self) -> sip_message::Transport {
+        self.shared.transport()
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.shared.stream_counters()
     }
 }
 
@@ -373,11 +404,13 @@ impl<'h> CalleeGroupBuilder<'h> {
                 dialogs: self.harness.dialog_judge(name, self.addr),
                 steps: self.harness.steps(),
                 answers_as: crate::Party::Callee,
+                serves: sip_message::generators::B2BUA_ALLOW,
                 advertised: std::sync::Arc::default(),
                 arrivals: Some(arrivals.clone()),
                 voice: self.harness.agent_voice(),
                 decoration: Default::default(),
                 contact_form: Default::default(),
+                sessions: Some(std::sync::Arc::default()),
             };
             self.harness.keep_bound(&agent);
             agents.insert(name.clone(), agent);
@@ -412,6 +445,9 @@ mod tests {
         }
         fn queue_depth(&self) -> usize {
             0
+        }
+        fn arrival_age(&self, _: u64) -> Duration {
+            Duration::ZERO
         }
         fn queue_max(&self) -> usize {
             0

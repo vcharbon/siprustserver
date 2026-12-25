@@ -60,6 +60,18 @@ plain_counters! {
         "b2bua_wrong_home_responses_total",
         "responses of a call held here that no client transaction of the home they arrived on owned and that name no leg of the call on that home (ADR-0080): their leg lives on another home, or their call mark names no leg of the call. Each dropped unread, its call untouched; a 2xx among them answers an INVITE no transaction of that home holds, owed no ACK there (RFC 6026 section 7.2). Zero on a node of one home; a party of one network sending the node a response of a dialog of another network otherwise",
     ) => wrong_home_responses, bump_wrong_home_response, wrong_home_responses_total;
+    ANOTHER_PEER_REQUESTS = (
+        "b2bua_another_peer_requests_total",
+        "requests of a call held here, other than its initial INVITE, sent by an authenticated peer no leg of the call is with. Each answered 481, an ACK dropped, its call untouched; a CANCEL among them ended that peer's own INVITE alone. Zero where no peer is authenticated; a peer writing in the dialog of another otherwise",
+    ) => another_peer_requests, bump_another_peer_request, another_peer_requests_total;
+    ANOTHER_PEER_RESPONSES = (
+        "b2bua_another_peer_responses_total",
+        "responses of a call held here that no client transaction owned, sent by an authenticated peer no leg of the call is with. Each dropped unread, its call untouched. Zero where no peer is authenticated",
+    ) => another_peer_responses, bump_another_peer_response, another_peer_responses_total;
+    RESPONSE_MARKS_REWRITTEN = (
+        "b2bua_response_marks_rewritten_total",
+        "responses that answered a client transaction and mark another call or leg on their Via than the request they answer. Each taken for the call its request was sent for. Zero with peers that copy the Via as RFC 3261 section 8.2.6.2 asks; a peer reaching for another call otherwise",
+    ) => response_marks_rewritten, bump_response_marks_rewritten, response_marks_rewritten_total;
     MESSAGE_CAP_LIFETIME_CROSSED = (
         "b2bua_message_cap_lifetime_crossed_total",
         "calls that crossed max_messages_per_call_lifetime: more events offered over the call's life than any healthy call sees, counted at dispatch until the call's release is queued; each is sent one verdict that ends it",
@@ -72,13 +84,14 @@ plain_counters! {
         "b2bua_dispatch_capped_request_answered_total",
         "non-INVITE requests refused on a call past its lifetime cap and answered where refused: BYE 200, any other 481",
     ) => capped_request_answered, bump_capped_request_answered, capped_request_answered_total;
-    // MAX_MESSAGES_PER_CALL cap-defense: calls torn down for crossing the
-    // per-call message cap (a runaway re-INVITE/OPTIONS storm or glare loop),
-    // so no call processes unbounded in-dialog events.
     MESSAGE_CAP_TERMINATED = (
         "b2bua_message_cap_terminated_total",
-        "calls terminated for exceeding max_messages_per_call (cap-defense; a climbing rate names a runaway-traffic call class)",
+        "calls ended for taking more SIP messages than B2BUA_MAX_MESSAGES_PER_CALL between two keepalives: a party that never stops sending, or two that answer each other for ever",
     ) => message_cap_terminated, bump_message_cap_terminated, message_cap_terminated_total;
+    EVENT_CAP_TERMINATED = (
+        "b2bua_event_cap_terminated_total",
+        "calls ended for handling more events than B2BUA_MAX_EVENTS_PER_CALL between two keepalives, messages, timer fires and answers together, their messages under their own limit: a loop of the node's own, a defect of the B2BUA or of a service",
+    ) => event_cap_terminated, bump_event_cap_terminated, event_cap_terminated_total;
     DISPATCH_QUEUE_DROPS = (
         "b2bua_dispatch_queue_drops_total",
         "events dropped: per-call queue full (a non-INVITE request's transaction is forgotten so its retransmission is admitted again; an in-dialog INVITE is answered with a Retry-After); a new INVITE is counted on b2bua_new_calls_total instead",
@@ -198,13 +211,9 @@ plain_counters! {
         "b2bua_store_fault_audit_skipped_total",
         "keepalive/audit cycles skipped FAIL-OPEN on a store fault (call kept up, timer re-armed; 0 unless a fault is armed)",
     ) => store_fault_audit_skipped, bump_store_fault_audit_skipped, store_fault_audit_skipped_total;
-    // Call reaper (ADR-0020): `handler_panics` counts dispatcher-observed body
-    // panics; `reaper_verdicts` counts injected synthetic events (stale + fatal +
-    // discharge); `reaper_discharged` is the ALARM — the rules path itself
-    // failed twice for a call; expected ~0 in any healthy run.
     HANDLER_PANICS = (
         "b2bua_handler_panics_total",
-        "handler bodies that panicked (dispatcher-observed; each becomes a reaper strike instead of a silent call leak)",
+        "panics caught on a call's path: a handler body or an outbox entry of a turn (each on a live call a reaper strike instead of a silent call leak), an event's intake by the router (the event is lost) or a call's step of the bulk reclaim (taken again)",
     ) => handler_panics, bump_handler_panic, handler_panics_total;
     REAPER_SWEEPS = (
         "b2bua_reaper_sweeps_total",
@@ -222,10 +231,6 @@ plain_counters! {
         "b2bua_repl_streams_refused_total",
         "replication streams a peer refused at connect for another protocol version; the puller pulls again after its backoff — expected 0",
     ) => repl_streams_refused, bump_repl_stream_refused, repl_streams_refused_total;
-    REPL_NEW_CALLS_UNBACKED = (
-        "b2bua_repl_new_calls_unbacked_total",
-        "new calls admitted with no backup, for life, while the backlog toward their backup was over its high-water mark (ADR-0055 §3)",
-    ) => repl_new_calls_unbacked, bump_repl_new_call_unbacked, repl_new_calls_unbacked_total;
     DEPARTURE_TAKEOVER_PANICS = (
         "b2bua_departure_takeover_panics_total",
         "departed-peer calls whose takeover panicked; the sweep goes on with the next call — expected 0",
@@ -280,11 +285,11 @@ plain_counters! {
     ) => store_reconciled_orphan_envelope, bump_store_reconciled_orphan_envelope, store_reconciled_orphan_envelope_total;
     REPLICA_REAP_PANICS = (
         "b2bua_replica_reap_panics_total",
-        "replica reap steps that panicked; the next pass runs one interval later — expected 0",
+        "replica reap steps that panicked, a pass or one expired body of it, what that body owed released at once; the next pass runs one interval later — expected 0",
     ) => replica_reap_panics, bump_replica_reap_panic, replica_reap_panics_total;
     REAPER_VERDICTS = (
         "b2bua_reaper_verdicts_total",
-        "reaper verdicts injected (stale + fatal-error + discharge synthetic events)",
+        "reaper verdicts injected (stale + fatal-error + discharge + release synthetic events)",
     ) => reaper_verdicts, bump_reaper_verdict, reaper_verdicts_total;
     REAPER_DISCHARGED = (
         "b2bua_reaper_discharged_total",
@@ -333,6 +338,10 @@ plain_counters! {
         "b2bua_repl_reverse_flush_refused_total",
         "a backup's reverse flush for a call this primary serves live that the live copy contains (ADR-0055 §7): the primary kept its own copy",
     ) => repl_reverse_flush_refused, bump_repl_reverse_flush_refused, repl_reverse_flush_refused_total;
+    REPL_MET_AHEAD = (
+        "b2bua_repl_met_ahead_total",
+        "a call this node took back met its backup's later write ahead of a turn of it (ADR-0045 item 12)",
+    ) => repl_met_ahead, bump_repl_met_ahead, repl_met_ahead_total;
     // Copies of one call that met diverged; the meeting is `router::reclaim`.
     REPL_COPIES_DIVERGED = (
         "b2bua_repl_copies_diverged_total",
@@ -362,7 +371,7 @@ plain_counters! {
     ) => repl_stand_down, bump_repl_stand_down, repl_stand_down_total;
     REPL_TERMINAL_LOST = (
         "b2bua_repl_terminal_lost_total",
-        "backup-held deferred terminals whose primary, a member that reads ready here or that no dead verdict here holds, never reclaimed them past the replica TTL: limiter released + memory freed by the periodic reap, but NO CDR — the accepted lost-CDR double-failure (ADR-0020 X3). Stays ~0 in a healthy cluster",
+        "backup-held deferred terminals whose primary, a member that reads ready here or that no dead verdict here holds, never reclaimed them past the replica TTL: limiter released + memory freed by the periodic reap, but NO CDR — the accepted lost-CDR double-failure (ADR-0020 X3) — or a replica the reap could not decode, judge or write the CDR of, or a reclaimed call that could not be parked and whose body did not read or CDR did not write. Stays ~0 in a healthy cluster",
     ) => repl_terminal_lost, bump_repl_terminal_lost, repl_terminal_lost_total;
     REPL_BOOTSTRAP_SEEDED = (
         "b2bua_repl_bootstrap_seeded_total",

@@ -89,6 +89,7 @@ async fn an_info_whose_handler_died_draws_481_on_its_retransmission_once_the_cal
         }])
     })
     .await;
+    s.b2bua.expect_handler_panics();
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
@@ -134,6 +135,7 @@ async fn a_reinvite_whose_handler_died_is_answered_481_when_the_call_is_released
         }])
     })
     .await;
+    s.b2bua.expect_handler_panics();
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
     let mut uas = s.bob.receive("INVITE").await;
     uas.respond(200, "OK").with_sdp(ANSWER_SDP).await;
@@ -193,6 +195,7 @@ async fn rewritten_scene(
         }])
     })
     .await;
+    s.b2bua.expect_handler_panics();
     let proxy = spawn_stateful_proxy_routing(
         &s.h,
         "proxy",

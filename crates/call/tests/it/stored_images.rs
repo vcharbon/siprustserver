@@ -88,7 +88,7 @@ fn the_record_lists_every_image_it_holds() {
     call.answered.push(AnsweredRequest {
         method: "INFO".into(),
         branch: "z9hG4bK-info".into(),
-        response: emission("answered-info"),
+        response: Some(emission("answered-info")),
         until_ms: 30_000,
     });
     expected.push("answered-info");

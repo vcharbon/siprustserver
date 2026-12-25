@@ -27,6 +27,10 @@ pub const OUTCOME_MESSAGE_CAP: &str = "message-cap";
 /// discharge branch forces the last persisted snapshot terminal and runs it
 /// through `finalize → enforce → commit_turn` directly.
 pub const OUTCOME_DISCHARGE: &str = "discharge";
+/// Strike-3 verdict: the discharge failed too. It has no rule either, nor the
+/// shared ending the discharge runs: the router releases the call from its
+/// record.
+pub const OUTCOME_RELEASE: &str = "release";
 /// Message-budget verdict: a Call-ID the call holds passed its message budget
 /// in the transaction layer, which muted it (ADR-0063 §4). Handled by the
 /// CORE_LAYER `reaper-message-budget` rule as the message cap's verdict is:

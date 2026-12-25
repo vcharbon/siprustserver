@@ -21,6 +21,7 @@ pub mod batch;
 pub mod call_records;
 pub mod cancellation;
 pub mod cap_readings;
+mod carried;
 pub mod cli;
 pub mod compose;
 pub mod diag;

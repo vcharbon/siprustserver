@@ -57,7 +57,7 @@ async fn held(store: &ReplicatingCallStore, id: &str) -> bool {
 fn backup(net: &Arc<SimulatedReplicationNetwork>, clock: &Clock) -> ReplicatingCallStore {
     let store = ReplicatingCallStore::new(2, clock.clone());
     let sup = supervisor_for("B", &store, net, clock, vec![("A".into(), addr(1))], fast_config());
-    sup.start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     store
 }
 

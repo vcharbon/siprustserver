@@ -652,7 +652,7 @@ fn passes_extra_headers_through_verbatim() {
         },
     );
     assert_eq!(first_value(req.headers(), "Allow"), Some("INVITE, ACK, CANCEL, BYE, OPTIONS"));
-    assert_eq!(first_value(req.headers(), "Supported"), Some("replaces, 100rel"));
+    assert_eq!(first_value(req.headers(), "Supported"), Some("100rel"), "replaces is withheld");
     assert_eq!(
         first_value(req.headers(), "P-Asserted-Identity"),
         Some("<sip:alice@atlanta.example.com>")

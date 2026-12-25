@@ -341,7 +341,7 @@ async fn a_wrapped_call_is_stamped_with_its_seed_and_recorded() {
         })
         .expect("the INVITE states a Call-ID");
     let seed = config.seed_of("tok-1");
-    assert_eq!(seed_of_call_id(&call_id), Some(seed));
+    assert!(call_id.starts_with(&format!("fz-{seed:016x}-")), "{call_id}");
     let drawn = drawn().lock().expect("registry").get("tok-1").cloned().expect("recorded");
     assert_eq!(drawn.seed, seed);
     assert_eq!(drawn.call_id, call_id);
@@ -651,5 +651,36 @@ async fn an_origin_break_waives_its_own_party_alone_and_only_where_drawn() {
         assert_eq!((w.rule_id(), w.is_conditional()), ("sdp-origin-continuity", true));
         assert_eq!(drawn(0, seed), (Vec::new(), Vec::new()), "seed {seed}");
     }
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_invite_copy_waives_its_own_party_alone_and_only_where_drawn() {
+    let (h, alice, bob) = agents("callfuzz-late-invite-copy").await;
+    let env = env(&alice, &bob, "t");
+    let drawn = |pct, seed| {
+        let mut call = basic(&env);
+        let mut notes = Vec::new();
+        let config = direct().with(Dim::Copy, pct);
+        crate::dims::draw(&Rng::new(seed), &mut call, &config, &mut notes, &[Dim::Copy]);
+        let copies: Vec<String> = notes.into_iter().filter(|n| n.starts_with("copy(")).collect();
+        (copies, call.waivers())
+    };
+    let mut invites = 0;
+    for seed in 0..64 {
+        let (copies, waivers) = drawn(100, seed);
+        assert_eq!(copies.len(), 1, "seed {seed}: {copies:?}");
+        if !copies[0].ends_with(":invite@hold-1s") {
+            assert!(waivers.is_empty(), "seed {seed}: {copies:?} {waivers:?}");
+            continue;
+        }
+        invites += 1;
+        let [w] = waivers.as_slice() else { panic!("seed {seed}: {waivers:?}") };
+        let party = w.party().expect("a party-scoped waiver");
+        assert!(copies[0].starts_with(&format!("copy({party}):")), "seed {seed}: {copies:?}");
+        assert_eq!((w.rule_id(), w.is_conditional()), ("request-copy-after-final", true));
+        assert_eq!(drawn(0, seed), (Vec::new(), Vec::new()), "seed {seed}");
+    }
+    assert!(invites > 0, "an INVITE copy is drawn");
     h.finish().await;
 }

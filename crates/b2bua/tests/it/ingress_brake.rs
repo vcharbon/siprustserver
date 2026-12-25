@@ -42,8 +42,7 @@ fn flooder_addr() -> SocketAddr {
     FLOODER_ADDR.parse().unwrap()
 }
 
-/// Threshold 2. The refusals run at jitter 0, so the reject's `Retry-After`
-/// is exactly the base.
+/// Threshold 2.
 fn brake_config() -> IngressBrakeConfig {
     IngressBrakeConfig::by_depth(QUEUE_MAX, BRAKE_PCT)
 }
@@ -120,7 +119,7 @@ async fn setup() -> (
     let hook = build_ingress_brake_hook(
         brake_config(),
         counters.clone(),
-        Refusals::new(5, 0, 64, &IdGen::seeded(11)),
+        Refusals::new(64, &IdGen::seeded(11)),
         sip_message::CustomParser::new(),
         Some(probe_key()),
     );
@@ -166,7 +165,7 @@ fn drain(ep: &dyn UdpEndpoint) -> Vec<Vec<u8>> {
 }
 
 /// New non-emergency INVITEs past the threshold come back as the shared
-/// reject-new-call 503 — base `Retry-After`, a To-tag, no `Reason`.
+/// reject-new-call 503 — a To-tag, no `Retry-After`, no `Reason`.
 #[tokio::test(start_paused = true)]
 async fn new_non_emergency_invites_past_the_threshold_are_rejected() {
     let (net, b2bua, flooder, counters) = setup().await;
@@ -200,10 +199,9 @@ async fn new_non_emergency_invites_past_the_threshold_are_rejected() {
     );
     for raw in &replies {
         assert_eq!(status_line(raw), b"SIP/2.0 503 Service Unavailable");
-        // jitter==0 → Retry-After is exactly the base (5).
         assert!(
-            find(raw, b"Retry-After: 5\r\n").is_some(),
-            "reject must carry the base Retry-After; got {:?}",
+            find(raw, b"Retry-After:").is_none(),
+            "a new-call reject carries no Retry-After; got {:?}",
             String::from_utf8_lossy(raw)
         );
         assert!(

@@ -6,6 +6,7 @@
 use call::Call;
 use sip_message::{read_stored, Method, SipMessage, SipRequest};
 
+use super::given_up_dialled::given_up_seeds;
 use super::rejected_dialled::rejected_dialled_reading;
 use super::seeds::{answered_reading, seeds_reading};
 
@@ -55,6 +56,7 @@ impl ImageReads {
 pub(in crate::router) fn unreadable_seed_image(call: &Call, now_ms: i64) -> Option<String> {
     let reads = ImageReads::default();
     seeds_reading(call, now_ms, &reads);
+    given_up_seeds(call, now_ms, &reads);
     answered_reading(call, now_ms, &reads);
     rejected_dialled_reading(call, now_ms, &reads);
     reads.refusal.take()

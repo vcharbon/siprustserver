@@ -59,7 +59,10 @@ pub use ack::{
 };
 pub use bye::generate_bye_for_2xx_from_invite;
 pub use cancel::generate_cancel;
-pub use capabilities::{admitted_on, CapabilitySet, B2BUA_ACCEPT, B2BUA_ALLOW, B2BUA_SUPPORTED};
+pub use capabilities::{
+    admitted_on, serves_method, withholds_option_tag, CapabilitySet, B2BUA_ACCEPT, B2BUA_ALLOW,
+    B2BUA_SUPPORTED, WITHHELD_OPTION_TAGS,
+};
 pub use carried_lines::body_and_advertisement_lines;
 pub use contact_policy::{
     request_states_contact, response_names_retry_targets, response_states_contact,
@@ -83,7 +86,10 @@ pub use relay_policy::{
     MessageClass, RelayDirection, RelayDrop, RelayPolicy, RelaySituation, RelayedMessage,
 };
 pub use response::{delayed_trying_timestamp, generate_response, GenerateResponseOpts};
-pub use session_timer::{offers_session_timer, withdraw_session_timer};
+pub use session_timer::{
+    interval_floor, interval_too_small, min_se, names_session_timer, offers_session_timer,
+    raise_to_interval_floor, session_interval, withdraw_session_timer, MIN_SESSION_INTERVAL,
+};
 pub use spec::{InviteClientTransactionHandle, StackDialog};
 pub use unheld::{
     generate_ack_for_unheld_2xx, generate_ack_for_unheld_non_2xx, generate_bye_for_unheld_2xx,

@@ -6,32 +6,36 @@ use scenario_harness::dialogs::{DIALOG_CSEQ_BACKWARDS, DIALOG_ENDED};
 use super::copies::{
     cancels_an_answered_invite, non_2xx_after_another_final, non_2xx_after_the_dead_owners_2xx,
     provisional_after_a_final, second_bye_at_one_cseq, RULE_EARLY_BYE, RULE_NO_200_AFTER_CANCEL,
-    RULE_TAG_CONSISTENCY, RULE_TAKEN_FINAL, RULE_UNACKED_NON_2XX,
+    RULE_TAKEN_FINAL, RULE_UNACKED_NON_2XX,
 };
+use super::possibly_confirmed::of_a_dialog_another_node_served;
+use super::stale_notify::{on_a_subscription_another_node_ended, RULE_AFTER_TERMINATED};
+use super::stale_reinvite::{over_another_nodes_pending_one, RULE_REINVITE_IN_PROGRESS};
 use super::stall_cseq::reuses_a_stall_cseq;
 use super::stall_repeat::{reason_only_cancel_repeat, RULE_RUNG_BYTE_IDENTICAL};
 use super::unseen_rseq::{from_another_node, RULES as RSEQ_RULES};
 use super::{outcome, Kind, Opens, Row, Tier, Transitional, Witness};
 use crate::incident::Incident;
 use crate::incident::Incident::{
-    PrimaryKilled, PrimaryRebooted, Split, SplitHealed, StalledKilled, UnbackedKilled,
+    PrimaryKilled, PrimaryKilledUnannounced, PrimaryRebooted, Split, SplitHealed, StalledKilled,
+    UnbackedKilled,
 };
 use crate::turn_points::TurnPoint;
 use crate::{RULE_CSEQ_IN_DIALOG_ORDER, RULE_NO_CANCEL_AFTER_FINAL};
 use b2bua::repl::SyncLevel;
 
 mod sets;
-use sets::{NO_SPLIT, PRIMARY_KILLS, SPLITS, STALE_COPY, STALE_OR_TWO_COPIES, TWO_COPIES};
+use sets::{
+    NO_SPLIT, PRIMARY_KILLS, SPLITS, STALE_COPY, STALE_COPY_OR_UNHEALED, STALE_OR_TWO_COPIES,
+    TWO_COPIES,
+};
 /// The rows that accept only what follows a request a node sent again.
-pub(super) const RESEND_ROWS: &[&str] =
-    &["W-stale-resend-cseq", "W-stale-resend-cseq-reuse", "W-stale-resend-reinvite"];
+pub(super) const RESEND_ROWS: &[&str] = &["W-stale-resend-cseq", "W-stale-resend-cseq-reuse"];
 /// The rows that accept only what follows a routing decision a node asked
 /// again.
 pub(super) const REASK_ROWS: &[&str] = &["W-off-stale-reask"];
 /// The rows that accept only a dialog two workers each ended with a BYE.
 pub(super) const TWO_SERVER_ROWS: &[&str] = &["W-off-reboot-two-servers"];
-/// The re-INVITE rule of RFC 3261 §14.1: no re-INVITE while one is in progress.
-const RULE_REINVITE_IN_PROGRESS: &str = "no-re-invite-while-invite-in-progress";
 /// The in-dialog requests a party sends that may cross a BYE: never a BYE,
 /// nor a NOTIFY, whose terminating one the clean end's rows cover.
 const CROSSING_REQUESTS: &[&str] = &["INFO", "INVITE", "UPDATE", "REFER"];
@@ -81,7 +85,7 @@ pub static TABLE: &[Row] = &[
         covers: "one copy's non-2xx after the final the other copy sent the caller, under \
                  whatever To-tag, which she discards, and its repeats",
         kind: Kind::Rfc {
-            rules: &[RULE_UNACKED_NON_2XX, RULE_TAG_CONSISTENCY, RULE_TAKEN_FINAL],
+            rules: &[RULE_UNACKED_NON_2XX, RULE_TAKEN_FINAL],
             once_per_dialog: false,
             admits: Some(|i, capture, _| non_2xx_after_another_final(i, capture)),
         },
@@ -347,15 +351,28 @@ pub static TABLE: &[Row] = &[
         opens: Opens::any(STALE_COPY),
         covers: "a copy whose record is behind the wire asks again the routing decision the \
                  dead primary had acted on and dials the callee a second time: that leg's 2xx \
-                 crossing its CANCEL, and the BYE the copy's evidence rule sends on a caller \
-                 dialog it holds possibly confirmed",
+                 crossing its CANCEL",
         kind: Kind::Rfc {
-            rules: &[RULE_EARLY_BYE, RULE_NO_200_AFTER_CANCEL],
+            rules: &[RULE_NO_200_AFTER_CANCEL],
             once_per_dialog: false,
             admits: None,
         },
         closes_when_over: false,
         witness: witness("prack", SyncLevel::Off, StalledKilled, 1, TurnPoint::Left),
+    },
+    Row {
+        id: "W-off-possibly-confirmed-bye",
+        tier: Tier::Off,
+        opens: Opens::any(STALE_COPY),
+        covers: "the BYE a copy sends at 64·T1 on the dialog of a caller it refused on evidence \
+                 of a leg it never dialled, which the dead primary may have answered",
+        kind: Kind::Rfc {
+            rules: &[RULE_EARLY_BYE],
+            once_per_dialog: false,
+            admits: Some(|i, capture, _| of_a_dialog_another_node_served(i, capture)),
+        },
+        closes_when_over: false,
+        witness: witness("media-leg", SyncLevel::Off, PrimaryKilledUnannounced, 4, TurnPoint::Left),
     },
     Row {
         id: "W-stale-resend-cseq",
@@ -388,10 +405,25 @@ pub static TABLE: &[Row] = &[
         kind: Kind::Rfc {
             rules: &[RULE_REINVITE_IN_PROGRESS],
             once_per_dialog: false,
-            admits: None,
+            admits: Some(|i, capture, _| over_another_nodes_pending_one(i, capture)),
         },
         closes_when_over: false,
-        witness: None,
+        witness: witness("refer", SyncLevel::Off, PrimaryKilledUnannounced, 10, TurnPoint::Left),
+    },
+    Row {
+        id: "W-stale-notify-after-terminated",
+        tier: Tier::Degraded,
+        opens: Opens::any(STALE_COPY_OR_UNHEALED),
+        covers: "a copy whose record is behind the wire, or one of the two copies of a split \
+                 that never heals, reports the transfer it runs on the subscription a NOTIFY of \
+                 the other owner ended",
+        kind: Kind::Rfc {
+            rules: &[RULE_AFTER_TERMINATED],
+            once_per_dialog: false,
+            admits: Some(|i, capture, _| on_a_subscription_another_node_ended(i, capture)),
+        },
+        closes_when_over: false,
+        witness: witness("refer", SyncLevel::Applied, StalledKilled, 5, TurnPoint::Left),
     },
     Row {
         id: "W-kill-rseq",
@@ -419,7 +451,7 @@ pub static TABLE: &[Row] = &[
             admits: Some(non_2xx_after_the_dead_owners_2xx),
         },
         closes_when_over: false,
-        witness: None,
+        witness: witness("reinvite", SyncLevel::Off, PrimaryKilledUnannounced, 6, TurnPoint::Left),
     },
     // Hand-written tests' faults no incident names.
     Row {

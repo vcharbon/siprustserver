@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use sip_message::Method;
-use sip_template::{EmitOpts, MessageTemplate, TemplateHeader};
+use sip_template::{MessageTemplate, TemplateHeader};
 
 use super::testkit::*;
 use crate::actor::*;
@@ -93,11 +93,7 @@ async fn ack_to_an_offer_carrying_reinvite_is_bodyless() {
     goals.extend([
         Goal::new(
             alice_confirmed(),
-            GoalStep::RequestTemplate {
-                template: offer_reinvite(),
-                opts: EmitOpts::default(),
-                early: false,
-            },
+            GoalStep::RequestTemplate { template: offer_reinvite(), early: false },
         ),
         Goal::new(Barrier::None, expect(200, None)),
         Goal::new(Barrier::None, GoalStep::Bye).after(Duration::from_millis(100)),
@@ -108,7 +104,6 @@ async fn ack_to_an_offer_carrying_reinvite_is_bodyless() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -161,7 +156,6 @@ async fn ack_to_a_delayed_offer_reinvite_carries_the_answer() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;

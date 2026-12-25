@@ -57,10 +57,11 @@ async fn a_reinvite_naming_no_replica_during_a_departure_absorbs_its_copy() {
     assert!(departed, "the survivor's stream from the dead primary confirms its departure");
 
     let mut reinvite = call.dialog.reinvite(Some(REOFFER)).await;
-    reinvite.expect(481).await;
+    fh.advance(SETTLE).await;
     let (copy, toward) = last_request_sent(&fh, alice.addr(), &Method::Invite);
     w_b2.land_replica("b1", &call_ref, body, version).await;
-    alice.try_send_datagram(&copy, toward).await.expect("the copy leaves");
+    alice.try_send_datagram(&copy, toward).await.expect("the copy crossing the 481 leaves");
+    reinvite.expect(481).await;
     fh.advance(SETTLE).await;
     assert_eq!(round_invites_sent_to(&fh, bob.addr(), REOFFER), 0, "no node relays the round");
     assert_eq!(

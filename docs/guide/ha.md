@@ -1,8 +1,8 @@
 # High availability: guarantees and constraints
 
 This page tells you what the worker pool keeps when a worker is lost, and on which conditions.
-The guarantee is six rules, R1 to R6, below. The rest of the page explains the mechanism behind
-them and what the pool does when a condition does not hold. Each statement names the decision
+The guarantee is two promises, and six rules, R1 to R6, that state them. The rest of the page
+explains the mechanism behind them and what the pool does when a condition does not hold. Each statement names the decision
 record (ADR) that holds it. The proxy side is in [proxy-integration.md](proxy-integration.md).
 
 ## Terms
@@ -24,8 +24,46 @@ record (ADR) that holds it. The proxy side is in [proxy-integration.md](proxy-in
 
 ## The guarantee
 
-Six rules state what HA promises. Each has its preconditions and a closed list of exceptions.
-Nothing outside a list is accepted: a departure is a defect.
+HA makes two promises.
+
+1. **One worker is lost, inside R1's preconditions: the parties of an accepted call see no
+   loss.** R1 lists the exceptions. A new call that the loss meets fails fast (R6).
+2. **Any other fault, or several together: HA does no harm.** On a worker that the proxies still
+   reach, a call does at least as well as with the same faults and no HA. R2 lists the exceptions.
+
+A fault is one worker or one proxy lost, a partition, a cut link, a freeze, or a worker that is
+slow or has no CPU. A replication delay inside R1's bound is not a fault. The behaviour of an
+endpoint is not a fault.
+
+R1, R4, R5 and R6 state the first promise. R2 states the second. R3 bounds what any incident
+leaves behind.
+
+**What is a defect.** Find the case first: the bar is not the same.
+
+- **One worker lost, the replication healthy** (R1's preconditions hold): the parties see no
+  loss. Each departure from a rule that R1's exceptions do not list is a defect. That the same
+  loss with no HA ends as badly, or worse, excuses nothing.
+- **One worker lost outside R1's preconditions**: beside a partition, a stalled or cut link or a
+  latency past R1's bound, or at sync `off`. An outcome worse than the same faults with no HA is
+  a defect, except for the exceptions of R2. Any other departure is a limit of the design.
+- **Faults that lose no worker**: the same bar, no harm from HA.
+- **Two workers lost**: the calls they shared are lost. That is a limit of the design (R4).
+- What R3 forbids is a defect in every case.
+
+### What no design can do
+
+Some deviations have a fix that makes a different fault worse. The design refuses these fixes.
+
+| Limit | The fix to refuse | What the fix breaks |
+|---|---|---|
+| A worker cannot tell a dead peer from a peer that it cannot reach. | Take a call over on one sign alone, for example the verdict of one proxy. | In a partition the peer still serves the call. Two owners act, and HA ends a call that works. |
+| A slow worker looks like a worker that is cut off. | Move the calls of a slow worker to their backups. | A partition gives the same sign. The calls leave a worker that serves them. |
+| After a crash, no worker knows if the last effect left. | Refuse the caller on the guess that the callee was not dialled. | The callee can ring already, and answers a caller who is gone. |
+| Two copies that both changed in a split have no true order. | Merge them field by field, or let a clock select one. | The call continues in a state that neither party has. |
+| A primary cannot know when a slow backup will answer. | Wait for the backup with no limit, or refuse new calls until it answers. | One slow backup stops the calls of a healthy primary. |
+
+A deviation that only such a fix removes is a limit of the design, not a defect. To repeat what
+the call record holds is not a guess: it is the design (R1, exceptions 3 and 4).
 
 ### R1. Losing one worker is transparent to an accepted call
 
@@ -34,8 +72,9 @@ Preconditions:
 - the sync level is `applied`;
 - the call has had a backup since its start;
 - every replication round trip, the backup's apply included, completes within 90 % of the sync
-  cap (90 ms at the 100 ms default). Past it, the pod or the link is sick: that is outside the
-  promise, and nothing between 90 % and the cap is managed or tested;
+  cap (90 ms at the 100 ms default): the design holds there, and the tests prove it. Keep the
+  round trip at or under half the cap (50 ms) for margin. Past 90 %, the pod or the link is
+  sick: that is outside the promise;
 - each worker has guaranteed CPU (the Kubernetes Guaranteed QoS class);
 - one worker is lost at a time, by a kill, a crash or a restart. A freeze then a thaw is not a
   loss;
@@ -68,6 +107,11 @@ list.
    retransmission may then draw 481.
 9. During an unannounced kill, a service deadline shorter than the takeover time may expire. The
    call then ends or continues cleanly.
+10. After a restart in place, the backup can still serve a call that the primary has taken back:
+   the backup changed the call while the primary read it, and the proxies do not route to the
+   primary yet. If the two workers change the call within one replication delay of each other,
+   the call gets a clean end. A service can also read an error in place of the answer to its
+   request (ADR-0055 §7).
 
 The price: every effect of a turn waits for the backup's apply, the 100 Trying included. The
 100 Trying of a new call waits up to one sync cap after the call's first write, 100 ms by
@@ -77,7 +121,7 @@ default, when the backup is slow (ADR-0055 §3, ADR-0070).
 
 This holds on a worker that the proxies still reach.
 
-- Each party's outcome ranks at least as high as with the same fault on a call that has no
+- Each party's outcome ranks at least as high as with the same faults on a call that has no
   backup: goal met, then clean end, then a dialog left to its own timers.
 - A worker that the proxies still reach never loses or ends a call because of HA.
 - Extra signalling comes only from a row of the window table, and each extra message is closed
@@ -87,6 +131,8 @@ Named exceptions:
 
 - at sync level `off` only, the callee may be dialled twice, when the routing decision died
   with the primary;
+- when both owners changed a call without each other, in a split or because the primary froze
+  until its backup took over, the call gets a clean end ([Split](#split));
 - a survivor above its admission ceilings after a takeover refuses new calls until its count
   falls ([overload.md](overload.md)).
 
@@ -184,7 +230,8 @@ sends it. For a new call, the 200 ms of the 100 Trying start when the worker sen
 to the decision backend, and not before (ADR-0070).
 
 If each round trip completes before these bounds, the backup knows what the parties saw. R1
-asks for a margin: each round trip within 90 % of the sync cap.
+asks for a margin: each round trip within 90 % of the sync cap, and an operator keeps it at or
+under half.
 
 ## The three tiers
 
@@ -236,6 +283,7 @@ shows each case.
 | The backup is at its ceiling for copies, a count or a memory size | It refuses the copy. The call has no backup for its whole life. | The same. | `b2bua_repl_backup_shed_total{bound}` |
 | The link to the backup goes down | Waiting effects leave immediately. | The calls written during the cut are in the same case as a slow round trip. | `b2bua_repl_outbox_released_total{reason="backup_lost"}`, `b2bua_repl_serving_flows` |
 | The backup is restarting | New calls are admitted. The bootstrap of the backup brings them. | A call is not protected until the bootstrap completes. | `b2bua_repl_serving_flows` |
+| The only other worker is gone past the proxy's tombstone (`DEPARTED_ADDRESS_TTL_MS`, 32 s), and no endpoint lists its pod | The proxy names no backup. New calls start with no backup, and keep none for their whole life. | A call with no backup dies with its worker. | `b2bua_repl_new_calls_unbacked_total{reason="none_named"}`; `b2bua_repl_calls_unbacked` does not count it |
 | The two owners cannot reach each other, and the parties reach both | Each owner serves what reaches it. See [Split](#split). | The call can end. | `b2bua_repl_serving_flows` |
 
 ### What a clean end is
@@ -282,7 +330,6 @@ stops immediately (ADR-0055 §6).
 
 | Case | Result |
 |---|---|
-| The two owners of a call are lost together | The call is lost. The endpoints end their dialogs with their own timers (R4). |
 | The two proxies are lost together | The service address is unreachable until one proxy returns. |
 | A primary stays down past R1's restart bound, and the copy of a quiet call reaches its lifetime before a request arrives for the call | The backup ends its copy of that call and writes the CDR if the primary left the slice, or if the backup reads it dead and its endpoint reads not ready (ADR-0055 §5). The CDR ends at that instant, not at the real end of the call. A later request for the call gets 481. |
 | The backup reads a primary dead, and the endpoint of the primary reads ready when the lifetime of a copy ends | The backup drops its copy with no CDR: the primary can still serve the call. If the backup ended the call for the primary in that time, that CDR is lost (ADR-0047 D8). |
@@ -294,7 +341,8 @@ stops immediately (ADR-0055 §6).
 | A survivor is above its admission ceilings after a takeover | It keeps the calls it took over. It refuses new calls until its count falls (R2). See [overload.md](overload.md). |
 
 The backup of a call is any peer. The selection does not know zones or racks. Do not put the
-workers of one pool on links that cannot complete the round trip within 90 % of the sync cap.
+workers of one pool on links that cannot complete the round trip within 90 % of the sync cap;
+size them for half.
 
 **The two owners of a call do not change.** The proxy selects them when the call starts, and
 they stay the owners until the call ends. This is a design restriction:
@@ -321,7 +369,7 @@ All values are the defaults.
 | Worker slow, then restarted | Its first answer in time names a new identity: the proxy reads it dead. | As for a kill. | As for a kill. |
 | A CANCEL crosses to the other proxy while a worker is slow | That proxy holds no memo of the INVITE. It sends the CANCEL to the first worker in rank that serves dialogs, which can be the slow worker the INVITE went past. | The worker holding the INVITE does not get the CANCEL. | The call rings until its own timers end it. |
 | One proxy reads every worker slow, the other reads them alive | The proxy stays announced. | It answers the normal new calls of its flows 503. | The SBC retries those calls elsewhere. |
-| Worker alive, its answers later than 2 s | The proxy reads it dead, as a killed worker. Its backup still hears its stream. | Its requests inside a dialog go to the backup while it runs, until it exits or answers in time again. | Requests of its calls answered by the backup. |
+| Worker alive, its answers later than 2 s | The proxy reads it dead, as a killed worker. Its backup still hears its stream. | Its requests inside a dialog go to the backup, which relays them to it while it hears its stream (ADR-0047 D1), until the worker exits or answers in time again. | Slower answers from that worker. |
 | Every worker turns slow in the same probe round | From the last answer in time to the first late one, more than 2 s can pass: each proxy reads isolated meanwhile. | The route guards withdraw the POP. It returns after the first late answer and the guard's hold. | The SBC sends the POP's traffic to the other POPs for about 10 s. |
 | Worker restarted | It returns empty, with a new identity. | It takes its calls back from the backups. It reads ready when it holds them, or after 10 s if it cannot reach a peer (ADR-0014). | Nothing more than for the kill. |
 | Backup lost | The stream of the primary to it ends. | The primary continues. Its calls have no backup until the backup returns and completes its bootstrap. | Nothing (R5). |
@@ -365,7 +413,7 @@ backups serve too.
 
 1. **Two workers or more.** Each call has one backup. A pool of one worker runs with no HA.
 2. **A fast link between all the workers.** The round trip must complete within 90 % of the
-   sync cap (R1). Put the pool in one site. The link must also carry one record at the record cap in
+   sync cap (R1); size it at or under half for margin. Put the pool in one site. The link must also carry one record at the record cap in
    2 s: 8 MiB/s at the default cap of 16 MiB. On a slower link, a backup gives up on its
    replication stream each time the stream carries a record at the cap, then pulls it again.
 3. **One shared key, on the workers and on the proxies.** Each worker gets the same
@@ -415,20 +463,56 @@ relation and the effect of a higher or lower value.
 | Metric | Read it as |
 |---|---|
 | `b2bua_repl_outbox_released_total{reason}` | `applied` is the Guaranteed path. `capped` counts round trips slower than the sync cap: each one is a call outside R1's preconditions. `backup_lost` and `no_live_backup` count effects that had no backup to wait for. `call_released` counts the effects of a call that the worker released. `superseded` counts the entries of a call its backup served meanwhile (a takeover over a frozen worker, a discharge by the backup): no SIP, limiter release or outside request of their turns left. |
-| `b2bua_repl_round_trip_seconds{peer}` | The replication round trip under `applied`, per backup: how long each held effect waited for its backup to apply the write, the span the sync cap bounds. An effect released at the cap counts as the cap. Alert when the p99 passes 90 % of the sync cap, 90 ms at the default: `histogram_quantile(0.99, sum by (instance, peer, le) (rate(b2bua_repl_round_trip_seconds_bucket[5m]))) > 0.09`. |
-| `b2bua_repl_calls_unbacked` | Live calls with no backup. Zero in normal operation. |
-| `b2bua_repl_serving_flows{state}` | Replication streams: `live`, `stale`, `down`. Alert on `stale`. |
+| `b2bua_repl_round_trip_seconds{peer}` | The replication round trip under `applied`, per backup: how long each held effect waited for its backup to apply the write, the span the sync cap bounds. An effect released at the cap counts as the cap. `SiprustReplicationSlow` fires when the p99 passes half the sync cap, 50 ms at the default. |
+| `b2bua_repl_calls_unbacked` | Live calls admitted without the backup named for them: over the backlog mark, refused by that backup, or their record not written. Zero in normal operation. |
+| `b2bua_repl_new_calls_unbacked_total{reason}` | New calls admitted with no backup: `backlog`, the backup reads too slowly; `none_named`, the proxy lists no other worker. |
+| `b2bua_repl_serving_flows{state}` | Replication streams: `live`, `stale`, `down`. |
 | `b2bua_repl_backup_shed_total{bound}` | Copies that a backup refused at its ceiling: `calls` or `rss`. |
 | `b2bua_repl_takeover_hydrated_total` | Copies turned live by a takeover. |
 | `b2bua_drain_exits_total{reason}` | How each planned exit ended. `caught_up` and `quiescent` are the transparent ones. |
-| `b2bua_clock_wall_divergence_ms` | The drift of the wall clock of the host against its monotonic clock. A step of the host clock shows here. The worker warns above 500 ms. |
+| `b2bua_clock_wall_divergence_ms` | The drift of the wall clock of the host against its monotonic clock. A step of the host clock shows here. `SiprustClockStep` fires on a step above 500 ms. A drift against the other hosts does not show. |
 | `b2bua_cdr_dropped_total{reason}` | CDRs that a worker did not deliver, by reason. `close_deadline` counts the CDRs that the exit bound cut. |
-| `sip_proxy_worker_health{state="dead"}` | 1 for each worker that a proxy reads dead and still routes. Alert when it stays 1 for 120 s: `min_over_time(sip_proxy_worker_health{state="dead"}[2m]) == 1`. A worker whose endpoint reads not ready leaves this series: see the next row. |
-| `b2bua_repl_peers_pulled_not_ready` | Peers that a worker keeps while their endpoint reads not ready. Alert when it stays above 0 for 120 s: `min_over_time(b2bua_repl_peers_pulled_not_ready[2m]) > 0`. Most often a lost node whose pod stays. See [A lost node](#a-lost-node). |
+| `sip_proxy_worker_health{state="dead"}` | 1 for each worker that a proxy reads dead and still routes. `SiprustWorkerDead` fires when it stays 1 for 120 s. A worker whose endpoint reads not ready leaves this series: see the next row. |
+| `b2bua_repl_peers_pulled_not_ready` | Peers that a worker keeps while their endpoint reads not ready. `SiprustPeerPulledNotReady` fires when it stays above 0 for 120 s. Most often a lost node whose pod stays. See [A lost node](#a-lost-node). |
 | `b2bua_repl_reap_read_dead_discharged_total{kind}` | Copies that a backup ended at their lifetime, with their CDR, because it reads their primary dead and not ready: `ghost`, a call that no worker ended; `deferred_terminal`, a call that the backup ended for its primary. |
 | `b2bua_new_calls_total{reason="discharged"}` | New INVITEs refused because a peer ended a call with the same Call-ID and From tag after a stuck poll. A rise follows a query of death on a peer. |
 | `b2bua_new_calls_total{reason="primary_dead"}` | Retransmitted new INVITEs that a proxy re-placed on a worker after their primary died before replicating the call, answered with a bare 503, once the primary can no longer start the call, so that the previous hop reroutes the call. A rise follows the death of a worker during setups. |
 | `b2bua_foreign_invite_copies_dropped_total` | Retransmitted new INVITEs that a proxy re-placed on a worker and that it drops unanswered: their primary is still heard on the worker's replication stream (up to 750 ms after a dead primary's last frame), its death was held for confirmation and refuted, more copies were held for one primary than the worker keeps, the worker runs no replication stream from the primary and does not read it dead or departed, the worker holds the record of the call that it takes over, or its store cannot tell. A rise follows a proxy that reads a live worker dead, or a worker's death during setups. |
+
+### Alerts
+
+The chart ships the rules (`alerts` in `values.yaml`, `deploy/helm/siprust/files/alerts`) and the
+dashboard *Alert signals* draws what they read. `critical`: calls are being lost, or the next
+failure loses some. `warning`: a part failed, or a margin is gone. `info` pages no one: it dates
+an event for whoever reads another alert. No rule restarts or evicts anything.
+
+| What is lost | Alerts |
+|---|---|
+| The second copy, for now: a worker lost now takes its calls with it | `SiprustNoLiveBackup`, `SiprustReplicationStreamStale`, `SiprustReplicationStreamDown`, `SiprustMissing{component="worker"}` |
+| The second copy of some calls, until they end | `SiprustCallsUnbacked`, `SiprustNewCallsUnbacked`, `SiprustBackupShed` |
+| The margin of R1's round trip | `SiprustReplicationSlow`; `SiprustEffectsReleasedAtCap` (info) counts the turns already past the cap |
+| One worker | `SiprustWorkerLost` when a survivor that backs up its calls takes the verdict, `SiprustWorkerDead` or `SiprustPeerPulledNotReady` when it stays lost for 2 minutes: read [A lost node](#a-lost-node) |
+| A clean end (R3) | `SiprustTerminalLost`, `SiprustReplicasDischarged`, `SiprustCopiesDiverged`, `SiprustBootstrapStalled`; `SiprustLimiterLeaseLapsed` (info) counts what the limiter's lease freed |
+| The new calls (R6) | `SiprustNewCallsRefused` on a worker, `SiprustNoWorkerForNewCalls` and `SiprustNewCallsRefusedByProxy` on a proxy |
+
+- **A planned exit raises info only**: `SiprustCallsTakenOver` and `SiprustProcessStarted`. One
+  exception: `SiprustReplicationStreamStale` for one scrape, when it falls in the bootstrap of a
+  worker so quick to return that no scrape saw it gone. Any other warning means the worker did not come back in time, and its calls have lost their second copy:
+  `SiprustReplicationStreamDown` after 30 s, `SiprustNewCallsUnbacked` once the tombstone lapsed,
+  `SiprustMissing` after 1 minute, `SiprustNoLiveBackup` and `SiprustPeerPulledNotReady` after 2. A
+  node drained with no other node to take its worker raises them all.
+- **`SiprustNewCallsUnbacked` says what `SiprustCallsUnbacked` cannot.** The gauge leaves out the
+  calls for which the proxy named no backup: it lists one worker alone, or the tombstone of a
+  lost one has lapsed. `reason="none_named"` counts them as they are admitted.
+- **A crash shows as a start.** A process that dies takes its last counts with it, so
+  `process_start_time_seconds` is what remains: `SiprustProcessRestartedInPlace` when the
+  container restarted in its pod, `SiprustProcessStarted` alone when the pod was replaced. A
+  worker pod deleted by force and replaced within seconds reads as that one info.
+- **What no alert sees**: how a planned exit ended. The process leaves before a scrape reads
+  `b2bua_drain_exits_total`, or the CDRs its exit bound cut
+  (`b2bua_cdr_dropped_total{reason="close_deadline"}`); its log lines say both.
+- **Scrape every 15 s, 30 s at most.** The shortest window is 1 minute and a rate needs two samples
+  in it.
 
 ## How the guarantee is proven
 
@@ -452,8 +536,21 @@ cells, which must not fall.
 
 A cell that departs from its rule is listed in the ratchet with its cause until its correction
 lands. Runs on a real cluster add incidents under load: worker kill, node stop, partition,
-packet loss, clock skew. The runner charges each failed call to the incident that caused it and
-compares the total to a budget.
+packet loss, clock skew. The runner, hakit, charges each failed call to the incident that
+caused it and compares the total to a budget. Each budget names the rule it judges:
+
+| Rule | What a cluster run judges |
+|---|---|
+| R1 | `worker-kill`: the calls up at the crash end whole (`established`); the only failed setups are the new calls of R6; a CDR is missing only for a call the dead worker was primary for and ended within the sink's in-flight span before the crash (exception 5), two CDRs of one `incarnation` count once, and a CDR's end may lead the caller's by the retransmission of exception 3, whose final may come past the setup deadline (`final_late`, 2.1 s of the offered rate, each at most 8 s past the deadline). The window's tier is read at the crash: `b2bua_repl_outbox_released_total{reason="capped"}`, `b2bua_repl_calls_unbacked` and `b2bua_repl_backup_shed_total` over the longest call's life, and the p99 of `b2bua_repl_round_trip_seconds` against 90 % of the sync cap over the last minute. The label is a reading; a kill under a small replication delay that keeps every round trip well inside that bound must read Guaranteed (one failure at a time: a delay near the bound plus a kill is two). |
+| R2 | `dependency-fault`: a partition or a dependency lost, the calls up at the fault end whole. |
+| R3 | The end check: after the last window, the longest call life, the copy lifetime and the reap, every worker reads 0 on `b2bua_active_calls`, `b2bua_repl_meta_backup`, `b2bua_txn_active_transactions` and `b2bua_census_dialogs`, and every limiter on its held calls; a pod that reports nothing is a finding. |
+| R4 | The owner check: an impact in a crash window on a call whose cookie (`w_pri`, `w_bak`) names neither struck worker is a finding, and so is one whose INVITE the window's capture does not hold. |
+| R5 | `worker-drain`: the calls up at the drain end whole. |
+| R6 | `worker-kill`: a new call the crash meets ends unanswered or with a bare 503, never a provisional followed by nothing. |
+
+A run with no replication takes the same kill as a baseline: `hakit compare` reads the loss per
+class of both runs, per share of the traffic the struck worker carried, and the replicated run
+must lose no more, R1's exceptions aside.
 
 The sweep and its tiers are in
 [ADR-0055](../adr/0055-services-are-ha-blind.md) and

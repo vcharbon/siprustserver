@@ -12,6 +12,7 @@ use sip_message::header::HeaderName;
 pub use crate::body::{Body, BodyAuthor};
 pub use crate::effect::{Effect, EffectKind};
 pub use crate::glare::GlareRefusal;
+pub use crate::glare_wait::GlareBand;
 pub use crate::leg_end::LegEnd;
 pub use crate::lifecycle::{AttemptOpening, LifecycleEvent, RouteAnswer};
 pub use crate::matcher::{Match, MatchKind, StatusMatch};
@@ -87,6 +88,10 @@ pub enum RuleAction {
     RefuseGlare {
         refusal: GlareRefusal,
     },
+    /// Refuse the current request for now while its dialog lives on: 500 with
+    /// `Retry-After` (RFC 3261 §21.5.1), or its permanent final where the
+    /// stack relays its method in no dialog. An ACK draws nothing.
+    RefuseNotNow,
     /// ACK a leg's confirmed dialog. `body` rides the ACK (delayed-offer answer,
     /// RFC 3261 §13.2.2.4 / RFC 3264 §4) — `None` for the ordinary bare ACK,
     /// which carries no body and no Content-Type.
@@ -150,6 +155,11 @@ pub enum RuleAction {
         /// The name of the node's home the leg lives on (ADR-0080); `None`
         /// is the caller's leg's home.
         home: Option<String>,
+        /// The name of the authenticated peer the leg is with (ADR-0087): it is
+        /// reached by that name, `destination` stating where it listens, if it
+        /// does. Refused on a home that authenticates nobody. `None` is the one
+        /// peer configured where the INVITE goes.
+        peer: Option<String>,
         destination: (String, u16),
         new_ruri: Option<String>,
         /// Identity rewrites (ADR-0017): override the new leg's From/To **URI**
@@ -245,14 +255,19 @@ pub enum RuleAction {
         key: TimerKey,
         delay: TimerDelay,
     },
-    /// Snooze the timer `key` (CONTEXT.md "Snooze"), meant for the one whose
-    /// fire the rule handles: arm it again `delay` out, as
-    /// [`Self::ScheduleTimer`] does, and count one more snooze of it, which
-    /// `call::helpers::snoozes` reads until the key is armed fresh.
-    SnoozeTimer {
+    /// Arm `key` after RFC 3261 §14.1's wait in `band`, which the executor
+    /// draws as it arms it ([`glare_wait_ms`](crate::glare_wait::glare_wait_ms)),
+    /// for a service that sends a re-INVITE again after its peer's 491; armed
+    /// and dropped as [`Self::ScheduleTimer`] is.
+    ScheduleGlareWait {
         key: TimerKey,
-        delay: TimerDelay,
+        band: GlareBand,
     },
+    /// Snooze a timer (CONTEXT.md "Snooze"), meant for the one whose fire the
+    /// rule handles: arm it again as [`Self::ScheduleTimer`] does, and count
+    /// one more snooze of it until the key is armed fresh. Built by
+    /// [`RuleContext::snooze`] alone, which holds it to a maximum.
+    SnoozeTimer(Snooze),
     /// Disarm the per-call timer `key`.
     CancelTimer {
         key: TimerKey,
@@ -624,14 +639,44 @@ pub enum RuleAction {
     },
 }
 
+/// One snooze of a timer, under the maximum its rule stated: what
+/// [`RuleContext::snooze`] builds.
+#[derive(Clone, Debug)]
+pub struct Snooze {
+    key: TimerKey,
+    delay: TimerDelay,
+}
+
+impl Snooze {
+    /// The timer snoozed.
+    pub fn key(&self) -> &TimerKey {
+        &self.key
+    }
+
+    /// How far out it fires again.
+    pub fn delay(&self) -> TimerDelay {
+        self.delay
+    }
+}
+
+impl RuleContext<'_> {
+    /// Snooze `key` for `delay`, at most `at_most` times since it was last
+    /// armed fresh; `None` once they are spent, where the rule acts on the
+    /// deadline.
+    pub fn snooze(&self, key: TimerKey, delay: TimerDelay, at_most: u32) -> Option<RuleAction> {
+        (self.call.snoozes(&key) < at_most).then(|| RuleAction::SnoozeTimer(Snooze { key, delay }))
+    }
+}
+
 impl RuleAction {
     /// Arm `key` after `delay` ([`RuleAction::ScheduleTimer`]).
     pub fn arm(key: TimerKey, delay: TimerDelay) -> Self {
         RuleAction::ScheduleTimer { key, delay }
     }
-    /// Snooze `key` for `delay` ([`RuleAction::SnoozeTimer`]).
-    pub fn snooze(key: TimerKey, delay: TimerDelay) -> Self {
-        RuleAction::SnoozeTimer { key, delay }
+    /// Arm `key` after §14.1's wait in `band`
+    /// ([`RuleAction::ScheduleGlareWait`]).
+    pub fn arm_glare_wait(key: TimerKey, band: GlareBand) -> Self {
+        RuleAction::ScheduleGlareWait { key, band }
     }
     /// Disarm `key` ([`RuleAction::CancelTimer`]).
     pub fn cancel(key: TimerKey) -> Self {

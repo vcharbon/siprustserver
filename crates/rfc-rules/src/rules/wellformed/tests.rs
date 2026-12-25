@@ -82,11 +82,11 @@ fn obs(msgs: &[Msg]) -> Observation {
             *at = (*at).max(m.at_us);
         }
     }
-    Observation { last_us, endpoint_last_us, closed: true }
+    Observation { last_us, endpoint_last_us, closed: true, own_socket: None }
 }
 
 fn run(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
-    crate::registry::judged_alone(rule, &WireView { msgs, obs: &obs(msgs) })
+    crate::registry::judged_alone(rule, &WireView::new(msgs, &obs(msgs)))
 }
 
 /// The only occasion of the whole family is a message the endpoint EMITTED
@@ -318,10 +318,59 @@ fn contact_presence_charges_the_invite_sender_not_its_answerer() {
     }
 }
 
-/// Only a dialog-ESTABLISHING method owes a Contact.
+/// Only a dialog-ESTABLISHING or target-refresh method owes a Contact.
 #[test]
 fn a_bye_is_no_contact_presence_occasion() {
     assert!(run(&ContactPresence, &[request("BYE", "Content-Length: 0", b"")]).is_empty());
+}
+
+/// A REFER outside a dialog creates one (RFC 3515 §2) and owes a Contact; a
+/// REFER inside one, To-tagged, is no occasion.
+#[test]
+fn a_refer_owes_a_contact_only_outside_a_dialog() {
+    let refer_to = "Refer-To: <sip:c@h>\r\nContent-Length: 0";
+    let with = request("REFER", &format!("Contact: <sip:a@h>\r\n{refer_to}"), b"");
+    assert!(matches!(run(&ContactPresence, &[with])[0].decision, Decision::Compliant));
+    let without = run(&ContactPresence, &[request("REFER", refer_to, b"")]);
+    assert!(
+        matches!(
+            &without[0].decision,
+            Decision::Violated(Evidence::RequiredHeaderAbsent { on, header, .. })
+                if on == "REFER" && header == "Contact"
+        ),
+        "{without:?}"
+    );
+    let mut in_dialog = request("REFER", refer_to, b"");
+    in_dialog.to_tag = Some("bt".to_string());
+    assert!(run(&ContactPresence, &[in_dialog]).is_empty());
+}
+
+/// An UPDATE is a target refresh (RFC 3311 Table 1), and so is a NOTIFY on a
+/// subscription (RFC 6665 §3.2): either one without Contact is violated.
+#[test]
+fn an_update_or_a_tagged_notify_without_contact_is_violated() {
+    let mut notify = request("NOTIFY", "Content-Length: 0", b"");
+    notify.to_tag = Some("bt".to_string());
+    for msg in [request("UPDATE", "Content-Length: 0", b""), notify] {
+        let f = run(&ContactPresence, std::slice::from_ref(&msg));
+        assert!(
+            matches!(
+                &f[..],
+                [Finding { decision: Decision::Violated(Evidence::RequiredHeaderAbsent { header, .. }), .. }]
+                    if header == "Contact"
+            ),
+            "{:?}: {f:?}",
+            msg.kind
+        );
+    }
+    let stated = request("UPDATE", "Contact: <sip:a@h>\r\nContent-Length: 0", b"");
+    assert!(matches!(run(&ContactPresence, &[stated])[0].decision, Decision::Compliant));
+}
+
+/// A NOTIFY with no To tag names no subscription dialog: it is no occasion.
+#[test]
+fn an_untagged_notify_is_no_contact_presence_occasion() {
+    assert!(run(&ContactPresence, &[request("NOTIFY", "Content-Length: 0", b"")]).is_empty());
 }
 
 #[test]
@@ -416,28 +465,74 @@ fn a_response_is_no_from_tag_occasion() {
 
 // ── no-record-route-from-ua ─────────────────────────────────────────────
 
-#[test]
-fn a_marked_record_route_is_violated() {
-    let f = run(
-        &NoRecordRouteFromUa,
-        &[request("INVITE", "Record-Route: <sip:b2b@h;callRef=7>\r\nContent-Length: 0", b"")],
-    );
-    let Decision::Violated(Evidence::ForbiddenHeaderPresent { header, value, .. }) = &f[0].decision
-    else {
-        panic!("record-route evidence: {:?}", f[0].decision)
-    };
-    assert_eq!(header, "Record-Route");
-    assert!(value.contains("callRef=7"), "{value}");
+const RECORDED: &str = "Record-Route: <sip:127.0.0.1:5060;lr>\r\nContent-Length: 0";
+
+/// The one decision on `msg`.
+fn record_route(msg: Msg) -> Decision {
+    let f = run(&NoRecordRouteFromUa, &[msg]);
+    assert_eq!(f.len(), 1, "one request, one occasion: {f:?}");
+    f[0].decision.clone()
 }
 
-/// A proxy's own Record-Route carries no B2BUA leg marker and is its right.
+/// `msg` with the sent-by of its first Via replaced by `sent_by`.
+fn via_from(mut msg: Msg, sent_by: &str) -> Msg {
+    let head = String::from_utf8(msg.head.take().expect("a head")).expect("text");
+    let named = format!("Via: SIP/2.0/UDP {sent_by};");
+    msg.head = Some(head.replacen("Via: SIP/2.0/UDP 127.0.0.1:5060;", &named, 1).into_bytes());
+    msg
+}
+
+/// Any URI is judged: the row needs no parameter of a kind.
 #[test]
-fn an_unmarked_record_route_is_compliant() {
-    let f = run(
-        &NoRecordRouteFromUa,
-        &[request("INVITE", "Record-Route: <sip:p@h;lr>\r\nContent-Length: 0", b"")],
+fn a_record_route_on_an_originated_request_is_violated() {
+    let on_its_own_via = request("INVITE", RECORDED, b"");
+    let from_another_port = via_from(request("INVITE", RECORDED, b""), "127.0.0.1:5999");
+    let under_a_name = via_from(request("INVITE", RECORDED, b""), "ua.example.com");
+    for msg in [on_its_own_via, from_another_port, under_a_name] {
+        let Decision::Violated(Evidence::ForbiddenHeaderPresent { header, value, .. }) =
+            record_route(msg)
+        else {
+            panic!("the sender originated the request")
+        };
+        assert_eq!(header, "Record-Route");
+        assert_eq!(value, "<sip:127.0.0.1:5060;lr>");
+    }
+}
+
+/// A second Via, on its own row or folded into the first, says the sender
+/// forwarded the request, whatever parameters the recorded URI carries.
+#[test]
+fn a_record_route_on_a_forwarded_request_is_compliant() {
+    let marked = "Via: SIP/2.0/UDP 127.0.0.1:5999;branch=z9hG4bK-0\r\n\
+                  Record-Route: <sip:127.0.0.1:5060;lr;callRef=7;leg=a>\r\nContent-Length: 0";
+    let folded = via_from(
+        request("INVITE", RECORDED, b""),
+        "127.0.0.1:5060;branch=z9hG4bK-1, SIP/2.0/UDP 127.0.0.1:5999",
     );
-    assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
+    for msg in [request("INVITE", marked, b""), folded] {
+        let d = record_route(msg);
+        assert!(matches!(d, Decision::Compliant), "{d:?}");
+    }
+}
+
+#[test]
+fn a_request_without_a_record_route_is_compliant() {
+    let d = record_route(request("INVITE", "Content-Length: 0", b""));
+    assert!(matches!(d, Decision::Compliant), "{d:?}");
+}
+
+/// One Via names no author on a CANCEL or an ACK, which a proxy originates
+/// too, nor where it is not the sender's.
+#[test]
+fn a_record_route_whose_author_the_via_does_not_name_is_undecidable() {
+    let relayed_unstamped = via_from(request("INVITE", RECORDED, b""), "192.0.2.9:5060");
+    let no_via = via_from(request("INVITE", RECORDED, b""), "");
+    for msg in
+        [request("CANCEL", RECORDED, b""), request("ACK", RECORDED, b""), relayed_unstamped, no_via]
+    {
+        let d = record_route(msg);
+        assert!(matches!(d, Decision::Undecidable(_)), "{d:?}");
+    }
 }
 
 // ── cancel-cseq-method ──────────────────────────────────────────────────

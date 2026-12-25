@@ -2,16 +2,16 @@
 //! refuse it, the one answer every refusal draws, and the class every rung
 //! judges it in.
 //!
-//! | rung | site | input | normal | emergency | in dialog | Retry-After base |
-//! |---|---|---|---|---|---|---|
-//! | brake | arrival | inbound queue depth | at the threshold | admitted | admitted | configured |
-//! | backlog | transactions | deferred events | normal ceiling | emergency ceiling | emergency ceiling | configured |
-//! | event queue, on arrival | transactions | the event-queue gate's state (ADR-0050 §9) | while it refuses | admitted | admitted | configured |
-//! | capacity | router ingress | calls (admitted ones not born yet included), transactions, RSS | normal ceilings | emergency ceilings | admitted | configured |
-//! | shed | router ingress | live per-call queues | cap less headroom | cap | — | configured |
-//! | panic-ELU | router ingress | EWMA-ELU | above the backstop | admitted | — | configured |
-//! | bucket | router ingress | time to a CPS token | no token | admitted | — | time to a token, at least configured |
-//! | event queue, again | router ingress | the event-queue gate, read afresh | while it refuses | admitted | — | configured |
+//! | rung | site | input | normal | emergency | in dialog |
+//! |---|---|---|---|---|---|
+//! | brake | arrival | inbound queue depth | at the threshold | admitted | admitted |
+//! | backlog | transactions | deferred events | normal ceiling | emergency ceiling | emergency ceiling |
+//! | event queue, on arrival | transactions | the event-queue gate's state (ADR-0050 §9) | while it refuses | admitted | admitted |
+//! | capacity | router ingress | calls (admitted ones not born yet included), transactions, RSS | normal ceilings | emergency ceilings | admitted |
+//! | shed | router ingress | live per-call queues | cap less headroom | cap | — |
+//! | panic-ELU | router ingress | EWMA-ELU | above the backstop | admitted | — |
+//! | bucket | router ingress | whether the CPS bucket holds a token | no token | admitted | — |
+//! | event queue, again | router ingress | the event-queue gate, read afresh | while it refuses | admitted | — |
 //!
 //! Each rung keeps its site. While the event-queue gate refuses, the brake
 //! makes the gate's refusal as the INVITE arrives, ahead of the inbound
@@ -49,7 +49,7 @@ mod render;
 
 pub use backlog::{ceilings, deferred_bound};
 pub use ladder::{
-    class_of, first_refusal, judge, Class, Refused, RouterReadings, Rung, Step, Verdict, LADDER,
+    class_of, first_refusal, judge, Class, RouterReadings, Rung, Step, Verdict, LADDER,
 };
 pub use render::Refusals;
 

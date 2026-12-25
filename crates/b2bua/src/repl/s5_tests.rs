@@ -48,7 +48,7 @@ async fn vertical_skeleton_put_on_a_appears_on_b() {
     let sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_backoff());
     let membership: Arc<dyn Membership> =
-        Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone()));
+        Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")]));
     sup.start(membership);
 
     // Let the puller connect + open the subscription.
@@ -81,7 +81,7 @@ async fn convergence_update_and_delete() {
     let b = Node::spawn("B", addr(12), 1, &net, &clock).await;
     let sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_backoff());
-    sup.start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     tick(50).await;
 
     let c1 = cref("A", "1");
@@ -116,7 +116,7 @@ async fn current_flag_sticky_across_reconnect() {
     let b = Node::spawn("B", addr(22), 1, &net, &clock).await;
     let sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_backoff());
-    sup.start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     // Bootstrap pre-seed → cold-Replog re-pull → first tail Noop sets `current`;
     // the two-phase re-hydration (S6) needs a slightly larger advance budget than
     // a bare Replog open.
@@ -147,7 +147,7 @@ async fn watermark_retention_pulls_only_deltas() {
     let b = Node::spawn("B", addr(32), 1, &net, &clock).await;
     let sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_backoff());
-    sup.start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     tick(50).await;
 
     for i in 0..3 {
@@ -217,7 +217,7 @@ async fn backoff_then_reconnect_converges() {
 
     let sup =
         supervisor_for("B", &b_store, &net, &clock, vec![("A".into(), a_addr)], fast_backoff());
-    sup.start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
 
     // First connect fails immediately (no listener at A). Backoff = 100ms.
     tick(50).await;
@@ -252,7 +252,7 @@ async fn topology_add_remove_readd() {
     let b = Node::spawn("B", addr(52), 1, &net, &clock).await;
 
     // Start with A absent in membership; B has no puller.
-    let membership = SimulatedMembership::with_clock(vec![], clock.clone());
+    let membership = SimulatedMembership::new(vec![]);
     let sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_backoff());
     sup.start(Arc::new(membership.clone()));
@@ -307,7 +307,7 @@ async fn not_ready_member_stays_pulled_until_it_leaves() {
     let a = Node::spawn("A", addr(61), 1, &net, &clock).await;
     let b = Node::spawn("B", addr(62), 1, &net, &clock).await;
 
-    let membership = SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone());
+    let membership = SimulatedMembership::new(vec![Peer::new("A", "A")]);
     let sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_backoff());
     sup.start(Arc::new(membership.clone()));
@@ -364,7 +364,7 @@ async fn lww_idempotence_and_no_regression() {
     let b = Node::spawn("B", addr(62), 1, &net, &clock).await;
     let sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_backoff());
-    sup.start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     tick(50).await;
 
     let c = cref("A", "1");
@@ -411,7 +411,7 @@ async fn cold_reboot_reacquires_full_set() {
     let b = Node::spawn("B", addr(72), 1, &net, &clock).await;
     let sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_backoff());
-    sup.start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     tick(50).await;
 
     for i in 0..3 {
@@ -427,7 +427,7 @@ async fn cold_reboot_reacquires_full_set() {
     let b2_store = ReplicatingCallStore::new(1, clock.clone());
     let sup2 =
         supervisor_for("B", &b2_store, &net, &clock, vec![("A".into(), a.addr)], fast_backoff());
-    sup2.start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    sup2.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     tick(500).await;
 
     // The compacted changelog delivers the full live set to the cold puller.
@@ -468,8 +468,7 @@ async fn lagged_membership_channel_still_redirects_puller_to_new_addr() {
     // ordinal→addr map of `supervisor_for` cannot express a move; the real
     // host→addr resolver can, and that is what D3 exercises).
     let resolve = Arc::new(FnPeerResolver(|peer: &Peer| peer.host.parse::<SocketAddr>().unwrap()));
-    let membership =
-        SimulatedMembership::with_clock(vec![Peer::new("A", a1_addr.to_string())], clock.clone());
+    let membership = SimulatedMembership::new(vec![Peer::new("A", a1_addr.to_string())]);
     let sup = ReplicationSupervisor::with_config(
         "B",
         net.clone(),
@@ -621,7 +620,7 @@ async fn reset_to_bootstrap_rearms_the_hard_deadline() {
         vec![("A".into(), a_addr)],
         super::test_support::fast_config(),
     );
-    sup.start(super::test_support::one_peer("A", &clock));
+    sup.start(super::test_support::one_peer("A"));
 
     // By t=500ms: round 1 (Noop → bootstrap-complete), reconnect, round 2
     // (ResetToBootstrap re-opens the gate), and the peer has gone dark. The

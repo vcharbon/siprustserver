@@ -232,7 +232,7 @@ pub struct FlowLeg {
     /// relay chain.
     pub hops: Vec<Hop>,
     /// Messages in capture-time order (across all hops — filter by
-    /// [`FlowMsg::hop`] or use [`FlowLeg::msgs_at`] for one vantage).
+    /// [`FlowMsg::hop`] for one vantage).
     pub msgs: Vec<FlowMsg>,
     pub invite: Option<InviteSummary>,
     /// First final (>=200) response to the initial INVITE.
@@ -293,11 +293,6 @@ impl FlowLeg {
             }
         }
         (src, dst)
-    }
-
-    /// The leg as seen at one vantage: messages observed at `hop`, in order.
-    pub fn msgs_at(&self, hop: HopId) -> impl Iterator<Item = &FlowMsg> {
-        self.msgs.iter().filter(move |m| m.hop == hop)
     }
 }
 

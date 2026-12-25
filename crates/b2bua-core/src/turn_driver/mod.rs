@@ -102,12 +102,6 @@ impl Driver {
         self
     }
 
-    /// `self` under the rule list `rules` alone.
-    pub fn with_rules(mut self, rules: Vec<RuleDefinition>) -> Self {
-        self.rules = rules;
-        self
-    }
-
     /// `self`, its configuration as `edit` leaves it.
     pub fn with_config(mut self, edit: impl FnOnce(&mut B2buaConfig)) -> Self {
         edit(&mut self.config);
@@ -344,7 +338,7 @@ impl<'d> Session<'d> {
 
     fn outcome_of(&mut self, step: &Step, edit: &dyn Fn(&[u8]) -> Vec<u8>) -> Outcome {
         let seq = self.steps;
-        self.steps += 1;
+        self.steps = self.steps.saturating_add(1);
         if let Step::Advance(ms) = step {
             self.now = self.now.saturating_add(*ms);
             return Outcome::Advanced;
@@ -365,7 +359,7 @@ impl<'d> Session<'d> {
         }
         self.txns.received(&event);
         self.now = self.now.max(deadline(&self.call, &event));
-        let mut turn = TurnScope::of(TurnIds::fixed(seq + 1));
+        let mut turn = TurnScope::of(TurnIds::fixed(seq.saturating_add(1)));
         if timer_screen::screen(&mut self.call, &event, self.now, &mut turn.notes).is_err() {
             return Outcome::Screened;
         }

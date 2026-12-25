@@ -34,7 +34,6 @@ fn call_bobbed(alice: &crate::Agent, bob: &crate::Agent) -> CallPlan {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     }
 }
 
@@ -156,7 +155,6 @@ fn call_referring(alice: &crate::Agent, bob: &crate::Agent) -> CallPlan {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     }
 }
 

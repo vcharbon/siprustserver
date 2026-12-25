@@ -43,8 +43,7 @@ async fn reboot_recovery_reclaims_pri_partition() {
     // B pulls A (so it holds A's calls in bak:A).
     let b_sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_config());
-    b_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    b_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     tick(50).await;
 
     let bodies = ["body0", "body1", "body2"];
@@ -71,8 +70,7 @@ async fn reboot_recovery_reclaims_pri_partition() {
     let a2_store = ReplicatingCallStore::new(2, clock.clone());
     let a2_sup =
         supervisor_for("A", &a2_store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a2_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a2_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
     tick(200).await;
 
     // THE HEADLINE ASSERTION: A's store has all 3 as pri:A with the originals.
@@ -118,8 +116,7 @@ async fn concurrent_mutation_during_scan_keeps_newest() {
 
     let b_sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_config());
-    b_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    b_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     tick(50).await;
 
     // A forward-replicates 1 call (call_gen 1) to B.
@@ -134,8 +131,7 @@ async fn concurrent_mutation_during_scan_keeps_newest() {
     let a2_store = ReplicatingCallStore::new(2, clock.clone());
     let a2_sup =
         supervisor_for("A", &a2_store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a2_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a2_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
     // Let bootstrap exchange begin / complete the pre-seed.
     tick(50).await;
     // Concurrent reverse mutation on B at (1,1).
@@ -166,8 +162,7 @@ async fn terminal_handoff_switches_to_replog_same_connection() {
     // B holds one of A's calls in bak:A.
     let b_sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_config());
-    b_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    b_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     tick(50).await;
     let c0 = cref("A", "0");
     a.store.put_call(PRI, "A", &c0, b"seed".to_vec(), &[], 0, 1, 0, &fwd("B")).await.unwrap();
@@ -177,8 +172,7 @@ async fn terminal_handoff_switches_to_replog_same_connection() {
     let a2_store = ReplicatingCallStore::new(2, clock.clone());
     let a2_sup =
         supervisor_for("A", &a2_store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a2_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a2_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
     tick(150).await;
     assert!(a2_sup.bootstrap_complete("B"), "terminal Noop seen");
     let w_seed = a2_sup.watermark("B");
@@ -226,8 +220,7 @@ async fn hard_timer_unreachable_peer_boots_anyway() {
 
     let a_sup =
         supervisor_for("A", &a_store, &net, &clock, vec![("B".into(), b_addr)], fast_config());
-    a_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
 
     // Before the hard timeout: not yet bootstrap-complete (connect keeps failing).
     tick(200).await;
@@ -272,8 +265,7 @@ async fn hard_timer_stalled_bootstrap_completes_best_effort() {
     let a_store = ReplicatingCallStore::new(1, clock.clone());
     let a_sup =
         supervisor_for("A", &a_store, &net, &clock, vec![("B".into(), b_addr)], fast_config());
-    a_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
 
     // Before the timeout: connected but stalled → no terminal Noop yet.
     tick(200).await;
@@ -309,8 +301,7 @@ async fn lazy_batch_scan_interleaved_with_put_converges() {
 
     let b_sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_config());
-    b_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    b_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     tick(50).await;
 
     // A forward-replicates 200 calls (> default chunk 128) into B's bak:A.
@@ -328,8 +319,7 @@ async fn lazy_batch_scan_interleaved_with_put_converges() {
     let a2_store = ReplicatingCallStore::new(2, clock.clone());
     let a2_sup =
         supervisor_for("A", &a2_store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a2_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a2_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
     // Interleave a concurrent reverse put on B mid-bootstrap (lock discipline).
     tick(50).await;
     let extra = cref("A", "0");
@@ -372,8 +362,7 @@ async fn empty_bak_partition_immediate_terminal_noop() {
     let a_store = ReplicatingCallStore::new(1, clock.clone());
     let a_sup =
         supervisor_for("A", &a_store, &net, &clock, vec![("B".into(), b.addr)], fast_config());
-    a_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
     tick(150).await;
 
     assert!(
@@ -411,8 +400,7 @@ async fn readiness_not_pinned_by_unreachable_peer() {
     let a_store = ReplicatingCallStore::new(1, clock.clone());
     let a_sup =
         supervisor_for("A", &a_store, &net, &clock, vec![("B".into(), b_addr)], fast_config());
-    a_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
 
     // Before the hard timeout: not current (still trying to reach B).
     tick(200).await;
@@ -445,8 +433,7 @@ async fn cold_start_bootstraps_after_hard_timeout_reconnect() {
     let a_store = ReplicatingCallStore::new(1, clock.clone());
     let a_sup =
         supervisor_for("A", &a_store, &net, &clock, vec![("B".into(), b_addr)], fast_config());
-    a_sup
-        .start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone())));
+    a_sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")])));
     tick(2_500).await;
     assert!(a_sup.bootstrap_complete("B"), "hard timer completed bootstrap best-effort");
     assert!(

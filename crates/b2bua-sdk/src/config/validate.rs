@@ -13,6 +13,9 @@ impl B2buaConfig {
     pub fn validate(&self) -> Result<(), String> {
         let mut out = Vec::new();
         self.check(&mut out);
+        self.check_message_limits(&mut out);
+        self.check_refreshes_of_a_window(&mut out);
+        self.check_capture_limits(&mut out);
         if out.is_empty() {
             Ok(())
         } else {
@@ -30,6 +33,101 @@ impl B2buaConfig {
                     owned.username
                 ));
             }
+        }
+    }
+
+    /// A set this worker states as its own advertisement naming a method the
+    /// stack refuses or an option tag it withholds (RFC 3261 §20.5, §20.37).
+    fn check_own_advertisements(&self, out: &mut Vec<String>) {
+        for (field, set) in [
+            ("node_capabilities", &self.node_capabilities),
+            ("minted_final_advertisement", &self.minted_final_advertisement),
+        ] {
+            let unserved = set.unserved();
+            if !unserved.is_empty() {
+                out.push(format!(
+                    "{field} names {}: an advertisement names only the methods this stack \
+                     serves and no option tag it withholds",
+                    unserved.join(", ")
+                ));
+            }
+        }
+    }
+
+    /// A capture bound that keeps no value, or that a ring entry cannot keep a
+    /// line of every captured name and one whole value in.
+    fn check_capture_limits(&self, out: &mut Vec<String>) {
+        let cdr = &self.cdr;
+        if cdr.message_ring == 0 {
+            return;
+        }
+        let limits = cdr.capture_limits;
+        if limits.value_bytes == 0 {
+            out.push(
+                "B2BUA_CDR_HEADER_VALUE_BYTES=0: a ring entry keeps the start of every captured \
+                 value"
+                    .to_string(),
+            );
+        }
+        let least = [Some(&cdr.captured_headers), cdr.final_response_headers.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|names| {
+                let names: Vec<_> =
+                    names.iter().map(|n| sip_message::HeaderName::from(n.as_str())).collect();
+                limits.least_entry_bytes(&names)
+            })
+            .fold(0, usize::max);
+        if limits.entry_bytes < least {
+            out.push(format!(
+                "B2BUA_CDR_HEADER_ENTRY_BYTES={} below {least}: a ring entry holds a line of \
+                 every captured name and one value of B2BUA_CDR_HEADER_VALUE_BYTES={}",
+                limits.entry_bytes, limits.value_bytes
+            ));
+        }
+    }
+
+    /// A window long enough for the limiter refreshes of a quiet call to take
+    /// over half of its events. The window is the keepalive interval, which no
+    /// setting turns off ([`MIN_KEEPALIVE_SEC`](Self::MIN_KEEPALIVE_SEC)).
+    fn check_refreshes_of_a_window(&self, out: &mut Vec<String>) {
+        let events = i64::try_from(self.max_events_per_call).unwrap_or(i64::MAX);
+        let twice_the_window = self.keepalive_interval_sec.saturating_mul(2);
+        if twice_the_window > self.limiter_refresh_sec.saturating_mul(events) {
+            out.push(format!(
+                "B2BUA_KEEPALIVE_SEC={} over LIMITER_REFRESH_SECONDS={} is more than half of \
+                 B2BUA_MAX_EVENTS_PER_CALL={}: each limiter refresh is an event of the call, so \
+                 a quiet call would near the limit on its refreshes alone (ADR-0057 §1); \
+                 refused with or without a limiter configured",
+                self.keepalive_interval_sec, self.limiter_refresh_sec, self.max_events_per_call
+            ));
+        }
+    }
+
+    fn check_message_limits(&self, out: &mut Vec<String>) {
+        if self.max_events_per_call == 0 || self.max_events_per_call < self.max_messages_per_call {
+            out.push(format!(
+                "B2BUA_MAX_EVENTS_PER_CALL={} is 0 or < B2BUA_MAX_MESSAGES_PER_CALL ({}): every \
+                 message is an event, so the messages limit would never be reached, and the \
+                 bound has no off",
+                self.max_events_per_call, self.max_messages_per_call
+            ));
+        }
+        if self.max_messages_per_call_lifetime == 0 {
+            out.push(
+                "B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME=0: the per-call work bound has no off; \
+                 set it far above any healthy call"
+                    .to_string(),
+            );
+        }
+        let budget_floor = self.max_messages_per_call_lifetime.saturating_mul(100);
+        if self.max_messages_per_call_id == 0 || self.max_messages_per_call_id < budget_floor {
+            out.push(format!(
+                "B2BUA_CAP_MESSAGES_PER_CALL_ID={} < 100 x B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME \
+                 ({budget_floor}): a compliant call must reach its lifetime cap before its \
+                 Call-ID's message budget (ADR-0063 §3), and the budget has no off",
+                self.max_messages_per_call_id
+            ));
         }
     }
 
@@ -51,6 +149,7 @@ impl B2buaConfig {
             }
         }
         self.check_leg_origin(out);
+        self.check_own_advertisements(out);
         self.check_homes(out);
         if !(1..=100).contains(&self.new_call_permit_share_percent) {
             out.push(format!(
@@ -92,22 +191,6 @@ impl B2buaConfig {
                 "LIMITER_RELEASE_QUEUE_CAP=0: the release queue needs room for one release"
                     .to_string(),
             );
-        }
-        if self.max_messages_per_call_lifetime == 0 {
-            out.push(
-                "B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME=0: the per-call work bound has no off; \
-                 set it far above any healthy call"
-                    .to_string(),
-            );
-        }
-        let budget_floor = self.max_messages_per_call_lifetime.saturating_mul(100);
-        if self.max_messages_per_call_id == 0 || self.max_messages_per_call_id < budget_floor {
-            out.push(format!(
-                "B2BUA_CAP_MESSAGES_PER_CALL_ID={} < 100 x B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME \
-                 ({budget_floor}): a compliant call must reach its lifetime cap before its \
-                 Call-ID's message budget (ADR-0063 §3), and the budget has no off",
-                self.max_messages_per_call_id
-            ));
         }
         // The floor also keeps the interval above the probe's own Timer F
         // (32 s), so a probe's deadline passes before the next probe leaves.

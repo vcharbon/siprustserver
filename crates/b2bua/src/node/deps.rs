@@ -127,8 +127,8 @@ pub struct B2buaDeps {
     /// The worker's refusals of new INVITEs ([`crate::admission::Refusals`]),
     /// shared with the transaction layer. A host that installs the ingress
     /// brake passes the same instance it gave the brake, so every copy of one
-    /// INVITE draws one answer. `None` builds them from `config`'s
-    /// `Retry-After`, keyed by an entropy-drawn secret.
+    /// INVITE draws one answer. `None` builds them keyed by an
+    /// entropy-drawn secret.
     pub refusals: Option<Refusals>,
     /// The deferred backlog's ceilings. `None` — production — sets one and two
     /// event queues' worth ([`crate::admission::deferred_bound`]); a test sets

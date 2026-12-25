@@ -267,6 +267,9 @@ impl LegStack {
     /// client transaction (RFC 3261 §17.1.1.3), whose number is not the core's
     /// to state, so an override there is refused rather than dropped.
     ///
+    /// A response under a CSeq this leg never sent acknowledges the newest
+    /// INVITE; reporting it is the caller's.
+    ///
     /// The 2xx arm is addressed to the dialog's remote target (RFC 3261
     /// §13.2.2.4), and a dialog with none refuses it.
     pub fn ack_for(

@@ -1,23 +1,25 @@
 //! ReferAuthorizing phase: resolution of the `/call/refer` consult — denial,
 //! authorization (dial C on held SDP), and the consult-hung timeout.
+//!
+//! The consult-hung timeout fires on the subscription's own expiry, so its
+//! final NOTIFY states `reason=timeout` (RFC 6665 §4.1.3), not RFC 3515
+//! §2.4.7's `noresource`.
 
 use b2bua_sdk::lifecycle::{AttemptOpening, RouteAnswer};
 use b2bua_sdk::sm_rule;
-use call::{AttemptCause, TransferPhase};
+use call::{AttemptCause, TerminationCause, TimeoutKind, TransferPhase};
 use sip_message::header::{HeaderValue, ReferTo, Uri};
 use sip_message::{Method, SipStr};
 
+use super::failure::{failed, Told};
 use super::{state, Phase, TRANSFER_MACHINE};
 use crate::rules::defaults::parse_header_updates;
-use crate::rules::refer_transfer::notify::{
-    notify, SUB_STATE_TERMINATED_NORESOURCE, SUB_STATE_TERMINATED_TIMEOUT,
-};
+use crate::rules::refer_transfer::notify::SUB_STATE_TERMINATED_TIMEOUT;
 use crate::rules::refer_transfer::ok;
 use crate::rules::{relay, Terminal};
 use b2bua_sdk::model::{
     Body, Effect, Match, RuleAction, RuleContext, RuleDefinition, RuleDiagnostic, RuleHandleResult,
 };
-use call::TimerKey;
 
 /// Reduce a Refer-To to the bare `sip:user@host:port;params` URI a
 /// Request-URI may carry: the display name and the `?headers` list drop
@@ -51,10 +53,8 @@ fn decided_uri(new_refer_to: &str) -> Result<String, relay::UnreadableAddress> {
         })
 }
 
-/// End a transfer whose authorization named a target no reader accepts: tell the
-/// referrer the transfer failed (NOTIFY `terminated`, 502), disarm the transfer
-/// watchdogs and clear the slice — the same terminal shape a `/call/refer` denial
-/// takes. The call itself survives; only the transfer is abandoned.
+/// End a transfer whose authorization named a target no reader accepts: it
+/// fails ([`failed`]), the referrer told 502.
 fn refuse_transfer(ctx: &RuleContext, field: &str, reason: &str) -> Option<RuleHandleResult> {
     let phrase = format!("Unreadable Transfer Target ({field})");
     refuse_transfer_with(ctx, (502, &phrase), RuleDiagnostic::unreadable(field, reason))
@@ -67,21 +67,15 @@ fn refuse_transfer_with(
     (status, phrase): (u16, &str),
     diagnostic: RuleDiagnostic,
 ) -> Option<RuleHandleResult> {
-    let st = state(ctx)?;
-    let mut actions = Vec::new();
-    actions.push(notify(st, SUB_STATE_TERMINATED_NORESOURCE, status, phrase));
-    actions.extend([
-        RuleAction::cancel(TimerKey::call(call::TimerType::ReferSubscriptionExpiry)),
-        RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),
-        RuleAction::SetTransfer { state: None },
-    ]);
+    let actions = failed(ctx, &Told::of(status, phrase), TerminationCause::Admission)?;
     Some(RuleHandleResult::new(actions).with_diagnostic(diagnostic))
 }
 
-/// Read the `reject`/`error` reject code+reason from the internal-event payload.
+/// Read the `reject`/`error` reject code+reason from the internal-event
+/// payload, and what refused the transfer: the decision, or its silence.
 /// A stated code that is no non-2xx final rejects nothing: the referrer is
 /// told the plain server error, never a success.
-fn reject_code_reason(ctx: &RuleContext) -> (u16, String) {
+fn reject_code_reason(ctx: &RuleContext) -> (u16, String, TerminationCause) {
     let (is_reject, payload) = match ctx.event {
         b2bua_sdk::event::CallEvent::InternalEvent { outcome, payload, .. } => {
             (outcome == "reject", payload)
@@ -94,14 +88,14 @@ fn reject_code_reason(ctx: &RuleContext) -> (u16, String) {
         let Some(code) = code.filter(|c| crate::decision::apply_reject::is_reject_code(*c)) else {
             tracing::warn!(call_ref = %ctx.call_ref, code = ?stated, "refer reject refused: not a non-2xx final");
             let reason = crate::decision::apply_reject::REFUSED_DECISION_REASON;
-            return (500, reason.to_string());
+            return (500, reason.to_string(), TerminationCause::DecisionReject);
         };
         let reason =
             payload.get("reject_reason").and_then(|v| v.as_str()).unwrap_or("Declined").to_string();
-        (code, reason)
+        (code, reason, TerminationCause::DecisionReject)
     } else {
         // The engine gave no answer: the backend failure's 503 (ADR-0043).
-        (503, "Service Unavailable".to_string())
+        (503, "Service Unavailable".to_string(), TerminationCause::Admission)
     }
 }
 
@@ -116,6 +110,7 @@ pub(super) fn http_reject() -> RuleDefinition {
             Effect::Originate { method: Method::Notify, label: "NOTIFY terminated → referrer" },
             Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
             Effect::GuardTimer { timer: call::TimerType::ReferOverallSafety, scope: call::TimerScopeKind::Call, label: "cancel overall-safety" },
+            Effect::LifecycleCommand { label: "terminate (A has no peer left)" },
         ],
         matcher: Match::internal_event()
             .topic("refer-http-result")
@@ -127,16 +122,8 @@ pub(super) fn http_reject() -> RuleDefinition {
                 )
             }),
         handle: |ctx| {
-            let st = state(ctx)?;
-            let (code, reason) = reject_code_reason(ctx);
-            let mut actions = Vec::new();
-            actions.push(notify(st, SUB_STATE_TERMINATED_NORESOURCE, code, &reason));
-            actions.extend([
-                RuleAction::cancel(TimerKey::call(call::TimerType::ReferSubscriptionExpiry)),
-                RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),
-                RuleAction::SetTransfer { state: None },
-            ]);
-            ok(actions)
+            let (code, reason, cause) = reject_code_reason(ctx);
+            ok(failed(ctx, &Told::of(code, &reason), cause)?)
         },
     }
 }
@@ -162,6 +149,7 @@ pub(super) fn http_allow() -> RuleDefinition {
             Effect::Originate { method: Method::Notify, label: "NOTIFY terminated → referrer (unreadable target)" },
             Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
             Effect::GuardTimer { timer: call::TimerType::ReferOverallSafety, scope: call::TimerScopeKind::Call, label: "cancel overall-safety" },
+            Effect::LifecycleCommand { label: "terminate (A has no peer left)" },
         ],
         matcher: Match::internal_event()
             .topic("refer-http-result")
@@ -193,12 +181,12 @@ pub(super) fn http_allow() -> RuleDefinition {
             let new_refer_to = payload.get("new_refer_to").and_then(|v| v.as_str()).map(str::to_string);
             let header_updates = parse_header_updates(payload);
             let header_adds = b2bua_sdk::header_update::payload_adds(payload.get("update_headers"));
-            let stated_home = payload.get("destination").and_then(|d| d.get("home")).and_then(|v| v.as_str());
+            let stated_home = crate::rules::defaults::stated_home(payload);
             let referrer = std::iter::once(ctx.call.a_leg())
                 .chain(ctx.call.b_legs())
                 .find(|leg| leg.leg_id == st.referrer_leg_id)
                 .and_then(|leg| leg.home.as_deref());
-            let Ok(home) = relay::transfer_home(ctx.config, stated_home, referrer) else {
+            let Ok(home) = relay::named_home(ctx.config, stated_home, referrer) else {
                 return refuse_transfer_with(
                     ctx,
                     (503, "Service Unavailable"),
@@ -246,6 +234,7 @@ pub(super) fn http_allow() -> RuleDefinition {
             ok(vec![
                 RuleAction::CreateLeg {
                     home,
+                    peer: stated_home.peer.map(str::to_string),
                     destination: (host, port),
                     new_ruri: Some(effective),
                     new_from: None,
@@ -274,19 +263,18 @@ pub(super) fn http_timeout() -> RuleDefinition {
         transitions: [ Phase::ReferAuthorizing => Terminal ],
         effects: [
             Effect::Originate { method: Method::Notify, label: "NOTIFY terminated;timeout → referrer" },
+            Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
             Effect::GuardTimer { timer: call::TimerType::ReferOverallSafety, scope: call::TimerScopeKind::Call, label: "cancel overall-safety" },
+            Effect::LifecycleCommand { label: "terminate (A has no peer left)" },
         ],
         matcher: Match::timer()
             .timer_type(call::TimerType::ReferSubscriptionExpiry),
         handle: |ctx| {
-            let st = state(ctx)?;
-            let mut actions = Vec::new();
-            actions.push(notify(st, SUB_STATE_TERMINATED_TIMEOUT, 500, "Server Internal Error"));
-            actions.extend([
-                RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),
-                RuleAction::SetTransfer { state: None },
-            ]);
-            ok(actions)
+            let told = Told {
+                subscription_state: SUB_STATE_TERMINATED_TIMEOUT,
+                ..Told::of(500, "Server Internal Error")
+            };
+            ok(failed(ctx, &told, TerminationCause::Timeout(TimeoutKind::Setup))?)
         },
     }
 }

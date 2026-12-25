@@ -48,9 +48,9 @@ Timer F. An INVITE is never held (500). Takeover seeds a transaction from every 
 - A turn writes the call record into the change log before any effect leaves the node.
 - The log holds one entry per call and never drops it. The delete is last.
 - Replication is pull-only and sent on write.
-- A call has no backup, for its whole life, when it is admitted over the backlog high-water
-  mark, when its backup refuses the replica at its memory ceiling, or when its write cannot
-  reach the backup. No call is refused for the backlog.
+- A call has no backup for life when it is admitted over the backlog high-water mark, when
+  its backup refuses the replica at its memory ceiling, when its write cannot reach the
+  backup, or when the proxy names none (§8). No call is refused for backlog.
 - Every effect a turn sends leaves through the call's one ordered outbox. Under sync level
   `applied` (the default) an entry leaves once the backup applied its write, or at the cap
   (100 ms). Under `off` it leaves once the write is logged. No entry waits without a cap.
@@ -90,17 +90,17 @@ at once and exits without draining. No order is drawn from a clock.
 Each copy carries a state stamp, the vector of its last write that changed a compared field. R
 contains L when L's stamp is at or below R's vector. One contains the other: take it whole and
 merge the exempt fields. Each contains the other: take the primary's. Neither: end the call
-cleanly (§4) over the union of both copies' dialogs. The exempt fields are a closed list, so a
-new field is compared. Copies diverge only behind a two-plane partition or a late thaw
-(ADR-0045 12).
+cleanly (§4) over the union of both copies' dialogs. The exempt list is closed: a new field is
+compared. Divergence takes a two-plane partition, a late thaw (ADR-0045 12) or a restart in
+place.
 
 ### 8. The proxy routes on one rule
 
-Every leg's cookie names the call's primary and its backup, on every method. An in-dialog
-request, or a response to a leg's dialling INVITE, goes to the primary while it is alive, else
-to the other owner. Any other response goes to the owner that sent its request. With no owner
-alive the proxy drops the message. A returned worker parks its calls with nothing armed or
-sent, and arms them only while its endpoint reads ready.
+Every leg's cookie names the call's primary and backup, on every method. An in-dialog request or
+a response to a leg's dialling INVITE goes to the primary while alive, else to the other owner. A
+CANCEL's response goes to its sender; any other follows its Via, or its sent-by's owner once that
+moved. With none alive it is dropped. A returned worker parks its calls unarmed until it
+reads ready; the copies meet before an event.
 
 ### 9. Every instant in the call record carries its own anchor
 

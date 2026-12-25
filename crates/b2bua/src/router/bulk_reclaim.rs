@@ -11,20 +11,21 @@
 //! A copy of an initial INVITE the loop takes during the park pass, whose
 //! call's batch has not run yet, has that call parked first, ahead of its
 //! batch ([`BulkReclaim::park_ahead`]): the copy meets its call parked, as it
-//! would behind a pass of one turn, and is answered as a parked call answers
-//! it. Any other event naming a call not parked yet reclaims it from the store
-//! on demand, as for any call of this node's not resident here, and is served
-//! at once; the pass then finds the call resident and passes over it. A
-//! request whose Request-URI names no call of ours rides the unattributed lane,
-//! which the loop takes after every batch is run (ADR-0050 §13).
+//! would behind a pass of one turn, and is judged as a parked call's copy is
+//! (`unrestored`). Any other event naming a call not parked yet reclaims it
+//! from the store on demand, as for any call of this node's not resident here,
+//! and is served at once; the pass then finds the call resident and passes over
+//! it. A request whose Request-URI names no call of ours rides the
+//! unattributed lane, which the loop takes after every batch is run
+//! (ADR-0050 §13).
 //!
 //! A park pass that ends counts the `ReclaimAll`s it covers in the node's
 //! readiness (`repl::BulkReclaims`): a restarted node reads NotReady, and the
 //! proxy routes it nothing, until its first park pass ends, though its router
 //! answers between batches. While a pass runs, the readmission gate holds the
-//! reclaim commands and releases nothing. A `ReclaimAll` taken while a pass runs starts another
-//! park pass on the batch turn after that one ends, once the commands
-//! released behind its arming ran.
+//! reclaim commands and releases nothing. A `ReclaimAll` taken while a pass
+//! runs starts another park pass on the batch turn after that one ends, once
+//! the commands released behind its arming ran.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

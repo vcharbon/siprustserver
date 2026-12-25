@@ -44,6 +44,7 @@ pub mod method;
 pub mod parser;
 pub mod sip_str;
 pub mod status;
+pub mod stream;
 pub mod types;
 
 pub mod datagram;
@@ -71,6 +72,7 @@ pub mod preparse;
 pub mod probe_signature;
 pub mod projection;
 pub mod received;
+pub mod refer_to;
 pub mod remote_target;
 pub mod sdp;
 #[cfg(any(feature = "media", feature = "sniff"))]
@@ -93,6 +95,7 @@ pub mod site;
 #[cfg(feature = "sniff")]
 pub mod sniff;
 pub mod trace_sample;
+pub mod transport;
 pub mod via_extension;
 mod whitespace;
 pub mod worker_report;
@@ -119,7 +122,7 @@ pub use multipart::{
 /// RFC 3261 §7.3.3 compact-form expansion, probed one name at a time.
 pub use parser::custom::compact_forms::compact_form_canonical;
 pub use parser::custom::partial::RequestPartial;
-pub use parser::custom::start_line::is_status_code;
+pub use parser::custom::start_line::{is_status_code, is_written_response};
 pub use parser::custom::{hydrate_request, CustomParser};
 pub use parser::{
     header_line_length, read_stored, Exemption, Exemptions, FirstIngressBound, Framing, SipParser,
@@ -162,6 +165,7 @@ pub use sdp_session::{
 };
 pub use serializer::{message_summary, serialize, sip_summary};
 pub use sip_str::{SharedText, SipStr};
+pub use transport::Transport;
 pub use types::{
     ContactSet, CoreHeaders, InDialogRequest, InviteRequest, MessageCore, NonEmpty, NotInDialog,
     OptionalHeaders, SipHeader, SipMessage, SipRequest, SipResponse, SipResponseTagged,

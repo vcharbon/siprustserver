@@ -63,9 +63,10 @@ fn answered(result: &HandlerResult) -> Vec<u16> {
 // A caller request toward a peer dialog this stack's BYE is ending draws
 // the final its method always takes where no relay could ever carry it
 // (SUBSCRIBE: 489, RFC 6665 §4.2.1.2), and 500 + Retry-After where a
-// relay could later (INFO, RFC 3261 §14.2).
+// relay could later (INFO, RFC 3261 §14.2). A rule that holds the request off
+// draws the same finals.
 #[test]
-fn a_request_toward_an_ending_peer_takes_its_methods_final() {
+fn a_request_refused_for_now_takes_its_methods_final() {
     let mut call = test_call();
     give_a_leg_dialog(&mut call);
     let mut b = confirmed_b_leg("b-1", LegKind::Destination);
@@ -83,15 +84,13 @@ fn a_request_toward_an_ending_peer_takes_its_methods_final() {
             SipMessage::Request(super::fixtures::in_dialog_request(method.clone())),
             "127.0.0.1:5060".parse().unwrap(),
         );
-        let result = exec_on(
-            &call,
-            &event,
-            "a",
-            &config,
-            &mut id_gen,
-            &[RuleAction::RelayToPeer { transform: MessageTransform::default() }],
-        );
-        assert_eq!(answered(&result), vec![status], "{method:?}");
+        for action in [
+            RuleAction::RelayToPeer { transform: MessageTransform::default() },
+            RuleAction::RefuseNotNow,
+        ] {
+            let result = exec_on(&call, &event, "a", &config, &mut id_gen, &[action]);
+            assert_eq!(answered(&result), vec![status], "{method:?}");
+        }
     }
 }
 

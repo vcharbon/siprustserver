@@ -5,8 +5,6 @@ use super::*;
 pub(super) const LIVE: &[Live] = &[
     Live::taker(RuleId::Proxy100TryingNotForwarded, proxy_100_trying_not_forwarded)
         .skip(Skip::RelayLanes),
-    // §16.3 is proxy behaviour: a UAS rejecting a call it took is no resolution failure.
-    Live::emitter(RuleId::NoTarget404, no_target_404).roles(&[UaRole::Proxy]).advisory(),
     // §16.4 is proxy behaviour.
     Live::emitter(RuleId::StrictRouteRewriteHandled, strict_route_rewrite_handled)
         .roles(&[UaRole::Proxy]),
@@ -38,19 +36,6 @@ fn proxy_100_trying_not_forwarded(f: &rfc_rules::Finding, cid: &str) -> String {
     )
 }
 
-fn no_target_404(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::NoTargetFinal { method, branch, status, .. }) =
-        &f.decision
-    else {
-        return String::new();
-    };
-    format!(
-        "{{Proxy}} received request {method} (callId {cid}, branch {branch}) and emitted \
-         final response {status} without forwarding — expected 404 (RFC 3261 §16.3 / \
-         RFC3261-MUST-105)"
-    )
-}
-
 fn strict_route_rewrite_handled(f: &rfc_rules::Finding, cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::StrictRouteNotRewritten {
         branch,
@@ -69,6 +54,8 @@ fn strict_route_rewrite_handled(f: &rfc_rules::Finding, cid: &str) -> String {
     )
 }
 
+/// Its row gates no one, the system under test included: the 100 is a stateful
+/// proxy's (§16.2), and a stateless one generates none (§16.11).
 fn proxy_100_within_grace(f: &rfc_rules::Finding, cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::TryingNotSentInGrace {
         branch,

@@ -4,12 +4,11 @@ judgement (no budget, no finding).
 
 A call falls in exactly one cause, tried in this order: `other` with detail
 `generator` (the generator failed the call), `expected` (an ending of its shape
-other than answered), `overload` (a 503 with Retry-After), `dependency_fault` (a
-503 without Retry-After whose setup, start to setup end, overlaps a window whose
-budget allows a 503 without Retry-After), `silent_after_provisional`,
+other than answered), `refused` (a bare 503 whose setup, start to setup end,
+overlaps a window whose budget allows a 503), `silent_after_provisional`,
 `setup_timeout` (no response heard by the give-up), `cut` (cut, stranded, or
-failed after its answer), `other` (any other ending or code, a bare 503 in a
-window that does not allow it among them). Its place is the incident kinds of
+failed after its answer), `other` (any other ending or code, a 503 with a
+Retry-After and a 503 in a window that does not allow it among them). Its place is the incident kinds of
 the first window its setup overlaps, or `outside`; a cut's is those of the
 window the judge places its ending impact in (`judge.in_dialog_window`): the
 one charging it, else the latest-opened of its candidate windows. A loss sits
@@ -34,7 +33,7 @@ from .model import Budget, Shape
 from .profile import Profile
 from .windows import Window
 
-CAUSES = ("expected", "overload", "dependency_fault", SILENT_AFTER_PROVISIONAL, "setup_timeout", "cut", "other")
+CAUSES = ("expected", "refused", SILENT_AFTER_PROVISIONAL, "setup_timeout", "cut", "other")
 OUTSIDE = "outside"
 PRIORITY_HEADER = "resource-priority"
 OVERLOAD_CODE = 503
@@ -52,18 +51,18 @@ def kind_of(w: Window) -> str:
     return "+".join(w.incidents)
 
 
-def allows_bare_503(b: Budget) -> bool:
-    """The budget has a 503 entry that matches a final without Retry-After."""
-    return any(a.code == OVERLOAD_CODE and a.retry_after is not True for a in b.setup_failed + b.unexpected_ending)
+def allows_503(b: Budget) -> bool:
+    """The budget has a 503 entry."""
+    return any(a.code == OVERLOAD_CODE for a in b.setup_failed + b.unexpected_ending)
 
 
 class Places:
     """Which window a call's instant or setup interval falls in, and whether
-    that window's budget allows a 503 without Retry-After."""
+    that window's budget allows a 503."""
 
     def __init__(self, windows: list[Window], budgets: dict[str, Budget]) -> None:
         self.budgets = budgets
-        self.bare_503 = {name for name, b in budgets.items() if allows_bare_503(b)}
+        self.allow_503 = {name for name, b in budgets.items() if allows_503(b)}
         self.windows = sorted(windows, key=lambda w: w.opened_at_ms)
         self.opens = [w.opened_at_ms for w in self.windows]
         self.reach: list[int] = []
@@ -122,11 +121,11 @@ def cause_of(r: Json, shape: Shape, places: Places) -> Cause | None:
         detail += " with early media" if jv.boolean(r, "early_media") else " without early media"
     if ending == "rejected" and code == OVERLOAD_CODE:
         if jv.opt_int(r, "retry_after_s") is not None:
-            return Cause("overload", detail, setup_where)
-        if setup_w is not None and setup_w.budget in places.bare_503:
-            return Cause("dependency_fault", detail, setup_where)
+            return Cause("other", "503 with Retry-After", setup_where)
+        if setup_w is not None and setup_w.budget in places.allow_503:
+            return Cause("refused", detail, setup_where)
         if setup_w is not None:
-            return Cause("other", f"503 without Retry-After in {setup_where} window", setup_where)
+            return Cause("other", f"503 in {setup_where} window", setup_where)
     if silent_after_provisional(r):
         return Cause(SILENT_AFTER_PROVISIONAL, detail, setup_where)
     if ending == "timeout":
@@ -160,8 +159,8 @@ class Tally:
         return sum(n for c, n in self.causes.items() if c.cause == cause)
 
     def share(self) -> float | None:
-        """Answered or its expected ending, among the calls left once dependency-fault refusals are out."""
-        rest = self.calls - self.count("dependency_fault")
+        """Answered or its expected ending, among the calls left once the refusals are out."""
+        rest = self.calls - self.count("refused")
         return None if rest == 0 else round((self.answered + self.count("expected")) / rest, 7)
 
     def doc(self) -> Json:

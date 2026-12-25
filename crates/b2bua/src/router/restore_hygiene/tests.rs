@@ -209,6 +209,16 @@ fn past_due_keepalives_keep_oldest_first_schedule() {
     assert_eq!(newer[0].fire_at, now + 10_000, "less-overdue drains later, bounded by speedup");
 }
 
+/// A keepalive deadline at the bottom of `i64` reads as the most overdue and
+/// is due at once: its gap saturates, never wrapping into the future cohort.
+#[test]
+fn a_keepalive_deadline_at_the_bottom_of_i64_is_due_at_once() {
+    let now = 1_000_000;
+    let mut timers = vec![keepalive(i64::MIN)];
+    smooth_keepalives(&mut timers, "w1|a|a", now, 200_000, 10, None);
+    assert!(timers[0].fire_at <= now, "due at once, not at {}", timers[0].fire_at);
+}
+
 // ── clock-skew hardening: the restore-hygiene seam ──────────────────────
 
 /// smooth_keepalives / l_max classification over SKEW-CORRECTED offsets. A

@@ -10,21 +10,14 @@
  *   callee none (RFC 3262 §4 binds the caller). A SUT that PRACKs each leg on
  *   its own and stops doing so is excused here too where its caller never
  *   PRACKs: that SUT's own callflow tests hold its PRACK.
- * - `tag-consistency` on a caller leg: the SUT's failure final carries the tag
- *   it mapped from the tag of the callee's failure final, one to one, as a
- *   forking proxy forwards a final under its own branch's tag (RFC 3261
- *   §16.7); a non-2xx final ends every early dialog. A 2xx stays charged.
  *
  * A provisional the SUT sent the caller relays the earliest callee
  * provisional of its status that reached the SUT no later, on an attempt not
- * yet ended by a final, and that no earlier caller response relays. A final
- * relays the latest callee final that reached the SUT no later, where both
- * fail or both succeed. Each neighbour the SUT composed itself stays charged:
- * a PRACK the caller did send, a provisional relayed unreliably, an RSeq two
- * early dialogs share where one was not relayed reliably, a caller that never
- * offered `100rel`, a response the caller saw that relays none, a final tag no
- * callee final explains or that a callee tag already shown under another tag
- * maps to.
+ * yet ended by a final, and that no earlier caller provisional relays. Each
+ * neighbour the SUT composed itself stays charged: a PRACK the caller did
+ * send, a provisional relayed unreliably, an RSeq two early dialogs share
+ * where one was not relayed reliably, a caller that never offered `100rel`, a
+ * provisional the caller saw that relays none.
  */
 import type { Bundle } from "@sip/contracts"
 import { answersInvite, callerCallsOf, type Rack, type RecordedSip } from "./recorded-sip.js"
@@ -50,21 +43,19 @@ const attemptEndOf = (sips: ReadonlyArray<RecordedSip>): (s: RecordedSip) => num
   return (s) => ends.get(`${s.callId} ${s.cseq}`) ?? Infinity
 }
 
-/** By each caller-side response, the callee response it relays (see the module doc). */
+/** By each caller-side provisional, the callee provisional it relays (see the module doc). */
 const relayed = (
   callerSide: ReadonlyArray<RecordedSip>,
   calleeSide: ReadonlyArray<RecordedSip>,
-  classOf: (s: RecordedSip) => string,
   endOf: (s: RecordedSip) => number
 ): ReadonlyMap<RecordedSip, RecordedSip> => {
   const taken = new Set<RecordedSip>()
   const out = new Map<RecordedSip, RecordedSip>()
   for (const shown of callerSide) {
-    const reached = (c: RecordedSip) => !taken.has(c) && c.at <= shown.at
-    const source = shown.status! >= 200
-      ? calleeSide.findLast((c) => reached(c) && c.status! >= 200)
-      : calleeSide.find((c) => reached(c) && c.status! < 200 && endOf(c) >= shown.at && classOf(c) === classOf(shown))
-    if (source === undefined || classOf(source) !== classOf(shown)) continue
+    const source = calleeSide.find((c) =>
+      !taken.has(c) && c.at <= shown.at && endOf(c) >= shown.at && c.status === shown.status
+    )
+    if (source === undefined) continue
     taken.add(source)
     out.set(shown, source)
   }
@@ -89,7 +80,7 @@ const prackWithheldByTheCaller = (detail: string, sips: ReadonlyArray<RecordedSi
     s.callId === callee && s.status === status && s.reliableRSeq === rseq && s.cseq === cseq
   )
   const callerSide = firstOf(sips.filter((s) => s.dir === "in" && callers.has(s.callId) && reliableProvisional(s)), reliableKey)
-  const pairs = relayed(callerSide, calleeSide, (s) => String(s.status), attemptEndOf(sips))
+  const pairs = relayed(callerSide, calleeSide, attemptEndOf(sips))
   const shownOf = new Map([...pairs].map(([shown, source]) => [source, shown]))
   const withheld = (shown: RecordedSip | undefined): boolean => {
     if (shown === undefined) return false
@@ -107,50 +98,11 @@ const prackWithheldByTheCaller = (detail: string, sips: ReadonlyArray<RecordedSi
   return took.length > 0 && took.every((s) => withheld(shownOf.get(s)))
 }
 
-const TAG_DETAIL = /To-tag mismatch on (\d{3}) \(branch ([^)\s]+)\):.* but the final carries "([^"]*)"/
-
-/** A response's class as relaying reads it: a provisional's status, a final's success or failure. */
-const answerClassOf = (s: RecordedSip): string =>
-  s.status! < 200 ? String(s.status) : s.status! < 300 ? "2xx" : "failure"
-
-/** Whether the SUT's failure final carries the tag mapped one to one from the callee's final (see the module doc). */
-const finalTagMirrored = (detail: string, sips: ReadonlyArray<RecordedSip>): boolean => {
-  const read = TAG_DETAIL.exec(detail)
-  if (read === null) return false
-  const [status, branch, tag] = [Number(read[1]), read[2], read[3]]
-  if (status < 300) return false
-  const callers = callerCallsOf(sips)
-  const final = sips.find((s) =>
-    s.dir === "in" && callers.has(s.callId) && answersInvite(s) && s.status === status && s.branch === branch &&
-    s.toTag === tag
-  )
-  if (final === undefined) return false
-  const tagged = (s: RecordedSip) => answersInvite(s) && s.status! > 100 && s.toTag !== undefined && s.at <= final.at
-  const callerSide = firstOf(
-    sips.filter((s) => s.dir === "in" && s.callId === final.callId && s.cseq === final.cseq && tagged(s)),
-    (s) => `${s.toTag} ${s.status}`
-  )
-  const calleeSide = firstOf(
-    sips.filter((s) => s.dir === "out" && !callers.has(s.callId) && tagged(s)),
-    (s) => `${s.callId} ${s.toTag} ${s.status}`
-  )
-  const pairs = relayed(callerSide, calleeSide, answerClassOf, attemptEndOf(sips))
-  const source = pairs.get(final)
-  if (source === undefined) return false
-  const dialogOf = (s: RecordedSip) => `${s.callId} ${s.toTag}`
-  return callerSide.every((s) => {
-    const from = pairs.get(s)
-    return from !== undefined && (s.toTag === tag) === (dialogOf(from) === dialogOf(source))
-  })
-}
-
 /** Whether the SUT's gating `finding` is one the recording shows it carried from the other leg. */
 export const carriedFromTheOtherLeg = (finding: Bundle.RfcFinding, sips: ReadonlyArray<RecordedSip>): boolean => {
   switch (finding.rule) {
     case "unacked-reliable-provisional":
       return prackWithheldByTheCaller(finding.detail, sips)
-    case "tag-consistency":
-      return finalTagMirrored(finding.detail, sips)
     default:
       return false
   }

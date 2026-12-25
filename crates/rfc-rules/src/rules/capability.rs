@@ -4,8 +4,8 @@
 //!
 //!   - [`AllowSupportedOnInvite`] (§13.2.1 / §20.37): a re-INVITE and an INVITE
 //!     2xx advertise what their sender accepts.
-//!   - [`UnsupportedMethod405Allow`] (§8.2.1): an unrecognised METHOD is
-//!     answered 405 with `Allow`.
+//!   - [`UnknownMethodRefused`] (§8.2.1 / §21.5.2): an unrecognised METHOD
+//!     is answered 501, or 405 with an `Allow` that omits it.
 //!   - [`UnsupportedExtension420`] (§8.2.2): an unsupported `Require` tag is
 //!     answered 420 with `Unsupported`.
 //!   - [`Unsupported415Accepts`] (§8.2.3): a 415 names the formats its sender
@@ -40,8 +40,7 @@ use sip_message::sniff;
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, Msg, WireView};
 
-use super::branch::{BranchKey, BranchReading};
-use super::correlation::Parties;
+use super::branch::BranchKey;
 use super::sides::Sides;
 use super::Obligation;
 
@@ -49,9 +48,9 @@ crate::registry::rules! {
     /// RFC 3261 §13.2.1 / §20.37: a re-INVITE and a 2xx to an INVITE advertise Allow and Supported.
     /// Charges the endpoint that sent the message.
     AllowSupportedOnInvite = "allow-supported-on-invite";
-    /// RFC 3261 §8.2.1: a UAS that does not recognise a request's method answers 405 carrying an
-    /// `Allow` header. Charges that UAS.
-    UnsupportedMethod405Allow = "unsupported-method-405-allow";
+    /// RFC 3261 §8.2.1 / §21.5.2: a UAS handed a method no modern UA recognises refuses it, 501,
+    /// or 405 with an `Allow` that does not list it. Charges that UAS.
+    UnknownMethodRefused = "unknown-method-refused";
     /// RFC 3261 §8.2.2: a UAS handed a `Require` option tag it does not support answers 420
     /// carrying `Unsupported`. Charges that UAS.
     UnsupportedExtension420 = "unsupported-extension-420";
@@ -101,8 +100,17 @@ const RECOGNISED_METHODS: &[&str] = &[
 
 /// Option tags a modern UA recognises — a `Require` naming anything else is the
 /// §8.2.2 occasion.
-const RECOGNISED_OPTION_TAGS: &[&str] =
-    &["100rel", "timer", "replaces", "gruu", "path", "outbound", "eventlist", "sec-agree"];
+const RECOGNISED_OPTION_TAGS: &[&str] = &[
+    "100rel",
+    "timer",
+    "replaces",
+    "gruu",
+    "path",
+    "outbound",
+    "eventlist",
+    "sec-agree",
+    "resource-priority",
+];
 
 /// The transaction one rejection obligation rides, as its TAKER names it:
 /// RFC 3261 §17's `(Call-ID, top-Via branch)` at one endpoint.
@@ -138,7 +146,7 @@ struct Answer {
 ///
 /// **Three exemptions, each because the message is not a re-offer.** The FIRST
 /// INVITE this vantage saw the user agent take on a call opens the negotiation,
-/// at whichever of its sockets ([`Parties`]) it took it. A
+/// at whichever of its sockets ([`Parties`](super::correlation::Parties)) it took it. A
 /// later INVITE repeating that branch is a §17.2.3 retransmission of it. And a
 /// dialog-ESTABLISHING INVITE — one carrying no To tag — is a fresh attempt on
 /// the call (the §22.2 retry after a 401), never an in-dialog re-offer.
@@ -148,7 +156,7 @@ impl Obligation for AllowSupportedOnInvite {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         // The first INVITE branch each endpoint took per call — the one that
         // opened the negotiation, and the branch its retransmissions repeat.
-        let parties = Parties::of(wire.msgs);
+        let parties = wire.parties();
         let mut opened: BTreeMap<(&str, &str), &str> = BTreeMap::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
@@ -218,33 +226,47 @@ impl Obligation for AllowSupportedOnInvite {
     }
 }
 
-/// **§8.2.1 — an unrecognised request method is answered 405 with `Allow`.** A
-/// UAS handed a verb it does not implement tells the sender so, and names the
-/// verbs it does implement, so the UAC can pick another rather than retry into
-/// silence. A real UAS rejects the unknown method; the test UA answers whatever
-/// it is handed, which is what makes this worth checking on the recording.
+/// **§8.2.1 / §21.5.2 — an unrecognised request method is refused.** A UAS
+/// handed a verb it does not implement tells the sender so, rather than leave
+/// it to retry into silence. A real UAS rejects the unknown method; the test UA
+/// answers whatever it is handed, which is what makes this worth checking on
+/// the recording.
 ///
-/// The occasion is ONE unrecognised request the endpoint TOOK, keyed by its
-/// transaction. Charges that endpoint. The answer that discharges it is a 405
-/// carrying at least one `Allow` row, or a 481 to a request that reached its
-/// taker after a BYE on its dialog (§12.2.2: the dialog is matched first) —
-/// any other final, or none at all, is the miss. A 481 to a request that may
-/// have crossed its taker's own BYE is `Undecidable`. A request the vantage
-/// carried no branch for names no transaction and is no occasion; an answer
-/// whose header block the vantage lost is `Undecidable`.
-pub struct UnsupportedMethod405Allow;
+/// Which methods a UAS recognises is its own state, so no wire fact tells a
+/// method it does not recognise (501, §21.5.2) from one it recognises and does
+/// not serve (405 with `Allow`, §8.2.1). Either discharges the occasion, the
+/// 405 only when its `Allow` does not list the method. The cost: a 405 to a
+/// method nobody recognises passes, so a UAS that owes 501 is held to it by
+/// its own tests alone.
+///
+/// The occasion is ONE request the endpoint TOOK whose method is none of the
+/// recognised ones, compared case-sensitively (§7.1), keyed by its
+/// transaction. Charges that endpoint. A 481 to a request that reached its
+/// taker after a BYE on its dialog (§12.2.2: the dialog is matched first) also
+/// discharges it — any other final, or none at all, is the miss. A 481 to a
+/// request that may have crossed its taker's own BYE is `Undecidable`. A
+/// request the vantage carried no branch for names no transaction and is no
+/// occasion; an answer whose header block the vantage lost is `Undecidable`.
+pub struct UnknownMethodRefused;
 
-impl Obligation for UnsupportedMethod405Allow {
+impl Obligation for UnknownMethodRefused {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let taken = |msg: &Msg| match &msg.kind {
-            Kind::Request { method } => {
-                !RECOGNISED_METHODS.iter().any(|m| m.eq_ignore_ascii_case(method))
-            }
+            Kind::Request { method } => !RECOGNISED_METHODS.contains(&method.as_str()),
             Kind::Response { .. } => false,
         };
-        rejections(wire, RuleId::UnsupportedMethod405Allow, taken, "Allow", |occasion, answer| {
-            let discharged =
-                answer.is_some_and(|a| a.status == 405 && a.listed_rows.unwrap_or(0) > 0);
+        let allows = |answer: &Answer, method: &str| {
+            wire.msgs
+                .get(answer.msg)
+                .and_then(|m| m.head.as_deref())
+                .is_some_and(|head| sniff::option_tags(head, "Allow").iter().any(|m| m == method))
+        };
+        rejections(wire, RuleId::UnknownMethodRefused, taken, "Allow", |occasion, answer| {
+            let discharged = answer.is_some_and(|a| match a.status {
+                501 => true,
+                405 => a.listed_rows.unwrap_or(0) > 0 && !allows(&a, occasion.method),
+                _ => false,
+            });
             (
                 discharged,
                 Evidence::RejectionNotIssued {
@@ -389,12 +411,12 @@ pub struct ChallengeCarriesAuthenticate;
 
 impl Obligation for ChallengeCarriesAuthenticate {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let sides = Sides::of(wire.msgs);
+        let sides = wire.sides();
         let mut in_dialog: BTreeSet<(TxnKey<'_>, &str)> = BTreeSet::new();
         let mut judged: BTreeSet<(TxnKey<'_>, u16)> = BTreeSet::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
-            let Some(key) = uas_key(&sides, msg) else { continue };
+            let Some(key) = uas_key(sides, msg) else { continue };
             let method = msg.cseq_method.as_str();
             let status = match &msg.kind {
                 Kind::Request { .. } => {
@@ -443,15 +465,15 @@ impl Obligation for OptionsResponseEchoes {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         // The OPTIONS transactions each endpoint took — a 2xx is judged only on
         // one of them.
-        let sides = Sides::of(wire.msgs);
-        let mut onward = OnwardAnswers::of(wire.msgs, &sides);
+        let sides = wire.sides();
+        let mut onward = OnwardAnswers::of(wire.msgs, sides);
         let mut asked: BTreeMap<TxnKey<'_>, u64> = BTreeMap::new();
         let mut answered: BTreeMap<TxnKey<'_>, ()> = BTreeMap::new();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
             match &msg.kind {
                 Kind::Request { method } if method.eq_ignore_ascii_case("OPTIONS") => {
-                    if let Some(key) = uas_key(&sides, msg) {
+                    if let Some(key) = uas_key(sides, msg) {
                         asked.entry(key).or_insert(msg.at_us);
                     }
                 }
@@ -459,7 +481,7 @@ impl Obligation for OptionsResponseEchoes {
                     if !msg.cseq_method.eq_ignore_ascii_case("OPTIONS") {
                         continue;
                     }
-                    let Some(key) = uas_key(&sides, msg) else { continue };
+                    let Some(key) = uas_key(sides, msg) else { continue };
                     let Some(&took_us) = asked.get(&key) else { continue };
                     if answered.insert(key, ()).is_some() {
                         continue;
@@ -495,7 +517,7 @@ pub struct NoRequireOnCancelOrAck;
 
 impl Obligation for NoRequireOnCancelOrAck {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let branches = BranchReading::of(wire.msgs);
+        let branches = wire.branches();
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
             if msg.repeat {

@@ -36,30 +36,30 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
         }
         // The template twin of `Invite`: frozen headers/body ride verbatim,
         // routing and bookkeeping identical.
-        GoalStep::InviteTemplate { callee, plan, template, opts } => {
+        GoalStep::InviteTemplate { callee, plan, template } => {
             if template.method().map(|m| m.as_str()) != Some("INVITE") {
                 return Err(StepError::UnexpectedKind {
                     who: st.role.to_string(),
                     detail: "InviteTemplate requires an INVITE request template".to_string(),
                 });
             }
-            originate_initial_invite(st, callee, plan, Some((template, opts))).await?;
+            originate_initial_invite(st, callee, plan, Some(template)).await?;
         }
         // An in-dialog (or early-dialog) request from a template; method read
         // from the template. Opens the method's ledger obligation.
-        GoalStep::RequestTemplate { template, opts, early } => {
-            send_request_template(st, &template, opts, early).await?;
+        GoalStep::RequestTemplate { template, early } => {
+            send_request_template(st, &template, early).await?;
         }
         // Answer the bound server transaction from the template (status/reason
         // read from it) — provisional-non-consuming, final-consuming.
-        GoalStep::RespondTemplate { template, opts, early } => {
+        GoalStep::RespondTemplate { template, early } => {
             let Some((status, _)) = template.status() else {
                 return Err(StepError::UnexpectedKind {
                     who: st.role.to_string(),
                     detail: "RespondTemplate requires a response template".to_string(),
                 });
             };
-            drive_respond(st, status, Some((&template, opts)), early, "RespondTemplate").await?;
+            drive_respond(st, status, Some(&template), early, "RespondTemplate").await?;
         }
         // Answer the bound server transaction by POLICY — the completion verb.
         GoalStep::Respond { status } => {

@@ -38,11 +38,10 @@ pub enum NetworkTag {
 pub enum TransportKind {
     Fake,
     Live,
-    Hybrid,
 }
 
-/// A registered lane: its address, the name(s) it was labelled with, the
-/// fabric it sits on, and any kill timestamps (virtual or wall ms).
+/// A registered lane: its address, the name(s) it was labelled with and the
+/// fabric it sits on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lane {
     /// The registry key — the bare `ip:port`, or `ip:port#<label>` for a
@@ -52,7 +51,6 @@ pub struct Lane {
     pub addr: SocketAddr,
     pub names: Vec<String>,
     pub network: NetworkTag,
-    pub killed_at: Vec<u64>,
 }
 
 /// The recorder's drained state at scenario end (SIP-free half). A layer that
@@ -70,7 +68,6 @@ pub(crate) struct MutableLane {
     pub addr: SocketAddr,
     pub names: Vec<String>,
     pub network: NetworkTag,
-    pub killed_at: Vec<u64>,
 }
 
 /// Lane registry: key → lane. Used inside the recorder; exposed via snapshot.

@@ -302,6 +302,7 @@ async fn answers_landing_on_a_full_queue_still_reach_the_call() {
     s.h.advance(Duration::from_millis(200)).await;
     assert_eq!(s.b2bua.metrics().queue_drops_total(), 1, "a peer's request keeps its bound");
     assert_eq!(s.b2bua.txn_metrics().unanswered_forgotten(), 1, "its transaction is forgotten");
+    s.alice.drain().await;
 
     // Both answers land on the full queue and wait past it.
     let waiting = s.b2bua.metrics().past_bound_total();

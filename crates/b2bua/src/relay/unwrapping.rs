@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_ids::SigningKey;
-use sip_net::{SendError, UdpEndpoint, UdpEndpointCounters, UdpPacket};
+use sip_net::{Recipient, SendError, StreamCounters, UdpEndpoint, UdpEndpointCounters, UdpPacket};
 
 use super::envelope::{open, Opened};
 use crate::metrics::B2buaMetrics;
@@ -37,13 +37,9 @@ impl Unwrapping {
     fn take(&self, packet: UdpPacket) -> Option<UdpPacket> {
         match open(Some(&self.key), &self.this, &packet.raw) {
             Opened::Plain => Some(packet),
-            Opened::Relayed { datagram, source } => Some(UdpPacket {
-                raw: datagram,
-                src: source,
-                arrival_ms: packet.arrival_ms,
-                parsed: None,
-                place: packet.place,
-            }),
+            Opened::Relayed { datagram, source } => {
+                Some(UdpPacket { raw: datagram, src: source, parsed: None, ..packet })
+            }
             Opened::Refused(refusal) => {
                 self.metrics.bump_relay_refused();
                 tracing::debug!(node = observe::node(), from = %packet.src, ?refusal, "relay envelope refused");
@@ -89,6 +85,9 @@ impl UdpEndpoint for Unwrapping {
     fn queue_wait(&self) -> Duration {
         self.inner.queue_wait()
     }
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        self.inner.arrival_age(arrival_ms)
+    }
     fn queue_max(&self) -> usize {
         self.inner.queue_max()
     }
@@ -101,7 +100,72 @@ impl UdpEndpoint for Unwrapping {
     fn install_recv_tap(&self, tap: sip_net::RecvTap) -> bool {
         self.inner.install_recv_tap(tap)
     }
+
+    fn install_unreached_tap(&self, tap: sip_net::UnreachedTap) -> bool {
+        self.inner.install_unreached_tap(tap)
+    }
     fn install_send_tap(&self, tap: sip_net::SendTap) -> bool {
         self.inner.install_send_tap(tap)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        recipient: &Recipient,
+    ) -> Result<(), SendError> {
+        self.inner.send_on(buf, dst, recipient).await
+    }
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
+        self.inner.peer_at(dst)
+    }
+    fn traffic(&self) -> Option<std::sync::Arc<sip_net::Traffic>> {
+        self.inner.traffic()
+    }
+    fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
+        self.inner.address_of(name)
+    }
+    fn transport(&self) -> sip_message::Transport {
+        self.inner.transport()
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sip_clock::Clock;
+    use sip_net::{BindUdpOpts, SignalingNetwork};
+    use sip_net_testkit::SimulatedSignalingNetwork;
+
+    use super::super::envelope::seal;
+    use super::*;
+
+    const WORKER: &str = "192.0.2.1:5060";
+    const PROXY: &str = "192.0.2.2:5060";
+    const CALLER: &str = "192.0.2.3:5060";
+
+    /// A relayed datagram that waited in the worker's queue ages from its
+    /// envelope's arrival.
+    #[tokio::test(start_paused = true)]
+    async fn a_relayed_datagram_ages_from_the_arrival_of_its_envelope() {
+        let net = SimulatedSignalingNetwork::new(1);
+        let clock = Clock::test_at(1_000_000);
+        let opts = BindUdpOpts::new(WORKER.parse().unwrap(), 8).with_clock(clock);
+        let inner = net.bind_udp(opts).await.unwrap();
+        let proxy = net.bind_udp(BindUdpOpts::new(PROXY.parse().unwrap(), 8)).await.unwrap();
+        let key = SigningKey::new(&[7u8; 32]).unwrap();
+        let caller: SocketAddr = CALLER.parse().unwrap();
+        let sealed = seal(&key, "w0", caller, b"INFO sip:w0 SIP/2.0\r\n\r\n").unwrap();
+        proxy.send_to(&sealed, WORKER.parse().unwrap()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(3_001)).await;
+
+        let worker = Unwrapping::new(inner, key, "w0", B2buaMetrics::new());
+        let relayed = worker.recv().await.unwrap();
+        assert_eq!(relayed.src, caller, "taken out of its envelope");
+        assert_eq!(worker.arrival_age(relayed.arrival_ms), Duration::from_millis(3_000));
     }
 }

@@ -60,6 +60,11 @@
       "type": "number",
       "exclusiveMinimum": 0
     },
+    "holds_target_away": {
+      "description": "Fault only: the target pod is gone for the event's whole `duration_s`, its object deleted and no replacement scheduled, so no endpoint names it, ready or not. A profile's `backup_forget` judges such an event.",
+      "type": "boolean",
+      "default": false
+    },
     "timeouts": {
       "type": "object",
       "additionalProperties": false,

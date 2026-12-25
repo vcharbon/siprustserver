@@ -61,6 +61,23 @@ async fn a_gap_holds_the_own_call_until_a_stream_opened_after_it_answers() {
     assert!(!fence.holds(&own), "a stream opened after the gap answers it");
 }
 
+/// A call this node reclaims after its backup answered is rechecked until a
+/// turn of it passes, as those resident at the answer are.
+#[tokio::test(start_paused = true)]
+async fn a_call_reclaimed_after_the_answer_is_rechecked() {
+    let (fence, _pulse, own, copy) = fence_with_calls();
+    let opened = fence.stream_opening("w1");
+    fence.caught_up("w1", opened);
+    assert!(fence.rechecks(&own) && !fence.rechecks(&copy));
+    fence.recheck_passed(&own);
+    assert!(!fence.rechecks(&own), "a turn found no write of the backup");
+
+    fence.reclaimed(&own);
+    assert!(fence.rechecks(&own), "rechecked with no answer to come");
+    fence.recheck_passed(&own);
+    assert!(!fence.rechecks(&own));
+}
+
 /// A gap at the freeze bound starts nothing, and one gap read by the router
 /// and by the heartbeat starts one catch-up.
 #[tokio::test(start_paused = true)]

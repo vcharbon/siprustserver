@@ -123,7 +123,8 @@ pub fn redirect_contact(target: &RedirectContact) -> Result<MsgHeader, Unreadabl
         }
     }
     let contact = header::Contact::parse(&SipStr::owned(&wire)).map_err(|e| refused(&e.reason))?;
-    if contact.params().len() != target.params.len() + usize::from(target.q.is_some()) {
+    if contact.params().len() != target.params.len().saturating_add(usize::from(target.q.is_some()))
+    {
         return Err(refused("a contact-param reads as more than one"));
     }
     if contact.param("expires").is_some_and(|v| !v.as_token().is_some_and(header::is_delta_seconds))

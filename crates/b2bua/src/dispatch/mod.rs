@@ -87,7 +87,7 @@ impl<T: Runnable> PerCallDispatcher<T> {
     }
 
     /// Install the handler-failure hook (builder-style; the call reaper's
-    /// two-strike escalation — ADR-0020 X6).
+    /// strike ladder, ADR-0020 X6).
     pub fn with_failure_hook(mut self, hook: FailureHook) -> Self {
         self.failure_hook = Some(hook);
         self
@@ -215,11 +215,6 @@ impl<T> PerCallDispatcher<T> {
     /// Track a task doing call work beside the queues; see [`InFlight::track`].
     pub fn track(&self, handle: tokio::task::AbortHandle) {
         self.in_flight.track(handle);
-    }
-
-    /// Abort `call_ref`'s in-flight handler body; see [`InFlight::abort`].
-    pub fn abort_in_flight(&self, call_ref: &str) -> bool {
-        self.in_flight.abort(call_ref)
     }
 
     /// Whether the calling task is the body fenced off as stuck; see

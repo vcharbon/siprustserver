@@ -77,6 +77,8 @@ alloc-counter = { path = "../alloc-counter" }
 b2bua-harness = { path = "../b2bua-harness" }
 # `B2buaConfig` field tunes (exhaust the CPS bucket) for the overload-shed test.
 b2bua-sdk = { path = "../b2bua-sdk" }
+# The reader of a whole message log (`callfuzz::out::read_log`).
+callfuzz = { path = "../callfuzz" }
 # The generated call shapes, driven under a targeted drop.
 callshapes = { path = "../callshapes" }
 scenario-harness = { path = "../scenario-harness" }

@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use sip_ids::SigningKey;
+use sip_net::Traffic;
 
 use crate::rng::IdGen;
 
@@ -109,7 +110,9 @@ pub struct TransactionConfig {
     /// Whether an out-of-dialog OPTIONS (no To-tag) opens no server
     /// transaction: every copy reaches the consumer as a `Message`, and the
     /// answer it sends leaves raw, so the consumer derives its To-tag from
-    /// the request (RFC 3261 §8.2.7). `false` — the default — holds one
+    /// the request (RFC 3261 §8.2.7). One that comes on a connection holds a
+    /// transaction, which knows that connection, until it is answered.
+    /// `false` — the default — holds one
     /// transaction per OPTIONS for 64·T1 like any other non-INVITE.
     pub stateless_options: bool,
     /// The bound of the keepalive lane, which carries every out-of-dialog
@@ -141,6 +144,15 @@ pub struct TransactionConfig {
     /// from taking the room, and the age, the requests of its calls need.
     /// `None` — the default — runs no lane: they ride the event queue.
     pub unattributed_lane: Option<usize>,
+    /// The most events raised by messages of connections that wait in the event
+    /// queue. Past it no such message is taken, so its peer is slowed by the
+    /// transport and none is dropped. A datagram is taken whatever it holds.
+    /// `None`, the default: half the queue.
+    pub stream_events: Option<usize>,
+    /// Those at which the new calls of connections are refused, by the
+    /// [`new_call_gate`](Self::new_call_gate). `None`, the default: three
+    /// quarters of [`stream_events`](Self::stream_events).
+    pub stream_refuse_events: Option<usize>,
     /// The address every request the layer builds itself leaves for, whatever
     /// its Route or Request-URI says: the front proxy's, for an element behind
     /// one. `None`, the default: such a request goes to its own next hop.
@@ -153,6 +165,9 @@ pub struct TransactionConfig {
     /// [`TransactionEvent::CallIdBudgetTripped`](crate::TransactionEvent)
     /// told. `None` — the default — counts nothing.
     pub call_id_budget: Option<CallIdBudget>,
+    /// Where the messages both ways are counted by peer: the one the endpoints of the
+    /// node count their connections in.
+    pub traffic: Arc<Traffic>,
 }
 
 /// The output event queue's floor and ceiling.
@@ -163,6 +178,12 @@ impl TransactionConfig {
     /// at most 2^20.
     pub fn event_capacity(&self) -> usize {
         self.udp_queue_max.saturating_mul(4).clamp(*EVENT_CAPACITY.start(), *EVENT_CAPACITY.end())
+    }
+
+    /// The bound of [`stream_events`](Self::stream_events), within the queue's.
+    pub(super) fn stream_event_capacity(&self) -> usize {
+        let queue = self.event_capacity();
+        self.stream_events.map_or(queue / 2, |max| max.min(queue))
     }
 
     /// The defaults, identifiers drawn from `id_gen`: a 256-datagram receive
@@ -189,8 +210,11 @@ impl TransactionConfig {
             keepalive_lane: None,
             keepalive_key: None,
             unattributed_lane: None,
+            stream_events: None,
+            stream_refuse_events: None,
             first_hop: None,
             call_id_budget: None,
+            traffic: Arc::default(),
         }
     }
 }

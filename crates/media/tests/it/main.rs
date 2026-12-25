@@ -5,6 +5,7 @@
 //! Select one (the workspace build `just test` made, no rebuild):
 //! `cargo nextest run --workspace -E 'package(=media) & binary(it)' <module>::`.
 
+mod g711_negative_samples;
 mod rtp_framing;
 mod rtp_media;
 mod sdp_negotiation;

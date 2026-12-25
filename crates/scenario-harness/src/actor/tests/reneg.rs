@@ -78,7 +78,6 @@ async fn reinvite_glare_491_both_ways_then_retry_resolves() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(10)).await;
@@ -161,7 +160,6 @@ async fn update_vs_reinvite_collision_491_then_retry_resolves() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(10)).await;
@@ -249,7 +247,6 @@ async fn early_update_on_the_reliable_early_dialog() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -335,7 +332,6 @@ async fn actor_originates_in_dialog_info() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -413,7 +409,6 @@ async fn a_goal_whose_unless_branch_holds_is_not_owed() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -500,7 +495,6 @@ async fn a_barrier_reads_what_an_in_dialog_request_said() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -568,7 +562,6 @@ async fn a_refused_reinvite_not_retried_finishes_its_renegotiation() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics { suppress_491_retry: true, ..Automatics::default() },
         delta_policy: None,
-        reception_observer: None,
     };
 
     let started = tokio::time::Instant::now();

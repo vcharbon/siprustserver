@@ -130,10 +130,10 @@ async fn a_second_caller_prack_after_one_answered_here_draws_481_in_call() {
     assert_eq!(pracks_to(&report.entries(), b2bua.addr, bob_addr), 1, "one PRACK per RSeq");
 }
 
-/// The callee rejects over a reliable ring, which this stack PRACKs; the call
-/// is released. The caller's first late PRACK is answered 200 from the
+/// The callee rejects over a reliable ring, whose early dialog the rejection
+/// ends; the call is released. The caller's first late PRACK is answered 200 from the
 /// released call's book; a new one naming the same provisional draws the 481
-/// it draws in-call.
+/// it draws in-call. Both cross the rejection, sent before she reads it.
 #[tokio::test(start_paused = true)]
 async fn a_second_caller_prack_after_release_draws_the_481_it_draws_in_call() {
     let h = Harness::with_transit_delay("b2bua-prack-disposition-released", 0);
@@ -156,19 +156,18 @@ async fn a_second_caller_prack_after_release_draws_the_481_it_draws_in_call() {
 
     uas.respond(486, "Busy Here").await;
     bob.receive("ACK").await;
-    bob.receive("PRACK").await.respond(200, "OK").await;
-    call.expect(486).await;
     h.advance(Duration::from_millis(70)).await;
     let mut first = call.try_prack(&ringing).await.expect("alice PRACKs the reliable 180");
     first.expect(200).await;
     let mut second = call.try_prack(&ringing).await.expect("alice PRACKs it again");
     second.expect(481).await;
+    call.expect(486).await;
 
     h.advance(Duration::from_secs(1)).await;
     settle_until(|| b2bua.is_reaped()).await;
     b2bua.assert_fully_reaped();
     let report = h.finish().await;
-    assert_eq!(pracks_to(&report.entries(), b2bua.addr, bob_addr), 1, "one PRACK per RSeq");
+    assert_eq!(pracks_to(&report.entries(), b2bua.addr, bob_addr), 0, "no PRACK after the 486");
 }
 
 /// Two PRACKs naming one shown provisional cross: the first is relayed, the

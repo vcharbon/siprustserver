@@ -81,7 +81,7 @@ fn backup(
     let store = ReplicatingCallStore::new(2, clock.clone());
     let config = PullerConfig { bootstrap_hard_timeout_ms: 3_000, ..fast_config() };
     let sup = supervisor_for("B", &store, net, clock, vec![("A".into(), addr(1))], config);
-    sup.start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     (store, sup)
 }
 
@@ -142,7 +142,7 @@ async fn a_stream_left_after_its_noop_is_not_a_dropped_bootstrap() {
     a.store.put_call(PRI, "A", &early, b"e".to_vec(), &[], 0, 1, 0, &fwd("B")).await.unwrap();
     let sup =
         supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], fast_config());
-    sup.start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     tick(500).await;
     assert!(sup.all_current(), "both scans reached their Noop");
 
@@ -177,7 +177,7 @@ async fn a_pull_request_that_cannot_be_sent_counts_as_a_dropped_bootstrap() {
     net.apply_fault(Fault::Cut { src: b.addr, dst: a.addr });
     let config = PullerConfig { bootstrap_hard_timeout_ms: 10_000, ..fast_config() };
     let sup = supervisor_for("B", &b.store, &net, &clock, vec![("A".into(), a.addr)], config);
-    sup.start(Arc::new(SimulatedMembership::with_clock(vec![Peer::new("A", "A")], clock.clone())));
+    sup.start(Arc::new(SimulatedMembership::new(vec![Peer::new("A", "A")])));
     let metrics = sup.metrics();
 
     tick(1_500).await;

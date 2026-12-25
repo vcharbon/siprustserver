@@ -5,8 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, WireView};
 
-use super::super::correlation::Parties;
-use super::super::sides::Sides;
 use super::super::Obligation;
 
 /// **RFC 3261 §16.3 — a proxy with no resolvable target answers 404.** When
@@ -20,7 +18,7 @@ use super::super::Obligation;
 /// non-error final is not a resolution failure, and a request answered nothing
 /// at all states no outcome to judge.
 ///
-/// **The endpoint is a user agent on its call ([`Parties`])**: the socket a
+/// **The endpoint is a user agent on its call ([`Parties`](crate::rules::correlation::Parties))**: the socket a
 /// request reached, the socket that answered it, the one it forwarded from and
 /// the one it took the downstream final at are one proxy wherever its
 /// transactions tie them.
@@ -40,8 +38,8 @@ pub struct NoTarget404;
 
 impl Obligation for NoTarget404 {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let sides = Sides::of(wire.msgs);
-        let parties = Parties::of(wire.msgs);
+        let sides = wire.sides();
+        let parties = wire.parties();
         let mut forwarded: BTreeSet<(String, &str, u32, String)> = BTreeSet::new();
         let mut took_final: BTreeSet<(String, &str, u32, String, u16)> = BTreeSet::new();
         let mut taken: BTreeMap<(&str, &str, &str), usize> = BTreeMap::new();

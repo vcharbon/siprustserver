@@ -16,8 +16,12 @@
 //! - the container's value stands: the keepalive request records, the
 //!   keepalive and limiter-refresh ledger entries, the ladder rungs a quiet
 //!   turn moves (none changes a dialog), the trace fields, the leg-id space
-//!   the node acting on the call mints from, the finals of the answered
-//!   non-INVITE requests a copy of one draws again.
+//!   the node acting on the call mints from, the answered requests a copy of
+//!   one is recognised by, with their finals;
+//! - the later of the two stands where the primary takes its backup's copy
+//!   ([`with_later_answer_deadlines`]), the container's elsewhere: the answer
+//!   deadline of a service's HTTP request, which sending that request again
+//!   moves. The request itself is compared.
 
 use std::collections::BTreeSet;
 
@@ -58,6 +62,7 @@ pub fn same_state(a: &Call, b: &Call) -> bool {
         active_rules,
         ext,
         message_count: _,
+        event_count: _,
         terminating_refresh_legs,
         relay_first_18x,
         promote_pem,
@@ -76,7 +81,9 @@ pub fn same_state(a: &Call, b: &Call) -> bool {
         leg_space: _,
         answered: _,
         awaited,
+        consult_spent_ms,
         snoozes,
+        caller_peer,
     } = a;
     *call_ref == b.call_ref
         && same_leg(a_leg, &b.a_leg)
@@ -89,8 +96,8 @@ pub fn same_state(a: &Call, b: &Call) -> bool {
         && limiter.same_but_change(&b.limiter)
         && timers
             .iter()
-            .filter(|t| !exempt_timer(t))
-            .eq(b.timers.iter().filter(|t| !exempt_timer(t)))
+            .filter(|t| compared_timer(t))
+            .eq(b.timers.iter().filter(|t| compared_timer(t)))
         && *state == b.state
         && *created_at == b.created_at
         && *received_at == b.received_at
@@ -115,7 +122,9 @@ pub fn same_state(a: &Call, b: &Call) -> bool {
         && *sm_cursors == b.sm_cursors
         && *tag_seed == b.tag_seed
         && *awaited == b.awaited
+        && *consult_spent_ms == b.consult_spent_ms
         && *snoozes == b.snoozes
+        && *caller_peer == b.caller_peer
 }
 
 /// Whether `a` and `b` hold as many items, pairwise `same`.
@@ -154,6 +163,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         sdp_session,
         sdp_facts,
         home,
+        peer,
     } = a;
     *leg_id == b.leg_id
         && *call_id == b.call_id
@@ -175,6 +185,7 @@ fn same_leg(a: &Leg, b: &Leg) -> bool {
         && *sdp_session == b.sdp_session
         && *sdp_facts == b.sdp_facts
         && *home == b.home
+        && *peer == b.peer
 }
 
 fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
@@ -198,6 +209,8 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         sdp_session,
         owed_answer,
         subscriptions,
+        subscribed,
+        peer_first_refer,
         queued,
         retry_waits,
         pending_targets,
@@ -226,6 +239,8 @@ fn same_dialog(a: &Dialog, b: &Dialog) -> bool {
         && *sdp_session == b.sdp_session
         && *owed_answer == b.owed_answer
         && *subscriptions == b.subscriptions
+        && *subscribed == b.subscribed
+        && *peer_first_refer == b.peer_first_refer
         && *queued == b.queued
         && same_option(retry_waits, &b.retry_waits, |x, y| same_record(x, y))
         && *pending_targets == b.pending_targets
@@ -245,6 +260,7 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         source_vias,
         source_call_id,
         source_from,
+        source_dialog,
         source_to,
         cancelled,
         cancel_relayed,
@@ -268,6 +284,7 @@ fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
         && *source_vias == b.source_vias
         && *source_call_id == b.source_call_id
         && *source_from == b.source_from
+        && *source_dialog == b.source_dialog
         && *source_to == b.source_to
         && *cancelled == b.cancelled
         && *cancel_relayed == b.cancel_relayed
@@ -301,6 +318,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         retries_left,
         retry_of,
         kept_unsent,
+        due,
     } = a;
     let same_2xx = |x: &Unacked2xx, y: &Unacked2xx| {
         let Unacked2xx { dialog_tag, cseq, emission } = x;
@@ -322,6 +340,7 @@ fn same_exchange(a: &InviteExchange, b: &InviteExchange) -> bool {
         && *retries_left == b.retries_left
         && *retry_of == b.retry_of
         && *kept_unsent == b.kept_unsent
+        && *due == b.due
 }
 
 /// An earlier ACK, its 2xx's copy count and last re-ACKed copy left out
@@ -367,10 +386,8 @@ pub fn merge_exempt(container: Call, other: &Call) -> Call {
     merged.limiter.merge_change(&other.limiter);
     merged.message_seq = merged.message_seq.max(other.message_seq);
     merged.message_turn = merged.message_turn.max(other.message_turn);
-    merged.message_count = match (merged.message_count, other.message_count) {
-        (Some(m), Some(o)) => Some(m.max(o)),
-        (m, o) => m.or(o),
-    };
+    merged.message_count = merged.message_count.max(other.message_count);
+    merged.event_count = merged.event_count.max(other.event_count);
     merged.cdr_events =
         union_one_for_one(&merged.cdr_events, &other.cdr_events, same_event, |e| e.timestamp);
     let theirs = |leg_id: &str| super::leg::find_leg(other, leg_id).map(|l| &l.messages);
@@ -439,6 +456,19 @@ pub fn with_own_running(mut taken: Call, own: &Call) -> Call {
     taken.leg_space = own.leg_space;
     taken.timers.retain(|t| !exempt_timer(t));
     taken.timers.extend(own.timers.iter().filter(|t| exempt_timer(t)).cloned());
+    taken
+}
+
+/// `taken`, the other copy's body that replaces the copy `live` here, with
+/// `live`'s answer deadline of each service HTTP request both hold where it is
+/// the later: `live` sent that request last.
+pub fn with_later_answer_deadlines(mut taken: Call, live: &Call) -> Call {
+    for entry in taken.timers.iter_mut().filter(|t| http_answer_deadline(t)) {
+        let later = |t: &&TimerEntry| t.key == entry.key && t.fire_at > entry.fire_at;
+        if let Some(own) = live.timers.iter().find(later) {
+            *entry = own.clone();
+        }
+    }
     taken
 }
 
@@ -526,4 +556,13 @@ fn same_entry(a: &MessageEntry, b: &MessageEntry) -> bool {
 /// refresh, a ladder rung.
 fn exempt_timer(timer: &TimerEntry) -> bool {
     matches!(timer.timer_type(), TimerType::Keepalive | TimerType::LimiterRefresh | TimerType::Rung)
+}
+
+/// Whether `timer` is the answer deadline of a service's HTTP request.
+fn http_answer_deadline(timer: &TimerEntry) -> bool {
+    matches!(timer.timer_type(), TimerType::ServiceHttpAnswer { .. })
+}
+
+fn compared_timer(timer: &TimerEntry) -> bool {
+    !exempt_timer(timer) && !http_answer_deadline(timer)
 }

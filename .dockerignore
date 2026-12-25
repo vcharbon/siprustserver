@@ -1,10 +1,14 @@
-target/
-**/target/
-.git/
-docs/
-*.diff
-.effect/
-# Observability stack runtime data (Grafana/Victoria volumes) — not part of the
-# SUT build, and its container-owned files break the build-context sender with
-# permission-denied. The image only needs the Rust workspace.
-deploy/observability/
+# The build context of deploy/docker/Dockerfile (tooling/siprig/Dockerfile has its
+# own ignore file): what its cargo commands read, nothing else. It holds no
+# symbolic link to a directory, which `content-mtimes` refuses. A product that
+# names this repository as a build context reads it through this file too.
+*
+!.cargo
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates
+!xtask
+!tooling/siprig/content-mtimes
+**/target
+**/results

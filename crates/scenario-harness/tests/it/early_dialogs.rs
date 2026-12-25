@@ -4,7 +4,7 @@
 //! losers settle by the protocol automatics. SUT-less, through the
 //! recording-wrapped simulated network.
 
-use scenario_harness::{EmitOpts, Harness, MessageTemplate, Party, TemplateHeader};
+use scenario_harness::{Harness, MessageTemplate, Party, TemplateHeader};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 
@@ -383,7 +383,7 @@ async fn template_provisional_targets_early_dialog() {
         Vec::new(),
     );
     uas.respond_early("e1", 180, "Ringing").send().await;
-    uas.respond_template_early("e2", &tmpl, EmitOpts::default()).send().await;
+    uas.respond_template_early("e2", &tmpl).send().await;
 
     let p1 = call.expect(180).await;
     let t1 = p1.to().tag().map(str::to_owned).expect("e1");

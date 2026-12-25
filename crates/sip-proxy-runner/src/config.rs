@@ -7,6 +7,7 @@ mod external_face;
 mod preflight;
 mod process_env;
 mod reader;
+mod route_rank;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -24,8 +25,10 @@ pub use preflight::{refusal, validate_config, ProbeTimingConfig};
 use reader::{EnvReader, Span};
 
 use crate::external_face::FaceCheck;
+use crate::route_rank::RankConfig;
 use branch_memo::branch_memo;
 use external_face::external_face_check;
+use route_rank::route_rank;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkerSource {
@@ -82,8 +85,6 @@ pub struct ProxyConfig {
     /// The proxy answers a supervision OPTIONS itself (`PROXY_LOCAL_OPTIONS`
     /// `auto`), or relays every OPTIONS (`off`).
     pub local_options: bool,
-    /// The spread, seconds, added to a refusal's `Retry-After` base.
-    pub retry_after_jitter_sec: u32,
     pub branch_memo: MemoBounds,
     pub resolver: ResolverConfig,
     pub prewarm: Vec<ProxyAddr>,
@@ -95,6 +96,8 @@ pub struct ProxyConfig {
     pub external_face_check: Option<FaceCheck>,
     /// How often the external face is read (`PROXY_EXT_FACE_CHECK_MS`).
     pub external_face_period: Duration,
+    /// The rank this proxy gives its node's routes; `None` writes none.
+    pub route_rank: Option<RankConfig>,
 }
 
 /// The largest millisecond value a duration variable takes (about 24 days).
@@ -172,7 +175,6 @@ impl ProxyConfig {
         let intake_shed_pct = env.int("PROXY_INTAKE_SHED_PCT", 50, 0, 100);
         let self_gate = self_gate(&mut env);
         let local_options = local_options(&mut env);
-        let retry_after_jitter_sec = env.int_u32("PROXY_RETRY_AFTER_JITTER_SEC", 5, 0, 3600);
         let branch_memo = branch_memo(&mut env);
         let resolver = resolver(&mut env);
         let prewarm = prewarm(&mut env);
@@ -182,6 +184,7 @@ impl ProxyConfig {
         let external_face_check = external_face_check(&mut env);
         let external_face_period =
             Duration::from_millis(env.int("PROXY_EXT_FACE_CHECK_MS", 500, 10, 60_000));
+        let route_rank = route_rank(&mut env);
         env.flag(observe::TRACE_HEADER_ENV, false);
 
         let mut errors = env.into_errors();
@@ -255,7 +258,6 @@ impl ProxyConfig {
             intake_shed_pct,
             self_gate,
             local_options,
-            retry_after_jitter_sec,
             branch_memo,
             resolver,
             prewarm,
@@ -263,6 +265,7 @@ impl ProxyConfig {
             stuck_poll_cpu,
             external_face_check,
             external_face_period,
+            route_rank,
         })
     }
 }

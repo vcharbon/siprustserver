@@ -79,7 +79,7 @@ pub use judge::{
     RecordedVerdict, Sender,
 };
 pub use loss_vantage::{LaneLosses, LossVantage};
-pub use table::{BackwardsCseq, DialogState, DialogTable};
+pub use table::{DialogState, DialogTable};
 pub use verdict::{
     DialogVerdict, VerdictKind, DIALOG_CSEQ_BACKWARDS, DIALOG_CSEQ_SKIP, DIALOG_EARLY_REQUEST,
     DIALOG_ENDED, DIALOG_ENDED_ANSWERED, DIALOG_UNKNOWN,

@@ -37,7 +37,7 @@ fn tell(store: &LossStore, wire: &CallWire, events: &[(Side<'_>, Hop, Vec<u8>)])
             }
             Hop::Resent(fate) => store.sent(&lane, &d, sut(), fate),
             Hop::Taken => {
-                store.arrived(&lane, &d);
+                store.arrived(&lane, &d, sut());
                 tap(*side, Dir::In, &d);
                 store.received(&lane, &d, sut(), Fate::Delivered);
             }

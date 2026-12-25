@@ -78,6 +78,7 @@ impl Owner {
             method: Some(t.method.to_string()),
             cseq: t.cseq,
             destination: t.destination,
+            peer: t.peer.as_ref().map(|peer| peer.name.clone()),
             kind: t.timeout_kind,
         })
     }

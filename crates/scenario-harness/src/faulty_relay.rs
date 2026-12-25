@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use sip_net::{
-    BindError, BindUdpOpts, RecvTap, SendError, SendTap, SignalingNetwork, SocketBuffers,
-    UdpEndpoint, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
+    BindError, BindUdpOpts, Recipient, RecvTap, SendError, SendTap, SignalingNetwork,
+    SocketBuffers, StreamCounters, UdpEndpoint, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 
 /// What a fault does to the datagrams of the relay's ports.
@@ -116,6 +116,9 @@ impl UdpEndpoint for FaultyEndpoint {
     fn queue_wait(&self) -> Duration {
         self.inner.queue_wait()
     }
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        self.inner.arrival_age(arrival_ms)
+    }
     fn queue_max(&self) -> usize {
         self.inner.queue_max()
     }
@@ -128,7 +131,41 @@ impl UdpEndpoint for FaultyEndpoint {
     fn install_recv_tap(&self, tap: RecvTap) -> bool {
         self.inner.install_recv_tap(tap)
     }
+
+    fn install_unreached_tap(&self, tap: sip_net::UnreachedTap) -> bool {
+        self.inner.install_unreached_tap(tap)
+    }
     fn install_send_tap(&self, tap: SendTap) -> bool {
         self.inner.install_send_tap(tap)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        recipient: &Recipient,
+    ) -> Result<(), SendError> {
+        match self.fault.send(dst) {
+            Some(to) if to == dst => self.inner.send_on(buf, dst, recipient).await,
+            Some(to) => self.inner.send_to(buf, to).await,
+            None => Ok(()),
+        }
+    }
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
+        self.inner.peer_at(dst)
+    }
+    fn traffic(&self) -> Option<std::sync::Arc<sip_net::Traffic>> {
+        self.inner.traffic()
+    }
+    fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
+        self.inner.address_of(name)
+    }
+    fn transport(&self) -> sip_message::Transport {
+        self.inner.transport()
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
     }
 }

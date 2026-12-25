@@ -123,9 +123,10 @@ pub const FAMILIES: &[Family] = &[
     TRACE_ADOPTION_REFUSED_TOTAL,
     PANICS_REPEATED_TOTAL,
     POISONED_LOCK_RECOVERIES_TOTAL,
+    crate::process_start::PROCESS_START_TIME_SECONDS,
 ];
 
-/// Prometheus exposition for every counter above, appended by each runner's
+/// Prometheus exposition of [`FAMILIES`], appended by each runner's
 /// `/metrics` handler.
 pub fn prometheus_text() -> String {
     let mut s = String::new();
@@ -143,6 +144,7 @@ pub fn prometheus_text() -> String {
     }
     let recoveries = &crate::poison::RECOVERIES;
     POISONED_LOCK_RECOVERIES_TOTAL.render(&mut s, |series| recoveries.count_at(series.at(0)));
+    crate::process_start::render(&mut s);
     s
 }
 

@@ -14,12 +14,11 @@
 //!
 //! # The retry contract (RFC 3261 §22.2 / §8.1.3.5)
 //!
-//! When a request draws a `401 Unauthorized` (UAS challenge, `WWW-Authenticate`)
+//! When the INVITE draws a `401 Unauthorized` (UAS challenge, `WWW-Authenticate`)
 //! or `407 Proxy Authentication Required` (proxy challenge, `Proxy-Authenticate`)
 //! **and** a responder is configured, the choreography:
 //!   1. ACKs the failed INVITE transaction (RFC 3261 §17.1.1.3) — the challenge
-//!      is a final response, so its transaction must be completed on the wire —
-//!      or simply lets the completed non-INVITE transaction go;
+//!      is a final response, so its transaction must be completed on the wire;
 //!   2. asks the [`ChallengeResponder`] for the credential header value;
 //!   3. re-sends the SAME request with the credential header added and its CSeq
 //!      **bumped by one** (a new client transaction, RFC 3261 §22.2), exactly

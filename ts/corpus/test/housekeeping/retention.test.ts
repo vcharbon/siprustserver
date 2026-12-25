@@ -3,7 +3,9 @@
  * lane's bundle is kept, a paused-clock bundle is kept while it is a call's
  * current run's, while it is pinned or cited, while its run is open, or while
  * it is younger than the grace — and every other one goes. A bundle no row
- * names is named and kept, or dropped where the pass is told to forget them.
+ * names is named and kept, or dropped where the pass is told to forget them. A
+ * cut's directory goes once the store stands behind another cut and nothing
+ * was written in it for a day.
  * The suite builds and drops its OWN database (`@sip/store/test-server`).
  */
 import { Client, type Model, Pins, type RunIdentity, Runs, Sessions } from "@sip/store"
@@ -132,6 +134,30 @@ describe.skipIf(!served)("the retention ruling", () => {
       forgetUnrecorded: true
     }))
     expect([...forgetting.removable].sort()).toEqual([at.superseded.bundlePath, at.envOld.bundlePath, unrecorded].sort())
+  })
+
+  it("keeps the directory of a cut the store stands behind and of one written within a day, and drops the rest", async () => {
+    const prep = (id: number, hoursAgo: number, file: string) => {
+      const dir = path.join(sessions, "_preps", `prep${id}`)
+      const at = new Date(Date.now() - hoursAgo * 3_600_000)
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, file), "")
+      fs.utimesSync(path.join(dir, file), at, at)
+      fs.utimesSync(dir, at, at)
+      return dir
+    }
+    prep(1, 100, "generator.log")
+    const superseded = prep(2, 100, "generator.log")
+    const inProgress = prep(3, 100, "work-list-1.json")
+    fs.writeFileSync(path.join(inProgress, "generator.log"), "cutting")
+    const plan = await withStore(Retention.plan({
+      sessions,
+      livePreps: new Set([1]),
+      graceHours: 0,
+      pausedLanes: ["paused"],
+      forgetUnrecorded: false
+    }))
+    expect(plan.preps).toEqual([superseded])
   })
 
   it("rules on a bundle set aside under its capture's aside directory like on any other", async () => {

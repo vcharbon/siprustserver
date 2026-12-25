@@ -69,6 +69,7 @@ use pivot_schema::msg::Header;
 use pivot_schema::placement::{BackgroundMatch, BackgroundPolicy, BackgroundResponse, CountBound};
 use pivot_schema::scoping::CheckClass;
 use pivot_schema::PivotV3;
+use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
 use sip_clock::Clock;
 use sip_message::header::Uri;
 
@@ -495,7 +496,12 @@ fn read_case(path: &std::path::Path, base_dir: PathBuf) -> Case {
 /// the honouring decision so its bundles carry a Request-URI a strict UAS would
 /// accept.
 pub(crate) async fn api_scene(name: &str) -> B2buaScene {
-    B2buaScene::with_b2bua(name, |bob_port| {
+    api_scene_on(Harness::new(name)).await
+}
+
+/// [`api_scene`] on `h`.
+pub(crate) async fn api_scene_on(h: Harness) -> B2buaScene {
+    B2buaScene::on_harness(h, |bob_port| {
         B2buaSut::route_api_call("127.0.0.1", bob_port)
             // Short enough that a call held up for a couple of seconds really is
             // polled, so a `background` OPTIONS counter asserts something.

@@ -126,6 +126,25 @@ async fn a_known_defect_that_no_longer_lapses_fails_the_teardown() {
     cluster.fh.tear_down().await;
 }
 
+/// bob refuses a call and the final to alice panics as it leaves: the worker
+/// sends it again and releases the call, so only the teardown shows the panic.
+#[tokio::test(start_paused = true)]
+#[should_panic(expected = "handler defect: a turn panicked on b1")]
+async fn an_undeclared_panic_fails_the_teardown() {
+    let recipe = ClusterRecipe::routing_to(BOB.parse().unwrap());
+    let cluster = Cluster::start("r3-undeclared-panic", &recipe).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    cluster.place_next_call(&alice, "b1");
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(cluster.proxy.addr()).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    call.expect(100).await;
+    cluster.fh.turn_points().fail_next_send("b1");
+    uas.respond(486, "Busy Here").await;
+    call.expect(486).await;
+    cluster.fh.tear_down().await;
+}
+
 /// A run whose workers ran and that ends without its teardown.
 #[tokio::test(start_paused = true)]
 #[should_panic(expected = "the run ended without its R3 teardown")]

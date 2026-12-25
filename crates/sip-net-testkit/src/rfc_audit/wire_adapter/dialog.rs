@@ -9,6 +9,8 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::MidDialogRemoteTarget, mid_dialog_remote_target).skip(Skip::RelayLanes),
     Live::taker(RuleId::RecordRoutePlacement, record_route_placement).skip(Skip::RelayLanes),
+    Live::emitter(RuleId::ContactOnDialogResponse, contact_on_dialog_response)
+        .skip(Skip::RelayLanes),
     Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481).admits(owed_its_481),
     Live::emitter(RuleId::UnknownDialog481, unknown_dialog_481)
         .advisory()
@@ -188,6 +190,17 @@ fn a_bye_without_a_to_tag(f: &rfc_rules::Finding) -> bool {
 /// a BYE with no To tag included, this audit being stricter than §15.1.2's SHOULD.
 fn owed_its_481(f: &rfc_rules::Finding) -> bool {
     !accepted_on_its_cancelled_early_dialog(f)
+}
+
+fn contact_on_dialog_response(f: &rfc_rules::Finding, _cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::RequiredHeaderAbsent { on, .. }) = &f.decision
+    else {
+        return String::new();
+    };
+    format!(
+        "{on} response establishing or refreshing a dialog is missing Contact — RFC 3261 \
+         §12.1.1 and RFC 3311 Table 1 require the UAS's Contact (the peer has no remote target)"
+    )
 }
 
 fn unknown_dialog_481(f: &rfc_rules::Finding, cid: &str) -> String {

@@ -64,9 +64,9 @@ pub mod timers;
 // the per-Call-ID message budget.
 pub use layer::{
     BoundPassed, CallIdBudget, CancelledInvite, DeferredBound, Home, HomeId, HomeSendError,
-    InviteRefusals, NewCallGate, NewCallRefusal, OnBound, OrphanOrigin, RefusedCopy, ServerTxnKey,
-    SpawnError, TransactionConfig, TransactionEvents, TransactionLayer, TransactionLayerClosed,
-    Verdict, REFUSED_MEMO_MAX,
+    InviteRefusals, LaneEvents, NewCallGate, NewCallRefusal, NextHop, OnBound, OrphanOrigin,
+    RefusedCopy, ServerTxnKey, SpawnError, TransactionConfig, TransactionEvents, TransactionLayer,
+    TransactionLayerClosed, Verdict, REFUSED_MEMO_MAX,
 };
 // The class a new INVITE is judged in, read off the parsed request.
 pub use invite_class::{class_of, InviteClass};
@@ -77,7 +77,9 @@ pub use signed_probe::{is_probe, is_signed_probe, probe_signature_value};
 // The seeds a materialised call hands the layer, and a re-offer's disposition.
 pub use seed::{Reoffer, TxnSeed};
 // Upward events + the client-transaction handles `send_request` returns.
-pub use event::{CallIdBudgetTrip, ClientTransactionHandle, EventQueueClass, TransactionEvent};
+pub use event::{
+    CallIdBudgetTrip, ClientTransactionHandle, EventQueueClass, SentFor, TransactionEvent,
+};
 // Observability read handle (shared atomics, readable off the actor thread).
 pub use metrics::{CopyKind, RetransmitRow, TransactionMetrics};
 // Identifier generation seam (Via branch / To-tag), and the request-derived

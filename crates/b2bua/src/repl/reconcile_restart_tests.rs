@@ -38,7 +38,7 @@ async fn a_reconcile_that_panics_on_every_snapshot_is_restarted_every_time() {
     let store = ReplicatingCallStore::new(6, clock.clone());
     let sup = supervisor_for("A", &store, &net, &clock, Vec::new(), fast_config());
     let membership = Arc::new(Breaks {
-        inner: SimulatedMembership::with_clock(Vec::new(), clock.clone()),
+        inner: SimulatedMembership::new(Vec::new()),
         broken: AtomicBool::new(false),
     });
     sup.start(membership.clone() as Arc<dyn Membership>);

@@ -152,14 +152,12 @@ fn a_discovered_peer_is_named_by_its_pod_name_under_the_service() {
 async fn a_listen_address_that_cannot_be_bound_refuses_boot_naming_its_variable() {
     let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a port to hold");
     let listen = taken.local_addr().unwrap().to_string();
-    let e = replication_setup_from_lookup(
-        lookup(&[
-            ("B2BUA_REPL", "1"),
-            ("B2BUA_PEERS", "w0@10.0.0.1"),
-            ("B2BUA_REPL_LISTEN", &listen),
-        ]),
-        Clock::system(),
-    )
+    let e = settings(&[
+        ("B2BUA_REPL", "1"),
+        ("B2BUA_PEERS", "w0@10.0.0.1"),
+        ("B2BUA_REPL_LISTEN", &listen),
+    ])
+    .into_setup(Clock::system(), boot_incarnation())
     .await
     .err()
     .expect("a replication listener that cannot bind must refuse the boot");
@@ -194,17 +192,14 @@ async fn a_kube_client_that_fails_at_boot_is_retried_and_the_node_stays_wired() 
 
 #[tokio::test]
 async fn a_static_setup_reaches_each_peer_on_the_cluster_replication_port() {
-    let setup = replication_setup_from_lookup(
-        lookup(&[
-            ("B2BUA_REPL", "1"),
-            ("B2BUA_PEERS", "w0@10.0.0.1,w1@10.0.0.2"),
-            ("B2BUA_REPL_LISTEN", "127.0.0.1:0"),
-            ("B2BUA_REPL_PORT", "9100"),
-        ]),
-        Clock::system(),
-    )
+    let setup = settings(&[
+        ("B2BUA_REPL", "1"),
+        ("B2BUA_PEERS", "w0@10.0.0.1,w1@10.0.0.2"),
+        ("B2BUA_REPL_LISTEN", "127.0.0.1:0"),
+        ("B2BUA_REPL_PORT", "9100"),
+    ])
+    .into_setup(Clock::system(), boot_incarnation())
     .await
-    .expect("ok")
     .expect("a static peer list needs no cluster to wire replication");
     let bound = setup.listener.local_addr();
     assert_eq!(bound.ip(), std::net::Ipv4Addr::LOCALHOST, "bound before the core spawns");

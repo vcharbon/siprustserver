@@ -47,7 +47,6 @@ fn reinvite_plan(
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     }
 }
 
@@ -147,7 +146,6 @@ async fn a_reinvite_refused_500_every_time_is_retried_three_times() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(call, Duration::from_secs(20)).await;
     assert!(verdict.is_ok(), "the bounded retries end the round, got {verdict:?}");
@@ -198,7 +196,6 @@ async fn a_held_prack_is_sent_before_the_final_it_would_overtake() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(call, Duration::from_secs(10)).await;
     assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
@@ -259,7 +256,6 @@ async fn an_eager_caller_offers_in_her_early_update_before_her_prack_is_answered
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(call, Duration::from_secs(10)).await;
     assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
@@ -309,7 +305,6 @@ async fn no_renegotiation_of_its_own_starts_while_the_peers_is_held() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(call, Duration::from_secs(30)).await;
     let alice_invites = h
@@ -361,7 +356,6 @@ async fn a_refusal_asking_no_retry_spends_none_of_the_next_renegotiations_retrie
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(call, Duration::from_secs(30)).await;
     assert!(verdict.is_ok(), "{verdict:?}");
@@ -409,7 +403,6 @@ async fn a_retried_round_refused_488_leaves_the_next_round_its_retries() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(call, Duration::from_secs(60)).await;
     assert!(verdict.is_ok(), "{verdict:?}");

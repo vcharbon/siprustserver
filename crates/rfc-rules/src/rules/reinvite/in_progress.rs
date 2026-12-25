@@ -74,8 +74,8 @@ impl Obligation for NoReInviteWhileInviteInProgress {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         // Per requester (endpoint + dialog + DIRECTION): the branches of its own
         // INVITE transactions still outstanding.
-        let sides = Sides::of(wire.msgs);
-        let parties = Parties::of(wire.msgs);
+        let sides = wire.sides();
+        let parties = wire.parties();
         let mut in_progress: BTreeMap<OrderedKey<'_>, BTreeSet<&str>> = BTreeMap::new();
         let mut dialog_of: BTreeMap<TxnKey<'_>, OrderedKey<'_>> = BTreeMap::new();
         // The early dialogs a dialog-creating INVITE's To-tagged 1xx named: the
@@ -92,7 +92,7 @@ impl Obligation for NoReInviteWhileInviteInProgress {
         let mut out = Vec::new();
 
         for (mi, msg) in wire.msgs.iter().enumerate() {
-            if let Some(txn) = answered_invite(msg, &sides, &parties) {
+            if let Some(txn) = answered_invite(msg, sides, parties) {
                 silence.answered(txn);
             }
             match &msg.kind {
@@ -196,7 +196,7 @@ impl Obligation for NoReInviteWhileInviteInProgress {
                                         prior_branch: prior_branch.to_string(),
                                         prior_msg: branch_msg(
                                             wire.msgs,
-                                            &parties,
+                                            parties,
                                             sender,
                                             prior_branch,
                                         ),

@@ -35,8 +35,7 @@ pub(super) fn ack_unheld_final(
     if answered_here || resp.status() < 300 || resp.cseq().method() != Method::Invite {
         return;
     }
-    let (host, port) = resp.top_via().host_port();
-    if config.is_home_address(host, port) {
+    if config.home_stated_by(resp.top_via()).is_some() {
         return;
     }
     let unheld_acks = effects.unheld.iter().map(|a| &a.ack);

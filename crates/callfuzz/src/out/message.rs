@@ -52,7 +52,12 @@ pub struct Message {
     pub src: String,
     pub dst: String,
     pub fault: Option<Fault>,
-    /// `request`, `response`, or `unparsed` for bytes with no start line.
+    /// The same bytes went from `src` to `dst` earlier in the call: a
+    /// retransmission, or a copy the network added or held back. The
+    /// writer's to set ([`super::Output::write`]).
+    #[serde(default)]
+    pub repeat: bool,
+    /// `request`,`response`, or `unparsed` for bytes with no start line.
     pub kind: String,
     pub method: Option<String>,
     pub status: Option<u16>,
@@ -84,6 +89,7 @@ impl Message {
             src: d.src.to_string(),
             dst: d.dst.to_string(),
             fault: d.fault,
+            repeat: false,
             kind: kind.to_string(),
             method,
             status,

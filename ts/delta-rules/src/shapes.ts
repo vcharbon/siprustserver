@@ -7,14 +7,18 @@ import { statusOf } from "./scope.js"
 
 type ShapeProbe = Probe.ShapeProbe
 
-/** A stray of `method`: a request the flow never scripted, serviced or extra. */
-export const stray = (s: ShapeProbe, method: string): boolean =>
-  (s.shapeKind.shape === "serviced-stray" || s.shapeKind.shape === "extra-message") && s.shapeKind.method === method
-
 /** A stray of `method` the scripted endpoint answered on its own. */
 export const autoAnswered = (s: ShapeProbe, method: string): boolean =>
   s.shapeKind.shape === "serviced-stray" && s.shapeKind.method === method &&
   s.shapeKind.action === "auto-reacted"
+
+/**
+ * A stray of `method`: a request the flow never scripted, answered on its own
+ * ({@link autoAnswered}) or left unanswered. One serviced under a CSeq out of
+ * its dialog's sequence (RFC 3261 §12.2.1.1) is its sender's fault, not a stray.
+ */
+export const stray = (s: ShapeProbe, method: string): boolean =>
+  autoAnswered(s, method) || (s.shapeKind.shape === "extra-message" && s.shapeKind.method === method)
 
 /**
  * A message of `method`, or of a response as the interpreter names it

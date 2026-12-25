@@ -8,7 +8,7 @@ const BOB: &str = "127.0.0.1:5070";
 
 /// A no-answer deadline: 5 s at the INVITE, which releases the caller.
 const NO_ANSWER: ServiceDeadline = ServiceDeadline {
-    armed_at: Method::Invite,
+    armed_at: ArmedAt::Dial,
     after: Duration::from_secs(5),
     gives: &[Gives::CallerFinal],
 };
@@ -251,7 +251,7 @@ fn a_request_the_survivor_sends_first_at_the_takeover_was_armed_before_the_strik
 
 #[test]
 fn an_in_dialog_deadline_is_armed_at_its_request() {
-    let info = ServiceDeadline { armed_at: Method::Info, ..NO_ANSWER };
+    let info = ServiceDeadline { armed_at: ArmedAt::InDialog(Method::Info), ..NO_ANSWER };
     let entries = vec![
         request(0, CALLER, "INVITE", "leg-1", ""),
         request(3_000, B1, "INFO", "leg-2", ";tag=m"),
@@ -260,6 +260,118 @@ fn an_in_dialog_deadline_is_armed_at_its_request() {
     ];
     assert!(judged_by(&info, entries.clone()), "the INFO's deadline");
     assert!(!judged(entries), "no INVITE starting a dialog");
+}
+
+/// A 2 s deadline on the answer to a re-INVITE of the caller, reported by a
+/// NOTIFY as the survivor ends another leg.
+const REALIGN: ServiceDeadline = ServiceDeadline {
+    armed_at: ArmedAt::CallerReInvite,
+    after: Duration::from_secs(2),
+    gives: &[Gives::Request(Method::Notify)],
+};
+
+/// The re-INVITE of the caller's dialog, sent by `from` at `sent_ms`.
+fn reinvite(sent_ms: u64, from: &str) -> RecordedSipEntry {
+    request(sent_ms, from, "INVITE", "leg-1", ";tag=b")
+}
+
+/// The primary's re-INVITE of the caller at `reinvited_ms`, when it left,
+/// the survivor's at the takeover, then `after`.
+fn realigned(reinvited_ms: Option<u64>, after: Vec<RecordedSipEntry>) -> Vec<RecordedSipEntry> {
+    let mut entries = dialled_at(1_000);
+    entries.truncate(2);
+    entries.extend(reinvited_ms.map(|at| reinvite(at, B1)));
+    entries.push(reinvite(TAKEOVER_MS, B2));
+    entries.extend(after);
+    entries
+}
+
+/// The survivor's BYE of `call_id` at the takeover.
+fn ends(call_id: &str) -> RecordedSipEntry {
+    request(TAKEOVER_MS, B2, "BYE", call_id, ";tag=b")
+}
+
+/// The survivor's NOTIFY on `leg-3` just after the takeover.
+fn reports() -> RecordedSipEntry {
+    request(TAKEOVER_MS + 2, B2, "NOTIFY", "leg-3", ";tag=c")
+}
+
+#[test]
+fn a_reinvite_deadline_is_reported_as_another_leg_ends() {
+    let given_up = || vec![ends("leg-2"), reports()];
+    assert!(judged_by(&REALIGN, realigned(Some(5_990), given_up())), "sent before the kill");
+    assert!(judged_by(&REALIGN, realigned(None, given_up())), "first sent at the takeover");
+    assert!(!judged_by(&REALIGN, realigned(Some(3_000), given_up())), "due before the kill");
+}
+
+#[test]
+fn a_dialled_invite_and_a_reinvite_arm_each_its_own_deadline() {
+    let dial = ServiceDeadline { armed_at: ArmedAt::Dial, ..REALIGN };
+    let released =
+        vec![request(TAKEOVER_MS + 1, B2, "ACK", "leg-1", ";tag=b"), ends("leg-1"), reports()];
+    assert!(!judged_by(&dial, realigned(Some(5_990), released)), "a re-INVITE dials no leg");
+    let mut dialled =
+        vec![request(0, CALLER, "INVITE", "leg-1", ""), request(5_990, B1, "INVITE", "leg-1", "")];
+    dialled.extend([ends("leg-2"), reports()]);
+    assert!(!judged_by(&REALIGN, dialled), "a dialled INVITE is no re-INVITE");
+    let transferee = vec![
+        request(0, CALLER, "INVITE", "leg-1", ""),
+        request(5_990, B1, "INVITE", "leg-2", ";tag=c"),
+        ends("leg-4"),
+        reports(),
+    ];
+    assert!(!judged_by(&REALIGN, transferee), "a re-INVITE of a leg not the caller's");
+}
+
+#[test]
+fn a_report_with_no_other_leg_ended_is_not_the_reinvite_deadlines_own() {
+    let judged = |after| judged_by(&REALIGN, realigned(Some(5_990), after));
+    assert!(!judged(vec![reports()]), "no leg ended");
+    assert!(!judged(vec![ends("leg-3"), reports()]), "the reported leg released: a success");
+    assert!(!judged(vec![ends("leg-1"), reports()]), "the re-INVITEd leg ended");
+    let on_the_caller = request(TAKEOVER_MS + 2, B2, "NOTIFY", "leg-1", ";tag=b");
+    assert!(!judged(vec![ends("leg-3"), on_the_caller]), "a request to the caller: no report");
+    let all = vec![ends("leg-1"), ends("leg-2"), ends("leg-3"), reports()];
+    assert!(!judged(all), "every leg ended");
+    assert!(!judged(vec![ends("leg-1"), ends("leg-2"), reports()]), "the caller dropped too");
+    assert!(!judged(vec![ends("leg-2"), ends("leg-3"), reports()]), "the reported leg too");
+    let late = request(TAKEOVER_MS + 500, B2, "BYE", "leg-2", ";tag=b");
+    assert!(!judged(vec![reports(), late]), "a leg ended off the deadline's instant");
+}
+
+#[test]
+fn a_realign_done_at_the_takeover_whose_caller_is_released_later_expired_nothing() {
+    let done = vec![
+        response(TAKEOVER_MS + 1, PROXY, B2, 200, "leg-1"),
+        request(TAKEOVER_MS + 2, B2, "ACK", "leg-1", ";tag=b"),
+        reports(),
+        ends("leg-3"),
+        request(TAKEOVER_MS + 3_000, B2, "BYE", "leg-1", ";tag=b"),
+    ];
+    assert!(!judged_by(&REALIGN, realigned(Some(5_990), done)));
+}
+
+#[test]
+fn a_reinvite_the_survivor_took_the_final_of_did_not_expire() {
+    let after_the_final = |status| {
+        let final_answer = response(TAKEOVER_MS + 2, PROXY, B2, status, "leg-1");
+        let bye = request(TAKEOVER_MS + 4, B2, "BYE", "leg-2", ";tag=b");
+        let notify = request(TAKEOVER_MS + 6, B2, "NOTIFY", "leg-3", ";tag=c");
+        judged_by(&REALIGN, realigned(None, vec![final_answer, bye, notify]))
+    };
+    assert!(!after_the_final(488), "refused");
+    assert!(!after_the_final(200), "accepted");
+    let crossing =
+        vec![ends("leg-2"), reports(), response(TAKEOVER_MS + 3, PROXY, B2, 200, "leg-1")];
+    assert!(judged_by(&REALIGN, realigned(None, crossing)), "answered once given up on");
+}
+
+#[test]
+fn a_reinvite_answered_before_the_kill_never_expired() {
+    let mut entries = realigned(Some(5_000), vec![ends("leg-2"), reports()]);
+    entries.insert(3, answer(5_100, "leg-1", true));
+    entries.insert(4, request(5_101, B1, "ACK", "leg-1", ";tag=b"));
+    assert!(!judged_by(&REALIGN, entries));
 }
 
 #[test]

@@ -58,7 +58,9 @@ pub(crate) fn writable_lines(
 /// [`writable_lines`] of the lines a service states on a request it authors
 /// on a leg, less every line of a structural name, the stack's own
 /// ([`HeaderName::stated_by_author`]): the generator writes those, and a
-/// stated one would ride beside it.
+/// stated one would ride beside it. An `Allow-Events` is left out too: it
+/// names packages the stack processes SUBSCRIBE for (RFC 6665 §4.4.4), and it
+/// processes none.
 pub(crate) fn authored_lines(
     what: &str,
     lines: Vec<MsgHeader>,
@@ -67,11 +69,25 @@ pub(crate) fn authored_lines(
     let mut skipped = Vec::new();
     let lines = lines
         .into_iter()
-        .filter(|line| kept(HeaderName::stated_by_author(&line.name), &mut skipped))
+        .filter(|line| {
+            let authored = HeaderName::stated_by_author(&line.name);
+            kept(authored.and_then(|()| no_event_packages(&line.name)), &mut skipped)
+        })
         .collect();
     let kept = checked(lines, &mut skipped);
     fx.buffered.extend(BufferedObservabilityEffect::skipped(what, skipped));
     kept
+}
+
+/// Refused when `name` (any casing, compact or long form) is `Allow-Events`.
+fn no_event_packages(name: &str) -> Result<(), WriteRefusal> {
+    if !HeaderName::AllowEvents.matches(name) {
+        return Ok(());
+    }
+    Err(WriteRefusal {
+        position: write_check::Position::HeaderName,
+        reason: format!("{name} names event packages this stack serves none of (RFC 6665 §4.4.4)"),
+    })
 }
 
 /// `lines` the wire carries whole, one line each for a single-valued header;

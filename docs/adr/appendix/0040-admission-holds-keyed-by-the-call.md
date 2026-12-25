@@ -437,7 +437,9 @@ cells that prove re-registration run the deployed relation.
   (the holds no release freed: a lane that loses no release treats any as a
   failure), and the gauges `limiter_calls`, `limiter_holds` (every live count),
   `limiter_fences`, `limiter_change_markers` and `limiter_admission_max`
-  (the largest live count of one id: what an admit compares with its cap). Each worker (`b2bua_limiter_*`):
+  (the largest live count of one id: what an admit compares with its cap); of its
+  process, both expected 0, `limiter_poisoned_lock_recoveries_total{lock=store}` and
+  `limiter_task_restarts_total{task=janitor}` (ADR-0051). Each worker (`b2bua_limiter_*`):
   `b2bua_limiter_requests_total{op=admit|refresh|release|health}`;
   `b2bua_limiter_failures_total{op,cause}`, the requests with no usable answer
   by cause (`timeout`, `transport`, `status`, `bad_answer`; `breaker_open` for

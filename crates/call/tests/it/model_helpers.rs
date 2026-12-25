@@ -55,8 +55,8 @@ fn leg_kind_and_adoption_defaults() {
 fn cseq_lens_helpers() {
     let mut call = representative_call();
     let before = a_dialog(&call).our_cseq;
-    bump_our_cseq(&mut call, "a", &a_id(), 5);
-    assert_eq!(a_dialog(&call).our_cseq, before + 5);
+    bump_our_cseq(&mut call, "a", &a_id());
+    assert_eq!(a_dialog(&call).our_cseq, before + 1);
 
     advance_peer_cseq(&mut call, "b-1", &b_id(), 9999);
     assert_eq!(b_dialog(&call).peer_cseq, Some(9999));
@@ -671,11 +671,13 @@ fn the_answerable_shown_provisionals_are_grouped_per_shown_dialog() {
             AnswerableShown {
                 call_id: "call-id-deadbeef@example.com".into(),
                 tag: "a1".into(),
+                peer: None,
                 racks: vec![(a2, CSeq(1))],
             },
             AnswerableShown {
                 call_id: "call-id-deadbeef@example.com".into(),
                 tag: "a2".into(),
+                peer: None,
                 racks: vec![(f2, CSeq(1))],
             },
         ],

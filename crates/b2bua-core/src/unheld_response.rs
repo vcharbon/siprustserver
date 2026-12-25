@@ -24,7 +24,7 @@ use sip_retransmit::Class;
 use crate::config::B2buaConfig;
 use crate::effects::{OutboundBody, OutboundSipEffect, OutboundTxnMode, Provenance};
 use crate::rules::relay::{apply_b_leg_egress, target_dest};
-use crate::stack_identity::{call_via_of, read_via_extension};
+use crate::stack_identity::{call_via_of, read_via_extension, LocalAddress};
 
 /// The final an unheld answer answers: its dialog's Call-ID and To-tag and
 /// the number of the INVITE it answers. Every copy of one final has one key.
@@ -95,8 +95,8 @@ pub fn answer_unheld_response_on(
     };
     let class = crate::copy_schedule::class_of(resp.status());
     if resp.status() < 300 {
-        let local = config.home_address(home);
-        let answer = (!ext.offer).then(|| rejecting_answer(local.0, resp, now_ms)).flatten();
+        let local = LocalAddress::of(config, home);
+        let answer = (!ext.offer).then(|| rejecting_answer(local.ip, resp, now_ms)).flatten();
         let (ack, bye) = answer_2xx((config, local), resp, &ext.leg, answer, ids)?;
         return Some(UnheldAnswer { key, class, ack, bye: Some(bye) });
     }
@@ -130,16 +130,16 @@ fn rejecting_answer(local_ip: &str, resp: &SipResponse, now_ms: i64) -> Option<V
 }
 
 /// The ACK, carrying `answer`, and the BYE of a 2xx whose dialog no record
-/// holds, their Vias at `(local_ip, local_port)`.
+/// holds, their Vias at `local`.
 fn answer_2xx(
-    (config, (local_ip, local_port)): (&B2buaConfig, (&str, u16)),
+    (config, local): (&B2buaConfig, LocalAddress),
     resp: &SipResponse,
     leg: &str,
     answer: Option<Vec<u8>>,
     ids: &mut TurnIds,
 ) -> Option<(OutboundSipEffect, OutboundSipEffect)> {
     let next = resp.cseq().seq().saturating_add(1);
-    let hop = |branch: String| call_via_of(resp.top_via(), local_ip, local_port, branch);
+    let hop = |branch: String| call_via_of(resp.top_via(), local, branch);
     let (ack_hop, bye_hop) = (hop(ids.new_branch())?, hop(ids.new_branch())?);
     let ack = generate_ack_for_unheld_2xx(resp, ack_hop, answer).ok()?;
     let bye = generate_bye_for_unheld_2xx(resp, next, bye_hop).ok()?;

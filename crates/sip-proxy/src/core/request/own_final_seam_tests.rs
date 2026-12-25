@@ -44,6 +44,9 @@ impl UdpEndpoint for Refusing {
     fn queue_depth(&self) -> usize {
         0
     }
+    fn arrival_age(&self, _: u64) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
     fn queue_max(&self) -> usize {
         0
     }
@@ -57,10 +60,7 @@ struct Shedding;
 
 impl ProxySelfGate for Shedding {
     fn try_admit_external(&self) -> AdmitDecision {
-        AdmitDecision::Reject {
-            reason: crate::self_gate::ShedReason::IntakeAge,
-            retry_after_sec: 7,
-        }
+        AdmitDecision::Reject { reason: crate::self_gate::ShedReason::IntakeAge }
     }
 }
 

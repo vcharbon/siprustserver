@@ -6,7 +6,9 @@
 //! reaper verdict's turn and the turns of a call going away run with the cap
 //! off, as with the collection caps. So does the turn of a BYE, which ends
 //! its dialog whatever the call holds (RFC 3261 §15): a teardown is never
-//! refused, also when the call goes on without the leg it ends. A record
+//! refused, also when the call goes on without the leg it ends. The record a
+//! request refused before the rules leaves is held as a live call's write is
+//! ([`super::refused_request`]), a BYE naming no dialog included. A record
 //! past the cap is thus stored by such a turn, by the union of two diverged
 //! copies, or on a node whose cap is lower than the writer's (a takeover, a
 //! reclaim); the call's next held write trips and ends it. A held write's

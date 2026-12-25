@@ -88,17 +88,17 @@ fn smooth_keepalives(
         if *t.timer_type() != TimerType::Keepalive {
             continue;
         }
-        let l = now_ms - t.fire_at;
+        let l = now_ms.saturating_sub(t.fire_at);
         if l > 0 {
-            let mut offset = (l_max - l) / speedup;
+            let mut offset = l_max.saturating_sub(l) / speedup;
             if let Some(cap) = cap_ms {
                 offset = offset.min(cap);
             }
-            t.fire_at = now_ms + offset;
+            t.fire_at = now_ms.saturating_add(offset);
         } else {
-            let window = t.fire_at - now_ms;
+            let window = t.fire_at.saturating_sub(now_ms);
             if window > 0 {
-                t.fire_at = now_ms + jitter_within(stable_jitter(call_ref), window);
+                t.fire_at = now_ms.saturating_add(jitter_within(stable_jitter(call_ref), window));
             }
         }
     }
@@ -193,7 +193,7 @@ pub(super) fn resume_met_ladders(
                 }
                 return false;
             };
-            t.fire_at += call::millis_i64(next);
+            t.fire_at = t.fire_at.saturating_add(call::millis_i64(next));
         }
         true
     });

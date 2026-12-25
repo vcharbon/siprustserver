@@ -108,7 +108,7 @@ pub(super) fn discharge_on_teardown(st: &mut ActorState<'_>, now: Instant) {
     st.rounds.discharge_answers();
     // A re-INVITE still pending outlives this actor: its endpoint ACKs a
     // non-2xx final crossing the BYE (RFC 3261 §17.1.1.3).
-    st.sent_reinvite_txns.values().for_each(crate::InDialogTxn::abandon);
+    st.sent_reinvite_txns.values().for_each(|txn| txn.abandon());
     st.obs.record(Observation::DialogTornDown { leg: st.role }, now);
 }
 
@@ -331,7 +331,7 @@ pub(super) async fn apply_disposition(
             };
             if reliable {
                 // The 200 waits for the WINNER fork's PRACK (see the PRACK arm).
-                st.fork_answer = Some(fork);
+                st.fork_answer = Some(Box::new(fork));
                 st.pending_prack_answer = Some(Box::new(uas));
             } else {
                 let at = st.dwell(Dwell::Ring, ring);

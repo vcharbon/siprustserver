@@ -2,21 +2,67 @@
 //! event, with what the layer states beside it ([`Arrival`]), or a Call-ID's
 //! budget trip.
 
+use std::sync::Arc;
+
 use b2bua_sdk::event::{CallEvent, HOP_ALIVE_TOPIC};
-use sip_txn::TransactionEvent;
+use call::{AuthenticatedPeer, CertificateFacts};
+use sip_message::{Method, SipMessage};
+use sip_net::stream::{PeerIdentity, PeerName, TlsVersion};
+use sip_txn::{SentFor, TransactionEvent};
 use tokio::time::Instant;
 
 use super::Work;
 
 /// What the transaction layer states of an event, beside the event. An event
 /// the node raised itself states nothing.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Arrival {
     /// A response it carries answered a client transaction the layer holds.
     pub(crate) matched_client_txn: bool,
-    /// The instant the server transaction of a request it carries opened: the
-    /// request's receipt.
+    /// The call the request that response answers was sent for ([`SentFor`]).
+    pub(crate) sent_for: Option<Box<SentFor>>,
+    /// The receipt of a request it carries that opened a server transaction:
+    /// the instant its datagram arrived
+    /// ([`TransactionEvent::Message::opened_at`]).
     pub(crate) opened_at: Option<Instant>,
+    /// The authenticated peer that left a request unanswered, for a timeout.
+    pub(crate) silent: Option<PeerName>,
+}
+
+impl Arrival {
+    pub(crate) fn sent_for(&self) -> Option<&SentFor> {
+        self.sent_for.as_deref()
+    }
+}
+
+/// What the record of a call `message` opens keeps of `peer`, who sent it: `None`
+/// for a message that opens none, an INVITE outside a dialog being the one that does.
+fn caller_of(message: &SipMessage, peer: Option<&PeerIdentity>) -> Option<Box<AuthenticatedPeer>> {
+    let SipMessage::Request(req) = message else { return None };
+    if *req.method() != Method::Invite || req.to().tag().is_some() {
+        return None;
+    }
+    let peer = peer?;
+    let certificate = peer.certificate.as_ref().map(|shown| {
+        let authorities = shown.authorities.iter().map(|label| label.to_string()).collect();
+        let (issuer, serial) = (&shown.issuer, &shown.serial);
+        CertificateFacts::new(authorities, &shown.names, issuer, serial, &shown.fingerprint)
+    });
+    let tls = match peer.version {
+        TlsVersion::V1_2 => "1.2",
+        TlsVersion::V1_3 => "1.3",
+    };
+    Some(Box::new(AuthenticatedPeer {
+        name: peer.name.to_string(),
+        certificate,
+        from: peer.ends.peer,
+        reached: peer.ends.local,
+        tls: tls.to_string(),
+    }))
+}
+
+fn name_of(peer: Option<Arc<PeerIdentity>>) -> Option<Arc<str>> {
+    peer.map(|peer| peer.name.shared())
 }
 
 /// `event`, the transaction layer's, as the router's work: a Call-ID's budget
@@ -33,12 +79,19 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             src,
             home,
             matched_client_txn,
+            sent_for,
             datagram,
+            peer,
             opened_at,
         } => {
-            let arrival = Arrival { matched_client_txn, opened_at };
+            let arrival = Arrival { matched_client_txn, sent_for, opened_at, silent: None };
             let home = home.index();
-            return Work::Event(CallEvent::Sip { message, src, datagram, home }, arrival);
+            let caller = caller_of(&message, peer.as_deref());
+            let peer = name_of(peer);
+            return Work::Event(
+                CallEvent::Sip { message, src, datagram, home, peer, caller },
+                arrival,
+            );
         }
         TransactionEvent::CallIdBudgetTripped(trip) => return Work::BudgetTripped(trip),
         TransactionEvent::Cancelled {
@@ -49,6 +102,7 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             headers,
             to_tag,
             home,
+            peer,
         } => CallEvent::Cancelled {
             call_id,
             from_tag,
@@ -58,6 +112,7 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             to_tag,
             at_ms: now_ms,
             home: home.index(),
+            peer: name_of(peer),
         },
         TransactionEvent::Timeout {
             branch,
@@ -67,13 +122,14 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
             method,
             cseq,
             destination,
+            peer,
             kind,
         } => {
             let incarnation = call_ref
                 .as_deref()
                 .zip(incarnation_mark.as_deref())
                 .map(|(call_ref, mark)| call::derive_incarnation(call_ref, mark));
-            CallEvent::Timeout {
+            let event = CallEvent::Timeout {
                 branch,
                 call_ref,
                 leg_id,
@@ -82,7 +138,8 @@ pub(super) fn work(event: TransactionEvent, now_ms: i64) -> Work {
                 destination,
                 timeout_kind: kind,
                 incarnation,
-            }
+            };
+            return Work::Event(event, Arrival { silent: peer, ..Default::default() });
         }
         TransactionEvent::HopAlive { branch, call_ref, leg_id, incarnation_mark } => {
             let incarnation =
@@ -127,6 +184,7 @@ mod tests {
                 method: Some("INVITE".into()),
                 cseq: 1,
                 destination: None,
+                peer: None,
                 kind: TxnTimeoutKind::Response,
             },
             0,
@@ -165,3 +223,7 @@ mod tests {
         assert_eq!(event.incarnation(), Some("w0|cid|tag#k3"));
     }
 }
+
+#[cfg(test)]
+#[path = "txn_event_caller_tests.rs"]
+mod caller_tests;

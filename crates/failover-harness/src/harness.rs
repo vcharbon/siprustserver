@@ -409,7 +409,7 @@ impl ReplicatedB2buaSut {
     async fn spawn_core(&self, replication: Option<ReplicationSetup>) -> B2buaCore {
         let (endpoint, _sa) = self.harness.bind_sut(&self.sip_name, &self.sip_bind).await;
         let params = self.spawn_params(replication);
-        self.spawn_given(endpoint, params, |config| {
+        self.spawn_given(self.given.paced(endpoint), params, |config| {
             // EXACT production (kind) timers — `deploy/helm/siprust/values-kind.yaml`.
             // A long quiescent call is flushed (its backup TTL refreshed) only by its
             // in-dialog OPTIONS, so the dead-peer/limiter-refresh/backup-TTL cadence
@@ -457,14 +457,13 @@ pub struct FailoverHarness {
     /// [`spawn_replacement`](Self::spawn_replacement) re-points an ordinal at
     /// the new incarnation's listen address.
     repl_resolver: Arc<repl_wiring::ClusterAddresses>,
-    /// EVERY worker SIP addr ever bound, across all incarnations. The
-    /// endpoint-scoped RFC CSeq audit excludes worker binds (a transparent
-    /// failover splits one dialog's CSeq stream across workers, which the audit
-    /// would misread as a skip); after a reboot moves a worker to a new addr its
-    /// PRE-reboot bind must stay excluded too, so accumulate rather than replace.
+    /// EVERY worker SIP addr ever bound, across all incarnations: the binds the
+    /// Drop-time audit judges only by the rules decided at one node
+    /// (`rfc_audit`), one a reboot left included.
     all_worker_sip_addrs: Vec<SocketAddr>,
     /// The relay lanes (a dual-face proxy's faces, a proxy pair's instances),
-    /// out of the Drop-time endpoint audit: each carries part of a dialog.
+    /// judged at the Drop only by the rules decided at one node: each carries
+    /// part of a dialog.
     relay_lanes: Vec<String>,
     /// The SIP fabric under the recording, kept to share an address.
     sip_net: sip_net_testkit::SimulatedSignalingNetwork,
@@ -902,7 +901,7 @@ impl FailoverHarness {
             core: None,
             store: Arc::new(ReplicatingCallStore::new(gen, node_clock.clone())),
             // Placeholder; replaced by the real handle setup() builds, just below.
-            membership: Arc::new(SimulatedMembership::with_clock(vec![], node_clock.clone())),
+            membership: Arc::new(SimulatedMembership::new(vec![])),
             harness: self.harness.clone(),
             decision: self.callouts.wrap(spec.decision.clone(), ordinal),
             limiter: spec.limiter.clone(),
@@ -1000,7 +999,7 @@ impl FailoverHarness {
 
     /// Record a rebooted worker's NEW SIP address into the RFC-audit exclusion
     /// set — the PRE-reboot incarnation's bind must stay excluded too, else the
-    /// endpoint-scoped audit would mistake the worker's internal per-leg CSeq
+    /// rules that read a whole dialog would mistake the worker's internal per-leg CSeq
     /// stream (split across incarnations) for an endpoint skip, or read its
     /// reclaimed in-dialog keepalive as a request outside any dialog. The
     /// report's own column follows the views ledger's incarnation registry, so

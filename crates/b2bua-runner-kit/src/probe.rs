@@ -51,6 +51,7 @@ impl RunnerBase {
             core: self.metrics.clone(),
             txn: core.txn_metrics().clone(),
             udp: self.udp_metrics.clone(),
+            listeners: self.listeners(),
             overload: core.overload().clone(),
             capacity: core.capacity().clone(),
             loops: core.loops().clone(),

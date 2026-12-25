@@ -87,7 +87,7 @@ async fn replicating_callstate_flush_lands_on_peer() {
     // w1 backs up w0: w1's supervisor pulls w0.
     let w1_sup =
         supervisor_for("w1", &w1.store, &net, &clock, vec![("w0".into(), w0.addr)], fast_config());
-    w1_sup.start(one_peer("w0", &clock));
+    w1_sup.start(one_peer("w0"));
     tick(50).await;
 
     let store: Arc<ReplicatingCallStore> = Arc::new(w0.store.clone());

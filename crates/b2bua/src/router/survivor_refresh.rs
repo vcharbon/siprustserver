@@ -36,7 +36,7 @@ pub(crate) async fn run(ctx: Arc<RouterCtx>) {
     let mut started = Instant::now();
     loop {
         let period = ctx.limiter.walk_period();
-        tokio::time::sleep_until(started + period).await;
+        tokio::time::sleep_until(sip_clock::deadline::after(started, period)).await;
         started = Instant::now();
         let mut running = AbortOnDrop(observe::spawn_keeping_node(pass(ctx.clone(), period)));
         if let Err(e) = (&mut running.0).await {

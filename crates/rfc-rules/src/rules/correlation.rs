@@ -18,8 +18,8 @@
 //!     INVITE transaction it cancels, by Request-URI and by branch.
 //!   - [`TagConsistency`] (§17.2.1 / §12.1.1) — a UAS keeps one To-tag across
 //!     the responses of one server transaction.
-//!   - [`NoToTagOnInitialRequest`] (§8.1.1.2) — the FIRST request an endpoint
-//!     puts on a Call-ID names no peer, so it states no To-tag.
+//!   - [`NoToTagOnInitialRequest`] (§8.1.1.2) — a request naming no dialog the
+//!     endpoint ever saw stated on the Call-ID states no To-tag.
 //!   - [`InDialogToTag`] (§12.2.1.1) — once the endpoint has watched a dialog
 //!     form, early or confirmed, the requests it sends on it carry that
 //!     dialog's remote tag.
@@ -42,7 +42,8 @@
 //!
 //! [`TagConsistency`] keys on the server transaction rather than the dialog,
 //! [`InDialogToTag`] needs a witness `PeerDialogs` does not carry (which branch
-//! established the dialog, which drew a non-2xx), and [`InDialogFromTag`] one per
+//! established the dialog, which drew a non-2xx), [`NoToTagOnInitialRequest`] every
+//! dialog a party saw stated, ended or not, and [`InDialogFromTag`] one per
 //! confirmed dialog (its tag pair), so each walks the view under its own key.
 //!
 //! [`DialogCallIdStable`] keys `(socket, From-tag)` across Call-IDs: a partition
@@ -52,6 +53,7 @@
 mod cancel_target;
 mod dialog_id;
 mod from_tag;
+mod initial_to_tag;
 mod parties;
 mod peer_dialogs;
 mod to_tag;
@@ -60,8 +62,9 @@ mod transaction;
 pub use cancel_target::{CancelRequestUri, CancelViaBranch};
 pub use dialog_id::{DialogCallIdStable, MidDialogTags, PeerUriStable};
 pub use from_tag::{InDialogFromTag, EARLY_DIALOG_WINDOW_US};
+pub use initial_to_tag::NoToTagOnInitialRequest;
 pub use parties::Parties;
-pub use to_tag::{InDialogToTag, NoToTagOnInitialRequest};
+pub use to_tag::InDialogToTag;
 pub use transaction::{ResponseCorrelation, ResponseEchoesRequestVia, TagConsistency};
 
 crate::registry::rules! {
@@ -92,8 +95,8 @@ crate::registry::rules! {
     /// RFC 3261 §17.2.1 / §12.1.1: a UAS that committed a To-tag on a provisional carries that same
     /// tag on the final of the transaction. Charges that UAS.
     TagConsistency = "tag-consistency";
-    /// RFC 3261 §8.1.1.2: a request outside any dialog carries no To-tag — there is no peer yet to
-    /// name. Charges the sender.
+    /// RFC 3261 §8.1.1.2: a request outside any dialog carries no To-tag — a tag pair its sender
+    /// never saw stated on the Call-ID names no peer. Charges the sender.
     NoToTagOnInitialRequest = "no-to-tag-on-initial-request";
     /// RFC 3261 §12.2.1.1: a request sent inside a confirmed dialog carries that dialog's remote
     /// tag in To. Charges the sender that omitted it.

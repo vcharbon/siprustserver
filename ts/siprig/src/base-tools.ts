@@ -1,6 +1,7 @@
 /**
  * The base's TOOLS on the corpus route (`@sip/corpus` `Tools`): the
- * extractor `sipflow` ({@link sipflowOf}), the plain replay binary as the
+ * extractor `sipflow` ({@link sipflowOf}), `pivot-schema` as the generator's
+ * linter (`base-campaign-cells.ts` `pivotSchemaOf`), the plain replay binary as the
  * interpreter, the B2BUA runner as a managed lane's system, each taken as it
  * is where it is a file, never built; the base's case generator
  * (`@sip/corpus` `cut/base-generator.ts`) under the Call-ID derivation the
@@ -19,6 +20,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as fs from "node:fs"
 import * as path from "node:path"
+import { PIVOT_SCHEMA_VARIABLE, pivotSchemaOf } from "./base-campaign-cells.ts"
 import { BIN_DIR_VARIABLE, replayBinaryOf } from "./base-lane-hosting.ts"
 import { runnerBinaryOf } from "./base-hosted-lane.ts"
 
@@ -47,6 +49,8 @@ export interface Places {
   /** The `tsx` the generator runs under. */
   readonly tsx: string
   readonly sipflow: string
+  /** The `pivot-schema` the generator lints its documents with. */
+  readonly pivotSchema: string
   readonly replay: string
   readonly runner: string
   /** The workspace's root; none where no workspace is named. */
@@ -59,6 +63,7 @@ export const placesOf = (env: NodeJS.ProcessEnv, checkout: string, tsx: string, 
   checkout,
   tsx,
   sipflow: sipflowOf(env, checkout),
+  pivotSchema: pivotSchemaOf(env, checkout),
   replay: replayBinaryOf(env, checkout),
   runner: runnerBinaryOf(env, env[BIN_DIR_VARIABLE], checkout),
   workspace,
@@ -96,12 +101,13 @@ export const generatorOf = (places: Places): Tools.Generator => {
 }
 
 /** The packages of the base's tree, by their directory under `ts/`, whose sources the base generator runs. */
-const GENERATOR_PACKAGES = ["corpus", "pipeline", "contracts", "driver"]
+const GENERATOR_PACKAGES = ["corpus", "pipeline", "contracts", "driver", "toolchain"]
 
 /**
  * The paths under the base's tree that decide an extraction and a cut over
- * `places`: the extractor's bytes; the generator's packages, its default leg
- * rules, the workspace's statement and its `rig.toml` (the derivation).
+ * `places`: the extractor's bytes; the generator's packages, its linter's
+ * bytes, its default leg rules, the workspace's statement and its `rig.toml`
+ * (the derivation).
  */
 export const decidesOf = (places: Places): Tools.Decides => {
   const statement = statementOf(places.workspace)
@@ -113,6 +119,7 @@ export const decidesOf = (places: Places): Tools.Decides => {
     extraction: [path.relative(places.checkout, places.sipflow)],
     cut: [
       ...GENERATOR_PACKAGES.map((name) => path.join("ts", name, "src")),
+      path.relative(places.checkout, places.pivotSchema),
       path.relative(places.checkout, LegRules.DEFAULT_RULES),
       ...workspaceFiles.map((file) => path.relative(places.checkout, file))
     ]
@@ -128,6 +135,8 @@ export const layerOf = (places: Places) =>
         ready: (tool) =>
           tool === "extractor"
             ? readyAt(tool, places.sipflow, SIPFLOW_VARIABLE)
+            : tool === "linter"
+            ? readyAt(tool, places.pivotSchema, PIVOT_SCHEMA_VARIABLE)
             : tool === "interpreter"
             ? readyAt(tool, places.replay, "REPLAY_BIN")
             : readyAt(tool, places.runner, "B2BUA_RUNNER_BIN"),

@@ -78,10 +78,4 @@ impl B2buaMetrics {
             cell.store(n, Ordering::Relaxed);
         }
     }
-
-    /// The served flows last published in `state` (test/observability).
-    pub fn repl_serving_flows(&self, state: FlowLiveness) -> u64 {
-        let at = FlowLiveness::ALL.iter().position(|s| *s == state).unwrap_or(usize::MAX);
-        cells::get_at(&self.inner.repl_hold.flows, at)
-    }
 }

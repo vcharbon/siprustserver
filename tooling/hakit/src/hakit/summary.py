@@ -4,7 +4,8 @@ The status and why first (each integrity finding, each impact found), then the
 streams with their generator health, the unanswered calls by cause per stream
 and for priority calls against the others, then per window its phases, facts,
 recovery per stream and every class against its allowance, then the in-dialog
-and unattributed impacts.
+and unattributed impacts. A count of in-dialog findings counts each call once,
+under its worst class (`judge.worst_per_call`).
 """
 
 from __future__ import annotations
@@ -13,6 +14,8 @@ import json
 from datetime import UTC, datetime
 
 from . import jsonval as jv
+from .cdrjoin import CDR_MISMATCH
+from .judge import worst_per_call
 from .jsonval import Json
 from .reconcile import tolerated
 
@@ -22,8 +25,7 @@ def _t(ms: float) -> str:
 
 
 def _key(r: Json) -> str:
-    ra = r.get("retry_after")
-    tag = ("Retry-After" if ra else "no Retry-After") if isinstance(ra, bool) else None
+    tag = "Retry-After" if r.get("retry_after") else None
     return " ".join(str(x) for x in (r.get("stream"), r.get("code"), r.get("reason"), tag) if x is not None and x != "")
 
 
@@ -31,18 +33,32 @@ def _impact(r: Json) -> str:
     secs = f" ({r['seconds']} s of offered rate)" if "seconds" in r else ""
     unit = " s" if r["class"] == "recovery" else ""
     mark = "FINDING" if r.get("finding") is True else "ok"
+    if r["class"] == "established":
+        return (
+            f"- `established`: {r['count']} of the {r['calls']} calls up at the strike hurt (at least "
+            f"{r['min_calls']} up), allowed 0 — {mark}; a separate measure of calls the other rows and the "
+            "in-dialog findings count, not added to them"
+        )
     key = _key(r)
-    return f"- `{r['class']}`{' ' + key if key else ''}: {r['count']}{unit}{secs}, allowed {r['allowed']}{unit} — {mark}"
+    line = f"- `{r['class']}`{' ' + key if key else ''}: {r['count']}{unit}{secs}, allowed {r['allowed']}{unit} — {mark}"
+    if r["class"] == CDR_MISMATCH:
+        line += "; a separate measure of calls `established` and the in-dialog findings may count, not added to them"
+    return line
 
 
 def _budget(w: Json) -> str:
     return f"budget `{w['budget']}`" if w["budget"] else "no budget (allows nothing)"
 
 
+def _calls(n: int) -> str:
+    return f"{n} call{'' if n == 1 else 's'}"
+
+
 def _in_dialog_of(v: Json, event: str) -> dict[str, int]:
-    """The in-dialog impacts that name `event` among their candidate windows, by class and stream."""
+    """The calls with in-dialog impacts that name `event` among their
+    candidate windows, each once under its worst class, by class and stream."""
     out: dict[str, int] = {}
-    for i in jv.objs(v, "in_dialog"):
+    for i in worst_per_call(jv.objs(v, "in_dialog")):
         if event in jv.strings(i, "candidate_windows"):
             key = f"`{i['class']}` {i['stream']}"
             out[key] = out.get(key, 0) + 1
@@ -59,12 +75,18 @@ def _why(v: Json) -> list[str]:
         dialog = _in_dialog_of(v, str(w["event"]))
         if dialog:
             listed = ", ".join(f"{k} x{n}" for k, n in sorted(dialog.items()))
-            out.append(f"- window {w['event']} is a candidate of {sum(dialog.values())} in-dialog findings: {listed} — FINDING")
-    n_dialog = len(jv.objs(v, "in_dialog"))
-    if n_dialog:
-        out.append(f"- {n_dialog} in-dialog findings in all")
+            out.append(
+                f"- window {w['event']} is a candidate of {_calls(sum(dialog.values()))} with in-dialog findings, "
+                f"each under its worst class: {listed} — FINDING"
+            )
+    entries = jv.objs(v, "in_dialog")
+    if entries:
+        out.append(f"- {len(entries)} in-dialog findings on {_calls(len(worst_per_call(entries)))} in all")
     out += [f"- unattributed: {_impact(r)[2:]}" for r in jv.objs(v, "unattributed")]
     out += [f"- {_limiter(r)[2:]}" for r in jv.objs(v, "limiters")]
+    end = jv.opt_obj(v, "end_check")
+    if end is not None:
+        out += [f"- end of the run: {line[2:]}" for line in _end_check(v)[1:] if line.endswith("FINDING")]
     return out or ["- every impact within its allowance, measurement intact"]
 
 
@@ -85,8 +107,7 @@ def _streams(v: Json) -> list[str]:
 
 CAUSE_COLUMNS = (
     ("expected", "expected ending"),
-    ("dependency_fault", "dependency fault (503)"),
-    ("overload", "overload (503 + Retry-After)"),
+    ("refused", "refused (bare 503)"),
     ("silent_after_provisional", "a provisional, then no final"),
     ("setup_timeout", "no response, then the give-up"),
     ("cut", "cut / not released"),
@@ -107,7 +128,7 @@ def _share(t: Json) -> str:
 def _tally_table(head: str, rows: list[tuple[str, Json]]) -> list[str]:
     cols = " | ".join(name for _, name in CAUSE_COLUMNS)
     out = [
-        f"| {head} | calls | answered | {cols} | answered, dependency faults left out |",
+        f"| {head} | calls | answered | {cols} | answered, refusals left out |",
         "|---" * (4 + len(CAUSE_COLUMNS)) + "|",
     ]
     for name, t in rows:
@@ -134,9 +155,9 @@ def _where(name: str, t: Json) -> list[str]:
 def _unanswered(v: Json) -> list[str]:
     streams = jv.objs(jv.obj(v, "unanswered"), "streams")
     out = [
-        "Every call that did not end answered, in exactly one cause. A dependency fault is a 503 without "
-        "Retry-After whose setup overlaps a window whose budget allows one; where is the incident kind of that "
-        "window, or `outside`.",
+        "Every call that did not end answered, in exactly one cause. A refusal is a bare 503 whose setup "
+        "overlaps a window whose budget allows one; a 503 with a Retry-After is `other`. Where is the incident "
+        "kind of that window, or `outside`.",
         "",
         *_tally_table("stream", [(str(s["stream"]), s) for s in streams]),
         "",
@@ -149,7 +170,7 @@ def priority_verdict(group: Json | None) -> str:
     if group is None or not jv.strings(group, "streams"):
         return "No `run` stream places priority calls."
     said = {
-        "overload": "refused for overload",
+        "refused": "refused with a bare 503",
         "silent_after_provisional": "left with a provisional and no final",
         "setup_timeout": "timed out",
         "cut": "cut or never released",
@@ -157,7 +178,7 @@ def priority_verdict(group: Json | None) -> str:
     other = [c for c in jv.objs(group, "causes") if c["cause"] == "other"]
     n_other = sum(int(jv.number(c, "count")) for c in other)
     if not any(_cause_count(group, c) for c in said) and not n_other:
-        return "No priority call was refused for overload, left with a provisional and no final, timed out, cut or ended otherwise."
+        return "No priority call was refused with a bare 503, left with a provisional and no final, timed out, cut or ended otherwise."
     parts: list[str] = []
     for cause, what in said.items():
         rows = [c for c in jv.objs(group, "causes") if c["cause"] == cause]
@@ -189,7 +210,7 @@ def _findings(w: Json, dialog: dict[str, int]) -> str:
     """The window's findings as its heading counts them: those against its
     allowances, then the in-dialog findings that name it a candidate."""
     against = f"{w['findings']} findings against its allowances"
-    return f"{against}, candidate of {sum(dialog.values())} in-dialog findings" if dialog else against
+    return f"{against}, candidate of {_calls(sum(dialog.values()))} with in-dialog findings" if dialog else against
 
 
 def _window(w: Json, dialog: dict[str, int]) -> list[str]:
@@ -207,9 +228,47 @@ def _window(w: Json, dialog: dict[str, int]) -> list[str]:
         out.append(f"- {r['stream']} back {'never' if got is None else f'{got} s after healed'}")
     rows = jv.objs(w, "impacts")
     out += [_impact(r) for r in rows] or ["- no impact"]
-    out += [f"- in-dialog {k}: {n} (this window a candidate) — FINDING" for k, n in sorted(dialog.items())]
+    out += [f"- in-dialog {k}: {_calls(n)} (this window a candidate) — FINDING" for k, n in sorted(dialog.items())]
     out += [_metric(m) for m in jv.objs(w, "metrics")]
+    own = jv.opt_obj(w, "owners")
+    if own is not None:
+        struck = ", ".join(jv.strings(own, "struck")) or "none"
+        if own["unread"] is True:
+            out.append(f"- owners (struck {struck}): unread, no capture or no target")
+        else:
+            foreign = jv.objs(own, "foreign")
+            out.append(
+                f"- owners (struck {struck}): {own['impacted']} impacted calls, {own['unknown']} not in the capture, "
+                f"{own['unrouted']} never routed, {len(foreign)} listed owned elsewhere"
+            )
+            out += [f"  - {f['call_id']} `{f['class']}` owned by {f['primary']}/{f['backup']}" for f in foreign]
+    tier = jv.opt_obj(w, "tier")
+    if tier is not None:
+        by = jv.strings(tier, "degraded_by")
+        why = f" ({', '.join(by)} above its bound)" if by else ""
+        out.append(f"- tier at {_t(jv.number(tier, 'strike_ms'))}: **{tier['label']}**{why}")
+        out += [_metric(m) for m in jv.objs(tier, "reads")]
     out.append("")
+    return out
+
+
+def _end_check(v: Json) -> list[str]:
+    end = jv.opt_obj(v, "end_check")
+    if end is None:
+        return ["- not read"]
+    out = [f"- read at {_t(jv.number(end, 'read_at_ms'))}"]
+    for g in jv.objs(end, "gauges"):
+        held = jv.objs(g, "held")
+        if "error" in g:
+            state = f"unread: {g['error']}"
+        elif not jv.obj(g, "pods"):
+            state = "no series"
+        else:
+            state = ", ".join(f"{h['pod']} {float(str(h['value'])):g}{' (faulted, exempt)' if h['exempt'] else ''}" for h in held)
+            state = state or "0 on every pod"
+            absent = jv.strings(g, "absent")
+            state += f"; no series on {', '.join(absent)}" if absent else ""
+        out.append(f"- `{g['metric']}`: {state}{' — FINDING' if g['finding'] is True else ''}")
     return out
 
 
@@ -259,6 +318,8 @@ def render(v: Json) -> str:
     out += [_impact(r) for r in jv.objs(v, "unattributed")] or ["- none"]
     out += ["", "## Limiters", ""]
     out += [_limiter(r) for r in jv.objs(v, "limiters")] or ["- every limiter in its band"]
+    out += ["", "## End of the run", ""]
+    out += _end_check(v)
     out += ["", "## Integrity", ""]
     out += [_integrity(i) for i in jv.objs(v, "integrity")] or ["- none"]
     return "\n".join(out) + "\n"

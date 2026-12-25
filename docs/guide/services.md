@@ -87,14 +87,26 @@ change them (ADR-0017).
 home, and each home faces one network (ADR-0080). Each leg of a call lives on one home. All the
 messages of a leg go out from that home, and its Via and Contact show the address of that home.
 The leg of the caller lives on the home that her INVITE came in on: `new_call` gets that home.
-A route can name the home of the leg that it dials, in `destination.home`. If the route names
-no home, the call engine dials the leg on the home of the caller. An answer to `call_refer` can
-also name a home in `destination.home`. If it names no home, the call engine dials the target
-on the home of the leg that sent the REFER. A home name that the worker does not have stops the
-dial, and no INVITE goes out:
+A route can name the home of the leg that it dials, in `destination.home`. An answer to
+`call_refer` can do the same for the target. The section below tells what the call engine does
+with a route that names no home. A home name that the worker does not have stops the dial, and
+no INVITE goes out:
 
 - on `new_call` and on `call_failure`, the caller gets 503;
 - on `call_refer`, the referrer gets a NOTIFY with 503, and the call continues.
+
+**The transport of a leg.** Each home uses one transport: UDP, or TCP (ADR-0085). A route can
+state the transport of the leg that it dials, `udp` or `tcp`, in `destination.transport`. The
+call engine then dials from the home that has this transport on the IP address of the caller's
+home. If there is no such home, no INVITE goes out, as for an unknown home name. A route that
+states no home and no transport uses UDP. If the worker has no UDP on that address, the call
+engine dials from the home of the caller. For a transfer, the leg that sent the REFER takes the
+place of the caller. The size of a message never changes its transport.
+
+When no connection opens to a callee, the leg fails after the time to connect (1.5 s
+by default), or at once if the callee refuses the connection. `call_failure` gets
+`timeout_kind: "unreachable"`. If you let the failure stand, the caller gets 503. When a
+connection closes, the calls on it continue: the next message opens a new connection.
 
 The call engine never writes the address of one home on a message of the other network. It
 sends the text that a party wrote as the party wrote it: the headers that it relays, the
@@ -138,8 +150,8 @@ A request kind can name these methods: INVITE, ACK, BYE, CANCEL, PRACK, UPDATE, 
 MESSAGE, NOTIFY and REFER, the methods that the call engine sends in a call. The names are
 case-sensitive (RFC 3261 §7.1): a request kind `bye` names no message. A response kind can name
 the responses to every method that the call engine receives in a call, also the responses that
-the call engine sends on its own: the 489 to a SUBSCRIBE and the 405 to a method that it does
-not relay. A response kind can name every status of a response to an INVITE. For the other
+the call engine sends on its own: the 489 to a SUBSCRIBE, the 405 to a method that it does
+not relay and the 501 to a method that it does not recognise. A response kind can name every status of a response to an INVITE. For the other
 methods it can name only finals, because the call engine sends no provisional response to them.
 It cannot name a response to an ACK or to a CANCEL: the transaction layer answers a CANCEL.
 
@@ -262,7 +274,7 @@ call flows are in the failover tests. A route answer turns each one on for a cal
 | Built-in service | What it does |
 |---|---|
 | `relayFirst18x` | Shows the caller one early dialog when the call forks. It sends the first 18x as a 180 with no body. A policy that you select says which later 18x it relays, and a strategy says what it does with their SDP. |
-| `transfer` | Blind transfer on REFER. It asks your decision engine, calls the target, and realigns the media of the two parties. It refuses a REFER with Replaces (501). |
+| `transfer` | Blind transfer on REFER. It asks your decision engine, calls the target, and realigns the media of the two parties. It refuses a REFER with Replaces (501). When `call_release` routes the call again, the new destination replaces the transfer: the referrer gets a NOTIFY with 487, and a later REFER gets 491. |
 
 One service is a sample.
 
@@ -313,17 +325,49 @@ format as the platform checks.
 To give the worker homes, set `first_home` and `further_homes` on the `RunnerEnv` before
 `bind`. No environment variable sets them. `first_home` is the name of the home that
 `B2BUA_LISTEN` binds and `B2BUA_ADVERTISE` shows. When you set it, the worker has that home, and
-a route can name it, even with no further home. Each further home has a name and one address:
-the worker binds that address, and the legs on that home show it. Each home gets the same queue
-bound, the same socket buffers and an ingress brake of its own, so a refusal goes out from the
-home that the INVITE came in on. All the homes use one refusal memo. Then `spawn` and
-`spawn_anchored` start the worker on one socket for each home. A worker of several homes binds
+a route can name it, even with no further home. Each further home has a name, one address and
+a transport, UDP, TCP or TLS (`FurtherHome::new`): the worker binds that address, and the legs on
+that home show it. The first home uses UDP. A home on UDP and a home on TCP can have the same
+address and port. A home can show another host in its Contact (`contact_host`), for example the
+name of its certificate. Each home gets the same socket buffers and an ingress brake of its own,
+so a refusal goes out from the home that the INVITE came in on. Each has the same queue bound; a
+home on TCP or TLS can have its own (`queue_max`) and its own bounds
+(`limits`): of a connection, of how many peers may open, in all, from one address and from one
+peer, and of how many the worker opens. On TCP nobody proves a name, so the boxes behind one NAT
+count as one address: raise `limits.door.max_per_address` for them. All the homes use one refusal memo.
+
+For a home on TLS, call `bind_with` in place of `bind`, with `Connections::default().secured(name,
+tls)`. `tls` is a `sip_tls::Tls`: keep it, and call `replace` on it to change certificates or
+peers while the worker runs. The worker never serves a TLS home without it. `counted_in` gives the
+number of peers that the metrics show apart, and their groups. A `NamedPeers` entry that gives one
+name to many boxes (`peer`) makes them one peer: raise `limits.door.max_per_peer` and
+`limits.max_queued` for them. To keep places for the peers that
+connect from an address you did not state, set `known_addresses` to a `RecentPeers`, or to a memory of your own. Group the peers of an authority
+that can name many: each name it proves takes one of these places for the life of the worker.
+
+`limited_by` holds each authenticated peer to a number of messages. `PeerRates` gives every peer
+the same rates, of new calls and of messages; write a `MessageLimit` of your own to give each
+customer its own. Past the limit, a new call gets a 503 and a request in a dialog gets a 500 with
+a `Retry-After`. A limit can also close the connection. A peer that sends too much is read at the
+rate of `limits.refused`, so to refuse it costs little.
+
+Set a limit when you do not trust each peer to send a sensible rate. With none, one peer can use
+all the new calls that the worker accepts in a second, and on a worker of 2 threads it can use
+enough CPU for the worker to refuse the calls of all. Two things stay with a limit. A peer can mark
+its calls as emergency calls: only a limit that closes the connection holds those. And boxes that
+share one name share its rates, its places and its connections: one that sends too much has the
+calls of the others refused, and a limit that closes can close theirs.
+
+Then `spawn` and `spawn_anchored` start the worker on one socket for each home. A worker of several homes binds
 the address that each home shows: it cannot bind a private address and show a public one. The
 worker checks all the homes before it binds a socket, and refuses to start, with a line that
 gives the cause, when:
 
 - a home is set and the worker is behind the front proxy;
-- two homes have one name or one address, a name is empty, or a home has port 0;
+- two homes have one name, or one address on one transport, a name is empty, or a home has port 0;
+- a bound in `limits` is 0;
+- the homes on TCP and TLS may hold more connections than the process may open files;
+- nothing secures a home on TLS, or a `secured` name is not a home on TLS;
 - a further home has a wildcard address or a group address;
 - there is a further home, and the first home has no name, `B2BUA_LISTEN` is not
   `B2BUA_ADVERTISE` (a wildcard too, the default `0.0.0.0:5060` included: set it to the address
@@ -443,7 +487,7 @@ bound, see [engineering-rules.md](engineering-rules.md).
 | Multipart bodies (RFC 5621) | Yes: keep, replace, attach parts |
 | One session per dialog (RFC 3264 §8) | Yes. See [The origin of a session description](#the-origin-of-a-session-description). |
 | Privacy (RFC 3323), Reason (RFC 3326), P-Charging-Vector (RFC 7315) | Yes |
-| Session timers (RFC 4028) | Relayed end to end, except where a declared `Supported` does not name `timer`. The worker runs no session timer of its own. |
+| Session timers (RFC 4028) | Relayed end to end, except where a declared `Supported` does not name `timer`. An interval below the 90 s floor draws 422 when the request supports `timer`, and is raised to the floor when it does not. The worker runs no session timer of its own. |
 | Redirection | The worker can send a 3xx. It does not follow a 3xx from a callee. |
 | Transport | UDP |
 

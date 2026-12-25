@@ -1,29 +1,37 @@
 schema: incident.v1
 name: cpu_hog
 description: >-
-  A noisy neighbour: busy-loop workers started on the node of each target pod,
-  outside every pod's cgroup and without touching the target's CPU quota, so
-  the target is not throttled but starved (its runnable tasks wait for a CPU).
-  On kind every node shares the host's CPUs, so the whole host, and every
-  container on it, is starved. Evidence is read at inject and before heal: the
-  node's busy CPU share, the target cgroup's CPU pressure stall
-  (cpu.pressure some total) and throttled periods (cpu.stat nr_throttled),
-  and the UDP receive-buffer and input errors of the target's network
-  namespace. The probe refuses the window (not proven) when no target stalled
-  at least proof_stall_ms, so a pass under no real starvation is not a pass.
+  A noisy neighbour: each target pod is confined to a CPU set of its own
+  (whole cores, cpus CPUs, from the node's highest down, disjoint between
+  targets) and busy-loop workers pinned to that set start outside every pod's
+  cgroup, without touching the target's CPU quota, so the target is not
+  throttled but starved (its runnable tasks wait for a CPU). Every other CPU
+  stays free of the hog: on kind, where every node shares the host's CPUs, the
+  rest of the host and its other containers (the load generators) keep theirs.
+  The target's prior cpuset is put back at heal, or when the workers' loop
+  ends by its own timeout. Evidence is read at inject and before heal: the
+  node's busy CPU share, the target cgroup's CPU pressure stall (cpu.pressure
+  some total) and throttled periods (cpu.stat nr_throttled), and the UDP
+  receive-buffer and input errors of the target's network namespace. The probe
+  refuses the window (not proven) when no target stalled at least
+  proof_stall_ms, so a pass under no real starvation is not a pass.
 kind: fault
 target:
   selector: app=b2bua-worker
   pick: one
 params:
+  cpus:
+    type: integer
+    default: 0
+    description: The CPUs each target is confined to, rounded up to whole cores; 0 takes the target pod's CPU request, rounded up.
   share:
     type: number
     default: 0.95
-    description: The share of the node's CPUs busy-looped (workers = ceil(share x CPUs)), above 0 and at most 2.
+    description: The share of the target's CPU set busy-looped (workers = ceil(share x the set's CPUs)), above 0 and at most 2.
   workers:
     type: integer
     default: 0
-    description: The busy workers per node, over share when above 0.
+    description: The busy workers per target, over share when above 0.
   nice:
     type: integer
     default: 0

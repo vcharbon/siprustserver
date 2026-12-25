@@ -152,7 +152,7 @@ impl B2buaMetrics {
     /// `why`; called once per opened session.
     pub fn cdr_broker_session_ended(&self, why: BrokerSessionEnd) {
         let live = &self.inner.cdr.sessions_live;
-        let _ = live.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+        let _ = live.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
         add_at(&self.inner.cdr.session_ends, why as usize, 1);
     }
 

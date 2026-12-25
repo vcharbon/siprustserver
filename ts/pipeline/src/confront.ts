@@ -124,7 +124,7 @@ export const confront = (input: ConfrontInput): Confronted => {
     probes,
     compared: headers.compared,
     unreferenced: headers.unreferenced,
-    context: caseContextOf(input.pivot, runShape(input.verdict, input.recordings), input.packOf)
+    context: caseContextOf(input.pivot, runShape(input.recordings), input.packOf)
   }
 }
 
@@ -148,7 +148,7 @@ export const confrontShapes = (input: Pick<ConfrontInput, "pivot" | "verdict" | 
       ...shapeProbes(input.verdict, steps, input.recordings),
       ...retransmissionProbes(input.pivot.deviations ?? [], input.recordings)
     ].map(placerOf(input.pivot, steps)),
-    context: caseContextOf(input.pivot, runShape(input.verdict, input.recordings), input.packOf)
+    context: caseContextOf(input.pivot, runShape(input.recordings), input.packOf)
   }
 }
 
@@ -259,38 +259,21 @@ const statesReliable = (msg: Flow.Step["msg"]): boolean =>
       (h.name.toLowerCase() === "require" && /\b100rel\b/i.test(h.value))
   )
 
-/** Whether a recorded datagram is a BYE request. */
-const isBye = (message: Bundle.RecordedMessage): boolean => {
-  const line = startLineOf(headText(message))
-  return line !== undefined && line.kind === "request" && line.method === "BYE"
-}
-
-/**
- * The run's own shape, counted off the verdict and the recording. `in` is the
- * direction the scripted actor RECEIVED on, so a BYE there is one the SYSTEM
- * sent — the only teardown a leg's own recording can attribute.
- */
+/** The run's own shape, read off the recording. */
 const runShape = (
-  verdict: Bundle.RunVerdict,
   recordings: ReadonlyMap<string, ReadonlyArray<Bundle.RecordedMessage>>
-): CaseContext["run"] => {
-  const legs = [...recordings.values()]
-  return {
-    ...(verdict.abandoned?.step === undefined ? {} : { abandonedAt: verdict.abandoned.step }),
-    messages: legs.reduce((total, leg) => total + leg.length, 0),
-    legs: legs.length,
-    legsTornDownBySystem: legs.filter((leg) => leg.some((m) => m.dir === "in" && isBye(m))).length,
-    openers: new Map(
-      [...recordings].flatMap(([leg, recording]) => {
-        const opener = recording.find((m) => m.repeat_of === undefined && scopeOf(m)?.kind === "initial-invite")
-        return opener === undefined ? [] : [[leg, headersInOrder(opener)] as const]
-      })
-    ),
-    receptions: receptionsOf(recordings),
-    sent: sentOf(recordings),
-    byeAheadOfInviteFinal: byeAheadOfInviteFinal(recordings)
-  }
-}
+): CaseContext["run"] => ({
+  legs: recordings.size,
+  openers: new Map(
+    [...recordings].flatMap(([leg, recording]) => {
+      const opener = recording.find((m) => m.repeat_of === undefined && scopeOf(m)?.kind === "initial-invite")
+      return opener === undefined ? [] : [[leg, headersInOrder(opener)] as const]
+    })
+  ),
+  receptions: receptionsOf(recordings),
+  sent: sentOf(recordings),
+  byeAheadOfInviteFinal: byeAheadOfInviteFinal(recordings)
+})
 
 /** One classified row, ready for `confrontation.ndjson`. */
 export const recordOf = (
@@ -1219,9 +1202,10 @@ const repeatReader = (recordings: ReadonlyMap<string, ReadonlyArray<Bundle.Recor
  * so the two carry different signatures and a lane blesses them separately.
  * Only a REQUEST can be serviced; a stray response answers nothing and stays an
  * extra message. A request the leg serviced although its CSeq skipped the
- * dialog's sequence (RFC 3261 §12.2.1.1) is the sender's numbering fault, not
- * a request the script did not expect: its action is `cseq-skip`. A datagram
- * no step claimed states the leg and CSeq it arrived with (`stray`).
+ * dialog's sequence or went backwards on it (RFC 3261 §12.2.1.1) is the
+ * sender's numbering fault, not a request the script did not expect: its
+ * action is `cseq-skip` or `cseq-backwards`. A datagram no step claimed states
+ * the leg and CSeq it arrived with (`stray`).
  */
 const strayProbe = (
   step: string,
@@ -1233,7 +1217,8 @@ const strayProbe = (
   const serviced =
     arrived.kind === "request" &&
     (answered.get(leg)?.has(`${arrived.cseq} ${arrived.method.toUpperCase()}`) ?? false)
-  const action = detail !== undefined && CSEQ_SKIP.test(detail) ? "cseq-skip" : "auto-reacted"
+  const fault = CSEQ_FAULT.exec(detail ?? "")?.[1]
+  const action = fault === undefined ? "auto-reacted" : fault === "skips" ? "cseq-skip" : "cseq-backwards"
   const stray = step === "" && arrived.kind !== "unreadable" ? { stray: { leg, cseq: arrived.cseq } } : {}
   return {
     step,
@@ -1250,11 +1235,12 @@ const strayProbe = (
 }
 
 /**
- * The dialog verdict of a CSeq skip as an `unexpected-datagram` failure's
- * `detail` states it: the interpreter writes the scenario harness's
- * `DialogVerdict` display there (`<method> CSeq <n> skips on From-tag ...`).
+ * The dialog verdict of a CSeq out of order as an `unexpected-datagram`
+ * failure's `detail` states it: the interpreter writes the scenario harness's
+ * `DialogVerdict` display there (`<method> CSeq <n> skips on From-tag ...`,
+ * `<method> CSeq <n> goes backwards on From-tag ...`).
  */
-const CSEQ_SKIP = /^\S+ CSeq \d+ skips on From-tag /
+const CSEQ_FAULT = /^\S+ CSeq \d+ (skips|goes backwards) on From-tag /
 
 /** The scope a substitution pins: the initial-INVITE final, or the answered transaction. */
 const substitutionScope = (step: Flow.Step | undefined, observed: number): MsgScope => {

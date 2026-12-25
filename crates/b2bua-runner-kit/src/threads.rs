@@ -12,6 +12,10 @@
 //!   broker session's tasks run there). The poll watchdog never watches it:
 //!   a sink that stalls costs records, counted, never the process.
 //!
+//! - `securing`: the handshakes of the homes over TLS, started with the first such
+//!   home, so a flood of them takes this thread's time and never a call's. Unwatched:
+//!   each handshake is bounded in time, and as many as run at once.
+//!
 //! [`start`] runs once, before the worker serves ([`crate::runtime::block_on`]).
 //! A process that never started them (a test on a runtime of its own) runs
 //! each on the runtime of the calling task.
@@ -46,6 +50,14 @@ pub fn start() -> io::Result<()> {
     };
     let _ = THREADS.set(threads);
     Ok(())
+}
+
+/// The securing thread's runtime, started on the first call and one for the process's
+/// life. `Err` when it does not start: the worker refuses to boot.
+pub(crate) fn securing() -> Result<Handle, String> {
+    static SECURING: OnceLock<Result<Handle, String>> = OnceLock::new();
+    let start = || runtime_thread("securing").map_err(|e| format!("the securing thread: {e}"));
+    SECURING.get_or_init(start).clone()
 }
 
 /// The control thread's runtime, or the calling task's when [`start`] has

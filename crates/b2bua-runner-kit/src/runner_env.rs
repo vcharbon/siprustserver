@@ -10,7 +10,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use b2bua::cdr::BufferedCdrWriter;
-use b2bua::config::{B2buaConfig, CapacityConfig, CdrConfig};
+use b2bua::config::{B2buaConfig, CapacityConfig, CaptureLimits, CdrConfig};
 use sip_message::{Exemptions, SipParserLimits};
 
 use crate::{
@@ -102,9 +102,14 @@ pub struct RunnerEnv {
     /// `B2BUA_NEW_CALL_QUEUE_HEADROOM_PCT` — share of the call cap kept back
     /// from normal new INVITEs, percent (default 5).
     pub new_call_queue_headroom_percent: u8,
-    /// `B2BUA_MAX_MESSAGES_PER_CALL` — loop/runaway cap-defense (default 200:
-    /// headroom for a multi-hour keepalive-held call).
+    /// `B2BUA_MAX_MESSAGES_PER_CALL` — the SIP messages a call may take
+    /// between two keepalives (default 200).
     pub max_messages_per_call: u64,
+    /// `B2BUA_MAX_EVENTS_PER_CALL` — the events a call may handle between two
+    /// keepalives, its messages among them (default 2000; refused: 0, less
+    /// than `B2BUA_MAX_MESSAGES_PER_CALL`, less than twice the limiter
+    /// refreshes of one keepalive interval).
+    pub max_events_per_call: u64,
     /// `B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME` — the per-call work bound over
     /// the call's life (default 100_000; 0 is refused).
     pub max_messages_per_call_lifetime: u64,
@@ -139,8 +144,8 @@ pub struct RunnerEnv {
     /// 2..=32. In-dialog INVITE and non-INVITE never read it.
     pub invite_first_response_timeout_sec: i64,
     /// `B2BUA_CALL_CONTROL_TIMEOUT_MS` — the setup budget from an initial
-    /// INVITE's receipt to its final, an off-turn consult's deadline per round
-    /// trip (default 5000; <= 0 is refused at startup — ADR-0022 X1).
+    /// INVITE's receipt to its final, whose rest a later failure consult gets
+    /// (default 5000; <= 0 is refused at startup — ADR-0022 X1).
     pub call_control_timeout_ms: i64,
     /// `B2BUA_CALL_START_BOUND_MS` — how long after its INVITE's receipt a
     /// new call's turn may start (default 4000; not above zero or not below
@@ -156,8 +161,9 @@ pub struct RunnerEnv {
     pub cps_bucket_rate: u32,
     /// `B2BUA_OVERLOAD_PANIC_ELU_THRESHOLD` — panic-ELU backstop (default 0.75).
     pub overload_panic_elu_threshold: f64,
-    /// `B2BUA_RETRY_AFTER_BASE_SEC` — base Retry-After on overload 503s, floored
-    /// at 1 s (default 5).
+    /// `B2BUA_RETRY_AFTER_BASE_SEC` — base Retry-After of the 500 to an
+    /// in-dialog INVITE the worker could not take now, floored at 1 s
+    /// (default 5).
     pub retry_after_base_sec: u32,
     /// `WORKER_ALLOWED_TARGET_SUFFIXES` — b-leg destination allow-list,
     /// comma-separated (default `.svc.cluster.local`; `*` = allow all, the
@@ -168,8 +174,8 @@ pub struct RunnerEnv {
     /// new, non-emergency INVITE is shed with a STATELESS 503 before the parser
     /// runs — the cheapest shed in the stack, ahead of the router's admission rungs.
     pub udp_ingress_brake_pct: u32,
-    /// `B2BUA_RETRY_AFTER_JITTER_SEC` — every new-call 503's Retry-After is
-    /// uniform over `[max(base, 1), max(base, 1) + jitter]` (default 5).
+    /// `B2BUA_RETRY_AFTER_JITTER_SEC` — that 500's Retry-After is uniform
+    /// over `[max(base, 1), max(base, 1) + jitter]` (default 5).
     pub retry_after_jitter_sec: u32,
     /// `B2BUA_RELAY_HEADERS` — opt-in transparent header relay, comma-separated
     /// names copied from the a-leg INVITE onto every originated b-leg INVITE
@@ -184,9 +190,12 @@ pub struct RunnerEnv {
     pub trace_header: bool,
     /// The call record's message ring: `B2BUA_CDR_MESSAGE_RING` (the
     /// per-leg cap, default 0 = off), `B2BUA_CDR_CAPTURED_HEADERS` (the
-    /// names every entry captures, default none) and
+    /// names every entry captures, default none),
     /// `B2BUA_CDR_FINAL_RESPONSE_HEADERS` (the names an INVITE final's
-    /// entry captures instead, default the captured ones); blank = unset.
+    /// entry captures instead, default the captured ones),
+    /// `B2BUA_CDR_HEADER_VALUE_BYTES` and `B2BUA_CDR_HEADER_ENTRY_BYTES` (the
+    /// most bytes an entry keeps of one value and of all its lines, default
+    /// [`CaptureLimits::default`]); blank = unset.
     pub cdr: CdrConfig,
     /// `LIMITER_URL` as the limiter's `host:port` (boot refuses a malformed
     /// value); empty when unset → `NoopLimiter` (fail-open).
@@ -299,21 +308,28 @@ pub(crate) fn cdr_queue_from_lookup(
 }
 
 /// `B2BUA_CDR_MESSAGE_RING` (default `0`, off), `B2BUA_CDR_CAPTURED_HEADERS`
-/// (comma-separated, default none) and `B2BUA_CDR_FINAL_RESPONSE_HEADERS`
-/// (comma-separated, default the captured ones) as `lookup` states them; a
-/// blank value, or a list naming no header, is unset. An unparsable cap is
-/// the error.
+/// (comma-separated, default none), `B2BUA_CDR_FINAL_RESPONSE_HEADERS`
+/// (comma-separated, default the captured ones), `B2BUA_CDR_HEADER_VALUE_BYTES`
+/// and `B2BUA_CDR_HEADER_ENTRY_BYTES` (default [`CaptureLimits::default`]) as
+/// `lookup` states them; a blank value, or a list naming no header, is unset.
+/// An unparsable count is the error, naming its variable.
 pub(crate) fn cdr_ring_from_lookup(
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<CdrConfig, String> {
-    let message_ring = stated(lookup("B2BUA_CDR_MESSAGE_RING"))
-        .map(|v| v.parse().map_err(|e| format!("B2BUA_CDR_MESSAGE_RING={v:?}: {e}")))
-        .transpose()?
-        .unwrap_or(0);
+    let count = |key: &str, unset: usize| -> Result<usize, String> {
+        stated(lookup(key))
+            .map_or(Ok(unset), |v| v.parse().map_err(|e| format!("{key}={v:?}: {e}")))
+    };
+    let limits = CaptureLimits::default();
     Ok(CdrConfig {
-        message_ring,
+        message_ring: count("B2BUA_CDR_MESSAGE_RING", 0)?,
+        capture_limits: CaptureLimits {
+            value_bytes: count("B2BUA_CDR_HEADER_VALUE_BYTES", limits.value_bytes)?,
+            entry_bytes: count("B2BUA_CDR_HEADER_ENTRY_BYTES", limits.entry_bytes)?,
+        },
         captured_headers: stated_list(lookup("B2BUA_CDR_CAPTURED_HEADERS")).unwrap_or_default(),
         final_response_headers: stated_list(lookup("B2BUA_CDR_FINAL_RESPONSE_HEADERS")),
+        served_first_headers: Vec::new(),
     })
 }
 
@@ -407,6 +423,7 @@ impl RunnerEnv {
                 "5",
             )?,
             max_messages_per_call: knob(lookup, "B2BUA_MAX_MESSAGES_PER_CALL", "200")?,
+            max_events_per_call: knob(lookup, "B2BUA_MAX_EVENTS_PER_CALL", "2000")?,
             max_messages_per_call_lifetime: knob(
                 lookup,
                 "B2BUA_MAX_MESSAGES_PER_CALL_LIFETIME",

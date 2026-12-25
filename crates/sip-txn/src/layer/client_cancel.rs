@@ -11,6 +11,7 @@ use crate::metrics::method_slot;
 
 use super::home::Homes;
 use super::lifetime::Hold;
+use super::next_hop::NextHop;
 use super::owner::Owner;
 use super::txn::{CancelWire, Timer, TxnRef};
 
@@ -26,7 +27,8 @@ impl Owner {
             Some(t) => match t.held_cancel.as_mut() {
                 Some(h) if h.wire == CancelWire::Held => {
                     h.wire = CancelWire::Sent;
-                    Some((h.buf.clone(), h.dest, t.lifetime.gave_up(), t.call_id.clone(), t.home))
+                    let hop = NextHop { address: h.dest, peer: t.peer.clone() };
+                    Some((h.buf.clone(), hop, t.lifetime.gave_up(), t.call_id.clone(), t.home))
                 }
                 _ => None,
             },
@@ -51,14 +53,14 @@ impl Owner {
     /// fresh ladder even after a ceiling).
     pub(super) fn arm_cancel_timers(&mut self, branch: &str) {
         self.bound_after_cancel(branch);
+        let Some(home) = self.clients.get(branch).map(|t| t.home) else { return };
+        let armed = self.ladder_on(home, Schedule::rfc(Class::CancelClient));
         let Some(txn) = self.clients.get_mut(branch) else { return };
         if txn.cancel_retransmit_key.is_some() {
             return;
         }
         let Some(h) = txn.held_cancel.as_mut() else { return };
-        let Some((ladder, first)) = Ladder::armed(Schedule::rfc(Class::CancelClient)) else {
-            return;
-        };
+        let Some((ladder, first)) = armed else { return };
         h.ladder = Some(ladder);
         let timer = Timer::CancelRetransmit(branch.to_string());
         txn.cancel_retransmit_key = Some(delay_queue::insert(&mut self.timers, timer, first));
@@ -77,7 +79,8 @@ impl Owner {
             Some(t) if t.state.is_active() => match t.held_cancel.as_mut() {
                 Some(h) if h.wire != CancelWire::Held => {
                     let rearm = h.ladder.as_mut().and_then(Ladder::advance);
-                    Some((h.buf.clone(), h.dest, rearm, t.call_id.clone(), t.home))
+                    let hop = NextHop { address: h.dest, peer: t.peer.clone() };
+                    Some((h.buf.clone(), hop, rearm, t.call_id.clone(), t.home))
                 }
                 _ => None,
             },

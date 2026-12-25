@@ -9,11 +9,11 @@ use crate::dispatch::{Discard, PastBound};
 use crate::drain::DrainExit;
 use catalogue::worker::{DRAIN_BUCKETS, PAST_BOUND, REMOVAL_CLASS};
 
+mod call_windows;
 pub mod catalogue;
 mod cdr;
 mod cells;
 mod dispatch_labels;
-mod durations;
 mod limiter;
 mod operator;
 mod read_dead_reaps;
@@ -28,6 +28,8 @@ mod setup_times;
 pub mod shell;
 mod turn_counts;
 mod udp_transport;
+mod unbacked_calls;
+mod whole_histogram;
 mod wire_drops;
 
 pub(crate) use dispatch_labels::{discard_label, past_bound_label, DISCARD_SITES, PAST_BOUNDS};
@@ -41,6 +43,7 @@ pub use removal_class::RemovalClass;
 use retransmit_row::retransmit_row;
 use rows::Rows;
 pub use udp_transport::{LiveCounters, LiveGauge, UdpTransportMetrics};
+pub use unbacked_calls::Unbacked;
 
 #[derive(Debug, Default)]
 struct Inner {
@@ -57,11 +60,13 @@ struct Inner {
     // flush window, the one reason that must never be read as a clean drain.
     drain_exits: [AtomicU64; DrainExit::ALL.len()],
     // Time-in-drain.
-    drain_seconds: durations::Durations<{ DRAIN_BUCKETS.len() }>,
+    drain_seconds: metric_values::Durations<{ DRAIN_BUCKETS.len() }>,
     // A new call's turn wait and permit hold (ADR-0022 X1).
     setup_times: setup_times::SetupTimes,
     /// The size of each record the record-size cap held (ADR-0057).
     record_sizes: record_sizes::RecordSizes,
+    /// What each window of a call took, against its two limits (ADR-0057).
+    call_windows: call_windows::CallWindows,
     // What every operator release-all reached, by kind (ADR-0050 §10).
     operator_releases: operator::OperatorReleases,
     // The worker's view of its call limiter (ADR-0040).
@@ -163,6 +168,7 @@ struct Inner {
     repl_peers_pulled_not_ready: AtomicU64,
     /// The replicas the reap discharged, their primary read dead and not ready.
     read_dead_reaps: read_dead_reaps::ReadDeadReaps,
+    unbacked_calls: unbacked_calls::UnbackedCalls,
     // Per-call Vec census (sampled, summed across the live call map under the
     // store lock). The count-gauges above bound the MAP sizes; these bound the
     // BYTES held *inside* each call. A per-call Vec that grows per in-dialog
@@ -189,6 +195,8 @@ pub struct B2buaMetrics {
     per_peer: Arc<crate::peer_failures::PeerFailures>,
     /// The router's new-call admission outcomes ([`crate::new_calls`]).
     new_calls: crate::new_calls::NewCallTally,
+    /// The node's connections and messages by peer.
+    traffic: Arc<sip_net::Traffic>,
 }
 
 impl Default for B2buaMetrics {
@@ -197,6 +205,7 @@ impl Default for B2buaMetrics {
             inner: Arc::new(Inner::default()),
             per_peer: Arc::default(),
             new_calls: Default::default(),
+            traffic: Arc::default(),
         }
     }
 }
@@ -215,6 +224,18 @@ macro_rules! counter {
 impl B2buaMetrics {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// This registry, the node's peers counted in `traffic`: the one its endpoints
+    /// count their connections in, every one of them. A peer of an endpoint that
+    /// counts elsewhere shows under `_overflow`, as one never met.
+    pub fn counting_in(self, traffic: Arc<sip_net::Traffic>) -> Self {
+        Self { traffic, ..self }
+    }
+
+    /// Where the node counts its connections and messages by peer.
+    pub fn traffic(&self) -> &Arc<sip_net::Traffic> {
+        &self.traffic
     }
 
     /// The worker's limiter counters and gauges (`b2bua_limiter_*`).
@@ -443,6 +464,16 @@ impl B2buaMetrics {
         kind: crate::peer_failures::PeerFailureKind,
     ) {
         self.per_peer.record(peer, scope, kind);
+    }
+
+    /// Record one failure of `kind` against the authenticated `peer`, under its name or
+    /// its group's.
+    pub fn record_failure_of(
+        &self,
+        peer: &sip_net::stream::PeerName,
+        kind: crate::peer_failures::PeerFailureKind,
+    ) {
+        self.per_peer.record_named(&self.traffic.label(peer), kind);
     }
 
     // --- replication ---
@@ -682,6 +713,7 @@ impl B2buaMetrics {
         catalogue::worker::REPL_PEERS_PULLED_NOT_READY
             .render_value(&mut s, self.repl_peers_pulled_not_ready());
         self.inner.read_dead_reaps.render(&mut s);
+        self.inner.unbacked_calls.render(&mut s);
         catalogue::worker::REPL_BOOTSTRAP_LAST_APPLIED
             .render_value(&mut s, self.repl_bootstrap_last_applied());
         catalogue::worker::REPL_RECLAIM_SCANNED.render_value(&mut s, self.repl_reclaim_scanned());

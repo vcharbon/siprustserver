@@ -613,7 +613,7 @@ mod tests {
                 toward: Face::Originator,
                 set: AdvertisedCapabilities {
                     allow: None,
-                    supported: tokens(&["replaces"]),
+                    supported: tokens(&["path"]),
                     accept: tokens(&["application/sdp"]),
                 },
             }],
@@ -624,7 +624,7 @@ mod tests {
             declared,
             Some(AdvertisedCapabilities {
                 allow: tokens(&["INVITE", "BYE"]),
-                supported: tokens(&["replaces"]),
+                supported: tokens(&["path"]),
                 accept: tokens(&["application/sdp"]),
             })
         );

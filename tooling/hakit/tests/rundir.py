@@ -20,6 +20,10 @@ CONTENT = discover([BASE_CONTENT], SCHEMAS)
 # Hand-written records are not paced at the stream's rate: a gap between two of
 # them is no generator stall unless a test says so.
 UNPACED: Json = {"generator_stall_ms": 3_600_000}
+# The base's worker-kill without its `established` count, which a handful of
+# hand-written calls does not reach; a test of the shipped budget passes it in
+# `budgets`, which overrides this one.
+UNESTABLISHED_KILL: Json = {k: v for k, v in CONTENT.budgets["worker-kill"].raw.items() if k != "established"}
 
 
 def run_dir(
@@ -45,7 +49,7 @@ def run_dir(
     base = CONTENT.profiles["kill-worker-smoke"].raw
     streams = [{**s, "cps": cps} for s in jv.objs(base, "streams")]
     (d / "profile.json").write_text(json.dumps({**base, "streams": streams, **profile}))
-    for b in [CONTENT.budgets["worker-kill"].raw, *budgets]:
+    for b in [UNESTABLISHED_KILL, *budgets]:
         (d / "budgets" / f"{b['name']}.json").write_text(json.dumps(b))
     (d / "catalogs" / "x-api-call.json").write_text(json.dumps(CONTENT.catalogs["x-api-call"].raw))
     s = {"stream": "basic", "shape": "basic", "start": "run", "cps": cps, "calls": calls, "not_placed": 0, **(stream or {})}
@@ -62,6 +66,25 @@ def run_dir(
         for name, doc in classes.items():
             (d / "classes" / f"{name}.json").write_text(json.dumps(doc))
     return d
+
+
+def delay_then_kill(seq: int, delay_at: int, kill_at: int, budget: str = "worker-kill") -> list[Json]:
+    """The phases of one staggered event: a replication delay injected at
+    `delay_at`, then a worker killed at `kill_at` (the strike)."""
+    ev = f"{seq:03d}-net_delay"
+    return [
+        event_line(ev, "schedule", ["net_delay", "kill_worker"], budget, 40, 220),
+        phase_line(ev, "net_delay", "inject", delay_at),
+        phase_line(ev, "net_delay", "injected", delay_at + 100),
+        phase_line(ev, "kill_worker", "inject", kill_at),
+        phase_line(ev, "kill_worker", "injected", kill_at + 100),
+        phase_line(ev, "kill_worker", "heal", kill_at + 100),
+        phase_line(ev, "net_delay", "heal", kill_at + 200),
+        phase_line(ev, "net_delay", "healed", kill_at + 300),
+        phase_line(ev, "kill_worker", "healed", kill_at + 300),
+        phase_line(ev, "kill_worker", "recovered", kill_at + 5_000),
+        phase_line(ev, "net_delay", "recovered", kill_at + 5_000),
+    ]
 
 
 def kill(seq: int, at: int, failed: bool = False, budget: str = "worker-kill", recovered_after: int = 5_000) -> list[Json]:

@@ -115,10 +115,22 @@ impl<'a> RuleContext<'a> {
     /// the SAME resolver as the executor's relay path
     /// ([`call::helpers::resolve_relay_peer`]), so match and action never
     /// disagree. Exposed on the context (usable from [`Match::filter`]) so a
-    /// service rule can own failover-pending policy; the CORE default is the
-    /// `update-peer-unavailable` local 491.
+    /// service rule can own failover-pending policy; the CORE defaults are
+    /// the local 200 of `offerless-update-answered-locally` and the local 491
+    /// of `update-peer-unavailable`.
     pub fn peer_relay_ready(&self) -> bool {
         call::helpers::relay_peer_dialog_ready(
+            self.call.0,
+            self.source_leg_id,
+            self.request_dialog_id(),
+        )
+    }
+    /// Whether a request this stack sent on the current request's dialog,
+    /// relayed or its own, awaits its final
+    /// ([`call::helpers::sent_request_pending`]): a 491 to the request names
+    /// it (RFC 3261 §21.4.27).
+    pub fn sent_request_pending(&self) -> bool {
+        call::helpers::sent_request_pending(
             self.call.0,
             self.source_leg_id,
             self.request_dialog_id(),
@@ -150,7 +162,8 @@ impl<'a> RuleContext<'a> {
     /// The refusal the current UPDATE draws (RFC 3311 §5.2), if any: 500 over
     /// its sender's UPDATE still awaiting its final, whatever its body; with an
     /// offer, 500 over the sender's open INVITE offer and 491 over this
-    /// stack's, relayed or its own, on either dialog
+    /// stack's, relayed or its own, on either dialog, and 500 to a callee's
+    /// early offer the caller's face is not ready for (RFC 3311 §5.1)
     /// ([`crate::open_offer::open_offer`]).
     pub fn update_refusal(&self) -> Option<GlareRefusal> {
         let req = self.request().filter(|r| *r.method() == Method::Update)?;
@@ -160,7 +173,9 @@ impl<'a> RuleContext<'a> {
         }
         req.sdp()?;
         match crate::open_offer::open_offer(self.call.0, self.source_leg_id, source)? {
-            crate::open_offer::OpenOffer::Sender => Some(GlareRefusal::Unanswered),
+            crate::open_offer::OpenOffer::Sender | crate::open_offer::OpenOffer::CallerUnready => {
+                Some(GlareRefusal::Unanswered)
+            }
             crate::open_offer::OpenOffer::Stack => Some(GlareRefusal::Crossing),
         }
     }

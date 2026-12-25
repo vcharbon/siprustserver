@@ -81,7 +81,7 @@ impl ProxySelfGate for AdmitOnceGate {
     fn try_admit_external(&self) -> AdmitDecision {
         self.tries.fetch_add(1, Ordering::SeqCst);
         if self.used.swap(true, Ordering::SeqCst) {
-            AdmitDecision::Reject { reason: crate::self_gate::ShedReason::Cps, retry_after_sec: 3 }
+            AdmitDecision::Reject { reason: crate::self_gate::ShedReason::Cps }
         } else {
             AdmitDecision::Admit
         }

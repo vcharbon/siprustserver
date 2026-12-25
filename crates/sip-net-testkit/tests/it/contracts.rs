@@ -8,7 +8,7 @@ use layer_harness::{Recorder, RunContext, Severity, Stamped};
 use sip_net::BindUdpOpts;
 use sip_net_testkit::{
     with_all_contracts, Fate, PeerAuditRule, RecvNote, ScopedAuditOptions, SignalingNetworkEvent,
-    SimulatedSignalingNetwork,
+    SimulatedSignalingNetwork, StreamBinds,
 };
 use tokio::time::timeout;
 
@@ -583,4 +583,37 @@ async fn a_port_zero_bind_is_recorded_under_the_address_it_was_given() {
         e,
         SignalingNetworkEvent::RecvItem { bind_key, .. } if *bind_key == given
     )));
+}
+
+const FRAMED: &[u8] = b"MESSAGE sip:b@192.0.2.2 SIP/2.0\r\nContent-Length: 0\r\n\r\n";
+
+/// What the close finds after alice sent `message` to `to`, nobody reading.
+async fn found_at_close(sip_over_streams: Option<StreamBinds>, message: &[u8], to: &str) -> String {
+    let audit = ScopedAuditOptions { sip_over_streams, ..Default::default() };
+    let wrapped =
+        with_all_contracts(sim(), Recorder::fake(), RunContext::TestWithRecorder, audit, true);
+    let alice = wrapped.network.bind_udp(opts("192.0.2.1:5060", 64)).await.unwrap();
+    let _bob = wrapped.network.bind_udp(opts("192.0.2.2:5060", 64)).await.unwrap();
+    alice.send_to(message, to.parse().unwrap()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    wrapped.recording.close().await.expect_err("the close fails").check.to_string()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_to_nobody_and_one_left_unread_fail_the_close_on_both_carriers() {
+    for carrier in [None, Some(StreamBinds::all())] {
+        assert_eq!(
+            found_at_close(carrier.clone(), FRAMED, "192.0.2.77:5060").await,
+            "A2_undeliverable"
+        );
+        assert_eq!(found_at_close(carrier, FRAMED, "192.0.2.2:5060").await, "A3_queueLeak");
+    }
+}
+
+/// A message that states no length ends its connection.
+#[tokio::test(start_paused = true)]
+async fn a_message_a_connection_lost_fails_the_close() {
+    let unframed = b"MESSAGE sip:b@192.0.2.2 SIP/2.0\r\n\r\n";
+    let found = found_at_close(Some(StreamBinds::all()), unframed, "192.0.2.2:5060").await;
+    assert_eq!(found, "A4_streamLoss");
 }

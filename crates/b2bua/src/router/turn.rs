@@ -2,16 +2,20 @@
 //! the call's queue, handed back whole if the queue discards it, and run as
 //! the call's handler body ([`process`]) when its worker takes it. A body
 //! aborted before its first poll still pays the forget its request's row
-//! owes a discard ([`UnpolledForget`]).
+//! owes a discard ([`UnpolledForget`]). One that panics settles its event on
+//! the call first ([`super::panicked`]).
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
+use futures_util::FutureExt;
 use sip_message::SipMessage;
 use sip_txn::TransactionLayer;
 use tokio::time::Instant;
 
 use super::admit::UnbornCall;
 use super::owed::TxnKey;
+use super::panicked::{settle_and_resume, Failed};
 use super::process::process;
 use super::resolve::Resolution;
 use super::RouterCtx;
@@ -87,9 +91,17 @@ impl Runnable for Turn {
                 _ => {}
             }
             let matched = self.matched_client_txn;
+            let new_call = self.unborn.is_some();
             let admitted = self.unborn.map(|unborn| (unborn, self.budget));
-            if !process(&self.ctx, &self.event, matched, self.res, admitted).await {
-                super::commit::release_untaken(&self.ctx, &self.event).await;
+            let (ctx, event, mut res) = (&self.ctx, &self.event, self.res);
+            let turn = process(ctx, event, matched, &mut res, admitted);
+            match AssertUnwindSafe(turn).catch_unwind().await {
+                Ok(true) => {}
+                Ok(false) => super::commit::release_untaken(ctx, event).await,
+                Err(panic) => {
+                    let failed = Failed { call_ref: res.call_ref.as_deref(), event, new_call };
+                    Box::pin(settle_and_resume(ctx, failed, panic)).await;
+                }
             }
         })
     }
@@ -180,7 +192,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let event = CallEvent::sip(CustomParser::new().parse(&raw).unwrap(), PEER.parse().unwrap());
         let class = DispatchClass::of(&event, false).expect("a classed event");
-        let res = resolve(&ctx, &event);
+        let res = resolve(&ctx, &event, None);
         assert_eq!(res.call_ref.as_deref(), Some("c"));
         let budget = SetupBudget::NONE;
         let turn = Turn { ctx, event, matched_client_txn: false, res, class, unborn: None, budget };
@@ -224,7 +236,7 @@ mod tests {
         for polled in [false, true] {
             let (node, _peer, held, mut turn) = held_bye("z9hG4bK-unborn").await;
             let ctx = node.core.router_ctx().clone();
-            turn.unborn = Some(ctx.unborn.admit("c", 1));
+            turn.unborn = Some(ctx.unborn.admit("c", 1, None));
             assert_eq!(ctx.unborn.count(), 1);
             let mut body = turn.into_body();
             if polled {
@@ -280,7 +292,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let event = CallEvent::sip(CustomParser::new().parse(&raw).unwrap(), PEER.parse().unwrap());
         let class = DispatchClass::of(&event, false).expect("a classed event");
-        let res = resolve(&ctx, &event);
+        let res = resolve(&ctx, &event, None);
         let turn = Turn {
             ctx: ctx.clone(),
             event,

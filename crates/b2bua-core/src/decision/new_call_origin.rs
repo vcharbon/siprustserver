@@ -23,6 +23,10 @@ pub struct NewCallOrigin {
     /// The name of the node's home the caller's INVITE arrived on (ADR-0080),
     /// `None` for the first.
     pub home: Option<String>,
+    /// Who sent the caller's INVITE, as its connection proved it: its name, what
+    /// its certificate states, its public address. `None` where the home
+    /// authenticates nobody.
+    pub peer: Option<Box<call::AuthenticatedPeer>>,
 }
 
 impl NewCallOrigin {
@@ -31,7 +35,12 @@ impl NewCallOrigin {
     pub fn of(call: &Call) -> Self {
         let source = &call.a_leg.source;
         let source = sip_message::ip_literal::ip_socket_addr(&source.address, source.port);
-        Self { generation: pinned(call), source, home: call.a_leg.home.clone() }
+        Self {
+            generation: pinned(call),
+            source,
+            home: call.a_leg.home.clone(),
+            peer: call.caller_peer.clone(),
+        }
     }
 }
 

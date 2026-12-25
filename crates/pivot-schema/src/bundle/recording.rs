@@ -104,13 +104,6 @@ impl RecordedMessage {
     pub fn payload(&self) -> Payload {
         Payload::of_datagram(&self.wire)
     }
-
-    /// The layout of the body `wire` carries: the datagram is parsed once by
-    /// `reader` and [`BodyLayout::of`] read off it; a datagram that does not
-    /// parse, or carries no body, has none.
-    pub fn layout_of(reader: &dyn SipParser, wire: &[u8]) -> Option<BodyLayout> {
-        reader.parse(wire).ok().and_then(|parsed| BodyLayout::of(&parsed))
-    }
 }
 
 /// The line as written: the datagram in exactly one of three arms beside its

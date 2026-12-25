@@ -5,13 +5,14 @@
 
 use std::collections::BTreeMap;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
+use crate::verdict::{Decision, Evidence, Finding, LateCancel, RuleId};
 use crate::wire::{Kind, Msg, Observation, WireView};
 
 use super::super::Obligation;
 use super::{CancelAfter1xx, CancelRouteEchoesInvite, No200AfterCancel, NoCancelAfterFinal};
 
 mod relayed_answer;
+mod sent_by;
 
 const UAC: &str = "10.0.0.1:5060";
 const UAS: &str = "10.0.0.2:5060";
@@ -69,7 +70,7 @@ fn obs(msgs: &[Msg]) -> Observation {
             *at = (*at).max(m.at_us);
         }
     }
-    Observation { last_us, endpoint_last_us, closed: true }
+    Observation { last_us, endpoint_last_us, closed: true, own_socket: None }
 }
 
 /// The violation, under a closed observation: the UAS took the CANCEL and
@@ -78,7 +79,7 @@ fn obs(msgs: &[Msg]) -> Observation {
 #[test]
 fn a_2xx_after_the_cancel_is_violated_under_a_closed_observation() {
     let msgs = vec![req(1_000, "INVITE"), rsp(3_000, 180), req(4_000, "CANCEL"), rsp(6_000, 200)];
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "one occasion, the cancelled transaction: {f:?}");
     assert_eq!(f[0].rule, RuleId::No200AfterCancel);
     assert_eq!(f[0].emitter, UAS, "the UAS that answered is charged");
@@ -105,7 +106,7 @@ fn a_2xx_after_the_cancel_from_a_second_uas_socket_is_violated() {
         req(4_000, "CANCEL"),
         from_second(6_000, 200),
     ];
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "one occasion, the cancelled transaction: {f:?}");
     assert!(f[0].violated(), "{:?}", f[0].decision);
 }
@@ -117,7 +118,7 @@ fn a_2xx_after_the_cancel_from_a_second_uas_socket_is_violated() {
 #[test]
 fn a_2xx_that_crossed_the_cancel_stays_compliant_live() {
     let msgs = vec![req(1_000, "INVITE"), rsp(3_000, 180), rsp(4_000, 200), req(4_500, "CANCEL")];
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "the crossing costs an occasion: {f:?}");
     assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
     assert_eq!(f[0].taker, UAC, "the party that sent the CANCEL is owed the 487");
@@ -135,12 +136,16 @@ fn a_cancel_after_the_uac_acked_its_own_final_is_violated() {
         req(4_500, "ACK"),
         req(5_000, "CANCEL"),
     ];
-    let f = NoCancelAfterFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = NoCancelAfterFinal.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "one occasion, the CANCEL: {f:?}");
     assert_eq!(f[0].emitter, UAC, "the UAC that cancelled is charged");
     assert_eq!(f[0].taker, UAS);
-    let Decision::Violated(Evidence::LateCancel { since_final_us, final_status, ack_msg, .. }) =
-        &f[0].decision
+    let Decision::Violated(Evidence::LateCancel(LateCancel {
+        since_final_us,
+        final_status,
+        ack_msg,
+        ..
+    })) = &f[0].decision
     else {
         panic!("late-cancel evidence: {:?}", f[0].decision)
     };
@@ -160,7 +165,7 @@ fn a_cancel_before_the_final_stays_compliant() {
         rsp(5_000, 487),
         req(5_500, "ACK"),
     ];
-    let f = NoCancelAfterFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = NoCancelAfterFinal.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "the ordinary cancel costs an occasion: {f:?}");
     assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
 }
@@ -172,7 +177,7 @@ fn a_cancel_before_the_final_stays_compliant() {
 #[test]
 fn a_final_the_emitter_never_acked_is_a_crossing_not_a_violation() {
     let msgs = vec![req(1_000, "INVITE"), rsp(4_000, 480), req(4_100, "CANCEL")];
-    let f = NoCancelAfterFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = NoCancelAfterFinal.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
 }
@@ -191,7 +196,7 @@ fn a_final_of_an_earlier_attempt_does_not_charge_the_next_ones_cancel() {
         on(B2, rsp(3_000, 180)),
         on(B2, req(4_000, "CANCEL")),
     ];
-    let f = NoCancelAfterFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = NoCancelAfterFinal.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
 }
@@ -201,7 +206,7 @@ fn a_final_of_an_earlier_attempt_does_not_charge_the_next_ones_cancel() {
 #[test]
 fn a_cancel_without_a_witnessed_outgoing_invite_is_not_an_occasion() {
     let msgs = vec![rsp(4_000, 480), req(4_500, "ACK"), req(5_000, "CANCEL")];
-    let f = NoCancelAfterFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = NoCancelAfterFinal.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert!(f.is_empty(), "{f:?}");
 }
 
@@ -210,7 +215,7 @@ fn a_cancel_without_a_witnessed_outgoing_invite_is_not_an_occasion() {
 #[test]
 fn a_cancel_without_a_witnessed_invite_is_not_an_occasion() {
     let msgs = vec![req(4_000, "CANCEL"), rsp(6_000, 200)];
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert!(f.is_empty(), "{f:?}");
 }
 
@@ -233,7 +238,7 @@ fn a_cancel_on_one_call_does_not_charge_the_next_calls_answer() {
         on_call(req(5_000, "INVITE"), "call-2"),
         on_call(rsp(6_000, 200), "call-2"),
     ];
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "only the cancelled call is an occasion: {f:?}");
     assert!(
         matches!(f[0].decision, Decision::Compliant),
@@ -263,7 +268,7 @@ fn a_re_offer_on_a_new_branch_after_a_cancel_is_a_new_transaction() {
         ok,
         ack_2xx,
     ];
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "only the cancelled transaction is an occasion: {f:?}");
     assert!(
         matches!(f[0].decision, Decision::Compliant),
@@ -290,7 +295,7 @@ fn a_final_of_another_branch_does_not_complete_the_cancelled_transaction() {
         on(B2, rsp(5_500, 487)),
         on(B2, req(5_600, "ACK")),
     ];
-    let f = NoCancelAfterFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = NoCancelAfterFinal.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 2, "one occasion per CANCEL: {f:?}");
     for finding in &f {
         assert!(
@@ -310,9 +315,10 @@ fn a_cancel_after_the_uac_acked_a_2xx_on_its_own_branch_is_violated() {
     ack.to_tag = Some("tb".to_string());
     let msgs =
         vec![req(1_000, "INVITE"), rsp(3_000, 180), rsp(4_000, 200), ack, req(5_000, "CANCEL")];
-    let f = NoCancelAfterFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = NoCancelAfterFinal.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "one occasion, the CANCEL: {f:?}");
-    let Decision::Violated(Evidence::LateCancel { final_status, ack_msg, .. }) = &f[0].decision
+    let Decision::Violated(Evidence::LateCancel(LateCancel { final_status, ack_msg, .. })) =
+        &f[0].decision
     else {
         panic!("late-cancel evidence: {:?}", f[0].decision)
     };
@@ -330,7 +336,7 @@ fn an_ack_on_another_branch_does_not_complete_a_non_2xx_transaction() {
         on(B2, req(4_500, "ACK")),
         req(5_000, "CANCEL"),
     ];
-    let f = NoCancelAfterFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = NoCancelAfterFinal.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
 }
@@ -354,7 +360,7 @@ fn a_non_2xx_ack_on_a_sibling_branch_is_not_the_2xxs_ack() {
             tagged(req(4_100, "ACK"), final_tag),
             on(B2, req(5_000, "CANCEL")),
         ];
-        let f = NoCancelAfterFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+        let f = NoCancelAfterFinal.eval(&WireView::new(&msgs, &obs(&msgs)));
         assert_eq!(f.len(), 2, "one occasion per CANCEL: {f:?}");
         for finding in &f {
             assert!(
@@ -381,7 +387,7 @@ fn a_reused_to_tag_on_a_re_offer_is_not_a_relay() {
         on(B2, req(8_000, "CANCEL")),
         on(B2, rsp(9_000, 200)),
     ];
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "the cancelled re-offer is the occasion: {f:?}");
     assert!(matches!(f[0].decision, Decision::Violated(_)), "{:?}", f[0].decision);
     assert!(!f[0].relayed, "the UAS originated its 200 to the re-offer: {f:?}");
@@ -407,7 +413,8 @@ fn a_branchless_vantage_keys_no_cancellation() {
     .into_iter()
     .map(bare)
     .collect();
-    let view = WireView { msgs: &msgs, obs: &obs(&msgs) };
+    let obs = obs(&msgs);
+    let view = WireView::new(&msgs, &obs);
     assert!(No200AfterCancel.eval(&view).is_empty(), "{:?}", No200AfterCancel.eval(&view));
     assert!(NoCancelAfterFinal.eval(&view).is_empty(), "{:?}", NoCancelAfterFinal.eval(&view));
 }
@@ -441,11 +448,11 @@ fn took(at_us: u64, status: u16, branch: &str) -> Msg {
 }
 
 fn routes(msgs: &[Msg]) -> Vec<Finding> {
-    CancelRouteEchoesInvite.eval(&WireView { msgs, obs: &obs(msgs) })
+    CancelRouteEchoesInvite.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 fn waited(msgs: &[Msg]) -> Vec<Finding> {
-    CancelAfter1xx.eval(&WireView { msgs, obs: &obs(msgs) })
+    CancelAfter1xx.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 const P1: &str = "Route: <sip:p1@h;lr>\r\n";
@@ -487,26 +494,33 @@ fn a_cancel_stating_another_path_is_violated() {
     assert_eq!(branch, "z9hG4bK-1");
 }
 
-/// The Route ROWS are compared in order: the same hops re-folded into one
-/// row, or listed the other way round, are a different path statement, and
-/// §9.1 asks the CANCEL for a copy.
+/// An INVITE through two proxies, one Route row each, and its CANCEL stating
+/// the Route rows `cancelled`.
+fn cancelled_through_two_proxies(cancelled: &str) -> Finding {
+    let mut f = routes(&[
+        sent(1_000, "INVITE", "z9hG4bK-1", &format!("{P1}{P2}")),
+        sent(4_000, "CANCEL", "z9hG4bK-1", cancelled),
+    ]);
+    assert_eq!(f.len(), 1, "one occasion, the CANCEL: {f:?}");
+    f.remove(0)
+}
+
+/// The same hops in the same order are the INVITE's route set, one per row or
+/// folded into one row (RFC 3261 §7.3.1).
 #[test]
-fn route_rows_are_compared_in_wire_order() {
-    let folded = routes(&[
-        sent(1_000, "INVITE", "z9hG4bK-1", &format!("{P1}{P2}")),
-        sent(4_000, "CANCEL", "z9hG4bK-1", "Route: <sip:p1@h;lr>, <sip:p2@h;lr>\r\n"),
-    ]);
-    assert!(folded[0].violated(), "{:?}", folded[0].decision);
-    let reversed = routes(&[
-        sent(1_000, "INVITE", "z9hG4bK-1", &format!("{P1}{P2}")),
-        sent(4_000, "CANCEL", "z9hG4bK-1", &format!("{P2}{P1}")),
-    ]);
-    assert!(reversed[0].violated(), "{:?}", reversed[0].decision);
-    let copied = routes(&[
-        sent(1_000, "INVITE", "z9hG4bK-1", &format!("{P1}{P2}")),
-        sent(4_000, "CANCEL", "z9hG4bK-1", &format!("{P1}{P2}")),
-    ]);
-    assert!(matches!(copied[0].decision, Decision::Compliant), "{:?}", copied[0].decision);
+fn a_cancel_folding_the_invites_route_is_compliant() {
+    let folded = cancelled_through_two_proxies("Route: <sip:p1@h;lr>, <sip:p2@h;lr>\r\n");
+    assert!(matches!(folded.decision, Decision::Compliant), "{:?}", folded.decision);
+}
+
+/// The hops in another order, or one of them missing, are another path, folded
+/// or not.
+#[test]
+fn a_cancel_reordering_or_shortening_the_invites_route_is_violated() {
+    for cancelled in [format!("{P2}{P1}").as_str(), "Route: <sip:p2@h;lr>, <sip:p1@h;lr>\r\n", P1] {
+        let f = cancelled_through_two_proxies(cancelled);
+        assert!(f.violated(), "{cancelled:?}: {:?}", f.decision);
+    }
 }
 
 /// A CANCEL routeless like its INVITE echoes it exactly — an empty set is a
@@ -601,7 +615,7 @@ fn a_two_socket_uac_s_cancel_after_its_final_is_violated() {
         from_second(4_500, "ACK"),
         from_second(5_000, "CANCEL"),
     ];
-    let f = NoCancelAfterFinal.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = NoCancelAfterFinal.eval(&WireView::new(&msgs, &obs(&msgs)));
     assert_eq!(f.len(), 1, "one occasion, the CANCEL: {f:?}");
     assert!(f[0].violated(), "{:?}", f[0].decision);
     assert_eq!(f[0].emitter, UAC_SENDS, "the socket that cancelled is charged");

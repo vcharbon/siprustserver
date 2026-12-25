@@ -85,7 +85,7 @@ fn sent_again(call: &mut Call, request: OffTurnRequest) -> FireAndForgetEffect {
             timeout_ms,
         },
         OffTurnRequest::Failure { request, .. } => {
-            let chain = u64::from(crate::answer_deadline::FAILURE_CHAIN);
+            let chain = u64::from(crate::consult_budget::FAILURE_CHAIN);
             let limiter = call.limiter.renumber_consult(chain);
             FireAndForgetEffect::FailureAsyncHttp { call_ref, request, limiter, deadline: None }
         }

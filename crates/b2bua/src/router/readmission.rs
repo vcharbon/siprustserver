@@ -1,18 +1,18 @@
 //! The readmission gate (ADR-0055 §8): a node serves its reclaimed calls only
-//! while its own endpoint reads ready in its membership, the slice the proxy
-//! routes from. While it does not and another worker does, the proxy routes
-//! nothing to the node, so a response to a request it sends on a reclaimed call
-//! goes to the call's other owner, which reads it as evidence of a lost write and
-//! ends the call (§4). With no worker ready the proxy routes on the workers'
-//! answers (ADR-0050 §11), and the gate holds all the same: the node cannot tell
-//! the two apart. The bulk reclaim parks its calls, nothing armed; the gate
-//! holds their arming, the straggler reclaims and the refused reverse flushes
-//! that meet what they reclaim until the endpoint reads ready, then releases
-//! the arming first and the commands in arrival order; every other command
-//! passes. The gate follows the live sighting: a booting process's first
-//! snapshot may still show the process it replaces ready, and a readiness
-//! flap closes it again. A membership that does not show the node itself
-//! holds nothing.
+//! while its own endpoint reads ready in its membership. Until the proxy reads
+//! the node alive, a response to a request it sends on a reclaimed call goes to
+//! the call's other owner, which reads it as evidence of a lost write and ends
+//! the call (§4). The proxy routes a call's own messages on the node's health
+//! alone (ADR-0050 §4), which the node cannot read: one that reaches a parked
+//! call ahead of the release is served, the copies met first
+//! ([`meet_ahead`](super::reclaim::meet_ahead)). The bulk reclaim parks its
+//! calls, nothing armed; the gate holds their arming, the straggler reclaims and
+//! the refused reverse flushes that meet what they reclaim until the endpoint
+//! reads ready, then releases the arming first and the commands in arrival order;
+//! every other command passes. The gate follows the live sighting: a booting
+//! process's first snapshot may still show the process it replaces ready, and a
+//! readiness flap closes it again. A membership that does not show the node
+//! itself holds nothing.
 //!
 //! The calls a bulk reclaim parked on turns of their own (`reclaim::deferred`)
 //! are armed with the rest, each by a turn queued behind its park: the gate

@@ -14,7 +14,9 @@
 
 use tokio::time::Instant;
 
+use super::react::react_queued;
 use super::runner::ActorState;
+use super::shared_endpoint::Inbox;
 use crate::StepError;
 
 impl ActorState<'_> {
@@ -24,16 +26,12 @@ impl ActorState<'_> {
     }
 }
 
-/// Park until `at` (or forever if none).
-pub(super) async fn wait(at: Option<Instant>) {
-    match at {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
-    }
-}
-
-/// Send again every datagram whose timer is due.
-pub(super) async fn fire(st: &mut ActorState<'_>) -> Result<(), StepError> {
+/// Send again every datagram whose timer is due, once the inbound already
+/// queued is handled: a final delivered before the rung ends its request's
+/// ladder (RFC 3261 §17.1.1.2, §17.1.2.2), and a PRACK its reliable
+/// provisional's (RFC 3262 §3).
+pub(super) async fn fire(st: &mut ActorState<'_>, inbox: &mut Inbox) -> Result<(), StepError> {
+    react_queued(st, inbox, |_| true).await?;
     st.agent.send_due().await;
     Ok(())
 }

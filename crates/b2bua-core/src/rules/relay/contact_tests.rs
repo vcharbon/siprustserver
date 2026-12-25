@@ -2,7 +2,7 @@
 //! the proxy's peer-facing address behind the proxy, never the worker's own;
 //! the worker standalone.
 
-use super::identity::{allocate_leg_contact, ContactMarks};
+use super::identity::{allocate_leg_contact_on, ContactMarks};
 use crate::config::{B2buaConfig, Front};
 
 const MARKS: ContactMarks<'static> =
@@ -23,13 +23,13 @@ fn behind_the_proxy_the_contact_names_its_peer_facing_address() {
         outbound_proxy: ("10.0.0.9".into(), 5060),
         contact_address: ("192.0.2.9".into(), 5070),
     };
-    let contact = allocate_leg_contact(&worker(front), MARKS, "b-1");
+    let contact = allocate_leg_contact_on((&worker(front), None), MARKS, "b-1");
     assert!(contact.starts_with("sip:b2bua@192.0.2.9:5070;"), "{contact}");
     assert!(!contact.contains("10.0.0.5") && !contact.contains("10.0.0.9"), "{contact}");
 }
 
 #[test]
 fn standalone_the_contact_names_the_worker() {
-    let contact = allocate_leg_contact(&worker(Front::Standalone), MARKS, "a");
+    let contact = allocate_leg_contact_on((&worker(Front::Standalone), None), MARKS, "a");
     assert!(contact.starts_with("sip:b2bua@10.0.0.5:5060;"), "{contact}");
 }

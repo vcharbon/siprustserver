@@ -17,10 +17,12 @@ kills it, and a kill drops every call it serves.
 
 ### 3. The reject
 
-**The reject is a 503 with a jittered `Retry-After` and no `Reason`,**
+**The reject is the bare 503, no `Retry-After` and no `Reason`,**
 whichever rung of the admission ladder (item 11) refuses a new INVITE,
-from one renderer: the To-tag and the jitter roll are derived from the
-request and the `Retry-After` is floored once. The rungs ahead of any
+from one renderer: the To-tag is derived from the request. A `Retry-After`
+on a 503 tells the previous hop to stop sending to this address for that
+time (RFC 3261 §21.5.4, RFC 3263 §4.3); behind a shared address that stops
+every worker, the healthy ones included. The rungs ahead of any
 transaction share one memo of refused INVITEs, so every copy of one
 INVITE draws the same bytes (RFC 3261 §8.2.7), and the brake spares a copy
 of an INVITE a live server transaction holds; the rungs behind it send the
@@ -153,11 +155,18 @@ is still there when the turn is queued. An admitted INVITE counts as a
 live call for the capacity rung from its admission until its turn creates
 the call or ends without one. An INVITE on the identity and CSeq of a
 live call, or of a new call admitted and not born yet, is that call's
-copy (RFC 3261 §8.2.2.2): it is not judged, creates no call and is
-answered 482, counted as a copy. An INVITE on the identity with another
-CSeq (a retry after a 401/407/422/3xx, §8.1.3.5) is judged as a new call;
+copy: it is not judged, creates no call and is counted as a copy. On
+another branch it is a merged request, answered 482 (RFC 3261 §8.2.2.2).
+On the INVITE's own branch it is a retransmission (§17.2.3), which the
+INVITE's server transaction absorbs; where that transaction is gone, the
+INVITE answered, or not rebuilt yet, the call parked (ADR-0055 §8), the
+copy reaches the router and is left unanswered, its own transaction
+relinquished: the arming of a parked call rebuilds the one that answers.
+A copy whose parked call is gone by its turn draws the bare 503. An
+INVITE on the identity with another CSeq (a retry after a
+401/407/422/3xx, §8.1.3.5) is judged as a new call;
 if a call on the identity is still here when its turn runs it is answered
-500 with a Retry-After (§14.2), and behind that call's queued release it
+the bare 500, and behind that call's queued release it
 waits for the release and is born on the call's next queue. A queue
 another request opened admits nothing.
 The turn keeps the store-fault probe (a 500, outside the table) and the

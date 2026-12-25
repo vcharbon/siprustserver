@@ -1,6 +1,6 @@
 //! What the SUT's node is given beside its configuration, each set on its
-//! own: the source of its config generations and the sink of its rewrite
-//! point's notes.
+//! own: the source of its config generations, the sink of its rewrite
+//! point's notes and the seed of its identifier generator.
 
 use std::sync::Arc;
 
@@ -23,4 +23,17 @@ impl B2buaSutBuilder {
         self.generations = Some(source);
         self
     }
+
+    /// Seed the node's tag, branch and Call-ID generator with `seed` in place
+    /// of [`DEFAULT_ID_SEED`]. Two nodes of one scene draw distinct
+    /// identifiers only under distinct seeds, as two deployed nodes do under
+    /// their own keys.
+    pub fn id_seed(mut self, seed: u64) -> Self {
+        self.id_seed = seed;
+        self
+    }
 }
+
+/// The seed of a [`B2buaSut`](crate::B2buaSut)'s identifier generator unless
+/// [`B2buaSutBuilder::id_seed`] names another.
+pub const DEFAULT_ID_SEED: u64 = 0xB2B0;

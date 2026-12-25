@@ -5,7 +5,7 @@
 //! to T2; T2 once a provisional came) until its final — and is given up at
 //! 64·T1 (Timer B, Timer F).
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -13,6 +13,7 @@ use std::time::Duration;
 use sip_message::{SipRequest, SipResponse};
 use tokio::time::Instant;
 
+use super::due_order::by_content;
 use super::given_up::{GivenUp, GivenUps};
 use crate::rfc_timers::{SIXTY_FOUR_T1, T1, T2};
 
@@ -33,7 +34,7 @@ struct Pending {
 /// The per-endpoint table of requests awaiting their answer.
 #[derive(Default)]
 pub(super) struct Unanswered {
-    pending: Mutex<HashMap<Key, Pending>>,
+    pending: Mutex<BTreeMap<Key, Pending>>,
 }
 
 impl Unanswered {
@@ -81,8 +82,8 @@ impl Unanswered {
         self.pending.lock().unwrap().values().map(|p| p.next).min()
     }
 
-    /// The requests due again at `now`, each with its destination; a request
-    /// past 64·T1 is given up, onto `given_up`.
+    /// The requests due again at `now`, ordered [`by_content`], each with its
+    /// destination; a request past 64·T1 is given up, onto `given_up`.
     pub(super) fn take_due(&self, now: Instant, given_up: &GivenUps) -> Vec<(Vec<u8>, SocketAddr)> {
         let mut pending = self.pending.lock().unwrap();
         pending.retain(|_, p| {
@@ -98,7 +99,7 @@ impl Unanswered {
             p.interval = if p.invite { p.interval * 2 } else { (p.interval * 2).min(T2) };
             p.next = now + p.interval;
         }
-        due
+        by_content(due)
     }
 
     /// Whether a request still awaits its answer at `now`.

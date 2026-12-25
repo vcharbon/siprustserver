@@ -2,12 +2,13 @@
 //! final already holds: the occupant takes the seed's 2xx as its final. One a
 //! received copy of the INVITE opened answers that copy with it once; a seeded
 //! one sends nothing, the 2xx's own retransmission ladder (RFC 3261
-//! §13.3.1.4) being its only sender.
+//! §13.3.1.4) being its only sender. A seed put in place of an occupant
+//! (`seed_over`) displaces one that is unanswered and not CANCELled.
 
-use crate::common::*;
+use crate::common::{self, *};
 use sip_message::parser::custom::CustomParser;
 use sip_message::SipParser;
-use sip_txn::{Reoffer, TxnSeed};
+use sip_txn::{Reoffer, TransactionConfig, TxnSeed};
 
 const TRANSIT: u64 = 5;
 const CALL_REF: &str = "w0|seeded-call@10.0.0.9|atag";
@@ -80,6 +81,49 @@ async fn an_occupant_with_no_final_takes_the_accepted_seeds_2xx() {
     assert_eq!(stack.txn.metrics().txn_seed_skipped(), 1);
     elapse_ms(60).await;
     assert_eq!(count_responses(&stack.drain_peer(), 200), 0, "no 2xx after the 486");
+}
+
+/// A seed put in place of the copy that holds its identity unanswered
+/// (`seed_over`) takes it: the copy's transaction goes with nothing sent, and
+/// the call's final then answers under the seed's early dialog.
+#[tokio::test(start_paused = true)]
+async fn a_seed_over_an_unanswered_copy_takes_its_place() {
+    let stack = Stack::build(TRANSIT, 64, 64).await;
+    let (branch, call_id) = ("z9hG4bK-seed-over", "seed-over");
+    let raw = inbound_request("INVITE", branch, call_id, None);
+    stack.inject(&raw).await;
+    elapse_ms(60).await;
+    let _ = stack.drain_peer();
+
+    let seeds = vec![server_seed(branch, call_id)];
+    let seeded = stack.txn.seed_over(CALL_REF, seeds, Some(key_of(&raw))).await.unwrap();
+    assert_eq!(seeded, 1, "the seed is in");
+    elapse_ms(60).await;
+    assert!(stack.drain_peer().is_empty(), "nothing is sent");
+    assert_eq!(active(&stack), 1, "the copy's transaction is gone");
+    let held = stack.txn.active_txn_count_for_call(CALL_REF, &[]).await.unwrap();
+    assert_eq!(held, 1, "the one held is the call's");
+}
+
+/// A copy that took a CANCEL keeps its identity and the answers it holds,
+/// even from a seed put in its place.
+#[tokio::test(start_paused = true)]
+async fn a_seed_over_a_cancelled_copy_is_skipped() {
+    let config = TransactionConfig { cancel_bound_ms: 200, ..common::config() };
+    let stack = Stack::build_with_config(TRANSIT, 64, config).await;
+    let (branch, call_id) = ("z9hG4bK-seed-over-cancelled", "seed-over-cancelled");
+    let raw = inbound_request("INVITE", branch, call_id, None);
+    stack.inject(&raw).await;
+    elapse_ms(20).await;
+    stack.inject(&inbound_request("CANCEL", branch, call_id, None)).await;
+    elapse_ms(20).await;
+    let _ = stack.drain_peer();
+
+    let seeds = vec![server_seed(branch, call_id)];
+    let seeded = stack.txn.seed_over(CALL_REF, seeds, Some(key_of(&raw))).await.unwrap();
+    assert_eq!(seeded, 0, "the CANCELled transaction keeps its identity");
+    elapse_ms(300).await;
+    assert_eq!(count_responses(&stack.drain_peer(), 487), 1, "its 487 leaves");
 }
 
 /// A server INVITE a seed rebuilt, with no final, is the occupant of an

@@ -11,13 +11,17 @@
  * Nothing here knows whose platform produced the capture. Every reading that
  * would need to — a derived Call-ID, a handover cause, a family label, a lane
  * verdict, a declared failure, a refusal — arrives as a {@link CasePolicy},
- * bound once through {@link LogicExtractor}:
+ * bound once through {@link LogicExtractor}; the lint the assembled documents
+ * are read with arrives as a {@link DocumentLint} the deployment binds:
  *
  * ```ts
  * import { CaseAssembler, LogicExtractor } from "@sip/pipeline"
  * import { Layer } from "effect"
  *
- * const pipeline = CaseAssembler.layer.pipe(Layer.provide(LogicExtractor.layerWith(myPolicy)))
+ * const pipeline = CaseAssembler.layer.pipe(
+ *   Layer.provide(LogicExtractor.layerWith(myPolicy)),
+ *   Layer.provide(myDocumentLint)
+ * )
  * ```
  *
  * The modules that hold no policy are exported as namespaces, because the
@@ -41,7 +45,6 @@ export * as CaptureEdge from "./capture-edge.js"
 export * as CaptureIndex from "./capture-index.js"
 export * as CaptureRules from "./capture-rules.js"
 export * as CaseRules from "./case-rules.js"
-export * as Census from "./census.js"
 export * as CensusIndex from "./census-index.js"
 export { Classifier } from "./classifier.js"
 export * as Confront from "./confront.js"
@@ -49,8 +52,10 @@ export * as Cut from "./cut.js"
 export * as Delay from "./delay.js"
 export * as Derivation from "./derivation.js"
 export * as DocumentFacts from "./document-facts.js"
+export { DocumentLint } from "./document-lint.js"
 export * as DocumentRules from "./document-rules.js"
 export * as Draft from "./draft.js"
+export * as EarlyBye from "./early-bye.js"
 export * as Engine from "./engine.js"
 export * as ExclusionRecord from "./exclusion-record.js"
 export * as FarSideReinvite from "./far-side-reinvite.js"
@@ -85,8 +90,7 @@ export * as Selection from "./selection.js"
 export * as Situation from "./situation.js"
 export * as Sut from "./sut.js"
 export * as Topology from "./topology.js"
-export * as UnansweredPrack from "./unanswered-prack.js"
-export * as Violations from "./violations.js"
+export * as Unsendable from "./unsendable.js"
 export * as Wire from "./wire.js"
 
 export { neutralPolicy, policyWith, UNCLASSIFIED, type CasePolicy } from "./policy.js"

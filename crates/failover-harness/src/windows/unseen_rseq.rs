@@ -3,9 +3,9 @@
 //! cannot continue the sequence the dead primary sent (RFC 3262 §4), once per
 //! dialog.
 
-use std::net::SocketAddr;
-
 use sip_net_testkit::{CaptureIndex, Captured};
+
+use super::writer::first_sender;
 
 /// The audit rules a reliable provisional out of its RSeq sequence meets.
 pub(super) const RULES: [&str; 2] = ["non-contiguous-rseq", "no-prack-of-out-of-order-rseq"];
@@ -19,32 +19,17 @@ pub(super) fn from_another_node(i: usize, capture: &CaptureIndex) -> bool {
     if let Some(j) = acknowledged(i, capture) {
         return from_another_node(j, capture);
     }
-    let provisional = capture.message(i).and_then(reliable_provisional);
-    let (Some(entry), Some(provisional)) = (capture.entry(i), provisional) else { return false };
-    let node = stating_node(i, entry.from, &provisional, capture);
-    capture.before(i).any(|(j, e, m)| {
-        reliable_provisional(m).is_some_and(|other| {
-            other.0 == provisional.0 && stating_node(j, e.from, &other, capture) != node
-        })
+    let Some(provisional) = capture.message(i).and_then(reliable_provisional) else {
+        return false;
+    };
+    let stated_by = |i: usize, stated: &Provisional| {
+        first_sender(i, capture, |_, m| reliable_provisional(m).as_ref() == Some(stated))
+    };
+    let node = stated_by(i, &provisional);
+    capture.before(i).any(|(j, _, m)| {
+        reliable_provisional(m)
+            .is_some_and(|other| other.0 == provisional.0 && stated_by(j, &other) != node)
     })
-}
-
-/// The node that stated the reliable provisional the entry at index `i`,
-/// sent by `from`, carries: the sender of its first hop, the last entry
-/// before it carrying the same provisional (a copy may number its own as the
-/// dead owner did), or `from`. Every copy of a call states the same Contact
-/// (ADR-0055 §14), so the hop, not the message, names the node.
-fn stating_node(
-    i: usize,
-    from: SocketAddr,
-    provisional: &Provisional,
-    capture: &CaptureIndex,
-) -> SocketAddr {
-    capture
-        .before(i)
-        .rev()
-        .find(|(_, _, m)| reliable_provisional(m).as_ref() == Some(provisional))
-        .map_or(from, |(_, first, _)| first.from)
 }
 
 /// The index of the reliable provisional before index `i` of `capture` that
@@ -84,17 +69,18 @@ mod tests {
     use super::*;
 
     const PROXY: &str = "127.0.0.1:5080";
+    const CALLER: &str = "127.0.0.1:5060";
 
     fn entry(seq: u64, raw: String) -> RecordedSipEntry {
-        hop(seq, PROXY, raw)
+        hop(seq, PROXY, CALLER, raw)
     }
 
-    /// `raw` sent by `from` to the caller.
-    fn hop(seq: u64, from: &str, raw: String) -> RecordedSipEntry {
+    /// `raw` sent by `from` to `to`.
+    fn hop(seq: u64, from: &str, to: &str, raw: String) -> RecordedSipEntry {
         RecordedSipEntry {
             seq,
             from: from.parse().unwrap(),
-            to: "127.0.0.1:5060".parse().unwrap(),
+            to: to.parse().unwrap(),
             raw: raw.into_bytes(),
             sent_ms: seq,
             received_ms: None,
@@ -119,7 +105,7 @@ mod tests {
     /// The provisional `node` states under `tag` numbered `rseq`: its hop to
     /// the proxy at `seq`, and the proxy's to the caller just after.
     fn stated(seq: u64, node: &str, tag: &str, rseq: u32) -> [RecordedSipEntry; 2] {
-        [hop(seq, node, reliable(tag, rseq)), entry(seq + 1, reliable(tag, rseq))]
+        [hop(seq, node, PROXY, reliable(tag, rseq)), entry(seq + 1, reliable(tag, rseq))]
     }
 
     /// Whether the last of `earlier` then `last` is declared.

@@ -1,6 +1,7 @@
 //! What an [`Agent`] mints on what it sends: branch, tag, Via and Contact,
-//! the sent-by its Via names ([`Agent::behind_nat`]) and the form its Contact
-//! takes ([`Agent::contact_in`]).
+//! the sent-by its Via names ([`Agent::behind_nat`]), the form its Contact
+//! takes ([`Agent::contact_in`]) and the methods it serves
+//! ([`Agent::serving`]).
 
 use std::net::SocketAddr;
 use std::sync::PoisonError;
@@ -9,6 +10,7 @@ use sip_message::header::{self, Via};
 use sip_message::SipStr;
 
 use super::Agent;
+use crate::carrier::transport_of;
 use crate::contact_form::ContactForm;
 
 impl Agent {
@@ -29,21 +31,29 @@ impl Agent {
         *self.advertised.lock().unwrap_or_else(PoisonError::into_inner) = Some(advertised);
     }
 
+    /// What a node counts this UA under: the name it proves where the run secures its
+    /// connections, else its address.
+    pub fn counted_as(&self) -> String {
+        let named = self.ep.peer_at(self.addr).map(|name| name.to_string());
+        named.unwrap_or_else(|| self.addr.to_string())
+    }
+
     pub(super) fn branch(&self) -> String {
         format!("z9hG4bK-{}-{}", self.name, self.ids.next())
     }
     pub(super) fn tag(&self) -> String {
         format!("{}-tag-{}", self.name, self.ids.next())
     }
+    /// The Via naming `at`, over the transport this UA's endpoint carries.
+    pub(super) fn via_at(&self, at: SocketAddr) -> Via {
+        Via::over(transport_of(&*self.ep), SipStr::owned(&at.ip().to_string()), at.port())
+    }
     pub(super) fn via(&self) -> Via {
         let branch = SipStr::owned(&self.branch());
         let advertised = *self.advertised.lock().unwrap_or_else(PoisonError::into_inner);
         match advertised {
-            Some(at) => Via::udp(SipStr::owned(&at.ip().to_string()), at.port())
-                .with_branch(branch)
-                .requesting_rport(),
-            None => Via::udp(SipStr::owned(&self.addr.ip().to_string()), self.addr.port())
-                .with_branch(branch),
+            Some(at) => self.via_at(at).with_branch(branch).requesting_rport(),
+            None => self.via_at(self.addr).with_branch(branch),
         }
     }
     /// This UA and every clone of it state their Contact under `form` on the
@@ -52,8 +62,21 @@ impl Agent {
         *self.contact_form.lock().unwrap_or_else(PoisonError::into_inner) = form;
     }
 
+    /// This UA serving the methods `allow` lists, in place of every method a
+    /// B2BUA serves: what its answers state in `Allow`.
+    pub fn serving(mut self, allow: &'static str) -> Self {
+        self.serves = allow;
+        self
+    }
+
+    /// The URI its Contact under `form` names: the remote target its dialog
+    /// peers address (RFC 3261 §12.1).
+    pub fn contact_uri_in(&self, form: &ContactForm) -> String {
+        form.contact(&self.name, self.addr, transport_of(&*self.ep)).uri().to_string()
+    }
+
     pub(super) fn contact(&self) -> header::Contact {
         let form = self.contact_form.lock().unwrap_or_else(PoisonError::into_inner);
-        form.contact(&self.name, self.addr)
+        form.contact(&self.name, self.addr, transport_of(&*self.ep))
     }
 }

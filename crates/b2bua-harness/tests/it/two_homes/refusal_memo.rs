@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use b2bua::admission::Class;
 use b2bua::ingress_brake::IngressBrakeConfig;
-use scenario_harness::{Agent, WaiverScope};
+use scenario_harness::{Agent, Harness, WaiverScope};
 use sip_message::{SipMessage, SipResponse};
 
 use super::wrong_home::routes;
@@ -90,7 +90,8 @@ fn line(answer: &SipResponse, name: &str) -> String {
 /// copy, each answered with a 503 built from its own request.
 #[tokio::test(start_paused = true)]
 async fn an_invite_refused_on_one_home_is_refused_as_its_copy_on_the_other() {
-    let run = TwoHomes::start_with("two-homes-refusal-memo", routes, |sut| {
+    let h = Harness::of_unnamed_peers("two-homes-refusal-memo", super::COPY_FROM_ANOTHER);
+    let run = TwoHomes::start_on(h, routes, |sut| {
         sut.ingress_brake(IngressBrakeConfig::by_depth(256, 50))
     })
     .await;

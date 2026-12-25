@@ -19,8 +19,9 @@ use sip_message::generators::InDialogMethod;
 const TAGLESS_REQUEST: &str = "alice's request before any early dialog reached her carries no \
                                To-tag (RFC 3261 §12.2.1.1), the request under test";
 
-/// The audit rules an INFO with no To-tag fires.
-const INFO_RULES: &[&str] = &["in-dialog-to-tag"];
+/// The audit rules an INFO with no To-tag fires: it also rides no invite
+/// dialog usage (RFC 6086 §4.2.1).
+const INFO_RULES: &[&str] = &["in-dialog-to-tag", "info-inside-dialog"];
 
 /// The audit rules a BYE with no To-tag fires: it also ends no dialog (RFC
 /// 3261 §15).

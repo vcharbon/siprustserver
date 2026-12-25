@@ -109,5 +109,6 @@ impl B2buaMetrics {
         rows.cap_peak.render(s);
         rows.cap_peak_per_hour.render(s);
         self.inner.record_sizes.render(s);
+        self.inner.call_windows.render(s);
     }
 }

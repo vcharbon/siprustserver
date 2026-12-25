@@ -113,7 +113,7 @@ async fn finals(forger: &Agent) -> Vec<SipResponse> {
 /// her identity and ACKs its final; then the decision lands. The forger's
 /// final's status; bob is never dialled, and the call is reaped whole.
 async fn forged_after_cancel(name: &str, forger_at: &str, to_home: &str) -> u16 {
-    let h = Harness::new(name);
+    let h = Harness::of_unnamed_peers(name, super::COPY_FROM_ANOTHER);
     let alice = h.agent("alice", "192.0.2.1:5060").await;
     let bob = h.agent("bob", "198.51.100.1:5060").await;
     let forger = h.agent("forger", forger_at).await;

@@ -45,6 +45,23 @@ One image carries both binaries; the k8s `command` selects which to run.
 docker build -f deploy/docker/Dockerfile -t siprustserver:dev .   # context = repo root
 ```
 
+This build compiles in a BuildKit cache mount every checkout on the host shares: only the
+crates whose content the cache does not hold are rebuilt. A released image is compiled from
+nothing instead:
+
+```bash
+docker build --build-arg COMPILE_FROM=nothing \
+  -f deploy/docker/Dockerfile -t siprustserver:<tag> .
+```
+
+`COMPILE_FROM=nothing` gives cargo an empty target directory outside the cache mount, which
+stays as it is for the next ordinary build. The crate downloads stay cached: cargo checked
+each against `Cargo.lock` when it downloaded it, and does not check it again. An ordinary
+build started during a release's waits for it, since one build at a time holds the mount. A
+tree already released on the host reuses the layer that compile left. `--no-cache` is not
+that switch: Docker (29.10) then replaces the shared cache mounts with empty ones, so the
+next ordinary build of every checkout is cold.
+
 ## Helm charts and the kind lab — `deploy/helm`
 
 `deploy/helm/siprust` deploys the SUT and its backends, and
@@ -120,22 +137,26 @@ rules); the bring-up needs no sudo afterwards.
 | RAM | ~20 GiB. The cluster ceiling alone is 13.5 GiB (`cap-kind-memory.sh`, the sum of the per-tier `*_CAP_MB` over the nodes; lower a tier cap and `TOTAL_CAP_MB` together). |
 | CPU | On a shared host, `weight-kind-cpu.sh` (run by `up`, re-runnable on a live cluster) raises each node container's CPU weight by tier (app to the maximum `cpu.weight` 10000, infra and edge to a raised one, control plane left at the default; `*_CPU_SHARES` in docker CPU shares, the weight each node got printed), so under host contention the app node's pods get the largest share instead of an equal share with every other node. |
 | Network | The /16 of `$SIP_SUBNET` (default `172.20.0.0/16`, the bridge its lower /17) and the /24 of `$SIPEXT_SUBNET` **must be free** on the host — no vmnet / route / other docker network may overlap them; if one collides, set a free subnet (and the kind values with it). |
-| Lab router | The FRR image `quay.io/frrouting/frr:10.6.2` (`TOR_IMAGE`), run by `up` as a host-network container; MetalLB `0.16.1` (`METALLB_VERSION`) installed by `deploy`. |
+| Lab router | The FRR image `quay.io/frrouting/frr:10.6.2` (`TOR_IMAGE`), run by `up` as a host-network container. Its two policy rules at priority 5060 stay on the host when it goes: `docker run --rm --privileged --network host quay.io/frrouting/frr:10.6.2 ip rule del priority 5060`, once per rule, or a reboot, removes them; MetalLB `0.16.2` (`METALLB_VERSION`) installed by `deploy`. |
 
 ## Production deployment requirements (the front proxy's announcement)
 
-The front proxy pair is active-active behind BGP (ADR-0056). A cluster it runs on
+The front proxy pair is announced by BGP (ADR-0056), and one proxy carries the traffic (ADR-0084). A cluster it runs on
 provides:
 
-- **MetalLB in BGP mode with the frr-k8s backend**, its speakers on the proxy nodes,
+- **MetalLB 0.16.2 or later in BGP mode with the frr-k8s backend**, its speakers on the proxy nodes,
   **BFD** on every session and **no BGP graceful restart** (a restarted speaker or
   frr-k8s withdraws its node's routes). The chart can render MetalLB's objects
-  (`proxy.announce.metallb`) or leave them to the operator.
+  (`proxy.announce.metallb`, with the proxy nodes in order of preference) or leave them to the
+  operator. Only the chart's follow the workers: advertisements an operator ranks by hand keep the
+  traffic on a proxy cut from one worker.
 - **kube-proxy in iptables or nftables mode.** IPVS binds every LoadBalancer address
   to every node and refuses unlisted ports, so a worker could not reach the internal
   VIP; a kube-proxy replacement is checked for the same property first.
-- **Top-of-rack routers with multipath** over the announcing nodes, hashing on layer 4,
-  preferably resilient hashing (adding a node then moves few flows).
+- **Routers that compare the AS-path length and keep the shortest path alone**, on both planes and
+  at every router the callers and the workers go through, one beside the second proxy's node
+  included. No router rewrites the AS path of the VIPs, or spreads flows over paths of unequal
+  length: both proxies would then carry traffic.
 - **The internal VIP never routable from the external plane**: separate routers or a
   VRF per plane; the external VIP likewise kept off the internal plane.
 - **No worker pod on a node that runs or ran a proxy**: `proxy.nodeSelector` names the proxy

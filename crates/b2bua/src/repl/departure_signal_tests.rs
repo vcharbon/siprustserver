@@ -45,10 +45,8 @@ async fn a_peer_leaving_the_membership_set_is_announced_once_per_stop() {
     let sup = supervisor_for("A", &store, &net, &clock, peers, fast_config());
     let (tx, mut rx) = mpsc::unbounded_channel();
     sup.set_repl_sink(tx);
-    let membership = Arc::new(SimulatedMembership::with_clock(
-        vec![Peer::new("B", "B"), Peer::new("C", "C")],
-        clock.clone(),
-    ));
+    let membership =
+        Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B"), Peer::new("C", "C")]));
     sup.start(membership.clone() as Arc<dyn Membership>);
     tick(1_000).await;
     assert!(sup.is_running("B") && sup.is_running("C"), "both peers pulled");
@@ -108,7 +106,7 @@ async fn the_whole_set_gone_at_once_announces_no_departure() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     sup.set_repl_sink(tx);
     let whole = vec![Peer::new("A", "A"), Peer::new("B", "B"), Peer::new("C", "C")];
-    let membership = Arc::new(SimulatedMembership::with_clock(whole.clone(), clock.clone()));
+    let membership = Arc::new(SimulatedMembership::new(whole.clone()));
     sup.start(membership.clone() as Arc<dyn Membership>);
     tick(1_000).await;
     assert!(sup.is_running("B") && sup.is_running("C"), "both peers pulled");

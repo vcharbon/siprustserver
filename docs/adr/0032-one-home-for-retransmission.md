@@ -97,7 +97,9 @@ oracle folds byte-identical datagrams from one emitter into one token. Detail:
 - The engine records a reliable provisional before the rules, and drops a repeat (§3) or an
   out-of-order one (§4). A rule only chooses to relay or absorb.
 - `settle_owed_pracks` PRACKs what is `Pending` and shown to no one live, inside the primitives
-  that end a dialog or an INVITE and once more after the rules. Never twice per `RSeq`.
+  that end a dialog or an INVITE and once more after the rules. Never twice per `RSeq`. A 3xx–6xx
+  final to the INVITE that dialled the leg ended its early dialogs (RFC 3261 §13.2.2.3): what it
+  left owed is waived, never PRACKed.
 - `prack_disposition` gives `Relay`, `Answer200` or `Refuse481` to every received PRACK.
 - `Dialog.owed_answer` names the one offer a dialog this stack dialled still owes an answer to.
 - A provisional is shown reliably only to an INVITE that offered `100rel`.

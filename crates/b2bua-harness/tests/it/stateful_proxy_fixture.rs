@@ -11,6 +11,7 @@
 use std::time::Duration;
 
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
+use scenario_harness::contact_form::ContactForm;
 use scenario_harness::Harness;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
@@ -120,7 +121,7 @@ async fn an_ack_with_a_spent_hop_count_is_dropped() {
          Call-ID: {call_id}\r\n\
          CSeq: {cseq} ACK\r\n\
          Content-Length: 0\r\n\r\n",
-        ruri = call.ruri(),
+        ruri = bob.contact_uri_in(&ContactForm::default()),
         from_uri = ok.from().uri(),
         from_tag = ok.from().tag().unwrap_or_default(),
         to_uri = ok.to().uri(),

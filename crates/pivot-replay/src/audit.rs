@@ -71,7 +71,9 @@ impl Statements for crate::cancellation::Statements {
 /// document never read its captured trace. A finding charged to no document
 /// endpoint — the SUT's — is cancelled only where the document states it
 /// relayed onward from a party AND the run holds that party's finding of the
-/// rule, cancelled by its own statement (`caused_by`). Each offending entry is
+/// rule, cancelled by its own statement (`caused_by`), or where the run shows
+/// it is such a stated finding of a description-borne rule, carried in the
+/// party's description unchanged (`crate::carried`). Each offending entry is
 /// also named as the run's recording holds it (`offending_message`), so a
 /// reader of the recording finds the one message the audit means.
 pub fn audited(
@@ -145,7 +147,7 @@ pub fn audited(
             finding
         })
         .collect();
-    RunRfcAudit::Audited { findings }
+    RunRfcAudit::Audited { findings: crate::carried::attributed(findings, entries) }
 }
 
 /// The party a finding is charged to: the bind `rfc.json` writes as charged,

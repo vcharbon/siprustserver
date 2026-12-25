@@ -14,14 +14,13 @@ use super::answer::{
 use super::endpoint::SUBFLOW_REALIGN;
 use super::goals::{BodyExpect, EarlyId, GoalStep, RequestKind};
 use super::ledger::{ObligationKey, ObligationKind};
-use super::observe::{observe_reception, ReceivedMessage};
 use super::offer_rounds::Round;
 use super::react::{cancel_pending_initial, react_in_dialog_request};
 use super::runner::ActorState;
 use super::select::{body_facts, parked_matches, select_parked};
 use super::session::DialogKey;
 use super::state::{Observation, ResponseFact, SubflowState};
-use crate::{EmitOpts, MatchOpts, MessageTemplate, StepError};
+use crate::{MatchOpts, MessageTemplate, StepError};
 use sip_message::generators::InDialogMethod;
 use sip_message::{SipMessage, SipRequest};
 
@@ -184,7 +183,7 @@ pub(super) fn request_matches_kind(req: &SipRequest, kind: &RequestKind) -> bool
 pub(super) async fn drive_respond(
     st: &mut ActorState<'_>,
     status: u16,
-    template: Option<(&MessageTemplate, EmitOpts)>,
+    template: Option<&MessageTemplate>,
     early: Option<EarlyId>,
     step_name: &'static str,
 ) -> Result<(), StepError> {
@@ -219,7 +218,7 @@ pub(super) async fn drive_respond(
             st.early_provisionals.sent(early.unwrap_or("").to_string());
         }
         let mut r = match template {
-            Some((tmpl, opts)) => txn.respond_template(tmpl, opts),
+            Some(tmpl) => txn.respond_template(tmpl),
             None => txn.respond(status, provisional_reason(status)),
         };
         if let Some(id) = early {
@@ -248,7 +247,7 @@ pub(super) async fn drive_respond(
     let cseq = txn.request().cseq().seq();
 
     let carries_description = match &template {
-        Some((tmpl, _)) => !tmpl.body().is_empty(),
+        Some(tmpl) => !tmpl.body().is_empty(),
         None => (200..300).contains(&status) && (req_method == "INVITE" || req_method == "UPDATE"),
     };
     let policy_answer = (template.is_none()
@@ -259,7 +258,7 @@ pub(super) async fn drive_respond(
         // `respond_template` derives status from the template; an early winner
         // tag was adopted above, so no per-response tag is needed here.
         let r = match template {
-            Some((tmpl, opts)) => txn.respond_template(tmpl, opts),
+            Some(tmpl) => txn.respond_template(tmpl),
             None if (200..300).contains(&status)
                 && (req_method == "INVITE" || req_method == "UPDATE") =>
             {
@@ -345,9 +344,6 @@ pub(super) fn consume_final_fact(
     for (i, f) in facts.iter().enumerate() {
         if f.status >= 200 && !other_txn(f) {
             st.resp_seen += i + 1;
-            if let Some(resp) = f.typed.as_deref() {
-                observe_reception(st, ReceivedMessage::Response(resp));
-            }
             return Ok(f.clone());
         }
     }
@@ -429,12 +425,6 @@ pub(super) fn expect_response(
             detail: "ExpectResponse fired with no consumable response observed".to_string(),
         });
     };
-    // The reception is satisfied: hand the message to the observer BEFORE the
-    // goal's own assertions, so an installed hook sees it whether or not they
-    // pass.
-    if let Some(resp) = fact.typed.as_deref() {
-        observe_reception(st, ReceivedMessage::Response(resp));
-    }
     if let Some(id) = early {
         if fact.early_tag.as_deref() != Some(id) {
             return Err(StepError::UnexpectedKind {
@@ -495,8 +485,6 @@ pub(super) fn expect_request(
     let entry = st.parked.remove(idx);
     *st.consumed_requests.entry(*kind).or_default() += 1;
     let req = entry.txn.request();
-    // Same contract as `expect_response`: observed before the assertions.
-    observe_reception(st, ReceivedMessage::Request(req));
     let (body_len, body_is_sdp) = body_facts(req);
     let method = req.method().as_str().to_string();
     confront_body_expect(

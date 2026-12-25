@@ -17,7 +17,7 @@
 
 use std::sync::Arc;
 
-use alloc_counter::{measure, CountingAlloc};
+use alloc_counter::{events_on_this_thread, CountingAlloc};
 use observe::{activation_bucket, CallIdentity, RateDraw, SampleAdmission};
 use sip_message::trace_sample::trace_sample;
 use sip_message::{CustomParser, SipMessage, SipParser};
@@ -58,17 +58,17 @@ fn untraced() -> Arc<ProxyTraces> {
 
 type Site<'a> = (&'a str, Box<dyn Fn() + 'a>);
 
-/// The allocation cost of running `op` [`ITERS`] times, after one warm-up call
+/// The allocations this thread makes running `op` [`ITERS`] times, after one warm-up call
 /// so any one-time initialization is charged outside the region.
 fn cost_of(mut op: impl FnMut()) -> usize {
     op();
-    let ((), total) = measure(|| {
+    let ((), events) = events_on_this_thread(|| {
         for _ in 0..ITERS {
             op();
             std::hint::black_box(());
         }
     });
-    total.allocs
+    events
 }
 
 /// Every emission site the data path runs for `CALL_ID`, each asserted at zero

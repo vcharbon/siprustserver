@@ -43,8 +43,13 @@ fn answer(dst: &str, via: &str) -> Msg {
 }
 
 fn eval(msgs: &[Msg]) -> Vec<Finding> {
-    let obs = Observation { closed: true, endpoint_last_us: BTreeMap::new(), last_us: 1_000 };
-    ResponseDestination.eval(&WireView { msgs, obs: &obs })
+    let obs = Observation {
+        closed: true,
+        endpoint_last_us: BTreeMap::new(),
+        last_us: 1_000,
+        own_socket: None,
+    };
+    ResponseDestination.eval(&WireView::new(msgs, &obs))
 }
 
 fn decision(dst: &str, via: &str) -> Decision {

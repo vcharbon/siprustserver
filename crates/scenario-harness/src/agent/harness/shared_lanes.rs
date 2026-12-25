@@ -10,8 +10,11 @@ use std::sync::Arc;
 use layer_harness::{NetworkTag, TransportKind};
 use sip_clock::Clock;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
+use sip_net_testkit::StreamBinds;
 
 use super::{Harness, RECV_TIMEOUT, SUT_QUEUE_MAX};
+use crate::carrier::Carrier;
+use crate::SIMULATED_TRANSIT_DELAY_MS;
 
 impl Harness {
     /// A session over a caller-built simulated fabric, which the caller may
@@ -21,8 +24,106 @@ impl Harness {
         scenario_name: impl Into<String>,
         net: sip_net_testkit::SimulatedSignalingNetwork,
     ) -> Self {
+        let carrier = Carrier::asked_over(&net);
+        Self::on_simulated(scenario_name, net, carrier)
+    }
+
+    /// [`with_transit_delay`](Self::with_transit_delay) for a scenario that counts
+    /// on a hop-by-hop resend, which nothing is over connections (RFC 3261
+    /// §17): it keeps UDP.
+    pub fn with_hop_resends(scenario_name: impl Into<String>, transit_delay_ms: u64) -> Self {
+        let reason = "its scenario counts on a resend";
+        Self::over_datagrams(scenario_name, transit_delay_ms, reason)
+    }
+
+    /// [`with_transit_delay`](Self::with_transit_delay) for a scenario whose
+    /// subject is what a datagram alone does or states: it keeps UDP, for
+    /// `reason`.
+    pub fn over_datagrams(
+        scenario_name: impl Into<String>,
+        transit_delay_ms: u64,
+        reason: &'static str,
+    ) -> Self {
+        let net = sip_net_testkit::SimulatedSignalingNetwork::new(transit_delay_ms.max(1));
+        Self::with_simulated_network(scenario_name, net.datagrams_only(reason))
+    }
+
+    /// [`new`](Self::new) for a scenario that needs peers nobody authenticates,
+    /// for `reason` ([`unnamed_peers`]): its SIP is never over TLS.
+    ///
+    /// [`unnamed_peers`]: sip_net_testkit::SimulatedSignalingNetwork::unnamed_peers
+    pub fn of_unnamed_peers(scenario_name: impl Into<String>, reason: &'static str) -> Self {
+        let net = sip_net_testkit::SimulatedSignalingNetwork::new(SIMULATED_TRANSIT_DELAY_MS);
+        Self::with_simulated_network(scenario_name, net.unnamed_peers(reason))
+    }
+
+    /// [`with_simulated_network`](Self::with_simulated_network), its SIP over
+    /// connections whatever the environment asks.
+    pub fn over_connections(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+    ) -> Self {
+        Self::on_simulated(scenario_name, net, Carrier::Connections)
+    }
+
+    /// [`over_connections`](Self::over_connections), each peer known by its
+    /// address ([`PeersByAddress`](sip_net_testkit::PeersByAddress)).
+    pub fn over_connections_of_known_peers(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+    ) -> Self {
+        Self::on_simulated(scenario_name, net, Carrier::KnownPeers)
+    }
+
+    /// [`with_simulated_network`](Self::with_simulated_network), its SIP over
+    /// connections at `addrs` and over UDP elsewhere, whatever the environment
+    /// asks.
+    pub fn over_connections_at(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        addrs: &[&str],
+    ) -> Self {
+        Self::on_simulated(scenario_name, net, Carrier::ConnectionsAt(parsed(addrs)))
+    }
+
+    /// [`over_connections_at`](Self::over_connections_at), each peer known by its
+    /// address on those connections.
+    pub fn over_connections_of_known_peers_at(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        addrs: &[&str],
+    ) -> Self {
+        Self::on_simulated(scenario_name, net, Carrier::KnownPeersAt(parsed(addrs)))
+    }
+
+    /// [`over_connections`](Self::over_connections), those of the listener at each
+    /// address secured by what `securing` gives it.
+    pub fn over_connections_secured_by(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        securing: sip_net_testkit::SecuringAt,
+    ) -> Self {
+        Self::on_streams(scenario_name, net, Some(StreamBinds::all().secured(securing)))
+    }
+
+    fn on_simulated(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        carrier: Carrier,
+    ) -> Self {
+        let streams = carrier.stream_binds(net.streams());
+        Self::on_streams(scenario_name, net, streams)
+    }
+
+    fn on_streams(
+        scenario_name: impl Into<String>,
+        net: sip_net_testkit::SimulatedSignalingNetwork,
+        streams: Option<StreamBinds>,
+    ) -> Self {
+        net.streams().time_as_datagrams();
         let sim: Arc<dyn SignalingNetwork> = Arc::new(net);
-        Self::build(scenario_name.into(), sim, Clock::test_at(0), TransportKind::Fake, RECV_TIMEOUT)
+        let clock = Clock::test_at(0);
+        Self::build(scenario_name.into(), sim, streams, clock, TransportKind::Fake, RECV_TIMEOUT)
     }
 
     /// Like [`with_transit_delay`](Harness::with_transit_delay), plus an optional
@@ -98,4 +199,9 @@ impl Harness {
             self.network.bind_udp(opts).await.unwrap_or_else(|e| panic!("bind {addr} failed: {e}"));
         (ep, addr)
     }
+}
+
+fn parsed(addrs: &[&str]) -> Vec<std::net::SocketAddr> {
+    let at = |addr: &&str| addr.parse().unwrap_or_else(|e| panic!("{addr}: {e}"));
+    addrs.iter().map(at).collect()
 }

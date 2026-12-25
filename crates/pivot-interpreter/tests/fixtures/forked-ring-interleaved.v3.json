@@ -190,6 +190,9 @@
    "leg": "A",
    "msg": {
     "cseq-method": "INVITE",
+    "headers-present": [
+     "RSeq"
+    ],
     "reason": "Session Progress",
     "status": 183
    },
@@ -242,6 +245,9 @@
    "leg": "A",
    "msg": {
     "cseq-method": "INVITE",
+    "headers-present": [
+     "RSeq"
+    ],
     "reason": "Ringing",
     "status": 180
    },

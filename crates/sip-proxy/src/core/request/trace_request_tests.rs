@@ -51,6 +51,9 @@ impl UdpEndpoint for Sent {
     fn queue_depth(&self) -> usize {
         0
     }
+    fn arrival_age(&self, _: u64) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
     fn queue_max(&self) -> usize {
         0
     }
@@ -80,6 +83,9 @@ impl UdpEndpoint for SentHandle {
     fn queue_depth(&self) -> usize {
         self.0.queue_depth()
     }
+    fn arrival_age(&self, arrival_ms: u64) -> std::time::Duration {
+        self.0.arrival_age(arrival_ms)
+    }
     fn queue_max(&self) -> usize {
         self.0.queue_max()
     }
@@ -92,10 +98,7 @@ struct SheddingGate;
 
 impl ProxySelfGate for SheddingGate {
     fn try_admit_external(&self) -> AdmitDecision {
-        AdmitDecision::Reject {
-            reason: crate::self_gate::ShedReason::IntakeAge,
-            retry_after_sec: 7,
-        }
+        AdmitDecision::Reject { reason: crate::self_gate::ShedReason::IntakeAge }
     }
 }
 
@@ -278,7 +281,7 @@ async fn a_shed_call_records_the_503_it_was_answered_with() {
     let out = log.matching("kind=sip.out");
     assert_eq!(out.len(), 1, "the synthesized final is the call's only datagram out");
     assert!(out[0].contains("503 Service Unavailable"), "with its status line");
-    assert!(out[0].contains("Retry-After: 7"), "and the hint the caller acts on");
+    assert!(!out[0].contains("Retry-After:"), "the bare 503: no Retry-After");
     assert!(!out[0].contains("Reason:"), "the reason stays in the trace, off the wire");
 
     assert_eq!(ep.0.lock().expect("sent buffer").len(), 1, "nothing was forwarded downstream");

@@ -46,7 +46,7 @@ fn relayed_crossing(far_200_at: u64) -> Vec<Msg> {
 #[test]
 fn a_relayed_200_that_crossed_the_relayed_cancel_is_compliant() {
     let msgs = relayed_crossing(2_050);
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     let relay: Vec<_> = f.iter().filter(|f| f.emitter == RELAY).collect();
     assert_eq!(relay.len(), 1, "the relay's cancelled transaction is one occasion: {f:?}");
     assert!(matches!(relay[0].decision, Decision::Compliant), "{:?}", relay[0].decision);
@@ -60,7 +60,7 @@ fn a_relayed_200_that_crossed_the_relayed_cancel_is_compliant() {
 #[test]
 fn a_relayed_200_the_far_uas_sent_after_the_cancel_charges_the_far_uas() {
     let msgs = relayed_crossing(2_200);
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     let far = f.iter().find(|f| f.emitter == FAR).expect("the far UAS's occasion");
     assert!(matches!(far.decision, Decision::Violated(_)), "{far:?}");
     let relay = f.iter().find(|f| f.emitter == RELAY).expect("the relay's occasion");
@@ -74,7 +74,7 @@ fn a_relays_200_ahead_of_the_far_answer_is_violated() {
     let mut msgs = relayed_crossing(2_400);
     let early = msgs.pop().expect("the relay's 200");
     msgs.insert(5, Msg { at_us: 2_300, ..early });
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     let relay = f.iter().find(|f| f.emitter == RELAY).expect("the relay's occasion");
     assert!(matches!(relay.decision, Decision::Violated(_)), "{relay:?}");
 }
@@ -86,7 +86,7 @@ fn a_relays_200_with_another_description_is_violated() {
     let mut msgs = relayed_crossing(2_050);
     let last = msgs.pop().expect("the relay's 200");
     msgs.push(with_body(b"v=0\r\no=relay 1 1 IN IP4 10.0.0.3\r\n", last));
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     let relay = f.iter().find(|f| f.emitter == RELAY).expect("the relay's occasion");
     assert!(matches!(relay.decision, Decision::Violated(_)), "{relay:?}");
 }
@@ -98,7 +98,7 @@ fn a_relayed_200_drawn_before_any_provisional_is_compliant() {
     let mut msgs = relayed_crossing(2_050);
     msgs.remove(4);
     msgs.remove(2);
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     let relay = f.iter().find(|f| f.emitter == RELAY).expect("the relay's occasion");
     assert!(matches!(relay.decision, Decision::Compliant), "{relay:?}");
 }
@@ -110,7 +110,7 @@ fn a_relayed_200_drawn_before_any_provisional_is_compliant() {
 fn a_relayed_200_that_beat_the_relays_cancel_is_compliant() {
     let mut msgs = relayed_crossing(650_000);
     msgs.remove(4);
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     let relay = f.iter().find(|f| f.emitter == RELAY).expect("the relay's occasion");
     assert!(matches!(relay.decision, Decision::Compliant), "{relay:?}");
 }
@@ -122,7 +122,7 @@ fn a_relayed_200_that_beat_the_relays_cancel_is_compliant() {
 fn a_200_past_64_t1_after_the_cancel_with_no_relayed_cancel_is_violated() {
     let mut msgs = relayed_crossing(33_000_000);
     msgs.remove(4);
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     let relay = f.iter().find(|f| f.emitter == RELAY).expect("the relay's occasion");
     assert!(matches!(relay.decision, Decision::Violated(_)), "{relay:?}");
 }
@@ -144,7 +144,7 @@ fn another_calls_2xx_excuses_no_200_after_the_cancel() {
         between(UAC, RELAY, "c1", req(2_000, "CANCEL")),
         with_body(FAR_SDP, between(RELAY, UAC, "c1", rsp(2_300, 200))),
     ];
-    let f = No200AfterCancel.eval(&WireView { msgs: &msgs, obs: &obs(&msgs) });
+    let f = No200AfterCancel.eval(&WireView::new(&msgs, &obs(&msgs)));
     let relay = f.iter().find(|f| f.emitter == RELAY).expect("the relay's occasion");
     assert!(matches!(relay.decision, Decision::Violated(_)), "{relay:?}");
 }

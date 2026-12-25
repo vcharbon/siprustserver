@@ -270,9 +270,7 @@ const contextOf = (t: Teardown, script: ReadonlyArray<Scripted>, run: ReadonlyAr
       }))
     },
     run: {
-      messages: run.length,
       legs: t.legs.length,
-      legsTornDownBySystem: new Set(run.filter((r) => r.dir === "in" && r.status === undefined).map((r) => r.leg)).size,
       openers: new Map(),
       receptions: byLeg("in"),
       sent: byLeg("out"),

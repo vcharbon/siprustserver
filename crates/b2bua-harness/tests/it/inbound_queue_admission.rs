@@ -2,7 +2,7 @@
 //! layer, sheds new calls as one in the event queue does (ADR-0050 §9): once
 //! the queue's oldest datagram has waited the gate's refusal delay through its
 //! interval, 450 ms, the gate refuses and a new normal INVITE draws the
-//! new-call `503` with a `Retry-After`. With the ingress brake installed the
+//! bare new-call `503`. With the ingress brake installed the
 //! refusal is made as the INVITE arrives, ahead of the queue; without it, by
 //! the transaction layer when it takes the INVITE. An emergency INVITE and an
 //! in-dialog request are served, and the worker accepts again once the queue
@@ -18,7 +18,8 @@ use b2bua::admission::Class;
 use b2bua::ingress_brake::IngressBrakeConfig;
 use b2bua::new_calls::Refusal;
 use b2bua_harness::{
-    send_backlog, settle_until, signed_probe, B2buaScene, B2buaSut, BurstAnswers, InboundPace,
+    backlog_harness, send_backlog, settle_until, signed_probe, B2buaScene, B2buaSut, BurstAnswers,
+    InboundPace,
 };
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
 use scenario_harness::{Agent, Dialog};
@@ -48,7 +49,7 @@ const REOFFER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 12
 async fn paced_scene(name: &str, brake: bool) -> (B2buaScene, InboundPace, Agent, BurstAnswers) {
     let pace = InboundPace::new();
     let inbound = pace.clone();
-    let s = B2buaScene::with_b2bua(name, move |bob_port| {
+    let s = B2buaScene::on_harness(backlog_harness(name), move |bob_port| {
         let sut = B2buaSut::route_all_to("127.0.0.1", bob_port).inbound_pace(inbound);
         if brake {
             sut.ingress_brake(IngressBrakeConfig::by_depth(256, 100))
@@ -94,12 +95,12 @@ async fn wait_at_the_trip(s: &B2buaScene) -> Duration {
     s.b2bua.txn_metrics().inbound_queue_delay()
 }
 
-/// A new normal INVITE from alice, refused `503` with a `Retry-After` and no
-/// `Reason`.
+/// A new normal INVITE from alice, refused the bare `503`: no `Retry-After`,
+/// no `Reason`.
 async fn refused(s: &B2buaScene) {
     let mut call = s.alice.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
     let resp = call.expect(503).await;
-    assert!(resp.header::<RetryAfter>().is_some(), "the new-call 503 carries a Retry-After");
+    assert!(resp.header::<RetryAfter>().is_none(), "the new-call 503 carries no Retry-After");
     assert!(
         resp.list::<Reason>().expect("readable Reason").is_empty(),
         "the new-call 503 carries no Reason"

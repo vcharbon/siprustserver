@@ -135,9 +135,8 @@ pub struct CallEnv<'a> {
     /// `None` (the default) = the choreography never retries, so a `401`/`407`
     /// classifies as `status_401`/`status_407` exactly as today.
     /// `Some(responder)` wires the RFC 3261 §22.2 retry: on a challenge the INVITE
-    /// choreography (and the authenticated out-of-dialog builder) ACK, ask the
-    /// responder for a credential, and resend once. A library-consumer seam — no
-    /// CLI flag mints one yet.
+    /// choreography ACKs, asks the responder for a credential, and resends once.
+    /// A library-consumer seam: no CLI flag mints one.
     pub challenge_responder: Option<Arc<dyn ChallengeResponder>>,
     /// The longest an actor call waits on one barrier or goal. `None` keeps the
     /// plan's own ceiling, else the standard re-emission bound; a longer value
@@ -203,8 +202,6 @@ impl<'a> CallEnv<'a> {
             overload_reject: None,
             core: CoreIdentity::default(),
             egress: EgressPolicy::Transparent,
-            // Auth is deferred: no responder → no §22.2 retry (a 401/407 is a
-            // counted deviation). A consumer wires one via `with_challenge_responder`.
             challenge_responder: None,
             wait_ceiling: None,
             // Realistic dwell defaults (free under a paused clock).
@@ -258,14 +255,6 @@ impl<'a> CallEnv<'a> {
     /// driver populates [`Self::callees`] wholesale from the shape's `LegSpec`s.
     pub fn with_callee(mut self, role: &'a str, agent: &'a Agent) -> Self {
         self.callees.push((role, agent));
-        self
-    }
-
-    /// Attach a [`ChallengeResponder`] — the deferred-by-design auth adapter (see
-    /// [`crate::realcall::auth`]). Builder-style; the default is `None` (no
-    /// retry). The load driver plugs one via its own `MixEntry`/`CallEnv` wiring.
-    pub fn with_challenge_responder(mut self, responder: Arc<dyn ChallengeResponder>) -> Self {
-        self.challenge_responder = Some(responder);
         self
     }
 

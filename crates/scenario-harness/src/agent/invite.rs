@@ -11,9 +11,7 @@ use sip_message::generators::{
 };
 use sip_message::header::{self, HeaderName, MediaType};
 use sip_message::{DelayedAutomatic, SipHeader, SipMessage};
-use sip_template::{
-    apply_name_forms, apply_remote_target_emits, emitted_wire, EmitOpts, MessageTemplate,
-};
+use sip_template::{apply_name_forms, apply_remote_target_emits, emitted_wire, MessageTemplate};
 
 use super::client_invite::ClientInvite;
 use super::party::Party;
@@ -139,14 +137,10 @@ impl<'a> Invite<'a> {
     /// layout). The captured body is emitted as-is; its `Content-Type`, being a
     /// frozen header, is carried rather than stamped by the generator.
     ///
-    /// The template's start line must be a request of method `INVITE`. See
-    /// [`EmitOpts`] for the v1 header-order limitation. Automatic/dedicated-
-    /// primitive messages (`ACK`/`CANCEL`) take no template in v1 (see
-    /// [`MessageTemplate`]).
-    pub fn template(mut self, tmpl: &MessageTemplate, opts: EmitOpts) -> Self {
-        // v1: casing + duplicate-header layout are always preserved for frozen
-        // headers; `preserve_order` requests nothing further yet (see EmitOpts).
-        let EmitOpts { preserve_order: _ } = opts;
+    /// The template's start line must be a request of method `INVITE`.
+    /// Automatic/dedicated-primitive messages (`ACK`/`CANCEL`) take no template
+    /// (see [`MessageTemplate`]).
+    pub fn template(mut self, tmpl: &MessageTemplate) -> Self {
         assert!(
             matches!(tmpl.method(), Some(sip_message::Method::Invite)),
             "Invite::template requires an INVITE request template, got {:?}",

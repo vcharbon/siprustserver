@@ -34,8 +34,7 @@ fn moved(agent: &Agent) {
 
 /// The remote target `agent`'s Contact names once [`moved`].
 fn moved_target(agent: &Agent) -> String {
-    let at = agent.addr();
-    format!("sip:{};{MOVED}@{}:{}", agent.name(), at.ip(), at.port())
+    agent.contact_uri_in(&ContactForm { user_param: Some(MOVED.into()), ..ContactForm::default() })
 }
 
 #[tokio::test(start_paused = true)]

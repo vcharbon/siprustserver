@@ -98,8 +98,9 @@ never change `profile.dev`'s codegen backend, and keep profile settings in `Carg
 
 ## HA
 
-Services are HA-blind (ADR-0055 §1): HA lives only in the aware crates. What an incident may
-cost is ADR-0055 §11 and nothing else. A deviation no window declares is a SUT defect. Never
+Services are HA-blind (ADR-0055 §1): HA lives only in the aware crates. One worker
+lost inside R1's preconditions (docs/guide/ha.md): any departure is a defect. Another incident:
+ha-acceptance.md decides. Never
 reintroduce: a time-based settle or handback, smoothing or skew re-anchoring inside the timer
 driver, a discharge of an already-terminal body answering the caller, a non-pristine reboot.
 
@@ -118,5 +119,5 @@ path. Once sip-txn sent 100 Trying, the caller gets a final: accept and forward,
 both mechanisms: `DeadlineDecisionEngine` bounds `new_call` and `call_failure`, and
 `invariants::enforce` synthesizes the 503 for an a-leg terminated unanswered. Only a
 live-serving funnel answers an unanswered caller (`UnansweredCaller::Answer`); the HA discharge
-helpers pass `Leave` and never touch the wire. The LB proxy is transaction-less by design: no
+helpers pass `Leave` and mint no final. The LB proxy is transaction-less by design: no
 100, no Timer C.

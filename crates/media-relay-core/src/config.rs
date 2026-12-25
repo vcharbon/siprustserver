@@ -103,9 +103,11 @@ impl RelayConfig {
         self.inactivity
     }
 
-    /// The odd port of the range's last pair; `None` past the port space.
+    /// The odd port of the range's last pair; `None` past the port space, or
+    /// for a range of no pair.
     fn last_port(&self) -> Option<u16> {
-        self.pairs.checked_mul(2).and_then(|span| self.first_port.checked_add(span - 1))
+        let span = self.pairs.checked_mul(2)?;
+        self.first_port.checked_add(span.checked_sub(1)?)
     }
 
     /// The ports of pair `index`; `None` for an index outside the range.

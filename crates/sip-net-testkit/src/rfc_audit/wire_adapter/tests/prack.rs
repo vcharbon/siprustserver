@@ -162,6 +162,43 @@ fn a_reliable_provisional_the_uac_never_pracked_is_flagged() {
     assert!(live_arm(RuleId::UnackedReliableProvisional, false).check(&unwitnessed).is_empty());
 }
 
+/// A PRACK the lane sends after its own ACK of its INVITE's 486 names an
+/// early dialog the 486 ended, unless the provisional it names came in the
+/// instant of that 486; one sent before that ACK may have crossed it.
+#[test]
+fn a_prack_after_the_ack_of_the_failure_is_flagged() {
+    let opening = |provisional_ms| {
+        vec![
+            sent(SUT, invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false), BOB, 0),
+            recv(
+                SUT,
+                inv_resp_3262(183, "z9hG4bK-i", &reliable_rows(1), false),
+                BOB,
+                provisional_ms,
+            ),
+            recv(SUT, inv_resp_3262(486, "z9hG4bK-i", "", false), BOB, 102),
+        ]
+    };
+    let mut crossing = opening(1);
+    crossing.push(sent(SUT, prack_3262("z9hG4bK-p", "1 1 INVITE", false), BOB, 103));
+    crossing.push(sent(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), BOB, 104));
+    assert!(live(RuleId::PrackAfterInviteFailure).check(&crossing).is_empty());
+
+    let ack_then_prack = |mut events: Vec<_>| {
+        events.push(sent(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), BOB, 103));
+        events.push(sent(SUT, prack_3262("z9hG4bK-p", "1 1 INVITE", false), BOB, 104));
+        events
+    };
+    let one_instant = ack_then_prack(opening(101));
+    assert!(live(RuleId::PrackAfterInviteFailure).check(&one_instant).is_empty());
+
+    let late = ack_then_prack(opening(1));
+    let out = live(RuleId::PrackAfterInviteFailure).check_positioned(&late);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(out[0].1.contains("§13.2.2.3"), "{}", out[0].1);
+    assert_eq!(out[0].2, Some(5), "offending = the PRACK");
+}
+
 /// The CANCEL of the INVITE `invite_3262` opens.
 fn cancel_3262() -> Vec<u8> {
     format!(
@@ -253,6 +290,8 @@ fn pracking_out_of_order_is_flagged_at_the_prack() {
     assert_eq!(out[0].2, Some(3), "offending = the PRACK, not the 1xx");
 }
 
+/// A 420 rejecting the extension (§3's other half) after the plain 180 leaves
+/// it flagged.
 #[test]
 fn a_plain_18x_against_require_100rel_is_flagged_at_its_wire_position() {
     let evs = vec![
@@ -267,14 +306,15 @@ fn a_plain_18x_against_require_100rel_is_flagged_at_its_wire_position() {
     assert!(out[0].1.contains("MUST-001/-002"), "{}", out[0].1);
     assert_eq!(out[0].2, Some(2), "offending points at the plain 180");
 
-    // Rejecting the extension is §3's other half: nothing to answer for.
     let rejected = vec![
         recv(SUT, invite_3262("z9hG4bK-i", "Require: 100rel\r\n", None, false), ALICE, 0),
         sent(SUT, inv_resp_3262(180, "z9hG4bK-i", "", false), ALICE, 1),
         sent(SUT, inv_resp_3262(420, "z9hG4bK-i", "Unsupported: 100rel\r\n", false), ALICE, 2),
         recv(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), ALICE, 3),
     ];
-    assert!(live(RuleId::RequireReliable1xxOnRequire).check(&rejected).is_empty());
+    let out = live(RuleId::RequireReliable1xxOnRequire).check_positioned(&rejected);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].2, Some(2), "offending points at the plain 180");
 }
 
 #[test]
@@ -324,42 +364,22 @@ fn a_reliable_1xx_answering_a_re_invite_is_clean() {
         recv(SUT, invite_3262("z9hG4bK-re", "Supported: 100rel\r\n", Some("bt"), false), ALICE, 0),
         sent(SUT, inv_resp_3262(180, "z9hG4bK-re", &reliable_rows(1), false), ALICE, 1),
     ];
-    assert!(live(RuleId::NoReliable1xxOnInDialog).check(&evs).is_empty());
+    assert!(live(RuleId::NoReliable1xxOnNonInvite).check(&evs).is_empty());
 
     let initial = vec![
         recv(SUT, invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false), ALICE, 0),
         sent(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), ALICE, 1),
     ];
-    assert!(live(RuleId::NoReliable1xxOnInDialog).check(&initial).is_empty());
+    assert!(live(RuleId::NoReliable1xxOnNonInvite).check(&initial).is_empty());
 
     // The offence the rule is for: a reliable provisional to an UPDATE.
     let update = vec![
         recv(SUT, update_3262("z9hG4bK-u", "Supported: 100rel\r\n"), ALICE, 0),
         sent(SUT, update_resp_3262(183, "z9hG4bK-u", &reliable_rows(1)), ALICE, 1),
     ];
-    let out = live(RuleId::NoReliable1xxOnInDialog).check(&update);
+    let out = live(RuleId::NoReliable1xxOnNonInvite).check(&update);
     assert_eq!(out.len(), 1, "{out:?}");
     assert!(out[0].1.contains("MUST-005") && out[0].1.contains("UPDATE"), "{}", out[0].1);
-}
-
-#[test]
-fn a_prack_absorbed_by_a_proxy_bind_is_advisory_on_that_bind() {
-    assert!(live(RuleId::UnmatchedPrackProxied).force_advisory());
-    assert_eq!(live(RuleId::UnmatchedPrackProxied).subject(), HashSet::from([UaRole::Proxy]));
-    let evs = vec![
-        recv(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), BOB, 0),
-        recv(SUT, prack_3262("z9hG4bK-p", "9 1 INVITE", false), ALICE, 1),
-    ];
-    let out = live(RuleId::UnmatchedPrackProxied).check(&evs);
-    assert_eq!(out.len(), 1, "{out:?}");
-    assert_eq!(out[0].0, SUT, "charged to the bind that took the PRACK");
-    assert!(out[0].1.contains("MUST-006"), "{}", out[0].1);
-
-    let matched = vec![
-        recv(SUT, inv_resp_3262(180, "z9hG4bK-i", &reliable_rows(1), false), BOB, 0),
-        recv(SUT, prack_3262("z9hG4bK-p", "1 1 INVITE", false), ALICE, 1),
-    ];
-    assert!(live(RuleId::UnmatchedPrackProxied).check(&matched).is_empty());
 }
 
 #[test]

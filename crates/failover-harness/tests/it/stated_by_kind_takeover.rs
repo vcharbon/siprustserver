@@ -12,7 +12,7 @@
 //!   alice ─INVITE─▶ primary ─INVITE─▶ bob
 //!   alice ◀─180 (X-Stage: early)─ primary ◀─180─ bob      (replicated)
 //!               ✗ primary killed, read dead ✗
-//!   alice ◀─200 (X-Stage: answer, Supported: replaces)─ SURVIVOR ◀─200─ bob
+//!   alice ◀─200 (X-Stage: answer, Supported: path)─ SURVIVOR ◀─200─ bob
 //! ```
 //!
 //! Beyond the failover sweep: the decision's entries by kind replicate with the call.
@@ -63,9 +63,9 @@ fn staged() -> StatedHeaders {
 /// What the callee advertises on its own messages.
 const PEER_SUPPORTED: &str = "gruu";
 /// The `Supported` declared for the 2xx to the originator's INVITE.
-const ANSWERED_SUPPORTED: &str = "replaces";
+const ANSWERED_SUPPORTED: &str = "path";
 
-/// `Supported: replaces` and `Accept: application/sdp` on the 2xx sent toward
+/// `Supported: path` and `Accept: application/sdp` on the 2xx sent toward
 /// the originator in answer to her INVITE.
 fn advertised_on_the_answer() -> AdvertiseCapabilitiesFeature {
     let tokens = |t: &str| Some(vec![t.to_string()]);

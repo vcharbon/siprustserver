@@ -25,6 +25,7 @@ use call::{CallModelState, CdrEventType};
 fn create_leg(host: &str, port: u16) -> RuleAction {
     RuleAction::CreateLeg {
         home: None,
+        peer: None,
         destination: (host.into(), port),
         new_ruri: None,
         new_from: None,
@@ -94,6 +95,7 @@ fn create_leg_refused_mid_call_ends_every_leg_on_the_wire() {
             "unreadable address",
             RuleAction::CreateLeg {
                 home: None,
+                peer: None,
                 destination: ("10.0.1.5".into(), 5060),
                 new_ruri: None,
                 new_from: Some("not a uri".into()),

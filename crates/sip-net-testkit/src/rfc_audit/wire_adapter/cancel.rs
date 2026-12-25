@@ -60,9 +60,11 @@ fn cancel_after_1xx(f: &rfc_rules::Finding, cid: &str) -> String {
 }
 
 fn no_cancel_after_final(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::LateCancel {
-        final_status, since_final_us, ..
-    }) = &f.decision
+    let Decision::Violated(rfc_rules::Evidence::LateCancel(rfc_rules::verdict::LateCancel {
+        final_status,
+        since_final_us,
+        ..
+    })) = &f.decision
     else {
         return String::new();
     };

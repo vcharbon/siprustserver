@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Delete the table each blipped node still holds, its drop long over.
+# Idempotent. Facts: the instant.
+# shellcheck source=incident.sh
+source "$HAKIT_LIB/incident.sh"
+for node in $(hk_state blipped); do
+  if docker exec "$node" nft list table ip hakit_blip >/dev/null 2>&1; then
+    docker exec "$node" nft delete table ip hakit_blip >&2
+  fi
+done
+jq -cn --argjson at "$(hk_now_ms)" '{healed_at_ms: $at}'

@@ -21,6 +21,7 @@ fn seeds(client: &str, server: &str) -> Vec<TxnSeed> {
             provisional: true,
             cancel: None,
             ack_ahead: None,
+            bound_ms: None,
         },
         TxnSeed::ServerInvite {
             request: request_of(&inbound_request("INVITE", server, CALL_ID, None)),

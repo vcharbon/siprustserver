@@ -20,7 +20,7 @@ fn evidence_to_tag(f: &rfc_rules::Finding) -> &str {
     match &f.decision {
         Decision::Violated(
             rfc_rules::Evidence::NoAck(NoAck { to_tag, .. })
-            | rfc_rules::Evidence::Uncleared { to_tag, .. },
+            | rfc_rules::Evidence::Uncleared(rfc_rules::verdict::Uncleared { to_tag, .. }),
         ) => to_tag,
         _ => "",
     }

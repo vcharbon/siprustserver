@@ -118,8 +118,7 @@ impl ProxyCoreBuilder {
     }
     /// The answers to refused requests. Pass ONE to every recv shard so a copy
     /// arriving on another socket draws the same answer; the default is a
-    /// private one with no `Retry-After` jitter, its secret drawn from the
-    /// builder's generator.
+    /// private one, its secret drawn from the builder's generator.
     pub fn refusals(mut self, refusals: Arc<Refusals>) -> Self {
         self.refusals = Some(refusals);
         self
@@ -199,7 +198,7 @@ impl ProxyCoreBuilder {
     pub fn build(self, endpoint: Box<dyn UdpEndpoint>) -> ProxyCore {
         let clock = self.clock.unwrap_or_else(Clock::system);
         let traces = self.traces.unwrap_or_else(|| Arc::new(ProxyTraces::from_env(clock.now_ms())));
-        let refusals = self.refusals.unwrap_or_else(|| Arc::new(Refusals::new(&self.id_gen, 0)));
+        let refusals = self.refusals.unwrap_or_else(|| Arc::new(Refusals::new(&self.id_gen)));
         let parse_refusals =
             self.parse_refusals.unwrap_or_else(|| Arc::new(ParseRefusals::new(&self.id_gen)));
         ProxyCore::new(ProxyCoreParts {

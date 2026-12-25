@@ -51,7 +51,11 @@
  * (`neutral-cut.ts`) from the one flows document its source directory holds,
  * and its line (`CaptureCut`) appended to the manifest once it is done: cut,
  * or not cut with the reason. The census report is accepted and not read: the
- * neutral policy declares nothing a census would decide.
+ * neutral policy declares nothing a census would decide. A capture's assembled
+ * documents are linted by the `pivot-schema` that `PIVOT_SCHEMA_BIN` names
+ * (`document-lint.ts`): a lint that fails leaves that capture not cut, the
+ * reason on its line, and a document it cannot read is its case's `FAILED`
+ * line.
  *
  * Exit 0 once every capture has its line; 2 where the work list, the rule
  * file or the SUT statement does not read.
@@ -69,6 +73,7 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { Command, Flag } from "effect/unstable/cli"
 import { type CaptureCut, decodeWorkList } from "./cut-contract.js"
+import { CutDocumentLint } from "./document-lint.js"
 import { DEFAULT_RULES, legRulesOf } from "./leg-rules.js"
 import { cutCapture } from "./neutral-cut.js"
 
@@ -139,6 +144,7 @@ const DERIVATIONS: Readonly<Record<"none" | "counter-prefix", CallIdDerivation>>
  */
 const assemblerUnder = (derives: CallIdDerivation, legRules: HeaderPairJoin.LegRules) =>
   CaseAssembler.layer.pipe(
+    Layer.provide(CutDocumentLint.layer),
     Layer.provide(
       LogicExtractor.layerWith(
         Policy.policyWith({
@@ -196,11 +202,12 @@ const command = Command.make("base-generator", flags, (input) =>
         }
         const done = yield* cutCapture(work, stated.success).pipe(Effect.result)
         const line: CaptureCut = done._tag === "Success"
-          ? { capture: work.capture, cut: true }
-          : { capture: work.capture, cut: false, error: done.failure.message }
+          ? { capture: work.capture, cut: true, cases: done.success.cases.length }
+          : { capture: work.capture, cut: false, cases: 0, error: done.failure.message }
         if (done._tag === "Success") {
           for (const skipped of done.success.skipped) yield* Console.log(`[cut] ${work.capture}: ${skippedLine(skipped)}`)
           for (const record of done.success.refused) yield* Console.log(`[cut] ${record.caseId}: EXCLUDED ${record.reason}`)
+          for (const failed of done.success.failed) yield* Console.log(`[cut] ${failed.caseId}: FAILED ${failed.error}`)
         }
         yield* said(input.manifest, line)
       }

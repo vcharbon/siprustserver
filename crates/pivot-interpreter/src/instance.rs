@@ -166,8 +166,16 @@ impl<'p> Instance<'p> {
     }
 
     /// Mark a step done. Returns the `optional` steps its completion released.
+    /// The branch it commits its `alt` to is readable from the next step on.
     pub fn complete_step(&mut self, step: &str) -> Vec<String> {
-        self.cursor.complete(step)
+        let released = self.cursor.complete(step);
+        let alt = self.plan.step(step).map(|s| &self.plan.program().items[s.loc.item].id);
+        if let Some((alt, branch)) =
+            alt.and_then(|id| Some((id, self.cursor.committed_branch(id)?)))
+        {
+            self.state.commit_branch(alt, branch);
+        }
+        released
     }
 
     /// Mark an `inject` node performed; refused on anything else.

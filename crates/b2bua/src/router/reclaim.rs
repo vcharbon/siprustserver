@@ -3,8 +3,9 @@
 //! discharge of deferred terminals; the bulk reboot reclaim and the straggler
 //! reclaim live in `bulk`, how two copies of a call meet in `meeting` and how
 //! two diverged copies end in `diverged` (ADR-0055 §7), the periodic
-//! replica-store reap in `reap`, and the steps those sweeps defer to a turn
-//! of the call's own queue rather than wait on its lock in `deferred`.
+//! replica-store reap in `reap`, the steps those sweeps defer to a turn
+//! of the call's own queue rather than wait on its lock in `deferred`, and a
+//! bulk step that panicked on one call in `panicked_restore`.
 
 use std::sync::Arc;
 
@@ -20,6 +21,7 @@ pub(super) mod deferred;
 mod diverged;
 mod ending;
 mod meeting;
+mod panicked_restore;
 mod reap;
 #[cfg(test)]
 pub(super) use bulk::bench::{answered_trunk_call, status_kb, Shape};
@@ -29,6 +31,8 @@ pub(super) use bulk::{
     ParkTally,
 };
 pub(super) use meeting::meet_live;
+#[cfg(test)]
+pub(super) use parked_probe_tests::backups_probe;
 pub(crate) use reap::reap_expired_replicas;
 
 /// Apply a backup's reverse-flushed copy that the puller just landed in our
@@ -56,8 +60,36 @@ pub(super) async fn reconcile_reverse_flush(ctx: &Arc<RouterCtx>, call_ref: &str
         return;
     }
     let _guard = ctx.state.lock(call_ref).await;
-    // Read again under the lock: a turn that held it may have ended the call
-    // and deleted the body, its CDR written; the body read before is stale.
+    meet_stored(ctx, call_ref).await;
+}
+
+/// The two copies of `call_ref` meet ahead of a turn of it, under the per-call
+/// lock its caller holds, when the thaw fence rechecks the call and its backup
+/// wrote it past the live copy (ADR-0045 item 12): the turn then runs on the
+/// met call, or finds it gone. Each write is met once here
+/// ([`meets_ahead`](crate::repl::ThawFence::meets_ahead)). The meeting the
+/// readmission gate holds (ADR-0055 §8) finds the copies met.
+pub(super) async fn meet_ahead(ctx: &Arc<RouterCtx>, call_ref: &str) {
+    if ctx.thaw.as_ref().is_some_and(|fence| fence.rechecks(call_ref)) {
+        Box::pin(meet_rechecked(ctx, call_ref)).await;
+    }
+}
+
+/// [`meet_ahead`] of a call the thaw fence rechecks.
+async fn meet_rechecked(ctx: &Arc<RouterCtx>, call_ref: &str) {
+    let Some(fence) = &ctx.thaw else { return };
+    let Some(read) = ctx.state.topology(call_ref) else { return };
+    if fence.meets_ahead(call_ref, read.bak_gen).await {
+        tracing::debug!(node = observe::node(), call_ref, "the copies meet ahead of a turn");
+        ctx.metrics.bump_repl_met_ahead();
+        meet_stored(ctx, call_ref).await;
+    }
+}
+
+/// The stored body of `call_ref` meets the live copy, or is paid as an ended
+/// one with no live copy left, under the per-call lock. The body is read here:
+/// a turn that held the lock before may have ended the call and deleted it.
+async fn meet_stored(ctx: &Arc<RouterCtx>, call_ref: &str) {
     let Some((mut replica, skew_offset_ms)) = ctx.state.peek_reclaimable_raw(call_ref).await else {
         return;
     };
@@ -182,6 +214,8 @@ pub(super) async fn discharge_as_own(ctx: &Arc<RouterCtx>, call_ref: &str, now_m
     off_wire::end(ctx, call_ref, ending, off_wire::Caller::Answer, now_ms, label).await;
 }
 
+#[cfg(test)]
+mod meet_ahead_tests;
 #[cfg(test)]
 mod parked_probe_tests;
 #[cfg(test)]

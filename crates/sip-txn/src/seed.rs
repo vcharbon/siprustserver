@@ -10,18 +10,22 @@ use sip_message::{SipRequest, SipResponse};
 /// ([`TransactionLayer::seed`](crate::TransactionLayer::seed)). The first copy
 /// of its request, and of its final, already left the wire from the node that
 /// held it: an INVITE seed runs no retransmit ladder; a client one the record
-/// holds no provisional for re-sends its INVITE once.
+/// holds no provisional for re-sends its INVITE once, unless it gave up.
 #[derive(Debug, Clone)]
 pub enum TxnSeed {
     /// A client INVITE this side sent toward `dest`, still awaiting its final:
     /// keyed by the INVITE's top-Via branch and attributed from its Via `cr` /
-    /// `lg` params. The INVITE bound is armed; no retransmit ladder runs.
+    /// `lg` params. No retransmit ladder runs. `bound_ms` is what is left
+    /// of the Timer B the first copy started, for an INVITE nothing answered
+    /// (RFC 3261 §17.1.1.2): the seed then ends unreported, its hop reported
+    /// dead already (ADR-0044); with none the INVITE bound is armed from the seed.
     /// `provisional` says the record holds a provisional for it: the seed opens
     /// `Proceeding`, else `Trying`, where a CANCEL waits for one (RFC 3261
     /// §9.1), and the INVITE is re-sent once at the seed so the callee resends
     /// its latest provisional (§17.2.1).
     /// `cancel` is a CANCEL the record says this side sent for it: held until
-    /// its first provisional (§9.1); a seed that carries one opens `Trying`.
+    /// its first provisional (§9.1), so sent at the seed, with no INVITE, on
+    /// one that opens `Proceeding`.
     /// `ack_ahead` is the ACK, as it left and where, of the 2xx to the INVITE
     /// the dialog sent before this one: sent once at the seed, ahead of the
     /// re-sent INVITE, so the peer never sees it while that INVITE is still
@@ -32,6 +36,19 @@ pub enum TxnSeed {
         provisional: bool,
         cancel: Option<Box<SipRequest>>,
         ack_ahead: Option<(Vec<u8>, SocketAddr)>,
+        bound_ms: Option<u64>,
+    },
+    /// A client INVITE this side sent toward `dest` that nothing answered and
+    /// Timer B ended (RFC 3261 §17.1.1.2): keyed and attributed as
+    /// `ClientInvite` is, held for `bound_ms` from the seed, what is left of
+    /// the give-up's hold. Nothing is sent for it and its end is not reported.
+    /// A late provisional releases `cancel` (§9.1); a late final is taken as on
+    /// the node that gave up.
+    ClientGivenUp {
+        invite: SipRequest,
+        dest: SocketAddr,
+        cancel: Option<Box<SipRequest>>,
+        bound_ms: u64,
     },
     /// A client INVITE this side sent toward `dest` that took a non-2xx
     /// final, its ACK not known to have left: `invite` as it left, keyed by
@@ -78,18 +95,22 @@ pub enum TxnSeed {
     /// top-Via branch and sent-by (RFC 3261 §17.2.3). It runs in Completed
     /// from the seed and sends `response` toward its top Via's response target
     /// (RFC 3261 §18.2.2; `dest` where that names no IP) on Timer G until the
-    /// ACK, which it absorbs, or Timer H (§17.2.1): the record may be ahead of
+    /// ACK, or Timer H (§17.2.1): the record may be ahead of
     /// the wire, so the first copy may never have left, and one that did drew
     /// its ACK toward the node that sent it. A copy of the INVITE draws
     /// `response` again. A transaction already on its key that has sent no
     /// final takes `response` as its final and sends it. `bound_ms` is what
     /// is left of the Timer H the final started when the seeding node knows
-    /// it; `None` holds a whole Timer H from the seed.
+    /// it; `None` holds a whole Timer H from the seed. `awaits_ack`: the
+    /// consumer awaits the ACK of a re-INVITE's refusal before it sends an
+    /// INVITE of its own on the dialog (§14.1), so that ACK is handed up;
+    /// otherwise it is absorbed.
     ServerRejected {
         response: SipResponse,
         dest: SocketAddr,
         leg_id: Option<String>,
         bound_ms: Option<u64>,
+        awaits_ack: bool,
     },
     /// A client non-INVITE this side sent toward `dest`, still awaiting its
     /// final: `request` as it left, keyed by its top-Via branch and attributed

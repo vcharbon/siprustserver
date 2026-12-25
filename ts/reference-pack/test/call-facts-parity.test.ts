@@ -13,7 +13,7 @@
  */
 import { Cut, DocumentFacts, FlowsFile, Parts, Plan, Policy, Profile, Sut } from "@sip/pipeline"
 import { captureIndex } from "@sip/pipeline/capture-index"
-import { decideCases } from "@sip/pipeline/caseset"
+import { assembledOf, decideCases, proposeCases } from "@sip/pipeline/caseset"
 import { type CallIdDerivation, counterPrefixed, neverDerives } from "@sip/pipeline/derivation"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -50,7 +50,7 @@ const parityOf = async (file: string, derives: CallIdDerivation) => {
   const index = captureIndex(flows, derives, NO_PLAN)
   let n = 0
   const cut = Cut.cutCalls(flows, sut, capture, index.correlation, () => `${capture}-${++n}`)
-  const decided = decideCases({
+  const input = {
     flows,
     capture,
     specs: cut.calls.map((call) => ({ id: call.id, uac: call.uac, uas: [...call.uas], defects: [], cutLegs: call.legs })),
@@ -59,7 +59,9 @@ const parityOf = async (file: string, derives: CallIdDerivation) => {
     policy: Policy.policyWith({ derives }),
     index,
     parts: Parts.index(flows)
-  })
+  }
+  const proposals = proposeCases(input)
+  const decided = decideCases(input, proposals, new Map(assembledOf(proposals).map((built) => [built, { diagnostics: [] }])))
   return decided.outcomes.flatMap((outcome) => {
     if (outcome.built === undefined) return []
     const vantages = [outcome.spec.uac, ...outcome.spec.uas]

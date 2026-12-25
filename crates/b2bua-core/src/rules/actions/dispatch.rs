@@ -52,6 +52,7 @@ impl ActionExecutor<'_> {
     ) -> ControlFlow<()> {
         let RuleAction::CreateLeg {
             home,
+            peer,
             destination,
             new_ruri,
             new_from,
@@ -70,7 +71,7 @@ impl ActionExecutor<'_> {
             call,
             fx,
             ctx,
-            (home.as_deref(), destination),
+            (home.as_deref(), peer.as_deref(), destination),
             new_ruri.as_deref(),
             new_from.as_deref(),
             new_to.as_deref(),
@@ -121,6 +122,7 @@ impl ActionExecutor<'_> {
             RuleAction::RefuseGlare { refusal } => {
                 self.refuse_glare(call, fx, ctx, *refusal);
             }
+            RuleAction::RefuseNotNow => self.refuse_unrelayed(call, fx, ctx, Unrelayed::NotNow),
             RuleAction::AckLeg { leg_id, body } => self.ack_authored(call, fx, leg_id, body),
             RuleAction::AckLegAnswering { leg_id, answer } => {
                 self.ack_answering(call, fx, ctx, leg_id, answer)
@@ -176,7 +178,8 @@ impl ActionExecutor<'_> {
             RuleAction::Merge { .. }
             | RuleAction::Split { .. }
             | RuleAction::ScheduleTimer { .. }
-            | RuleAction::SnoozeTimer { .. }
+            | RuleAction::ScheduleGlareWait { .. }
+            | RuleAction::SnoozeTimer(_)
             | RuleAction::CancelTimer { .. }
             | RuleAction::CancelAllTimers
             | RuleAction::AddCdrEvent { .. }
@@ -197,6 +200,66 @@ impl ActionExecutor<'_> {
             | RuleAction::SetFeatures { .. }
             | RuleAction::SetStatedHeaders { .. }
             | RuleAction::MergeCallExt { .. } => self.write_record(action, call, fx),
+            RuleAction::SendRequestToLeg { .. }
+            | RuleAction::SendProvisionalToLeg { .. }
+            | RuleAction::SendReinvite { .. }
+            | RuleAction::SendNotify { .. } => self.send_authored(action, call, fx),
+            RuleAction::TrackEarlyDialog { leg_id, b_tag } => {
+                self.ensure_b_early_dialog(call, ctx, leg_id, b_tag);
+            }
+            RuleAction::CacheSdpOnLegDialog { leg_id, b_tag, body } => {
+                // The suppressed fork's dialog registration: the cache
+                // is keyed strictly on `(leg, b_tag)` — a fallback write would
+                // overwrite a different fork's cached answer.
+                self.ensure_b_early_dialog(call, ctx, leg_id, b_tag);
+                call::helpers::cache_sdp_on_leg_dialog(call, leg_id, b_tag, body.clone());
+            }
+            RuleAction::RelayFirstBare180 { leg_id, b_tag } => {
+                self.relay_first_bare_180(call, fx, ctx, leg_id, b_tag);
+            }
+            RuleAction::RelayFailureToALeg { status, reason } => {
+                self.relay_failure_to_a_leg(call, fx, ctx, *status, reason);
+            }
+            RuleAction::RespondToALeg { status, reason, header_updates, contacts } => {
+                let authored = super::authored_final::AuthoredFinal {
+                    status: *status,
+                    reason,
+                    header_updates,
+                    contacts,
+                };
+                self.respond_to_a_leg(call, fx, ctx, authored);
+            }
+            RuleAction::AnswerALegNewDialog {
+                status,
+                reason,
+                body,
+                to_tag,
+                header_updates,
+                relayed,
+            } => {
+                let (bytes, content_type, author, descriptors) = parts(body);
+                let to_tag = relay::writable_tag("final to the caller", to_tag.as_deref(), fx);
+                self.answer_a_leg_new_dialog(
+                    call,
+                    fx,
+                    *status,
+                    reason,
+                    bytes,
+                    content_type,
+                    descriptors,
+                    to_tag,
+                    header_updates,
+                    relayed,
+                    author,
+                );
+            }
+        }
+    }
+
+    /// Send the message of a rule's own that `action` states, one of the sends
+    /// [`Self::apply`] hands here; any other action is `apply`'s own.
+    fn send_authored(&mut self, action: &RuleAction, call: &mut Call, fx: &mut HandlerEffects) {
+        match action {
             RuleAction::SendRequestToLeg { leg_id, method, body, headers } => {
                 let (bytes, content_type, author, descriptors) = parts(body);
                 self.send_request_to_leg(
@@ -236,19 +299,6 @@ impl ActionExecutor<'_> {
                     author,
                 );
             }
-            RuleAction::TrackEarlyDialog { leg_id, b_tag } => {
-                self.ensure_b_early_dialog(call, ctx, leg_id, b_tag);
-            }
-            RuleAction::CacheSdpOnLegDialog { leg_id, b_tag, body } => {
-                // The suppressed fork's dialog registration: the cache
-                // is keyed strictly on `(leg, b_tag)` — a fallback write would
-                // overwrite a different fork's cached answer.
-                self.ensure_b_early_dialog(call, ctx, leg_id, b_tag);
-                call::helpers::cache_sdp_on_leg_dialog(call, leg_id, b_tag, body.clone());
-            }
-            RuleAction::RelayFirstBare180 { leg_id, b_tag } => {
-                self.relay_first_bare_180(call, fx, ctx, leg_id, b_tag);
-            }
             RuleAction::SendReinvite { leg_id, body, add_headers, retry_refused } => {
                 let (bytes, content_type, author, descriptors) = parts(body);
                 let retries = if *retry_refused { super::reinvite_retry::RETRIES } else { 0 };
@@ -275,42 +325,7 @@ impl ActionExecutor<'_> {
                     body,
                 );
             }
-            RuleAction::RelayFailureToALeg { status, reason } => {
-                self.relay_failure_to_a_leg(call, fx, ctx, *status, reason);
-            }
-            RuleAction::RespondToALeg { status, reason, header_updates, contacts } => {
-                let authored = super::authored_final::AuthoredFinal {
-                    status: *status,
-                    reason,
-                    header_updates,
-                    contacts,
-                };
-                self.respond_to_a_leg(call, fx, ctx, authored);
-            }
-            RuleAction::AnswerALegNewDialog {
-                status,
-                reason,
-                body,
-                to_tag,
-                header_updates,
-                relayed,
-            } => {
-                let (bytes, content_type, author, descriptors) = parts(body);
-                let to_tag = relay::writable_tag("final to the caller", to_tag.as_deref(), fx);
-                self.answer_a_leg_new_dialog(
-                    call,
-                    fx,
-                    *status,
-                    reason,
-                    bytes,
-                    content_type,
-                    descriptors,
-                    to_tag,
-                    header_updates,
-                    relayed,
-                    author,
-                );
-            }
+            _ => {}
         }
     }
 

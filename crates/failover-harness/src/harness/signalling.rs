@@ -45,7 +45,10 @@ impl SignallingFaults {
         let hold: SendDelay = Arc::new(move |src: SocketAddr, _: SocketAddr, _: &[u8]| {
             slow.lock().unwrap().get(&src).copied()
         });
-        let net = SimulatedSignalingNetwork::new(1).with_send_fault(fault).with_send_delay(hold);
+        let net = SimulatedSignalingNetwork::new(1)
+            .with_send_fault(fault)
+            .with_send_delay(hold)
+            .datagrams_only("a failover harness cuts and holds datagrams");
         (net, faults)
     }
 }

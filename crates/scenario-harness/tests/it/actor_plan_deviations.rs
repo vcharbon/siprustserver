@@ -378,7 +378,6 @@ async fn mid_hold_retransmissions_are_recorded_and_leave_the_response_log_alone(
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let obs = ObservedState::new();
     let ctx = CallCtx::new();

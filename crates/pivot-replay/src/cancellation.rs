@@ -13,13 +13,15 @@
 //! document says it never read its captured trace's violations
 //! ([`UNCOVERED_FLAG`]), which leaves the finding unjudged.
 //!
-//! **Relayed.** The system under test's own finding is cancelled by one thing
-//! only: a `sut` entry that `relays` a scripted party's entry of the same rule,
-//! the two together stating that the party committed the violation and the
-//! captured platform carried it on. The finding is then attributed to that
-//! party (`Relayed`); either entry alone cancels nothing of the SUT's. What it
-//! leaves gating, a post-run bless may still read back to a peer, where the run
-//! shows ours carried the peer's bytes unchanged.
+//! **Relayed.** The document cancels the system under test's own finding by
+//! one statement only: a `sut` entry that `relays` a scripted party's entry of
+//! the same rule, the two together stating that the party committed the
+//! violation and the captured platform carried it on. The finding is then
+//! attributed to that party (`Relayed`); either entry alone cancels nothing of
+//! the SUT's. A party's own statement reaches the SUT's copy of a
+//! description-borne violation only where the run shows the SUT carried the
+//! party's description unchanged (`crate::carried`). What either leaves
+//! gating, a post-run bless may still read back to a peer.
 //!
 //! **Same transaction.** A statement lands on a step; the transaction is the one
 //! that step's message rides, named in the run by the datagrams the interpreter

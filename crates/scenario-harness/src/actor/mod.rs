@@ -66,7 +66,6 @@ mod ledger;
 mod lost_provisional;
 pub mod media_types;
 mod observation;
-mod observe;
 mod offer_rounds;
 mod offers;
 mod originate;
@@ -86,7 +85,7 @@ mod runner;
 pub mod scenarios;
 mod script;
 mod select;
-mod session;
+pub(crate) mod session;
 mod settle;
 pub mod shared_endpoint;
 mod side_acts;
@@ -124,7 +123,6 @@ pub use goals::{
 };
 pub use ledger::{CseqStreamKey, ObligationKey, ObligationKind, ObligationLedger};
 pub use lost_provisional::provisional_lost;
-pub use observe::{ReceivedMessage, ReceptionContext, ReceptionObserver};
 pub use pacing::{Dwell, Pacing};
 pub use probe::{probe_mark, PROBE_HEADER};
 pub use session::{CodecChange, Codecs, OriginBreak, Reoffer, SessionChange, Stance, Video};
@@ -198,10 +196,6 @@ pub struct CallPlan {
     /// classifiable inbound. `None` (the default) = hook absent, behavior
     /// unchanged.
     pub delta_policy: Option<AcceptedDeltaPolicy>,
-    /// The plan's reception observer: invoked by every actor with the typed
-    /// message each time one of its reception goals consumes one. Purely
-    /// observational. `None` (the default) = hook absent, behavior unchanged.
-    pub reception_observer: Option<ReceptionObserver>,
 }
 
 /// The controller: owns the shared observed state, the barrier plan, the settle
@@ -338,7 +332,7 @@ pub async fn run_call_with(
 /// ([`Expect::accepts_final`]): its remaining goals and plan barriers are
 /// dropped, while teardown and settle still hold the verdict.
 pub(crate) async fn run_call_accepting(
-    call: CallPlan,
+    mut call: CallPlan,
     (caller, accepted): (&'static str, Expect),
     obs: ObservedState,
     ctx: &CallCtx,
@@ -348,6 +342,9 @@ pub(crate) async fn run_call_accepting(
     let mut scopes = Vec::with_capacity(call.actors.len());
     let mut states = Vec::with_capacity(call.actors.len());
     let automatics = call.automatics;
+    for spec in &mut call.actors {
+        spec.agent = spec.agent.clone().serving(spec.serves());
+    }
     // Actors sharing ONE UA stack get ONE receive pump that demultiplexes to
     // them; an actor that owns its endpoint keeps pulling `recv_any` itself.
     let (pumps, mut seats) = shared_endpoint::wire_shared_endpoints(&call.actors, &obs);
@@ -364,7 +361,6 @@ pub(crate) async fn run_call_accepting(
             challenge_responder.clone(),
             automatics,
             call.delta_policy.clone(),
-            call.reception_observer.clone(),
         )
         .accepting(accepts);
         if let Some((inbox, handle)) = seat {

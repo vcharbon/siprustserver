@@ -469,6 +469,7 @@ fn panic_on_info_services() -> Vec<ServiceDef> {
 async fn an_info_whose_handler_died_on_the_takeover_copy_draws_481_on_its_retransmission() {
     let mut fh = FailoverHarness::new("released-copy-info-handler-died", &["b1", "b2"])
         .with_worker_services(panic_on_info_services);
+    fh.expect_handler_panics();
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let (proxy, mut w_b1, mut w_b2) = bring_up(&mut fh).await;
@@ -545,6 +546,7 @@ fn panic_on_reinvite_services() -> Vec<ServiceDef> {
 async fn a_reinvite_whose_handler_died_on_the_takeover_copy_is_answered_481_at_its_release() {
     let mut fh = FailoverHarness::new("released-copy-reinvite-handler-died", &["b1", "b2"])
         .with_worker_services(panic_on_reinvite_services);
+    fh.expect_handler_panics();
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let (proxy, mut w_b1, mut w_b2) = bring_up(&mut fh).await;

@@ -61,8 +61,8 @@ pub fn cref(primary: &str, id: &str) -> String {
 }
 
 /// Membership of a single peer.
-pub fn one_peer(ordinal: &str, clock: &Clock) -> Arc<SimulatedMembership> {
-    Arc::new(SimulatedMembership::with_clock(vec![Peer::new(ordinal, ordinal)], clock.clone()))
+pub fn one_peer(ordinal: &str) -> Arc<SimulatedMembership> {
+    Arc::new(SimulatedMembership::new(vec![Peer::new(ordinal, ordinal)]))
 }
 
 /// A node = its store + changelog + listen address; the [`ReplServer`] runs in

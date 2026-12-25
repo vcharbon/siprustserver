@@ -41,6 +41,7 @@
 //! INVITE) · `shrink` (a drained table's memory returned) · `lifetime` (when a transaction leaves the map:
 //! its one deadline, and the sweep over it) · `bind` (the To-tag every
 //! outbound response is held to) · `seed` (ADR-0014 seeding + re-offer) ·
+//! `by_peer` (the messages both ways, counted by authenticated peer) ·
 //! `relinquish` (a call's transactions deleted for another node to serve) ·
 //! `new_call_gate` (a consumer's switch on new calls and its queue's age, read
 //! at receipt) ·
@@ -61,6 +62,7 @@ mod backlog;
 mod bind;
 mod bound_report;
 mod budget_gate;
+mod by_peer;
 mod call_id_budget;
 mod call_txns;
 mod client;
@@ -82,10 +84,12 @@ mod ingress;
 mod key;
 mod lifetime;
 mod new_call_gate;
+mod next_hop;
 mod orphan;
 mod owner;
 mod parse_refusal;
 mod refusals;
+mod reliable;
 mod relinquish;
 mod run;
 mod seed;
@@ -94,12 +98,15 @@ mod server;
 mod server_cancel;
 mod shrink;
 mod stateless_answer;
+mod stream_gate;
 mod timer_g;
 mod trying;
 mod txn;
 mod unanswered;
 mod unattributed;
 mod unattributed_lane;
+mod unreached;
+mod unrepeated;
 mod via_marks;
 
 pub use backlog::DeferredBound;
@@ -107,10 +114,14 @@ pub use bound_report::BoundPassed;
 pub use call_id_budget::CallIdBudget;
 pub use config::OnBound;
 pub(crate) use event_age::EventAges;
-pub use handle::{TransactionConfig, TransactionEvents, TransactionLayer, TransactionLayerClosed};
+pub use handle::{
+    LaneEvents, TransactionConfig, TransactionEvents, TransactionLayer, TransactionLayerClosed,
+};
 pub use held_cancel::CancelledInvite;
 pub use home::{Home, HomeId, HomeSendError, SpawnError};
 pub use key::ServerTxnKey;
 pub use new_call_gate::NewCallGate;
+pub use next_hop::NextHop;
 pub use orphan::OrphanOrigin;
 pub use refusals::{InviteRefusals, NewCallRefusal, RefusedCopy, Verdict, REFUSED_MEMO_MAX};
+pub(crate) use stream_gate::Queued;

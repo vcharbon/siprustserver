@@ -2,13 +2,11 @@
 //!
 //! The wrappers themselves are per-service **decorator structs** (they live in
 //! each layer crate's `contracts` module, because the wrapped trait differs).
-//! What every layer shares — and what this module standardizes — is:
-//!
-//!   - the **rule shapes** each wrapper evaluates ([`PropertyRule`],
-//!     [`ParanoidCheck`], [`AuditRule`]);
-//!   - the **failure shapes** they raise ([`PropertyViolation`],
-//!     [`ParanoidViolation`]);
-//!   - the **composition order** they must compose in ([`COMPOSITION_ORDER`]).
+//! What every layer shares, and what this module holds, is the **failure
+//! shapes** they raise ([`PropertyViolation`], [`ParanoidViolation`]). They
+//! compose outermost to innermost as
+//! `property(paranoid_inputs(scoped_audit(impl)))`: preconditions are checked
+//! before contract properties, and recording sits closest to the impl.
 //!
 //! Severity routing for findings is on [`crate::RunContext`]; the cross-call
 //! finding ledger is [`crate::RecordedAnomaly`]. Parity (blue-vs-green) has no
@@ -16,44 +14,6 @@
 //! inline where two deterministic impls exist.
 
 use std::fmt;
-
-use crate::recorder::Stamped;
-
-/// The fixed order the wrappers compose in (outermost → innermost). A
-/// decorator stack must read `property(paranoid_inputs(scoped_audit(impl)))`
-/// so preconditions are checked before contract properties and recording sits
-/// closest to the impl.
-pub const COMPOSITION_ORDER: &str = "property(paranoid_inputs(scoped_audit(impl)))";
-
-/// A CONTRACT property asserted on every call: given the call's `input` and
-/// `output`, return `Ok` or a failure reason. Drives a property
-/// decorator. (`O` is often `Result<_, _>` so a property can inspect failures.)
-pub trait PropertyRule<I, O>: Send + Sync {
-    /// Stable id, e.g. `"P1_roundTrips"`.
-    fn id(&self) -> &'static str;
-    fn check(&self, input: &I, output: &O) -> Result<(), String>;
-}
-
-/// A caller-side precondition on an input — what the caller must respect.
-/// Drives a paranoid-inputs decorator. A failure is a *programmer error*
-/// (defect), surfaced via [`ParanoidViolation`], not a recoverable `Err`.
-pub trait ParanoidCheck<I>: Send + Sync {
-    /// Stable id, e.g. `"PA3_send_validDest"`.
-    fn id(&self) -> &'static str;
-    fn check(&self, input: &I) -> Result<(), String>;
-}
-
-/// A cross-call invariant evaluated over the recorded event log at scope
-/// close. Drives a scoped-audit decorator. Returns zero or more violation
-/// detail strings. `force_advisory` pins the rule to the advisory tier
-/// regardless of `RunContext`.
-pub trait AuditRule<E>: Send + Sync {
-    fn name(&self) -> &'static str;
-    fn force_advisory(&self) -> bool {
-        false
-    }
-    fn check(&self, events: &[Stamped<E>]) -> Vec<String>;
-}
 
 /// A failed CONTRACT property. For a service whose methods return `Result`, a
 /// decorator surfaces this in the error channel; for an infallible method it

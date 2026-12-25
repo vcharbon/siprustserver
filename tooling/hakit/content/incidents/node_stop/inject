@@ -9,7 +9,7 @@
 source "$HAKIT_LIB/incident.sh"
 # shellcheck source=route.sh
 source "$HAKIT_LIB/route.sh"
-hk_pick_targets
+if [ -n "$HAKIT_PARAM_INTERNAL_VIP" ]; then hk_pick_proxies; else hk_pick_targets; fi
 if [ -n "$HAKIT_PARAM_NODE_SELECTOR" ]; then
   list="$(kubectl get nodes -l "$HAKIT_PARAM_NODE_SELECTOR" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')"
 else

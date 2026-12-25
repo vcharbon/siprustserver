@@ -8,6 +8,7 @@ a time are never faulted together.
 
 from __future__ import annotations
 
+from .backup_forget import backup_forget_errors
 from .content import Content
 from .jsonval import as_obj
 from . import loadgen
@@ -95,6 +96,12 @@ def call_life_s(profile: Profile) -> float:
     """The longest a call of a `run` stream lives when no fault touches it: its
     setup bound, then its hold. A load incident's own calls belong to its window."""
     return max((s.give_up_s + s.hold_s for s in profile.streams if s.start == "run"), default=0.0)
+
+
+def _worst_call_s(profile: Profile, content: Content) -> float:
+    """The longest a call of a `run` stream may live, its teardown included."""
+    teardown = max((_teardown_s(s, content) for s in profile.streams if s.start == "run"), default=0.0)
+    return max(call_life_s(profile), teardown)
 
 
 def _tick_note(deadline: float) -> str:
@@ -197,6 +204,7 @@ def profile_errors(profile: Profile, content: Content) -> list[str]:
         if sched is not None and sched.calls_span_windows is None:
             errs.extend(f"{where}: {e}" for e in crowded(planned, call_life_s(profile)))
         errs.extend(one_at_a_time_errors(where, profile, planned, content.incidents))
+        errs.extend(backup_forget_errors(where, profile, planned, content.incidents, _worst_call_s(profile, content)))
     return errs
 
 

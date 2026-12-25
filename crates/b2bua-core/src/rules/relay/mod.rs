@@ -52,6 +52,7 @@ mod owned_origin;
 mod passthrough;
 mod past_bound;
 mod provisional_withhold;
+mod refer_id;
 mod repeat;
 mod sdp_dialogs;
 mod sdp_role;
@@ -76,6 +77,8 @@ mod originate_line_safety_tests;
 mod originate_tests;
 #[cfg(test)]
 mod originate_typing_tests;
+#[cfg(test)]
+mod stated_text_tests;
 
 // Originating a leg + answering/acknowledging on an existing one.
 pub use a_leg_invite::{caller_invite, note_unrebuilt, rebuild_a_leg_invite};
@@ -86,7 +89,7 @@ pub(crate) use ack::{
 };
 pub use cancelled_final::cancelled_final;
 pub(crate) use dialled_head::{head_bound, held_to_first_ingress};
-pub(crate) use option_tags::{apply_withheld_option_tags, offers_100rel};
+pub(crate) use option_tags::{apply_withheld_option_tags, offers_100rel, requires_100rel};
 #[cfg(any(test, feature = "testkit"))]
 pub use originate::build_b_leg;
 pub use originate::build_b_leg_on;
@@ -96,6 +99,7 @@ pub(crate) use owed_answer::{
     ack_answer_on_leg, bare_ack_owed, invite_carried_offer, offer_deferred_to_ack, offer_of_2xx,
     offer_owed_in_ack, offered_reliably, owe_answer_in_ack, owe_answer_in_own_ack, owes_bare_ack,
 };
+pub(crate) use refer_id::restate_refer_id;
 pub(crate) use repeat::{
     copy_of_acked_failure, copy_of_earlier_2xx, copy_of_kept_earlier_2xx, copy_of_taken_2xx,
     count_copy, kept_earlier_ack, re_ack, re_ack_earlier_owed, re_ack_owed, retransmitted_2xx,
@@ -150,9 +154,7 @@ pub use failure_ext::{
 };
 
 // The B2BUA's own per-leg identity.
-pub use home::{dialled_home, leg_home, transfer_home, UnknownHome};
-#[cfg(test)]
-pub use identity::{allocate_leg_contact, leg_via};
+pub use home::{dialled_home, leg_home, named_home, StatedHome, UnknownHome};
 pub use identity::{
     allocate_leg_contact_on, leg_contact, leg_via_on, CallMarks, ContactMarks, RequestFacts,
 };

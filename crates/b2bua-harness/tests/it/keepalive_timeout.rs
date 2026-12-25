@@ -59,11 +59,11 @@ async fn unanswered_keepalive_byes_both_peers_and_reaps() {
     // ── Cutoff: alice's probe times out → BYE to bob AND to alice ────────────
     h.advance(PROBE_TIMEOUT).await;
     assert_eq!(
-        keepalive_failures(&b2bua, "127.0.0.1:5065"),
+        keepalive_failures(&b2bua, &alice.counted_as()),
         1,
         "the silent hop's keepalive failure"
     );
-    assert_eq!(keepalive_failures(&b2bua, "127.0.0.1:5075"), 0, "none for the healthy hop");
+    assert_eq!(keepalive_failures(&b2bua, &bob.counted_as()), 0, "none for the healthy hop");
     bob.receive_tolerating("BYE", &["OPTIONS"]).await.respond(200, "OK").await;
     // Alice's BYE arrives behind the probes; she stays silent on it as well.
     let _silent_bye = alice.receive_absorbing("BYE", &["OPTIONS"]).await;

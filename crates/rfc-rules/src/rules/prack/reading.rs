@@ -1,15 +1,17 @@
 //! The one pass over the wire every rule of the family reads.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-use sip_message::header::{HeaderValue, RAck, Supported};
+use sip_message::header::{HeaderValue, RAck};
 use sip_message::{sniff, SipStr};
 
 use crate::rules::branch::BranchName;
 use crate::rules::correlation::Parties;
 use crate::rules::sides::Sides;
+use crate::rules::SAME_INSTANT_US;
 
-use crate::wire::{Kind, Msg};
+use crate::wire::{Kind, Msg, WireView};
 
 use super::records::{
     Answer, Invite, ObligationKey, Prack, Rack, Reliable, Served, Trying, TxnKey,
@@ -27,9 +29,9 @@ type PrackKey<'a> = (&'a str, &'a str, &'a str, u32, u64);
 /// transactions (`served`, `answers`) stay keyed by the socket the request
 /// reached (`Sides`), and every row keeps the real sockets a finding names.
 #[derive(Debug, Default)]
-pub(super) struct Reading<'a> {
+pub(crate) struct Reading<'a> {
     /// Who acts as one user agent on each call.
-    pub(super) parties: Parties<'a>,
+    pub(super) parties: Rc<Parties<'a>>,
     /// (user agent, Call-ID, INVITE CSeq number) → the INVITE that agent SENT.
     pub(super) invite: BTreeMap<(&'a str, &'a str, u32), Invite>,
     /// (user agent, Call-ID, INVITE CSeq number) → when that agent SENT the
@@ -41,6 +43,10 @@ pub(super) struct Reading<'a> {
     /// keeps the two directions of one dialog apart: each side numbers its own
     /// CSeq space (RFC 3261 §12.2.1.1).
     pub(super) invite_first_us: BTreeMap<(&'a str, &'a str, u32), u64>,
+    /// (socket, Call-ID) → when a dialog-creating INVITE first reached that
+    /// socket on that call: what a B2BUA took before dialling a leg of its
+    /// own ([`Reading::relayed_unpracked`]).
+    invite_taken: BTreeMap<(&'a str, &'a str), u64>,
     /// The reliable provisionals taken, one entry per obligation.
     pub(super) owed: BTreeMap<ObligationKey<'a>, Reliable<'a>>,
     /// (user agent, Call-ID, To tag) → the reliable provisionals that agent
@@ -71,6 +77,13 @@ pub(super) struct Reading<'a> {
     /// SENT a CANCEL of the INVITE (RFC 3261 §9.1: the CANCEL's CSeq number is
     /// the INVITE's).
     pub(super) cancelled_at: BTreeMap<(&'a str, &'a str, u32), u64>,
+    /// (UAC's user agent, Call-ID, INVITE CSeq number) → the top-Via branch
+    /// of the first INVITE that agent SENT: where the ACK of a non-2xx final
+    /// to it rides (RFC 3261 §17.1.1.3).
+    invite_branch: BTreeMap<(&'a str, &'a str, u32), &'a str>,
+    /// (user agent, Call-ID, top-Via branch) → the first ACK that agent SENT
+    /// on that branch: its index in the view and when it left.
+    acked_on: BTreeMap<(&'a str, &'a str, &'a str), (usize, u64)>,
     /// (UAC's user agent, Call-ID, dialog's To tag) → when the responder's BYE on that
     /// dialog first reached the UAC: before the INVITE's final, it ended the
     /// early dialog, and nothing rides it after (RFC 3261 §15.1.2).
@@ -85,7 +98,9 @@ pub(super) struct Reading<'a> {
 
     // ── the server-transaction half ────────────────────────────────────────
     /// (UAS, call, branch) → the FIRST request that endpoint took on the
-    /// transaction: what every response it sends there answers.
+    /// branch: the ACK or the CANCEL that rides an INVITE's branch where the
+    /// view did not carry the INVITE. [`Reading::request_answered`] pairs it
+    /// with a response.
     pub(super) served: BTreeMap<TxnKey<'a>, Served<'a>>,
     /// (UAS, call, branch) → the responses that endpoint SENT on the
     /// transaction, in emission order.
@@ -107,9 +122,10 @@ pub(super) struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    pub(super) fn of(msgs: &'a [Msg]) -> Self {
-        let sides = Sides::of(msgs);
-        let mut seen = Reading { parties: Parties::of(msgs), ..Reading::default() };
+    pub(crate) fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let sides = wire.sides();
+        let mut seen = Reading { parties: wire.parties().clone(), ..Reading::default() };
         for (mi, msg) in msgs.iter().enumerate() {
             seen.last_ts_us = seen.last_ts_us.max(msg.at_us);
             // A repeat is not a fresh ACT, but it is still a fact on the wire
@@ -120,7 +136,7 @@ impl<'a> Reading<'a> {
             if msg.repeat {
                 continue;
             }
-            seen.absorb(&sides, mi, msg);
+            seen.absorb(sides, mi, msg);
         }
         seen
     }
@@ -154,13 +170,17 @@ impl<'a> Reading<'a> {
                 });
         }
         if method.eq_ignore_ascii_case("PRACK") {
-            if let Some((rseq, cseq)) = head.and_then(rack_of) {
-                let dialog = msg.to_tag.as_deref().unwrap_or_default();
-                let (to, by) = (self.parties.took(msg), self.parties.sent_by(msg));
-                for (ledger, agent) in [(&mut self.pracked_to, to), (&mut self.pracked_by, by)] {
-                    let at = ledger.entry((agent, call, dialog, cseq, rseq)).or_insert(msg.at_us);
-                    *at = (*at).min(msg.at_us);
-                }
+            let Some((rseq, cseq)) = head.and_then(rack_of) else {
+                self.unreadable_prack.insert((self.parties.sent_by(msg), call));
+                return;
+            };
+            let dialog = msg.to_tag.as_deref().unwrap_or_default();
+            let at = self.acked_at.entry((cseq, dialog, rseq)).or_insert(msg.at_us);
+            *at = (*at).min(msg.at_us);
+            let (to, by) = (self.parties.took(msg), self.parties.sent_by(msg));
+            for (ledger, agent) in [(&mut self.pracked_to, to), (&mut self.pracked_by, by)] {
+                let at = ledger.entry((agent, call, dialog, cseq, rseq)).or_insert(msg.at_us);
+                *at = (*at).min(msg.at_us);
             }
         }
     }
@@ -175,9 +195,24 @@ impl<'a> Reading<'a> {
             let first = self.invite_first_us.entry((call, from_tag, msg.cseq)).or_insert(msg.at_us);
             *first = (*first).min(msg.at_us);
             self.opened.entry((sender, call, msg.cseq)).or_insert(msg.at_us);
-            self.invite
-                .entry((sender, call, msg.cseq))
-                .or_insert(Invite { offers_100rel: head.is_some_and(offers_100rel) });
+            let dialog_creating = msg.to_tag.is_none();
+            self.invite.entry((sender, call, msg.cseq)).or_insert(Invite {
+                offers_100rel: head.is_some_and(offers_100rel),
+                dialog_creating,
+                msg: mi,
+            });
+            if dialog_creating {
+                self.invite_taken.entry((msg.dst.as_str(), call)).or_insert(msg.at_us);
+            }
+            if let Some(branch) = msg.via_branch.as_deref().filter(|b| !b.is_empty()) {
+                self.invite_branch.entry((sender, call, msg.cseq)).or_insert(branch);
+            }
+        } else if msg.is_request("ACK") {
+            if let Some(branch) = msg.via_branch.as_deref().filter(|b| !b.is_empty()) {
+                self.acked_on
+                    .entry((sender, msg.call_id.as_str(), branch))
+                    .or_insert((mi, msg.at_us));
+            }
         } else if msg.is_request("BYE") {
             let dialog = msg.from_tag.as_deref().unwrap_or_default();
             let at = self.byed_at.entry((taker, msg.call_id.as_str(), dialog)).or_insert(msg.at_us);
@@ -197,14 +232,6 @@ impl<'a> Reading<'a> {
         } else if msg.is_request("PRACK") {
             let rack = head.and_then(rack_of);
             let dialog = msg.to_tag.as_deref().unwrap_or_default();
-            match rack {
-                Some((rseq, seq)) => {
-                    self.acked_at.entry((seq, dialog, rseq)).or_insert(msg.at_us);
-                }
-                None => {
-                    self.unreadable_prack.insert((sender, msg.call_id.as_str()));
-                }
-            }
             self.pracks.push(Prack {
                 msg: mi,
                 hop: msg.hop,
@@ -344,6 +371,17 @@ impl<'a> Reading<'a> {
         self.answers.get(key).map_or(&[][..], Vec::as_slice)
     }
 
+    /// The request `answer`, sent on the transaction `key`, answers: the one
+    /// its CSeq method names (RFC 3261 §17.1.3). `None` where this vantage did
+    /// not carry it, whatever else rode its branch.
+    pub(super) fn request_answered(
+        &self,
+        key: &TxnKey<'a>,
+        answer: &Answer<'a>,
+    ) -> Option<&Served<'a>> {
+        self.served.get(key).filter(|request| answer.answers(request.method))
+    }
+
     /// The `(RSeq, INVITE CSeq-num)` pairs sent reliably on the `dialog` early
     /// dialog of `call` before `ts_us`, by `uas` or to `uac` — what a PRACK
     /// from `uac` arriving at `uas` then could legitimately name (§3, §7.2).
@@ -399,6 +437,133 @@ impl<'a> Reading<'a> {
         }
     }
 
+    /// Whether the INVITE `invite` names, `(UAC's user agent, Call-ID, CSeq
+    /// number)`, created early dialogs and its first final at the UAC was a
+    /// 3xx–6xx: that final ended every one of them (RFC 3261 §12.3,
+    /// §13.2.2.3).
+    pub(super) fn failed_dialog_creating(&self, invite: (&'a str, &'a str, u32)) -> bool {
+        self.invite.get(&invite).is_some_and(|i| i.dialog_creating)
+            && self.final_status.get(&invite).is_some_and(|status| *status >= 300)
+    }
+
+    /// The UAC's own ACK of the failure of the INVITE `invite` names, where
+    /// [`Reading::failed_dialog_creating`] holds: the first ACK that agent
+    /// sent on the INVITE's branch once the final had reached it, as its
+    /// index in the view and when it left. That ACK proves the final had
+    /// reached the UAC: what it sends after cannot have crossed it on the
+    /// wire. It is the client transaction's (§17.1.1.3), so its transaction
+    /// user may read the final later ([`Reading::queued_at_the_final`]).
+    pub(super) fn failure_acked(&self, invite: (&'a str, &'a str, u32)) -> Option<(usize, u64)> {
+        if !self.failed_dialog_creating(invite) {
+            return None;
+        }
+        let (uac, call, _) = invite;
+        let branch = self.invite_branch.get(&invite)?;
+        let final_us = self.final_at.get(&invite)?;
+        self.acked_on.get(&(uac, call, *branch)).copied().filter(|(_, at)| at >= final_us)
+    }
+
+    /// Whether what reached the UAC of `invite` at `taken_us` may still have
+    /// waited for its transaction user when the first final to that INVITE
+    /// came: it came ahead of that final by less than [`SAME_INSTANT_US`], and
+    /// no CANCEL of the INVITE left in between, which shows the user acted.
+    pub(super) fn queued_at_the_final(
+        &self,
+        invite: (&'a str, &'a str, u32),
+        taken_us: u64,
+    ) -> bool {
+        let Some(final_us) = self.final_at.get(&invite) else { return false };
+        let acted = || {
+            self.cancelled_at.get(&invite).is_some_and(|c| (taken_us + 1..*final_us).contains(c))
+        };
+        taken_us < *final_us && final_us - taken_us < SAME_INSTANT_US && !acted()
+    }
+
+    /// Whether what calls for the PRACK `p` may still have waited for its
+    /// sender's transaction user when the final came
+    /// ([`Reading::queued_at_the_final`]): the provisional it names, or, at a
+    /// B2BUA that passed that provisional on, its caller's PRACK. `msgs` is
+    /// the view this reading is of.
+    pub(super) fn called_for_at_the_final(&self, p: &Prack<'a>, msgs: &'a [Msg]) -> bool {
+        let Some((rseq, cseq)) = p.rack else { return false };
+        let key = ObligationKey { uac: p.src_agent, call: p.call_id, cseq, dialog: p.dialog, rseq };
+        let Some(provisional) = self.owed.get(&key) else { return false };
+        let took_at = msgs.get(provisional.msg).map_or(p.src_agent, |m| m.dst.as_str());
+        let callers_prack = self
+            .shown_to_caller(&key, took_at, provisional.ts_us)
+            .flatten()
+            .and_then(|shown| self.pracked_to.get(&shown).copied());
+        [Some(provisional.ts_us), callers_prack]
+            .into_iter()
+            .flatten()
+            .any(|at| self.queued_at_the_final((key.uac, key.call, cseq), at))
+    }
+
+    /// When the transaction `p` rides, its Via `branch`, was first sighted at
+    /// its taker: `p` is a retransmission when that is earlier than `p`.
+    pub(super) fn prack_txn_opened(&self, p: &Prack<'a>, branch: &'a str) -> Option<u64> {
+        let key = TxnKey { uas: p.dst, call_id: p.call_id, branch: BranchName(branch) };
+        self.served.get(&key).map(|s| s.ts_us)
+    }
+
+    /// Whether the UAC of the obligation `key`, a B2BUA there, passed the
+    /// provisional on to a caller ([`Reading::shown_to_caller`]) who had not
+    /// PRACKed it before `final_us`; `None` where the view holds no caller's
+    /// call for that UAC.
+    pub(super) fn relayed_unpracked(
+        &self,
+        key: &ObligationKey<'a>,
+        took_at: &'a str,
+        taken_us: u64,
+        final_us: u64,
+    ) -> Option<bool> {
+        let shown = self.shown_to_caller(key, took_at, taken_us)?;
+        Some(shown.is_some_and(|p| self.pracked_to.get(&p).is_none_or(|at| *at >= final_us)))
+    }
+
+    /// The provisional the UAC of the obligation `key`, a B2BUA there, sent
+    /// its caller for the one it took at `took_at` at `taken_us`, as a PRACK
+    /// of hers would name it: `None` where the view holds no caller's call for
+    /// that UAC, `Some(None)` where it passed the provisional on to no one.
+    /// The caller's call is the one whose dialog-creating INVITE that UAC took
+    /// LAST before it opened the obligation's INVITE; the provisional passed
+    /// on is the first reliable one it sent there from `taken_us` on. The
+    /// stack mints its own `RSeq` on each face, so the pairing is by order,
+    /// never by number. The UAC is every socket its transactions tie to it on
+    /// `key`'s call, and on the caller's call every socket tied there to one
+    /// of those ([`Parties`]).
+    fn shown_to_caller(
+        &self,
+        key: &ObligationKey<'a>,
+        took_at: &'a str,
+        taken_us: u64,
+    ) -> Option<Option<PrackKey<'a>>> {
+        let ObligationKey { uac, call, cseq, .. } = *key;
+        let dialled_us = self.opened.get(&(uac, call, cseq)).copied()?;
+        let held: BTreeSet<&str> =
+            [uac, took_at].into_iter().flat_map(|ep| self.parties.held_on(call, ep)).collect();
+        let upstream = self
+            .invite_taken
+            .iter()
+            .filter(|((dst, c), at)| {
+                *c != call
+                    && **at < dialled_us
+                    && held.iter().any(|ep| self.parties.same(c, dst, ep))
+            })
+            .max_by_key(|(_, at)| **at)
+            .map(|(k, _)| *k);
+        let (b2bua_at, up) = upstream?;
+        let shown = self
+            .emitted
+            .iter()
+            .filter(|((sender, c, _), _)| *c == up && self.parties.same(up, sender, b2bua_at))
+            .flat_map(|((_, _, dialog), sent)| sent.iter().map(move |r| (*dialog, r)))
+            .filter(|(_, r)| r.ts_us >= taken_us)
+            .min_by_key(|(_, r)| r.ts_us);
+        let b2bua = self.parties.agent(up, b2bua_at);
+        Some(shown.map(|(dialog, r)| (b2bua, up, dialog, r.cseq, r.rseq)))
+    }
+
     /// The INVITE CSeq numbers the user agent `agent` opened on `call`.
     pub(super) fn invites_opened_by(&self, agent: &str, call: &str) -> Vec<u32> {
         let mine = |(ep, c, _): &&(&str, &str, u32)| *ep == agent && *c == call;
@@ -435,14 +600,7 @@ impl<'a> Reading<'a> {
 /// Whether an INVITE offers `100rel`, in `Require` (RFC 3262 §3: the UAS MUST
 /// then send reliably) or in `Supported` (it MAY).
 fn offers_100rel(raw: &[u8]) -> bool {
-    if sniff::require_has_100rel(raw) {
-        return true;
-    }
-    ["Supported", "k"].iter().any(|name| {
-        sniff::header_value(raw, name).is_some_and(|v| {
-            Supported::parse(&SipStr::owned(&v)).is_ok_and(|s| s.contains("100rel"))
-        })
-    })
+    sniff::require_has_100rel(raw) || lists_option(raw, "Supported", "100rel")
 }
 
 /// Whether the set-like header `name` lists `tag` (RFC 3261 §7.3.1: option

@@ -2,10 +2,12 @@
 
 use super::*;
 
-/// RFC 3581 §4 at the taker, and it never gates.
+/// RFC 3581 §4 at the taker: advisory for a simulated party, gating for a
+/// stack under test.
 #[test]
 fn a_dropped_rport_is_advisory_and_reported_at_the_taker() {
     assert!(live(RuleId::RportEcho).force_advisory());
+    assert!(crate::rfc_rule_gates_sut("rport-echo"));
     let ask = |tail: &str| {
         format!(
             "OPTIONS {B} SIP/2.0\r\n\

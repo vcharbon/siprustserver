@@ -1,7 +1,7 @@
 //! The §13.2 round: answered once, in the right message, never overtaken.
 
 use super::*;
-use crate::verdict::{AckBodyOnClosedRound, OfferLeftUnanswered, OfferWhilePending};
+use crate::verdict::{AckBodyOnClosedRound, OfferLeftUnanswered};
 
 // ---- ack-body-after-complete-offer-answer --------------------------
 
@@ -83,15 +83,6 @@ fn a_retransmitted_offending_ack_is_one_occasion() {
 }
 
 // ---- final-2xx-answers-the-offer ------------------------------------
-
-/// A reliable provisional: `Require: 100rel` and an `RSeq`, so its
-/// description BINDS (RFC 3262 §5).
-fn reliable_1xx(at_us: u64, status: u16, cseq: u32, body: Option<&str>) -> Msg {
-    Msg {
-        head: Some(head(&status_line(status), "Require: 100rel\r\nRSeq: 1\r\n", body)),
-        ..resp(at_us, BOB, ALICE, status, cseq, "INVITE", body)
-    }
-}
 
 #[test]
 fn a_2xx_carrying_the_answer_meets_the_offer() {
@@ -410,155 +401,6 @@ fn two_forks_each_owe_their_own_dialog_an_answer() {
     let f = violations(&Final2xxAnswersTheOffer, &msgs);
     assert_eq!(f.len(), 1, "one fork answered, the other did not: {f:?}");
     assert_eq!(f[0].anchor, 2);
-}
-
-// ---- no-new-offer-while-offer-pending ------------------------------
-
-#[test]
-fn a_serialised_offer_round_is_clean() {
-    let out = run(&NoNewOfferWhileOfferPending, &one_round(OFFER_1AUDIO, ANSWER_1AUDIO));
-    assert_eq!(out.len(), 1, "one occasion per offer sent: {out:?}");
-    assert_eq!(out[0].emitter, ALICE, "the offerer is charged");
-    assert!(matches!(out[0].decision, Decision::Compliant));
-}
-
-#[test]
-fn a_second_offer_over_an_unanswered_one_is_flagged() {
-    let msgs = vec![
-        req(1, ALICE, BOB, "INVITE", 1, None, Some(OFFER_1AUDIO)),
-        req(2, ALICE, BOB, "INVITE", 2, None, Some(OFFER_1AUDIO)),
-    ];
-    let f = violations(&NoNewOfferWhileOfferPending, &msgs);
-    assert_eq!(f.len(), 1, "{f:?}");
-    assert_eq!((f[0].anchor, f[0].emitter.as_str()), (1, ALICE));
-    let Decision::Violated(Evidence::OfferWhilePending(OfferWhilePending {
-        pending_offer_msg,
-        pending_offer_cseq,
-        ..
-    })) = &f[0].decision
-    else {
-        panic!("{:?}", f[0].decision);
-    };
-    assert_eq!((*pending_offer_msg, *pending_offer_cseq), (0, 1));
-}
-
-/// §5 charges an agent for overtaking ITS OWN offer; a round it merely took
-/// is the peer's to answer and is the peer's occasion.
-#[test]
-fn an_offer_the_agent_only_took_never_blocks_its_own() {
-    let msgs = vec![
-        req(1, BOB, ALICE, "INVITE", 7, None, Some(AUDIO_OFFER)),
-        req(2, ALICE, BOB, "INVITE", 1, None, Some(OFFER_1AUDIO)),
-    ];
-    assert!(violations(&NoNewOfferWhileOfferPending, &msgs).is_empty());
-}
-
-/// A refused offer awaits no answer (RFC 3264 §4): its sender's retry after
-/// the `491` overtakes nothing (RFC 3311 §5.2).
-#[test]
-fn an_offer_retried_after_its_refusal_overtakes_nothing() {
-    let msgs = vec![
-        req(1, ALICE, BOB, "UPDATE", 2, Some("bt"), Some(OFFER_1AUDIO)),
-        resp(2, BOB, ALICE, 491, 2, "UPDATE", None),
-        req(3, ALICE, BOB, "UPDATE", 3, Some("bt"), Some(OFFER_1AUDIO)),
-    ];
-    assert!(violations(&NoNewOfferWhileOfferPending, &msgs).is_empty());
-}
-
-#[test]
-fn a_delayed_offer_in_the_2xx_is_its_senders_own_offer() {
-    let msgs = vec![
-        req(1, ALICE, BOB, "INVITE", 1, None, None),
-        resp(2, BOB, ALICE, 200, 1, "INVITE", Some(AUDIO_OFFER)),
-        req(3, ALICE, BOB, "ACK", 1, Some("bt"), Some(AUDIO_ANSWER)),
-    ];
-    let out = run(&NoNewOfferWhileOfferPending, &msgs);
-    assert_eq!(out.len(), 1, "the 2xx offer is the one occasion: {out:?}");
-    assert_eq!(out[0].emitter, BOB);
-    assert!(matches!(out[0].decision, Decision::Compliant));
-}
-
-/// alice's PRACK of CSeq 2 acknowledging bob's `RSeq: 1` to her INVITE of
-/// CSeq 1 on the early dialog `to_tag`, carrying `body`.
-fn prack_on(at_us: u64, to_tag: &str, body: Option<&str>) -> Msg {
-    Msg {
-        head: Some(head("PRACK sip:bob@host SIP/2.0", "RAck: 1 1 INVITE\r\n", body)),
-        ..req(at_us, ALICE, BOB, "PRACK", 2, Some(to_tag), body)
-    }
-}
-
-/// alice's PRACK leaves bob's reliable 183 offer unanswered: bob's later
-/// offers, the 2xx's description and a re-INVITE, overtake no offer of his.
-#[test]
-fn an_unanswered_reliable_offer_never_blocks_its_senders_later_offers() {
-    let reinvite = Msg {
-        from_tag: Some("bt".to_string()),
-        to_tag: Some("at".to_string()),
-        ..req(7, BOB, ALICE, "INVITE", 9, Some("at"), Some(AUDIO_OFFER))
-    };
-    let msgs = vec![
-        req(1, ALICE, BOB, "INVITE", 1, None, None),
-        reliable_1xx(2, 183, 1, Some(AUDIO_OFFER)),
-        prack_on(3, "bt", None),
-        resp(4, BOB, ALICE, 200, 2, "PRACK", None),
-        resp(5, BOB, ALICE, 200, 1, "INVITE", Some(AUDIO_OFFER)),
-        req(6, ALICE, BOB, "ACK", 1, Some("bt"), Some(AUDIO_ANSWER)),
-        reinvite,
-        Msg {
-            from_tag: Some("bt".to_string()),
-            to_tag: Some("at".to_string()),
-            ..resp(8, ALICE, BOB, 200, 9, "INVITE", Some(AUDIO_ANSWER))
-        },
-    ];
-    let out = run(&NoNewOfferWhileOfferPending, &msgs);
-    let bobs: Vec<&Finding> = out.iter().filter(|f| f.emitter == BOB).collect();
-    assert_eq!(bobs.iter().map(|f| f.anchor).collect::<Vec<_>>(), [4, 6], "{out:?}");
-    assert!(bobs.iter().all(|f| matches!(f.decision, Decision::Compliant)), "{out:?}");
-}
-
-/// A copy of alice's answering PRACK the view left unmarked is no offer of
-/// hers: her later re-INVITE offer overtakes nothing, and the PRACK answers
-/// once.
-#[test]
-fn an_unmarked_copy_of_an_answering_prack_is_no_offer() {
-    let msgs = vec![
-        req(1, ALICE, BOB, "INVITE", 1, None, None),
-        reliable_1xx(2, 183, 1, Some(AUDIO_OFFER)),
-        prack_on(3, "bt", Some(AUDIO_ANSWER)),
-        prack_on(4, "bt", Some(AUDIO_ANSWER)),
-        resp(5, BOB, ALICE, 200, 2, "PRACK", None),
-        resp(6, BOB, ALICE, 200, 1, "INVITE", None),
-        req(7, ALICE, BOB, "ACK", 1, Some("bt"), None),
-        req(8, ALICE, BOB, "INVITE", 3, Some("bt"), Some(T38_OFFER)),
-        resp(9, BOB, ALICE, 200, 3, "INVITE", Some(T38_ANSWER)),
-    ];
-    let out = run(&NoNewOfferWhileOfferPending, &msgs);
-    let alices: Vec<&Finding> = out.iter().filter(|f| f.emitter == ALICE).collect();
-    assert_eq!(alices.iter().map(|f| f.anchor).collect::<Vec<_>>(), [7], "{out:?}");
-    assert!(matches!(alices[0].decision, Decision::Compliant), "{out:?}");
-    let answers: Vec<usize> =
-        run(&AnswerMLineCountMatchesOffer, &msgs).iter().map(|f| f.anchor).collect();
-    assert_eq!(answers, [2, 8], "the PRACK and the re-INVITE's 2xx answer once each");
-}
-
-/// bob offers in a reliable 183 on each of two forks before alice PRACKs
-/// either: each early dialog carries its own session, and neither offer
-/// overtakes the other.
-#[test]
-fn a_reliable_offer_on_each_of_two_forks_overtakes_nothing() {
-    let fork = |at_us, tag: &str| Msg {
-        to_tag: Some(tag.to_string()),
-        ..reliable_1xx(at_us, 183, 1, Some(AUDIO_OFFER))
-    };
-    let msgs = vec![
-        req(1, ALICE, BOB, "INVITE", 1, None, None),
-        fork(2, "f1"),
-        fork(3, "f2"),
-        prack_on(4, "f1", Some(AUDIO_ANSWER)),
-        prack_on(5, "f2", Some(AUDIO_ANSWER)),
-    ];
-    let out = run(&NoNewOfferWhileOfferPending, &msgs);
-    assert!(out.iter().all(|f| !f.violated()), "{out:?}");
 }
 
 // ---- a description present, unreadable ------------------------------

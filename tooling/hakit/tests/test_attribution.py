@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from kit import T0, record, rejected, timed_out
-from rundir import SCHEMAS, kill, run_dir
+from rundir import SCHEMAS, delay_then_kill, kill, run_dir
 
 from hakit import jsonval as jv
 from hakit.jsonval import Json
@@ -101,11 +101,46 @@ def test_a_window_with_in_dialog_candidates_says_so_in_why_and_in_its_section(tm
     v = compute(run_dir(tmp_path, [cut], calls=1, events=kill(1, T0 + 100_000)), SCHEMAS)
     text = render(v)
     why = text.split("## Why\n\n")[1].split("\n\n")[0]
-    assert "- window 001-kill_worker is a candidate of 2 in-dialog findings: `call_cut` basic x1, `dialog_request_failed` basic x1 — FINDING" in why
-    assert "- 2 in-dialog findings in all" in why
+    assert "- window 001-kill_worker is a candidate of 1 call with in-dialog findings, each under its worst class: `call_cut` basic x1 — FINDING" in why
+    assert "- 2 in-dialog findings on 1 call in all" in why
     (heading,) = [ln for ln in text.splitlines() if ln.startswith("### 001-kill_worker")]
-    assert heading.endswith(", 0 findings against its allowances, candidate of 2 in-dialog findings")
-    assert "- in-dialog `call_cut` basic: 1 (this window a candidate) — FINDING" in text
+    assert heading.endswith(", 0 findings against its allowances, candidate of 1 call with in-dialog findings")
+    assert "- in-dialog `call_cut` basic: 1 call (this window a candidate) — FINDING" in text
+
+
+def test_a_call_born_between_a_delay_and_its_crash_is_counted_once(tmp_path: Path) -> None:
+    """Answered under the delay, up at the crash, cut after the window
+    closed with no CDR: its cut, its failed BYE and its missing CDR name the
+    window, and the summary counts the call once. `inside` ends whole in the
+    window with no CDR: its `cdr_mismatch` row and `established` each say
+    they measure calls apart from the other counts."""
+    kill_at = T0 + 100_000
+    bye = [{"at_ms": kill_at + 60_000, "kind": "dialog_request", "method": "BYE", "code": 481}]
+    born = record("born", kill_at - 30_000, "cut", ended=95_000, failures=bye)
+    inside = record("inside", kill_at - 20_000)
+    whole = record("whole", T0)  # ended before the strike, its CDR at hand
+    whole_cdr: Json = {
+        "schema": "cdr-observation.v1", "call_id": "whole", "start_ms": T0, "answer_ms": T0 + 100, "end_ms": T0 + 30_000,
+        "duration_ms": 29_900, "duration_unit_ms": 1, "disposition": "answered",
+    }  # fmt: skip
+    spanning: Json = {"schema": "budget.v1", "name": "spanning", "description": "d", "established": {"min_calls": 1}}
+    events = delay_then_kill(1, kill_at - 75_000, kill_at, budget="spanning")
+    profile = {"cdr_join": True, "generator_stall_ms": 3_600_000}
+    d = run_dir(tmp_path, [born, inside, whole], calls=3, events=events, budgets=[spanning], profile=profile, cdrs=[whole_cdr])
+    v = compute(d, SCHEMAS)
+    assert sorted(jv.string(i, "class") for i in jv.objs(v, "in_dialog")) == ["call_cut", "cdr_mismatch", "dialog_request_failed"]
+    text = render(v)
+    why = text.split("## Why\n\n")[1].split("\n\n")[0]
+    assert "- window 001-net_delay is a candidate of 1 call with in-dialog findings, each under its worst class: `call_cut` basic x1 — FINDING" in why
+    assert "- 3 in-dialog findings on 1 call in all" in why
+    assert (
+        "- `established`: 2 of the 2 calls up at the strike hurt (at least 1 up), allowed 0 — FINDING; a separate "
+        "measure of calls the other rows and the in-dialog findings count, not added to them"
+    ) in text
+    assert (
+        "- `cdr_mismatch` missing: 1, allowed 0.0 — FINDING; a separate measure of calls `established` and the "
+        "in-dialog findings may count, not added to them"
+    ) in text
 
 
 def test_a_window_no_loss_names_counts_only_its_allowances(tmp_path: Path) -> None:

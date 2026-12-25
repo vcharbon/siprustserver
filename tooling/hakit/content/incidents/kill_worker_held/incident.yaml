@@ -23,6 +23,7 @@ params:
     description: The proxy container whose log holds the registry, health and acceptance lines.
 duration_s: 120
 expected_s: 180
+holds_target_away: true
 timeouts:
   inject_s: 30
   heal_s: 30

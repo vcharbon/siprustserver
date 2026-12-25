@@ -10,6 +10,8 @@ use std::sync::Arc;
 use sip_message::{SipRequest, SipResponse};
 use sip_txn::{HomeId, ServerTxnKey};
 
+use super::steps::Steps;
+use super::turn_entry::report_panicked;
 use crate::router::outbox::Effects;
 use crate::router::RouterCtx;
 
@@ -26,12 +28,19 @@ pub enum Rider {
 
 impl Rider {
     /// What sending it for `call_ref` does once the outbox releases it: the
-    /// turn probe's rider step, then the send.
+    /// turn probe's rider step, then the send. It never panics: a panic is
+    /// reported as a turn's entry reports its own ([`report_panicked`]), and
+    /// resolves to `false`.
     fn into_effects(self, ctx: Arc<RouterCtx>, call_ref: String) -> Effects {
-        Box::new(move |_| {
+        Box::new(move |released| {
             Box::pin(async move {
-                ctx.turn_probe.rider_step(&ctx.config.self_ordinal, &call_ref).await;
-                self.send(&ctx).await;
+                let mut steps = Steps::default();
+                let rider = async {
+                    ctx.turn_probe.rider_step(&ctx.config.self_ordinal, &call_ref).await;
+                    self.send(&ctx).await;
+                };
+                steps.run(rider).await;
+                report_panicked(&ctx, &call_ref, steps, released)
             })
         })
     }
@@ -55,12 +64,13 @@ impl Rider {
 }
 
 /// Queue `rider` on `call_ref`'s outbox behind the call's latest write, read
-/// as this is called; the returned push is awaited at once.
+/// as this is called; the returned push is awaited at once, and resolves to
+/// `false` when the rider was sent within it and panicked.
 pub fn behind_the_write<'a>(
     ctx: &'a Arc<RouterCtx>,
     call_ref: &'a str,
     rider: Rider,
-) -> impl Future<Output = ()> + 'a {
+) -> impl Future<Output = bool> + 'a {
     let wait = ctx.state.hold_target(call_ref);
     ctx.outboxes.push(call_ref, wait, rider.into_effects(ctx.clone(), call_ref.to_string()))
 }

@@ -54,10 +54,12 @@ to reconstruct. A `Finding` names the charged `emitter`, the `taker`, whether th
    copy carries the offence). `Name` is both the `RuleId` constant and the unit-struct body;
    `RuleId::ALL` and `all_rules()` read the tables. The rule also takes its `Live` row in
    `crates/sip-net-testkit/src/rfc_audit/wire_adapter/<family>.rs`
-   (`every_merged_rule_has_a_live_adapter` in `wire_adapter/tests.rs` names a rule without
-   one). Then `just rule-copies` rewrites the copies outside Rust (the token fixture, the
+   (`every_active_rule_and_no_deactivated_one_has_a_live_row` in `wire_adapter/tests.rs`
+   names a rule without one). Then `just rule-copies` rewrites the copies outside Rust (the token fixture, the
    TypeScript `RFC_RULES`); pivot-schema's `every_rule_list_copy_is_current` names a stale
-   one. Removing a rule is the same three steps.
+   one. Removing a rule is the same three steps. A rule the wire cannot decide apart from
+   behaviour the RFC allows is deactivated instead: its row in `registry::DEACTIVATED` states
+   why, its body and tests stay, and it loses its `Live` row; the census runs `active_rules()`.
 6. **Doc comments are contracts**: `/// **RFC XXXX §Y — <one-line MUST>.**`, then which party
    is charged, what discharges the obligation, and what is undecidable and why.
 7. **A rule never reads loss.** Whether a lost copy explains a finding is a question of
@@ -95,5 +97,5 @@ to reconstruct. A `Finding` names the charged `emitter`, the `taker`, whether th
 - A `#[cfg(test)]` test in that family's `tests` mod asserting both a clean case and a flagged
   case, plus the semantics no adapter can state (closed-observation behaviour, both halves of
   a pair, repeat handling).
-- Its row in the family's `rules!` table, its `Live` row in the live adapter's family file,
-  then `just rule-copies`.
+- Its row in the family's `rules!` table, its `Live` row in the live adapter's family file
+  (none while it is deactivated), then `just rule-copies`.

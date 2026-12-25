@@ -58,10 +58,10 @@ pub(super) fn bound(call: &mut Call) {
     let dropped: BTreeSet<(usize, usize)> =
         older.iter().take(excess).map(|&(Reverse(p), n)| (n, p)).collect();
     for (n, x) in exchanges_mut(call).enumerate() {
-        let mut position = 0;
+        let mut position = 0usize;
         x.earlier_acks.retain(|_| {
             let keep = !dropped.contains(&(n, position));
-            position += 1;
+            position = position.saturating_add(1);
             keep
         });
     }

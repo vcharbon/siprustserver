@@ -16,7 +16,9 @@
 //! outbound leg ends (the relay releasing a media resource once the called
 //! party answered). A rest that begins as the far end's BYE ends an outbound
 //! leg is no occasion when the relay's own BYE gives the inbound leg up within
-//! T1 (§15): the session its last round mirrors ended with that leg.
+//! T1 (§15): the session its last round mirrors ended with that leg. Nor is a
+//! rest the relay's own BYE ends within T1 of its start, on either leg: the
+//! relay gave that session up at once.
 //!
 //! **A session plan is judged at rest.** Each dialog's agreed session is its
 //! last closed offer/answer round, whichever messages carried it: an offer in
@@ -26,9 +28,12 @@
 //! 3262 §5). The two legs are at rest when both rounds are closed and no
 //! request opening a round (a re-INVITE, with or without an offer, or an
 //! `UPDATE` carrying one) awaits its final on either; a rest is judged when it
-//! ends, unless the relay's own offer or opening request ends it: a relay
-//! updating one leg after the other passes through a rest where the legs
-//! legitimately differ, whether its update closes a round or is refused.
+//! ends, unless the relay's own offer or opening request ends it, or, within
+//! T1 of the rest's start, the confirmation of an outbound leg it was already
+//! placing when the rest began: a relay updating one leg after the other, or
+//! handing the session over to a new leg, passes through a rest where the
+//! legs legitimately differ, whether its update closes a round or is refused.
+//! A rest that outlasts T1 while the new leg rings is settled, and judged.
 //!
 //! **What agrees:** a leg's plan is the streams its round's offer put up, in
 //! `m=` order, each as its answer states it. A slot offered at port 0 carries
@@ -52,13 +57,12 @@
 
 use std::collections::BTreeSet;
 
-use sip_message::sniff;
-
 use crate::rules::correlation::Parties;
 use crate::rules::{Obligation, T1_US};
 use crate::verdict::{Decision, Evidence, Finding, RelayedPlan, RuleId};
 use crate::wire::{Msg, WireView};
 
+use super::closed::{closed_rounds, on_dialog, ClosedRound as Round};
 use super::doc::Doc;
 use super::plan::{agreed_streams, plan_differences};
 use super::reading::Reading;
@@ -71,22 +75,15 @@ pub struct RelayedSessionPlanAgrees;
 impl Obligation for RelayedSessionPlanAgrees {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let msgs = wire.msgs;
-        let parties = Parties::of(msgs);
-        let seen = Reading::of(msgs);
-        let mut out: Vec<Finding> = relays(msgs, &parties, &seen)
+        let parties = wire.parties();
+        let seen = wire.offers();
+        let mut out: Vec<Finding> = relays(msgs, parties, seen)
             .into_iter()
-            .flat_map(|r| r.judge(msgs, &seen, &parties))
+            .flat_map(|r| r.judge(msgs, seen, parties))
             .collect();
         out.sort_by_key(|f| f.anchor);
         out
     }
-}
-
-/// One closed offer/answer round: the indexes of its offer and its answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Round {
-    offer: usize,
-    answer: usize,
 }
 
 /// One request opening a round on a dialog, whatever its fate: its index and
@@ -97,9 +94,11 @@ struct Opening {
     until: usize,
 }
 
-/// One dialog of the relay: when it is live, the rounds closed on it, the
-/// requests that opened a round on it, and the relay's own tag on it.
+/// One dialog of the relay: the dialog-creating INVITE that began it, when it
+/// is live, the rounds closed on it, the requests that opened a round on it,
+/// and the relay's own tag on it.
 struct Leg {
+    invited: usize,
     confirmed: usize,
     ended: usize,
     rounds: Vec<Round>,
@@ -163,58 +162,6 @@ fn confirms(m: &Msg, invite: &Msg) -> bool {
         && m.cseq_method.eq_ignore_ascii_case("INVITE")
 }
 
-/// Whether `m` rides the dialog of the tags `a` and `b`, in either direction.
-fn on_dialog(m: &Msg, call: &str, a: &str, b: &str) -> bool {
-    let (from, to) = (m.from_tag.as_deref(), m.to_tag.as_deref());
-    m.call_id == call && ((from, to) == (Some(a), Some(b)) || (from, to) == (Some(b), Some(a)))
-}
-
-/// Every closed offer/answer round of the view: the ones [`Reading`] reads off
-/// a request's offer, a delayed offer answered in the ACK, and an offer in a
-/// reliable provisional answered in the PRACK.
-fn closed_rounds(msgs: &[Msg], seen: &Reading<'_>) -> Vec<Round> {
-    let requested = seen.answers.iter().map(|a| Round { offer: a.offer, answer: a.msg });
-    let delayed = seen
-        .delayed_acks
-        .iter()
-        .filter(|a| a.answered)
-        .map(|a| Round { offer: a.offer, answer: a.msg });
-    let early = msgs.iter().enumerate().filter_map(|(answer, m)| {
-        let offer = early_offer_answered_by(msgs, answer, m)?;
-        Some(Round { offer, answer })
-    });
-    let mut all: Vec<Round> = requested.chain(delayed).chain(early).collect();
-    all.sort();
-    all.dedup();
-    all
-}
-
-/// The reliable provisional whose offer the PRACK `m` (at `at`) answers: the
-/// one its RAck names, on its dialog, carrying a description, to an INVITE
-/// that carried none (RFC 3262 §5).
-fn early_offer_answered_by(msgs: &[Msg], at: usize, m: &Msg) -> Option<usize> {
-    if m.repeat || !m.is_request("PRACK") || m.sdp().is_none() {
-        return None;
-    }
-    let head = m.head.as_deref()?;
-    let (rseq, cseq) = (sniff::rack_rseq(head)?, sniff::rack_cseq(head)?);
-    let (a, b) = (m.from_tag.as_deref()?, m.to_tag.as_deref()?);
-    let offerless = msgs.iter().any(|i| {
-        i.is_request("INVITE") && i.call_id == m.call_id && i.cseq == cseq && i.sdp().is_none()
-    });
-    if !offerless {
-        return None;
-    }
-    msgs[..at].iter().position(|p| {
-        p.status().is_some_and(|s| (101..200).contains(&s))
-            && p.cseq == cseq
-            && p.cseq_method.eq_ignore_ascii_case("INVITE")
-            && on_dialog(p, &m.call_id, a, b)
-            && p.sdp().is_some()
-            && p.head.as_deref().and_then(sniff::rseq_of) == Some(rseq)
-    })
-}
-
 /// Every request opening a round on the dialog of `call` and the tags `a`
 /// and `b`: a re-INVITE, with or without an offer, or an UPDATE carrying one.
 fn openings(msgs: &[Msg], call: &str, a: &str, b: &str) -> Vec<Opening> {
@@ -257,9 +204,12 @@ fn relays<'m>(msgs: &'m [Msg], parties: &Parties<'m>, seen: &Reading<'_>) -> Vec
     }
     let mut out = Vec::new();
     for agent in agents {
-        let took: Vec<&Msg> =
-            msgs.iter().filter(|m| is_initial_invite(m) && parties.took(m) == agent).collect();
-        let [invite] = took.as_slice() else { continue };
+        let took: Vec<(usize, &Msg)> = msgs
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| is_initial_invite(m) && parties.took(m) == agent)
+            .collect();
+        let [(invited, invite)] = took.as_slice() else { continue };
         let call = invite.call_id.as_str();
         let Some(confirmed) =
             msgs.iter().position(|m| confirms(m, invite) && parties.sent_by(m) == agent)
@@ -272,6 +222,7 @@ fn relays<'m>(msgs: &'m [Msg], parties: &Parties<'m>, seen: &Reading<'_>) -> Vec
             continue;
         };
         let inbound = Leg {
+            invited: *invited,
             confirmed,
             ended: ended(call, own, peer),
             rounds: rounds_where(&|m: &Msg| on_dialog(m, call, own, peer)),
@@ -279,10 +230,9 @@ fn relays<'m>(msgs: &'m [Msg], parties: &Parties<'m>, seen: &Reading<'_>) -> Vec
             own: own.to_string(),
         };
         let mut outbound = Vec::new();
-        for placed in msgs
-            .iter()
-            .filter(|m| is_initial_invite(m) && parties.sent_by(m) == agent && m.call_id != call)
-        {
+        for (invited, placed) in msgs.iter().enumerate().filter(|(_, m)| {
+            is_initial_invite(m) && parties.sent_by(m) == agent && m.call_id != call
+        }) {
             let Some(at) =
                 msgs.iter().position(|m| confirms(m, placed) && parties.took(m) == agent)
             else {
@@ -295,6 +245,7 @@ fn relays<'m>(msgs: &'m [Msg], parties: &Parties<'m>, seen: &Reading<'_>) -> Vec
             };
             let y = placed.call_id.as_str();
             outbound.push(Leg {
+                invited,
                 confirmed: at,
                 ended: ended(y, own, peer),
                 rounds: rounds_where(&|m: &Msg| on_dialog(m, y, own, peer)),
@@ -322,17 +273,19 @@ impl Relay<'_> {
         events.sort_unstable();
         events.dedup();
         let mut judged: BTreeSet<(Round, Round)> = BTreeSet::new();
+        let mut rest_from: Option<((Round, Round), usize)> = None;
         let mut out = Vec::new();
         for t in events {
-            if !self.inbound.live_at(t) {
-                continue;
-            }
-            let live: Vec<&Leg> = self.outbound.iter().filter(|l| l.live_at(t)).collect();
-            let [other] = live.as_slice() else { continue };
-            let (Some(inr), Some(outr)) = (self.inbound.agreed_at(t), other.agreed_at(t)) else {
+            let Some((other, inr, outr)) = self.at_rest(t) else {
+                rest_from = None;
                 continue;
             };
-            if self.inbound.open_at(t) || other.open_at(t) || judged.contains(&(inr, outr)) {
+            let from = match rest_from {
+                Some((pair, from)) if pair == (inr, outr) => from,
+                _ => t,
+            };
+            rest_from = Some(((inr, outr), from));
+            if judged.contains(&(inr, outr)) {
                 continue;
             }
             let hung_up = self.outbound.iter().any(|l| l.ended == t && !l.relay_sent(&msgs[t]));
@@ -341,10 +294,17 @@ impl Relay<'_> {
             }
             let end = self.rest_end(t, other, msgs.len());
             let own_offer = msgs.get(end).is_some_and(|m| {
-                [&self.inbound, *other]
+                [&self.inbound, other]
                     .iter()
                     .any(|l| l.relay_sent(m) && l.openings.iter().any(|o| o.at == end))
                     || (self.offers(other).contains(&end) && parties.sent_by(m) == self.agent)
+            });
+            let handed_over = end < msgs.len()
+                && msgs[end].at_us < msgs[from].at_us + T1_US
+                && self.outbound.iter().any(|l| l.confirmed == end && l.invited < from);
+            let given_up = msgs.get(end).is_some_and(|m| {
+                [&self.inbound, other].iter().any(|l| l.ended == end && l.relay_sent(m))
+                    && m.at_us <= msgs[t].at_us + T1_US
             });
             let refused = |r: Round, leg: &Leg, across: &Leg| {
                 leg.relay_sent(&msgs[r.answer])
@@ -352,6 +312,8 @@ impl Relay<'_> {
                     && (leg.given_up_after(msgs, r.answer) || across.agreed_at(r.answer).is_none())
             };
             if own_offer
+                || handed_over
+                || given_up
                 || refused(inr, &self.inbound, other)
                 || refused(outr, other, &self.inbound)
             {
@@ -361,6 +323,20 @@ impl Relay<'_> {
             out.push(self.verdict(msgs, seen, parties, (inr, outr), (t, end)));
         }
         out
+    }
+
+    /// The legs at rest at `t`: the one live outbound leg and the rounds each
+    /// leg last closed, with the inbound leg live and no round open on
+    /// either; `None` at any other event.
+    fn at_rest(&self, t: usize) -> Option<(&Leg, Round, Round)> {
+        if !self.inbound.live_at(t) {
+            return None;
+        }
+        let live: Vec<&Leg> = self.outbound.iter().filter(|l| l.live_at(t)).collect();
+        let [other] = live.as_slice() else { return None };
+        let (inr, outr) = (self.inbound.agreed_at(t)?, other.agreed_at(t)?);
+        let open = self.inbound.open_at(t) || other.open_at(t);
+        (!open).then_some((*other, inr, outr))
     }
 
     /// Every offer index closed on the inbound leg or on `other`.

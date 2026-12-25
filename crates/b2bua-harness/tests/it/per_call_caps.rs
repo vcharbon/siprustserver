@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use b2bua::config::{AgeCap, CallCaps, Cap};
+use b2bua::config::{AgeCap, CallCaps, Cap, CaptureLimits};
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallDecisionEngine, CallTreatment, NewCallResponse, ScriptedDecisionEngine};
 use b2bua::limiter::LimiterEntry;
@@ -378,12 +378,13 @@ async fn record_capped(name: &str, record_bytes: u64) -> B2buaScene {
 }
 
 /// [`record_capped`], its calls keeping their messages in the record, each
-/// entry with its `Reason` and `Warning` values.
+/// entry with its `Reason` and `Warning` values, one of [`LONG_TEXT`] whole.
 async fn record_capped_ringed(name: &str, record_bytes: u64) -> B2buaScene {
     B2buaScene::with_b2bua(name, move |bob_port| {
         B2buaSut::builder(holding_routes(bob_port)).tune(move |c| {
             c.cdr.message_ring = 32;
             c.cdr.captured_headers = vec!["Reason".to_string(), "Warning".to_string()];
+            c.cdr.capture_limits = CaptureLimits { value_bytes: 4_096, entry_bytes: 8_192 };
             c.caps.record_bytes = record_bytes;
         })
     })
@@ -459,6 +460,47 @@ async fn a_record_trip_on_a_re_invite_s_refusal_acks_it_at_once() {
     reinvite.expect(487).await;
     s.alice.receive("BYE").await.respond(200, "OK").await;
     s.bob.receive("BYE").await.respond(200, "OK").await;
+    assert_ended_by(&s, Cap::RecordBytes, 1).await;
+    let _ = s.finish().await;
+}
+
+/// bob answers alice's relayed re-INVITE 200, and the record its turn lands,
+/// its ring entry keeping the 200's long `Warning`, crosses the record-size
+/// cap: the turn is discarded and the 200 never reaches alice, so the
+/// verdict's teardown ends her re-INVITE with a 487 (RFC 3261 §15.1.2) as it
+/// BYEs both legs. bob repeats his 200, unACKed, and it is ACKed
+/// (§13.2.2.4).
+#[tokio::test(start_paused = true)]
+async fn a_record_trip_on_a_re_invite_s_answer_ends_it_with_a_487() {
+    const NAME: &str = "cap-record-reinvite-answer";
+    let before = {
+        let s = record_capped_ringed(NAME, UNBOUNDED).await;
+        let mut dialog = s.establish().await;
+        let mut reinvite = dialog.reinvite(Some(REOFFER_SDP)).await;
+        let mut at_bob = s.bob.receive("INVITE").await;
+        let before = record_peak(&s);
+        at_bob.respond(200, "OK").with_sdp(ANSWER_SDP).await;
+        reinvite.expect(200).await;
+        dialog.ack(None).await;
+        s.bob.receive("ACK").await;
+        s.hangup(&mut dialog).await;
+        let _ = s.finish().await;
+        before
+    };
+
+    let cap = before + u64::try_from(LONG_TEXT / 2).expect("a length");
+    let s = record_capped_ringed(NAME, cap).await;
+    let mut dialog = s.establish().await;
+    let mut reinvite = dialog.reinvite(Some(REOFFER_SDP)).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    let warning = long_warning();
+    at_bob.respond(200, "OK").with_sdp(ANSWER_SDP).with_header("Warning", &warning).await;
+    reinvite.try_expect(487).await.expect("alice's re-INVITE is answered 487");
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    s.h.advance(Duration::from_millis(500)).await;
+    at_bob.respond(200, "OK").with_sdp(ANSWER_SDP).with_header("Warning", &warning).await;
+    s.bob.try_receive("ACK").await.expect("bob's 200 is ACKed");
     assert_ended_by(&s, Cap::RecordBytes, 1).await;
     let _ = s.finish().await;
 }

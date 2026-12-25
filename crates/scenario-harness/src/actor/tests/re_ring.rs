@@ -202,7 +202,6 @@ async fn a_callee_ringing_a_resent_invite_rings_each_early_dialog_once_per_round
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let ctx = CallCtx::new();
     let obs = ObservedState::new();

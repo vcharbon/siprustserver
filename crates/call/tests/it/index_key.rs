@@ -1,10 +1,10 @@
 //! SIP routing index tests: a call's keys and the probe order of a lookup.
 
 use crate::common::representative_call;
-use call::{call_index_keys, call_index_keys_from_unknown, IndexLookup, KeyKind, Probe};
+use call::{call_index_keys, IndexLookup, KeyKind, LegPeer, Probe};
 
 #[test]
-fn index_keys_cover_every_leg_dialog_and_context() {
+fn index_keys_cover_every_leg_and_dialog() {
     let call = representative_call();
     let keys = call_index_keys(&call);
     assert_eq!(
@@ -14,14 +14,13 @@ fn index_keys_cover_every_leg_dialog_and_context() {
             "bl:b-leg-call-id-fedcba@b2bua|b2bua-from-tag-bleg-5544".to_string(),
             "b:b-leg-call-id-fedcba@b2bua".to_string(),
             "b:b-leg-call-id-fedcba@b2bua|bob-to-tag-007".to_string(),
-            "ctx:ctx-abc-123".to_string(),
         ]
     );
 }
 
 /// The keys a lookup probes, in order, as it writes them.
-fn probed(lookup: IndexLookup<'_>) -> Vec<(bool, String)> {
-    let mut buf = lookup.key_buffer();
+fn probed(lookup: IndexLookup<'_>, peer: Option<&str>) -> Vec<(bool, String)> {
+    let mut buf = lookup.key_buffer(peer);
     let capacity = buf.capacity();
     lookup
         .probes()
@@ -31,7 +30,7 @@ fn probed(lookup: IndexLookup<'_>) -> Vec<(bool, String)> {
                 Probe::Resolve(kind) => (false, kind),
                 Probe::Refuse(kind) => (true, kind),
             };
-            lookup.write_key(kind, &mut buf);
+            lookup.write_key(kind, peer, &mut buf);
             assert_eq!(buf.capacity(), capacity, "the key buffer never grows");
             (refuse, buf.clone())
         })
@@ -43,11 +42,11 @@ fn probed(lookup: IndexLookup<'_>) -> Vec<(bool, String)> {
 #[test]
 fn lookups_probe_in_order() {
     assert_eq!(
-        probed(IndexLookup::Cancel { call_id: "x", from_tag: "f" }),
+        probed(IndexLookup::Cancel { call_id: "x", from_tag: "f" }, None),
         vec![(false, "a:x|f".into()), (false, "b:x|f".into())]
     );
     assert_eq!(
-        probed(IndexLookup::Peer { call_id: "x", tag: "t" }),
+        probed(IndexLookup::Peer { call_id: "x", tag: "t" }, None),
         vec![
             (false, "a:x|t".into()),
             (false, "b:x|t".into()),
@@ -77,18 +76,22 @@ fn a_matched_key_names_the_leg_that_owns_it() {
     assert_eq!(stranger.owning_leg(KeyKind::BDialog, &call), None, "no dialog with that tag");
 }
 
-/// The two key readers agree: a well-shaped value yields the same
-/// keys through the schema-tolerant walk as through the typed extractor.
+/// Two peers that hold a dialog under one identity each find their own, and nobody
+/// who is not authenticated finds either.
 #[test]
-fn from_unknown_matches_typed_extractor() {
-    let call = representative_call();
-    let value = serde_json::to_value(&call).expect("to_value");
-    assert_eq!(call_index_keys_from_unknown(&value), call_index_keys(&call));
-}
-
-#[test]
-fn from_unknown_tolerates_garbage() {
-    assert!(call_index_keys_from_unknown(&serde_json::json!(null)).is_empty());
-    assert!(call_index_keys_from_unknown(&serde_json::json!("a string")).is_empty());
-    assert!(call_index_keys_from_unknown(&serde_json::json!({ "b_legs": 7 })).is_empty());
+fn a_key_names_the_authenticated_peer_of_its_leg() {
+    let mut call = representative_call();
+    let unnamed = call_index_keys(&call);
+    call.a_leg.peer = Some(Box::new(LegPeer::named("box7")));
+    call.b_legs[0].peer = Some(Box::new(LegPeer::named("box8")));
+    let keys = call_index_keys(&call);
+    let named = |at: usize, peer: &str| format!("{}\n{peer}", unnamed[at]);
+    assert_eq!(keys[0], named(0, "box7"));
+    assert_eq!(keys[1..], [named(1, "box8"), named(2, "box8"), named(3, "box8")]);
+    let lookup =
+        IndexLookup::Peer { call_id: "call-id-deadbeef@example.com", tag: "alice-from-tag-001" };
+    let first = |peer| probed(lookup, peer)[0].1.clone();
+    assert_eq!(first(Some("box7")), keys[0]);
+    assert_eq!(first(None), unnamed[0]);
+    assert_ne!(first(Some("box8")), keys[0]);
 }

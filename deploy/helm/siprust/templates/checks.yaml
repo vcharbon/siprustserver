@@ -14,9 +14,9 @@ each runner's startup check.
 | proxy `terminationGracePeriodSeconds` > PROXY_DRAIN_GRACE_MS + 2 s | the proxy's drain ends before the SIGKILL |
 | proxy PROXY_DRAIN_GRACE_MS > `readinessProbe.periodSeconds` × `failureThreshold` + `announce.propagationMs` | a draining proxy keeps forwarding until its node's route is out of the routers' tables (ADR-0056) |
 | proxy `minReadySeconds` > `readinessProbe.periodSeconds` + `announce.propagationMs` | a rollout stops the next proxy only once the replaced one is back in the routers' tables |
-| proxy HEALTH_ISOLATION_MS + 2 × `routeGuard.pollMs` + `bfd.detectMultiplier` × max(`bfd.receiveIntervalMs`, `bfd.transmitIntervalMs`) ≤ `routeGuard.withdrawWithinMs` (route guard on) | a proxy cut off every worker leaves the routers' ECMP within the bound (ADR-0056 §10) |
+| proxy HEALTH_ISOLATION_MS + 2 × `routeGuard.pollMs` + `bfd.detectMultiplier` × max(`bfd.receiveIntervalMs`, `bfd.transmitIntervalMs`) ≤ `routeGuard.withdrawWithinMs` (route guard on) | a proxy cut off every worker leaves the routers' routes within the bound (ADR-0056 §10) |
 | 2 × proxy PROXY_EXT_FACE_CHECK_MS + 2 × `routeGuard.pollMs` + the BFD detection time ≤ `routeGuard.withdrawWithinMs` (route guard on) | a proxy whose external link is lost, read down twice in a row, leaves it within the bound |
-| 1.5 × `neighbour.baseReachableTimeMs` + `neighbour.delayFirstProbeSeconds` + `neighbour.ucastSolicit` × `neighbour.retransTimeMs` + the next packet 1 s + 2 × proxy PROXY_EXT_FACE_CHECK_MS, and with the route guard on + 2 × `routeGuard.pollMs` + the BFD detection time, ≤ 32000 ms | a next hop dying with its carrier up leaves the node's egress, and with no next hop left the node leaves the routers' ECMP, while a final retransmitted through it can still reach its caller inside Timer H (64 × T1); it stays outside the 3.4 s bound |
+| 1.5 × `neighbour.baseReachableTimeMs` + `neighbour.delayFirstProbeSeconds` + `neighbour.ucastSolicit` × `neighbour.retransTimeMs` + the next packet 1 s + 2 × proxy PROXY_EXT_FACE_CHECK_MS, and with the route guard on + 2 × `routeGuard.pollMs` + the BFD detection time, ≤ 32000 ms | a next hop dying with its carrier up leaves the node's egress, and with no next hop left the node leaves the routers' routes, while a final retransmitted through it can still reach its caller inside Timer H (64 × T1); it stays outside the 3.4 s bound |
 | 2 × `neighbour.retransTimeMs` ≤ proxy PROXY_EXT_FACE_CHECK_MS | when the first ARP retry after a carrier flap is answered, the flap's INCOMPLETE aftermath meets one reading only, which holds the face; a router answering later latches the face until the solicit is answered |
 | `routeGuard.deadMs` + the BFD detection time ≤ `routeGuard.withdrawWithinMs` (route guard on) | a hung or dead proxy, whose guard stops refreshing, leaves it within the bound |
 | proxy `minReadySeconds` > `readinessProbe.periodSeconds` + `announce.metallb.connectTimeSeconds` + 2 s (route guard on) | the pod is Ready once its guard let the node out; its BGP sessions are back before the rollout stops the next proxy |
@@ -27,6 +27,7 @@ each runner's startup check.
 | `proxy.nodeSelector` set | the workers' node affinity keeps them off every node it names: a node that runs or ran a proxy keeps the VIPs on lo (ADR-0056 §7) |
 | `network.externalNextHops` set | traffic from the external VIP leaves only through the table these next hops fill (ADR-0056 §11): with none, nothing reaches a caller |
 | `proxy.egressRoutes.periodSeconds` × 1000 < `routeGuard.holdMs` (route guard on) | the table's next hops are installed before the guard lets the node out |
+| `proxy.announce.metallb.nodes` names at least `proxy.replicas` nodes (MetalLB objects rendered) | each node's advertisements carry its rank; a node outside the list is announced to no router (ADR-0084) |
 | `network.externalNextHops` = the addresses of `proxy.announce.metallb.peers.external` (MetalLB objects rendered) | the face check reads next hops whose BFD and keepalive traffic keeps them resolved |
 | every `worker.tolerations` entry names a key other than `node.kubernetes.io/out-of-service`; one of `node.kubernetes.io/unreachable` or `node.kubernetes.io/not-ready` takes effect `NoExecute` and no `tolerationSeconds` | the chart tolerates those two forever with `NoExecute`, ahead of the list (siprust.workerTaintTolerations); a key-less entry or one of out-of-service keeps the pod of a lost node from ever being deleted; another effect also tolerates the `NoSchedule` taint, so a worker binds to a lost node; the taint manager reads the first toleration matching each taint, so a `tolerationSeconds` would evict a worker that still serves once a reorder put it first |
 | `worker.replication.enabled` ⇒ `worker.replicas` ≥ 2 | a backup lives on another worker |
@@ -177,6 +178,9 @@ refusal aside: a value set there is the operator's to keep consistent.
 {{- fail (printf "proxy.egressRoutes.periodSeconds=%d s must stay below proxy.routeGuard.holdMs=%d ms: the guard would let the node out before the external VIP's table holds its next hops" (int64 $p.egressRoutes.periodSeconds) (int64 $p.routeGuard.holdMs)) }}
 {{- end }}
 {{- if $p.announce.metallb.enabled }}
+{{- if lt (len $p.announce.metallb.nodes) (int $p.replicas) }}
+{{- fail (printf "proxy.announce.metallb.nodes=[%s] must name at least proxy.replicas=%d proxy nodes, the preferred one first: a proxy on any other node is announced to no router" (join "," $p.announce.metallb.nodes) (int $p.replicas)) }}
+{{- end }}
 {{- $peers := list }}
 {{- range $p.announce.metallb.peers.external | default list }}{{- $peers = append $peers (toString .address) }}{{- end }}
 {{- $hops := list }}

@@ -53,8 +53,8 @@ pub use relay::{RelayOrigin, RELAYABLE};
 pub use sut::{Side, SutSet};
 
 /// The rule vocabulary and its evidence live ONCE, in `rfc-rules`;
-/// this module is the capture ADAPTER over them. The census runs every rule of
-/// the [`RfcRule::WIRE`] contract, which is all of them.
+/// this module is the capture ADAPTER over them. The census runs every active
+/// rule ([`RfcRule::active`]).
 pub use rfc_rules::{Evidence, RuleId as RfcRule};
 
 /// Which side of the captured deployment an endpoint sits on, as the GROUP
@@ -163,7 +163,7 @@ impl Scan {
 }
 
 /// Every violation the document's own bytes prove, with its denominators —
-/// every rule of the [`RfcRule::WIRE`] vocabulary.
+/// every active rule ([`RfcRule::active`]).
 pub fn scan(doc: &FlowsDoc) -> Scan {
     scan_sut(doc, None)
 }

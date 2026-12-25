@@ -36,11 +36,13 @@ pub(crate) struct WeakAgent {
     dialogs: Arc<DialogJudge>,
     steps: StepCounter,
     answers_as: Party,
+    serves: &'static str,
     advertised: Arc<Mutex<Option<SocketAddr>>>,
     arrivals: Option<Clock>,
     voice: AgentVoice,
     decoration: Arc<Mutex<Decoration>>,
     contact_form: Arc<Mutex<crate::contact_form::ContactForm>>,
+    sessions: Option<Arc<super::SentSessions>>,
 }
 
 impl WeakAgent {
@@ -60,11 +62,13 @@ impl WeakAgent {
             dialogs: self.dialogs.clone(),
             steps: self.steps.clone(),
             answers_as: self.answers_as,
+            serves: self.serves,
             advertised: self.advertised.clone(),
             arrivals: self.arrivals.clone(),
             voice: self.voice.clone(),
             decoration: self.decoration.clone(),
             contact_form: self.contact_form.clone(),
+            sessions: self.sessions.clone(),
         })
     }
 }
@@ -86,11 +90,13 @@ impl Agent {
             dialogs: self.dialogs.clone(),
             steps: self.steps.clone(),
             answers_as: self.answers_as,
+            serves: self.serves,
             advertised: self.advertised.clone(),
             arrivals: self.arrivals.clone(),
             voice: self.voice.clone(),
             decoration: self.decoration.clone(),
             contact_form: self.contact_form.clone(),
+            sessions: self.sessions.clone(),
         }
     }
 }

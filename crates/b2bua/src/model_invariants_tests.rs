@@ -424,6 +424,7 @@ fn an_in_dialog_request_neither_answered_nor_relayed_breaks_the_answer_invariant
             source_vias: Vec::new(),
             source_call_id: "acid@alice".into(),
             source_from: String::new(),
+            source_dialog: None,
             source_to: String::new(),
             origin: Default::default(),
             usage: Default::default(),

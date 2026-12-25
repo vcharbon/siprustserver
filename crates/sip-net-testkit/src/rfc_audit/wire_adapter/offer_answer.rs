@@ -1,11 +1,15 @@
 //! The live surfacing of the offer/answer family rules.
+//!
+//! `early-update-offer-after-reliable-answer` gates: a B2BUA relays a callee's
+//! early offer only once its caller's face meets RFC 3311 §5.1, so no relay
+//! exemption hides its own breach.
 
 use super::*;
 use rfc_rules::verdict::{
-    AckBodyOnClosedRound, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
-    AnswerTLineDiffers, DirectionPairInvalid, HeldAndRejectedStreams, OfferLeftUnanswered,
-    OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat,
-    SdpOriginDiverged, SecondAnswerDiverged,
+    AckBodyOnClosedRound, AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerStreamRetyped,
+    AnswerTLineDiffers, DirectionPairInvalid, OfferLeftUnanswered, OfferWhilePending,
+    PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat, SdpOriginDiverged,
+    SecondAnswerDiverged,
 };
 
 pub(super) const LIVE: &[Live] = &[
@@ -17,22 +21,26 @@ pub(super) const LIVE: &[Live] = &[
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::SecondAnswerRepeatsTheFirst, second_answer_repeats_the_first)
         .skip(Skip::RelayLanes),
-    Live::emitter(RuleId::AnswerStreamMatchesOffer, answer_stream_matches_offer)
+    Live::either_end(RuleId::AnswerStreamMatchesOffer, answer_stream_matches_offer)
         .skip(Skip::RelayLanes),
+    Live::emitter(RuleId::AnswerSharesAFormat, answer_shares_a_format).skip(Skip::RelayLanes),
     // Origin continuity is per originator: a proxy's stream interleaves both agents' origins.
     Live::emitter_unless(RuleId::SdpOriginContinuity, sent_again, sdp_origin_continuity)
         .roles(&[UaRole::Uac, UaRole::Uas])
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::NoNewOfferWhileOfferPending, no_new_offer_while_offer_pending)
         .advisory()
+        .gating_the_sut()
+        .skip(Skip::RelayLanes),
+    Live::emitter(RuleId::EarlyUpdateOfferAfterReliableAnswer, early_update_offer)
+        .skip(Skip::RelayLanes),
+    Live::emitter(RuleId::UpdateOfferRefusedWhileOfferPending, update_offer_refused)
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::AnswerMLineCountMatchesOffer, answer_m_line_count_matches_offer)
         .skip(Skip::RelayLanes),
     Live::either_end(RuleId::AnswerTLineEqualsOffer, answer_t_line_equals_offer)
         .skip(Skip::RelayLanes),
-    Live::either_end(RuleId::AnswerMediaTypeMatchesOffer, answer_media_type_matches_offer)
-        .skip(Skip::RelayLanes),
-    Live::either_end(RuleId::DirectionPairValid, direction_pair_valid)
+    Live::either_end(RuleId::AnswerDirectionMatchesOffer, answer_direction_matches_offer)
         .advisory()
         .gating_the_sut()
         .informative_inside_sut()
@@ -49,7 +57,6 @@ pub(super) const LIVE: &[Live] = &[
     Live::either_end(RuleId::PayloadTypeMappingStable, payload_type_mapping_stable)
         .skip(Skip::RelayLanes),
     Live::emitter(RuleId::SdpBodyParseable, sdp_body_parseable),
-    Live::emitter(RuleId::C0PortNonZero, c0_port_non_zero).roles(&[UaRole::Uac]),
     Live::emitter_unless(
         RuleId::RelayedSessionPlanAgrees,
         other_leg_released,
@@ -226,6 +233,31 @@ fn second_answer_repeats_the_first(f: &rfc_rules::Finding, cid: &str) -> String 
     )
 }
 
+fn answer_shares_a_format(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::AnswerFormatsDisjoint(AnswerFormatsDisjoint {
+        stream_indexes,
+        offered_formats,
+        answered_formats,
+        ..
+    })) = &f.decision
+    else {
+        return String::new();
+    };
+    let rows: Vec<String> = stream_indexes
+        .iter()
+        .zip(offered_formats.iter().zip(answered_formats.iter()))
+        .map(|(i, (o, a))| format!("m=[{i}] offered [{o}], answered [{a}]"))
+        .collect();
+    format!(
+        "Answered the offer on CSeq {cseq} keeping {n} stream(s) live on no media codec the \
+         offer listed — {rows} (callId {cid}); an answered live stream shares at least one \
+         codec with its offer, telephone-event and comfort noise aside — RFC 3264 §6.1",
+        cseq = f.cseq,
+        n = stream_indexes.len(),
+        rows = rows.join("; "),
+    )
+}
+
 fn answer_stream_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::AnswerStreamRetyped(AnswerStreamRetyped {
         stream_indexes,
@@ -245,7 +277,7 @@ fn answer_stream_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String {
     format!(
         "Answered the offer on CSeq {cseq} re-typing {n} stream(s) — {rows} (callId \
          {cid}); an answer keeps each stream's media type and proto (port 0 to reject \
-         it) — RFC 3264 §6",
+         it) — RFC 3264 §6, §6.1 / RFC3264-MUST-022",
         cseq = f.cseq,
         n = stream_indexes.len(),
         rows = rows.join("; "),
@@ -313,10 +345,37 @@ fn no_new_offer_while_offer_pending(f: &rfc_rules::Finding, cid: &str) -> String
         return String::new();
     };
     format!(
-        "Sent an SDP offer (callId {cid}, CSeq {cseq}) while its own offer on CSeq \
-         {pending_offer_cseq} was still unanswered — an offer is answered before the \
-         next one goes out (RFC 3264 §5 / RFC3264-MUST-002)",
+        "Sent an SDP offer (callId {cid}, CSeq {cseq}) while the offer on CSeq \
+         {pending_offer_cseq}, its own or one it took, was still unanswered — an offer is \
+         answered before the next one goes out (RFC 3264 §5 / RFC3264-MUST-002, RFC 3311 §5.1)",
         cseq = f.cseq,
+    )
+}
+
+fn early_update_offer(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::EarlyOfferUnready(early)) = &f.decision else {
+        return String::new();
+    };
+    format!(
+        "Sent an UPDATE offer (callId {cid}, CSeq {cseq}) in an early dialog as the {role} \
+         before {missing} — an early UPDATE offer waits for the INVITE's offer/answer to \
+         complete through a reliable provisional (RFC 3311 §5.1)",
+        cseq = f.cseq,
+        role = early.role,
+        missing = early.missing,
+    )
+}
+
+fn update_offer_refused(f: &rfc_rules::Finding, cid: &str) -> String {
+    let Decision::Violated(rfc_rules::Evidence::UpdateRefusalOwed(owed)) = &f.decision else {
+        return String::new();
+    };
+    format!(
+        "Answered {status} to an UPDATE offer (callId {cid}, CSeq {cseq}) taken while an \
+         UPDATE or an offer was pending — RFC 3311 §5.2 demands {owed} there",
+        status = owed.answered_status,
+        cseq = f.cseq,
+        owed = owed.owed_status,
     )
 }
 
@@ -359,26 +418,7 @@ fn answer_t_line_equals_offer(f: &rfc_rules::Finding, cid: &str) -> String {
     )
 }
 
-fn answer_media_type_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::AnswerMediaTypeMismatched(
-        AnswerMediaTypeMismatched { stream_indexes, offered_types, answered_types, .. },
-    )) = &f.decision
-    else {
-        return String::new();
-    };
-    // Every mis-typed position is named once, on this one finding.
-    let rows = stream_rows(stream_indexes, offered_types, answered_types, |i, o, a| {
-        format!("m=[{i}] offered '{o}', answered '{a}'")
-    });
-    format!(
-        "Answer media type does not match the offer's at {n} stream position(s) — \
-         {rows} (callId {cid}, CSeq {cseq}) — RFC 3264 §6.1 / RFC3264-MUST-022",
-        n = stream_indexes.len(),
-        cseq = f.cseq,
-    )
-}
-
-fn direction_pair_valid(f: &rfc_rules::Finding, cid: &str) -> String {
+fn answer_direction_matches_offer(f: &rfc_rules::Finding, cid: &str) -> String {
     let Decision::Violated(rfc_rules::Evidence::DirectionPairInvalid(DirectionPairInvalid {
         stream_indexes,
         offered_directions,
@@ -492,24 +532,5 @@ fn sdp_body_parseable(f: &rfc_rules::Finding, cid: &str) -> String {
     format!(
         "Sent an SDP body that fails the RFC 3264 / RFC 4566 grammar check: \
          {sdp_failure} (callId {cid})",
-    )
-}
-
-fn c0_port_non_zero(f: &rfc_rules::Finding, cid: &str) -> String {
-    let Decision::Violated(rfc_rules::Evidence::HeldAndRejectedStreams(HeldAndRejectedStreams {
-        held_stream_indexes,
-        held_streams,
-        held_c_lines,
-        ..
-    })) = &f.decision
-    else {
-        return String::new();
-    };
-    format!(
-        "SDP body holds and rejects the same stream(s) — {rows} (callId {cid}) — RFC 3264 \
-         §6 / §8.4: an unspecified c= says \"hold\", port 0 says \"rejected\"",
-        rows = stream_rows(held_stream_indexes, held_streams, held_c_lines, |i, m, c| {
-            format!("m=[{i}] {m} under c={c}")
-        }),
     )
 }

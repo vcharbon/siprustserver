@@ -8,6 +8,7 @@ use std::sync::Arc;
 use repl_net::transport::ReplicationNetwork;
 use repl_net_testkit::SimulatedReplicationNetwork;
 use sip_clock::Clock;
+use sip_message::Transport;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use topology::{Membership, Peer, SimulatedMembership};
@@ -25,9 +26,11 @@ const SOUTH: ([u8; 4], u16) = ([198, 51, 100, 10], 5060);
 /// is south.
 fn config() -> B2buaConfig {
     let home = |name: &str, (ip, port): ([u8; 4], u16)| Home {
+        transport: Transport::Udp,
         name: name.into(),
         ip: SocketAddr::from((ip, port)).ip().try_into().expect("a home address"),
         port,
+        contact_host: None,
     };
     B2buaConfig {
         self_ordinal: "w0".into(),
@@ -53,7 +56,7 @@ async fn endpoints(addrs: &[([u8; 4], u16)]) -> Vec<Box<dyn UdpEndpoint>> {
 async fn replication(clock: &Clock) -> ReplicationSetup {
     let store = Arc::new(ReplicatingCallStore::new(1, clock.clone()));
     let membership: Arc<dyn Membership> =
-        Arc::new(SimulatedMembership::with_clock(vec![Peer::new("w0", "w0")], clock.clone()));
+        Arc::new(SimulatedMembership::new(vec![Peer::new("w0", "w0")]));
     let addr_resolver: AddrResolver =
         Arc::new(FnPeerResolver(|_: &Peer| SocketAddr::from(([127, 0, 0, 2], 1))));
     let network = SimulatedReplicationNetwork::with_delay(1);
@@ -167,4 +170,31 @@ fn an_endpoint_bound_to_a_wildcard_on_its_homes_port_is_its_homes() {
     let wildcard = SocketAddr::from(([0, 0, 0, 0], 5060));
     let bound = [SocketAddr::from(NORTH), wildcard];
     assert_eq!(super::check_bound(&config(), bound.into_iter()), Ok(()));
+}
+
+/// A node stating TLS on an endpoint that secures nothing would signal in clear.
+#[tokio::test(start_paused = true)]
+async fn a_node_stating_tls_is_refused_an_endpoint_that_secures_nothing() {
+    let own = B2buaConfig { sip_transport: Transport::Tls, homes: Vec::new(), ..config() };
+    let net = SimulatedSignalingNetwork::new(1);
+    let bind = BindUdpOpts::new(SocketAddr::from(NORTH), 64);
+    let endpoint = net.bind_stream(sip_net::BindStreamOpts::new(bind)).await.expect("binds");
+    let spawned = B2buaCore::spawn(endpoint, test_deps(own, Clock::test_at(0), 1));
+    let refused = HomesRefused::Transport { place: 0, stated: Transport::Tls };
+    assert_eq!(spawned.err(), Some(refused));
+}
+
+/// A node over TCP given a datagram endpoint, and one whose second home alone
+/// is: refused, naming the home's place.
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_that_does_not_carry_its_homes_transport_is_refused() {
+    let own = B2buaConfig { sip_transport: Transport::Tcp, homes: Vec::new(), ..config() };
+    let mut south = config();
+    south.homes[1].transport = Transport::Tcp;
+    for (config, at, place) in [(own, vec![NORTH], 0), (south, vec![NORTH, SOUTH], 1)] {
+        let deps = test_deps(config, Clock::test_at(0), 1);
+        let spawned = B2buaCore::spawn_homed(endpoints(&at).await, deps, Vec::new(), None);
+        let refused = HomesRefused::Transport { place, stated: Transport::Tcp };
+        assert_eq!(spawned.err(), Some(refused));
+    }
 }

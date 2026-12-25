@@ -23,6 +23,7 @@
 
 use std::time::Duration;
 
+use b2bua::metrics::Unbacked;
 use failover_harness::{total_cdrs_for, DrainExit, FailoverHarness, Partition};
 
 use crate::away_backup_support::{
@@ -60,9 +61,9 @@ async fn every_call_of_a_minute_long_backup_absence_survives_the_primarys_drain(
         calls.push(call);
     }
     assert_eq!(
-        b.metrics().repl_new_calls_unbacked_total(),
-        0,
-        "no call was left unbacked for the away backup's backlog"
+        Unbacked::ALL.map(|why| b.metrics().repl_new_calls_unbacked_total(why)),
+        [0, 0],
+        "no call was left unbacked, for the away backup's backlog or for none named"
     );
 
     advance_to(&fh, t0, Duration::from_secs(60)).await;

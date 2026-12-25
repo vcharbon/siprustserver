@@ -67,9 +67,7 @@ pub use held::{hold_callees, offer_100rel, CANCEL_AFTER_LOSS};
 pub use join::{join, late_final, FaultCosts, Joined};
 pub use perturb::perturb;
 pub use rng::{call_seed, stable_hash, Rng};
-pub use stamp::{
-    drawn, seal, seal_bounded, seed_of_call_id, take_drawn, Drawn, Refusal, Requester, FINAL_BOUND,
-};
+pub use stamp::{drawn, seal, seal_bounded, take_drawn, Drawn, Refusal, Requester, FINAL_BOUND};
 pub use train::draw_trains;
 pub use wrap::{wrapped_id, wrapped_shapes, FuzzWrap, Policy};
 

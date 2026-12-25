@@ -151,7 +151,7 @@ struct ClosedGate;
 
 impl ProxySelfGate for ClosedGate {
     fn try_admit_external(&self) -> AdmitDecision {
-        AdmitDecision::Reject { reason: ShedReason::Cps, retry_after_sec: 5 }
+        AdmitDecision::Reject { reason: ShedReason::Cps }
     }
 }
 

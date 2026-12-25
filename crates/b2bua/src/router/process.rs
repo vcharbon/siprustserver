@@ -4,7 +4,8 @@
 //! the one-owner gate ([`super::one_owner`]: a routed message takes another
 //! live worker's call nowhere), the in-dialog lookup (resident, or
 //! materialised as a takeover / on-demand
-//! reclaim), the re-offer of an unmatched datagram to the transactions the
+//! reclaim), the copy of a request the record holds answered
+//! ([`super::materialise::answer_copy`]), the re-offer of an unmatched datagram to the transactions the
 //! call seeded, the CANCEL the layer matched nothing for, then the rule chain
 //! ([`super::rule_chain`]).
 
@@ -14,30 +15,52 @@ use call::{Call, CallModelState, TimerType};
 use sip_message::SipMessage;
 
 use super::admit::UnbornCall;
-use super::commit::{behind_the_write, commit_turn, Rider};
+use super::commit::{behind_the_write, Rider};
 use super::incarnation_gate::of_another_incarnation;
 
 use super::materialise::{
-    materialise, materialise_after, reoffer_trigger, Materialised, Offered, Origin, Reason, Trigger,
+    answer_copy, materialise, materialise_after, reoffer_trigger, Materialised, Offered, Origin,
+    Reason, Trigger,
 };
 use super::peer_metrics::{probe_timed_out, record_keepalive_failure_peer};
 use super::pinned::{Missing, TurnConfig};
 use super::reclaim::discharge_as_own;
+use super::refused_request::{self, Refused};
 use super::release::{release_call, ReleaseKind};
 use super::resolve::Resolution;
+use super::runaway::{commit_counted, count_dropped};
 #[cfg(feature = "media")]
 use super::session_gone_gate::gate as session_gone_gate;
 use super::stray_cancel::reject_stray_cancel;
 use super::unrecoverable::discharge_after_turn;
-use super::unroutable::{answer_no_call, left_for_the_reclaim};
+use super::unrestored::left_for_the_restore;
+use super::unroutable::answer_no_call;
 use super::RouterCtx;
 use crate::caps::Tripped;
 use crate::effects::HandlerResult;
 use crate::limiter::refresh_batch::RefreshAnswered;
-use crate::rule_chain::{enforced, fired, rule_chain_turn, TurnInput};
+use crate::rule_chain::{fired, rule_chain_turn, TurnInput};
 use crate::setup_budget::SetupBudget;
+use crate::store::CallGuard;
 use crate::turn_scope::TurnScope;
 use b2bua_sdk::event::CallEvent;
+
+/// The tag this side holds on `leg_id` of `call`.
+fn own_tag_of(call: &Call, leg_id: &str) -> Option<String> {
+    let leg = call::helpers::find_leg(call, leg_id)?;
+    call::helpers::leg_own_tag(leg).map(str::to_string)
+}
+
+/// Trace on a sampled `call` the datagram `event` brought, as the socket
+/// received it (ADR-0026): what the parser normalizes stays visible. Traced
+/// before any answer to it, so a takeover's trace holds what triggered it.
+fn trace_arrival(call: &Call, event: &CallEvent, now_ms: i64) {
+    if let CallEvent::Sip { src, datagram, .. } = event {
+        if crate::trace::sampled(call) {
+            crate::trace::emit::sip_in(call, now_ms, *src, datagram);
+        }
+    }
+}
 
 /// The per-call handler body: check the call out, run the handler, commit.
 /// `matched_client_txn`: a response `event` carries answered a client
@@ -50,7 +73,7 @@ pub(super) async fn process(
     ctx: &Arc<RouterCtx>,
     event: &CallEvent,
     matched_client_txn: bool,
-    mut res: Resolution,
+    res: &mut Resolution,
     admitted: Option<(UnbornCall, SetupBudget)>,
 ) -> bool {
     let Some(call_ref) = res.call_ref.clone() else {
@@ -59,6 +82,7 @@ pub(super) async fn process(
         return false;
     };
     let _guard = ctx.state.lock(&call_ref).await;
+    super::reclaim::meet_ahead(ctx, &call_ref).await;
     let now_ms = ctx.clock.now_ms();
     // The turn opens before its gates: their refusals draw identifiers too.
     let mut turn = TurnScope::of(ctx.id_gen.turn()).with_faults(ctx.wire_faults.snapshot());
@@ -69,58 +93,21 @@ pub(super) async fn process(
     };
     match gate {
         Gate::Consumed => return false,
-        Gate::Shed => {
-            drop(_guard);
-            release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-            return false;
-        }
+        Gate::Shed => return release_no_call(ctx, &call_ref, _guard).await,
         Gate::Pass => {}
     }
 
     let mut probe_failed = false;
+    let mut passed = None;
     let handled = if res.initial_invite {
-        let (req, src, datagram, home) = match event {
-            CallEvent::Sip { message, src, datagram, home } => match message.as_ref() {
-                SipMessage::Request(r) => (r.clone(), *src, datagram, *home),
-                _ => return false,
-            },
-            _ => return false,
-        };
-        if res.deferred_copy {
-            let arrival = (src, home);
-            match super::deferred_copy::judge(ctx, &call_ref, &req, arrival, event, &mut turn).await
-            {
-                super::deferred_copy::Judged::Parked => {}
-                super::deferred_copy::Judged::Absorbed => return false,
-                super::deferred_copy::Judged::Gone => {
-                    drop(_guard);
-                    release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-                    return false;
-                }
-            }
-        }
-        let initial = super::initial_turn::initial_invite_turn(
-            ctx,
-            &call_ref,
-            &req,
-            (src, home),
-            datagram,
-            now_ms,
-            admitted,
-            &mut turn,
+        let unrestored = res.unrestored_copy;
+        let initial = super::initial_turn::arrived(
+            ctx, &call_ref, event, unrestored, now_ms, admitted, &mut turn,
         );
         match initial.await {
             super::initial_turn::Turn::Consumed => return false,
-            // A final went on the wire with no call here, but this dispatch created a
-            // per-call queue (one `bump_creation`) for a brand-new call_ref and
-            // nothing will ever emit `RemoveCall`. Release through the one
-            // teardown executor (`ReleaseKind::Orphan`: no store mutation, so
-            // no spurious reverse-propagated delete) so the worker exits and
-            // `removals` balances `creations`.
             super::initial_turn::Turn::Shed => {
-                drop(_guard);
-                release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-                return false;
+                return release_no_call(ctx, &call_ref, _guard).await;
             }
             super::initial_turn::Turn::Result(r) => Handled::Ran(Ok(*r)),
             super::initial_turn::Turn::Tripped(tripped) => Handled::Ran(Err(tripped)),
@@ -134,28 +121,21 @@ pub(super) async fn process(
         if !holds_a_record(ctx, &call_ref).await {
             super::callouts::release_admit_fold_call(&ctx.limiter, event);
         }
-        drop(_guard);
-        release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-        return false;
+        return release_no_call(ctx, &call_ref, _guard).await;
     } else if let Some(answer) = RefreshAnswered::of(event) {
         // A refresh answer applies to the resident call and never
         // materialises one: an ended call (or one that left this worker)
         // takes no answer, and the dispatch's per-call ephemera go.
         let Some(call) = ctx.state.peek(&call_ref) else {
             ctx.metrics.limiter().count_refresh_discarded(crate::metrics::RefreshDiscard::CallGone);
-            drop(_guard);
-            release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-            return false;
+            return release_no_call(ctx, &call_ref, _guard).await;
         };
-        let before = call.clone();
-        let Some(res) =
-            crate::limiter::refresh_turn::apply_answer(&ctx.metrics, call, &answer, now_ms)
-        else {
-            return false;
-        };
-        Handled::Ran(Ok(enforced(&ctx.framework(), &before, res, now_ms, &mut turn.notes)))
+        let applied = super::refresh::answered(ctx, call, event, &answer, now_ms, &mut turn);
+        let Some((result, past)) = Box::pin(applied).await else { return false };
+        passed = past;
+        Handled::Ran(Ok(result))
     } else {
-        if of_another_incarnation(ctx, event, &res, |stamp| {
+        if of_another_incarnation(ctx, event, res, |stamp| {
             ctx.state.is_incarnation(&call_ref, stamp) == Some(false)
         }) {
             answer_no_call(ctx, event, &mut turn.ids).await;
@@ -170,79 +150,66 @@ pub(super) async fn process(
             if let super::one_owner::Owner::Primary(primary) = &owner {
                 super::one_owner::leave(ctx, event, primary).await;
             }
-            drop(_guard);
-            release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-            return false;
+            return release_no_call(ctx, &call_ref, _guard).await;
         }
-        let Some(call) = resident_or_materialised(ctx, &call_ref, Trigger::of(event)).await else {
-            if !left_for_the_reclaim(ctx, &call_ref, event).await {
+        let Some(mut call) = resident_or_materialised(ctx, &call_ref, Trigger::of(event)).await
+        else {
+            if !left_for_the_restore(ctx, &call_ref, event).await {
                 answer_no_call(ctx, event, &mut turn.ids).await;
             }
             // An admit report for a vanished call (a route fold, a service's
             // admit result): no call is left to own the set its admit may
             // have counted.
             super::callouts::release_admit_fold_call(&ctx.limiter, event);
-            // This event was dispatched into a fresh per-call queue (one
-            // `bump_creation`), but resolved to NO live call — nothing will
-            // ever emit `RemoveCall`, and a per-call dispatch worker exits ONLY
-            // on poison, so the queue, its idle task and the unmatched
-            // creation would leak permanently (a mass-orphan failover turns
-            // that into an `active_calls` ratchet that never drains). Release
-            // through the one teardown executor (`ReleaseKind::Orphan` — no
-            // store mutation, so no spurious reverse-propagated delete). The
-            // guard goes first, so a step a sweep deferred behind this turn
-            // runs before the release.
-            drop(_guard);
-            release_call(ctx, &call_ref, ReleaseKind::Orphan).await;
-            return false;
+            return release_no_call(ctx, &call_ref, _guard).await;
         };
         res.bind_indexed_leg(&call, event);
         // A copy this event materialised is checked as a resident one was.
-        if of_another_incarnation(ctx, event, &res, |stamp| call.incarnation() != stamp) {
+        if of_another_incarnation(ctx, event, res, |stamp| call.incarnation() != stamp) {
             answer_no_call(ctx, event, &mut turn.ids).await;
             return false;
         }
+        if super::wrong_home::refused_in_turn(ctx, (event, matched_client_txn), res, &call).await {
+            return false;
+        }
+        super::dialled_peer::note_heard(&mut call, event, &res.source_leg_id);
         // A timer fire reaches the call only while its ledger holds the fired
         // instance, which leaves the ledger as it is delivered.
-        let mut call = call;
         let screened =
             crate::rule_chain::timer_screen::screen(&mut call, event, now_ms, &mut turn.notes);
         super::notes::drain(ctx, &call_ref, &mut turn);
         if screened.is_err() {
             return false;
         }
-        // Traced call: the message as it arrived, raw (ADR-0026), before any
-        // answer to it — the re-offer's or the stray-CANCEL 481 — so the
-        // datagram that triggered a takeover is in the trace. `datagram` is the
-        // received datagram itself, before the transport's Via stamp, so a
-        // lenient-parser normalization — a folded header, an odd-cased name, a
-        // rewritten URI — stays visible in the very artifact that exists to
-        // diagnose it. Guarded, and it borrows: no copy either way.
-        if let CallEvent::Sip { src, datagram, .. } = event {
-            if crate::trace::sampled(&call) {
-                crate::trace::emit::sip_in(&call, now_ms, *src, datagram);
-            }
+        trace_arrival(&call, event, now_ms);
+        if Box::pin(answer_copy(ctx, &call, event)).await {
+            return false;
         }
         // The message is resolved to the dialog it names, or refused, before
         // any of the machinery below reads it (RFC 3261 §12.2.2, ADR-0041).
-        let resolved = match super::dialog_gate::admit(ctx, &call, event, &res, &mut turn.ids) {
+        let resolved = match super::dialog_gate::admit(ctx, &call, event, res, &mut turn.ids) {
             super::dialog_gate::Gate::Pass(resolved) => resolved,
             super::dialog_gate::Gate::Answered { answer, in_order } => {
                 let leg = res.source_leg_id.as_str();
                 if let Some(r) = &in_order {
                     super::dialog_gate::note_in_order(&mut call, leg, r, event);
                 }
-                let taken = in_order.is_some();
-                record_refusal(ctx, call, leg, event, answer.as_deref(), taken, now_ms);
-                answer_after_the_write(ctx, &call_ref, event, answer).await;
+                let in_order = in_order.is_some();
+                let refused = Refused { event, leg_id: leg, answer, in_order };
+                Box::pin(refused_request::land(ctx, &call_ref, call, refused, now_ms, &mut turn))
+                    .await;
                 return false;
             }
             super::dialog_gate::Gate::Dropped => {
                 super::unheld::answer_unheld_final(ctx, event, matched_client_txn, &mut turn.ids)
                     .await;
+                Box::pin(count_dropped(ctx, call, event, now_ms, &mut turn)).await;
                 return false;
             }
-            super::dialog_gate::Gate::Absorbed => return false,
+            super::dialog_gate::Gate::Absorbed => {
+                Box::pin(count_dropped(ctx, call, event, now_ms, &mut turn)).await;
+                return false;
+            }
         };
         super::dialog_gate::note_in_order(&mut call, &res.source_leg_id, &resolved, event);
         probe_failed = probe_timed_out(event, &call, &res.source_leg_id);
@@ -252,20 +219,24 @@ pub(super) async fn process(
         // is the layer's to answer and re-emit; this turn ends.
         let call = match reoffer_trigger(ctx, call, event, matched_client_txn).await {
             Offered::Absorbed => return false,
+            Offered::Turn(_) if super::late_trying::is_trying(event) => return false,
             Offered::Turn(call) => *call,
         };
         // A CANCEL reaches the router only when the transaction layer matched
         // no INVITE for it; the re-offer above was the seeded INVITE's chance.
         // Otherwise RFC 3261 §9.2: 481, and no effect on the call. The rules
         // never see a CANCEL request.
-        let own_tag = call::helpers::find_leg(&call, &res.source_leg_id)
-            .and_then(call::helpers::leg_own_tag)
-            .map(str::to_string);
+        let own_tag = own_tag_of(&call, &res.source_leg_id);
         if let Some(answer) =
             reject_stray_cancel(ctx, &call, &res.source_leg_id, own_tag.as_deref(), event)
         {
-            record_refusal(ctx, call, &res.source_leg_id, event, Some(&answer), false, now_ms);
-            answer_after_the_write(ctx, &call_ref, event, Some(Box::new(answer))).await;
+            let refused = Refused {
+                event,
+                leg_id: &res.source_leg_id,
+                answer: Some(Box::new(answer)),
+                in_order: false,
+            };
+            Box::pin(refused_request::land(ctx, &call_ref, call, refused, now_ms, &mut turn)).await;
             return false;
         }
         match ctx.config_of(&call) {
@@ -273,11 +244,9 @@ pub(super) async fn process(
                 Handled::Missing(Box::new(call))
             }
             _ if fired(event, &TimerType::LimiterRefresh) => {
-                let before = call.clone();
-                let limiter = &ctx.limiter;
-                let res =
-                    crate::limiter::refresh_turn::on_refresh_due(limiter, call, &call_ref, now_ms);
-                Handled::Ran(Ok(enforced(&ctx.framework(), &before, res, now_ms, &mut turn.notes)))
+                let (result, past) = super::refresh::due(ctx, call, event, now_ms, &mut turn);
+                passed = past;
+                Handled::Ran(Ok(result))
             }
             config => {
                 let config = config.unwrap_or(TurnConfig::Node(&ctx.config));
@@ -338,7 +307,8 @@ pub(super) async fn process(
     }
 
     let label = super::turn_label::EventSummary { call_ref: &call_ref, event };
-    commit_turn(ctx, &call_ref, result, now_ms, &label, Some(event), Some(&mut turn)).await
+    let counted = (result, passed);
+    commit_counted(ctx, &call_ref, counted, now_ms, &label, Some(event), &mut turn).await
 }
 
 /// What a turn's handler came to.
@@ -367,7 +337,7 @@ pub(super) enum Gate {
 /// materialisation, plus the last-touched liveness stamp. A verdict is
 /// check-then-act made safe: it applies only if the call's last-touched stamp
 /// still matches what the sweep observed (stale) or the call is still resident
-/// (fatal-error/discharge, an operator's release ADR-0050 §10). Running before
+/// (fatal-error/discharge/release, an operator's release ADR-0050 §10). Running before
 /// the in-dialog lookup means a late verdict for a RELEASED call can never
 /// resurrect it from the replica store via on-demand reclaim.
 async fn reaper_verdict_gate(
@@ -388,6 +358,16 @@ async fn reaper_verdict_gate(
                     return Gate::Shed;
                 }
                 return Gate::Consumed;
+            }
+            if topic == crate::reaper::REAPER_TOPIC && outcome == crate::reaper::OUTCOME_RELEASE {
+                Box::pin(super::cut_short::release_from_record(ctx, call_ref, now_ms)).await;
+                return Gate::Consumed;
+            }
+            if super::cut_short::release_if_ended(ctx, call_ref).await {
+                return Gate::Consumed;
+            }
+            if crate::reaper::drawn_by_a_panic(payload) {
+                Box::pin(super::cut_short::answer_ahead_of_the_verdict(ctx, call_ref)).await;
             }
             if outcome == crate::reaper::OUTCOME_DISCHARGE {
                 // Strike-2: the rules path itself failed. Force the last
@@ -436,13 +416,25 @@ async fn holds_a_record(ctx: &RouterCtx, call_ref: &str) -> bool {
         || ctx.state.peek_reclaimable(call_ref).await.is_ok()
 }
 
+/// Release the per-call queue the dispatch opened for `call_ref`, a turn having
+/// left no call here: nothing else would, and its creation would stay counted
+/// (`ReleaseKind::Orphan`: no store mutation, so no delete is propagated). The
+/// `guard` goes first, so a step deferred behind the turn runs before the
+/// release. `false`: the turn took nothing ([`process`]).
+async fn release_no_call(ctx: &Arc<RouterCtx>, call_ref: &str, guard: CallGuard) -> bool {
+    drop(guard);
+    release_call(ctx, call_ref, ReleaseKind::Orphan).await;
+    false
+}
+
 /// The live call for an in-dialog event: resident (a parked one armed), or
 /// materialised as an acting-backup takeover (`bak:`), or — for a ref this
 /// node is primary for — as an on-demand reclaim (`pri:`), the in-dialog
 /// request that races the bulk sweep on a rebooted primary, written as every
 /// reclaim is (ADR-0047 D7). `None` = a genuine orphan, or a deferred
 /// terminal this call just discharged through the reclaim funnel (CDR written,
-/// delete propagated); the request then draws the orphan 481 (ADR-0020 X3).
+/// delete propagated); the request then draws the orphan 481 (ADR-0020 X3),
+/// or is left unanswered while this node, its primary, is not ready.
 async fn resident_or_materialised(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -467,44 +459,6 @@ async fn resident_or_materialised(
     }
 }
 
-/// A request the router answered on a live call's behalf is still a message
-/// of the call's: the ring records it and the answer as a turn of their own,
-/// and the record lands — also without a ring when the answer `changed` the
-/// record (a request taken in order sets its dialog's last CSeq), which is
-/// then written to the change log for the answer to wait on (ADR-0055 §3).
-fn record_refusal(
-    ctx: &RouterCtx,
-    call: Call,
-    leg_id: &str,
-    event: &CallEvent,
-    answer: Option<&sip_message::SipResponse>,
-    changed: bool,
-    now_ms: i64,
-) {
-    let ring = crate::message_ring::Ring::of(&ctx.config);
-    let req = match event {
-        CallEvent::Sip { message, .. } => match message.as_ref() {
-            SipMessage::Request(req) => Some(req),
-            SipMessage::Response(_) => None,
-        },
-        _ => None,
-    };
-    let call = match (ring, req) {
-        (Some(ring), Some(req)) => {
-            let mut call = ring.refused(call, leg_id, req, answer, now_ms);
-            call::helpers::seal_turn(&mut call);
-            call
-        }
-        _ if changed => call,
-        _ => return,
-    };
-    if changed {
-        ctx.state.write(call);
-    } else {
-        ctx.state.update(call);
-    }
-}
-
 /// Send `answer`, the router's answer to `event`'s request, behind the write
 /// that recorded it, from the home the request arrived on.
 pub(super) async fn answer_after_the_write(
@@ -517,7 +471,7 @@ pub(super) async fn answer_after_the_write(
         return;
     };
     let dest = match message.as_ref() {
-        SipMessage::Request(req) => super::reply_to::reply_to(req, *src),
+        SipMessage::Request(req) => super::reply_to::reply_to(&ctx.txn, req, (*src, *home)),
         SipMessage::Response(_) => *src,
     };
     let home = sip_txn::HomeId::new(*home);

@@ -5,6 +5,62 @@ fn default_config_validates() {
     assert!(B2buaConfig::default().validate().is_ok());
 }
 
+/// A worker's own advertisement naming a method the stack refuses or a tag it
+/// withholds is refused, naming each; one naming only what it serves passes.
+/// An extension method is refused too, so no `405` the worker sends lists
+/// the method it refuses.
+#[test]
+fn an_own_advertisement_naming_what_the_stack_does_not_serve_is_refused() {
+    use sip_message::generators::CapabilitySet;
+    use sip_message::header::{Allow, Supported};
+    let node = |allow: &[&str], supported: &[&str]| B2buaConfig {
+        node_capabilities: CapabilitySet::new(
+            Allow::of(allow.iter().copied()),
+            Supported::of(supported.iter().copied()),
+        ),
+        ..Default::default()
+    };
+    assert!(node(&["INVITE", "ACK", "BYE", "MESSAGE"], &["100rel"]).validate().is_ok());
+    let e = node(&["INVITE", "SUBSCRIBE"], &["replaces"]).validate().expect_err("unserved");
+    assert!(e.contains("node_capabilities names SUBSCRIBE, replaces"), "{e}");
+    let e = node(&["INVITE", "FROB"], &[]).validate().expect_err("an extension method");
+    assert!(e.contains("node_capabilities names FROB"), "{e}");
+    let minted = B2buaConfig {
+        minted_final_advertisement: CapabilitySet::new(
+            Allow::of(["PUBLISH"]),
+            Supported::of(["100rel"]),
+        ),
+        ..Default::default()
+    };
+    let e = minted.validate().expect_err("unserved");
+    assert!(e.contains("minted_final_advertisement names PUBLISH"), "{e}");
+}
+
+/// A bound on an entry's header text that cannot hold a line of every captured
+/// name and one whole value, in either list, or a value bound of nothing, is
+/// refused naming its variable; with the ring off nothing is captured and
+/// nothing refused.
+#[test]
+fn a_capture_bound_no_entry_can_keep_its_names_in_is_refused() {
+    let checked = |message_ring, value_bytes, entry_bytes| {
+        let cdr = CdrConfig {
+            message_ring,
+            captured_headers: vec!["Allow".into()],
+            final_response_headers: Some(vec!["Allow".into(), "Privacy".into()]),
+            capture_limits: CaptureLimits { value_bytes, entry_bytes },
+            ..Default::default()
+        };
+        B2buaConfig { cdr, ..Default::default() }.validate()
+    };
+    let least = (5 + 32) + (7 + 32) + 100;
+    assert_eq!(checked(4, 100, least), Ok(()));
+    let e = checked(4, 100, least - 1).expect_err("one byte short");
+    assert!(e.contains("B2BUA_CDR_HEADER_ENTRY_BYTES"), "{e}");
+    let e = checked(4, 0, least).expect_err("no value kept");
+    assert!(e.contains("B2BUA_CDR_HEADER_VALUE_BYTES"), "{e}");
+    assert_eq!(checked(0, 0, 0), Ok(()));
+}
+
 /// An owned origin's username is one or more visible ASCII characters, no
 /// space (RFC 4566 §5.2): `-` and a token pass; an empty one, one with a
 /// space and one with a control character are refused.
@@ -145,7 +201,11 @@ fn a_keepalive_past_the_longest_delay_is_refused() {
 
 #[test]
 fn a_keepalive_at_the_longest_delay_validates() {
-    let c = B2buaConfig { keepalive_interval_sec: 2_147_483, ..Default::default() };
+    let c = B2buaConfig {
+        keepalive_interval_sec: 2_147_483,
+        limiter_refresh_sec: 86_400,
+        ..Default::default()
+    };
     assert_eq!(c.validate(), Ok(()));
 }
 
@@ -230,6 +290,21 @@ fn derived_reaper_idle_window_is_floored_above_the_txn_bound() {
     // Default bound (158 s): the 3× derivation already clears it — unchanged.
     let d = B2buaConfig::default();
     assert_eq!(d.reaper_idle_max_ms(), 3 * d.keepalive_interval_sec * 1000);
+}
+
+/// An unvalidated configuration at the ends of `i64` derives its windows
+/// saturated, never wrapped.
+#[test]
+fn derived_windows_saturate_at_the_ends_of_i64() {
+    let high = B2buaConfig {
+        invite_txn_timeout_sec: i64::MAX,
+        keepalive_interval_sec: i64::MAX,
+        reaper_idle_max_sec: 0,
+        ..Default::default()
+    };
+    assert_eq!(high.reaper_idle_max_ms(), i64::MAX);
+    let low = B2buaConfig { invite_txn_timeout_sec: i64::MIN, ..Default::default() };
+    assert_eq!(low.clamp_no_answer_ms(0), i64::MIN, "the ceiling holds at the bottom");
 }
 
 #[test]
@@ -342,6 +417,45 @@ fn an_emergency_ceiling_below_the_normal_one_is_refused() {
 }
 
 #[test]
+fn an_events_limit_of_zero_or_under_the_messages_limit_is_refused() {
+    let limits = |messages, events| {
+        let (max_messages_per_call, max_events_per_call) = (messages, events);
+        B2buaConfig { max_messages_per_call, max_events_per_call, ..Default::default() }.validate()
+    };
+    assert!(limits(300, 300).is_ok(), "the messages limit is the floor");
+    for (messages, events) in [(300, 299), (0, 0)] {
+        let err = limits(messages, events).unwrap_err();
+        assert!(err.contains(&format!("B2BUA_MAX_EVENTS_PER_CALL={events}")), "{err}");
+    }
+}
+
+/// The limiter refreshes of a quiet call may take half of the events limit
+/// over one keepalive interval, never more.
+#[test]
+fn a_keepalive_interval_whose_refreshes_take_over_half_the_events_limit_is_refused() {
+    let set = |keepalive_interval_sec, limiter_refresh_sec, max_events_per_call| {
+        let c = B2buaConfig {
+            keepalive_interval_sec,
+            limiter_refresh_sec,
+            max_events_per_call,
+            ..Default::default()
+        };
+        c.validate()
+    };
+    assert_eq!(set(20_000, 40, 1_000), Ok(()), "500 refreshes, half of 1000");
+    let err = set(20_001, 40, 1_000).expect_err("over half");
+    for named in [
+        "B2BUA_KEEPALIVE_SEC=20001",
+        "LIMITER_REFRESH_SECONDS=40",
+        "B2BUA_MAX_EVENTS_PER_CALL=1000",
+    ] {
+        assert!(err.contains(named), "{named} in {err}");
+    }
+    assert_eq!(set(20_001, 41, 1_000), Ok(()), "a longer refresh period");
+    assert_eq!(set(20_001, 40, 1_001), Ok(()), "a higher limit");
+}
+
+#[test]
 fn a_lifetime_message_cap_of_zero_is_refused() {
     let c = B2buaConfig { max_messages_per_call_lifetime: 0, ..Default::default() };
     let err = c.validate().unwrap_err();
@@ -432,6 +546,9 @@ fn the_event_queue_gate_relations_are_checked() {
         EventQueueGateConfig { accept_delay_ms: d.refuse_delay_ms, ..d },
         EventQueueGateConfig { refuse_interval_ms: d.accept_hold_ms, ..d },
         EventQueueGateConfig { refuse_depth: EVENT_QUEUE_CAPACITY + 1, ..d },
+        EventQueueGateConfig { connection_depth: Some(0), ..d },
+        EventQueueGateConfig { connection_depth: Some(d.refuse_depth), ..d },
+        EventQueueGateConfig { connection_refuse_depth: Some(d.connection_depth()), ..d },
     ];
     for gate in refused {
         let err = with(gate).validate().unwrap_err();

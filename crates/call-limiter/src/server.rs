@@ -27,12 +27,19 @@ use crate::wire::{
 pub struct LimiterServer {
     store: Arc<CallStore>,
     metrics: LimiterMetrics,
+    appended: fn() -> String,
 }
 
 impl LimiterServer {
     /// Build over a shared store. The same store can be handed to the janitor.
     pub fn new(store: Arc<CallStore>, metrics: LimiterMetrics) -> Self {
-        Self { store, metrics }
+        Self { store, metrics, appended: String::new }
+    }
+
+    /// This server, its `/metrics` answers ending with what `appended`
+    /// renders at each scrape: the exposition of the process around it.
+    pub fn with_appended_metrics(self, appended: fn() -> String) -> Self {
+        Self { appended, ..self }
     }
 
     /// The shared store (for the runner's janitor task).
@@ -47,7 +54,7 @@ impl LimiterServer {
 
     /// The lease every admit, refresh and health answer states.
     fn lease_ms(&self) -> u64 {
-        self.store.lease_ms().max(0) as u64
+        self.store.lease_ms().max(0).unsigned_abs()
     }
 }
 
@@ -124,7 +131,9 @@ impl HttpService for LimiterServer {
                 lease_ms: self.lease_ms(),
             }),
             ("GET", "/metrics") => {
-                HttpResponse::ok(self.metrics.prometheus_text(self.store.stats()).into_bytes())
+                let mut text = self.metrics.prometheus_text(self.store.stats());
+                text.push_str(&(self.appended)());
+                HttpResponse::ok(text.into_bytes())
             }
             ("GET", "/healthz") => HttpResponse::ok(b"ok\n".to_vec()),
             _ => HttpResponse::status(404).with_body(b"not found\n".to_vec()),

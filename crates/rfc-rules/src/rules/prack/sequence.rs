@@ -8,7 +8,6 @@ use crate::wire::WireView;
 
 use crate::rules::Obligation;
 
-use super::reading::Reading;
 use super::records::{Answer, Reliable};
 
 /// **RFC 3262 §3 — a UAS holds one reliable provisional outstanding at a
@@ -24,7 +23,7 @@ pub struct NoOverlappingReliableProvisionals;
 
 impl Obligation for NoOverlappingReliableProvisionals {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for (&(uas, call, dialog), list) in &seen.emitted {
             let mut sent: Vec<&Reliable<'_>> = Vec::new();
@@ -76,7 +75,7 @@ pub struct NonContiguousRseq;
 
 impl Obligation for NonContiguousRseq {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for (&(uas, call, dialog), list) in &seen.emitted {
             let mut prior: Option<u64> = None;
@@ -131,7 +130,7 @@ pub struct NoNewReliable1xxAfterFinal;
 
 impl Obligation for NoNewReliable1xxAfterFinal {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for (key, list) in &seen.answers {
             let mut used: BTreeSet<u64> = BTreeSet::new();

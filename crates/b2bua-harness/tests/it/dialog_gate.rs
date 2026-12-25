@@ -9,7 +9,8 @@
 //! to carry it, a peer dialog its party was never shown, or no peer leg while
 //! the call lives draw 500 with `Retry-After` (§14.2, RFC 3311 §5.2: retry
 //! later, the dialog stays); a request from a leg a service owns that no rule
-//! takes draws 403. An UPDATE with no relayable peer keeps its 491.
+//! takes draws 403. An UPDATE with no relayable peer draws 491 when it offers
+//! or meets a request of this stack's pending, else 200 (RFC 3311 §5.2).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -139,8 +140,9 @@ async fn an_early_callee_request_under_an_unknown_from_tag_is_refused_481() {
 
 /// Between two attempts of a reroute the caller's early dialog fronts a
 /// callee dialog the rejection ended and the next attempt has none yet: her
-/// INFO is answered 500 with `Retry-After` (RFC 3261 §14.2), her UPDATE 491
-/// (RFC 3311 §5.2); the call goes on and the second attempt answers.
+/// INFO is answered 500 with `Retry-After` (RFC 3261 §14.2), her offerless
+/// UPDATE 200, a target refresh crossing no offer (RFC 3311 §5.2); the call
+/// goes on and the second attempt answers.
 #[tokio::test(start_paused = true)]
 async fn a_caller_request_between_reroute_attempts_is_told_to_retry() {
     let h = Harness::with_transit_delay("dialog-gate-between-reroute-attempts", 1);
@@ -178,7 +180,7 @@ async fn a_caller_request_between_reroute_attempts_is_told_to_retry() {
 
     let info = call.send_request(InDialogMethod::Info).send().await.expect(500).await;
     assert_retry_later(&info, "an INFO with no callee dialog to carry it");
-    call.send_request(InDialogMethod::Update).send().await.expect(491).await;
+    call.send_request(InDialogMethod::Update).send().await.expect(200).await;
     h.advance(Duration::from_millis(100)).await;
     assert!(bob2.try_receive_tolerating("INFO", &[]).await.is_none(), "nothing crossed");
 
@@ -339,6 +341,45 @@ async fn a_callee_fork_the_caller_was_never_shown_is_told_to_retry() {
     s.finish().await;
 }
 
+/// The same fork, the caller never shown its 180, sends a bodyless UPDATE: a
+/// target refresh crossing no offer, with nothing of this stack's pending on
+/// the fork's early dialog. It is answered 200 with this stack's Contact
+/// (RFC 3311 §5.2, RFC 3261 §21.4.27), nothing reaches the caller, and the
+/// fork's answer completes the call.
+#[tokio::test(start_paused = true)]
+async fn a_bodyless_update_from_a_fork_the_caller_was_never_shown_is_answered_200() {
+    let s = scene("dialog-gate-unshown-fork-update", |bob| {
+        B2buaSut::route_all_to_with_18x(
+            &bob.addr().ip().to_string(),
+            bob.addr().port(),
+            RelayFirst18xStrategy::DropSdp,
+        )
+    })
+    .await;
+    let mut call = s.alice.invite(&s.bob).with_sdp(OFFER).through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").with_to_tag("bobfork1").await;
+    call.expect(180).await;
+    uas.respond(180, "Ringing").with_to_tag("bobfork2").await;
+
+    uas.adopt_to_tag("bobfork2");
+    let mut fork2 = uas.dialog();
+    let ok = fork2.send_request(InDialogMethod::Update).send().await.expect(200).await;
+    let contact = stated_by_response(&ok, "Contact").expect("the 200 states a Contact");
+    assert!(contact.contains(&s.b2bua.addr.to_string()), "this stack's Contact: {contact}");
+    s.h.advance(Duration::from_millis(100)).await;
+    assert!(s.alice.try_receive_tolerating("UPDATE", &[]).await.is_none(), "nothing crossed");
+
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    let mut bye = dialog.bye().await;
+    s.bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    s.finish().await;
+}
+
 /// A route that plays an announcement first: a media leg to `mrf`, then the
 /// destination `dest`.
 fn announcement_route(mrf: SocketAddr, dest: SocketAddr) -> Arc<ScriptedDecisionEngine> {
@@ -448,7 +489,9 @@ async fn a_response_to_no_request_of_this_stack_is_dropped() {
          To: <{to}>;tag=stray-fork\r\n\
          Call-ID: {call_id}\r\n\
          CSeq: {cseq} INVITE\r\n\
+         Contact: <sip:bob@{bob}>\r\n\
          Content-Length: 0\r\n\r\n",
+        bob = s.bob.addr(),
         via = invite.raw_text(sip_message::header::HeaderName::Via).next().unwrap().as_str(),
         from = invite.from().uri(),
         to = invite.to().uri(),

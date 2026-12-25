@@ -1,8 +1,8 @@
 //! A copy of the initial INVITE of an undecided call reaching the router while
 //! the bulk park has not reached that call yet: the call is parked ahead of
-//! its batch, so the copy meets it parked and is answered merged, as a parked
-//! call answers it (RFC 3261 §8.2.2.2). It is never admitted as a new call
-//! on the identity of the record, and no decision is asked for it.
+//! its batch, so the copy meets it parked and is left to its arming, as a
+//! parked call's copy is. It is never admitted as a new call on the identity
+//! of the record, and the armed call answers the caller.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -131,10 +131,8 @@ async fn a_copy_of_an_undecided_calls_invite_before_its_batch_meets_it_parked() 
     assert!(!ctx.state.contains(&undecided.call_ref), "the router is held on the reclaim");
     go.send(true).unwrap();
 
-    let finals = finals(caller.as_ref()).await;
-    assert!(!finals.is_empty(), "a final reaches the caller");
-    assert!(finals.iter().all(|f| f.starts_with("SIP/2.0 482")), "merged: {finals:?}");
-    caller.send_to(&ack_of(&finals[0]), SocketAddr::from(NODE_SIP_ADDR)).await.unwrap();
+    let early = finals(caller.as_ref()).await;
+    assert!(early.is_empty(), "nothing answers the copy while parked: {early:?}");
     assert!(ctx.state.is_parked(&undecided.call_ref), "parked, not armed");
     assert_eq!(ctx.state.active_count(), answered_calls + 1, "the partition is whole");
     let counts = crate::new_calls::NewCallCounts::compose(
@@ -147,7 +145,11 @@ async fn a_copy_of_an_undecided_calls_invite_before_its_batch_meets_it_parked() 
     n.membership.set_conditions("w0", true, false);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(ctx.state.parked().is_empty(), "the open gate arms the partition");
-    assert_eq!(asked.load(Ordering::SeqCst), 0, "the merged caller's call asks nothing");
+    let finals = finals(caller.as_ref()).await;
+    assert!(!finals.is_empty(), "a final reaches the caller");
+    assert!(finals.iter().all(|f| f.starts_with("SIP/2.0 486")), "refused: {finals:?}");
+    caller.send_to(&ack_of(&finals[0]), SocketAddr::from(NODE_SIP_ADDR)).await.unwrap();
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "the decision asked again once");
     n.core.release_all();
     tokio::time::sleep(Duration::from_secs(40)).await;
     let cdrs = n.cdr.snapshot().into_iter().filter(|c| c.call_ref == undecided.call_ref);

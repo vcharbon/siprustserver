@@ -3,13 +3,13 @@
 //! §17.1.1.3 ACK-obligation arming.
 
 use sip_message::generators::{
-    generate_response, GenerateResponseOpts, B2BUA_ACCEPT, B2BUA_ALLOW, B2BUA_SUPPORTED,
+    generate_response, GenerateResponseOpts, B2BUA_ACCEPT, B2BUA_SUPPORTED,
 };
 use sip_message::header::{self, HeaderName, MediaType};
 use sip_message::{SipHeader, SipMessage};
 use sip_template::{apply_name_forms, apply_remote_target_emits, emitted_wire};
 
-use crate::{EmitOpts, MessageTemplate};
+use crate::MessageTemplate;
 
 use super::super::addressing::{top_via_addr, top_via_branch};
 use super::super::rr_fold::{fold_record_routes, RecordRouteFold};
@@ -41,7 +41,9 @@ pub struct Respond<'a> {
     remote_emits: Vec<(String, String)>,
     extra_headers: Vec<SipHeader>,
     to_tag: Option<String>,
-    /// The Contact URI this response states; `None` names the UA's socket.
+    /// The Contact URI this response states, on any status above `100`.
+    /// `None` names the UA's socket, and only where the response carries a
+    /// Contact ([`states_contact`]).
     contact: Option<String>,
     /// Whether a 2xx to INVITE or OPTIONS gains the UA's own `Allow` /
     /// `Supported` / `Accept` where the fixture states none.
@@ -81,6 +83,47 @@ impl<'a> Respond<'a> {
         self
     }
 
+    /// Answer the offer the request carries out of `own`, the party's own
+    /// description ([`ServerTxn::answer_from`]): the formats it shares with
+    /// the offer, under the offer's numbers, continuing the party's latest
+    /// description on the call. Panics where the request carries no offer or
+    /// `own` lacks an offered codec.
+    #[track_caller]
+    pub fn answering(self, own: &str) -> Self {
+        let answer = self.txn.answer_from(own);
+        self.with_sdp(&answer)
+    }
+
+    /// Offer `own`, the party's own description, in this response to a
+    /// request that carries no offer (RFC 3264 §4: a 2xx or reliable 1xx to an
+    /// offerless INVITE), continuing the party's latest description on the
+    /// call ([`Agent::offer_on`](crate::Agent::offer_on)). Panics where the
+    /// request carries an offer: the response owes an answer
+    /// ([`answering`](Self::answering)).
+    #[track_caller]
+    pub fn offering(self, own: &str) -> Self {
+        let request = &self.txn.request;
+        assert!(
+            request.sdp().is_none(),
+            "offering in a response to a request that carries an offer: it owes an answer"
+        );
+        let offer = self.txn.agent.offer_on(request.call_id().as_str(), own);
+        self.with_sdp(&offer)
+    }
+
+    /// State the party's session out of `own`, its own description: the
+    /// answer to the offer the request carries ([`answering`](Self::answering)),
+    /// or `own` as the offer where it carries none
+    /// ([`offering`](Self::offering)). For a scene that drives one step both
+    /// with and without an offer.
+    #[track_caller]
+    pub fn describing(self, own: &str) -> Self {
+        match self.txn.request.sdp() {
+            Some(_) => self.answering(own),
+            None => self.offering(own),
+        }
+    }
+
     /// Attach a body of any media type, byte-exact — a `multipart/mixed`
     /// answer framing SDP beside another part, a non-SDP payload.
     pub fn with_body(mut self, content_type: &str, bytes: Vec<u8>) -> Self {
@@ -94,10 +137,7 @@ impl<'a> Respond<'a> {
     /// still echoes/regenerates Via/From/To(+tag)/Call-ID/CSeq/Contact/
     /// Content-Length. Status and reason stay as given to [`ServerTxn::respond`]
     /// (see [`ServerTxn::respond_template`] to derive them from the template).
-    pub fn template(mut self, tmpl: &MessageTemplate, opts: EmitOpts) -> Self {
-        // v1: casing + duplicate-header layout are always preserved for frozen
-        // headers; `preserve_order` requests nothing further yet (see EmitOpts).
-        let EmitOpts { preserve_order: _ } = opts;
+    pub fn template(mut self, tmpl: &MessageTemplate) -> Self {
         let frozen = tmpl.frozen_headers();
         // A replay emits the header block it captured: a template that states a
         // media type in ANY spelling keeps that line and the stack adds none, and
@@ -192,12 +232,14 @@ impl<'a> Respond<'a> {
                 _ => {}
             }
         }
-        // Contact is required on 2xx and useful on 18x to establish the early
-        // dialog's remote target; omit on plain 100.
-        let contact = match (&self.contact, self.status >= 180) {
-            (_, false) => None,
-            (Some(uri), true) => Some(header::Contact::from_uri(uri_of(uri))),
-            (None, true) => Some(txn.agent.contact()),
+        let method = txn.request.cseq().method().as_str();
+        let contact = match &self.contact {
+            _ if self.status <= 100 => None,
+            Some(uri) => Some(header::Contact::from_uri(uri_of(uri))),
+            None if states_contact(method, self.status, to_tag.is_some()) => {
+                Some(txn.agent.contact())
+            }
+            None => None,
         };
         // A conformant UAS lists its methods/extensions on a 2xx INVITE (RFC 3261
         // §13.2.1 SHOULD Allow, §20.37 Supported) and its capabilities on a 2xx
@@ -205,12 +247,11 @@ impl<'a> Respond<'a> {
         // fixture did not supply — a frozen compact `k:` counts as Supported
         // (§7.3.3) — matching the live SIPp endpoints.
         let mut extra_headers = self.extra_headers.clone();
-        let method = txn.request.cseq().method().as_str();
         let advertises = self.advertises
             && (200..300).contains(&self.status)
             && matches!(method, "INVITE" | "OPTIONS");
         for (name, value, on) in [
-            (HeaderName::Allow, B2BUA_ALLOW, advertises),
+            (HeaderName::Allow, txn.agent.serves, advertises),
             (HeaderName::Supported, B2BUA_SUPPORTED, advertises),
             (HeaderName::Accept, B2BUA_ACCEPT, advertises && method == "OPTIONS"),
         ] {
@@ -274,6 +315,21 @@ impl<'a> Respond<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether a UAS states its own Contact on a `status` response to `method`
+/// where the test names none: a tagged 1xx and a 2xx to INVITE, which
+/// establish or confirm a dialog (RFC 3261 §12.1.1); a 2xx to the target
+/// refreshes UPDATE (RFC 3311 Table 1), SUBSCRIBE and NOTIFY (RFC 6665 §4),
+/// and to REFER (RFC 3515 Table 1); a 3xx and a 485, naming the alternatives
+/// (RFC 3261 Table 2). No other response, a BYE's or a CANCEL's included.
+fn states_contact(method: &str, status: u16, tagged: bool) -> bool {
+    match status {
+        101..=199 => tagged && method == "INVITE",
+        200..=299 => matches!(method, "INVITE" | "UPDATE" | "SUBSCRIBE" | "NOTIFY" | "REFER"),
+        300..=399 | 485 => true,
+        _ => false,
     }
 }
 

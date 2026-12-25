@@ -268,6 +268,16 @@ impl Driver {
     }
 }
 
+/// The copy tap of one call of `run`: its loss store, then the run's own tap
+/// and the whole message log, where the run has them.
+fn copy_taps(losses: &Arc<LossStore>, run: &Run) -> Arc<dyn CopyTap> {
+    let log = run.outcomes.as_ref().and_then(|sink| sink.messages.as_ref());
+    let whole = log.and_then(|log| log.copy_tap(run.transport.clock.clone()));
+    let store: Arc<dyn CopyTap> = losses.clone();
+    let then = run.copy_tap.clone().into_iter().chain(whole);
+    then.fold(store, |first, then| Arc::new(TeeTap::new(first, then)))
+}
+
 /// One call, admitted under `permit`: bind its agents, run its Load body,
 /// hand it to the [`settlement`]. `Send + 'static`, so it
 /// runs on the shared multi-threaded runtime; its final outcome, or the
@@ -287,17 +297,7 @@ pub(crate) async fn run_one(
     tuning: CallTuning,
     permit: OwnedSemaphorePermit,
 ) -> CallOutcome {
-    let Run {
-        reporter,
-        transport,
-        call,
-        seed,
-        overload_reject,
-        outcomes,
-        fault_seed,
-        copy_tap,
-        ..
-    } = &*run;
+    let Run { reporter, transport, call, seed, overload_reject, outcomes, fault_seed, .. } = &*run;
     let seed_base = *seed;
     let wire = outcomes.as_ref().map(|sink| {
         CallWire::new(transport.clock.clone()).with_leg_headers(sink.leg_headers.clone())
@@ -310,10 +310,7 @@ pub(crate) async fn run_one(
     let draws = if from_user && case.is_some() { KEY_DRAWS } else { 1 };
     let mut draw = 0;
     let losses = LossStore::new(tuning.loses_copies(), wire.clone());
-    let copies: Arc<dyn CopyTap> = match copy_tap {
-        Some(tap) => Arc::new(TeeTap::new(losses.clone(), tap.clone())),
-        None => losses.clone(),
-    };
+    let copies = copy_taps(&losses, &run);
     let ctx = CallCtx::new().with_loss_notes(losses.notes());
     let rtts = CallRtts::new(reporter.clone(), id);
     let tally = Arc::new(CallTally::new(CALLER).with_late_sink(reporter.late_sink(id)));

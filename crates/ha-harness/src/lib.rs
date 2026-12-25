@@ -17,8 +17,8 @@
 //! ## Entry points
 //! - [`HaCluster`] — owns the shared recording fabric + clock + node map; the
 //!   builder ([`HaCluster::new`] / [`HaCluster::with_clock`]), the fault controls
-//!   (`partition`/`heal`/`cut`/`delay`/`stall`/`resume`/`drop_on_overflow`/
-//!   `reconnect`), the `advance` driver, and `report`/`write_report`.
+//!   (`partition`/`heal`/`cut`/`delay`/`stall`/`resume`/`reconnect`), the
+//!   `advance` driver, and `report`/`write_report`.
 //! - [`HaNode`] — one node: `put`/`delete`/`crash`/`reboot` + introspection
 //!   (`get`/`call_gen`/`is_current`/`is_ready`/`watermark`).
 //! - [`ReplReport`] — the recording snapshot + the focused text/mermaid renderer.
@@ -53,9 +53,4 @@ pub fn cref(primary: &str, id: &str) -> String {
 /// the 2-node test convention ("my backup is the other node").
 pub fn backup_is(peer: &'static str) -> impl Fn(&str) -> Option<String> {
     move |_call_ref: &str| Some(peer.to_string())
-}
-
-/// A backup resolver that names no backup (single-node / local-only path).
-pub fn no_backup(_call_ref: &str) -> Option<String> {
-    None
 }

@@ -87,8 +87,8 @@ impl Obligation for RegisterNoRouteSet {
 /// **The occasion is one REGISTER sent whose AOR is readable**, and the AOR is
 /// the To URI (§10.2 names the record being bound there, never in the From).
 /// The obligation is met when nothing was outstanding for that AOR, when the
-/// outstanding one carried the same Contact, or when it had already been
-/// answered.
+/// outstanding one carried the same Contact values in the same order, however
+/// the rows fold them (§7.3.1), or when it had already been answered.
 ///
 /// **"Answered" is answered BEFORE this REGISTER left.** The final that
 /// discharges the previous transaction is read at its own place in the view: a
@@ -104,7 +104,7 @@ pub struct SerialRegister;
 
 impl Obligation for SerialRegister {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = BranchReading::of(wire.msgs);
+        let seen = wire.branches();
         // (sender, AOR) → the REGISTER still outstanding for that binding.
         let mut pending: BTreeMap<(&str, String), Pending<'_>> = BTreeMap::new();
         let mut out = Vec::new();
@@ -135,11 +135,9 @@ impl Obligation for SerialRegister {
                 )));
                 continue;
             };
-            // The Contact ROWS as the sender wrote them: what the registrar is
-            // being asked to bind, compared row for row.
-            let contact = sniff::header_values(head, "contact").join(",");
+            let contact = sniff::list_values(head, "contact").join(",");
             let key = (sender, aor.clone());
-            if pending.get(&key).is_some_and(|p| p.answered_before(mi, &seen)) {
+            if pending.get(&key).is_some_and(|p| p.answered_before(mi, seen)) {
                 pending.remove(&key);
             }
             match pending.get(&key) {
@@ -259,15 +257,15 @@ mod tests {
                 *at = (*at).max(m.at_us);
             }
         }
-        Observation { last_us, endpoint_last_us, closed: true }
+        Observation { last_us, endpoint_last_us, closed: true, own_socket: None }
     }
 
     fn routeless(msgs: &[Msg]) -> Vec<Finding> {
-        crate::registry::judged_alone(&RegisterNoRouteSet, &WireView { msgs, obs: &obs(msgs) })
+        crate::registry::judged_alone(&RegisterNoRouteSet, &WireView::new(msgs, &obs(msgs)))
     }
 
     fn serial(msgs: &[Msg]) -> Vec<Finding> {
-        SerialRegister.eval(&WireView { msgs, obs: &obs(msgs) })
+        SerialRegister.eval(&WireView::new(msgs, &obs(msgs)))
     }
 
     /// A REGISTER stating no path is the met occasion.
@@ -381,5 +379,17 @@ mod tests {
         ]);
         assert_eq!(f.len(), 2, "{f:?}");
         assert!(f[1].violated(), "{:?}", f[1].decision);
+    }
+
+    /// The same Contacts folded into one row are the same binding (RFC 3261
+    /// §7.3.1).
+    #[test]
+    fn resending_the_same_contacts_folded_is_compliant() {
+        let f = serial(&[
+            register(1_000, "z9hG4bK-1", "<sip:a@1>\r\nContact: <sip:a@2>", ""),
+            register(2_000, "z9hG4bK-2", "<sip:a@1>, <sip:a@2>", ""),
+        ]);
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert!(f.iter().all(|x| matches!(x.decision, Decision::Compliant)), "{f:?}");
     }
 }

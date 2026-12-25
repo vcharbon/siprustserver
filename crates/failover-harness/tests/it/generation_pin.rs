@@ -489,7 +489,8 @@ async fn a_reasked_decision_dials_under_the_generation_the_call_pinned() {
     let seen: Vec<String> = uas.request().raw(HeaderName::from(PAI)).map(str::to_string).collect();
     assert_eq!(seen, [CALLER_PAI], "the re-ask dials under generation 1");
     let generation = Some(ConfigGenerationId(FIRST.0));
-    let from_the_proxy = NewCallOrigin { generation, source: Some(proxy.addr()), home: None };
+    let from_the_proxy =
+        NewCallOrigin { generation, source: Some(proxy.addr()), home: None, peer: None };
     let handed = origins.lock().unwrap().clone();
     assert_eq!(
         handed,

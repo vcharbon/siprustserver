@@ -33,6 +33,22 @@ pub struct Drawn {
     pub final_within: Option<std::time::Duration>,
 }
 
+impl Drawn {
+    /// Whether the draw asks for a final of `code` to an in-dialog request of
+    /// `method` with a body of digest `body`, sent by the caller (`caller`)
+    /// or by a callee leg ([`Drawn::refusals`]).
+    pub fn refuses(&self, caller: bool, method: &str, code: u16, body: Option<u64>) -> bool {
+        self.refusals.iter().any(|(requester, m, c, of)| {
+            let side = match requester {
+                Requester::Caller => caller,
+                Requester::Callee => !caller,
+                Requester::Either => true,
+            };
+            side && *m == method && *c == code && (of.is_none() || *of == body)
+        })
+    }
+}
+
 /// One final a draw asks for, `(requester, method, code, body)`: `body`, the
 /// digest of the one request's body it answers ([`sip_message::body_digest`]),
 /// as the call record names it; `None` answers any of them.
@@ -129,17 +145,6 @@ pub fn take_drawn() -> BTreeMap<String, Drawn> {
     std::mem::take(&mut *drawn().lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// The seed a stamped Call-ID names (`fz-<16 hex>-…`), wherever it sits in
-/// `call_id` (a proxy may prefix it).
-pub fn seed_of_call_id(call_id: &str) -> Option<u64> {
-    let at = call_id.find(STAMP_PREFIX)? + STAMP_PREFIX.len();
-    let hex = call_id.get(at..at + 16)?;
-    if call_id.as_bytes().get(at + 16) != Some(&b'-') {
-        return None;
-    }
-    u64::from_str_radix(hex, 16).ok()
-}
-
 /// Stamp `seed` into the Call-ID of every INVITE of `call` that states none
 /// (`fz-<seed>-<seq>-<nonce>@fuzz.invalid`, unique in the process), and record
 /// the call of `token` as drawn `desc`; with `log`, the draw is also one
@@ -165,21 +170,32 @@ pub fn seal_bounded(
         None => desc,
     };
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    let mut used = format!("{STAMP_PREFIX}{seed:016x}-{n}-{}@fuzz.invalid", run_nonce());
-    for g in call.actors.iter_mut().flat_map(|a| a.goals.iter_mut()) {
-        if let GoalStep::Invite { plan: Some(plan), .. } = &mut g.step {
-            match &plan.call_id {
-                None => plan.call_id = Some(used.clone()),
-                Some(stamped) => used = stamped.clone(),
-            }
-        }
-    }
+    let unique = format!("{STAMP_PREFIX}{seed:016x}-{n}-{}@fuzz.invalid", run_nonce());
+    let used = state_call_id(call, &unique);
     if log {
         let id = used.split('@').next().unwrap_or(&used);
         eprintln!("FUZZ-DRAW {id} seed={seed:#018x} {desc}");
     }
     let draw = Drawn { seed, call_id: used, desc, refusals: refusals(call), final_within };
     drawn().lock().unwrap_or_else(PoisonError::into_inner).insert(token.to_string(), draw);
+}
+
+/// The Call-ID of the call of `seed` on every replay: `fz-<seed>@fuzz.invalid`.
+pub(crate) fn replayed_call_id(seed: u64) -> String {
+    format!("{STAMP_PREFIX}{seed:016x}@fuzz.invalid")
+}
+
+/// State on every INVITE of `call` that states no Call-ID the one before it
+/// carries, `call_id` on the first; the last one's Call-ID, `call_id` when
+/// the call sends no INVITE.
+pub(crate) fn state_call_id(call: &mut ActorCall, call_id: &str) -> String {
+    let mut used = call_id.to_string();
+    for g in call.actors.iter_mut().flat_map(|a| a.goals.iter_mut()) {
+        if let GoalStep::Invite { plan: Some(plan), .. } = &mut g.step {
+            used.clone_from(plan.call_id.get_or_insert(used.clone()));
+        }
+    }
+    used
 }
 
 /// Whether `step` is an in-dialog request whose body the peer's UA refuses
@@ -199,14 +215,6 @@ fn unprocessable(step: &GoalStep) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_stamp_names_its_seed() {
-        assert_eq!(seed_of_call_id("fz-00000000000000ff-3-77@fuzz.invalid"), Some(0xff));
-        assert_eq!(seed_of_call_id("term1-fz-0123456789abcdef-0-1@x"), Some(0x0123_4567_89ab_cdef));
-        assert_eq!(seed_of_call_id("fz-00ff-3-77@fuzz.invalid"), None);
-        assert_eq!(seed_of_call_id("plain@host"), None);
-    }
 
     fn info(content_type: &str, body: &[u8], headers: &[(&str, &str)]) -> GoalStep {
         GoalStep::InDialog {

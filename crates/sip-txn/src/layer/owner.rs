@@ -13,6 +13,7 @@ use bytes::Bytes;
 
 use sip_ids::SigningKey;
 use sip_message::SipParser;
+use sip_net::stream::PeerIdentity;
 use tokio::sync::mpsc;
 use tokio_util::time::{delay_queue::Key, DelayQueue};
 
@@ -21,7 +22,7 @@ use crate::metrics::MetricsInner;
 use crate::rng::IdGen;
 
 use super::backlog::DeferredBound;
-use super::call_id_budget::HomeBudgets;
+use super::call_id_budget::{counted_as, HomeBudgets};
 use super::call_txns::CallTxns;
 use super::client_key::ClientMap;
 use super::event_age::EventAges;
@@ -31,8 +32,10 @@ use super::key::{ServerTxnId, ServerTxnIdentity, ServerTxnKey};
 use super::new_call_gate::NewCallGate;
 use super::parse_refusal::ParseRefusals;
 use super::refusals::InviteRefusals;
+use super::reliable::{Reliable, Toward};
 use super::self_release::SelfReleaseWatch;
 use super::shrink::{shrink_idle, SHRINK_MIN_CAPACITY};
+use super::stream_gate::{OnStream, Queued, StreamGate};
 use super::txn::{CancelWire, HeldAs, Timer, Transaction, TxnId, TxnRef, TxnRole};
 use super::unattributed::Unattributed;
 
@@ -64,15 +67,25 @@ pub(super) struct Owner {
     pub(super) servers: HashMap<ServerTxnKey, Box<Transaction>>,
     pub(super) timers: DelayQueue<Timer>,
     pub(super) parser: Arc<dyn SipParser + Send + Sync>,
-    pub(super) events_tx: mpsc::Sender<TransactionEvent>,
+    pub(super) events_tx: mpsc::Sender<Queued>,
+    /// What the events raised by connections hold of `events_tx`'s queue.
+    pub(super) stream_gate: StreamGate,
+    /// Which homes receive on connections.
+    pub(super) reliable: Reliable,
+    /// The connection the packet of this turn came on; `None` for a datagram, and
+    /// out of such a turn.
+    pub(super) on_stream: Option<OnStream>,
+    /// The authenticated peer that sent the message of this turn; `None` where
+    /// peers are not authenticated, and out of such a turn.
+    pub(super) sender: Option<Arc<PeerIdentity>>,
     /// The entry stamps of the events in `events_tx`'s queue.
     pub(super) event_ages: Arc<EventAges>,
     /// The keepalive lane ([`TransactionConfig::keepalive_lane`](crate::TransactionConfig)),
     /// when the layer runs one.
-    pub(super) keepalive_tx: Option<mpsc::Sender<TransactionEvent>>,
+    pub(super) keepalive_tx: Option<mpsc::Sender<Queued>>,
     /// The unattributed lane ([`TransactionConfig::unattributed_lane`](crate::TransactionConfig)),
     /// when the layer runs one; the owner is its one sender.
-    pub(super) unattributed_tx: Option<mpsc::Sender<TransactionEvent>>,
+    pub(super) unattributed_tx: Option<mpsc::Sender<Queued>>,
     pub(super) metrics: Arc<MetricsInner>,
     pub(super) id_gen: Arc<IdGen>,
     /// The calls the consumer asked to be told about when their **last**
@@ -101,6 +114,9 @@ pub(super) struct Owner {
     /// them, and a server transaction leaving `Active` unanswered, at its
     /// backstop, takes its deferred requests with it.
     pub(super) deferred_events: VecDeque<TransactionEvent>,
+    /// Critical events waiting for room on the unattributed lane, in order: at
+    /// most one per INVITE transaction (`layer::unattributed_lane`).
+    pub(super) deferred_unattributed: VecDeque<Queued>,
     /// [`TransactionConfig::deferred_bound`](crate::TransactionConfig).
     pub(super) deferred_bound: Option<DeferredBound>,
     /// [`TransactionConfig::invite_refusals`](crate::TransactionConfig).
@@ -144,7 +160,7 @@ pub(super) struct Owner {
     /// Held answers to a CANCEL whose transaction left the map this turn,
     /// sent at its end (`layer::held_cancel`), each with its Call-ID and the
     /// home it leaves from.
-    pub(super) owed_sends: Vec<(String, Bytes, SocketAddr, HomeId)>,
+    pub(super) owed_sends: Vec<(String, Bytes, Toward, HomeId)>,
     /// The To-tag this node bound to a dialog it answered as UAS, by
     /// (Call-ID, From-tag) and the home of the transaction that bound it,
     /// with when, kept for Timer L past the transaction so a CANCEL or a
@@ -167,6 +183,8 @@ pub(super) struct Owner {
     /// every `set_txn` and `delete_txn` opens and closes a transaction of
     /// its Call-ID there.
     pub(super) budgets: HomeBudgets,
+    /// [`TransactionConfig::traffic`](crate::TransactionConfig).
+    pub(super) traffic: Arc<sip_net::Traffic>,
 }
 
 impl Owner {
@@ -176,12 +194,13 @@ impl Owner {
     /// sized all three).
     pub(super) fn new(
         parser: Arc<dyn SipParser + Send + Sync>,
-        (events_tx, event_ages): (mpsc::Sender<TransactionEvent>, Arc<EventAges>),
+        (events_tx, event_ages): (mpsc::Sender<Queued>, Arc<EventAges>),
         (keepalive_tx, unattributed_tx): (
-            Option<mpsc::Sender<TransactionEvent>>,
-            Option<mpsc::Sender<TransactionEvent>>,
+            Option<mpsc::Sender<Queued>>,
+            Option<mpsc::Sender<Queued>>,
         ),
         metrics: Arc<MetricsInner>,
+        reliable: Reliable,
         config: TransactionConfig,
     ) -> Self {
         let judges = config.deferred_bound.is_some() || config.new_call_gate.is_some();
@@ -198,6 +217,13 @@ impl Owner {
             timers: DelayQueue::new(),
             parser,
             events_tx,
+            stream_gate: StreamGate::new(
+                config.stream_event_capacity(),
+                config.stream_refuse_events,
+            ),
+            reliable,
+            on_stream: None,
+            sender: None,
             event_ages,
             keepalive_tx,
             unattributed_tx,
@@ -208,6 +234,7 @@ impl Owner {
             txn_index: HashMap::new(),
             unattributed: Unattributed::default(),
             deferred_events: VecDeque::new(),
+            deferred_unattributed: VecDeque::new(),
             deferred_bound: config.deferred_bound,
             refusals: config.invite_refusals,
             new_call_gate: config.new_call_gate,
@@ -229,6 +256,7 @@ impl Owner {
             stateless_options: config.stateless_options,
             keepalive_key: config.keepalive_key.clone(),
             budgets: HomeBudgets::new(config.call_id_budget),
+            traffic: config.traffic,
         }
     }
 
@@ -273,7 +301,8 @@ impl Owner {
         let id = txn.id.clone();
         let now = tokio::time::Instant::now();
         let budgets = self.budgets.of(txn.home);
-        budgets.opened(&txn.call_id, txn.call_ref.as_deref(), txn.caller_tag(), now);
+        let under = counted_as(&txn.call_id, txn.with_peer());
+        budgets.opened(&under, txn.call_ref.as_deref(), txn.caller_tag(), now);
         // A re-insert of the same identity (a client send reusing a live
         // branch) must not double-count: drop the displaced txn's contribution
         // before adding the new one.
@@ -285,7 +314,7 @@ impl Owner {
             // A request matching a server transaction is absorbed by it, and a
             // seed skips an occupied identity: only a client is displaced.
             debug_assert!(old.role() == TxnRole::Client, "a server transaction was displaced");
-            self.budgets.of(old.home).closed(&old.call_id);
+            self.budgets.of(old.home).closed(&counted_as(&old.call_id, old.with_peer()));
             // The displaced txn's queue entries are keyed by the SAME identity
             // the replacement now owns; left in the wheel they would fire
             // against the new txn (spurious retransmit/timeout/cleanup) and their
@@ -324,7 +353,7 @@ impl Owner {
     /// Remove `id` from `call_ref`'s live transactions, in lockstep with a
     /// map remove; the entry is dropped when it empties so `has_txns_for` is a
     /// plain `contains_key`.
-    fn untrack_call_ref(&mut self, call_ref: &Option<String>, id: TxnRef<'_>) {
+    pub(super) fn untrack_call_ref(&mut self, call_ref: &Option<String>, id: TxnRef<'_>) {
         let Some(cr) = call_ref else { return };
         let Some(txns) = self.txn_index.get_mut(cr) else { return };
         match id {
@@ -389,7 +418,7 @@ impl Owner {
                 if trace == Trace::Records {
                     self.retire_copies(&mut t);
                 }
-                self.budgets.of(t.home).closed(&t.call_id);
+                self.budgets.of(t.home).closed(&counted_as(&t.call_id, t.with_peer()));
                 if t.role() == TxnRole::Server {
                     if let Some(tag) = t.bound_to_tag() {
                         self.remember_uas_tag((&t.call_id, &t.from_tag), tag, t.home);
@@ -406,8 +435,8 @@ impl Owner {
                 if self.unattributed.left(&t.call_id, id) {
                     self.unattributed_settled(&t.call_id);
                 }
-                if t.held {
-                    self.release_hold(t.branch(), &t.call_id, &t.from_tag);
+                if let (Some(refusals), Some(held)) = (&self.refusals, t.held.take()) {
+                    refusals.release(held);
                 }
                 self.sync_active();
                 if t.orphaned {
@@ -497,6 +526,7 @@ impl Owner {
             }
             Timer::FirstResponse(branch) => self.fire_first_response(&branch),
             Timer::Trying(key, opened) => self.fire_trying(homes, &key, opened).await,
+            Timer::CallOver(key, opened) => self.fire_call_over(homes, &key, opened).await,
             Timer::AckBound(branch, opened) => self.fire_ack_bound(homes, &branch, opened).await,
             Timer::CancelBound(key, opened) => self.fire_cancel_bound(homes, &key, opened).await,
             Timer::Cleanup(id) => {

@@ -13,7 +13,6 @@
 use crate::header::HeaderId;
 use crate::header_table::HeaderTable;
 use crate::sip_str::SipStr;
-use crate::types::SipHeader;
 
 /// A single-valued header's one line: every way a message is made refuses a
 /// second.
@@ -53,19 +52,8 @@ impl<'a> HeaderIndex<'a> {
     /// Walk the classified lines of `headers` once, filing each value under
     /// its header. Headers the field model does not read are skipped.
     pub fn build(headers: &'a HeaderTable) -> Self {
-        Self::file(headers.classified_lines())
-    }
-
-    /// [`build`](Self::build) over lines no table classified yet: each is
-    /// classified here, once; compact forms file under their long name
-    /// (RFC 3261 §7.3.3).
-    pub fn of_lines(headers: &'a [SipHeader]) -> Self {
-        Self::file(headers.iter().map(|h| (HeaderId::of(&h.name), h)))
-    }
-
-    fn file(lines: impl Iterator<Item = (Option<HeaderId>, &'a SipHeader)>) -> Self {
         let mut idx = Self::default();
-        for (id, header) in lines {
+        for (id, header) in headers.classified_lines() {
             let Some(id) = id else { continue };
             let value = &header.value;
             match id {
@@ -95,6 +83,7 @@ impl<'a> HeaderIndex<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::SipHeader;
 
     fn header(name: &str, value: &str) -> SipHeader {
         SipHeader::new(SipStr::owned(name), SipStr::owned(value))
@@ -102,7 +91,7 @@ mod tests {
 
     #[test]
     fn a_single_walk_files_every_read_header() {
-        let headers = vec![
+        let headers = HeaderTable::new(vec![
             header("Via", "SIP/2.0/UDP a"),
             header("v", "SIP/2.0/UDP b"),
             header("From", "<sip:a@h>;tag=1"),
@@ -110,8 +99,8 @@ mod tests {
             header("Call-ID", "cid"),
             header("CSeq", "1 INVITE"),
             header("X-Custom", "ignored"),
-        ];
-        let idx = HeaderIndex::of_lines(&headers);
+        ]);
+        let idx = HeaderIndex::build(&headers);
         assert_eq!(idx.via.len(), 2, "compact Via files under Via");
         assert_eq!(idx.to.value.map(|v| v.as_str()), Some("<sip:b@h>"));
         assert!(idx.from.value.is_some());

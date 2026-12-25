@@ -30,6 +30,9 @@ fn a_dual_face_shard_sums_both_faces() {
         fn queue_depth(&self) -> usize {
             self.0
         }
+        fn arrival_age(&self, _: u64) -> std::time::Duration {
+            std::time::Duration::ZERO
+        }
         fn queue_max(&self) -> usize {
             8
         }

@@ -116,6 +116,7 @@ pub fn dialled_leg(leg_id: &str, our_tag: &str) -> Leg {
         sdp_session: Default::default(),
         sdp_facts: Default::default(),
         home: None,
+        peer: None,
     }
 }
 
@@ -163,7 +164,7 @@ pub fn stage_reinvite_round(leg: &mut Leg, branch: &str, stage: RoundStage) {
     let Some(d) = leg.dialogs.confirmed_mut() else {
         return;
     };
-    d.our_cseq += 1;
+    d.our_cseq = d.next_cseq();
     let mut round = RequestRecord {
         sent: Some(SentRequest {
             branch: branch.into(),

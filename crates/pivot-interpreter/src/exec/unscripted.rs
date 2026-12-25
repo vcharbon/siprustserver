@@ -2,7 +2,7 @@
 //! refusal, and the obligations no step scripts.
 
 use pivot_schema::bundle::{Dir, Failure};
-use scenario_harness::dialogs::DialogVerdict;
+use scenario_harness::dialogs::{DialogVerdict, VerdictKind};
 use sip_message::{Method, SipMessage};
 
 use super::Runner;
@@ -37,6 +37,22 @@ fn scripts_a_bye_final(step: &CompiledStep) -> bool {
         Discriminator::Response { status, cseq_method: Some(method) }
             if *status >= 200 && method == "BYE"
     )
+}
+
+/// Whether the run refuses the request of `verdict` before a policy or the flow
+/// reads it: one naming no dialog its leg holds, or one that ended. A CSeq that
+/// goes backwards on a live dialog, a loss explaining it or not, is reported and
+/// the request dispatched, in place of the 500 of RFC 3261 §12.2.2.
+pub(super) fn refuses(verdict: &DialogVerdict) -> bool {
+    !goes_backwards(&verdict.kind) && verdict.kind.refusal().is_some()
+}
+
+fn goes_backwards(kind: &VerdictKind) -> bool {
+    match kind {
+        VerdictKind::CseqBackwards { .. } => true,
+        VerdictKind::LossExplained { broke } => goes_backwards(broke),
+        _ => false,
+    }
 }
 
 impl<'a, 'p> Runner<'a, 'p> {
@@ -163,8 +179,9 @@ impl<'a, 'p> Runner<'a, 'p> {
         Some((leg, verdict))
     }
 
-    /// Fail the run on a dialog verdict the leg takes on the wire (a CSeq
-    /// skip, RFC 3261 §12.2.1.1): the request is still dispatched.
+    /// Fail the run on a dialog verdict the leg takes on the wire (a CSeq that
+    /// skips or goes backwards, RFC 3261 §12.2.1.1): the request is still
+    /// dispatched, and answered as the flow scripts it.
     pub(super) fn report_dialog_verdict(
         &mut self,
         leg: &str,
@@ -182,8 +199,9 @@ impl<'a, 'p> Runner<'a, 'p> {
     /// holds (none, or one that ended), so it is recorded, refused, taught to
     /// nothing, and, when `verdict` fails in run
     /// ([`DialogVerdict::fails_in_run`]), failed as the unexpected datagram
-    /// it is — mid-flow and during settle alike. `false` when the
-    /// 481 could not be sent.
+    /// it is — mid-flow and during settle alike; one crossing its dialog's end
+    /// fails on the rule it broke, named. `false` when the 481 could not be
+    /// sent.
     pub(super) async fn refuse_foreign_dialog(
         &mut self,
         actor: &str,
@@ -199,7 +217,10 @@ impl<'a, 'p> Runner<'a, 'p> {
             self.instance.fail(Failure::UnexpectedDatagram {
                 leg: leg.to_string(),
                 arrived: Inbound::of(message).arrived(),
-                detail: Some(FOREIGN_DIALOG.to_string()),
+                detail: Some(match verdict.kind {
+                    VerdictKind::Crossed { broke: Some(_), .. } => verdict.to_string(),
+                    _ => FOREIGN_DIALOG.to_string(),
+                }),
             });
         }
         let Some(agent) = self.lane.agents.get(actor).cloned() else { return true };
@@ -378,3 +399,6 @@ impl<'a, 'p> Runner<'a, 'p> {
         .cloned()
     }
 }
+
+#[cfg(test)]
+mod tests;

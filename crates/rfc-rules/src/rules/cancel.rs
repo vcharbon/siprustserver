@@ -3,7 +3,9 @@
 //! a cancelled INVITE (§9.2).
 //!
 //! **Every rule pairs a CANCEL with its INVITE by TRANSACTION**: the call, the
-//! top-Via branch the CANCEL reuses (§9.1, §17.2.3) and the endpoint judged.
+//! top-Via branch the CANCEL reuses (§9.1), with that Via's sent-by where the
+//! transaction is read as one endpoint took or drove it (§17.2.3), and the
+//! endpoint judged.
 //! Call-ID and CSeq number do not name a transaction: an INVITE re-sent on both
 //! under a new branch is a new one, whatever `cseq-in-dialog-order` makes of
 //! the number it repeats. The §9.2
@@ -28,15 +30,17 @@ use sip_message::sniff;
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Msg, WireView};
 
-use super::branch::BranchReading;
+use super::sent_by::SentBys;
 use super::sides::Sides;
 use super::Obligation;
 
-mod keys;
+pub(crate) mod keys;
 mod late;
 mod relayed_answer;
+pub(crate) mod uac;
 use keys::TxnKey;
 pub use late::NoCancelAfterFinal;
+pub(crate) use uac::UacReading;
 
 crate::registry::rules! {
     /// RFC 3261 §9.2: a UAS that has taken a CANCEL for an INVITE answers that INVITE 487, never
@@ -60,13 +64,14 @@ crate::registry::rules! {
 /// has no absence to wait out and no undecidable verdict, and a closed
 /// observation reads exactly like an open one.
 ///
-/// **Three keys decide it: the call, the branch, and DIRECTION.** A CANCEL
-/// matches the server transaction whose INVITE carried its top-Via branch
-/// (§9.2, §17.2.3), and the UAS's 2xx echoes that Via; an INVITE re-offered on
-/// the same Call-ID and CSeq number under a new branch is a transaction no
-/// CANCEL touched. The call keeps two calls' branches apart on a view carrying
-/// many, and direction measures an endpoint only against the INVITEs it TOOK
-/// and the responses it EMITTED.
+/// **Three keys decide it: the call, the top Via, and DIRECTION.** A CANCEL
+/// matches the server transaction whose INVITE carried its top-Via branch and
+/// sent-by (§9.2, §17.2.3), and the UAS's 2xx echoes that Via; an INVITE
+/// re-offered on the same Call-ID and CSeq number under a new branch, or
+/// another client's under the same one, is a transaction no CANCEL touched. The
+/// call keeps two calls' branches apart on a view carrying many, and direction
+/// measures an endpoint only against the INVITEs it TOOK and the responses it
+/// EMITTED.
 ///
 /// **A 2xx emitted BEFORE the CANCEL arrived is a crossing, not a violation:**
 /// the two messages passed each other in flight and the UAS answered an INVITE
@@ -93,7 +98,7 @@ pub struct No200AfterCancel;
 
 impl Obligation for No200AfterCancel {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = Reading::of(wire);
         let mut out = Vec::new();
         for (&TxnKey { emitter, .. }, txn) in &seen.txns {
             // Only the UAS side of a transaction this vantage actually saw
@@ -175,35 +180,43 @@ struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    fn of(msgs: &'a [Msg]) -> Self {
-        let sides = Sides::of(msgs);
+    fn of(wire: &WireView<'a>) -> Self {
+        let msgs = wire.msgs;
+        let (sides, sent_bys) = (wire.sides(), wire.sent_bys());
         let mut seen = Reading::default();
         for (mi, msg) in msgs.iter().enumerate() {
-            seen.absorb(&sides, mi, msg);
+            seen.absorb(sides, sent_bys, mi, msg);
         }
         seen
     }
 
-    fn absorb(&mut self, sides: &Sides<'a>, mi: usize, msg: &'a Msg) {
+    fn absorb(&mut self, sides: &Sides<'a>, sent_bys: &SentBys<'a>, mi: usize, msg: &'a Msg) {
         if msg.repeat {
             return;
         }
         let Some(branch) = msg.via_branch.as_deref().filter(|b| !b.is_empty()) else { return };
         if msg.is_request("INVITE") {
-            let txn = self.txns.entry(TxnKey::taken_by(msg, branch)).or_default();
+            let txn = self.txns.entry(TxnKey::taken_by(sent_bys, msg, branch)).or_default();
             txn.took_invite_us.get_or_insert(msg.at_us);
             txn.invite_src.get_or_insert(msg.src.as_str());
         } else if msg.is_request("CANCEL") {
             // A CANCEL rides the top-Via branch of the INVITE it cancels; the
             // earliest arrival is when the UAS took it.
-            self.txns.entry(TxnKey::taken_by(msg, branch)).or_default().cancel.get_or_insert(
-                Cancel { msg: mi, hop: msg.hop, ts_us: msg.at_us, src: msg.src.as_str() },
-            );
+            self.txns
+                .entry(TxnKey::taken_by(sent_bys, msg, branch))
+                .or_default()
+                .cancel
+                .get_or_insert(Cancel {
+                    msg: mi,
+                    hop: msg.hop,
+                    ts_us: msg.at_us,
+                    src: msg.src.as_str(),
+                });
         } else if let Some(status) = msg.status() {
             if !(200..300).contains(&status) || !msg.cseq_method.eq_ignore_ascii_case("INVITE") {
                 return;
             }
-            let txn = TxnKey::emitted_by(sides, msg, branch);
+            let txn = TxnKey::emitted_by(sides, sent_bys, msg, branch);
             let to_tag = msg.to_tag.as_deref().unwrap_or_default();
             let sightings =
                 self.sightings.entry((msg.call_id.as_str(), msg.cseq, to_tag)).or_default();
@@ -211,7 +224,7 @@ impl<'a> Reading<'a> {
             let relayed =
                 sightings.iter().any(|&at| at < msg.at_us && took_us.is_none_or(|took| took <= at));
             sightings.push(msg.at_us);
-            if !self.answered.insert((txn, to_tag)) {
+            if !self.answered.insert((txn.clone(), to_tag)) {
                 return; // a second 2xx of a dialog already answered
             }
             self.txns.entry(txn).or_default().answers.push(Answer {
@@ -277,11 +290,10 @@ struct Answer<'a> {
 /// branch) is what makes the two comparable. A CANCEL whose INVITE this vantage
 /// never saw the same emitter send is no occasion: there is nothing to echo.
 ///
-/// **The comparison is the Route ROWS, in order.** Two messages carry the same
-/// Route set when their Route rows read equal one for one — a re-folded or
-/// reordered set is a different path statement, and §9.1 asks for a copy.
+/// **The comparison is the Route VALUES, in order**, however the rows fold them
+/// (§7.3.1): a reordered set, or one missing a value, is another path.
 ///
-/// **An unreadable header block is `Undecidable`, never clean.** The rows are
+/// **An unreadable header block is `Undecidable`, never clean.** The values are
 /// read off the messages' bytes; a vantage that carried no header block for
 /// either message settles nothing about what they said.
 ///
@@ -290,7 +302,7 @@ pub struct CancelRouteEchoesInvite;
 
 impl Obligation for CancelRouteEchoesInvite {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = BranchReading::of(wire.msgs);
+        let seen = wire.branches();
         let mut out = Vec::new();
         for (key, branch) in &seen.branches {
             // No INVITE from this emitter on this branch: nothing to echo, so
@@ -312,8 +324,8 @@ impl Obligation for CancelRouteEchoesInvite {
                     out.push(finding(Decision::Undecidable("no header block at this vantage")));
                     continue;
                 };
-                let cancel_routes = sniff::header_values(cancel_head, "route");
-                let invite_routes = sniff::header_values(invite_head, "route");
+                let cancel_routes = sniff::list_values(cancel_head, "route");
+                let invite_routes = sniff::list_values(invite_head, "route");
                 if cancel_routes == invite_routes {
                     out.push(finding(Decision::Compliant));
                     continue;
@@ -360,7 +372,7 @@ pub struct CancelAfter1xx;
 
 impl Obligation for CancelAfter1xx {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = BranchReading::of(wire.msgs);
+        let seen = wire.branches();
         let mut out = Vec::new();
         for (key, branch) in &seen.branches {
             // An endpoint measured against an INVITE this vantage never saw it

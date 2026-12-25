@@ -62,7 +62,6 @@ async fn a_callee_rejects_5xx_when_its_reliable_183_is_never_pracked() {
         None,
         Automatics::default(),
         None,
-        None,
     );
 
     let caller = Box::pin(async {

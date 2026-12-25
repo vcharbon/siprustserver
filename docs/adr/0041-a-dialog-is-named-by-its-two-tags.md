@@ -1,6 +1,6 @@
 # A dialog is named by its two tags and carries its own state
 
-**Status:** accepted (2026-10-10)
+**Status:** accepted (2026-10-10). Amended (2026-12-20): §5, a NOTIFY on an `Ending` dialog (RFC 6665 §4.1.3).
 
 **Owner:** `crates/call/src/model/dialog.rs` and `dialogs.rs`; the engine side is the dialog gate: its verdict `crates/b2bua-core/src/dialog_gate.rs`, the shell's answers `crates/b2bua/src/router/dialog_gate.rs`.
 
@@ -50,7 +50,7 @@ as soon as a leg holds two.
    |---|---|
    | none, or a caller-facing one the caller was never shown | 481 (§12.2.2) |
    | `Early`, `Confirmed` | pass |
-   | `Ending` | BYE, PRACK pass; INFO, MESSAGE, NOTIFY, OPTIONS 200 here; others 487 (§21.4.25) |
+   | `Ending` | BYE, PRACK pass; INFO, MESSAGE, OPTIONS 200 here; NOTIFY 200 on a subscription this stack holds there, else 481 (RFC 6665 §4.1.3); others 487 (§21.4.25) |
    | `Ended(Rejected)` | PRACK passes (RFC 3262 §3); others 481 |
    | `Ended(PeerBye \| OurBye)` | 481, a BYE included (§15.1.2) |
    | `Retired` | PRACK passes on the caller face (RFC 3262 §3); others 481, or as `Ending` while its release BYE is in flight |
@@ -118,8 +118,6 @@ the notifier's subscription (RFC 6665).
 - Each face of a call carries a contiguous run of this stack's own numbers;
   a trace that maps a request across the call matches it by the relay
   record, not by its CSeq.
-- A peer's BYE after its dialog ended — by its own BYE or by ours — draws
-  481; only a BYE crossing ours while it is in flight is answered 200.
 - No gate cell reads the call's state: a call's teardown shows in its
   dialogs, each `Ending` by the BYE or CANCEL this stack sent.
 - No leg state can disagree with its dialogs (decision 9): the setters and

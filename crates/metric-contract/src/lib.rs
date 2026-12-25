@@ -26,7 +26,7 @@ pub fn catalogues() -> Vec<Catalogue> {
     vec![
         b2bua_runner_kit::CATALOGUE,
         sip_proxy_runner::metrics_body::CATALOGUE,
-        call_limiter::CATALOGUE,
+        call_limiter_runner::metrics_body::CATALOGUE,
         loadgen::CATALOGUE,
         cdr_consumer_runner::CATALOGUE,
         route_guard::metrics::CATALOGUE,

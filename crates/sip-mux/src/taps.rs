@@ -46,6 +46,8 @@ pub struct Lane {
     /// The callee leg's role; `None` on the caller.
     pub leg: Option<String>,
     pub key: String,
+    /// The address the endpoint is bound at.
+    pub addr: SocketAddr,
 }
 
 impl Lane {
@@ -56,7 +58,7 @@ impl Lane {
             Some(label) => format!("{addr}#{label}"),
             None => addr.to_string(),
         };
-        Lane { leg: leg.map(str::to_string), key }
+        Lane { leg: leg.map(str::to_string), key, addr }
     }
 
     /// The side of the call the lane is.
@@ -88,9 +90,9 @@ pub trait CopyTap: Send + Sync {
     /// an endpoint's departures in their order.
     fn departed(&self, lane: &Lane, d: &Datagram<'_>, peer: SocketAddr);
 
-    /// `d` reached the endpoint `lane` past the loss model, before its
-    /// retransmit engine reads it: the network's own order of arrival.
-    fn arrived(&self, lane: &Lane, d: &Datagram<'_>);
+    /// `d` from `peer` reached the endpoint `lane` past the loss model, before
+    /// its retransmit engine reads it: the network's own order of arrival.
+    fn arrived(&self, lane: &Lane, d: &Datagram<'_>, peer: SocketAddr);
 }
 
 /// One endpoint's taps.
@@ -165,7 +167,7 @@ impl Taps {
     /// `d` from `peer` reached the endpoint past the loss model.
     pub(crate) fn on_inbound(&self, d: &Datagram<'_>, peer: SocketAddr, now: Instant) {
         if let Some(copies) = &self.copies {
-            copies.arrived(&self.lane, d);
+            copies.arrived(&self.lane, d, peer);
         }
         if let Some(rtt) = &self.rtt {
             rtt.on_inbound(d.id(), now);

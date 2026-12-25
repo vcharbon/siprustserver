@@ -1,7 +1,7 @@
 //! The one writer of a run's four files, whatever lane feeds it: checks
 //! declared with what they judged, findings, then each call's datagrams.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -13,7 +13,8 @@ use super::verdict::{call_of, Run, Verdict};
 
 /// The commands a lane prints a call's ladder and replays it with, each a
 /// template: `{dir}` stands for the run's directory, `{seed}` for the call's
-/// seed.
+/// seed. A call without one has its Call-ID, quoted for the shell, in the
+/// ladder's, and no replay.
 #[derive(Debug, Clone, Default)]
 pub struct Commands {
     pub ladder: Option<String>,
@@ -41,6 +42,30 @@ pub struct Call {
 impl Call {
     fn key(&self) -> String {
         self.seed.map(seed_text).unwrap_or_else(|| self.call_id.clone())
+    }
+
+    /// The call's lines in time order, each datagram that repeats an earlier
+    /// one marked ([`Message::repeat`]).
+    fn messages(&self) -> Vec<Message> {
+        let seed = self.seed.map(seed_text);
+        let mut datagrams: Vec<&Datagram> = self.datagrams.iter().collect();
+        datagrams.sort_by_key(|d| d.t_ms);
+        let mut crossed = HashSet::new();
+        let line = |d: &Datagram| Message::of(seed.as_deref(), &self.call_id, d);
+        datagrams
+            .into_iter()
+            .map(|d| Message { repeat: !crossed.insert((d.src, d.dst, &d.raw)), ..line(d) })
+            .collect()
+    }
+}
+
+/// `text` as one word of a shell command, quoted where the shell would read
+/// it as anything else.
+fn shell_word(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c);
+    match !text.is_empty() && text.chars().all(plain) {
+        true => text.to_string(),
+        false => format!("'{}'", text.replace('\'', r"'\''")),
     }
 }
 
@@ -97,19 +122,19 @@ impl Output {
         }
         let seed =
             f.seed.as_deref().map(|s| parse_seed(s).map_or_else(|| s.to_string(), seed_text));
-        let command = |template: &Option<String>| {
-            let seed = seed.as_deref()?;
+        let command = |template: &Option<String>, call: Option<&str>| {
             let dir = self.dir.display().to_string();
-            template.as_ref().map(|t| t.replace("{dir}", &dir).replace("{seed}", seed))
+            Some(template.as_ref()?.replace("{dir}", &dir).replace("{seed}", call?))
         };
+        let call = seed.clone().or_else(|| f.call_id.as_deref().map(shell_word));
         let f = Finding {
             run: self.run.run.clone(),
             sig: signature(&f),
             clause: strip_counters(&f.clause),
             rule: f.rule.as_deref().map(strip_counters),
             step: f.step.as_deref().map(strip_counters),
-            ladder: f.ladder.clone().or_else(|| command(&self.commands.ladder)),
-            replay: f.replay.clone().or_else(|| command(&self.commands.replay)),
+            ladder: f.ladder.clone().or_else(|| command(&self.commands.ladder, call.as_deref())),
+            replay: f.replay.clone().or_else(|| command(&self.commands.replay, seed.as_deref())),
             seed: seed.clone(),
             ..f
         };
@@ -131,11 +156,7 @@ impl Output {
     pub fn write(self) -> std::io::Result<Verdict> {
         let mut messages = Vec::new();
         for call in &self.kept {
-            let seed = call.seed.map(seed_text);
-            let mut datagrams: Vec<&Datagram> = call.datagrams.iter().collect();
-            datagrams.sort_by_key(|d| d.t_ms);
-            messages
-                .extend(datagrams.iter().map(|d| Message::of(seed.as_deref(), &call.call_id, d)));
+            messages.extend(call.messages());
         }
         let verdict = Verdict::of(self.run, &self.checks, &self.findings);
         let files = RunFiles { verdict, findings: self.findings, messages };

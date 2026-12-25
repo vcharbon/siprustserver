@@ -1,7 +1,7 @@
-//! What a call's record names of its non-INVITE requests: the transactions a copy
-//! of a request meets, read off the record alone.
+//! What a call's record names of its non-INVITE requests and of the requests it
+//! answered: the transactions a copy of a request meets, read off the record alone.
 
-use call::{Call, RequestRecord};
+use call::{AnsweredRequest, Call, RequestRecord};
 use sip_message::header::same_branch;
 
 use super::seeds::{invite_record, pending_via};
@@ -32,20 +32,19 @@ pub(in crate::router) fn received_record<'a>(
         .map(|(_, _, r)| r)
 }
 
-/// Whether `call` holds a final it sent on `branch` to a received `method`
-/// request whose server transaction is Completed at `now_ms`: a copy of that
-/// request draws the final again and is no new request (RFC 3261 §17.2.2).
-pub(in crate::router) fn names_answered_branch(
-    call: &Call,
+/// The `method` request `call` answered on `branch` at most 64·T1 before
+/// `now_ms`: a copy of it is no new request (RFC 3261 §17.2.1, §17.2.2).
+pub(in crate::router) fn answered_on<'a>(
+    call: &'a Call,
     branch: &str,
     method: &str,
     now_ms: i64,
-) -> bool {
-    !branch.is_empty()
-        && call
-            .answered
-            .iter()
-            .any(|a| same_branch(&a.branch, branch) && a.method == method && a.completed_at(now_ms))
+) -> Option<&'a AnsweredRequest> {
+    if branch.is_empty() {
+        return None;
+    }
+    let mut answered = call.answered.iter().filter(|a| a.completed_at(now_ms));
+    answered.find(|a| same_branch(&a.branch, branch) && a.method == method)
 }
 
 /// `call` without the relay a copy of its originator's request on `branch`

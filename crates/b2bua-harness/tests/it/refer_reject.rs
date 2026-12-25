@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::agent::ServerTxn;
-use scenario_harness::Harness;
+use scenario_harness::{Harness, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_message::header::{Event, SubscriptionState};
 
@@ -349,6 +349,13 @@ async fn refer_unreadable_refer_to_rejected_400() {
 
     // A REFER with no Refer-To at all is the same refusal, and the refusals
     // seeded no transfer: no NOTIFY toward the transferor, no C leg dialled.
+    h.waive(
+        WaiverScope::rule(
+            "refer-one-refer-to",
+            "bob's REFER states no Refer-To (RFC 3515 §2.4.1), the request whose 400 is under test",
+        )
+        .on_party("bob"),
+    );
     let mut no_target = bob_dialog
         .send_request(InDialogMethod::Refer)
         .with_header("X-Api-Call", &x_api_call("refer-allow-c"))

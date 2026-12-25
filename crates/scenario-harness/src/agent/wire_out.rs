@@ -25,8 +25,10 @@ impl Agent {
     /// One datagram out, nothing fed but its record in the transaction layer
     /// ([`Absorption::note_sent`](crate::absorption::Absorption::note_sent)).
     pub(super) async fn send_bytes(&self, wire: &[u8], dst: SocketAddr) -> Result<(), StepError> {
-        if let Ok(msg) = self.txn.read(wire) {
-            self.txn.note_sent(&msg, wire, dst, self.ep.queue_depth());
+        if self.txn.notes_sends() {
+            if let Ok(msg) = self.txn.read(wire) {
+                self.txn.note_sent(&msg, wire, dst, self.ep.queue_depth());
+            }
         }
         self.ep
             .send_to(wire, dst)
@@ -85,6 +87,13 @@ impl Agent {
         for (wire, dst) in self.txn.take_due(tokio::time::Instant::now()) {
             let _ = self.send_bytes(&wire, dst).await;
         }
+    }
+
+    /// Let go of what this UA holds for a repeat of a message (a response it
+    /// read, an ACK it sent) past that message's 64·T1.
+    pub(crate) fn release_expired(&self) {
+        self.txn.release_expired();
+        self.two_xx_acks.release_expired();
     }
 
     /// Send again every final to an INVITE due for want of its ACK, as the

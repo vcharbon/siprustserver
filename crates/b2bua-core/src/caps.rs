@@ -94,7 +94,7 @@ impl Gauge {
             legs: len(call.b_legs.len()),
             attempts: len(call.attempts.len()),
             timers: len(call.timers.len()),
-            requests: legs().map(requests_of).sum::<u64>() + len(call.awaited.len()),
+            requests: legs().map(requests_of).sum::<u64>().saturating_add(len(call.awaited.len())),
             cdr_events: len(call.cdr_events.len()),
             dialogs: legs().map(|l| len(l.dialogs.len())).max().unwrap_or(0),
             header_updates: header_updates(call, STATED_SETS_MAX),
@@ -200,7 +200,7 @@ fn len(n: usize) -> u64 {
 /// The requests `leg` holds open: the records of its dialogs, retired ones
 /// included, and the requests queued behind them.
 fn requests_of(leg: &Leg) -> u64 {
-    leg.dialogs.iter().map(|d| len(d.requests.len()) + len(d.queued.len())).sum()
+    leg.dialogs.iter().map(|d| len(d.requests.len()).saturating_add(len(d.queued.len()))).sum()
 }
 
 /// The header lines the call states, a removal counting one: every stated set

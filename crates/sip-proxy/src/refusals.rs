@@ -4,7 +4,7 @@
 //! request ([`StatelessTagger`]), so every copy of one request draws the same
 //! tag (RFC 3261 §8.2.7). A request the proxy refuses (an INVITE at the
 //! self-gate, any request a failed worker selection leaves without a target)
-//! draws a 503 with a jittered, floored `Retry-After` and no `Reason`, and is
+//! draws the bare 503, no `Retry-After` and no `Reason`, and is
 //! remembered for 64·T1 (Timer B, the longest a UAC retransmits a request):
 //! every copy of it within that window is answered with the same 503 and
 //! never judged again, so one transaction is never both refused and admitted.
@@ -31,10 +31,8 @@ use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::net::SocketAddr;
 
-use load_shed::retry_after;
 use sip_message::generators::{generate_response, GenerateError, GenerateResponseOpts};
-use sip_message::header::{HeaderValue, RetryAfter, Via};
-use sip_message::types::SipHeader;
+use sip_message::header::Via;
 use sip_message::{Method, RequestPartial, SipRequest, SipResponse};
 use sip_txn::{IdGen, StatelessTagger};
 
@@ -53,7 +51,6 @@ pub const REFUSED_MEMO_MAX: usize = sip_txn::REFUSED_MEMO_MAX;
 /// pushes the other out.
 pub struct Refusals {
     tagger: StatelessTagger,
-    jitter_sec: u32,
     hasher: RandomState,
     refused: Striped,
     preflight: Striped,
@@ -62,8 +59,8 @@ pub struct Refusals {
 /// The final a remembered refusal draws.
 #[derive(Clone, Copy)]
 enum Answer {
-    /// A 503 with the `Retry-After` it carried.
-    Unavailable { retry_after_sec: u32 },
+    /// The bare 503.
+    Unavailable,
     /// A 513: the request cannot be forwarded in one datagram.
     TooLarge,
 }
@@ -76,10 +73,8 @@ impl Answer {
         to_tag: String,
     ) -> Result<SipResponse, GenerateError> {
         match self {
-            Answer::Unavailable { retry_after_sec } => {
-                answer(req, src, 503, "Service Unavailable", to_tag, Some(retry_after_sec))
-            }
-            Answer::TooLarge => answer(req, src, 513, "Message Too Large", to_tag, None),
+            Answer::Unavailable => answer(req, src, 503, "Service Unavailable", to_tag),
+            Answer::TooLarge => answer(req, src, 513, "Message Too Large", to_tag),
         }
     }
 }
@@ -94,28 +89,26 @@ pub enum Repeat {
 }
 
 impl Refusals {
-    /// Refusals whose `Retry-After` is spread over `jitter_sec` past its base,
-    /// remembering at most [`REFUSED_MEMO_MAX`] refused requests. The To-tag
-    /// secret is drawn from `id_gen` once, here: this instance's own, for a
-    /// proxy with no shared key (tests, development).
-    pub fn new(id_gen: &IdGen, jitter_sec: u32) -> Self {
-        Self::with_capacity(id_gen, jitter_sec, REFUSED_MEMO_MAX)
+    /// Refusals remembering at most [`REFUSED_MEMO_MAX`] refused requests.
+    /// The To-tag secret is drawn from `id_gen` once, here: this instance's
+    /// own, for a proxy with no shared key (tests, development).
+    pub fn new(id_gen: &IdGen) -> Self {
+        Self::with_capacity(id_gen, REFUSED_MEMO_MAX)
     }
 
     /// [`new`](Self::new), remembering at most about `max` refused requests
     /// and as many preflight rejects: each stripe holds `max / STRIPES`,
     /// rounded up.
-    pub fn with_capacity(id_gen: &IdGen, jitter_sec: u32, max: usize) -> Self {
-        Self::keyed(StatelessTagger::from_id_gen(id_gen), jitter_sec, max)
+    pub fn with_capacity(id_gen: &IdGen, max: usize) -> Self {
+        Self::keyed(StatelessTagger::from_id_gen(id_gen), max)
     }
 
     /// Refusals whose To-tags `tagger` derives (a deployment's shared key,
     /// `crate::security::own_final_tag`), remembering at most about `max`
     /// refused requests and as many preflight rejects.
-    pub fn keyed(tagger: StatelessTagger, jitter_sec: u32, max: usize) -> Self {
+    pub fn keyed(tagger: StatelessTagger, max: usize) -> Self {
         Self {
             tagger,
-            jitter_sec,
             hasher: RandomState::new(),
             refused: Striped::new(max),
             preflight: Striped::new(max),
@@ -124,7 +117,7 @@ impl Refusals {
 
     /// The To-tag of any final the proxy answers `req` with itself.
     pub fn to_tag(&self, req: &SipRequest) -> String {
-        self.tagger.for_request(req).0
+        self.tagger.for_request(req)
     }
 
     /// Whether `ack` acknowledges a non-2xx final the proxy answered an
@@ -134,20 +127,17 @@ impl Refusals {
         self.tagger.acknowledges_own_final(ack)
     }
 
-    /// Refuse `req`, received from `src`, at `now_ms`, `retry_after_sec`
-    /// being the refusing stage's hint: its 503, remembered so every copy
-    /// within 64·T1 draws the same one. A CANCEL is answered but not
-    /// remembered.
+    /// Refuse `req`, received from `src`, at `now_ms`: its bare 503,
+    /// remembered so every copy within 64·T1 draws the same one. A CANCEL is
+    /// answered but not remembered.
     pub fn refuse(
         &self,
         req: &SipRequest,
         src: SocketAddr,
-        retry_after_sec: u32,
         now_ms: u64,
     ) -> Result<SipResponse, GenerateError> {
-        let (to_tag, roll) = self.tagger.for_request(req);
-        let retry_after_sec = retry_after::jittered(retry_after_sec, self.jitter_sec, || roll);
-        self.remember(req, src, now_ms, Answer::Unavailable { retry_after_sec }, to_tag)
+        let to_tag = self.tagger.for_request(req);
+        self.remember(req, src, now_ms, Answer::Unavailable, to_tag)
     }
 
     /// Refuse `req`, received from `src`, at `now_ms`, whose forward the socket
@@ -250,7 +240,7 @@ impl Refusals {
                 Some((owed, refused.to_tag.to_string()))
             })
             .flatten()?;
-        let resp = answer(cancel, src, 200, "OK", to_tag, None).ok()?;
+        let resp = answer(cancel, src, 200, "OK", to_tag).ok()?;
         Some(if owed { Repeat::Answer(Box::new(resp)) } else { Repeat::Absorbed })
     }
 
@@ -300,28 +290,16 @@ impl Refusals {
 }
 
 /// The proxy's own `status` final to `req`, received from `src`, with
-/// `to_tag` and, for a refusal, its `Retry-After`.
+/// `to_tag`.
 fn answer(
     req: &SipRequest,
     src: SocketAddr,
     status: u16,
     reason: &str,
     to_tag: String,
-    retry_after_sec: Option<u32>,
 ) -> Result<SipResponse, GenerateError> {
-    let extra_headers = retry_after_sec
-        .map(|sec| {
-            let retry_after = RetryAfter::new(sec.to_string());
-            SipHeader {
-                name: retry_after.name().as_wire_str().into(),
-                value: retry_after.to_wire().into(),
-            }
-        })
-        .into_iter()
-        .collect();
     let opts = GenerateResponseOpts {
         to_tag: Some(to_tag),
-        extra_headers,
         incoming_source: Some(observed_source(src)),
         ..Default::default()
     };

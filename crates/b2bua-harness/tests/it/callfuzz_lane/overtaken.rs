@@ -46,6 +46,13 @@ pub(super) struct Overtaken {
     left_undone: bool,
 }
 
+impl Overtaken {
+    /// Whether `party` met this refusal: a 500 to a request of `method`.
+    pub(super) fn refused(&self, method: &str, party: SocketAddr) -> bool {
+        self.method == method && self.refused.contains(&party)
+    }
+}
+
 /// Every request `events` show refused 500 behind a request of the same
 /// dialog numbered above it, as the recording's loss facts explain it.
 pub(super) fn overtaken_requests(events: &[Stamped<SignalingNetworkEvent>]) -> Vec<Overtaken> {

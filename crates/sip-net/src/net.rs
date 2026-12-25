@@ -10,12 +10,17 @@
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use sip_message::Transport;
 
+use crate::stream::{BindStreamOpts, PeerName, StreamCounters};
+use crate::traffic::Traffic;
 use crate::types::{
-    BindError, BindUdpOpts, SendError, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
+    BindError, BindErrorReason, BindUdpOpts, Recipient, SendError, SendErrorKind,
+    UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 
 /// A bound UDP endpoint. Owns its inbound queue (the `recv` side) and the
@@ -25,11 +30,60 @@ use crate::types::{
 pub trait UdpEndpoint: Send + Sync {
     /// Fire-and-forget send. Never suspends on the transport's readiness: a
     /// datagram the transport cannot take now fails with
-    /// [`SendErrorKind::WouldBlock`](crate::types::SendErrorKind::WouldBlock)
+    /// [`SendErrorKind::WouldBlock`]
     /// and is counted, so an ingress loop that sends inline is never parked by
     /// a peer it cannot reach (`docs/adr/0031`). The `async` is for the
     /// simulated fabric's own bookkeeping, not for waiting on a socket.
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError>;
+
+    /// Sends to `recipient`. A connection is taken while it is open, wherever
+    /// `dst` points (RFC 3261 §18.2.2). Once it is gone, and for a peer, the
+    /// message goes on one of the same authenticated peer at `dst` or at its IP
+    /// address, else on one opened to `dst` where that peer is expected there,
+    /// else on any other of that peer, else on one opened where this side connects
+    /// to it: a message meant for one peer reaches no other. Where nobody is authenticated, a connection that is gone, and any
+    /// over UDP, is as [`send_to`](Self::send_to), and a peer is refused
+    /// ([`NotConnected`](crate::types::SendErrorKind::NotConnected)). An endpoint
+    /// that wraps another forwards it.
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        recipient: &Recipient,
+    ) -> Result<(), SendError> {
+        match recipient {
+            Recipient::Connection(_) => self.send_to(buf, dst).await,
+            Recipient::Peer(peer) => Err(SendError {
+                message: format!("no peer is authenticated here, {} neither", peer.name),
+                kind: SendErrorKind::NotConnected,
+            }),
+        }
+    }
+
+    /// The address [`send_on`](Self::send_on) sends to now, what a record of the
+    /// send names: that of the open connection it takes, else `dst`. An endpoint
+    /// that wraps another forwards it.
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        let _ = recipient;
+        dst
+    }
+
+    /// The authenticated peer a message sent to `dst` alone goes to: the only one
+    /// expected there. `None` where there is none, or several, or nobody is
+    /// authenticated. An endpoint that wraps another forwards it.
+    fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
+        let _ = dst;
+        None
+    }
+
+    /// Where a message for the authenticated peer `name` goes: the address of its
+    /// most recent open connection, else the first one this side connects to it at.
+    /// `None` where there is neither, or nobody is authenticated. An endpoint that
+    /// wraps another forwards it.
+    fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
+        let _ = name;
+        None
+    }
 
     /// Await the next inbound packet. `None` once the
     /// endpoint's queue is closed and drained.
@@ -61,16 +115,40 @@ pub trait UdpEndpoint: Send + Sync {
 
     /// How long the oldest datagram of the inbound queue has waited, read
     /// now; zero when none waits, and for an endpoint that stamps no arrival
-    /// (a test double).
+    /// (a test double). Over connections the messages of one that is behind are
+    /// left out: they tell it themselves ([`UdpPacket::behind`]).
     fn queue_wait(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }
+
+    /// How long ago a datagram of this endpoint stamped `arrival_ms`
+    /// ([`UdpPacket::arrival_ms`]) arrived, read now on the clock that stamped
+    /// it ([`arrival_age`](crate::types::arrival_age)). A decorator forwards
+    /// it; an endpoint that stamps no arrival (a test double) states zero.
+    fn arrival_age(&self, arrival_ms: u64) -> Duration;
 
     /// The bind's configured `queue_max`.
     fn queue_max(&self) -> usize;
 
     /// Snapshot of the live per-endpoint counters.
     fn counters(&self) -> UdpEndpointCounters;
+
+    /// What carries its messages. An endpoint that wraps another forwards it.
+    fn transport(&self) -> Transport {
+        Transport::Udp
+    }
+
+    /// What a stream endpoint counts of its connections; `None` over UDP.
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        None
+    }
+
+    /// Where a stream endpoint counts its connections by peer, and so where its node
+    /// counts their messages; `None` over UDP. An endpoint that wraps another forwards
+    /// it.
+    fn traffic(&self) -> Option<Arc<Traffic>> {
+        None
+    }
 
     /// The buffer sizes the kernel granted this endpoint's socket. `None` for
     /// an endpoint with no kernel socket of its own (the simulated fabric, test
@@ -96,6 +174,14 @@ pub trait UdpEndpoint: Send + Sync {
     /// decorator then simply records nothing extra). The loadgen mux and the
     /// simulated fabric override this.
     fn install_send_tap(&self, tap: crate::types::SendTap) -> bool {
+        let _ = tap;
+        false
+    }
+
+    /// Install the tap told of what this endpoint took and could not send, no
+    /// connection to its peer opening. Returns `false` where a send needs none
+    /// (UDP).
+    fn install_unreached_tap(&self, tap: crate::types::UnreachedTap) -> bool {
         let _ = tap;
         false
     }
@@ -126,6 +212,23 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
         (**self).send_to(buf, dst).await
     }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        recipient: &Recipient,
+    ) -> Result<(), SendError> {
+        (**self).send_on(buf, dst, recipient).await
+    }
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        (**self).reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
+        (**self).peer_at(dst)
+    }
+    fn address_of(&self, name: &PeerName) -> Option<SocketAddr> {
+        (**self).address_of(name)
+    }
     async fn recv(&self) -> Option<UdpPacket> {
         (**self).recv().await
     }
@@ -144,11 +247,23 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     fn queue_wait(&self) -> std::time::Duration {
         (**self).queue_wait()
     }
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        (**self).arrival_age(arrival_ms)
+    }
     fn queue_max(&self) -> usize {
         (**self).queue_max()
     }
     fn counters(&self) -> UdpEndpointCounters {
         (**self).counters()
+    }
+    fn transport(&self) -> Transport {
+        (**self).transport()
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        (**self).stream_counters()
+    }
+    fn traffic(&self) -> Option<Arc<Traffic>> {
+        (**self).traffic()
     }
     fn socket_buffers(&self) -> Option<crate::types::SocketBuffers> {
         (**self).socket_buffers()
@@ -158,6 +273,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn install_send_tap(&self, tap: crate::types::SendTap) -> bool {
         (**self).install_send_tap(tap)
+    }
+    fn install_unreached_tap(&self, tap: crate::types::UnreachedTap) -> bool {
+        (**self).install_unreached_tap(tap)
     }
     fn answer_options_after_release(&self, hold: Duration) -> bool {
         (**self).answer_options_after_release(hold)
@@ -169,6 +287,16 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
 pub trait SignalingNetwork: Send + Sync {
     /// Bind a UDP endpoint. The returned endpoint lives until dropped.
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError>;
+
+    /// Bind a stream listener: the same endpoint, over connections. Refused by
+    /// a network that carries none.
+    async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        Err(BindError {
+            reason: BindErrorReason::OsError,
+            addr: opts.bind.addr,
+            message: "this network carries no connections".to_string(),
+        })
+    }
 
     /// Drain packets that could not be delivered (simulated fabric only;
     /// real returns empty). Used by the layer-close audit.
@@ -188,6 +316,12 @@ pub trait SignalingNetwork: Send + Sync {
     /// Live `(addr, depth)` for every bound endpoint (simulated only; real
     /// returns empty). Drives the layer-close queue-leak check.
     fn queue_depths(&self) -> Vec<(SocketAddr, usize)>;
+
+    /// The counters of every stream endpoint bound here, dropped ones included
+    /// (simulated only). Drives the layer-close check of what connections lost.
+    fn stream_counters(&self) -> Vec<(SocketAddr, StreamCounters)> {
+        Vec::new()
+    }
 
     /// Bounded wait until `in_flight` reaches 0 or `timeout` elapses. No-op on
     /// real (no in-memory transit to drain).

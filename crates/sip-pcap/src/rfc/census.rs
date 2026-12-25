@@ -18,11 +18,12 @@ use rfc_rules::rules::retransmit::Class as RungClass;
 use super::{scan_sut, Evidence, Hit, RfcRule, SutSet};
 use rfc_rules::verdict::{
     AckBodyOnClosedRound, AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged,
-    AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped, AnswerTLineDiffers,
-    DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams, NoAck,
-    OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
-    RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged, UnackedReject,
-    UnknownDialogRequest,
+    AnswerMLineCountDiffers, AnswerStreamRetyped, AnswerTLineDiffers, CancelBranchUnmatched,
+    CancelUriDiverged, DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams,
+    InfoPackageUnlisted, NoAck, NotifyAfterEnd, NotifyUnsubscribed, OfferLeftUnanswered,
+    OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped, RejectedStreamWithoutFormat,
+    SdpOriginDiverged, SecondAnswerDiverged, UnackedReject, UnknownDialogRequest,
+    UnnotifiedSubscription,
 };
 
 /// What one rule found across the whole sweep.
@@ -98,6 +99,11 @@ pub struct Census {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub one_message_legs: u64,
     pub rules: BTreeMap<String, RuleTally>,
+    /// The declared rules the census does not run, by token, each with why
+    /// (`rfc_rules::registry::DEACTIVATED`): none has a tally in `rules`.
+    /// Absent when none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub deactivated: BTreeMap<String, String>,
     /// The messages the documents' extraction refused, which no rule read, by
     /// refusal reason key (the documents' `parse_failed_by_reason`). Absent
     /// when none.
@@ -117,12 +123,16 @@ pub struct Census {
 }
 
 impl Census {
-    /// A census with every known rule present at zero — a rule with no hits is
-    /// a reported result, not a missing key.
+    /// A census with every active rule present at zero — a rule with no hits
+    /// is a reported result, not a missing key — and every deactivated one
+    /// named with why.
     pub fn new() -> Self {
         let mut census = Census::default();
-        for rule in RfcRule::WIRE {
+        for rule in RfcRule::active() {
             census.rules.insert(rule.token().to_string(), RuleTally::default());
+        }
+        for off in rfc_rules::registry::DEACTIVATED {
+            census.deactivated.insert(off.id.token().to_string(), off.why.to_string());
         }
         census
     }
@@ -230,6 +240,7 @@ impl Census {
                 row.captures.extend(tally.captures);
             }
         }
+        self.deactivated.extend(other.deactivated);
         self.hits.extend(other.hits);
         self.failures.extend(other.failures);
         if self.sut.is_none() {
@@ -360,7 +371,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
             }
         }
         // What the emitter had already done with the transaction it cancelled.
-        Evidence::LateCancel { since_final_us, .. } => match since_final_us {
+        Evidence::LateCancel(late) => match late.since_final_us {
             0..=99_999 => "cancel <100ms after the final",
             100_000..=999_999 => "cancel <1s after the final",
             _ => "cancel >=1s after the final",
@@ -382,7 +393,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::UnackedReject(UnackedReject { .. }) => "non-2xx final never acked",
         // Not census rules (RuleId::WIRE) — no capture hit carries these yet,
         // so each names its own measure and no bucket of theirs is counted.
-        Evidence::Uncleared { .. } => "uncleared",
+        Evidence::Uncleared(_) => "uncleared",
         Evidence::UnknownRack { .. } => "rack names no known invite",
         Evidence::Overlapping { .. } => "provisionals overlapped",
         Evidence::RseqGap { .. } => "rseq gap",
@@ -429,13 +440,27 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::LateProvisional { .. } => "provisional after the final",
         Evidence::Unreliable1xx { .. } => "provisional not sent reliably",
         Evidence::UnsolicitedReliable1xx { .. } => "reliable provisional without opt-in",
-        Evidence::InDialogReliable1xx { .. } => "reliable provisional on an in-dialog request",
+        Evidence::NonInviteReliable1xx { .. } => "reliable provisional on a non-INVITE request",
         Evidence::PrackAbsorbed { .. } => "unmatched prack absorbed",
         Evidence::PrackAnsweredWrongly { .. } => "prack answered off its rseq state",
         Evidence::AnsweredOverUnackedOffer { .. } => "2xx over an unacked reliable offer",
         Evidence::Reliable1xxAfterFinal { .. } => "new reliable provisional after the final",
         Evidence::PrackedTrying { .. } => "prack of a 100 trying",
         Evidence::PrackWithoutAnswer { .. } => "prack of an offer carries no answer",
+        Evidence::EarlyOfferUnready(e) => match e.role.as_str() {
+            "caller" => "caller's early update offer before the reliable answer",
+            _ => "callee's early update offer before its prack",
+        },
+        Evidence::UpdateRefusalOwed(u) => match u.owed_status {
+            491 => "update offer over own unanswered offer not refused 491",
+            _ => "update offer over a pending one not refused 500",
+        },
+        Evidence::PendinglessRefusal(_) => "491 to a bodyless update with nothing pending",
+        Evidence::RetryInsideBackoff(_) => "owner's retry inside the 491 back-off",
+        Evidence::PrackAfterFailure(p) => match p.since_ack_us {
+            0..=99_999 => "prack <100ms after acking the failure",
+            _ => "prack >=100ms after acking the failure",
+        },
         Evidence::AckBodyOnClosedRound(AckBodyOnClosedRound { .. }) => {
             "ack body on a completed round"
         }
@@ -446,6 +471,7 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::AnswerStreamRetyped(AnswerStreamRetyped { .. }) => {
             "answer re-typed an offered stream"
         }
+        Evidence::AnswerFormatsDisjoint { .. } => "answer kept a stream on no offered codec",
         Evidence::SdpOriginDiverged(SdpOriginDiverged { same_session: false, .. }) => {
             "sdp origin names another session"
         }
@@ -457,9 +483,6 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
             "answer stream count off the offer's"
         }
         Evidence::AnswerTLineDiffers(AnswerTLineDiffers { .. }) => "answer t= line off the offer's",
-        Evidence::AnswerMediaTypeMismatched(AnswerMediaTypeMismatched { .. }) => {
-            "answer media type off the offer's"
-        }
         Evidence::DirectionPairInvalid(DirectionPairInvalid { .. }) => {
             "answer direction the offer's does not admit"
         }
@@ -483,8 +506,10 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::DialogRemoteTagForeign { .. } => "in-dialog from-tag naming no confirmed dialog",
         Evidence::PeerUriRewritten { .. } => "peer uri rewritten mid-dialog",
         Evidence::DialogCallIdChanged { .. } => "call-id changed mid-dialog",
-        Evidence::CancelUriDiverged { .. } => "cancel uri off its invite's",
-        Evidence::CancelBranchUnmatched { .. } => "cancel branch names no open invite",
+        Evidence::CancelUriDiverged(CancelUriDiverged { .. }) => "cancel uri off its invite's",
+        Evidence::CancelBranchUnmatched(CancelBranchUnmatched { .. }) => {
+            "cancel branch names no open invite"
+        }
         Evidence::UasTagFlipped { .. } => "uas to-tag flipped on its transaction",
         Evidence::Reliable1xx { .. } => "1xx reliability markers do not add up",
         Evidence::SdpBodyRejected { .. } => "sdp body no reader accepts",
@@ -496,6 +521,26 @@ fn bucket_of(evidence: &Evidence) -> &'static str {
         Evidence::RungDiverged { class, .. } => {
             RungClass::from_label(class).map_or("rung diverged", RungClass::label)
         }
+        Evidence::UnnotifiedSubscription(UnnotifiedSubscription { .. }) => {
+            "accepted refer never notified"
+        }
+        Evidence::NotifyAfterEnd(NotifyAfterEnd { ended_status: 0, .. }) => {
+            "notify after a terminated notify"
+        }
+        Evidence::NotifyAfterEnd(NotifyAfterEnd { .. }) => {
+            "notify after a final that removed the subscription"
+        }
+        Evidence::NotifyUnsubscribed(NotifyUnsubscribed { ended_msg: Some(_), .. }) => {
+            "notify on an ended subscription accepted"
+        }
+        Evidence::NotifyUnsubscribed(NotifyUnsubscribed { .. }) => {
+            "notify naming no subscription accepted"
+        }
+        Evidence::InfoPackageUnlisted(InfoPackageUnlisted { .. }) => {
+            "info for an unlisted package accepted"
+        }
+        Evidence::TwoXxRungMissed(_) => "2xx not re-sent before its ack",
+        Evidence::RequestCopiedAfterFinal(_) => "request copied after its final",
     }
 }
 

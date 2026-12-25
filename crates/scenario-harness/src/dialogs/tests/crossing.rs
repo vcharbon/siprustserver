@@ -30,7 +30,7 @@ const LOST_UPDATE: [(u32, &str, &str, &str); 1] = [(1, "UPDATE", "B1", "A1")];
 /// A caller `A1` whose INVITE (CSeq 1) the callee `B1` rang under its tag,
 /// then ended 487, reading `wire`.
 fn caller_ended_by_the_callees_487(wire: LossVantage) -> DialogTable {
-    let mut t = DialogTable::new(BackwardsCseq::Verdict);
+    let mut t = DialogTable::default();
     t.set_losses(wire);
     t.note_sent_request(&request("INVITE", 1, "A1", None));
     assert_eq!(t.note_received_response(&response(180, "INVITE", 1, "A1", "B1"), 0), None);
@@ -79,7 +79,7 @@ fn a_request_crossing_the_uas_own_seen_final_is_refused_and_no_finding() {
         (true, VerdictKind::Crossed { by: Some(487), broke: None }),
         (false, VerdictKind::Ended { by: Some(487) }),
     ] {
-        let mut t = ringing_uas(BackwardsCseq::Verdict);
+        let mut t = ringing_uas();
         t.set_losses(crossing(OWN_487, crossed, &[(2, "UPDATE", "A1", "B1")]));
         t.note_sent_response(&response(487, "INVITE", 1, "A1", "B1"), 0);
         assert_eq!(t.judge_received(&request("ACK", 1, "A1", Some("B1")), 0, PEER), None);
@@ -98,7 +98,7 @@ fn a_request_crossing_the_uas_own_seen_final_is_refused_and_no_finding() {
 #[test]
 fn a_request_crossing_the_peers_own_bye_is_refused_and_no_finding() {
     for (crossed, finding) in [(true, false), (false, true)] {
-        let mut t = ringing_uas(BackwardsCseq::Verdict);
+        let mut t = ringing_uas();
         t.set_losses(crossing(PEERS_BYE_3, crossed, &[(2, "INFO", "A1", "B1")]));
         t.note_sent_response(&response(200, "INVITE", 1, "A1", "B1"), 0);
         let bye = t.judge_received(&request("BYE", 3, "A1", Some("B1")), 0, PEER).expect("a skip");

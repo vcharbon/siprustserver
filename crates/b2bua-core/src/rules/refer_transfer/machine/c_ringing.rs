@@ -3,16 +3,17 @@
 
 use b2bua_sdk::provisional::absorbed_provisional_actions;
 use b2bua_sdk::sm_rule;
-use call::{CdrEventType, Direction, LegState, TransferPhase};
+use call::{CdrEventType, Direction, LegState, TerminationCause, TimeoutKind, TransferPhase};
 use sip_message::Method;
 
+use super::failure::{failed, Told};
 use super::{state, Phase, TRANSFER_MACHINE};
-use crate::rules::refer_transfer::notify::{
-    notify, SUB_STATE_TERMINATED_NORESOURCE, SUB_STATE_TERMINATED_TIMEOUT,
-};
+use crate::rules::refer_transfer::notify::{notify, SUB_STATE_TERMINATED_NORESOURCE};
 use crate::rules::refer_transfer::ok;
 use crate::rules::Terminal;
-use b2bua_sdk::model::{Effect, Match, RuleAction, RuleContext, RuleDefinition, TimerDelay};
+use b2bua_sdk::model::{
+    Effect, Match, RuleAction, RuleContext, RuleDefinition, RuleHandleResult, TimerDelay,
+};
 use call::TimerKey;
 
 /// Whether the event is C's response to the INVITE that dialled it: one at
@@ -130,6 +131,7 @@ pub(super) fn c_fail_initial() -> RuleDefinition {
             Effect::Originate { method: Method::Bye, label: "BYE → C (terminate failed leg)" },
             Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
             Effect::GuardTimer { timer: call::TimerType::ReferOverallSafety, scope: call::TimerScopeKind::Call, label: "cancel overall" },
+            Effect::LifecycleCommand { label: "terminate (A has no peer left)" },
         ],
         matcher: Match::response()
             .method("INVITE")
@@ -140,30 +142,40 @@ pub(super) fn c_fail_initial() -> RuleDefinition {
                 is_fail && from_c_to_its_invite(ctx)
             }),
         handle: |ctx| {
-            let st = state(ctx)?.clone();
             let resp = ctx.response()?;
-            let mut actions = Vec::new();
-            actions.push(notify(&st, SUB_STATE_TERMINATED_NORESOURCE, resp.status(), resp.reason()));
-            actions.extend([
-                RuleAction::cancel(TimerKey::call(call::TimerType::ReferSubscriptionExpiry)),
-                RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),
-            ]);
-            if let Some(c_leg_id) = st.c_leg_id.clone() {
-                actions.push(RuleAction::AddCdrEvent {
+            let c_leg_id = state(ctx)?.c_leg_id.clone()?;
+            let mut actions = vec![
+                RuleAction::AddCdrEvent {
                     event_type: CdrEventType::Reject,
                     leg_id: c_leg_id.clone(),
                     status_code: Some(resp.status() as i64),
                     reason: Some(resp.reason().to_string()),
-                });
-                actions.push(RuleAction::TerminateLeg {
+                },
+                RuleAction::TerminateLeg {
                     leg_id: c_leg_id,
                     end: b2bua_sdk::model::LegEnd::InviteRejected,
-                });
-            }
-            actions.push(RuleAction::SetTransfer { state: None });
+                },
+            ];
+            let told = Told::of(resp.status(), resp.reason());
+            actions.extend(failed(ctx, &told, TerminationCause::RemoteFinal)?);
             ok(actions)
         },
     }
+}
+
+/// The transfer fails with no final of C's, C's silence recorded under
+/// `reason` and the referrer told 408 ([`failed`]).
+pub(super) fn target_unanswered(ctx: &RuleContext, reason: &str) -> Option<RuleHandleResult> {
+    let c_leg_id = state(ctx)?.c_leg_id.clone();
+    let mut actions = vec![RuleAction::AddCdrEvent {
+        event_type: CdrEventType::Timeout,
+        leg_id: c_leg_id.unwrap_or_else(|| "a".to_string()),
+        status_code: None,
+        reason: Some(reason.to_string()),
+    }];
+    let told = Told::of(408, "Request Timeout");
+    actions.extend(failed(ctx, &told, TerminationCause::Timeout(TimeoutKind::Setup))?);
+    ok(actions)
 }
 
 /// transfer-c-no-answer — C no-answer timer (beats CORE no-answer).
@@ -174,36 +186,43 @@ pub(super) fn c_no_answer() -> RuleDefinition {
         active: [ Phase::CRinging ],
         transitions: [ Phase::CRinging => Terminal ],
         effects: [
-            Effect::Originate { method: Method::Notify, label: "NOTIFY terminated;timeout → referrer" },
-            Effect::Originate { method: Method::Bye, label: "BYE → C (no answer)" },
+            Effect::Originate { method: Method::Notify, label: "NOTIFY terminated (408) → referrer" },
+            Effect::Originate { method: Method::Cancel, label: "CANCEL → C (no answer)" },
             Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
             Effect::GuardTimer { timer: call::TimerType::ReferOverallSafety, scope: call::TimerScopeKind::Call, label: "cancel overall" },
+            Effect::LifecycleCommand { label: "terminate (A has no peer left)" },
         ],
         matcher: Match::timer()
             .timer_type(call::TimerType::NoAnswer)
             .filter(|ctx| {
                 let timer_leg = ctx.timer_key().and_then(TimerKey::leg_id);
-                state(ctx).and_then(|s| s.c_leg_id.as_deref()).is_some()
-                    && state(ctx).and_then(|s| s.c_leg_id.as_deref()) == timer_leg
+                let c_leg = state(ctx).and_then(|s| s.c_leg_id.as_deref());
+                c_leg.is_some() && c_leg == timer_leg
             }),
-        handle: |ctx| {
-            let st = state(ctx)?.clone();
-            let c_leg_id = st.c_leg_id.clone()?;
-            let mut actions = Vec::new();
-            actions.push(notify(&st, SUB_STATE_TERMINATED_TIMEOUT, 408, "Request Timeout"));
-            actions.extend([
-                RuleAction::AddCdrEvent {
-                    event_type: CdrEventType::Timeout,
-                    leg_id: c_leg_id.clone(),
-                    status_code: None,
-                    reason: Some("no_answer_timeout".to_string()),
-                },
-                RuleAction::DestroyLeg { leg_id: c_leg_id, headers: vec![] },
-                RuleAction::cancel(TimerKey::call(call::TimerType::ReferSubscriptionExpiry)),
-                RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),
-                RuleAction::SetTransfer { state: None },
-            ]);
-            ok(actions)
-        },
+        handle: |ctx| target_unanswered(ctx, "no_answer_timeout"),
+    }
+}
+
+/// transfer-c-invite-timeout — the INVITE that dials C gave up (no response by
+/// the first-response deadline, or no final by the INVITE bound). C does not
+/// carry the call, so CORE `handle-timeout` would end C's leg alone and leave
+/// the referrer waiting for the overall timeout.
+pub(super) fn c_invite_timeout() -> RuleDefinition {
+    sm_rule! {
+        id: "transfer-c-invite-timeout",
+        machine: TRANSFER_MACHINE,
+        active: [ Phase::CRinging ],
+        transitions: [ Phase::CRinging => Terminal ],
+        effects: [
+            Effect::Originate { method: Method::Notify, label: "NOTIFY terminated (408) → referrer" },
+            Effect::Originate { method: Method::Cancel, label: "CANCEL → C (where it sent a provisional)" },
+            Effect::GuardTimer { timer: call::TimerType::ReferSubscriptionExpiry, scope: call::TimerScopeKind::Call, label: "cancel subscription-expiry" },
+            Effect::GuardTimer { timer: call::TimerType::ReferOverallSafety, scope: call::TimerScopeKind::Call, label: "cancel overall" },
+            Effect::LifecycleCommand { label: "terminate (A has no peer left)" },
+        ],
+        matcher: Match::timeout().method("INVITE").filter(|ctx| {
+            state(ctx).and_then(|s| s.c_leg_id.as_deref()) == Some(ctx.source_leg_id)
+        }),
+        handle: |ctx| target_unanswered(ctx, "transaction_timeout"),
     }
 }

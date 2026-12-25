@@ -28,6 +28,14 @@ def test_a_counter_reads_its_increase_and_a_gauge_its_maximum_per_pod() -> None:
     assert query(GAUGE, 90) == "max by (pod) (max_over_time(sut_stalled[90s]))"
 
 
+def test_a_histogram_reads_the_quantile_of_its_buckets_increase_per_pod() -> None:
+    m = ReportMetric('sut_round_trip_seconds{peer="b"}', "p99")
+    assert query(m, 90) == (
+        'histogram_quantile(0.99, sum by (pod, le) (increase(sut_round_trip_seconds_bucket{peer="b"}[90s])))'
+    )
+    assert query(ReportMetric("sut_round_trip_seconds", "p50"), 30).startswith("histogram_quantile(0.5, ")
+
+
 def test_a_series_named_with_a_label_selector_reads_that_series_alone() -> None:
     selected = 'sut_refused_total{reason="gone",class="normal"}'
     assert query(ReportMetric(selected, "increase"), 90) == f"sum by (pod) (increase({selected}[90s]))"

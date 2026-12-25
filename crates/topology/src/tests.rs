@@ -1,5 +1,4 @@
 use super::*;
-use sip_clock::Clock;
 
 fn ordinals(peers: &[Peer]) -> Vec<&str> {
     peers.iter().map(|p| p.ordinal.as_str()).collect()
@@ -7,7 +6,7 @@ fn ordinals(peers: &[Peer]) -> Vec<&str> {
 
 #[tokio::test]
 async fn snapshot_reflects_added_peers_in_deterministic_order() {
-    let m = SimulatedMembership::with_clock(vec![], Clock::test_at(0));
+    let m = SimulatedMembership::new(vec![]);
     // Add out of ordinal order; snapshot must come back sorted.
     m.add(Peer::new("w2", "h2"));
     m.add(Peer::new("w0", "h0"));
@@ -17,7 +16,7 @@ async fn snapshot_reflects_added_peers_in_deterministic_order() {
 
 #[tokio::test]
 async fn changes_observes_added_removed_address_changed_in_order() {
-    let m = SimulatedMembership::with_clock(vec![], Clock::test_at(0));
+    let m = SimulatedMembership::new(vec![]);
     let mut rx = m.changes();
 
     m.add(Peer::new("w0", "h0"));
@@ -32,7 +31,7 @@ async fn changes_observes_added_removed_address_changed_in_order() {
 
 #[tokio::test]
 async fn no_op_mutations_emit_nothing() {
-    let m = SimulatedMembership::with_clock(vec![Peer::new("w0", "h0")], Clock::test_at(0));
+    let m = SimulatedMembership::new(vec![Peer::new("w0", "h0")]);
     let mut rx = m.changes();
     // Unchanged host → no AddressChanged.
     m.change_address(Peer::new("w0", "h0"));
@@ -44,7 +43,7 @@ async fn no_op_mutations_emit_nothing() {
 
 #[tokio::test]
 async fn scale_up_then_down() {
-    let m = SimulatedMembership::with_clock(vec![], Clock::test_at(0));
+    let m = SimulatedMembership::new(vec![]);
     let mut rx = m.changes();
 
     m.add(Peer::new("w0", "h0"));
@@ -63,7 +62,7 @@ async fn scale_up_then_down() {
 
 #[tokio::test]
 async fn restart_remove_then_readd_same_ordinal_new_host() {
-    let m = SimulatedMembership::with_clock(vec![Peer::new("w0", "h0")], Clock::test_at(0));
+    let m = SimulatedMembership::new(vec![Peer::new("w0", "h0")]);
     let mut rx = m.changes();
 
     m.remove("w0");
@@ -80,7 +79,7 @@ async fn restart_remove_then_readd_same_ordinal_new_host() {
 
 #[tokio::test]
 async fn a_condition_flip_is_a_delta_of_its_own_and_keeps_the_peer() {
-    let m = SimulatedMembership::with_clock(vec![Peer::new("w0", "h0")], Clock::test_at(0));
+    let m = SimulatedMembership::new(vec![Peer::new("w0", "h0")]);
     let mut rx = m.changes();
 
     m.set_conditions("w0", false, true);
@@ -112,7 +111,7 @@ async fn static_membership_carries_explicit_conditions() {
 
 #[tokio::test]
 async fn readd_existing_ordinal_replaces_not_duplicates() {
-    let m = SimulatedMembership::with_clock(vec![Peer::new("w0", "h0")], Clock::test_at(0));
+    let m = SimulatedMembership::new(vec![Peer::new("w0", "h0")]);
     m.add(Peer::new("w0", "h0-v2"));
     assert_eq!(m.snapshot(), vec![Peer::new("w0", "h0-v2")]);
 }

@@ -1,0 +1,93 @@
+//! A load generator's run judged from its directory alone: its outcome
+//! records joined to the draws, when the run drew its calls, and the failing
+//! calls' datagrams kept from its whole message log.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::Value;
+
+use super::finding::Section;
+use super::log::hand_over;
+use super::read::lines;
+use super::record::{join_findings, record_findings, ACCOUNTING, OUTCOME};
+use super::verdict::{Run, Verdict};
+use super::writer::{Commands, Keep, Output};
+use crate::draws::{read_draws, DRAWS};
+use crate::join::{join, FaultCosts, Joined};
+
+/// The run's outcome records, the name loadgen gives them under its
+/// `--out-dir`.
+pub const RECORDS: &str = "call-outcomes.jsonl";
+/// The run's whole message log (loadgen's `--message-records`).
+pub const MESSAGE_LOG: &str = "message-log.jsonl";
+/// The run's own report, read for the target it called and its wall time.
+const LOAD_RESULT: &str = "load-result.json";
+
+/// The command that prints a call's ladder, from a checkout.
+const LADDER: &str = "cargo run -q -p callfuzz --bin callfuzz-out -- ladder {dir} {seed}";
+
+/// Judge the run under `dir` and write its four files there: each record of
+/// [`RECORDS`] by its ending and its failures, joined to its draw where
+/// [`DRAWS`] is there, and the calls drawn and never recorded; the messages
+/// of each failing call from [`MESSAGE_LOG`]. A drawn bound on a call's final
+/// is held to with no allowance for the copies the run lost or held. An error
+/// names the file, and the line, it could not read.
+pub fn judge(dir: &Path) -> Result<Verdict, String> {
+    let records: Vec<Value> = lines(&text(dir, RECORDS)?, RECORDS)?;
+    let draws = match dir.join(DRAWS) {
+        path if path.exists() => Some(read_draws(&path)?),
+        _ => None,
+    };
+    let joined = join(&records, draws.as_ref().unwrap_or(&BTreeMap::new()), FaultCosts::default());
+    let commands = Commands { ladder: Some(LADDER.into()), replay: None };
+    let mut out = Output::new(dir, run_of(dir, &joined)?, commands, Keep::Failing);
+    out.judged(Section::BlackBox, OUTCOME, records.len() as u64);
+    for line in &joined.failed {
+        record_findings(line).into_iter().try_for_each(|f| out.finding(f))?;
+    }
+    if let Some(draws) = &draws {
+        out.judged(Section::BlackBox, ACCOUNTING, draws.len() as u64);
+        join_findings(&joined).into_iter().try_for_each(|f| out.finding(f))?;
+    }
+    hand_over(&mut out, &dir.join(MESSAGE_LOG), &joined.seeds())?;
+    out.write().map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// What the run's files state of it: its lane the records' `source`, its
+/// calls those recorded and those drawn alone, its faults the copies its
+/// records count, its target and wall time those of [`LOAD_RESULT`], unstated
+/// without one.
+fn run_of(dir: &Path, joined: &Joined) -> Result<Run, String> {
+    let report: Value = match dir.join(LOAD_RESULT).exists() {
+        true => serde_json::from_str(&text(dir, LOAD_RESULT)?)
+            .map_err(|e| format!("{}: {e}", dir.join(LOAD_RESULT).display()))?,
+        false => Value::Null,
+    };
+    let records = || joined.lines.iter().map(|l| &l["record"]);
+    let copies = |fault: &str| {
+        let n: u64 = records().filter_map(|r| r["faults"][fault].as_u64()).sum();
+        (n > 0).then(|| (format!("{fault}_copies"), n))
+    };
+    let meta = &report["meta"];
+    let ran_ms = meta["finishedMs"].as_f64().zip(meta["startedMs"].as_f64());
+    let placed = joined.lines.len() as u64;
+    Ok(Run {
+        lane: records().find_map(|r| r["source"].as_str()).unwrap_or_default().to_string(),
+        faults: ["lost", "held"].into_iter().filter_map(copies).collect(),
+        sut: meta["target"].as_str().map(str::to_string),
+        asked: placed + joined.undrawn.len() as u64,
+        placed,
+        wall_s: ran_ms.map_or(0.0, |(end, start)| (end - start) / 1000.0),
+        ..Run::default()
+    })
+}
+
+fn text(dir: &Path, name: &str) -> Result<String, String> {
+    let path = dir.join(name);
+    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[cfg(test)]
+#[path = "judge_tests.rs"]
+mod tests;

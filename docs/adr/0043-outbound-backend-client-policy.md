@@ -47,7 +47,7 @@ as whatever final the engine chooses, and a cluster-wide outage leaves every wor
    reached within one period. Detail: [appendix §5](appendix/0043-outbound-backend-client-policy.md#5-rotation).
 6. **Budgets**: one attempt has its own budget, inside a total. The total is the caller's (the
    decision deadline, `call_control_timeout_ms`), and the ceiling caps every attempt. A consult
-   on a setup's turn is cut earlier when less of the setup budget is left (ADR-0022 X1).
+   made before the caller is answered is cut earlier when the call has less left (ADR-0022 X1).
    Detail: [appendix §6](appendix/0043-outbound-backend-client-policy.md#6-budgets).
 7. **Retry rule** (`BackendClient::send_with_retry`): one retry, on the same client, after a
    connection-level failure or a request timeout, when the total budget leaves room for a whole

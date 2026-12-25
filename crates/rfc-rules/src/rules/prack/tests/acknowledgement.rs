@@ -16,11 +16,34 @@ fn a_fast_final_does_not_excuse_the_prack_whatever_the_observation() {
     ];
     for closed in [false, true] {
         let o = obs(&msgs, closed);
-        let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &o });
+        let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &o));
         assert_eq!(f.len(), 1);
         assert!(f[0].violated(), "closed={closed}: the final came after it: {:?}", f[0].decision);
         assert_eq!(f[0].emitter, UAC);
     }
+}
+
+/// A view that lost the first copy of a PRACK holds its retransmission alone,
+/// marked a repeat: the provisional was PRACKed, or, where that copy's `RAck`
+/// will not parse, may have been.
+#[test]
+fn a_prack_seen_only_as_a_repeat_acknowledges_its_provisional() {
+    let judged = |rack: &str| {
+        let mut repeat = prack_on(1_600_000, rack, false);
+        repeat.repeat = true;
+        let msgs = vec![
+            invite(1_000_000, UAC, UAS, 1),
+            reliable(1_100_000, UAS, UAC, 180, 1, 5, "tb"),
+            repeat,
+            ok200(1_700_000, 1, "tb"),
+        ];
+        let mut f = decide(&UnackedReliableProvisional, &msgs);
+        assert_eq!(f.len(), 1, "{f:?}");
+        f.remove(0).decision
+    };
+    assert!(matches!(judged("5 1 INVITE"), Decision::Compliant));
+    assert!(matches!(judged("unreadable"), Decision::Undecidable(_)));
+    assert!(matches!(judged("4 1 INVITE"), Decision::Violated(_)), "it names another RSeq");
 }
 
 /// The responder BYEs the early dialog its reliable 180 rode (a callee's
@@ -49,7 +72,7 @@ fn a_responders_bye_on_the_early_dialog_leaves_its_provisional_owed_nothing() {
         final_status(1_200_000, 487, 1, "tb"),
     ];
     let o = obs(&msgs, true);
-    let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &o });
+    let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &o));
     assert!(f.is_empty(), "no occasion: {f:?}");
 }
 
@@ -66,7 +89,7 @@ fn a_prack_crossing_the_final_in_flight_is_compliant() {
     ];
     for closed in [false, true] {
         let o = obs(&msgs, closed);
-        let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &o });
+        let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &o));
         assert_eq!(f.len(), 1);
         assert!(
             matches!(f[0].decision, Decision::Compliant),
@@ -88,7 +111,7 @@ fn a_provisional_crossing_the_cancel_is_owed_its_prack_whatever_the_final_delay(
     ];
     for closed in [false, true] {
         let o = obs(&msgs, closed);
-        let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &o });
+        let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &o));
         assert_eq!(f.len(), 1, "{f:?}");
         assert!(f[0].violated(), "closed={closed}: {:?}", f[0].decision);
         assert_eq!(f[0].emitter, UAC);
@@ -108,7 +131,7 @@ fn a_retransmitted_provisional_does_not_make_its_taker_a_hop() {
     ];
     for closed in [false, true] {
         let o = obs(&msgs, closed);
-        let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &o });
+        let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &o));
         assert_eq!(f.len(), 1, "{f:?}");
         assert!(f[0].violated(), "closed={closed}: {:?}", f[0].decision);
         assert_eq!(f[0].emitter, UAC);
@@ -128,7 +151,7 @@ fn a_hop_that_sends_the_provisional_on_is_not_charged() {
         ok200(3_000_000, 1, "tb"),
     ];
     let o = obs(&msgs, true);
-    let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &o });
+    let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &o));
     let at_hop: Vec<_> = f.iter().filter(|f| f.emitter == HOP).collect();
     assert_eq!(at_hop.len(), 1, "{f:?}");
     assert!(matches!(at_hop[0].decision, Decision::Undecidable(_)), "{:?}", at_hop[0].decision);
@@ -152,7 +175,7 @@ fn a_reverse_reinvite_reusing_the_initial_cseq_is_its_senders_to_prack() {
         from(final_status(9_000_000, 504, 1, "fa"), "tb"),
     ];
     let o = obs(&msgs, true);
-    let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &o });
+    let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &o));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(f[0].violated(), "{:?}", f[0].decision);
     assert_eq!(f[0].emitter, UAS, "the re-INVITE's sender owed the PRACK");
@@ -171,7 +194,7 @@ fn an_out_of_order_provisional_is_owed_no_prack() {
         final_status(1_300_000, 487, 1, "tb"),
     ];
     let o = obs(&msgs, true);
-    let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &o });
+    let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &o));
     assert_eq!(f.len(), 2, "{f:?}");
     assert!(f.iter().all(|f| matches!(f.decision, Decision::Compliant)), "{f:?}");
 }
@@ -183,10 +206,10 @@ fn an_out_of_order_provisional_is_owed_no_prack() {
 fn a_closed_observation_decides_an_unanswered_provisional_at_its_end() {
     let msgs = vec![invite(1_000_000, UAC, UAS, 1), reliable(1_100_000, UAS, UAC, 180, 1, 5, "tb")];
     let open = obs(&msgs, false);
-    let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &open });
+    let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &open));
     assert!(matches!(f[0].decision, Decision::Undecidable(_)), "{:?}", f[0].decision);
     let closed = obs(&msgs, true);
-    let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &closed));
     assert!(f[0].violated(), "closed: nothing was in flight: {:?}", f[0].decision);
     assert_eq!(f[0].emitter, UAC, "the UAC owed the PRACK");
     assert_eq!(f[0].rule, RuleId::UnackedReliableProvisional);
@@ -209,13 +232,13 @@ fn another_calls_invite_and_final_say_nothing_of_this_ones_prack() {
         on(ok200(3_000_000, 1, "tb"), "c1"),
     ];
     let closed = obs(&msgs, true);
-    let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(f[0].violated(), "this call's UAC never PRACKed: {:?}", f[0].decision);
 }
 
-/// The final, here a `487`.
-fn final_status(at_us: u64, status: u16, cseq: u32, to_tag: &str) -> Msg {
+/// The INVITE final `status` the UAS sends on early dialog `to_tag`.
+pub(super) fn final_status(at_us: u64, status: u16, cseq: u32, to_tag: &str) -> Msg {
     let head = format!(
         "SIP/2.0 {status} X\r\nContact: <sip:fixture@192.0.2.98>\r\nFrom: <sip:a@h>;tag=fa\r\nTo: <sip:b@h>;tag={to_tag}\r\n\
              CSeq: {cseq} INVITE\r\nContent-Length: 0\r\n\r\n"
@@ -236,7 +259,7 @@ fn a_reliable_provisional_taken_after_the_cancel_is_still_owed_its_prack() {
     ];
     for closed in [false, true] {
         let o = obs(&msgs, closed);
-        let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &o });
+        let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &o));
         assert_eq!(f.len(), 1, "{f:?}");
         assert!(f[0].violated(), "closed={closed}: {:?}", f[0].decision);
         assert_eq!(f[0].emitter, UAC);
@@ -253,7 +276,7 @@ fn a_provisional_after_the_final_is_no_occasion() {
         reliable(1_150_000, UAS, UAC, 183, 1, 5, "tb"),
     ];
     let o = obs(&msgs, true);
-    let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &o });
+    let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &o));
     assert!(f.is_empty(), "{f:?}");
 }
 
@@ -267,7 +290,7 @@ fn a_pracked_provisional_is_compliant() {
         ok200(1_200_000, 1, "tb"),
     ];
     let closed = obs(&msgs, true);
-    let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1);
     assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
 }
@@ -283,7 +306,7 @@ fn a_rack_naming_the_pracks_own_cseq_charges_its_sender() {
         prack(1_150_000, UAC, UAS, 101, 12_800_221, 101, "tb"),
     ];
     let closed = obs(&msgs, true);
-    let f = RackWithoutKnownInvite.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = RackWithoutKnownInvite.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].emitter, UAC, "the PRACK's sender is at fault");
     let Decision::Violated(Evidence::UnknownRack { rack_cseq, known_cseqs, .. }) = &f[0].decision
@@ -305,13 +328,13 @@ fn a_rack_is_compliant_on_a_known_invite_and_undecidable_with_none() {
         prack(1_150_000, UAC, UAS, 2, 5, 7, "tb"),
     ];
     let closed = obs(&msgs, true);
-    let f = RackWithoutKnownInvite.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = RackWithoutKnownInvite.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1);
     assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
 
     let orphan = vec![prack(1_150_000, UAC, UAS, 2, 5, 7, "tb")];
     let closed = obs(&orphan, true);
-    let f = RackWithoutKnownInvite.eval(&WireView { msgs: &orphan, obs: &closed });
+    let f = RackWithoutKnownInvite.eval(&WireView::new(&orphan, &closed));
     assert_eq!(f.len(), 1);
     assert!(matches!(f[0].decision, Decision::Undecidable(_)), "{:?}", f[0].decision);
 }
@@ -329,7 +352,7 @@ fn pracking_an_out_of_order_provisional_charges_the_uac_at_the_prack() {
         prack(1_250_000, UAC, UAS, 3, 5, 1, "tb"),
     ];
     let closed = obs(&msgs, true);
-    let f = NoPrackOfOutOfOrderRseq.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoPrackOfOutOfOrderRseq.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 2, "{f:?}");
     assert!(matches!(f[0].decision, Decision::Compliant), "in order: {:?}", f[0].decision);
     assert_eq!(f[1].anchor, 4, "the offending message is the second PRACK");
@@ -348,7 +371,7 @@ fn pracking_an_out_of_order_provisional_charges_the_uac_at_the_prack() {
 fn a_prack_for_an_unseen_rseq_is_undecidable_on_order() {
     let msgs = vec![invite(1_000_000, UAC, UAS, 1), prack(1_150_000, UAC, UAS, 2, 9, 1, "tb")];
     let closed = obs(&msgs, true);
-    let f = NoPrackOfOutOfOrderRseq.eval(&WireView { msgs: &msgs, obs: &closed });
+    let f = NoPrackOfOutOfOrderRseq.eval(&WireView::new(&msgs, &closed));
     assert_eq!(f.len(), 1);
     assert!(matches!(f[0].decision, Decision::Undecidable(_)), "{:?}", f[0].decision);
 }
@@ -404,7 +427,7 @@ fn a_two_socket_uac_owes_the_prack_of_its_own_invite() {
         via(ok200(1_300_000, 1, "tb"), "z9hG4bK-i", UAC),
     ];
     let o = obs(&msgs, true);
-    let f = UnackedReliableProvisional.eval(&WireView { msgs: &msgs, obs: &o });
+    let f = UnackedReliableProvisional.eval(&WireView::new(&msgs, &o));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(f[0].violated(), "{:?}", f[0].decision);
     assert_eq!(f[0].emitter, UAC_SENDS, "the socket that opened the INVITE is charged");

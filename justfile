@@ -52,6 +52,15 @@ test-slow *filter:
     scripts/check-test-layout.sh
     cargo nextest run --workspace --release -P slow --run-ignored only --no-tests=warn -E {{ quote("(not " + property_lane + ")" + if filter == "" { "" } else { " & (" + filter + ")" }) }}
     @{{ just_executable() }} --justfile {{ quote(justfile()) }} property-lanes {{ quote(filter) }}
+    @{{ just_executable() }} --justfile {{ quote(justfile()) }} test-connections {{ quote(filter) }}
+
+# The default lane of every crate that runs scenarios, its SIP carried over
+# connections instead of UDP, then over TLS. A run that needs datagrams keeps UDP by itself
+# (docs/testing/lanes-and-build.md). Part of `test-slow`, under the same
+# optional filterset.
+test-connections *filter:
+    scripts/test-connections.sh {{ quote(filter) }}
+    SCENARIO_TRANSPORT=tls scripts/test-connections.sh {{ quote(filter) }}
 
 # The property lanes alone, in the test profile `test` builds, under the same
 # optional filterset: `just property-lanes 'package(=sip-message)'`. A

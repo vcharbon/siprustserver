@@ -79,7 +79,7 @@ async fn setup(
     let hook = build_ingress_brake_hook(
         brake_config(),
         brake.clone(),
-        Refusals::new(5, 0, 64, &IdGen::seeded(3)),
+        Refusals::new(64, &IdGen::seeded(3)),
         sip_message::CustomParser::new(),
         None,
     );

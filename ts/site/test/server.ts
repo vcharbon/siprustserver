@@ -100,6 +100,8 @@ export const stub = <I, S extends object>(
 
 /** What a test states of the store, the campaign runs and the campaign cases: per service, the members it answers. */
 export interface Members {
+  /** The deployment's tools; none built, with nothing deciding an extraction or a cut, where unstated. */
+  readonly tools?: Layer.Layer<Tools.Service>
   readonly attachments?: Partial<ShapeOf<typeof Attachments.Service>>
   readonly batches?: Partial<ShapeOf<typeof Batches.Service>>
   readonly callHistory?: Partial<ShapeOf<typeof CallHistory.Service>>
@@ -181,12 +183,12 @@ const NowhereRoots = Roots.layerWith({
  * its own, the tools, the roots and the extraction apart: the extraction is the
  * identity one, whose failure a test states as a file in a capture's directory.
  */
-const Deployment = Layer.mergeAll(
+const deployment = (tools: Layer.Layer<Tools.Service> = NoTools) => Layer.mergeAll(
   Collectors.layer,
   Launcher.layer,
   Identity.layer,
   Tracker.layer,
-  NoTools,
+  tools,
   ExtractionIdentity.layer
 ).pipe(Layer.provideMerge(NowhereRoots))
 
@@ -232,7 +234,7 @@ export const site = (config: ViewerConfig.Values, members: Members = {}, session
     { routerConfig }
   ).pipe(
     Layer.provide(Site),
-    Layer.provide(Deployment),
+    Layer.provide(deployment(members.tools)),
     Layer.provide(storeOf(members)),
     Layer.provide(Sessions.layer(sessions)),
     Layer.provide(Layer.succeed(ViewerConfig.Service, config)),

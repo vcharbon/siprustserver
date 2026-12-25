@@ -7,12 +7,14 @@
 
 use call::Call;
 use sip_message::header::{self, Uri, Via};
-use sip_message::SipStr;
+use sip_message::{SipStr, Transport};
 
 use crate::config::B2buaConfig;
 use crate::owners::Owners;
 pub use crate::stack_identity::RequestFacts;
-use crate::stack_identity::{build_call_contact, build_call_via, ContactFacts, StackIdentityOpts};
+use crate::stack_identity::{
+    build_call_contact, build_call_via, ContactFacts, LocalAddress, StackIdentityOpts,
+};
 
 /// What of a call the stack stamps on every Via and Contact it emits for it:
 /// its `call_ref`, its incarnation's mark, its emergency state, whose
@@ -58,10 +60,11 @@ impl<'a> CallMarks<'a> {
         let primary = owners.primary.as_deref().filter(|_| dials);
         let backup =
             if primary.is_some() { owners.backup.as_deref() } else { owners.other.as_deref() };
-        let (local_ip, local_port) = config.home_address(home);
+        let local = LocalAddress::of(config, home);
         StackIdentityOpts {
-            local_ip,
-            local_port,
+            transport: local.transport,
+            local_ip: local.ip,
+            local_port: local.port,
             call_ref: self.call_ref,
             leg: leg_id,
             incarnation_mark: self.incarnation_mark,
@@ -71,18 +74,6 @@ impl<'a> CallMarks<'a> {
             request: request.zip(config.cluster_key.as_ref()),
         }
     }
-}
-
-/// [`leg_via_on`] for a leg on the first home.
-#[cfg(test)]
-pub fn leg_via(
-    config: &B2buaConfig,
-    marks: CallMarks,
-    leg_id: &str,
-    request: Option<RequestFacts>,
-    branch: String,
-) -> Via {
-    leg_via_on((config, None), marks, leg_id, request, branch)
 }
 
 /// The B2BUA's Via for a message of the leg `leg_id`, sent from the leg's home
@@ -96,18 +87,6 @@ pub fn leg_via_on(
     branch: String,
 ) -> Via {
     build_call_via(&marks.opts((config, home), leg_id, request, false), branch)
-}
-
-/// [`dialling_via_on`] for a leg on the first home.
-#[cfg(test)]
-pub fn dialling_via(
-    config: &B2buaConfig,
-    marks: CallMarks,
-    leg_id: &str,
-    request: RequestFacts,
-    branch: String,
-) -> Via {
-    dialling_via_on((config, None), marks, leg_id, request, branch)
 }
 
 /// [`leg_via_on`] for the request that dials leg `leg_id`, its dialog-creating
@@ -125,29 +104,30 @@ pub fn dialling_via_on(
     build_call_via(&marks.opts((config, home), leg_id, Some(request), true), branch)
 }
 
-/// [`allocate_leg_contact_on`] for a leg on the first home.
-#[cfg(test)]
-pub fn allocate_leg_contact(config: &B2buaConfig, marks: ContactMarks, leg_id: &str) -> String {
-    allocate_leg_contact_on((config, None), marks, leg_id)
-}
-
 /// The Contact URI of the leg `leg_id` of the call `marks` name, on the
 /// home `home` names, allocated when the leg is created and stored on it
 /// ([`call::Leg::contact`]): it names [`B2buaConfig::contact_address`] behind
-/// the proxy, the home's address standalone (ADR-0080), so every copy of the
+/// the proxy, the home's address standalone, or the host that home states for
+/// its Contacts (ADR-0080), so every copy of the
 /// call states the same Contact (ADR-0055 §14).
 pub fn allocate_leg_contact_on(
     (config, home): (&B2buaConfig, Option<&str>),
     marks: ContactMarks,
     leg_id: &str,
 ) -> String {
-    let (host, port) = match &config.front {
-        crate::config::Front::Standalone => config.home_address(home),
-        crate::config::Front::Proxied { .. } => config.contact_address(),
+    let own = LocalAddress::of(config, home);
+    let (host, port, transport) = match &config.front {
+        crate::config::Front::Standalone => {
+            (config.home_contact_host(home), own.port, own.transport)
+        }
+        crate::config::Front::Proxied { contact_address: (host, port), .. } => {
+            (host.as_str(), *port, Transport::Udp)
+        }
     };
     build_call_contact(&ContactFacts {
         host,
         port,
+        transport,
         call_ref: marks.call_ref,
         leg: leg_id,
         incarnation_mark: marks.incarnation_mark,

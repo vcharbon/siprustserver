@@ -34,6 +34,7 @@ pub(super) fn expected(class: DispatchClass) -> Expected {
         C::OtherRequest => (Bounded, true, false, Forget, Forget, CappedRefusal),
         C::StrayCancel => (Bounded, true, false, Nothing, Nothing, CappedRefusal),
         C::Response => (Bounded, true, true, Nothing, Nothing, Nothing),
+        C::EndingOnce => (PastBounds, true, false, Forget, Forget, CappedRefusal),
         C::TxnOutcome => (Always, true, true, Nothing, Nothing, Nothing),
         C::Cancelled => (PastBounds, true, true, Nothing, Nothing, Nothing),
         C::Timer => (Always, false, true, Nothing, Nothing, Nothing),

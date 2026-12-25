@@ -22,10 +22,11 @@
 //! mapped SDK type (ADR-0016); the `announcement` crate compiles against this
 //! surface alone.
 
-// The panic set at deny outside test code (ADR-0051 §3).
+// The panic set and the overflow lint at deny outside test code (ADR-0051 §2, §3).
 #![cfg_attr(
     not(test),
     deny(
+        clippy::arithmetic_side_effects,
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
         clippy::cast_sign_loss,
@@ -51,6 +52,7 @@ pub mod event;
 pub mod failure_image;
 pub mod fold_payload;
 pub mod glare;
+pub mod glare_wait;
 pub mod header_update;
 pub mod in_dialog_relay;
 pub mod leg_end;
@@ -63,7 +65,6 @@ pub mod provisional;
 pub mod reason_phrase;
 pub mod redirect_contact;
 pub mod relayed_final;
-pub mod release_reason;
 mod request_record;
 pub mod rewrite;
 pub mod rule_call;

@@ -7,12 +7,10 @@ use std::net::SocketAddr;
 use sip_message::Method;
 use sip_net_testkit::{CaptureIndex, Captured};
 
+use super::writer::response_writer;
+
 /// The audit rule a caller's unACKed non-2xx INVITE final meets.
 pub(super) const RULE_UNACKED_NON_2XX: &str = "unacked-invite-non-2xx-final";
-
-/// The audit rule a UAS final under a To-tag none of its provisionals carried
-/// meets.
-pub(super) const RULE_TAG_CONSISTENCY: &str = "tag-consistency";
 
 /// The audit rule a BYE outside a confirmed dialog meets.
 pub(super) const RULE_EARLY_BYE: &str = "no-bye-outside-or-early-dialog";
@@ -35,15 +33,37 @@ pub(super) fn cancels_an_answered_invite(i: usize, capture: &CaptureIndex, upto:
 }
 
 /// Whether the final at index `i` of `capture` is a non-2xx to an INVITE
-/// after a 2xx to that INVITE sent to the same taker at or before
-/// `opened_at`, the kill.
+/// whose 2xx, sent to the same taker before it, another node wrote, one that
+/// had answered the INVITE at or before `opened_at`, the kill, while its own
+/// writer sent that taker no 2xx. The dead primary's 2xx may be captured just
+/// after the kill it left at.
 pub(super) fn non_2xx_after_the_dead_owners_2xx(
     i: usize,
     capture: &CaptureIndex,
     opened_at: u64,
 ) -> bool {
-    let taker = capture.entry(i).map(|e| e.to);
-    taker.is_some() && non_2xx_after_a_2xx(i, capture, taker, opened_at)
+    let (Some(entry), Some(resp)) = (capture.entry(i), capture.message(i)) else { return false };
+    if !is_invite_non_2xx(resp) {
+        return false;
+    }
+    let node = response_writer(i, resp, capture);
+    let same_invite = |r: &Captured| {
+        r.status().is_some()
+            && r.cseq_method == Method::Invite
+            && r.cseq == resp.cseq
+            && r.call_id == resp.call_id
+    };
+    let served_at_the_kill = |writer: SocketAddr| {
+        capture.before(i).any(|(_, e, r)| e.seq <= opened_at && e.from == writer && same_invite(r))
+    };
+    let accepters: Vec<SocketAddr> = capture
+        .before(i)
+        .filter(|(_, e, r)| e.to == entry.to && same_invite(r))
+        .filter(|(_, _, r)| r.status().is_some_and(|s| (200..300).contains(&s)))
+        .filter_map(|(j, _, r)| response_writer(j, r, capture))
+        .collect();
+    accepters.iter().all(|writer| Some(*writer) != node)
+        && accepters.into_iter().any(served_at_the_kill)
 }
 
 /// Whether the response at index `i` of `capture` is a provisional to an
@@ -54,23 +74,6 @@ pub(super) fn provisional_after_a_final(i: usize, capture: &CaptureIndex) -> boo
     resp.status().is_some_and(|s| (101..200).contains(&s))
         && resp.cseq_method == Method::Invite
         && answered_before(capture, i, u64::MAX, resp, Some(entry.to), finished)
-}
-
-/// Whether the final at index `i` of `capture` is a non-2xx to an INVITE,
-/// sent to `to` when it is stated, after a 2xx to that INVITE sent there and
-/// captured at or before `upto`.
-fn non_2xx_after_a_2xx(
-    i: usize,
-    capture: &CaptureIndex,
-    to: Option<SocketAddr>,
-    upto: u64,
-) -> bool {
-    let (Some(entry), Some(resp)) = (capture.entry(i), capture.message(i)) else { return false };
-    if to.is_some_and(|to| entry.to != to) {
-        return false;
-    }
-    let answer = |r: &Captured| r.status().is_some_and(|s| (200..300).contains(&s));
-    is_invite_non_2xx(resp) && answered_before(capture, i, upto, resp, to, answer)
 }
 
 /// Whether the final at index `i` of `capture` is a non-2xx to an INVITE
@@ -125,4 +128,67 @@ fn answered_before(
                 && also(resp)
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::trace::{Trace, COPY, DEAD};
+    use super::*;
+
+    #[test]
+    fn a_copys_non_2xx_after_the_dead_owners_2xx_is_declared() {
+        let mut trace = Trace::default();
+        let [_, killed_at] = trace.answer(DEAD, 100);
+        trace.answer(DEAD, 200);
+        let hops = trace.answer(COPY, 487);
+        let capture = trace.index();
+        let declared =
+            hops.map(|i| non_2xx_after_the_dead_owners_2xx(i, &capture, killed_at as u64));
+        assert_eq!(declared, [true, true], "its 2xx captured as the kill falls");
+    }
+
+    #[test]
+    fn a_nodes_non_2xx_after_its_own_2xx_keeps_the_finding() {
+        let mut trace = Trace::default();
+        let [_, killed_at] = trace.answer(COPY, 100);
+        trace.answer(COPY, 200);
+        let [_, refused] = trace.answer(COPY, 487);
+        assert!(!non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at as u64));
+    }
+
+    #[test]
+    fn a_copy_that_repeated_the_dead_owners_2xx_then_refuses_keeps_the_finding() {
+        let mut trace = Trace::default();
+        trace.answer(DEAD, 100);
+        let [_, killed_at] = trace.answer(DEAD, 200);
+        trace.answer(COPY, 200);
+        let [_, refused] = trace.answer(COPY, 487);
+        assert!(!non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at as u64));
+    }
+
+    #[test]
+    fn a_node_that_had_not_served_the_invite_at_the_kill_keeps_the_finding() {
+        let mut trace = Trace::default();
+        let [_, killed_at] = trace.answer(COPY, 100);
+        trace.answer(DEAD, 200);
+        let [_, refused] = trace.answer(COPY, 487);
+        assert!(!non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at as u64));
+    }
+
+    #[test]
+    fn a_copys_2xx_then_non_2xx_after_the_dead_owners_provisional_keeps_the_finding() {
+        let mut trace = Trace::default();
+        let [_, killed_at] = trace.answer(DEAD, 183);
+        trace.answer(COPY, 200);
+        let [_, refused] = trace.answer(COPY, 487);
+        assert!(!non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at as u64));
+    }
+
+    #[test]
+    fn a_non_2xx_after_a_2xx_that_never_reached_its_taker_keeps_the_finding() {
+        let mut trace = Trace::default();
+        let killed_at = trace.answer_to_proxy(DEAD, 200) as u64;
+        let [_, refused] = trace.answer(COPY, 487);
+        assert!(!non_2xx_after_the_dead_owners_2xx(refused, &trace.index(), killed_at));
+    }
 }

@@ -84,7 +84,6 @@ impl ActorScenario for BasicCall {
             automatics: Default::default(),
             ceiling: None,
             delta_policy: None,
-            reception_observer: None,
         })
     }
 }

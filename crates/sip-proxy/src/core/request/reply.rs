@@ -102,8 +102,8 @@ impl ProxyCore {
         .await
     }
 
-    /// Refuse the new request `req` with a 503, `retry_after_sec` being the
-    /// refusing stage's hint, counted once under `metric`: every later copy
+    /// Refuse the new request `req` with the bare 503, counted once under
+    /// `metric`: every later copy
     /// draws the same 503 from [`repeat_refusal`](Self::repeat_refusal).
     /// A request whose lines no response can echo is counted and left
     /// unanswered.
@@ -111,10 +111,9 @@ impl ProxyCore {
         &self,
         req: &SipRequest,
         arrival: Arrival,
-        retry_after_sec: u32,
         metric: &str,
     ) -> RouteOutcome {
-        if let Ok(resp) = self.refusals.refuse(req, arrival.src, retry_after_sec, self.now_ms()) {
+        if let Ok(resp) = self.refusals.refuse(req, arrival.src, self.now_ms()) {
             self.send_own_final(req, arrival, &resp).await;
         }
         self.metrics.record_reject(metric);
@@ -199,8 +198,8 @@ impl ProxyCore {
     }
 
     /// Refuse the request a `select_for_new_dialog` failure leaves without a
-    /// target. Each failure carries its own `Retry-After` base and reject
-    /// label; the 503 itself names neither (no `Reason`). An ACK is dropped,
+    /// target, with the bare 503 counted under the failure's reject label.
+    /// An ACK is dropped,
     /// and so is any request with no target before the proxy's first worker
     /// view: its sender's retransmission meets the view (ADR-0050 §5).
     pub(super) async fn reply_select_failure(
@@ -209,11 +208,9 @@ impl ProxyCore {
         arrival: Arrival,
         err: SelectError,
     ) -> RouteOutcome {
-        let (retry_after, metric) = match &err {
-            SelectError::NoTarget { .. } => (5u32, "no_target_available"),
-            SelectError::RateCapExhausted { retry_after_sec, .. } => {
-                (*retry_after_sec, "worker_rate_capped")
-            }
+        let metric = match &err {
+            SelectError::NoTarget { .. } => "no_target_available",
+            SelectError::RateCapExhausted { .. } => "worker_rate_capped",
         };
         if req.method() == Method::Ack {
             return self.drop_without_target(NoTargetDrop::of(req));
@@ -221,6 +218,6 @@ impl ProxyCore {
         if matches!(err, SelectError::NoTarget { .. }) && !self.first_view.is_in() {
             return self.drop_without_target(NoTargetDrop::of(req));
         }
-        self.refuse_new(req, arrival, retry_after, metric).await
+        self.refuse_new(req, arrival, metric).await
     }
 }

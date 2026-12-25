@@ -7,6 +7,7 @@ use call::{Call, CdrEvent};
 
 use crate::core_slot::is_core_slot;
 use crate::effects::{CriticalStateEffect, HandlerEffects};
+use b2bua_sdk::glare_wait::glare_wait_ms;
 use b2bua_sdk::model::RuleAction;
 
 use super::ActionExecutor;
@@ -36,13 +37,23 @@ impl ActionExecutor<'_> {
                 }
                 self.schedule(call, fx, key.clone(), delay.as_millis());
             }
-            RuleAction::SnoozeTimer { key, delay } => {
+            RuleAction::ScheduleGlareWait { key, band } => {
+                if key.timer_type.is_framework_only() {
+                    let detail = format!("a rule armed {key:?}; the arm is dropped");
+                    self.turn.notes.defect(crate::turn_notes::FRAMEWORK_TIMER, detail, call);
+                    return;
+                }
+                let wait_ms = glare_wait_ms(*band, self.turn.ids.draw());
+                self.schedule(call, fx, key.clone(), wait_ms);
+            }
+            RuleAction::SnoozeTimer(snooze) => {
+                let key = snooze.key();
                 if key.timer_type.is_framework_only() {
                     let detail = format!("a rule snoozed {key:?}; the snooze is dropped");
                     self.turn.notes.defect(crate::turn_notes::FRAMEWORK_TIMER, detail, call);
                     return;
                 }
-                self.snooze(call, fx, key.clone(), delay.as_millis());
+                self.snooze(call, fx, key.clone(), snooze.delay().as_millis());
             }
             RuleAction::CancelTimer { key } => self.disarm(call, fx, key),
             RuleAction::CancelAllTimers => {
@@ -119,7 +130,7 @@ impl ActionExecutor<'_> {
             }
             RuleAction::FailureAsyncHttp { request } => {
                 // One change number per admit the failover chain may send.
-                let chain = u64::from(crate::answer_deadline::FAILURE_CHAIN);
+                let chain = u64::from(crate::consult_budget::FAILURE_CHAIN);
                 fx.fire_and_forget.push(crate::effects::FireAndForgetEffect::FailureAsyncHttp {
                     call_ref: call.call_ref.clone(),
                     request: request.clone(),

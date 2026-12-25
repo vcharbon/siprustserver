@@ -274,20 +274,22 @@ async fn the_replicated_index_answers_every_lookup_like_the_live_one() {
     }
 }
 
-/// A key two calls both state (a callback context) belongs to the call that
-/// wrote it last; the other call leaving does not remove it.
+/// Two calls opened on one caller Call-ID dial legs that carry one Call-ID
+/// (ADR-0059): its key belongs to the call that wrote it last, and the other
+/// call leaving does not remove it.
 #[test]
 fn a_shared_key_stays_with_its_last_writer_when_the_other_call_leaves() {
     let s = state();
-    let (mut one, mut two) = (call_1(), call_2());
-    one.callback_context = Some("shared".into());
-    two.callback_context = Some("shared".into());
-    let r1 = one.call_ref.clone();
+    let one = call_with_b_leg("c1@alice", "alice", X, F1, "");
+    let two = call_with_b_leg("c1@alice", "alice-again", X, "f2", "");
+    let (r1, r2) = (one.call_ref.clone(), two.call_ref.clone());
+    let owner = || s.resolve_from_sip_key_sync(IndexLookup::Leg { call_id: X }).map(|h| h.call_ref);
     s.create_placed(one);
+    assert_eq!(owner(), Some(r1.clone()));
     s.create_placed(two);
+    assert_eq!(owner(), Some(r2.clone()), "the last writer's");
     s.remove(&r1);
-    assert!(
-        s.inner.lock().unwrap().sip_index.contains_key(&call::index_key::callback_key("shared")),
-        "call 2's entry survives call 1's removal"
-    );
+    assert_eq!(owner(), Some(r2.clone()), "call 2's entry survives call 1's removal");
+    s.remove(&r2);
+    assert_eq!(owner(), None);
 }

@@ -56,8 +56,21 @@ Read a failure in this order:
    (`FailoverHarness::tear_down`): the limiter at zero once the calls are
    over, no set freed by its lease while a surviving copy knew the call
    ended, then, past the copy lifetime, nothing of any call on any worker.
-5. **Anything else is a SUT defect.** A call that ends cleanly once the incident
-   struck is a pass outside the Guaranteed tier (ADR-0055 §1, §4); a request
+5. **Anything else: find the case**
+   ([guide/ha.md](../guide/ha.md#the-guarantee), "What is a defect").
+   - One worker lost, R1's preconditions holding: a SUT defect, unless R1's
+     exceptions list it. It is never weighed against no HA.
+   - One worker lost outside them (beside a partition, a stall or a latency
+     past R1's bound, or at sync `off`), or faults that lose no worker: a SUT
+     defect when it ends worse than the same faults with no HA, R2's
+     exceptions aside. Otherwise a limit of the design, which a sweep cell
+     accepts by a row of the window table, through an amendment of
+     ADR-0055 §11.
+   - Two workers lost: the calls they shared are lost, a limit of the design.
+   - What R3 forbids: a SUT defect in every case.
+
+   A call that ends cleanly once the incident struck is a pass outside the
+   Guaranteed tier (ADR-0055 §1, §4); a request
    left without its final, a dialog left open outside a lost call, a leak, or
    a CDR count outside §5 is not. A deviation no window covers is never given
    a new window, nor a departure from the uncut run a new exception, without
@@ -98,6 +111,11 @@ is the endurance twin). It cannot reproduce a host clock stepping mid-run.
 
 ## Design invariants: never reintroduce
 
+A fix for one fault is played against a partition with both owners alive, a
+slow or CPU-starved backup, and the Kubernetes API down before it is written.
+The fixes refused for good are in
+[guide/ha.md](../guide/ha.md#what-no-design-can-do).
+
 - **No time-based settle or handback.** Two copies of a call are reconciled by
   containment (ADR-0055 §7), never by a timer or a settle window. A takeover
   copy is shed when the transactions it serves clear (the transaction layer's
@@ -109,11 +127,12 @@ is the endurance twin). It cannot reproduce a host clock stepping mid-run.
   `sanitize_restored_timers`), never in the timer driver (ADR-0014, "Keepalive
   smoothing under the two-stream model"). Performance only: no correctness
   role, no timing assumption.
-- **A discharge of a body already terminal stays off the caller's wire**
-  ([ADR-0022 X5](../adr/0022-initial-invite-final-response-guarantee.md)): those
-  funnels enforce with `UnansweredCaller::Leave`, and only a live-serving
-  funnel answers an unanswered caller (`Answer`). The node holds no server
-  transaction for her INVITE, and a final from it would serve her twice.
+- **A discharge of a body already terminal mints no final**
+  ([ADR-0022 X5](../adr/0022-initial-invite-final-response-guarantee.md)): it
+  enforces with `UnansweredCaller::Leave` and sends the caller only what the
+  worker composed and may not have sent (ADR-0055 §3). Only a live-serving
+  funnel answers an unanswered caller (`Answer`): a final minted here would
+  serve her twice.
 - **Pristine reboot.** A restarted node, a backup included, comes back with
   zero live calls before reclaim; the failover harness hard-asserts it.
 - **Only the paced sweep evicts expired replica bodies**

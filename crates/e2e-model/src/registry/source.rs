@@ -7,7 +7,7 @@
 //! an error naming the source that brought it.
 //!
 //! Descriptors hold `'static` ids and legs. A source that builds them from
-//! runtime data (a document's shape name, its leg prefixes) interns them with
+//! runtime data (a document's shape name, its leg roles) interns them with
 //! [`intern`] / [`intern_legs`]: one allocation per distinct value for the
 //! process, however often a registry is rebuilt.
 
@@ -92,19 +92,6 @@ pub fn intern_legs(legs: &[LegSpec]) -> &'static [LegSpec] {
         return held;
     }
     let held: &'static [LegSpec] = Box::leak(legs.to_vec().into_boxed_slice());
-    table.insert(held);
-    held
-}
-
-/// The `'static` prefix list of a leg built from runtime data.
-pub fn intern_prefixes(prefixes: &[&str]) -> &'static [&'static str] {
-    static TABLE: OnceLock<Mutex<HashSet<&'static [&'static str]>>> = OnceLock::new();
-    let interned: Vec<&'static str> = prefixes.iter().map(|p| intern(p)).collect();
-    let mut table = TABLE.get_or_init(Default::default).lock().unwrap();
-    if let Some(&held) = table.get(interned.as_slice()) {
-        return held;
-    }
-    let held: &'static [&'static str] = Box::leak(interned.into_boxed_slice());
     table.insert(held);
     held
 }

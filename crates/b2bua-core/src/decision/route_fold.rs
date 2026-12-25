@@ -19,7 +19,7 @@ use sip_message::SipRequest;
 
 use crate::config::B2buaConfig;
 use crate::decision::{header_lines, no_answer_deadline};
-use crate::destination_allowlist::{classify_admission, AdmissionVerdict};
+use crate::destination_allowlist::admits;
 use crate::effects::{
     BufferedObservabilityEffect, HandlerEffects, HandlerResult, OutboundBody, OutboundSipEffect,
 };
@@ -28,7 +28,7 @@ use crate::rules::capabilities;
 use crate::rules::relay;
 use crate::timer_arm::arm;
 
-use super::schemas::{BodyUpdate, RouteDecision};
+use super::schemas::{BodyUpdate, RouteDecision, SipDestination};
 
 /// Bound on chained limiter-reject failovers, so a misconfigured loop
 /// (`/call/failure` keeps returning a limited destination) can't recurse
@@ -142,11 +142,10 @@ pub fn up_to_admit(
     // Seed per-service ext slices (service-layer activation gate).
     call = super::apply_reject::seed_service_ext(call, std::mem::take(&mut route.service_ext));
 
-    let home = relay::dialled_home(config, &call, route.destination.home.as_deref());
+    let home = relay::dialled_home(config, &call, route.destination.stated_home());
     // ── Destination allow-list: reject non-IP non-allow-listed destinations early ──
-    let admitted =
-        classify_admission(&route.destination.host, &config.worker_allowed_target_suffixes)
-            != AdmissionVerdict::Reject;
+    let SipDestination { host, peer, .. } = &route.destination;
+    let admitted = admits(host, peer.as_deref(), &config.worker_allowed_target_suffixes);
     let Some(home) = home.ok().filter(|_| admitted) else {
         let mut refused = crate::initial_invite::reject_call(
             call,
@@ -298,7 +297,7 @@ pub fn admitted(
     // Whether that INVITE carries an offer: the strategy's withhold and the
     // `fake-prack` delayed-offer fallback both read it.
     let offers_sdp = relay::mints_offer(a_invite, body_override.as_ref());
-    let withheld = capabilities::withheld_option_tags(&call, None, offers_sdp);
+    let withheld = capabilities::withheld_option_tags(&call, None, a_invite, offers_sdp);
     // A decision field that does not read has no destination behind it: refuse
     // the route rather than originate toward a fabricated address. The
     // caller gets a final (ADR-0022's guarantee holds) and the CDR names the
@@ -335,6 +334,7 @@ pub fn admitted(
         Err(err) => return undialled(call, a_invite, &err, fx, advertisement, now_ms),
     };
     effect.from_leg = Some(call.a_leg.leg_id.clone());
+    leg.peer = route.destination.stated_home().leg_peer().map(Box::new);
 
     let dialled_by = match &route.update_body {
         BodyUpdate::Keep | BodyUpdate::AttachParts(_) => None,

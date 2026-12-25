@@ -76,7 +76,9 @@ async fn an_invite_refused_at_receipt_on_the_second_home_is_refused_from_it() {
 
 #[tokio::test(start_paused = true)]
 async fn the_200_a_relinquished_transaction_owes_its_cancel_leaves_from_its_home() {
-    let mut node = Node::spawn_with("homes-owed-cancel-200", held()).await;
+    let reason = "the 487 leaves for the node that took the call, which no connection reaches";
+    let harness = Harness::over_datagrams("homes-owed-cancel-200", TRANSIT, reason);
+    let mut node = Node::spawn_over(harness, held(), |first| first).await;
     let call = ("z9hG4bK-in-owed", "in-owed@198.51.100.10");
     node.send(SECOND, &peer_request("INVITE", SECOND, call, None)).await;
     elapse_ms(20).await;

@@ -9,10 +9,11 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use sip_message::{SipMessage, SipParser, SipRequest, SipResponse};
+use sip_net::stream::PeerName;
 use sip_net::UdpEndpoint;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::event::{ClientTransactionHandle, TransactionEvent};
+use crate::event::ClientTransactionHandle;
 use crate::metrics::{MetricsInner, TransactionMetrics};
 use crate::pulse::LoopPulse;
 use crate::seed::{Reoffer, TxnSeed};
@@ -20,13 +21,16 @@ use call::TxnKind;
 
 pub use super::config::TransactionConfig;
 use super::event_age::EventAges;
-pub use super::event_receiver::TransactionEvents;
+pub use super::event_receiver::{LaneEvents, TransactionEvents};
 use super::held_cancel::CancelledInvite;
-use super::home::{Home, HomeId, HomeSendError, Homes, SpawnError};
+use super::home::{Home, HomeId, HomeSendError, Homes, Served, SpawnError};
 use super::key::{ServerTxnId, ServerTxnKey};
+use super::next_hop::NextHop;
 use super::orphan::OrphanOrigin;
 use super::owner::Owner;
+use super::reliable::Reliable;
 use super::run::run;
+use super::stream_gate::Queued;
 
 mod command;
 mod relinquish;
@@ -61,9 +65,11 @@ pub struct TransactionLayer {
     /// The owner loop's pulse: stamped from the instant a turn takes work
     /// until it waits again.
     owner_pulse: Arc<LoopPulse>,
-    /// How many homes the layer serves: a send naming another is refused
-    /// before it reaches the owner.
-    homes: usize,
+    /// The homes the layer serves: a send naming another is refused before it
+    /// reaches the owner.
+    homes: Reliable,
+    /// The endpoint of each home, where one authenticates its peers.
+    secured: Option<Arc<[std::sync::Weak<dyn UdpEndpoint>]>>,
 }
 
 impl TransactionLayer {
@@ -116,24 +122,21 @@ impl TransactionLayer {
         config: TransactionConfig,
     ) -> (Self, TransactionEvents) {
         #[expect(clippy::disallowed_methods, reason = "event_capacity is within EVENT_CAPACITY")]
-        let (events_tx, events_rx) = mpsc::channel::<TransactionEvent>(config.event_capacity());
+        let (events_tx, events_rx) = mpsc::channel::<Queued>(config.event_capacity());
         let ages = Arc::new(EventAges::new(config.event_capacity()));
         #[expect(clippy::disallowed_methods, reason = "the lane's bound is at least 1")]
-        let (keepalive_tx, keepalive_rx) = config
-            .keepalive_lane
-            .map(|bound| mpsc::channel::<TransactionEvent>(bound.max(1)))
-            .unzip();
+        let (keepalive_tx, keepalive_rx) =
+            config.keepalive_lane.map(|bound| mpsc::channel::<Queued>(bound.max(1))).unzip();
         #[expect(clippy::disallowed_methods, reason = "the lane's bound is at least 1")]
-        let (unattributed_tx, unattributed_rx) = config
-            .unattributed_lane
-            .map(|bound| mpsc::channel::<TransactionEvent>(bound.max(1)))
-            .unzip();
+        let (unattributed_tx, unattributed_rx) =
+            config.unattributed_lane.map(|bound| mpsc::channel::<Queued>(bound.max(1))).unzip();
         #[expect(clippy::disallowed_methods, reason = "COMMAND_CAPACITY is not zero")]
         let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(COMMAND_CAPACITY);
         let (forget_tx, forget_rx) = mpsc::unbounded_channel::<Forget>();
 
         let metrics_inner = Arc::new(MetricsInner::new());
-        let served = homes.count();
+        let served = Reliable::of(&homes);
+        let secured = homes.iter().any(Served::is_secured).then(|| homes.inbound().into());
         let metrics = TransactionMetrics::new(
             metrics_inner.clone(),
             events_tx.clone(),
@@ -144,21 +147,56 @@ impl TransactionLayer {
             TransactionEvents::new(events_rx, (keepalive_rx, unattributed_rx), ages.clone());
 
         let lanes = (keepalive_tx, unattributed_tx);
-        let owner = Owner::new(parser, (events_tx, ages), lanes, metrics_inner, config);
+        let owner =
+            Owner::new(parser, (events_tx, ages), lanes, metrics_inner, served.clone(), config);
         let owner_pulse = Arc::new(LoopPulse::new());
-        let owner_abort =
-            tokio::spawn(run(owner, homes, cmd_rx, forget_rx, owner_pulse.clone())).abort_handle();
+        let unreached = super::unreached::watch(&homes);
+        let turns = run(owner, homes, cmd_rx, forget_rx, unreached, owner_pulse.clone());
+        let owner_abort = tokio::spawn(turns).abort_handle();
 
-        (Self { cmd_tx, forget_tx, metrics, owner_abort, owner_pulse, homes: served }, events)
+        (
+            Self { cmd_tx, forget_tx, metrics, owner_abort, owner_pulse, homes: served, secured },
+            events,
+        )
     }
 
     /// `Ok` when the layer serves `home`.
     fn serving(&self, home: HomeId) -> Result<(), HomeSendError> {
-        if usize::from(home.index()) < self.homes {
-            Ok(())
-        } else {
-            Err(HomeSendError::Unserved(home))
-        }
+        self.homes.serves(home).map(drop).ok_or(HomeSendError::Unserved(home))
+    }
+
+    /// Whether what `home` receives comes on connections, whose peers send
+    /// nothing twice hop by hop; `false` for a home the layer does not serve.
+    pub fn is_over_connections(&self, home: HomeId) -> bool {
+        self.homes.serves(home).unwrap_or_default()
+    }
+
+    /// Whether a home it serves authenticates its peers.
+    pub fn authenticates_peers(&self) -> bool {
+        self.secured.is_some()
+    }
+
+    /// The authenticated peer a request sent from `home` to `address` alone goes
+    /// to: the only one expected there; `None` where there is none, or several, or
+    /// `home` authenticates nobody.
+    pub fn peer_at(&self, address: SocketAddr, home: HomeId) -> Option<PeerName> {
+        let endpoint = self.secured.as_ref()?.get(usize::from(home.index()))?;
+        endpoint.upgrade()?.peer_at(address)
+    }
+
+    /// Where the authenticated peer `name` is connected to `home` from, on the most
+    /// recent of its connections; `None` where it holds none.
+    pub fn address_of(&self, name: &PeerName, home: HomeId) -> Option<SocketAddr> {
+        let endpoint = self.secured.as_ref()?.get(usize::from(home.index()))?;
+        endpoint.upgrade()?.address_of(name)
+    }
+
+    /// Where every answer to `req`, received from `src` on `home`, goes (RFC
+    /// 3261 §18.2.2): the address its server transaction answers. Over UDP the
+    /// response target of its top Via as stamped from `src` (RFC 3581 §4),
+    /// whether or not the layer could write the stamp; on a connection `src`.
+    pub fn answered_at(&self, req: &SipRequest, src: SocketAddr, home: HomeId) -> SocketAddr {
+        self.homes.answered_at(req.top_via(), src, home)
     }
 
     pub fn metrics(&self) -> &TransactionMetrics {
@@ -214,7 +252,7 @@ impl TransactionLayer {
         dest: SocketAddr,
         txn_type: TxnKind,
     ) -> Result<ClientTransactionHandle, TransactionLayerClosed> {
-        self.request_from(msg, dest, txn_type, HomeId::FIRST).await
+        self.request_from(msg, dest.into(), txn_type, HomeId::FIRST).await
     }
 
     /// [`send_request`](Self::send_request) from `home`. A home the layer
@@ -224,15 +262,17 @@ impl TransactionLayer {
     /// transaction sends after — its retransmissions, its CANCEL, the ACK of
     /// its non-2xx final. A CANCEL on the branch of a live client INVITE
     /// transaction leaves from that transaction's home, whatever `home` says.
+    /// Where peers are authenticated all of it goes to the peer `dest` names, else
+    /// to the one expected at its address, whose responses alone are taken.
     pub async fn send_request_on(
         &self,
         msg: SipRequest,
-        dest: SocketAddr,
+        dest: impl Into<NextHop>,
         txn_type: TxnKind,
         home: HomeId,
     ) -> Result<ClientTransactionHandle, HomeSendError> {
         self.serving(home)?;
-        Ok(self.request_from(msg, dest, txn_type, home).await?)
+        Ok(self.request_from(msg, dest.into(), txn_type, home).await?)
     }
 
     /// The request's roundtrip, `msg` boxed before the future is built: the
@@ -240,7 +280,7 @@ impl TransactionLayer {
     fn request_from(
         &self,
         msg: SipRequest,
-        dest: SocketAddr,
+        dest: NextHop,
         txn_type: TxnKind,
         home: HomeId,
     ) -> impl Future<Output = Result<ClientTransactionHandle, TransactionLayerClosed>> + '_ {
@@ -370,7 +410,7 @@ impl TransactionLayer {
         buf: Vec<u8>,
         dest: SocketAddr,
     ) -> Result<(), TransactionLayerClosed> {
-        self.raw_from(call_id, buf, dest, HomeId::FIRST).await
+        self.raw_from(call_id, buf, dest.into(), HomeId::FIRST).await
     }
 
     /// [`send_raw`](Self::send_raw) from `home`; a home the layer does not
@@ -379,18 +419,18 @@ impl TransactionLayer {
         &self,
         call_id: &str,
         buf: Vec<u8>,
-        dest: SocketAddr,
+        dest: impl Into<NextHop>,
         home: HomeId,
     ) -> Result<(), HomeSendError> {
         self.serving(home)?;
-        Ok(self.raw_from(call_id, buf, dest, home).await?)
+        Ok(self.raw_from(call_id, buf, dest.into(), home).await?)
     }
 
     async fn raw_from(
         &self,
         call_id: &str,
         buf: Vec<u8>,
-        dest: SocketAddr,
+        dest: NextHop,
         home: HomeId,
     ) -> Result<(), TransactionLayerClosed> {
         let call_id = call_id.to_string();
@@ -408,7 +448,23 @@ impl TransactionLayer {
         call_ref: &str,
         seeds: Vec<TxnSeed>,
     ) -> Result<usize, TransactionLayerClosed> {
-        self.roundtrip(|reply| Command::Seed { call_ref: call_ref.to_string(), seeds, reply }).await
+        self.seed_over(call_ref, seeds, None).await
+    }
+
+    /// [`seed`](Self::seed) in place of the server transaction `over`: while
+    /// it has sent no final and holds no answers to a CANCEL it is deleted
+    /// with nothing sent, as
+    /// [`relinquish_unanswered_server`](Self::relinquish_unanswered_server)
+    /// deletes it, and no copy of its request comes between the two. The
+    /// caller knows `over` to be a copy of a request the seeds rebuild.
+    pub async fn seed_over(
+        &self,
+        call_ref: &str,
+        seeds: Vec<TxnSeed>,
+        over: Option<ServerTxnKey>,
+    ) -> Result<usize, TransactionLayerClosed> {
+        let call_ref = call_ref.to_string();
+        self.roundtrip(|reply| Command::Seed { call_ref, seeds, over, reply }).await
     }
 
     /// Hand back a datagram this layer already emitted, to be processed
@@ -427,12 +483,13 @@ impl TransactionLayer {
         message: SipMessage,
         src: SocketAddr,
     ) -> Result<Reoffer, TransactionLayerClosed> {
-        self.reoffer_from(message, src, HomeId::FIRST).await
+        self.reoffer_from(message, (src, HomeId::FIRST)).await
     }
 
     /// [`reoffer`](Self::reoffer), the datagram taken as arrived on `home`,
     /// the one the event that carried it named; refused with nothing taken
-    /// when the layer does not serve `home`.
+    /// when the layer does not serve `home`. The peer that sent it is not told:
+    /// a client transaction whose peer is known takes no response so.
     pub async fn reoffer_on(
         &self,
         message: SipMessage,
@@ -440,15 +497,14 @@ impl TransactionLayer {
         home: HomeId,
     ) -> Result<Reoffer, HomeSendError> {
         self.serving(home)?;
-        Ok(self.reoffer_from(message, src, home).await?)
+        Ok(self.reoffer_from(message, (src, home)).await?)
     }
 
     /// The reoffer's roundtrip, `message` boxed before the future is built.
     fn reoffer_from(
         &self,
         message: SipMessage,
-        src: SocketAddr,
-        home: HomeId,
+        (src, home): (SocketAddr, HomeId),
     ) -> impl Future<Output = Result<Reoffer, TransactionLayerClosed>> + '_ {
         let message = Box::new(message);
         self.roundtrip(move |reply| Command::Reoffer { message, src, home, reply })
@@ -539,8 +595,9 @@ impl TransactionLayer {
     /// answer to one of them has no transaction to ride unless a copy of its
     /// request reopened it. The UAC's retransmission
     /// (RFC 3261 §17.1.2.2) is admitted afresh — and meets no call — instead
-    /// of being absorbed until its Timer F. INVITE transactions are kept.
-    /// Returns how many were forgotten.
+    /// of being absorbed until its Timer F. On a connection no retransmission
+    /// comes: the transaction waits T1 for an answer, then sends 481. INVITE
+    /// transactions are kept. Returns how many were forgotten.
     pub async fn forget_unanswered_of_call(
         &self,
         call_ref: &str,
@@ -633,37 +690,38 @@ impl TransactionLayer {
         cseq: u32,
         invite: CancelledInvite,
     ) -> Result<bool, TransactionLayerClosed> {
-        self.release_cancel_from((call_id, from_tag, cseq), invite, HomeId::FIRST).await
+        self.release_held((call_id, from_tag, cseq), invite, (HomeId::FIRST, None)).await
     }
 
-    /// [`release_cancel`](Self::release_cancel) of the INVITE of `home`, the
-    /// home its `Cancelled` event names; refused with nothing released when
-    /// the layer does not serve `home`.
-    pub async fn release_cancel_on(
+    /// [`release_cancel`](Self::release_cancel) of the INVITE of `home` that `peer`
+    /// cancelled, as its `Cancelled` event names both; refused with nothing
+    /// released when the layer does not serve `home`.
+    pub async fn release_cancel_from(
         &self,
         call_id: &str,
         from_tag: &str,
         cseq: u32,
         invite: CancelledInvite,
         home: HomeId,
+        peer: Option<Arc<str>>,
     ) -> Result<bool, HomeSendError> {
         self.serving(home)?;
-        Ok(self.release_cancel_from((call_id, from_tag, cseq), invite, home).await?)
+        Ok(self.release_held((call_id, from_tag, cseq), invite, (home, peer)).await?)
     }
 
-    async fn release_cancel_from(
+    async fn release_held(
         &self,
         (call_id, from_tag, cseq): (&str, &str, u32),
         invite: CancelledInvite,
-        home: HomeId,
+        whence: (HomeId, Option<Arc<str>>),
     ) -> Result<bool, TransactionLayerClosed> {
         let (call_id, from_tag) = (call_id.to_string(), from_tag.to_string());
         let release =
-            |reply| Command::ReleaseCancel { call_id, from_tag, cseq, invite, home, reply };
+            |reply| Command::ReleaseCancel { call_id, from_tag, cseq, invite, whence, reply };
         self.roundtrip(release).await
     }
 
-    /// Ask to be notified (via [`TransactionEvent::CallQuiesced`]) when the last
+    /// Ask to be notified (via [`crate::TransactionEvent::CallQuiesced`]) when the last
     /// transaction serving `call_ref` clears — the push signal the B2BUA
     /// acting-backup self-release (ADR-0014) arms when it takes a dialog over.
     /// What serves it is what

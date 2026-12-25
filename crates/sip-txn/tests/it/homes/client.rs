@@ -9,7 +9,7 @@ use crate::common::{addr, elapse_ms};
 
 #[tokio::test(start_paused = true)]
 async fn an_invite_sent_on_the_second_home_retransmits_and_acks_its_486_from_it() {
-    let mut node = Node::spawn("homes-client-invite").await;
+    let mut node = Node::spawn_resending("homes-client-invite", config()).await;
     let call = ("z9hG4bK-out-busy", "out-busy@192.0.2.2");
     let invite = node_request("INVITE", call);
     node.txn.send_request_on(invite, addr(PEER), TxnKind::Invite, ON_SECOND).await.unwrap();
@@ -89,7 +89,7 @@ async fn the_tus_ack_of_a_2xx_leaves_from_its_invites_home_whatever_its_command_
 
 #[tokio::test(start_paused = true)]
 async fn a_response_on_another_home_than_its_transaction_is_dropped_and_counted() {
-    let mut node = Node::spawn("homes-response-off-home").await;
+    let mut node = Node::spawn_resending("homes-response-off-home", config()).await;
     let call = ("z9hG4bK-out-off-home", "out-off-home@192.0.2.2");
     let invite = node_request("INVITE", call);
     node.txn.send_request_on(invite, addr(PEER), TxnKind::Invite, ON_SECOND).await.unwrap();

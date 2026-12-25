@@ -6,17 +6,20 @@ consumer could not read). What makes the CDR measurement doubtful is a
 `class_failed` integrity finding: an export cut with CDRs still owed (whose
 missing CDRs are then not charged), unreadable payloads or observations, and no
 observation at all while answered calls exist. The CDRs of a firing stopped
-with `abandon` join the firing instead of records (`cdr_firings`).
+with `abandon` join the firing instead of records (`cdr_firings`). A second
+CDR of a call's incarnation joins nothing: it is listed in the verdict's
+`cdr_pairs`, never charged.
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import jsonval as jv
 from .cdr_firings import abandoned_firings, firing_impacts, split
-from .cdrjoin import join
+from .cdrjoin import deduped, join
 from .classify import Impact
 from .jsonval import Json, as_obj
 from .profile import Profile
@@ -45,12 +48,22 @@ def _owed(collect: Json) -> str:
     return counts
 
 
-def cdr_impacts_of(run_dir: Path, profile: Profile, records: list[Json], schemas: SchemaSet) -> tuple[list[Impact], list[Json]]:
+@dataclass(frozen=True)
+class CdrSide:
+    """The CDR side of a verdict: the mismatches, the integrity findings, and
+    the Call-IDs of each second CDR of an incarnation, a reading only."""
+
+    impacts: list[Impact] = field(default_factory=lambda: [])
+    found: list[Json] = field(default_factory=lambda: [])
+    pairs: list[str] = field(default_factory=lambda: [])
+
+
+def cdr_impacts_of(run_dir: Path, profile: Profile, records: list[Json], schemas: SchemaSet) -> CdrSide:
     if not profile.cdr_join:
-        return [], []
+        return CdrSide()
     p, cp = run_dir / "cdrs.jsonl", run_dir / "cdrs-collect.json"
     if not p.is_file() or not cp.is_file():
-        return [], [_failed("the run directory holds no CDR export")]
+        return CdrSide(found=[_failed("the run directory holds no CDR export")])
     collect = as_obj(json.loads(cp.read_text()))
     found: list[Json] = []
     complete = jv.boolean(collect, "complete")
@@ -70,15 +83,17 @@ def cdr_impacts_of(run_dir: Path, profile: Profile, records: list[Json], schemas
         found.append(_failed(f"{bad} observations break cdr-observation.v1"))
     run = jv.string(as_obj(json.loads((run_dir / "run-meta.json").read_text())), "run")
     firings = abandoned_firings(run_dir, run)
-    good, of_firings = split(valid, firings)
+    kept, repeats = deduped(valid)
+    pairs = [jv.string(c, "call_id") for c in repeats]
+    good, of_firings = split(kept, firings)
     answered = sum(1 for r in records if jv.opt_number(r, "answered_at_ms") is not None)
     if not good and answered:
         found.append(_failed(f"no CDR observation for {answered} answered calls; is the consumer shipping?"))
-        return [], found
+        return CdrSide(found=found, pairs=pairs)
     required = profile.cdr_required
     out = join(records, good, charge_missing=complete, required=lambda r: any(m.matches(r) for m in required))
     for f in firings:
         out += firing_impacts(f, of_firings.get(f.mark, []), complete)
         if f.calls is None:
             found.append(_failed(f"the abandoned firing {f.mark} holds no count taken at its hold: its calls are uncounted"))
-    return out, found
+    return CdrSide(out, found, pairs)

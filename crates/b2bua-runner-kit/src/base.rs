@@ -7,6 +7,8 @@ use b2bua::admission::Refusals;
 use b2bua::config::B2buaConfig;
 use b2bua::metrics::{B2buaMetrics, UdpTransportMetrics};
 use sip_clock::Clock;
+use sip_message::Transport;
+use sip_net::listeners::Listener;
 use sip_net::UdpEndpoint;
 
 use crate::RunnerEnv;
@@ -34,7 +36,7 @@ pub struct RunnerBase {
     /// [`deps`](Self::deps) hands it to the core.
     pub identity: String,
     /// The UDP transport metrics over [`Self::endpoint`] and each further
-    /// home's: the configured queue bound of one socket, the deepest home's
+    /// home's that carries datagrams: the configured queue bound of one socket, the deepest home's
     /// queue, the longest queue wait, the counters summed over the homes.
     pub udp_metrics: UdpTransportMetrics,
     /// The worker's identifier generator, keyed from the OS RNG at bind;
@@ -44,12 +46,22 @@ pub struct RunnerBase {
     /// every home's endpoint; [`deps`](Self::deps) hands the core the same
     /// instance, so a runner swapping one swaps both.
     pub refusals: Refusals,
-    /// The process-wide metrics registry the core exports at `/metrics`.
+    /// The process-wide metrics registry the core exports at `/metrics`. Each home that
+    /// takes connections counts them in its [`traffic`](B2buaMetrics::traffic): a runner
+    /// that swaps it keeps that one ([`B2buaMetrics::counting_in`]).
     pub metrics: B2buaMetrics,
     /// System wall clock (transaction/dialog timers fire for real).
     pub clock: Clock,
     /// Resolved probe/metrics HTTP listen address.
     pub metrics_sa: SocketAddr,
+}
+
+impl RunnerBase {
+    /// The homes that take connections, by their names.
+    pub(crate) fn listeners(&self) -> Arc<[Listener]> {
+        let over_streams = self.further_homes.iter().filter(|home| home.takes_connections());
+        over_streams.map(|home| (home.name.clone(), home.endpoint.clone())).collect()
+    }
 }
 
 /// A home of the node beyond the first, bound: its socket bound as the first
@@ -62,4 +74,10 @@ pub struct BoundHome {
     /// The home's shared bound UDP endpoint, the core's receive loop and
     /// sends on one clone of it.
     pub endpoint: Arc<dyn UdpEndpoint>,
+}
+
+impl BoundHome {
+    pub(crate) fn takes_connections(&self) -> bool {
+        self.endpoint.transport() != Transport::Udp
+    }
 }

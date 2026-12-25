@@ -3,6 +3,7 @@
 //! (`layer::commands` runs them).
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use sip_message::{SipMessage, SipRequest, SipResponse};
@@ -15,13 +16,14 @@ use call::TxnKind;
 use super::super::held_cancel::CancelledInvite;
 use super::super::home::HomeId;
 use super::super::key::ServerTxnKey;
+use super::super::next_hop::NextHop;
 use super::super::orphan::OrphanOrigin;
 
 /// Every send names the home it leaves from where no transaction decides it.
 pub(in crate::layer) enum Command {
     SendRequest {
         msg: Box<SipRequest>,
-        dest: SocketAddr,
+        dest: NextHop,
         home: HomeId,
         txn_type: TxnKind,
         reply: oneshot::Sender<ClientTransactionHandle>,
@@ -47,15 +49,17 @@ pub(in crate::layer) enum Command {
     SendRaw {
         call_id: String,
         buf: Vec<u8>,
-        dest: SocketAddr,
+        dest: NextHop,
         home: HomeId,
         reply: oneshot::Sender<()>,
     },
     /// Rebuild the in-flight INVITE transactions a materialised call names
-    /// (ADR-0014); replies with how many went in.
+    /// (ADR-0014), the server transaction `over` relinquished first while it
+    /// is unanswered; replies with how many went in.
     Seed {
         call_ref: String,
         seeds: Vec<TxnSeed>,
+        over: Option<ServerTxnKey>,
         reply: oneshot::Sender<usize>,
     },
     /// Process a datagram the consumer already holds against the map as it now
@@ -149,13 +153,14 @@ pub(in crate::layer) enum Command {
         reply: oneshot::Sender<usize>,
     },
     /// Send the held answers to a CANCEL of the INVITE named by its Call-ID,
-    /// From-tag and CSeq number, of `home`; replies whether they left.
+    /// From-tag and CSeq number, of the home and the authenticated peer `whence`
+    /// states; replies whether they left.
     ReleaseCancel {
         call_id: String,
         from_tag: String,
         cseq: u32,
         invite: CancelledInvite,
-        home: HomeId,
+        whence: (HomeId, Option<Arc<str>>),
         reply: oneshot::Sender<bool>,
     },
     /// Send the held ACK of the client INVITE transaction at `branch`;

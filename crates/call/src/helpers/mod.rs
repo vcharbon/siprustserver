@@ -16,7 +16,8 @@
 //!   - [`compared`] — the compared fields of a call record and the closed
 //!     exempt list (ADR-0055 §7)
 //!   - [`sequence`] — the in-dialog requests two copies of one call carry:
-//!     the sequences they reached, the relays they hold
+//!     the sequences they reached, the relays they hold, the REFERs they
+//!     sent or took
 //!   - [`dialog`] — CSeq, INVITE glare, SDP cache
 //!   - [`request_records`] — the request records a call's dialogs hold: add,
 //!     find by final or branch, close (ADR-0055 §2)
@@ -74,13 +75,14 @@ pub use attempt::{
     dialled_leg_ended, end_attempt, find_attempt, join_attempt, next_attempt_id, open_attempt,
     settle_attempts,
 };
-pub use compared::{merge_exempt, same_state, with_own_running};
+pub use compared::{merge_exempt, same_state, with_later_answer_deadlines, with_own_running};
 pub use decision_log::mark_decision;
 pub use dialog::{
     advance_peer_cseq, bump_our_cseq, cache_sdp_on_leg_dialog, cached_sdp_for_leg_dialog,
-    invite_glare, invite_in_progress, invite_transaction_open, own_request_offer_unanswered,
-    peer_update_pending, refusal_unacknowledged, request_offer_unanswered,
-    sender_invite_unacknowledged, sender_invite_unanswered, InviteInProgress,
+    invite_glare, invite_in_progress, invite_transaction_open, note_peer_refer,
+    own_request_offer_unanswered, peer_update_pending, refusal_unacknowledged,
+    request_offer_unanswered, sender_invite_unacknowledged, sender_invite_unanswered,
+    sent_request_pending, InviteInProgress,
 };
 pub use earlier_acks::{earlier_ack, earlier_ack_mut};
 pub use instants::shift_instants;
@@ -96,7 +98,8 @@ pub use leg::{
     add_b_leg, callee_dialog, callee_dialog_mut, caller_answered, caller_dialog, caller_dialog_mut,
     carrying_dialog, dialog_with_peer, dialog_with_peer_mut, find_b_leg, find_b_leg_by_call_id,
     find_leg, is_adopted, is_fully_resolved, leg_call_id_number, leg_is_going_away,
-    leg_is_resolved, leg_kind, leg_own_tag, mark_rang, next_b_leg_id, own_dialog, same_leg,
+    leg_is_resolved, leg_kind, leg_own_tag, mark_rang, next_b_leg_id, own_dialog,
+    record_dialled_provisional, same_leg,
 };
 pub use leg_end::{
     abandon_leg, cancel_early_dialogs, record_cancel_sent, record_cancelled_invite,
@@ -111,9 +114,9 @@ pub use obligation::{
     restate_leg_invite, restate_retained, retained_for, Scope,
 };
 pub use peering::{
-    a_tag_shown, all_peered_legs, call_carrying_legs, carries_call, fronting_dialog, get_peer,
-    merge_leg, note_shown, relay_peer_dialog, relay_peer_dialog_ready, resolve_relay_peer,
-    split_leg, RelayPeer,
+    a_tag_shown, all_peered_legs, bridged_peer, call_carrying_legs, carries_call, fronting_dialog,
+    get_peer, merge_leg, note_shown, relay_peer_dialog, relay_peer_dialog_ready,
+    resolve_relay_peer, split_leg, RelayPeer,
 };
 pub use prack_disposition::{
     answerable_shown, named_by, prack_disposition, responder_dialog_carries_prack, AnswerableShown,
@@ -128,11 +131,14 @@ pub use reliable::{
 };
 pub use request_records::{
     add_record, answered_record, cancel_relay, close_held, close_record, drop_keepalive_records,
-    every_record, find_relay, held_record, holds_relayed_cancel, next_held_deadline,
-    record_with_branch, relay_cancel, remove_relay, take_overdue_held, Answers, RecordHolder,
+    end_subscribed, every_record, find_relay, held_record, holds_relayed_cancel,
+    next_held_deadline, record_with_branch, relay_cancel, remove_relay, take_overdue_held, Answers,
+    RecordHolder,
 };
 pub use resolved::{response_origin, Resolved, ResponseFacts, ResponseOrigin, UNRESOLVED};
-pub use sequence::{holds_records_of, keep_dialogs, raise_sequences};
+pub use sequence::{
+    holds_records_of, keep_dialogs, raise_sequences, sent_past, settled_in, union_refers,
+};
 pub use services::{
     promote_pem_promoted, promote_pem_state, promote_pem_window_open, record_relay_first_18x_value,
     refer_processed_locally, relay_first_18x_first_relayed, relay_first_18x_messages,

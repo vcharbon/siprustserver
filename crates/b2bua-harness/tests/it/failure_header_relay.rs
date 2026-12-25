@@ -614,15 +614,15 @@ async fn a_capacity_refusal_carries_none_of_the_failed_peers_headers() {
     let _report = s.finish().await;
 }
 
-/// The message cap's 503 is the stack's own refusal: a call that passes
-/// `max_messages_per_call` in the turn that folds bob's failure into a
+/// The events limit's 503 is the stack's own refusal: a call that passes
+/// `max_events_per_call` in the turn that folds bob's failure into a
 /// reroute answers alice a 503 that carries nothing bob stated, and carol,
 /// dialled in that turn, is CANCELled once she rings (RFC 3261 §9.1).
 #[tokio::test(start_paused = true)]
-async fn the_message_caps_final_carries_none_of_the_failed_peers_headers() {
-    let s = B2buaScene::with_b2bua("failure-hdr-message-cap", |_bob_port| {
+async fn the_events_limits_final_carries_none_of_the_failed_peers_headers() {
+    let s = B2buaScene::with_b2bua("failure-hdr-event-cap", |_bob_port| {
         B2buaSut::builder(Arc::new(ScriptedDecisionEngine::numbering_plan()))
-            .tune(|c| c.max_messages_per_call = 2)
+            .tune(|c| (c.max_messages_per_call, c.max_events_per_call) = (2, 2))
     })
     .await;
     let carol = s.h.agent("carol", &format!("127.0.0.1:{CAROL_PORT}")).await;

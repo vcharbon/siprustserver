@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
+use scenario_harness::Harness;
 
 /// Admitted by the default allow-list (`.svc.cluster.local`), never resolved.
 const NAMED_CALLEE: &str = "callee.ns.svc.cluster.local";
@@ -51,7 +52,10 @@ async fn a_b_leg_invite_to_a_name_fails_the_attempt_at_once() {
 #[tokio::test(start_paused = true)]
 async fn an_in_dialog_bye_to_a_named_target_is_logged_and_the_call_still_ends() {
     let (_log_guard, log) = observe_testkit::test_buffer();
-    let s = B2buaScene::new("unaddressable-in-dialog-target").await;
+    let why = "what is for a peer known by name needs no address";
+    let h = Harness::of_unnamed_peers("unaddressable-in-dialog-target", why);
+    let route = |bob_port| B2buaSut::route_all_to("127.0.0.1", bob_port);
+    let s = B2buaScene::on_harness(h, route).await;
     let target = "sip:alice@alice.invalid:5060";
     let mut call = s
         .alice

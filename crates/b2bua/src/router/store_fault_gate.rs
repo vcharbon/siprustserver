@@ -69,11 +69,15 @@ pub(super) async fn in_dialog_store_fault_gate(
             // (the call is untouched) and still holds the fired instance, so the
             // re-arm keeps its generation and its fire reaches the call; a later
             // HA restore sanitizes past-due entries.
-            let interval_ms = ctx.config.keepalive_interval_sec * 1000;
+            let interval_ms = ctx.config.keepalive_interval_sec.saturating_mul(1000);
             let entry = TimerEntry {
                 key: key.clone(),
                 generation: *generation,
-                fire_at: cap_keepalive_fire_at(now_ms + interval_ms, now_ms, interval_ms),
+                fire_at: cap_keepalive_fire_at(
+                    now_ms.saturating_add(interval_ms),
+                    now_ms,
+                    interval_ms,
+                ),
             };
             let incarnation = event.incarnation().map(str::to_string);
             ctx.timers.schedule(entry, call_ref.to_string(), incarnation).await;
@@ -106,7 +110,7 @@ pub(super) async fn refuse_on_store_fault(
             }
             ctx.rewrite_answer(call, req, src, &mut resp);
         }
-        let dest = super::reply_to::reply_to(req, src);
+        let dest = super::reply_to::reply_to(&ctx.txn, req, (src, home));
         let _ = ctx.txn.send_response_on(resp, dest, sip_txn::HomeId::new(home)).await;
     }
     ctx.metrics.bump_store_fault_rejected();

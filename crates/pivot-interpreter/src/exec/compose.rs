@@ -32,7 +32,8 @@ impl<'a, 'p> Runner<'a, 'p> {
     }
 
     /// The final an auto ACK step acknowledges: the newest one still answering an
-    /// un-ACKed INVITE this leg sent, else the newest answering any of them.
+    /// un-ACKed INVITE this leg sent, else the newest the leg received, which
+    /// may name a CSeq the leg never sent ([`Self::foreign_final`]).
     ///
     /// LEG STATE names the transaction, never the step's captured `cseq` (§6.3)
     /// — the same resolution `LegStack::ack_for` composes against, fallback
@@ -47,15 +48,27 @@ impl<'a, 'p> Runner<'a, 'p> {
     pub(super) fn final_for(&self, step: &CompiledStep) -> Option<SipResponse> {
         let stack = self.stacks.get(&step.leg)?;
         let outstanding: BTreeSet<u32> = stack.outstanding_invites().collect();
-        let sent: BTreeSet<u32> = stack.sent_invite_cseqs().collect();
         let pool = self.finals.get(&step.leg)?;
-        let newest =
-            |seqs: &BTreeSet<u32>| pool.iter().rev().find(|r| seqs.contains(&r.cseq().seq()));
-        newest(&outstanding).or_else(|| newest(&sent)).cloned()
+        let answering = pool.iter().rev().find(|r| outstanding.contains(&r.cseq().seq()));
+        answering.or_else(|| pool.last()).cloned()
+    }
+
+    /// The finding of an ACK step whose final names a CSeq no INVITE of its leg
+    /// carries (`sent`, those they do): the final answers nothing this leg sent
+    /// (RFC 3261 §17.1.3), and the ACK acknowledges the newest INVITE instead.
+    fn foreign_final(step: &CompiledStep, response: &SipResponse, sent: &[u32]) -> Option<Failure> {
+        let cseq = response.cseq().seq();
+        (!sent.is_empty() && !sent.contains(&cseq)).then(|| Failure::CheckFailed {
+            site: format!("step {:?}", step.id),
+            field: "cseq".into(),
+            op: "sent-invite".into(),
+            expected: listed(sent),
+            observed: format!("{} to INVITE CSeq {cseq}", response.status()),
+        })
     }
 
     /// The CSeqs of every INVITE `leg` has sent, in send order: the transactions
-    /// [`Self::final_for`] looks through, so a refusal names what it looked at.
+    /// a final it acknowledges can answer.
     pub(super) fn sent_invites(&self, leg: &str) -> Vec<u32> {
         self.stacks.get(leg).map(|s| s.sent_invite_cseqs().collect()).unwrap_or_default()
     }
@@ -208,14 +221,16 @@ impl<'a, 'p> Runner<'a, 'p> {
                     fail(if sent_invites.is_empty() {
                         "no final response to ACK: this leg sent no INVITE".into()
                     } else {
-                        let cseqs: Vec<String> = sent_invites.iter().map(u32::to_string).collect();
                         format!(
                             "no final response to ACK: nothing has answered any INVITE this \
                              leg sent, CSeq {}",
-                            cseqs.join(", ")
+                            listed(&sent_invites)
                         )
                     })
                 })?;
+                if let Some(finding) = Self::foreign_final(step, &response, &sent_invites) {
+                    self.instance.fail(finding);
+                }
                 stack
                     .ack_for(&response, &headers, body, content_type, cseq_override)
                     .map_err(|e| fail(e.to_string()))?
@@ -282,6 +297,11 @@ impl<'a, 'p> Runner<'a, 'p> {
         preserved_block(step, effects, &rendered, &message)?;
         Ok(message)
     }
+}
+
+/// CSeq numbers as a finding states them.
+fn listed(cseqs: &[u32]) -> String {
+    cseqs.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
 }
 
 /// Hold a preserved emission to the block the document stores (§11): a

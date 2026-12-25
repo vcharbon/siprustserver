@@ -1,14 +1,16 @@
-//! The entry of each Call-ID each home carries (ADR-0063 §1, §3, §4; ADR-0079): how
-//! many datagrams it received and sent under it, the mute a Call-ID past its
-//! budget is under, what its trip reports, and the copy records its server
+//! The entry of each Call-ID each home carries (ADR-0063 §1, §3, §4; ADR-0079),
+//! one for each peer that is authenticated ([`counted_as`]): how many datagrams
+//! it received and sent under it, the mute a Call-ID past its budget is under, what its trip reports, and the copy records its server
 //! transactions left behind. The map is bounded: a Call-ID new to a full map
 //! takes the place of an idle entry, and an entry that is muted, counts a
 //! resident transaction or keeps a copy record is never evicted. Node-local:
 //! every ownership move counts from zero (§5).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
+use sip_net::stream::PeerName;
 use tokio::time::Instant;
 
 use crate::event::CallIdBudgetTrip;
@@ -47,6 +49,16 @@ impl CallIdBudget {
     /// The Call-IDs counted at once by default: every Call-ID of 100 000
     /// two-leg calls, and 64·T1 of ended ones at 800 calls a second.
     pub const ENTRIES: usize = 262_144;
+}
+
+/// What the entry of `call_id` with the authenticated `peer`, if any, is held under:
+/// what one peer sends under a Call-ID it learned spends nothing of another's, and
+/// mutes nobody else.
+pub(super) fn counted_as<'a>(call_id: &'a str, peer: Option<&PeerName>) -> Cow<'a, str> {
+    match peer {
+        Some(peer) => Cow::Owned(format!("{call_id}\n{peer}")),
+        None => Cow::Borrowed(call_id),
+    }
 }
 
 /// What the budget decided for one datagram under a Call-ID.
@@ -233,6 +245,7 @@ fn count(
     entry.queued = None;
     Admission::Tripped(CallIdBudgetTrip {
         call_id: call_id.to_string(),
+        peer: None,
         home,
         caller_tags: entry.caller_tags.clone(),
         call_refs: entry.call_refs.clone(),

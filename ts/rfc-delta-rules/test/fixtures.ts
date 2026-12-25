@@ -36,9 +36,7 @@ interface RfcFixture {
 
 /** A run that recorded nothing. */
 const EMPTY_RUN: Classifier.RunShape = {
-  messages: 0,
   legs: 0,
-  legsTornDownBySystem: 0,
   openers: new Map(),
   receptions: new Map(),
   sent: new Map(),
@@ -330,6 +328,18 @@ const rangUnder = (...contacts: ReadonlyArray<string>): RfcFacts =>
       ]
     }
   })
+
+const contactOnNotifyAnswer = headerProbe({ name: "Contact", step: "s10", scope: answering(200, "NOTIFY"), replayed: ["<sip:198.51.100.20:5090>"] })
+
+/** Leg A's confirmed dialog, the replay's tag `t1`: `before` as she received it, then the replay's 2xx to her NOTIFY at s10. */
+const notifiedAfter = (...before: ReadonlyArray<Classifier.Reception>): RfcFacts =>
+  ranWith({ s10: "A" }, {
+    receptions: { A: [...before, { step: "s10", status: 200, cseqMethod: "NOTIFY", toTag: "t1", contact: "<sip:198.51.100.20:5090>" }] }
+  })
+
+const answeredUnder = (contact: string, toTag = "t1"): Classifier.Reception => ({ status: 200, cseqMethod: "INVITE", toTag, contact })
+
+const refusedUnder = (contact: string): Classifier.Reception => ({ status: 488, cseqMethod: "INVITE", toTag: "t1", contact })
 
 const RELAYED_SET = "INVITE, ACK, PRACK, CANCEL, BYE"
 
@@ -672,7 +682,16 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
     named: [
       { probe: headerProbe({ name: "Contact", scope: on200Bye, replayed: ["<sip:198.51.100.20:5090>"] }) },
       { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.20:5090>") },
-      { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.21:5090>", "<sip:198.51.100.20:5090>") }
+      { probe: contactOnPrackAnswer, facts: rangUnder("<sip:198.51.100.21:5090>", "<sip:198.51.100.20:5090>") },
+      { probe: contactOnNotifyAnswer, facts: notifiedAfter(answeredUnder("<sip:198.51.100.20:5090>")) },
+      {
+        probe: contactOnNotifyAnswer,
+        facts: notifiedAfter({ method: "INVITE", cseqMethod: "INVITE", from: "<sip:bob@198.51.100.20>;tag=t1", contact: "<sip:198.51.100.20:5090>" })
+      },
+      {
+        probe: contactOnNotifyAnswer,
+        facts: notifiedAfter(answeredUnder("<sip:198.51.100.20:5090>"), refusedUnder("<sip:198.51.100.21:5090>"))
+      }
     ],
     visible: [
       {
@@ -691,6 +710,24 @@ const STACK_OWNED: ReadonlyArray<RfcFixture> = [
         leftTo: undefined,
         probe: contactOnPrackAnswer,
         facts: rangUnder("<sip:198.51.100.20:5090>", "<sip:198.51.100.21:5090>")
+      },
+      {
+        defect: "a Contact on a 2xx to NOTIFY that moves the dialog's target (RFC 3261 §12.2.1.2)",
+        leftTo: undefined,
+        probe: contactOnNotifyAnswer,
+        facts: notifiedAfter(answeredUnder("<sip:198.51.100.20:5090>"), answeredUnder("<sip:198.51.100.21:5090>"))
+      },
+      {
+        defect: "a Contact on a 2xx to NOTIFY the replay stated on a 488 alone, which sets no target",
+        leftTo: undefined,
+        probe: contactOnNotifyAnswer,
+        facts: notifiedAfter(answeredUnder("<sip:198.51.100.21:5090>"), refusedUnder("<sip:198.51.100.20:5090>"))
+      },
+      {
+        defect: "a Contact on a 2xx to NOTIFY the replay stated on another dialog of the leg alone",
+        leftTo: undefined,
+        probe: contactOnNotifyAnswer,
+        facts: notifiedAfter(answeredUnder("<sip:198.51.100.20:5090>", "t2"))
       },
       {
         defect: "a Contact the replay adds on a 2xx to UPDATE: a target refresh (RFC 3261 §12.2)",
@@ -1132,17 +1169,6 @@ const CAPABILITY: ReadonlyArray<RfcFixture> = [
     }]
   },
   {
-    id: "failure-final-allow-events-relayed",
-    named: [{
-      probe: headerProbe({ name: "Allow-Events", scope: answering(404, "INVITE"), replayed: ["presence"], inbound: true, inboundValues: ["presence"] })
-    }],
-    visible: [{
-      defect: "an Allow-Events no peer handed in",
-      leftTo: "capability-set-added-by-stack",
-      probe: headerProbe({ name: "Allow-Events", scope: answering(404, "INVITE"), replayed: ["presence"] })
-    }]
-  },
-  {
     id: "in-dialog-supported-relayed",
     named: [
       { probe: peerSupported(inDialog("INVITE"), "s40") },
@@ -1374,9 +1400,9 @@ const prackAheadOfCancel = (
   })
 }
 const inPlaceOfCancel = (observed: string) => shape({ shape: "method-substitution", expected: "CANCEL", observed }, undefined, "s10")
-/** A PRACK no step claimed that arrived on leg B under CSeq `cseq`, as a stray of `kind`. */
-const strayPrack = (kind: "serviced-stray" | "extra-message", cseq = 2): Probe.Probe => ({
-  ...(shape(kind === "serviced-stray" ? { shape: kind, method: "PRACK", action: "auto-reacted" } : { shape: kind, method: "PRACK" }) as Probe.ShapeProbe),
+/** A PRACK no step claimed that arrived on leg B under CSeq `cseq`, as a stray of `kind`, answered as `action` where serviced. */
+const strayPrack = (kind: "serviced-stray" | "extra-message", cseq = 2, action = "auto-reacted"): Probe.Probe => ({
+  ...(shape(kind === "serviced-stray" ? { shape: kind, method: "PRACK", action } : { shape: kind, method: "PRACK" }) as Probe.ShapeProbe),
   stray: { leg: "B", cseq }
 })
 
@@ -1416,6 +1442,12 @@ const SHAPE: ReadonlyArray<RfcFixture> = [
         probe: strayPrack("serviced-stray", 9),
         facts: prackAheadOfCancel()
       },
+      ...["cseq-backwards", "cseq-skip"].map((action) => ({
+        defect: `a stray PRACK acknowledging a reliable provisional under a CSeq out of the dialog's sequence (${action})`,
+        leftTo: undefined,
+        probe: strayPrack("serviced-stray", 2, action),
+        facts: prackAheadOfCancel()
+      })),
       {
         defect: "a PRACK where the CANCEL was due, the CANCEL never arriving",
         leftTo: undefined,

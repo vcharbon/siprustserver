@@ -4,15 +4,17 @@
 
 use call::{Call, Direction, IndexHit, IndexLookup, KeyKind};
 use sip_message::header::{ParamValue, Via};
-use sip_message::{Method, SipMessage};
+use sip_message::{Method, SipMessage, SipRequest};
 
 use super::deferred_parks::DeferredParks;
 use super::materialise::{names_server_branch, names_unanswered_caller_invite};
 use super::topology_cookie::foreign_primary;
 use super::undecided::is_undecided;
+use super::unrestored::copies_parked;
 use super::RouterCtx;
 use crate::store::StoreError;
 use b2bua_sdk::event::CallEvent;
+use sip_txn::SentFor;
 
 /// How an event resolves to a call + the leg it arrived on.
 pub(super) struct Resolution {
@@ -31,10 +33,10 @@ pub(super) struct Resolution {
     /// until [`bind_indexed_leg`](Self::bind_indexed_leg) names the leg that
     /// owns the key.
     pub(super) indexed: Option<KeyKind>,
-    /// A copy of the caller's initial INVITE of this node's own call whose
-    /// park a bulk reclaim deferred ([`InitialInvite::Deferred`]), judged at
-    /// its turn (`super::deferred_copy`).
-    pub(super) deferred_copy: bool,
+    /// A copy of the caller's initial INVITE of this node's own call that
+    /// awaits its restore ([`InitialInvite::Unrestored`]), judged at its turn
+    /// (`super::unrestored`).
+    pub(super) unrestored_copy: bool,
 }
 
 impl Resolution {
@@ -71,11 +73,52 @@ impl Resolution {
 }
 
 /// Resolve the `callRef`, source leg and incarnation for an event
-/// (synchronous, no blocking).
-pub(super) fn resolve(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
+/// (synchronous, no blocking). A response of an authenticated peer that answered a
+/// client transaction is of the call and the leg its request was sent for, `sent_for`,
+/// whatever its Via marks: the peer that answers writes that Via, and knows no other
+/// call by its branch.
+pub(super) fn resolve(
+    ctx: &RouterCtx,
+    event: &CallEvent,
+    sent_for: Option<&SentFor>,
+) -> Resolution {
+    if let Some(sent_for) = sent_for {
+        return resolve_answer(sent_for);
+    }
     let mut res = resolve_call(ctx, event);
     res.incarnation = incarnation(event, res.call_ref.as_deref());
     res
+}
+
+/// The call and the leg a request of this node was sent for; of no call where it
+/// marked none.
+fn resolve_answer(sent_for: &SentFor) -> Resolution {
+    let source_leg_id = sent_for.leg_id.clone().unwrap_or_else(|| "a".into());
+    let stated = sent_for.call_ref.as_deref().zip(sent_for.incarnation_mark.as_deref());
+    Resolution {
+        direction: leg_direction(&source_leg_id),
+        call_ref: sent_for.call_ref.clone(),
+        source_leg_id,
+        initial_invite: false,
+        incarnation: stated.map(|(call_ref, mark)| call::derive_incarnation(call_ref, mark)),
+        indexed: None,
+        unrestored_copy: false,
+    }
+}
+
+/// Whether the response `event` carries marks another call or leg on its Via than
+/// the one its request was `sent_for`. One that dropped the marks tells nothing.
+pub(super) fn marks_another_call(event: &CallEvent, sent_for: &SentFor) -> bool {
+    let CallEvent::Sip { message, .. } = event else { return false };
+    let SipMessage::Response(resp) = message.as_ref() else { return false };
+    let read = |name: &str| {
+        let mark = resp.top_via().param(name).and_then(ParamValue::as_str);
+        mark.map(crate::stack_identity::decode_param)
+    };
+    let differs = |marked: Option<String>, own: &Option<String>| {
+        marked.is_some_and(|marked| own.as_ref() != Some(&marked))
+    };
+    differs(read("cr"), &sent_for.call_ref) || differs(read("lg"), &sent_for.leg_id)
 }
 
 /// The incarnation `event` states for the call `call_ref` names
@@ -97,16 +140,28 @@ fn incarnation(event: &CallEvent, call_ref: Option<&str>) -> Option<String> {
     Some(call::derive_incarnation(call_ref?, &mark))
 }
 
+/// The `callRef` of the call an INVITE of `call_id` and `from_tag` opens here: of the
+/// authenticated `peer` that sent it, if any, and apart from another's under the same
+/// two.
+fn call_ref_of(ctx: &RouterCtx, (call_id, from_tag): (&str, &str), peer: Option<&str>) -> String {
+    let node = &ctx.config.self_ordinal;
+    match peer {
+        None => call::derive_call_ref(node, call_id, from_tag),
+        Some(peer) => {
+            let mark = ctx.stateless_tagger.for_caller(peer, call_id, from_tag);
+            call::derive_call_ref_of(node, call_id, from_tag, &mark)
+        }
+    }
+}
+
 fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
     match event {
-        CallEvent::Sip { message, .. } => match message.as_ref() {
+        CallEvent::Sip { message, peer, .. } => match message.as_ref() {
             SipMessage::Request(req) => {
                 if req.method() == Method::Invite && req.to().tag().is_none() {
-                    let call_ref = call::derive_call_ref(
-                        &ctx.config.self_ordinal,
-                        req.call_id().as_str(),
-                        req.from().tag().unwrap_or(""),
-                    );
+                    let from_tag = req.from().tag().unwrap_or("");
+                    let call_ref =
+                        call_ref_of(ctx, (req.call_id().as_str(), from_tag), peer.as_deref());
                     return Resolution {
                         call_ref: Some(call_ref),
                         source_leg_id: "a".into(),
@@ -114,7 +169,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                         initial_invite: true,
                         incarnation: None,
                         indexed: None,
-                        deferred_copy: false,
+                        unrestored_copy: false,
                     };
                 }
                 // In-dialog request: read our cr/lg from the Request-URI params.
@@ -131,7 +186,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                     initial_invite: false,
                     incarnation: None,
                     indexed: None,
-                    deferred_copy: false,
+                    unrestored_copy: false,
                 };
                 if let Some(leg) = request_leg(req) {
                     res.direction = leg_direction(&leg);
@@ -140,7 +195,8 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                 match stated_call_ref(req) {
                     Some(call_ref) => res.call_ref = Some(call_ref),
                     None => {
-                        if let Some(hit) = ctx.state.resolve_from_sip_key_sync(request_lookup(req))
+                        if let Some(hit) =
+                            ctx.state.resolve_from_peer(request_lookup(req), peer.as_deref())
                         {
                             res.found_by_index(hit, event);
                         }
@@ -158,17 +214,19 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                     initial_invite: false,
                     incarnation: None,
                     indexed: None,
-                    deferred_copy: false,
+                    unrestored_copy: false,
                 };
                 if res.call_ref.is_none() {
-                    if let Some(hit) = ctx.state.resolve_from_sip_key_sync(response_lookup(resp)) {
+                    if let Some(hit) =
+                        ctx.state.resolve_from_peer(response_lookup(resp), peer.as_deref())
+                    {
                         res.found_by_index(hit, event);
                     }
                 }
                 res
             }
         },
-        CallEvent::Cancelled { call_id, from_tag, .. } => {
+        CallEvent::Cancelled { call_id, from_tag, peer, .. } => {
             // The index names the call when it holds the cancelled INVITE's
             // identity (see `IndexLookup::Cancel` for which keys qualify). On a
             // miss the callRef is derived as the INVITE derived it, so a CANCEL
@@ -177,11 +235,9 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
             // and takes the orphan path in `process`.
             let call_ref = ctx
                 .state
-                .resolve_from_sip_key_sync(IndexLookup::Cancel { call_id, from_tag })
+                .resolve_from_peer(IndexLookup::Cancel { call_id, from_tag }, peer.as_deref())
                 .map(|hit| hit.call_ref)
-                .unwrap_or_else(|| {
-                    call::derive_call_ref(&ctx.config.self_ordinal, call_id, from_tag)
-                });
+                .unwrap_or_else(|| call_ref_of(ctx, (call_id, from_tag), peer.as_deref()));
             Resolution {
                 call_ref: Some(call_ref),
                 source_leg_id: "a".into(),
@@ -189,7 +245,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                 initial_invite: false,
                 incarnation: None,
                 indexed: None,
-                deferred_copy: false,
+                unrestored_copy: false,
             }
         }
         CallEvent::Timeout { call_ref, leg_id, .. } => {
@@ -201,7 +257,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                 initial_invite: false,
                 incarnation: None,
                 indexed: None,
-                deferred_copy: false,
+                unrestored_copy: false,
             }
         }
         CallEvent::Timer { call_ref, key, .. } => {
@@ -213,7 +269,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
                 initial_invite: false,
                 incarnation: None,
                 indexed: None,
-                deferred_copy: false,
+                unrestored_copy: false,
             }
         }
         CallEvent::InternalEvent { call_ref, .. } => Resolution {
@@ -223,7 +279,7 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
             initial_invite: false,
             incarnation: None,
             indexed: None,
-            deferred_copy: false,
+            unrestored_copy: false,
         },
         // A lifecycle event is delivered, never dispatched: it names no call.
         CallEvent::Lifecycle(_) => Resolution {
@@ -233,29 +289,34 @@ fn resolve_call(ctx: &RouterCtx, event: &CallEvent) -> Resolution {
             initial_invite: false,
             incarnation: None,
             indexed: None,
-            deferred_copy: false,
+            unrestored_copy: false,
         },
     }
 }
 
 /// Recover the takeover call of an in-dialog SIP request from the replica
-/// store's SIP index (the acting-backup production path). In-dialog requests
-/// (those carrying a To-tag) and a CANCEL — which names its INVITE's Call-ID
-/// and From-tag (RFC 3261 §9.1), the same key, for a ringing call a peer
-/// admitted — are candidates; an initial request, a response, or a non-SIP
-/// event is never a dialog takeover. `Ok(None)` when not applicable or no
-/// replica matches — the caller then treats the event as unroutable; `Err`
-/// when the replica read failed.
+/// store's SIP index (the acting-backup production path). The requests that
+/// name a dialog ([`names_a_dialog`]) are candidates; an initial request, a
+/// response, or a non-SIP event is never a dialog takeover. `Ok(None)` when not
+/// applicable or no replica matches — the caller then treats the event as
+/// unroutable; `Err` when the replica read failed.
 pub(super) async fn replica_takeover(
     ctx: &RouterCtx,
     event: &CallEvent,
 ) -> Result<Option<IndexHit>, StoreError> {
     let CallEvent::Sip { message, .. } = event else { return Ok(None) };
     let SipMessage::Request(req) = message.as_ref() else { return Ok(None) };
-    if req.to().tag().is_none() && req.method() != Method::Cancel {
+    if !names_a_dialog(req) {
         return Ok(None);
     }
     ctx.state.resolve_from_replica_index(request_lookup(req)).await
+}
+
+/// Whether `req` names a dialog of a call: it carries a To-tag, or it is a
+/// CANCEL, which names its INVITE's Call-ID and From-tag (RFC 3261 §9.1), the
+/// same key, for a ringing call.
+pub(super) fn names_a_dialog(req: &SipRequest) -> bool {
+    req.to().tag().is_some() || req.method() == Method::Cancel
 }
 
 /// The `callRef` of this node's own call an initial INVITE names, as a copy
@@ -279,11 +340,12 @@ pub(super) enum InitialInvite {
     /// dropped while that worker lives, and answered the bare 503 once it
     /// reads dead here ([`super::foreign_copy`]).
     Foreign { primary: String },
-    /// A copy of the initial INVITE of this node's own call whose park a bulk
-    /// reclaim deferred, until its deferred arming ran
-    /// ([`DeferredParks::copies`]): it queues on that call's queue, unjudged,
-    /// keeping its transaction, and is judged at its turn.
-    Deferred,
+    /// A copy of the initial INVITE of this node's own call that awaits its
+    /// restore: parked ([`copies_parked`]), or its park deferred by a bulk
+    /// reclaim, until its deferred arming ran ([`DeferredParks::copies`]). It
+    /// queues on that call's queue, unjudged, keeping its transaction, and is
+    /// judged at its turn.
+    Unrestored,
 }
 
 /// **A copy of a replicated call's initial INVITE.** An INVITE with no To-tag,
@@ -298,8 +360,8 @@ pub(super) enum InitialInvite {
 /// another primary is that primary's (the proxy re-placed its
 /// retransmission): foreign. Any other is this node's own, as is every
 /// INVITE of a node that does not replicate: it backs up no primary. Before
-/// the replicated calls, one copying the INVITE of a call of `parks`, the
-/// parks a bulk reclaim deferred, is that call's.
+/// the replicated calls, one copying the INVITE of a parked call, or of a call
+/// of `parks`, the parks a bulk reclaim deferred, is that call's.
 pub(super) async fn initial_invite_copy(
     ctx: &RouterCtx,
     event: &CallEvent,
@@ -315,8 +377,8 @@ pub(super) async fn initial_invite_copy(
     if !ctx.state.replicates() || ctx.unborn.holds(derived, cseq) {
         return InitialInvite::Own;
     }
-    if parks.is_some_and(|parks| parks.copies(req)) {
-        return InitialInvite::Deferred;
+    if parks.is_some_and(|parks| parks.copies(req)) || copies_parked(ctx, derived, req) {
+        return InitialInvite::Unrestored;
     }
     if ctx.state.contains(derived) {
         return InitialInvite::Own;
@@ -363,19 +425,20 @@ fn stated_call_ref(req: &sip_message::SipRequest) -> Option<String> {
 
 /// Whether the router attributes the server transaction of `req` to the call
 /// it resolves `req` to: `req` states no `callRef` (an element rewrote its
-/// Request-URI, so the call is found by dialog identity) and opens a
-/// transaction the transaction layer attributes by the Request-URI when it
-/// states one. An ACK opens none and a CANCEL's transaction is attributed to
+/// Request-URI, so the call is found by dialog identity), or an authenticated peer
+/// sent it, whose word on it is judged first (`is_of_a_peer`); and it opens a
+/// transaction the transaction layer attributes by the Request-URI when nobody is
+/// authenticated and it states one. An ACK opens none and a CANCEL's transaction is attributed to
 /// no call. An out-of-dialog INVITE's is not attributed here: one that opens
 /// a call is attributed to none, and one that copies a call's INVITE is
 /// relinquished or takes the attribution of the seed whose final it takes.
-pub(super) fn attributed_on_resolution(req: &sip_message::SipRequest) -> bool {
+pub(super) fn attributed_on_resolution(req: &sip_message::SipRequest, is_of_a_peer: bool) -> bool {
     let method = req.method();
     let opens_call = method == Method::Invite && req.to().tag().is_none();
     !opens_call
         && method != Method::Ack
         && method != Method::Cancel
-        && stated_call_ref(req).is_none()
+        && (is_of_a_peer || stated_call_ref(req).is_none())
 }
 
 /// The index lookup for a request that carries no `callRef` of ours: a CANCEL

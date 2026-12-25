@@ -19,6 +19,8 @@ pub use agent::echo;
 pub mod anchors;
 pub mod callee_group;
 pub mod callflow;
+mod carrier;
+pub use carrier::transport_of;
 pub mod claim;
 pub mod contact_form;
 pub mod decoration;
@@ -36,6 +38,7 @@ pub mod realcall;
 pub mod report;
 pub mod rfc_timers;
 pub mod run;
+mod tls_mesh;
 pub mod ugly_framing;
 
 /// Default one-hop transit delay (ms) the harness gives the simulated fabric.
@@ -51,7 +54,7 @@ pub const SIMULATED_TRANSIT_DELAY_MS: u64 = 100;
 // This is the primary surface — scenarios should not hand-author headers.
 pub(crate) use agent::shared_cseq_applier;
 pub use agent::{
-    collected_finding_gates, expect_failure, forwarded_request, forwarded_response,
+    answer_to, collected_finding_gates, expect_failure, forwarded_request, forwarded_response,
     request_next_hop, response_next_hop, Agent, AgentMedia, CancelHandle, ClientInvite,
     ClientReinvite, Dialog, DumpSection, FailedRun, FailureView, Harness, InDialogRequest,
     InDialogTxn, Inbound, Invite, ListenerQuality, MediaElement, OutOfDialogRequest, Party, Proxy,
@@ -61,9 +64,7 @@ pub use agent::{
 // so a `send_template`/`expect_template` caller reaches the harness and its
 // templates from one crate.
 pub use sip_message::{Automatic, CseqOp, CseqOpAt, CseqPattern, DelayedAutomatic, HeaderClass};
-pub use sip_template::{
-    EmitOpts, MatchOpts, MessageTemplate, Mismatch, TemplateHeader, TemplateStart,
-};
+pub use sip_template::{MatchOpts, MessageTemplate, Mismatch, TemplateHeader, TemplateStart};
 // Multi-callee routing: several logical agents on one bound socket, demuxed by
 // the shared R-URI leg-picker (the transfer Bob/Charlie/David fabric).
 pub use callee_group::{CalleeGroup, CalleeGroupBuilder};

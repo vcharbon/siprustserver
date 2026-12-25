@@ -136,19 +136,6 @@ async fn serve_on_runs_the_accept_loop_on_a_pre_bound_listener() {
     assert!(get(server.addr(), "/healthz").await.contains("200 OK"));
 }
 
-#[tokio::test]
-async fn serve_on_live_fails_healthz_on_a_pre_bound_listener_while_not_live() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let server = ProbeServer::serve_on_live(
-        listener,
-        routes("", always(ProbeState::Ready)),
-        Arc::new(|| false),
-    )
-    .unwrap();
-    let r = get(server.addr(), "/healthz").await;
-    assert!(r.contains("503") && r.contains("stalled"), "{r}");
-}
-
 async fn request(addr: std::net::SocketAddr, method: &str, path: &str) -> String {
     let mut s = TcpStream::connect(addr).await.unwrap();
     s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await.unwrap();
@@ -324,7 +311,7 @@ struct Exhausted {
 impl Incoming for Exhausted {
     async fn accept(&self) -> std::io::Result<TcpStream> {
         let failing =
-            self.failures.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            self.failures.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         match failing {
             Ok(_) => Err(std::io::Error::from_raw_os_error(EMFILE)),
             Err(_) => Incoming::accept(&self.listener).await,
@@ -422,10 +409,25 @@ fn a_metrics_render_past_its_bound_answers_503() {
         ProbeServer::serve_std_rendering_on(&control, render, listener, routes, None).unwrap();
     let metrics = get_within(server.addr(), "/metrics", Duration::from_secs(2));
     assert!(
-        metrics.as_deref().is_some_and(|r| r.contains("503") && r.contains("render timed out")),
+        metrics.as_deref().is_some_and(|r| r.contains("503") && r.contains("not rendered")),
         "answered past the bound: {metrics:?}"
     );
     let ready = get_within(server.addr(), "/ready", Duration::from_millis(300));
     assert!(ready.is_some_and(|r| r.contains("200 OK")), "/ready answers");
     drop(main);
+}
+
+/// A scraper takes a body as whole: a render that failed gives none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_metrics_render_that_panics_answers_503() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let ready = always(ProbeState::Ready);
+    let routes = ProbeRoutes { metrics: Arc::new(|| panic!("no body")), ..routes("", ready) };
+    let on = Handle::current();
+    let render = RenderOn { runtime: on.clone(), bound: Duration::from_secs(2) };
+    let server = ProbeServer::serve_std_rendering_on(&on, render, listener, routes, None).unwrap();
+    let addr = server.addr();
+    let get = move || get_within(addr, "/metrics", Duration::from_secs(2));
+    let metrics = tokio::task::spawn_blocking(get).await.unwrap();
+    assert!(metrics.as_deref().is_some_and(|r| r.contains("503")), "{metrics:?}");
 }

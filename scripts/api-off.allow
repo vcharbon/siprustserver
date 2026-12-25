@@ -56,3 +56,31 @@ sip_message::header::Uri::user_without_password
 # The scene's canonical call, the entry of its media variant; without the
 # feature it is the signalling-only call.
 b2bua_harness::B2buaScene::call
+
+# The byte bounds on the headers a message-ring entry keeps, the lines a capture
+# returns under them and their configuration, in both builds.
+sip_message::capture
+b2bua_sdk::config::CaptureLimits
+b2bua_sdk::config::CdrConfig::capture_limits
+b2bua_sdk::config::CdrConfig::served_first_headers
+sip_message::SipMessage::captured_headers
+sip_message::SipRequest::captured_headers
+sip_message::SipResponse::captured_headers
+
+# The two limits on what a call takes between two keepalives, their teardown,
+# what a turn notes of them and the metrics that show them, in both builds.
+b2bua_core::rule_chain::message_cap
+b2bua_core::turn_notes::TurnNotes::message_cap_terminated
+b2bua_core::turn_notes::TurnNotes::message_caps
+b2bua_core::turn_notes::TurnNotes::runaway
+b2bua_core::turn_notes::TurnNotes::runaways
+b2bua_core::turn_notes::TurnNotes::window_closed
+b2bua_core::turn_notes::TurnNotes::closed_window
+b2bua_sdk::B2buaConfig::max_events_per_call
+b2bua::metrics::catalogue::caps::CALL_WINDOW_EVENTS
+b2bua::metrics::catalogue::caps::CALL_WINDOW_MESSAGES
+b2bua::metrics::catalogue::caps::WINDOW_BUCKETS
+b2bua::metrics::catalogue::plain::EVENT_CAP_TERMINATED
+b2bua::B2buaMetrics::bump_event_cap_terminated
+b2bua::B2buaMetrics::event_cap_terminated_total
+b2bua::B2buaMetrics::observe_call_window

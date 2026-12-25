@@ -8,7 +8,7 @@
 use std::net::SocketAddr;
 
 use sip_message::header::{self, ParamValue, Uri};
-use sip_message::SipStr;
+use sip_message::{SipStr, Transport};
 
 /// A Contact's form beyond its address; the default is the bare
 /// `<sip:name@ip:port>`.
@@ -31,14 +31,24 @@ impl ContactForm {
         *self == ContactForm::default()
     }
 
-    /// The Contact of the UA named `name` at `addr` under this form.
-    pub(crate) fn contact(&self, name: &str, addr: SocketAddr) -> header::Contact {
+    /// The Contact of the UA named `name` at `addr` over `transport` under this
+    /// form, whose own `transport` parameter stands where it states one.
+    pub(crate) fn contact(
+        &self,
+        name: &str,
+        addr: SocketAddr,
+        transport: Transport,
+    ) -> header::Contact {
         let user = match &self.user_param {
             Some(param) => format!("{name};{param}"),
             None => name.to_string(),
         };
         let host = SipStr::owned(&addr.ip().to_string());
         let mut uri = Uri::sip_user(SipStr::owned(&user), host).with_port(addr.port());
+        let stated = self.uri_params.iter().any(|(n, _)| n.eq_ignore_ascii_case("transport"));
+        if let Some(transport) = transport.in_uri().filter(|_| !stated) {
+            uri = uri.with_param("transport", ParamValue::Token(SipStr::from_static(transport)));
+        }
         for (name, value) in &self.uri_params {
             uri = match value {
                 Some(v) => uri.with_param(SipStr::owned(name), ParamValue::Token(SipStr::owned(v))),
@@ -73,13 +83,17 @@ mod tests {
         };
         let addr: SocketAddr = "192.0.2.7:5062".parse().unwrap();
         assert_eq!(
-            form.contact("alice", addr).to_string(),
+            form.contact("alice", addr, Transport::Udp).to_string(),
             "\"Fz Party\" <sip:alice;fz-u=1@192.0.2.7:5062;Transport=UDP;ob>\
              ;expires=3600;+sip.instance=\"<urn:uuid:1>\""
         );
         assert_eq!(
-            ContactForm::default().contact("alice", addr).to_string(),
+            ContactForm::default().contact("alice", addr, Transport::Udp).to_string(),
             "<sip:alice@192.0.2.7:5062>"
+        );
+        assert_eq!(
+            ContactForm::default().contact("alice", addr, Transport::Tcp).to_string(),
+            "<sip:alice@192.0.2.7:5062;transport=tcp>"
         );
     }
 }

@@ -11,7 +11,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sip_message::sniff::identity;
 use sip_net::{
-    RecvTap, SendError, SendTap, SocketBuffers, UdpEndpoint, UdpEndpointCounters, UdpPacket,
+    Recipient, RecvTap, SendError, SendTap, SocketBuffers, StreamCounters, UdpEndpoint,
+    UdpEndpointCounters, UdpPacket,
 };
 use tokio::time::Instant;
 
@@ -135,6 +136,9 @@ impl UdpEndpoint for EchoEndpoint {
     fn queue_wait(&self) -> Duration {
         self.inner.queue_wait()
     }
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        self.inner.arrival_age(arrival_ms)
+    }
     fn queue_max(&self) -> usize {
         self.inner.queue_max()
     }
@@ -147,11 +151,42 @@ impl UdpEndpoint for EchoEndpoint {
     fn install_recv_tap(&self, tap: RecvTap) -> bool {
         self.inner.install_recv_tap(tap)
     }
+
+    fn install_unreached_tap(&self, tap: sip_net::UnreachedTap) -> bool {
+        self.inner.install_unreached_tap(tap)
+    }
     fn install_send_tap(&self, tap: SendTap) -> bool {
         self.inner.install_send_tap(tap)
     }
     fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
         self.inner.answer_options_after_release(hold)
+    }
+    async fn send_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        recipient: &Recipient,
+    ) -> Result<(), SendError> {
+        self.echoes.lock().expect("echoes").on_outbound(buf, dst);
+        self.inner.send_on(buf, dst, recipient).await
+    }
+    fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
+        self.inner.reached_on(recipient, dst)
+    }
+    fn peer_at(&self, dst: SocketAddr) -> Option<sip_net::stream::PeerName> {
+        self.inner.peer_at(dst)
+    }
+    fn traffic(&self) -> Option<std::sync::Arc<sip_net::Traffic>> {
+        self.inner.traffic()
+    }
+    fn address_of(&self, name: &sip_net::stream::PeerName) -> Option<SocketAddr> {
+        self.inner.address_of(name)
+    }
+    fn transport(&self) -> sip_message::Transport {
+        self.inner.transport()
+    }
+    fn stream_counters(&self) -> Option<StreamCounters> {
+        self.inner.stream_counters()
     }
 }
 

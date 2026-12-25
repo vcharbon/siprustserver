@@ -94,7 +94,7 @@ mod builds;
 /// serves every recorded network that audits with it.
 pub type CrossMessageRules = Arc<[Arc<dyn CrossMessageAuditRule>]>;
 
-pub use wire_adapter::AuditPass;
+pub use wire_adapter::{AuditPass, Projections};
 
 /// The default cross-message rule list, built once per process.
 static CROSS_MESSAGE_RULES: LazyLock<CrossMessageRules> =
@@ -223,15 +223,45 @@ pub struct RfcAudit {
     pub population: BTreeMap<&'static str, rfc_rules::Population>,
 }
 
+/// The audit view of `events`: consumption markers and infra-absorbed arrivals
+/// are projection-only, left out here so EVERY caller (harness hard gate, layer
+/// close, e2e collector, report projection) hands the rules the same view of
+/// the wire; modeled-loss arrivals stay as evidence the rules never judge.
+pub(crate) fn audit_view(
+    events: impl IntoIterator<Item = Stamped<SignalingNetworkEvent>>,
+) -> Vec<Stamped<SignalingNetworkEvent>> {
+    events.into_iter().filter(|s| crate::contracts::cross_audit_event(&s.event)).collect()
+}
+
+/// What each rule of a list found over one audit view, in list order, before
+/// subject dispatch, with the occasions it noted.
+pub(crate) struct Judged {
+    pub(crate) rules: Vec<(Vec<crate::contracts::PositionedFinding>, occasions::Tally)>,
+    /// How many events were judged: a recording only appends, so its view of
+    /// the same length is the same view.
+    pub(crate) events: usize,
+}
+
+/// Run every rule of `rules` over the audit view `events`, on one pass.
+pub(crate) fn judge(
+    rules: &CrossMessageRules,
+    events: &[Stamped<SignalingNetworkEvent>],
+) -> Judged {
+    let projections = Projections::default();
+    let pass = AuditPass::new(&projections, events);
+    let rules = rules.iter().map(|r| occasions::tallied(|| r.check_pass(&pass))).collect();
+    Judged { rules, events: events.len() }
+}
+
 /// [`evaluate_rfc_findings`] with the rule population of the same pass.
 pub fn evaluate_rfc_audit(events: &[Stamped<SignalingNetworkEvent>]) -> RfcAudit {
-    // Audit view: consumption markers and infra-absorbed arrivals are
-    // projection-only, filtered here so EVERY caller (harness hard gate, e2e
-    // collector, report projection) hands the rules the same view of the wire;
-    // modeled-loss arrivals stay as evidence the rules never judge.
-    let events: Vec<Stamped<SignalingNetworkEvent>> =
-        events.iter().filter(|s| crate::contracts::cross_audit_event(&s.event)).cloned().collect();
-    let events = events.as_slice();
+    let events = audit_view(events.iter().cloned());
+    dispatched(&events, &judge(&rfc_cross_message_rules(), &events))
+}
+
+/// `judged`, the default list's findings over the audit view `events`, under
+/// subject dispatch.
+pub(crate) fn dispatched(events: &[Stamped<SignalingNetworkEvent>], judged: &Judged) -> RfcAudit {
     let roles = bind_roles_of(events);
     let roles_of = |party: &str| -> HashSet<UaRole> {
         if let Some(declared) = roles.get(party) {
@@ -257,26 +287,23 @@ pub fn evaluate_rfc_audit(events: &[Stamped<SignalingNetworkEvent>]) -> RfcAudit
     let mut findings = Vec::new();
     let mut population: BTreeMap<&'static str, rfc_rules::Population> = BTreeMap::new();
 
-    // Cross-message rules — every one over the one pass.
-    let pass = AuditPass::new(events);
-    for rule in rfc_cross_message_rules().iter() {
+    for (rule, (positioned, tally)) in rfc_cross_message_rules().iter().zip(&judged.rules) {
         let subject = rule.subject();
-        let (positioned, tally) = occasions::tallied(|| rule.check_pass(&pass));
         for ((token, bind), noted) in tally {
-            if subject_hits(&subject, &bind) {
-                population.entry(token).or_default().add(noted);
+            if subject_hits(&subject, bind) {
+                population.entry(token).or_default().add(*noted);
             }
         }
         for (bind, detail, offending, charged, counterpart) in positioned {
-            if subject_hits(&subject, charged.as_deref().unwrap_or(&bind)) {
+            if subject_hits(&subject, charged.as_deref().unwrap_or(bind)) {
                 findings.push(RfcFinding {
                     rule: rule.name().to_string(),
-                    lane: bind,
-                    detail,
+                    lane: bind.clone(),
+                    detail: detail.clone(),
                     advisory: rule.force_advisory(),
-                    offending,
-                    charged,
-                    counterpart,
+                    offending: *offending,
+                    charged: charged.clone(),
+                    counterpart: counterpart.clone(),
                 });
             }
         }

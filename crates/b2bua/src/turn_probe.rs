@@ -1,13 +1,16 @@
 //! The turn-point seam (ADR-0055 §13): a test observes every turn of a call at
 //! its sub-points and may hold the turn there, so an incident lands at an exact
 //! instant of the turn. It also hears each turn of the router loop and may
-//! hold the loop there, so events queue behind it as behind a starved process.
+//! hold the loop there, so events queue behind it as behind a starved process,
+//! and each step of the work the node's calls share, where it may panic.
 //! A worker built without a probe — production — tests one `Option` per
 //! sub-point and builds no mark.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+
+use b2bua_sdk::event::CallEvent;
 
 /// A sub-point of a turn. Under the `applied` sync level a turn whose write
 /// the backup applied before the cap runs `Logged → Applied → Left`; under
@@ -74,6 +77,23 @@ impl Released {
     }
 }
 
+/// A step of a turn's outbox entry that is no message of the turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryStep {
+    /// The ACK the transaction layer holds for the turn is released.
+    Ack,
+    /// The answers to the CANCEL the layer holds for the turn are released.
+    Cancel,
+    /// The first provisional of the re-INVITE the turn took is released.
+    Trying,
+    /// The server transaction of an answered INVITE is let go.
+    Relinquish,
+    /// A limiter hold of the turn is handed to the release queue.
+    LimiterRelease,
+    /// A request of the turn to an outside service is started.
+    Callout,
+}
+
 impl TurnPoint {
     /// The point's name in a cell id.
     pub fn label(self) -> &'static str {
@@ -124,6 +144,40 @@ pub struct TurnMark<'a> {
     pub backed: bool,
 }
 
+/// A step of the work a node's calls share, outside any call's turn: the
+/// router's intake of an event, the reclaim of one call and the reap of one
+/// expired body. A call's own turn takes the reclaim's steps too, when it runs
+/// one deferred to it.
+#[derive(Clone, Copy, Debug)]
+pub enum SharedStep<'a> {
+    /// The router takes the event in, nothing of it judged yet.
+    Event(&'a CallEvent),
+    /// The intake of the event panicked; what it is owed is judged next.
+    Lost(&'a CallEvent),
+    /// A stored call's body is read, to be parked.
+    Park(&'a str),
+    /// The stored call is made resident next, to be parked.
+    Insert(&'a str),
+    /// The call is made resident; it is not marked parked yet.
+    Placed(&'a str),
+    /// The stored body of a call that cannot be parked is read next, to be
+    /// ended.
+    Unparkable(&'a str),
+    /// The parked call's mark is cleared; nothing of it is armed yet.
+    Arm(&'a str),
+    /// The armed call is undecided, its transaction seeded; it is not settled
+    /// yet.
+    Settle(&'a str),
+    /// Whether the primary of the expired body's call is gone is judged next.
+    Judge(&'a str),
+    /// The expired body of the call is about to be paid what it is owed.
+    Reap(&'a str),
+    /// The new INVITE of the call was admitted; its turn is not queued yet.
+    Admitted(&'a str),
+    /// This expired body, as it was stored, is decoded next.
+    Decode(&'a [u8]),
+}
+
 /// What a probe hands back to hold a turn: the turn goes on once it resolves.
 /// A hold that never resolves freezes the task at the sub-point, as a killed
 /// process stands.
@@ -172,6 +226,19 @@ pub trait TurnProbe: Send + Sync {
     fn rider_step(&self, _node: &str, _call_ref: &str) -> Option<Hold> {
         None
     }
+
+    /// Called on `node` as a turn's outbox entry of `call_ref` is about to
+    /// put one of the turn's messages on the wire; `Some` holds it there.
+    fn send_step(&self, _node: &str, _call_ref: &str) -> Option<Hold> {
+        None
+    }
+
+    /// Called on `node` as a turn's outbox entry of `call_ref` starts `step`.
+    fn entry_step(&self, _node: &str, _call_ref: &str, _step: EntryStep) {}
+
+    /// Called by `node` at each [`SharedStep`]: a probe that panics here
+    /// panics that step.
+    fn shared_step(&self, _node: &str, _step: SharedStep<'_>) {}
 }
 
 /// The handle a worker carries: no probe by default.
@@ -245,6 +312,31 @@ impl TurnProbes {
         };
         if let Some(hold) = probe.rider_step(node, call_ref) {
             hold.await;
+        }
+    }
+
+    /// Report that `node` is about to send a message of a turn of `call_ref`
+    /// and wait out the hold, if any.
+    pub(crate) async fn send_step(&self, node: &str, call_ref: &str) {
+        let Some(probe) = &self.0 else {
+            return;
+        };
+        if let Some(hold) = probe.send_step(node, call_ref) {
+            hold.await;
+        }
+    }
+
+    /// Report that an outbox entry of `call_ref` on `node` starts `step`.
+    pub(crate) fn entry_step(&self, node: &str, call_ref: &str, step: EntryStep) {
+        if let Some(probe) = &self.0 {
+            probe.entry_step(node, call_ref, step);
+        }
+    }
+
+    /// Report that `node` is at `step`.
+    pub(crate) fn shared_step(&self, node: &str, step: SharedStep<'_>) {
+        if let Some(probe) = &self.0 {
+            probe.shared_step(node, step);
         }
     }
 

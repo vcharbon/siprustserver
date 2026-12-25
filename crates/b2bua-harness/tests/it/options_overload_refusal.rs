@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use b2bua::TurnProbes;
 use b2bua_harness::{
-    send_backlog, signed_probe, B2buaScene, B2buaSut, BurstAnswers, Pace, RouterPace,
+    backlog_harness, send_backlog, signed_probe, B2buaScene, B2buaSut, BurstAnswers, Pace,
+    RouterPace,
 };
 use scenario_harness::Agent;
 use sip_message::worker_report::{self, Readiness};
@@ -34,7 +35,7 @@ const ACCEPT_HOLD: Duration = Duration::from_millis(3000);
 async fn paced_scene(name: &str) -> (B2buaScene, std::sync::Arc<RouterPace>, Agent, BurstAnswers) {
     let pace = RouterPace::new();
     let probe = TurnProbes::new(pace.clone());
-    let s = B2buaScene::with_b2bua(name, move |bob_port| {
+    let s = B2buaScene::on_harness(backlog_harness(name), move |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).turn_probe(probe)
     })
     .await;

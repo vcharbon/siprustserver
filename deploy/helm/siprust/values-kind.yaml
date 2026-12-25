@@ -81,6 +81,8 @@ proxy:
   announce:
     metallb:
       enabled: true
+      # The edge nodes of the cluster `sip-e2e` (deploy/k8s/cluster.yaml).
+      nodes: [sip-e2e-worker, sip-e2e-worker2]
       myASN: 64513
       peers:
         internal: [{ name: tor-internal, address: 172.20.0.1, asn: 64512 }]
@@ -93,6 +95,10 @@ proxy:
     PROXY_UDP_RCVBUF: "4194304"
     # Freed pages go back to the host within a second.
     _RJEM_MALLOC_CONF: "dirty_decay_ms:1000,muzzy_decay_ms:1000"
+
+# The lab runs no rule engine.
+alerts:
+  enabled: false
 
 # The shared dependencies sit alone on the tainted infra node.
 callLimiter:

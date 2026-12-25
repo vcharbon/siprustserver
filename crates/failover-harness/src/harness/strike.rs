@@ -35,11 +35,6 @@ impl FailoverHarness {
         self
     }
 
-    /// The sync level the workers run at.
-    pub fn sync_level(&self) -> SyncLevel {
-        self.level
-    }
-
     /// `strike` befalls the call now: open the RFC windows and dialog-verdict
     /// waivers of every row it opens at this run's level, on every party the
     /// run judges. The party outcome, goal drop and CDR rows are the sweep's

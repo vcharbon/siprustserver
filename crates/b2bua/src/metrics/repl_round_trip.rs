@@ -8,8 +8,8 @@ use std::time::Duration;
 use metric_catalogue::HistogramValue;
 
 use super::catalogue::capacity::{REPL_ROUND_TRIP, REPL_ROUND_TRIP_BUCKETS};
-use super::durations::Durations;
 use crate::poison::{locked, REPL_ROUND_TRIPS};
+use metric_values::Durations;
 
 type PeerDurations = Durations<{ REPL_ROUND_TRIP_BUCKETS.len() }>;
 

@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::{retry_after_seconds, HeaderName};
 use sip_message::{SipResponse, SipStr};
-use sip_template::{EmitOpts, MessageTemplate};
+use sip_template::MessageTemplate;
 
 use super::answer::discharge_on_teardown;
 use super::framing::CarriesBody;
@@ -80,10 +80,14 @@ pub(super) async fn originate_initial_invite(
     st: &mut ActorState<'_>,
     callee: &'static str,
     plan: Option<crate::realcall::InvitePlan>,
-    template: Option<(MessageTemplate, EmitOpts)>,
+    template: Option<MessageTemplate>,
 ) -> Result<(), StepError> {
-    let target =
-        st.invite_targets.get(callee).cloned().ok_or_else(|| StepError::UnexpectedKind {
+    let target = st
+        .invite_targets
+        .iter()
+        .find(|(role, _)| *role == callee)
+        .map(|(_, a)| a.clone())
+        .ok_or_else(|| StepError::UnexpectedKind {
             who: st.role.to_string(),
             detail: format!("Invite goal has no bound target {callee:?}"),
         })?;
@@ -107,8 +111,8 @@ pub(super) async fn originate_initial_invite(
     if let Some(delay) = st.ack_hold_for(ordinal) {
         builder = builder.delayed_ack(delay);
     }
-    if let Some((tmpl, opts)) = &template {
-        builder = builder.template(tmpl, *opts);
+    if let Some(tmpl) = &template {
+        builder = builder.template(tmpl);
     }
     builder = match &plan {
         // The owned realization of `CallEnv::outgoing_invite` (route,
@@ -127,7 +131,7 @@ pub(super) async fn originate_initial_invite(
         p.headers.iter().any(|(n, v)| {
             n.eq_ignore_ascii_case("supported") && v.to_ascii_lowercase().contains("100rel")
         })
-    }) || template.as_ref().is_some_and(|(t, _)| {
+    }) || template.as_ref().is_some_and(|t| {
         t.headers().iter().any(|h| {
             sip_message::header::HeaderName::Supported.matches(&h.name)
                 && h.value.to_ascii_lowercase().contains("100rel")
@@ -163,7 +167,6 @@ pub(super) async fn originate_initial_invite(
 pub(super) async fn send_request_template(
     st: &mut ActorState<'_>,
     template: &MessageTemplate,
-    opts: EmitOpts,
     early: bool,
 ) -> Result<(), StepError> {
     let now = Instant::now();
@@ -187,7 +190,7 @@ pub(super) async fn send_request_template(
             detail: "RequestTemplate{early} with no pending early dialog".to_string(),
         })?;
         let tag = inv.early_remote_tag().to_string();
-        let mut b = inv.send_request(method).template(template, opts);
+        let mut b = inv.send_request(method).template(template);
         if !tag.is_empty() {
             b = b.with_to_tag(&tag);
         }
@@ -199,7 +202,7 @@ pub(super) async fn send_request_template(
             detail: "RequestTemplate with no confirmed dialog".to_string(),
         })?;
         let (txn, req) =
-            dialog.send_request(method).template(template, opts).try_send_with_request().await?;
+            dialog.send_request(method).template(template).try_send_with_request().await?;
         (txn, req, Some(dialog.clone()))
     };
     let cseq = req.cseq().seq();
@@ -209,7 +212,7 @@ pub(super) async fn send_request_template(
     match method {
         InDialogMethod::Invite => {
             st.rounds.open(rode, Round::Reinvite, cseq);
-            st.sent_reinvite_txns.insert(cseq, txn);
+            st.sent_reinvite_txns.insert(cseq, Box::new(txn));
             // Consumes an ordinal in the actor's originated-INVITE space — a
             // scoped delayed automatic resolves against it at the 2xx.
             st.reinvite_ordinals.insert(cseq, st.originated_invites);
@@ -322,7 +325,7 @@ pub(super) async fn originate_reinvite(
         (key, dialog.clone(), txn)
     };
     st.rounds.open(session, Round::Reinvite, key.cseq);
-    st.sent_reinvite_txns.insert(key.cseq, txn);
+    st.sent_reinvite_txns.insert(key.cseq, Box::new(txn));
     // This origination consumes an ordinal in the actor's originated-INVITE
     // space — a scoped delayed automatic resolves against it at the 2xx.
     st.reinvite_ordinals.insert(key.cseq, st.originated_invites);
@@ -333,14 +336,6 @@ pub(super) async fn originate_reinvite(
         now,
     );
     Ok(())
-}
-
-/// Park until the pending §14.1 glare retry is due (or forever if none).
-pub(super) async fn wait_reinvite_retry(retry: &Option<Instant>) {
-    match retry {
-        Some(at) => tokio::time::sleep_until(*at).await,
-        None => std::future::pending().await,
-    }
 }
 
 /// Originate ONE in-dialog UPDATE (RFC 3311) carrying this leg's offer, opening
@@ -381,14 +376,6 @@ pub(super) async fn retry_update(st: &mut ActorState<'_>) -> Result<(), StepErro
         super::held::callee_early_request(st, InDialogMethod::Update, fork).await
     } else {
         originate_early(st, InDialogMethod::Update, None).await
-    }
-}
-
-/// Park until the pending S6 UPDATE-collision retry is due (or forever if none).
-pub(super) async fn wait_update_retry(retry: &Option<Instant>) {
-    match retry {
-        Some(at) => tokio::time::sleep_until(*at).await,
-        None => std::future::pending().await,
     }
 }
 
@@ -448,7 +435,7 @@ pub(super) fn schedule_reinvite_retry(st: &mut ActorState<'_>, resp: &SipRespons
     st.reinvite_retry_offers = st
         .sent_reinvite_txns
         .get(&resp.cseq().seq())
-        .and_then(crate::InDialogTxn::sent_invite)
+        .and_then(|txn| txn.sent_invite())
         .is_some_and(|req| req.sdp().is_some());
     st.reinvite_retry = Some(st.dwell(Dwell::Retry, delay));
     true

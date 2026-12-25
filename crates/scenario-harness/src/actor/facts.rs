@@ -26,9 +26,8 @@ pub struct RequestFact {
 
 /// One observed inbound response on a leg — status, body presence, and the
 /// fork identity (`To`-tag) it carried. `typed` retains the full response while
-/// a matcher-carrying reception goal is pending on the leg, or a reception
-/// observer is installed, so a content matcher or an observing caller reads
-/// headers+body without a second receive.
+/// a matcher-carrying reception goal is pending on the leg, so a content
+/// matcher reads headers+body without a second receive.
 #[derive(Debug, Clone)]
 pub struct ResponseFact {
     pub status: u16,
@@ -43,8 +42,8 @@ pub struct ResponseFact {
     /// The `To`-tag — the early-dialog/fork identity a reception goal's
     /// `early` binding matches (RFC 3261 §12.1.2).
     pub early_tag: Option<String>,
-    /// Boxed: retained only for a pending matcher or an installed reception
-    /// observer, and kept off the `Observation` fold's common-variant size.
+    /// Boxed: retained only for a pending matcher, and kept off the
+    /// `Observation` fold's common-variant size.
     pub typed: Option<Box<sip_message::SipResponse>>,
 }
 
@@ -99,16 +98,12 @@ pub(super) fn record_request(st: &ActorState<'_>, req: &SipRequest) {
 
 /// Fold one inbound response into this leg's ordered response-fact log. The
 /// typed message is retained while a matcher-carrying reception goal is still
-/// pending on this actor (the content matcher compares it later), and — with a
-/// reception observer installed — for every response, so a reception goal that
-/// carries no matcher still hands the hook a fully populated message. With
-/// neither, nothing is retained.
+/// pending on this actor (the content matcher compares it later).
 pub(super) fn record_response_fact(st: &mut ActorState<'_>, resp: &SipResponse, now: Instant) {
-    let retain = st.reception_observer.is_some()
-        || st
-            .goals
-            .remaining_steps()
-            .any(|s| matches!(s, GoalStep::ExpectResponse { matcher: Some(_), .. }));
+    let retain = st
+        .goals
+        .remaining_steps()
+        .any(|s| matches!(s, GoalStep::ExpectResponse { matcher: Some(_), .. }));
     let body_is_sdp = resp.sdp().is_some();
     st.obs.record(
         Observation::LegResponse {

@@ -90,7 +90,7 @@ pub(crate) fn check_caps(caps: &CallCaps) -> Result<(), String> {
         zero(format!("{}_PER_HOUR", cap.variable()), aged.per_hour);
     }
     zero(SERVICE_HTTP_TIMEOUT.into(), caps.service_http_timeout_ms);
-    let chain = u64::from(b2bua::answer_deadline::FAILURE_CHAIN);
+    let chain = u64::from(b2bua::consult_budget::FAILURE_CHAIN);
     let (legs, attempts) = (caps.legs, caps.attempts);
     for (part, l, a) in
         [("", legs.base, attempts.base), ("_PER_HOUR", legs.per_hour, attempts.per_hour)]

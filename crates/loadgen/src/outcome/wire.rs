@@ -149,6 +149,8 @@ pub struct WireFacts {
     pub bye: Option<Option<u16>>,
     /// The caller received a BYE, and the final it answered it with.
     pub bye_received: Option<Option<u16>>,
+    /// When the caller received its first BYE before the verdict.
+    pub bye_received_at_ms: Option<i64>,
     /// An in-dialog request or the BYE drew a 481: the dialog was gone.
     pub saw_481: bool,
     /// The in-dialog requests the caller received, a retransmission once, the
@@ -156,6 +158,7 @@ pub struct WireFacts {
     pub received: Vec<LegRequest>,
     /// In-dialog requests answered with a non-2xx final.
     pub failures: Vec<WireFailure>,
+    /// Each callee leg opened, with no room for more: most calls open one.
     pub legs: Vec<LegFacts>,
     /// The caller's in-dialog requests awaiting a final, by CSeq number: their
     /// method and when they were first sent.
@@ -260,6 +263,11 @@ impl CallWire {
     /// ([`WireFacts::awaits_finals`]).
     pub fn awaits(&self) -> bool {
         self.facts.lock().unwrap().awaits_finals()
+    }
+
+    /// Whether the caller's setup was answered with a 2xx.
+    pub(crate) fn answered(&self) -> bool {
+        self.facts.lock().unwrap().answered_at_ms.is_some()
     }
 
     /// The loss model dropped the copy `d` on its way to `side`: one more
@@ -428,6 +436,7 @@ impl WireFacts {
                 }
                 if id.method == Some("BYE") {
                     self.bye_received.get_or_insert(None);
+                    self.bye_received_at_ms.get_or_insert(now);
                     if self.finals.bye(&mut self.failures, false, cseq, now) {
                         self.bye_elsewhere(None, now);
                     }
@@ -590,6 +599,7 @@ impl WireFacts {
                     let headers = leg_headers(&self.leg_headers, d.raw());
                     let opened =
                         LegFacts { role, invite_cseq, call_id, headers, ..LegFacts::default() };
+                    self.legs.reserve_exact(1);
                     self.legs.push(opened);
                 }
             }

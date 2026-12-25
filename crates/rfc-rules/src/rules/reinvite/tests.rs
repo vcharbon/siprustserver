@@ -90,7 +90,7 @@ fn obs(msgs: &[Msg]) -> Observation {
             *at = (*at).max(m.at_us);
         }
     }
-    Observation { last_us, endpoint_last_us, closed: true }
+    Observation { last_us, endpoint_last_us, closed: true, own_socket: None }
 }
 
 /// The same view with the observation left OPEN at `last_us`, so a window
@@ -98,18 +98,20 @@ fn obs(msgs: &[Msg]) -> Observation {
 fn eval_open(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
     let mut o = obs(msgs);
     o.closed = false;
-    rule.eval(&WireView { msgs, obs: &o })
+    rule.eval(&WireView::new(msgs, &o))
 }
 
 fn eval(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
-    rule.eval(&WireView { msgs, obs: &obs(msgs) })
+    rule.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 fn hits(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
     eval(rule, msgs).into_iter().filter(Finding::violated).collect()
 }
 
+mod backoff;
 mod concurrent;
+mod pendingless;
 
 // ---- no-re-invite-while-invite-in-progress ---------------------------
 

@@ -2,13 +2,15 @@
 
 use std::net::SocketAddr;
 
-use sip_message::received::stamped_destination;
 use sip_message::SipRequest;
+use sip_txn::{HomeId, TransactionLayer};
 
-/// Where an answer to `req`, received from `src`, goes: the response target
-/// of its top Via as stamped from `src` (RFC 3261 §18.2.1, §18.2.2, RFC 3581
-/// §4) — the address its server transaction sends every response to, whether
-/// or not the transaction layer could write the stamp.
-pub(super) fn reply_to(req: &SipRequest, src: SocketAddr) -> SocketAddr {
-    stamped_destination(req.top_via(), src)
+/// Where an answer to `req`, received from `src` on the home at place `home`,
+/// goes ([`TransactionLayer::answered_at`]).
+pub(super) fn reply_to(
+    txn: &TransactionLayer,
+    req: &SipRequest,
+    (src, home): (SocketAddr, u8),
+) -> SocketAddr {
+    txn.answered_at(req, src, HomeId::new(home))
 }

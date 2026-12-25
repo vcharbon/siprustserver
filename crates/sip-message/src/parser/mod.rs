@@ -47,6 +47,14 @@ pub trait SipParser {
     fn parse_shared(&self, raw: Bytes) -> Result<SipMessage, SipParseError> {
         self.parse(&raw)
     }
+
+    /// [`parse_shared`](Self::parse_shared) of bytes delimited as `framing`
+    /// says, whatever framing this parser was configured with. A parser that
+    /// does not read by framing reads both alike.
+    fn parse_framed(&self, raw: Bytes, framing: Framing) -> Result<SipMessage, SipParseError> {
+        let _ = framing;
+        self.parse_shared(raw)
+    }
 }
 
 /// Length caps and grammar policy bounding adversarial input. Lengths are

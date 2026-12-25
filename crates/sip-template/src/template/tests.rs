@@ -189,9 +189,10 @@ fn header_identity_is_compact_aware() {
     assert!(!HeaderName::Supported.matches("x"));
 }
 
+/// A capture with one full `Via:` and one compact `v:` row is written `v:` on
+/// every Via row.
 #[test]
-fn regenerated_name_forms_mixed_via_collapses() {
-    // A capture with one full `Via:` and one compact `v:` row (v1 boundary).
+fn a_repeated_regenerated_header_is_written_in_one_name_form() {
     let raw = "INVITE sip:b@ex SIP/2.0\r\n\
 Via: SIP/2.0/UDP 1.1.1.1:5060;branch=z9hG4bK-1\r\n\
 v: SIP/2.0/UDP 2.2.2.2:5060;branch=z9hG4bK-2\r\n\
@@ -204,17 +205,14 @@ Contact: <sip:a@1.1.1.1:5060>\r\n\
 Content-Length: 0\r\n\r\n";
     let tmpl = MessageTemplate::from_message(&parse(raw.as_bytes()));
     let forms = tmpl.regenerated_name_forms();
-    // Only the compact row yields a form (canonical Via -> v).
-    assert_eq!(forms.iter().filter(|(c, _)| c.eq_ignore_ascii_case("via")).count(), 1,);
-    assert!(forms.contains(&("Via".to_string(), "v".to_string())));
-    // apply_name_forms rewrites EVERY Via row to the one form (the collapse).
+    assert_eq!(forms, [("Via".to_string(), "v".to_string())]);
     let headers = vec![
         SipHeader { name: "Via".into(), value: "one".into() },
         SipHeader { name: "Via".into(), value: "two".into() },
     ];
     let out = apply_name_forms(&headers, &forms);
     assert_eq!(out[0].name, "v");
-    assert_eq!(out[1].name, "v", "v1: both rows collapse to the compact form");
+    assert_eq!(out[1].name, "v", "the full-name row takes the compact form too");
 }
 
 /// The captured Contact keeps its display name as written; the host:port moved

@@ -57,33 +57,17 @@ pub enum Rung {
     Shed { at_threshold: bool },
     /// The worker's EWMA-ELU against the panic backstop.
     PanicElu { elu: f64, threshold: f64 },
-    /// Seconds until the CPS bucket holds a token: 0 when it holds one.
-    Bucket { wait_sec: u32 },
+    /// Whether the CPS bucket holds a token.
+    Bucket { holds_token: bool },
     /// Whether the event-queue gate refuses (ADR-0050 §9).
     EventQueue { refusing: bool },
-}
-
-/// A rung's refusal: why, and the least `Retry-After` base it states.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Refused {
-    pub reason: Refusal,
-    /// Seconds before which the refused call cannot be admitted: the
-    /// bucket's time to a token, 0 elsewhere. The answer's `Retry-After`
-    /// spreads from the larger of this and the configured base.
-    pub not_before_sec: u32,
-}
-
-impl Refused {
-    const fn now(reason: Refusal) -> Self {
-        Self { reason, not_before_sec: 0 }
-    }
 }
 
 /// What a rung decided for one INVITE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Admit,
-    Refuse(Refused),
+    Refuse(Refusal),
 }
 
 /// Decide `rung` for an INVITE of `class`. An emergency INVITE is refused
@@ -95,18 +79,17 @@ pub fn judge(rung: Rung, class: Class) -> Verdict {
     let refused = match (rung, class) {
         (_, Class::InDialog) => None,
         (Rung::Brake { depth, threshold }, Class::Normal) => {
-            (depth >= threshold).then_some(Refused::now(Refusal::IngressBrake))
+            (depth >= threshold).then_some(Refusal::IngressBrake)
         }
-        (Rung::Capacity(reading), _) => reading.refusal(class).map(Refused::now),
-        (Rung::Shed { at_threshold }, _) => at_threshold.then_some(Refused::now(Refusal::CapShed)),
+        (Rung::Capacity(reading), _) => reading.refusal(class),
+        (Rung::Shed { at_threshold }, _) => at_threshold.then_some(Refusal::CapShed),
         (Rung::PanicElu { elu, threshold }, Class::Normal) => {
-            (elu > threshold).then_some(Refused::now(Refusal::PanicElu))
+            (elu > threshold).then_some(Refusal::PanicElu)
         }
-        (Rung::Bucket { wait_sec }, Class::Normal) => (wait_sec > 0)
-            .then_some(Refused { reason: Refusal::BucketEmpty, not_before_sec: wait_sec }),
-        (Rung::EventQueue { refusing }, Class::Normal) => {
-            refusing.then_some(Refused::now(Refusal::EventQueue))
+        (Rung::Bucket { holds_token }, Class::Normal) => {
+            (!holds_token).then_some(Refusal::BucketEmpty)
         }
+        (Rung::EventQueue { refusing }, Class::Normal) => refusing.then_some(Refusal::EventQueue),
         (
             Rung::Brake { .. }
             | Rung::PanicElu { .. }
@@ -127,8 +110,8 @@ pub trait RouterReadings {
     fn at_threshold(&self) -> bool;
     /// The EWMA-ELU and the panic backstop's threshold.
     fn panic_elu(&self) -> (f64, f64);
-    /// Seconds until the CPS bucket holds a token.
-    fn token_wait_sec(&self) -> u32;
+    /// Whether the CPS bucket holds a token.
+    fn holds_token(&self) -> bool;
     /// Whether the event-queue gate refuses, reading the queue now.
     fn event_queue_refusing(&self) -> bool;
 }
@@ -136,7 +119,7 @@ pub trait RouterReadings {
 /// The first of the router's rungs, in [`LADDER`] order, that refuses an
 /// INVITE of `class`; the brake and the backlog were judged before it
 /// arrived.
-pub fn first_refusal(class: Class, readings: &impl RouterReadings) -> Option<Refused> {
+pub fn first_refusal(class: Class, readings: &impl RouterReadings) -> Option<Refusal> {
     LADDER.into_iter().find_map(|step| {
         let rung = match step {
             Step::Brake | Step::Backlog => return None,
@@ -146,7 +129,7 @@ pub fn first_refusal(class: Class, readings: &impl RouterReadings) -> Option<Ref
                 let (elu, threshold) = readings.panic_elu();
                 Rung::PanicElu { elu, threshold }
             }
-            Step::Bucket => Rung::Bucket { wait_sec: readings.token_wait_sec() },
+            Step::Bucket => Rung::Bucket { holds_token: readings.holds_token() },
             Step::EventQueue => Rung::EventQueue { refusing: readings.event_queue_refusing() },
         };
         match judge(rung, class) {

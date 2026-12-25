@@ -8,7 +8,7 @@ use crate::wire::WireView;
 
 use crate::rules::Obligation;
 
-use super::reading::Reading;
+use super::opener;
 use super::records::{ObligationKey, Reliable};
 
 /// How long an OPEN observation must run past an unPRACKed reliable
@@ -31,11 +31,17 @@ pub const PRACK_WINDOW_US: u64 = 1_000_000;
 /// open observation with no final must run [`PRACK_WINDOW_US`] past the
 /// provisional.
 ///
+/// The endpoint that opened the INVITE in view is its UAC unless the wire shows
+/// it a hop, which owes nothing: its INVITE carries another element's Via under
+/// its own, or another user agent ([`Parties`](crate::rules::correlation::Parties))
+/// sends requests of the INVITE's From tag inside the dialog straight to the
+/// UAS.
+///
 /// **The rule, one for every observation.** The occasion is a reliable
 /// provisional taken while the INVITE awaits its final; a CANCEL ends nothing
 /// (§4: every reliable provisional of a pending transaction is PRACKed). Only
 /// a final reaching the UAC BEFORE the provisional leaves no occasion; a final
-/// after it, however soon, decides the absence, while a PRACK crossing that
+/// after it decides the absence (but for a failure, below), while a PRACK crossing that
 /// final in flight still discharges it. What differs is the END of an
 /// observation with no final: a CLOSED one (the harness drained, nothing in
 /// flight) decides the absence at once, an OPEN one only after
@@ -43,6 +49,26 @@ pub const PRACK_WINDOW_US: u64 = 1_000_000;
 /// states the UAC's own CANCEL where it left before the provisional arrived,
 /// and the INVITE's final: a consumer weighs a provisional that met a
 /// cancelled INVITE (RFC 3261 §9.1) on them.
+///
+/// **A failure of the dialog-creating INVITE.** A 3xx–6xx final to an INVITE
+/// that carried no To tag ends the early dialogs it created (RFC 3261 §12.3,
+/// §13.2.2.3), and two absences there are undecidable rather than charged: a
+/// failure that reached the UAC within
+/// [`SAME_INSTANT_US`](crate::rules::SAME_INSTANT_US) of the provisional,
+/// the UAC having sent no CANCEL in between (which shows it acted on the
+/// provisional), overtook the PRACK, and a B2BUA that passed the provisional
+/// on to a caller who had not PRACKed it when the failure came was waiting on
+/// her PRACK to relay. That caller is read on another call of the view; a
+/// view recorded at another endpoint's socket (the provisional's sender
+/// judging an unrecorded UAC) that holds no such call leaves the absence
+/// undecided, since the caller sits beyond the vantage, unless the UAC
+/// CANCELled the INVITE before the failure: from its CANCEL on, a B2BUA's
+/// caller is gone and the PRACK is its own to send. After such a failure a
+/// PRACK discharges the provisional only if it left before the UAC's own ACK
+/// of the failure, the boundary
+/// [`PrackAfterInviteFailure`](super::PrackAfterInviteFailure) draws. A 2xx,
+/// and a re-INVITE's final, keep every absence chargeable and any PRACK a
+/// discharge: the dialog lives on.
 ///
 /// A provisional out of its dialog's `RSeq` order is owed nothing: §4 forbids
 /// PRACKing it. Nor is one whose early dialog its responder then ended with a
@@ -55,7 +81,7 @@ pub struct UnackedReliableProvisional;
 
 impl Obligation for UnackedReliableProvisional {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
 
         let mut out = Vec::new();
         for (key, p) in &seen.owed {
@@ -69,7 +95,9 @@ impl Obligation for UnackedReliableProvisional {
                 anchor: p.msg,
                 decision,
             };
-            if seen.acked_at.contains_key(&(cseq, dialog, rseq)) {
+            let boundary = seen.failure_acked((uac, call, cseq)).map(|(_, at)| at);
+            let pracked = seen.acked_at.get(&(cseq, dialog, rseq));
+            if pracked.is_some_and(|at| boundary.is_none_or(|ack| *at < ack)) {
                 out.push(head(Decision::Compliant));
                 continue;
             }
@@ -95,8 +123,6 @@ impl Obligation for UnackedReliableProvisional {
             }
             let alive_until = final_us.unwrap_or(seen.last_ts_us).min(seen.last_ts_us);
             let window_us = alive_until - p.ts_us.min(alive_until);
-            // The two hop tests, each the other's blind spot: an INVITE this
-            // endpoint did not open, and a provisional it passed on.
             let from_tag = wire.msgs[p.msg].from_tag.as_deref().unwrap_or_default();
             let opened_it = seen
                 .opened
@@ -106,10 +132,29 @@ impl Obligation for UnackedReliableProvisional {
                 .propagated
                 .get(&(uac, call, cseq, dialog, rseq))
                 .is_some_and(|last| p.ts_us < *last);
-            let undecidable = if !opened_it {
+            let failed_at = final_us.filter(|_| seen.failed_dialog_creating((uac, call, cseq)));
+            let took_at = wire.msgs.get(p.msg).map_or(uac, |m| m.dst.as_str());
+            let caller = failed_at.map(|at| seen.relayed_unpracked(key, took_at, p.ts_us, at));
+            let cancelled_before =
+                |at: u64| seen.cancelled_at.get(&(uac, call, cseq)).is_some_and(|c| *c < at);
+            let at_another_socket = wire.obs.own_socket.as_deref().is_some_and(|s| s != took_at);
+            let caller_unseen = caller == Some(None)
+                && !failed_at.is_some_and(cancelled_before)
+                && at_another_socket;
+            let opener_is_a_hop = !wire.obs.recorded_at(p.peer)
+                && seen.invite.get(&(uac, call, cseq)).is_some_and(|i| {
+                    opener::forwarded(wire.msgs, &seen.parties, &wire.msgs[i.msg], p.peer)
+                });
+            let undecidable = if !opened_it || opener_is_a_hop {
                 Some("the charged endpoint did not open the INVITE (a hop is not a UAC)")
             } else if forwarded_it {
                 Some("the endpoint passed the provisional on (a hop is not a UAC)")
+            } else if failed_at.is_some() && seen.queued_at_the_final((uac, call, cseq), p.ts_us) {
+                Some("the failure reached the UAC within one tick of the provisional (the final overtook the PRACK)")
+            } else if caller == Some(Some(true)) {
+                Some("the endpoint relayed the provisional to a caller who had not PRACKed it at the failure (a B2BUA's PRACK waits on its caller's)")
+            } else if caller_unseen {
+                Some("the caller is not at this vantage: a B2BUA's PRACK at a failure waits on its caller's")
             } else if !seen.invite.get(&(uac, call, cseq)).is_some_and(|i| i.offers_100rel) {
                 Some("the INVITE did not offer 100rel — the negotiation was never witnessed")
             } else if seen.unreadable_prack.contains(&(uac, call)) {
@@ -154,7 +199,7 @@ pub struct RackWithoutKnownInvite;
 
 impl Obligation for RackWithoutKnownInvite {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for p in &seen.pracks {
             let known = seen.invites_opened_by(p.src_agent, p.call_id);
@@ -206,7 +251,7 @@ pub struct NoPrackOfOutOfOrderRseq;
 
 impl Obligation for NoPrackOfOutOfOrderRseq {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for p in &seen.pracks {
             let Some((rseq, cseq)) = p.rack else { continue };
@@ -279,7 +324,7 @@ pub struct NoPrackOf100Trying;
 
 impl Obligation for NoPrackOf100Trying {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for ((uac, call), tryings) in &seen.trying_100rel {
             for t in tryings {

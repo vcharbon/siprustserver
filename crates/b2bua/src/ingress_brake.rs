@@ -49,7 +49,9 @@
 //!     nor a CANCEL) → drop, counted
 //!     ([`IngressBrakeCounters::unattributed_dropped`]): it takes none of the
 //!     room the requests of calls need in the queue, and its sender
-//!     retransmits it (ADR-0050 §13). An ACK passes: the ACK of a non-2xx
+//!     retransmits it (ADR-0050 §13). One read from a connection is accepted:
+//!     its connection alone waits, and the transaction layer refuses it when
+//!     its lane is full. An ACK passes: the ACK of a non-2xx
 //!     final states its INVITE's Request-URI and ends that INVITE's
 //!     transaction (RFC 3261 §17.2.1);
 //!   - a response, any other request but an INVITE → accept;
@@ -86,11 +88,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use sip_ids::SigningKey;
+use sip_message::generators::GenerateError;
 use sip_message::received::{stamp_received, Received};
-use sip_message::{serialize, CustomParser, Method, SipMessage, SipRequest};
+use sip_message::{serialize, CustomParser, Method, SipMessage, SipRequest, SipResponse};
 use sip_net::types::{PreIngressAction, PreIngressHook};
 use sip_net::{Arrival, QueueLoad};
-use sip_txn::{InviteRefusals, RefusedCopy, Verdict as Memo};
+use sip_txn::{RefusedCopy, Verdict as Memo};
 
 use crate::admission::{class_of, judge, Class, Refusals, Rung, Verdict};
 use crate::new_calls::{Refusal, StatelessCounts};
@@ -240,11 +243,17 @@ pub fn build_ingress_brake_hook(
     let threshold = config.threshold();
     let memo = refusals.memo().clone();
     let gate_refusing = refusals.gate_refusing().clone();
+    let answer = move |req: &SipRequest, src| {
+        stateless(|req| refusals.answer(req), req, src).unwrap_or(PreIngressAction::Drop)
+    };
     Arc::new(move |arrival: &mut Arrival, src: SocketAddr, load: QueueLoad| {
         let gate_refusing = gate_refusing.load(Ordering::Relaxed);
         let depth = load.depth;
         let engaged = gate_refusing || depth >= threshold;
         let options = arrival.raw().starts_with(OPTIONS_LINE);
+        let came_once = arrival.came_once();
+        let sender = arrival.peer().cloned();
+        let of = sender.as_ref().map(|peer| &peer.name);
         if !engaged && !options && !memo.remembers() {
             return PreIngressAction::Accept;
         }
@@ -256,7 +265,7 @@ pub fn build_ingress_brake_hook(
         if sip_txn::is_probe(req, probe_key.as_ref()) {
             return PreIngressAction::AcceptAhead;
         }
-        if engaged && *req.method() != Method::Ack && sip_txn::names_no_call(req) {
+        if engaged && !came_once && *req.method() != Method::Ack && sip_txn::names_no_call(req) {
             counters.unattributed_dropped.fetch_add(1, Ordering::Relaxed);
             return PreIngressAction::Drop;
         }
@@ -268,10 +277,10 @@ pub fn build_ingress_brake_hook(
         // either side of the threshold and whatever its class. A held identity
         // is never refused (see `InviteRefusals`), so a live call is spared.
         if class != Class::InDialog && memo.remembers() {
-            match memo.refused_copy(req) {
+            match memo.refused_copy(req, of) {
                 Some(RefusedCopy::Answered) => {
                     counters.record_copy();
-                    return reply(&memo, req, src);
+                    return answer(req, src);
                 }
                 Some(RefusedCopy::Absorbed) => return PreIngressAction::Drop,
                 None => {}
@@ -291,13 +300,13 @@ pub fn build_ingress_brake_hook(
             // The reply is built before the refusal is remembered: a reply
             // that cannot be built leaves no memo entry the transaction
             // layer would rebuild that same answer from.
-            Verdict::Refuse(refused) => {
-                let reply = reply(&memo, req, src);
-                match memo.refuse(req) {
+            Verdict::Refuse(reason) => {
+                let reply = answer(req, src);
+                match memo.refuse(req, of) {
                     Memo::Held => PreIngressAction::Accept,
                     Memo::Refused { first } => {
                         if first {
-                            counters.record_refused(refused.reason, class);
+                            counters.record_refused(reason, class);
                         } else {
                             counters.record_copy();
                         }
@@ -313,20 +322,20 @@ pub fn build_ingress_brake_hook(
 /// OPTIONS request line. The one datagram the brake reads while not engaged.
 const OPTIONS_LINE: &[u8] = b"OPTIONS ";
 
-/// The worker's refusal of `req`, received from `src`, as the datagram the
-/// hook sends back: composed from the request as the transaction layer reads
+/// What `answer` makes of `req`, received from `src`, as the reply the hook sends back:
+/// composed from the request as the transaction layer reads
 /// it, its top Via stamped on receipt (RFC 3261 §18.2.1, RFC 3581 §4), and
 /// sent to that Via's response target (§18.2.2), as the transaction layer
-/// sends the refusal of any copy it meets. A refused INVITE whose lines no
-/// response can echo is dropped.
-fn reply(memo: &InviteRefusals, req: &SipRequest, src: SocketAddr) -> PreIngressAction {
+/// sends the refusal of any copy it meets. `None` for a request whose lines no
+/// response can echo.
+pub(crate) fn stateless(
+    answer: impl Fn(&SipRequest) -> Result<SipResponse, GenerateError>,
+    req: &SipRequest,
+    src: SocketAddr,
+) -> Option<PreIngressAction> {
     let Received { request, destination: to, .. } = stamp_received(req.clone(), src);
-    match memo.answer(&request) {
-        Ok(refusal) => {
-            PreIngressAction::Reply { datagram: serialize(&SipMessage::Response(refusal)), to }
-        }
-        Err(_) => PreIngressAction::Drop,
-    }
+    let answer = answer(&request).ok()?;
+    Some(PreIngressAction::Reply { datagram: serialize(&SipMessage::Response(answer)), to })
 }
 
 #[cfg(test)]

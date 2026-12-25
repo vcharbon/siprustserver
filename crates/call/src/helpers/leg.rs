@@ -140,7 +140,7 @@ pub fn add_b_leg(call: &mut Call, leg: Leg) {
 /// [`leg_space`](crate::Call::leg_space), `n` one more than the legs it
 /// dialled so far.
 pub fn next_b_leg_id(call: &Call) -> String {
-    format!("{}-{}", call.leg_space.prefix(), call.b_legs.len() + 1)
+    format!("{}-{}", call.leg_space.prefix(), call.b_legs.len().saturating_add(1))
 }
 
 /// The number a dialled leg's Call-ID starts with: the ordinal of `leg_id`
@@ -158,6 +158,17 @@ pub fn leg_call_id_number(leg_id: &str) -> Option<u64> {
 pub fn mark_rang(call: &mut Call, leg_id: &str) {
     if let Some(leg) = call.b_legs.iter_mut().find(|l| l.leg_id == leg_id) {
         leg.ring = crate::model::Ring::Rang;
+    }
+}
+
+/// Record the provisional `status` that answered, on `leg_id`, the INVITE of
+/// CSeq `cseq` this stack sent, when it is the INVITE that dialled the leg
+/// ([`OutboundInvite::record_provisional`](crate::model::OutboundInvite::record_provisional)).
+pub fn record_dialled_provisional(call: &mut Call, leg_id: &str, cseq: i64, status: u16) {
+    let dialled =
+        call.b_legs.iter_mut().find(|l| l.leg_id == leg_id && l.dialled_cseq() == Some(cseq));
+    if let Some(invite) = dialled.and_then(|l| l.outbound_invite_mut()) {
+        invite.record_provisional(status);
     }
 }
 

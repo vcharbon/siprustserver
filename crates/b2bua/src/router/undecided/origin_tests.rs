@@ -75,6 +75,9 @@ async fn a_reask_is_handed_the_source_the_record_states() {
     super::reask_turn(&ctx, &call_ref, budget).await;
 
     let handed = recording.0.lock().unwrap().clone();
-    assert_eq!(handed, [NewCallOrigin { generation: None, source: Some(source), home: None }]);
+    assert_eq!(
+        handed,
+        [NewCallOrigin { generation: None, source: Some(source), home: None, peer: None }]
+    );
     assert!(!ctx.state.contains(&call_ref), "the refused call ended");
 }

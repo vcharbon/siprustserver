@@ -69,7 +69,7 @@ fn delivered_invites(events: &[TransactionEvent]) -> usize {
 async fn a_copy_of_an_invite_refused_ahead_draws_that_refusal() {
     let refusals = InviteRefusals::new(Arc::new(refuse_503));
     let mut stack = sharing(&refusals).await;
-    assert_eq!(refusals.refuse(&invite()), Verdict::Refused { first: true });
+    assert_eq!(refusals.refuse(&invite(), None), Verdict::Refused { first: true });
 
     stack.inject(&invite_bytes()).await;
     elapse_ms(50).await;
@@ -99,7 +99,7 @@ async fn an_admitted_invite_is_held_while_its_transaction_lives() {
     elapse_ms(50).await;
     assert_eq!(count_responses(&stack.drain_peer(), 100), 1);
     assert_eq!(delivered_invites(&stack.drain_events()), 1);
-    assert_eq!(refusals.refuse(&invite()), Verdict::Held);
+    assert_eq!(refusals.refuse(&invite(), None), Verdict::Held);
     assert!(!refusals.remembers(), "sparing an INVITE refuses nothing");
 
     let busy = generate_response(
@@ -115,7 +115,7 @@ async fn an_admitted_invite_is_held_while_its_transaction_lives() {
     stack.inject(&inbound_request("ACK", "z9hG4bK-shared", "shared@unit", Some("uas-busy"))).await;
     elapse_ms(40_000).await;
     assert_eq!(stack.txn.metrics().active_transactions(), 0, "Timer I ended the transaction");
-    assert_eq!(refusals.refuse(&invite()), Verdict::Refused { first: true });
+    assert_eq!(refusals.refuse(&invite(), None), Verdict::Refused { first: true });
 }
 
 /// A server INVITE rebuilt from a record at a takeover is held too, so a stage
@@ -138,7 +138,7 @@ async fn a_seeded_server_invite_is_held() {
         .await
         .unwrap();
     assert_eq!(seeded, 1);
-    assert_eq!(refusals.refuse(&invite()), Verdict::Held);
+    assert_eq!(refusals.refuse(&invite(), None), Verdict::Held);
 }
 
 /// A seed wins over a refusal: the call exists on this node. An INVITE a
@@ -148,7 +148,7 @@ async fn a_seeded_server_invite_is_held() {
 async fn a_seed_clears_a_refusal_of_its_invite() {
     let refusals = InviteRefusals::new(Arc::new(refuse_503));
     let stack = sharing(&refusals).await;
-    assert_eq!(refusals.refuse(&invite()), Verdict::Refused { first: true });
+    assert_eq!(refusals.refuse(&invite(), None), Verdict::Refused { first: true });
     stack
         .txn
         .seed(
@@ -162,8 +162,8 @@ async fn a_seed_clears_a_refusal_of_its_invite() {
         )
         .await
         .unwrap();
-    assert!(!refusals.refused(&invite()), "the seeded INVITE is no longer refused");
-    assert_eq!(refusals.refuse(&invite()), Verdict::Held);
+    assert!(!refusals.refused(&invite(), None), "the seeded INVITE is no longer refused");
+    assert_eq!(refusals.refuse(&invite(), None), Verdict::Held);
 
     stack.inject(&invite_bytes()).await;
     elapse_ms(50).await;
@@ -182,12 +182,12 @@ async fn a_client_transaction_on_the_branch_leaves_the_hold() {
     elapse_ms(50).await;
     stack.drain_events();
     stack.drain_peer();
-    assert_eq!(refusals.refuse(&invite()), Verdict::Held);
+    assert_eq!(refusals.refuse(&invite(), None), Verdict::Held);
 
     let options = outbound_request("OPTIONS", "z9hG4bK-shared");
     stack.txn.send_request(options, addr(PEER), TxnKind::NonInvite).await.unwrap();
     elapse_ms(10).await;
-    assert_eq!(refusals.refuse(&invite()), Verdict::Held, "the server INVITE keeps its hold");
+    assert_eq!(refusals.refuse(&invite(), None), Verdict::Held, "the server INVITE keeps its hold");
 
     stack.inject(&invite_bytes()).await;
     elapse_ms(10).await;

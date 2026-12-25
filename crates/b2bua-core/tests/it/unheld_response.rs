@@ -31,6 +31,7 @@ fn our_via(offer: bool, signed: bool) -> String {
     let facts = RequestFacts { method: "INVITE", uri: "sip:bob@10.0.0.2:5070", route: "", offer };
     let via = build_call_via(
         &StackIdentityOpts {
+            transport: sip_message::Transport::Udp,
             local_ip: "10.0.0.9",
             local_port: 5060,
             call_ref: "w0|c1@alice|atag",
@@ -156,6 +157,7 @@ fn refused(leg: &str, route: &str) -> SipResponse {
     let facts = RequestFacts { method: "INVITE", uri: "sip:bob@10.0.0.2:5070", route, offer: true };
     let via = build_call_via(
         &StackIdentityOpts {
+            transport: sip_message::Transport::Udp,
             local_ip: "10.0.0.9",
             local_port: 5060,
             call_ref: "w0|c1@alice|atag",

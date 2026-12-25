@@ -4,17 +4,17 @@
 //! response to that INVITE shows the hop alive after all.
 
 use b2bua_sdk::event::CallEvent;
-use call::{Call, TxnTimeoutKind};
+use call::Call;
 use sip_message::{Method, SipMessage};
 
 /// Record on `leg` that its dialling INVITE's hop is dead when `event` is the
-/// `Response` timeout of an INVITE: every response, a 100 included, moves the
-/// transaction past that timeout, so it fires only on a hop that answered
-/// nothing. A response to the INVITE records the hop alive again.
+/// dead-hop timeout of an INVITE ([`call::TxnTimeoutKind::is_dead_hop`]): every
+/// response, a 100 included, moves the transaction past that timeout, so it
+/// fires only on a hop that answered nothing. A response to the INVITE records the hop alive again.
 pub(super) fn record(call: &mut Call, leg: &str, event: &CallEvent) {
     match event {
-        CallEvent::Timeout { timeout_kind: TxnTimeoutKind::Response, method, cseq, .. }
-            if method.as_deref() == Some(Method::Invite.as_str()) =>
+        CallEvent::Timeout { timeout_kind, method, cseq, .. }
+            if timeout_kind.is_dead_hop() && method.as_deref() == Some(Method::Invite.as_str()) =>
         {
             call::helpers::record_dead_hop(call, leg, i64::from(*cseq));
         }

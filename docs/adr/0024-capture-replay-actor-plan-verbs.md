@@ -29,8 +29,8 @@ body.
 ### 1. Template emission goals (`GoalStep` variants)
 
 `InviteTemplate`, `RequestTemplate` and `RespondTemplate` emit from a captured
-`MessageTemplate` with `EmitOpts`; `Respond { status }` answers by policy
-where a flow stops following the capture. Semantic goals stay. `100 Trying`,
+`MessageTemplate`; `Respond { status }` answers by policy where a flow stops
+following the capture. Semantic goals stay. `100 Trying`,
 ACK, CANCEL's 487 and PRACK are never templated: a frozen `RAck` cannot match
 the live dialog (RFC 3262 §7.2), so the reactor's auto-PRACK is the only
 PRACK emitter.
@@ -84,7 +84,7 @@ scope; capture-derived waivers are conditional. A failed call is audited
 too: its findings ride beside its class, never change it, and the waivers
 they used count. Captured delays lower onto `Goal.delay`. A cross-actor ordering
 edge no message mediates is rejected at lowering. An accepted-delta policy
-(`with_delta_policy`) may accept a legitimate substitution at a request or
+(`ActorCall::delta_policy`) may accept a legitimate substitution at a request or
 response mismatch, and every acceptance is recorded.
 Detail: [appendix §6](appendix/0024-capture-replay-actor-plan-verbs.md#6-deviations-and-waivers-ride-the-plan).
 

@@ -26,7 +26,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rfc_rules::rules::correlation::EARLY_DIALOG_WINDOW_US;
-use sip_message::header;
 use sip_message::{SipRequest, SipResponse};
 
 use super::dialog_end::{DialogEnd, Ending};
@@ -40,19 +39,12 @@ mod explained;
 mod held;
 mod mortal;
 mod stamps;
+mod subscriptions;
+
+use subscriptions::{notify_terminates, opens_subscription};
 
 use stamps::Stamps;
 pub(super) use stamps::{StampedBye, StampedEnd, StampedFinal};
-
-/// What a CSeq below the last remote CSeq draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BackwardsCseq {
-    /// A [`VerdictKind::CseqBackwards`] (RFC 3261 §12.2.2).
-    #[default]
-    Verdict,
-    /// Nothing: the request is taken as it comes.
-    Accept,
-}
 
 /// The state of one dialog (RFC 3261 §12).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,6 +127,9 @@ struct Dialog {
     /// §2.4.4, or a SUBSCRIBE) not yet terminated: a BYE ends the invite
     /// usage only, and their NOTIFYs stay legal (RFC 5057 §5.2).
     subscriptions: u32,
+    /// The `(CSeq, top-Via branch)` of every NOTIFY received on it while it
+    /// carried none of those subscriptions.
+    unsubscribed: BTreeSet<(u32, String)>,
     /// The `(CSeq, method, top-Via branch)` of every request received on it:
     /// a repeat of one is a retransmission of its transaction, judged once.
     received: BTreeSet<(u32, String, String)>,
@@ -193,9 +188,9 @@ impl Dialog {
 /// The dialog table of one UA.
 #[derive(Debug, Default)]
 pub struct DialogTable {
-    backwards: BackwardsCseq,
     invites: HashMap<InviteKey, Invite>,
-    dialogs: HashMap<DialogId, Dialog>,
+    /// Boxed: a table holds room for more entries than its one or two dialogs.
+    dialogs: HashMap<DialogId, Box<Dialog>>,
     /// Dialog IDs the UA answered a request on without holding them (its
     /// `481`): the hop ACK of such a refused INVITE names them legitimately.
     refused: HashSet<DialogId>,
@@ -213,39 +208,11 @@ pub struct DialogTable {
     ahead_of_final: Option<AheadOfFinal>,
 }
 
-/// Whether a REFER or SUBSCRIBE opens a subscription: a REFER stating
-/// `Refer-Sub: false` asks for none (RFC 4488 §4).
-fn opens_subscription(request: &SipRequest) -> bool {
-    request.method().as_str() != "REFER"
-        || !request
-            .header::<header::ReferSub>()
-            .and_then(Result::ok)
-            .is_some_and(|refer_sub| refer_sub.is("false"))
-}
-
-/// Whether a NOTIFY ends its subscription (`Subscription-State: terminated`,
-/// RFC 6665 §4.1.3).
-fn notify_terminates(request: &SipRequest) -> bool {
-    request
-        .header::<header::SubscriptionState>()
-        .and_then(Result::ok)
-        .is_some_and(|state| state.is("terminated"))
-}
-
 fn tag_of(tag: Option<&str>) -> Option<String> {
     tag.filter(|t| !t.is_empty()).map(str::to_string)
 }
 
 impl DialogTable {
-    pub fn new(backwards: BackwardsCseq) -> Self {
-        DialogTable { backwards, ..DialogTable::default() }
-    }
-
-    /// What a CSeq below the last remote CSeq draws from now on.
-    pub fn set_backwards(&mut self, backwards: BackwardsCseq) {
-        self.backwards = backwards;
-    }
-
     /// Explain the verdicts the lane's loss facts may explain from
     /// `losses`: a request on an ended dialog that crossed its end, a CSeq
     /// out of the remote sequence a loss on the way to the UA put there (a
@@ -512,18 +479,21 @@ impl DialogTable {
             ending: Ending::Final { invite_cseq: invite.cseq, status },
             by_peer: key.role == Role::Uac,
         };
-        let fresh = |state| Dialog {
-            state,
-            invite: key.clone(),
-            remote_cseq,
-            pending_bye: None,
-            end: matches!(state, DialogState::EndedByFinal(_)).then_some(final_end),
-            stamps: None,
-            subscriptions: 0,
-            received: BTreeSet::new(),
-            answered: BTreeSet::new(),
-            sent_live: BTreeSet::new(),
-            final_unseen: false,
+        let fresh = |state| {
+            Box::new(Dialog {
+                state,
+                invite: key.clone(),
+                remote_cseq,
+                pending_bye: None,
+                end: matches!(state, DialogState::EndedByFinal(_)).then_some(final_end),
+                stamps: None,
+                subscriptions: 0,
+                unsubscribed: BTreeSet::new(),
+                received: BTreeSet::new(),
+                answered: BTreeSet::new(),
+                sent_live: BTreeSet::new(),
+                final_unseen: false,
+            })
         };
         match status {
             101..=199 => {
@@ -682,6 +652,9 @@ impl DialogTable {
         if subscribed && notify_terminates(request) {
             dialog.subscriptions -= 1;
         }
+        if method == "NOTIFY" && !subscribed {
+            dialog.unsubscribed.insert((cseq, top_via_branch(request).unwrap_or_default()));
+        }
         let crossing = match state {
             // A NOTIFY of a subscription the UA opened outlives the BYE that
             // ended the invite usage (RFC 5057 §5.2).
@@ -747,13 +720,9 @@ impl DialogTable {
         if early && (method == "INVITE" || (method == "BYE" && role == Role::Uac)) {
             return Some(VerdictKind::OnEarlyDialog { reinvite: method == "INVITE" });
         }
-        let backwards = self.backwards;
         let dialog = self.dialogs.get_mut(id)?;
         match dialog.remote_cseq {
-            Some(last) if cseq < last => match backwards {
-                BackwardsCseq::Verdict => Some(VerdictKind::CseqBackwards { cseq, last }),
-                BackwardsCseq::Accept => None,
-            },
+            Some(last) if cseq < last => Some(VerdictKind::CseqBackwards { cseq, last }),
             Some(last) if cseq > last.saturating_add(1) => {
                 dialog.raise(cseq, (arrived, now_us));
                 Some(VerdictKind::CseqSkip { cseq, last })

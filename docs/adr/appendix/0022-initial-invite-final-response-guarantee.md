@@ -54,13 +54,30 @@ trip, failing `Unavailable` at the deadline and asking nothing once the budget i
 route the budget ran out on dials nothing, wherever in the chain it was cut. A re-ask after a
 takeover gets a fresh budget because its caller's first one died with the node that spent it.
 
-The bound assumes the message leaves the receive buffer inside the budget. One that
-waits there has no transaction and drew no 100, so its caller is still retransmitting
-under Timer A and gives up by its own Timer B (§17.1.1.2).
+Once the call is routed, the caller still waits behind her 100, so the failure consults do not
+start again from a full deadline (`b2bua_core::consult_budget`). `Call::consult_spent_ms`
+holds what the initial turn took, receipt to route applied, and what each failure chain took,
+consults and admits. A consult gets `max(deadline − spent, 200 ms)`, read again at each
+consult of a chain. The floor lets a backend that is well again reroute the call. A lost answer
+(ADR-0039) spends the whole budget. Ringing and the wait for a first response spend nothing.
+
+- **Worst case.** What is left, then six rounds of the floor and an admit. With 4.9 s spent
+  and 150 ms admits, every route refused late, the last chain ends in under 2.8 s. A
+  backend slower than the floor ends it at the first consult.
+- **After a takeover.** The record holds a duration, not an instant, so no clock is compared
+  between nodes. The time of the consult the node died with is on no record and is not charged.
+- **Once the caller is answered**, she waits behind no 100: a failure consult has the whole
+  deadline and spends nothing.
+
+The budget counts the wait in the worker's inbound queue, never the one in the kernel's
+socket buffer, which no stamp shows. A message that waits there has no transaction and drew
+no 100, so its caller is still retransmitting under Timer A and gives up by its own Timer B
+(§17.1.1.2).
 
 `b2bua_new_call_turn_wait_seconds` reads the time from the receipt to the turn's start,
 `b2bua_new_call_permit_hold_seconds` the time a turn holds its permits. Coverage:
-`b2bua-harness/tests/it/setup_budget.rs`,
+`b2bua-harness/tests/it/setup_budget.rs`, `b2bua-harness/tests/it/consult_budget.rs`,
+`failover-harness/tests/it/consult_budget_taken_over.rs`,
 `failover-harness/tests/it/undecided_call_settled_on_departure.rs` (the re-ask's budget).
 
 ## Decision X2: one central "terminated-but-unanswered a-leg ⇒ 503" invariant
@@ -113,7 +130,7 @@ proxy timer — decides when a dead downstream is given up on (local 408 at 64·
 adding one would re-introduce the per-INVITE proxy transaction state ADR-0009 /
 ADR-0014 deliberately keep out of the LB (and duplicate a backstop the endpoints
 already own). All proxy-*internal* errors do answer immediately with a final
-(483/420/400/403, and a 503 with a Retry-After and no Reason for the self-gate shed); the
+(483/420/400/403, and the bare 503 for the self-gate shed); the
 silent paths are pre-parse recv-queue overflow, unparseable datagrams, the intake shed
 (a new non-emergency INVITE no worker sent, dropped at the receive-queue watermark,
 `intake_shed.rs`), and
@@ -156,7 +173,7 @@ synthesis to ride.
 
 The refusal of a **new INVITE** there is the at-cap cell of its row in the
 dispatch table (`dispatch/class.rs`): the offer hands the INVITE back owing the
-new-call 503 (X3) — a To-tag, a jittered `Retry-After`, no `Reason`, no per-call
+new-call 503 (X3) — a To-tag, no `Retry-After`, no `Reason`, no per-call
 state born — which the router sends through the INVITE server txn, counted as a
 cap-shed new call. The rest of the table answers the
 other events refused there: a non-INVITE request has its server transaction
@@ -172,7 +189,7 @@ is ever left silent, at any scale. Coverage:
 (cap = 1, one live call, next new INVITE → 503, no call born) and
 `new_invite_at_queue_cap.rs` (the 503's shape and counting).
 
-## Decision X5: HA interaction: reclaim-discharge stays OFF the SIP wire
+## Decision X5: HA interaction: reclaim-discharge mints no final
 
 This is the critical HA design point. The X2 synthesis must fire for calls the
 **local node is actively serving** (its INVITE server txn is live and the caller
@@ -183,17 +200,18 @@ is waiting on *us*), and must **not** fire when a node discharges an
   the rule chain, limiter-refresh, and the reaper's `discharge_as_own` — here an
   unanswered a-leg means a caller is genuinely parked on our server txn. Answer.
 
-- **HA discharge paths (`UnansweredCaller::Leave`).**
-  `discharge_materialized_terminal` (reverse-flush reconcile, reboot
-  bulk/on-demand reclaim of a `Terminated` body) and `discharge_folded_terminal`
-  (a backup's deferred terminal folded into our live map). These bodies were
-  already carried to terminal by **whichever node served them** — that node
-  either already put the final on the wire, or its INVITE server transaction died
-  with it (a crash ≥ `reboot_budget` ago). A takeover/reclaiming node has **no
-  live server transaction for that a-leg**, and under ADR-0014 reactive-only
-  takeover, reclaim-discharge is **causal, never time-based, and never touches the
-  SIP wire** — it settles obligations (CDR, limiter) and propagates the delete,
-  nothing more. Synthesizing a 503 here would put a spurious final onto a wire
+- **HA discharge paths (`UnansweredCaller::Leave`).** `ended_body::pay` (an
+  ended body met with no live copy here: a departure, a reclaim, a reverse
+  flush, an expired deferred terminal) and `discharge_met_ending` (the other
+  owner's ended body, met by our live copy). Both discharge through
+  `off_wire::end` with `Caller::Leave`. These bodies were already carried to
+  terminal by **whichever node served them** — that node either already put the
+  final on the wire, or its INVITE server transaction died with it (a crash ≥
+  `reboot_budget` ago). A takeover/reclaiming node has **no live server
+  transaction for that a-leg**, and under ADR-0014 reactive-only takeover,
+  reclaim-discharge is **causal, never time-based, and mints no final** — it
+  settles obligations (CDR, limiter) and propagates the delete; only what the
+  worker composed and may not have sent leaves, ahead of it (ADR-0055 §3). Synthesizing a 503 here would put a spurious final onto a wire
   the reclaiming node does not own, toward a caller who is either long gone or
   already answered — re-introducing exactly the double-serve class ADR-0014
   structurally removed. So the off-wire endings pass `UnansweredCaller::Leave`.
@@ -202,7 +220,7 @@ The boundary is therefore the same one ADR-0020 X3 draws for the reaper (primary
 live-served + rehydrated calls in scope; acting-backup takeover copies out of
 scope) and ADR-0014 draws for reconciliation (`(p,b)`-causal, no clock): **the
 node that holds the live transaction answers; the node that merely holds terminal
-state settles silently.** The decision deadline (X1) further guarantees the
+state mints no final.** The decision deadline (X1) further guarantees the
 live-serving node *reaches* that terminal state within 5 s instead of parking a
 limiter/txn slot until the 150 s `SetupTimeout` / crash. A node that dies mid-setup
 leaves a live body, not a terminal one: whoever materialises it with no message —

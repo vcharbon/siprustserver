@@ -4,18 +4,24 @@
 //! `layer::server`; when a transaction leaves the map is `layer::lifetime`.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use sip_message::{Method, SipRequest};
 use tokio_util::time::delay_queue::Key;
 
 use call::{TxnKind, TxnTimeoutKind};
+use sip_net::stream::PeerName;
+use sip_net::PeerAt;
 use sip_retransmit::Ladder;
 
 use super::copies::{Copies, FinalCopies};
 use super::home::HomeId;
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Lifetime;
+use super::next_hop::NextHop;
+use super::refusals::HeldInvite;
+use super::reliable::{Back, Toward};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TxnRole {
@@ -132,6 +138,11 @@ pub(super) enum Timer {
     /// leaves then if its consumer released none. Its key is never stored;
     /// the fire reads the transaction.
     AckBound(String, tokio::time::Instant),
+    /// The bound of the server non-INVITE transaction opened at the instant it
+    /// carries on its answer once its call was released
+    /// (`layer::unrepeated`): its request is refused then if nothing answered
+    /// it. Its key is never stored; the fire reads the transaction.
+    CallOver(ServerTxnKey, tokio::time::Instant),
     /// The bound of the server INVITE transaction opened at the instant it
     /// carries on the answers to a CANCEL of it (`layer::held_cancel`): the
     /// 200 and the 487 leave then if its consumer released none. Its key is
@@ -162,14 +173,15 @@ pub(super) enum CancelWire {
 }
 
 /// What held answers to a CANCEL are released by: the INVITE's Call-ID,
-/// From-tag and CSeq number, and the home of its transaction.
-pub(super) type HeldAs = (String, String, u32, HomeId);
+/// From-tag and CSeq number, the home of its transaction, and the authenticated
+/// peer that cancelled it, if any: two peers may each state one identity.
+pub(super) type HeldAs = (String, String, u32, HomeId, Option<Arc<str>>);
 
 /// The answers to a CANCEL an INVITE server transaction holds: the CANCEL's
 /// 200 and the INVITE's 487, each as it leaves and where.
 pub(super) struct UnsentCancel {
-    pub(super) cancel_ok: Option<(Bytes, SocketAddr)>,
-    pub(super) terminated: Option<(Bytes, SocketAddr)>,
+    pub(super) cancel_ok: Option<(Bytes, Toward)>,
+    pub(super) terminated: Option<(Bytes, Toward)>,
     /// The key the transaction is held under in `Owner::held_cancels`.
     pub(super) held_as: HeldAs,
     /// The INVITE is still active, its 487 not yet its final: the release
@@ -237,10 +249,33 @@ pub(super) struct NewTransaction {
 }
 
 impl Transaction {
+    /// The authenticated peer it is with, if any.
+    pub(super) fn with_peer(&self) -> Option<&PeerName> {
+        let opened_by = || self.back.as_ref()?.peer();
+        self.peer.as_ref().map(|peer| &peer.name).or_else(opened_by)
+    }
+
+    /// Whether another authenticated peer than `asker`'s opened it, or may have:
+    /// only the peer that sent an INVITE cancels it.
+    pub(super) fn is_of_another_peer(&self, asker: Option<&Back>) -> bool {
+        match (self.back.as_deref(), asker) {
+            (Some(own), Some(asker)) => !own.is_of_the_peer_of(asker),
+            (Some(one), None) | (None, Some(one)) => one.is_of_a_known_peer(),
+            (None, None) => false,
+        }
+    }
+
+    /// Where a server transaction's answers go.
+    pub(super) fn toward(&self) -> Option<Toward> {
+        let back = self.back.clone();
+        self.destination.map(|address| Toward::Answer { address, back })
+    }
+
     /// The one constructor every path that puts a transaction in the map uses
     /// — a send, an admitted request, a seed — so the record's shape is written
     /// once. `lifetime` comes from `layer::lifetime`, which arms it.
     pub(super) fn new(head: NewTransaction, lifetime: Lifetime) -> Self {
+        let now = tokio::time::Instant::now();
         Self {
             hands_up_refusal_ack: false,
             id: head.id,
@@ -257,8 +292,11 @@ impl Transaction {
             incarnation_mark: head.incarnation_mark,
             state: head.state,
             destination: head.destination,
+            peer: None,
+            back: None,
             home: head.home,
-            created_at: tokio::time::Instant::now(),
+            created_at: now,
+            arrived_at: now,
             uas_to_tag: None,
             final_to_tag: None,
             retransmit_key: None,
@@ -279,7 +317,7 @@ impl Transaction {
             answer_origin: None,
             lifetime,
             orphaned: false,
-            held: false,
+            held: None,
             seeded: false,
             copies: None,
             cancel_copies: None,
@@ -309,8 +347,7 @@ impl Transaction {
     pub(super) fn owes_2xx_nothing(&self) -> bool {
         let reinvite = self.kind == TxnKind::Invite
             && self.original_request.as_deref().is_some_and(|r| r.to().tag().is_some());
-        let over_at_timer_b =
-            self.lifetime.gave_up() && self.timeout_kind == TxnTimeoutKind::Response;
+        let over_at_timer_b = self.lifetime.gave_up() && self.timeout_kind.is_dead_hop();
         reinvite && (self.state == TxnState::Completed || over_at_timer_b)
     }
 
@@ -375,8 +412,10 @@ pub(super) struct Transaction {
     /// its image instead ([`retransmit_buf`](Self::retransmit_buf)). The
     /// CANCEL a stray CANCEL's own server transaction is for, whose To binds
     /// its answer (`layer::bind`), until that transaction takes its final.
-    /// Boxed: a parsed request is most of a record's size, and any other
-    /// non-INVITE has none.
+    /// The request of any server transaction opened on a connection, until its
+    /// final: what refuses it if it is dropped (`layer::unrepeated`). Boxed: a
+    /// parsed request is most of a record's size, and any other non-INVITE has
+    /// none.
     pub(super) original_request: Option<Box<SipRequest>>,
     /// The datagram replayed on a request retransmit. Refcounted, so caching a
     /// freshly built message keeps its rendered image instead of copying it, and
@@ -393,15 +432,26 @@ pub(super) struct Transaction {
     /// server transaction, its request's response target (RFC 3261 §18.2.2)
     /// fixed when it opened.
     pub(super) destination: Option<SocketAddr>,
+    /// A client transaction's: the authenticated peer its request went to, to whom
+    /// all it sends goes and whose answers alone it takes; `None` where peers are
+    /// not authenticated, and where none is known.
+    pub(super) peer: Option<PeerAt>,
+    /// The connection a request opened this server transaction on; `None` over
+    /// UDP and on a seed.
+    pub(super) back: Option<Arc<Back>>,
     /// The home everything it sends leaves from: a server transaction's, the
     /// one its request arrived on; a client transaction's, the one its request
     /// was sent on (ADR-0079). It does not key the transaction.
     pub(super) home: HomeId,
     /// The instant this transaction entered the map — its first send, its
-    /// admission or its seed: the origin the client INVITE bound is measured
-    /// from (`rearm_invite_bound`). When the transaction leaves is its
-    /// [`lifetime`](Self::lifetime)'s alone.
+    /// admission or its seed: the origin its timers are measured from, and
+    /// what a timer's fire tells it by from a later one on its key. When the
+    /// transaction leaves is its [`lifetime`](Self::lifetime)'s alone.
     pub(super) created_at: tokio::time::Instant,
+    /// On a server transaction a request opened: the instant that request's
+    /// datagram arrived, before [`created_at`](Self::created_at) by its wait
+    /// in the inbound queue. `created_at` on any other. No timer reads it.
+    pub(super) arrived_at: tokio::time::Instant,
     /// UAS To-tag pinned on the first >100 response (RFC 3261 §17.2.1): the
     /// tag a CANCEL answer and the layer's 487 carry while no final has bound
     /// one (§8.2.6.2, §9.2).
@@ -436,7 +486,7 @@ pub(super) struct Transaction {
     /// On a client INVITE that took a non-2xx final: its ACK and where it
     /// goes, held until the consumer releases it or its bound passes
     /// (`layer::held_ack`), taken at that send.
-    pub(super) unsent_ack: Option<(Bytes, SocketAddr)>,
+    pub(super) unsent_ack: Option<(Bytes, NextHop)>,
     /// On a server INVITE a CANCEL cancelled: the CANCEL's 200 and the
     /// INVITE's 487, each with where it goes, held until the consumer
     /// releases them or their bound passes (`layer::held_cancel`).
@@ -491,7 +541,7 @@ pub(super) struct Transaction {
     /// whose identity the node's shared refusals hold while it lives, so no
     /// stage ahead of this layer refuses a copy of it; leaving the map
     /// releases the hold.
-    pub(super) held: bool,
+    pub(super) held: Option<HeldInvite>,
     /// A server INVITE transaction a seed rebuilt from a record, not one a
     /// request this layer received opened: it answers no copy of its own.
     pub(super) seeded: bool,

@@ -11,6 +11,8 @@ use repl_net::frame::{Partition, Watermark};
 
 use call::Call;
 
+use crate::metrics::Unbacked;
+
 use super::{CallState, CallTopology, PropagateDirection, PutOpts};
 
 /// What an outbox entry waits for: `peer` applying `at` on `partition`.
@@ -38,11 +40,12 @@ impl CallState {
 
     /// Admit the new call `call_ref` with the backup its `topology` names, or
     /// with none for its whole life when the backlog toward that backup is
-    /// over its high-water mark. Called before the call's first write. `true`
-    /// when the call has a backup.
+    /// over its high-water mark, or when it names none. Called before the
+    /// call's first write. `true` when the call has a backup.
     pub fn admit_backup(&self, call_ref: &str, topology: Option<&CallTopology>) -> bool {
         let Some(repl) = self.repl_store() else { return false };
         let Some(bak) = topology.map(|t| t.bak.as_str()).filter(|b| !b.is_empty()) else {
+            self.metrics.count_new_call_unbacked(Unbacked::NoneNamed);
             return false;
         };
         if repl.changelog().admits_backup(bak) {
@@ -50,7 +53,7 @@ impl CallState {
             return true;
         }
         repl.leave_unbacked(call_ref);
-        self.metrics.bump_repl_new_call_unbacked();
+        self.metrics.count_new_call_unbacked(Unbacked::Backlog);
         false
     }
 

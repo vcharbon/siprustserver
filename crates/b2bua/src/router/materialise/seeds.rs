@@ -5,7 +5,8 @@
 //!
 //! In flight, on the record's own terms:
 //! - a **client INVITE** this stack sent: a leg's dialling INVITE while it has
-//!   no final, its CANCEL sent or not. Once the leg holds a final, the copy of
+//!   no final, its CANCEL sent or not, and, at a dead hop, until its Timer B
+//!   (RFC 3261 §17.1.1.2). Once the leg holds a final, the copy of
 //!   that INVITE an early dialog of another fork holds is never sent again: a
 //!   later 2xx of that fork reaches the core as a straggler (RFC 3261
 //!   §13.2.2.4), and a non-2xx ends the early dialogs (§13.2.2.3). And any
@@ -25,7 +26,8 @@
 //! - a **server INVITE** this stack answered non-2xx: the a-leg's
 //!   dialog-creating INVITE whose final the record keeps, Completed on it, the
 //!   final repeated on Timer G until her ACK — the record may be ahead of the
-//!   wire.
+//!   wire. And a re-INVITE a dialog refused and still awaits the ACK for
+//!   ([`awaited_refusals`]), likewise.
 //! - a **server INVITE** this stack answered 2xx and still awaits the ACK for:
 //!   a dialog's answered INVITE, seeded in RFC 6026 Accepted with that 2xx, so
 //!   a copy of its INVITE draws the 2xx and never reaches the rules.
@@ -45,9 +47,13 @@
 //!   request (§17.2.2).
 
 use std::collections::HashSet;
+use std::net::SocketAddr;
 
 use b2bua_sdk::event::CallEvent;
-use call::{Call, Dialog, Leg, RequestRecord, RetainedEmission, SentRequest, Unacked2xx};
+use call::{
+    AnsweredRequest, Call, Dialog, Leg, OutboundInvite, RequestRecord, RetainedEmission,
+    SentRequest, Unacked2xx,
+};
 use sip_message::generators::{generate_cancel, InviteClientTransactionHandle};
 use sip_message::header::{same_branch, SentBy, Via};
 use sip_message::{SipMessage, SipRequest, SipResponse, SipStr};
@@ -59,8 +65,10 @@ use crate::rules::relay::rebuild_a_leg_invite;
 
 /// Every in-flight transaction `call` names at `now_ms`, one seed per branch
 /// and role. A sent non-INVITE request whose deadline passed is not in
-/// flight: its record settles as a timeout ([`overdue_sent`]).
-pub(super) fn seeds_for(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
+/// flight: its record settles as a timeout ([`overdue_sent`]). Nor is a
+/// dialling INVITE a dead hop left unanswered past its Timer B; at `i64::MIN`
+/// every one of them reads in flight.
+pub(in crate::router) fn seeds_for(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
     seeds_reading(call, now_ms, &ImageReads::default())
 }
 
@@ -82,6 +90,7 @@ pub(super) fn seeds_reading(call: &Call, now_ms: i64, reads: &ImageReads) -> Vec
                 // §17.1.3, §17.2.3): one of each may share a branch.
                 let (server, via) = match &seed {
                     TxnSeed::ClientInvite { invite, .. }
+                    | TxnSeed::ClientGivenUp { invite, .. }
                     | TxnSeed::ClientRejected { invite, .. } => (false, invite.top_via()),
                     TxnSeed::ServerInvite { request, .. } => (true, request.top_via()),
                     TxnSeed::ServerAccepted { response, .. } => (true, response.top_via()),
@@ -98,6 +107,7 @@ pub(super) fn seeds_reading(call: &Call, now_ms: i64, reads: &ImageReads) -> Vec
             }
         }
     }
+    seeds.extend(awaited_refusals(call, now_ms));
     seeds
 }
 
@@ -128,7 +138,7 @@ fn record_seeds(
     reads: &ImageReads,
 ) -> Vec<TxnSeed> {
     let Some(dialog) = dialog else {
-        return dialog_creating_seed(call, leg, record, reads).into_iter().collect();
+        return dialog_creating_seed(call, leg, record, now_ms, reads).into_iter().collect();
     };
     if dialog.answered_invite.as_ref() == Some(record) {
         let answered = record.invite.as_ref().and_then(|x| x.answered_2xx.as_ref());
@@ -161,13 +171,20 @@ fn record_seeds(
 /// The seed of a leg's dialog-creating INVITE while it has no final: the
 /// caller's, this stack admitted, rebuilt from the call's snapshot of it; or
 /// the one this stack dialled, with the CANCEL the record says was sent for
-/// it while it had drawn no provisional (RFC 3261 §9.1). A record that does
-/// not rebuild the caller's INVITE is never served (ADR-0052 §11): it seeds
-/// none.
+/// it, held until a provisional (RFC 3261 §9.1). That record may be ahead of
+/// the wire, so the CANCEL may never have left, or behind it, so the INVITE may
+/// have its final: the seed opens as an INVITE that drew no provisional and
+/// sends it once, which the callee answers with its latest provisional,
+/// releasing the CANCEL, or with its final, which ends the transaction with the
+/// CANCEL unsent (§17.2.1). A record that does not rebuild the caller's INVITE
+/// is never served (ADR-0052 §11): it seeds none. An INVITE whose hop is dead
+/// ends at the Timer B its first copy started, and past it seeds none here
+/// ([`given_up_seeds`](super::given_up_dialled::given_up_seeds)).
 fn dialog_creating_seed(
     call: &Call,
     leg: &Leg,
     record: &RequestRecord,
+    now_ms: i64,
     reads: &ImageReads,
 ) -> Option<TxnSeed> {
     let Some(dialled) = leg.outbound_invite() else {
@@ -199,20 +216,39 @@ fn dialog_creating_seed(
     if dialled.final_received.is_some() {
         return None;
     }
-    // A dialog of the leg is the record of a provisional — early, or ending
-    // on a CANCEL — and a 100 leaves none. A CANCEL the record says was sent
-    // rides the seed, held until a provisional (RFC 3261 §9.1): the record may
-    // be ahead of the wire, so the CANCEL may never have left, or behind it,
-    // so the INVITE may have its final. The seed opens as an INVITE that drew
-    // no provisional and sends the INVITE once, which the callee answers with
-    // its latest provisional, releasing the CANCEL, or with its final, which
-    // ends the transaction with the CANCEL unsent (§17.2.1).
+    let left = match dialled.timer_b_at_ms() {
+        Some(ends_at) => Some(left_until(ends_at, OutboundInvite::TIMER_B_MS, now_ms)?),
+        None => None,
+    };
+    let mut seed = dialled_seed(leg, dialled, record, reads)?;
+    if let TxnSeed::ClientInvite { bound_ms, .. } = &mut seed {
+        *bound_ms = left;
+    }
+    Some(seed)
+}
+
+/// The client seed of the INVITE that dialled `leg`, `record` its request
+/// record, with the CANCEL the record says was sent for it.
+pub(super) fn dialled_seed(
+    leg: &Leg,
+    dialled: &OutboundInvite,
+    record: &RequestRecord,
+    reads: &ImageReads,
+) -> Option<TxnSeed> {
     let cancel = dialled.cancel_sent.then(|| match &dialled.cancel_image {
         Some(image) => HeldCancel::Sent(image),
         None => HeldCancel::Rebuilt,
     });
-    let provisional = !leg.dialogs.is_empty() && cancel.is_none();
+    let provisional = drew_provisional(leg) && cancel.is_none();
     client_seed(record.sent.as_ref()?, provisional, cancel, reads)
+}
+
+/// Whether the record of `leg` holds a provisional of the INVITE that dialled
+/// it, while that INVITE has no final: a dialog of the leg, early or ending on
+/// a CANCEL. A 100 opens none, nor does a provisional without the To-tag RFC
+/// 3261 §8.2.6.2 requires.
+pub(super) fn drew_provisional(leg: &Leg) -> bool {
+    !leg.dialogs.is_empty()
 }
 
 /// The seed of the caller's INVITE answered with the non-2xx final the record
@@ -235,6 +271,7 @@ fn rejected_seed_reading(leg: &Leg, reads: &ImageReads) -> Option<TxnSeed> {
         dest,
         leg_id: Some(leg.leg_id.clone()),
         bound_ms: None,
+        awaits_ack: false,
     })
 }
 
@@ -265,7 +302,7 @@ fn sent_invite_seed(
         Some(image) => HeldCancel::Sent(image),
         None => HeldCancel::Rebuilt,
     });
-    let provisional = initial_in_flight && !leg.dialogs.is_empty() && cancel.is_none();
+    let provisional = initial_in_flight && drew_provisional(leg) && cancel.is_none();
     let mut seed = client_seed(sent, provisional, cancel, reads)?;
     if let TxnSeed::ClientInvite { ack_ahead, .. } = &mut seed {
         *ack_ahead = call::helpers::sent_exchange(dialog)
@@ -293,7 +330,8 @@ pub(super) fn invite_record(record: &RequestRecord) -> bool {
 /// The seeds of the received non-INVITE requests `call` answered whose
 /// server transactions are Completed at `now_ms`: each final, as it left,
 /// sent once at the seed — the record may hold it before the wire saw it —
-/// and drawn by each copy of its request (RFC 3261 §17.2.2).
+/// and drawn by each copy of its request (RFC 3261 §17.2.2). A re-INVITE's
+/// are [`awaited_refusals`].
 pub(super) fn answered_seeds(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
     answered_reading(call, now_ms, &ImageReads::default())
 }
@@ -302,15 +340,73 @@ pub(super) fn answered_seeds(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
 pub(super) fn answered_reading(call: &Call, now_ms: i64, reads: &ImageReads) -> Vec<TxnSeed> {
     call.answered
         .iter()
-        .filter(|a| a.completed_at(now_ms))
-        .filter_map(|a| {
-            let response = parse_emitted_response(&a.response, reads)?;
-            let (_, (host, port)) = a.response.wire();
-            let dest = sip_net::ip_socket_addr(host, port)?;
-            let bound_ms = u64::try_from(a.until_ms.saturating_sub(now_ms)).ok()?;
-            Some(TxnSeed::ServerNonInviteAnswered { response, dest, bound_ms, leg_id: None })
-        })
+        .filter(|a| a.method != "INVITE" && a.completed_at(now_ms))
+        .filter_map(|a| kept_final(a, now_ms, reads).map(non_invite_seed))
         .collect()
+}
+
+/// The refusal of each re-INVITE whose ACK a dialog of `call` still awaits at
+/// `now_ms`: the record may be ahead of the wire, so its originator, past its
+/// Timer A on a provisional, may hold no final and ask for none. A refusal
+/// whose ACK came is no seed, only what a copy of its re-INVITE draws. Nor is
+/// one that does not read back, which costs the call nothing more.
+fn awaited_refusals(call: &Call, now_ms: i64) -> Vec<TxnSeed> {
+    if !dialogs(call).any(|d| d.refused_invite.is_some()) {
+        return Vec::new();
+    }
+    call.answered
+        .iter()
+        .filter(|a| a.method == "INVITE" && a.completed_at(now_ms))
+        .filter_map(|a| repeat_seed(call, a, now_ms))
+        .filter(|seed| matches!(seed, TxnSeed::ServerRejected { awaits_ack: true, .. }))
+        .collect()
+}
+
+fn dialogs(call: &Call) -> impl Iterator<Item = &Dialog> {
+    std::iter::once(&call.a_leg).chain(&call.b_legs).flat_map(|l| l.dialogs.iter())
+}
+
+/// Whether a dialog of `call` still awaits the ACK of `refusal`, its final to
+/// a re-INVITE ([`Dialog::refused_invite`]).
+fn awaits_ack_of(call: &Call, refusal: &SipResponse) -> bool {
+    let (ours, peers) = (refusal.to().tag(), refusal.from().tag());
+    let cseq = i64::from(refusal.cseq().seq());
+    dialogs(call)
+        .filter(|d| ours == Some(d.our_tag.as_str()) && peers == Some(d.peer_tag.as_str()))
+        .any(|d| d.refused_invite.is_some_and(|r| r.cseq == cseq))
+}
+
+fn non_invite_seed((response, dest, bound_ms): (SipResponse, SocketAddr, u64)) -> TxnSeed {
+    TxnSeed::ServerNonInviteAnswered { response, dest, bound_ms, leg_id: None }
+}
+
+/// The seed a copy of the request `call` holds `answered` draws at `now_ms`:
+/// its final, sent on the transaction the copy opened and held for what is
+/// left of its Timer H or J (RFC 3261 §17.2.1, §17.2.2). `None` for an
+/// accepted re-INVITE, and for a final that does not read back.
+pub(super) fn repeat_seed(call: &Call, answered: &AnsweredRequest, now_ms: i64) -> Option<TxnSeed> {
+    let kept = kept_final(answered, now_ms, &ImageReads::default())?;
+    if answered.method != "INVITE" {
+        return Some(non_invite_seed(kept));
+    }
+    let (response, dest, left) = kept;
+    let awaits_ack = awaits_ack_of(call, &response);
+    Some(TxnSeed::ServerRejected { response, dest, leg_id: None, bound_ms: Some(left), awaits_ack })
+}
+
+/// The final `answered` keeps, where it went and what is left at `now_ms` of
+/// the time a copy draws it.
+fn kept_final(
+    answered: &AnsweredRequest,
+    now_ms: i64,
+    reads: &ImageReads,
+) -> Option<(SipResponse, SocketAddr, u64)> {
+    let kept = answered.response.as_ref()?;
+    let response = parse_emitted_response(kept, reads)?;
+    let (_, (host, port)) = kept.wire();
+    let dest = sip_net::ip_socket_addr(host, port)?;
+    let left = u64::try_from(answered.until_ms.saturating_sub(now_ms)).ok()?;
+    Some((response, dest, left))
 }
 
 /// The client seed of a sent non-INVITE request: the request as it left and
@@ -331,7 +427,16 @@ fn client_non_invite_seed(
 /// `None` once its deadline passed.
 fn remaining_ms(record: &RequestRecord, now_ms: i64) -> Option<u64> {
     let full = RequestRecord::TIMER_F_MS;
-    let left = record.deadline_ms.map_or(full, |at| at.saturating_sub(now_ms)).min(full);
+    match record.deadline_ms {
+        Some(at) => left_until(at, full, now_ms),
+        None => u64::try_from(full).ok(),
+    }
+}
+
+/// What is left at `now_ms` of a timer of `full` ms that ends `at_ms`; `None`
+/// once it ended.
+pub(super) fn left_until(at_ms: i64, full: i64, now_ms: i64) -> Option<u64> {
+    let left = at_ms.saturating_sub(now_ms).min(full);
     u64::try_from(left).ok().filter(|left| *left > 0)
 }
 
@@ -386,15 +491,13 @@ pub(in crate::router) fn names_server_branch(call: &Call, branch: &str) -> bool 
     if names_unanswered_caller_invite(call, branch) {
         return true;
     }
-    let dialogs =
-        || std::iter::once(&call.a_leg).chain(&call.b_legs).flat_map(|l| l.dialogs.iter());
-    let relayed = dialogs()
+    let relayed = dialogs(call)
         .filter(|d| call::helpers::relayed_invite_pending(d))
         .filter_map(|d| d.sent_invite.as_ref())
         .filter_map(pending_via)
         .any(|v| v.branch().is_some_and(|b| same_branch(b, branch)));
     relayed
-        || dialogs()
+        || dialogs(call)
             .filter_map(call::helpers::answered_2xx)
             .filter_map(|retained| parse_response(retained, &ImageReads::default()))
             .any(|r| r.top_via().branch().is_some_and(|b| same_branch(b, branch)))
@@ -411,7 +514,7 @@ pub(in crate::router) fn names_unanswered_caller_invite(call: &Call, branch: &st
     let seed = a_leg
         .invite
         .as_ref()
-        .and_then(|r| dialog_creating_seed(call, a_leg, r, &ImageReads::default()));
+        .and_then(|r| dialog_creating_seed(call, a_leg, r, i64::MIN, &ImageReads::default()));
     matches!(seed, Some(TxnSeed::ServerInvite { request, .. })
         if request.top_via().branch().is_some_and(|b| same_branch(b, branch)))
 }
@@ -419,6 +522,13 @@ pub(in crate::router) fn names_unanswered_caller_invite(call: &Call, branch: &st
 /// The server transaction of `call`'s caller's initial INVITE.
 pub(in crate::router) fn caller_invite_key(call: &Call) -> Option<ServerTxnKey> {
     ServerTxnKey::of(&rebuild_a_leg_invite(&call.a_leg_invite).ok()?)
+}
+
+/// Whether `req` names the server transaction of `call`'s caller's initial
+/// INVITE, top-Via branch and sent-by: it retransmits that INVITE (RFC 3261
+/// §17.2.3), answered or not.
+pub(in crate::router) fn names_caller_invite(call: &Call, req: &SipRequest) -> bool {
+    ServerTxnKey::of(req).is_some_and(|key| caller_invite_key(call) == Some(key))
 }
 
 /// The INVITE server transaction the originator's request of the pending
@@ -469,7 +579,14 @@ fn client_seed(
         },
         Some(HeldCancel::Rebuilt) => Some(Box::new(rebuilt_cancel(&invite)?)),
     };
-    Some(TxnSeed::ClientInvite { invite, dest, provisional, cancel, ack_ahead: None })
+    Some(TxnSeed::ClientInvite {
+        invite,
+        dest,
+        provisional,
+        cancel,
+        ack_ahead: None,
+        bound_ms: None,
+    })
 }
 
 /// The CANCEL of `invite` echoing what §9.1 has it echo and stating nothing

@@ -2,7 +2,7 @@
 //! (RFC 3261 §8.2.7): the copy of an INVITE refused by the self-gate or by a
 //! worker's rate cap, re-sent because the 503 was lost, gets the same bytes and
 //! is never forwarded, even when the refusing state has cleared by then. The
-//! 503 carries a `Retry-After` and no `Reason`.
+//! 503 carries no `Retry-After` and no `Reason`.
 
 use crate::common;
 use std::net::SocketAddr;
@@ -124,7 +124,7 @@ fn parse(raw: &[u8]) -> SipResponse {
     }
 }
 
-/// The 503 every copy drew, judged once: a `Retry-After`, no `Reason`.
+/// The 503 every copy drew, judged once: no `Retry-After`, no `Reason`.
 fn assert_one_refusal(lost: &[Vec<u8>], last: &[u8]) -> SipResponse {
     for (i, earlier) in lost.iter().enumerate() {
         assert_eq!(
@@ -135,7 +135,7 @@ fn assert_one_refusal(lost: &[Vec<u8>], last: &[u8]) -> SipResponse {
     }
     let resp = parse(last);
     assert_eq!(resp.status(), 503);
-    assert!(resp.raw(HeaderName::RetryAfter).next().is_some(), "the 503 carries Retry-After");
+    assert!(resp.raw(HeaderName::RetryAfter).next().is_none(), "the 503 carries no Retry-After");
     assert!(resp.raw(HeaderName::Reason).next().is_none(), "the 503 carries no Reason");
     resp
 }
@@ -186,10 +186,7 @@ struct RefuseThenForward {
 impl RefuseThenForward {
     fn rate_capped() -> Arc<Self> {
         Arc::new(Self {
-            refusal: || SelectError::RateCapExhausted {
-                worker_id: "w1".into(),
-                retry_after_sec: 2,
-            },
+            refusal: || SelectError::RateCapExhausted { worker_id: "w1".into() },
             selections: AtomicU32::new(0),
         })
     }

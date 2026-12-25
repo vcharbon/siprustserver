@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use super::materialise::has_invite_to_serve;
+use super::materialise::may_be_taken_over_for_an_invite;
 use super::reclaim::{
     announce_caught_up, meet_refused_flush, reconcile_reverse_flush, refused_flush_may_meet,
     FlushDirection,
@@ -66,7 +66,10 @@ pub(super) async fn offer_refused(
 /// no queue.
 pub(super) async fn offer_caught_up(ctx: &Arc<RouterCtx>, peer: &str) {
     for call_ref in ctx.state.backed_by(&ctx.config.self_ordinal, peer) {
-        let serving = ctx.state.resident(&call_ref).is_some_and(|call| has_invite_to_serve(&call));
+        let serving = ctx
+            .state
+            .resident(&call_ref)
+            .is_some_and(|call| may_be_taken_over_for_an_invite(&call));
         if !serving {
             continue;
         }

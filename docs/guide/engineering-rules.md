@@ -71,10 +71,9 @@ A crate of the two tiers does not panic on something it reads (ADR-0051).
 - A list bans the library functions that can panic, such as `split_at` and `Vec::remove`.
 - Arithmetic that can overflow is banned module by module.
 
-30 of the 34 tiered crates have no such site and carry the deny attribute. The other 4 are the
-limiter, the load-shed library and the metric value store. They have 33 sites in a file-by-file
-list, `panic-sites.allow`. The count for a file can go down and cannot go up. A branch that adds
-a site on a line it touches is refused.
+A tiered crate with no such site carries the deny attribute. The sites that remain are in a
+file-by-file list, `panic-sites.allow`. The count for a file can go down and cannot go up. A
+branch that adds a site on a line it touches is refused.
 
 Four more rules cover what a lint cannot see:
 

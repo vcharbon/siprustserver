@@ -41,6 +41,11 @@ pub fn all_rules() -> impl Iterator<Item = &'static registry::Rule> {
     RuleId::ALL.iter().map(|id| id.rule())
 }
 
+/// Every rule the adapters run ([`RuleId::active`]), in [`RuleId::ALL`] order.
+pub fn active_rules() -> impl Iterator<Item = &'static registry::Rule> {
+    RuleId::active().map(|id| id.rule())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,6 +75,7 @@ mod tests {
         assert_eq!(
             flagged,
             [
+                "bad-info-package-recv-info",
                 "branch-prefix",
                 "c0-port-non-zero",
                 "cancel-cseq-method",
@@ -77,16 +83,39 @@ mod tests {
                 "content-length",
                 "content-type",
                 "from-tag-presence",
+                "info-inside-dialog",
                 "max-forwards",
                 "no-100rel-require-on-non-invite",
                 "no-contact-on-bye",
                 "no-record-route-from-ua",
+                "notify-event-and-state",
+                "refer-notify-sipfrag",
+                "refer-one-refer-to",
+                "refer-terminated-reason",
                 "register-no-route-set",
                 "reliable-1xx-headers",
                 "sdp-body-parseable",
+                "subscription-state-expires",
                 "to-tag-presence",
             ]
         );
+    }
+
+    /// A deactivated rule is listed once and stays declared, its token still
+    /// read; the active rules are the rest.
+    #[test]
+    fn a_deactivated_rule_stays_declared_and_leaves_the_active_set() {
+        let mut off: Vec<RuleId> = registry::DEACTIVATED.iter().map(|d| d.id).collect();
+        off.sort();
+        let listed = off.len();
+        off.dedup();
+        assert_eq!(listed, off.len(), "a rule is deactivated twice");
+        for id in &off {
+            assert!(RuleId::ALL.contains(id));
+            assert_eq!(id.token().parse::<RuleId>().unwrap(), *id);
+            assert!(active_rules().all(|r| r.id != *id), "{id} is still active");
+        }
+        assert_eq!(RuleId::active().count() + off.len(), RuleId::ALL.len());
     }
 
     /// Every token round-trips, and no two rules share one.

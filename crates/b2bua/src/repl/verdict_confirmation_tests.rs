@@ -241,7 +241,7 @@ async fn backing_up_resolved(
     let resolve = Arc::new(resolve);
     let net = Arc::new(ScriptNet(script.clone()));
     let sup = ReplicationSupervisor::with_config("w1", net, store, resolve, config);
-    let membership = one_peer(PEER, &clock);
+    let membership = one_peer(PEER);
     sup.start(membership.clone());
     (sup, script, membership)
 }

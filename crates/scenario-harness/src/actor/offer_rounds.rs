@@ -3,12 +3,10 @@
 //! carries a session of its own (RFC 3261 §12.1.2, RFC 3311 §5.1), so a round
 //! open on one dialog never glares with an offer arriving on another.
 
-use std::collections::{HashMap, HashSet};
-
 use super::session::DialogKey;
 
 /// How a round carries its offer, and what closes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Round {
     /// Our re-INVITE's offer, or its request for one, until its final.
     Reinvite,
@@ -30,46 +28,47 @@ impl Round {
     }
 }
 
-/// The rounds open on each dialog, each by the CSeq of the request carrying
-/// it.
+/// The rounds open, each on its dialog and by the CSeq of the request carrying
+/// it: a call has one or two open at a time.
 #[derive(Default)]
 pub(super) struct OfferRounds {
-    open: HashMap<DialogKey, HashSet<(Round, u32)>>,
+    open: Vec<(DialogKey, Round, u32)>,
 }
 
 impl OfferRounds {
     /// Open `round` on `dialog`, carried by the request numbered `cseq`.
     pub(super) fn open(&mut self, dialog: DialogKey, round: Round, cseq: u32) {
-        self.open.entry(dialog).or_default().insert((round, cseq));
+        if !self.is_open(&dialog, round, cseq) {
+            self.open.push((dialog, round, cseq));
+        }
     }
 
     /// Close `round` on `dialog`; whether it was open.
     pub(super) fn close(&mut self, dialog: &DialogKey, round: Round, cseq: u32) -> bool {
-        self.open.get_mut(dialog).is_some_and(|rounds| rounds.remove(&(round, cseq)))
+        let at = self.open.iter().position(|(d, r, c)| (d, *r, *c) == (dialog, round, cseq));
+        at.map(|at| self.open.swap_remove(at)).is_some()
     }
 
     /// Whether `round` is open on `dialog`.
     pub(super) fn is_open(&self, dialog: &DialogKey, round: Round, cseq: u32) -> bool {
-        self.open.get(dialog).is_some_and(|rounds| rounds.contains(&(round, cseq)))
+        self.open.iter().any(|(d, r, c)| (d, *r, *c) == (dialog, round, cseq))
     }
 
     /// Whether an offer of ours awaits its answer on `dialog`.
     pub(super) fn offer_open(&self, dialog: &DialogKey) -> bool {
-        self.open.get(dialog).is_some_and(|rounds| rounds.iter().any(|(r, _)| r.ours()))
+        self.open.iter().any(|(d, r, _)| d == dialog && r.ours())
     }
 
     /// Whether a peer re-INVITE we answered awaits its ACK. A re-INVITE rides
     /// the confirmed dialog alone, so this asks about that one.
     pub(super) fn answered_open(&self) -> bool {
-        self.open.values().flatten().any(|(r, _)| *r == Round::Answered)
+        self.open.iter().any(|(_, r, _)| *r == Round::Answered)
     }
 
     /// The dialog ended: the ACKs the rounds of our 2xx await can no longer
     /// arrive.
     pub(super) fn discharge_answers(&mut self) {
-        for rounds in self.open.values_mut() {
-            rounds.retain(|(r, _)| !matches!(r, Round::Answered | Round::OfferIn2xx));
-        }
+        self.open.retain(|(_, r, _)| !matches!(r, Round::Answered | Round::OfferIn2xx));
     }
 }
 

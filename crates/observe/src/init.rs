@@ -39,18 +39,6 @@ impl ObserveGuard {
             provider: None,
         }
     }
-
-    /// Whether this process exports spans over OTLP.
-    pub fn exports_traces(&self) -> bool {
-        #[cfg(feature = "otlp")]
-        {
-            self.provider.is_some()
-        }
-        #[cfg(not(feature = "otlp"))]
-        {
-            false
-        }
-    }
 }
 
 impl Drop for ObserveGuard {

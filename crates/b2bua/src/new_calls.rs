@@ -17,10 +17,12 @@
 //! ([`sip_txn::InviteRefusals`]) — is counted on
 //! `b2bua_new_call_refused_copies_total`, never as a new call, as is a copy
 //! of a call already here (live, or admitted and not born yet, on the same
-//! CSeq) the router answers 482, absorbs as a retransmission of the live
-//! call's answered INVITE, or discards unrun. A copy a live server
-//! transaction holds is that transaction's to answer. An INVITE carrying a
-//! To-tag the backlog refuses is counted under class `in_dialog`.
+//! CSeq) the router answers 482, the bare 503 of a call gone before its
+//! restore or the store-fault 500, absorbs as a retransmission of the call's
+//! INVITE, or discards unrun. A copy a live server transaction holds is that
+//! transaction's to answer. An INVITE carrying a To-tag the backlog refuses
+//! is counted under class `in_dialog`. An INVITE whose intake or turn panics ahead
+//! of its call's first write is answered 503 and counted only if it was already.
 //!
 //! Three sources compose the count ([`NewCallCounts::read`]): the router's
 //! [`NewCallTally`] (its rungs, the store-fault 500, the discards, every
@@ -64,7 +66,7 @@ pub enum Refusal {
     /// or the cap reached) and answered it 503.
     DispatchDiscard,
     /// A call on the INVITE's Call-ID and From-tag, with another CSeq, is
-    /// still here: answered 500 with a Retry-After (RFC 3261 §14.2).
+    /// still here: answered the bare 500.
     IdentityInUse,
     /// An operator cordoned the worker: answered the bare 503 before any
     /// decision. Its call is born only to write its record.

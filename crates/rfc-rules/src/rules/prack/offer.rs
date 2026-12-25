@@ -9,8 +9,6 @@ use crate::wire::WireView;
 
 use crate::rules::Obligation;
 
-use super::reading::Reading;
-
 /// **RFC 3262 §3 — the 2xx waits for the PRACK of a reliable provisional
 /// that carried a session description.** That description, offer or answer,
 /// is on the wire for the PRACK to confirm; answering the INVITE before that
@@ -36,7 +34,7 @@ pub struct Delay2xxOnUnackedReliable1xxWithSdp;
 
 impl Obligation for Delay2xxOnUnackedReliable1xxWithSdp {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = Reading::of(wire.msgs);
+        let seen = wire.pracks();
         let mut out = Vec::new();
         for (key, list) in &seen.answers {
             for a in list.iter().filter(|a| a.answers("INVITE") && (200..300).contains(&a.status)) {

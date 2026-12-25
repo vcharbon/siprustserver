@@ -12,8 +12,10 @@ use crate::config::B2buaConfig;
 use crate::initial_invite::build_initial_call;
 use crate::router::materialise::rejected_dialled_seeds;
 
+mod dead_hop;
 mod held_cancel;
 mod stored_image;
+mod unsent;
 
 const A_BRANCH: &str = "z9hG4bK-alice";
 const B_BRANCH: &str = "z9hG4bK-b1";
@@ -118,6 +120,7 @@ fn b_leg(state: LegState, handle: Option<call::SentRequest>) -> Leg {
         sdp_session: Default::default(),
         sdp_facts: Default::default(),
         home: None,
+        peer: None,
     };
     let dialog_state = match state {
         LegState::Confirmed => DialogState::Confirmed,
@@ -157,6 +160,10 @@ fn relayed_reinvite(outbound_cseq: i64, cancelled: bool) -> RequestRecord {
         ],
         source_call_id: "acid@alice".into(),
         source_from: "<sip:alice@10.0.0.1>;tag=atag".into(),
+        source_dialog: Some(Box::new(call::DialogId {
+            our_tag: "svca".into(),
+            peer_tag: "atag".into(),
+        })),
         source_to: "<sip:bob@10.0.0.9>;tag=svca".into(),
         origin: Default::default(),
         usage: Default::default(),
@@ -583,7 +590,7 @@ fn a_retained_reinvite_2xx_seeds_an_accepted_server_invite() {
     });
     assert_eq!(leg_id, Some("b-1"), "the originator's leg holds the dialog");
     assert!(names_server_branch(&call, RELAYED_BRANCH), "a copy of its INVITE is re-offered");
-    assert!(super::super::has_invite_to_serve(&call), "its 2xx awaits the ACK");
+    assert!(super::super::has_invite_to_serve(&call, 0), "its 2xx awaits the ACK");
 }
 
 /// This stack's own INFO on the b-leg's confirmed dialog, sent with the

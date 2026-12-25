@@ -7,9 +7,11 @@
 //! - an **acceptance window** — the rule is accepted only on messages captured
 //!   inside the window (opened at a strike), and gates everywhere else,
 //!   so establishment and every fault-free scenario still judge it in full;
-//! - a **promise** of ADR-0055 §11 — a caller's extra 100 Trying a change of
-//!   serving node explains, in every tier, recorded as explained
-//!   (`serving_node_trying`).
+//! - a **promise** of ADR-0055, in every tier, recorded as explained: a
+//!   caller's extra 100 Trying a change of serving node explains (§11,
+//!   `serving_node_trying`), a response the proxy sends to the call's owner
+//!   past its Via (§8, `call_owner`), the owner that Via names gone or the
+//!   response a dialling INVITE's.
 //!
 //! A window is anchored on the recording's **capture order** (`seq`), not on a
 //! timestamp: under a paused clock many messages share one `at_ms`/`sent_ms`, so
@@ -20,15 +22,21 @@
 //! Every window is opened by one row of the window table ([`crate::windows`]),
 //! and an accepted finding names it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use layer_harness::Stamped;
 use sip_message::Method;
-use sip_net_testkit::{CaptureIndex, DialogKey, SignalingNetworkEvent};
+use sip_net_testkit::{CaptureIndex, CrossMessageAuditRule, DialogKey, SignalingNetworkEvent};
 
 use crate::windows::{Kind, Row, TABLE};
 
+mod audited;
+mod call_owner;
 mod serving_node_trying;
+
+pub use audited::AuditedEvents;
+pub use call_owner::OwnerFacts;
 
 /// What a run did that may explain a caller's 100 beyond one per INVITE: a
 /// change of the node serving it.
@@ -90,7 +98,7 @@ pub type Finding = (String, String, String);
 /// A finding a window accepted, with the window-table row that took it.
 pub type Accepted = (Finding, &'static str);
 
-/// A finding a promise of ADR-0055 §11 explains, with the promise.
+/// A finding a promise of ADR-0055 explains, with the promise.
 pub type Explained = (Finding, &'static str);
 
 /// The cross-message audit of one run, classified.
@@ -206,63 +214,81 @@ impl RfcAcceptance {
         })
     }
 
-    /// The full-suite findings of `events` that gate: non-advisory, not
-    /// waived for the run, taken by no window, not informative inside the
-    /// system under test (`is_sut` holding both ends of the hop), and no
-    /// caller's 100 a change of serving node explains in a run that did what
-    /// `run` states — the same classification [`partition`](Self::partition)
-    /// applies.
+    /// The full-suite findings of `events` that gate: judged (`judged`),
+    /// not waived for the run, taken by no window, not informative inside the
+    /// system under test (`is_sut` holding both ends of the hop), and
+    /// explained by no promise (`promise`) in a run that did what `run` and
+    /// `owners` state — the same classification [`partition`](Self::partition) applies.
     pub fn full_suite_gating(
         &self,
         events: &[Stamped<SignalingNetworkEvent>],
         is_sut: impl Fn(&str) -> bool,
         run: ServingChanges,
+        owners: &OwnerFacts,
     ) -> Vec<sip_net_testkit::RfcFinding> {
         let capture = CaptureIndex::new(sip_net_testkit::audit_wire_entries(events));
         let explained = |f: &sip_net_testkit::RfcFinding| {
-            serving_node_trying::explained(&f.rule, f.offending, &capture, run)
+            promise(&f.rule, f.offending, &capture, run, owners).is_some()
         };
         sip_net_testkit::evaluate_rfc_findings(events)
             .into_iter()
-            .filter(|f| !f.advisory && !self.waived(&f.rule))
+            .filter(|f| judged(&f.rule, f.advisory, f.charged.as_deref(), &is_sut))
+            .filter(|f| !self.waived(&f.rule))
             .filter(|f| self.accepts(&f.rule, f.offending, &capture).is_none())
             .filter(|f| !f.inside_sut(&is_sut) && !explained(f))
             .collect()
     }
 
-    /// Run the cross-message audit over `events` (already the cross-audit
-    /// endpoint-scoped view, the binds of `scoped_out` taken out of it) and
-    /// classify its non-advisory findings: a finding is accepted, by the row
-    /// of the first window taking it, when its OFFENDING message was captured
-    /// inside a window for its rule; else explained when it is a caller's 100
-    /// a change of serving node explains in a run that did what `run` states
-    /// (ADR-0070, ADR-0047 D1); else informative when its rule is informative
-    /// inside the system under test and `is_sut` holds both ends of its hop
-    /// ([`sip_net_testkit::rfc_finding_inside_sut`]); else it gates. A
+    /// Run the cross-message audit over `audited` and classify the findings it
+    /// judges (`judged`). A rule decided at one node reads every bind's
+    /// events; every other one those of the endpoints, what a scoped-out bind
+    /// sent not judged at its taker.
+    ///
+    /// A finding is accepted, by the row of the first window taking it, when
+    /// its OFFENDING message was captured inside a window for its rule; else
+    /// explained by the promise (`promise`) that covers it in a run that did
+    /// what `run` and `owners` state; else informative when its rule is
+    /// informative inside the system under test and `is_sut` holds both ends of
+    /// its hop ([`sip_net_testkit::rfc_finding_inside_sut`]); else it gates. A
     /// lifetime-waived rule is dropped outright; an unattributable finding
     /// gates.
     pub fn partition(
         &self,
-        events: &[Stamped<SignalingNetworkEvent>],
-        scoped_out: &HashSet<String>,
+        audited: &AuditedEvents,
         is_sut: impl Fn(&str) -> bool,
         run: ServingChanges,
+        owners: &OwnerFacts,
     ) -> Partitioned {
-        let capture = CaptureIndex::new(sip_net_testkit::audit_wire_entries(events));
         let mut out = Partitioned::default();
-        let pass = sip_net_testkit::AuditPass::new(events);
-        for rule in sip_net_testkit::rfc_cross_message_rules_scoped(scoped_out.clone()) {
-            // Honour the advisory tier exactly as the scenario-harness hard gate
-            // does: a `force_advisory` rule (a documented B2BUA-architectural
-            // divergence — per-leg SDP re-origin, OPTIONS-keepalive response
-            // headers, the un-timeable proxy-100 bound, …) is recorded, not
-            // gated. Skipping it here keeps the failover matrix from failing on
-            // the same architectural divergences the main gate already excuses.
-            if rule.force_advisory() || self.waived(rule.name()) {
-                continue;
-            }
+        let all = sip_net_testkit::rfc_cross_message_rules();
+        let at_every_node = all.iter().filter(|r| audited::at_every_node(r.name()));
+        self.classify(at_every_node, &audited.every_node, &is_sut, run, owners, &mut out);
+        let scoped = sip_net_testkit::rfc_cross_message_rules_scoped(audited.scoped_out.clone());
+        let at_endpoints = scoped.iter().filter(|r| !audited::at_every_node(r.name()));
+        self.classify(at_endpoints, &audited.endpoints, &is_sut, run, owners, &mut out);
+        out
+    }
+
+    /// Classify into `out` the findings of `rules` over `events`, as
+    /// [`partition`](Self::partition) states.
+    fn classify<'r>(
+        &self,
+        rules: impl Iterator<Item = &'r Arc<dyn CrossMessageAuditRule>>,
+        events: &[Stamped<SignalingNetworkEvent>],
+        is_sut: impl Fn(&str) -> bool,
+        run: ServingChanges,
+        owners: &OwnerFacts,
+        out: &mut Partitioned,
+    ) {
+        let capture = CaptureIndex::new(sip_net_testkit::audit_wire_entries(events));
+        let projections = sip_net_testkit::Projections::default();
+        let pass = sip_net_testkit::AuditPass::new(&projections, events);
+        for rule in rules.filter(|r| !self.waived(r.name())) {
             let mut per_dialog = DialogRequests::default();
             for (lane, detail, offending, charged, counterpart) in rule.check_pass(&pass) {
+                if !judged(rule.name(), rule.force_advisory(), charged.as_deref(), &is_sut) {
+                    continue;
+                }
                 let finding = (rule.name().to_string(), lane, detail);
                 let inside = sip_net_testkit::rfc_finding_inside_sut(
                     rule.name(),
@@ -270,20 +296,49 @@ impl RfcAcceptance {
                     counterpart.as_deref(),
                     &is_sut,
                 );
-                let explained =
-                    serving_node_trying::explained(rule.name(), offending, &capture, run);
-                match self.taker(rule.name(), offending, &capture, &mut per_dialog) {
-                    Some(row) => out.accepted.push((finding, row)),
-                    None if explained => {
-                        out.explained.push((finding, serving_node_trying::PROMISE))
-                    }
-                    None if inside => out.informative.push(finding),
-                    None => out.gating.push(finding),
+                if let Some(row) = self.taker(rule.name(), offending, &capture, &mut per_dialog) {
+                    out.accepted.push((finding, row));
+                } else if let Some(promise) = promise(rule.name(), offending, &capture, run, owners)
+                {
+                    out.explained.push((finding, promise));
+                } else if inside {
+                    out.informative.push(finding);
+                } else {
+                    out.gating.push(finding);
                 }
             }
         }
-        out
     }
+}
+
+/// The promise of ADR-0055 that explains the finding of `rule` whose offending
+/// message is the 1-based `offending` index into `capture`, in a run that did
+/// what `run` and `owners` state.
+fn promise(
+    rule: &str,
+    offending: Option<usize>,
+    capture: &CaptureIndex,
+    run: ServingChanges,
+    owners: &OwnerFacts,
+) -> Option<&'static str> {
+    if serving_node_trying::explained(rule, offending, capture, run) {
+        return Some(serving_node_trying::PROMISE);
+    }
+    call_owner::explained(rule, offending, capture, owners).then_some(call_owner::PROMISE)
+}
+
+/// Whether the failover audit judges a finding of `rule` charged to `charged`:
+/// every finding of a rule that is not `advisory`, and, of an advisory rule
+/// that gates the system under test ([`sip_net_testkit::rfc_rule_gates_sut`]),
+/// those charged to a party `is_sut` holds. Any other advisory finding is
+/// dropped.
+fn judged(
+    rule: &str,
+    advisory: bool,
+    charged: Option<&str>,
+    is_sut: impl Fn(&str) -> bool,
+) -> bool {
+    !advisory || (sip_net_testkit::rfc_rule_gates_sut(rule) && charged.is_some_and(is_sut))
 }
 
 /// The one accepted request of each dialog: its method and CSeq number.
@@ -306,9 +361,12 @@ impl DialogRequests {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use sip_net_testkit::RecordedSipEntry;
 
     use super::*;
+    use crate::proxy_reads::ProxyReads;
     use crate::windows::row;
 
     fn entry(seq: u64, raw: String) -> RecordedSipEntry {
@@ -341,6 +399,11 @@ mod tests {
             acceptance.open_row(row(id).expect("a row of the table"), from_seq);
         }
         acceptance
+    }
+
+    /// `events` with every bind an endpoint.
+    fn audited(events: &[Stamped<SignalingNetworkEvent>]) -> AuditedEvents {
+        AuditedEvents::of(events.to_vec(), HashSet::new())
     }
 
     const PROXY: &str = "127.0.0.1:5080";
@@ -401,16 +464,20 @@ mod tests {
     fn an_ack_at_another_worker_is_informative_only_inside_the_sut() {
         let acceptance = RfcAcceptance::default();
         let events = acked_at_another_worker();
-        let scoped_out = HashSet::new();
         let rules = |findings: &[Finding]| -> Vec<String> {
             findings.iter().map(|(rule, ..)| rule.clone()).collect()
         };
         let run = ServingChanges::default();
-        let inside = acceptance.partition(&events, &scoped_out, |_| true, run);
+        let inside = acceptance.partition(&audited(&events), |_| true, run, &OwnerFacts::default());
         assert_eq!(rules(&inside.gating), Vec::<String>::new());
         assert_eq!(rules(&inside.informative), [UNACKED_NON_2XX]);
 
-        let border = acceptance.partition(&events, &scoped_out, |bind| bind == PROXY, run);
+        let border = acceptance.partition(
+            &audited(&events),
+            |bind| bind == PROXY,
+            run,
+            &OwnerFacts::default(),
+        );
         assert_eq!(rules(&border.gating), [UNACKED_NON_2XX]);
         assert!(border.informative.is_empty(), "a hop to a simulated party gates");
     }
@@ -458,11 +525,14 @@ mod tests {
     fn a_callers_100_a_change_of_serving_node_explains_is_explained() {
         let acceptance = RfcAcceptance::default();
         let events = a_100_from_each_of_two_workers();
-        let scoped_out = HashSet::new();
         let at_the_proxy = |bind: &str| bind == PROXY;
 
-        let unexplained =
-            acceptance.partition(&events, &scoped_out, at_the_proxy, ServingChanges::default());
+        let unexplained = acceptance.partition(
+            &audited(&events),
+            at_the_proxy,
+            ServingChanges::default(),
+            &OwnerFacts::default(),
+        );
         assert_eq!(of_rule(&unexplained.gating, |f| f).len(), 1, "a run that changed no node");
         assert!(of_rule(&unexplained.explained, |(f, _)| f).is_empty());
 
@@ -470,7 +540,8 @@ mod tests {
             ServingChanges { reasked: true, relayed: false },
             ServingChanges { reasked: false, relayed: true },
         ] {
-            let out = acceptance.partition(&events, &scoped_out, at_the_proxy, run);
+            let out =
+                acceptance.partition(&audited(&events), at_the_proxy, run, &OwnerFacts::default());
             let explained = of_rule(&out.explained, |(f, _)| f);
             assert_eq!(explained.len(), 1, "{run:?}");
             let ((_, lane, _), promise) = explained[0];
@@ -491,10 +562,146 @@ mod tests {
             findings.into_iter().map(|f| f.rule).collect()
         };
         let run = ServingChanges::default();
-        let inside = acceptance.full_suite_gating(&events, |_| true, run);
+        let inside = acceptance.full_suite_gating(&events, |_| true, run, &OwnerFacts::default());
         assert!(rules(inside).iter().all(|r| r != UNACKED_NON_2XX), "both ends under test");
-        let border = acceptance.full_suite_gating(&events, |bind| bind == PROXY, run);
+        let border = acceptance.full_suite_gating(
+            &events,
+            |bind| bind == PROXY,
+            run,
+            &OwnerFacts::default(),
+        );
         assert!(rules(border).iter().any(|r| r == UNACKED_NON_2XX), "a simulated worker gates");
+    }
+
+    const TIER_RULE: &str = "response-destination";
+    const ELSEWHERE: &str = "127.0.0.1:5999";
+
+    /// A 200 carrying `vias`, topmost first.
+    fn ok_through(vias: &[&str]) -> String {
+        let vias: String = vias.iter().map(|v| format!("Via: SIP/2.0/UDP {v}\r\n")).collect();
+        format!(
+            "SIP/2.0 200 OK\r\n{vias}From: <sip:a@x>;tag=a\r\nTo: <sip:b@x>;tag=b\r\n\
+             Call-ID: c1\r\nCSeq: 2 BYE\r\nContent-Length: 0\r\n\r\n"
+        )
+    }
+
+    /// How the findings of [`TIER_RULE`] over a run classify.
+    #[derive(Debug, Default, PartialEq)]
+    struct Tier {
+        gating: usize,
+        explained: usize,
+        informative: usize,
+        full_suite: usize,
+    }
+
+    /// The findings of [`TIER_RULE`] over `events`, the proxy and both workers
+    /// under test, the proxy holding every worker but `gone` at its address.
+    fn tier(events: &[Stamped<SignalingNetworkEvent>], gone: &[&str]) -> Tier {
+        let acceptance = RfcAcceptance::default();
+        let ours = |bind: &str| [PROXY, WORKER, OTHER_WORKER].contains(&bind);
+        let mut proxy = ProxyReads::on([PROXY.to_string()]);
+        let mut owners = OwnerFacts::default();
+        for (ordinal, at) in [("b1", WORKER), ("b2", OTHER_WORKER)] {
+            proxy.read(at.parse().unwrap(), !gone.contains(&at), 0, 0);
+            owners.workers.insert(ordinal.into(), HashSet::from([at.parse().unwrap()]));
+        }
+        owners.proxies.push(proxy);
+        let run = ServingChanges::default();
+        let out = acceptance.partition(&audited(events), ours, run, &owners);
+        let full = acceptance.full_suite_gating(events, ours, run, &owners);
+        let of_tier = |(rule, ..): &&Finding| rule == TIER_RULE;
+        Tier {
+            gating: out.gating.iter().filter(of_tier).count(),
+            explained: out.explained.iter().map(|(f, _)| f).filter(of_tier).count(),
+            informative: out.informative.iter().filter(of_tier).count(),
+            full_suite: full.iter().filter(|f| f.rule == TIER_RULE).count(),
+        }
+    }
+
+    #[test]
+    fn a_rule_gating_the_sut_gates_our_server_at_the_border() {
+        let events = [sent_at(PROXY, ok_through(&[CALLER]), ELSEWHERE, 1)];
+        assert_eq!(tier(&events, &[]), Tier { gating: 1, full_suite: 1, ..Tier::default() });
+    }
+
+    #[test]
+    fn a_rule_gating_the_sut_drops_a_simulated_partys_finding() {
+        let events = [sent_at(CALLER, ok_through(&[PROXY]), ELSEWHERE, 1)];
+        assert_eq!(tier(&events, &[]), Tier::default());
+    }
+
+    #[test]
+    fn a_response_relayed_to_the_other_owner_is_explained_only_with_the_named_one_gone() {
+        let ours = format!("{PROXY};branch=z9hG4bK-p;w_pri=b1;w_bak=b2");
+        let next = format!("{WORKER};branch=z9hG4bK-w");
+        let events = [
+            taken(ok_through(&[&ours, &next]), CALLER, 1),
+            sent(ok_through(&[&next]), OTHER_WORKER, 2),
+        ];
+        assert_eq!(tier(&events, &[WORKER]), Tier { explained: 1, ..Tier::default() });
+        assert_eq!(tier(&events, &[]), Tier { gating: 1, full_suite: 1, ..Tier::default() });
+    }
+
+    #[test]
+    fn a_response_sent_to_another_worker_with_no_owner_named_gates() {
+        let events = [sent(ok_through(&[WORKER]), OTHER_WORKER, 1)];
+        assert_eq!(tier(&events, &[]), Tier { gating: 1, full_suite: 1, ..Tier::default() });
+    }
+
+    /// The proxy offers a worker a stream it only sends on; the worker answers
+    /// that it sends too (RFC 3264 §6.1).
+    fn a_sendrecv_answer_to_a_sendonly_offer() -> Vec<Stamped<SignalingNetworkEvent>> {
+        let message = |start: &str, to_tag: &str, party: &str, direction: &str| {
+            let sdp = format!(
+                "v=0\r\no=x 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n\
+                 m=audio 10000 RTP/AVP 0\r\na={direction}\r\n"
+            );
+            format!(
+                "{start}\r\nVia: SIP/2.0/UDP {PROXY};branch=z9hG4bK-o\r\nMax-Forwards: 70\r\n\
+                 From: <sip:a@x>;tag=a\r\nTo: <sip:b@x>{to_tag}\r\nCall-ID: c1\r\n\
+                 CSeq: 1 INVITE\r\nContact: <sip:x@{party}>\r\n\
+                 Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}",
+                sdp.len()
+            )
+        };
+        let offer = message("INVITE sip:b@x SIP/2.0", "", PROXY, "sendonly");
+        let answer = message("SIP/2.0 200 OK", ";tag=b", WORKER, "sendrecv");
+        vec![sent(offer, WORKER, 1), taken(answer, WORKER, 2)]
+    }
+
+    #[test]
+    fn a_tier_rule_informative_inside_the_sut_gates_only_at_its_border() {
+        let events = a_sendrecv_answer_to_a_sendonly_offer();
+        let classified = |ours: &[&str]| {
+            let is_sut = |bind: &str| ours.contains(&bind);
+            let (run, owners) = (ServingChanges::default(), OwnerFacts::default());
+            let out = RfcAcceptance::default().partition(&audited(&events), is_sut, run, &owners);
+            let of = |findings: &[Finding]| {
+                findings.iter().filter(|f| f.0 == "answer-direction-matches-offer").count()
+            };
+            (of(&out.gating), of(&out.informative))
+        };
+        assert_eq!(classified(&[PROXY, WORKER]), (0, 1), "inside");
+        assert_eq!(classified(&[WORKER]), (1, 0), "at the border");
+        assert_eq!(classified(&[PROXY]), (0, 0), "a simulated party's");
+    }
+
+    #[test]
+    fn a_scoped_out_worker_is_judged_by_the_rules_decided_at_one_node_alone() {
+        let without_max_forwards = request("INFO", 5, "z9hG4bK-i");
+        let events = vec![
+            sent_at(WORKER, ok_through(&[PROXY]), ELSEWHERE, 1),
+            sent_at(WORKER, without_max_forwards, PROXY, 2),
+        ];
+        let gating = |scoped_out: &[&str]| -> Vec<String> {
+            let scoped_out = scoped_out.iter().map(|b| b.to_string()).collect();
+            let view = AuditedEvents::of(events.clone(), scoped_out);
+            let (run, owners) = (ServingChanges::default(), OwnerFacts::default());
+            let out = RfcAcceptance::default().partition(&view, |b| b == WORKER, run, &owners);
+            out.gating.into_iter().map(|(rule, ..)| rule).collect()
+        };
+        assert!(gating(&[]).contains(&"max-forwards".to_string()), "{:?}", gating(&[]));
+        assert_eq!(gating(&[WORKER]), [TIER_RULE]);
     }
 
     #[test]

@@ -37,6 +37,7 @@
 
 mod abandoned;
 mod answered;
+mod due_order;
 mod given_up;
 mod hop_ack;
 mod invited;
@@ -304,6 +305,12 @@ impl Absorption {
         sighting
     }
 
+    /// Whether [`note_sent`](Self::note_sent) notes anything now: a sender
+    /// reads a datagram back for it only then.
+    pub(crate) fn notes_sends(&self) -> bool {
+        self.dedup.load(Ordering::Relaxed) || self.kept.is_on()
+    }
+
     /// Note a datagram this endpoint sent, `msg` rendered as `wire` toward
     /// `dst`, while `queued` datagrams wait unsighted on its socket: a final
     /// to a non-INVITE request completes its server transaction (§17.2.2),
@@ -436,6 +443,11 @@ impl Absorption {
     /// already received: the UAC core learns nothing new from it (§13.2.2.1).
     pub fn repeats_a_provisional(&self, r: &SipResponse) -> bool {
         self.received_provisionals.repeats(r)
+    }
+
+    /// Let go of the copies held past their 64·T1.
+    pub(crate) fn release_expired(&self) {
+        self.read_responses.release_expired();
     }
 
     /// Note `r`, read by an expect as its own transaction's response.

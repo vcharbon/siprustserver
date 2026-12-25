@@ -48,15 +48,22 @@ impl RunFiles {
         std::fs::write(dir.join(TRIAGE), super::triage::render(self))
     }
 
-    /// The messages of the call(s) of `seed`, in file order.
-    pub fn messages_of(&self, seed: u64) -> Vec<&Message> {
-        let of_seed = |m: &&Message| m.seed.as_deref().and_then(parse_seed) == Some(seed);
-        self.messages.iter().filter(of_seed).collect()
+    /// The messages of `call`, in file order: of the call of that Call-ID,
+    /// else of the call(s) of the seed it spells ([`parse_seed`]).
+    pub fn messages_of(&self, call: &str) -> Vec<&Message> {
+        let by_id: Vec<&Message> = self.messages.iter().filter(|m| m.call_id == call).collect();
+        match parse_seed(call) {
+            Some(seed) if by_id.is_empty() => {
+                let of_seed = |m: &&Message| m.seed.as_deref().and_then(parse_seed) == Some(seed);
+                self.messages.iter().filter(of_seed).collect()
+            }
+            _ => by_id,
+        }
     }
 }
 
 /// Each non-empty line of `text`, the file `name`'s, as a `T`.
-fn lines<T: DeserializeOwned>(text: &str, name: &str) -> Result<Vec<T>, String> {
+pub(super) fn lines<T: DeserializeOwned>(text: &str, name: &str) -> Result<Vec<T>, String> {
     text.lines()
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty())

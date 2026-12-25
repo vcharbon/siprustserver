@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "verdict.v1.schema.json",
-  "$comment": "minor 6",
+  "$comment": "minor 7",
   "title": "verdict.v1",
   "description": "The `verdict.json` of a run directory: every window with its impact against its budget, the in-dialog impact with the windows it may belong to, the impact outside every window, and the integrity of the measurement. `hakit verdict <run-dir>` recomputes it from the run directory alone. ADR-0049.",
   "type": "object",
@@ -136,23 +136,88 @@
           "metrics": {
             "description": "The series the profile's `report_metrics` name, read over this window per pod: a reading that takes no budget and changes no status. `error` in place of `pods` when the read failed.",
             "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["metric", "read"],
-              "properties": {
-                "metric": { "type": "string" },
-                "read": { "enum": ["increase", "max"] },
-                "pods": { "type": "object", "additionalProperties": { "type": "number" } },
-                "error": { "type": "string" }
+            "items": { "$ref": "#/$defs/series_read" }
+          },
+          "owners": {
+            "description": "A window of the profile's `owner_check` incidents (the HA guarantee's R4): `struck` the pods they targeted, `impacted` the calls with an impact the window holds or left pending, `unknown` those with no cookie in the window's capture that started before its reach (the instant from which every source holds its packets), `unrouted` those with none that started within it (never routed to a worker, reported only), `foreign` (at most 20 listed) those whose cookie named no struck pod. `unread`: no capture or no target, every impacted call unknown. Each foreign, unknown or unread call counts in an `owner` impact of that reason, a finding.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["struck", "unread", "impacted", "unknown", "unrouted", "foreign"],
+            "properties": {
+              "struck": { "type": "array", "items": { "type": "string" } },
+              "unread": { "type": "boolean" },
+              "impacted": { "type": "integer" },
+              "unknown": { "type": "integer" },
+              "unrouted": { "type": "integer" },
+              "foreign": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["call_id", "class", "primary", "backup"],
+                  "properties": {
+                    "call_id": { "type": "string" },
+                    "class": { "type": "string" },
+                    "primary": { "type": "string" },
+                    "backup": { "type": "string" }
+                  }
+                }
               }
+            }
+          },
+          "tier": {
+            "description": "A window whose budget states `tier: measured`, in a profile that states its `tier` reads: `guaranteed` when every read stayed at or under its `degraded_above` on every pod over `lookback_s` up to the strike, `degraded` when one rose past it (each such read in `degraded_by`), `unread` when a read failed or found no series. With the event's `require_tier`, anything but `guaranteed` adds a `tier` impact, a finding.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "strike_ms", "lookback_s", "reads", "degraded_by", "required"],
+            "properties": {
+              "label": { "enum": ["guaranteed", "degraded", "unread"] },
+              "strike_ms": { "type": "number" },
+              "lookback_s": { "type": "number" },
+              "reads": { "type": "array", "items": { "$ref": "#/$defs/series_read" } },
+              "degraded_by": { "type": "array", "items": { "type": "string" } },
+              "required": { "type": "boolean" }
             }
           }
         }
       }
     },
+    "end_check": {
+      "description": "The profile's `end_check` (the HA guarantee's R3): each gauge read on every pod `wait_s` after the drain. `held` lists every pod above 0, `exempt` a pod an incident targeted and healed within the gauge's `exempt_faulted_s` before the read; `absent` the pods its selector named at the read with no series of the gauge. A gauge with a held pod not exempt, an absent pod, no series or an error is a finding, counted in `findings`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["read_at_ms", "gauges", "findings"],
+      "properties": {
+        "read_at_ms": { "type": "number" },
+        "gauges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["metric", "pods", "held", "absent", "finding"],
+            "properties": {
+              "metric": { "type": "string" },
+              "pods": { "type": "object", "additionalProperties": { "type": "number" } },
+              "absent": { "type": "array", "items": { "type": "string" } },
+              "held": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["pod", "value", "exempt"],
+                  "properties": { "pod": { "type": "string" }, "value": { "type": "number" }, "exempt": { "type": "boolean" } }
+                }
+              },
+              "error": { "type": "string" },
+              "finding": { "type": "boolean" }
+            }
+          }
+        },
+        "findings": { "type": "integer" }
+      }
+    },
     "in_dialog": {
-      "description": "Every impact of the classes that take no budget, each a finding, with the windows whose inject fell inside the call's lifetime before the failure; and every counted impact (a CDR mismatch) outside every window of a call whose lifetime overlapped windows, with those windows. One with no candidate window is listed in `unattributed` instead.",
+      "description": "Every impact of the classes that take no budget, each a finding, with the windows whose inject fell inside the call's lifetime before the failure; and every counted impact (a CDR mismatch) outside every window of a call whose lifetime overlapped windows, with those windows. One with no candidate window is listed in `unattributed` instead. A count of them (the summary, `hakit compare`) reads each call once, under its worst class.",
       "type": "array",
       "items": {
         "type": "object",
@@ -236,6 +301,16 @@
         }
       }
     },
+    "cdr_pairs": {
+      "description": "The second CDRs of a call's incarnation the join counted as one with the first (a worker lost around the call's end wrote both): a reading that takes no budget and changes no status. Absent when there is none. `call_ids` keeps the first 50.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "call_ids"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "call_ids": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "integrity": {
       "description": "Why the measurement itself is in doubt.",
       "type": "array",
@@ -277,6 +352,19 @@
     }
   },
   "$defs": {
+    "series_read": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "read"],
+      "properties": {
+        "metric": { "type": "string" },
+        "read": { "enum": ["increase", "max", "p50", "p99"] },
+        "degraded_above": { "type": "number" },
+        "lookback_s": { "type": "number" },
+        "pods": { "type": "object", "additionalProperties": { "type": "number" } },
+        "error": { "type": "string" }
+      }
+    },
     "unanswered_tally": {
       "type": "object",
       "required": ["calls", "answered", "causes", "answered_share"],
@@ -284,14 +372,14 @@
         "calls": { "type": "integer" },
         "answered": { "description": "Calls that ended answered, their shape expecting it.", "type": "integer" },
         "causes": {
-          "description": "One entry per cause and detail (ending and final code). `expected`: an ending of the shape other than answered; `overload`: a 503 with Retry-After; `dependency_fault`: a 503 without Retry-After whose setup overlaps a window whose budget allows a 503 without Retry-After; `silent_after_provisional`: the generator gave up after a provisional with no final; `setup_timeout`: it gave up with no response heard; `cut`: cut, stranded, or failed after its answer; `other`: any other ending or code, a call the generator failed (`generator`) and a 503 without Retry-After in a window that does not allow one among them. Each call is in exactly one.",
+          "description": "One entry per cause and detail (ending and final code). `expected`: an ending of the shape other than answered; `refused`: a bare 503 whose setup overlaps a window whose budget allows a 503; `silent_after_provisional`: the generator gave up after a provisional with no final; `setup_timeout`: it gave up with no response heard; `cut`: cut, stranded, or failed after its answer; `other`: any other ending or code, a call the generator failed (`generator`), a 503 with a Retry-After and a 503 in a window that does not allow one among them. Each call is in exactly one.",
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
             "required": ["cause", "detail", "count", "where"],
             "properties": {
-              "cause": { "enum": ["expected", "overload", "dependency_fault", "silent_after_provisional", "setup_timeout", "cut", "other"] },
+              "cause": { "enum": ["expected", "refused", "silent_after_provisional", "setup_timeout", "cut", "other"] },
               "detail": { "type": "string" },
               "count": { "type": "integer" },
               "where": {
@@ -303,7 +391,7 @@
           }
         },
         "answered_share": {
-          "description": "Answered or ended as the shape expects, among the calls once dependency-fault refusals are left out; null when none is left.",
+          "description": "Answered or ended as the shape expects, among the calls once the refusals (`refused`) are left out; null when none is left.",
           "type": ["number", "null"]
         }
       }
@@ -321,7 +409,7 @@
         "code": { "type": "integer" },
         "reason": { "type": "string" },
         "retry_after": {
-          "description": "The key's Retry-After: true for finals that carried one, false for an entry that matches only finals without one; absent, the key does not tell them apart.",
+          "description": "true for finals that carried a Retry-After, which no budget entry matches; absent otherwise.",
           "type": "boolean"
         },
         "count": {
@@ -338,7 +426,7 @@
         },
         "finding": { "type": "boolean" },
         "calls": {
-          "description": "`established`: the calls answered before the window's first inject and still up at it; `count` is those an unallowed impact hurt.",
+          "description": "`established`: the calls answered before the window's strike (its last inject) and still up at it; `count` is those an unallowed impact hurt.",
           "type": "integer"
         },
         "min_calls": {

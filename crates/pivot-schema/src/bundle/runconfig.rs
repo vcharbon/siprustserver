@@ -36,13 +36,6 @@ pub enum ClockMode {
     Real,
 }
 
-impl ClockMode {
-    /// Whether this clock may compress `compressible`.
-    pub fn compresses(self) -> bool {
-        matches!(self, ClockMode::Virtual)
-    }
-}
-
 /// What the run's media plane did to the session descriptions it sent
 /// (`PCAP2TEST_PIVOT_V3.md` §8.3): whether the lane REBOOKED the lane-owned
 /// tokens a body states — every `c=` address and every active `m=` port taken
@@ -307,8 +300,6 @@ mod tests {
             .with_identities(IdentityBindings::new().bind("caller", "private", "0009001"));
         let text = serde_json::to_string(&config).unwrap();
         assert_eq!(serde_json::from_str::<RunConfig>(&text).unwrap(), config);
-        assert!(ClockMode::Virtual.compresses());
-        assert!(!ClockMode::Real.compresses());
 
         // §2.2: a lane that bound nothing writes no map, like every other
         // collection here.

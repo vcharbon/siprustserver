@@ -123,6 +123,7 @@ impl RuleAction {
             | RuleAction::Respond { .. }
             | RuleAction::AnswerHeld { .. }
             | RuleAction::RefuseGlare { .. }
+            | RuleAction::RefuseNotNow
             | RuleAction::AckLeg { .. }
             | RuleAction::AckLegAnswering { .. }
             | RuleAction::EndOnEvidence { .. }
@@ -146,7 +147,8 @@ impl RuleAction {
             | RuleAction::Split { .. } => EffectKind::CallLifecycleCommand,
             // Guard timers.
             RuleAction::ScheduleTimer { .. }
-            | RuleAction::SnoozeTimer { .. }
+            | RuleAction::ScheduleGlareWait { .. }
+            | RuleAction::SnoozeTimer(_)
             | RuleAction::CancelTimer { .. }
             | RuleAction::CancelAllTimers => EffectKind::GuardTimer,
             // Cursor moves — the transition itself / machine deactivation.

@@ -61,7 +61,7 @@ pub mod tiers;
 pub mod token;
 pub mod violation;
 
-pub use canonical::{format_json, format_str};
+pub use canonical::format_json;
 pub use document::{PivotV3, Timing, PIVOT_VERSION};
 pub use lint::{lint, Diagnostic, Report, Severity};
-pub use rules::{RuleFile, RULE_FILE_VERSION};
+pub use rules::RuleFile;

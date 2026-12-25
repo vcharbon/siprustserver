@@ -102,8 +102,9 @@ The capped per-leg history of the distinct SIP messages a leg received or sent,
 in handling order, replicated with the call (`Leg.messages`, off by default,
 `cdr.message_ring`). One entry per message: its direction (**received**;
 **relayed**, a peer leg's message forwarded; or **authored**, minted by this
-stack), method, CSeq, status, To-tag, the values of the configured header names
-(`cdr.captured_headers`) and a call-wide `seq`. A rung, a re-ACK or a layer
+stack), method, CSeq, status, To-tag, the lines of the configured header names
+(`cdr.captured_headers`), each value and each entry held to a byte bound and
+marked where cut (`cdr.capture_limits`), and a call-wide `seq`. A rung, a re-ACK or a layer
 replay records nothing: a repeat is the message it repeats; a UAS's periodic
 re-sends of an unreliable 1xx are each recorded. The keepalive probe this
 stack originates and its answer are not dialog history and are not recorded.
@@ -153,7 +154,7 @@ probe unanswered by its own Timer F or answered with a dialog-terminating
 final; transaction); the stack's own
 refusal (**admission**: a limiter, the destination
 allow-list, a spent hop budget, a malformed INVITE, an unreadable or unanswered
-decision); the per-call message cap; the **message budget** of a Call-ID the
+decision); a limit of the **call window**; the **message budget** of a Call-ID the
 call holds (ADR-0063 §4); the **supervisor** (a reaper strike, a
 forced terminal). The record names the leg whose message or timer caused it
 (**by leg**: the caller for its BYE or CANCEL, the callee for its BYE, final
@@ -172,6 +173,15 @@ _Avoid_: "reason" for the cause (the free-text `reason` is a label the rules
 pass, an RFC 3326 value at most; the cause is typed); "snapshot" for the cut
 (the ring is whole; the cut is a `seq`).
 
+**Call window** (ADR-0057 §2, `b2bua_core::rule_chain::message_cap::Window`):
+What one call took since its last keepalive fire, or since its INVITE before the
+first: its **messages**, the SIP requests and responses the transaction layer
+handed it, and its **events**, those messages, its timers' fires and the answers
+to the stack's own work. Each has its
+limit, past which the call ends (`MessageCap`, `EventCap`). A keepalive fire
+closes the window, and is the first event of the next.
+_Avoid_: "message" for a timer fire or a consult's answer (they are events).
+
 **Message budget** (ADR-0063 §3, `sip_txn::CallIdBudget`):
 The datagrams one Call-ID may carry on a node, counted by the transaction
 layer: every one it sends, and every one it receives that matches a
@@ -181,7 +191,7 @@ what arrives dropped before dispatch) and every call holding it ends with the
 `MessageBudget` cause. The count runs while a transaction of the Call-ID
 lives and for 64·T1 after its last message; past that the Call-ID counts from
 zero. Node-local and never replicated: an ownership move counts from zero.
-_Avoid_: "message cap" (the per-call caps the call layer counts); "rate limit"
+_Avoid_: "message cap" (the caps the call layer counts); "rate limit"
 (it counts one window of activity, however long, with no refill).
 
 **Home** (ADR-0079, `sip_txn::HomeId`):
@@ -193,11 +203,16 @@ arriving on another is dropped. Every message the layer hands up names the home 
 _Avoid_: "interface" (a host's network device, which may carry several
 addresses); "listener" (the bound socket alone, with no transactions tied to it).
 
-**Snooze** (`RuleAction::SnoozeTimer`):
+**Home over connections** (ADR-0085, `TransactionLayer::is_over_connections`):
+A home whose endpoint is a stream listener. What it receives is received once: the
+layer sends nothing twice hop by hop there, and a request it drops draws a final.
+_Avoid_: "TCP home" (TLS is one too); "reliable home" (a lost connection loses messages).
+
+**Snooze** (`RuleContext::snooze`):
 A timer fire that a rule puts off by one short step instead of acting on, so the
-same timer fires again. The call's timer ledger counts the snoozes of a key, and
-arming the key fresh resets the count, so the rule can bound how long it puts off
-a deadline.
+same timer fires again, at most as many times as the rule states. The call's
+timer ledger counts the snoozes of a key, and arming the key fresh resets the
+count.
 _Avoid_: "defer" (the ACK an offer is deferred to, the copy that defers to its
 primary); "hold" (call hold, limiter holds); "retry" (a request sent again).
 
@@ -215,17 +230,19 @@ retransmission ladder's rung is meant (context decides).
 
 **Copy** (of a new INVITE, RFC 3261 §8.2.2.2):
 An initial INVITE matching an admitted or live call's Call-ID, From-tag and
-CSeq on another branch: not judged, never a new call, answered 482. The same
-Call-ID and From-tag with another CSeq is a **new request** (a retry after a
-challenge, §8.1.3.5), judged as any new INVITE.
-_Avoid_: "retransmission" for a copy (a retransmission matches its server
-transaction and never reaches the router).
+CSeq: not judged, never a new call. On another branch it is a merged request,
+answered 482. On the INVITE's own branch it is a retransmission: the INVITE's
+server transaction absorbs it, and one that finds no transaction, the INVITE
+answered or its call parked, is left unanswered. The same Call-ID and From-tag
+with another CSeq is a **new request** (a retry after a challenge, §8.1.3.5),
+judged as any new INVITE.
+_Avoid_: "retransmission" for a copy on another branch.
 
 **Capacity gate** (memory admission, ADR-0037):
 The worker's bound on what it holds: live calls, live SIP transactions and
 process RSS, each with a **normal ceiling** (a new non-emergency call is
 refused at it) and an **emergency ceiling** (every new call is refused at it).
-A refused call draws a 503 with a jittered `Retry-After` and no `Reason`, and
+A refused call draws the bare 503, no `Retry-After` and no `Reason`, and
 no call state is born. The **backup ceilings** (a count and an RSS value) keep a
 replica of a call not yet held out of the store; a replica left out this way
 is **shed**: the backup refuses it in a frame to the primary, its position
@@ -236,9 +253,8 @@ ceiling (the call limiter owns that word).
 
 **CPS bucket** (the admission ladder's last rung):
 The worker's token bucket on new-dialog INVITEs, refilled at `cps_bucket_rate`
-up to `cps_bucket_size`; an empty bucket refuses a non-emergency call with a
-503 whose `Retry-After` is jittered over the larger of the configured base and
-the time to the next token. A token is spent only
+up to `cps_bucket_size`; an empty bucket refuses a non-emergency call with
+the bare 503. A token is spent only
 when an admitted INVITE's turn is queued; a refusal spends none. An emergency call spends
 a token when one is there and passes an empty bucket owing nothing, so the
 level stays in `[0, size]` and, with size and rate at least 1, non-emergency
@@ -248,18 +264,18 @@ _Avoid_: "overdraft" or "debt" (the bucket has none).
 **Load-shedding primitives** (`load-shed`):
 The parts every shedding process shares: one clock-free token bucket (the
 caller passes `now`), the EWMA over a load reading, the `LoadSampler` read seam
-and its simulated control, and the `Retry-After` policy (a 1 s floor and a
-uniform jitter over a caller-supplied roll). Each process keeps its own refusal
+and its simulated control, and the `Retry-After` of an in-dialog refusal (a 1 s
+floor and a uniform jitter over a caller-supplied roll). Each process keeps its own refusal
 order; the worker's admission ladder and the front proxy's self-gate and per-worker caps
 are built from these. A refusal made before any transaction derives its To-tag
-and jitter roll from the request (`sip_txn::StatelessTagger`), so every copy of
-one request draws the same answer.
+from the request (`sip_txn::StatelessTagger`), so every copy of one request
+draws the same answer.
 _Avoid_: "rate limiter" for the bucket (the call limiter owns "limit").
 
 **Proxy refusal** (`sip_proxy::refusals`):
 A request the front proxy refuses itself, at its self-gate or for a failed
-worker selection, draws a 503 with a jittered, floored `Retry-After` and no
-`Reason`, its To-tag derived from the request. It is remembered for 64·T1:
+worker selection, draws the bare 503, no `Retry-After` and no `Reason`, its
+To-tag derived from the request. It is remembered for 64·T1:
 every copy in that window draws the same bytes and is neither judged nor
 counted again, so a gate or a cap that cleared meanwhile never admits it. The
 CANCEL of a refused INVITE draws a 200 from the proxy, that INVITE's UAS, and
@@ -296,6 +312,12 @@ The front proxy's own overload gate on external, new-dialog, non-emergency
 INVITEs: a smoothed intake age past its critical threshold, or an empty CPS
 bucket, refuses the INVITE. It is binary, with no AIMD: the proxy's load is its
 own. Worker-originated, in-dialog and emergency traffic bypasses it.
+
+**Route rank** (`sip_proxy_runner::route_rank`):
+How far a front proxy's node stands from carrying the traffic: the nodes in the
+list times the workers it does not see, plus its place in the list, written as
+AS-path prepends. A preference only, it never withdraws a node. ADR-0084.
+_Avoid_: "leader", "active proxy".
 
 **First worker view** (`sip_proxy::health::FirstView`):
 A starting front proxy's view of its workers is in once the worker registry

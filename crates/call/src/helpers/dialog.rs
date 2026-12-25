@@ -6,18 +6,21 @@ use std::fmt;
 
 use crate::model::{Call, Dialog, DialogId, Leg, RequestRecord};
 
-use super::invite_records::{invite_awaits_final, relayed_invite_pending, sent_exchange};
+use super::invite_records::{
+    invite_awaits_final, invite_relay, relayed_invite_pending, sent_exchange,
+};
 use super::leg::find_leg;
 use super::lens::{update_dialog, update_leg};
 use super::peering::relay_peer_dialog;
 
 // ── CSeq ────────────────────────────────────────────────────────────────────
 
-/// Bump a dialog's own CSeq by `delta` (CSeq is dialog-scoped — §12.2.1.1).
-/// Each dialog (including each forked early dialog) owns an independent
-/// sequence, so a sibling fork's CSeq never constrains this one.
-pub fn bump_our_cseq(call: &mut Call, leg_id: &str, id: &DialogId, delta: i64) {
-    update_dialog(call, leg_id, id, |d| d.our_cseq += delta)
+/// Advance a dialog's own CSeq to its [`Dialog::next_cseq`], the number of
+/// the request this side just sent in it (CSeq is dialog-scoped —
+/// §12.2.1.1). Each dialog (including each forked early dialog) owns an
+/// independent sequence, so a sibling fork's CSeq never constrains this one.
+pub fn bump_our_cseq(call: &mut Call, leg_id: &str, id: &DialogId) {
+    update_dialog(call, leg_id, id, |d| d.our_cseq = d.next_cseq())
 }
 
 /// Note a request the peer sent in dialog `id` as in order: its CSeq becomes
@@ -27,6 +30,14 @@ pub fn bump_our_cseq(call: &mut Call, leg_id: &str, id: &DialogId, delta: i64) {
 pub fn advance_peer_cseq(call: &mut Call, leg_id: &str, id: &DialogId, cseq: i64) {
     update_dialog(call, leg_id, id, |d| {
         d.peer_cseq = Some(d.peer_cseq.map_or(cseq, |c| c.max(cseq)))
+    })
+}
+
+/// Note a REFER the peer sent in dialog `id` as in order: the first one's
+/// CSeq becomes the dialog's [`Dialog::peer_first_refer`] and stays.
+pub fn note_peer_refer(call: &mut Call, leg_id: &str, id: &DialogId, cseq: i64) {
+    update_dialog(call, leg_id, id, |d| {
+        d.peer_first_refer.get_or_insert(cseq);
     })
 }
 
@@ -170,25 +181,40 @@ fn source_initial_invite_unanswered(call: &Call, leg_id: &str) -> bool {
 
 /// The dialog of `leg_id` that `id` names.
 fn named_dialog<'a>(call: &'a Call, leg_id: &str, id: Option<&DialogId>) -> Option<&'a Dialog> {
-    let id = id?;
-    find_leg(call, leg_id)?.dialogs.by_tags(&id.our_tag, &id.peer_tag)
+    named_dialog_of(call, leg_id, id).map(|(_, d)| d)
+}
+
+/// [`named_dialog`], with its leg.
+fn named_dialog_of<'a>(
+    call: &'a Call,
+    leg_id: &str,
+    id: Option<&DialogId>,
+) -> Option<(&'a Leg, &'a Dialog)> {
+    let (id, leg) = (id?, find_leg(call, leg_id)?);
+    leg.dialogs.by_tags(&id.our_tag, &id.peer_tag).map(|d| (leg, d))
+}
+
+/// Every dialog of every leg of `call`.
+fn every_dialog(call: &Call) -> impl Iterator<Item = &Dialog> {
+    std::iter::once(&call.a_leg).chain(&call.b_legs).flat_map(|leg| leg.dialogs.iter())
 }
 
 /// Whether `source_leg_id`'s peer, sending an INVITE on its dialog `source`,
 /// has an earlier INVITE of its own on the dialog that this side has sent no final
-/// to (RFC 3261 §14.2, first clause): its relay awaits a final on the
-/// relay-target dialog and was not CANCELled, or the dialog is an early one
+/// to (RFC 3261 §14.2, first clause): its relay, on whatever dialog of the
+/// call, awaits a final and was not CANCELled, or the dialog is an early one
 /// of its dialog-creating INVITE, still without a final.
 pub fn sender_invite_unanswered(
     call: &Call,
     source_leg_id: &str,
     source: Option<&DialogId>,
 ) -> bool {
-    let relayed = relay_peer_dialog(call, source_leg_id, source)
-        .is_some_and(|(_, d)| relayed_invite_pending(d));
-    relayed
-        || (named_dialog(call, source_leg_id, source).is_some()
-            && source_initial_invite_unanswered(call, source_leg_id))
+    let Some((leg, sender)) = named_dialog_of(call, source_leg_id, source) else { return false };
+    initial_invite_unanswered(call, leg)
+        || every_dialog(call)
+            .filter(|d| relayed_invite_pending(d))
+            .filter_map(invite_relay)
+            .any(|relay| relay.sent_on(leg, sender))
 }
 
 /// Whether `source_leg_id`'s peer has an earlier INVITE of its own whose 2xx
@@ -203,11 +229,26 @@ pub fn sender_invite_unacknowledged(
 }
 
 /// Whether an UPDATE that `source_leg_id`'s peer sent is still awaiting its
-/// final (RFC 3311 §5.2): its relay record is on the dialog a request from
-/// that leg's dialog `source` is relayed on.
+/// final (RFC 3311 §5.2): it sent it on its dialog `source`, and the relay
+/// is recorded on whatever dialog of the call it went to.
 pub fn peer_update_pending(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
-    relay_peer_dialog(call, source_leg_id, source)
-        .is_some_and(|(_, d)| d.requests.iter().any(|p| p.is_relay() && p.method == "UPDATE"))
+    named_dialog_of(call, source_leg_id, source).is_some_and(|(leg, sender)| {
+        every_dialog(call)
+            .flat_map(|d| &d.requests)
+            .any(|p| p.method == "UPDATE" && p.sent_on(leg, sender))
+    })
+}
+
+/// Whether a request this side sent within `source_leg_id`'s dialog `source`,
+/// relayed or its own, awaits its final: the dialog holds a request of the
+/// UAS's pending, which a 491 to its peer's request names (RFC 3261
+/// §21.4.27). The dialog-creating INVITE an early dialog awaits precedes the
+/// dialog and is not one.
+pub fn sent_request_pending(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
+    named_dialog(call, source_leg_id, source).is_some_and(|d| {
+        (d.is_confirmed() && invite_awaits_final(d))
+            || d.requests.iter().any(RequestRecord::is_sent)
+    })
 }
 
 /// Whether an UPDATE or a PRACK this side sent on `dialog`, relayed or its

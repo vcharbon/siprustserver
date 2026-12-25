@@ -138,13 +138,13 @@ impl SampleAdmission {
 
     /// Take one activation token at `now_ms`.
     fn take_token(&self, now_ms: i64) -> bool {
-        locked(&self.bucket, ACTIVATION_BUCKET).try_take(at_ms(now_ms)).is_ok()
+        locked(&self.bucket, ACTIVATION_BUCKET).try_take(at_ms(now_ms))
     }
 
     /// Claim one active-trace slot without exceeding the cap.
     fn take_slot(&self) -> bool {
         self.active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < self.max_active).then_some(n + 1)
             })
             .is_ok()

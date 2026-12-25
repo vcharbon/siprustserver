@@ -78,3 +78,17 @@ fn a_missing_prack_is_explained_by_its_loss_or_the_provisional_s() {
     assert_eq!(explain(another_taken), Explanation::Explained, "another provisional taken");
     assert_eq!(explain(vec![]), Explanation::NotExplained);
 }
+
+/// RFC 3515 §2.4.4: a missing refer NOTIFY is explained by a NOTIFY on the
+/// REFER's dialog lost toward the subscriber, and by no other loss.
+#[test]
+fn a_missing_notify_is_explained_by_a_notify_lost_toward_the_subscriber() {
+    let accepted = response(B, A, 202, ("REFER", 2), "z9hG4bK-r");
+    let notify = |src, dst, fate| sent(&request(src, dst, "NOTIFY", 1, "z9hG4bK-n"), fate, 3);
+    let explain = |copies: Vec<Datagram>| notify_missing(&facts(copies), &accepted);
+    assert_eq!(explain(vec![notify(B, A, Fate::Lost)]), Explanation::Explained);
+    assert_eq!(explain(vec![notify(B, A, Fate::Held)]), Explanation::NotExplained, "taken late");
+    assert_eq!(explain(vec![notify(A, B, Fate::Lost)]), Explanation::NotExplained, "the other way");
+    let info = sent(&request(B, A, "INFO", 1, "z9hG4bK-n"), Fate::Lost, 3);
+    assert_eq!(explain(vec![info]), Explanation::NotExplained, "another method");
+}

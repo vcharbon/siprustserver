@@ -4,11 +4,11 @@ use scenario_harness::actor::scenarios::BasicCall;
 
 use super::*;
 
-/// A source built from runtime data, as a document directory would be: ids
-/// and legs arrive as owned strings and are interned.
 /// One authored shape: its id and its legs (role, R-URI prefixes).
-type Doc = (String, Vec<(String, Vec<String>)>);
+type Doc = (String, Vec<(String, &'static [&'static str])>);
 
+/// A source built from runtime data, as a document directory would be: ids
+/// and roles arrive as owned strings and are interned.
 struct Documents(Vec<Doc>);
 
 impl ShapeSource for Documents {
@@ -22,10 +22,7 @@ impl ShapeSource for Documents {
             .map(|(id, legs)| {
                 let legs: Vec<LegSpec> = legs
                     .iter()
-                    .map(|(role, prefixes)| {
-                        let prefixes: Vec<&str> = prefixes.iter().map(String::as_str).collect();
-                        LegSpec { role: intern(role), ruri_prefixes: intern_prefixes(&prefixes) }
-                    })
+                    .map(|(role, ruri_prefixes)| LegSpec { role: intern(role), ruri_prefixes })
                     .collect();
                 ShapeDescriptor::new(intern(id))
                     .legs(intern_legs(&legs))
@@ -46,11 +43,8 @@ impl ShapeSource for Failing {
     }
 }
 
-fn doc(id: &str, legs: &[(&str, &[&str])]) -> Doc {
-    let legs = legs
-        .iter()
-        .map(|(role, p)| (role.to_string(), p.iter().map(|s| s.to_string()).collect()))
-        .collect();
+fn doc(id: &str, legs: &[(&str, &'static [&'static str])]) -> Doc {
+    let legs = legs.iter().map(|(role, prefixes)| (role.to_string(), *prefixes)).collect();
     (id.to_string(), legs)
 }
 
@@ -89,7 +83,7 @@ fn interning_allocates_each_value_once() {
     let a = intern(&String::from("same_id"));
     let b = intern(&String::from("same_id"));
     assert!(std::ptr::eq(a, b));
-    let legs = [LegSpec { role: intern("bob"), ruri_prefixes: intern_prefixes(&["9"]) }];
-    let copy = [LegSpec { role: intern("bob"), ruri_prefixes: intern_prefixes(&["9"]) }];
+    let legs = [LegSpec { role: intern("bob"), ruri_prefixes: &["9"] }];
+    let copy = [LegSpec { role: intern("bob"), ruri_prefixes: &["9"] }];
     assert!(std::ptr::eq(intern_legs(&legs), intern_legs(&copy)));
 }

@@ -124,20 +124,36 @@ export const unmatchedLines = (unmatched: ReadonlyArray<Unmatched>, shown = 3): 
   ]
 }
 
-/** Why a report cannot answer `rule`: it never measured it, naming the rules it did. */
-export const ruleRefusal = (report: { readonly rules: Readonly<Record<string, unknown>> }, rule: string): string | null => {
+/**
+ * Why a report cannot answer `rule`: the sweep does not run it (the report's
+ * `deactivated` map, with why), or it never measured it, naming the rules it did.
+ */
+export const ruleRefusal = (
+  report: { readonly rules: Readonly<Record<string, unknown>>; readonly deactivated?: Readonly<Record<string, string>> },
+  rule: string
+): string | null => {
+  const why = report.deactivated?.[rule]
+  if (why !== undefined) return `the census does not run "${rule}", deactivated: ${why}`
   const measured = Object.keys(report.rules).sort()
   return measured.includes(rule)
     ? null
     : `the census report never measured "${rule}": it measured ${measured.join(", ")}`
 }
 
-/** The hits and the measured rules of a census report; why it does not read, where it does not. */
+/** The hits, the measured and the deactivated rules of a census report; why it does not read, where it does not. */
 export const readReport = Effect.fn("CensusCells.readReport")(function*(file: string) {
   const fs = yield* FileSystem.FileSystem
   return yield* fs.readFileString(file).pipe(
-    Effect.flatMap((text) => Effect.try(() => JSON.parse(text) as { rules?: Record<string, unknown>; hits?: ReadonlyArray<Hit> })),
-    Effect.map((report) => ({ rules: report.rules ?? {}, hits: report.hits ?? [] })),
+    Effect.flatMap((text) =>
+      Effect.try(() =>
+        JSON.parse(text) as {
+          rules?: Record<string, unknown>
+          deactivated?: Record<string, string>
+          hits?: ReadonlyArray<Hit>
+        }
+      )
+    ),
+    Effect.map((report) => ({ rules: report.rules ?? {}, deactivated: report.deactivated ?? {}, hits: report.hits ?? [] })),
     Effect.catch((error) => Effect.succeed(`the census report ${file} does not read: ${String(error)}`))
   )
 })

@@ -6,11 +6,14 @@
 //!   declared label set, keyed by label values.
 //! - [`OpenRows`] — a semi-open family's rows: the declared ones, then any
 //!   label set observed, under the family's cap.
+//! - [`Durations`] — one histogram of durations, under its renderer's buckets.
 //! - [`poison`] — the crate's one named lock, recovered and counted.
 
+mod durations;
 mod fixed;
 mod open;
 pub mod poison;
 
+pub use durations::Durations;
 pub use fixed::FixedCounts;
 pub use open::OpenRows;

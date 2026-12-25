@@ -23,7 +23,7 @@ impl Owner {
     pub(super) async fn fire_server_retransmit(&mut self, homes: &Homes, id: ServerTxnId<'_>) {
         let (buf, dest, status, (call_id, home)) = match self.server(id) {
             Some(t) if t.kind == TxnKind::Invite && t.state == TxnState::Completed => {
-                match (&t.last_response, t.destination, t.last_response_status) {
+                match (&t.last_response, t.toward(), t.last_response_status) {
                     (Some(buf), Some(dest), Some(status)) => {
                         (buf.clone(), dest, status, (t.call_id.clone(), t.home))
                     }

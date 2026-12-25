@@ -141,7 +141,7 @@ pub const NEW_CALLS: Family = Family::counter(
 pub const NEW_CALL_REFUSED_COPIES: Family = Family::counter(
     "b2bua_new_call_refused_copies_total",
     Labels::None,
-    "Copies answered with a refusal and never counted as a new call: a copy of a refused new INVITE answered that refusal again at the ingress brake or the transaction layer, or a copy of a call already here (live, or admitted and not born yet: same Call-ID, From-tag and CSeq) that the router answered 482, absorbed as a retransmission of the live call's answered INVITE, or discarded unrun.",
+    "Copies answered with a refusal and never counted as a new call: a copy of a refused new INVITE answered that refusal again at the ingress brake or the transaction layer, or a copy of a call already here (live, or admitted and not born yet: same Call-ID, From-tag and CSeq) that the router answered 482, answered the bare 503 (its call awaited its restore and is gone) or the store-fault 500, absorbed as a retransmission of the call's INVITE, or discarded unrun.",
 );
 
 /// The core counter set, as `B2buaMetrics::prometheus_text` writes it: the
@@ -185,6 +185,8 @@ const WORKER_REST: &[Family] = &[
     caps::CAP_PEAK,
     caps::CAP_PEAK_PER_HOUR,
     caps::CALL_RECORD_BYTES,
+    caps::CALL_WINDOW_MESSAGES,
+    caps::CALL_WINDOW_EVENTS,
     worker::REPL_QUIET_TURNS,
     worker::REPL_APPLIED,
     worker::REPL_NOOPS_SENT,
@@ -250,6 +252,7 @@ const WORKER_REST: &[Family] = &[
     worker::WITHDRAWN_RUNNING,
     worker::REPL_PEERS_PULLED_NOT_READY,
     worker::REPL_REAP_READ_DEAD_DISCHARGED,
+    worker::REPL_NEW_CALLS_UNBACKED,
     worker::REPL_BOOTSTRAP_LAST_APPLIED,
     worker::REPL_RECLAIM_SCANNED,
     worker::REPL_RECLAIM_MATERIALIZED,
@@ -293,6 +296,7 @@ pub const TXN: &[Family] = &[
     txn::SERVER_FINAL_UNSEEN_BRANCH,
     txn::LATE_2XX_DROPPED,
     txn::RESPONSES_OFF_HOME,
+    txn::RESPONSES_OF_ANOTHER_PEER,
     txn::COPIES_OFF_HOME,
     txn::VIA_STAMPS_UNWRITTEN,
     txn::PARSE_ERRORS,

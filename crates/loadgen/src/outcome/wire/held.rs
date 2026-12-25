@@ -27,6 +27,7 @@ impl HeldBytes for WireFacts {
             cancelled: _,
             bye: _,
             bye_received: _,
+            bye_received_at_ms: _,
             saw_481: _,
             received,
             failures,

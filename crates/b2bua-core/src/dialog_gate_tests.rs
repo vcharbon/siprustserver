@@ -145,15 +145,20 @@ fn call_with_caller_dialog(shown: bool) -> Call {
     call
 }
 
-/// The caller's request of `method` and CSeq `cseq` naming the dialog `ours`.
+/// The caller's request of `method` and CSeq `cseq` naming the dialog `ours`;
+/// a REFER names one Refer-To (RFC 3515 §2.4.1).
 fn caller_request(method: Method, cseq: u32) -> SipRequest {
     let inv = invite("gate");
-    inv.thaw()
+    let draft = inv
+        .thaw()
         .with_method(method.clone())
         .set(inv.to().clone().with_tag("ours"))
-        .set(sip_message::header::CSeq::new(cseq, method))
-        .freeze()
-        .expect("an in-dialog request of the same dialog is complete")
+        .set(sip_message::header::CSeq::new(cseq, method.clone()));
+    let draft = match method {
+        Method::Refer => draft.push_raw(HeaderName::ReferTo, "<sip:5550102@192.0.2.30>"),
+        _ => draft,
+    };
+    draft.freeze().expect("an in-dialog request of the same dialog is complete")
 }
 
 /// A caller dialog never shown names nothing; an ACK naming the caller's
@@ -204,6 +209,23 @@ fn a_request_the_gate_passes_sets_its_dialogs_last_cseq_and_an_ack_does_not() {
     let call = call_with_caller_dialog(true);
     assert_eq!(last_cseq_after(call.clone(), caller_request(Method::Info, 9)), Some(9));
     assert_eq!(last_cseq_after(call, caller_request(Method::Ack, 9)), Some(1));
+}
+
+#[test]
+fn the_peers_first_refer_the_gate_passes_stays_its_dialogs_first() {
+    let mut call = call_with_caller_dialog(true);
+    for (req, first) in [
+        (caller_request(Method::Info, 2), None),
+        (caller_request(Method::Refer, 3), Some(3)),
+        (caller_request(Method::Refer, 4), Some(3)),
+    ] {
+        let Verdict::Pass(resolved) = request_verdict(&call, "a", &req) else {
+            panic!("the gate passes {}", req.method());
+        };
+        note_in_order(&mut call, "a", &resolved, &CallEvent::sip(SipMessage::Request(req), src()));
+        let dialog = call.a_leg.dialogs.by_tags("ours", CALLER_TAG).expect("the dialog");
+        assert_eq!(dialog.peer_first_refer, first);
+    }
 }
 
 /// The methods this stack carries in no dialog, which it only ever refuses.
@@ -259,6 +281,152 @@ fn an_ending_dialog_answers_in_its_own_dialog_and_judges_the_order_first() {
     assert_eq!(request_verdict(&call, "a", &caller_request(Method::Info, 4)), Verdict::OutOfOrder);
     let subscribe = request_verdict(&call, "a", &caller_request(Method::Subscribe, 4));
     assert!(matches!(subscribe, Verdict::Terminated(_)), "held to no order: {subscribe:?}");
+}
+
+/// The caller's NOTIFY of CSeq `cseq` on `ours`, naming `event` and stating
+/// `state`.
+fn caller_notify(cseq: u32, event: &str, state: &str) -> SipRequest {
+    caller_request(Method::Notify, cseq)
+        .thaw()
+        .push_raw(HeaderName::Event, event)
+        .push_raw(HeaderName::SubscriptionState, state)
+        .freeze()
+        .expect("a NOTIFY with its two headers is complete")
+}
+
+/// The identity of the caller-facing dialog `ours`.
+fn ours() -> call::DialogId {
+    call::DialogId { our_tag: "ours".into(), peer_tag: CALLER_TAG.into() }
+}
+
+/// A call whose caller-facing dialog `ours` carried the REFERs this stack
+/// relayed there numbered 3 and then 5: it is the subscriber of both.
+fn call_with_refers_relayed() -> Call {
+    let mut call = call_with_caller_dialog(true);
+    for cseq in [3, 5] {
+        let refer = call::RequestRecord::relayed("REFER", cseq, 7);
+        call::helpers::add_record(&mut call, "a", &ours(), refer);
+    }
+    call
+}
+
+/// `call` with its caller-facing dialog `ours` ending: this stack's BYE is
+/// in flight.
+fn ending(mut call: Call) -> Call {
+    call.a_leg.dialogs.by_tags_mut("ours", CALLER_TAG).expect("the dialog").state =
+        DialogState::Ending(EndingBy::Bye);
+    call
+}
+
+/// The events whose NOTIFYs an ending `call` answers 200 (`true`) or 481.
+fn absorbed(call: &Call, events: &[&str]) -> Vec<(String, bool)> {
+    let verdict = |event: &str| match request_verdict(
+        call,
+        "a",
+        &caller_notify(9, event, "active;expires=60"),
+    ) {
+        Verdict::Absorbed(_) => true,
+        Verdict::NoDialog => false,
+        other => panic!("{event}: answered 200 or 481, not {other:?}"),
+    };
+    events.iter().map(|event| (event.to_string(), verdict(event))).collect()
+}
+
+/// A NOTIFY crossing this stack's BYE is answered 200 in the ending dialog
+/// only when it reports a subscription this stack is the subscriber of there:
+/// a REFER's, by that REFER's CSeq number or, with no `id`, the first REFER's
+/// (RFC 3515 §2.4.6). Any other draws 481 (RFC 6665 §4.1.3).
+#[test]
+fn an_ending_dialog_answers_a_notify_200_only_on_a_subscription_it_holds() {
+    let events = ["refer", "refer;id=3", "refer;id=5", "refer;id=4", "dialog", "presence;id=3"];
+    let held = absorbed(&ending(call_with_refers_relayed()), &events);
+    let expected = [true, true, true, false, false, false];
+    assert_eq!(held, events.iter().map(|e| e.to_string()).zip(expected).collect::<Vec<_>>());
+    let none = absorbed(&ending(call_with_caller_dialog(true)), &["refer", "dialog"]);
+    assert_eq!(none, [("refer".to_string(), false), ("dialog".to_string(), false)]);
+}
+
+/// A NOTIFY stating `terminated` the gate passes ends the subscription it
+/// reports; one stating `active` ends none.
+#[test]
+fn a_notify_stating_terminated_ends_the_subscription_it_reports() {
+    let mut call = call_with_refers_relayed();
+    for (cseq, state) in [(2, "active;expires=60"), (3, "terminated;reason=noresource")] {
+        let req = caller_notify(cseq, "refer;id=5", state);
+        let Verdict::Pass(resolved) = request_verdict(&call, "a", &req) else {
+            panic!("a confirmed dialog passes the NOTIFY");
+        };
+        let event = CallEvent::sip(SipMessage::Request(req), src());
+        note_in_order(&mut call, "a", &resolved, &event);
+    }
+    let after = absorbed(&ending(call), &["refer;id=5", "refer;id=3", "refer"]);
+    let expected = [("refer;id=5", false), ("refer;id=3", true), ("refer", true)];
+    assert_eq!(after, expected.map(|(e, held)| (e.to_string(), held)));
+}
+
+/// A NOTIFY the gate passes states whether it reports a subscription this
+/// stack held when it arrived: the one stating `terminated` does, though it
+/// ends that subscription; one after it, one naming no REFER of the dialog,
+/// one of another package, and a REFER do not.
+#[test]
+fn a_passed_notify_states_whether_it_reports_a_subscription_held_on_arrival() {
+    let mut call = call_with_refers_relayed();
+    let mut reports = |req: SipRequest| {
+        let Verdict::Pass(resolved) = request_verdict(&call, "a", &req) else {
+            panic!("a confirmed dialog passes the request");
+        };
+        let event = CallEvent::sip(SipMessage::Request(req), src());
+        note_in_order(&mut call, "a", &resolved, &event);
+        resolved.reports_subscribed
+    };
+    let ended = "terminated;reason=noresource";
+    assert!(reports(caller_notify(2, "refer;id=5", "active;expires=60")), "live");
+    assert!(reports(caller_notify(3, "refer;id=5", ended)), "its terminating NOTIFY");
+    assert!(!reports(caller_notify(4, "refer;id=5", ended)), "after its end");
+    assert!(!reports(caller_notify(5, "refer;id=4", "active;expires=60")), "no such REFER");
+    assert!(!reports(caller_notify(6, "dialog", "active;expires=60")), "another package");
+    assert!(!reports(caller_request(Method::Refer, 7)), "a REFER reports none");
+}
+
+/// The final `status` to the REFER numbered 5 on `ours`, stating `refer_sub`
+/// in a `Refer-Sub` if any.
+fn refer_final(status: u16, refer_sub: Option<&str>) -> sip_message::SipResponse {
+    let refer_sub = refer_sub.map(|v| format!("Refer-Sub: {v}\r\n")).unwrap_or_default();
+    let raw = format!(
+        "SIP/2.0 {status} Final\r\n\
+         Via: SIP/2.0/UDP 192.0.2.2:5060;branch=z9hG4bK-refer\r\n\
+         From: <sip:5550100@192.0.2.2>;tag=ours\r\n\
+         To: <sip:5550101@192.0.2.20>;tag={CALLER_TAG}\r\n\
+         Call-ID: a-call-id\r\n\
+         CSeq: 5 REFER\r\n\
+         Contact: <sip:5550101@192.0.2.20:5060>\r\n\
+         {refer_sub}Content-Length: 0\r\n\r\n"
+    );
+    let SipMessage::Response(resp) = CustomParser::new().parse(raw.as_bytes()).expect("readable")
+    else {
+        panic!("a response");
+    };
+    resp
+}
+
+/// A REFER that took a 2xx opened its subscription; one refused, one whose
+/// 2xx declines it (`Refer-Sub: false`, RFC 4488 §4) or one that timed out
+/// opened none (RFC 3515 §2.4.4), so a NOTIFY naming it crossing this
+/// stack's BYE draws 481.
+#[test]
+fn a_refer_refused_declined_or_timed_out_opens_no_subscription() {
+    let settled = |resp: Option<sip_message::SipResponse>| {
+        let mut call = call_with_refers_relayed();
+        let refer = call::RequestRecord::relayed("REFER", 5, 7);
+        let holder = call::helpers::RecordHolder::Dialog(ours());
+        crate::rules::actions::refer_settled(&mut call, "a", &holder, &refer, resp.as_ref());
+        absorbed(&ending(call), &["refer;id=5"])[0].1
+    };
+    assert!(settled(Some(refer_final(202, None))), "accepted");
+    assert!(settled(Some(refer_final(202, Some("true")))), "accepted, subscribed");
+    assert!(!settled(Some(refer_final(603, None))), "refused");
+    assert!(!settled(Some(refer_final(202, Some("false")))), "declined");
+    assert!(!settled(None), "timed out");
 }
 
 /// A PRACK on a retired dialog reaches its rule on the caller face, where a
@@ -364,6 +532,29 @@ fn a_request_on_a_leg_the_record_lacks_names_no_dialog() {
     assert_eq!(request_verdict(&call, "b-9", &caller_request(Method::Ack, 1)), Verdict::Drop);
 }
 
+/// The caller's REFER of CSeq 2 naming the dialog `ours`, its Refer-To rows
+/// replaced by `rows`.
+fn caller_refer_stating(rows: &[&str]) -> SipRequest {
+    let refer = caller_request(Method::Refer, 2).thaw().remove(&HeaderName::ReferTo);
+    let refer = rows.iter().fold(refer, |r, row| r.push_raw(HeaderName::ReferTo, *row));
+    refer.freeze().expect("a REFER with one Refer-To row is complete")
+}
+
+/// A REFER stating zero or several Refer-To values draws 400 (RFC 3515
+/// §2.4.2) and sets no CSeq of its dialog; one stating one passes.
+#[test]
+fn a_refer_without_exactly_one_refer_to_value_draws_400() {
+    let call = call_with_caller_dialog(true);
+    let verdict = |rows: &[&str]| request_verdict(&call, "a", &caller_refer_stating(rows));
+    assert_eq!(
+        verdict(&["<sip:5550102@192.0.2.30>, <sip:5550103@192.0.2.40>"]).status(),
+        Some(400)
+    );
+    assert_eq!(verdict(&[]), Verdict::BadRequest);
+    assert!(matches!(verdict(&["<sip:5550102@192.0.2.30>"]), Verdict::Pass(_)));
+    assert_eq!(Verdict::BadRequest.in_order(), None, "a refusal is taken on no dialog");
+}
+
 /// `req` requiring `require` of its UAS.
 fn requiring(req: SipRequest, require: &str) -> SipRequest {
     req.thaw()
@@ -398,7 +589,9 @@ fn a_request_requiring_a_tag_not_understood_draws_420_naming_only_that_tag() {
     ];
     for leg in ["a", "b-1"] {
         for method in carried.clone() {
-            let req = requiring(caller_request(method.clone(), 2), "replaces, x-nonexistent");
+            let understood = if method == Method::Invite { "timer" } else { "100rel" };
+            let required = format!("{understood}, x-nonexistent");
+            let req = requiring(caller_request(method.clone(), 2), &required);
             let verdict = request_verdict(&call, leg, &req);
             assert_eq!(verdict.status(), Some(420), "{leg}: {method}");
             assert_eq!(refusal(&verdict).as_deref(), Some("x-nonexistent"), "{leg}: {method}");
@@ -423,6 +616,34 @@ fn timer_is_understood_on_a_session_request_only() {
     }
     let info = requiring(caller_request(Method::Info, 2), "timer");
     assert_eq!(refusal(&request_verdict(&call, "a", &info)).as_deref(), Some("timer"));
+}
+
+/// `req` stating `lines`, each a header name and its value.
+fn stating(req: SipRequest, lines: &[(&str, &str)]) -> SipRequest {
+    let mut thawed = req.thaw();
+    for (name, value) in lines {
+        thawed = thawed.push_raw(HeaderName::from(*name), *value);
+    }
+    thawed.freeze().expect("a request with more headers is complete")
+}
+
+/// A session refresh supporting the timer below its floor draws 422 stating
+/// the floor (RFC 4028 §8.1); one without `timer`, and a request that
+/// refreshes no session, pass.
+#[test]
+fn a_sub_floor_refresh_with_timer_draws_422_stating_the_floor() {
+    let call = call_with_caller_dialog(true);
+    let low = [("Supported", "timer"), ("Session-Expires", "60"), ("Min-SE", "120")];
+    for method in [Method::Update, Method::Invite] {
+        let req = stating(caller_request(method.clone(), 2), &low);
+        assert_eq!(request_verdict(&call, "a", &req), Verdict::IntervalTooSmall(120), "{method}");
+        let plain = stating(caller_request(method.clone(), 2), &[("Session-Expires", "60")]);
+        assert!(matches!(request_verdict(&call, "a", &plain), Verdict::Pass(_)), "{method}");
+    }
+    let info = stating(caller_request(Method::Info, 2), &low);
+    assert!(matches!(request_verdict(&call, "a", &info), Verdict::Pass(_)));
+    assert_eq!(Verdict::IntervalTooSmall(90).status(), Some(422));
+    assert_eq!(Verdict::IntervalTooSmall(90).in_order(), None, "a refusal sets no CSeq");
 }
 
 /// A re-INVITE requiring `100rel` draws 420 naming it (RFC 3262 §3): the stack

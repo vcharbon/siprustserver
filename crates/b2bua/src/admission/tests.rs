@@ -1,6 +1,5 @@
 //! Pins the ladder as a table: the order of the rungs, and for each rung and
-//! class the input at which it refuses, the reason it states and the
-//! `Retry-After` base it raises.
+//! class the input at which it refuses and the reason it states.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -16,7 +15,7 @@ use crate::new_calls::Refusal;
 
 const CLASSES: [Class; 3] = [Class::Normal, Class::Emergency, Class::InDialog];
 
-fn refused(rung: Rung, class: Class) -> Option<Refused> {
+fn refused(rung: Rung, class: Class) -> Option<Refusal> {
     match judge(rung, class) {
         Verdict::Admit => None,
         Verdict::Refuse(refused) => Some(refused),
@@ -24,7 +23,7 @@ fn refused(rung: Rung, class: Class) -> Option<Refused> {
 }
 
 fn reason(rung: Rung, class: Class) -> Option<Refusal> {
-    refused(rung, class).map(|r| r.reason)
+    refused(rung, class)
 }
 
 /// The rungs, in the order a new INVITE meets them.
@@ -51,7 +50,6 @@ fn the_event_queue_row() {
     let gate = |refusing| Rung::EventQueue { refusing };
     assert_eq!(reason(gate(false), Class::Normal), None);
     assert_eq!(reason(gate(true), Class::Normal), Some(Refusal::EventQueue));
-    assert_eq!(refused(gate(true), Class::Normal).map(|r| r.not_before_sec), Some(0));
     for class in [Class::Emergency, Class::InDialog] {
         assert_eq!(reason(gate(true), class), None, "{class:?}");
     }
@@ -165,32 +163,16 @@ fn the_panic_elu_row() {
     }
 }
 
-/// The bucket refuses a normal INVITE with no token, raising the
-/// `Retry-After` base to the time to the next one.
+/// The bucket refuses a normal INVITE when it holds no token.
 #[test]
 fn the_bucket_row() {
-    assert_eq!(refused(Rung::Bucket { wait_sec: 0 }, Class::Normal), None);
+    assert_eq!(refused(Rung::Bucket { holds_token: true }, Class::Normal), None);
     assert_eq!(
-        refused(Rung::Bucket { wait_sec: 3 }, Class::Normal),
-        Some(Refused { reason: Refusal::BucketEmpty, not_before_sec: 3 })
+        refused(Rung::Bucket { holds_token: false }, Class::Normal),
+        Some(Refusal::BucketEmpty)
     );
     for class in [Class::Emergency, Class::InDialog] {
-        assert_eq!(refused(Rung::Bucket { wait_sec: 60 }, class), None, "{class:?}");
-    }
-}
-
-/// Every rung but the bucket states the configured base alone.
-#[test]
-fn only_the_bucket_raises_the_retry_after_base() {
-    let refusing = [
-        Rung::Brake { depth: 1, threshold: 0 },
-        capacity(10, 0, None),
-        Rung::Shed { at_threshold: true },
-        Rung::PanicElu { elu: 1.0, threshold: 0.5 },
-    ];
-    for rung in refusing {
-        let r = refused(rung, Class::Normal).expect("refused");
-        assert_eq!(r.not_before_sec, 0, "{rung:?}");
+        assert_eq!(refused(Rung::Bucket { holds_token: false }, class), None, "{class:?}");
     }
 }
 
@@ -222,12 +204,8 @@ impl RouterReadings for Readings {
     fn panic_elu(&self) -> (f64, f64) {
         (if self.admits(Step::PanicElu) { 0.0 } else { 1.0 }, 0.5)
     }
-    fn token_wait_sec(&self) -> u32 {
-        if self.admits(Step::Bucket) {
-            0
-        } else {
-            5
-        }
+    fn holds_token(&self) -> bool {
+        self.admits(Step::Bucket)
     }
     fn event_queue_refusing(&self) -> bool {
         !self.admits(Step::EventQueue)
@@ -239,9 +217,7 @@ impl RouterReadings for Readings {
 /// the panic backstop before the bucket, the bucket before the event queue.
 #[test]
 fn the_router_judges_its_rungs_in_ladder_order() {
-    let first = |admitting: &[Step]| {
-        first_refusal(Class::Normal, &Readings::admitting(admitting)).map(|r| r.reason)
-    };
+    let first = |admitting: &[Step]| first_refusal(Class::Normal, &Readings::admitting(admitting));
     assert_eq!(first(&[]), Some(Refusal::CapacityCalls));
     assert_eq!(first(&[Step::Capacity]), Some(Refusal::CapShed));
     assert_eq!(first(&[Step::Capacity, Step::Shed]), Some(Refusal::PanicElu));
@@ -257,7 +233,7 @@ fn the_router_judges_its_rungs_in_ladder_order() {
 fn the_router_reads_its_rungs_up_to_the_first_refusal() {
     let readings = Readings::admitting(&[Step::Capacity]);
     let refused = first_refusal(Class::Normal, &readings);
-    assert_eq!(refused.map(|r| r.reason), Some(Refusal::CapShed));
+    assert_eq!(refused, Some(Refusal::CapShed));
     assert_eq!(
         *readings.read.borrow(),
         [Step::Capacity, Step::Shed],
@@ -274,7 +250,7 @@ fn each_ladder_reason_names_one_rung() {
         capacity(10, 0, None),
         Rung::Shed { at_threshold: true },
         Rung::PanicElu { elu: 1.0, threshold: 0.5 },
-        Rung::Bucket { wait_sec: 1 },
+        Rung::Bucket { holds_token: false },
         Rung::EventQueue { refusing: true },
     ];
     let mut reasons: Vec<Refusal> =

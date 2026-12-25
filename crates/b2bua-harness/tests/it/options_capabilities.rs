@@ -26,6 +26,15 @@ fn advertisement(resp: &SipResponse) -> Vec<(HeaderName, String)> {
         .collect()
 }
 
+/// The set the stack states on its answer to an OPTIONS: its default one, and
+/// `resource-priority` (RFC 4412 §4.4).
+fn stack_lines() -> Vec<(HeaderName, String)> {
+    let mut lines = CapabilitySet::default().lines();
+    let supported = lines.iter_mut().find(|(name, _)| *name == HeaderName::Supported);
+    supported.expect("the set states Supported").1 = "100rel, resource-priority".to_string();
+    lines
+}
+
 /// bob's advertisement on his 200 to OPTIONS, narrower than the stack's set.
 const BOB_STATES: &[(&str, &str)] = &[
     ("Allow", "INVITE, ACK, BYE"),
@@ -100,7 +109,7 @@ async fn a_relayed_options_200_states_the_stack_capabilities() {
         false,
     )
     .await;
-    assert_eq!(advertisement(&ok), CapabilitySet::default().lines());
+    assert_eq!(advertisement(&ok), stack_lines());
     for name in [HeaderName::AcceptEncoding, HeaderName::AcceptLanguage] {
         assert_eq!(ok.raw(name.clone()).count(), 0, "bob's {name:?} describes bob, not this UA");
     }
@@ -157,7 +166,7 @@ async fn an_options_answered_in_an_ending_dialog_states_the_stack_capabilities()
     let mut ours = alice.receive("BYE").await;
 
     let ok = dialog.send_request(InDialogMethod::Options).send().await.expect(200).await;
-    assert_eq!(advertisement(&ok), CapabilitySet::default().lines());
+    assert_eq!(advertisement(&ok), stack_lines());
 
     h.advance(Duration::from_millis(100)).await;
     ours.respond(200, "OK").await;

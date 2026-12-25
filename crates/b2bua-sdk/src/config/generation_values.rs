@@ -4,7 +4,6 @@
 //! value, the node's own and never pinned.
 
 use super::B2buaConfig;
-use crate::release_reason::CancelReason;
 use crate::service_params::ServiceParams;
 use sip_message::generators::RelayPolicy;
 
@@ -20,8 +19,6 @@ pub struct GenerationValues {
     pub privacy_service: bool,
     /// As `B2buaConfig::relay_policy` states it.
     pub relay_policy: RelayPolicy,
-    /// As `B2buaConfig::relayed_cancel_reason` states it.
-    pub relayed_cancel_reason: CancelReason,
     /// As `B2buaConfig::own_release_reason` states it.
     pub own_release_reason: Option<String>,
     /// As `B2buaConfig::default_sdp` states it.
@@ -44,7 +41,6 @@ impl B2buaConfig {
             relay_headers: self.relay_headers.clone(),
             privacy_service: self.privacy_service,
             relay_policy: self.relay_policy.clone(),
-            relayed_cancel_reason: self.relayed_cancel_reason,
             own_release_reason: self.own_release_reason.clone(),
             default_sdp: self.default_sdp.clone(),
             service_params: self.service_params.clone(),
@@ -58,7 +54,6 @@ impl B2buaConfig {
             relay_headers,
             privacy_service,
             relay_policy,
-            relayed_cancel_reason,
             own_release_reason,
             default_sdp,
             service_params,
@@ -67,7 +62,6 @@ impl B2buaConfig {
             relay_headers,
             privacy_service,
             relay_policy,
-            relayed_cancel_reason,
             own_release_reason,
             default_sdp,
             service_params,

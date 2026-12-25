@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use b2bua::turn_probe::{Hold, TurnMark, TurnProbe};
+use b2bua::turn_probe::{EntryStep, Hold, TurnMark, TurnProbe};
 pub use b2bua::{Released, TurnPoint};
 use b2bua_harness::RouterPace;
 use tokio::sync::oneshot;
@@ -132,6 +132,12 @@ pub struct TurnPoints {
     /// How long each worker's takeover holds between its read of the replica
     /// and its copy's mark, by ordinal.
     takeover_read_pace: Mutex<BTreeMap<String, std::time::Duration>>,
+    /// The workers whose next message of a turn panics as it leaves.
+    failing_sends: Mutex<std::collections::BTreeSet<String>>,
+    /// The workers whose next rider panics as it leaves.
+    failing_riders: Mutex<std::collections::BTreeSet<String>>,
+    /// The step, no message of a turn, whose next run panics, by ordinal.
+    failing_steps: Mutex<BTreeMap<String, EntryStep>>,
 }
 
 /// A source of places in the order of the run's recorded messages.
@@ -203,6 +209,24 @@ impl TurnPoints {
     /// of a starved process. A zero `hold` lets riders go at once.
     pub fn pace_riders(&self, node: &str, hold: std::time::Duration) {
         locked(&self.rider_pace).insert(node.to_string(), hold);
+    }
+
+    /// The next message a turn's outbox entry sends on `node` panics as it
+    /// leaves; the later ones leave.
+    pub fn fail_next_send(&self, node: &str) {
+        locked(&self.failing_sends).insert(node.to_string());
+    }
+
+    /// The next rider `node` sends, what the router sends behind a call's write
+    /// outside a handler turn, panics as it leaves; the later ones leave.
+    pub fn fail_next_rider(&self, node: &str) {
+        locked(&self.failing_riders).insert(node.to_string());
+    }
+
+    /// The next `step` an outbox entry runs on `node` panics as it starts; the
+    /// later ones run.
+    pub fn fail_next_step(&self, node: &str, step: EntryStep) {
+        locked(&self.failing_steps).insert(node.to_string(), step);
     }
 
     /// Every bound pass of the run so far, the calls a backup deleted
@@ -414,8 +438,23 @@ impl TurnProbe for TurnPoints {
     }
 
     fn rider_step(&self, node: &str, _call_ref: &str) -> Option<Hold> {
+        let fails = locked(&self.failing_riders).remove(node);
+        assert!(!fails, "probe: a rider panics as it leaves {node}");
         let hold = locked(&self.rider_pace).get(node).copied()?;
         (!hold.is_zero()).then(|| Box::pin(tokio::time::sleep(hold)) as Hold)
+    }
+
+    fn send_step(&self, node: &str, _call_ref: &str) -> Option<Hold> {
+        let fails = locked(&self.failing_sends).remove(node);
+        assert!(!fails, "probe: a message panics as it leaves {node}");
+        None
+    }
+
+    fn entry_step(&self, node: &str, _call_ref: &str, step: EntryStep) {
+        let mut failing = locked(&self.failing_steps);
+        let fails = failing.get(node) == Some(&step) && failing.remove(node).is_some();
+        drop(failing);
+        assert!(!fails, "probe: {step:?} panics on {node}");
     }
 
     fn takeover_read(&self, node: &str, _call_ref: &str) -> Option<Hold> {

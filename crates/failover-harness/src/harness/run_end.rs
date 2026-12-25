@@ -1,7 +1,7 @@
 //! What the end of a run holds when its harness drops: the report it writes,
-//! then its gates (model invariants, the R3 teardown, the RFC audit, the
-//! media rules, the tier gate), each failing a test that is not already
-//! failing.
+//! then its gates (model invariants, the replication codec, the R3 teardown,
+//! the RFC audit, the media rules, the tier gate), each failing a test that is
+//! not already failing.
 
 use super::FailoverHarness;
 
@@ -15,9 +15,11 @@ impl Drop for FailoverHarness {
     ///    never double-panics.
     /// 2. **The model gate**: a turn of any worker that broke a model invariant
     ///    fails the test.
-    /// 3. **The R3 teardown**: a run whose workers ran and that never called
+    /// 3. **The replication codec**: a frame the codec refused at any reader of
+    ///    the fabric fails the test.
+    /// 4. **The R3 teardown**: a run whose workers ran and that never called
     ///    [`FailoverHarness::tear_down`] fails.
-    /// 4. **The trace gates**, unless the harness was consumed or the test is
+    /// 5. **The trace gates**, unless the harness was consumed or the test is
     ///    already failing: a request a simulated UA's dialog table refused, an
     ///    RFC 3261 audit finding (the audit the teardown took as the calls
     ///    ended, else one taken now), a media rule's finding, and a
@@ -30,6 +32,9 @@ impl Drop for FailoverHarness {
             }));
         }
         b2bua_harness::model_gate::gate_on_drop(self.since);
+        if !std::thread::panicking() {
+            self.repl_sim.assert_every_frame_decoded();
+        }
         if !std::thread::panicking() && self.harness.remains.owed() {
             panic!(
                 "[{}] the run ended without its R3 teardown: end its calls, then \

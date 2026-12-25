@@ -109,18 +109,92 @@ hatch.
 The watermark makes the sweep's check-then-act safe against racing traffic. Without the guard
 the reaper could create the leak class it exists to kill.
 
-## Decision X6: two-strike escalation; hung handlers are aborted, never bypassed
+## Decision X6: three-strike escalation; hung handlers are aborted, never bypassed
 
 A handler that *hangs* holds both the worker and the per-call lock. Aborting the spawned body
 drops the lock guard cleanly. A lockless hard-reap was considered and rejected: it was the only
 design that acted without the per-call lock. Reaper bookkeeping is prunable node-local state,
 which is why it carries no exactly-once.
 
+A panicked turn takes its result with it, and the event it held is not delivered
+again: the transaction layer reports a callee's final, a timeout or a CANCEL once.
+The turn's body therefore settles that event before the panic reaches the worker:
+under the per-call lock it writes on the resident record what the layer made true
+of the event, the facts a trip writes (ADR-0057 §4), and that the call owes the
+release of its limiter key, which the turn may have counted; it releases the ACK or the
+CANCEL's answers the layer holds for the turn. A callee's refusal then leaves no leg
+ringing on the record, and the teardown answers the caller at once instead of
+waiting out `TerminatingTimeout`. Unlike a trip, a panic answers no in-dialog
+request: the release does, or forgets it. An aborted body settles nothing. The
+stale verdicts queued behind it force the call terminal; a flood's abort
+tears down from the record as it stood, `TerminatingTimeout` bounding what is
+never answered again.
+
+Two failed turns leave the verdict nothing the rules can end. One cut short behind
+the write that ends the call leaves a record that reads ended: the next verdict,
+whichever it is, sends the caller the final the record holds, which one who had it
+already only re-ACKs (RFC 3261 §17.1.1.2), releases the limiter key and the relay
+session, and deletes the call. One that panics ahead of the call's first write leaves
+no record: the turn's body answers the INVITE it was admitted for the bare 503. No call
+was born, so there is no CDR.
+
+A turn that panics behind the write of a call still ending leaves a record that may state
+the caller's rejection with nothing of the turn sent, and no rule answers her twice. The
+verdict a panic drew, `fatal-error` or `discharge`, therefore first hands that rejection to
+the transaction layer from the record. The layer refuses it while the INVITE's transaction
+holds a final; past that transaction it leaves again, within Timer H of the call's end, and
+she re-ACKs it. A live takeover copy leaves it to its primary. A verdict no panic drew (stale,
+an abort, a trip, an overflow, a message cap, an operator's) sends nothing more.
+
+A stated 2xx is not made good. When the turn that answers the caller panics behind its write,
+the verdict hangs up on the callee. Where that turn had armed the repeats of her 200 (RFC 3261
+§13.3.1.4), they reach her from T1 on. Where it had not, she hears no final, her INVITE's
+transaction stays unanswered past the release, and she gives up on her own. A 503 could reach
+a caller who is, or is about to be, answered: it overtakes a 2xx still on the call's outbox or
+the first repeat, and it leaves on the transaction a late copy of the INVITE opens once Timer L
+ended the first (RFC 6026 §7.1).
+
 A turn past a per-call cap is reported through the same hook (ADR-0057 §4): it
 strikes a call not struck yet, its `fatal-error` verdict naming the cap; a later
 turn's trip while that verdict is queued strikes nothing, and a verdict turn's
 own trip is the second strike. The hook acts whether or not the sweep runs, and
 a call's strikes are pruned at its release.
+
+What a turn sends leaves from the call's outbox (ADR-0055 §3), past its rules. Each
+message, limiter release and outside request is a step under a catch of its own, so one
+that panics costs neither the other party its BYE nor the call its releases. The entry
+then counts one panic and, on a call that lives on here, strikes it once. The entry of the
+turn that ended the call strikes nothing, that turn releasing the call: it asks for the
+releases of the key and the relay session again, each to no effect when the first left.
+
+An entry that panicked with the non-2xx of the caller's initial INVITE in it hands that
+final to the transaction layer again from its record, whatever the record reads, and waits
+for no verdict: an entry held behind the replication may leave after a later turn ended the
+call, which none follows. The layer refuses a second final on a transaction that sent one.
+An entry superseded by the backup sends nothing, and a live takeover copy leaves the final
+to its primary.
+
+A BYE or CANCEL to the other party lost to a panic on a call already ending is not sent
+again. The other party of a confirmed call keeps its side until it hangs up, answered 481,
+or its session timer ends it (RFC 4028); one still ringing rings until it refuses, or answers
+and is hung up on (ADR-0055 §4). The ACK of a refusal and the answers to a CANCEL stay with
+the transaction layer, which sends them at its own bound at the latest.
+
+A first provisional that panics as the turn that creates the call sends it ends the setup
+there: no routing decision, no limiter admit, nothing dialled, and the verdict answers the
+caller 503. One the call's drainer sends later only strikes the call.
+
+A discharge that failed is not sent again. The third strike releases the call from its
+record with no rule and no `enforce`: the CDR when the record is live, from the record as
+it stands when it cannot be forced terminal, the bare 503 to a caller whose INVITE has no
+final or the final the record states, the limiter key, the relay session, the delete, the
+runtime state, each a step under its own catch. The other parties are told nothing. A
+takeover copy whose primary lives leaves here only, a live one with its transactions
+relinquished. No verdict follows; the paced sweep has what is left.
+
+The CDR is enqueued ahead of the write of a record that reads ended, so a panic of that
+write leaves a live call for the verdict. A turn cut short between the two leaves two CDRs.
+A CDR writer that panics every time leaves none, and everything else is released.
 
 ## Decision X7: the obligation vocabulary: the Call is the ledger
 
@@ -177,7 +251,7 @@ concrete this pass (its one true internal is `pending_invite_txn`); a
 - `process_result` and `release_call` become `pub(crate)` (the discharge path
   calls them); `RouterCtx` gains `obligations` and the reaper handle.
 - `PerCallDispatcher` gains dequeue/failure/exit hooks and
-  `abort_in_flight` (one `AbortHandle` per in-flight body).
+  `InFlight::abort` (one `AbortHandle` per in-flight body).
 - `B2buaConfig` gains `reaper_enabled` / `reaper_sweep_interval_sec` /
   `reaper_idle_max_sec` (on by default, `0` derives 3× keepalive); the runner
   diff is empty (defaults are the contract; env knobs are a later additive

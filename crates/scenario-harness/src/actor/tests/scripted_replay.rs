@@ -1,4 +1,3 @@
-use sip_template::EmitOpts;
 use std::time::Duration;
 
 use super::testkit::*;
@@ -31,7 +30,6 @@ async fn scripted_template_replay_end_to_end() {
                             callee: "bob",
                             plan: None,
                             template: invite_template(&[("X-Replay", "cap-1")]),
-                            opts: EmitOpts::default(),
                         },
                     ),
                     Goal::new(Barrier::AllConfirmed(&["alice", "bob"]), GoalStep::Bye),
@@ -45,7 +43,6 @@ async fn scripted_template_replay_end_to_end() {
                         Barrier::None,
                         GoalStep::RespondTemplate {
                             template: response_template(180, "Ringing", false),
-                            opts: EmitOpts::default(),
                             early: None,
                         },
                     ),
@@ -53,7 +50,6 @@ async fn scripted_template_replay_end_to_end() {
                         Barrier::None,
                         GoalStep::RespondTemplate {
                             template: response_template(200, "OK", true),
-                            opts: EmitOpts::default(),
                             early: None,
                         },
                     ),
@@ -64,7 +60,6 @@ async fn scripted_template_replay_end_to_end() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -120,7 +115,6 @@ async fn observe_final_records_divergence_and_acks_observed_2xx() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let ctx = CallCtx::new();
@@ -179,7 +173,6 @@ async fn truncated_flow_completes_after_class_assert() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -224,7 +217,6 @@ async fn truncated_class_assert_fails_fast_on_wrong_class() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;
@@ -288,7 +280,6 @@ async fn reception_goal_suppresses_incidental_shed() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let ctx = CallCtx::new();
@@ -389,7 +380,6 @@ async fn observe_final_pinned_to_invite_skips_prack_200() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let ctx = CallCtx::new();

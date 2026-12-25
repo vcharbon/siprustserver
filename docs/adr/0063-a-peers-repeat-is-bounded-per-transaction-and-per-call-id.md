@@ -78,11 +78,11 @@ The transaction layer's owner counts, under the message's Call-ID:
 - every datagram it sends, retransmissions and the call layer's sends included. A raw send
   carries its Call-ID.
 
-The out-of-dialog OPTIONS lane, the parse-refusal bucket and the ingress brake's memo have
-their own bounds and do not count.
+The out-of-dialog OPTIONS lane, parse-refusal bucket and ingress brake's memo have other
+bounds.
 
-- **Key.** A Call-ID outlives the call, so the stateless phase counts on the same entry. A
-  dialled leg has its own Call-ID (ADR-0059), so a looping leg trips alone.
+- **Key.** The Call-ID, which outlives the call: the stateless phase counts on it too. Each
+  authenticated peer has its own (ADR-0087). A looping leg trips alone, on its own Call-ID (ADR-0059).
 - **Default.** `B2BUA_CAP_MESSAGES_PER_CALL_ID` is 10 000 000. Startup refuses a budget under
   100 times `max_messages_per_call_lifetime`, so a compliant call reaches the lifetime cap first
   (appendix).

@@ -1,0 +1,201 @@
+# The service the callers get and what it depends on: refused and slow calls,
+# lost datagrams, the call limiter, the HTTP peers.
+#
+# A share or a percentile of a few calls says nothing: each such rule also
+# states the least count it reads. `le=~"1([.]0)?"`: Prometheus 3 stores the
+# bound 1 as 1.0, VictoriaMetrics as written.
+groups:
+  - name: siprust-service
+    rules:
+      # ── Calls ─────────────────────────────────────────────────────────────
+      # Left out: what the caller's own INVITE earns (on_sight, identity_in_use)
+      # and what an operator asked for (cordoned, draining).
+      - alert: SiprustNewCallsRefused
+        expr: >-
+          sum by (namespace, pod, reason) (increase(b2bua_new_calls_total{outcome="rejected",reason!~"on_sight|identity_in_use|cordoned|draining"}[2m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.pod }} refuses new calls ({{ $labels.reason }})"
+          description: "The caller gets a final at once, for most reasons the bare 503 that its SBC reroutes. The reason names the gate."
+      - alert: SiprustNewCallsRefusedByProxy
+        expr: sum by (namespace, pod, reason) (increase(sip_proxy_overload_rejections_total[2m])) > 0
+        labels: { severity: warning, family: sip_proxy_overload_rejections_total }
+        annotations: &refused
+          summary: "The front proxy {{ $labels.pod }} refuses new calls ({{ $labels.reason }})"
+          description: "The traffic is above what the proxy or its workers take. The caller gets a fast 503, which its SBC reroutes."
+      - alert: SiprustNewCallsRefusedByProxy
+        expr: sum by (namespace, pod, reason) (increase(sip_proxy_self_external_invites_rejected_total[2m])) > 0
+        labels: { severity: warning, family: sip_proxy_self_external_invites_rejected_total }
+        annotations: *refused
+      - alert: SiprustNoWorkerForNewCalls
+        expr: sum by (namespace, pod) (increase(sip_proxy_rejects_total{reason="no_target_available"}[2m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "The front proxy {{ $labels.pod }} refused {{ $value | humanize }} new call(s): no worker takes one"
+          description: "Every worker is dead, slow or withdrawn for this proxy, or above its critical load: then SiprustNewCallsRefusedByProxy names no_target_critical_filtered."
+      - alert: SiprustIntakeShed
+        expr: increase(sip_proxy_intake_shed_total[2m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "The front proxy {{ $labels.pod }} dropped {{ $value | humanize }} new INVITE(s) unanswered"
+          description: "Its receive queue passed the watermark, past what the admission refuses. The callers retransmit."
+      - alert: SiprustNewCallSurge
+        expr: >-
+          sum by (namespace) (rate(sip_proxy_self_external_invites_admitted_total[1m]))
+          > 1.4 * sum by (namespace) (rate(sip_proxy_self_external_invites_admitted_total[10m] offset 2m))
+          and sum by (namespace) (rate(sip_proxy_self_external_invites_admitted_total[10m] offset 2m)) > 10
+        labels: { severity: info }
+        annotations:
+          summary: "New calls of {{ $labels.namespace }} arrive at {{ $value | humanize }} a second, over 1.4 times the rate of the 10 minutes before"
+          description: "A burst, traffic moved here from another site, or traffic or scrapes that resume after a gap. The alerts on refused and slow calls tell whether the platform takes it."
+      - alert: SiprustNewCallsSlow
+        expr: >-
+          histogram_quantile(0.99, sum by (namespace, pod, le) (rate(b2bua_new_call_permit_hold_seconds_bucket[1m]))) > 0.2
+          and sum by (namespace, pod) (increase(b2bua_new_call_permit_hold_seconds_count[1m])) >= 100
+        labels: { severity: warning }
+        annotations:
+          summary: "The decision of a new call takes {{ $value | humanizeDuration }} on {{ $labels.pod }} at the 99th percentile"
+          description: "The call waits for the call limiter and the decision backend before it goes out: one of them is slow."
+      - alert: SiprustNewCallsQueued
+        expr: >-
+          histogram_quantile(0.99, sum by (namespace, pod, le) (rate(b2bua_new_call_turn_wait_seconds_bucket[1m]))) > 0.1
+          and sum by (namespace, pod) (increase(b2bua_new_call_turn_wait_seconds_count[1m])) >= 100
+        labels: { severity: warning }
+        annotations:
+          summary: "A new call waits {{ $value | humanizeDuration }} for its turn on {{ $labels.pod }} at the 99th percentile"
+          description: "The worker is late: a lack of CPU, or slow decisions that hold its handlers (then SiprustNewCallsSlow fires too)."
+      - alert: SiprustNewCallsHeld
+        expr: >-
+          1 - sum by (namespace, pod) (rate(b2bua_new_call_permit_hold_seconds_bucket{le=~"1([.]0)?"}[2m]))
+          / sum by (namespace, pod) (rate(b2bua_new_call_permit_hold_seconds_count[2m])) > 0.001
+          and sum by (namespace, pod) (increase(b2bua_new_call_permit_hold_seconds_count[2m]))
+          - sum by (namespace, pod) (increase(b2bua_new_call_permit_hold_seconds_bucket{le=~"1([.]0)?"}[2m])) >= 5
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the new calls of {{ $labels.pod }} wait over 1 s for their decision"
+          description: "One of the decision backends, or the call limiter, answers a part of the requests late: too few calls to move the 99th percentile."
+      - alert: SiprustConfigGenerationMissing
+        expr: >-
+          increase(b2bua_config_generation_missing_total[10m]) > 0
+          or (b2bua_config_generation_missing_total > 0 and on (instance) time() - process_start_time_seconds < 600)
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.pod }} ended calls whose configuration generation it does not hold"
+          description: "A generation was installed late or retired early (ADR-0076 §6)."
+      - alert: SiprustCallOverflowRefused
+        expr: >-
+          increase(b2bua_dispatch_overflow_refused_total[10m]) > 0
+          or (b2bua_dispatch_overflow_refused_total > 0 and on (instance) time() - process_start_time_seconds < 600)
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.pod }} ended a call that had too much waiting work"
+          description: "The call's queue and its overflow were full: one call gets messages faster than its turns run."
+
+      # ── Datagrams ─────────────────────────────────────────────────────────
+      - alert: SiprustDatagramsDropped
+        expr: increase(b2bua_udp_kernel_rx_dropped_total[5m]) > 0
+        labels: { severity: warning, family: b2bua_udp_kernel_rx_dropped_total }
+        annotations: &datagrams
+          summary: "{{ $labels.pod }} lost {{ $value | humanize }} incoming datagram(s) ({{ $labels.family }})"
+          description: "The process reads its socket too slowly for the traffic: a pause, a lack of CPU, or a receive buffer that is too small. The senders retransmit."
+      - alert: SiprustDatagramsDropped
+        expr: increase(b2bua_udp_tail_dropped_total[5m]) > 0
+        labels: { severity: warning, family: b2bua_udp_tail_dropped_total }
+        annotations: *datagrams
+      - alert: SiprustDatagramsDropped
+        expr: increase(sip_proxy_udp_kernel_rx_dropped_total[5m]) > 0
+        labels: { severity: warning, family: sip_proxy_udp_kernel_rx_dropped_total }
+        annotations: *datagrams
+      - alert: SiprustDatagramsDropped
+        expr: increase(sip_proxy_udp_tail_dropped_total[5m]) > 0
+        labels: { severity: warning, family: sip_proxy_udp_tail_dropped_total }
+        annotations: *datagrams
+      - alert: SiprustSipRetransmissions
+        expr: >-
+          sum by (namespace) (rate(b2bua_txn_retransmits_total[2m]))
+          / sum by (namespace) (rate(b2bua_requests_out_total[2m])) > 0.002
+          and sum by (namespace) (increase(b2bua_txn_retransmits_total[2m])) >= 20
+        labels: { severity: info }
+        annotations:
+          summary: "The workers of {{ $labels.namespace }} retransmit {{ $value | humanizePercentage }} of their requests"
+          description: "SIP messages are lost or answered late: a lossy path, a proxy that just died, a peer that does not answer, or a worker short of CPU."
+      - alert: SiprustDialogRepeatsGivenUp
+        expr: sum by (namespace, pod, obligation) (increase(b2bua_repeat_give_ups_total[5m])) > 0
+        labels: { severity: info }
+        annotations:
+          summary: "A party of {{ $value | humanize }} call(s) on {{ $labels.pod }} never answered ({{ $labels.obligation }})"
+          description: "The worker repeated its message until the RFC 3261 bound and got nothing: the party is gone or unreachable."
+      - alert: SiprustMessageBudgetTripped
+        expr: increase(b2bua_txn_message_budget_trips_total[5m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.pod }} muted a call that sent too many messages"
+          description: "One Call-ID passed its message budget: a loop, or an abusive peer."
+      # Each bound is half the default of its limit: a limit stated otherwise
+      # leaves the rule at half the default.
+      - alert: SiprustCallsNearAWindowLimit
+        expr: >-
+          1 - sum by (namespace, pod) (rate(b2bua_call_window_messages_bucket{le=~"100([.]0)?"}[15m]))
+          / sum by (namespace, pod) (rate(b2bua_call_window_messages_count[15m])) > 0.001
+          and sum by (namespace, pod) (increase(b2bua_call_window_messages_count[15m]))
+          - sum by (namespace, pod) (increase(b2bua_call_window_messages_bucket{le=~"100([.]0)?"}[15m])) >= 5
+        labels: { severity: warning, family: b2bua_call_window_messages }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the keepalive intervals of the calls of {{ $labels.pod }} took over 100 SIP messages"
+          description: "Half the default of B2BUA_MAX_MESSAGES_PER_CALL, past which a call is ended: a party that repeats without end, or a call flow that needs a higher limit."
+      - alert: SiprustCallsNearAWindowLimit
+        expr: >-
+          1 - sum by (namespace, pod) (rate(b2bua_call_window_events_bucket{le=~"1000([.]0)?"}[15m]))
+          / sum by (namespace, pod) (rate(b2bua_call_window_events_count[15m])) > 0.001
+          and sum by (namespace, pod) (increase(b2bua_call_window_events_count[15m]))
+          - sum by (namespace, pod) (increase(b2bua_call_window_events_bucket{le=~"1000([.]0)?"}[15m])) >= 5
+        labels: { severity: warning, family: b2bua_call_window_events }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the keepalive intervals of the calls of {{ $labels.pod }} took over 1000 events"
+          description: "Half the default of B2BUA_MAX_EVENTS_PER_CALL, past which a call is ended. With few messages, the worker's own timers and requests drive the call: a loop in a service, or a limiter lease of a second or two under a long keepalive interval."
+
+      # ── The call limiter ──────────────────────────────────────────────────
+      - alert: SiprustLimiterFailing
+        expr: >-
+          sum by (namespace, pod) (increase(b2bua_limiter_failures_total[2m]))
+          / sum by (namespace, pod) (increase(b2bua_limiter_requests_total[2m])) > 0.01
+          and sum by (namespace, pod) (increase(b2bua_limiter_failures_total[2m])) >= 5
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the call limiter requests of {{ $labels.pod }} fail"
+          description: "The calls go on uncounted, so a limit can be passed."
+      - alert: SiprustLimiterBreakerOpen
+        expr: b2bua_limiter_breaker_open > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.pod }} asks the call limiter nothing"
+          description: "Its circuit breaker is open after repeated failures: every new call runs uncounted."
+      - alert: SiprustCallsUncounted
+        expr: b2bua_limiter_uncounted_calls > 0
+        labels: { severity: info }
+        annotations:
+          summary: "{{ $value }} live call(s) of {{ $labels.pod }} are not counted by the call limiter"
+          description: "They started while the limiter gave no usable answer. The alert ends when a refresh counts them or with the last of these calls."
+      - alert: SiprustLimiterReleaseGivenUp
+        expr: sum by (namespace, pod, reason) (increase(b2bua_limiter_release_given_up_total[2m])) > 0
+        labels: { severity: info }
+        annotations:
+          summary: "{{ $labels.pod }} could not release {{ $value | humanize }} ended call(s) at the call limiter ({{ $labels.reason }})"
+          description: "They count toward their limits until their lease ends."
+      - alert: SiprustLimiterLeaseLapsed
+        expr: increase(limiter_lease_expired_holds_total[2m]) > 0
+        labels: { severity: info }
+        annotations:
+          summary: "The call limiter {{ $labels.pod }} freed {{ $value | humanize }} count(s) by their lease"
+          description: "No worker released them: expected a lease after a lost worker or a limiter outage, a leak at any other time."
+
+      # ── The HTTP peers: the limiter, the decision backend ─────────────────
+      - alert: SiprustHttpPeerFailing
+        # A peer's row appears at its first failure (see SiprustWorkerSlow).
+        expr: >-
+          sum by (namespace, pod, peer, cause) (increase(http_request_failures_total[2m])) > 0
+          or sum by (namespace, pod, peer, cause) ((http_request_failures_total > 0 unless http_request_failures_total offset 2m) and on (instance) (log_lines_dropped_total offset 2m or time() - process_start_time_seconds < 120))
+        labels: { severity: info }
+        annotations:
+          summary: "{{ $value | humanize }} HTTP request(s) of {{ $labels.pod }} to {{ $labels.peer }} failed ({{ $labels.cause }})"
+          description: "A failed attempt can succeed on its retry. SiprustLimiterFailing, SiprustNewCallsSlow and SiprustNewCallsHeld tell the effect on the calls."

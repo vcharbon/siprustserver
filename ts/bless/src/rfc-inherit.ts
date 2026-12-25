@@ -41,7 +41,9 @@
  *
  * The document's `relays` statement clears a SUT copy first, in the run
  * (`crates/pivot-replay/src/cancellation.rs`): wherever the capture shows the reference
- * carrying the violation too, whatever bytes ours sends. Such a finding arrives here
+ * carrying the violation too, whatever bytes ours sends. A party's own statement clears
+ * ours where the run shows it relayed that party's description of a description-borne
+ * violation (`crates/pivot-replay/src/carried.rs`). Either finding arrives here
  * non-gating, in {@link Ruling.relayed}. This ruling answers what no document states,
  * and only on lines ours carried unchanged ({@link carriedBodyOf}): a body with any line
  * other than `o=` re-serialized or rebooked, or moved across sections, stays charged.

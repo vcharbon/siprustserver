@@ -37,9 +37,38 @@ use crate::repl::{Changelog, Reach, SyncLevel, WritePath};
 use crate::store::HoldTarget;
 use crate::turn_probe::Released;
 
-/// What an entry does once released, told why it was.
+/// What an entry does once released, told why it was. An entry does not
+/// panic: it runs what it sends under catches of its own and reports a panic
+/// itself, so its drainer goes on to the entries behind it. It resolves to
+/// `false` when it reported one.
 pub(crate) type Effects =
-    Box<dyn FnOnce(Released) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
+    Box<dyn FnOnce(Released) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send>;
+
+/// How many entries are queued or being sent, published as it changes.
+struct Depth {
+    entries: AtomicUsize,
+    metrics: B2buaMetrics,
+}
+
+impl Depth {
+    /// Count an entry in; out once what is returned drops.
+    fn count_in(self: &Arc<Self>) -> Counted {
+        let depth = self.entries.fetch_add(1, Ordering::Relaxed) + 1;
+        self.metrics.set_repl_outbox_depth(depth as u64);
+        Counted(self.clone())
+    }
+}
+
+/// One entry of the depth, held until it was sent, dropped or cut mid-way:
+/// dropping it moves the count and nothing else.
+struct Counted(Arc<Depth>);
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        let depth = self.0.entries.fetch_sub(1, Ordering::Relaxed) - 1;
+        self.0.metrics.set_repl_outbox_depth(depth as u64);
+    }
+}
 
 /// The outboxes of the node's calls.
 pub struct Outboxes {
@@ -48,7 +77,7 @@ pub struct Outboxes {
     changelog: Option<Changelog>,
     metrics: B2buaMetrics,
     calls: Mutex<HashMap<String, Arc<CallOutbox>>>,
-    depth: AtomicUsize,
+    depth: Arc<Depth>,
     /// The worker's in-flight tasks: a fence aborts the drainers with them.
     in_flight: InFlight,
     /// Holds a call's entries before they leave while it holds the call
@@ -90,6 +119,7 @@ struct Entry {
     /// before it was queued, so it waits for no report.
     timed: bool,
     effects: Effects,
+    counted: Counted,
 }
 
 impl Outboxes {
@@ -109,9 +139,9 @@ impl Outboxes {
             level: write_path.sync,
             cap: write_path.sync_cap,
             changelog,
+            depth: Arc::new(Depth { entries: AtomicUsize::new(0), metrics: metrics.clone() }),
             metrics,
             calls: Mutex::default(),
-            depth: AtomicUsize::new(0),
             in_flight,
             thaw: None,
             awake: Default::default(),
@@ -132,7 +162,7 @@ impl Outboxes {
 
     /// Entries queued or being sent across every call.
     pub fn depth(&self) -> usize {
-        self.depth.load(Ordering::Relaxed)
+        self.depth.entries.load(Ordering::Relaxed)
     }
 
     fn calls(&self) -> MutexGuard<'_, HashMap<String, Arc<CallOutbox>>> {
@@ -142,33 +172,33 @@ impl Outboxes {
     /// Queue `effects` of `call_ref`, waiting for `wait` (the backup applying
     /// the write that records them) under `applied`. They run here, before
     /// this returns, when the call has nothing queued and they wait for
-    /// nothing; otherwise the call's drainer runs them in turn.
+    /// nothing; otherwise the call's drainer runs them in turn. `false` when
+    /// they ran here and panicked.
     pub(crate) async fn push(
         self: &Arc<Self>,
         call_ref: &str,
         wait: Option<HoldTarget>,
         effects: Effects,
-    ) {
+    ) -> bool {
         let wait = wait.filter(|_| self.level == SyncLevel::Applied);
         if self.thaw.as_ref().is_some_and(|fence| fence.holds_effects(call_ref)) {
             let timed = wait.as_ref().is_some_and(|target| !self.applied(target));
             self.queue(call_ref, wait, timed, effects);
-            return;
+            return true;
         }
         let ready = match &wait {
             None => Released::AtOnce,
             Some(target) if self.applied(target) => Released::Applied,
             Some(_) => {
                 self.queue(call_ref, wait, true, effects);
-                return;
+                return true;
             }
         };
         // A call with entries queued keeps its order: this entry goes behind.
-        let Err(effects) = self.queue_behind(call_ref, wait, effects) else { return };
-        self.publish_depth(1, 0);
+        let Err(effects) = self.queue_behind(call_ref, wait, effects) else { return true };
+        let _counted = self.depth.count_in();
         self.count(ready);
-        effects(ready).await;
-        self.publish_depth(0, 1);
+        effects(ready).await
     }
 
     /// Queue `effects`, which wait for no report, behind `call_ref`'s queued
@@ -181,8 +211,7 @@ impl Outboxes {
     ) -> Result<(), Effects> {
         let calls = self.calls();
         let Some(outbox) = calls.get(call_ref) else { return Err(effects) };
-        outbox.queue(wait, self.backup_gen(call_ref), false, effects);
-        self.publish_depth(1, 0);
+        outbox.queue(wait, self.backup_gen(call_ref), false, effects, self.depth.count_in());
         Ok(())
     }
 
@@ -206,8 +235,7 @@ impl Outboxes {
                 (outbox, true)
             }
         };
-        outbox.queue(wait, self.backup_gen(call_ref), timed, effects);
-        self.publish_depth(1, 0);
+        outbox.queue(wait, self.backup_gen(call_ref), timed, effects, self.depth.count_in());
         drop(calls);
         if created {
             let (outboxes, call_ref) = (self.clone(), call_ref.to_string());
@@ -224,10 +252,9 @@ impl Outboxes {
     pub(crate) async fn release(&self, call_ref: &str, reason: Released) {
         let Some(outbox) = self.calls().get(call_ref).cloned() else { return };
         let _sending = outbox.sending.lock().await;
-        while let Some(entry) = outbox.pop_front() {
+        while let Some(Entry { effects, counted: _counted, .. }) = outbox.pop_front() {
             self.count(reason);
-            (entry.effects)(reason).await;
-            self.publish_depth(0, 1);
+            effects(reason).await;
         }
         outbox.kick.notify_one();
     }
@@ -248,8 +275,8 @@ impl Outboxes {
 
     /// Send `call_ref`'s entries in turn, each once released, until none is
     /// left; the outbox then goes, under the map lock a push queues under. A
-    /// drainer that ends otherwise (a panicking effect, a fence) takes its
-    /// outbox with it, so no later entry queues behind a dead drainer.
+    /// drainer a fence aborts takes its outbox with it, so no later entry
+    /// queues behind a dead drainer.
     async fn drain(self: Arc<Self>, call_ref: String, outbox: Arc<CallOutbox>) {
         let _exit = DrainerExit { outboxes: &self, call_ref: &call_ref, outbox: &outbox };
         loop {
@@ -278,13 +305,12 @@ impl Outboxes {
                     _ => None,
                 }
             };
-            let Some(entry) = entry else { continue };
+            let Some(Entry { effects, timed, counted: _counted, .. }) = entry else { continue };
             self.count(released);
-            if let (Some(target), Some(waited), true) = (&wait, waited, entry.timed) {
+            if let (Some(target), Some(waited), true) = (&wait, waited, timed) {
                 self.metrics.observe_repl_round_trip(&target.peer, waited);
             }
-            (entry.effects)(released).await;
-            self.publish_depth(0, 1);
+            effects(released).await;
         }
     }
 
@@ -299,10 +325,7 @@ impl Outboxes {
         if calls.get(call_ref).is_some_and(|o| Arc::ptr_eq(o, outbox)) {
             calls.remove(call_ref);
         }
-        let dropped = std::mem::take(&mut *outbox.entries()).len();
-        if dropped > 0 {
-            self.publish_depth(0, dropped);
-        }
+        outbox.entries().clear();
         outbox.done.send_replace(true);
     }
 
@@ -366,16 +389,6 @@ impl Outboxes {
             self.metrics.count_outbox_released(reason);
         }
     }
-
-    /// Count `queued` entries in and `left` out, and publish the depth.
-    fn publish_depth(&self, queued: usize, left: usize) {
-        let depth = if queued > 0 {
-            self.depth.fetch_add(queued, Ordering::Relaxed) + queued
-        } else {
-            self.depth.fetch_sub(left, Ordering::Relaxed) - left
-        };
-        self.metrics.set_repl_outbox_depth(depth as u64);
-    }
 }
 
 /// Wait until `fence` clears `call_ref`, then tell the head entry, queued
@@ -431,11 +444,19 @@ impl CallOutbox {
 
     /// Queue `effects` behind every entry queued before, waiting for `wait`,
     /// the call's live copy at backup generation `read`, the wait observed
-    /// when `timed`.
-    fn queue(&self, wait: Option<HoldTarget>, read: Option<i64>, timed: bool, effects: Effects) {
+    /// when `timed`, the entry held in the depth by `counted`.
+    fn queue(
+        &self,
+        wait: Option<HoldTarget>,
+        read: Option<i64>,
+        timed: bool,
+        effects: Effects,
+        counted: Counted,
+    ) {
         let mut entries = self.entries();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        entries.push_back(Entry { id, wait, read, enqueued: Instant::now(), timed, effects });
+        let enqueued = Instant::now();
+        entries.push_back(Entry { id, wait, read, enqueued, timed, effects, counted });
     }
 
     fn pop_front(&self) -> Option<Entry> {
@@ -446,3 +467,7 @@ impl CallOutbox {
 #[cfg(test)]
 #[path = "outbox_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "outbox_depth_tests.rs"]
+mod depth_tests;

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use sip_clock::Clock;
 use sip_net::{BindUdpOpts, CaptureEndpoint, RealSignalingNetwork, SignalingNetwork, UdpEndpoint};
 use tokio::time::timeout;
 
@@ -273,4 +274,17 @@ async fn the_capture_reads_its_endpoints_inbound_queue() {
     assert!(captured.try_recv().is_some());
     assert_eq!(captured.queue_wait(), Duration::ZERO, "none waits");
     let _ = std::fs::remove_file(&file);
+}
+
+/// The consumer behind a capture ages a datagram as the socket's own would.
+#[tokio::test]
+async fn a_captured_endpoint_ages_an_arrival_on_the_clock_of_the_socket() {
+    let file = scratch("arrival-age");
+    let net = RealSignalingNetwork::new();
+    let at = "127.0.0.1:0".parse().unwrap();
+    let opts = BindUdpOpts::new(at, 8).with_clock(Clock::test_at(3_600_000));
+    let captured = CaptureEndpoint::open(net.bind_udp(opts).await.unwrap().into(), &file).unwrap();
+    let age = captured.arrival_age(600_000);
+    let _ = std::fs::remove_file(&file);
+    assert!((3_000..3_060).contains(&age.as_secs()), "{age:?}");
 }

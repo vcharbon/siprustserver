@@ -80,12 +80,6 @@ impl<T: Send + 'static> Pending<T> {
         }
     }
 
-    /// The result as soon as it arrives, the paused clock held meanwhile:
-    /// an output the test awaits.
-    pub async fn deliver_now(self) -> Result<T, Undelivered> {
-        self.deliver_at(Instant::now()).await
-    }
-
     /// Tokio holds a paused clock's auto-advance while a blocking task runs.
     /// The cap's timer is built inside the real runtime: one built on the
     /// blocking thread would read the held paused clock and never fire.

@@ -162,15 +162,17 @@ def pod_rules(pod: str, node: str, uid: str, *, frozen: str | list[str] = "0",
     ]
 
 
-def route_rule(vip: str, *hops: str, once: bool = False) -> Rule:
+def route_rule(vip: str, *nodes: str, once: bool = False) -> Rule:
+    """The lab router's BGP table answering that the nodes at `nodes` announce `vip`."""
+    paths = [{"valid": True, "nexthops": [{"ip": n}]} for n in nodes]
+    body = json.dumps({"prefix": f"{vip}/32", "paths": paths} if nodes else {})
+    return Rule(rf"^docker exec sip-tor vtysh -c show bgp ipv4 unicast {re.escape(vip)}/32 json$", body, once=once)
+
+
+def serving_rule(vip: str, *hops: str) -> Rule:
     """`ip -j route show <vip>/32` answering the next hops `hops`."""
-    if not hops:
-        body = "[]"
-    elif len(hops) == 1:
-        body = json.dumps([{"dst": vip, "gateway": hops[0]}])
-    else:
-        body = json.dumps([{"dst": vip, "nexthops": [{"gateway": h} for h in hops]}])
-    return Rule(rf"^ip -j route show {re.escape(vip)}/32$", body, once=once)
+    body = json.dumps([{"dst": vip, "nexthops": [{"gateway": h} for h in hops]}] if hops else [])
+    return Rule(rf"^ip -j route show {re.escape(vip)}/32$", body)
 
 
 def plane_rules(node: str, internal: str, external: str, network: str = "sipext") -> list[Rule]:

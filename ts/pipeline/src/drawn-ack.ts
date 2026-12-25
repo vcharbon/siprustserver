@@ -14,7 +14,9 @@
  * copy, so the ACK this leg owes goes out when the far leg's arrives — initial
  * INVITE or re-INVITE, offer in the INVITE or delayed offer, body or none. A
  * copy landing inside that wait is answered by the single ACK that follows it;
- * a copy landing once the ACK exists draws a re-send of that datagram.
+ * a copy landing once the ACK exists draws a re-send of that datagram. Where
+ * the answerer's BYE comes first, the SUT composes that ACK itself
+ * (`owed-ack.ts`); that expectation names no captured ACK and takes no count.
  *
  * **Displaced by the next INVITE.** The stack holds ONE emitted ACK per leg,
  * reset on every new INVITE transaction (§6.1), so a copy landing once the SUT

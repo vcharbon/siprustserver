@@ -15,7 +15,7 @@ use std::time::Duration;
 use pivot_interpreter::{Failure, VerdictStatus};
 use pivot_schema::bundle::Arrived;
 use pivot_schema::PivotV3;
-use scenario_harness::{ClientInvite, Harness, OFFER_SDP};
+use scenario_harness::{ClientInvite, Harness, WaiverScope, OFFER_SDP};
 use sip_message::generators::InDialogMethod;
 
 use super::foreign_dialog::{refusal, run, ScriptedSystem};
@@ -93,6 +93,39 @@ async fn an_info_crossing_the_callees_487_is_refused_481_and_fails_nothing() {
     assert!(answer.note.as_deref().is_some_and(|n| n.starts_with("481")), "{answer:#?}");
     assert_eq!(info_failures(&outcome), 0, "{:#?}", outcome.verdict.failures);
     assert_eq!(outcome.verdict.status, VerdictStatus::Ok, "{:#?}", outcome.verdict.failures);
+    let _ = h.finish().await;
+}
+
+/// The crossing INFO is numbered below the caller's INVITE (§12.2.2): the leg
+/// refuses it 481, and the run fails on the number, not on the crossing.
+#[tokio::test(start_paused = true)]
+async fn an_info_crossing_the_callees_487_under_a_lower_cseq_fails_naming_both_numbers() {
+    let h = Harness::new("pivot-crossing-final-backwards");
+    let why = "the caller's INFO under a lower CSeq number is the deviation under test";
+    h.waive(WaiverScope::rule("cseq-in-dialog-order", why).on_party("caller"));
+    let caller = h.agent("caller", "127.0.0.1:5165").await;
+    let callee = h.agent("callee", "127.0.0.1:5072").await;
+    let sut = ScriptedSystem::default();
+    let system = async {
+        let mut call = caller.invite(&callee).cseq(3).with_sdp(OFFER_SDP).send().await;
+        let ringing = call.expect(180).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let mut early = call.fork_dialog(&ringing);
+        early.set_local_cseq(1);
+        early.request(InDialogMethod::Info, None).await.expect(481).await;
+        call.expect(487).await;
+        sut.done.store(true, Ordering::SeqCst);
+    };
+    let document = callee_document("crossing-final-backwards");
+    let run = run(document, ("uas1", &callee), caller.addr(), &sut, "crossing-final-backwards");
+    let (outcome, ()) = tokio::join!(run, system);
+
+    let failures = &outcome.verdict.failures;
+    assert!(
+        matches!(failures.as_slice(), [Failure::UnexpectedDatagram { detail: Some(d), .. }]
+            if d.contains("INFO CSeq 2 goes backwards") && d.contains("last remote CSeq 3")),
+        "{failures:#?}"
+    );
     let _ = h.finish().await;
 }
 

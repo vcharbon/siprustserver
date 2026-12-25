@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 
 use crate::wire::{Kind, Msg, WireView};
 
-use super::super::sides::Sides;
 use super::super::Obligation;
 use crate::verdict::{Decision, Evidence, Finding, RuleId, UnackedReject};
 
@@ -48,7 +47,7 @@ pub struct UnackedInviteNon2xxFinal;
 
 impl Obligation for UnackedInviteNon2xxFinal {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let sides = Sides::of(wire.msgs);
+        let sides = wire.sides();
         let mut invite: BTreeMap<(&str, &str, &str), usize> = BTreeMap::new();
         let mut rejects: BTreeMap<(&str, &str, &str), Reject<'_>> = BTreeMap::new();
 

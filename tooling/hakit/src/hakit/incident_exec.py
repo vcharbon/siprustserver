@@ -205,12 +205,15 @@ class EventRunner:
             self.wait_until(min(deadline, self.clock.now_ms() + int(t.probe_interval_s * 1000)))
 
     def run_event(self, ev: PlannedEvent, incs: list[Incident], source: str) -> EventOutcome:
-        max_s = max(i.max_s(ev.duration_s) for i in incs)
+        stagger_ms = int(ev.spec.stagger_s * 1000)
+        max_s = max(i.max_s(ev.duration_s) for i in incs) + ev.spec.stagger_s * (len(incs) - 1)
         self.journal.begin(ev.event_id, source, ev.spec.incidents, ev.spec.budget, ev.settle_s, max_s)
         opened = self.clock.now_ms()
         attempted: list[Incident] = []
         failed = False
-        for inc in incs:
+        for k, inc in enumerate(incs):
+            if k > 0 and stagger_ms > 0:
+                self.wait_until(self.clock.now_ms() + stagger_ms)
             self.journal.phase(ev.event_id, inc.name, "inject")
             attempted.append(inc)
             if not self._simple(inc, ev, "inject", "injected", inc.timeouts.inject_s):

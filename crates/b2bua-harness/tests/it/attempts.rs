@@ -142,6 +142,7 @@ fn watched(call: &Call) -> Vec<AttemptId> {
 
 /// The terminated record of `call_ref`.
 fn terminated(b2bua: &B2buaSut, call_ref: &str) -> Call {
+    let call_ref = b2bua.held_ref(call_ref);
     b2bua
         .terminated_calls()
         .into_iter()
@@ -579,6 +580,7 @@ mod dialer {
                 Some(RuleHandleResult::new(vec![
                     RuleAction::CreateLeg {
                         home: None,
+                        peer: None,
                         destination: ("127.0.0.1".into(), 5071),
                         new_ruri: None,
                         new_from: None,

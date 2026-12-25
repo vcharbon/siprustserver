@@ -22,8 +22,7 @@ async fn only_a_parked_peer_has_departed() {
     let node_b = Node::spawn("B", b, 5, &net, &clock).await;
     let store = ReplicatingCallStore::new(6, clock.clone());
     let sup = supervisor_for("A", &store, &net, &clock, vec![("B".into(), b)], fast_config());
-    let membership =
-        Arc::new(SimulatedMembership::with_clock(vec![Peer::new("B", "B")], clock.clone()));
+    let membership = Arc::new(SimulatedMembership::new(vec![Peer::new("B", "B")]));
     sup.start(membership.clone() as Arc<dyn Membership>);
     tick(1_000).await;
     let departed = departed_probe(&sup);

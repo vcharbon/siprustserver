@@ -22,6 +22,7 @@ use b2bua::config_generation::{pinned, ConfigGenerationId, GENERATION_EXT};
 use b2bua::generation_source::ConfigGenerationSource;
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut, B2buaSutBuilder};
 use call::{Call, CallBodyCodec, MsgpackCodec};
+use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
 
 /// The scene's records with no pin's slot: the answered call's, then the
 /// ended call's.
@@ -67,7 +68,12 @@ async fn answered_and_ended_records(
     build: impl FnOnce(B2buaSutBuilder) -> B2buaSutBuilder,
     answered: impl FnOnce(),
 ) -> [Call; 2] {
-    let s = B2buaScene::with_b2bua(name, |bob| {
+    let h = Harness::over_datagrams(
+        name,
+        SIMULATED_TRANSIT_DELAY_MS,
+        "the records it compares hold Contacts over UDP",
+    );
+    let s = B2buaScene::on_harness(h, |bob| {
         build(B2buaSut::route_all_to("127.0.0.1", bob).keep_terminated_calls().untraced())
     })
     .await;

@@ -1,6 +1,7 @@
 //! RFC 3261 §14 — an INVITE transaction INSIDE a confirmed dialog: how many may
 //! be in flight, what answers one that races another, and how one that fails
-//! must leave the dialog. THREE obligations, each read off one user agent's
+//! must leave the dialog — and the 491 Request Pending glare draws. Each
+//! obligation is read off one user agent's
 //! own view — every socket its transactions tie on the call
 //! ([`Parties`]); a finding still names the
 //! socket of the message judged:
@@ -13,6 +14,10 @@
 //!   - [`FailedReinviteTearsDownDialog`] (§14.1 / §17.1.1.2) charges the UAC's
 //!     peer path: a re-INVITE that drew a provisional draws a final too — the
 //!     prior session survives a failed re-INVITE, and silence ends it.
+//!   - [`Update491WithoutABody`] (§21.4.27) charges the UAS of a 491 to a
+//!     bodyless UPDATE with no request of its own pending.
+//!   - [`RetryAfter491BacksOff`] (§14.1, RFC 3311 §5.3) charges the UAC that
+//!     owns the Call-ID for a retry inside 2.1 s of the 491.
 //!
 //! **The two sides key on DIFFERENT dialog identities, and that is the point.**
 //! §14.1 forbids a UAC from overlapping its OWN requests, so its key carries the
@@ -52,9 +57,7 @@ use sip_message::sniff;
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, Msg, WireView};
 
-use super::branch::BranchReading;
 use super::correlation::Parties;
-use super::sides::Sides;
 use super::Obligation;
 
 crate::registry::rules! {
@@ -67,6 +70,12 @@ crate::registry::rules! {
     /// RFC 3261 §14.1 / §17.1.1.2: a re-INVITE that drew a provisional draws a final too. Charges
     /// the re-INVITE's sender.
     FailedReinviteTearsDownDialog = "failed-reinvite-tears-down-dialog";
+    /// RFC 3261 §21.4.27 / RFC 3311 §5.2: a 491 to an UPDATE carrying no body names a request of
+    /// the UAS's own pending within the dialog. Charges the UAS.
+    Update491WithoutABody = "update-491-without-a-body";
+    /// RFC 3261 §14.1 / RFC 3311 §5.3: after a 491 to its re-INVITE or UPDATE, the UAC that owns
+    /// the Call-ID waits at least 2.1 s before it tries again. Charges the UAC.
+    RetryAfter491BacksOff = "retry-after-491-backs-off";
 }
 
 /// How long an OPEN observation must keep running past a racing re-INVITE
@@ -127,8 +136,8 @@ impl Obligation for ConcurrentReInvite500Or491 {
         // Per endpoint's view of a dialog: the branches of the INVITE
         // transactions still in progress at it. Built as the walk goes, so a
         // re-INVITE is judged against what was in flight BEFORE it.
-        let sides = Sides::of(wire.msgs);
-        let parties = Parties::of(wire.msgs);
+        let sides = wire.sides();
+        let parties = wire.parties();
         let mut in_progress: BTreeMap<PairKey<'_>, BTreeSet<&str>> = BTreeMap::new();
         let mut dialog_of: BTreeMap<TxnKey<'_>, PairKey<'_>> = BTreeMap::new();
         // Each INVITE transaction's From tag: who sent it on the dialog.
@@ -221,7 +230,7 @@ impl Obligation for ConcurrentReInvite500Or491 {
                     }
                     completed.insert(txn);
                 }
-                _ => cancels.absorb(&sides, &parties, mi, msg, branch),
+                _ => cancels.absorb(sides, parties, mi, msg, branch),
             }
         }
 
@@ -236,7 +245,7 @@ impl Obligation for ConcurrentReInvite500Or491 {
                 anchor: race.msg,
                 decision,
             };
-            let pending_msg = raced_pending_msg(wire.msgs, &parties, &race);
+            let pending_msg = raced_pending_msg(wire.msgs, parties, &race);
             let Some(answer) = answered.get(&race.txn) else {
                 // No final at all: an absence, decidable only once the
                 // observation demonstrably outlived the window.
@@ -294,12 +303,16 @@ impl Obligation for ConcurrentReInvite500Or491 {
     }
 }
 
+mod backoff;
 mod cancelled;
 mod in_progress;
 mod origins;
+mod pendingless;
+pub use backoff::{RetryAfter491BacksOff, OWNER_BACKOFF_US};
 use cancelled::Cancels;
 pub use in_progress::NoReInviteWhileInviteInProgress;
 use origins::Origins;
+pub use pendingless::Update491WithoutABody;
 
 /// **RFC 3261 §14.1 — a failed re-INVITE leaves the dialog in its prior
 /// state.** A non-2xx final to an in-dialog INVITE does not end the call: the
@@ -329,8 +342,8 @@ pub struct FailedReinviteTearsDownDialog;
 
 impl Obligation for FailedReinviteTearsDownDialog {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
-        let seen = BranchReading::of(wire.msgs);
-        let parties = Parties::of(wire.msgs);
+        let seen = wire.branches();
+        let parties = wire.parties();
         // The calls each endpoint saw a BYE on, in either direction — the
         // "another cause" escape.
         let mut byed: BTreeSet<(&str, &str)> = BTreeSet::new();

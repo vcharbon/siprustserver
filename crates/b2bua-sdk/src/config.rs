@@ -20,11 +20,11 @@ mod retry_after;
 mod validate;
 pub use call_caps::{AgeCap, CallCaps, Cap, CapKind};
 pub use capacity::{CapacityConfig, Ceilings};
-pub use cdr::CdrConfig;
+pub use cdr::{CaptureLimits, CdrConfig};
 pub use event_queue_gate::{EventQueueGateConfig, GateBound, GateViolation, EVENT_QUEUE_CAPACITY};
 pub use front::Front;
 pub use generation_values::GenerationValues;
-pub use homes::{Home, HomeAddress};
+pub use homes::{ContactHost, Home, HomeAddress};
 pub use relayed_options::RelayedOptionsAdvertisement;
 pub use retry_after::RetryAfterRange;
 
@@ -52,9 +52,14 @@ pub struct B2buaConfig {
     pub sip_local_ip: String,
     /// Local signaling port stamped into Via, and into Contact standalone.
     pub sip_local_port: u16,
+    /// The transport of [`Self::sip_local_ip`] / [`Self::sip_local_port`]: what
+    /// a leg on the first home states in its Via, and in its Contact
+    /// standalone.
+    pub sip_transport: sip_message::Transport,
     /// The node's local signalling addresses, each a home a leg lives on
     /// (ADR-0080), in the order the transaction layer serves them: the first
-    /// is [`Self::sip_local_ip`] / [`Self::sip_local_port`]. Empty: the node's
+    /// is [`Self::sip_local_ip`] / [`Self::sip_local_port`] over
+    /// [`Self::sip_transport`]. Empty: the node's
     /// own address is its one home.
     pub homes: Vec<Home>,
     /// The deployment mode: standalone, or behind the SIP front proxy.
@@ -79,12 +84,19 @@ pub struct B2buaConfig {
     /// open one up to the full cap. See
     /// [`new_call_queue_headroom`](Self::new_call_queue_headroom).
     pub new_call_queue_headroom_percent: u8,
-    /// Auto-terminate a call whose in-dialog event count exceeds this WITHIN
-    /// one keepalive interval (loop guard). The keepalive tick resets the
-    /// counter, so the budget is a rate: a runaway dialog lands >cap events
-    /// inside one window and is torn down, while a healthy call outlasting any
-    /// number of intervals never consumes the defense.
+    /// The SIP messages a call may take in one window, the time between two
+    /// keepalive fires, the first from its INVITE: past them it ends. Each
+    /// request, ACK and CANCEL included, and each response the transaction
+    /// layer hands the call counts, one dropped unread too; what the node sends
+    /// or the layer absorbs (a 100, a retransmission) does not (ADR-0057 §1).
     pub max_messages_per_call: u64,
+    /// The events a call may handle in one window: its messages, its timers'
+    /// fires, its timeouts and the answers to the work the node did for it.
+    /// What ends a loop of the node's own. Never under
+    /// [`max_messages_per_call`](Self::max_messages_per_call), whose limit it
+    /// would hide, nor under twice the limiter refreshes of one keepalive
+    /// interval.
+    pub max_events_per_call: u64,
     /// The work bound on a call over its whole life, in every state: past
     /// this many events offered for it — counted at dispatch, before any
     /// queue bound, so a stuck handler or a full queue hides none — the call
@@ -111,7 +123,9 @@ pub struct B2buaConfig {
     /// answer, her watchdog runs at most 60·T1 (30 s), so the rollback's ACK
     /// reaches the target inside its 64·T1 give-up (RFC 3261 §13.3.1.4).
     pub refer_reinvite_answer_sec: i64,
-    /// Overall REFER safety timer covering the whole transfer FSM, seconds. Default 120.
+    /// Overall REFER safety timer covering the whole transfer FSM, seconds:
+    /// before the target answered it fails the transfer alone, after it ends
+    /// the call. Default 120.
     pub refer_overall_safety_sec: i64,
     /// Overall safety timer covering the whole **established-call reroute**
     /// (a `Route`-shaped `call_release` decision): replacement
@@ -261,18 +275,15 @@ pub struct B2buaConfig {
     /// `>= 1.0` effectively disables it (the clamped ELU never exceeds 1).
     /// Overridable via `B2BUA_OVERLOAD_PANIC_ELU_THRESHOLD`.
     pub overload_panic_elu_threshold: f64,
-    /// **Retry-After base** (seconds) of
-    /// every new-call 503: the panic-ELU and capacity rejects, the ingress
-    /// brake, the deferred backlog and the dispatcher cap shed. The
-    /// `bucket_empty` 503 starts from the later of this and the bucket's
-    /// time-to-next-token. A new-call reject never carries less than 1 s,
-    /// whatever this value. Default **5**.
+    /// **Retry-After base** (seconds) of the 500 the dispatcher answers an
+    /// in-dialog INVITE it could not take now (RFC 3261 §14.2), never less
+    /// than 1 s whatever this value. A refused new INVITE carries no
+    /// `Retry-After`. Default **5**.
     /// Overridable via `B2BUA_RETRY_AFTER_BASE_SEC`.
     pub retry_after_base_sec: u32,
-    /// **Retry-After jitter span** (seconds) of every new-call 503 (ADR-0037
-    /// item 3): uniform over `[b, b + jitter]` with `b` the base above floored
-    /// at 1 s, so callers refused together do not return together. `0` pins it
-    /// to `b`.
+    /// **Retry-After jitter span** (seconds) of that 500: uniform over
+    /// `[b, b + jitter]` with `b` the base above floored at 1 s, so senders
+    /// refused together do not return together. `0` pins it to `b`.
     /// Overridable via `B2BUA_RETRY_AFTER_JITTER_SEC`.
     pub retry_after_jitter_sec: u32,
     /// The `Retry-After` range a `491 Request Pending` carries when it refuses
@@ -298,12 +309,13 @@ pub struct B2buaConfig {
     /// initial INVITE's turn: the bound from the INVITE's receipt to its final,
     /// the wait for a handler permit, the decision round trips and the limiter's
     /// admits together, then the bare 503 (ADR-0022 X1,
-    /// `b2bua::setup_budget`). Off the turn: the bound on one round trip of a
-    /// consult (`DeadlineDecisionEngine`; `call_refer` has the refer timers
-    /// instead). The core owns this as ONE knob, not each adapter, so a
-    /// third-party adapter cannot forget it. Default **5000**. `<= 0` is NOT
-    /// allowed: [`validate`](Self::validate) refuses it, and a harness config
-    /// that writes it anyway gets the default
+    /// `b2bua::setup_budget`). Off the turn: a failure consult gets what the
+    /// call has left of it (`b2bua::consult_budget`), a release consult the
+    /// whole of it (`call_refer` has the refer timers instead). The core owns
+    /// this as ONE knob, not each adapter, so a third-party adapter cannot
+    /// forget it. Default **5000**. `<= 0` is NOT allowed:
+    /// [`validate`](Self::validate) refuses it, and a harness config that
+    /// writes it anyway gets the default
     /// ([`call_control_timeout`](Self::call_control_timeout), the one reader).
     /// Overridable via `B2BUA_CALL_CONTROL_TIMEOUT_MS`.
     pub call_control_timeout_ms: i64,
@@ -340,11 +352,6 @@ pub struct B2buaConfig {
     ///
     /// [`RelayPolicy`]: sip_message::generators::RelayPolicy
     pub relay_policy: sip_message::generators::RelayPolicy,
-    /// How a CANCEL this stack mints toward a pending leg restates the
-    /// canceller's `Reason` (RFC 3326 §2): verbatim by default. A BYE ending
-    /// a dialog whose 2xx crossed that CANCEL, each fork's, states the
-    /// `Reason` lines it carried.
-    pub relayed_cancel_reason: crate::release_reason::CancelReason,
     /// The `Reason` (RFC 3326) on every BYE of a release the stack makes on
     /// its own, never one a peer's BYE or CANCEL asked for, where no other
     /// `Reason` is stated, a fork straggler's BYE included: a BYE ending a
@@ -382,9 +389,9 @@ pub struct B2buaConfig {
     /// dialog — and on the one it relays under
     /// [`RelayedOptionsAdvertisement::NodeSet`]: a node-scoped statement, not
     /// a call-scoped one, so it is declared here rather than by a routing
-    /// decision. The default is the stack set; the health path borrows this
-    /// value, so a keepalive probe resolves its advertisement without
-    /// allocating.
+    /// decision. The default is the stack set and `resource-priority` (RFC
+    /// 4412 §4.4); the health path borrows this value, so a keepalive probe
+    /// resolves its advertisement without allocating.
     pub node_capabilities: sip_message::generators::CapabilitySet,
     /// What a 200 this worker relays to an in-dialog OPTIONS advertises: the
     /// node's set by default, or the answerer's lines as they came.
@@ -529,9 +536,10 @@ impl B2buaConfig {
     /// strand the CANCEL→487 exchange — is held to that ceiling so the
     /// exchange completes inside the live b-leg client transaction. Values at
     /// or under the ceiling pass through unchanged; the caller compares the
-    /// result to detect (and `debug!`-note) a clamp.
+    /// result to detect (and `debug!`-note) a clamp. The ceiling saturates at
+    /// the ends of `i64`.
     pub fn clamp_no_answer_ms(&self, requested_ms: i64) -> i64 {
-        let ceiling = self.invite_txn_timeout_sec - Self::NO_ANSWER_CANCEL_MARGIN_SEC;
+        let ceiling = self.invite_txn_timeout_sec.saturating_sub(Self::NO_ANSWER_CANCEL_MARGIN_SEC);
         requested_ms.min(ceiling.saturating_mul(1000))
     }
 
@@ -556,12 +564,14 @@ impl B2buaConfig {
     /// [`invite_txn_timeout_sec`](Self::invite_txn_timeout_sec) — a
     /// legitimately-ringing call stamps no ledger liveness until its setup
     /// resolves, so the idle window must outlast the longest configured ring.
+    /// It saturates at the ends of `i64`.
     pub fn reaper_idle_max_ms(&self) -> i64 {
         let sec = if self.reaper_idle_max_sec > 0 {
             self.reaper_idle_max_sec
         } else {
-            (3 * self.keepalive_interval_sec)
-                .max(self.invite_txn_timeout_sec + self.keepalive_interval_sec)
+            self.keepalive_interval_sec
+                .saturating_mul(3)
+                .max(self.invite_txn_timeout_sec.saturating_add(self.keepalive_interval_sec))
         };
         sec.saturating_mul(1000)
     }

@@ -283,13 +283,7 @@ mod tests {
     const MS: Duration = Duration::from_millis(1);
 
     fn packet() -> UdpPacket {
-        UdpPacket {
-            raw: Bytes::from_static(b"x"),
-            src: SocketAddr::from(([192, 0, 2, 1], 5060)),
-            arrival_ms: 0,
-            parsed: None,
-            place: None,
-        }
+        UdpPacket::unparsed(Bytes::from_static(b"x"), SocketAddr::from(([192, 0, 2, 1], 5060)), 0)
     }
 
     #[tokio::test(start_paused = true)]

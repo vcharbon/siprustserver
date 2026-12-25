@@ -130,7 +130,7 @@ fn an_unanswered_request_inside_the_window_settles_nothing() {
         in_dialog(3_000, "BYE", "z9hG4bK-b", 2, "zz", "bt"),
     ];
     let open = Observation { last_us: 3_500, closed: false, ..Observation::default() };
-    let f = UnknownDialog481.eval(&WireView { msgs: &msgs, obs: &open });
+    let f = UnknownDialog481.eval(&WireView::new(&msgs, &open));
     assert_eq!(f.len(), 1, "{f:?}");
     assert!(!f[0].decided(), "{:?}", f[0].decision);
     assert_eq!(hits(&UnknownDialog481, &msgs).len(), 1, "closed, it decides at once");

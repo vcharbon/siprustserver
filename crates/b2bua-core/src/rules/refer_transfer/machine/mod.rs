@@ -8,8 +8,9 @@
 //!
 //! The rules live phase-per-file — [`authorizing`], [`c_ringing`],
 //! [`realign`] — with the cross-phase guards (requests) and watchdog in
-//! [`guards`]; the `define_service!` list below is the registration index. A
-//! final or timeout of a refer NOTIFY that ends the subscription is the core's
+//! [`guards`] and the ends short of a merge in [`failure`]; the
+//! `define_service!` list below is the registration index. A final or timeout
+//! of a refer NOTIFY that ends the subscription is the core's
 //! (`actions::subscription`): no NOTIFY leaves on it after.
 
 use b2bua_sdk::define_service;
@@ -19,8 +20,12 @@ use b2bua_sdk::model::{RuleContext, RuleDefinition};
 
 mod authorizing;
 mod c_ringing;
+mod failure;
 mod guards;
 mod realign;
+
+pub(crate) use failure::give_way_to_replacement;
+pub(crate) use realign::parked_a_realign;
 
 fn state<'a>(ctx: &'a RuleContext<'a>) -> Option<&'a TransferState> {
     ctx.call.transfer_state()
@@ -43,6 +48,7 @@ define_service! {
         c_ringing::c_200_initial(),
         c_ringing::c_fail_initial(),
         c_ringing::c_no_answer(),
+        c_ringing::c_invite_timeout(),
         realign::c_realign_200(),
         realign::c_realign_200_without_offer(),
         realign::c_realign_fail(),
@@ -50,10 +56,12 @@ define_service! {
         realign::c_realign_txn_timeout(),
         guards::c_glare_reinvite(),
         realign::a_realign_on_ack(),
+        realign::a_realign_on_final(),
         realign::a_realign_200(),
         realign::a_realign_fail(),
         realign::a_realign_timeout(),
         guards::a_glare_reinvite(),
+        guards::overall_timeout_before_answer(),
         guards::overall_timeout(),
         guards::referrer_bye_in_realign(),
         guards::b_in_realign_reject(),

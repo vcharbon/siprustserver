@@ -80,7 +80,8 @@ impl FailoverHarness {
     /// its own registry holding `workers` alive, with its own dead notifier
     /// and its own lane (`proxy-a`, `proxy-b`). Both lanes are relay lanes,
     /// role-tagged `{Proxy}`: each carries only the flows assigned to it, so
-    /// conformance is judged at the parties.
+    /// only the rules decided at one node judge it, every other one the
+    /// parties.
     pub async fn spawn_proxy_pair(
         &mut self,
         addr: &str,
@@ -111,7 +112,8 @@ impl FailoverHarness {
         let label = which.label();
         let roles = HashSet::from([sip_net::UaRole::Proxy]);
         let (ep, sock) = self.harness.bind_sut_on_lane(label, addr, label, roles).await;
-        self.relay_lanes.push(format!("{sock}#{label}"));
+        let lane = format!("{sock}#{label}");
+        self.relay_lanes.push(lane.clone());
         let node = NodeScope::named(label);
         let parts = node.enter(|| {
             b2bua_harness::spawn_proxy_reading(
@@ -127,10 +129,12 @@ impl FailoverHarness {
         let b2bua_harness::ProxyCoreParts { addr: sock, registry, metrics, observer: _, task } =
             parts;
         let notices = self.spawn_dead_notifier(&node, sock, &registry).await;
+        self.views.watch_proxy([lane], registry.clone());
         ProxySut {
             addr: sock,
             ext_addr: None,
             registry,
+            views: self.views.clone(),
             metrics,
             task,
             probe_task: None,

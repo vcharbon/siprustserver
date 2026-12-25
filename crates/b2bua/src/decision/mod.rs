@@ -34,11 +34,12 @@ type Consult<'a, T> =
 /// A consult on a setup's turn is bounded by what is left of the setup's budget
 /// ([`new_call_within`](Self::new_call_within),
 /// [`call_failure_within`](Self::call_failure_within)): a caller behind the 100
-/// waits for all of them together. A consult off the call's turn gets the whole
-/// deadline per round trip (the `/call/failure` after a b-leg's failure, whose
-/// chain ADR-0039's answer deadline bounds, and the release consult, which
-/// nothing else bounds). `call_refer` passes straight through: the REFER has
-/// its 202 and the subscription timers bound its lifecycle.
+/// waits for all of them together. The `/call/failure` after a b-leg's failure
+/// is off the call's turn and gets what the call's consults have left of the
+/// deadline ([`crate::consult_budget`]), the whole of it once the caller is
+/// answered; a release consult gets the whole deadline. `call_refer` passes
+/// straight through: the REFER has its 202 and the subscription timers bound
+/// its lifecycle.
 ///
 /// A round trip past its bound fails as [`CallDecisionError::Unavailable`], its
 /// inner future dropped (for an HTTP adapter, the request cancelled). On a
@@ -92,15 +93,17 @@ impl DeadlineDecisionEngine {
     }
 
     /// The failure consult of the call whose caller is `caller`, off the
-    /// call's turn, under the whole deadline
+    /// call's turn, under `bound`, what the call's budget gives it
+    /// ([`ConsultBudget`](crate::consult_budget::ConsultBudget))
     /// ([`CallDecisionEngine::call_failure_under`]; with none,
     /// [`CallDecisionEngine::call_failure`]).
     pub fn call_failure_of(
         &self,
         caller: Option<FailureCaller>,
         req: CallFailureRequest,
+        bound: Duration,
     ) -> impl Future<Output = Result<CallFailureResponse, CallDecisionError>> + Send + '_ {
-        self.bounded("/call/failure", self.deadline, self.failure_of(caller, req))
+        self.bounded("/call/failure", bound, self.failure_of(caller, req))
     }
 
     /// The engine's failure consult handed the call's `caller`

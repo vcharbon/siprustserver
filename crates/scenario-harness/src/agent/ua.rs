@@ -29,7 +29,7 @@ use super::server_txn::ServerTxn;
 use super::step::{unwrap_step, unwrap_step_at, StepCounter, StepError, StepSite};
 use super::Invite;
 use crate::absorption::{Absorption, Owner, TwoXxAcks, WireEntry};
-use crate::dialogs::{BackwardsCseq, DialogJudge, DialogJudging, DialogVerdict, Sender};
+use crate::dialogs::{DialogJudge, DialogJudging, DialogVerdict, Sender};
 
 /// The media type a scenario names as text. A value the reader rejects still
 /// reaches the wire as the test wrote it — a scenario states the bytes it means
@@ -114,6 +114,9 @@ pub struct Agent {
     /// The side this UA stands on when it answers an INVITE: its own CSeq
     /// sequence in that dialog starts at [`Party::first_cseq`].
     pub(crate) answers_as: Party,
+    /// The methods this UA serves, as the `Allow` of its answers states them
+    /// (RFC 3261 §20.5).
+    pub(crate) serves: &'static str,
     /// The sent-by this UA's requests name in their Via when it is not
     /// its socket ([`behind_nat`](Agent::behind_nat)). Shared across clones.
     pub(crate) advertised: Arc<Mutex<Option<SocketAddr>>>,
@@ -131,6 +134,10 @@ pub struct Agent {
     /// The form its Contact takes ([`ContactForm`](crate::contact_form::ContactForm)).
     /// Shared across clones.
     pub(crate) contact_form: Arc<Mutex<crate::contact_form::ContactForm>>,
+    /// The latest description this UA sent on each call
+    /// ([`SentSessions`](super::sent_sessions::SentSessions)); `None` where it
+    /// holds no state per call, a load lane's worker. Shared across clones.
+    pub(crate) sessions: Option<Arc<super::sent_sessions::SentSessions>>,
 }
 
 impl Agent {
@@ -193,6 +200,17 @@ impl Agent {
         self.dialogs.mortal(request)
     }
 
+    /// The final this UA answers an in-dialog request it absorbs with: a 481
+    /// to a NOTIFY naming no subscription it holds (RFC 6665 §4.1.3), a 200
+    /// to anything else.
+    pub fn absorbing_answer(&self, request: &SipRequest) -> (u16, &'static str) {
+        if self.dialogs.notify_unsubscribed(request) {
+            (481, "Subscription Does Not Exist")
+        } else {
+            (200, "OK")
+        }
+    }
+
     /// The verdict this UA's dialog table passed on `request` when it was
     /// sighted (RFC 3261 §12.2.2), whoever answers for it.
     pub fn dialog_verdict(&self, request: &SipRequest) -> Option<DialogVerdict> {
@@ -231,8 +249,8 @@ impl Agent {
     /// scenario interpreter): the driver reads each one through
     /// [`dialog_verdict`](Self::dialog_verdict) and the harness gates none.
     /// Affects every clone of this UA.
-    pub fn hand_dialogs_to_driver(&self, backwards: BackwardsCseq) {
-        self.dialogs.set_judging(DialogJudging::Driver(backwards));
+    pub fn hand_dialogs_to_driver(&self) {
+        self.dialogs.set_judging(DialogJudging::Driver);
     }
 
     /// This agent relays requests it is not a party to (a hand-built proxy or
@@ -425,7 +443,7 @@ impl Agent {
         }
     }
 
-    fn parse(&self, raw: &[u8]) -> Result<SipMessage, StepError> {
+    pub(super) fn parse(&self, raw: &[u8]) -> Result<SipMessage, StepError> {
         self.txn
             .read(raw)
             .map_err(|e| StepError::Unparseable { who: self.name.clone(), detail: e.to_string() })
@@ -469,6 +487,9 @@ impl Agent {
     fn note_sent(&self, msg: &SipMessage) {
         self.dialogs.note_sent(msg);
         self.voice.at_message(&self.name, msg, true);
+        if let Some(sessions) = &self.sessions {
+            sessions.note(msg);
+        }
     }
 
     /// When `pkt` arrived, on the runtime's clock: read off its arrival stamp
@@ -617,30 +638,6 @@ impl Agent {
             held if held.is_empty() => format!("a {method} request (holds no dialog)"),
             held => format!("a {method} request in one of its dialogs: {}", held.join("; ")),
         }
-    }
-
-    /// **Best-effort socket drain** — read (and discard) every datagram *currently
-    /// queued* at this UA without waiting, asserting nothing about them. Each read
-    /// goes through the recording layer, so a message the scenario delivered but
-    /// never explicitly `receive`d (a relayed final response the test didn't await,
-    /// a retransmit toward a deliberately-silent peer) is recorded as **received**
-    /// rather than surfacing as "lost in transit" / a `queueLeak` at bind close.
-    ///
-    /// This models a real always-on UA: its kernel keeps reading the socket even
-    /// after the application is done driving the call. Pair it with a clock pump
-    /// (e.g. `FailoverHarness::linger_peers`) so in-flight datagrams first land in
-    /// the queue, then drain. Returns the number of datagrams drained. Each
-    /// meets this UA's dialog table, which records its verdict; the §17.2
-    /// view does not see it, so a later retransmission still surfaces.
-    pub async fn drain(&self) -> usize {
-        let mut n = 0;
-        while let Some(pkt) = self.ep.try_recv() {
-            if let Ok(msg) = self.parse(&pkt.raw) {
-                self.sight(&msg, Sender::of(&pkt));
-            }
-            n += 1;
-        }
-        n
     }
 
     /// Every TU-visible datagram already queued at this UA, pulled without

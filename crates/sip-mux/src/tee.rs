@@ -39,9 +39,9 @@ impl CopyTap for TeeTap {
         self.then.departed(lane, d, peer);
     }
 
-    fn arrived(&self, lane: &Lane, d: &Datagram<'_>) {
-        self.first.arrived(lane, d);
-        self.then.arrived(lane, d);
+    fn arrived(&self, lane: &Lane, d: &Datagram<'_>, peer: SocketAddr) {
+        self.first.arrived(lane, d, peer);
+        self.then.arrived(lane, d, peer);
     }
 }
 
@@ -76,7 +76,7 @@ mod tests {
         fn departed(&self, _: &Lane, _: &Datagram<'_>, _: SocketAddr) {
             self.note("departed", None);
         }
-        fn arrived(&self, _: &Lane, _: &Datagram<'_>) {
+        fn arrived(&self, _: &Lane, _: &Datagram<'_>, _: SocketAddr) {
             self.note("arrived", None);
         }
     }
@@ -93,7 +93,7 @@ mod tests {
         tee.sent(&lane, &d, peer, Fate::Held);
         assert_eq!(tee.received(&lane, &d, peer, Fate::Lost), Some(7));
         tee.departed(&lane, &d, peer);
-        tee.arrived(&lane, &d);
+        tee.arrived(&lane, &d, peer);
         let told = log.lock().unwrap().clone();
         let expected: Vec<String> =
             ["sent Some(Held)", "received Some(Lost)", "departed None", "arrived None"]

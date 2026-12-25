@@ -39,24 +39,27 @@ fn a_re_invite_with_no_capabilities_is_reported_once_at_the_taker() {
     assert!(live(RuleId::AllowSupportedOnInvite).check_positioned(&advertised).is_empty());
 }
 
-/// §8.2.1 at the taker: the lane that TOOK the unknown verb is the lane
-/// charged, and the finding names what it answered instead.
+/// §8.2.1 / §21.5.2 at the taker: the lane that TOOK the unknown verb is the
+/// lane charged, and the finding names what it answered instead.
 #[test]
 fn an_unrecognised_method_is_flagged_on_the_lane_that_took_it() {
-    let clean = vec![
-        recv(SUT, req_with("FROBNICATE", "z9hG4bK-x", ""), ALICE, 0),
-        sent(SUT, resp_with(405, 1, "FROBNICATE", "z9hG4bK-x", "Allow: INVITE, BYE\r\n"), ALICE, 1),
-    ];
-    assert!(live(RuleId::UnsupportedMethod405Allow).check_positioned(&clean).is_empty());
+    for (status, extra) in [(405, "Allow: INVITE, BYE\r\n"), (501, "")] {
+        let clean = vec![
+            recv(SUT, req_with("FROBNICATE", "z9hG4bK-x", ""), ALICE, 0),
+            sent(SUT, resp_with(status, 1, "FROBNICATE", "z9hG4bK-x", extra), ALICE, 1),
+        ];
+        let out = live(RuleId::UnknownMethodRefused).check_positioned(&clean);
+        assert!(out.is_empty(), "{status}: {out:?}");
+    }
 
     let served = vec![
         recv(SUT, req_with("FROBNICATE", "z9hG4bK-x", ""), ALICE, 0),
         sent(SUT, resp_with(200, 1, "FROBNICATE", "z9hG4bK-x", ""), ALICE, 1),
     ];
-    let out = live(RuleId::UnsupportedMethod405Allow).check_positioned(&served);
+    let out = live(RuleId::UnknownMethodRefused).check_positioned(&served);
     assert_eq!(out.len(), 1, "{out:?}");
-    assert_eq!(out[0].0, SUT, "the lane that took the verb owed the 405");
-    assert!(out[0].1.contains("405") && out[0].1.contains("got 200 / Allow=0"), "{}", out[0].1);
+    assert_eq!(out[0].0, SUT, "the lane that took the verb owed the refusal");
+    assert!(out[0].1.contains("501") && out[0].1.contains("got 200 / Allow=0"), "{}", out[0].1);
     assert_eq!(out[0].2, Some(1), "offending points at the request it answered wrong");
 }
 
@@ -180,11 +183,25 @@ fn a_420_lost_toward_the_requester_is_excused_and_no_other_drop_is() {
 #[test]
 fn a_405_lost_toward_the_requester_is_excused_and_no_other_drop_is() {
     a_lost_rejection_is_excused_and_no_other_drop_is(
-        RuleId::UnsupportedMethod405Allow,
+        RuleId::UnknownMethodRefused,
         |branch| req_with("FROBNICATE", branch, ""),
         "FROBNICATE",
         (405, "Allow: INVITE, BYE\r\n"),
     );
+}
+
+/// §21.5.2 on a lossy wire: a 501 the loss model dropped on its way to the
+/// requester was issued; it owes no header row.
+#[test]
+fn a_501_lost_toward_the_requester_is_excused() {
+    use crate::types::RecvDisposition::LossModel;
+    let rule = RuleId::UnknownMethodRefused;
+    let request = req_with("FROBNICATE", "z9hG4bK-n", "");
+    let bare_501 = resp_with(501, 1, "FROBNICATE", "z9hG4bK-n", "");
+    let lost = vec![arrival(ALICE, bare_501, SUT, 1, LossModel, None)];
+    let excused = owed_rejection(rule, request.clone(), lost);
+    assert!(excused.is_empty(), "the 501 was sent and lost: {excused:?}");
+    assert_eq!(owed_rejection(rule, request, vec![]).len(), 1, "with no drop it stands");
 }
 
 /// The requester's copy of `request`, lost on its way to the UAS.
@@ -248,7 +265,7 @@ fn a_481_to_an_unsupported_require_after_the_uas_s_bye_is_its_answer() {
 
 #[test]
 fn a_481_to_an_unrecognised_method_after_the_uas_s_bye_is_its_answer() {
-    a_481_after_the_uas_s_bye_is_its_answer(RuleId::UnsupportedMethod405Allow, "FROBNICATE", "");
+    a_481_after_the_uas_s_bye_is_its_answer(RuleId::UnknownMethodRefused, "FROBNICATE", "");
 }
 
 /// §12.2.2 at the requester's lane, the requester's own BYE behind its
@@ -288,7 +305,7 @@ fn a_481_to_an_unsupported_require_after_the_requester_s_bye_is_excused_only_beh
 #[test]
 fn a_481_to_an_unrecognised_method_after_the_requester_s_bye_is_excused_only_behind_a_lost_copy() {
     a_481_after_the_requester_s_bye_is_excused_only_behind_a_lost_copy(
-        RuleId::UnsupportedMethod405Allow,
+        RuleId::UnknownMethodRefused,
         "FROBNICATE",
         "",
     );
@@ -303,7 +320,7 @@ fn a_481_to_an_unrecognised_method_after_the_requester_s_bye_is_excused_only_beh
 fn a_481_behind_a_lost_copy_is_excused_only_where_its_re_send_left_after_the_bye() {
     for (rule, method, extra) in [
         (RuleId::UnsupportedExtension420, "INFO", "Require: frobnicate\r\n"),
-        (RuleId::UnsupportedMethod405Allow, "FROBNICATE", ""),
+        (RuleId::UnknownMethodRefused, "FROBNICATE", ""),
     ] {
         let request = || in_dialog(method, B, "z9hG4bK-n", 2, A, B, extra);
         let re_sent = |seq| re_emit(ALICE, request(), SUT, seq);
@@ -332,7 +349,7 @@ fn a_481_behind_a_lost_copy_is_excused_only_where_its_re_send_left_after_the_bye
 /// and the 481 is charged.
 #[test]
 fn a_481_is_charged_where_the_re_send_beat_a_bye_whose_first_copy_was_lost() {
-    let rule = RuleId::UnsupportedMethod405Allow;
+    let rule = RuleId::UnknownMethodRefused;
     let request = || in_dialog("FROBNICATE", B, "z9hG4bK-n", 2, A, B, "");
     let bye = || in_dialog("BYE", B, "z9hG4bK-b", 3, A, B, "");
     let then = vec![
@@ -359,7 +376,7 @@ fn a_481_is_charged_where_the_re_send_beat_a_bye_whose_first_copy_was_lost() {
 fn a_request_lost_on_send_still_owes_its_rejection() {
     for (rule, request) in [
         (RuleId::UnsupportedExtension420, req_with("INFO", "z9hG4bK-n", "Require: frobnicate\r\n")),
-        (RuleId::UnsupportedMethod405Allow, req_with("FROBNICATE", "z9hG4bK-n", "")),
+        (RuleId::UnknownMethodRefused, req_with("FROBNICATE", "z9hG4bK-n", "")),
     ] {
         let found = owed_rejection(rule, request.clone(), vec![lost_on_send(request, 1)]);
         assert_eq!(found.len(), 1, "{rule}: {found:?}");
@@ -473,7 +490,7 @@ fn a_refused_request_answered_400_owes_no_other_rejection() {
             .into_iter()
             .filter(|f| {
                 f.rule == RuleId::UnsupportedExtension420.token()
-                    || f.rule == RuleId::UnsupportedMethod405Allow.token()
+                    || f.rule == RuleId::UnknownMethodRefused.token()
             })
             .collect();
         assert!(found.is_empty(), "{method} {branch}: {found:?}");

@@ -140,6 +140,7 @@ pub(super) fn event_of(
                 headers: Vec::new(),
                 to_tag: peers.on("a").and_then(|alice| alice.shown_tag.clone()),
                 at_ms: now_ms,
+                peer: None,
             };
             Some((event, "a".to_string()))
         }
@@ -211,7 +212,7 @@ fn sends(peers: &mut Peers, leg: &str, method: &Method, body: &str) -> Option<Ar
     };
     let contact = contact_of(leg);
     let peer = peers.on_mut(leg)?;
-    peer.cseq += 1;
+    peer.cseq = peer.cseq.saturating_add(1);
     if *method == Method::Invite {
         peer.invite_cseq = peer.cseq;
     }

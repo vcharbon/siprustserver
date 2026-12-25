@@ -1,5 +1,6 @@
 //! The in-dialog requests two copies of one call carry: the dialog sequences
-//! they reached and the request records they hold. On one copy a dialog's own sequence
+//! they reached, the request records they hold, and the REFERs each sent or
+//! took. On one copy a dialog's own sequence
 //! (the last CSeq this side sent) and its remote sequence (the last the peer
 //! sent) only rise (RFC 3261 §12.2.1.1, §12.2.2), and every request either
 //! copy relays or takes moves one of them; the next request either copy sends
@@ -7,7 +8,7 @@
 
 use crate::model::{Call, Dialog, Leg, RelayOwner, RequestRecord};
 
-use super::invite_records::{invite_image, invite_relay};
+use super::invite_records::{invite_awaits_final, invite_image, invite_relay};
 use super::leg::{every_leg, find_leg};
 
 /// Does `held` — a record, or none — hold every request record the worker
@@ -19,7 +20,13 @@ use super::leg::{every_leg, find_leg};
 /// another worker made — another ordinal, or a former boot of `by`'s —
 /// returns to that worker.
 ///
-/// A non-INVITE record is held as the same record on the same dialog: its
+/// A keepalive probe's final is owed to no one: the probe keeps nothing open
+/// against no record, nor against one lacking its dialog. A record with that
+/// dialog holds the probe once the final is a stray there, no evidence of a
+/// lost request (ADR-0055 §4): its sequence reached the probe's CSeq, and it
+/// holds no other request at it.
+///
+/// Any other non-INVITE record is held as the same record on the same dialog: its
 /// origin, the CSeq it went out with, the method, and the CSeq and Call-ID of
 /// the request it received. An INVITE relay awaiting its final is held by the
 /// same dialog's last INVITE when it is the same transaction or a later one;
@@ -30,14 +37,28 @@ pub fn holds_records_of(held: Option<&Call>, other: &Call, by: &RelayOwner) -> b
         let held_leg = held.and_then(|h| find_leg(h, &other_leg.leg_id));
         other_leg.dialogs.iter().all(|o| {
             let ours = held_leg.and_then(|l| l.dialogs.by_tags(&o.our_tag, &o.peer_tag));
+            let holds = |p: &RequestRecord| match p.is_keepalive() {
+                true => ours.is_none_or(|d| strays_final_of(d, p)),
+                false => ours.is_some_and(|d| d.requests.iter().any(|h| same_record(h, p))),
+            };
             let records = o
                 .requests
                 .iter()
                 .filter(|p| p.method != "INVITE" && p.relayed_by == *by)
-                .all(|p| ours.is_some_and(|d| d.requests.iter().any(|h| same_record(h, p))));
+                .all(holds);
             records && holds_invite_relay(held_leg.zip(ours), other_leg, o, by)
         })
     })
+}
+
+/// Whether the final of `probe`, a keepalive probe the other copy sent on the
+/// same dialog, matches neither trigger 1 nor 2 of ADR-0055 §4 on `held`; the
+/// next request `held` sends then goes above the probe's CSeq.
+fn strays_final_of(held: &Dialog, probe: &RequestRecord) -> bool {
+    let other =
+        |r: &RequestRecord| r.outbound_cseq == probe.outbound_cseq && r.branch() != probe.branch();
+    held.our_cseq >= probe.outbound_cseq
+        && !held.requests.iter().chain(&held.sent_invite).any(other)
 }
 
 /// Whether `ours` — the same dialog in the other record, on its leg — holds
@@ -62,6 +83,35 @@ fn holds_invite_relay(
     held.is_some_and(|(b, cseq)| b == branch || cseq > relay.outbound_cseq)
 }
 
+/// The requests `live` sent on a dialog and awaits a final for that `other`,
+/// the other owner's copy of the call, holds settled on that dialog: a
+/// non-INVITE it holds no record of, a re-INVITE it holds answered, closed or
+/// replaced. A leg's dialling INVITE is none of them, nor is a request on a
+/// dialog `other` lacks.
+pub fn settled_in<'a>(other: &Call, live: &'a Call) -> Vec<&'a RequestRecord> {
+    let mut settled = Vec::new();
+    for leg in every_leg(live) {
+        let Some(their_leg) = find_leg(other, &leg.leg_id) else { continue };
+        for d in leg.dialogs.iter() {
+            let Some(theirs) = their_leg.dialogs.by_tags(&d.our_tag, &d.peer_tag) else {
+                continue;
+            };
+            let open = |r: &RequestRecord| theirs.requests.iter().any(|t| same_record(t, r));
+            let sent = |r: &RequestRecord| r.method != "INVITE" && r.sent.is_some();
+            settled.extend(d.requests.iter().filter(|r| sent(r) && !open(r)));
+            settled.extend(awaited_reinvite(d).filter(|r| {
+                awaited_reinvite(theirs).is_none_or(|t| t.outbound_cseq != r.outbound_cseq)
+            }));
+        }
+    }
+    settled
+}
+
+/// The re-INVITE `d` last sent, while it awaits its final.
+fn awaited_reinvite(d: &Dialog) -> Option<&RequestRecord> {
+    d.sent_invite.as_ref().filter(|r| r.sent.is_some() && invite_awaits_final(d))
+}
+
 fn same_record(a: &RequestRecord, b: &RequestRecord) -> bool {
     a.origin == b.origin
         && a.outbound_cseq == b.outbound_cseq
@@ -81,6 +131,16 @@ pub fn raise_sequences(mut held: Call, incoming: &Call) -> Call {
     held
 }
 
+/// Whether `other` sent a request on a dialog both hold past the last one
+/// `held` counts there: `held`'s own sequence rises in [`raise_sequences`].
+pub fn sent_past(held: &Call, other: &Call) -> bool {
+    every_leg(other).any(|leg| {
+        let Some(ours) = find_leg(held, &leg.leg_id) else { return false };
+        let counts = |d: &Dialog| ours.dialogs.by_tags(&d.our_tag, &d.peer_tag);
+        leg.dialogs.iter().any(|d| counts(d).is_some_and(|o| d.our_cseq > o.our_cseq))
+    })
+}
+
 fn raise_leg(leg: &mut Leg, incoming: &Call) {
     let Some(theirs) = find_leg(incoming, &leg.leg_id) else { return };
     for d in leg.dialogs.iter_mut() {
@@ -92,18 +152,40 @@ fn raise_leg(leg: &mut Leg, incoming: &Call) {
 }
 
 /// `ending` with every dialog `held` holds and `ending` lacks, on the leg both
-/// hold, kept as `held` holds it: a record that ends the call names every
-/// dialog either copy opened (ADR-0055 §7).
+/// hold, kept as `held` holds it, and with the REFERs of `held` folded into
+/// every dialog both hold ([`union_refers`]): a record that ends the call
+/// names every dialog either copy opened (ADR-0055 §7) and every REFER either
+/// copy sent or took on it.
 pub fn keep_dialogs(mut ending: Call, held: &Call) -> Call {
     let keep = |leg: &mut Leg| {
         let Some(mine) = find_leg(held, &leg.leg_id) else { return };
         for d in mine.dialogs.iter() {
-            if leg.dialogs.by_tags(&d.our_tag, &d.peer_tag).is_none() {
-                leg.dialogs.insert(d.clone());
+            match leg.dialogs.by_tags_mut(&d.our_tag, &d.peer_tag) {
+                Some(ours) => union_refers(ours, d),
+                None => leg.dialogs.insert(d.clone()),
             }
         }
     };
     keep(&mut ending.a_leg);
     ending.b_legs.iter_mut().for_each(keep);
     ending
+}
+
+/// `ours` with the REFERs of `theirs`, the same dialog in the other copy,
+/// folded in: every implicit subscription either copy is the subscriber of,
+/// one per REFER CSeq, in the order the REFERs left, so a NOTIFY naming no
+/// `id` reports the first (RFC 3515 §2.4.4, §2.4.6); ended where either copy
+/// ended it (RFC 6665 §4.1.3); and the lower of the two peer first REFERs.
+pub fn union_refers(ours: &mut Dialog, theirs: &Dialog) {
+    for t in &theirs.subscribed {
+        match ours.subscribed.iter_mut().find(|s| s.refer_cseq == t.refer_cseq) {
+            Some(s) => s.ended |= t.ended,
+            None => ours.subscribed.push(*t),
+        }
+    }
+    ours.subscribed.sort_by_key(|s| s.refer_cseq);
+    ours.peer_first_refer = match (ours.peer_first_refer, theirs.peer_first_refer) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
 }

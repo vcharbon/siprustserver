@@ -4,7 +4,7 @@ Two charts deploy a cluster:
 
 | Chart | Deploys | Namespace |
 |---|---|---|
-| `siprust/` | the front proxy pair (active-active, its VIPs announced by BGP through MetalLB, dual-faced), the B2BUA worker pool and its ingress NetworkPolicy, the call limiter, the CDR broker and consumer, and on kind the `masq-exempt` DaemonSet | `sip-test` on the lab |
+| `siprust/` | the front proxy pair (one carries the traffic, its VIPs announced by BGP through MetalLB, dual-faced), the B2BUA worker pool and its ingress NetworkPolicy, the call limiter, the CDR broker and consumer, and on kind the `masq-exempt` DaemonSet | `sip-test` on the lab |
 | `siprust-observability/` | the in-cluster collectors: vmagent, kube-state-metrics, node-exporter, fluent-bit, writing to a VictoriaMetrics / VictoriaLogs pair outside the cluster | `observability` |
 
 The stores and Grafana stay outside the cluster (`deploy/observability/stack`,
@@ -168,6 +168,20 @@ the Secret's `key` as text of at least 32 bytes, such as the output of
 - **The operator routes** (cordon, release-all, the live calls; ADR-0050 §10)
   listen on the worker's loopback (`B2BUA_ADMIN`, 127.0.0.1:9094), never on a
   Service, reached through `kubectl port-forward pod/<worker> 19094:9094`.
+
+## Alert rules
+
+`alerts.enabled` (on by default) renders the Prometheus rules of `siprust/files/alerts` as the
+ConfigMap `siprust-alert-rules`, one rule file per key, for a Prometheus or a vmalert that the
+operator runs; `alerts.prometheusRule` renders a PrometheusRule instead. The chart evaluates
+nothing. `defects` watches the counters that stay at 0 unless the platform has a bug, `nodes` the
+processes, the proxies and the clocks, `replication` the calls' second copies, `service` new calls
+and their dependencies, `cdr` the CDR chain, `presence` that each component's replicas answer the
+scrape. [docs/guide/ha.md § Alerts](../../docs/guide/ha.md#alerts) says how to read the HA ones.
+
+Every rule has a case in `check/test_alert_rules.py`, run by promtool, or by its docker image where
+promtool is not installed. A counter under a defect suffix (`_panics_total`,
+`_poisoned_lock_recoveries_total` …) with no rule fails that suite.
 
 ## Reaching the HTTP listeners
 

@@ -44,11 +44,19 @@ use layer_harness::{
 use rtp_trace::MediaTrace;
 
 use crate::media::{MediaPlane, Settled};
+use sip_net::{BindStreamOpts, Recipient, StreamCounters};
+
 use crate::net::{SignalingNetwork, UdpEndpoint};
+use crate::rfc_audit::{audit_view, dispatched, judge, rfc_cross_message_rules, Judged, RfcAudit};
+use crate::stream_binds::StreamBinds;
 use crate::types::{
     all_ua_roles, BindError, BindUdpOpts, RecvDisposition, SendError, SendNote, SendTap, UaRole,
     UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
+
+mod recorded_endpoint;
+
+use recorded_endpoint::RecordedEndpoint;
 
 /// The `layer-harness` channel key for this layer. The `RunContext` uses the
 /// same string to decide whether a `unit-test-of-layer` targets us.
@@ -58,26 +66,8 @@ pub use crate::event::{SendOutcome, SignalingNetworkEvent};
 pub use crate::wire_stamp::WireStamp;
 
 pub use crate::audit_view::{audit_visible_event, cross_audit_event};
-
-/// The audit anomaly kinds this layer owns; the layer-close failure decision
-/// fails on any of these whose severity is non-advisory.
-fn is_audit_kind(kind: &str) -> bool {
-    matches!(kind, "signalingAudit" | "queueLeak" | "undeliverable" | "inFlightImbalance")
-}
-
-// ---------------------------------------------------------------------------
-// Failure shape
-// ---------------------------------------------------------------------------
-
-/// Surfaced by [`RecordingSignalingNetwork::close`] when a non-advisory audit
-/// finding is on the ledger.
-#[derive(Debug, Clone, thiserror::Error)]
-#[error("signaling audit [{check}]: {detail}")]
-pub struct SignalingAuditViolation {
-    pub check: String,
-    pub detail: String,
-    pub bind_key: Option<LaneKey>,
-}
+use crate::audit_violation::is_audit_kind;
+pub use crate::audit_violation::SignalingAuditViolation;
 
 pub use crate::audit_rules::{CrossMessageAuditRule, PeerAuditRule, PositionedFinding};
 
@@ -97,6 +87,10 @@ pub struct ScopedAuditOptions {
     pub rules: Vec<Arc<dyn PeerAuditRule>>,
     pub cross_message_rules: crate::rfc_audit::CrossMessageRules,
     pub should_audit_bind: Option<ShouldAuditBind>,
+    /// The SIP endpoints bound as stream listeners, whatever their caller asked
+    /// for: what runs a UDP scenario over connections. A media bind stays on
+    /// UDP.
+    pub sip_over_streams: Option<StreamBinds>,
 }
 
 fn subject_intersects(subject: &HashSet<UaRole>, roles: &HashSet<UaRole>) -> bool {
@@ -117,11 +111,15 @@ struct RecordingInner {
     should_audit: ShouldAuditBind,
     bind_roles: Mutex<HashMap<LaneKey, HashSet<UaRole>>>,
     closed: AtomicBool,
+    /// The cross-message rules' last run over the recording
+    /// ([`RecordingSignalingNetwork::rfc_audit`]).
+    judged: Mutex<Option<Arc<Judged>>>,
     /// Handed each `SendLost` once recorded ([`RecordingSignalingNetwork::watch_losses`]).
     loss_watch: Arc<Mutex<Option<LossWatch>>>,
     /// The media binds and where the datagrams between them go instead of
     /// the SIP events.
     media: Arc<MediaPlane>,
+    sip_over_streams: Option<StreamBinds>,
     /// The datagrams the fabric could not deliver, taken from it by
     /// [`RecordingSignalingNetwork::settle_released_media`] and not settled
     /// there: what `close` reports.
@@ -185,8 +183,10 @@ impl RecordingSignalingNetwork {
             should_audit,
             bind_roles: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
+            judged: Mutex::default(),
             loss_watch: Arc::default(),
             media,
+            sip_over_streams: opts.sip_over_streams,
             undelivered: Mutex::default(),
         }))
     }
@@ -261,6 +261,32 @@ impl RecordingSignalingNetwork {
         self.0.channel.clone()
     }
 
+    /// [`evaluate_rfc_audit`](crate::evaluate_rfc_audit) over `events`, a
+    /// snapshot of this recording: a finding names its message by its place in
+    /// it. A recording that audits with the default rule list keeps the run,
+    /// and [`close`](Self::close) judges no event again unless one was recorded
+    /// since.
+    pub fn rfc_audit(&self, events: &[Stamped<SignalingNetworkEvent>]) -> RfcAudit {
+        let events = audit_view(events.iter().cloned());
+        let rules = rfc_cross_message_rules();
+        if Arc::ptr_eq(&rules, &self.0.cross_rules) {
+            return dispatched(&events, &self.judged(&events));
+        }
+        dispatched(&events, &judge(&rules, &events))
+    }
+
+    /// The recording's own rules run over `events`, its audit view: the last
+    /// run where that judged the same events.
+    fn judged(&self, events: &[Stamped<SignalingNetworkEvent>]) -> Arc<Judged> {
+        let mut last = self.0.judged.lock().unwrap();
+        if let Some(run) = last.as_ref().filter(|run| run.events == events.len()) {
+            return run.clone();
+        }
+        let run = Arc::new(judge(&self.0.cross_rules, events));
+        *last = Some(run.clone());
+        run
+    }
+
     /// Layer-close finalizer. Drains in-memory transit, runs the structural
     /// invariants (in-flight balance, undeliverable packets, residual queue
     /// leaks — simulated impl only) and the cross-message rules, then fails
@@ -309,26 +335,28 @@ impl RecordingSignalingNetwork {
                     Some(lane_key(addr)),
                 );
             }
+
+            for (addr, detail) in crate::stream_losses::found(inner.stream_counters()) {
+                self.push_layer_anomaly(
+                    "streamLoss",
+                    "A4_streamLoss",
+                    detail,
+                    Some(lane_key(addr)),
+                );
+            }
         }
 
         // Cross-message rules — one pass over the whole channel (consumption
         // markers out; modeled-loss arrivals in as evidence only).
         if !self.0.cross_rules.is_empty() {
-            let snapshot: Vec<Stamped<SignalingNetworkEvent>> = self
-                .0
-                .channel
-                .snapshot()
-                .into_iter()
-                .filter(|s| cross_audit_event(&s.event))
-                .collect();
+            let judged = self.judged(&audit_view(self.0.channel.snapshot()));
             let bind_roles = self.0.bind_roles.lock().unwrap().clone();
-            let pass = crate::AuditPass::new(&snapshot);
-            for rule in self.0.cross_rules.iter() {
-                for (bind_key, detail, ..) in rule.check_pass(&pass) {
-                    if !(self.0.should_audit)(&bind_key) {
+            for (rule, (found, _)) in self.0.cross_rules.iter().zip(&judged.rules) {
+                for (bind_key, detail, ..) in found {
+                    if !(self.0.should_audit)(bind_key) {
                         continue;
                     }
-                    let roles = bind_roles.get(&bind_key).cloned().unwrap_or_else(all_ua_roles);
+                    let roles = bind_roles.get(bind_key).cloned().unwrap_or_else(all_ua_roles);
                     if !subject_intersects(&rule.subject(), &roles) {
                         continue;
                     }
@@ -340,9 +368,9 @@ impl RecordingSignalingNetwork {
                     self.push_anomaly(
                         "signalingAudit",
                         rule.name(),
-                        detail,
+                        detail.clone(),
                         severity,
-                        Some(bind_key),
+                        Some(bind_key.clone()),
                     );
                 }
             }
@@ -408,9 +436,24 @@ impl RecordingSignalingNetwork {
         opts: BindUdpOpts,
         plane: BindPlane,
     ) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let bind = opts.clone();
+        let streams = self.0.sip_over_streams.as_ref().filter(|_| plane == BindPlane::Sip);
+        let endpoint = match streams.and_then(|streams| streams.opts_for(&opts)) {
+            Some(opts) => self.0.inner.bind_stream(opts).await?,
+            None => self.0.inner.bind_udp(opts).await?,
+        };
+        Ok(self.recorded(endpoint, &bind, plane))
+    }
+
+    /// `endpoint`, bound with `opts`, recorded on `plane` from here on.
+    fn recorded(
+        &self,
+        endpoint: Box<dyn UdpEndpoint>,
+        opts: &BindUdpOpts,
+        plane: BindPlane,
+    ) -> Box<dyn UdpEndpoint> {
         let (roles, label, mut summary) =
             (opts.effective_roles(), opts.lane_label.clone(), opts.summary());
-        let endpoint = self.0.inner.bind_udp(opts).await?;
         // The lane is the socket the bind was GIVEN (port 0 resolved); a
         // labelled bind records under `ip:port#<label>` so endpoints sharing a
         // socket stay distinct columns. `report::lane_addr` recovers the address.
@@ -457,7 +500,7 @@ impl RecordingSignalingNetwork {
             });
         }));
         endpoint.install_send_tap(self.send_tap(bind_key.clone(), local, media.clone()));
-        Ok(Box::new(RecordedEndpoint {
+        Box::new(RecordedEndpoint {
             inner: endpoint,
             local,
             media,
@@ -470,7 +513,7 @@ impl RecordingSignalingNetwork {
             should_audit: self.0.should_audit.clone(),
             tapped,
             repeat_tables,
-        }))
+        })
     }
 }
 
@@ -479,6 +522,13 @@ impl SignalingNetwork for RecordingSignalingNetwork {
     /// A SIP bind: what crosses it is recorded as SIP, whatever its bytes.
     async fn bind_udp(&self, opts: BindUdpOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
         self.bind_on(opts, BindPlane::Sip).await
+    }
+
+    /// A stream listener, recorded message by message as a UDP bind is.
+    async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let bind = opts.bind.clone();
+        let endpoint = self.0.inner.bind_stream(opts).await?;
+        Ok(self.recorded(endpoint, &bind, BindPlane::Sip))
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
@@ -498,208 +548,6 @@ impl SignalingNetwork for RecordingSignalingNetwork {
     }
     async fn await_in_flight(&self, timeout: Duration) {
         self.0.inner.await_in_flight(timeout).await
-    }
-}
-
-struct RecordedEndpoint {
-    inner: Box<dyn UdpEndpoint>,
-    /// The address the bind was given, the source of what it sends.
-    local: SocketAddr,
-    /// The recording's media plane for a media bind, `None` for a SIP bind.
-    media: Option<BindMedia>,
-    channel: Channel<SignalingNetworkEvent>,
-    recorder: Recorder,
-    ctx: RunContext,
-    bind_key: LaneKey,
-    roles: HashSet<UaRole>,
-    rules: Arc<Vec<Arc<dyn PeerAuditRule>>>,
-    should_audit: ShouldAuditBind,
-    /// Whether the inner endpoint accepted the delivery tap. `true` → arrivals
-    /// are recorded at delivery and `recv` records only consumption; `false` →
-    /// legacy fallback, `recv` records arrival + consumption adjacently.
-    tapped: bool,
-    /// The bind's §17.2 tables — the tap's, so whichever path records the
-    /// arrival classifies against the same fresh images per key
-    /// (ADR-0072 §4).
-    repeat_tables: Arc<crate::repeat::RepeatTables>,
-}
-
-impl RecordedEndpoint {
-    fn record_read(&self, p: &UdpPacket) {
-        if let Some(media) = media_between(&self.media, p.src) {
-            if !self.tapped {
-                media.plane.arrived(p.src, self.local, &p.raw, RecvDisposition::Delivered);
-            }
-            return;
-        }
-        if !self.tapped {
-            self.channel.record_with(|seq| SignalingNetworkEvent::RecvItem {
-                bind_key: self.bind_key.clone(),
-                packet: p.clone(),
-                disposition: RecvDisposition::Delivered,
-                wire: WireStamp::classify(&self.repeat_tables, &p.raw, seq),
-            });
-        }
-        self.channel.record(SignalingNetworkEvent::RecvConsumed {
-            bind_key: self.bind_key.clone(),
-            packet: p.clone(),
-        });
-    }
-
-    /// Send `buf` to `dst` on the bind's media plane: its send recorded
-    /// before the network takes it, a failed send refused. A send to an
-    /// address no media bind of the recording holds stays in flight: its
-    /// taker is outside the recording.
-    async fn send_media(
-        &self,
-        media: &BindMedia,
-        buf: &[u8],
-        dst: SocketAddr,
-    ) -> Result<(), SendError> {
-        let plane = &media.plane;
-        plane.sent(self.local, dst, buf);
-        let sent = self.inner.send_to(buf, dst).await;
-        match &sent {
-            Err(_) => plane.settled_on_send(self.local, dst, buf, Settled::Refused),
-            Ok(()) if !plane.binds(dst) => plane.left(self.local, dst, buf),
-            Ok(()) => {}
-        }
-        sent
-    }
-}
-
-#[async_trait]
-impl UdpEndpoint for RecordedEndpoint {
-    async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
-        if let Some(media) = media_between(&self.media, dst) {
-            return self.send_media(media, buf, dst).await;
-        }
-        let bind_key = self.bind_key.clone();
-        record_call(
-            &self.channel,
-            SignalingNetworkEvent::SendCalled {
-                bind_key: bind_key.clone(),
-                to: dst,
-                msg: buf.to_vec(),
-            },
-            |outcome: CallOutcome<'_, (), SendError>| {
-                let kind = match outcome {
-                    CallOutcome::Ok(_) => SendOutcome::Ok,
-                    CallOutcome::Err(_) => SendOutcome::Err,
-                };
-                Some(SignalingNetworkEvent::SendResult {
-                    bind_key: bind_key.clone(),
-                    outcome: kind,
-                })
-            },
-            self.inner.send_to(buf, dst),
-        )
-        .await
-    }
-
-    async fn recv(&self) -> Option<UdpPacket> {
-        let pkt = self.inner.recv().await;
-        if let Some(p) = &pkt {
-            self.record_read(p);
-        }
-        pkt
-    }
-
-    fn try_recv(&self) -> Option<UdpPacket> {
-        let pkt = self.inner.try_recv();
-        if let Some(p) = &pkt {
-            self.record_read(p);
-        }
-        pkt
-    }
-
-    fn peek_queued(&self) -> Vec<UdpPacket> {
-        self.inner.peek_queued()
-    }
-
-    fn local_addr(&self) -> SocketAddr {
-        self.inner.local_addr()
-    }
-    fn queue_depth(&self) -> usize {
-        self.inner.queue_depth()
-    }
-    fn queue_wait(&self) -> std::time::Duration {
-        self.inner.queue_wait()
-    }
-    fn queue_max(&self) -> usize {
-        self.inner.queue_max()
-    }
-    fn counters(&self) -> UdpEndpointCounters {
-        self.inner.counters()
-    }
-    fn socket_buffers(&self) -> Option<crate::types::SocketBuffers> {
-        self.inner.socket_buffers()
-    }
-    fn answer_options_after_release(&self, hold: std::time::Duration) -> bool {
-        self.inner.answer_options_after_release(hold)
-    }
-}
-
-impl Drop for RecordedEndpoint {
-    /// The per-bind scope close.
-    fn drop(&mut self) {
-        self.channel.record(SignalingNetworkEvent::BindRelease { bind_key: self.bind_key.clone() });
-        if let Some(media) = &self.media {
-            media.plane.released(self.local);
-        }
-
-        // Queue-leak: capture depth BEFORE the inner endpoint drops and closes
-        // its queue. Advisory — many fixtures release a bind with packets
-        // still queued (uncollected keepalive replies, ...).
-        let depth = self.inner.queue_depth();
-        if depth > 0 {
-            let seq = self.recorder.sequencer().next();
-            self.recorder.record_anomaly(RecordedAnomaly::new(
-                "queueLeak",
-                "queueLeak",
-                format!("{depth} packets queued at bind close"),
-                Severity::Advisory,
-                Some(self.bind_key.clone()),
-                seq,
-                now_ms(),
-            ));
-        }
-
-        // Per-bind rules.
-        if !self.ctx.rules_enabled() || self.rules.is_empty() {
-            return;
-        }
-        if !(self.should_audit)(&self.bind_key) {
-            return;
-        }
-        let slice: Vec<Stamped<SignalingNetworkEvent>> = self
-            .channel
-            .snapshot()
-            .into_iter()
-            .filter(|s| s.event.bind_key() == &self.bind_key && audit_visible_event(&s.event))
-            .collect();
-        for rule in self.rules.iter() {
-            if !subject_intersects(&rule.subject(), &self.roles) {
-                continue;
-            }
-            for v in rule.check(&slice, &self.bind_key) {
-                let severity = if rule.force_advisory() {
-                    Severity::Advisory
-                } else {
-                    self.ctx.severity_for(SIGNALING_TAG, false)
-                };
-                let seq = self.recorder.sequencer().next();
-                self.recorder.record_anomaly(RecordedAnomaly::new(
-                    "signalingAudit",
-                    rule.name(),
-                    v,
-                    severity,
-                    Some(self.bind_key.clone()),
-                    seq,
-                    now_ms(),
-                ));
-            }
-        }
     }
 }
 

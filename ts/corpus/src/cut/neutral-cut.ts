@@ -17,7 +17,9 @@
  * cut again names its calls as before. Each case is written as
  * `cases/<id>/<id>.v3.json` with its `resources/`, every refusal as an
  * `excluded.json` record beside them, and each case's name line, its call key
- * among it, in `names.json` (`cut-contract.ts`, `neutral-names.ts`).
+ * among it, in `names.json` (`cut-contract.ts`, `neutral-names.ts`). A case
+ * neither written nor refused is in `failed`, with why; a lint that fails
+ * fails the capture (`DocumentLint.LintFailed`), its previous cut left as it was.
  */
 import { type Pivot as PivotDoc, Flows, Pivot } from "@sip/contracts"
 import { CaseAssembler, Cut, FlowsFile, HeaderPairJoin, Parts, Plan, Profile, Sut } from "@sip/pipeline"
@@ -45,6 +47,8 @@ export interface NeutralCut {
   readonly sut: string
   /** The leg rules of a `skip` set the cut left out, the flows document projecting not their headers. */
   readonly skipped: ReadonlyArray<HeaderPairJoin.SkippedRule>
+  /** The cases neither cut nor refused, each with why: its assembly threw, or the lint could not read its document. */
+  readonly failed: ReadonlyArray<{ readonly caseId: string; readonly error: string }>
 }
 
 /** The name of `capture`'s `n`th call: its file name's stem and the number. */
@@ -170,5 +174,8 @@ export const cutCapture = Effect.fn("NeutralCut.cutCapture")(function*(work: Cap
     const names = nameLinesOf(flows, cut.calls, new Set(cases))
     yield* fs.writeFileString(path.join(work.outDir, NAMES_FILE), `${JSON.stringify(names, null, 2)}\n`)
   }
-  return { cases, refused, sut: decision.evidence, skipped: index.correlation.skipped } satisfies NeutralCut
+  const failed = decided.outcomes.flatMap((outcome) =>
+    outcome.error === undefined ? [] : [{ caseId: outcome.spec.id, error: outcome.error }]
+  )
+  return { cases, refused, sut: decision.evidence, skipped: index.correlation.skipped, failed } satisfies NeutralCut
 })

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 /// Untagged and unambiguous both ways: it is the only payload carrying
 /// `zero_port_msg`/`answered_ports`, so no other payload deserializes into it;
 /// and every other variant requires a key it has not (`rejected_stream_msg`,
-/// `media_type_msg`, `direction_msg` included).
+/// `direction_msg` included).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StreamsRevived {
     /// Index into the view's `msgs` of the answer the emitter sent.

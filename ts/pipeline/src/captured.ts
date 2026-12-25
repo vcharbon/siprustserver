@@ -26,6 +26,7 @@
  */
 import { Violation, type Case, type Census, type Flows } from "@sip/contracts"
 import type { HitIndex } from "./census-index.js"
+import type { StepSource } from "./flowsteps.js"
 import type { DeclarationInput } from "./policy.js"
 import { body } from "./wire.js"
 
@@ -151,6 +152,13 @@ const placed = (input: DeclarationInput, hit: Census.CensusHit): ReadonlyArray<P
   return sameSide === undefined ? [] : at(input, hit.leg, copy.index, copy.msg, sameSide)
 }
 
+/**
+ * Whether the step of `src` is the captured message its coordinate names: not
+ * a copy derived on another leg, nor an owed ACK naming the 2xx it
+ * acknowledges.
+ */
+const carriesItsCoordinate = (src: StepSource): boolean => src.mirrored !== true && src.owed !== true
+
 /** The steps carrying `legs[leg].msgs[index]`, and whom a hit charging `charged` names at each. */
 const at = (
   input: DeclarationInput,
@@ -163,7 +171,7 @@ const at = (
   const actorOfLeg = new Map(input.layout.legs.map((l) => [l.id, l.actor]))
   const out: Array<Placed> = []
   for (const src of input.sources) {
-    if (src.mirrored === true || src.origLeg !== leg || src.msgIdx !== index) continue
+    if (!carriesItsCoordinate(src) || src.origLeg !== leg || src.msgIdx !== index) continue
     const step = stepById.get(src.id)
     if (step === undefined) continue
     const sent = msg.src === charged
@@ -192,7 +200,7 @@ const carriedCopy = (
 ): { readonly index: number; readonly msg: Flows.Msg } | undefined => {
   const msgs = input.flows.legs[leg]?.msgs ?? []
   const carried = new Set(
-    input.sources.filter((s) => s.mirrored !== true && s.origLeg === leg).map((s) => s.msgIdx)
+    input.sources.filter((s) => carriesItsCoordinate(s) && s.origLeg === leg).map((s) => s.msgIdx)
   )
   let best: { readonly index: number; readonly msg: Flows.Msg } | undefined
   msgs.forEach((other, i) => {

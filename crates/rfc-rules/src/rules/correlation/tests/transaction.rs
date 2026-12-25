@@ -42,6 +42,55 @@ fn a_grown_via_stack_is_violated() {
     assert_eq!((*response_vias, *request_vias), (3, 1));
 }
 
+/// `m` with its Via rows folded into one (RFC 3261 §7.3.1).
+fn folding_its_vias(mut m: Msg) -> Msg {
+    let head = String::from_utf8(m.head.take().unwrap_or_default()).unwrap_or_default();
+    let (vias, others): (Vec<&str>, Vec<&str>) =
+        head.split("\r\n").partition(|row| row.starts_with("Via: "));
+    let values: Vec<&str> = vias.iter().filter_map(|row| row.strip_prefix("Via: ")).collect();
+    let folded = format!("Via: {}", values.join(", "));
+    let start = others.first().copied().unwrap_or_default();
+    let rest = others.get(1..).unwrap_or_default().join("\r\n");
+    m.head = Some(format!("{start}\r\n{folded}\r\n{rest}").into_bytes());
+    m
+}
+
+/// An INVITE whose Via stack holds two values, one per row.
+fn invite_through_one_hop() -> Msg {
+    req(1_000, A, B, "INVITE", "sip:bob@h", 1, "z9hG4bK-i", "sip:alice@h", "at", None, 2)
+}
+
+/// Two Via rows and one row folding both values are the same stack (RFC 3261
+/// §7.3.1), whichever of the two messages folds them.
+#[test]
+fn a_response_folding_the_via_stack_on_one_row_is_compliant() {
+    let ringing = resp(2_000, B, A, 180, 1, "INVITE", "z9hG4bK-i", "at", Some("bt"), 2);
+    for msgs in [
+        [invite_through_one_hop(), folding_its_vias(ringing.clone())],
+        [folding_its_vias(invite_through_one_hop()), ringing],
+    ] {
+        let f = charged(run(&ResponseEchoesRequestVia, &msgs), B);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(matches!(f[0].decision, Decision::Compliant), "{:?}", f[0].decision);
+    }
+}
+
+/// A response that keeps the top Via alone lost the hop below it.
+#[test]
+fn a_shrunk_via_stack_is_violated() {
+    let ringing = resp(2_000, B, A, 180, 1, "INVITE", "z9hG4bK-i", "at", Some("bt"), 1);
+    for invite in [invite_through_one_hop(), folding_its_vias(invite_through_one_hop())] {
+        let f = charged(run(&ResponseEchoesRequestVia, &[invite, ringing.clone()]), B);
+        let Decision::Violated(Evidence::ResponseViaDiverged {
+            response_vias, request_vias, ..
+        }) = &f[0].decision
+        else {
+            panic!("via evidence: {:?}", f[0].decision)
+        };
+        assert_eq!((*response_vias, *request_vias), (1, 2));
+    }
+}
+
 /// Correlation is branch-first: two same-key client transactions in flight
 /// at once (crossing BYEs on one CSeq) are each answered on their own
 /// branch, and picking "the most recent" would flag a correct wire.

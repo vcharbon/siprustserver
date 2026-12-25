@@ -57,7 +57,6 @@ async fn a_party_answers_a_hold_and_a_resume_within_each_offer() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(plan, std::time::Duration::from_secs(20)).await;
     assert!(verdict.is_ok(), "the call completes, got {verdict:?}");
@@ -118,7 +117,6 @@ async fn a_party_holds_by_re_invite_and_resumes_by_update() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
     let verdict = run_call(plan, std::time::Duration::from_secs(20)).await;
     assert!(verdict.is_ok(), "the call completes, got {verdict:?}");

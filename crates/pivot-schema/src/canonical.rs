@@ -25,12 +25,6 @@ pub fn format_json(value: &Value) -> String {
     out
 }
 
-/// Canonicalize a JSON document from its text. Parse errors surface: a
-/// formatter that silently passes through malformed input is not a contract.
-pub fn format_str(text: &str) -> Result<String, serde_json::Error> {
-    Ok(format_json(&serde_json::from_str::<Value>(text)?))
-}
-
 /// Serialize `value` as ONE JSON Lines record: the same key order, on one line,
 /// with no newline of its own — the stream owns the line breaks.
 ///
@@ -133,7 +127,7 @@ mod tests {
     #[test]
     fn formatting_is_idempotent() {
         let once = format_json(&json!({ "b": [{ "d": 4, "c": 3 }], "a": "x" }));
-        assert_eq!(format_str(&once).unwrap(), once);
+        assert_eq!(format_json(&serde_json::from_str(&once).unwrap()), once);
     }
 
     #[test]
@@ -153,14 +147,9 @@ mod tests {
         assert_eq!(line, r#"{"a":{"y":true,"z":[1,2]},"b":1}"#);
         // Same keys, same order, same escaping as the document form.
         assert_eq!(
-            format_str(&line).unwrap(),
+            format_json(&serde_json::from_str(&line).unwrap()),
             format_json(&json!({ "b": 1, "a": { "z": [1, 2], "y": true } }))
         );
         assert_eq!(format_line(&json!({ "a": [], "b": {} })).unwrap(), r#"{"a":[],"b":{}}"#);
-    }
-
-    #[test]
-    fn malformed_input_is_an_error_not_a_passthrough() {
-        assert!(format_str("{\"a\": }").is_err());
     }
 }

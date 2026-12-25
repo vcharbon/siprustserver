@@ -10,7 +10,7 @@ use tokio::time::Instant;
 
 use super::flow::Wake;
 use super::stall::Stall;
-use super::unscripted::{OWED_BYE_FINAL, OWED_FINAL_ACK};
+use super::unscripted::{refuses, OWED_BYE_FINAL, OWED_FINAL_ACK};
 use super::Runner;
 use crate::close::Owed;
 use crate::gate::Inbound;
@@ -80,7 +80,7 @@ impl<'a, 'p> Runner<'a, 'p> {
             return;
         }
         if let Some((leg, verdict)) = self.dialog_verdict(actor, &message) {
-            if verdict.kind.refusal().is_some() {
+            if refuses(&verdict) {
                 self.refuse_foreign_dialog(actor, &leg, &message, &verdict, bytes, repeat).await;
                 return;
             }

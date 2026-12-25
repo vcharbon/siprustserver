@@ -29,6 +29,16 @@ pub fn ack_missing(facts: &LossFacts, final_: &Ident) -> Explanation {
     Explanation::told(none_taken || acks_lost > again)
 }
 
+/// **RFC 3515 §2.4.4: an agent that accepted a REFER sends a NOTIFY on its
+/// subscription at once.** The subscriber's record holds `accepted`, the 2xx
+/// to its REFER, and no NOTIFY on that dialog. Explained where a NOTIFY on the
+/// dialog, from the 2xx's sender toward the subscriber, was lost.
+pub fn notify_missing(facts: &LossFacts, accepted: &Ident) -> Explanation {
+    Explanation::told(facts.lost(&accepted.src, &accepted.dst, |d| {
+        d.ident.is_request("NOTIFY") && d.ident.dialog() == accepted.dialog()
+    }))
+}
+
 /// **RFC 3262 §4, §7.2: the UAC PRACKs every reliable provisional, its RAck
 /// naming the provisional's RSeq and its INVITE's CSeq.** The UAS's record
 /// holds `provisional`, the reliable provisional of RSeq `rseq` it sent, and no

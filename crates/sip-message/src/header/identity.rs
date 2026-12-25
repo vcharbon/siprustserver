@@ -163,11 +163,6 @@ impl CSeq {
     pub fn stepped(&self, method: Method) -> Option<Self> {
         Some(Self { seq: self.seq.checked_add(1)?, method })
     }
-
-    /// The same sequence under another method — what ACK and CANCEL carry.
-    pub fn as_method(&self, method: Method) -> Self {
-        Self { seq: self.seq, method }
-    }
 }
 
 impl HeaderValue for CSeq {
@@ -264,7 +259,6 @@ mod tests {
     fn dialog_stepping_keeps_the_sequence_contract() {
         let c = CSeq::new(1, Method::Invite);
         assert_eq!(c.stepped(Method::Bye).map(|s| s.to_wire()).as_deref(), Some("2 BYE"));
-        assert_eq!(c.as_method(Method::Ack).to_wire(), "1 ACK");
         assert_eq!(CSeq::new(u32::MAX, Method::Invite).stepped(Method::Bye), None);
     }
 

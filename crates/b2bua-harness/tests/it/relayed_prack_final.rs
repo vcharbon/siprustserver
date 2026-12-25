@@ -106,7 +106,7 @@ fn prack_finals(report: &RunReport, to: SocketAddr) -> Vec<u16> {
 /// nothing more on the caller's PRACK, already answered. Her BYE ends the call.
 #[tokio::test(start_paused = true)]
 async fn a_relayed_prack_refused_by_the_callee_draws_the_caller_s_200() {
-    let h = Harness::with_transit_delay("relayed-prack-refused", 1);
+    let h = Harness::with_hop_resends("relayed-prack-refused", 1);
     waive_overtaken_prack(&h);
     let lost = Arc::new(AtomicBool::new(true));
     let alice = h.agent_auto("alice").await;
@@ -269,7 +269,7 @@ async fn a_relayed_prack_answering_the_callee_s_offer_denied_481_draws_the_calle
 /// next offer, in an early UPDATE, is relayed and answered. She then CANCELs.
 #[tokio::test(start_paused = true)]
 async fn a_relayed_prack_offer_refused_by_the_callee_is_refused_to_the_caller() {
-    let h = Harness::with_transit_delay("relayed-prack-offer-refused", 1);
+    let h = Harness::with_hop_resends("relayed-prack-offer-refused", 1);
     waive_overtaken_prack(&h);
     h.waive(
         WaiverScope::rule(

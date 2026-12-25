@@ -89,13 +89,13 @@ def test_a_netns_fault_refuses_a_host_network_pod_unless_allowed(tmp_path: Path)
 
 def test_sip_loss_impairs_only_the_sip_port(tmp_path: Path) -> None:
     sb = Sandbox(tmp_path, "sip_loss", loss_pct="7", duplicate_pct="3", delay_ms="40")
-    sb.rules(live("app=b2bua-worker", "w-0 u0 n1 True\n"), Rule(r"tc qdisc replace"), Rule(r"tc filter add"),
+    sb.rules(live("app=b2bua-worker", "w-0 u0 n1 True\n"), Rule(r"sh -c tc qdisc replace"),
              *pod_rules("w-0", "n1", "u0", qdisc="qdisc netem 40: parent 1:4"))
     facts(sb.run("inject"))
-    tc = [c.argv[c.argv.index("tc"):] for c in sb.calls() if "tc" in c.argv and "show" not in c.argv]
-    assert tc[1] == ["tc", "qdisc", "replace", "dev", "eth0", "parent", "1:4", "handle", "40:", "netem",
-                     "loss", "7%", "duplicate", "3%", "delay", "40ms"]
-    filters = [" ".join(t) for t in tc if t[1] == "filter"]
+    (script,) = [c.argv[-1] for c in sb.calls() if c.argv[-3:-1] == ["sh", "-c"] and "prio bands 4" in c.argv[-1]]
+    steps = script.split(" && ")
+    assert steps[-1] == "tc qdisc replace dev eth0 parent 1:4 handle 40: netem loss 7% duplicate 3% delay 40ms"
+    filters = [s for s in steps if " filter add " in s]
     assert len(filters) == 2
     assert all("match ip protocol 17 0xff" in f and "5060 0xffff flowid 1:4" in f for f in filters)
     assert {"sport", "dport"} == {f.split("match ip ")[2].split()[0] for f in filters}

@@ -5,5 +5,8 @@
 //! Select one (the workspace build `just test` made, no rebuild):
 //! `cargo nextest run --workspace -E 'package(=call-limiter-runner) & binary(it)' <module>::`.
 
+mod boot_refused;
+mod metrics;
+mod process;
 mod sigterm;
 mod smoke;

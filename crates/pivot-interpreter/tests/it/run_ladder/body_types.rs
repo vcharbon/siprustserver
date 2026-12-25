@@ -272,17 +272,30 @@ fn ringing_with_answer() -> Case {
 }
 
 /// On a lane declaring the unstripped-provisional bug, the body on a recorded
-/// provisional is waived exactly as on an asserted one: recorded, and the run
-/// is green.
+/// provisional is waived: recorded, and the run is green.
 #[tokio::test(start_paused = true)]
 async fn a_body_on_a_recorded_provisional_stays_waived_on_a_lane_declaring_the_bug() {
-    let scene = api_scene("pivot-body-type-waived").await;
+    waived_on_the_declaring_lane("pivot-body-type-waived", ringing_with_answer()).await;
+}
+
+/// The same body on an asserted provisional, whose match the bug waives, is
+/// recorded as the recorded one's is.
+#[tokio::test(start_paused = true)]
+async fn a_body_on_an_asserted_provisional_is_recorded_on_a_lane_declaring_the_bug() {
+    let mut case = ringing_with_answer();
+    step_of(&mut case, "s5").check = Some(CheckMode::Assert);
+    waived_on_the_declaring_lane("pivot-body-type-waived-asserted", case).await;
+}
+
+/// `case` runs green on a lane declaring the unstripped-provisional bug, its
+/// one waived finding the body its step `s5` took.
+async fn waived_on_the_declaring_lane(scene: &str, case: Case) {
+    let scene = api_scene(scene).await;
     let directives = LaneDirectives {
         known_bugs: vec![KnownBug::ProvisionalRewriteNotApplied],
         ..Default::default()
     };
-    let (outcome, dir) =
-        replay_directed(&scene, ringing_with_answer(), BTreeMap::new(), directives).await;
+    let (outcome, dir) = replay_directed(&scene, case, BTreeMap::new(), directives).await;
     assert_bundle_is_complete(&outcome, &dir);
     assert_eq!(outcome.verdict.completed_steps.len(), 13, "every step ran");
     assert_eq!(outcome.verdict.waived.len(), 1, "the miss is recorded as waived");

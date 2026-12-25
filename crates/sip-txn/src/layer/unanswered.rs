@@ -12,12 +12,14 @@ use super::home::Homes;
 use super::key::ServerTxnKey;
 use super::owner::Owner;
 use super::txn::{TxnRef, TxnState};
+use super::unrepeated::Dropped;
 
 impl Owner {
     /// Forget the non-INVITE server transaction `key` names while it is still
     /// `Trying` and holds the discarded request's `call_id` and `from_tag`: the
     /// consumer discarded that request unanswered, and only an unseen
-    /// transaction lets the UAC's retransmission in again. Counted.
+    /// transaction lets the UAC's retransmission in again. On a connection none
+    /// comes, and the request is refused. Counted.
     pub(super) fn forget_unanswered(&mut self, key: &ServerTxnKey, call_id: &str, from_tag: &str) {
         let unanswered = self.server(key.id()).is_some_and(|t| {
             t.kind == TxnKind::NonInvite
@@ -25,7 +27,11 @@ impl Owner {
                 && t.call_id == call_id
                 && t.from_tag == from_tag
         });
-        if unanswered && self.delete_txn(TxnRef::Server(key.id())) {
+        if !unanswered {
+            return;
+        }
+        self.owe_refusal_of(key.id(), Dropped::Discarded);
+        if self.delete_txn(TxnRef::Server(key.id())) {
             self.metrics.unanswered_forgotten.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
@@ -33,7 +39,10 @@ impl Owner {
     /// Forget every non-INVITE server transaction of `call_ref` that has sent
     /// no final (`Trying`, or `Proceeding` on a provisional): the consumer
     /// released the call, so an answer to one of them has no transaction to
-    /// ride unless a copy of its request reopened it. Counted; returns how many.
+    /// ride unless a copy of its request reopened it; one opened on a connection
+    /// keeps its transaction, and is refused if nothing answers it
+    /// ([`outlives_its_call`](Self::outlives_its_call)). Counted; returns how
+    /// many.
     pub(super) fn forget_unanswered_of_call(&mut self, call_ref: &str) -> usize {
         let unanswered: Vec<ServerTxnKey> = self
             .txn_index
@@ -48,8 +57,10 @@ impl Owner {
             })
             .cloned()
             .collect();
-        let forgotten =
-            unanswered.iter().filter(|k| self.delete_txn(TxnRef::Server(k.id()))).count();
+        let forgotten = unanswered
+            .iter()
+            .filter(|k| self.outlives_its_call(k) || self.delete_txn(TxnRef::Server(k.id())))
+            .count();
         self.metrics
             .released_unanswered_forgotten
             .fetch_add(forgotten as u64, std::sync::atomic::Ordering::Relaxed);

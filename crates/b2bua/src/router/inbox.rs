@@ -26,7 +26,7 @@
 use std::time::Duration;
 
 use b2bua_sdk::event::CallEvent;
-use sip_txn::{TransactionEvent, TransactionEvents};
+use sip_txn::{LaneEvents, TransactionEvent, TransactionEvents};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -69,8 +69,8 @@ enum Next {
 /// The router loop's sources.
 pub(super) struct Inbox {
     txn_rx: TransactionEvents,
-    keepalive: Option<mpsc::Receiver<TransactionEvent>>,
-    unattributed: Option<mpsc::Receiver<TransactionEvent>>,
+    keepalive: Option<LaneEvents>,
+    unattributed: Option<LaneEvents>,
     timer_rx: mpsc::UnboundedReceiver<CallEvent>,
     timers_open: bool,
     reentry_rx: mpsc::UnboundedReceiver<CallEvent>,
@@ -117,7 +117,7 @@ impl Inbox {
         thaw: &ThawHold,
         batch_due: bool,
     ) -> Taken {
-        let mut tick_due = Instant::now() + ROUTER_TICK;
+        let mut tick_due = sip_clock::deadline::from_now(ROUTER_TICK);
         loop {
             let Self {
                 txn_rx,
@@ -133,7 +133,8 @@ impl Inbox {
                 gate_due,
             } = self;
             let refusing = ctx.readiness.queue_gate().is_some_and(|gate| gate.refusing_now());
-            *gate_due = refusing.then(|| gate_due.unwrap_or_else(|| Instant::now() + GATE_REREAD));
+            *gate_due = refusing
+                .then(|| gate_due.unwrap_or_else(|| sip_clock::deadline::from_now(GATE_REREAD)));
             let others = next_other(
                 *gate_due,
                 ctx,
@@ -204,7 +205,7 @@ impl Inbox {
                         fence.router_woke(ctx.router_pulse.age());
                     }
                     ctx.router_pulse.ticked();
-                    tick_due = Instant::now() + ROUTER_TICK;
+                    tick_due = sip_clock::deadline::from_now(ROUTER_TICK);
                 }
             }
         }
@@ -259,9 +260,7 @@ async fn next_other(
 
 /// The next event of a lane; pending forever when there is no lane, `None`
 /// once it closed.
-async fn next_on_lane(
-    lane: &mut Option<mpsc::Receiver<TransactionEvent>>,
-) -> Option<TransactionEvent> {
+async fn next_on_lane(lane: &mut Option<LaneEvents>) -> Option<TransactionEvent> {
     match lane {
         Some(lane) => lane.recv().await,
         None => std::future::pending().await,

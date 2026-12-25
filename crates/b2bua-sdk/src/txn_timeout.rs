@@ -16,8 +16,9 @@ impl RuleContext<'_> {
         }
     }
     /// For a `Timeout` event: which client-transaction timeout fired —
-    /// `Response` (nothing at all answered: the hop is dead) or `Transaction`
-    /// (it answered a provisional, then went silent past the INVITE bound).
+    /// `Response` (nothing at all answered: the hop is dead), `Unreachable` (no
+    /// connection to it opened) or `Transaction` (it answered a provisional,
+    /// then went silent past the INVITE bound).
     /// `None` for every other event kind.
     pub fn timeout_kind(&self) -> Option<TxnTimeoutKind> {
         match self.event {

@@ -229,7 +229,7 @@ struct Args {
     #[arg(long, default_value_t = false)]
     schema: bool,
 
-    /// Print every RFC rule token (`rfc_rules::RuleId`), one per line, and exit.
+    /// Print every active RFC rule token (`rfc_rules::RuleId::active`), one per line, and exit.
     #[arg(long, default_value_t = false)]
     list_rules: bool,
 
@@ -326,7 +326,7 @@ fn main() {
     get::dispatch();
     let args = Args::parse();
     if args.list_rules {
-        for rule in rfc_rules::RuleId::ALL {
+        for rule in rfc_rules::RuleId::active() {
             println!("{}", rule.token());
         }
         return;

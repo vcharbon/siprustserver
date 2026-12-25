@@ -16,7 +16,7 @@ impl Unsettled {
     /// One more record is held; `false`, nothing held, once abandoned.
     pub(super) fn hold(&self) -> bool {
         self.0
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n & ABANDONED == 0).then_some(n.saturating_add(1))
             })
             .is_ok()
@@ -26,7 +26,7 @@ impl Unsettled {
     /// counted it already and its settler counts nothing.
     pub(super) fn settle(&self) -> bool {
         self.0
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n & ABANDONED == 0).then_some(n.saturating_sub(1))
             })
             .is_ok()

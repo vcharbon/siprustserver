@@ -20,9 +20,6 @@ workspace = true
 arc-swap = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
-# Injected clock for the simulated driver (timestamps only; behaviour rides
-# tokio::time directly). Leaf dep — sip-clock depends on nothing back here.
-sip-clock = { path = "../sip-clock" }
 
 # --- `kube` feature: the real K8sMembership EndpointSlice informer. ---
 # Optional + off by default so the proxy/b2bua libraries and the fake-clock test

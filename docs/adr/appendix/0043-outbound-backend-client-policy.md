@@ -42,7 +42,8 @@ One attempt has its own budget, inside a total. The total is
 the caller's (the decision deadline, `call_control_timeout_ms`); every
 attempt is capped by the ceiling. A consult on a setup's turn is cut earlier when what is left of the
 setup budget is shorter (ADR-0022 X1): the time the turn waited comes off its
-last attempt.
+last attempt. A failure consult made before the caller is answered is cut at what the call
+has left, at least 200 ms; the breaker counts the cut attempt (8).
 
 ### 7. Retry rule
 
@@ -76,7 +77,12 @@ one HTTP response of any status arrived inside it, evaluated each time a
 request ends without one. One dead peer among several never opens it (the
 others answer); a total outage or a hung application does, whatever the
 attempt budget against the window. A request never sent (no slot) is not
-counted; one its caller gives up on stays counted but opens nothing. An
+counted; one its caller gives up on stays counted but opens nothing.
+Bounded residual: a consult cut at a short remaining budget (6) is such a
+request, though the backend may have been about to answer. With the default
+rule, two cuts then one attempt really lost, on a node that had no other answer
+inside the window, open the breaker on a healthy backend: the node's
+consults fail at once until the next probe is answered, about one period. An
 answer whose body the client refused past its cap (14) is a response: a
 backend answering bodies past the cap is alive, and opening on it would
 fail every request at once and gate the node's OPTIONS (11). While

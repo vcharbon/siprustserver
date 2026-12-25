@@ -25,12 +25,15 @@ metadata:
     app.kubernetes.io/name: sip-front-proxy
     app.kubernetes.io/part-of: siprust
     helm.sh/chart: siprust-0.1.0
-  name: sip-test-sip-front-proxy-external
+  name: sip-test-sip-front-proxy-external-sip-e2e-worker
   namespace: metallb-system
 spec:
   aggregationLength: 32
   ipAddressPools:
   - sip-test-sip-front-proxy-external
+  nodeSelectors:
+  - matchLabels:
+      kubernetes.io/hostname: sip-e2e-worker
   peers:
   - sip-test-sip-front-proxy-tor-external
 ---
@@ -44,12 +47,59 @@ metadata:
     app.kubernetes.io/name: sip-front-proxy
     app.kubernetes.io/part-of: siprust
     helm.sh/chart: siprust-0.1.0
-  name: sip-test-sip-front-proxy-internal
+  name: sip-test-sip-front-proxy-external-sip-e2e-worker2
+  namespace: metallb-system
+spec:
+  aggregationLength: 32
+  ipAddressPools:
+  - sip-test-sip-front-proxy-external
+  nodeSelectors:
+  - matchLabels:
+      kubernetes.io/hostname: sip-e2e-worker2
+  peers:
+  - sip-test-sip-front-proxy-tor-external
+---
+apiVersion: metallb.io/v1beta1
+kind: BGPAdvertisement
+metadata:
+  labels:
+    app: sip-front-proxy
+    app.kubernetes.io/instance: rel
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: sip-front-proxy
+    app.kubernetes.io/part-of: siprust
+    helm.sh/chart: siprust-0.1.0
+  name: sip-test-sip-front-proxy-internal-sip-e2e-worker
   namespace: metallb-system
 spec:
   aggregationLength: 32
   ipAddressPools:
   - sip-test-sip-front-proxy-internal
+  nodeSelectors:
+  - matchLabels:
+      kubernetes.io/hostname: sip-e2e-worker
+  peers:
+  - sip-test-sip-front-proxy-tor-internal
+---
+apiVersion: metallb.io/v1beta1
+kind: BGPAdvertisement
+metadata:
+  labels:
+    app: sip-front-proxy
+    app.kubernetes.io/instance: rel
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: sip-front-proxy
+    app.kubernetes.io/part-of: siprust
+    helm.sh/chart: siprust-0.1.0
+  name: sip-test-sip-front-proxy-internal-sip-e2e-worker2
+  namespace: metallb-system
+spec:
+  aggregationLength: 32
+  ipAddressPools:
+  - sip-test-sip-front-proxy-internal
+  nodeSelectors:
+  - matchLabels:
+      kubernetes.io/hostname: sip-e2e-worker2
   peers:
   - sip-test-sip-front-proxy-tor-internal
 ---
@@ -442,6 +492,15 @@ spec:
         app: sip-front-proxy
     spec:
       affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                - sip-e2e-worker
+                - sip-e2e-worker2
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
           - labelSelector:
@@ -460,6 +519,10 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
+        - name: PROXY_NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
         - name: HOST_IP
           valueFrom:
             fieldRef:
@@ -497,6 +560,16 @@ spec:
           value: 192.168.60.250:5060
         - name: PROXY_METRICS
           value: $(HOST_IP):9090
+        - name: PROXY_RANK_ADVERTISEMENTS
+          value: sip-test-sip-front-proxy-internal,sip-test-sip-front-proxy-external
+        - name: PROXY_RANK_HOLD_MS
+          value: '8000'
+        - name: PROXY_RANK_NAMESPACE
+          value: metallb-system
+        - name: PROXY_RANK_NODES
+          value: sip-e2e-worker,sip-e2e-worker2
+        - name: PROXY_RANK_WORKERS
+          value: '2'
         - name: PROXY_UDP_RCVBUF
           value: '4194304'
         - name: PROXY_UDP_SNDBUF
@@ -599,32 +672,58 @@ spec:
       - args:
         - "#!/bin/sh\n# The proxy pod's egress-routes container, on the node's network\
           \ namespace\n# (hostNetwork), NET_ADMIN alone. Reads EXTERNAL_INTERFACE,\
-          \ EXTERNAL_NEXT_HOPS\n# (space-separated) and PERIOD from its env; the chart\
-          \ never rewrites this text.\n#\n# Keeps the external next hops in table\
-          \ 5060, the only table traffic from the\n# external VIP uses (vip-loopback.sh,\
-          \ ADR-0056 \xA711): the kernel drops a gateway\n# route when its interface\
-          \ goes, and they return here when it does. A turn writes\n# only on a difference,\
-          \ so the route and the entries cached from it are not\n# churned. An interface\
-          \ down or gone is the external face's verdict to read, not\n# a failure\
-          \ here; with the interface up and an address on it, a third write\n# failing\
-          \ in a row exits, so the pod reads not Ready and the node withdraws by the\n\
-          # slow path.\ntrap 'exit 0' TERM INT\n\n# The default routes of the table,\
-          \ one `next-hop@interface` per line.\ninstalled() {\n  prev=\"\"\n  hop=\"\
-          \"\n  for word in $(ip -o route show table 5060 default | grep -v '^unreachable');\
-          \ do\n    case \"$prev\" in\n      via) hop=\"$word\" ;;\n      dev) echo\
-          \ \"$hop@$word\" ;;\n    esac\n    prev=\"$word\"\n  done\n}\n\nroutes=\"\
-          \"\nfor hop in $EXTERNAL_NEXT_HOPS; do\n  routes=\"$routes nexthop via $hop\
-          \ dev $EXTERNAL_INTERFACE\"\ndone\nwanted=\"$(for hop in $EXTERNAL_NEXT_HOPS;\
-          \ do echo \"$hop@$EXTERNAL_INTERFACE\"; done | sort)\"\necho \"vip-egress-routes:\
-          \ keeping table 5060 on$routes (period ${PERIOD}s)\"\n\nfailures=0\nerr=\"\
-          \"\nwhile true; do\n  have=\"$(installed | sort)\"\n  if [ \"$have\" = \"\
-          $wanted\" ] || [ -z \"$(ip -o -4 addr show dev \"$EXTERNAL_INTERFACE\" up\
-          \ 2>/dev/null)\" ]; then\n    failures=0\n  elif err=\"$(ip route replace\
-          \ table 5060 default $routes 2>&1)\"; then\n    failures=0\n    echo \"\
-          vip-egress-routes: table 5060 installed on$routes\"\n  else\n    failures=$((failures\
-          \ + 1))\n    echo \"vip-egress-routes: write $failures failed: $err\"\n\
-          \    [ \"$failures\" -lt 3 ] || exit 1\n  fi\n  sleep \"$PERIOD\" &\n  wait\
-          \ $!\ndone\n"
+          \ EXTERNAL_NEXT_HOPS\n# (space-separated), PERIOD, UNRES_QLEN_BYTES and\
+          \ the NEIGH_* timers from its env; the\n# chart never rewrites this text.\n\
+          #\n# Keeps the external next hops in table 5060, the only table traffic\
+          \ from the\n# external VIP uses (vip-loopback.sh, ADR-0056 \xA711): the\
+          \ kernel drops a gateway\n# route when its interface goes, and they return\
+          \ here when it does. A turn writes\n# only on a difference, so the route\
+          \ and the entries cached from it are not\n# churned. An interface down or\
+          \ gone is the external face's verdict to read, not\n# a failure here; with\
+          \ the interface up and an address on it, a third write\n# failing in a row\
+          \ exits, so the pod reads not Ready and the node withdraws by the\n# slow\
+          \ path.\n#\n# Keeps the external interface's neighbour timers too: where\
+          \ the namespace has no\n# default entry, an interface created again starts\
+          \ on the kernel's, and a dead next\n# hop then reads failed in about 50\
+          \ s. They are set over netlink, /proc/sys being\n# read-only here; UNRES_QLEN_BYTES\
+          \ becomes the whole frames it holds. A refused write\n# is said and tried\
+          \ again, never an exit: the routes are what the pod's readiness\n# follows.\n\
+          trap 'exit 0' TERM INT\n\n# The default routes of the table, one `next-hop@interface`\
+          \ per line.\ninstalled() {\n  prev=\"\"\n  hop=\"\"\n  for word in $(ip\
+          \ -o route show table 5060 default | grep -v '^unreachable'); do\n    case\
+          \ \"$prev\" in\n      via) hop=\"$word\" ;;\n      dev) echo \"$hop@$word\"\
+          \ ;;\n    esac\n    prev=\"$word\"\n  done\n}\n\n# One frame's charge in\
+          \ the kernel's unresolved queue, a full Ethernet frame with its\n# sk_buff\
+          \ and shared info: ntable counts the queue in it.\nFRAME_CHARGE=2090\ntimers=\"\
+          base_reachable $NEIGH_BASE_REACHABLE_TIME_MS retrans $NEIGH_RETRANS_TIME_MS\"\
+          \ntimers=\"$timers delay_probe $((NEIGH_DELAY_FIRST_PROBE_S * 1000)) queue\
+          \ $((UNRES_QLEN_BYTES / FRAME_CHARGE))\"\ntimers=\"$timers ucast_probes\
+          \ $NEIGH_UCAST_SOLICIT mcast_probes $NEIGH_MCAST_SOLICIT\"\n\n# The interface's\
+          \ timers in the words of `timers`; nothing when it is gone.\ntimers_now()\
+          \ {\n  prev=\"\"\n  now=\"\"\n  for word in $(ip -o ntable show dev \"$EXTERNAL_INTERFACE\"\
+          \ name arp_cache 2>/dev/null | tr '\\\\' ' '); do\n    case \"$prev\" in\n\
+          \      base_reachable | retrans | delay_probe | queue | ucast_probes | mcast_probes)\
+          \ now=\"$now${now:+ }$prev $word\" ;;\n    esac\n    prev=\"$word\"\n  done\n\
+          \  echo \"$now\"\n}\n\n# What a write of `timers` reads back as: the kernel\
+          \ rounds each to its own tick.\nkept=\"$timers\"\n\nroutes=\"\"\nfor hop\
+          \ in $EXTERNAL_NEXT_HOPS; do\n  routes=\"$routes nexthop via $hop dev $EXTERNAL_INTERFACE\"\
+          \ndone\nwanted=\"$(for hop in $EXTERNAL_NEXT_HOPS; do echo \"$hop@$EXTERNAL_INTERFACE\"\
+          ; done | sort)\"\necho \"vip-egress-routes: keeping table 5060 on$routes\
+          \ (period ${PERIOD}s)\"\n\nfailures=0\nerr=\"\"\nwhile true; do\n  found=\"\
+          $(timers_now)\"\n  if [ -n \"$found\" ] && [ \"$found\" != \"$timers\" ]\
+          \ && [ \"$found\" != \"$kept\" ]; then\n    if err=\"$(ip ntable change\
+          \ name arp_cache dev \"$EXTERNAL_INTERFACE\" $timers 2>&1)\"; then\n   \
+          \   echo \"vip-egress-routes: $EXTERNAL_INTERFACE's neighbour timers set:\
+          \ $timers\"\n      after=\"$(timers_now)\"\n      [ \"$after\" = \"$found\"\
+          \ ] || kept=\"$after\"\n    else\n      echo \"vip-egress-routes: $EXTERNAL_INTERFACE's\
+          \ neighbour timers refused: $err\"\n    fi\n  fi\n  have=\"$(installed |\
+          \ sort)\"\n  if [ \"$have\" = \"$wanted\" ] || [ -z \"$(ip -o -4 addr show\
+          \ dev \"$EXTERNAL_INTERFACE\" up 2>/dev/null)\" ]; then\n    failures=0\n\
+          \  elif err=\"$(ip route replace table 5060 default $routes 2>&1)\"; then\n\
+          \    failures=0\n    echo \"vip-egress-routes: table 5060 installed on$routes\"\
+          \n  else\n    failures=$((failures + 1))\n    echo \"vip-egress-routes:\
+          \ write $failures failed: $err\"\n    [ \"$failures\" -lt 3 ] || exit 1\n\
+          \  fi\n  sleep \"$PERIOD\" &\n  wait $!\ndone\n"
         command:
         - /bin/sh
         - -c
@@ -635,6 +734,18 @@ spec:
           value: 192.168.60.1
         - name: PERIOD
           value: '1'
+        - name: UNRES_QLEN_BYTES
+          value: '16384'
+        - name: NEIGH_BASE_REACHABLE_TIME_MS
+          value: '4000'
+        - name: NEIGH_DELAY_FIRST_PROBE_S
+          value: '1'
+        - name: NEIGH_UCAST_SOLICIT
+          value: '12'
+        - name: NEIGH_MCAST_SOLICIT
+          value: '12'
+        - name: NEIGH_RETRANS_TIME_MS
+          value: '250'
         image: siprustserver-nettools:dev
         imagePullPolicy: IfNotPresent
         name: egress-routes
@@ -806,10 +917,6 @@ spec:
           value: 'off'
         - name: UNRES_QLEN_BYTES
           value: '16384'
-        - name: REASM_TIMEOUT_S
-          value: '2'
-        - name: REASM_POOL_BYTES
-          value: '67108864'
         - name: NEIGH_BASE_REACHABLE_TIME_MS
           value: '4000'
         - name: NEIGH_DELAY_FIRST_PROBE_S
@@ -820,6 +927,10 @@ spec:
           value: '12'
         - name: NEIGH_RETRANS_TIME_MS
           value: '250'
+        - name: REASM_TIMEOUT_S
+          value: '2'
+        - name: REASM_POOL_BYTES
+          value: '67108864'
         - name: ROUTE_GUARD
           value: 'on'
         image: siprustserver-nettools:dev
@@ -973,6 +1084,31 @@ rules:
   - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app: sip-front-proxy
+    app.kubernetes.io/instance: rel
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: sip-front-proxy
+    app.kubernetes.io/part-of: siprust
+    helm.sh/chart: siprust-0.1.0
+  name: sip-test-sip-front-proxy-route-rank
+  namespace: metallb-system
+rules:
+- apiGroups:
+  - metallb.io
+  resourceNames:
+  - sip-test-sip-front-proxy-internal-sip-e2e-worker
+  - sip-test-sip-front-proxy-internal-sip-e2e-worker2
+  - sip-test-sip-front-proxy-external-sip-e2e-worker
+  - sip-test-sip-front-proxy-external-sip-e2e-worker2
+  resources:
+  - bgpadvertisements
+  verbs:
+  - patch
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   labels:
@@ -1009,6 +1145,27 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: b2bua-endpointslice-reader
+subjects:
+- kind: ServiceAccount
+  name: sip-front-proxy
+  namespace: sip-test
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  labels:
+    app: sip-front-proxy
+    app.kubernetes.io/instance: rel
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: sip-front-proxy
+    app.kubernetes.io/part-of: siprust
+    helm.sh/chart: siprust-0.1.0
+  name: sip-test-sip-front-proxy-route-rank
+  namespace: metallb-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sip-test-sip-front-proxy-route-rank
 subjects:
 - kind: ServiceAccount
   name: sip-front-proxy

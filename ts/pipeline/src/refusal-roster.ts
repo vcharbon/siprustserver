@@ -19,7 +19,7 @@ import type { RefusalSubject, RuleIdentity } from "./refusal-rule.js"
  * before a rule was retired still carries its token, and a reader who meets it
  * must find one meaning for it and not two.
  */
-export const RETIRED_REFUSAL_IDS: ReadonlySet<string> = new Set<string>()
+export const RETIRED_REFUSAL_IDS: ReadonlySet<string> = new Set<string>(["source-prack-unanswerable"])
 
 /** The prefix a subject's tokens carry. */
 const SUBJECT_PREFIX: Record<RefusalSubject, string> = {

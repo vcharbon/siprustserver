@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::rules::sides::Sides;
-use crate::rules::via::sender_listens_at;
 use crate::wire::{Endpoint, Msg};
 
 /// The user agent each endpoint of a view acts as, per Call-ID.
@@ -25,12 +24,17 @@ impl<'m> Parties<'m> {
     pub fn of(msgs: impl IntoIterator<Item = &'m Msg>) -> Self {
         let msgs: Vec<&'m Msg> = msgs.into_iter().collect();
         let sides = Sides::of(msgs.iter().copied());
+        Self::joining(msgs, &sides)
+    }
+
+    /// [`of`](Self::of), `sides` read off the same messages.
+    pub(crate) fn joining(msgs: impl IntoIterator<Item = &'m Msg>, sides: &Sides<'m>) -> Self {
         let mut ua: HashMap<&'m str, HashMap<&'m str, &'m str>> = HashMap::new();
         for msg in msgs.into_iter().filter(|m| !m.repeat) {
             let Some(request) = sides.request_of(msg) else { continue };
             let named = ua.entry(msg.call_id.as_str()).or_default();
             join(named, &msg.src, &request.dst);
-            if sender_listens_at(request, &msg.dst) {
+            if sides.request_reached(msg).is_some() {
                 join(named, &msg.dst, &request.src);
             }
         }
@@ -72,6 +76,21 @@ impl<'m> Parties<'m> {
     /// Whether `a` and `b` act as one user agent on `call_id`.
     pub fn same(&self, call_id: &str, a: &str, b: &str) -> bool {
         a == b || self.agent(call_id, a) == self.agent(call_id, b)
+    }
+
+    /// Whether the response at `mi` of `msgs` is one its sender passes on:
+    /// before it, a socket the sender holds on its call took a response of the
+    /// same status to the same method, on another call or, as a hop on this
+    /// one, to the same CSeq.
+    pub fn passes_on_response(&self, msgs: &[Msg], mi: usize) -> bool {
+        let Some(msg) = msgs.get(mi) else { return false };
+        let held = self.held_on(&msg.call_id, &msg.src);
+        msgs.get(..mi).unwrap_or_default().iter().any(|m| {
+            (m.call_id != msg.call_id || m.cseq == msg.cseq)
+                && m.status() == msg.status()
+                && m.cseq_method.eq_ignore_ascii_case(&msg.cseq_method)
+                && (m.dst == msg.src || held.contains(&m.dst.as_str()))
+        })
     }
 
     /// `(user agent, Call-ID)` of the party that sent `msg`.

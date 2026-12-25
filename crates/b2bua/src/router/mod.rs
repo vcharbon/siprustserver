@@ -4,7 +4,9 @@
 //! (`commit`).
 //!
 //! One concern per submodule: `inbox` what the loop takes next (the keepalive
-//! lane first), `resolve` keys events to calls, `ingress` is
+//! lane first), `resolve` keys events to calls, `intake` the panic boundary
+//! around one event's way to its queue, `lost_event` what an event that
+//! panicked there is owed, `ingress` is
 //! the pre-dispatch pipeline, `admit` a new INVITE's router rungs of the
 //! admission ladder, `discharged` the refusal of the identity of a call a
 //! peer discharged, `foreign_copy` another worker's initial INVITE re-placed
@@ -32,7 +34,8 @@
 //! builders, `peer_metrics` per-peer failure attribution, `turn` the
 //! item offered to a call's queue, `owed` what a request whose body never
 //! ran is owed, `unroutable` the answer and accounting of an event naming no
-//! call, and `takeover_window` whether a takeover may be in progress here.
+//! call, `unrestored` the messages left to the restore of their call, and
+//! `takeover_window` whether a takeover may be in progress here.
 
 mod admit;
 #[cfg(test)]
@@ -46,10 +49,11 @@ mod cancel_crossing_tests;
 mod cancel_in_consult;
 mod cannot_leave;
 mod commit;
+mod cut_short;
 mod dead_verdict;
-mod deferred_copy;
 mod deferred_parks;
 mod departure;
+mod dialled_peer;
 mod dialog_gate;
 #[cfg(all(test, feature = "media"))]
 mod discarded_turn_tests;
@@ -68,7 +72,10 @@ mod inbox;
 mod incarnation_gate;
 mod ingress;
 mod initial_turn;
+mod intake;
 pub(crate) mod late_prack;
+mod late_trying;
+mod lost_event;
 mod materialise;
 mod notes;
 mod off_wire;
@@ -77,12 +84,21 @@ mod outbox;
 mod owed;
 mod owed_final;
 mod owed_limiter_key;
+mod panicked;
+#[cfg(test)]
+mod panicked_events_tests;
+#[cfg(test)]
+mod panicked_tests;
+#[cfg(test)]
+mod panics_behind_the_thaw_tests;
 mod peer_metrics;
 mod pinned;
 #[cfg(test)]
 mod possibly_confirmed_tests;
 pub(crate) use peer_metrics::outbound_proxy_target;
 mod message_budget;
+#[cfg(test)]
+mod of_another_peer_tests;
 #[cfg(test)]
 mod oversize_send_tests;
 mod process;
@@ -95,6 +111,8 @@ mod record_cap;
 #[cfg(test)]
 mod record_cap_tests;
 mod refer_result;
+mod refresh;
+mod refused_request;
 mod release;
 mod reply_to;
 mod resend;
@@ -108,6 +126,7 @@ mod restore_hygiene;
 #[cfg(test)]
 mod retired_prack_turn_tests;
 mod route_payload;
+mod runaway;
 #[cfg(feature = "media")]
 mod session_gone_gate;
 #[cfg(all(test, feature = "media"))]
@@ -142,6 +161,7 @@ mod unheld_final_tests;
 mod unrecoverable;
 #[cfg(test)]
 mod unrecoverable_tests;
+mod unrestored;
 mod unroutable;
 mod wrong_home;
 
@@ -324,8 +344,8 @@ impl RouterCtx {
     /// What a turn's result lands under: `config`, the configuration the
     /// turn's call reads ([`config_of`](Self::config_of)), the budgets the
     /// requests sent off a call's turn are answered by (the adaptation port's
-    /// default, the limiter's admit budget, a `/call/failure` consult's chain
-    /// under the decision deadline) and the limiter's refresh period.
+    /// default, the limiter's admit budget, the decision deadline) and the
+    /// limiter's refresh period.
     pub(crate) fn landing_under<'a>(
         &'a self,
         config: &'a crate::config::B2buaConfig,
@@ -339,7 +359,7 @@ impl RouterCtx {
                     .as_ref()
                     .map_or(std::time::Duration::ZERO, |p| p.default_timeout),
                 admit,
-                failure: crate::answer_deadline::failure_budget_under(&self.config, admit),
+                decision: self.config.call_control_timeout(),
                 release: crate::answer_deadline::release_budget_under(&self.config, admit),
             },
             refresh_period: self.limiter.refresh_period(),
@@ -370,7 +390,7 @@ impl RouterCtx {
         }
         let Some(leg_id) = crate::rules::stated_headers::answering_leg(call, req) else { return };
         let config = self.ending_config_of(call);
-        let to = reply_to::reply_to(req, src);
+        let to = sip_message::received::stamped_destination(req.top_via(), src);
         let toward = (to.ip().to_string(), to.port());
         for noted in crate::rewrite::rewrite_answer(call, &config, leg_id, answer, &toward) {
             self.note_rewrite(noted);
@@ -501,7 +521,8 @@ enum Work {
 /// lane's arrival order (ADR-0050 §12). Each turn tells the thaw fence how
 /// long the loop stood since its last stamp, takes in first the events the
 /// fence no longer holds, and holds its own event while the fence holds its
-/// call (`thaw_hold`).
+/// call (`thaw_hold`). An event whose intake panics costs that event, and
+/// a run of them ends the loop (`intake`).
 pub async fn run(
     ctx: Arc<RouterCtx>,
     txn_rx: sip_txn::TransactionEvents,
@@ -514,6 +535,7 @@ pub async fn run(
     let mut bulk = BulkReclaim::default();
     let pulse = ctx.router_pulse.clone();
     let mut thaw = thaw_hold::ThawHold::default();
+    let mut panics = intake::PanicRun::default();
     let mut inbox = inbox::Inbox::new(txn_rx, timer_rx, reentry_rx, repl_rx);
     loop {
         let work = match inbox.next(&ctx, &mut readmission, &thaw, bulk.due()).await {
@@ -525,11 +547,15 @@ pub async fn run(
         pulse.turning();
         ctx.turn_probe.router_turn(&ctx.config.self_ordinal).await;
         if let Some(fence) = &ctx.thaw {
-            fence.router_woke(idle + pulse.age());
+            fence.router_woke(idle.saturating_add(pulse.age()));
         }
         for (ev, arrival) in thaw.released(&ctx) {
-            bulk.park_ahead(&ctx, &ev, &mut readmission, &mut parks).await;
-            ingress::on_event(&ctx, ev, arrival, Some(&parks)).await;
+            let reclaiming = intake::Reclaiming {
+                bulk: &mut bulk,
+                readmission: &mut readmission,
+                parks: &mut parks,
+            };
+            panics.note(intake::take(&ctx, ev, arrival, reclaiming, None).await);
         }
         let mut cmds = Vec::new();
         match work {
@@ -543,10 +569,13 @@ pub async fn run(
                         }
                     }
                 } else {
-                    bulk.park_ahead(&ctx, &ev, &mut readmission, &mut parks).await;
-                    if let Some((ev, arrival)) = thaw.take(&ctx, ev, arrival) {
-                        ingress::on_event(&ctx, ev, arrival, Some(&parks)).await;
-                    }
+                    let reclaiming = intake::Reclaiming {
+                        bulk: &mut bulk,
+                        readmission: &mut readmission,
+                        parks: &mut parks,
+                    };
+                    let taken = intake::take(&ctx, ev, arrival, reclaiming, Some(&mut thaw));
+                    panics.note(taken.await);
                 }
             }
             Work::Thawed => {}

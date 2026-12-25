@@ -100,7 +100,7 @@ async fn rig() -> Rig {
     let (txn, events) = TransactionLayer::spawn(ep, Arc::new(CustomParser::new()), config);
     let metrics = B2buaMetrics::new();
     let dispatcher = PerCallDispatcher::new(8, 64, 1024, metrics.clone());
-    let refusals = Refusals::new(5, 5, 16, &id_gen);
+    let refusals = Refusals::new(16, &id_gen);
     Rig { txn, events, peer, dispatcher, metrics, id_gen, refusals, admitted: true }
 }
 

@@ -68,16 +68,15 @@ new-dialog selection. Each observed worker has an AIMD rate-cap token bucket
 (`try_consume_for` / cooldown), and a non-emergency new dialog spends one token.
 
 The spill rule. The new dialog goes to the first candidate, in rendezvous order for its Call-ID,
-whose bucket has a token (`sip_proxy_lb_rate_cap_spilled_total`). The proxy answers `503` with
-`Retry-After` (`RateCapExhausted`, the earliest refill among the candidates) only when no
-candidate has a token. Emergency and in-dialog requests take the rendezvous winner and spend no
+whose bucket has a token (`sip_proxy_lb_rate_cap_spilled_total`). The proxy answers the bare
+`503` (`RateCapExhausted`) only when no candidate has a token. Emergency and in-dialog requests take the rendezvous winner and spend no
 token. A retransmission repeats its first selection from the memo, and a copy of a refused INVITE
 draws the same refusal (RFC 3261 §8.2.7). A CANCEL or ACK no memo places spends no token (X7).
 
 ## Decision X7. Two active instances: the memo, and every path without it
 
-Two proxy instances run active behind one advertised address, and an ECMP hop hashes each flow on
-its own. A call placed on its rendezvous winner routes from either instance with no memo. Each
+Two proxy instances serve one advertised address, and a flow can move from one to the other at any
+message (ADR-0084). A call placed on its rendezvous winner routes from either instance with no memo. Each
 instance keeps a branch memo (`cancel_lru`) for the exceptions, sized so it evicts only under
 abnormal load. Without the memo every request of an admitted transaction still routes and meets
 no gate: by its Route and Request-URI, by its cookie, or to the rendezvous winner. Every crossing
@@ -93,7 +92,7 @@ Detail: [appendix X7](appendix/0009-front-proxy-rust-shape.md#decision-x7-two-ac
   `probe-http`'s `/metrics`.
 - The harness can drive any in-process SUT.
 - Out of scope: the registrar/REGISTER path.
-- HA is ADR-0056. Two anti-affined replicas run active-active, each node announcing the VIPs over
-  BGP while its proxy is Ready, and X7 states what two active instances need. Each proxy's rate
+- HA is ADR-0056. Two anti-affined replicas run, each node announcing the VIPs over
+  BGP while its proxy is Ready, one carrying the traffic (ADR-0084), and X7 states what two active instances need. Each proxy's rate
   budgets stay its own. The stateless §16 design and the HMAC cookie (X3) let either replica serve
   in-dialog traffic, and the stable VIP keeps Record-Route valid across a flow move or a restart.

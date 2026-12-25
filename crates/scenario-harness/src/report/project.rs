@@ -149,23 +149,6 @@ pub fn sip_doc_with_overlay(
     }
 }
 
-/// The NORMALIZED projection of a run's report doc (ADR-0024 §7) — the
-/// functional-lane entry point into the ONE shared [`seq_report::normalize`], so
-/// a plan's report is comparable byte-for-byte against the load lane's
-/// ([`crate::AgentBinder::normalized_seq_doc`]). Both lanes derive the lane-id →
-/// role map the same way (from the doc's own lanes).
-pub fn normalized_sip_doc(
-    scenario_name: &str,
-    description: Option<&str>,
-    entries: &[RecordedSipEntry],
-    scenario: &RecordedScenario,
-    passed: bool,
-    extra_anomalies: &[Anomaly],
-) -> SeqDoc {
-    let doc = sip_doc(scenario_name, description, entries, scenario, passed, extra_anomalies);
-    normalize_doc(&doc)
-}
-
 /// Normalize an already-built [`SeqDoc`] through the shared projection.
 pub fn normalize_doc(doc: &SeqDoc) -> SeqDoc {
     seq_report::normalize(doc, &seq_report::role_map_from_lanes(&doc.lanes))
@@ -347,14 +330,12 @@ mod tests {
                 addr: "10.0.0.1:5060".parse().unwrap(),
                 names: vec!["alice".into()],
                 network: NetworkTag::Ext,
-                killed_at: vec![],
             },
             layer_harness::Lane {
                 key: "10.0.0.2:5070#callee".into(),
                 addr: sock,
                 names: vec!["callee".into()],
                 network: NetworkTag::Ext,
-                killed_at: vec![],
             },
         ];
 

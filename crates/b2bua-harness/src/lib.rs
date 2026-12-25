@@ -53,7 +53,8 @@ pub mod terminated;
 mod wire_reads;
 pub mod witness;
 
-pub use backlog::{drop_backlog_answers, send_backlog, send_strays, BurstAnswers, BACKLOG_METHOD};
+pub use backlog::{backlog_harness, send_backlog, send_strays, BurstAnswers, BACKLOG_METHOD};
+pub use builder_seams::DEFAULT_ID_SEED;
 pub use home_routes::HomeRoutes;
 pub use inbound_pace::{InboundPace, PacedInbound};
 pub use limiter::{LimiterCount, LimiterLeak, LimiterProbe, DEFAULT_LIMITER_ID};
@@ -106,8 +107,8 @@ pub struct B2buaSut {
 /// binds and spawns the core (binds `{Uac, Uas}` roles; keepalive defaults 30/5
 /// applied FIRST then the caller `tune` LAST so a test overriding keepalive
 /// still wins; the default limiter (see [`limiter`](Self::limiter)), empty
-/// services, no replication, `Clock::test_at(0)` (see [`clock`](Self::clock)), id-gen seed `0xB2B0`, ordinal
-/// `"w0"` defaults).
+/// services, no replication, `Clock::test_at(0)` (see [`clock`](Self::clock)), id-gen seed
+/// [`DEFAULT_ID_SEED`] (see [`id_seed`](Self::id_seed)), ordinal `"w0"` defaults).
 pub struct B2buaSutBuilder {
     decision: Arc<dyn CallDecisionEngine>,
     front: Front,
@@ -130,6 +131,7 @@ pub struct B2buaSutBuilder {
     turn_probe: Option<b2bua::TurnProbes>,
     untraced: bool,
     clock: Option<Clock>,
+    id_seed: u64,
     anchor: spawn_core::RelayPort,
     #[cfg(feature = "media")]
     relay: spawn_core::RelayOptions,
@@ -254,8 +256,8 @@ impl B2buaSutBuilder {
 
     /// Install the ingress brake ([`b2bua::ingress_brake`]) on the bind of
     /// each of the SUT's homes, as the production runner does; its counters feed
-    /// [`B2buaSut::new_calls`]. It refuses with the core's own refusals, under
-    /// the tuned `Retry-After`. The bind's queue holds 256 datagrams, so a
+    /// [`B2buaSut::new_calls`]. It refuses with the core's own refusals. The
+    /// bind's queue holds 256 datagrams, so a
     /// threshold of 0 % sheds every new non-emergency INVITE;
     /// [`B2buaSut::force_brake_depth`] sets the depth the brake reads.
     /// Default: none.
@@ -265,7 +267,8 @@ impl B2buaSutBuilder {
     }
 
     /// Space the SUT's takes from its inbound UDP queue by `pace`
-    /// ([`PacedInbound`]): what arrives meanwhile waits in that queue.
+    /// ([`PacedInbound`]), or hold them: what arrives meanwhile waits in that
+    /// queue.
     /// Default: free.
     pub fn inbound_pace(mut self, pace: InboundPace) -> Self {
         self.inbound_pace = Some(pace);
@@ -345,6 +348,7 @@ impl B2buaSutBuilder {
             turn_probe,
             untraced,
             clock,
+            id_seed,
             anchor,
             #[cfg(feature = "media")]
             relay,
@@ -374,11 +378,6 @@ impl B2buaSutBuilder {
         };
         let limiter: Arc<dyn CallLimiter> =
             Arc::new(limiter::CountingLimiter { inner: limiter, ledger: sut_limiter.ledger() });
-        // The B2BUA terminates each leg as a UA (UAS on the a-leg, UAC on the
-        // b-leg) — it is NOT an RFC 3261 §16 proxy, so its bind declares
-        // `{Uac, Uas}` and the proxy-subject audit rules (no-target-404,
-        // 100-within-200ms, unmatched-PRACK forwarding, strict-route rewrite)
-        // do not judge this lane.
         // The brake shares the core's refusals, so it is built once the core
         // exists; until then (no datagram arrives before) the bind accepts.
         let brake = ingress_brake.map(|config| {
@@ -407,9 +406,8 @@ impl B2buaSutBuilder {
             None => endpoint,
         };
         let further = homes.bind(h, name, brake.as_ref().map(|(_, hook)| hook)).await;
-        let (others, endpoints): (Vec<_>, Vec<_>) =
-            further.into_iter().map(|(home, at, ep)| ((home, at), ep)).unzip();
-        let homes = homes.bound(sa, &others);
+        let (others, endpoints): (Vec<_>, Vec<_>) = further.into_iter().unzip();
+        let homes = homes.bound((sa, scenario_harness::transport_of(&*endpoint)), others);
         let cdr = if keep_terminated_calls {
             TerminatedCallsWriter::new(TerminatedCalls::default())
         } else {
@@ -430,7 +428,7 @@ impl B2buaSutBuilder {
             front,
             replication: None,
             clock: clock.clone(),
-            id_gen: Arc::new(IdGen::seeded(0xB2B0)),
+            id_gen: Arc::new(IdGen::seeded(id_seed)),
             cdr: match cdr_behind {
                 Some(behind) => behind(Arc::new(cdr.clone())),
                 None => Arc::new(cdr.clone()),
@@ -530,6 +528,7 @@ impl B2buaSut {
             turn_probe: None,
             untraced: false,
             clock: None,
+            id_seed: DEFAULT_ID_SEED,
             anchor: None,
             #[cfg(feature = "media")]
             relay: spawn_core::RelayOptions::default(),
@@ -659,12 +658,18 @@ impl B2buaSut {
     /// Cancel `key` in the SUT's timer driver, the record untouched: a
     /// stand-in for a fire the per-call queue dropped.
     pub async fn cancel_driver_timer(&self, call_ref: &str, key: &call::TimerKey) {
-        self._core.cancel_driver_timer(call_ref, key).await;
+        self._core.cancel_driver_timer(&self.held_ref(call_ref), key).await;
     }
 
     /// Post `event` to the SUT's router as its timer driver or a callout
-    /// posts one: a stand-in for an event already in flight when it is posted.
-    pub fn post_event(&self, event: b2bua::CallEvent) {
+    /// posts one: a stand-in for an event already in flight when it is posted. It
+    /// goes to the call [`held_ref`](Self::held_ref) finds.
+    pub fn post_event(&self, mut event: b2bua::CallEvent) {
+        if let b2bua::CallEvent::Timer { call_ref, .. }
+        | b2bua::CallEvent::InternalEvent { call_ref, .. } = &mut event
+        {
+            *call_ref = self.held_ref(call_ref);
+        }
         self._core.post_event(event);
     }
 
@@ -742,6 +747,9 @@ impl B2buaSut {
     ///      test declared it ([`expect_shell_faults`](Self::expect_shell_faults)).
     ///   9. every per-call index of the worker's state is empty.
     ///  10. the timer service holds no live timer and no tombstone.
+    ///  11. no turn of the SUT panicked, nor what a turn sends: the SUT catches
+    ///      such a panic and ends the call, so nothing else shows it. A test
+    ///      that means one declares it ([`expect_handler_panics`](Self::expect_handler_panics)).
     ///
     /// A new leak dimension is added here once and is then checked by every
     /// reap test — the locality this oracle exists for.

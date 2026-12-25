@@ -11,17 +11,19 @@ use super::super::Obligation;
 use super::{
     Delay2xxOnUnackedReliable1xxWithSdp, NoNewReliable1xxAfterFinal,
     NoOverlappingReliableProvisionals, NoPrackOf100Trying, NoPrackOfOutOfOrderRseq,
-    NoReliable1xxOnInDialog, NonContiguousRseq, Prack2xxOr481, PrackAnswers1xxOffer,
-    RackWithoutKnownInvite, ReliableNeedsClientOptIn, RequireReliable1xxOnRequire,
-    UnackedReliableProvisional, UnmatchedPrackProxied,
+    NoReliable1xxOnNonInvite, NonContiguousRseq, Prack2xxOr481, PrackAfterInviteFailure,
+    PrackAnswers1xxOffer, RackWithoutKnownInvite, ReliableNeedsClientOptIn,
+    RequireReliable1xxOnRequire, UnackedReliableProvisional, UnmatchedPrackProxied,
 };
 
 mod acknowledgement;
 mod agent;
 mod answering;
 mod calls;
+mod failure;
 mod negotiation;
 mod offer;
+mod opener;
 mod sequence;
 
 const UAC: &str = "10.0.0.1:5060";
@@ -170,7 +172,7 @@ fn obs(msgs: &[Msg], closed: bool) -> Observation {
             *at = (*at).max(m.at_us);
         }
     }
-    Observation { last_us, endpoint_last_us, closed }
+    Observation { last_us, endpoint_last_us, closed, own_socket: None }
 }
 
 // ── the §3 negotiation half ─────────────────────────────────────────────
@@ -268,7 +270,7 @@ fn cancel(at_us: u64, cseq: u32) -> Msg {
 }
 
 fn decide(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<crate::verdict::Finding> {
-    rule.eval(&WireView { msgs, obs: &obs(msgs, true) })
+    rule.eval(&WireView::new(msgs, &obs(msgs, true)))
 }
 
 /// A reliable provisional on a chosen early dialog — what a fork looks like

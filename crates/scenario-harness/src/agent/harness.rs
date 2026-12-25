@@ -36,6 +36,7 @@ use super::waiver::{unused_waivers, WaiverState};
 use super::weak_agent::WeakAgent;
 use super::{Agent, Proxy};
 use crate::absorption::Absorption;
+use crate::carrier::Carrier;
 use crate::dialogs::{DialogJudging, DialogOptIns};
 use crate::run::RunReport;
 use echo_parties::EchoParties;
@@ -109,10 +110,6 @@ pub struct Harness {
     /// infra shape (an external SUT over real sockets) must widen it, since the
     /// wait is then real wall-clock latency.
     recv_timeout: Duration,
-    /// `(agent, anchor)` message labels a scenario attached via
-    /// [`tag_anchor`](Harness::tag_anchor), surfaced on the [`RunReport`] for
-    /// the E2E check engine (ADR-0019).
-    anchors: Rc<RefCell<Vec<crate::anchors::AnchorTag>>>,
     /// Futures [`finish`](Harness::finish) awaits before it settles the fabric
     /// (see [`settle_before_finish`](Harness::settle_before_finish)).
     finish_settles: RefCell<Vec<Pin<Box<dyn Future<Output = ()>>>>>,
@@ -165,7 +162,7 @@ impl Harness {
     /// under a paused clock (fake) or a `RealSignalingNetwork` under a wall
     /// clock (real, external SUT). Only transport, clock and `recv_timeout`
     /// differ; the scenario body is identical (ADR-0018). `transport_kind` tags
-    /// the recording (`Fake` / `Live` / `Hybrid`); `recv_timeout` is small for
+    /// the recording (`Fake` / `Live`); `recv_timeout` is small for
     /// sim, wide for a real socket.
     pub fn with_network_and_clock(
         scenario_name: impl Into<String>,
@@ -174,7 +171,8 @@ impl Harness {
         transport_kind: TransportKind,
         recv_timeout: Duration,
     ) -> Self {
-        Self::build(scenario_name.into(), network, clock, transport_kind, recv_timeout)
+        let streams = Carrier::on_lent_network();
+        Self::build(scenario_name.into(), network, streams, clock, transport_kind, recv_timeout)
     }
 
     /// Shared constructor body: wrap the raw network in the recorder + the full
@@ -186,6 +184,7 @@ impl Harness {
     fn build(
         name: String,
         raw_network: Arc<dyn SignalingNetwork>,
+        sip_over_streams: Option<sip_net_testkit::StreamBinds>,
         clock: Clock,
         transport_kind: TransportKind,
         recv_timeout: Duration,
@@ -193,6 +192,7 @@ impl Harness {
         let recorder = Recorder::with_clock(transport_kind, clock);
         let audit_opts = sip_net_testkit::ScopedAuditOptions {
             cross_message_rules: sip_net_testkit::rfc_cross_message_rules(),
+            sip_over_streams,
             ..Default::default()
         };
         let wrapped = sip_net_testkit::with_all_contracts(
@@ -214,15 +214,12 @@ impl Harness {
             stream_options.clone(),
         );
         super::panic_note::install();
-        let anchors: Rc<RefCell<Vec<crate::anchors::AnchorTag>>> =
-            Rc::new(RefCell::new(Vec::new()));
         let description: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
         let artifact_dump = ArtifactDump::new(
             name.clone(),
             description.clone(),
             wrapped.recording.channel(),
             recorder.clone(),
-            anchors.clone(),
             stream_options.clone(),
         );
         let waivers: Rc<RefCell<Vec<WaiverState>>> = Rc::new(RefCell::new(Vec::new()));
@@ -251,7 +248,6 @@ impl Harness {
             artifact_dump,
             waivers,
             recv_timeout,
-            anchors,
             finish_settles: RefCell::new(Vec::new()),
             judges,
             bound: RefCell::new(Vec::new()),
@@ -297,27 +293,6 @@ impl Harness {
     /// demands of a real UA.
     pub fn seed_ids(&self, seed: u64) {
         self.ids.seed(seed);
-    }
-
-    /// Label a message `agent` received with a canonical **anchor** name
-    /// (ADR-0019) — e.g. `tag_anchor(&bob1, "initialInvite", uas.request())`.
-    /// The tag stores the message's identity keys; the E2E check engine
-    /// resolves `<agent>.<anchor>` to the recorded wire entry post-call via
-    /// [`RunReport::anchors`]. Tagging the same `(agent, anchor)` twice keeps
-    /// both (resolution takes the first — re-tag deliberately, not by accident).
-    pub fn tag_anchor(
-        &self,
-        agent: &Agent,
-        anchor: impl Into<String>,
-        keys: impl Into<crate::anchors::AnchorKeys>,
-    ) {
-        self.anchors.borrow_mut().push(crate::anchors::AnchorTag {
-            agent: agent.name().to_string(),
-            anchor: anchor.into(),
-            agent_addr: agent.addr(),
-            keys: keys.into(),
-            sent: false,
-        });
     }
 
     /// Set the report description (the cell is shared with the Drop-path
@@ -395,8 +370,7 @@ impl Harness {
     /// Declare and bind a named UA at `addr` (e.g. `"127.0.0.1:5060"`, port 0
     /// resolved to the OS's). The bind is role-tagged `{Uac, Uas}` — a test UA
     /// originates and answers but is never a proxy, so proxy-subject RFC rules
-    /// (no-target-404, 100-within-200ms, strict-route rewrite, PRACK forwarding)
-    /// do not judge its lane. Use [`agent_with_roles`](Self::agent_with_roles) to override.
+    /// (100-within-200ms, strict-route rewrite) do not judge its lane. Use [`agent_with_roles`](Self::agent_with_roles) to override.
     pub async fn agent(&self, name: impl Into<String>, addr: &str) -> Agent {
         let roles = HashSet::from([sip_net::UaRole::Uac, sip_net::UaRole::Uas]);
         self.agent_with_roles(name, addr, roles).await
@@ -477,11 +451,13 @@ impl Harness {
             dialogs,
             steps: self.steps(),
             answers_as: Party::Callee,
+            serves: sip_message::generators::B2BUA_ALLOW,
             advertised: Arc::default(),
             arrivals: Some(arrivals),
             voice: self.agent_voice(),
             decoration: Default::default(),
             contact_form: Default::default(),
+            sessions: Some(Arc::default()),
         };
         self.keep_bound(&agent);
         agent
@@ -511,6 +487,12 @@ impl Harness {
     pub(crate) fn register_lane(&self, addr: SocketAddr, name: String, tag: NetworkTag) {
         self.addrs.note_bound(addr);
         self.recorder.register_lane(addr, name, tag);
+    }
+
+    /// Name `name` the party a test drives itself on a connection from `addr`:
+    /// the report shows it, and a waiver can be scoped to it.
+    pub fn name_connection(&self, name: &str, addr: SocketAddr) {
+        self.register_lane(addr, name.to_string(), NetworkTag::Ext);
     }
 
     /// The shared monotonic id source, so `callee_group`'s logical agents mint
@@ -599,7 +581,6 @@ impl Harness {
             self.recorder.clone(),
             self.recording.channel().snapshot(),
             Ok(()),
-            self.anchors.borrow().clone(),
         )
         .reading_streams_with(self.stream_options.get())
     }
@@ -629,7 +610,7 @@ impl Harness {
         let events = self.recording.channel().snapshot();
         // The full RFC suite runs ONCE per finished run: this set feeds the hard
         // gate below and is seeded into the report so the projection reuses it.
-        let audit = sip_net_testkit::evaluate_rfc_audit(&events);
+        let audit = self.recording.rfc_audit(&events);
         let rfc_findings = audit.findings;
         // Hard gate on the RFC CSeq rule(s) BEFORE the structural close: a CSeq
         // violation must fail the test (a real UA would reject these). Skip if the
@@ -700,23 +681,17 @@ impl Harness {
         self.artifact_dump.disarm();
         let listened = self.voices().listener_findings(&self.waivers.borrow());
         let audit = self.recording.close().await;
-        let anchors = self.anchors.borrow().clone();
         let description = self.description.borrow().clone();
-        let mut report = RunReport::from_recording(
-            self.name,
-            description,
-            self.recorder,
-            events,
-            audit,
-            anchors,
-        )
-        .reading_streams_with(self.stream_options.get());
+        let mut report =
+            RunReport::from_recording(self.name, description, self.recorder, events, audit)
+                .reading_streams_with(self.stream_options.get());
         let measured = media.iter().flat_map(|m| m.measured.clone()).collect();
         report.seed_rfc_findings([rfc_findings, measured, listened].concat());
         report.seed_waived_sut_findings(waived_sut);
         if let Some(media) = media {
             report.seed_media(media.trace, media.findings, media.forwarding);
         }
+        super::trace_dump::write_passing(&report);
         report
     }
 }

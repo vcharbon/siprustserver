@@ -8,12 +8,13 @@
 //! for the cascade).
 
 use super::session::Reoffer;
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use tokio::time::Instant;
 
 use sip_message::generators::InDialogMethod;
-use sip_template::{EmitOpts, MessageTemplate};
+use sip_template::MessageTemplate;
 
 pub use super::barrier::Barrier;
 use super::barrier::{await_paced, await_pred};
@@ -250,16 +251,11 @@ pub enum GoalStep {
     /// template twin of [`Invite`](Self::Invite): frozen headers/body ride
     /// verbatim, the stack regenerates the tier-1 fields, and `plan`/`via`
     /// route it exactly as a plain `Invite` goal's.
-    InviteTemplate {
-        callee: &'static str,
-        plan: Option<InvitePlan>,
-        template: MessageTemplate,
-        opts: EmitOpts,
-    },
+    InviteTemplate { callee: &'static str, plan: Option<InvitePlan>, template: MessageTemplate },
     /// Send an in-dialog (or, with `early`, early-dialog — RFC 3311 §5.1)
     /// request from a template; the method is read from the template. Opens the
     /// method's ledger obligation like its semantic twin would.
-    RequestTemplate { template: MessageTemplate, opts: EmitOpts, early: bool },
+    RequestTemplate { template: MessageTemplate, early: bool },
     /// Answer this actor's BOUND server transaction from a template (status and
     /// reason read from the template). The binding is the transaction the
     /// nearest preceding [`ExpectRequest`](Self::ExpectRequest) consumed, else
@@ -268,7 +264,7 @@ pub enum GoalStep {
     /// policy answer. `early` names the fork this response belongs to: each
     /// distinct id is a distinct To-tag on the SAME server transaction
     /// (RFC 3261 §12.1.2); the final's id names the winner.
-    RespondTemplate { template: MessageTemplate, opts: EmitOpts, early: Option<EarlyId> },
+    RespondTemplate { template: MessageTemplate, early: Option<EarlyId> },
     /// Answer the bound server transaction by POLICY — the completion verb for
     /// flows that stop following a capture. SDP answer from the actor's
     /// `MediaState`; same dialog/ACK bookkeeping as a disposition answer.
@@ -421,9 +417,12 @@ impl Goal {
 }
 
 /// A sequential cursor over an endpoint's goals — the next un-fired goal is the
-/// one the reactor's goal arm waits on.
+/// one the reactor's goal arm waits on. A goal's memory goes as the cursor
+/// passes it: a held call holds the goals it still owes.
 pub struct GoalCursor {
-    goals: Vec<Goal>,
+    /// The un-fired goals, the pending one first.
+    goals: VecDeque<Box<Goal>>,
+    /// How many goals the cursor passed.
     cursor: usize,
     /// The absolute instant the pending goal's post-guard dwell elapses — set
     /// the FIRST time the guard is seen holding, and kept across re-polls (the
@@ -447,14 +446,14 @@ pub struct GoalCursor {
 impl GoalCursor {
     pub fn new(goals: Vec<Goal>, role: &'static str, pacing: Pacing) -> Self {
         let unsent = Vec::new();
-        Self { goals, cursor: 0, ready_at: None, waiting_since: None, role, pacing, unsent }
+        let mut owed = VecDeque::with_capacity(goals.len());
+        owed.extend(goals.into_iter().map(Box::new));
+        Self { goals: owed, cursor: 0, ready_at: None, waiting_since: None, role, pacing, unsent }
     }
 
-    /// Keep the strays among the goals from the cursor to `end`, passed over
-    /// unfired.
-    fn pass_over(&mut self, end: usize) {
-        let passed = self.goals.get(self.cursor..end).unwrap_or_default();
-        self.unsent.extend(passed.iter().filter_map(|g| match g.step {
+    /// Keep the strays among the next `count` goals, passed over unfired.
+    fn pass_over(&mut self, count: usize) {
+        self.unsent.extend(self.goals.iter().take(count).filter_map(|g| match g.step {
             GoalStep::Stray(stray) => Some(stray),
             _ => None,
         }));
@@ -467,17 +466,12 @@ impl GoalCursor {
 
     /// Whether an un-fired goal remains.
     pub fn has_pending(&self) -> bool {
-        self.cursor < self.goals.len()
-    }
-
-    /// Whether every goal has fired.
-    pub fn is_exhausted(&self) -> bool {
-        self.cursor >= self.goals.len()
+        !self.goals.is_empty()
     }
 
     /// The next un-fired goal's step, if any.
     pub(super) fn next_step(&self) -> Option<&GoalStep> {
-        self.goals.get(self.cursor).map(|g| &g.step)
+        self.goals.front().map(|g| &g.step)
     }
 
     /// The cursor's index — the goal-list position of the next un-fired goal
@@ -497,7 +491,8 @@ impl GoalCursor {
     /// before they could fire, so none of them is owed.
     pub(super) fn abandon(&mut self) {
         self.pass_over(self.goals.len());
-        self.cursor = self.goals.len();
+        self.cursor += self.goals.len();
+        self.goals = VecDeque::new();
         self.ready_at = None;
         self.waiting_since = None;
         self.pacing.withdraw(self.role, Dwell::Goal);
@@ -505,7 +500,7 @@ impl GoalCursor {
 
     /// The steps of every un-fired goal, in order — the park-or-react match set.
     pub(super) fn remaining_steps(&self) -> impl Iterator<Item = &GoalStep> {
-        self.goals[self.cursor.min(self.goals.len())..].iter().map(|g| &g.step)
+        self.goals.iter().map(|g| &g.step)
     }
 
     /// Resolve once the next pending goal's guard holds (immediately for
@@ -523,7 +518,7 @@ impl GoalCursor {
         timeout: Duration,
         moot: impl Fn(&super::state::StateInner) -> bool,
     ) -> Result<Option<GoalStep>, StepError> {
-        let Some(goal) = self.goals.get(self.cursor) else {
+        let Some(goal) = self.goals.front() else {
             return std::future::pending().await;
         };
         // Lift the guard/delay out so the dwell anchor below can borrow `self`
@@ -544,7 +539,7 @@ impl GoalCursor {
             return Ok(None);
         }
         if !obs.with_snapshot(|s| guard.holds(s)) {
-            self.pass_over(self.cursor + 1);
+            self.pass_over(1);
             return Ok(None);
         }
         if !delay.is_zero() {
@@ -552,14 +547,37 @@ impl GoalCursor {
             self.pacing.dwell_until(self.role, Dwell::Goal, at);
             tokio::time::sleep_until(at).await;
         }
-        Ok(Some(self.goals[self.cursor].step.clone()))
+        Ok(self.next_step().cloned())
     }
 
     /// Advance past the goal that just fired (resets the dwell and deadline
     /// anchors for the next goal).
     pub fn advance(&mut self) {
-        self.cursor += 1;
+        if self.goals.pop_front().is_some() {
+            self.cursor += 1;
+        }
         self.ready_at = None;
         self.waiting_since = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fired goal goes, and a failure is still attributed to its goal's place
+    /// in the list the actor was given.
+    #[test]
+    fn a_fired_goal_leaves_the_cursor_at_its_place_in_the_list() {
+        let goals = vec![
+            Goal::new(Barrier::None, GoalStep::Reinvite),
+            Goal::new(Barrier::None, GoalStep::Bye),
+        ];
+        let mut cursor = GoalCursor::new(goals, "alice", Pacing::default());
+        cursor.advance();
+        assert_eq!((cursor.pending(), cursor.goals.len()), (Some(("bye", 1)), 1));
+        cursor.advance();
+        cursor.advance();
+        assert_eq!((cursor.position(), cursor.has_pending()), (2, false));
     }
 }

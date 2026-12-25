@@ -22,9 +22,10 @@ use call::Call;
 use sip_message::{SipRequest, SipResponse};
 use sip_txn::TransactionLayer;
 
+use super::materialise::names_caller_invite;
 use super::responses::build_unborn_503;
 use super::RouterCtx;
-use crate::admission::{class_of, first_refusal, Refusals, Refused, RouterReadings};
+use crate::admission::{class_of, first_refusal, Refusals, RouterReadings};
 use crate::capacity::{CapacityReading, Occupancy};
 use crate::dispatch::DispatchClass;
 use crate::new_calls::Refusal;
@@ -42,9 +43,17 @@ struct UnbornInner {
     by_call: Mutex<ByCall>,
 }
 
-/// The admitted INVITEs not born yet of each `callRef`: each one's CSeq
-/// number and how many holds it has.
-type ByCall = HashMap<Arc<str>, Vec<(u32, u32)>>;
+/// The admitted INVITEs not born yet of each `callRef`.
+type ByCall = HashMap<Arc<str>, Vec<HeldInvite>>;
+
+/// One admitted INVITE not born yet.
+#[derive(Debug)]
+struct HeldInvite {
+    cseq: u32,
+    /// The authenticated peer that sent it, if any.
+    peer: Option<Arc<str>>,
+    holds: u32,
+}
 
 impl Unborn {
     /// Admitted calls not born yet.
@@ -63,19 +72,36 @@ impl Unborn {
     /// Whether a new call on `call_ref` whose INVITE carries CSeq `cseq` is
     /// admitted and not born yet.
     pub(super) fn holds(&self, call_ref: &str, cseq: u32) -> bool {
-        self.inner.lock().get(call_ref).is_some_and(|held| held.iter().any(|(c, _)| *c == cseq))
+        self.any(call_ref, |held| held.cseq == cseq)
     }
 
-    /// One more admitted call on `call_ref`, its INVITE carrying CSeq `cseq`,
-    /// until the returned hold is dropped.
-    pub(super) fn admit(&self, call_ref: &str, cseq: u32) -> UnbornCall {
+    /// Whether the call [`holds`](Self::holds) tells of is of `peer`, the
+    /// authenticated one that sent its INVITE.
+    fn holds_of(&self, call_ref: &str, cseq: u32, peer: Option<&str>) -> bool {
+        self.any(call_ref, |held| held.cseq == cseq && held.peer.as_deref() == peer)
+    }
+
+    /// Whether a new call on `call_ref` is admitted and not born yet, sent by
+    /// another authenticated peer than `peer`, one of them being nobody known
+    /// included.
+    pub(super) fn holds_of_another(&self, call_ref: &str, peer: Option<&str>) -> bool {
+        self.any(call_ref, |held| held.peer.as_deref() != peer)
+    }
+
+    fn any(&self, call_ref: &str, is: impl Fn(&HeldInvite) -> bool) -> bool {
+        self.inner.lock().get(call_ref).is_some_and(|held| held.iter().any(is))
+    }
+
+    /// One more admitted call on `call_ref`, its INVITE carrying CSeq `cseq` and
+    /// sent by the authenticated `peer`, if any, until the returned hold is dropped.
+    pub(super) fn admit(&self, call_ref: &str, cseq: u32, peer: Option<&Arc<str>>) -> UnbornCall {
         let mut by_call = self.inner.lock();
         let call_ref: Arc<str> =
             by_call.get_key_value(call_ref).map_or_else(|| Arc::from(call_ref), |(k, _)| k.clone());
         let held = by_call.entry(call_ref.clone()).or_default();
-        match held.iter_mut().find(|(c, _)| *c == cseq) {
-            Some((_, n)) => *n += 1,
-            None => held.push((cseq, 1)),
+        match held.iter_mut().find(|held| held.cseq == cseq) {
+            Some(held) => held.holds += 1,
+            None => held.push(HeldInvite { cseq, peer: peer.cloned(), holds: 1 }),
         }
         drop(by_call);
         self.inner.total.fetch_add(1, Ordering::AcqRel);
@@ -106,10 +132,10 @@ impl Drop for UnbornCall {
     fn drop(&mut self) {
         let mut by_call = self.inner.lock();
         if let Some(held) = by_call.get_mut(&self.call_ref) {
-            if let Some((_, n)) = held.iter_mut().find(|(c, _)| *c == self.cseq) {
-                *n = n.saturating_sub(1);
+            if let Some(held) = held.iter_mut().find(|held| held.cseq == self.cseq) {
+                held.holds = held.holds.saturating_sub(1);
             }
-            held.retain(|&(_, n)| n > 0);
+            held.retain(|held| held.holds > 0);
             if held.is_empty() {
                 by_call.remove(&self.call_ref);
             }
@@ -125,6 +151,19 @@ impl Drop for UnbornCall {
 /// queue another request opened is no admitted call.
 pub(super) fn is_copy(ctx: &RouterCtx, call_ref: &str, req: &SipRequest) -> bool {
     invite_here(ctx, call_ref, req.cseq().seq())
+}
+
+/// Whether the INVITE of `call_ref` carrying CSeq `cseq` that `peer` cancels is
+/// here, as [`invite_here`] tells, and no other peer's.
+pub(super) fn cancelled_here(
+    ctx: &RouterCtx,
+    call_ref: &str,
+    cseq: u32,
+    peer: Option<&str>,
+) -> bool {
+    let its_own = |call: &Call| copies(call, cseq) && call.a_leg.peer_name() == peer;
+    ctx.unborn.holds_of(call_ref, cseq, peer)
+        || ctx.state.resident(call_ref).is_some_and(|call| its_own(&call))
 }
 
 /// Whether the INVITE of `call_ref` carrying CSeq `cseq` is here: admitted
@@ -143,21 +182,19 @@ fn copies(call: &Call, cseq: u32) -> bool {
 }
 
 /// Whether `req`, a copy of `call`'s own INVITE, retransmits that INVITE
-/// once answered: it names the INVITE's server transaction, top-Via branch
-/// and sent-by (RFC 3261 §17.2.3), and that transaction sent its final, so
-/// the copy is owed no other (§17.2.1). Any other copy is answered as a
-/// request merged with it (§8.2.2.2).
+/// once answered: it names the INVITE's server transaction
+/// ([`names_caller_invite`]), which sent its final, so the copy is owed no
+/// other (RFC 3261 §17.2.1). Any other copy is judged at its turn
+/// (`super::unrestored`).
 fn retransmits_answered(call: &Call, req: &SipRequest) -> bool {
-    call.a_leg.invite_final_sent().is_some()
-        && sip_txn::ServerTxnKey::of(req)
-            .is_some_and(|key| super::materialise::caller_invite_key(call) == Some(key))
+    call.a_leg.invite_final_sent().is_some() && names_caller_invite(call, req)
 }
 
 /// Whether the new INVITE `req` of `call_ref` retransmits the live call's
 /// answered INVITE after its transaction ended ([`retransmits_answered`]):
 /// then it is absorbed as it arrives, before any turn. The transaction the
 /// layer opened for it, which arms no 100 before a consult (ADR-0070), is
-/// relinquished with nothing sent, and the copy is counted refused. A copy of a call answered after this read gets the turn's 482.
+/// relinquished with nothing sent, and the copy is counted refused.
 pub(super) async fn absorbs_retransmission(
     ctx: &RouterCtx,
     call_ref: &str,
@@ -175,7 +212,7 @@ pub(super) async fn absorbs_retransmission(
 }
 
 /// Judge the new INVITE `req` of `call_ref`, from `src` on the home at place
-/// `home`, offered as `dispatch`: refused on the identity of a call a peer
+/// `home`, sent by the authenticated `peer`, if any, offered as `dispatch`: refused on the identity of a call a peer
 /// discharged ([`super::discharged`]), then on the router rungs. Refused, it
 /// is answered from that home and counted here and `None` is returned;
 /// admitted, the returned hold counts it until its call is born.
@@ -183,7 +220,7 @@ pub(super) async fn admit(
     ctx: &RouterCtx,
     call_ref: &str,
     req: &SipRequest,
-    (src, home): (SocketAddr, u8),
+    (src, home, peer): (SocketAddr, u8, Option<&Arc<str>>),
     dispatch: DispatchClass,
 ) -> Option<UnbornCall> {
     if super::discharged::refuses(ctx, req) {
@@ -191,12 +228,12 @@ pub(super) async fn admit(
         return None;
     }
     match judge(ctx, call_ref, req, dispatch) {
-        Some(refused) => {
-            answer(&ctx.txn, &ctx.refusals, req, (src, home), refused).await;
-            ctx.metrics.new_calls().reject(refused.reason, class_of(req));
+        Some(reason) => {
+            answer(&ctx.txn, &ctx.refusals, req, (src, home)).await;
+            ctx.metrics.new_calls().reject(reason, class_of(req));
             None
         }
-        None => Some(ctx.unborn.admit(call_ref, req.cseq().seq())),
+        None => Some(ctx.unborn.admit(call_ref, req.cseq().seq(), peer)),
     }
 }
 
@@ -207,7 +244,7 @@ fn judge(
     call_ref: &str,
     req: &SipRequest,
     dispatch: DispatchClass,
-) -> Option<Refused> {
+) -> Option<Refusal> {
     first_refusal(class_of(req), &Readings { ctx, call_ref, dispatch })
 }
 
@@ -229,8 +266,8 @@ impl RouterReadings for Readings<'_> {
     fn panic_elu(&self) -> (f64, f64) {
         self.ctx.overload.panic_elu()
     }
-    fn token_wait_sec(&self) -> u32 {
-        self.ctx.overload.token_wait_sec()
+    fn holds_token(&self) -> bool {
+        self.ctx.overload.holds_token()
     }
     fn event_queue_refusing(&self) -> bool {
         self.ctx.readiness.queue_gate().is_some_and(|gate| gate.read())
@@ -255,7 +292,7 @@ pub(super) fn queued(ctx: &RouterCtx) {
 }
 
 /// Answer the new INVITE `req` from `src` on the home at place `home`,
-/// refused for `refused`, through its server transaction
+/// refused by a rung, through its server transaction
 /// ([`reply_to`](super::reply_to::reply_to)). The caller counts it. A request
 /// whose lines no response can echo is left to its transaction's lifetime.
 pub(super) async fn answer(
@@ -263,9 +300,8 @@ pub(super) async fn answer(
     refusals: &Refusals,
     req: &SipRequest,
     arrival: (SocketAddr, u8),
-    refused: Refused,
 ) {
-    let Ok(resp) = refusals.answer(req, refused) else { return };
+    let Ok(resp) = refusals.answer(req) else { return };
     send(txn, resp, req, arrival).await;
 }
 
@@ -282,7 +318,7 @@ pub(super) async fn refuse_unborn(
     reason: Refusal,
 ) {
     ctx.metrics.new_calls().reject(reason, class_of(req));
-    let minted = ctx.stateless_tagger.for_request(req).0;
+    let minted = ctx.stateless_tagger.for_request(req);
     let advertised = &ctx.config.minted_final_advertisement;
     let Ok(resp) = build_unborn_503(req, minted, advertised) else { return };
     send(&ctx.txn, resp, req, arrival).await;
@@ -297,7 +333,7 @@ pub(super) async fn send(
     req: &SipRequest,
     (src, home): (SocketAddr, u8),
 ) {
-    let dest = super::reply_to::reply_to(req, src);
+    let dest = super::reply_to::reply_to(txn, req, (src, home));
     let _ = txn.send_response_on(resp, dest, sip_txn::HomeId::new(home)).await;
 }
 

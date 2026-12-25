@@ -84,6 +84,17 @@ pub fn response_destination(via: &Via) -> Option<SocketAddr> {
     ip_socket_addr(host, port)
 }
 
+/// The address to open a connection to for a response whose top Via is `via`
+/// once the connection of its request is closed (RFC 3261 §18.2.2): the
+/// observed host, at the port the hop listens on, its
+/// transport's default when it names none. `None` as
+/// [`response_destination`].
+pub fn reopened_destination(via: &Via) -> Option<SocketAddr> {
+    let (host, _) = via.response_target();
+    let default = if via.transport().eq_ignore_ascii_case("TLS") { 5061 } else { 5060 };
+    ip_socket_addr(host, via.sent_by().port().unwrap_or(default))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

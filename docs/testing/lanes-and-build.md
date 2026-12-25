@@ -25,6 +25,18 @@ moment to write its paused-clock equivalent for the default lane. A slow
 paused-clock test stays in the default lane: cut its timer churn at the source
 (clock guide, rule 5).
 
+`just test-connections [filterset]` runs the default lane of every crate that
+uses `scenario-harness` again with its SIP over connections, then over TLS
+(`SCENARIO_TRANSPORT=tcp`, `tls`). It is part of `test-slow`, never of `test`. No
+test is listed: a harness whose network loses, holds or fails datagrams, or
+whose caller lent the network, keeps UDP by itself. A test that needs datagrams
+for a reason its network cannot tell declares it:
+`Harness::with_hop_resends` where the scenario counts on a message sent twice hop by
+hop, which nothing is over connections, else
+`SimulatedSignalingNetwork::datagrams_only(reason)`. The lane ends with how many
+harnesses ran over connections and how many kept UDP, by reason: the failover
+crates all do. A test that binds a network without a `Harness` is not replayed.
+
 ## Compiling ([ADR-0029](../adr/0029-dev-build-cost.md))
 
 `just` is the entry point, run it bare to list the lanes. `just comments-added`, `just clippy-new`

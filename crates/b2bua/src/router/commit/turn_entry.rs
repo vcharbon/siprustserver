@@ -4,22 +4,27 @@
 //! answers to the CANCEL it took, then the transactions it relinquishes, its
 //! SIP in emission order, each message from its home ([`super::send_home`]),
 //! its limiter releases and its requests to outside services, and marks the
-//! turn [`Left`](TurnPoint::Left) last.
+//! turn [`Left`](TurnPoint::Left) last. Each is a step of its own: one that
+//! panics keeps none behind it.
 
 use std::sync::Arc;
 
-use call::{Call, TxnKind};
+use call::{Call, CallModelState, TxnKind};
 use sip_message::header::Via;
 use sip_message::{Method, SipRequest, SipResponse};
-use sip_txn::{HomeId, HomeSendError, ServerTxnKey};
+use sip_net::stream::PeerName;
+use sip_txn::{HomeId, HomeSendError, NextHop, ServerTxnKey};
 
 use super::held::HeldCancel;
+use super::steps::Steps;
+use crate::dispatch::HandlerFailure;
 use crate::effects::{FireAndForgetEffect, OutboundBody, OutboundSipEffect, OutboundTxnMode};
 use crate::router::callouts;
 use crate::router::cannot_leave::{self, CannotLeave};
+use crate::router::cut_short;
 use crate::router::turn_mark::{reach, TurnKind};
 use crate::router::RouterCtx;
-use crate::turn_probe::{Released, TurnPoint};
+use crate::turn_probe::{EntryStep, Released, TurnPoint};
 
 /// What one turn sends off the node.
 pub(super) struct TurnEntry {
@@ -76,81 +81,168 @@ impl TurnEntry {
         }
     }
 
-    /// Send everything, then mark the turn left, `released` as it was.
-    /// [`Released::Superseded`]: the call's backup served the call since, so
-    /// none of the turn's SIP, limiter releases or outside requests leaves;
-    /// the transactions its turn took go as a turn landing nothing leaves
-    /// them ([`super::thaw_landing`]).
-    pub async fn run(self, released: Released) {
-        if released == Released::Superseded {
-            return self.run_superseded().await;
-        }
+    /// Send everything, then mark the turn left, `released` as it was. Never
+    /// panics: each thing sent is a step of its own ([`Steps`]), and a panic
+    /// is reported once they all ran ([`report_panicked`]), what no other turn
+    /// sends again made good first ([`Self::make_good`]); `false` when a step
+    /// panicked. [`Released::Superseded`]: the call's backup served the call
+    /// since, so none of the turn's SIP, limiter releases or outside requests
+    /// leaves; the transactions its turn took go as a turn landing nothing
+    /// leaves them ([`super::thaw_landing`]).
+    pub async fn run(mut self, released: Released) -> bool {
+        let mut steps = Steps::default();
+        let superseded = released == Released::Superseded;
+        let callouts = std::mem::take(&mut self.callouts);
         let ctx = &self.ctx;
         let call_ref = self.call_ref.as_str();
         if let Some(reinvite) = &self.trying {
-            let _ = ctx.txn.release_trying(reinvite).await;
+            steps.run(self.answer_trying(reinvite, superseded)).await;
         }
         if let Some(branch) = &self.ack {
-            let _ = ctx.txn.release_ack(branch).await;
+            steps.run(self.release_ack(branch)).await;
         }
         if let Some(held) = &self.cancel {
-            held.release(ctx, &self.call).await;
+            steps.run(self.release_cancel(held)).await;
         }
-        self.relinquish_answered().await;
-        for eff in &self.outbound {
-            emit(ctx, call_ref, &self.call, eff, self.now_ms).await;
-        }
-        for key in &self.limiter_releases {
-            ctx.limiter.release(key);
-            if crate::trace::sampled(&self.call) {
-                crate::trace::emit::limiter(&self.call, self.now_ms, "release queued", key);
-            }
-        }
-        for eff in self.callouts {
-            call_out(ctx, &self.call, eff);
-        }
-        let (version, wrote, kind) = self.mark;
-        reach(ctx, call_ref, TurnPoint::Left, version, wrote, kind, Some(released)).await;
-    }
-
-    /// The entry of a turn its call's backup superseded: the re-INVITE whose
-    /// 100 the layer holds is relinquished unanswered, the ACK of the non-2xx
-    /// final and the CANCEL's answers are released as for a turn that took
-    /// nothing ([`super::release_untaken`]), the answered INVITEs' server
-    /// transactions go; no SIP of the turn, limiter release or outside
-    /// request leaves.
-    async fn run_superseded(self) {
-        let ctx = &self.ctx;
-        if let Some(key) = self.trying.as_ref().and_then(ServerTxnKey::of) {
-            let _ = ctx.txn.relinquish_unanswered_server(key).await;
-        }
-        if let Some(branch) = &self.ack {
-            let _ = ctx.txn.release_ack(branch).await;
-        }
-        if let Some(held) = &self.cancel {
-            held.release(ctx, &self.call).await;
-        }
-        self.relinquish_answered().await;
-        let (version, wrote, kind) = self.mark;
-        let released = Some(Released::Superseded);
-        reach(ctx, &self.call_ref, TurnPoint::Left, version, wrote, kind, released).await;
-    }
-
-    /// Let the server transactions of the answered INVITEs the turn names go.
-    async fn relinquish_answered(&self) {
         for via in &self.relinquish {
-            if let Some(branch) = via.branch() {
-                let key =
-                    ServerTxnKey::invite(branch.to_string(), sip_message::header::SentBy::of(via));
-                let _ = self.ctx.txn.relinquish_server(key).await;
+            steps.run(self.relinquish_answered(via)).await;
+        }
+        if !superseded {
+            for eff in &self.outbound {
+                steps.run(self.send(eff)).await;
+            }
+            for key in &self.limiter_releases {
+                steps.run(async { self.release_limiter(key) }).await;
+            }
+            for eff in callouts {
+                steps.run(async { self.call_out(eff) }).await;
             }
         }
+        if steps.panicked() && !superseded {
+            Box::pin(self.make_good(&mut steps)).await;
+        }
+        let (version, wrote, kind) = self.mark;
+        let left = reach(ctx, call_ref, TurnPoint::Left, version, wrote, kind, Some(released));
+        steps.run(left).await;
+        report_panicked(ctx, call_ref, steps, released)
     }
+
+    /// Do again, each a step of `steps`, what an entry that panicked may have
+    /// kept from leaving and nothing else sends, to no effect where it left:
+    /// the non-2xx it carries to the caller's initial INVITE, from the record
+    /// whatever that reads ([`cut_short::send_stated_final`]), and the releases
+    /// a call the turn ended owes ([`cut_short::release_owed`]). What the layer
+    /// holds for the turn leaves at the layer's bound, or with the call.
+    async fn make_good(&self, steps: &mut Steps) {
+        let (ctx, call_ref) = (&self.ctx, self.call_ref.as_str());
+        if self.refuses_the_caller() {
+            cut_short::send_stated_final(ctx, call_ref, &self.call, steps).await;
+        }
+        if self.call.state == CallModelState::Terminated {
+            cut_short::release_owed(ctx, call_ref, &self.call, steps).await;
+        }
+    }
+
+    /// Whether the entry carries a non-2xx final of an INVITE to the caller.
+    /// The record states one of her initial INVITE alone.
+    fn refuses_the_caller(&self) -> bool {
+        self.outbound.iter().any(|eff| match &eff.body {
+            OutboundBody::Response(resp) => {
+                resp.status() >= 300
+                    && *resp.cseq().method() == Method::Invite
+                    && eff.leg_id.as_ref() == Some(&self.call.a_leg.leg_id)
+            }
+            _ => false,
+        })
+    }
+
+    /// Send the first provisional of `reinvite` or, for a turn its call's backup
+    /// `superseded`, let its server transaction go unanswered.
+    async fn answer_trying(&self, reinvite: &SipRequest, superseded: bool) {
+        self.starts(EntryStep::Trying);
+        if !superseded {
+            let _ = self.ctx.txn.release_trying(reinvite).await;
+        } else if let Some(key) = ServerTxnKey::of(reinvite) {
+            let _ = self.ctx.txn.relinquish_unanswered_server(key).await;
+        }
+    }
+
+    /// Let the server transaction of the answered INVITE received with `via` go.
+    async fn relinquish_answered(&self, via: &Via) {
+        self.starts(EntryStep::Relinquish);
+        if let Some(branch) = via.branch() {
+            let sent_by = sip_message::header::SentBy::of(via);
+            let key = ServerTxnKey::invite(branch.to_string(), sent_by);
+            let _ = self.ctx.txn.relinquish_server(key).await;
+        }
+    }
+
+    /// Let the layer send the ACK it holds on the client INVITE at `branch`.
+    async fn release_ack(&self, branch: &str) {
+        self.starts(EntryStep::Ack);
+        let _ = self.ctx.txn.release_ack(branch).await;
+    }
+
+    /// Let the layer send the answers to the CANCEL `held`.
+    async fn release_cancel(&self, held: &HeldCancel) {
+        self.starts(EntryStep::Cancel);
+        held.release(&self.ctx, &self.call).await;
+    }
+
+    /// Tell the turn probe that the entry starts `step`.
+    fn starts(&self, step: EntryStep) {
+        self.ctx.turn_probe.entry_step(&self.ctx.config.self_ordinal, &self.call_ref, step);
+    }
+
+    /// Put the turn's message `eff` on the wire.
+    async fn send(&self, eff: &OutboundSipEffect) {
+        let (ctx, call_ref) = (&self.ctx, self.call_ref.as_str());
+        ctx.turn_probe.send_step(&ctx.config.self_ordinal, call_ref).await;
+        emit(ctx, call_ref, &self.call, eff, self.now_ms).await;
+    }
+
+    /// Queue the release of the limiter hold `key`.
+    fn release_limiter(&self, key: &str) {
+        self.starts(EntryStep::LimiterRelease);
+        self.ctx.limiter.release(key);
+        if crate::trace::sampled(&self.call) {
+            crate::trace::emit::limiter(&self.call, self.now_ms, "release queued", key);
+        }
+    }
+
+    /// Start the turn's request `eff` to an outside service.
+    fn call_out(&self, eff: FireAndForgetEffect) {
+        self.starts(EntryStep::Callout);
+        start_callout(&self.ctx, &self.call, eff);
+    }
+}
+
+/// Close the `steps` of an entry of `call_ref` released as `released`: a panic
+/// is counted once and, on a call that lives on here, strikes it once, as a
+/// panicked turn does. A call that ended is released by the turn that ended
+/// it, one released here or served by its backup since needs no verdict, and
+/// a verdict sent for none of them could meet a later call of its identity.
+/// `true` when no step panicked.
+pub(super) fn report_panicked(
+    ctx: &RouterCtx,
+    call_ref: &str,
+    steps: Steps,
+    released: Released,
+) -> bool {
+    if !steps.close(ctx, call_ref, "a call's outbox entry") {
+        return true;
+    }
+    let gone = matches!(released, Released::CallReleased | Released::Superseded);
+    let live = |state| state != CallModelState::Terminated;
+    if !gone && ctx.state.model_state(call_ref).is_some_and(live) {
+        ctx.reaper.report(call_ref, HandlerFailure::Panicked);
+    }
+    false
 }
 
 /// Start the off-turn request `eff` of `call` to an outside service, whose
 /// answer a later turn takes (see `callouts`).
-fn call_out(ctx: &Arc<RouterCtx>, call: &Call, eff: FireAndForgetEffect) {
+fn start_callout(ctx: &Arc<RouterCtx>, call: &Call, eff: FireAndForgetEffect) {
     match eff {
         FireAndForgetEffect::ReferAsyncHttp { call_ref, request } => {
             callouts::spawn_refer_callout(ctx, call, call_ref, request);
@@ -224,18 +316,21 @@ pub(in crate::router) async fn emit(
     eff: &OutboundSipEffect,
     now_ms: i64,
 ) {
-    let Some(dest) = sip_net::ip_socket_addr(&eff.destination.0, eff.destination.1) else {
-        cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::Unaddressable);
-        return;
+    let home = super::send_home::home_of(&ctx.config, call, eff);
+    let connected = |peer: &PeerName| ctx.txn.address_of(peer, home?);
+    let hop = match super::send_home::hop_of(call, eff, connected) {
+        Ok(hop) => hop,
+        Err(why) => return cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, why),
     };
-    if cannot_leave::too_long(eff, dest) {
-        cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::TooLong);
-        return;
-    }
-    let Some(home) = super::send_home::home_of(&ctx.config, call, eff) else {
+    let dest = hop.address;
+    let Some(home) = home else {
         cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::UnservedHome);
         return;
     };
+    if !ctx.txn.is_over_connections(home) && cannot_leave::too_long(eff, dest) {
+        cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::TooLong);
+        return;
+    }
     let unserved = || {
         cannot_leave::fail(ctx, call_ref, call.incarnation(), eff, CannotLeave::UnservedHome);
     };
@@ -271,7 +366,7 @@ pub(in crate::router) async fn emit(
                 repeated.code(),
             );
             let (wire, _) = emission.wire();
-            let sent = ctx.txn.send_raw_on(repeat_call_id(call, eff), wire.to_vec(), dest, home);
+            let sent = ctx.txn.send_raw_on(repeat_call_id(call, eff), wire.to_vec(), hop, home);
             if let Err(HomeSendError::Unserved(_)) = sent.await {
                 unserved();
             }
@@ -307,7 +402,7 @@ pub(in crate::router) async fn emit(
         }
         (OutboundBody::Request(req), OutboundTxnMode::NewClient(kind)) => {
             if let Err(HomeSendError::Unserved(_)) =
-                ctx.txn.send_request_on(req.clone(), dest, *kind, home).await
+                ctx.txn.send_request_on(req.clone(), hop, *kind, home).await
             {
                 unserved();
             }
@@ -321,9 +416,9 @@ pub(in crate::router) async fn emit(
             // INVITE client txn of its 2xx keeps it, and replays it to a
             // repeat of that 2xx once this call is released (RFC 6026 §7.2).
             let sent = if matches!(*req.method(), Method::Ack | Method::Cancel) {
-                ctx.txn.send_request_on(req.clone(), dest, TxnKind::Invite, home).await.map(drop)
+                ctx.txn.send_request_on(req.clone(), hop, TxnKind::Invite, home).await.map(drop)
             } else {
-                send_raw_request(ctx, req, dest, home).await
+                send_raw_request(ctx, req, hop, home).await
             };
             if let Err(HomeSendError::Unserved(_)) = sent {
                 unserved();
@@ -331,21 +426,21 @@ pub(in crate::router) async fn emit(
         }
         (OutboundBody::Request(req), OutboundTxnMode::ServerResponse) => {
             // A request tagged ServerResponse is a misuse; send raw as a fallback.
-            if let Err(HomeSendError::Unserved(_)) = send_raw_request(ctx, req, dest, home).await {
+            if let Err(HomeSendError::Unserved(_)) = send_raw_request(ctx, req, hop, home).await {
                 unserved();
             }
         }
     }
 }
 
-/// Send `req` raw to `dest` from `home`, counted under its own Call-ID.
+/// Send `req` raw to `hop` from `home`, counted under its own Call-ID.
 async fn send_raw_request(
     ctx: &RouterCtx,
     req: &SipRequest,
-    dest: std::net::SocketAddr,
+    hop: NextHop,
     home: HomeId,
 ) -> Result<(), HomeSendError> {
-    ctx.txn.send_raw_on(req.call_id().as_str(), req.image().to_vec(), dest, home).await
+    ctx.txn.send_raw_on(req.call_id().as_str(), req.image().to_vec(), hop, home).await
 }
 
 /// Whether `resp`, sent on `eff`'s leg, refuses the peer's INVITE whose
@@ -375,3 +470,15 @@ fn repeat_call_id<'a>(call: &'a Call, eff: &OutboundSipEffect) -> &'a str {
 #[cfg(test)]
 #[path = "unserved_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "entry_panic_tests.rs"]
+mod panic_tests;
+
+#[cfg(test)]
+#[path = "entry_final_tests.rs"]
+mod final_tests;
+
+#[cfg(all(test, feature = "media"))]
+#[path = "entry_release_tests.rs"]
+mod release_tests;

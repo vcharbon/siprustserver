@@ -127,11 +127,11 @@ fn obs(msgs: &[Msg]) -> Observation {
             *at = (*at).max(m.at_us);
         }
     }
-    Observation { last_us, endpoint_last_us, closed: true }
+    Observation { last_us, endpoint_last_us, closed: true, own_socket: None }
 }
 
 fn eval(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
-    rule.eval(&WireView { msgs, obs: &obs(msgs) })
+    rule.eval(&WireView::new(msgs, &obs(msgs)))
 }
 
 fn hits(rule: &dyn Obligation, msgs: &[Msg]) -> Vec<Finding> {
@@ -755,6 +755,7 @@ fn a_retransmitted_bye_is_one_occasion() {
 mod branch_finals;
 mod bye_after_final;
 mod cancelled_early;
+mod contact;
 mod ended_early_dialogs;
 mod forked_finals;
 mod known_dialog;

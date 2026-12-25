@@ -4,19 +4,22 @@
 //! runs them a bounded batch per turn (`router::bulk_reclaim`).
 
 use std::collections::{BTreeSet, HashSet};
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use call::{Call, CallModelState, TimerType};
+use futures_util::FutureExt;
 use tokio::sync::watch;
 
 use super::super::materialise::{
-    arm, has_invite_to_serve, materialise, Materialised, Origin, Reason,
+    arm, materialise, may_be_taken_over_for_an_invite, Materialised, Origin, Reason,
 };
 use super::super::restore_hygiene::{reanchor, Smoothing};
 use super::super::undecided::{is_undecided, settle_undecided};
 use super::super::unrecoverable::record_reads;
 use super::super::RouterCtx;
 use super::deferred;
+use super::panicked_restore::{arm_again, park_again, Taken};
 use crate::store::PartitionRole;
 
 /// The `callRef` of every live body of this node's own `pri:{self}`
@@ -63,7 +66,7 @@ impl ParkTally {
             announced = self.announced,
             deferred = self.deferred,
             active_after = ctx.state.active_count() as u64,
-            duration_ms = ctx.clock.now_ms() - self.start_ms,
+            duration_ms = ctx.clock.now_ms().saturating_sub(self.start_ms),
             "reboot reclaim"
         );
     }
@@ -87,18 +90,38 @@ impl ParkTally {
 /// ended or unrecoverable body, whose discharge waits on its write's
 /// replication, is parked on a turn of its own queue ([`deferred`]) and
 /// returned, to be armed only by a turn queued behind that park. Those calls
-/// count in neither `materialized` nor `announced`.
+/// count in neither `materialized` nor `announced`. So is a call whose park
+/// panicked here: the panic costs the pass nothing else.
 pub(in crate::router) async fn park_one(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
     tally: &mut ParkTally,
 ) -> Option<Deferral> {
     ctx.router_pulse.turning();
+    let mut taken = None;
+    let parking = park_now(ctx, call_ref, tally, &mut taken);
+    match AssertUnwindSafe(parking).catch_unwind().await {
+        Ok(deferral) => deferral,
+        Err(_) => park_again(ctx, call_ref, taken).then(|| {
+            tally.deferred += 1;
+            Deferral { call_ref: call_ref.to_string(), scanned: None }
+        }),
+    }
+}
+
+/// [`park_one`] past its panic boundary. The call's lock is left in `taken`,
+/// so a park that panics is recovered under it.
+async fn park_now(
+    ctx: &Arc<RouterCtx>,
+    call_ref: &str,
+    tally: &mut ParkTally,
+    taken: &mut Option<Taken>,
+) -> Option<Deferral> {
     let (mut copy, skew) = ctx.state.peek_reclaimable_raw(call_ref).await?;
     tally.scanned += 1;
     reanchor(&mut copy.call, skew);
     let ends = ends_on_its_turn(&copy.call, ctx.clock.now_ms());
-    let Some(_guard) = (!ends).then(|| ctx.state.try_lock(call_ref)).flatten() else {
+    let Some(guard) = (!ends).then(|| ctx.state.try_lock(call_ref)).flatten() else {
         if !deferred::offer_park(ctx, call_ref) {
             return None;
         }
@@ -107,6 +130,7 @@ pub(in crate::router) async fn park_one(
         return Some(Deferral { scanned: (!ends).then_some(copy.call), call_ref });
     };
     drop(copy);
+    *taken = Some(Taken { _guard: guard, absent: !ctx.state.contains(call_ref) });
     match materialise(ctx, call_ref, Origin::Park).await {
         Materialised::Parked(call) => {
             tally.materialized += 1;
@@ -124,7 +148,8 @@ pub(in crate::router) async fn park_one(
 pub(in crate::router) struct Deferral {
     pub(in crate::router) call_ref: String,
     /// The body the pass scanned, for a call deferred because a turn held its
-    /// lock; `None` for an ended or unrecoverable body.
+    /// lock; `None` for an ended or unrecoverable body, or a park that
+    /// panicked.
     pub(in crate::router) scanned: Option<Call>,
 }
 
@@ -152,7 +177,7 @@ pub(super) fn smoothing(ctx: &RouterCtx, now_ms: i64, l_max: i64) -> Smoothing {
         now_ms,
         l_max,
         speedup: ctx.replica.keepalive_catchup_speedup.max(1),
-        cap_ms: ctx.replica.max_catchup_window_sec.map(|s| s * 1000),
+        cap_ms: ctx.replica.max_catchup_window_sec.map(|s| s.saturating_mul(1000)),
     }
 }
 
@@ -185,7 +210,9 @@ pub(super) fn smoothing(ctx: &RouterCtx, now_ms: i64, l_max: i64) -> Smoothing {
 ///
 /// The pass arms a call only while the node's own endpoint reads ready: once
 /// it does not, the pass stops ([`stop`](Self::stop)), and the calls not armed
-/// yet stay parked until the gate releases their arming again.
+/// yet stay parked until the gate releases their arming again. A call whose
+/// arming panics here is armed on its own queue
+/// ([`panicked_restore`](super::panicked_restore)).
 pub(in crate::router) struct Arming {
     /// The cohort's calls still to arm, the deferred ones left out.
     cohort: std::vec::IntoIter<String>,
@@ -246,12 +273,9 @@ impl Arming {
                 self.queued += u64::from(deferred::offer_arm(ctx, &call_ref, self.l_max));
                 continue;
             };
-            let Some((call, seeded)) = arm(ctx, &call_ref, Some(smoothing)).await else {
-                continue;
-            };
-            self.armed += 1;
-            if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {
-                settle_undecided(ctx, &call_ref, call, seeded).await;
+            match AssertUnwindSafe(arm_one(ctx, &call_ref, smoothing)).catch_unwind().await {
+                Ok(armed) => self.armed += u64::from(armed),
+                Err(_) => self.queued += u64::from(arm_again(ctx, &call_ref, self.l_max)),
             }
         }
         match self.cohort.as_slice().is_empty() {
@@ -269,7 +293,7 @@ impl Arming {
             armed = self.armed,
             queued = self.queued,
             left = self.cohort.len(),
-            duration_ms = ctx.clock.now_ms() - self.start_ms,
+            duration_ms = ctx.clock.now_ms().saturating_sub(self.start_ms),
             "reclaimed calls' arming stopped: own endpoint no longer reads ready"
         );
         self.deferred
@@ -293,11 +317,21 @@ impl Arming {
             armed = self.armed,
             queued = self.queued,
             l_max_ms = l_max,
-            duration_ms = ctx.clock.now_ms() - self.start_ms,
+            duration_ms = ctx.clock.now_ms().saturating_sub(self.start_ms),
             "reclaimed calls armed"
         );
         arming
     }
+}
+
+/// Arm the parked `call_ref`, its lock held, and settle it while undecided;
+/// `false` when it is not parked.
+async fn arm_one(ctx: &Arc<RouterCtx>, call_ref: &str, smoothing: Smoothing) -> bool {
+    let Some((call, seeded)) = arm(ctx, call_ref, Some(smoothing)).await else { return false };
+    if let Some(seeded) = seeded.filter(|_| is_undecided(&call)) {
+        settle_undecided(ctx, call_ref, call, seeded).await;
+    }
+    true
 }
 
 /// `L_max`: the largest past-due keepalive gap across `calls`, read on
@@ -315,7 +349,7 @@ fn largest_keepalive_gap<'a>(
             .timers
             .iter()
             .filter(|t| *t.timer_type() == TimerType::Keepalive)
-            .map(|t| (now_ms - t.fire_at).max(0))
+            .map(|t| now_ms.saturating_sub(t.fire_at).max(0))
             .max()
             .unwrap_or(0);
         l_max = l_max.max(gap);
@@ -354,7 +388,8 @@ pub(super) async fn reclaim_into_live(ctx: &Arc<RouterCtx>, call_ref: &str) -> b
 /// the change the write records, one `p` increment, and it reaches the
 /// backup's Element as the primary's write, where a takeover copy of the call
 /// stands down on it (ADR-0047 D7). Every reclaim path writes it, the bulk
-/// pass, a straggler and an on-demand reclaim alike. A quiet call the backup
+/// pass, a straggler and an on-demand reclaim alike, and a meeting that finds
+/// the copy beside the reclaimed call ([`super::meet_live`]). A quiet call the backup
 /// never wrote has no copy and is not written, so the reclaim of a large
 /// partition stays write-free for those. Whether it wrote.
 pub(in crate::router) fn announce_reclaim(ctx: &Arc<RouterCtx>, call: Call) -> bool {
@@ -363,7 +398,7 @@ pub(in crate::router) fn announce_reclaim(ctx: &Arc<RouterCtx>, call: Call) -> b
         .peek_enveloped(&call.call_ref)
         .and_then(|held| held.topology)
         .is_some_and(|topology| topology.bak_gen > 0);
-    let written = backup_wrote || has_invite_to_serve(&call);
+    let written = backup_wrote || may_be_taken_over_for_an_invite(&call);
     if written {
         ctx.state.update(call.clone());
         ctx.state.flush(&call);
@@ -383,7 +418,7 @@ pub(in crate::router) async fn announce_caught_up(ctx: &Arc<RouterCtx>, call_ref
     let live = ctx.state.peek_enveloped(call_ref).and_then(|held| held.topology);
     let live_bak_gen = live.map_or(0, |topology| topology.bak_gen);
     let Some(call) = ctx.state.peek(call_ref) else { return false };
-    if live_bak_gen > 0 || !has_invite_to_serve(&call) {
+    if live_bak_gen > 0 || !may_be_taken_over_for_an_invite(&call) {
         return false;
     }
     let stored = ctx.state.peek_reclaimable_raw(call_ref).await;
@@ -407,8 +442,24 @@ mod deferral_tests;
 #[cfg(test)]
 mod deferred_copy_tests;
 #[cfg(test)]
+mod ended_while_parked_tests;
+#[cfg(test)]
 mod gate_tests;
+#[cfg(test)]
+mod lost_cancel_tests;
+#[cfg(test)]
+mod panicked_discharge_tests;
+#[cfg(test)]
+mod panicked_restore_tests;
+#[cfg(test)]
+mod panicked_while_parked_tests;
 #[cfg(test)]
 mod park_ahead_tests;
 #[cfg(test)]
+mod parked_admit_number_tests;
+#[cfg(test)]
+mod parked_copy_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unparkable_tests;

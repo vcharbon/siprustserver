@@ -67,7 +67,7 @@ pub(super) async fn take(
         drop_copy(ctx, event).await;
         return;
     }
-    let unstartable = received + ctx.config.call_start_bound();
+    let unstartable = sip_clock::deadline::after(received, ctx.config.call_start_bound());
     if Instant::now() < unstartable {
         take_again_at(ctx, event, received, unstartable);
         return;

@@ -72,8 +72,7 @@ impl ReplWiring {
         let changelog =
             Changelog::new(gen, clock.clone()).with_dead_peer_ttl(self.dead_peer_ttl_ms);
         let store = Arc::new(ReplicatingCallStore::with_changelog(changelog, clock.clone()));
-        let sim_membership =
-            Arc::new(SimulatedMembership::with_clock(self.peers.clone(), clock.clone()));
+        let sim_membership = Arc::new(SimulatedMembership::new(self.peers.clone()));
         let membership: Arc<dyn topology::Membership> = sim_membership.clone();
         let addr_resolver: b2bua::repl::AddrResolver =
             Arc::new(ClusterResolver(self.addresses.clone()));

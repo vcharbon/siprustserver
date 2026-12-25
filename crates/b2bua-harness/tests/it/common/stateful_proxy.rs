@@ -47,8 +47,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use scenario_harness::{
-    forwarded_request, forwarded_response, request_next_hop, response_next_hop, Agent, Harness,
-    Inbound, StepError,
+    forwarded_response, request_next_hop, response_next_hop, Agent, Harness, Inbound, StepError,
 };
 use sip_message::draft::HeaderList;
 use sip_message::generators::{
@@ -508,7 +507,7 @@ impl Proxy {
                 agent.name(),
                 branch.trim_start_matches("z9hG4bK")
             );
-            let mut forwarded = forwarded_request(req, agent.addr(), &derived);
+            let mut forwarded = agent.forwarded(req, &derived);
             if self.record_route == RecordRoute::No {
                 forwarded = forwarded
                     .thaw()
@@ -611,7 +610,7 @@ impl Proxy {
         let agent = self.agent();
         let derived = format!("z9hG4bK-{}-{}", agent.name(), branch.trim_start_matches("z9hG4bK"));
         let req = &self.routing.received(req, agent.addr());
-        let mut forwarded = forwarded_request(req, agent.addr(), &derived);
+        let mut forwarded = agent.forwarded(req, &derived);
         // `forwarded_request` Record-Routes a dialog-creating INVITE with this
         // hop as the topmost entry.
         if self.record_route == RecordRoute::No

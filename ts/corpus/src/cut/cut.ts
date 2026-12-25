@@ -38,7 +38,7 @@ import * as Provenance from "../provenance.js"
 import * as Timing from "../timing.js"
 import { documentFile, egressOf, readDocument } from "./case-dir.js"
 import * as Census from "./census.js"
-import { type CaptureWork, type CutCase, type CutReading, decodeCaptureCut, NAMES_FILE } from "./cut-contract.js"
+import { type CaptureCut, type CaptureWork, type CutCase, type CutReading, decodeCaptureCut, NAMES_FILE } from "./cut-contract.js"
 import * as CutRows from "./cut-rows.js"
 import { enrichAll, flowsOf, workOf } from "./enrich.js"
 import { EXCLUDED } from "./excluded.js"
@@ -84,7 +84,7 @@ export interface CutRequest {
  * own last words, for the readings that then have nothing else to explain them.
  */
 interface CutReadings {
-  readonly cut: ReadonlyMap<string, string | undefined>
+  readonly cut: ReadonlyMap<string, CaptureCut>
   readonly tail: string
 }
 
@@ -108,7 +108,7 @@ const cutAll = (
       memoryMax,
       log: path.join(prepDir, Generator.GENERATOR_LOG)
     })
-    const cut = new Map<string, string | undefined>()
+    const cut = new Map<string, CaptureCut>()
     const lines = yield* fs.readFileString(manifest).pipe(Effect.orElseSucceed(() => ""))
     for (const line of lines.split("\n")) {
       if (line.trim() === "") continue
@@ -116,7 +116,7 @@ const cutAll = (
       // unreached, which is exactly what dropping the line records.
       try {
         const entry = decodeCaptureCut(JSON.parse(line) as unknown)
-        cut.set(entry.capture, entry.cut ? undefined : entry.error ?? "the cut refused it")
+        cut.set(entry.capture, entry)
       } catch {
         continue
       }
@@ -127,16 +127,22 @@ const cutAll = (
 /**
  * The case ids one capture's cut produced, read for the endpoint their egress
  * leaves by. The directories are the scratch's, and live only until the rows
- * are written.
+ * are written. Fails where `outDir` is gone or holds fewer than the `written`
+ * the generator states: what is left of a cut is never recorded as the whole
+ * of it.
  */
-const casesOf = (outDir: string) =>
+export const casesOf = (outDir: string, written: number) =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const casesDir = path.join(outDir, "cases")
+    if (!(yield* fs.exists(outDir))) return yield* Effect.fail(new Error(`${outDir} is gone`))
     const entries = yield* fs.readDirectory(casesDir).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
     const ids: Array<string> = []
     for (const entry of entries) {
       if (yield* fs.exists(path.join(casesDir, entry, documentFile(entry)))) ids.push(entry)
+    }
+    if (ids.length < written) {
+      return yield* Effect.fail(new Error(`${ids.length} of the ${written} case(s) written are still in ${casesDir}`))
     }
     ids.sort()
     const cases: Array<CutCase> = []
@@ -253,7 +259,7 @@ const cutInto = Effect.fn("Cut.cutInto")(function*(request: CutRequest, scratch:
   }
   const generateClock = Timing.stopwatch()
   const reading = enriched.length === 0
-    ? { cut: new Map<string, string | undefined>(), tail: "" }
+    ? { cut: new Map<string, CaptureCut>(), tail: "" }
     : yield* cutAll(
       enriched.map((slot) => {
         const captureSha256 = hashes.get(slot.capture)
@@ -274,24 +280,25 @@ const cutInto = Effect.fn("Cut.cutInto")(function*(request: CutRequest, scratch:
     ? `[prep${request.prep}] ${DID_NOT_START} over ${enriched.length} capture(s) — ${reading.tail}`
     : undefined
   for (const slot of enriched) {
-    if (!reading.cut.has(slot.capture)) {
+    const said = reading.cut.get(slot.capture)
+    if (said === undefined) {
       yield* failed(
         slot,
         stalled === undefined ? `the batch cut never reached this capture — ${reading.tail}` : DID_NOT_START
       )
       continue
     }
-    const refusal = reading.cut.get(slot.capture)
-    if (refusal !== undefined) {
-      yield* failed(slot, `the cut failed: ${refusal}`)
+    if (!said.cut) {
+      yield* failed(slot, `the cut failed: ${said.error ?? "the cut refused it"}`)
       continue
     }
     // One malformed case file is that capture's problem: the cut behind it
     // still lands.
     const outDir = work.get(slot.capture)!.outDir
     const read = yield* Effect.gen(function*() {
+      const cases = yield* casesOf(outDir, said.cases)
       yield* keepRefusals(slot, outDir)
-      return yield* casesOf(outDir)
+      return cases
     }).pipe(
       Effect.map((cases) => ({ cases })),
       Effect.catchCause((cause) => Effect.succeed({ broke: messageOf(Cause.squash(cause)) }))

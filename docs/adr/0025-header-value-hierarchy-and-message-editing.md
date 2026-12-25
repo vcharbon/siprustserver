@@ -56,9 +56,9 @@ Detail: [appendix §3](appendix/0025-header-value-hierarchy-and-message-editing.
 `self` and return `Self`, so construction phases compose as plain functions. `update::<H>` parses
 an entry on first touch. Multi-value headers keep their wire lines and expose one logical
 `HeaderList<H>`. `freeze()` renders once into one buffer and never re-parses; it fails only on a
-blank draft missing a mandatory header. `render_unchecked` is the only exit for deliberately
-invalid output, as bytes, never as a typed message. SUT code uses `freeze` only. The proxy's
-local mutation vocabulary and `RouteSet` move here.
+blank draft missing a mandatory header. A draft has no exit for invalid output:
+a test that sends some writes the datagram itself. The proxy's local mutation vocabulary and
+`RouteSet` move here.
 Detail: [appendix §4](appendix/0025-header-value-hierarchy-and-message-editing.md#4-draft-one-construction-seam-thaw--freeze).
 
 ### 5. Generators become recipes over the draft

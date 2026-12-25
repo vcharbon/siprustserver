@@ -19,9 +19,10 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use sip_message::generators::{InDialogMethod, B2BUA_ALLOW};
 use sip_message::{CseqPattern, DelayedAutomatic};
 
-use super::goals::Goal;
+use super::goals::{Goal, GoalStep, RequestKind};
 use crate::realcall::CallCtx;
 use crate::Agent;
 
@@ -400,7 +401,28 @@ pub struct ActorSpec {
     pub claim: Option<crate::claim::ClaimRule>,
 }
 
+/// The methods an actor serves that takes no transfer: a REFER to it draws a
+/// `405` (RFC 3261 §21.4.6).
+const SERVED_WITHOUT_TRANSFER: &str =
+    "INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE, INFO, NOTIFY, PRACK, MESSAGE";
+
 impl ActorSpec {
+    /// The methods the actor serves, as its answers state them in `Allow`:
+    /// every one, REFER only where a goal awaits it.
+    pub(super) fn serves(&self) -> &'static str {
+        let takes_transfer = self.goals.iter().any(|goal| {
+            matches!(
+                goal.step,
+                GoalStep::ExpectRequest { kind: RequestKind::InDialog(InDialogMethod::Refer), .. }
+            )
+        });
+        if takes_transfer {
+            B2BUA_ALLOW
+        } else {
+            SERVED_WITHOUT_TRANSFER
+        }
+    }
+
     /// Whether the endpoint withholds its ACK (RFC 3261 §13.3.1.4) or its
     /// PRACK (RFC 3262 §3) until the far end gives up.
     pub fn silent(&self) -> bool {

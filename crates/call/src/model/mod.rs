@@ -24,6 +24,7 @@
 //!     state, peering, INVITE snapshot, policy)
 //!   - [`limiter`] — the call's admission state on the call limiter
 //!   - [`leg`] — [`Leg`] + state / disposition / role enums
+//!   - [`authenticated_peer`] — who sent the INVITE, as its connection proved it
 //!   - [`attempt`] — one routing answer the call dials and its legs
 //!   - [`dialog`] — one §12 dialog: identity, state, sequences, what the
 //!     B2BUA keeps on it
@@ -55,6 +56,7 @@
 
 pub mod answered_request;
 pub mod attempt;
+pub mod authenticated_peer;
 pub mod cdr;
 pub mod deadline;
 pub mod decision_log;
@@ -87,6 +89,7 @@ pub mod timer;
 
 pub use answered_request::AnsweredRequest;
 pub use attempt::{Attempt, AttemptCause, AttemptId, AttemptOutcome};
+pub use authenticated_peer::{AuthenticatedPeer, CertificateFacts};
 pub use cdr::{CdrEvent, CdrEventType};
 pub use deadline::{millis_i64, millis_u64, Deadline};
 pub use decision_log::{DecisionKind, DecisionMark};
@@ -99,14 +102,14 @@ pub use invite_exchange::{
     EarlierAck, InviteExchange, ReAckedCopy, Unacked2xx, EARLIER_ACKS_PER_CALL,
     EARLIER_ACKS_PER_DIALOG,
 };
-pub use leg::{Leg, LegKind, RemoteInfo, Ring};
+pub use leg::{Leg, LegKind, LegPeer, RemoteInfo, Ring};
 pub use leg_space::LegSpace;
 pub use leg_state::{ByeDisposition, LegDisposition, LegState};
 pub use limiter::{
     AdmitOutcome, AdmitReport, CallLimiterState, ConsultAdmits, LimiterEntry, LimiterHeld,
     RefreshApplied, Replacement, CHANGE_EPOCH,
 };
-pub use message_ring::{MessageDirection, MessageEntry, MessageRing};
+pub use message_ring::{EntryHeader, MessageDirection, MessageEntry, MessageRing};
 pub use obligation::{Obligation, ObligationKind};
 pub use off_turn::OffTurnRequest;
 pub use outbound_invite::OutboundInvite;
@@ -129,6 +132,6 @@ pub use services::{
     RerouteState, TransferPhase, TransferState,
 };
 pub use sm::{MachineId, StateLabel};
-pub use subscription::{NotifyInFlight, Subscription, SubscriptionState};
+pub use subscription::{NotifyInFlight, Subscribed, Subscription, SubscriptionState};
 pub use termination::{Termination, TerminationCause, TimeoutKind};
 pub use timer::{Snoozed, TimerEntry, TimerKey, TimerScope, TimerScopeKind, TimerType};

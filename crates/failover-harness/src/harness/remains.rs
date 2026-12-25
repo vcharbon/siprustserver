@@ -1,13 +1,15 @@
 //! The end of a run, R3: once its calls are over, the limiter holds none of
 //! their sets, each released at its call's end rather than freed by its
 //! lease, and within the copy lifetime no worker holds a call, copy, SIP
-//! transaction or call timer. [`FailoverHarness::tear_down`] asserts it;
+//! transaction or call timer; and no turn of a worker panicked, unless the
+//! run declares it. [`FailoverHarness::tear_down`] asserts it;
 //! the harness's drop fails a run whose workers never met it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use b2bua::metrics::B2buaMetrics;
 use b2bua::node::holdings::{Holdings, HoldingsProbe};
 use call_limiter::{CallStore, LimiterConfig};
 use sip_clock::Clock;
@@ -24,6 +26,8 @@ pub(crate) struct Remains {
     limiters: Mutex<Vec<Arc<CallStore>>>,
     pub(super) lapses: Lapses,
     torn_down: AtomicBool,
+    /// The run makes a worker's turn panic on purpose.
+    panics_declared: AtomicBool,
     /// The RFC audit of the run's trace as its calls ended, which the drop
     /// gates on.
     audit: Mutex<Option<Vec<(String, String)>>>,
@@ -36,12 +40,13 @@ impl Remains {
     }
 }
 
-/// One worker incarnation: read while its process lives.
+/// One worker incarnation: read while its process lives, its metrics past it.
 struct Watched {
     key: String,
     alive: Arc<AtomicBool>,
     holdings: HoldingsProbe,
     copy_lifetime: Duration,
+    metrics: B2buaMetrics,
 }
 
 impl Remains {
@@ -52,8 +57,9 @@ impl Remains {
         alive: Arc<AtomicBool>,
         holdings: HoldingsProbe,
         copy_lifetime: Duration,
+        metrics: B2buaMetrics,
     ) {
-        let watched = Watched { key, alive, holdings, copy_lifetime };
+        let watched = Watched { key, alive, holdings, copy_lifetime, metrics };
         self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(watched);
     }
 
@@ -83,6 +89,14 @@ impl Remains {
                 (w.key.clone(), holdings)
             })
             .collect()
+    }
+
+    /// The incarnations, dead ones included, whose turns panicked, by key.
+    fn panicked(&self) -> Vec<String> {
+        let incarnations =
+            self.incarnations.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let panicked = incarnations.iter().filter(|w| w.metrics.handler_panics_total() > 0);
+        panicked.map(|w| w.key.clone()).collect()
     }
 
     /// The longest copy lifetime of a living incarnation.
@@ -116,6 +130,12 @@ impl Remains {
 }
 
 impl FailoverHarness {
+    /// Declare that this run makes a worker's turn panic on purpose: the
+    /// teardown no longer fails on one.
+    pub fn expect_handler_panics(&self) {
+        self.harness.remains.panics_declared.store(true, Ordering::SeqCst);
+    }
+
     /// Count the sets `limiter` holds in the run's teardown.
     pub fn watch_limiter(&self, limiter: Arc<CallStore>) {
         let remains = &self.harness.remains;
@@ -135,7 +155,9 @@ impl FailoverHarness {
     /// [`TRANSACTION_LINGER`] no living worker holds a call and every
     /// watched limiter is back at zero, no set freed by its lease unless the
     /// run [lost a call no copy knows ended](Self::lost_a_call_no_copy_knows_ended) or
-    /// [declared a known defect's lapses](Self::lapses_owned_by); then,
+    /// [declared a known defect's lapses](Self::lapses_owned_by); no turn of
+    /// any incarnation panicked, nor what a turn sends, unless the run
+    /// [declared it](Self::expect_handler_panics); then,
     /// past the longest copy lifetime
     /// (reboot budget and one replica reap), no living worker holds anything
     /// of any call: no call, copy, SIP transaction or call timer. Panics on
@@ -165,6 +187,13 @@ impl FailoverHarness {
         if let Some(why) = remains.lapses.breach(remains.lapsed()) {
             panic!("[{}] {why}", self.name);
         }
+        let panicked = remains.panicked();
+        assert!(
+            panicked.is_empty() || remains.panics_declared.load(Ordering::SeqCst),
+            "[{}] handler defect: a turn panicked on {}",
+            self.name,
+            panicked.join(", "),
+        );
         if self.report_on_drop.get() {
             let write = std::panic::AssertUnwindSafe(|| self.write_report_on_drop());
             let _ = std::panic::catch_unwind(write);

@@ -53,8 +53,11 @@ pub enum TerminationCause {
     /// unanswered decision, a call being set up whose config generation its
     /// node does not hold (ADR-0076 §6).
     Admission,
-    /// The per-call message cap.
+    /// The per-call message cap: per keepalive interval, or over the call's
+    /// life.
     MessageCap,
+    /// The per-call event cap.
+    EventCap,
     /// The message budget of a Call-ID the call holds (ADR-0063 §4).
     MessageBudget,
     /// The supervisor ended it: a reaper strike, a forced terminal, an

@@ -2,7 +2,9 @@
 
 use sip_message::sniff;
 
-use crate::verdict::{Decision, Evidence, Finding, RuleId};
+use crate::verdict::{
+    CancelBranchUnmatched, CancelUriDiverged, Decision, Evidence, Finding, RuleId,
+};
 use crate::wire::WireView;
 
 use crate::rules::charge::charge;
@@ -49,13 +51,13 @@ impl Obligation for CancelRequestUri {
                                     out.push(finding(Decision::Compliant))
                                 }
                                 (Some(c), Some(i)) => out.push(finding(Decision::Violated(
-                                    Evidence::CancelUriDiverged {
+                                    Evidence::CancelUriDiverged(CancelUriDiverged {
                                         cancel_uri_msg: mi,
                                         cancel_uri_hop: msg.hop,
                                         cancel_uri_ts_us: msg.at_us,
                                         cancel_uri: c,
                                         invite_uri: i.clone(),
-                                    },
+                                    }),
                                 ))),
                             }
                         }
@@ -95,8 +97,8 @@ impl Obligation for CancelViaBranch {
                         }) {
                             out.push(finding(Decision::Compliant));
                         } else {
-                            out.push(finding(Decision::Violated(
-                                Evidence::CancelBranchUnmatched {
+                            out.push(finding(Decision::Violated(Evidence::CancelBranchUnmatched(
+                                CancelBranchUnmatched {
                                     cancel_branch_msg: mi,
                                     cancel_branch_hop: msg.hop,
                                     cancel_branch_ts_us: msg.at_us,
@@ -107,7 +109,7 @@ impl Obligation for CancelViaBranch {
                                         .filter_map(|(b, _)| b.clone())
                                         .collect(),
                                 },
-                            )));
+                            ))));
                         }
                     }
                 }

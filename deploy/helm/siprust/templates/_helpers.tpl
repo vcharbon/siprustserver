@@ -151,35 +151,32 @@ A network value the proxy and masq-exempt require, named in the error. Takes
 {{- end }}
 
 {{/*
-A VIP (network.proxyVip, network.externalVip), a bare IP literal: each reader
-brackets an IPv6 one where its grammar asks, so a bracketed value fails the
-render. Takes (dict "root" $ "key" <network key>).
+A VIP (network.proxyVip, network.externalVip), a bare IPv4 literal: an IPv6 one
+fails the render, since the scripts that put a VIP on its node (vip-loopback,
+masq-exempt) write IPv4 rules only. Takes (dict "root" $ "key" <network key>).
 */}}
 {{- define "siprust.vip" -}}
 {{- $v := include "siprust.net" . }}
-{{- if or (contains "[" $v) (contains "]" $v) }}
-{{- fail (printf "network.%s=%s is bracketed: state the bare address, %s" .key $v (trimAll "[]" $v)) }}
+{{- if or (contains ":" $v) (contains "[" $v) }}
+{{- fail (printf "network.%s=%s is no bare IPv4 address: the scripts that put a VIP on its node (vip-loopback, masq-exempt) are IPv4-only, state an IPv4 address" .key $v) }}
 {{- end }}
 {{- $v }}
 {{- end }}
 
 {{/*
-A VIP as the one-address prefix that holds it: /32, /128 for IPv6. Takes
-(dict "root" $ "key" <network key>).
+A VIP as the one-address prefix that holds it. Takes (dict "root" $ "key"
+<network key>).
 */}}
 {{- define "siprust.vipCidr" -}}
-{{- $v := include "siprust.vip" . }}
-{{- printf "%s/%s" $v (ternary "128" "32" (contains ":" $v)) }}
+{{- printf "%s/32" (include "siprust.vip" .) }}
 {{- end }}
 
 {{/*
-The host:port of a VIP and the SIP port, an IPv6 address bracketed (RFC 3261
-§25.1 hostport), as the proxy and the worker read an address. Takes (dict
-"root" $ "key" <network key>).
+The host:port of a VIP and the SIP port, as the proxy and the worker read an
+address. Takes (dict "root" $ "key" <network key>).
 */}}
 {{- define "siprust.netHostPort" -}}
-{{- $host := include "siprust.vip" . }}
-{{- printf (ternary "[%s]:%d" "%s:%d" (contains ":" $host)) $host (int .root.Values.network.sipPort) }}
+{{- printf "%s:%d" (include "siprust.vip" .) (int .root.Values.network.sipPort) }}
 {{- end }}
 
 {{/*
@@ -410,3 +407,15 @@ allowPrivilegeEscalation: false
 readOnlyRootFilesystem: true
 capabilities: { drop: ["ALL"], add: ["NET_ADMIN"] }
 {{- end }}
+
+{{/* The neighbour settings of the proxy node's interfaces, of proxy.neighbour and
+proxy.unresQlenBytes: the vip-loopback init step sets them on every interface, the
+egress-routes container keeps them on the external one. Takes .Values.proxy. */}}
+{{- define "siprust.neighbourEnv" -}}
+- { name: UNRES_QLEN_BYTES, value: {{ int .unresQlenBytes | toString | quote }} }
+- { name: NEIGH_BASE_REACHABLE_TIME_MS, value: {{ int .neighbour.baseReachableTimeMs | toString | quote }} }
+- { name: NEIGH_DELAY_FIRST_PROBE_S, value: {{ int .neighbour.delayFirstProbeSeconds | toString | quote }} }
+- { name: NEIGH_UCAST_SOLICIT, value: {{ int .neighbour.ucastSolicit | toString | quote }} }
+- { name: NEIGH_MCAST_SOLICIT, value: {{ int .neighbour.mcastSolicit | toString | quote }} }
+- { name: NEIGH_RETRANS_TIME_MS, value: {{ int .neighbour.retransTimeMs | toString | quote }} }
+{{- end -}}

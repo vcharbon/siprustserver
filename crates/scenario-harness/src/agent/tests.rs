@@ -2,9 +2,7 @@
 //! retry seam and the end-to-end two-view contract of [`crate::absorption`].
 //! Pure classification tests live next to that module.
 
-use std::sync::Arc;
-
-use sip_message::generators::{InDialogMethod, OutOfDialogMethod};
+use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 use sip_message::SipMessage;
 
@@ -188,10 +186,34 @@ mod auth_seam {
             ),
         }
 
+        let mut refer = uas
+            .dialog()
+            .send_request(InDialogMethod::Refer)
+            .with_header("Refer-To", "<sip:carol@example.com>")
+            .try_send()
+            .await
+            .unwrap();
+        alice
+            .try_receive("REFER")
+            .await
+            .unwrap()
+            .respond(202, "Accepted")
+            .try_send()
+            .await
+            .unwrap();
+        refer.try_expect(202).await.unwrap();
+
         // NOTIFY(s) then the BYE — the nondeterministic-count release pattern
         // (the ct_refer shape). The primitive 200s the NOTIFY, returns on the
         // BYE, and hands the absorbed NOTIFY back for assertion.
-        let mut notify = dialog.send_request(InDialogMethod::Notify).try_send().await.unwrap();
+        let mut notify = dialog
+            .send_request(InDialogMethod::Notify)
+            .with_header("Event", "refer")
+            .with_header("Subscription-State", "active;expires=60")
+            .with_body("message/sipfrag;version=2.0", b"SIP/2.0 100 Trying\r\n".to_vec())
+            .try_send()
+            .await
+            .unwrap();
         let mut bye = dialog.bye().await;
 
         let (mut bye_txn, absorbed) =
@@ -209,75 +231,72 @@ mod auth_seam {
         let _ = h.finish().await;
     }
 
-    /// The out-of-dialog twin (`OutOfDialogRequest::try_send_authed`, the
-    /// REGISTER seam): a server `401`s the first OPTIONS then `200`s the
-    /// credentialed resend. No ACK (a non-INVITE final needs none, §17.1.2.2);
-    /// the resend bumps the CSeq and carries the responder's `Authorization`.
+    /// RFC 6665 §4.1.3: an absorbed NOTIFY naming no subscription the UA
+    /// holds draws a 481, while one naming the subscription its REFER opened
+    /// draws a 200, up to the NOTIFY that terminates it.
     #[tokio::test(start_paused = true)]
-    async fn out_of_dialog_try_send_authed_retries_once() {
-        let h = Harness::new("auth-ood-retry");
+    async fn an_absorbed_notify_naming_no_subscription_held_draws_a_481() {
+        let h = Harness::new("absorbed-notify-unsubscribed");
         let alice = h.agent("alice", "127.0.0.1:5060").await;
         let server = h.agent("server", "127.0.0.1:5070").await;
+        let mut call = alice.invite(&server).with_sdp(OFFER).send().await;
+        let mut uas = server.try_receive("INVITE").await.unwrap();
+        uas.respond(200, "OK").with_sdp(OFFER).try_send().await.unwrap();
+        call.try_expect(200).await.unwrap();
+        let mut dialog = call.ack().await;
+        server.try_receive("ACK").await.unwrap();
 
-        let responder: Arc<dyn ChallengeResponder> = Arc::new(FakeResponder {
-            credential: "Digest username=\"alice\", realm=\"sip\", response=\"y\"".to_string(),
-            seen: std::sync::Mutex::new(Vec::new()),
-        });
+        let mut stray = dialog
+            .send_request(InDialogMethod::Notify)
+            .with_header("Event", "dialog")
+            .with_header("Subscription-State", "active;expires=60")
+            .try_send()
+            .await
+            .unwrap();
+        assert_eq!(server.drain_expecting(std::time::Duration::from_secs(1), &["NOTIFY"]).await, 1);
+        stray.try_expect(481).await.unwrap();
 
-        let server_rx = server.clone();
-        let srv = tokio::spawn(async move {
-            let server = server_rx;
-            // First OPTIONS → 401.
-            let mut c = server.try_receive("OPTIONS").await.unwrap();
-            assert_eq!(c.request().cseq().seq(), C);
-            assert!(c.request().raw(HeaderName::Authorization).next().is_none());
-            c.respond(401, "Unauthorized")
-                .with_header("WWW-Authenticate", "Digest realm=\"sip\", nonce=\"n\"")
+        let mut refer = uas
+            .dialog()
+            .send_request(InDialogMethod::Refer)
+            .with_header("Refer-To", "<sip:carol@example.com>")
+            .try_send()
+            .await
+            .unwrap();
+        alice
+            .try_receive("REFER")
+            .await
+            .unwrap()
+            .respond(202, "Accepted")
+            .try_send()
+            .await
+            .unwrap();
+        refer.try_expect(202).await.unwrap();
+
+        let mut notifies = Vec::new();
+        for (state, frag) in [
+            ("active;expires=60", "SIP/2.0 100 Trying\r\n"),
+            ("terminated;reason=noresource", "SIP/2.0 200 OK\r\n"),
+        ] {
+            let notify = dialog
+                .send_request(InDialogMethod::Notify)
+                .with_header("Event", "refer")
+                .with_header("Subscription-State", state)
+                .with_body("message/sipfrag;version=2.0", frag.as_bytes().to_vec())
                 .try_send()
                 .await
                 .unwrap();
-            // Credentialed resend → 200. CSeq bumped, Authorization present.
-            let mut c2 = server.try_receive("OPTIONS").await.unwrap();
-            assert_eq!(c2.request().cseq().seq(), C + 1, "the authed resend bumps the CSeq");
-            assert!(
-                c2.request().raw(HeaderName::Authorization).next().is_some(),
-                "the resend carries the Authorization",
-            );
-            c2.respond(200, "OK").try_send().await.unwrap();
-        });
-
-        let resp = alice
-            .request(OutOfDialogMethod::Options, &server)
-            .try_send_authed(Some(responder.as_ref()), 200)
-            .await
-            .expect("the authenticated OPTIONS resolves to 200");
-        assert_eq!(resp.status(), 200);
-
-        srv.await.unwrap();
-        let _ = h.finish().await;
-    }
-
-    /// The out-of-dialog path with NO responder: the `401` surfaces as a plain
-    /// `WrongStatus` (no retry), unchanged from `try_send` + `try_expect`.
-    #[tokio::test(start_paused = true)]
-    async fn out_of_dialog_without_responder_surfaces_401() {
-        let h = Harness::new("auth-ood-no-responder");
-        let alice = h.agent("alice", "127.0.0.1:5060").await;
-        let server = h.agent("server", "127.0.0.1:5070").await;
-
-        let server_rx = server.clone();
-        let srv = tokio::spawn(async move {
-            let mut c = server_rx.try_receive("OPTIONS").await.unwrap();
-            c.respond(401, "Unauthorized").try_send().await.unwrap();
-        });
-
-        match alice.request(OutOfDialogMethod::Options, &server).try_send_authed(None, 200).await {
-            Err(StepError::WrongStatus { got: 401, expected: 200, .. }) => {}
-            Err(other) => panic!("expected WrongStatus 200/401, got {other:?}"),
-            Ok(r) => panic!("expected a 401 deviation, got {}", r.status()),
+            notifies.push(notify);
         }
-
-        srv.await.unwrap();
+        let mut bye = dialog.bye().await;
+        let (mut bye_txn, absorbed) =
+            server.try_receive_tolerating_blocking("BYE", &["NOTIFY"]).await.unwrap();
+        assert_eq!(absorbed.len(), 2);
+        bye_txn.respond(200, "OK").try_send().await.unwrap();
+        for notify in &mut notifies {
+            notify.try_expect(200).await.unwrap();
+        }
+        bye.try_expect(200).await.unwrap();
         let _ = h.finish().await;
     }
 }
@@ -348,6 +367,29 @@ mod absorption_end_to_end {
             "BYE",
             "the duplicate 200-INVITE was absorbed, not returned as the BYE answer"
         );
+        let _ = h.finish().await;
+    }
+
+    /// An endpoint that absorbs no duplicate, as in the load lane, still keeps
+    /// the final it sent once asked to keep it for a late copy.
+    #[tokio::test(start_paused = true)]
+    async fn a_load_endpoint_keeps_the_final_it_sent_for_a_late_copy() {
+        let h = Harness::new("txn-view-off-kept");
+        let alice = h.agent("alice", "127.0.0.1:5060").await;
+        let server = h.agent("server", "127.0.0.1:5070").await;
+        server.drop_to_raw_wire();
+        server.keep_for_copy();
+
+        let mut call = alice.invite(&server).with_sdp(OFFER).send().await;
+        server.receive("INVITE").await.respond(200, "OK").with_sdp(OFFER).send().await;
+        call.expect(200).await;
+        let mut dialog = call.ack().await;
+        server.receive("ACK").await;
+        assert_eq!(server.kept().final_out.map(|(_, status)| status), Some(200));
+
+        let mut bye = dialog.bye().await;
+        server.receive("BYE").await.respond(200, "OK").send().await;
+        bye.expect(200).await;
         let _ = h.finish().await;
     }
 
@@ -597,10 +639,24 @@ mod two_view_ladders {
     /// A copy of a request whose server transaction completed is judged at
     /// its arrival: one that arrived inside Timer J draws the final again,
     /// however late the endpoint reads it and though the dialog it ended is
-    /// gone (RFC 3261 §17.2.2).
+    /// gone (RFC 3261 §17.2.2). The first final is held on the wire past the
+    /// copy, so the client still owes it (§17.1.2.2).
     #[tokio::test(start_paused = true)]
     async fn a_copy_arrived_inside_timer_j_draws_the_final_however_late_it_is_read() {
-        let h = Harness::new("late-read-copy-inside-timer-j");
+        let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let first_held = std::sync::Arc::clone(&held);
+        let delay: sip_net_testkit::SendDelay = std::sync::Arc::new(move |_, dst, raw: &[u8]| {
+            let bye_answer = dst.port() == 5060
+                && sip_message::sniff::resp_status(raw) == Some(200)
+                && sip_message::sniff::cseq_method_token(raw).as_deref() == Some("BYE");
+            let first = bye_answer && !first_held.swap(true, std::sync::atomic::Ordering::SeqCst);
+            first.then_some(64 * T1)
+        });
+        let h = Harness::with_transit_delay_and_send_delay(
+            "late-read-copy-inside-timer-j",
+            crate::SIMULATED_TRANSIT_DELAY_MS,
+            delay,
+        );
         let alice = h.agent("alice", "127.0.0.1:5060").await;
         let server = h.agent("server", "127.0.0.1:5070").await;
 
@@ -612,7 +668,7 @@ mod two_view_ladders {
         server.receive("ACK").await;
         let mut bye = dialog.bye().await;
         server.receive("BYE").await.respond(200, "OK").send().await;
-        bye.expect(200).await;
+        assert!(held.load(std::sync::atomic::Ordering::SeqCst), "the first 200 is held");
         let sent_bye = server.wire_view().into_iter().find(|e| e.start_line().starts_with("BYE"));
         let sent_bye = sent_bye.expect("the BYE arrived").raw;
 
@@ -621,6 +677,7 @@ mod two_view_ladders {
         h.advance(2 * T1).await;
         server.sight_queued().await;
         h.advance(T1).await;
+        bye.expect(200).await;
         alice.sight_queued().await;
 
         assert_eq!(count(&server.wire_view(), "BYE"), 2, "the copy arrived");

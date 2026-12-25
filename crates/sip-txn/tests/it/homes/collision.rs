@@ -5,7 +5,7 @@
 //! release or their bound.
 
 use sip_message::SipMessage;
-use sip_txn::{CancelledInvite, HomeId, TransactionConfig};
+use sip_txn::{HomeId, TransactionConfig};
 
 use super::*;
 use crate::common::{addr, elapse_ms};
@@ -181,8 +181,7 @@ async fn end_both(node: Node, invites: Invites) {
 async fn the_release_naming_the_second_home_sends_its_answers_and_the_firsts_wait_their_bound() {
     let mut node =
         both_cancelled("homes-collision-peer-first", held(), Invites::Initial, First::Peer).await;
-    let release = node.txn.release_cancel_on(SHARED, "peer", 1, CancelledInvite::End, ON_SECOND);
-    assert_eq!(release.await, Ok(true));
+    assert!(node.release_cancel(SHARED, 1, ON_SECOND).await);
     elapse_ms(10).await;
     let peer = node.received();
     assert_eq!(wire_of(&peer), ["200 CANCEL", "487 INVITE"], "the peer's answers, released");
@@ -202,16 +201,14 @@ async fn the_release_naming_the_second_home_sends_its_answers_and_the_firsts_wai
 async fn the_release_naming_the_first_home_sends_its_answers_and_the_seconds_wait_their_own() {
     let mut node =
         both_cancelled("homes-collision-other-first", held(), Invites::Initial, First::Other).await;
-    let release = node.txn.release_cancel(SHARED, "peer", 1, CancelledInvite::End);
-    assert_eq!(release.await, Ok(true));
+    assert!(node.release_cancel(SHARED, 1, HomeId::FIRST).await);
     elapse_ms(10).await;
     let other = node.other_received();
     assert_eq!(wire_of(&other), ["200 CANCEL", "487 INVITE"], "the other's answers, released");
     assert_all_from(FIRST, &other);
     assert!(node.received().is_empty(), "the peer's wait for their own release");
 
-    let release = node.txn.release_cancel_on(SHARED, "peer", 1, CancelledInvite::End, ON_SECOND);
-    assert_eq!(release.await, Ok(true));
+    assert!(node.release_cancel(SHARED, 1, ON_SECOND).await);
     elapse_ms(10).await;
     let peer = node.received();
     assert_eq!(wire_of(&peer), ["200 CANCEL", "487 INVITE"]);
@@ -226,8 +223,7 @@ async fn a_re_invite_left_open_takes_its_487_at_the_release_naming_its_home() {
     let open = TransactionConfig { consumer_ends_cancelled_reinvite: true, ..held() };
     let mut node =
         both_cancelled("homes-collision-reinvite", open, Invites::Reinvite, First::Peer).await;
-    let release = node.txn.release_cancel_on(SHARED, "peer", 2, CancelledInvite::End, ON_SECOND);
-    assert_eq!(release.await, Ok(true));
+    assert!(node.release_cancel(SHARED, 2, ON_SECOND).await);
     elapse_ms(10).await;
     let peer = node.received();
     assert_eq!(wire_of(&peer), ["200 CANCEL", "487 INVITE"], "the 487 at the release");
@@ -238,8 +234,7 @@ async fn a_re_invite_left_open_takes_its_487_at_the_release_naming_its_home() {
     let other_ok = node.other_received();
     assert_eq!(wire_of(&other_ok), ["200 CANCEL"], "the other's 200 alone at the bound");
     assert_all_from(FIRST, &other_ok);
-    let release = node.txn.release_cancel(SHARED, "peer", 2, CancelledInvite::End);
-    assert_eq!(release.await, Ok(true));
+    assert!(node.release_cancel(SHARED, 2, HomeId::FIRST).await);
     elapse_ms(10).await;
     let other = node.other_received();
     assert_eq!(wire_of(&other), ["487 INVITE"], "the other's 487 at its own release");
@@ -255,8 +250,7 @@ async fn a_re_invite_left_open_on_the_second_home_takes_its_200_alone_from_it_at
     let mut node =
         both_cancelled("homes-collision-reinvite-second", open, Invites::Reinvite, First::Other)
             .await;
-    let release = node.txn.release_cancel(SHARED, "peer", 2, CancelledInvite::End);
-    assert_eq!(release.await, Ok(true));
+    assert!(node.release_cancel(SHARED, 2, HomeId::FIRST).await);
     elapse_ms(10).await;
     let other = node.other_received();
     assert_eq!(wire_of(&other), ["200 CANCEL", "487 INVITE"], "the 487 at the release");
@@ -267,8 +261,7 @@ async fn a_re_invite_left_open_on_the_second_home_takes_its_200_alone_from_it_at
     let peer_ok = node.received();
     assert_eq!(wire_of(&peer_ok), ["200 CANCEL"], "the peer's 200 alone at the bound");
     assert_all_from_second(&peer_ok);
-    let release = node.txn.release_cancel_on(SHARED, "peer", 2, CancelledInvite::End, ON_SECOND);
-    assert_eq!(release.await, Ok(true));
+    assert!(node.release_cancel(SHARED, 2, ON_SECOND).await);
     elapse_ms(10).await;
     let peer = node.received();
     assert_eq!(wire_of(&peer), ["487 INVITE"], "the peer's 487 at its own release");

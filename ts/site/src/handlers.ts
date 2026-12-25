@@ -72,7 +72,7 @@ export const CatalogHandlers = HttpApiBuilder.group(
           caseRoots: config.caseRoots,
           runRoots: config.runRoots,
           flowsRoots: config.flowsRoots,
-          triage: config.triage,
+          ...(config.triage === undefined ? {} : { triage: config.triage }),
           port: config.port,
           bind: config.bind,
           publicUrl: config.publicUrl,

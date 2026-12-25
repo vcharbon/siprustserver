@@ -74,7 +74,7 @@ reclaiming primary.
 
 A `NotReady → Ready → Draining` state machine (`b2bua::repl::Readiness`)
 self-reports via OPTIONS — `200`=alive, `503 + not-ready`,
-`503 + draining/Retry-After:0` — consumed by the proxy's existing
+`503 + draining` — consumed by the proxy's existing
 `WorkerHealth`. **Ready** when bootstrap re-hydration has completed for all
 *reachable* peers (best-effort, hard-timer bounded) **and** the forward pulls are
 "current", where the **`current` flag is set the instant the head `Noop`

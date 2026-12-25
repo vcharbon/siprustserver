@@ -42,6 +42,7 @@ errata at snapshot time: 3263, 3311, 3326, 3551, 3892, 4412, 4475, 4488, 5009,
 - [rfc5621.txt](rfc5621.txt) — Message Body Handling in SIP
 - [rfc5626.txt](rfc5626.txt) — Managing Client-Initiated Connections in SIP (Flow-Timer, reg-id)
 - [rfc5806.txt](rfc5806.txt) — Diversion Indication in SIP
+- [rfc6086.txt](rfc6086.txt) — Session Initiation Protocol (SIP) INFO Method and Package Framework (obsoletes 2976)
 - [rfc6442.txt](rfc6442.txt) — Location Conveyance for SIP
 - [rfc6665.txt](rfc6665.txt) — SIP-Specific Event Notification (obsoletes 3265)
 - [rfc7044.txt](rfc7044.txt) — Request History Information (History-Info)

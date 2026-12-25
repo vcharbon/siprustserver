@@ -210,7 +210,8 @@ pub fn content_holds(
 /// the SUT retransmitting, and the run dying several steps past the difference
 /// with no evidence anywhere naming the header; taking it answers the message,
 /// walks the dialog to its captured teardown, and still fails the run through
-/// the [`header_findings`] the verdict carries.
+/// the [`header_findings`] the verdict carries. A miss the lane's known bug
+/// waives matches too: [`body_type_finding`] reports it.
 pub fn body_content_holds(
     step: &CompiledStep,
     inbound: &Inbound,

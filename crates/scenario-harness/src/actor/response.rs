@@ -506,7 +506,7 @@ fn delayed_offer_answer(st: &mut ActorState<'_>, resp: &SipResponse) -> Option<S
     let we_offered = st
         .sent_reinvite_txns
         .get(&resp.cseq().seq())
-        .and_then(crate::InDialogTxn::sent_invite)
+        .and_then(|txn| txn.sent_invite())
         .is_none_or(|req| req.sdp().is_some());
     let offer = resp.sdp().filter(|_| !we_offered)?;
     Some(st.answer_to(DialogKey::of_message(resp.from().tag(), resp.to().tag()), Some(offer)))

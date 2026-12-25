@@ -110,7 +110,7 @@ impl ActionExecutor<'_> {
         let Some(d) = leg.dialogs.by_tags(&id.our_tag, &id.peer_tag) else { return };
         let marks = self.marks(call);
         let Some(bye) = self.bye_on_dialog(marks, leg, d, reason, relayed, hops) else { return };
-        call::helpers::bump_our_cseq(call, leg_id, id, 1);
+        call::helpers::bump_our_cseq(call, leg_id, id);
         self.record_own_effect(call, leg_id, id, &bye);
         fx.outbound.push(bye);
     }

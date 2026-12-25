@@ -35,8 +35,8 @@ use crate::spawn_params::{cluster_key, B2buaSpawnParams};
 ///
 /// Every harness B2BUA checks the model invariants after each turn and shares
 /// one cluster key with every other (ADR-0055 §12). Its refusals are drawn
-/// from the tuned `Retry-After` under a seeded To-tag secret, so a simulated
-/// run is reproducible; an ingress brake takes them from the core
+/// under a seeded To-tag secret, so a simulated run is reproducible; an
+/// ingress brake takes them from the core
 /// ([`B2buaCore::refusals`]).
 pub fn spawn_b2bua_core(
     endpoint: Box<dyn UdpEndpoint>,
@@ -155,18 +155,16 @@ pub(crate) fn spawn_core(
         self_ordinal: ordinal,
         sip_local_ip: sip_addr.ip().to_string(),
         sip_local_port: sip_addr.port(),
+        sip_transport: scenario_harness::transport_of(&*endpoints.0),
         front,
         model_invariants: true,
         cluster_key: Some(cluster_key()),
         ..Default::default()
     };
     tune(&mut config);
-    let refusals = b2bua::admission::Refusals::new(
-        config.retry_after_base_sec,
-        config.retry_after_jitter_sec,
-        sip_txn::REFUSED_MEMO_MAX,
-        &IdGen::seeded(0x0503),
-    );
+    let traffic = endpoints.0.traffic().unwrap_or_default();
+    let refusals =
+        b2bua::admission::Refusals::new(sip_txn::REFUSED_MEMO_MAX, &IdGen::seeded(0x0503));
     let deps = B2buaDeps {
         config,
         identity,
@@ -181,7 +179,7 @@ pub(crate) fn spawn_core(
         refusals: Some(refusals),
         deferred_ceilings,
         replication,
-        metrics: B2buaMetrics::new(),
+        metrics: B2buaMetrics::new().counting_in(traffic),
         adaptation_http,
         compose,
         capacity,

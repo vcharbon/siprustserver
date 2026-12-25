@@ -4,7 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sip_message::exchange::DialogId;
 
+use super::super::branch::BranchName;
+use super::super::T1_64_US;
 use super::stream::SessionStreams;
+use super::update_faces::UpdateFaces;
+use crate::wire::Msg;
 
 /// The dialog a message rides ([`dialog_of`](super::stream::dialog_of)),
 /// `None` on a request that creates its dialog: each dialog numbers its own
@@ -69,22 +73,57 @@ pub(super) struct Round<'a> {
     /// which every dialog its forks open answers. An in-dialog round belongs
     /// to the one dialog it rode.
     pub(super) offer_dialog: Dialog<'a>,
+    /// The description rode an INVITE, UPDATE or PRACK, or a response to an
+    /// INVITE: a session offer (RFC 3311 §5), not the application body of
+    /// another method such as INFO.
+    pub(super) session: bool,
     /// Per dialog (two forks' dialogs told apart): the index into the view's
     /// `msgs` of the description that closed the round there.
     pub(super) answered: BTreeMap<Dialog<'a>, usize>,
     /// Per early dialog: the index into the view's `msgs` of the description
-    /// that stated the BINDING answer there — a final, or a reliable
-    /// provisional (§13.2.1, RFC 3262 §5). An unreliable provisional's
-    /// description is early media the peer may re-latch on and binds nothing,
-    /// so it never enters here. Read by
-    /// [`SecondAnswerRepeatsTheFirst`](super::SecondAnswerRepeatsTheFirst).
+    /// that stated the BINDING answer there — a final, a reliable provisional
+    /// (§13.2.1, RFC 3262 §5), or the ACK answering a delayed offer. An
+    /// unreliable provisional's description is early media the peer may
+    /// re-latch on and binds nothing, so it never enters here. Read by
+    /// [`SecondAnswerRepeatsTheFirst`](super::SecondAnswerRepeatsTheFirst) and
+    /// the UPDATE rules.
     pub(super) bound: BTreeMap<Dialog<'a>, usize>,
     /// A failure final ended the offer's transaction: the offer is rejected
-    /// and awaits no answer (RFC 3264 §4).
+    /// and awaits no answer (RFC 3264 §4). On an offer the agent took, the
+    /// failure final is its own.
     pub(super) rejected: bool,
+    /// When the request carrying the offer left, while no response to it was
+    /// seen: `None` once one was, and on an offer a response carried.
+    pub(super) silent_since: Option<u64>,
+    /// The top-Via branch and CSeq method of the request that carried the
+    /// offer: they name its transaction where a response states no To-tag.
+    /// `None` on an offer a response carried.
+    pub(super) offer_txn: Option<(BranchName<'a>, &'a str)>,
+}
+
+/// The top-Via branch and CSeq method naming `msg`'s transaction (RFC 3261
+/// §17.1.3), `None` where this vantage carried no branch.
+pub(super) fn txn_of(msg: &Msg) -> Option<(BranchName<'_>, &str)> {
+    Some((BranchName(msg.via_branch.as_deref()?), msg.cseq_method.as_str()))
 }
 
 impl Round<'_> {
+    /// Whether the agent's own offer drew no response at all for 64·T1 by
+    /// `at_us`: its transaction timed out, which its sender takes as a 408 (RFC
+    /// 3261 §8.1.3.1, §17.1.1.2, §17.1.2.2).
+    pub(super) fn timed_out(&self, at_us: u64) -> bool {
+        self.offer_sent && self.silent_since.is_some_and(|sent| at_us >= sent + T1_64_US)
+    }
+
+    /// Whether `response`, `sent` by the agent or taken by it, answers the
+    /// request that carried the offer, by its transaction (RFC 3261 §17.1.3).
+    pub(super) fn answered_by(&self, response: &Msg, sent: bool) -> bool {
+        self.offer_sent != sent
+            && self.offer_cseq == response.cseq
+            && self.offer_txn.is_some()
+            && self.offer_txn == txn_of(response)
+    }
+
     /// Whether the offer was refused: a failure final ended its transaction
     /// on its own dialog (or on a fork of the request that created it) and no
     /// dialog answered it.
@@ -200,11 +239,16 @@ pub(super) struct OfferStep<'a> {
     pub(super) dst: &'a str,
     pub(super) cseq: u32,
     /// Index into the view's `msgs` of the agent's own most recent offer that
-    /// had drawn no answer yet when this one went out — `None` where none was
+    /// had drawn no answer yet when this one went out, else of an offer it
+    /// took and had not answered (RFC 3311 §5.1) — `None` where none was
     /// outstanding.
     pub(super) pending: Option<usize>,
     /// The CSeq number of that pending offer's transaction.
     pub(super) pending_cseq: u32,
+    /// The pending offer is one the agent took, not its own.
+    pub(super) pending_taken: bool,
+    /// No response to the request carrying the pending offer was seen.
+    pub(super) pending_silent: bool,
 }
 
 /// One description an agent SENT, against the one it sent before on that
@@ -261,4 +305,6 @@ pub(super) struct AgentState<'a> {
     /// The descriptions this agent SENT on this call, per dialog — the streams
     /// [`Reading::sent_streams`](super::reading::Reading::sent_streams) publishes.
     pub(super) streams: SessionStreams<'a>,
+    /// What the UPDATE rules read (RFC 3311 §5).
+    pub(super) update: UpdateFaces<'a>,
 }

@@ -1,5 +1,5 @@
 //! Which requests are new calls, and the proxy-self gate (intake-age/CPS
-//! admission) a new call meets: a refused one is answered 503 with
+//! admission) a new call meets: a refused one is answered the bare 503, no
 //! Retry-After and no Reason, the same one for every copy; an emergency
 //! call bypasses the gate.
 //!
@@ -50,12 +50,11 @@ impl ProxyCore {
             self.self_gate.note_bypass(BypassKind::Emergency);
             return Ok(());
         }
-        let AdmitDecision::Reject { reason, retry_after_sec } = self.self_gate.try_admit_external()
-        else {
+        let AdmitDecision::Reject { reason } = self.self_gate.try_admit_external() else {
             return Ok(());
         };
         let reason = reason.label();
         emit::shed(&self.traces, req.call_id().as_str(), self.trace_ms(), reason);
-        Err(self.refuse_new(req, arrival, retry_after_sec, reason).await)
+        Err(self.refuse_new(req, arrival, reason).await)
     }
 }

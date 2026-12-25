@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "budget.v1.schema.json",
-  "$comment": "minor 8",
+  "$comment": "minor 9",
   "title": "budget.v1",
-  "description": "A file `budgets/<name>.yaml`: the impact one incident window may cause. It never says how an incident is made. Every class or key it does not name allows 0. `dialog_request_failed`, `call_cut`, `call_stranded` and `protocol_anomaly` take a budget only through `in_dialog`; an `unexpected_ending` after answer (but a consult's contract refusal, below) and `unattributed` take none, so this schema has no place for them. ADR-0049.",
+  "description": "A file `budgets/<name>.yaml`: the impact one incident window may cause. It never says how an incident is made. Every class or key it does not name allows 0, `duplicate` CDRs apart. `dialog_request_failed`, `call_cut`, `call_stranded` and `protocol_anomaly` take a budget only through `in_dialog`; an `unexpected_ending` after answer (but a consult's contract refusal, below) and `unattributed` take none, so this schema has no place for them. ADR-0049.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "name", "description"],
@@ -48,12 +48,17 @@
       "additionalProperties": false,
       "properties": {
         "max_calls": { "type": "integer", "minimum": 0 },
-        "max_seconds": { "type": "number", "minimum": 0 }
+        "max_seconds": { "type": "number", "minimum": 0 },
+        "max_late_s": {
+          "description": "The latest a final may come past the setup deadline and still take the allowance; a later one is allowed none. Absent: any lateness.",
+          "type": "number",
+          "minimum": 0
+        }
       },
       "not": { "required": ["max_calls", "max_seconds"] }
     },
     "cdr_mismatch": {
-      "description": "CDR mismatches in the window, by kind: `missing` (a call that owes a CDR has none), `extra` (a CDR no call of the run owns), `duplicate` (a second distinct CDR of a call), `differs` (a disposition or a duration other than the caller saw). A kind not named allows 0.",
+      "description": "CDR mismatches in the window, by kind: `missing` (a call that owes a CDR has none), `extra` (a CDR no call of the run owns), `duplicate` (a second distinct CDR of a call), `differs` (a disposition or a duration other than the caller saw). A kind not named allows 0, but `duplicate`, which every window allows 9 of whatever its budget says.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -96,6 +101,10 @@
         }
       }
     },
+    "tier": {
+      "description": "`measured`: the window is labelled with the tier the profile's `tier` reads at its strike, Guaranteed or Degraded (the HA guarantee's tiers), so a Degraded window of a worker's loss is not read against the rule of a Guaranteed one. A label only; an event's `require_tier` makes a Degraded window a finding.",
+      "const": "measured"
+    },
     "established": {
       "description": "The calls answered before the window's first `inject` and still up at it, the calls a fault of a call-setup dependency must leave whole: each of them ends with no impact the budget does not allow (no in-dialog request failed, no cut, its CDR joined), and the window holds at least `min_calls` of them once the run answered any call before it, so the check is never vacuous. Absent: not judged.",
       "type": "object",
@@ -115,7 +124,7 @@
       }
     },
     "in_dialog": {
-      "description": "Allowances for in-dialog impacts whose instant the window holds, for a fault whose mechanism ends in-dialog transactions (a total outage outlasting their timeout) or reorders a dialog's requests (RFC 3261 §12.2.2). An impact matching an entry is charged to the window like a failed setup; one matching none is an in-dialog finding, with its candidate windows.",
+      "description": "Allowances for in-dialog impacts of calls that lived through the window's strike (every window whose strike the call lived through must allow the impact), or, for a call that lived through none, whose instant the window holds, for a fault whose mechanism ends in-dialog transactions (a total outage outlasting their timeout) or reorders a dialog's requests (RFC 3261 §12.2.2). An impact matching an entry is charged to the window like a failed setup; one matching none is an in-dialog finding, with its candidate windows.",
       "type": "array",
       "items": {
         "type": "object",
@@ -203,10 +212,6 @@
           "type": "number",
           "minimum": 0
         },
-        "retry_after": {
-          "description": "Matches only a final that carried a Retry-After (true) or only one that carried none (false); absent, either. Tells a refusal that asks for a retry later from a bare one of the same code.",
-          "type": "boolean"
-        },
         "over_outage": {
           "description": "max_seconds counts beyond the window's outage, from its first inject to its last recovered: the count may reach (max_seconds + outage) × the stream's cps, so one budget holds for any hold of the fault.",
           "type": "boolean"
@@ -220,7 +225,7 @@
       ]
     },
     "counted": {
-      "description": "One kind of a counted class: `max_calls`, or `max_seconds` of the summed offered rate of the run's `run` streams (calls end at the rate they start), optionally beyond the window's outage; for `differs`, `excess_ms` also allows every duration that differs from the caller's by at most that much past the join's own tolerance.",
+      "description": "One kind of a counted class: `max_calls`, or `max_seconds` of the summed offered rate of the run's `run` streams (calls end at the rate they start), optionally beyond the window's outage; for `differs`, `excess_ms` also allows every duration that differs from the caller's by at most that much past the join's own tolerance; for `missing`, `unpublished` and `unaccepted` also allow the CDRs a lost worker could not publish.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -230,7 +235,16 @@
           "description": "max_seconds counts beyond the window's outage, from its first inject to its last recovered.",
           "type": "boolean"
         },
-        "excess_ms": { "type": "number", "minimum": 0 }
+        "excess_ms": { "type": "number", "minimum": 0 },
+        "unpublished": {
+          "description": "`missing` only: also allows every missing CDR of a call that ended from the profile's `cdr_in_flight_s` before the window's strike (its last inject) to the strike's `injected`: a CDR the lost worker held unpublished (the HA guarantee's R1, exception 5). Where the profile's `owner_check` read the call's proxy cookie, only a call whose primary is a struck pod; a call with no cookie read is allowed too, a residual its budget states.",
+          "type": "boolean"
+        },
+        "unaccepted_s": {
+          "description": "`missing` only: also allows every missing CDR of a call refused before any 100 or provisional reached its caller (a profile's `cdr_required` call) from the window's strike to this many seconds after the strike's `injected`: a new call refused by a worker that holds no record of it (its primary died before replicating it), which no worker writes a CDR for. The budget derives the span: the backup's confirmation of the loss, the start bound, and the retransmission the refusal answers.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
       },
       "if": { "properties": { "over_outage": { "const": true } }, "required": ["over_outage"] },
       "then": { "required": ["max_seconds"] },

@@ -24,7 +24,8 @@ const CHARLIE_REALIGN_OFFER: &str = "v=0\r\no=charlie 9 9 IN IP4 127.0.0.1\r\ns=
 const ALICE_REALIGN_ANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10004 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
 /// A call routed to bob with REFER processed locally; `reliable` advertises
-/// `Supported: 100rel` on every request toward the legs the stack dials.
+/// `Supported: 100rel` on every INVITE that makes an offer toward the legs the
+/// stack dials.
 fn engine(bob_port: u16, reliable: bool) -> Arc<ScriptedDecisionEngine> {
     Arc::new(
         ScriptedDecisionEngine::builder()
@@ -94,8 +95,8 @@ fn audio_port(sdp: &[u8]) -> Option<String> {
 }
 
 /// The call advertises `100rel` toward the legs it dials: the offerless
-/// c-realign states none, C offers in its 2xx, and the ACK carries A's live
-/// audio.
+/// c-realign states none, and no `Supported` line as it was the only tag, C
+/// offers in its 2xx, and the ACK carries A's live audio.
 #[tokio::test(start_paused = true)]
 async fn the_offerless_c_realign_states_no_100rel_and_c_holds_a_live() {
     let h = Harness::with_transit_delay("refer-realign-target-offer-100rel", 1);
@@ -110,6 +111,7 @@ async fn the_offerless_c_realign_states_no_100rel_and_c_holds_a_live() {
         .request()
         .raw(HeaderName::Supported)
         .any(|s| s.split(',').any(|t| t.trim().eq_ignore_ascii_case("100rel")));
+    let states_supported = c_realign.request().raw(HeaderName::Supported).next().is_some();
     let mut told_c = Vec::new();
     if reliable {
         c_realign
@@ -138,6 +140,7 @@ async fn the_offerless_c_realign_states_no_100rel_and_c_holds_a_live() {
 
     assert_eq!(told_c, ["10004"], "C holds A's audio live, as she answered it");
     assert!(!reliable, "the offerless c-realign states no 100rel");
+    assert!(!states_supported, "a Supported left naming nothing is stated on the c-realign");
 }
 
 /// C's 2xx to the offerless c-realign carries no description: C's ACK is

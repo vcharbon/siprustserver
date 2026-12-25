@@ -26,8 +26,6 @@ export interface RecordedSip {
   readonly cseq?: number
   /** The CSeq method, upper-cased; empty where unreadable. */
   readonly cseqMethod: string
-  /** The top Via's branch (RFC 3261 §8.1.1.7). */
-  readonly branch?: string
   /** The To header's tag (RFC 3261 §19.3). */
   readonly toTag?: string
   /** A response carrying `Require: 100rel` and an `RSeq` (RFC 3262 §3): its `RSeq`. */
@@ -68,7 +66,6 @@ export const recordedSipOf = (m: Bundle.RecordedMessage): RecordedSip | undefine
   const require = values("Require")
   const rseq = numberOf(values("RSeq")[0])
   const method = start.kind === "request" ? start.method : undefined
-  const branch = /;\s*branch=([^;\s,]+)/i.exec(values("Via")[0]?.split(",")[0] ?? "")?.[1]
   const toTag = tagOf(values("To")[0])
   return {
     dir: m.dir,
@@ -78,7 +75,6 @@ export const recordedSipOf = (m: Bundle.RecordedMessage): RecordedSip | undefine
     ...(start.kind === "response" ? { status: start.status } : {}),
     ...(numberOf(cseq) === undefined ? {} : { cseq: numberOf(cseq) }),
     cseqMethod: cseqMethod.toUpperCase(),
-    ...(branch === undefined ? {} : { branch }),
     ...(toTag === undefined ? {} : { toTag }),
     ...(start.kind === "response" && lists(require, "100rel") && rseq !== undefined ? { reliableRSeq: rseq } : {}),
     offers100rel: start.kind === "request" && lists([...values("Supported"), ...require], "100rel"),

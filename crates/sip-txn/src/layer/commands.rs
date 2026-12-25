@@ -17,7 +17,11 @@ impl Owner {
                 if awaits_ack {
                     self.await_refusal_ack(&msg);
                 }
-                let sent = self.do_send_response((homes, home), *msg, dest).await;
+                let sent = if self.keeps_no_trace_of(&msg) {
+                    self.do_send_stateless_response((homes, home), *msg, dest).await
+                } else {
+                    self.do_send_response((homes, home), *msg, dest).await
+                };
                 let _ = reply.send(sent);
             }
             Command::SendStatelessResponse { msg, dest, home, reply } => {
@@ -25,10 +29,14 @@ impl Owner {
                 let _ = reply.send(sent);
             }
             Command::SendRaw { call_id, buf, dest, home, reply } => {
+                let dest = self.repeated_at(&buf, dest, home);
                 self.send_buffer((homes, home), &call_id, &buf, dest).await;
                 let _ = reply.send(());
             }
-            Command::Seed { call_ref, seeds, reply } => {
+            Command::Seed { call_ref, seeds, over, reply } => {
+                if let Some(key) = over {
+                    self.relinquish_unanswered_server(&key);
+                }
                 let _ = reply.send(self.do_seed(homes, &call_ref, seeds).await);
             }
             Command::Reoffer { message, src, home, reply } => {
@@ -44,7 +52,7 @@ impl Owner {
             }
             Command::RelinquishServer { key, reply } => self.relinquish_server(&key, reply),
             Command::RelinquishUnansweredServer { key, reply } => {
-                self.relinquish_unanswered_server(&key, reply)
+                let _ = reply.send(self.relinquish_unanswered_server(&key));
             }
             Command::AttachServerToCall { key, call_ref } => {
                 self.attach_server_to_call(&key, &call_ref)
@@ -70,8 +78,8 @@ impl Owner {
             Command::HoldsClient { branch, reply } => {
                 let _ = reply.send(self.clients.contains_key(&branch));
             }
-            Command::ReleaseCancel { call_id, from_tag, cseq, invite, home, reply } => {
-                let key = (call_id, from_tag, cseq, home);
+            Command::ReleaseCancel { call_id, from_tag, cseq, invite, whence, reply } => {
+                let key = (call_id, from_tag, cseq, whence.0, whence.1);
                 let _ = reply.send(self.release_held_cancel(homes, &key, invite).await);
             }
             Command::ReleaseAck { branch, reply } => {

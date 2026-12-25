@@ -1,6 +1,6 @@
-//! The `Retry-After` (seconds) a refusal carries: never below [`MIN_SEC`],
-//! and spread by a uniform jitter so a refused fleet does not retry in
-//! lockstep.
+//! The `Retry-After` (seconds) an in-dialog refusal carries: never below
+//! [`MIN_SEC`], and spread by a uniform jitter so refused senders do not
+//! retry in lockstep. A refused new call carries none.
 //!
 //! A value of `0` (RFC 3261 §20.33) asks for no wait, which a refusal must
 //! never invite. Randomness is the caller's: [`jittered`] takes a roll, so
@@ -21,7 +21,10 @@ pub fn jittered(base_sec: u32, jitter_sec: u32, roll: impl FnOnce() -> u64) -> u
     if jitter_sec == 0 {
         return base;
     }
-    // `jitter_sec + 1` fits in u64; the remainder is in `[0, jitter_sec]`.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "`jitter_sec + 1` is at most 2^32, so it fits a u64 and the divisor is not zero"
+    )]
     let offset = (roll() % (u64::from(jitter_sec) + 1)) as u32;
     base.saturating_add(offset)
 }

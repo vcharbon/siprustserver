@@ -6,7 +6,7 @@
 //! up by the time A↔C is bridged, the stack releases B itself; a BYE of B's
 //! crossing that release is answered 200 (RFC 3261 §15.1.2).
 
-use b2bua::config::{B2buaConfig, Cap};
+use b2bua::config::{B2buaConfig, Cap, CaptureLimits};
 use b2bua_harness::{settle_until, B2buaSut};
 use call::{CallModelState, CdrEventType, MsgpackCodec};
 
@@ -240,11 +240,13 @@ fn live_record_bytes(b2bua: &B2buaSut) -> u64 {
 }
 
 /// A stack whose calls keep their messages in the record, each entry with
-/// its `Reason` values, under the record-size cap of `record_bytes`.
+/// its `Reason` values, one of 2 kB whole, under the record-size cap of
+/// `record_bytes`.
 fn ringed(record_bytes: u64) -> impl FnOnce(&mut B2buaConfig) + 'static {
     move |c| {
         c.cdr.message_ring = 32;
         c.cdr.captured_headers = vec!["Reason".to_string()];
+        c.cdr.capture_limits = CaptureLimits { value_bytes: 4_096, entry_bytes: 8_192 };
         c.caps.record_bytes = record_bytes;
     }
 }

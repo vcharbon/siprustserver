@@ -13,12 +13,18 @@
 
 pub(crate) mod copies;
 pub mod outcome;
+mod possibly_confirmed;
+mod stale_notify;
+mod stale_reinvite;
 pub(crate) mod stall_cseq;
 pub(crate) mod stall_repeat;
 mod table;
 pub mod tier;
+#[cfg(test)]
+mod trace;
 pub(crate) mod two_servers;
 pub(crate) mod unseen_rseq;
+mod writer;
 
 use b2bua::repl::SyncLevel;
 
@@ -200,7 +206,8 @@ pub struct Row {
 
 impl Row {
     /// Whether the row accepts only what follows a request a node sent again
-    /// (`W-stale-resend…`): it stays closed in a run where none was.
+    /// (`W-stale-resend-cseq`, `W-stale-resend-cseq-reuse`): it stays closed
+    /// in a run where none was.
     pub fn needs_resend(&self) -> bool {
         table::RESEND_ROWS.contains(&self.id)
     }

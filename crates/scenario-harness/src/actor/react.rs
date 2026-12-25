@@ -1,6 +1,6 @@
 //! The reactive answer policy — dispatch whatever arrives, whenever it
 //! arrives: the inbound-request answer table (re-INVITE→200+SDP, NOTIFY→200,
-//! BYE→200+terminate, CANCEL→200+487, ACK→absorb, a request on a dialog the
+//! REFER→405, BYE→200+terminate, CANCEL→200+487, ACK→absorb, a request on a dialog the
 //! party sent a BYE on→481) and the CANCEL automatic.
 //! Response folding does NOT live here — see [`super::response`]; the initial-
 //! INVITE disposition entry lives in [`super::answer`].
@@ -259,11 +259,6 @@ fn take_invite(st: &mut ActorState<'_>, uas: &ServerTxn) -> bool {
     branch.is_empty() || st.taken_invites.insert(key)
 }
 
-/// The `Allow` of a `405` refusing an `OPTIONS` (RFC 3261 §21.4.6): the
-/// methods the endpoint takes, `OPTIONS` not among them.
-const OPTIONS_REFUSED_ALLOW: &[(&str, &str)] =
-    &[("Allow", "INVITE, ACK, CANCEL, BYE, PRACK, UPDATE, INFO, NOTIFY, MESSAGE")];
-
 /// The reactive in-dialog answer table — shared by the live dispatch and the
 /// requeue-on-advance auto-react (a re-recorded `InDialogRequest` observation
 /// is idempotent, so re-entry for a previously parked request is harmless).
@@ -411,8 +406,7 @@ pub(super) async fn react_in_dialog_request(
             let super::answers::OptionsReply::Refused(status) = st.holds.answers.options else {
                 return Ok(());
             };
-            let allow: &[(&str, &str)] = if status == 405 { OPTIONS_REFUSED_ALLOW } else { &[] };
-            super::refusal::refusal(&mut uas, status, allow, None).try_send().await?;
+            super::refusal::refusal(&mut uas, status, &[], None).try_send().await?;
             st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
         }
         "NOTIFY" if st.holds.answers.notify == super::answers::Reply::Never => {
@@ -429,7 +423,8 @@ pub(super) async fn react_in_dialog_request(
         }
         "NOTIFY" | "OPTIONS" | "INFO" | "MESSAGE" => {
             let mark = super::probe::mark_of_request(uas.request());
-            let mut ok = uas.respond(200, "OK");
+            let (status, reason) = st.agent.absorbing_answer(uas.request());
+            let mut ok = uas.respond(status, reason);
             if let Some(mark) = mark {
                 ok = ok.with_header(super::probe::PROBE_HEADER, &mark);
             }
@@ -493,12 +488,22 @@ pub(super) async fn react_in_dialog_request(
         }
         // Boxed: its state stays off the reactor future's own.
         "PRACK" => Box::pin(super::prack_rx::react_prack(st, uas)).await?,
+        "REFER" => {
+            refuse_transfer(&mut uas).await?;
+            st.obs.record(in_dialog_arrival(st.role, uas.request()), now);
+        }
         // Any other in-dialog method: a plain 200 (dialog-neutral).
         _ => {
             uas.respond(200, "OK").try_send().await?;
         }
     }
     Ok(())
+}
+
+/// Refuse a REFER no goal scripts: a 2xx would owe the NOTIFYs of the
+/// subscription it forms (RFC 3515 §2.4.4).
+async fn refuse_transfer(uas: &mut ServerTxn) -> Result<(), StepError> {
+    super::refusal::refusal(uas, 405, &[], None).try_send().await
 }
 
 /// C5: release a [`Disposition::ReliableAnswerEarlyUpdate`] callee's HELD

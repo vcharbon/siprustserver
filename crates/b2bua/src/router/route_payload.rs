@@ -13,7 +13,11 @@ struct RouteDestinationPayload {
     // Emitted even when None (null) — matches the initial-route wire shape.
     port: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    transport: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     home: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peer: Option<String>,
 }
 
 /// The internal-event payload the route-fold rules (`failover-create-leg` /
@@ -74,7 +78,9 @@ pub(super) fn route_result_payload(
         destination: RouteDestinationPayload {
             host: route.destination.host,
             port: route.destination.port,
+            transport: route.destination.transport,
             home: route.destination.home,
+            peer: route.destination.peer,
         },
         new_ruri: route.new_ruri,
         new_from: route.new_from,

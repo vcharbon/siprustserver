@@ -64,6 +64,39 @@ pub fn last_2xx(h: &Harness, from: SocketAddr, to: SocketAddr) -> Vec<u8> {
         .raw
 }
 
+/// The line of `raw` starting with `name`.
+fn line<'a>(raw: &'a str, name: &str) -> &'a str {
+    raw.split("\r\n").find(|l| l.starts_with(name)).expect("the line")
+}
+
+/// The 200 `bob` would have sent the INVITE the SUT at `b2bua` sent him `nth`
+/// (0 the initial one): his 200 to the `answered`th INVITE, re-addressed to
+/// that INVITE's transaction (its top Via and CSeq).
+pub fn late_200(
+    h: &Harness,
+    b2bua: SocketAddr,
+    bob: SocketAddr,
+    nth: usize,
+    answered: usize,
+) -> Vec<u8> {
+    let entries = h.wire_entries();
+    let invites: Vec<String> = entries
+        .iter()
+        .filter(|e| e.from == b2bua && e.to == bob && e.raw.starts_with(b"INVITE "))
+        .map(|e| String::from_utf8_lossy(&e.raw).to_string())
+        .collect();
+    let (late, answered) = (&invites[nth], &invites[answered]);
+    let ok = entries
+        .iter()
+        .filter(|e| e.from == bob && e.to == b2bua && e.raw.starts_with(b"SIP/2.0 200 "))
+        .map(|e| String::from_utf8_lossy(&e.raw).to_string())
+        .find(|r| line(r, "CSeq:") == line(answered, "CSeq:"))
+        .expect("bob's 200 to the answered INVITE");
+    ok.replace(line(answered, "Via:"), line(late, "Via:"))
+        .replace(line(answered, "CSeq:"), line(late, "CSeq:"))
+        .into_bytes()
+}
+
 /// Every leg of `call`, the caller's first: its dialogs, its session and the
 /// messages it read.
 pub fn legs(call: &call::Call) -> Vec<call::Leg> {

@@ -141,7 +141,31 @@ fn every_rule_is_tallied_without_being_named() {
     assert_eq!(hit["region"], "head");
     assert_eq!(hit["anchor_msg"], 2, "anchored on the re-composed rung");
     assert!(census.summary().contains("rung-byte-identical: 1 hit(s)"));
-    assert_eq!(census.rules.len(), RfcRule::ALL.len(), "every rule is a reported result");
+    assert_eq!(census.rules.len(), RfcRule::active().count(), "every rule is a reported result");
+}
+
+/// A deactivated rule is not run: a UAS final under a To-tag its provisional
+/// did not carry draws no hit and no tally, and the report names the rule
+/// with why it is off.
+#[test]
+fn a_deactivated_rule_is_named_and_never_tallied() {
+    let flipped = doc_of(vec![
+        dg(1_000_000, A, B, request("INVITE", 1, "t1", "fa", None)),
+        dg(1_100_000, B, A, response(180, "Ringing", 1, "INVITE", "t1", "fa", Some("tb"))),
+        dg(1_600_000, B, A, response(486, "Busy Here", 1, "INVITE", "t1", "fa", Some("tc"))),
+        dg(1_700_000, A, B, request("ACK", 1, "t1", "fa", Some("tc"))),
+    ]);
+    let mut census = Census::new();
+    census.absorb("t.json", "cap-t", &flipped);
+    let token = RfcRule::TagConsistency.token();
+    assert!(!census.rules.contains_key(token), "no tally of a rule the census does not run");
+    assert!(census.hits.iter().all(|h| h.hit.rule != RfcRule::TagConsistency));
+    assert_eq!(
+        census.deactivated.get(token).map(String::as_str),
+        RfcRule::TagConsistency.deactivated()
+    );
+    let report = serde_json::to_value(&census).unwrap();
+    assert!(report["deactivated"][token].is_string(), "the report states why it is off");
 }
 
 /// The set-aside tables sum across documents and across merged sweeps: a

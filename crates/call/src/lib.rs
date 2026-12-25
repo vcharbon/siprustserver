@@ -19,10 +19,11 @@
 //! - **SIP parsing.** SIP payloads are carried as raw bytes; header/message
 //!   extraction lives in `sip-message` only.
 
-// The panic set at deny outside test code (ADR-0051 §3).
+// The panic set and the overflow lint at deny outside test code (ADR-0051 §2, §3).
 #![cfg_attr(
     not(test),
     deny(
+        clippy::arithmetic_side_effects,
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
         clippy::cast_sign_loss,
@@ -52,13 +53,13 @@ pub mod testkit;
 pub mod txn;
 
 // callRef derivation + parsing (a-leg identity → replicated key).
-pub use callref::{call_ref_primary, derive_call_ref, parse_call_ref, ParsedCallRef};
+pub use callref::{
+    call_ref_primary, derive_call_ref, derive_call_ref_of, parse_call_ref, ParsedCallRef,
+};
 // Which of the successive calls on one callRef: `{call_ref}#{mark}`.
 pub use incarnation::{derive_incarnation, incarnation_mark};
 // The SIP routing index: a call's keys and the lookups that read them.
-pub use index_key::{
-    call_index_keys, call_index_keys_from_unknown, IndexHit, IndexLookup, KeyKind, Probe,
-};
+pub use index_key::{call_index_keys, IndexHit, IndexLookup, KeyKind, Probe};
 // The transaction kinds and timeouts a transaction user names.
 pub use txn::{TxnKind, TxnTimeoutKind};
 // Pluggable body codec (msgpack default).
@@ -81,9 +82,9 @@ pub use model::{
 // Leg + dialog state.
 pub use model::{
     ByeDisposition, Dialog, DialogEnd, DialogId, DialogSdpSession, DialogState, Dialogs, Direction,
-    EarlierAck, EndingBy, HostPort, InviteExchange, LegDisposition, LegKind, LegSdpFacts, LegSpace,
-    LegState, OutboundInvite, OwnedSent, PeerDescribed, PeerDialog, PendingTarget, ReAckedCopy,
-    RelayOwner, RemoteInfo, Ring, SentDescription, Unacked2xx, EARLIER_ACKS_PER_CALL,
+    EarlierAck, EndingBy, HostPort, InviteExchange, LegDisposition, LegKind, LegPeer, LegSdpFacts,
+    LegSpace, LegState, OutboundInvite, OwnedSent, PeerDescribed, PeerDialog, PendingTarget,
+    ReAckedCopy, RelayOwner, RemoteInfo, Ring, SentDescription, Unacked2xx, EARLIER_ACKS_PER_CALL,
     EARLIER_ACKS_PER_DIALOG, PENDING_TARGETS_PER_DIALOG,
 };
 // The request records a call's dialogs hold (ADR-0055 §2).
@@ -91,18 +92,22 @@ pub use model::{DialogUsage, RequestOrigin, RequestRecord, SentRequest, KEEPALIV
 // The retained emission every dialog-level retransmission repeats (ADR-0032 X3)
 // and the obligation that discharges its ladder (X4).
 pub use model::{AnsweredRequest, Obligation, OffTurnRequest, Repeat, Repeated, RetainedEmission};
-// The subscriptions this stack notifies on a dialog (RFC 6665) and its
-// requests waiting there.
-pub use model::{Behind, NotifyInFlight, Queued, QueuedRequest, Subscription, SubscriptionState};
+// The subscriptions this stack notifies or holds on a dialog (RFC 6665) and
+// its requests waiting there.
+pub use model::{
+    Behind, NotifyInFlight, Queued, QueuedRequest, Subscribed, Subscription, SubscriptionState,
+};
 // Timers, CDR events, the message ring, the decision log and the termination
 // record on the replicated body.
 pub use model::{millis_i64, millis_u64, Deadline};
+// Who sent the INVITE, where peers are authenticated.
+pub use model::{AuthenticatedPeer, CertificateFacts};
 // The routing answers a call dials (attempts).
 pub use model::{Attempt, AttemptCause, AttemptId, AttemptOutcome};
 pub use model::{
-    CdrEvent, CdrEventType, DecisionKind, DecisionMark, MessageDirection, MessageEntry,
-    MessageRing, Snoozed, Termination, TerminationCause, TimeoutKind, TimerEntry, TimerKey,
-    TimerScope, TimerScopeKind, TimerType,
+    CdrEvent, CdrEventType, DecisionKind, DecisionMark, EntryHeader, MessageDirection,
+    MessageEntry, MessageRing, Snoozed, Termination, TerminationCause, TimeoutKind, TimerEntry,
+    TimerKey, TimerScope, TimerScopeKind, TimerType,
 };
 // Per-service slices + state-machine identifiers (ADR-0016).
 pub use model::{

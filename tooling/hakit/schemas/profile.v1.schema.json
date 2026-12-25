@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "profile.v1.schema.json",
-  "$comment": "minor 8",
+  "$comment": "minor 9",
   "title": "profile.v1",
   "description": "A file `profiles/<name>.yaml`: one run. The load streams, the schedule of incident events, the budget of each event's window, and the defaults of an event the schedule did not fire. Impact outside every window is `unattributed`. ADR-0049.",
   "type": "object",
@@ -56,19 +56,72 @@
       }
     },
     "report_metrics": {
-      "description": "Series of the system under test the run's report reads per window and per pod, from the window's open to its close, a reading and never a judgement: `increase` of a counter, `max` of a gauge.",
+      "description": "Series of the system under test the run's report reads per window and per pod, from the window's open to its close, a reading and never a judgement: `increase` of a counter, `max` of a gauge, `p50` or `p99` of a histogram (the quantile of its buckets' increase).",
       "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["metric", "read"],
-        "properties": {
-          "metric": {
-            "description": "A metric name, with an optional selector of exact label matches: `name{label=\"value\",...}`.",
-            "type": "string",
-            "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*(\\{[a-zA-Z_][a-zA-Z0-9_]*=\"[^\"{}]*\"(,[a-zA-Z_][a-zA-Z0-9_]*=\"[^\"{}]*\")*\\})?$"
-          },
-          "read": { "enum": ["increase", "max"] }
+      "items": { "allOf": [{ "$ref": "#/$defs/series_read" }], "unevaluatedProperties": false }
+    },
+    "tier": {
+      "description": "How the tier of a window whose budget states `tier: measured` is read (the HA guarantee's tiers): each series read per pod over `lookback_s` up to the window's strike, its last `inject`; a pod above a read's `degraded_above` makes the window Degraded, every read at or under it Guaranteed, and a read with no series leaves it unread. A read without `degraded_above` is reported only. Read from VictoriaMetrics after the drain and kept in `tiers.json`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lookback_s", "reads"],
+      "properties": {
+        "lookback_s": { "type": "number", "exclusiveMinimum": 0 },
+        "reads": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "allOf": [{ "$ref": "#/$defs/series_read" }],
+            "properties": {
+              "degraded_above": { "type": "number" },
+              "lookback_s": {
+                "description": "This read's span up to the strike, instead of the tier's: the longest call's life for a count of calls left unbacked or shed.",
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "unevaluatedProperties": false
+          }
+        }
+      }
+    },
+    "owner_check": {
+      "description": "The incidents that crash workers, whose windows are checked against the HA guarantee's R4 (owners.py): every impacted call of such a window must have named a struck pod as its primary or backup in the proxy's cookie (`w_pri`, `w_bak`) on its INVITE in the window's capture. A call that did not is an `owner` impact, a finding; so is a call with no cookie in the capture that started before every source held its packets (the capture keeps no ring back to the longest call's start), and every impacted call of a window with no capture or no target. A call with no cookie that started after it was never routed to a worker: `unrouted`, reported only. Where it read a call's cookie, a budget's `missing.unpublished` excuses only a call whose primary was struck.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["incidents"],
+      "properties": {
+        "incidents": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      }
+    },
+    "end_check": {
+      "description": "What the system under test must hold once the load ended (the HA guarantee's R3, nothing is left behind): `wait_s` after the drain (past every call's end, the longest a trace may outlive it and its reap), each gauge of `zero` reads 0 on every pod its `pods` selector names at the read. A pod holding more is a finding, but under `exempt_faulted_s` one an incident of the run targeted and healed within that many seconds before the read, which is reported only; a pod of the selector with no series of the gauge is a finding too. Read from VictoriaMetrics and the API server, kept in `end-check.json`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wait_s", "zero"],
+      "properties": {
+        "wait_s": { "type": "number", "minimum": 0 },
+        "zero": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["metric", "pods"],
+            "properties": {
+              "metric": { "$ref": "#/$defs/series_read/properties/metric" },
+              "pods": {
+                "description": "The label selector of the pods that must report the gauge, listed at the read.",
+                "type": "string",
+                "minLength": 1
+              },
+              "exempt_faulted_s": {
+                "description": "A pod an incident targeted, healed at most this long before the read, may still hold its own fault's repair (a lease and the repair that follows it): what it holds is reported, not a finding.",
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          }
         }
       }
     },
@@ -112,7 +165,7 @@
       "default": 0.1
     },
     "cdr_required": {
-      "description": "With `cdr_join`: the calls never answered that must still have a CDR, each a matcher on the record (its `ending`, and optionally its `final_code` and whether its final carried a Retry-After). An answered call always must; a call no matcher names may have none.",
+      "description": "With `cdr_join`: the calls never answered that must still have a CDR, each a matcher on the record (its `ending`, and optionally its `final_code`, or with `except_code` the code whose final needs none: a refusal no call is born for). An answered call always must; a call no matcher names may have none.",
       "type": "array",
       "items": {
         "type": "object",
@@ -121,7 +174,7 @@
         "properties": {
           "ending": { "enum": ["rejected", "abandoned", "timeout", "failed"] },
           "code": { "type": "integer", "minimum": 300, "maximum": 699 },
-          "retry_after": { "type": "boolean" }
+          "except_code": { "type": "integer", "minimum": 300, "maximum": 699 }
         }
       }
     },
@@ -151,6 +204,19 @@
           "selector": { "type": "string", "minLength": 1 },
           "min_ready": { "type": "integer", "minimum": 1, "default": 2 },
           "gap_s": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "backup_forget": {
+      "description": "Pods whose peers stop naming one of them as a call's backup once it has been gone `after_s`: a call born after that on a peer has no backup for its life. After an event that holds a pod of `selector` away (its incident's `holds_target_away`) for longer than `after_s`, no event aimed at `selector` may fire before that event's `at_s + expected_s` plus the longest call life, its teardown included, refused at load otherwise. A profile that schedules such an event on a selector states it here. Selectors match as requirement sets: an event aimed at the same pods through another selector (a pod name, a node) is not judged.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["selector", "after_s"],
+        "properties": {
+          "selector": { "type": "string", "minLength": 1 },
+          "after_s": { "type": "number", "minimum": 0 }
         }
       }
     },
@@ -370,6 +436,15 @@
           "exclusiveMinimum": 0
         },
         "settle_s": { "type": "number", "minimum": 0 },
+        "stagger_s": {
+          "description": "With `incidents`: the seconds between one incident's inject step and the next's, so an incident strikes under the fault of the one before it.",
+          "type": "number",
+          "minimum": 0
+        },
+        "require_tier": {
+          "description": "The window must measure Guaranteed (the profile's `tier`): a Degraded or unread one is a finding.",
+          "const": "guaranteed"
+        },
         "budget": {
           "description": "The budget of the event's window, by name.",
           "type": "string",
@@ -380,6 +455,18 @@
         { "required": ["incident"], "not": { "required": ["incidents"] } },
         { "required": ["incidents"], "not": { "required": ["incident"] } }
       ]
+    },
+    "series_read": {
+      "type": "object",
+      "required": ["metric", "read"],
+      "properties": {
+        "metric": {
+          "description": "A metric name, with an optional selector of exact label matches: `name{label=\"value\",...}`; a histogram's base name.",
+          "type": "string",
+          "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*(\\{[a-zA-Z_][a-zA-Z0-9_]*=\"[^\"{}]*\"(,[a-zA-Z_][a-zA-Z0-9_]*=\"[^\"{}]*\")*\\})?$"
+        },
+        "read": { "enum": ["increase", "max", "p50", "p99"] }
+      }
     }
   }
 }

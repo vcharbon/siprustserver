@@ -79,17 +79,7 @@ pub enum Evidence {
         expected_rseq: u64,
     },
     /// The 2xx the UAS emitted and then neither saw ACKed nor cleared.
-    Uncleared {
-        /// Index into the view's `msgs` of the 2xx the emitter sent.
-        final_msg: usize,
-        final_hop: usize,
-        final_ts_us: u64,
-        /// The dialog that 2xx confirmed — the To tag the emitter minted.
-        to_tag: String,
-        status: u16,
-        /// How long the observation kept running after the 2xx, microseconds.
-        window_us: u64,
-    },
+    Uncleared(Uncleared),
     /// The finals one server transaction emitted when they did not all agree.
     ///
     /// Last in the untagged enum and unambiguous either way: no earlier variant
@@ -137,7 +127,7 @@ pub enum Evidence {
         invite_msg: usize,
         invite_hop: usize,
         invite_ts_us: u64,
-        /// The Route rows each message carried, in wire order — what §9.1 has
+        /// The Route values each message carried, in wire order — what §9.1 has
         /// the CANCEL copy.
         cancel_routes: Vec<String>,
         invite_routes: Vec<String>,
@@ -167,38 +157,7 @@ pub enum Evidence {
     },
     /// The CANCEL sent for a transaction the emitter had already taken — and
     /// ACKed — a final response on.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `since_final_us`, and it carries none of the required keys of any other
-    /// variant (`since_invite_us`, `invite_cseqs`, `to_tag` and `status`
-    /// included).
-    LateCancel {
-        /// Index into the view's `msgs` of the CANCEL the emitter sent.
-        cancel_msg: usize,
-        cancel_hop: usize,
-        cancel_ts_us: u64,
-        /// Index into the view's `msgs` of the INVITE the CANCEL names — the
-        /// emitter's LAST one ahead of it, since a serial hunt reuses the CSeq
-        /// number for each fresh attempt.
-        invite_msg: usize,
-        invite_hop: usize,
-        invite_ts_us: u64,
-        /// Index into the view's `msgs` of the first final the emitter TOOK for
-        /// that INVITE — where the transaction stopped being cancellable.
-        final_msg: usize,
-        final_hop: usize,
-        final_ts_us: u64,
-        final_status: u16,
-        /// Index into the view's `msgs` of the emitter's own ACK for that final
-        /// (§17.1.1.3) — the proof it had processed the final rather than
-        /// crossed it in flight.
-        ack_msg: usize,
-        ack_hop: usize,
-        ack_ts_us: u64,
-        /// Observation-time distance from that final to the CANCEL,
-        /// microseconds.
-        since_final_us: u64,
-    },
+    LateCancel(LateCancel),
     /// The in-dialog request carrying a CSeq an earlier transaction on the same
     /// dialog had already spent.
     ///
@@ -567,7 +526,7 @@ pub enum Evidence {
         concurrent_register_ts_us: u64,
         /// The address-of-record both REGISTERs bind — the To URI (§10.2).
         aor: String,
-        /// The Contact rows this REGISTER asked for, and those the outstanding
+        /// The Contact values this REGISTER asked for, and those the outstanding
         /// one asked for. They differ, or there is no hit.
         contact: String,
         pending_contact: String,
@@ -754,20 +713,19 @@ pub enum Evidence {
         /// The top-Via branch the INVITE shares with this response (§17).
         branch: String,
     },
-    /// The reliable provisional a UAS sent to a request that already named a
-    /// dialog.
+    /// The reliable provisional a UAS sent to a non-INVITE request.
     ///
     /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `in_dialog_1xx_msg`/`request_msg`, and it carries none of the required
+    /// `non_invite_1xx_msg`/`request_msg`, and it carries none of the required
     /// keys of any other variant.
-    InDialogReliable1xx {
+    NonInviteReliable1xx {
         /// Index into the view's `msgs` of the provisional the emitter sent.
-        in_dialog_1xx_msg: usize,
-        in_dialog_1xx_hop: usize,
-        in_dialog_1xx_ts_us: u64,
+        non_invite_1xx_msg: usize,
+        non_invite_1xx_hop: usize,
+        non_invite_1xx_ts_us: u64,
         status: u16,
-        /// The request-line method of the in-dialog request it answers, as the
-        /// wire spelled it.
+        /// The request-line method of the request it answers, as the wire
+        /// spelled it.
         method: String,
         /// Index into the view's `msgs` of that request.
         request_msg: usize,
@@ -878,10 +836,9 @@ pub enum Evidence {
     /// The bodiless PRACK answering a reliable provisional that carried the
     /// offer.
     ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `bodiless_prack_msg`, and it carries none of the required keys of any
-    /// other variant — `AnsweredOverUnackedOffer` requires `early_2xx_msg` and
-    /// `unacked_rseqs`, which this one has not.
+    /// Untagged and unambiguous both ways: it is the only variant carrying `bodiless_prack_msg`,
+    /// and it carries none of the required keys of any other variant — `AnsweredOverUnackedOffer`
+    /// requires `early_2xx_msg` and `unacked_rseqs`, which this one has not.
     PrackWithoutAnswer {
         /// Index into the view's `msgs` of the PRACK the emitter sent.
         bodiless_prack_msg: usize,
@@ -889,10 +846,20 @@ pub enum Evidence {
         bodiless_prack_ts_us: u64,
         /// The `RAck` response-num it named — the offer it left unanswered.
         rack_rseq: u64,
-        /// Index into the view's `msgs` of the provisional that carried that
-        /// offer.
+        /// Index into the view's `msgs` of the provisional that carried that offer.
         offer_1xx_msg: usize,
     },
+    /// The PRACK a UAC sent after it ACKed the 3xx–6xx final that ended its early dialog.
+    PrackAfterFailure(PrackAfterFailure),
+    /// The early UPDATE offer sent before the initial INVITE's offer/answer completed through a
+    /// reliable provisional.
+    EarlyOfferUnready(EarlyOfferUnready),
+    /// The final to an UPDATE offer where RFC 3311 §5.2 demands another 491 or 500.
+    UpdateRefusalOwed(UpdateRefusalOwed),
+    /// The 491 to a bodyless UPDATE with no request of the UAS's pending on the dialog.
+    PendinglessRefusal(PendinglessRefusal),
+    /// The owner's retry sent inside the back-off a 491 starts.
+    RetryInsideBackoff(RetryInsideBackoff),
     /// The ACK that carried a session description onto an offer/answer round
     /// already holding both halves.
     AckBodyOnClosedRound(AckBodyOnClosedRound),
@@ -907,6 +874,8 @@ pub enum Evidence {
     /// The answer that gave an offered stream a different media type or
     /// transport.
     AnswerStreamRetyped(AnswerStreamRetyped),
+    /// The answer that kept a stream live with no media format of its offer.
+    AnswerFormatsDisjoint(AnswerFormatsDisjoint),
     /// The session description whose `o=` line does not continue the sender's
     /// own on that call.
     SdpOriginDiverged(SdpOriginDiverged),
@@ -916,8 +885,6 @@ pub enum Evidence {
     AnswerMLineCountDiffers(AnswerMLineCountDiffers),
     /// The answer whose `t=` line is not the offer's.
     AnswerTLineDiffers(AnswerTLineDiffers),
-    /// The answer that gave an offered stream position a different media type.
-    AnswerMediaTypeMismatched(AnswerMediaTypeMismatched),
     /// The answer whose direction attribute the offer's does not admit.
     DirectionPairInvalid(DirectionPairInvalid),
     /// The answer that rejected a stream with an `m=` line listing no format.
@@ -1004,7 +971,7 @@ pub enum Evidence {
         response_branch: String,
         /// The branch the taker minted on the request the response answers.
         request_branch: String,
-        /// Via row counts, response then request: equal where only the branch
+        /// Via value counts, response then request: equal where only the branch
         /// diverged.
         response_vias: usize,
         request_vias: usize,
@@ -1093,34 +1060,9 @@ pub enum Evidence {
         dialog_call_id: String,
     },
     /// The CANCEL whose Request-URI is not its INVITE's.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `cancel_uri_msg`, so no other payload deserializes into it; and every
-    /// other variant requires a key it has not.
-    CancelUriDiverged {
-        /// Index into the view's `msgs` of the CANCEL the taker took.
-        cancel_uri_msg: usize,
-        cancel_uri_hop: usize,
-        cancel_uri_ts_us: u64,
-        cancel_uri: String,
-        /// The Request-URI of the branch-matched INVITE.
-        invite_uri: String,
-    },
+    CancelUriDiverged(CancelUriDiverged),
     /// The CANCEL whose top Via branch matches no INVITE its taker has open.
-    ///
-    /// Untagged and unambiguous both ways: it is the only variant carrying
-    /// `cancel_branch_msg`, so no other payload deserializes into it; and every
-    /// other variant requires a key it has not.
-    CancelBranchUnmatched {
-        /// Index into the view's `msgs` of the CANCEL the taker took.
-        cancel_branch_msg: usize,
-        cancel_branch_hop: usize,
-        cancel_branch_ts_us: u64,
-        cancel_branch: String,
-        /// The branches of the INVITEs the taker had open, never empty on a hit
-        /// — with none, nothing can say the CANCEL is orphaned.
-        invite_branches: Vec<String>,
-    },
+    CancelBranchUnmatched(CancelBranchUnmatched),
     /// The final response minting a To-tag the transaction's provisionals did
     /// not establish.
     ///
@@ -1226,24 +1168,51 @@ pub enum Evidence {
         /// microseconds.
         gap_us: u64,
     },
+    /// The 2xx that accepted a REFER opening a subscription, and no NOTIFY
+    /// on it.
+    UnnotifiedSubscription(UnnotifiedSubscription),
+    /// A NOTIFY sent on a subscription after the message that ended it.
+    NotifyAfterEnd(NotifyAfterEnd),
+    /// A NOTIFY naming no standing subscription of its taker, and its final.
+    NotifyUnsubscribed(NotifyUnsubscribed),
+    /// An INFO naming a package its taker's stated set does not list, and
+    /// its final.
+    InfoPackageUnlisted(InfoPackageUnlisted),
+    /// The 2xx a UAS stopped re-sending before an ACK or a BYE ended its
+    /// ladder.
+    TwoXxRungMissed(TwoXxRungMissed),
+    /// A request copy its UAC sent after it had processed the request's final.
+    RequestCopiedAfterFinal(RequestCopiedAfterFinal),
 }
 
 mod ack;
 mod anchor;
+mod cancel;
+mod info;
 mod offer_answer;
 mod prack;
 mod remote_target;
+mod retransmit;
 mod streams;
+mod subscription;
 mod unknown_dialog;
+mod update;
 
-pub use ack::{AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged, NoAck, UnackedReject};
+pub use ack::{
+    AckCseqUnmatched, AckRequireNotSubset, AckRouteDiverged, NoAck, UnackedReject, Uncleared,
+};
+pub use cancel::{CancelBranchUnmatched, CancelUriDiverged, LateCancel};
+pub use info::InfoPackageUnlisted;
 pub use offer_answer::{
-    AckBodyOnClosedRound, AnswerMLineCountDiffers, AnswerMediaTypeMismatched, AnswerStreamRetyped,
+    AckBodyOnClosedRound, AnswerFormatsDisjoint, AnswerMLineCountDiffers, AnswerStreamRetyped,
     AnswerTLineDiffers, DelayedOfferUnanswered, DirectionPairInvalid, HeldAndRejectedStreams,
     OfferLeftUnanswered, OfferWhilePending, PayloadTypeRemapped, ReOfferStreamsDropped,
     RejectedStreamWithoutFormat, SdpOriginDiverged, SecondAnswerDiverged,
 };
-pub use prack::Unacked;
+pub use prack::{PrackAfterFailure, Unacked};
 pub use remote_target::RemoteTargetDiverged;
+pub use retransmit::{RequestCopiedAfterFinal, TwoXxRungMissed};
 pub use streams::{RelayedPlan, StreamsRevived};
+pub use subscription::{NotifyAfterEnd, NotifyUnsubscribed, UnnotifiedSubscription};
 pub use unknown_dialog::UnknownDialogRequest;
+pub use update::{EarlyOfferUnready, PendinglessRefusal, RetryInsideBackoff, UpdateRefusalOwed};

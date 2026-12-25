@@ -57,11 +57,6 @@ pub fn sites(raw: &[u8]) -> Vec<Site> {
     out
 }
 
-/// Whether `at` stands in the left side of an id of `raw`.
-pub fn in_left(sites: &[Site], at: usize) -> bool {
-    sites.iter().any(|s| s.left.contains(&at))
-}
-
 /// The id of a `Content-ID` line and the `start` of a media type line
 /// (compact `c` included) standing at `at`.
 fn field_ids(line: &[u8], at: usize, out: &mut Vec<Site>) {

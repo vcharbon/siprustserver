@@ -38,13 +38,15 @@
 //! 6. `timers.restore`;
 //! 7. takeover only: each confirmed dialog's ACK of the 2xx its last INVITE
 //!    took, sent again within 64·T1 of the turn that composed it
-//!    ([`owed_acks`]): the dead node may never have sent it. A reclaim sends none: its record may be behind what a
-//!    takeover copy sent (ADR-0055 §8), and a later copy of the 2xx draws the
-//!    rules' re-ACK (RFC 3261 §13.2.2.4);
+//!    ([`owed_acks`]): the dead node may never have sent it. A reclaim sends
+//!    none: its record may be behind what a takeover copy sent (ADR-0055 §8),
+//!    and a later copy of the 2xx draws the rules' re-ACK (RFC 3261 §13.2.2.4);
 //! 8. **seed** — the in-flight transactions the record names, the answered
-//!    INVITEs whose 2xx it retains, every non-INVITE request record's client
-//!    and server halves ([`seeds::seeds_for`]) and every answered non-INVITE
-//!    request still Completed ([`seeds::answered_seeds`]), are rebuilt in the
+//!    INVITEs whose 2xx it retains, the re-INVITE refusals whose ACK it
+//!    awaits, every non-INVITE request record's client and server halves
+//!    ([`seeds::seeds_for`]) and every answered non-INVITE
+//!    request still Completed ([`seeds::answered_seeds`]), and the INVITEs a
+//!    dead hop left past Timer B ([`given_up_dialled`]), are rebuilt in the
 //!    transaction layer, on every origin, so the layer owns their ACKs, their
 //!    Timer D / E / G / L and the copies of their requests; the requests the
 //!    call awaits answers to are queued to be sent again ([`super::resend`]);
@@ -66,6 +68,7 @@
 //! mark and no watch. A call never imported into `pri:{self}` (its only copy is
 //! the peer's `bak:{self}`) is a genuine miss here.
 
+mod given_up_dialled;
 mod met_seeds;
 mod named_requests;
 mod owed_acks;
@@ -73,16 +76,21 @@ mod received_request;
 mod rejected_dialled;
 mod seed_images;
 mod seeds;
+mod settled_request;
 mod trigger;
+mod unsent;
+pub(in crate::router) use given_up_dialled::holds_cancel_on;
 pub(in crate::router) use met_seeds::{answered_invite_seeds, dialled_invite_seeds};
 pub(in crate::router) use named_requests::names_request_in_flight;
 pub(in crate::router) use rejected_dialled::rejected_dialled_seeds;
 pub(in crate::router) use seed_images::unreadable_seed_image;
 pub(in crate::router) use seeds::{
-    caller_invite_key, names_server_branch, names_unanswered_caller_invite, rejected_seed,
-    relayed_server_key,
+    caller_invite_key, names_caller_invite, names_server_branch, names_unanswered_caller_invite,
+    rejected_seed, relayed_server_key, seeds_for,
 };
+pub(in crate::router) use settled_request::answer_copy;
 pub(in crate::router) use trigger::Trigger;
+pub(in crate::router) use unsent::unsent_seeds;
 #[cfg(test)]
 mod tests;
 
@@ -98,6 +106,7 @@ use super::restore_hygiene::{
 };
 use super::RouterCtx;
 use crate::store::{Enveloped, MaterialiseOrigin, ReplicaMiss};
+use crate::turn_probe::SharedStep;
 use b2bua_sdk::event::CallEvent;
 
 /// Which entry path is materialising: the whole axis of behaviour (spec D5).
@@ -153,7 +162,8 @@ pub(super) enum Materialised {
     Served { call: Call, seeded: Option<usize> },
     /// Already live on this node; nothing was re-armed.
     Resident(Call),
-    /// Freshly made resident by a parking reclaim, nothing armed.
+    /// Freshly made resident by a parking reclaim, nothing armed: the resident
+    /// copy, its limiter change counter in its new epoch.
     Parked(Call),
     /// Not served; the caller's orphan path answers.
     Refused(Reason),
@@ -201,6 +211,9 @@ pub(super) async fn materialise_after(
             None => Materialised::Resident(live),
         };
     }
+    if let Origin::Park = origin {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Park(call_ref));
+    }
     let read = match origin {
         Origin::Takeover => {
             let read = ctx.state.peek_replica(call_ref).await;
@@ -246,7 +259,7 @@ pub(super) async fn materialise_after(
         &mut call.timers,
         call_ref,
         now_ms,
-        ctx.config.keepalive_interval_sec * 1000,
+        ctx.config.keepalive_interval_sec.saturating_mul(1000),
         None,
     );
     crate::ring_deadline::arm_unrung_after_restore(&ctx.config, &mut call);
@@ -257,13 +270,20 @@ pub(super) async fn materialise_after(
         Origin::Reclaim | Origin::Park => call::LegSpace::Creator,
     };
     let pb = format_pb(topology.as_ref());
+    if let Origin::Park = origin {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Insert(call_ref));
+    }
     if !ctx.state.materialize_if_absent(Enveloped::new(call.clone(), topology), origin.into()) {
         return Materialised::Resident(ctx.state.peek(call_ref).unwrap_or(call));
     }
+    if let (Origin::Reclaim | Origin::Park, Some(fence)) = (origin, &ctx.thaw) {
+        fence.reclaimed(call_ref);
+    }
     if let Origin::Park = origin {
+        ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Placed(call_ref));
         ctx.state.park(call_ref);
         ctx.metrics.bump_repl_reclaimed();
-        return Materialised::Parked(call);
+        return Materialised::Parked(ctx.state.peek(call_ref).unwrap_or(call));
     }
     let seeded = serve(ctx, call_ref, &call, now_ms, origin, &trigger).await;
     match origin {
@@ -300,8 +320,12 @@ pub(super) async fn materialise_after(
 /// settled as the timeout it drew, the requests it awaits answers to sent
 /// again on a turn of its own ([`super::resend`]). A reclaim's seeds, and a
 /// takeover's whose `trigger` shows the caller answered, re-send no
-/// provisional ([`seeds::without_provisional`]). What the layer seeded, `None`
-/// when it could not be asked.
+/// provisional ([`seeds::without_provisional`]). A parked call's (`Park`) take
+/// the place of the transaction a copy of its caller's INVITE holds
+/// unanswered: the copy was left to them (`super::unrestored`). One that took
+/// a CANCEL keeps its key and the 487 it holds, and an undecided call then
+/// ends asking nothing. What the layer seeded, `None` when it could not be
+/// asked.
 async fn serve(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -325,6 +349,7 @@ async fn serve(
     }
     let reads = seed_images::ImageReads::default();
     let mut seeds = seeds::seeds_reading(call, now_ms, &reads);
+    seeds.extend(given_up_dialled::given_up_seeds(call, now_ms, &reads));
     for _ in 0..reads.cancels_rebuilt() {
         tracing::warn!(%call_ref, "a held CANCEL's image does not read: rebuilt from its INVITE");
         ctx.metrics.bump_held_cancel_rebuilt();
@@ -334,7 +359,8 @@ async fn serve(
     if trigger.answered() || !matches!(origin, Origin::Takeover) {
         seeds = seeds::without_provisional(seeds);
     }
-    let seeded = ctx.txn.seed(call_ref, seeds).await.ok();
+    let over = matches!(origin, Origin::Park).then(|| caller_invite_key(call)).flatten();
+    let seeded = ctx.txn.seed_over(call_ref, seeds, over).await.ok();
     for timeout in seeds::overdue_sent(call, now_ms) {
         let _ = ctx.reentry_tx.send(timeout);
     }
@@ -347,8 +373,9 @@ async fn serve(
 /// Arm the parked call `call_ref` (ADR-0055 §8): the keepalive probes it
 /// cannot carry on forgotten (a meeting may have brought the live backup's),
 /// its keepalives smoothed over the bulk cohort when `smoothing` names one,
-/// then served as a fresh reclaim is ([`serve`]). The caller holds the per-call lock. `None` when the call is
-/// not parked: it is armed already, or gone.
+/// then served as a fresh reclaim is ([`serve`]). The caller holds the
+/// per-call lock. `None` when the call is not parked: it is armed already, or
+/// gone.
 pub(super) async fn arm(
     ctx: &Arc<RouterCtx>,
     call_ref: &str,
@@ -357,6 +384,7 @@ pub(super) async fn arm(
     if !ctx.state.unpark(call_ref) {
         return None;
     }
+    ctx.turn_probe.shared_step(&ctx.config.self_ordinal, SharedStep::Arm(call_ref));
     let mut call = ctx.state.peek(call_ref)?;
     let now_ms = ctx.clock.now_ms();
     if forget_keepalive_probes(&mut call, now_ms, &ctx.relay_owner.ordinal, true) {
@@ -367,12 +395,12 @@ pub(super) async fn arm(
             &mut call.timers,
             call_ref,
             now_ms,
-            ctx.config.keepalive_interval_sec * 1000,
+            ctx.config.keepalive_interval_sec.saturating_mul(1000),
             smoothing,
         );
         ctx.state.update_quiet(call.clone());
     }
-    let seeded = serve(ctx, call_ref, &call, now_ms, Origin::Reclaim, &Trigger::default()).await;
+    let seeded = serve(ctx, call_ref, &call, now_ms, Origin::Park, &Trigger::default()).await;
     Some((call, seeded))
 }
 
@@ -389,10 +417,8 @@ pub(super) async fn arm(
 /// the rules never take it for a new request, never mint a second relay for
 /// the round nor refuse its copy as glare); a non-INVITE
 /// request only when the record names its branch as a request it relayed or
-/// holds ([`seeds::names_received_branch`]: a copy of it is absorbed, never
-/// relayed a second time) or answered while its server transaction is
-/// Completed ([`seeds::names_answered_branch`]: a copy draws the final the
-/// record holds) — a relay whose client transaction this node does
+/// holds ([`named_requests::received_record`]: a copy of it is absorbed, never
+/// relayed a second time) — a relay whose client transaction this node does
 /// not hold is superseded instead: dropped from the record, and the copy
 /// relayed afresh; any other request, a response a transaction here already
 /// took, and any non-SIP event are the turn's to process. `Matched`: the layer re-emitted
@@ -417,15 +443,7 @@ pub(super) async fn reoffer_trigger(
         SipMessage::Request(req) => {
             let branch = req.top_via().branch().unwrap_or_default();
             match named_requests::received_record(&call, branch) {
-                None => {
-                    let now_ms = ctx.clock.now_ms();
-                    named_requests::names_answered_branch(
-                        &call,
-                        branch,
-                        req.method().as_str(),
-                        now_ms,
-                    )
-                }
+                None => false,
                 Some(record) => match record.branch() {
                     // A relay whose client transaction is another node's:
                     // its final follows that relay's Via there, so its
@@ -458,14 +476,14 @@ pub(super) enum Offered {
     Turn(Box<Call>),
 }
 
-/// Whether `call` names an INVITE transaction a live copy must serve — one a
-/// materialisation would seed ([`seeds::seeds_for`]): an INVITE awaiting its
-/// final, whose bound and finals the copy owns, a 2xx awaiting its ACK, whose
-/// retransmission ladder the copy resumes (RFC 3261 §13.3.1.4), or the
-/// caller's non-2xx, repeated until her ACK (§17.2.1).
-pub(super) fn has_invite_to_serve(call: &Call) -> bool {
-    // No instant moves an INVITE seed: the latest one is read.
-    seeds::seeds_for(call, i64::MAX).iter().any(|s| {
+/// Whether `call` names an INVITE transaction a live copy must serve at
+/// `now_ms` — one a materialisation would seed ([`seeds::seeds_for`]): an
+/// INVITE awaiting its final, whose bound and finals the copy owns, a 2xx
+/// awaiting its ACK, whose retransmission ladder the copy resumes (RFC 3261
+/// §13.3.1.4), or a non-2xx, the caller's or a re-INVITE's, repeated until its
+/// ACK (§17.2.1).
+pub(super) fn has_invite_to_serve(call: &Call, now_ms: i64) -> bool {
+    seeds::seeds_for(call, now_ms).iter().any(|s| {
         matches!(
             s,
             sip_txn::TxnSeed::ClientInvite { .. }
@@ -474,6 +492,13 @@ pub(super) fn has_invite_to_serve(call: &Call) -> bool {
                 | sip_txn::TxnSeed::ServerRejected { .. }
         )
     })
+}
+
+/// Whether the call's other owner may hold a copy taken over for an INVITE
+/// transaction `call` names ([`has_invite_to_serve`]): one that ended since
+/// was in flight when that copy was made.
+pub(super) fn may_be_taken_over_for_an_invite(call: &Call) -> bool {
+    has_invite_to_serve(call, i64::MIN)
 }
 
 /// Whether `call` names a transaction a live copy must serve — one a

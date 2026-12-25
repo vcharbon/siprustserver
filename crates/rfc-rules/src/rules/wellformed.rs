@@ -9,12 +9,13 @@
 //!   - [`ContentLength`] (§20.14) — a declared body length is the body's byte
 //!     count.
 //!   - [`ContentType`] (§7.4.1) — a message carrying a body names its format.
-//!   - [`ContactPresence`] (§8.1.1.8) — a dialog-establishing request states the
-//!     target later in-dialog requests go to.
+//!   - [`ContactPresence`] (§8.1.1.8, RFC 3515 §2) — a dialog-establishing or
+//!     target-refresh request states the target later in-dialog requests go
+//!     to.
 //!   - [`NoContactOnBye`] (§15.1) — a BYE states none: it ends the dialog.
 //!   - [`ToTagPresence`] (§8.2.6.2) — a response above 100 carries a To-tag.
 //!   - [`FromTagPresence`] (§8.1.1.3) — a request carries a From-tag.
-//!   - [`NoRecordRouteFromUa`] (§16.6) — a UA inserts no Record-Route.
+//!   - [`NoRecordRouteFromUa`] (§16.6) — a UA originates no Record-Route.
 //!   - [`CancelCseqMethod`] (§9.1) — a CANCEL's CSeq method token is `CANCEL`.
 //!   - [`No100relRequireOnNonInvite`] (RFC 3262 §4) — only an INVITE may
 //!     `Require: 100rel`.
@@ -41,6 +42,7 @@ use sip_message::sniff;
 use crate::verdict::{Decision, Evidence, Finding, RuleId};
 use crate::wire::{Kind, Msg, WireView};
 
+use super::authorship::{authorship, Authorship};
 use super::charge::charge;
 use super::Obligation;
 
@@ -57,8 +59,9 @@ crate::registry::rules! {
     /// RFC 3261 §7.4.1: a message carrying a body names its format in Content-Type. Charges the
     /// sender.
     ContentType = "content-type", one_message;
-    /// RFC 3261 §8.1.1.8: a dialog-establishing request (INVITE, SUBSCRIBE) carries a Contact — the
-    /// dialog's remote target. Charges the sender.
+    /// RFC 3261 §8.1.1.8, RFC 3311 Table 1, RFC 3515 §2, RFC 6665 §3.2: a dialog-establishing or
+    /// target-refresh request (INVITE, SUBSCRIBE, UPDATE, a REFER outside a dialog, a tagged
+    /// NOTIFY) carries a Contact — the dialog's remote target. Charges the sender.
     ContactPresence = "contact-presence", one_message;
     /// RFC 3261 §15.1: a BYE carries no Contact — it ends the dialog, so target-refresh means
     /// nothing on it. Charges the sender.
@@ -69,8 +72,8 @@ crate::registry::rules! {
     /// RFC 3261 §8.1.1.3: a UAC adds a From-tag to every request it sends, its half of the dialog
     /// identifier. Charges the sender.
     FromTagPresence = "from-tag-presence", one_message;
-    /// RFC 3261 §16.6: Record-Route is a PROXY mechanism, so a UA (a B2BUA included) inserts none.
-    /// Charges the endpoint that inserted it.
+    /// RFC 3261 §16.6, §20.30: Record-Route is inserted by proxies, so a request its sender
+    /// originated (one Via, its own) carries none. Charges the sender.
     NoRecordRouteFromUa = "no-record-route-from-ua", one_message;
     /// RFC 3262 §4: `Require: 100rel` rides an INVITE and nothing else — the reliable-provisional
     /// contract is the INVITE transaction's. Charges the sender that stamped it.
@@ -295,20 +298,33 @@ impl Obligation for ContentType {
     }
 }
 
-/// **§8.1.1.8 — a dialog-establishing request states its Contact.** The Contact
-/// is the dialog's remote target: without one the peer has no address to send
-/// the dialog's later requests to, and the dialog is unusable the moment it is
-/// confirmed.
+/// **§8.1.1.8 — a dialog-establishing or target-refresh request states its
+/// Contact.** The Contact is the dialog's remote target: without one the peer
+/// has no address to send the dialog's later requests to, and the dialog is
+/// unusable the moment it is confirmed. An UPDATE owes one (RFC 3311 Table 1),
+/// and so does a NOTIFY on a subscription: it may create the subscriber's
+/// dialog (RFC 6665 §3.2, §4.4.1). A REFER outside a dialog creates one (RFC
+/// 3515 §2: it "MUST contain a single Contact header field value"); inside one
+/// it refreshes nothing and is no occasion.
 ///
-/// The occasion is one fresh INVITE or SUBSCRIBE the endpoint sent. Charges the
-/// sender.
+/// The occasion is one fresh INVITE, SUBSCRIBE or UPDATE the endpoint sent, a
+/// REFER with no To tag, or a NOTIFY with one. Charges the sender.
 pub struct ContactPresence;
+
+impl ContactPresence {
+    fn owes_contact(msg: &Msg) -> bool {
+        let tagged = msg.to_tag.as_deref().is_some_and(|t| !t.is_empty());
+        ["INVITE", "SUBSCRIBE", "UPDATE"].iter().any(|m| msg.is_request(m))
+            || (msg.is_request("REFER") && !tagged)
+            || (msg.is_request("NOTIFY") && tagged)
+    }
+}
 
 impl Obligation for ContactPresence {
     fn eval(&self, wire: &WireView<'_>) -> Vec<Finding> {
         let mut out = Vec::new();
         for (mi, msg) in wire.msgs.iter().enumerate() {
-            if msg.repeat || !(msg.is_request("INVITE") || msg.is_request("SUBSCRIBE")) {
+            if msg.repeat || !Self::owes_contact(msg) {
                 continue;
             }
             let finding = |d| charge(RuleId::ContactPresence, msg, mi, d);
@@ -448,15 +464,21 @@ impl Obligation for FromTagPresence {
     }
 }
 
-/// **§16.6 — Record-Route is a proxy mechanism.** A UA does not stay in the
-/// route set: inserting Record-Route puts it into every later in-dialog request
-/// the peer builds, under a URI only that UA understands. A B2BUA is a UA, and
-/// the rows it inserts are recognisable by the leg markers it stamps into the
-/// URI.
+/// **§16.6, §20.30 — Record-Route is inserted by proxies.** A UA is on the
+/// path of its dialog by its Contact: a Record-Route it writes puts it into the
+/// route set of every later in-dialog request as well.
 ///
-/// The occasion is one fresh request the endpoint sent. Only a row carrying a
-/// B2BUA leg marker (`callRef=` / `leg=`) is judged. Charges the endpoint that
-/// inserted the row.
+/// The occasion is one fresh request the endpoint sent. Every forwarder pushes
+/// its own Via (§16.6 step 8), so a request with one Via was originated by its
+/// sender, and a Record-Route on it is a UA's: `Violated`. With more than one
+/// Via the sender forwarded it, and the row may be any proxy's: `Compliant`.
+///
+/// Undecidable where the row is there and one Via does not name its author: a
+/// CANCEL or an ACK, which a proxy originates too, with one Via (§9.1,
+/// §17.1.1.3); a Via naming another address than the sender's, which a
+/// forwarder that pushed none leaves; a Via stack no reader accepts.
+///
+/// Charges the endpoint that sent the request.
 pub struct NoRecordRouteFromUa;
 
 impl Obligation for NoRecordRouteFromUa {
@@ -471,21 +493,22 @@ impl Obligation for NoRecordRouteFromUa {
                 out.push(finding(Decision::Undecidable("no header block at this vantage")));
                 continue;
             };
-            let marked = sniff::header_values(head, "Record-Route")
-                .into_iter()
-                .find(|rr| rr.contains("callRef=") || rr.contains("leg="));
-            let Some(rr) = marked else {
+            let Some(rr) = sniff::header_values(head, "Record-Route").into_iter().next() else {
                 out.push(finding(Decision::Compliant));
                 continue;
             };
-            out.push(finding(Decision::Violated(Evidence::ForbiddenHeaderPresent {
-                forbidden_msg: mi,
-                forbidden_hop: msg.hop,
-                forbidden_ts_us: msg.at_us,
-                on: on_label(msg),
-                header: "Record-Route".to_string(),
-                value: rr,
-            })));
+            out.push(finding(match authorship(msg) {
+                Authorship::Forwarded => Decision::Compliant,
+                Authorship::Unknown(why) => Decision::Undecidable(why),
+                Authorship::Originated => Decision::Violated(Evidence::ForbiddenHeaderPresent {
+                    forbidden_msg: mi,
+                    forbidden_hop: msg.hop,
+                    forbidden_ts_us: msg.at_us,
+                    on: on_label(msg),
+                    header: "Record-Route".to_string(),
+                    value: rr,
+                }),
+            }));
         }
         out
     }

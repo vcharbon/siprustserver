@@ -389,14 +389,13 @@ async fn rate_cap_exhausted_when_winners_bucket_is_empty() {
     let reg =
         SimulatedWorkerRegistry::with_clock(vec![WorkerEntry::alive(W1, addr(A1))], clock.clone());
     observer.apply_payload(W1, &OverloadPayload { elu: 0.1, gc: 0.0, adm: 0.0 }, clock.now_ms());
-    while observer.try_consume_for(W1, clock.now_ms()).is_ok() {}
+    while observer.try_consume_for(W1, clock.now_ms()) {}
     let s = strategy_with_observer(reg, clock, observer);
 
     let invite = request("INVITE", "call-rc@h", None);
     match s.select_for_new_dialog(&invite, SelectOpts::default()) {
-        Err(SelectError::RateCapExhausted { worker_id, retry_after_sec }) => {
+        Err(SelectError::RateCapExhausted { worker_id }) => {
             assert_eq!(worker_id, W1);
-            assert!(retry_after_sec >= 1, "Retry-After must be a usable, non-zero value");
         }
         other => panic!("expected RateCapExhausted, got {other:?}"),
     }
@@ -418,7 +417,7 @@ async fn a_dialog_admitted_as_new_meets_the_empty_bucket() {
     let reg =
         SimulatedWorkerRegistry::with_clock(vec![WorkerEntry::alive(W1, addr(A1))], clock.clone());
     observer.apply_payload(W1, &OverloadPayload { elu: 0.1, gc: 0.0, adm: 0.0 }, clock.now_ms());
-    while observer.try_consume_for(W1, clock.now_ms()).is_ok() {}
+    while observer.try_consume_for(W1, clock.now_ms()) {}
     let s = strategy_with_observer(reg, clock, observer);
 
     let reinvite = request("INVITE", "call-unbacked@h", Some("forged"));
@@ -449,7 +448,7 @@ async fn in_dialog_sticks_to_owner_in_above_critical_and_bypasses_empty_bucket()
     let reg =
         SimulatedWorkerRegistry::with_clock(vec![WorkerEntry::alive(W1, addr(A1))], clock.clone());
     observer.apply_payload(W1, &OverloadPayload { elu: 0.95, gc: 0.0, adm: 0.0 }, clock.now_ms());
-    while observer.try_consume_for(W1, clock.now_ms()).is_ok() {}
+    while observer.try_consume_for(W1, clock.now_ms()) {}
     let s = strategy_with_observer(reg, clock, observer);
 
     let new_call = request("INVITE", "call-new@h", None);
@@ -509,7 +508,7 @@ fn no_cookie_in_dialog_request_uses_new_dialog_path_and_can_scatter() {
     for (w, a) in [(W1, A1), (W2, A2)] {
         let _ = a;
         observer.apply_payload(w, &OverloadPayload { elu: 0.99, gc: 0.0, adm: 0.0 }, 0);
-        while observer.try_consume_for(w, 0).is_ok() {}
+        while observer.try_consume_for(w, 0) {}
     }
     let s = strategy_with_observer(reg, clock, observer);
 

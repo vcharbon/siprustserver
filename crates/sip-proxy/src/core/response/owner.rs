@@ -16,8 +16,16 @@
 //! primary, whichever owner sent the INVITE: the primary takes the INVITE's
 //! client transaction over from the call record. It goes there while the
 //! strategy reads the primary alive, else to the backup, as a request on the
-//! cookie does. Every other response, a non-INVITE one above all
-//! (RFC 3261 §17.1.2), is held by its sender. The holder holds its
+//! cookie does. A CANCEL repeats the Via of its INVITE (RFC 3261 §9.1),
+//! whichever owner sends it, and its sender alone awaits the answer: a primary
+//! that takes the call back ends its own copy of the CANCEL on the INVITE's
+//! final. Its response is held by the owner that sent it, which the `received`
+//! and `rport` this proxy stamped on that Via name; where they name neither
+//! owner, a translated source address, the sent-by decides. Every other
+//! response is held by the owner the sent-by names: a request the other owner
+//! sent under that Via is one the named owner takes back with the call. A
+//! holder alive at the address its Via names is reached by that Via
+//! ([`OwnerRoute::Via`]), at its `received` and `rport`. The holder holds its
 //! transaction while the proxy does not read it `Dead`: a departed address
 //! reads `Dead` for its window (`registry::tombstone`). At an address it
 //! moved to, the holder takes the response once its dialogs are routed to it
@@ -53,16 +61,20 @@ pub(super) enum OwnerRoute {
 
 impl ProxyCore {
     /// The owner rule for `msg`, a response whose top Via is `ours` and whose
-    /// next Via's sent-by is `sent_by`. With `for_a_worker` false the registry
-    /// names nothing: only a cookie on `ours` can name an owner.
+    /// next Via is `next`. With `for_a_worker` false the registry names nothing:
+    /// only a cookie on `ours` can name an owner.
     pub(super) fn owner_route(
         &self,
         msg: &SipMessage,
         ours: &Via,
-        sent_by: &ProxyAddr,
+        next: &Via,
         for_a_worker: bool,
     ) -> OwnerRoute {
-        let named = for_a_worker.then(|| self.registry.lookup_by_address(sent_by)).flatten();
+        let worker_at = |(host, port): (&str, u16)| {
+            let addr = ProxyAddr::new(host, port);
+            for_a_worker.then(|| self.registry.lookup_by_address(&addr)).flatten()
+        };
+        let named = worker_at(next.sent_by().pair());
         let dead = named.as_ref().filter(|n| n.health == WorkerHealth::Dead);
         let cookie = self
             .strategy
@@ -77,14 +89,15 @@ impl ProxyCore {
         let primary = self.strategy.stickiness_primary(&cookie).unwrap_or_default();
         let backup = self.strategy.stickiness_backup(&cookie).unwrap_or_default();
         let held_by_primary =
-            is_invite_response(msg) && self.strategy.marks_dialling(&via_cookie_params(ours));
+            answers(msg, Method::Invite) && self.strategy.marks_dialling(&via_cookie_params(ours));
         if held_by_primary && named.as_ref().is_none_or(|n| n.id != primary) {
             return self.placed_on(&cookie, msg);
         }
-        let holder = named
-            .as_ref()
-            .filter(|n| n.id == primary || n.id == backup)
-            .map_or(primary, |n| n.id.as_str());
+        let owner = |n: &WorkerEntry| n.id == primary || n.id == backup;
+        let sender =
+            answers(msg, Method::Cancel).then(|| worker_at(next.response_target())).flatten();
+        let named = sender.filter(owner).or(named);
+        let holder = named.as_ref().filter(|n| owner(n)).map_or(primary, |n| n.id.as_str());
         if named.as_ref().is_some_and(|n| n.id == holder && n.health != WorkerHealth::Dead) {
             return OwnerRoute::Via { owner_named: true };
         }
@@ -144,6 +157,7 @@ impl ProxyCore {
     }
 }
 
-fn is_invite_response(msg: &SipMessage) -> bool {
-    matches!(msg, SipMessage::Response(r) if r.cseq().method() == Method::Invite)
+/// Whether `msg` is a response to a `method`.
+fn answers(msg: &SipMessage, method: Method) -> bool {
+    matches!(msg, SipMessage::Response(r) if r.cseq().method() == method)
 }

@@ -13,8 +13,7 @@ side = "aware"
 workspace = true
 
 [dependencies]
-# The recorded-report surface the check evaluator reads (`RunReport`,
-# `AnchorTag`) and the `Invite` builder the egress rewrite applies to. The
+# The recorded tag the checks name (`AnchorTag`) and the `Invite` builder the egress rewrite applies to. The
 # load generator already depends on scenario-harness, so this keeps the model
 # crate shareable across both run surfaces.
 scenario-harness = { path = "../scenario-harness" }

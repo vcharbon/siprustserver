@@ -55,7 +55,10 @@ impl Bench {
     fn effects(&self, name: &'static str) -> Effects {
         let sent = self.sent.clone();
         Box::new(move |released| {
-            Box::pin(async move { sent.lock().unwrap().push((name, released)) })
+            Box::pin(async move {
+                sent.lock().unwrap().push((name, released));
+                true
+            })
         })
     }
 
@@ -65,7 +68,8 @@ impl Bench {
         Box::new(move |released| {
             Box::pin(async move {
                 tokio::time::sleep(busy).await;
-                sent.lock().unwrap().push((name, released))
+                sent.lock().unwrap().push((name, released));
+                true
             })
         })
     }
@@ -217,7 +221,10 @@ async fn a_backup_whose_flow_goes_down_releases_its_entries_unflagged_as_capped(
     let effects: Effects = {
         let sent = sent.clone();
         Box::new(move |released| {
-            Box::pin(async move { sent.lock().unwrap().push(("200", released)) })
+            Box::pin(async move {
+                sent.lock().unwrap().push(("200", released));
+                true
+            })
         })
     };
     outboxes.push("c1", Some(wait), effects).await;
@@ -286,7 +293,10 @@ async fn a_release_on_a_lost_backup_is_counted_backup_lost() {
     let effects: Effects = {
         let sent = sent.clone();
         Box::new(move |released| {
-            Box::pin(async move { sent.lock().unwrap().push(("200", released)) })
+            Box::pin(async move {
+                sent.lock().unwrap().push(("200", released));
+                true
+            })
         })
     };
     outboxes.push("c1", Some(wait), effects).await;
@@ -413,7 +423,10 @@ async fn an_entry_released_with_no_report_and_no_cap_observes_nothing() {
     let effects = |sent: &Sent| -> Effects {
         let sent = sent.clone();
         Box::new(move |released| {
-            Box::pin(async move { sent.lock().unwrap().push(("200", released)) })
+            Box::pin(async move {
+                sent.lock().unwrap().push(("200", released));
+                true
+            })
         })
     };
     outboxes.push("c1", Some(lost.clone()), effects(&sent)).await;

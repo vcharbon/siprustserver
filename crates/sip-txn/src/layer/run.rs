@@ -1,4 +1,5 @@
-//! The owner task's loop: one `select!` per turn over forgets, commands, due
+//! The owner task's loop: one `select!` per turn over forgets, messages
+//! no connection opened for, commands, due
 //! timers, the safety-net sweep and inbound packets, each turn stamped on the
 //! owner's [`LoopPulse`] from the instant it takes work until it waits again.
 
@@ -14,7 +15,9 @@ use crate::timers::{ms, TXN_SWEEP_INTERVAL};
 use super::handle::{Command, Forget};
 use super::home::{HomeId, Homes};
 use super::owner::Owner;
+use super::stream_gate::{Intake, OnStream};
 use super::txn::Timer;
+use super::unreached::Unreached;
 
 /// The next expired timer; `None` once `q` is empty. Only awaited while `q` is
 /// non-empty — an empty `DelayQueue` resolves `poll_expired` to `Ready(None)`
@@ -27,6 +30,7 @@ async fn next_expired(q: &mut DelayQueue<Timer>) -> Option<Timer> {
 /// What one turn of the loop took.
 enum Work {
     Forget(Forget),
+    Unreached(Unreached),
     Command(Command),
     Timer(Timer),
     Sweep,
@@ -35,16 +39,18 @@ enum Work {
 
 /// Run the owner until every handle drops or the endpoint of a home closes.
 /// Each turn polls in order (`biased`): a forget, so a retransmission read after it meets
-/// no transaction, then commands, due timers and the sweep, packets last. Every
+/// no transaction, then what could not be sent, commands, due timers and the sweep, packets last. Every
 /// arm spends a unit of the cooperative budget per item, so a packet flood ends
 /// the poll every 128 items and never starves the arms above it.
 /// A backlog of N due timers, which only packets refill, delays a packet read by ⌈N/128⌉ polls.
-/// ADR-0057 §6. A packet is handled tagged with the home it arrived on.
+/// ADR-0057 §6. A packet is handled tagged with the home it arrived on. One of a
+/// connection waits there while the event queue has no room for it.
 pub(super) async fn run(
     mut owner: Owner,
     mut homes: Homes,
     mut cmd_rx: mpsc::Receiver<Command>,
     mut forget_rx: mpsc::UnboundedReceiver<Forget>,
+    mut unreached_rx: mpsc::UnboundedReceiver<Unreached>,
     pulse: Arc<LoopPulse>,
 ) {
     #[expect(clippy::disallowed_methods, reason = "TXN_SWEEP_INTERVAL is not zero")]
@@ -57,9 +63,15 @@ pub(super) async fn run(
     sweep.tick().await;
 
     loop {
+        let intake = Intake {
+            gate: &owner.stream_gate,
+            events: &owner.events_tx,
+            deferring: !owner.deferred_events.is_empty(),
+        };
         let work = tokio::select! {
             biased;
             Some(f) = forget_rx.recv() => Work::Forget(f),
+            Some(u) = unreached_rx.recv() => Work::Unreached(u),
             cmd = cmd_rx.recv() => match cmd {
                 Some(c) => Work::Command(c),
                 None => break, // all handles dropped → shut down
@@ -68,7 +80,7 @@ pub(super) async fn run(
                 Work::Timer(timer)
             }
             _ = sweep.tick() => Work::Sweep,
-            packet = homes.recv() => match packet {
+            packet = homes.recv(intake) => match packet {
                 Some((p, home)) => Work::Packet(p, home),
                 None => break, // endpoint closed
             },
@@ -76,10 +88,19 @@ pub(super) async fn run(
         pulse.turning();
         match work {
             Work::Forget(f) => owner.forget_unanswered(&f.key, &f.call_id, &f.from_tag),
+            Work::Unreached(u) => owner.end_unreached(u),
             Work::Command(c) => owner.handle_command(&homes, c).await,
             Work::Timer(t) => owner.fire_timer(&homes, t).await,
             Work::Sweep => owner.sweep(),
-            Work::Packet(p, home) => owner.handle_packet(&homes, p, home).await,
+            Work::Packet(mut p, home) => {
+                let place = std::mem::take(&mut p.queued);
+                let carried = OnStream { connection: p.connection, behind: p.behind, place };
+                owner.on_stream = owner.is_reliable(home).then_some(carried);
+                owner.sender = p.peer.take();
+                owner.handle_packet(&homes, p, home).await;
+                owner.on_stream = None;
+                owner.sender = None;
+            }
         }
         // End-of-turn: emit deferred CallQuiesced notices AFTER this turn's
         // protocol events, so the router never self-releases a takeover copy ahead

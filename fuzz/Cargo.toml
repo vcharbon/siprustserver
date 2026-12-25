@@ -121,6 +121,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "stream"
+path = "fuzz_targets/stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "must_accept"
 path = "fuzz_targets/must_accept.rs"
 test = false

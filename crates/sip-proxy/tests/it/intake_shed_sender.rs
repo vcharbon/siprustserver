@@ -317,7 +317,7 @@ async fn at_the_watermark_an_outsiders_emergency_invite_is_relayed() {
 /// end's 486 and the worker's ACK of it complete the call.
 #[tokio::test(start_paused = true)]
 async fn at_the_watermark_a_worker_the_pool_lists_after_bind_is_relayed() {
-    let membership = SimulatedMembership::with_clock(Vec::new(), Clock::test_at(0));
+    let membership = SimulatedMembership::new(Vec::new());
     let port = addr(WORKER).port();
     let registry =
         ComposedWorkerRegistry::spawn(Arc::new(membership.clone()), port, Clock::test_at(0));

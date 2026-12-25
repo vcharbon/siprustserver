@@ -230,7 +230,9 @@ dialog whose answering ACK states none is an error.
 **`in_dialog` and `early` are orthogonal.** `in_dialog` means CONFIRMED, so every early-dialog
 message (a reliable provisional, its PRACK, an UPDATE before the final) takes no marker, and
 `early` alone says which fork it rides. They co-occur on a further dialog of the leg: a later
-fork's own 2xx and the ACK for it.
+fork's own 2xx and the ACK for it. The ACK that confirms the first fork to answer names no fork.
+Its `expect` takes any ACK on a dialog the leg holds (§6.7f), so it tolerates a system that ACKs
+under the tag of a fork that rang and was not answered.
 
 **An `early` id names one fork.** A response `send` answers under it, minting the fork's To-tag;
 an `expect` gates on it, so only the named fork's tag satisfies the step. A final to the INVITE
@@ -274,6 +276,10 @@ obliged it, not from dialog state (`crates/pivot-interpreter/src/stack/request.r
   the captured count, which models the peer. The rules (relayed ACK to a 2xx, displaced by the
   next INVITE, composed on arrival for a non-2xx): `ts/pipeline/src/drawn-ack.ts`,
   `crates/pivot-interpreter/src/retransmit.rs`.
+- An ACK whose only final to acknowledge names a CSeq no INVITE of the leg carries acknowledges the
+  leg's newest INVITE, and is a `check-failed` on `cseq` naming both. The flow goes on; that INVITE
+  still awaits a final of its own number (`settle-timed-out`), and the final an ACK of its own
+  (`retransmit-count-mismatch`).
 - A leg that took a non-2xx INVITE final and whose flow states no ACK for it sends that ACK
   itself (`crates/pivot-interpreter/src/exec/unscripted.rs`).
 - An auto PRACK acknowledges the reliable provisionals outstanding on its leg oldest first.
@@ -361,7 +367,10 @@ CANCEL an `expect` takes, the early dialog the flow's pending reject of that INV
 ### 6.7f A request naming no dialog the leg holds
 
 Answered 481 and failed as unexpected (RFC 3261 §12.2.2), mid-flow and during settle alike
-(`crates/pivot-interpreter/src/exec/unscripted.rs`).
+(`crates/pivot-interpreter/src/exec/unscripted.rs`). A request on a live dialog whose CSeq skips or
+goes backwards fails as unexpected too, its `detail` naming the CSeq and the last remote one; it is
+taken and answered as the flow scripts it, by decision never the 500 §12.2.2 gives a lower CSeq. One
+that crosses its dialog's end is answered 481 and fails under the same `detail`.
 
 ### 6.7g awaits — a lane event a send waits on — AUTHORED ONLY
 
@@ -622,8 +631,10 @@ A held automatic is no deviation: the hold is the auto step's `delay`.
 `crates/pivot-schema/src/violation.rs`, `crates/pivot-schema/src/bundle/rfc.rs`. A deviation
 changes what an emission looks like; an `rfc_violations` entry states a rule a byte-compliant
 message breaks by its timing or context, which the replay reproduces by running the flow
-unchanged. `rule` is closed over the validator rules with a body (`rfc-rules`), each decided the
-same way off a capture (`sipflow --rfc-census`, `crates/sip-pcap/src/rfc/`) and off a run.
+unchanged. `rule` is closed over the validator rules with a body (`rfc-rules`), each active one
+decided the same way off a capture (`sipflow --rfc-census`, `crates/sip-pcap/src/rfc/`) and off a
+run; a deactivated one (`registry::DEACTIVATED`) is decided by neither, and an entry of it
+cancels nothing.
 
 **A capture is OPEN, a run is CLOSED.** A capture may have stopped recording before an absence came
 due, so an absence is decided only once the recording outlasts the rule's window; a run decides it
@@ -635,8 +646,12 @@ transaction it is CANCELLED; unstated it is a SOURCE FAULT; on a `census-uncover
 `unjudged`. All three are information. An entry the SUT emits gates. A `sut` entry that `relays` a
 party's entry of a relayable rule (`RuleId::RELAYABLE`) states the platform forwarding that
 party's violation unchanged, and with the party's entry cancels the SUT's relayed copy
-(`caused_by`). A census hit on a hop the case does not carry is stated on the carried hop's copy
-of that message (`ts/pipeline/src/captured.ts`). Lint: `ref/violation-*`.
+(`caused_by`). The party's entry alone cancels the SUT's copy of a description-borne rule's
+violation (`Rule::description_borne`) where the run shows that copy is the party's: the same
+words, the party's description relayed line for line but for one well-formed `o=` and the order
+of a section's `a=` lines, inside the SUT's exchange (`crates/pivot-replay/src/carried.rs`). A
+census hit on a hop the case does not carry is stated on the carried hop's copy of that message
+(`ts/pipeline/src/captured.ts`). Lint: `ref/violation-*`.
 
 ### 11.2 Going on past a failure
 
@@ -897,7 +912,7 @@ the confrontation runs as its own pass over the recording.
 `background` beyond §5.1's exception, `alt`, `unordered`, `inject`, `optional` (save §6.9's
 flagged surplus), `after`, `awaits`, inline and postcondition `checks`, any run-time accessor
 (`${num:…}` is not one), and a `cseq-override` relative to a run-time value. Required: `case.source`,
-`timing.capture_span_ms`, `observed` on every step.
+`timing.capture_span_ms`, `observed` on every step but a flagged owed ACK (§13.2).
 
 Readings OF the capture are not inferences and pass: the identity registry, `case.origin_lane`, a
 check class and an `rfc_violations` entry.
@@ -908,7 +923,10 @@ A generated document states what the REPLAY will see where the difference betwee
 platform and this one is a rule, not a judgement. It adds no field: each adaptation rides an open
 `case.annotations.flags` kind, and each runs against the unchanged synthesis, so removing one
 restores the captured ladder. The ACK to a 2xx is no adaptation: both platforms relay it end to
-end (§6.3).
+end (§6.3). Where the answerer of a relayed 2xx BYEs before any ACK of it, the SUT ACKs that 2xx
+itself before answering the BYE; where the SUT's own BYE ends that dialog first, its teardown
+ACKs the 2xx ahead of that BYE. Either ACK is bare where the 2xx made no offer and rejects
+every stream where it did; the generator expects it (`owed-ack-expected`).
 
 | flag | section |
 |---|---|
@@ -918,6 +936,7 @@ end (§6.3).
 | `relayed-provisional-expect-derived` | §6.9 |
 | `relay-placed-after-source` | §6.9 |
 | `far-side-reinvite-derived`, `far-side-reinvite-not-derived` | §6.9; the gate requires the first before a second step on one coordinate |
+| `owed-ack-expected` | §6.3; an auto `expect` ACK the capture holds no message for; the gate requires the flag, its detail naming the step as `<id> (leg …`, before such a step without `observed` (`ts/pipeline/src/owed-ack.ts`) |
 
 **The detector roster.** Absence means "none" (§2.2), so a document without `relay18x` could not
 tell "decided transparent" from "never looked". A captured document names its deployment's

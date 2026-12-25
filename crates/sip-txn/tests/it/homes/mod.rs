@@ -31,7 +31,8 @@ use scenario_harness::Harness;
 use sip_message::{CustomParser, SipMessage, SipParser, SipRequest, SipResponse};
 use sip_net::{UaRole, UdpEndpoint};
 use sip_txn::{
-    Home, HomeId, IdGen, TransactionConfig, TransactionEvent, TransactionEvents, TransactionLayer,
+    CancelledInvite, Home, HomeId, IdGen, TransactionConfig, TransactionEvent, TransactionEvents,
+    TransactionLayer,
 };
 
 use crate::common::addr;
@@ -74,17 +75,23 @@ impl Node {
     }
 
     pub async fn spawn_with(scenario: &str, config: TransactionConfig) -> Node {
-        Self::spawn_over(scenario, config, |first| first).await
+        let harness = Harness::with_transit_delay(scenario, TRANSIT);
+        Self::spawn_over(harness, config, |first| first).await
     }
 
-    /// [`spawn_with`](Self::spawn_with), the first home's endpoint as `over`
-    /// wraps it.
+    /// [`spawn_with`](Self::spawn_with) for a scenario that reads a resend.
+    pub async fn spawn_resending(scenario: &str, config: TransactionConfig) -> Node {
+        let harness = Harness::with_hop_resends(scenario, TRANSIT);
+        Self::spawn_over(harness, config, |first| first).await
+    }
+
+    /// [`spawn_with`](Self::spawn_with) on `harness`, the first home's endpoint
+    /// as `over` wraps it.
     pub async fn spawn_over(
-        scenario: &str,
+        harness: Harness,
         config: TransactionConfig,
         over: impl FnOnce(Box<dyn UdpEndpoint>) -> Box<dyn UdpEndpoint>,
     ) -> Node {
-        let harness = Harness::with_transit_delay(scenario, TRANSIT);
         let roles = HashSet::from([UaRole::Uac, UaRole::Uas]);
         let (first, _) = harness.bind_sut_with_roles("first-home", FIRST, roles.clone()).await;
         let first = over(first);
@@ -143,6 +150,16 @@ impl Node {
             }
             other => panic!("one request handed up: {other:?}"),
         }
+    }
+
+    /// Releases what is held of the CANCEL of the INVITE of CSeq `cseq` under
+    /// `call_id` that arrived on `home`, from the party there.
+    pub async fn release_cancel(&self, call_id: &str, cseq: u32, home: HomeId) -> bool {
+        let party = if home == ON_SECOND { PEER } else { OTHER };
+        let peer = self.txn.peer_at(addr(party), home).map(|name| name.shared());
+        let end = CancelledInvite::End;
+        let released = self.txn.release_cancel_from(call_id, "peer", cseq, end, home, peer);
+        released.await.expect("a home served")
     }
 
     pub async fn finish(self) {

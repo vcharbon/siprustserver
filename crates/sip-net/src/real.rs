@@ -26,6 +26,7 @@ use crate::net::{Counters, SignalingNetwork, UdpEndpoint};
 use crate::pre_ingress;
 use crate::queue::PacketQueue;
 use crate::socket_stats::{rx_dropped, socket_buffers};
+use crate::stream::{BindStreamOpts, StreamEndpoint, TcpStreams};
 use crate::types::{
     BindError, BindErrorReason, BindUdpOpts, PreIngressAction, PreIngressHook, SendError,
     SocketBuffers, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
@@ -33,8 +34,8 @@ use crate::types::{
 
 /// Build the UDP socket every real bind stands on. socket2, always, because
 /// two things this stack needs have no tokio knob: the path-MTU-discovery mode
-/// (ADR-0027 — signalling is UDP-only, so an oversize datagram MUST fragment at
-/// IP rather than fail the send) and `SO_REUSEPORT`. N reuse-port sockets on
+/// (ADR-0027 — an oversize datagram MUST fragment at IP rather than fail the
+/// send) and `SO_REUSEPORT`. N reuse-port sockets on
 /// one port shard the recv path across N tasks; the kernel flow-hashes on the
 /// 4-tuple, so all datagrams from one src:port land on ONE socket and per-flow
 /// ordering (INVITE→CANCEL, retransmits) is preserved. `SO_SNDBUF` and
@@ -119,8 +120,14 @@ impl SignalingNetwork for RealSignalingNetwork {
             counters,
             local,
             queue_max: opts.queue_max,
+            clock: opts.clock,
             task,
         }))
+    }
+
+    async fn bind_stream(&self, opts: BindStreamOpts) -> Result<Box<dyn UdpEndpoint>, BindError> {
+        let streams = Arc::new(TcpStreams::default());
+        Ok(Box::new(StreamEndpoint::bind(streams, opts).await?))
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {
@@ -210,7 +217,7 @@ async fn recv_loop(
         let mut arrival = Arrival::new(Bytes::copy_from_slice(buf.get(..n).unwrap_or(&buf)));
         let load = queue.load();
         match pre_ingress::judge(pre_ingress.as_ref(), &mut arrival, src, load, &counters) {
-            PreIngressAction::Drop => {
+            PreIngressAction::Drop | PreIngressAction::Close => {
                 counters.pre_ingress_dropped.fetch_add(1, Ordering::Relaxed);
             }
             PreIngressAction::Reply { datagram, to } => {
@@ -264,6 +271,8 @@ struct RealEndpoint {
     counters: Arc<Counters>,
     local: SocketAddr,
     queue_max: usize,
+    /// The clock the pump stamps arrivals on.
+    clock: Clock,
     task: JoinHandle<()>,
 }
 
@@ -291,6 +300,10 @@ impl UdpEndpoint for RealEndpoint {
 
     fn queue_wait(&self) -> Duration {
         self.queue.wait()
+    }
+
+    fn arrival_age(&self, arrival_ms: u64) -> Duration {
+        crate::types::arrival_age(arrival_ms, &self.clock)
     }
 
     fn queue_max(&self) -> usize {

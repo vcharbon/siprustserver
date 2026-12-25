@@ -165,6 +165,7 @@ tolerated (§3).
     | `proxy_rollout` | fault | a rollout restart of the proxies, each drained past its node's withdrawal; time the drain-to-withdrawal |
     | `speaker_restart` | fault | restart the BGP speakers of one proxy's node |
     | `cut_proxy_workers` | fault | cut one proxy off every worker, or the ones `worker_selector` names, for `duration_s`; with `withdraw`, time its node's withdrawal |
+    | `blip_proxy_workers` | fault | drop the workers' packets on every proxy's node (pick `all`) for exactly `blip_ms`, the kernel ending it; time what both VIPs' routes lose and when they are whole again |
     | `freeze_proxy` | fault | freeze one proxy's container for `duration_s` (a hung process, the pod's other containers running); time its node's withdrawal |
     | `backend_outage` | fault | freeze every worker for `duration_s`; time every proxy node's withdrawal |
     | `pod_kill` | fault | crash one pod of any selector |
@@ -179,7 +180,7 @@ tolerated (§3).
     | `tcp_reset` | fault | reset new TCP connections to one pod's port for `duration_s` |
     | `broker_alarm` | fault | raise a RabbitMQ memory or disk alarm on every broker for `duration_s`: publishers blocked, connections kept |
     | `cpu_starve` | fault | cap the CPU of one pod (pick `one`) or all (pick `all`) for `duration_s` |
-    | `cpu_hog` | fault | busy workers on one pod's node for `duration_s`, outside its cgroup: the pod waits for a CPU, unthrottled; the window fails when no stall proves it |
+    | `cpu_hog` | fault | confine one pod to a CPU set of its own (whole cores) and busy-loop that set for `duration_s`, outside its cgroup: the pod waits for a CPU, unthrottled, and every other CPU of the host stays free; the window fails when no stall proves it |
     | `node_stop` | fault | stop the nodes `node_selector` names, or the node that hosts a pod of the selector; start them at heal, each at the kubelet address inject recorded; with `internal_vip`, time the withdrawal of the VIPs' routes |
     | `partition` | fault | cut the network between the targets and their peers for `duration_s` (Chaos Mesh); by default one worker from the others, the replication link |
     | `sip_loss` | fault | netem loss, duplication and delay on one pod's SIP datagrams only, for `duration_s` |
@@ -206,7 +207,7 @@ tolerated (§3).
     rule.
 
     A worker without the CPU its load needs (`cpu_starve`) is not a spike: it
-    refuses new calls with a 503 and a `Retry-After` (ADR-0050 §9), and its
+    refuses new calls with the bare 503 (ADR-0050 §9), and its
     budgets allow that refusal and no other. What it may cost depends on the
     depth. While the worker has the CPU its calls in progress need,
     `cpu-overload` allows refused and slow setups for the outage plus about
@@ -231,7 +232,7 @@ made. A run profile joins the two.
    |---|---|---|---|
    | `setup_failed` | the call ended before answer some other way than its shape expects: `rejected`, `abandoned`, `timeout`, or `failed` before answer (code 0), where the shape expects `answered` or the setup drew no final at all. Keyed by stream × `final_code` (0 without a final) × `reason` | `setup_ended_at_ms`, else `ended_at_ms`; one outside every window belongs to the first window open while it was pending (§3.5) | per key |
    | `silent_after_provisional` | `ending: timeout`, no final, and a provisional heard by the give-up, 100 Trying included (`trying_at_ms`, `first_provisional_at_ms`): past it the caller sends nothing more (RFC 3261 §17.1.1.2), so only its own timer ends the wait. A profile states `final_wait_s` past every bound the system under test keeps on a caller, so a call served late is not one | the give-up; it belongs to the first window open while it was pending (§3.5) | 0, never budgeted: a budget has no place for it |
-   | `final_late` | a final more than the stream's `setup_deadline_s` after the first provisional heard, 100 Trying included: `setup_slow` stops at that provisional, and a `final_wait_s` past the deadline leaves this wait otherwise unread. Not a caller's own CANCEL's final | the final; it belongs to the first window open while it was pending (§3.5) | count; a budget allows it by name |
+   | `final_late` | a final more than the stream's `setup_deadline_s` after the first provisional heard, 100 Trying included: `setup_slow` stops at that provisional, and a `final_wait_s` past the deadline leaves this wait otherwise unread. Not a caller's own CANCEL's final | the final; it belongs to the first window open while it was pending (§3.5) | count; a budget allows it by name, each final at most `max_late_s` past the deadline where it states one |
    | `unexpected_ending` | any other caller ending not in `expected` (a final with another code where only a reject is expected, `answered` where only a reject is expected), and, when the caller's ending is expected, a catalog leg that never opened or ended otherwise (keyed with reason `leg:<role>`) | `setup_ended_at_ms`, else `ended_at_ms`; a leg of an answered call at `ended_at_ms`, when it is known missing; a consult's contract refusal (§3.2) at the refusal | per key before answer; 0 after answer but a consult's contract refusal |
    | `setup_slow` | from `started_at_ms` to `first_provisional_at_ms` (to `setup_ended_at_ms` when no provisional came) above the threshold; ring time never counts; a setup that drew no response at all takes none (it is a `setup_failed`) | that instant | count |
    | `dialog_request_failed` | each `failures` entry of kind `dialog_request` | its `at_ms` | 0 |
@@ -249,8 +250,8 @@ made. A run profile joins the two.
    measurement the generator took while it stalled (§3.12).
 
 2. **Nothing is accepted by default.** A class or key a budget does not name
-   allows 0. A `setup_failed` or `unexpected_ending` code a budget does not
-   name is a finding: the code is never a wildcard, because a new failure
+   allows 0, `duplicate` CDRs apart (item 8). A `setup_failed` or
+   `unexpected_ending` code a budget does not name is a finding: the code is never a wildcard, because a new failure
    code is exactly what a run exists to show. The in-dialog classes
    (`dialog_request_failed`, `call_cut`, `call_stranded`,
    `protocol_anomaly`) and an `unexpected_ending` after answer take no budget
@@ -263,7 +264,9 @@ made. A run profile joins the two.
    requests, which an RFC-compliant receiver refuses (RFC 3261 §12.2.2), or
    for a split residual the budget bounds by a call count (a whole-process
    freeze over an answer not yet replicated, ADR-0055 appendix), each impact
-   charged to the window holding its instant. One exception for the unexpected ending: a catalog
+   charged to the latest window whose strike its call lived through when every
+   such window allows it, else, for a call that lived through none, to the
+   window holding its instant. One exception for the unexpected ending: a catalog
    leg declared `after_consult` opens only after an in-dialog consult of a
    decision service that another leg (`by`) asks for, and the catalog states
    the answers the consult's contract gives `by` when that service fails
@@ -280,10 +283,9 @@ made. A run profile joins the two.
 3. **Keys.** A `setup_failed` or `unexpected_ending` entry names `stream` (or
    `*`, each stream separately), `code`, `reason` (or `*`) and either
    `max_calls` or `max_seconds`. `max_seconds` is the allowance in seconds of
-   the stream's offered rate, so one budget holds at any cps. An entry may
-   add `retry_after` (true: only a final that carried a Retry-After; false:
-   only one that carried none), so a refusal asking the caller to retry later
-   is never charged to the allowance of a bare refusal of the same code, and
+   the stream's offered rate, so one budget holds at any cps. A final that
+   carried a Retry-After matches no entry: a new call's final never asks the
+   previous hop to stop sending (RFC 3261 §21.5.4). An entry may add
    `over_outage`, which counts `max_seconds` beyond the window's outage (its
    first `inject` to its last `recovered`), so one budget states a fault's
    residue whatever its hold; `setup_slow` takes `over_outage` the same way.
@@ -309,11 +311,12 @@ made. A run profile joins the two.
    (`setup_failed`, or an `unexpected_ending` before answer: timed out, or a
    final that came late) belongs to the first window open while it was
    pending (an INVITE sent into the fault, ended after the window closed);
-   one outside every window is `unattributed`. An in-dialog impact its holding window's
-   `in_dialog` allowance does not name takes no budget, so its attribution is
+   one outside every window is `unattributed`. An in-dialog impact no window's
+   `in_dialog` allowance takes (§3.2) takes no budget, so its attribution is
    for analysis: its `candidate_windows` are every window whose `inject` fell
    inside the call's lifetime before the failure, or that holds the failure's
-   instant, and with none it is `unattributed`. A call stranded before a window opens and whose setup
+   instant, and with none it is `unattributed`; a count of them reads each
+   call once, under its worst class. A call stranded before a window opens and whose setup
    deadline falls inside it is charged to that window by its instant. A
    window whose inject, heal or probe step fails closes at the incident's
    maximum with status `incident_failed`, which makes the run `invalid`.
@@ -398,8 +401,8 @@ made. A run profile joins the two.
      `answered_at_ms`: the two part at the answer.
 
    An unanswered call without a CDR is no mismatch, unless the profile's
-   `cdr_required` names its ending (and optionally its final's code and
-   whether that final carried a Retry-After): such a call is `missing`. The
+   `cdr_required` names its ending (and optionally its final's code, or a
+   code whose final owes none, `except_code`): such a call is `missing`. The
    CDRs of a firing stopped with `abandon` (their Call-IDs carry its event)
    join the firing instead of records: each call it placed owes one CDR, and
    a second one of a Call-ID, fewer or more Call-IDs than calls placed are
@@ -410,9 +413,10 @@ made. A run profile joins the two.
    ended outside every window but within the profile's `cdr_in_flight_s`
    before a window opened belongs to that window: its CDR was still in the
    sink when the fault hit; the value is stated from the system under test's
-   publish and confirm timeouts, never fitted. Any other mismatch outside
-   every window, of a call whose lifetime overlapped windows, takes no
-   budget: it is listed in `in_dialog` with those windows as candidates (the
+   publish and confirm timeouts, never fitted. A `duplicate` outside every
+   window belongs to the last window its call's lifetime overlapped. Any other
+   mismatch outside every window, of a call whose lifetime overlapped windows,
+   takes no budget: it is listed in `in_dialog` with those windows as candidates (the
    window may have changed the CDR, the call ended after it). A `differs` whose caller
    answer or end instant fell in a generator stall of its stream was measured
    by the generator: it is listed in that stall's `generator_stall` finding,
@@ -422,7 +426,10 @@ made. A run profile joins the two.
    with `over_outage` beyond the window's outage as for `setup_failed`; a
    `differs` allowance may add `excess_ms`, every duration past the join's
    tolerance by at most that much (a bound the budget derives, such as the
-   retransmission timers of a lossy plane). What leaves the CDR measurement in
+   retransmission timers of a lossy plane). Every window allows 9 `duplicate`
+   CDRs with no budget entry: a few per fault are a measure of quality, shown
+   in the report, and neither make their call less than whole nor count in the
+   `owner_check`. What leaves the CDR measurement in
    doubt is a `class_failed` integrity finding, never impacts: an export cut
    with CDRs still owed (its missing CDRs are not charged), payloads the
    consumer could not read, observations off the schema, and no observation
@@ -458,8 +465,8 @@ made. A run profile joins the two.
     `status` is `invalid` when an integrity finding exists, else `fail` when
     any impact is a finding, else `pass`. Beside the judgement, `unanswered`
     reads every call that did not end answered by cause (expected ending,
-    503 with Retry-After, 503 without it whose setup overlaps a window
-    whose budget allows one, setup timeout, cut, other) and by window
+    a bare 503 whose setup overlaps a window whose budget allows one,
+    setup timeout, cut, other: a 503 with a Retry-After among them) and by window
     incident kind (a cut's: the window its ending impact is charged to, else
     the latest-opened of its in-dialog candidate windows, so both tables place
     a loss alike), per stream and for priority calls (`Resource-Priority`,
@@ -528,7 +535,7 @@ made. A run profile joins the two.
 14. **Calls established at a fault.** A fault of a call-setup dependency
     must leave the calls already up whole. A budget's `established`
     (`min_calls`) adds one row to its window: the calls answered before the
-    window's first `inject` and not ended at it, those an impact no
+    window's strike (its last `inject`) and not ended at it, those an impact no
     allowance takes hurt (an in-dialog request failed, a cut, a CDR
     mismatch), allowed none, and a finding too when fewer than `min_calls`
     such calls existed while the run had answered calls before it, so a
@@ -539,6 +546,47 @@ made. A run profile joins the two.
     one's `at_s + expected_s` (the clients' time to spread their connections
     again), refused at load otherwise; and the run is refused before the
     load while fewer than `min_ready` (2) pods of the selector are ready.
+16. **A lost worker's CDRs.** Two CDRs of one Call-ID and `incarnation`
+    count once, the pair listed in the verdict's `cdr_pairs`; a third is a
+    duplicate. A window's strike is its last `inject` (the crash, not a
+    fault staged before it). A `missing` allowance may state `unpublished`:
+    a call ended within the profile's `cdr_in_flight_s` before the strike,
+    or up to the strike's `injected`, may miss its CDR, unless the owner
+    check read its cookie and its primary was not struck; and
+    `unaccepted_s`: a call the runner must see a CDR of, refused before any
+    100 or provisional within that many seconds after the strike, may miss
+    it. Such an excused CDR mismatch hurts no established call.
+17. **The tier of a window.** A budget's `tier: measured` labels its window
+    with what the profile's `tier` reads per pod up to the strike, each
+    read over its own `lookback_s` or the tier's: Degraded when a read
+    passed its `degraded_above`, unread when a bounded read found no
+    series, else Guaranteed. The label is a reading; an event's
+    `require_tier: guaranteed` makes any other label a `tier` finding. An
+    event's `stagger_s` waits between its incidents' inject steps, so a
+    crash strikes under a fault set up before it.
+18. **The end check.** A profile's `end_check` waits `wait_s` after the
+    drain, lists the pods of each `zero` gauge's selector and reads the
+    gauge per pod: above 0 is a finding, but on a pod an incident targeted
+    and healed within the gauge's `exempt_faulted_s` before the read; a
+    listed pod with no series, or no series at all, is a finding too.
+19. **The owners of a crash window's calls.** A profile's `owner_check`
+    names the crash incidents: in their windows, an impacted call whose
+    INVITE in the window's capture carries a proxy cookie naming no struck
+    pod as `w_pri` or `w_bak` is an `owner` finding, and so is one with no
+    cookie that started before every source of the capture held its
+    packets: the capture keeps no ring back to the longest call's start,
+    whose copy would cost about 12 GB per window at 200 cps (4.3 MB/s
+    measured over nine sources at 20 cps, scaled). One with no cookie that
+    started after was never routed, reported only.
+20. **Calls born with no backup.** A profile's `backup_forget` names a
+    selector and `after_s`, how long its pods' peers keep naming a gone pod
+    as a call's backup. After an event whose incident holds its target away
+    (`holds_target_away`) past `after_s` (its `expected_s`), no event aimed
+    at the selector fires before that event's `at_s + expected_s` plus the
+    longest call life, refused at load otherwise: a call born meanwhile has
+    no backup for its life, and a loss of its pod would be a double fault.
+    A profile that schedules such an event on a selector it does not name is
+    refused too.
 
 ## 4. The call-outcome record
 
@@ -883,14 +931,19 @@ made. A run profile joins the two.
    They are `hakit` subcommands over a run directory (`hakit/readers/`): what
    is a product's (pods, containers, bounds, series scopes) is a flag or a
    `--spec` YAML the product keeps in its own repository, never a search-path
-   family. `drift` judges memory, CPU per call, setup latency per shape (from
-   the records, a setup measured across a generator stall left out), the
-   gauges after the drain (at 0, or for a gauge traffic outside the load
-   holds, such as a proxy's probe transactions, back to its median over the
-   two minutes before the
-   load within a stated tolerance) and one CDR outcome per call, on samples outside
-   the verdict's windows, and exits non-zero on a `fail` or `na`; `chart` draws a range query with the
-   run's windows and phases; `logs` reads every container incarnation's lines
+   family. `drift` judges memory (a container the incidents restart, per
+   instance: its RSS, and the allocated bytes it exports, flat under a growing
+   RSS where the allocator keeps the memory), CPU per call, setup latency per
+   shape (from the records, a setup measured across a generator stall left out),
+   the gauges after the drain (at 0, or for a gauge traffic outside the load
+   holds, such as a proxy's probe transactions, back to its median over the two
+   minutes before the load within a stated tolerance) and one CDR outcome per
+   call, on samples outside the verdict's windows, and exits non-zero on a
+   `fail` or `na`; `chart` draws a range query with the
+   run's windows and phases; `compare` reads one incident's loss per class in
+   two runs, in seconds of each run's offered rate per window over the
+   struck worker's share of its traffic, the replicated run's allowed rows of
+   R1's exceptions left out, and exits non-zero where it lost more; `logs` reads every container incarnation's lines
    back from VictoriaLogs; `obs-check` checks the series of named scopes;
    `probe` is the live snapshot of a run, running or ended: each window's
    live status from `events.jsonl`, the integrity findings appended so far,

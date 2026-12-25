@@ -29,7 +29,7 @@ flowchart LR
     PG -->|pass| S1["Worker, on arrival<br/>1 input brake<br/>2 backlog"]
     S1 -->|pass| S2["Worker, call logic<br/>3 capacity<br/>4 call table<br/>5 CPU<br/>6 rate<br/>7 event queue"]
     S2 -->|pass| D[Decision<br/>and routing]
-    PG -->|refuse| X([503 with Retry-After])
+    PG -->|refuse| X([bare 503])
     S1 -->|refuse| X
     S2 -->|refuse| X
 ```
@@ -51,6 +51,16 @@ Before check 3, the worker refuses a new INVITE with the Call-ID and From tag of
 peer ended after a stuck poll, for 212 s, normal or emergency. This is not a load check. See
 [ha.md](ha.md#incidents-and-timings).
 
+On a home over TCP, two more limits apply before check 7. When the messages of all connections hold
+192 events, the worker refuses new calls from connections
+(`B2BUA_EVENT_QUEUE_CONNECTION_REFUSE_DEPTH`). When they hold 256 events, the worker reads no more
+from the connections, and TCP slows the peers (`B2BUA_EVENT_QUEUE_CONNECTION_DEPTH`). The defaults
+follow the limit of check 7: half of it, and three quarters of that half. Adjust them to your
+traffic: each limit must stay below the next one. The worker
+also refuses the new calls of a connection that sends more than the worker reads, when this
+continues for 450 ms or more. One connection holds at most 32 messages in the worker, so the calls
+of other connections and of UDP peers pass.
+
 The proxy has two gates of its own before these. It refuses new calls when its own CPU use is
 above 0.8 or its rate bucket is empty. It also sends new calls away from a worker that reports a
 high load. See [proxy-integration.md](proxy-integration.md).
@@ -68,21 +78,15 @@ to 7 only. Set the ceilings for production. See [Sizing](#sizing).
 
 A refused INVITE gets `503 Service Unavailable` with these properties:
 
-- a `Retry-After` between 5 and 10 s, different for each call, so the callers do not return
-  together;
+- no `Retry-After` header: on a 503 it stops the previous hop from sending any request to the
+  address for that time (RFC 3261 §21.5.4), and behind one address that stops every worker;
 - no `Reason` header;
 - the same bytes for each retransmission of the INVITE, for 32 s. The worker keeps no
   transaction for it.
 
-Three refusals have no `Retry-After`, because an early retry does not help:
-
-- the setup budget is spent;
-- the decision backend is down;
-- an operator cordoned the worker.
-
-The refusal of the Call-ID and From tag of a call that a peer ended after a stuck poll has no
-`Retry-After` either: the worker is not loaded, and a `Retry-After` stops the previous hop from
-sending it any request for that time (RFC 3261 §21.5.4).
+Every other final the platform gives a new call carries no `Retry-After` either: the spent setup
+budget, the decision backend down, an operator's cordon, the Call-ID and From tag of a call a
+peer ended after a stuck poll, and the Call-ID and From tag of a call still live (a bare 500).
 
 ## What is never refused
 
@@ -93,15 +97,15 @@ sending it any request for that time (RFC 3261 §21.5.4).
 | A call that a takeover makes live | It meets no ceiling. It counts in the totals, so new calls are refused until the totals fall. |
 | A request inside a dialog | It passes checks 1 and 3 to 7. Two bounds stay: the backlog at 8 192 events, and 64 queued events for one call. |
 
-When a request inside a dialog meets one of those two bounds, a re-INVITE gets 503 or 500 with
-`Retry-After` and the dialog stays. The worker drops any other request and serves its
+When a request inside a dialog meets one of those two bounds, a re-INVITE gets the bare 503 at
+the backlog, or 500 with `Retry-After` at its call's queue, and the dialog stays. The worker drops any other request and serves its
 retransmission.
 
 ## A request that names no call
 
 A request can name a dialog or a call that this worker does not have: a BYE after the call
-ended, a CANCEL after the final response, a forged request. The worker answers it 481, or 405
-for a method it does not support. It keeps no transaction for the answer (RFC 3261 §8.2.7).
+ended, a CANCEL after the final response, a forged request. The worker answers it 481, 405
+for a method it does not support, or 501 for a method it does not recognise. It keeps no transaction for the answer (RFC 3261 §8.2.7).
 Each retransmission gets the same answer again, with the same To-tag. A flood of such requests
 thus uses CPU and does not count against the transaction ceiling. It keeps only small, bounded
 memory:
@@ -137,7 +141,7 @@ A worker can have less CPU than its load needs: its CPU limit is too low, or its
 The work then waits in the UDP input queue, and the CPU reading of check 5 can stay low.
 
 Check 7 measures how long the oldest datagram in that queue has waited. When the wait stays at
-300 ms for 150 ms, the worker refuses each new normal call with 503 and `Retry-After`. Check 1
+300 ms for 150 ms, the worker refuses each new normal call with the bare 503. Check 1
 then makes that refusal before the call enters the queue. One old datagram, found after a pause
 of the process, causes no refusal: the wait must stay for 150 ms. The worker also reports the
 refusal in its answer to the probe of the proxy. The proxy then sends new calls to the other workers. Emergency calls pass.
@@ -169,6 +173,10 @@ The worker and the proxy read a call as an emergency call when its `Resource-Pri
 has `esnet.0`, `wps.0` or `q735.0`. Nothing else marks a call: not the dialled number, not a
 service URN.
 
+Both accept the option tag `resource-priority` (RFC 4412): the worker in `Require`, the proxy
+in `Proxy-Require`. A value that they do not know makes a normal call, with or without the
+option tag: the call gets no 417.
+
 An emergency call passes the input brake, the CPU check, the rate bucket and the event queue
 check. These refuse it:
 
@@ -194,6 +202,9 @@ The worker sends 100 Trying for a new call only when it starts the call (ADR-007
 - A call that starts 4 s or more after the worker received its INVITE
   (`B2BUA_CALL_START_BOUND_MS`) gets 503, and the worker calls no callee. This applies to
   emergency calls too.
+- The worker receives an INVITE when it reads the datagram from the socket. The time in the
+  inbound queue of the worker counts. The time in the socket buffer of the kernel does not
+  count. If the first copy of the INVITE is lost, the worker counts from the copy that it reads.
 - The same start bound applies when a backup takes over a call that did not get its routing
   decision. The backup counts the start bound from the time at which the first worker received
   the INVITE. Before the start bound, the backup asks the decision backend again and serves the
@@ -204,7 +215,8 @@ The worker sends 100 Trying for a new call only when it starts the call (ADR-007
   site. For an SBC that retransmits for at least 5 s, the default of 4 s gives a margin of
   900 ms.
 
-A re-INVITE gets its 100 Trying 200 ms after the worker received it, at the latest.
+A re-INVITE gets its 100 Trying at the latest 200 ms after the worker takes it from its inbound
+queue.
 
 ## The first INVITE always gets a final response
 
@@ -214,8 +226,9 @@ the worker dies, the backup of the call keeps the promise. A call with no backup
 [ha.md](ha.md#what-ha-does-not-cover).
 
 - One setup budget of 5 s (`B2BUA_CALL_CONTROL_TIMEOUT_MS`) runs from the receipt of the INVITE.
-  It covers the wait for a slot, each request to the decision backend, each limiter request and
-  the retries on other routes. The wait for a slot stops at the start bound.
+  It covers the time in the inbound queue, the wait for a slot, each request to the decision
+  backend, each limiter request and the retries on other routes. The wait for a slot stops at
+  the start bound.
 - When the budget is spent, the caller gets 503. With replication on, the 503 can leave up to
   100 ms later, at the sync cap.
 - A call that ends unanswered for a different internal reason gets the same 503 from one last
@@ -224,6 +237,11 @@ the worker dies, the backup of the call keeps the promise. A call with no backup
 After the routing, different bounds apply. If a callee sends nothing in 5 s, the worker asks the
 decision for a different route. With no other route, the caller gets 480. A call that rings for
 150 s gets 408.
+
+The caller does not wait for a slow backend again after each failed callee. These requests use the
+time that the call did not use of its 5 s. The time in which a callee rings does not count. When no
+time is left, each request gets 200 ms. If the backend does not answer in that time, the caller gets
+503. After a callee answered the call, each request gets the full 5 s.
 
 ## When a backend fails
 
@@ -247,12 +265,18 @@ These bounds stop a call that grows without end, by a fault of a peer or a defec
 | Bound | Default | When passed |
 |---|---|---|
 | Messages of one call between two keepalives | 200 | The call is ended. The BYE carries `Reason: SIP;cause=503;text="message-cap-exceeded"`. |
+| Events of one call between two keepalives: its messages, its timers, the answers to the requests of the worker | 2 000 | The same, with `text="event-cap-exceeded"`. |
 | Legs of one call | 1 200, plus 600 for each hour | The turn is cancelled and the call is ended. |
 | Timers of one call, open requests of one call | 400 each | The same. |
 | Dialogs of one leg | 100 | The same. |
 | Actions of one turn | 100 000 | The same. |
 | Size of the record of one call, encoded | 16 MiB | The same. The record is measured when the worker writes it, so the turn's record is not written and not sent to the backup. A BYE is never refused, so a BYE can leave a record above the bound. A worker with a lower bound can take over a record above its bound. In both cases the next write of the call ends it. |
 | Events queued for one call | 64 | See [What is never refused](#what-is-never-refused). |
+
+`SiprustCallsNearAWindowLimit` fires when more than one interval in a thousand takes over half of
+one of the first two bounds (100 messages, 1 000 events), and at least five intervals did in 15
+minutes, before a call is ended for it. The first interval of a call starts at its INVITE and ends
+at its first keepalive.
 
 You can raise a bound. You cannot remove one. A worker refuses to start with a bound at zero, or
 with a record size above 32 MiB, half of the 64 MiB replication frame.
@@ -334,6 +358,14 @@ its count falls. With a mean call duration `T`, `L` live calls and a ceiling `C`
 | `b2bua_udp_tail_dropped_total` | Datagrams lost at a full input queue. |
 | `b2bua_event_queue_refusing` | 1 while check 7 refuses. |
 | `b2bua_udp_queue_wait_ms` | The wait of the oldest datagram in the UDP input queue. |
+| `sip_net_listener_unread_connections{listener}` | Connections a worker does not read now, because it takes messages too slowly, or refused too many of theirs. |
+| `sip_net_listener_connections{listener}` | Connections that peers opened, against `sip_net_listener_connections_max`. |
+| `sip_net_listener_turned_away_total{listener,reason}` | Connections closed at the door. `full`: strangers or too many peers fill the listener. `address_full`, `address_rate`: one address opens too many. `peer_full`, `peer_rate`: one authenticated peer does. |
+| `sip_net_listener_handshakes_total{listener,result}` | Connections that a TLS listener secured, or why it refused them. `crowded` shows a flood. |
+| `sip_net_messages_total{peer,transport,direction,kind}` | The messages of each authenticated peer, those that the overload brake answers included: which one sends too much. |
+| `sip_net_message_limit_total{peer,verdict,kind}` | Messages past the limit that you set on peers. `spared` counts those that a limit never refuses: BYE, ACK, CANCEL, PRACK, answers, emergency calls. |
+| `sip_net_listener_pre_ingress_total{listener,action}` | What the overload brake did with the messages of a TCP or TLS home. `replied` is the 503 of the brake. |
+| `sip_net_messages_unreached_total{peer}` | Messages that no connection took to a peer. `_overflow` includes the peers that the worker never connected to. |
 | `b2bua_cap_trips_total{cap}` | Calls ended for a bound. |
 | `b2bua_cap_peak{cap}`, `b2bua_call_record_bytes` | How near calls come to each bound. The histogram gives the size of each call record that a worker writes. |
 | `b2bua_limiter_breaker_open`, `b2bua_limiter_uncounted_calls` | The limiter is unreachable, and how many calls run without a count. |

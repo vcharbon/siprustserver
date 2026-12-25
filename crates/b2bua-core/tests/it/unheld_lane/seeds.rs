@@ -30,6 +30,7 @@ fn node_via(offer: bool, signed: bool) -> String {
         offer,
     };
     let opts = StackIdentityOpts {
+        transport: sip_message::Transport::Udp,
         local_ip: "10.0.0.8",
         local_port: 5060,
         call_ref: "w0|c1@alice|atag",

@@ -113,11 +113,6 @@ impl LegObservation {
         self.finals.iter().any(|(s, _)| *s == status)
     }
 
-    /// The reason phrase of the given observed non-2xx final, if any.
-    pub fn final_reason(&self, status: u16) -> Option<String> {
-        self.finals.iter().find(|(s, _)| *s == status).map(|(_, r)| r.clone())
-    }
-
     /// The lowest non-2xx final this leg's establishing INVITE drew, with its
     /// reason phrase.
     pub fn first_final(&self) -> Option<(u16, &str)> {

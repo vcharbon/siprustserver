@@ -32,7 +32,8 @@ export const ConfigView = Schema.Struct({
   caseRoots: Schema.Array(RootView),
   runRoots: Schema.Array(RootView),
   flowsRoots: Schema.Array(RootView),
-  triage: Schema.optional(Schema.Struct({
+  /** Absent where the deployment states no triage entry, never null. */
+  triage: Schema.optionalKey(Schema.Struct({
     registry: Schema.String,
     repoRoot: Schema.String,
     lane: Schema.String,
@@ -1476,6 +1477,11 @@ export const RetirePlanView = Schema.Struct({
   known: Schema.Boolean
 })
 
+/** The deployment composes too little to read where its captures stand; the reason names what, and where it is stated. */
+export class SourcesUncomposed extends Schema.TaggedError<SourcesUncomposed>()("Site.SourcesUncomposed", {
+  reason: Schema.String
+}) {}
+
 export class SourcesGroup extends HttpApiGroup.make("sources")
   .add(HttpApiEndpoint.get("sourceList", "/sources", {
     query: {
@@ -1485,7 +1491,8 @@ export class SourcesGroup extends HttpApiGroup.make("sources")
       limit: Schema.optional(Schema.FiniteFromString),
       offset: Schema.optional(Schema.FiniteFromString)
     },
-    success: SourcesPage
+    success: SourcesPage,
+    error: SourcesUncomposed.pipe(HttpApiSchema.status(409))
   })
     .annotate(OpenApi.Description, "The captures of the population: ingest, cut and standing per lane, paged."))
   .add(HttpApiEndpoint.get("retirePlan", "/sources/:capture/retire-plan", {
@@ -1550,7 +1557,10 @@ export const PcapsView = Schema.Struct({
 })
 
 export class PcapsGroup extends HttpApiGroup.make("pcaps")
-  .add(HttpApiEndpoint.get("pcapList", "/pcaps", { success: PcapsView })
+  .add(HttpApiEndpoint.get("pcapList", "/pcaps", {
+    success: PcapsView,
+    error: SourcesUncomposed.pipe(HttpApiSchema.status(409))
+  })
     .annotate(OpenApi.Description, "The files of the workspace's pcap root and inbox, and how a capture replay fits each lane."))
   .prefix("/api")
 {}

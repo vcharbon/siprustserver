@@ -38,12 +38,14 @@ awaited.
 The deadline is
 `FailureAnswer { change, unanswered }`, named by the first change number
 the consult reserved, which its fold states as `consult_change`. Its
-budget is the whole failover chain the consult may run: `FAILURE_CHAIN`
-(`MAX_LIMITER_FAILOVER + 1` = 6) rounds of the decision engine's
-per-consult deadline (`call_control_timeout_ms`) plus the route's admit
-(the admit budget, the worker bounding it 100 ms past, item 1), so
-6 × (5 s + admit budget + 0.1 s) + 2 s under the default decision
-deadline. The expiry is the fold an unanswered consult resolves to,
+budget is the longest the failover chain runs, computed from the call as the
+deadline is armed (`ConsultBudget::chain`): what the call has left of the
+decision deadline (ADR-0022 X1), then `FAILURE_CHAIN`
+(`MAX_LIMITER_FAILOVER + 1` = 6) rounds of the 200 ms floor plus the route's
+admit (the admit budget, the worker bounding it 100 ms past, item 1), so
+left + 6 × (0.2 s + admit budget + 0.1 s) + 2 s. Once the caller is
+answered, each round has the whole deadline: 6 × (5 s + admit budget +
+0.1 s) + 2 s at the default. The expiry is the fold an unanswered consult resolves to,
 the stack's own bare 503 (ADR-0043 §10), ending the call. A late fold's
 admit report is still applied (2.). The turn that arms the deadline names it on
 the consult it sends, so the fold states exactly the deadline armed.

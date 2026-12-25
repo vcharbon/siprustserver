@@ -4,7 +4,7 @@
 use crate::header::{HeaderValue, ParamValue, Rport, SentBy, Via};
 use crate::sip_str::SipStr;
 
-use super::{head_text, header_rows_compact};
+use super::{first_row_compact, head_text, header_rows_compact};
 
 /// What the TOP-most Via says about `rport` (RFC 3581): the four states a
 /// server's echo can be in, kept apart because the obligation differs — a bare
@@ -51,7 +51,7 @@ pub fn via_rport(raw: &[u8]) -> ViaRport {
 /// `None` where the message carries no Via or its first Via row does not
 /// parse.
 pub fn top_via(raw: &[u8]) -> Option<Via> {
-    let row = header_rows_compact(raw, "via").into_iter().next()?;
+    let row = first_row_compact(raw, "via")?;
     Via::parse_line(&SipStr::owned(&row)).ok()?.into_iter().next()
 }
 

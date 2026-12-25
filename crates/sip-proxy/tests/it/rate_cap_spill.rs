@@ -72,7 +72,7 @@ fn fixture(n: usize) -> Fixture {
 
 impl Fixture {
     fn drain(&self, id: &str) {
-        while self.observer.try_consume_for(id, 0).is_ok() {}
+        while self.observer.try_consume_for(id, 0) {}
     }
 
     fn select(&self, call_id: &str, to_tag: Option<&str>) -> Result<ProxyAddr, SelectError> {
@@ -127,9 +127,8 @@ async fn every_candidate_rate_capped_is_refused_naming_the_winner() {
     }
 
     match f.select("call-full@h", None) {
-        Err(SelectError::RateCapExhausted { worker_id, retry_after_sec }) => {
+        Err(SelectError::RateCapExhausted { worker_id }) => {
             assert_eq!(worker_id, winner);
-            assert!(retry_after_sec >= 1, "a usable Retry-After");
         }
         other => panic!("expected RateCapExhausted, got {other:?}"),
     }

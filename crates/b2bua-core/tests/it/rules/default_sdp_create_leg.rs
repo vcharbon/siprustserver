@@ -31,6 +31,7 @@ fn create_leg_sources_body_override_from_config_default_sdp() {
     // relays the caller's own offer; `default_sdp` never substitutes itself.)
     let create = RuleAction::CreateLeg {
         home: None,
+        peer: None,
         destination: ("10.0.1.5".into(), 5070), // IP literal → admission passes
         new_ruri: None,
         new_from: None,

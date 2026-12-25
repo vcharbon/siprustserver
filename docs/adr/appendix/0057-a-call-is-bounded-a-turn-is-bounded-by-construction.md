@@ -51,23 +51,71 @@ differ in what is alerted (§7).
 The message caps are the peer caps that bound a peer's rate. They keep their own
 handling (ADR-0020): the per-window cap answers an unanswered caller `503` and
 tears the call down on the wire, the lifetime cap sends its `message-cap`
-verdict. The lifetime cap holds with the reaper's sweep on or off. Two timer
-rules close the window's escapes:
+verdict. The lifetime cap holds with the reaper's sweep on or off.
+
+A window is the time between two keepalive fires. A call's first runs from its
+INVITE to its first keepalive fire, one interval past the answer; its last ends
+with the call. A window has two limits:
+
+- The messages limit (`max_messages_per_call`) counts each SIP message the
+  transaction layer hands the call: every request, ACK and CANCEL included, and
+  every response, one the router answers or drops before the rules too (a stray,
+  a 2xx to an ended round, a 1xx past a rejection). A reader of a packet trace
+  leaves out what the stack sends, and what the layer absorbs: a 100, a
+  retransmission it answers itself, the ACK to a refusal, save that of a
+  re-INVITE the call waits on.
+- The events limit (`max_events_per_call`) counts each of those messages and
+  every other turn of the call: a timer's fire, a rung and a limiter refresh
+  among them, a timeout, the answer to the stack's own work. It is a defect cap,
+  which ends a loop of the stack's own the messages limit never sees.
+
+Both end the call the same way, behind the event that passed them, a call past
+both for its messages. The record carries both counts; each closed window is
+observed once, by the node that serves the call. After a takeover while the first
+node lives, a window may be observed twice, or its count carried into the next.
+
+The refresh of a counted call's limiter lease is an event, so the startup check
+refuses a `B2BUA_KEEPALIVE_SEC` whose refreshes, one each
+`LIMITER_REFRESH_SECONDS`, take over half of the events limit. A shorter period
+learnt from a short lease at run time is not refused.
+
+What reaches the call's queue and neither limit counts is bounded by what raises
+it:
+
+- a flush, a refused flush or a stand-down notice: one for each write of the
+  call's other owner, a counted turn there; a catch-up write, one for each time
+  this node catches up with its backup;
+- a deferred park or arming: one for each reclaim of the call;
+- a self-release: one for each time the transactions of a takeover copy clear; a
+  drop on the backup's delete, which ends the copy;
+- a re-send or re-ask notice that finds nothing to send or ask: one for each
+  time a node takes the call up; a relay session gone that names no live call
+  here: one for each report of the relay;
+- a fire the timer ledger no longer holds: one for each arm; a reaper's verdict
+  that no longer applies: one for each sweep;
+- a message a seeded transaction takes when the call re-offers it: the layer
+  absorbs it, or hands it to the call again, counted then;
+- a request refused `500` while the store fails (ADR-0023), which leaves the call
+  as it is: the lifetime cap counts it at dispatch.
+
+A message or notice of another incarnation of the call is not the call's.
+
+Two timer rules close the window's escapes:
 
 - a `Keepalive` is armed exactly one keepalive interval out, whoever arms it and
   whatever it asks for, so the window resets at most once per interval;
-- `Rung`, `NotifyAnswerCap` and `HeldAnswer`, which neither cap counts, are
-  framework-only types: a rule's arm of one is dropped as a defect, as an
-  undeclared lifecycle action is.
+- `Rung`, `NotifyAnswerCap`, `HeldAnswer` and `ReinviteRetry` are framework-only
+  types: a rule's arm of one is dropped as a defect, as an undeclared lifecycle
+  action is. The events limit counts their fires; the lifetime cap counts none.
 
 A rule's other delay is held to `MAX_DELAY_MS` (`i32::MAX` ms, about 24.8 days),
 a longer one armed at it and noted as a defect; a route's maximum call duration,
 on the first route, a failover or a reroute, is held to it too, so the caps that
 grow with the grant read the held value. The startup check refuses a
 `B2BUA_KEEPALIVE_SEC` past it. Every deadline sum on the clock in the pure crates
-saturates; the shell's restore and reclaim passes
-(`router/restore_hygiene.rs`, `router/reclaim/bulk.rs`) move and measure
-ledger deadlines by plain arithmetic, outside this claim.
+saturates, and so does every move and measure of a ledger deadline in the
+shell's restore and reclaim passes (`router/restore_hygiene.rs`,
+`router/reclaim/bulk.rs`).
 
 ### 2. The call record's collections are capped at the insert
 
@@ -90,7 +138,14 @@ backup. An undiverged takeover copy reads the same lengths and trips the same
 way; a union merge after a divergence may exceed a cap neither copy reached, and
 the merged call is torn down anyway. A route that fails at once is one attempt
 like any other; no wait is added between attempts. A consult that grants no leg
-(a refused REFER, a release consult) is bounded by the message caps.
+(a refused REFER, a release consult) is bounded by the window's limits.
+
+The header text a message-ring entry keeps is cut, never refused, at a bound per
+value and per entry (`B2BUA_CDR_HEADER_VALUE_BYTES`, `B2BUA_CDR_HEADER_ENTRY_BYTES`).
+Its tags are kept whole. A request refused before the rules (one naming no dialog,
+a stray CANCEL, an ACK) counts toward both limits of the window and its record is held to the
+record-size cap, a BYE's too, since it ends no dialog; past either the call ends
+behind the answer that request is owed (`router/refused_request.rs`).
 
 A service's HTTP request carries a timeout no longer than
 `B2BUA_CAP_SERVICE_HTTP_TIMEOUT_MS`; a longer one is clamped.
@@ -120,9 +175,16 @@ and the teardown's retirement of the call's timers clears it. The shell then:
   The caller's CANCEL: the layer answered it 200 and her INVITE 487 (§9.2), so
   she is owed no 503 and the CDR states none. A callee's refusal or dead hop on a
   route that fails over leaves no leg alive, and the teardown answers the caller
-  at once. A 2xx is not written (its ACK is the call's to send), nor is a
+  at once. A 2xx to the INVITE this side last sent on a confirmed dialog: the
+  teardown's BYE follows its ACK (§13.2.2.4, §15). A relay whose originator
+  awaits a final stays pending instead: she is owed the teardown's 487
+  (§15.1.2), and the 2xx draws its ACK when it is repeated. The final or the
+  timeout of this side's BYE: the leg is waited for no more (§15.1.1). A leg
+  that ends takes its timers. A 2xx to the INVITE that
+  dialled a leg is not written (its ACK is the call's to send), nor is a
   provisional, nor the timeout of an INVITE that rang: that INVITE still rings,
-  and its CANCEL's 487 is still coming;
+  and its CANCEL's 487 is still coming. A panicked turn's event is written the
+  same way (ADR-0020 X6);
 - answers an in-dialog request in hand, when it holds a server transaction the
   turn would have answered, with the stack's bare `500` built from the event. The
   caller's initial INVITE is not answered here: the verdict's teardown answers it

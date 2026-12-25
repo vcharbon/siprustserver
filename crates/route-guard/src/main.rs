@@ -36,7 +36,7 @@ use route_guard::run::{readiness, run, Pulse, ONE_TIME_WRITE_BOUND};
 
 /// The argument of the one-shot run that writes the withdrawing ruleset and
 /// exits: the pod's init step, so a node whose pod starts is held out of the
-/// routers' ECMP until its guard reads the proxy fit for the hold.
+/// routers' routes until its guard reads the proxy fit for the hold.
 const WITHDRAW_ARG: &str = "--withdraw";
 
 /// The argument of the one-shot run that writes the guard's ruleset under
@@ -47,8 +47,16 @@ const CHECK_ARG: &str = "--check";
 /// How many dead bounds the loop may miss before `/healthz` fails.
 const LIVENESS_DEAD_BOUNDS: u32 = 5;
 
+/// The stack of every runtime thread (ADR-0051 §4).
+const THREAD_STACK_BYTES: usize = 4 * 1024 * 1024;
+
 fn main() -> ExitCode {
-    match tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .thread_stack_size(THREAD_STACK_BYTES)
+        .build();
+    match runtime {
         Ok(runtime) => runtime.block_on(serve()),
         Err(e) => {
             eprintln!("route-guard: the tokio runtime did not build: {e}");

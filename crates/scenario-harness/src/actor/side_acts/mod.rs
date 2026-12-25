@@ -217,14 +217,8 @@ pub(super) fn due(st: &mut ActorState<'_>) -> Option<Wake> {
 /// How far an end-wait looks: past any call; the settle bounds the call.
 const FAR: Duration = Duration::from_secs(3600);
 
-/// Wait for `wake`: its instant, or the tick that shows its end reached. The
-/// wait runs boxed, so the reactor loop holds only its pointer.
-pub(super) async fn wait(obs: &ObservedState, role: &'static str, wake: Option<Wake>) {
-    let Some(wake) = wake else { return std::future::pending().await };
-    Box::pin(wait_for(obs, role, wake)).await;
-}
-
-async fn wait_for(obs: &ObservedState, role: &'static str, wake: Wake) {
+/// Wait for `wake`: its instant, or the tick that shows its end reached.
+pub(super) async fn wait(obs: &ObservedState, role: &'static str, wake: Wake) {
     let end = async {
         match wake.end {
             Some(end) => {

@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use b2bua::answer_deadline::{failure_budget, release_budget, MARGIN};
+use b2bua::answer_deadline::{release_budget, MARGIN};
 use b2bua::decision::test_adapter::route_to_processing_refer;
 use b2bua::decision::{
     CallDecisionEngine, CallDecisionError, CallFailureRequest, CallFailureResponse,
@@ -64,6 +64,10 @@ const CONSULT_BUDGET: Duration = Duration::from_secs(2);
 const DEFAULT_CONSULT_BUDGET: Duration = Duration::from_secs(5);
 /// The limiter client's admit budget.
 const ADMIT_BUDGET: Duration = Duration::from_millis(500);
+/// The answer deadline of a failure consult whose call has spent nothing: the
+/// 2 s of [`CONSULT_BUDGET`], six 200 ms floors each with an admit of up to
+/// 600 ms, 2 s of margin.
+const FAILURE_ANSWERED_BY: Duration = Duration::from_millis(8_800);
 /// A maximum duration subscribed to its release event, short enough to fire
 /// in the release cells.
 const SHORT_DURATION_SEC: i64 = 10;
@@ -350,8 +354,9 @@ async fn fully_over(c: &mut Cluster, call_ref: &str) -> TerminationCause {
 /// with the primary; the node serving the call again sends it again at once,
 /// and answers alice the stack's own 503 at that consult's decision deadline,
 /// before the lost one's answer deadline. On the takeover path alice's UPDATE
-/// on the early dialog makes the backup take the call over; the pending
-/// failover answers it 491 (RFC 5407 §3.1).
+/// on the early dialog makes the backup take the call over; it carries no
+/// offer and nothing of the stack's is pending on her dialog, so it is
+/// answered 200 (RFC 3311 §5.2, RFC 3261 §21.4.27).
 async fn failure_cell(name: &str, recovery: Recovery) {
     let mut c = cluster(name, LONG_DURATION_SEC).await;
     let mut invite = c.alice.invite(&c.bob).with_sdp(OFFER).through(c.proxy.addr()).send().await;
@@ -364,12 +369,11 @@ async fn failure_cell(name: &str, recovery: Recovery) {
     let asked_at = consults_sent(&mut c, 1).await;
     let call_ref = served_call(&mut c, &primary);
     crash(&mut c, &primary).await;
-    let budget = failure_budget(CONSULT_BUDGET, ADMIT_BUDGET);
-    let lost_deadline = window(asked_at, budget + MARGIN);
+    let lost_deadline = window(asked_at, FAILURE_ANSWERED_BY);
     match recovery {
         Recovery::Reclaim => reboot_and_reclaim(&mut c, &primary).await,
         Recovery::Takeover => {
-            invite.send_request(InDialogMethod::Update).send().await.expect(491).await;
+            invite.send_request(InDialogMethod::Update).send().await.expect(200).await;
             assert!(worker(&mut c, backup_of(&primary)).serves(&call_ref), "the backup took over");
         }
     }

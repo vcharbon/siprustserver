@@ -117,11 +117,43 @@ export interface RfcFacts {
   readonly facts: RunFacts
 }
 
+/** One PRACK the system sent on a leg, and the reliable provisional of the leg's party it acknowledges. */
+interface Acknowledged {
+  readonly prack: Entry
+  readonly provisional: Entry
+  /** The provisional's place among every reliable provisional the party sent on the leg, from 0. */
+  readonly ordinal: number
+}
+
+/**
+ * The system's PRACKs on `leg`, each with the provisional it acknowledges: an
+ * INVITE's k-th PRACK its k-th reliable provisional, each PRACKed once and in
+ * RSeq order (RFC 3262 §4). A provisional of an earlier INVITE left
+ * unacknowledged takes none of a later one's.
+ */
+const acknowledgedOn = (leg: DocumentLeg, stepOf: DocumentReading["stepOf"]): ReadonlyArray<Acknowledged> => {
+  const out: Array<Acknowledged> = []
+  let outstanding: ReadonlyArray<Omit<Acknowledged, "prack">> = []
+  let sent = 0
+  for (const e of leg.entries) {
+    const step = stepOf(e.step.id)
+    if (e.bySystem && isRequestOf(e, "INVITE")) outstanding = []
+    else if (!e.bySystem && step?.reliable === true && step.cseqMethod === "INVITE") {
+      outstanding = [...outstanding, { provisional: e, ordinal: sent }]
+      sent += 1
+    } else if (e.bySystem && isRequestOf(e, "PRACK")) {
+      const [first, ...rest] = outstanding
+      if (first !== undefined) out.push({ prack: e, ...first })
+      outstanding = rest
+    }
+  }
+  return out
+}
+
 /**
  * `rack-cseq-stack-owned`: by the system's PRACK step, the RSeq the leg's actor
- * sent on the provisional it acknowledges, paired by position: the PRACK
- * answers the leg's k-th reliable provisional (RFC 3262 §7.2), and the actor's
- * k-th RSeq in run order is that provisional's.
+ * sent on the provisional it acknowledges ({@link acknowledgedOn}): the actor's
+ * k-th RSeq in run order is the document's k-th reliable provisional's.
  */
 export const acknowledgedRSeqAtStep = (
   { facts, stepOf }: DocumentReading,
@@ -130,14 +162,9 @@ export const acknowledgedRSeqAtStep = (
   const out = new Map<string, number>()
   for (const leg of facts.legs.values()) {
     const sentRSeqs = (run.sent.get(leg.leg) ?? []).flatMap((r) => (r.rseq === undefined ? [] : [r.rseq]))
-    let k = 0
-    for (const e of leg.entries) {
-      const step = stepOf(e.step.id)
-      if (!e.bySystem && step?.reliable === true && step.cseqMethod === "INVITE") k += 1
-      else if (e.bySystem && isRequestOf(e, "PRACK")) {
-        const rseq = sentRSeqs[k - 1]
-        if (rseq !== undefined) out.set(e.step.id, rseq)
-      }
+    for (const { prack, ordinal } of acknowledgedOn(leg, stepOf)) {
+      const rseq = sentRSeqs[ordinal]
+      if (rseq !== undefined) out.set(prack.step.id, rseq)
     }
   }
   return out
@@ -287,11 +314,12 @@ export const byeAfterOwnCancelSteps = ({ facts }: DocumentReading, run: Classifi
       if (!e.bySystem || !isFinalTo(e, "BYE")) continue
       const bye = leg.entries.slice(0, i).findLast((x) => !x.bySystem && isRequestOf(x, "BYE"))
       if (bye === undefined || !leg.entries.some((x) => x.index < bye.index && !x.bySystem && isRequestOf(x, "CANCEL"))) continue
-      const byeSent = sent.find((r) => r.step === bye.step.id && r.method === "BYE")
+      const byePlace = sent.findIndex((r) => r.step === bye.step.id && r.method === "BYE")
+      const byeSent = sent[byePlace]
       if (byeSent?.atUs === undefined) continue
       const byeAt = byeSent.atUs
-      const cancel = sent.find((r) =>
-        r.method === "CANCEL" && r.atUs !== undefined && r.atUs < byeAt && r.cseq !== undefined &&
+      const cancel = sent.slice(0, byePlace).find((r) =>
+        r.method === "CANCEL" && r.cseq !== undefined &&
         sent.some((invite) => invite.method === "INVITE" && invite.cseq === r.cseq && invite.toTag === undefined)
       )
       const confirmed = received.some((r) =>
@@ -690,10 +718,8 @@ export const teardownCrossRelaySteps = (document: DocumentReading): ReadonlyMap<
  * acknowledged reliable provisional to the INVITE came after the system's CANCEL,
  * where the party's final to that INVITE, after the CANCEL, is a failure. The
  * CANCEL asked the UAS to end the INVITE (RFC 3261 §9.1) and the failure ends
- * every early dialog, so the stack may leave the RFC 3262 §4 PRACK out. The
- * leg's k-th PRACK acknowledges its k-th reliable provisional: each is
- * PRACKed once, in RSeq order (RFC 3262 §4). A provisional before the
- * CANCEL, or a 2xx final, names none.
+ * every early dialog, so the stack may leave the RFC 3262 §4 PRACK out. A
+ * provisional before the CANCEL, or a 2xx final, names none.
  */
 export const prackAfterOwnCancelSteps = ({ facts, stepOf }: DocumentReading): ReadonlySet<string> => {
   const out: Array<Entry> = []
@@ -701,17 +727,7 @@ export const prackAfterOwnCancelSteps = ({ facts, stepOf }: DocumentReading): Re
     const cancel = leg.entries.find((e) => e.bySystem && isRequestOf(e, "CANCEL"))
     const final = cancel && after(leg, cancel).find((e) => !e.bySystem && isFinalTo(e, "INVITE") && !e.inDialog)
     if (cancel === undefined || final === undefined || final.status! < 300) continue
-    const provisionals: Array<Entry> = []
-    let pracks = 0
-    for (const e of leg.entries) {
-      const step = stepOf(e.step.id)
-      if (!e.bySystem && step?.reliable === true && step.cseqMethod === "INVITE") provisionals.push(e)
-      else if (e.bySystem && isRequestOf(e, "PRACK")) {
-        const acknowledged = provisionals[pracks]
-        pracks += 1
-        if (acknowledged !== undefined && acknowledged.index > cancel.index) out.push(e)
-      }
-    }
+    out.push(...acknowledgedOn(leg, stepOf).filter((a) => a.provisional.index > cancel.index).map((a) => a.prack))
   }
   return idsOf(out)
 }

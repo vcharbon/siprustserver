@@ -13,8 +13,8 @@
 //!   D         b2 drains ⇒ caught_up, the call live
 //!   alice ─BYE─▶ proxy ─▶ b1 ─relay─▶ b2 ─BYE─▶ bob
 //!   b2 exits: its CDR sink closes; bob's 200 ─▶ b2
-//!   then      b2 leaves the slice; b1 takes the call over, alice's BYE
-//!             again ─▶ b1 ─▶ 200; one CDR
+//!   then      b2 leaves the slice; b1 takes the call over; alice's BYE,
+//!             again while unanswered ─▶ b1 ─▶ 200; one CDR
 //! ```
 //!
 //! Timing axes: the worker's writes to its backup are held from the drain's
@@ -29,7 +29,7 @@ use std::time::Duration;
 use failover_harness::{total_cdrs_for, FailoverHarness};
 
 use crate::away_backup_support::{
-    answered_on, bring_up, drain_caught_up, settle, ALICE, BOB, BOUNDS,
+    answered_on, bring_up, drain_caught_up, resend_while_unanswered, settle, ALICE, BOB, BOUNDS,
 };
 
 /// How long after the exit began the backup reads the worker's last writes:
@@ -62,9 +62,7 @@ async fn a_relayed_bye_ending_a_call_at_the_drains_exit_leaves_one_cdr() {
     tokio::join!(b.exit(BOUNDS), answer);
     fh.depart("b2");
     fh.advance(AFTER_THE_DEPARTURE).await;
-    let (copy, to) =
-        crate::inflight_resend::last_request_sent(&fh, alice.addr(), &sip_message::Method::Bye);
-    alice.try_send_datagram(&copy, to).await.expect("the caller's BYE goes again");
+    resend_while_unanswered(&fh, &alice, &sip_message::Method::Bye).await;
     bye.expect_tolerating(200, &["OPTIONS"]).await;
 
     settle(&fh, &[&a, &b], &[&call.call_ref], &[&alice, &bob]).await;

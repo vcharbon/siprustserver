@@ -14,7 +14,7 @@
 //! | any other non-INVITE | the call | the leg | own: the leg's end; relayed: nothing |
 //! | the same, on one early fork among several | the transaction only | the leg | as above |
 //! | re-INVITE, own or relayed | the call | the leg | the leg's end |
-//! | a pending leg's dialling INVITE | the setup's failure reading | the same | the leg's end |
+//! | a pending leg's dialling INVITE | the setup's failure reading | the leg; with no live bridge, the setup's | the leg's end |
 //!
 //! A relayed request's originator is sent no 408 (RFC 4320 §4.2). A service
 //! rule outranks this default for a request of its own
@@ -153,7 +153,9 @@ fn end_the_leg(ctx: &RuleContext) -> Vec<RuleAction> {
 }
 
 /// A pending b-leg's dialling INVITE gave up (Timer B, or the INVITE bound
-/// after a provisional): the setup's failure reading. On a failover-capable
+/// after a provisional). A leg dialled beside a live bridge ends alone
+/// ([`end_the_leg`]). Any other is the setup's failure, a media leg serving a
+/// caller bridged to no one included. On a failover-capable
 /// call the decision backend gets its shot (the dead-gateway reroute): the
 /// timeout recorded, the failed leg destroyed (its CANCEL meets the
 /// transaction still open: sent if the callee answered a provisional, held
@@ -161,8 +163,8 @@ fn end_the_leg(ctx: &RuleContext) -> Vec<RuleAction> {
 /// Without one the caller is answered in this turn, before the CANCELed leg
 /// resolves (§9.1 lets that wait 64·T1), and the call ends. The consult
 /// states which timeout fired, so the decision service routes a dead hop
-/// (`response`: nothing answered) apart from a callee that rang and went
-/// silent (`transaction`), and an empty relayable image: a blackholed hop drew
+/// (`response`: nothing answered; `unreachable`: no connection to it opened)
+/// apart from a callee that rang and went silent (`transaction`), and an empty relayable image: a blackholed hop drew
 /// no final, so an earlier attempt's headers cannot answer it. `None` for any
 /// other timeout.
 fn pending_leg_invite_timeout(ctx: &RuleContext) -> Option<Vec<RuleAction>> {
@@ -174,11 +176,14 @@ fn pending_leg_invite_timeout(ctx: &RuleContext) -> Option<Vec<RuleAction>> {
     if !(timed_out_invite && pending_b_leg) {
         return None;
     }
-    let response_timeout = ctx.timeout_kind() == Some(TxnTimeoutKind::Response);
+    if ctx.call.bridged_peer().is_some_and(|peer| peer != ctx.source_leg_id) {
+        return Some(end_the_leg(ctx));
+    }
+    let kind = ctx.timeout_kind().unwrap_or(TxnTimeoutKind::Transaction);
     let Some(cbctx) = ctx.call.callback_context() else {
         let mut actions = Vec::new();
         if !originator_final_sent(&ctx.call) {
-            actions.push(super::failover_rules::timeout_final(response_timeout));
+            actions.push(super::failover_rules::timeout_final(kind));
         }
         actions.push(RuleAction::BeginTermination {
             reason: Some("timeout".into()),
@@ -188,13 +193,17 @@ fn pending_leg_invite_timeout(ctx: &RuleContext) -> Option<Vec<RuleAction>> {
         return Some(actions);
     };
     let leg = ctx.source_leg_id.to_string();
-    let timeout_kind = if response_timeout { "response" } else { "transaction" };
+    let (timeout_kind, recorded) = match kind {
+        TxnTimeoutKind::Response => ("response", "transaction_timeout"),
+        TxnTimeoutKind::Transaction => ("transaction", "transaction_timeout"),
+        TxnTimeoutKind::Unreachable => ("unreachable", "unreachable"),
+    };
     Some(vec![
         RuleAction::AddCdrEvent {
             event_type: CdrEventType::Timeout,
             leg_id: leg.clone(),
             status_code: None,
-            reason: Some("transaction_timeout".into()),
+            reason: Some(recorded.into()),
         },
         RuleAction::DestroyLeg { leg_id: leg.clone(), headers: vec![] },
         RuleAction::MergeCallExt {

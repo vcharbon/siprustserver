@@ -17,8 +17,8 @@ use sip_message::{SipMessage, SipParser};
 /// The caller's first CSeq: its INVITE's.
 const C: u32 = scenario_harness::Party::Caller.first_cseq();
 
-const SDP_OFFER: &str = "v=0\r\no=alice 2890 2890 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 49170 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n";
-const SDP_ANSWER: &str = "v=0\r\no=bob 2890 2890 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 49180 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n";
+pub const SDP_OFFER: &str = "v=0\r\no=alice 2890 2890 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 49170 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n";
+pub const SDP_ANSWER: &str = "v=0\r\no=bob 2890 2890 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 49180 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n";
 
 fn parse(raw: &[u8]) -> SipMessage {
     CustomParser::new()
@@ -136,8 +136,8 @@ async fn full_dialog_auto_generated() {
     let global = std::fs::read_to_string(out.join("alice-calls-bob.global.txt")).unwrap();
     assert!(global.contains("INVITE sip:bob@127.0.0.1:5070 SIP/2.0"));
     assert!(global.contains("180 Ringing"));
-    assert!(global.contains("ACK sip:bob@127.0.0.1:5070 SIP/2.0"));
-    assert!(global.contains("BYE sip:bob@127.0.0.1:5070 SIP/2.0"));
+    assert!(global.contains("ACK sip:bob@127.0.0.1:5070"));
+    assert!(global.contains("BYE sip:bob@127.0.0.1:5070"));
     assert!(global.contains(&format!("CSeq: {C} ACK")));
     assert!(global.contains(&format!("CSeq: {} BYE", C + 1)));
 

@@ -56,7 +56,6 @@ async fn a_reinvite_pending_at_the_bye_still_acks_its_final() {
         settle: SettleBarrier::default_ceiling(),
         automatics: Automatics::default(),
         delta_policy: None,
-        reception_observer: None,
     };
 
     let verdict = run_call(call, Duration::from_secs(5)).await;

@@ -7,14 +7,12 @@ use super::*;
 const UNWITNESSED: &[&str] = &[
     "W-cdr-split",
     "W-kill-cancel-answered",
-    "W-kill-non-2xx-after-2xx",
     "W-kill-teardown-lost",
     "W-off-answer-lost",
     "W-off-reboot-two-servers",
     "W-split-early-bye",
     "W-stale-resend-cseq",
     "W-stale-resend-cseq-reuse",
-    "W-stale-resend-reinvite",
     "W-stall-cancel-reason",
 ];
 
