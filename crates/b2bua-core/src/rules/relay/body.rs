@@ -49,6 +49,25 @@ pub fn description_of<'b>(
     body.get(description_in(body, content_type, lines)?.range())
 }
 
+/// Where `req` holds its session description, as its `Content-Type` and
+/// `Content-Disposition` state ([`description_in`]).
+pub(crate) fn request_description(req: &SipRequest) -> Option<DescriptionAt> {
+    let content_type = req.raw(HeaderName::ContentType).next().and_then(media_type);
+    description_in(req.body(), content_type.as_ref(), req.headers())
+}
+
+/// `body` with `rewrite` of the description `at` names in its place
+/// ([`DescriptionAt::restated`]); `body` as it is where `rewrite` gives
+/// nothing or the restatement is refused.
+pub(crate) fn spliced(
+    body: Vec<u8>,
+    at: &DescriptionAt,
+    rewrite: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+) -> Vec<u8> {
+    let Some(rewritten) = body.get(at.range()).and_then(rewrite) else { return body };
+    at.restated(&body, &rewritten).unwrap_or(body)
+}
+
 /// True iff `req` carries a session description: a body typed
 /// `application/sdp`, or a `multipart/…` body framing one (RFC 5621 §3.1).
 /// What the offer/answer paths read to tell an offer from a delayed-offer

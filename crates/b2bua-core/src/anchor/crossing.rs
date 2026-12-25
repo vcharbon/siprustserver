@@ -7,6 +7,7 @@ use sip_message::{anchor_description, anchored_stream, Bytes};
 
 use super::{anchor_of, facing, session_owed, set_anchor, EarlyKey, Statement};
 use crate::effects::{OutboundBody, OutboundSipEffect};
+use crate::rules::relay::body::{request_description, spliced};
 use crate::rules::relay::{description_in, Author, Carried, Leaving};
 
 /// `leaving`, its session description written by `author`, as it leaves on
@@ -32,23 +33,18 @@ pub fn anchor_on_leg(
         Author::Leg(from) => spoken_in(call, from, leg_id, dialog),
         Author::Stack => None,
     };
-    let moved = leaving
-        .body
-        .get(at.range())
-        .and_then(|sdp| anchored(call, leg_id, author, early, carried, sdp));
-    match moved.map(|moved| at.restated(&leaving.body, &moved)) {
-        Some(Ok(body)) => Leaving { body, ..leaving },
-        _ => leaving,
-    }
+    let body =
+        spliced(leaving.body, &at, |sdp| anchored(call, leg_id, author, early, carried, sdp));
+    Leaving { body, ..leaving }
 }
 
 /// The INVITE `effect` dials on `leg` of an anchored `call`, its
 /// description, written by `by` (`None`: the caller, her INVITE's
-/// description), moved onto the callee side and what a peer author states
-/// noted. The leg's record of the INVITE is rebound to the moved bytes, so
-/// every copy a node sends from the record is the INVITE that left
-/// (RFC 3261 §17.1.1.2). A body that is not one description whole (a
-/// multipart body) leaves as it is.
+/// description), moved onto the callee side in the body's place for it and
+/// what a peer author states noted. The leg's record of the INVITE is
+/// rebound to the moved bytes, so every copy a node sends from the record is
+/// the INVITE that left (RFC 3261 §17.1.1.2). A body holding no description,
+/// and one the restatement refuses, leave as they are.
 pub fn anchor_dialled_invite(
     call: &mut Call,
     leg: &mut Leg,
@@ -56,16 +52,19 @@ pub fn anchor_dialled_invite(
     effect: &mut OutboundSipEffect,
 ) {
     let OutboundBody::Request(req) = &effect.body else { return };
-    if !session_owed(call) || req.sdp_range() != Some(0..req.body().len()) {
+    if !session_owed(call) {
         return;
     }
+    let Some(at) = request_description(req) else { return };
     let caller = call.a_leg.leg_id.clone();
     let author = by.unwrap_or(Author::Leg(&caller));
-    let Some(moved) = anchored(call, &leg.leg_id, author, None, Carried::Opening, req.body())
-    else {
+    let body = spliced(req.body().to_vec(), &at, |sdp| {
+        anchored(call, &leg.leg_id, author, None, Carried::Opening, sdp)
+    });
+    if body == req.body().as_ref() {
         return;
-    };
-    if let Ok(dialled) = req.thaw().with_body(Bytes::from(moved)).freeze() {
+    }
+    if let Ok(dialled) = req.thaw().with_body(Bytes::from(body)).freeze() {
         call::helpers::restate_leg_invite(leg, req.image(), dialled.image());
         effect.body = OutboundBody::Request(dialled);
     }

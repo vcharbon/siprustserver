@@ -33,7 +33,7 @@ mod a_leg_response;
 mod ack;
 mod address;
 mod advert;
-mod body;
+pub(crate) mod body;
 mod call_id;
 mod cancelled_final;
 mod dialled_head;

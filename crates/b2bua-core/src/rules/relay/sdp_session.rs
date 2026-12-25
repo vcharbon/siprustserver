@@ -122,7 +122,7 @@ use call::{
     Call, DialogId, DialogSdpSession, Leg, LegSdpFacts, LegState, PeerDescribed, SentDescription,
 };
 
-use super::body::description_in;
+use super::body::{description_in, spliced};
 use super::held_description::{note_sent, LaterResponse};
 use super::owned_origin::{self, Owner};
 use super::sdp_dialogs::{dialog_session, dialog_session_mut, start_early_session};
@@ -262,7 +262,7 @@ fn continue_session(
     if carried == Carried::Outside {
         return match (formed.owner, dialog_session(call, leg_id, dialog)) {
             (Some(owner), Some(state)) => {
-                owned_origin::spliced(body, &at, |sdp| owned_origin::current(state, owner, sdp))
+                spliced(body, &at, |sdp| owned_origin::current(state, owner, sdp))
             }
             _ => body,
         };
@@ -272,7 +272,7 @@ fn continue_session(
         left_unread(call, leg_id, dialog);
         return match (formed.owner, dialog_session_mut(call, leg_id, dialog)) {
             (Some(owner), Some(state)) => {
-                owned_origin::spliced(body, &at, |sdp| owned_origin::own(state, owner, sdp))
+                spliced(body, &at, |sdp| owned_origin::own(state, owner, sdp))
             }
             _ => body,
         };

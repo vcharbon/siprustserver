@@ -4,6 +4,7 @@
 //! does the `P-Early-Media` of the callee's UPDATE and of its 2xx to a PRACK
 //! or an UPDATE inside an early dialog (RFC 5009 §8).
 
+use b2bua_sdk::caller_invite;
 use call::Call;
 use sip_message::early_media::early_media_of_request;
 use sip_message::sdp_doc::SdpDirection;
@@ -115,9 +116,8 @@ fn stated_inside(call: &mut Call, dialog: &EarlyKey, stated: Option<SdpDirection
 /// an answer's lines are its offer's): by `sdp` where the message carries
 /// one, else by the caller's offer, else the first.
 fn media_line(call: &Call, sdp: Option<&[u8]>) -> usize {
-    sdp.and_then(anchored_media_line)
-        .or_else(|| anchored_media_line(&call.a_leg_invite.body))
-        .unwrap_or(0)
+    let offered = || caller_invite::description(&call.a_leg_invite).and_then(anchored_media_line);
+    sdp.and_then(anchored_media_line).or_else(offered).unwrap_or(0)
 }
 
 /// Whether `resp`, from `leg_id`, answers the INVITE that dialled that leg,

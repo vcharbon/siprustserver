@@ -600,7 +600,6 @@ Not built for an anchored call:
 - `a=rtcp-mux` (RFC 5761) toward the parties: the descriptions the stack
   rewrites keep the attribute, while the relay takes RTCP on its own RTCP
   ports;
-- a multipart dialled INVITE, which leaves as it is;
 - an exchange inside an early dialog (UPDATE, PRACK) of a fork that a
   masking policy shows the caller under the tag of another fork: it moves
   the fork the caller's dialog showed last.
