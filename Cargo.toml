@@ -73,6 +73,7 @@ members = [
     "crates/cdr-consumer-runner",
     "crates/callshapes",
     "crates/callfuzz",
+    "crates/callfuzz-load",
     "crates/e2e-model",
     "crates/e2e-core",
     "crates/loadgen",
