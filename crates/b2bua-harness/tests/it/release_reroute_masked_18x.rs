@@ -52,11 +52,10 @@ async fn rerouting(name: &str, strategy: RelayFirst18xStrategy, body: BodyUpdate
     let carol = h.agent_auto("carol").await;
     let (b, c) = (bob.addr(), carol.addr());
     let masked = RelayFirst18xTo180Feature { strategy, messages: Relay18xMessages::First };
-    let on_release = masked.clone();
     let decision = ScriptedDecisionEngine::builder()
         .fallback(move |_req| {
             let mut r = route_to(&b.ip().to_string(), b.port());
-            r.features.relay_first_18x_to_180 = Some(masked.clone());
+            r.features.relay_first_18x_to_180 = Some(masked);
             r.features.platform.max_duration_ms = CAP.as_millis() as i64;
             r.callback_context = Some("ctx-release".into());
             r.subscriptions = vec![ReleaseEventKind::MaxCallDuration];
@@ -64,7 +63,7 @@ async fn rerouting(name: &str, strategy: RelayFirst18xStrategy, body: BodyUpdate
         })
         .on_release(move |_req| {
             let mut r = route_to(&c.ip().to_string(), c.port());
-            r.features.relay_first_18x_to_180 = Some(on_release.clone());
+            r.features.relay_first_18x_to_180 = Some(masked);
             r.update_body = body.clone();
             ReleaseOutcome::Respond(CallReleaseResponse::Route(r))
         })
