@@ -51,8 +51,8 @@ const BOB_SECOND: &str = "v=0\r\no=bob 1 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 
 const CHARLIE_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\n";
 /// C's offer in the 2xx to the offerless re-INVITE.
 const CHARLIE_OFFER: &str = "v=0\r\no=charlie 9 9 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30002 RTP/AVP 8\r\n";
-/// D's answer to the replacement INVITE, which carries A's offer.
-const DAVE_ANSWER: &str = "v=0\r\no=dave 7 7 IN IP4 192.0.2.40\r\ns=-\r\nc=IN IP4 192.0.2.40\r\nt=0 0\r\nm=audio 40000 RTP/AVP 8\r\n";
+/// D's offer in its 2xx to the replacement INVITE, which makes none.
+const DAVE_OFFER: &str = "v=0\r\no=dave 7 7 IN IP4 192.0.2.40\r\ns=-\r\nc=IN IP4 192.0.2.40\r\nt=0 0\r\nm=audio 40000 RTP/AVP 8\r\n";
 /// A's first answer to a re-INVITE.
 const ALICE_SECOND: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10002 RTP/AVP 8\r\n";
 /// A's answer to a re-INVITE after [`ALICE_SECOND`].
@@ -75,7 +75,8 @@ pub(crate) enum Lost {
     /// The transfer stands where the row says, the maximum duration to come.
     BeforeTheReroute,
     WhileDaveRings,
-    /// D's 200 is ACKed and has ended the transfer, or waits for it.
+    /// D's 200 has ended the transfer, or waits for it; its ACK waits for A's
+    /// answer.
     AfterDaveAnswers,
 }
 
@@ -224,16 +225,15 @@ impl Crossing {
     /// D, `dialled` and ringing, answers.
     async fn replacement_accepts(&mut self, mut dialled: ServerTxn) {
         self.reaches(Lost::WhileDaveRings).await;
-        dialled.respond(200, "OK").with_sdp(DAVE_ANSWER).await;
-        self.dave.receive("ACK").await;
+        dialled.respond(200, "OK").with_sdp(DAVE_OFFER).await;
         self.reaches(Lost::AfterDaveAnswers).await;
     }
 
-    /// The re-INVITE carrying D's answer has reached A, the `nth` INVITE sent
+    /// The re-INVITE carrying D's offer has reached A, the `nth` INVITE sent
     /// her, a copy the survivor sent again not counted.
     async fn realign(&self, nth: usize) -> ServerTxn {
         let realign = self.alice.receive("INVITE").await;
-        assert_eq!(offered(&realign), apart_from_origin(DAVE_ANSWER), "D's answer");
+        assert_eq!(offered(&realign), apart_from_origin(DAVE_OFFER), "D's offer");
         assert_eq!(self.invites_to_alice(), nth, "INVITEs to A");
         realign
     }
@@ -254,8 +254,8 @@ impl Crossing {
         branches.len()
     }
 
-    /// A answers the re-INVITE carrying D's answer, the `nth` INVITE sent her:
-    /// `displaced` is released, A and D talk past every bound of the transfer
+    /// A answers the re-INVITE carrying D's offer, the `nth` INVITE sent her:
+    /// the ACK of D's 2xx carries her answer, `displaced` is released, A and D talk past every bound of the transfer
     /// until she hangs up, and the call leaves one CDR.
     /// The survivor may send A the ACK of the round before again, ahead of hers.
     async fn goes_on_with_dave(mut self, nth: usize, answer: &str, displaced: &Agent) {
@@ -265,6 +265,9 @@ impl Crossing {
         while self.alice.receive_absorbing("ACK", &["INVITE"]).await.request().cseq().seq() != round
         {
         }
+        let ack = self.dave.receive("ACK").await;
+        let answered = String::from_utf8_lossy(ack.request().body()).into_owned();
+        assert_eq!(apart_from_origin(&answered), apart_from_origin(answer), "D is told her answer");
         let bye = receive_past_acks_sent_again(&self.fh, displaced, "BYE");
         bye.await.respond(200, "OK").await;
         self.fh.advance(Duration::from_secs(200)).await;
@@ -330,7 +333,7 @@ async fn target_asked(lost: Lost) {
 }
 
 /// B's own re-INVITE holds A's dialog: C's offer waits for it when D answers,
-/// and D's answer alone leaves once she refused it.
+/// and D's offer alone leaves once she refused it.
 async fn target_offer_waits(lost: Lost) {
     let mut t = Crossing::call("target-offer-waits", lost).await;
     let mut asked = t.bob_dialog.request(InDialogMethod::Invite, Some(BOB_SECOND)).await;
@@ -347,7 +350,7 @@ async fn target_offer_waits(lost: Lost) {
     t.goes_on_with_dave(2, ALICE_SECOND, &bob).await;
 }
 
-/// D's answer waits for A's to C's offer (RFC 3261 §14.1): the transfer
+/// D's offer waits for A's answer to C's (RFC 3261 §14.1): the transfer
 /// completes, then the reroute displaces C.
 async fn target_offer_at_the_transferee(lost: Lost) {
     let mut t = Crossing::call("target-offer-open", lost).await;

@@ -188,6 +188,7 @@ mod relay_the_primary_never_read;
 mod relayed_to_a_withdrawn_primary;
 mod release_all;
 mod release_all_takeover;
+mod release_reroute_held_ack_node_loss;
 mod released_copy;
 mod reoffer_of_a_dead_primary;
 mod reoffer_on_the_backup;
