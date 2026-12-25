@@ -4,6 +4,9 @@
 use super::*;
 use sip_message::DescriptionAt;
 
+use crate::rules::relay::held_description::note_offer_answered;
+use crate::rules::relay::sdp_dialogs::dialog_session_mut;
+
 /// A video-only description: `origin`, its one stream on `port`.
 fn video(origin: &str, port: u16) -> String {
     format!(
@@ -125,4 +128,36 @@ fn an_ack_owing_no_read_offer_leaves_without_the_padding() {
     let out = continue_on_leg(&mut c, "b-2", None, Author::Leg("a"), rides, leaving, &AsWritten);
     let out = String::from_utf8(out.body).unwrap();
     assert!(out.ends_with("t=0 0\r\nm=video 10004 RTP/AVP 96\r\n"), "{out}");
+}
+
+/// A description by `origin` at 192.0.2.4, its streams `m`.
+fn streams(origin: &str, version: u64, m: &[&str]) -> String {
+    let head = format!("v=0\r\no={origin} {version} IN IP4 192.0.2.4\r\ns=-\r\nc=IN IP4 192.0.2.4");
+    m.iter().fold(format!("{head}\r\nt=0 0\r\n"), |sdp, m| format!("{sdp}m={m}\r\n"))
+}
+
+/// A transferred caller holds audio then video, which the target describes
+/// video then audio. She refuses the target's next offer, whose third stream
+/// goes with it (RFC 3264 §8): her own next offer still reaches the target
+/// video then audio.
+#[test]
+fn the_slot_map_stands_after_a_refused_offer() {
+    let (audio, video) = ("audio 40002 RTP/AVP 0", "video 40000 RTP/AVP 96");
+    let mut c = call();
+    let first = streams("bob 202", 1, &[audio, video]);
+    send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &first);
+    let target = Author::Leg("b-2");
+    let taken = streams("charlie 303", 1, &[video, audio]);
+    let taken = send(&mut c, "a", target, Carried::InDialog, &taken);
+    assert!(taken.ends_with(&format!("m={audio}\r\nm={video}\r\n")), "{taken}");
+    note_offer_answered(&mut c, "a", None);
+
+    let larger = streams("charlie 303", 2, &["audio 40004 RTP/AVP 0", video, audio]);
+    send(&mut c, "a", target, Carried::InDialog, &larger);
+    dialog_session_mut(&mut c, "a", None).expect("her session").offer_refused();
+
+    let own = streams("alice 101", 2, &["audio 10002 RTP/AVP 0", "video 10004 RTP/AVP 96"]);
+    let own = send(&mut c, "b-2", Author::Leg("a"), Carried::InDialog, &own);
+    let theirs = "m=video 10004 RTP/AVP 96\r\nm=audio 10002 RTP/AVP 0\r\n";
+    assert!(own.ends_with(theirs), "in the target's order: {own}");
 }
