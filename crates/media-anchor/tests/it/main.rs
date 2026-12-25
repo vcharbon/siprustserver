@@ -33,6 +33,7 @@ mod origin_property;
 mod owed_from_birth;
 mod own_rejecting_prack;
 mod owned_bodies;
+mod refused_offer;
 mod release;
 mod reoffer;
 mod retry_after_a_challenge;

@@ -343,6 +343,7 @@ mod sdp_m_line_count;
 mod sdp_m_line_count_early;
 mod sdp_origin_break;
 mod sdp_prack_offer_answered_here;
+mod sdp_refused_offer;
 mod sdp_restated_answer_m_lines;
 mod sdp_session_continuity;
 mod sdp_unread_offer;
