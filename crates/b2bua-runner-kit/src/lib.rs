@@ -129,6 +129,7 @@ use b2bua::{B2buaCore, B2buaDeps, ReplicationSetup};
 use http_net::{RealHttpNetwork, SystemResolver};
 use sip_clock::wall::millis_u64;
 use sip_clock::Clock;
+use sip_message::Transport;
 use sip_net::types::BindUdpOpts;
 use sip_net::{RealSignalingNetwork, SignalingNetwork, UdpEndpoint};
 
@@ -152,6 +153,7 @@ mod liveness_env;
 #[cfg(feature = "media")]
 mod media_record_file;
 mod null_cdr;
+mod open_files;
 pub mod poison;
 pub mod probe;
 mod replication;
@@ -250,7 +252,8 @@ impl RunnerEnv {
 
     /// [`bind`](Self::bind), the homes that take connections given `connections`. The
     /// boot is refused before any socket is bound for a home over TLS that nothing
-    /// there secures, and for what secures no home over TLS. Handshakes run on a
+    /// there secures, for what secures no home over TLS, and where the process may not
+    /// open the files the homes' limits allow (`open_files`). Handshakes run on a
     /// thread of their own ([`threads`]).
     pub async fn bind_with(
         self,
@@ -273,6 +276,9 @@ impl RunnerEnv {
         let config = self.worker_config()?;
         let homes = &config.homes;
         connections.check(homes)?;
+        let over_connections =
+            self.further_homes.iter().filter(|home| home.transport != Transport::Udp);
+        open_files::enough_for(over_connections.map(|home| home.limits))?;
 
         let brake_counters = IngressBrakeCounters::new();
         let brake_config = IngressBrakeConfig::by_depth(self.queue_max, self.udp_ingress_brake_pct);

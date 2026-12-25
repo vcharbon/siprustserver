@@ -592,6 +592,7 @@ dependencies = [
  "probe-http",
  "repl-net",
  "repl-net-testkit",
+ "rustix",
  "rustls",
  "serde_json",
  "sip-clock",

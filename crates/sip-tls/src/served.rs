@@ -1,7 +1,7 @@
 //! The connections peers open: which configuration serves one, and who its peer
 //! is once the handshake is over.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
@@ -17,7 +17,9 @@ use crate::authority::Authority;
 use crate::certificate;
 use crate::crypto::{CertificateTime, VERSIONS};
 use crate::judging::{Asked, Judging, Shown};
+use crate::known_addresses::KnownAddresses;
 use crate::settings::Serving;
+use crate::turns::Turns;
 use crate::verifier::ClientChain;
 
 /// The configuration that shows `own` and asks a certificate of the peer,
@@ -62,10 +64,26 @@ impl Serving {
             (Some(check), Some(before)) => Arc::ptr_eq(check, before),
             _ => false,
         };
-        for (label, turns) in self.turns.iter_mut().filter(|_| is_same) {
-            if let Some(before) = before.turns.get(label) {
-                *turns = before.clone();
-            }
+        if is_same {
+            Turns::keep(&mut self.turns, &before.turns);
+        }
+    }
+
+    /// Whether a peer is known to come from `address`, or to be there.
+    pub fn knows(&self, address: IpAddr) -> bool {
+        let remembered = |known: &Arc<dyn KnownAddresses>| {
+            catch_unwind(AssertUnwindSafe(|| known.knows(address))).unwrap_or_default()
+        };
+        self.without_certificate.contains_key(&address.to_canonical())
+            || self.destinations.are_at(address)
+            || self.known_addresses.as_ref().is_some_and(remembered)
+    }
+
+    /// `peer` proved who it is from `address`.
+    pub fn proved(&self, address: IpAddr, peer: &PeerName) {
+        let Some(known) = &self.known_addresses else { return };
+        if catch_unwind(AssertUnwindSafe(|| known.proved(address, peer))).is_err() {
+            tracing::warn!(%peer, "what remembers where peers connect from failed");
         }
     }
 

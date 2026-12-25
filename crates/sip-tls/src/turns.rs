@@ -1,5 +1,6 @@
 //! Whose lists are read when: each authority's connections take turns of their own.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use sip_net::stream::Insecure;
@@ -12,6 +13,10 @@ const NEW: usize = 2;
 /// at once ([`max_securing`](sip_net::stream::StreamLimits::max_securing)).
 const WAITING: usize = 64;
 
+/// The new ones of all authorities together that wait for it: half of those a listener
+/// secures at once, so that checks that never answer leave room for whoever needs none.
+const WAITING_OF_ALL: usize = 128;
+
 /// The open ones judged again at once as something changed.
 const AGAIN: usize = 1;
 
@@ -22,6 +27,7 @@ const AGAIN: usize = 1;
 pub(crate) struct Turns {
     new: Arc<Semaphore>,
     waiting: Arc<Semaphore>,
+    waiting_of_all: Arc<Semaphore>,
     again: Arc<Semaphore>,
 }
 
@@ -29,20 +35,47 @@ pub(crate) struct Turns {
 /// its connection closes.
 pub(crate) type Turn = OwnedSemaphorePermit;
 
-#[expect(clippy::disallowed_methods, reason = "asked for the three constants alone")]
+#[expect(clippy::disallowed_methods, reason = "asked for the constants above alone")]
 fn places(number: usize) -> Arc<Semaphore> {
     Arc::new(Semaphore::new(number))
 }
 
 impl Turns {
-    pub fn new() -> Self {
-        Self { new: places(NEW), waiting: places(WAITING), again: places(AGAIN) }
+    fn new(waiting_of_all: &Arc<Semaphore>) -> Self {
+        Self {
+            new: places(NEW),
+            waiting: places(WAITING),
+            waiting_of_all: waiting_of_all.clone(),
+            again: places(AGAIN),
+        }
+    }
+
+    /// Those of each of `authorities`, by its label.
+    pub fn of_each<'a>(authorities: impl Iterator<Item = &'a Arc<str>>) -> HashMap<Arc<str>, Self> {
+        let of_all = places(WAITING_OF_ALL);
+        authorities.map(|label| (label.clone(), Self::new(&of_all))).collect()
+    }
+
+    /// Makes `turns` those of `before`, for each authority of both, and all of them
+    /// wait among the same.
+    pub fn keep(turns: &mut HashMap<Arc<str>, Self>, before: &HashMap<Arc<str>, Self>) {
+        let Some(of_all) = before.values().next().map(|one| one.waiting_of_all.clone()) else {
+            return;
+        };
+        for (label, turns) in turns {
+            match before.get(label) {
+                Some(before) => *turns = before.clone(),
+                None => turns.waiting_of_all = of_all.clone(),
+            }
+        }
     }
 
     /// Refused where too many wait already: each holds a place of the listener's.
     pub async fn of_a_new_one(&self) -> Result<Turn, Insecure> {
         let waiting = self.waiting.clone().try_acquire_owned();
         let _waiting = waiting.map_err(|_| Insecure::Crowded)?;
+        let of_all = self.waiting_of_all.clone().try_acquire_owned();
+        let _of_all = of_all.map_err(|_| Insecure::Crowded)?;
         self.new.clone().acquire_owned().await.map_err(|_| Insecure::Fault)
     }
 

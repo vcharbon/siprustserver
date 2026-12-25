@@ -1,7 +1,7 @@
 //! [`Tls`]: the handshakes, and the watch kept on each open connection.
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -118,14 +118,17 @@ impl Tls {
 
     async fn accepted(&self, stream: ByteStream, ends: Ends) -> Result<Secured, Insecure> {
         let serving = self.now_serving();
-        let hello = LazyConfigAcceptor::new(Acceptor::default(), stream).await;
-        let hello = hello.map_err(|e| reason::of_handshake(&e))?;
+        let hello = LazyConfigAcceptor::new(Acceptor::default(), stream);
+        let hello = tokio::time::timeout(serving.hello_within, hello).await;
+        let hello = hello.map_err(|_| Insecure::Slow)?.map_err(|e| reason::of_handshake(&e))?;
         if !serving.answers_to(hello.client_hello().server_name()) {
             return Err(Insecure::ServerName);
         }
         let stream = hello.into_stream(serving.config_for(ends.peer)).await;
         let stream = stream.map_err(|e| reason::of_handshake(&e))?;
-        self.known(OpenedBy::Peer, stream, ends).await
+        let secured = self.known(OpenedBy::Peer, stream, ends).await?;
+        serving.proved(ends.peer.ip(), &secured.peer.name);
+        Ok(secured)
     }
 
     async fn dialled(
@@ -168,6 +171,10 @@ impl Securing for Tls {
 
     fn places(&self, peer: &PeerName) -> Vec<SocketAddr> {
         self.serving.borrow().destinations.places(peer)
+    }
+
+    fn knows(&self, address: IpAddr) -> bool {
+        self.now_serving().knows(address)
     }
 
     fn own_ends_at(&self) -> Option<Duration> {

@@ -18,6 +18,7 @@ use crate::destination::{Destination, Destinations, Place, Ready};
 use crate::dialled::{client_config, ServerChain};
 use crate::judging::Judging;
 use crate::key_use::KeyUse;
+use crate::known_addresses::KnownAddresses;
 use crate::names::NameLookup;
 use crate::own::OwnCertificate;
 use crate::policy::PeerPolicy;
@@ -63,6 +64,15 @@ pub struct TlsSettings {
     /// Where the names of [`destinations`](Self::destinations) are looked up. `None`:
     /// each states an address.
     pub names: Option<Arc<dyn NameLookup>>,
+    /// The longest time a peer that connects takes to send its first TLS message whole:
+    /// what follows costs this side something, and a stranger that says nothing holds a
+    /// place for no longer.
+    pub hello_within: Duration,
+    /// Remembers where peers connect from, for places among the connections being
+    /// secured to be kept for them. `None`: the addresses of
+    /// [`destinations`](Self::destinations) and of
+    /// [`without_certificate`](Self::without_certificate) alone are known.
+    pub known_addresses: Option<Arc<dyn KnownAddresses>>,
     /// Refuses TLS 1.2 without the extended master secret (RFC 7627), which old
     /// equipment lacks.
     pub extended_master_secret_required: bool,
@@ -92,6 +102,8 @@ impl TlsSettings {
             without_certificate: Vec::new(),
             destinations: Vec::new(),
             names: None,
+            hello_within: Duration::from_secs(2),
+            known_addresses: None,
             extended_master_secret_required: false,
             judged_every: Duration::from_secs(300),
         }
@@ -127,6 +139,8 @@ pub enum SettingsRefused {
     NoRuntime,
     #[error("a peer is judged again every {0:?}: 1 s at least")]
     JudgedAlways(Duration),
+    #[error("a peer has no time to send its first message: nobody could connect")]
+    NoTimeForHello,
     #[error("a server name is required and none is stated: nobody could connect")]
     NoServerName,
     #[error("the peer {peer} is also named {how}: one of them could pass for the other")]
@@ -154,6 +168,8 @@ pub(crate) struct Serving {
     /// For the addresses of [`without_certificate`](Self::without_certificate).
     pub one_way: Arc<ServerConfig>,
     pub judged_every: Duration,
+    pub hello_within: Duration,
+    pub known_addresses: Option<Arc<dyn KnownAddresses>>,
     /// Of the connections of each authority, by its label.
     pub turns: HashMap<Arc<str>, Turns>,
 }
@@ -206,6 +222,9 @@ impl TlsSettings {
         let provider = provider();
         if self.judged_every < Duration::from_secs(1) {
             return Err(SettingsRefused::JudgedAlways(self.judged_every));
+        }
+        if self.hello_within.is_zero() {
+            return Err(SettingsRefused::NoTimeForHello);
         }
         if self.server_name_required && self.server_names.is_empty() {
             return Err(SettingsRefused::NoServerName);
@@ -262,7 +281,7 @@ impl TlsSettings {
         let of_servers = self.destinations.iter().flat_map(|to| &to.authorities);
         let trusted = self.authorities.iter().chain(of_servers);
         Ok(Serving {
-            turns: trusted.map(|one| (one.label().clone(), Turns::new())).collect(),
+            turns: Turns::of_each(trusted.map(Authority::label)),
             server_names: names.iter().map(|name| name.to_str().into_owned()).collect(),
             server_name_required: self.server_name_required,
             judging: judging.clone(),
@@ -277,6 +296,8 @@ impl TlsSettings {
             one_way: config(false)?,
             authorities,
             judged_every: self.judged_every,
+            hello_within: self.hello_within,
+            known_addresses: self.known_addresses.clone(),
         })
     }
 

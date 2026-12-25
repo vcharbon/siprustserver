@@ -13,12 +13,13 @@ use tokio::time::{timeout, Instant};
 use super::bytes::ByteStream;
 use super::counters::{bump, CloseReason};
 use super::endpoint::Shared;
+use super::idle::Carried;
 use super::inbound::{Behind, Lane, Place};
 use super::secure::{Insecure, PeerIdentity, Secured, Unfit};
 use super::table::Connection;
 use crate::arrival::Arrival;
 use crate::pre_ingress;
-use crate::traffic::{Direction, MessageKind, Row};
+use crate::traffic::{Direction, MessageKind, OpenedBy, Row};
 use crate::types::PreIngressAction;
 
 /// The bytes one read takes at most.
@@ -50,18 +51,25 @@ impl Held {
 /// Serves `connection` over `held` until it ends, and says why. Asked to end,
 /// it has [`write_within`](super::StreamLimits::write_within) for all that
 /// waits, and as long again for its peer to close.
-pub(super) async fn serve(shared: &Shared, connection: &Connection, held: Held) -> CloseReason {
+pub(super) async fn serve(
+    shared: &Shared,
+    connection: &Connection,
+    held: Held,
+    opened_by: OpenedBy,
+) -> CloseReason {
     let Held { stream, peer, unfit } = held;
     let within = shared.limits.write_within;
     let (mut reader, writer) = tokio::io::split(stream);
     connection.outbox.open();
+    let carried = Carried::new(matches!(opened_by, OpenedBy::ThisSide));
     let reason = tokio::select! {
         biased;
         () = unfit => CloseReason::PeerUnfit,
         reason = connection.outbox.until_cut() => reason,
-        reason = write(connection, within, writer) => reason,
+        reason = write(connection, within, (writer, &carried)) => reason,
         () = overdue(connection, within) => CloseReason::NotReading,
-        reason = read(shared, connection, peer, &mut reader) => reason,
+        () = carried.until_idle(&shared.limits), if peer.is_none() => CloseReason::Idle,
+        reason = read(shared, connection, (peer.clone(), &carried), &mut reader) => reason,
     };
     if reason == CloseReason::Released {
         let _ = timeout(within, discard(&mut reader)).await;
@@ -125,11 +133,14 @@ async fn write_out(writer: &mut (impl AsyncWrite + Unpin), message: &[u8]) -> st
 async fn write(
     connection: &Connection,
     within: Duration,
-    mut writer: impl AsyncWrite + Unpin,
+    (mut writer, carried): (impl AsyncWrite + Unpin, &Carried),
 ) -> CloseReason {
     while let Some(message) = connection.outbox.next().await {
         match timeout(within, write_out(&mut writer, &message)).await {
-            Ok(Ok(())) => connection.outbox.written(message.len()),
+            Ok(Ok(())) => {
+                carried.bytes();
+                connection.outbox.written(message.len());
+            }
             Ok(Err(_)) => return CloseReason::Broken,
             Err(_) => return CloseReason::NotReading,
         }
@@ -175,7 +186,7 @@ impl Reading<'_> {
 async fn read(
     shared: &Shared,
     connection: &Connection,
-    peer: Option<Arc<PeerIdentity>>,
+    (peer, carried): (Option<Arc<PeerIdentity>>, &Carried),
     reader: &mut (impl AsyncRead + Unpin),
 ) -> CloseReason {
     let mut reading = Reading {
@@ -207,11 +218,15 @@ async fn read(
         if !std::mem::replace(&mut heard, true) {
             connection.outbox.heard();
         }
+        carried.bytes();
         reading.splitter.push(bytes);
         let messages = match hand_up(shared, connection, &mut reading).await {
             Ok(messages) => messages,
             Err(reason) => return reason,
         };
+        if messages > 0 {
+            carried.message();
+        }
         started = match (reading.splitter.mid_message(), started) {
             (false, _) => None,
             (true, Some(at)) if messages == 0 => Some(at),

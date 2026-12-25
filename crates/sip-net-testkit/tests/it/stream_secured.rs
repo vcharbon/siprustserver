@@ -5,7 +5,7 @@
 //! endpoint's own rules to be seen alone.
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
@@ -29,10 +29,14 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 mod by_peer;
+mod door;
 mod ends;
 mod held;
 
 pub const SERVER: u8 = 1;
+
+/// The last byte of an address some peer is known to come from.
+const KNOWN: u8 = 77;
 
 pub fn at(last: u8) -> SocketAddr {
     SocketAddr::from(([192, 0, 2, last], 5061))
@@ -95,6 +99,8 @@ impl AsyncWrite for Spoken {
 #[derive(Default)]
 pub struct Doorman {
     expected: Vec<(SocketAddr, PeerName)>,
+    /// The addresses it takes for some peer's.
+    known: Vec<IpAddr>,
     dismissed: Arc<Notify>,
     /// The runtime the last peer was let in on.
     secured_on: Arc<Mutex<Option<Id>>>,
@@ -149,6 +155,10 @@ impl Securing for Doorman {
         self.admit(stream, ends).await
     }
 
+    fn knows(&self, address: IpAddr) -> bool {
+        self.known.contains(&address)
+    }
+
     fn expected(&self, address: SocketAddr) -> Vec<PeerName> {
         let there = self.expected.iter().filter(|(at, _)| *at == address);
         there.map(|(_, name)| name.clone()).collect()
@@ -174,7 +184,8 @@ impl Guarded {
         limits: StreamLimits,
     ) -> Self {
         let expected = expected.iter().map(|(last, who)| (at(*last), name(who))).collect();
-        let doorman = Doorman { expected, ..Doorman::default() };
+        let known = vec![at(KNOWN).ip()];
+        let doorman = Doorman { expected, known, ..Doorman::default() };
         let dismissed = doorman.dismissed.clone();
         let traffic = Arc::new(Traffic::default());
         let opts = BindStreamOpts::new(BindUdpOpts::new(at(SERVER), 512))

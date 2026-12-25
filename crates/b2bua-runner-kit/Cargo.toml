@@ -44,6 +44,8 @@ sip-clock = { path = "../sip-clock" }
 # `tracing` is the emission facade for the kit's own lifecycle lines.
 observe = { path = "../observe", features = ["otlp"] }
 tracing = { workspace = true }
+# The limit of open files a node of homes over TCP and TLS boots with (open_files.rs).
+rustix = { version = "1", features = ["process"] }
 sip-net = { path = "../sip-net" }
 sip-txn = { path = "../sip-txn" }
 tokio = { workspace = true }

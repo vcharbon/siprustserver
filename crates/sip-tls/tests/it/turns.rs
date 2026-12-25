@@ -304,6 +304,30 @@ async fn no_more_than_so_many_new_peers_of_one_authority_wait() {
     }
 }
 
+/// However many authorities there are, their checks leave half the places to others.
+#[tokio::test]
+async fn no_more_than_so_many_new_peers_of_all_authorities_wait() {
+    let mut three = Three::new();
+    three.check.hold(&LABELS);
+    let mut coming: JoinSet<_> = JoinSet::new();
+    for label in LABELS {
+        for _ in 0..60 {
+            let comes = three.comes(label);
+            coming.spawn(async move { comes.await.expect("no panic") });
+        }
+    }
+    three.asked(6).await;
+    for _ in 0..180 - 6 - 128 {
+        let refused = timeout(LONG / 2, coming.join_next()).await.expect("told at once");
+        assert_eq!(refused.expect("one").expect("no panic"), Err(Insecure::Crowded));
+    }
+    assert!(timeout(QUIET, coming.join_next()).await.is_err(), "the others wait");
+    three.check.hold(&[]);
+    while let Some(one) = coming.join_next().await {
+        assert_eq!(one.expect("no panic"), Ok(()));
+    }
+}
+
 /// It tells nothing as it fails, and is asked again though nothing changes.
 #[tokio::test]
 async fn a_revocation_the_check_failed_to_tell_is_told_later() {

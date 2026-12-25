@@ -7,7 +7,7 @@
 
 use std::fmt;
 use std::hash::BuildHasher;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -110,8 +110,8 @@ pub struct Secured {
 /// Why a connection was not secured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Insecure {
-    /// Too many connections were being secured: closed unread. Or too many of its
-    /// authority's were being judged.
+    /// Too many connections were being secured, in all or of addresses nobody knows:
+    /// closed unread. Or too many of its authority's were being judged, or of all.
     Crowded,
     /// Past [`secured_within`](super::StreamLimits::secured_within).
     Slow,
@@ -224,6 +224,15 @@ pub trait Securing: Send + Sync {
     fn places(&self, peer: &PeerName) -> Vec<SocketAddr> {
         let _ = peer;
         Vec::new()
+    }
+
+    /// Whether a peer is known to come from `address`, or to be there. It proves
+    /// nothing: some places among the connections being secured are kept for such an
+    /// address, so that strangers do not keep its peer out. Asked as each connection
+    /// comes: it must be quick and must not block.
+    fn knows(&self, address: IpAddr) -> bool {
+        let _ = address;
+        false
     }
 
     /// How long after 1970 the first of the certificates this side shows now ends.

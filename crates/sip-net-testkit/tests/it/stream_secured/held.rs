@@ -79,12 +79,13 @@ async fn a_securing_that_holds_its_thread_is_given_up_in_time() {
     let _held = (connect(7).await.expect("connects"), connect(8).await.expect("connects"));
     until(|| counts().insecure(Insecure::Slow) == 2).await;
     assert_eq!(counts().securing, 2, "their sockets are held, and so are their places");
+    assert_eq!(counts().inside, 2);
     let _third = connect(9).await.expect("connects");
     until(|| counts().insecure(Insecure::Crowded) == 1).await;
 
     *goes_on.0.lock().unwrap() = true;
     goes_on.1.notify_all();
-    until(|| counts().securing == 0).await;
+    until(|| counts().securing == 0 && counts().inside == 0).await;
     apart.shutdown_background();
 }
 
@@ -92,8 +93,12 @@ async fn a_securing_that_holds_its_thread_is_given_up_in_time() {
 async fn a_limit_that_serves_no_connection_is_refused_with_the_listener() {
     let net = SimulatedSignalingNetwork::new(0);
     let none = StreamLimits { max_securing: 0, ..StreamLimits::default() };
+    let mut shut = StreamLimits::DEFAULT;
+    shut.door.new_per_peer.burst = 0;
     let never = StreamLimits { secured_within: Duration::ZERO, ..StreamLimits::default() };
-    for (limits, why) in [(none, "max_securing is 0"), (never, "secured_within is 0")] {
+    for (limits, why) in
+        [(none, "max_securing is 0"), (never, "secured_within is 0"), (shut, "new_per_peer is 0")]
+    {
         let opts = BindStreamOpts::new(BindUdpOpts::new(at(SERVER), 512)).with_limits(limits);
         let refused = net.bind_stream(opts).await.err().expect("refused");
         assert!(refused.message.contains(why), "{refused}");

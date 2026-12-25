@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
+use super::door::TurnedAway;
 use super::secure::Insecure;
 
 /// Why a connection ended.
@@ -27,6 +28,10 @@ pub enum CloseReason {
     /// [`max_unwritten`](super::StreamLimits::max_unwritten) or
     /// [`write_within`](super::StreamLimits::write_within).
     NotReading,
+    /// It carried nothing for longer than
+    /// [`first_message_within`](super::StreamLimits::first_message_within) or
+    /// [`idle_within`](super::StreamLimits::idle_within).
+    Idle,
     /// The endpoint was dropped.
     Released,
     /// Its peer is accepted no more: its certificate ended or was revoked, or
@@ -41,13 +46,14 @@ pub enum CloseReason {
 
 impl CloseReason {
     /// Every reason, in counter order.
-    pub const ALL: [CloseReason; 10] = [
+    pub const ALL: [CloseReason; 11] = [
         CloseReason::PeerClosed,
         CloseReason::Broken,
         CloseReason::Framing,
         CloseReason::SlowMessage,
         CloseReason::InboundFull,
         CloseReason::NotReading,
+        CloseReason::Idle,
         CloseReason::Released,
         CloseReason::PeerUnfit,
         CloseReason::RefusedByPeer,
@@ -63,6 +69,7 @@ impl CloseReason {
             CloseReason::SlowMessage => "slow_message",
             CloseReason::InboundFull => "inbound_full",
             CloseReason::NotReading => "not_reading",
+            CloseReason::Idle => "idle",
             CloseReason::Released => "released",
             CloseReason::PeerUnfit => "peer_unfit",
             CloseReason::RefusedByPeer => "refused_by_peer",
@@ -97,6 +104,9 @@ pub struct StreamCounters {
     /// The connections being secured now that peers opened, and how many may be.
     pub securing: u64,
     pub max_securing: u64,
+    /// The connections peers opened, those being secured included, and how many may be.
+    pub inside: u64,
+    pub max_inside: u64,
     /// The messages that wait to be written, all connections together.
     pub unwritten: u64,
     /// How long after 1970 the first of the certificates this side shows ends
@@ -105,6 +115,7 @@ pub struct StreamCounters {
     closed: [u64; CloseReason::ALL.len()],
     insecure: [u64; Insecure::ALL.len()],
     insecure_dialled: [u64; Insecure::ALL.len()],
+    turned_away: [u64; TurnedAway::ALL.len()],
 }
 
 impl StreamCounters {
@@ -121,6 +132,11 @@ impl StreamCounters {
     /// How many connections opened to a peer were not secured for `reason`.
     pub fn insecure_dialled(&self, reason: Insecure) -> u64 {
         self.insecure_dialled.get(reason as usize).copied().unwrap_or_default()
+    }
+
+    /// How many connections that peers opened were not let in for `reason`.
+    pub fn turned_away(&self, reason: TurnedAway) -> u64 {
+        self.turned_away.get(reason as usize).copied().unwrap_or_default()
     }
 }
 
@@ -139,6 +155,7 @@ pub(super) struct Tally {
     closed: [AtomicU64; CloseReason::ALL.len()],
     insecure: [AtomicU64; Insecure::ALL.len()],
     insecure_dialled: [AtomicU64; Insecure::ALL.len()],
+    turned_away: [AtomicU64; TurnedAway::ALL.len()],
 }
 
 impl Tally {
@@ -156,6 +173,12 @@ impl Tally {
 
     pub fn insecure_dialled(&self, reason: Insecure) {
         if let Some(count) = self.insecure_dialled.get(reason as usize) {
+            bump(count);
+        }
+    }
+
+    pub fn turned_away(&self, reason: TurnedAway) {
+        if let Some(count) = self.turned_away.get(reason as usize) {
             bump(count);
         }
     }
@@ -185,6 +208,7 @@ impl Tally {
             closed,
             insecure: self.insecure.each_ref().map(at),
             insecure_dialled: self.insecure_dialled.each_ref().map(at),
+            turned_away: self.turned_away.each_ref().map(at),
             ..StreamCounters::default()
         }
     }

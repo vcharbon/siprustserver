@@ -11,7 +11,7 @@ use crate::stream::{CloseReason, Insecure};
 assert_exposition_order!(OpenedBy: Peer, ThisSide);
 assert_exposition_order!(Direction: In, Out);
 assert_exposition_order!(CloseReason:
-    PeerClosed, Broken, Framing, SlowMessage, InboundFull, NotReading, Released, PeerUnfit,
+    PeerClosed, Broken, Framing, SlowMessage, InboundFull, NotReading, Idle, Released, PeerUnfit,
     RefusedByPeer, Fault);
 assert_exposition_order!(Insecure:
     Crowded, Slow, Broken, Protocol, ServerName, NoCertificate, Untrusted, ChainTooLong, Dates,
@@ -25,7 +25,7 @@ const OPENED_BY_VALUES: [&str; 2] = label_values!(OpenedBy::ALL, OpenedBy::label
 const OPENED_BY: Dim = Dim::new("direction", &OPENED_BY_VALUES);
 const WAY_VALUES: [&str; 2] = label_values!(Direction::ALL, Direction::label);
 const WAY: Dim = Dim::new("direction", &WAY_VALUES);
-const REASON_VALUES: [&str; 10] = label_values!(CloseReason::ALL, CloseReason::label);
+const REASON_VALUES: [&str; 11] = label_values!(CloseReason::ALL, CloseReason::label);
 const REASON: Dim = Dim::new("reason", &REASON_VALUES);
 const KIND: Dim = Dim::new("kind", &super::row::KINDS);
 /// A dial's outcome: `opened`, `not_connected`, or why it was not secured.

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sip_clock::testkit::advance_settled;
-use sip_net::stream::{ByteStream, ByteStreams, CloseReason};
+use sip_net::stream::{ByteStream, ByteStreams, CloseReason, DoorLimits, TurnedAway};
 use sip_net::{
     BindStreamOpts, BindUdpOpts, PreIngressAction, SignalingNetwork, StreamCounters, StreamLimits,
     UdpEndpoint, UdpPacket,
@@ -27,6 +27,7 @@ const LIMITS: StreamLimits = StreamLimits {
     connect_within: Duration::from_millis(1_500),
     secured_within: Duration::from_secs(5),
     max_securing: 256,
+    ..StreamLimits::DEFAULT
 };
 
 fn at(last: u8) -> SocketAddr {
@@ -243,13 +244,93 @@ async fn a_message_sent_drop_by_drop_is_closed_at_its_time_limit() {
     assert!(from.elapsed() <= Duration::from_secs(7), "{:?}", from.elapsed());
 }
 
+/// Nobody proved who is there, so it is kept no longer than it is of use: a peer that
+/// spoke has ten minutes from the last byte either way, a ping included.
 #[tokio::test(start_paused = true)]
-async fn a_quiet_connection_stays_open() {
+async fn a_quiet_connection_stays_open_for_ten_minutes() {
     let net = network();
     let bob = bind(&net, 2).await;
     let mut peer = raw_peer(&net, 2).await;
-    advance_settled(Duration::from_secs(3_600)).await;
     peer.write_all(&message(1, 0)).await.expect("writes");
+    let from = received(&*bob).await.src;
+    advance_settled(Duration::from_secs(599)).await;
+    bob.send_to(&message(2, 0), from).await.expect("sends");
+    advance_settled(Duration::from_secs(599)).await;
+    peer.write_all(b"\r\n\r\n").await.expect("writes");
+    advance_settled(Duration::from_secs(599)).await;
+    peer.write_all(&message(3, 0)).await.expect("writes");
+    received(&*bob).await;
+    let from = Instant::now();
+    while counts(&*bob).open > 0 {
+        advance_settled(Duration::from_secs(1)).await;
+    }
+    assert!((599..=601).contains(&from.elapsed().as_secs()), "{:?}", from.elapsed());
+    assert_eq!(counts(&*bob).closed(CloseReason::Idle), 1);
+}
+
+/// Pings alone are no use: whoever opens a connection has 32 s to send a message.
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_brings_no_message_is_closed() {
+    let net = network();
+    let bob = bind(&net, 2).await;
+    let mut peer = raw_peer(&net, 2).await;
+    for _ in 0..31 {
+        peer.write_all(b"\r\n\r\n").await.expect("writes");
+        advance_settled(Duration::from_secs(1)).await;
+    }
+    assert_eq!(counts(&*bob).open, 1);
+    advance_settled(Duration::from_secs(1)).await;
+    assert_eq!((counts(&*bob).open, counts(&*bob).closed(CloseReason::Idle)), (0, 1));
+}
+
+/// Strangers that take every place of the listener stop neither the calls on the
+/// connections it has, nor those it opens itself.
+#[tokio::test(start_paused = true)]
+async fn a_listener_full_of_strangers_serves_who_is_in_and_dials_out() {
+    let net = network();
+    let door = DoorLimits { max_connections: 40, ..DoorLimits::DEFAULT };
+    let limits = StreamLimits { door, ..LIMITS };
+    let bind_on = BindStreamOpts::new(BindUdpOpts::new(at(2), 512)).with_limits(limits);
+    let bob = net.bind_stream(bind_on).await.expect("binds");
+    let carol = bind(&net, 3).await;
+    let mut known = raw_peer(&net, 2).await;
+    known.write_all(&message(1, 0)).await.expect("writes");
+    let from = received(&*bob).await.src;
+
+    let mut strangers = Vec::new();
+    for n in 0..100_u16 {
+        let source = SocketAddr::from(([198, 51, 100, u8::try_from(n % 5).unwrap()], 7_000 + n));
+        strangers.push(net.streams().connect(source, at(2)).await.expect("connects"));
+        advance_settled(Duration::from_millis(50)).await;
+    }
+    let now = counts(&*bob);
+    assert_eq!((now.inside, now.max_inside), (40, 40));
+    assert_eq!(now.turned_away(TurnedAway::Full), 61);
+
+    known.write_all(&message(2, 0)).await.expect("writes");
+    received(&*bob).await;
+    bob.send_to(&message(3, 0), from).await.expect("sends");
+    assert!(read_text(&mut known).await.starts_with("MESSAGE "));
+    bob.send_to(&message(4, 0), at(3)).await.expect("sends");
+    received(&*carol).await;
+}
+
+/// One address takes no more than its share, and no other's.
+#[tokio::test(start_paused = true)]
+async fn one_address_takes_its_share_alone() {
+    let net = network();
+    let bob = bind(&net, 2).await;
+    let mut strangers = Vec::new();
+    for n in 0..30_u16 {
+        let source = SocketAddr::from(([198, 51, 100, 1], 7_000 + n));
+        strangers.push(net.streams().connect(source, at(2)).await.expect("connects"));
+        advance_settled(Duration::from_millis(100)).await;
+    }
+    assert_eq!(counts(&*bob).turned_away(TurnedAway::AddressFull), 14);
+    let mut last = strangers.pop().expect("one was turned away");
+    assert!(is_closed(&mut last).await);
+    let mut other = raw_peer(&net, 2).await;
+    other.write_all(&message(1, 0)).await.expect("writes");
     received(&*bob).await;
 }
 

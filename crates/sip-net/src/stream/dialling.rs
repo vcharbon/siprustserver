@@ -85,6 +85,10 @@ impl Shared {
     /// The bytes of `connection`, opened to its peer and secured as that peer's
     /// where the listener secures connections, by `deadline`; or why not.
     async fn opened(&self, connection: &Connection, deadline: Instant) -> Result<Held, DialResult> {
+        let place =
+            self.securing.as_ref().map(|_| self.securings_dialled.clone().try_acquire_owned());
+        let place =
+            place.transpose().map_err(|_| self.insecure_dialled(connection, Insecure::Crowded))?;
         let connected_by = deadline.min(from_now(self.limits.connect_within));
         let opening = self.streams.connect(self.local, connection.peer);
         let opening = tokio::time::timeout_at(connected_by, opening).await;
@@ -93,7 +97,10 @@ impl Shared {
         let nobody = DialResult::Insecure(Insecure::Unnamed);
         let to = connection.meant_for.clone().ok_or(nobody)?;
         let ends = Ends { local: self.local, peer: connection.peer };
-        let securing = async move { securing.connect(stream, ends, &to).await };
+        let securing = async move {
+            let _place = place;
+            securing.connect(stream, ends, &to).await
+        };
         let secured = self.secured(deadline, securing);
         let refused = match secured.await {
             Ok(secured) if Some(self.peers.of(&secured.peer.name)) == connection.id.peer() => {
@@ -102,8 +109,13 @@ impl Shared {
             Ok(_) => Insecure::Unnamed,
             Err(reason) => reason,
         };
-        self.tally.insecure_dialled(refused);
-        tracing::warn!(peer = %connection.peer, reason = %refused, "a connection to a peer was not secured");
-        Err(DialResult::Insecure(refused))
+        Err(self.insecure_dialled(connection, refused))
+    }
+
+    /// Counts and tells that `connection` was not secured, for `reason`.
+    fn insecure_dialled(&self, connection: &Connection, reason: Insecure) -> DialResult {
+        self.tally.insecure_dialled(reason);
+        tracing::warn!(peer = %connection.peer, %reason, "a connection to a peer was not secured");
+        DialResult::Insecure(reason)
     }
 }

@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::ClientConfig;
-use sip_net::stream::{canonical, Insecure, PeerName};
+use sip_net::stream::{canonical, site_of, Insecure, PeerName};
 use tokio::runtime::Handle;
 
 use crate::authority::Authority;
@@ -169,6 +169,12 @@ impl Destinations {
             }
         }
         peers
+    }
+
+    /// Whether some peer is connected to at `address`, whatever the port.
+    pub fn are_at(&self, address: IpAddr) -> bool {
+        let is_there = |place: &SocketAddr| site_of(place.ip()) == site_of(address);
+        self.all.iter().any(|to| to.places().iter().any(is_there))
     }
 
     /// The only peer `address` is stated for, else the only one whose name leads

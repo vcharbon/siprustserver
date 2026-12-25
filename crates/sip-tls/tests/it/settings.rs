@@ -55,6 +55,7 @@ fn settings_that_cannot_serve_are_refused_with_what_is_wrong() {
         ("stated twice", Box::new(|s| s.destinations = twice)),
         ("no server name", Box::new(|s| s.destinations = vec![unnamed])),
         ("1 s at least", Box::new(|s| s.judged_every = Duration::from_millis(999))),
+        ("no time", Box::new(|s| s.hello_within = Duration::ZERO)),
         ("it is empty", Box::new(|s| s.policy = peers(&[]))),
         (
             "none is stated",

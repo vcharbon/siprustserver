@@ -17,7 +17,9 @@ mod bytes;
 mod connection;
 mod counters;
 mod dialling;
+mod door;
 mod endpoint;
+mod idle;
 mod inbound;
 mod keeping;
 mod limits;
@@ -28,6 +30,7 @@ mod tcp;
 
 pub use bytes::{ByteDuplex, ByteListener, ByteStream, ByteStreams};
 pub use counters::{CloseReason, StreamCounters};
+pub use door::{site_of, DoorLimits, Rate, TurnedAway};
 pub use endpoint::{canonical, StreamEndpoint, StreamWatch};
 pub use inbound::QueuePlace;
 pub use limits::{BindStreamOpts, StreamLimits};

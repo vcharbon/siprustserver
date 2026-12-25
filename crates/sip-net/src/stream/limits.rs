@@ -6,6 +6,7 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::time::Instant;
 
+use super::door::DoorLimits;
 use super::secure::Securing;
 use crate::traffic::Traffic;
 use crate::types::BindUdpOpts;
@@ -39,22 +40,44 @@ pub struct StreamLimits {
     pub secured_within: Duration,
     /// The most accepted connections being secured. The next is closed unread.
     pub max_securing: usize,
+    /// The most of them that come from an address the
+    /// [`Securing`](Securing::knows) does not know: the rest is kept for the others.
+    pub max_securing_unknown: usize,
+    /// The most dialled connections being secured. The next fails at once.
+    pub max_securing_dialled: usize,
+    /// The longest time an accepted connection whose peer nobody authenticates takes
+    /// to send its first message. An authenticated peer may be silent.
+    pub first_message_within: Duration,
+    /// The longest time such a connection, or one dialled to nobody authenticated,
+    /// carries nothing either way.
+    pub idle_within: Duration,
+    /// How many connections peers may open.
+    pub door: DoorLimits,
+}
+
+impl StreamLimits {
+    pub const DEFAULT: Self = Self {
+        max_message: 65_536,
+        message_within: Duration::from_secs(5),
+        max_queued: 32,
+        max_queued_bytes: 262_144,
+        unread_within: Duration::from_secs(8),
+        max_unwritten: 262_144,
+        write_within: Duration::from_secs(10),
+        connect_within: Duration::from_millis(1_500),
+        secured_within: Duration::from_secs(5),
+        max_securing: 256,
+        max_securing_unknown: 192,
+        max_securing_dialled: 256,
+        first_message_within: Duration::from_secs(32),
+        idle_within: Duration::from_secs(600),
+        door: DoorLimits::DEFAULT,
+    };
 }
 
 impl Default for StreamLimits {
     fn default() -> Self {
-        Self {
-            max_message: 65_536,
-            message_within: Duration::from_secs(5),
-            max_queued: 32,
-            max_queued_bytes: 262_144,
-            unread_within: Duration::from_secs(8),
-            max_unwritten: 262_144,
-            write_within: Duration::from_secs(10),
-            connect_within: Duration::from_millis(1_500),
-            secured_within: Duration::from_secs(5),
-            max_securing: 256,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -70,6 +93,8 @@ impl StreamLimits {
             ("max_queued_bytes", self.max_queued_bytes),
             ("max_unwritten", self.max_unwritten),
             ("max_securing", self.max_securing),
+            ("max_securing_unknown", self.max_securing_unknown),
+            ("max_securing_dialled", self.max_securing_dialled),
         ];
         let times = [
             ("message_within", self.message_within),
@@ -77,10 +102,12 @@ impl StreamLimits {
             ("write_within", self.write_within),
             ("connect_within", self.connect_within),
             ("secured_within", self.secured_within),
+            ("first_message_within", self.first_message_within),
+            ("idle_within", self.idle_within),
         ];
         let none = counts.into_iter().filter(|(_, most)| *most == 0).map(|(name, _)| name);
         let never = times.into_iter().filter(|(_, most)| most.is_zero()).map(|(name, _)| name);
-        match none.chain(never).next() {
+        match none.chain(never).chain(self.door.closed_by()).next() {
             Some(name) => Err(format!("{name} is 0: no connection would be served")),
             None => Ok(()),
         }
