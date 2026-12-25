@@ -240,6 +240,7 @@ mod reack_delayed_offer_after_caller_ack;
 mod reack_non_2xx_copy_bounded;
 mod reack_retransmitted_2xx;
 mod realcall_functional;
+mod realign_reliable_answer;
 mod reaped_limiter_check;
 mod reaped_shell_check;
 mod reaper;
