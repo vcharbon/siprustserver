@@ -7,8 +7,11 @@
 //! leg meanwhile draws 491 from the reroute's own glare rule, as during the
 //! phase; an UPDATE offer of either party draws 491 since the waiting
 //! re-INVITE's offer is the stack's (RFC 3311 §5.2). The original and three
-//! retries all refused 491 take the reroute's failure teardown.
+//! retries all refused 491 take the reroute's failure teardown. The waits
+//! spend the bound on the ACK of the replacement leg's offering 2xx: past it
+//! the reroute ends whatever retries are left.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,6 +29,7 @@ use crate::common::sdp::apart_from_origin;
 use crate::common::transfer::{target_released, transferee_answers};
 use scenario_harness::{Agent, Dialog, Harness, ServerTxn};
 use sip_message::generators::InDialogMethod;
+use sip_net_testkit::RecordedSipEntry;
 
 /// A's offer in her INVITE.
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -45,6 +49,10 @@ const ALICE_REALIGN: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN 
 /// The maximum duration of the A↔B route, whose expiry raises the release
 /// consult.
 const CAP: Duration = Duration::from_secs(60);
+
+/// The longest the ACK of C's offering 2xx waits for A's answer: 60·T1, inside
+/// C's 64·T1 give-up on that 2xx (RFC 3261 §13.3.1.4).
+const HOLD_BOUND: Duration = Duration::from_secs(30);
 
 /// Who makes the offer of the exchange with the replacement leg C.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -123,6 +131,19 @@ async fn a_realigning(name: &str, offerer: Offerer) -> ARealigning {
     );
     let carol_dialog = carol_uas.dialog();
     ARealigning { h, b2bua, alice, bob, carol, alice_dialog, carol_dialog, a_realign, offerer }
+}
+
+/// The instant `read` gives of the first datagram `from` sent whose start line
+/// begins `start`.
+fn first_ms(
+    h: &Harness,
+    from: SocketAddr,
+    start: &str,
+    read: fn(&RecordedSipEntry) -> Option<u64>,
+) -> u64 {
+    let wire = h.wire_entries();
+    let first = wire.iter().find(|e| e.from == from && e.raw.starts_with(start.as_bytes()));
+    first.and_then(read).expect("one crossed the wire")
 }
 
 impl ARealigning {
@@ -255,5 +276,34 @@ async fn the_callers_491_to_the_third_retry_fails_the_reroute() {
     settle_until(|| t.b2bua.is_reaped()).await;
     t.b2bua.assert_fully_reaped();
     t.assert_cdr(CdrEventType::Reject, "release-reroute-failed");
+    let _ = t.h.finish().await;
+}
+
+/// A refuses the a-realign re-INVITE and its first two retries 500 with
+/// `Retry-After: 10`: the third retry falls due past [`HOLD_BOUND`], under
+/// the stack's default reroute guard. C's ACK leaves at that bound rejecting
+/// its offer, the reroute ends on A, B and C, and the call writes one CDR.
+#[tokio::test(start_paused = true)]
+async fn the_callers_retry_afters_spend_no_more_than_the_bound_on_the_replacements_ack() {
+    let mut t = a_realigning("reinvite-retry-reroute-500-x3", Offerer::Replacement).await;
+    let answered = first_ms(&t.h, t.carol.addr(), "SIP/2.0 200 ", |e| e.received_ms);
+    t.h.advance(Duration::from_secs(2)).await;
+    for _ in 0..2 {
+        retry_after(&mut t.a_realign, &t.alice, 10).await;
+        t.h.advance(Duration::from_secs(10)).await;
+        t.a_realign = retry_of(&t.a_realign, &t.alice).await;
+    }
+    retry_after(&mut t.a_realign, &t.alice, 10).await;
+    t.h.advance(Duration::from_secs(8)).await;
+
+    target_released(&t.carol).await;
+    let acked = first_ms(&t.h, t.b2bua.addr, "ACK sip:carol", |e| Some(e.sent_ms));
+    assert_eq!(acked - answered, HOLD_BOUND.as_millis() as u64, "how long C's ACK waited");
+    t.alice.receive("BYE").await.respond(200, "OK").await;
+    t.bob.receive("BYE").await.respond(200, "OK").await;
+    settle_until(|| t.b2bua.is_reaped()).await;
+    t.b2bua.assert_fully_reaped();
+    assert_eq!(t.b2bua.cdr_records().len(), 1, "one CDR");
+    t.assert_cdr(CdrEventType::Timeout, "release-reroute-timeout");
     let _ = t.h.finish().await;
 }

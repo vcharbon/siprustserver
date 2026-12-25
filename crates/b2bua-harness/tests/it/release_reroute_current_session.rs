@@ -23,9 +23,9 @@ use b2bua_harness::{settle_until, B2buaSut};
 use call::{CdrEventType, ReleaseEventKind};
 use scenario_harness::{Agent, Dialog, Harness, ServerTxn};
 use sip_message::generators::InDialogMethod;
-use sip_message::header::HeaderName;
+use sip_message::header::{HeaderName, MediaType, ParamValue};
 use sip_message::parser::custom::CustomParser;
-use sip_message::{compose_multipart, MultipartPart, SipMessage, SipParser};
+use sip_message::{compose_multipart, decompose_multipart, MultipartPart, SipMessage, SipParser};
 
 use crate::common::sdp::apart_from_origin;
 
@@ -317,20 +317,58 @@ async fn the_parts_beside_her_description_ride_without_it() {
     t.goes_on_with_carol().await;
 }
 
-/// C's 2xx makes no offer: A is not re-INVITEd, C is ACKed and BYEd, and the
-/// reroute fails, ending the call on A and B.
+/// Two parts left once her description is out keep their framing: one
+/// `multipart/mixed` body in the INVITE to C, each part headed as she headed
+/// it.
 #[tokio::test(start_paused = true)]
-async fn a_2xx_making_no_offer_fails_the_reroute() {
-    let t = connected_on_her_offer("reroute-session-no-offer").await;
+async fn two_parts_beside_her_description_ride_framed_without_it() {
+    let description = MultipartPart::new("application/sdp", sdp("alice", 1, ALICE).into_bytes());
+    let named = MultipartPart::new("application/vnd.example.note", b"named".to_vec())
+        .with_header("Content-ID", "<note@example.com>");
+    let framed = compose_multipart("multipart/mixed", &[description, data_part(), named.clone()])
+        .expect("the parts frame");
+    let offer = (framed.content_type.as_str(), framed.body.clone());
+    let t = connected("reroute-session-her-two-parts", offer, BodyUpdate::Keep).await;
     let mut dialled = t.replacement_dialled().await;
-    dialled.respond(200, "OK").await;
+
+    let to_carol = dialled.request();
+    let typed = to_carol.header::<MediaType>().expect("a Content-Type").expect("it reads");
+    assert!(typed.is("multipart/mixed"), "{}", typed.token());
+    assert_eq!(to_carol.raw(HeaderName::MimeVersion).collect::<Vec<_>>(), ["1.0"]);
+    let boundary = typed.param("boundary").and_then(ParamValue::as_str).expect("a boundary");
+    let parts: Vec<MultipartPart> = decompose_multipart(to_carol.body(), boundary)
+        .expect("C reads the parts")
+        .iter()
+        .map(|p| MultipartPart {
+            content_type: p.content_type().to_string(),
+            headers: p.entity_headers(),
+            payload: to_carol.body()[p.offset..p.offset + p.len].to_vec(),
+        })
+        .collect();
+    assert_eq!(parts, [data_part(), named], "her parts as she headed them, the description out");
+
+    t.realigned(&mut dialled, CAROL, &sdp("alice", 2, ALICE)).await;
+    t.goes_on_with_carol().await;
+}
+
+/// C's 2xx makes no offer, carrying `body` (its type and text) or nothing: A
+/// is not re-INVITEd, C is ACKed once and BYEd, and the reroute fails, ending
+/// the call on A and B with one CDR.
+async fn a_2xx_making_no_offer(name: &str, body: Option<(&str, &str)>) {
+    let t = connected_on_her_offer(name).await;
+    let mut dialled = t.replacement_dialled().await;
+    match body {
+        Some((content_type, text)) => {
+            dialled.respond(200, "OK").with_body(content_type, text.as_bytes().to_vec()).await;
+        }
+        None => dialled.respond(200, "OK").await,
+    }
     t.h.advance(SETTLED).await;
-    let invites_to_alice =
-        t.h.wire_entries()
-            .iter()
-            .filter(|e| e.to == t.alice.addr() && e.raw.starts_with(b"INVITE "))
-            .count();
-    assert_eq!(invites_to_alice, 0, "no offer reached the stack: A is not re-INVITEd");
+    let sent = |to: &Agent, start: &[u8]| {
+        let wire = t.h.wire_entries();
+        wire.iter().filter(|e| e.to == to.addr() && e.raw.starts_with(start)).count()
+    };
+    assert_eq!(sent(&t.alice, b"INVITE "), 0, "no offer reached the stack: A is not re-INVITEd");
     let ack = t.carol.receive("ACK").await;
     assert!(ack.request().body().is_empty(), "no offer, no answer in the ACK");
     for party in [&t.carol, &t.alice, &t.bob] {
@@ -338,6 +376,19 @@ async fn a_2xx_making_no_offer_fails_the_reroute() {
     }
     settle_until(|| t.b2bua.is_reaped()).await;
     t.b2bua.assert_fully_reaped();
+    assert_eq!(sent(&t.carol, b"ACK "), 1, "one ACK of C's 2xx");
+    assert_eq!(t.b2bua.cdr_records().len(), 1, "one CDR");
     t.assert_cdr_states("release-reroute-failed");
     let _ = t.h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_2xx_making_no_offer_fails_the_reroute() {
+    a_2xx_making_no_offer("reroute-session-no-offer", None).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_2xx_whose_body_is_no_description_fails_the_reroute() {
+    let note = ("application/xml", "<?xml version=\"1.0\"?><note>no session here</note>");
+    a_2xx_making_no_offer("reroute-session-no-offer-xml", Some(note)).await;
 }

@@ -14,7 +14,9 @@
 //! ```
 //!
 //! and the call goes on between A and C. The answer she gives B's re-INVITE
-//! completes no reroute, and her refusal of it ends no call.
+//! completes no reroute, and her refusal of it ends no call. Where B gives no
+//! final, the re-INVITE never leaves: the ACK of C's 2xx waits no longer than
+//! where A has it and does not answer, and the reroute ends.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -30,7 +32,7 @@ use scenario_harness::{Agent, Dialog, Harness, InDialogTxn, ServerTxn};
 use sip_message::generators::InDialogMethod;
 
 use crate::common::sdp::apart_from_origin;
-use crate::common::transfer::transferee_answers;
+use crate::common::transfer::{target_released, transferee_answers};
 
 const ALICE_OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\n";
 const BOB_ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\n";
@@ -50,6 +52,10 @@ const CAP: Duration = Duration::from_secs(60);
 const LEAD: Duration = Duration::from_millis(100);
 /// Past every round trip of the reroute on the harness's 1 ms hops.
 const SETTLED: Duration = Duration::from_millis(50);
+/// The longest the ACK of C's offering 2xx waits for A's answer: 60·T1, inside
+/// C's 64·T1 give-up on that 2xx (RFC 3261 §13.3.1.4), whatever the reroute
+/// guard is configured to.
+const HOLD_BOUND: Duration = Duration::from_secs(30);
 
 /// Who sent the re-INVITE left without a final before the cap.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -170,8 +176,20 @@ impl Held {
             .collect()
     }
 
+    /// When the stack received the first datagram `from` sent it whose start
+    /// line begins `start`.
+    fn first_received_ms(&self, from: SocketAddr, start: &str) -> u64 {
+        let wire = self.h.wire_entries();
+        let first = wire
+            .iter()
+            .find(|e| e.from == from && e.raw.starts_with(start.as_bytes()))
+            .expect("one was sent");
+        first.received_ms.expect("it reached the stack")
+    }
+
     /// The re-INVITE carrying C's offer reaches A, who gives `answer`, which
-    /// the ACK of C's 2xx carries: B is BYEd, the reroute completes, and A's BYE ends the call on C.
+    /// the ACK of C's 2xx carries: B is BYEd, the reroute completes, and A's
+    /// BYE ends the call on C.
     async fn completes(mut self, answer: &str) {
         let mut realign = self.alice.receive("INVITE").await;
         assert_eq!(
@@ -257,4 +275,37 @@ async fn the_realign_waits_for_the_answer_to_the_callers_own_reinvite() {
 #[tokio::test(start_paused = true)]
 async fn the_realign_waits_for_the_refusal_of_the_callers_own_reinvite() {
     the_displaced_callee_answers_late("reroute-realign-awaits-his-488", 488).await;
+}
+
+/// B, ringing, gives A's own re-INVITE no final under the stack's default
+/// reroute guard: [`HOLD_BOUND`] after C's 2xx its ACK leaves, rejecting the
+/// offer A was never sent, and the call ends on every party.
+#[tokio::test(start_paused = true)]
+async fn an_offer_that_never_reaches_the_caller_is_rejected_inside_the_bound() {
+    let mut t = Held::until_c_answered("reroute-realign-awaits-no-final", Asker::Caller).await;
+    t.held.respond(180, "Ringing").await;
+    t.asked.expect(180).await;
+    t.h.advance(HOLD_BOUND - 2 * SETTLED).await;
+    assert!(t.sent_ms(t.carol.addr(), "ACK ").is_empty(), "C's ACK still waits");
+    t.h.advance(2 * SETTLED).await;
+    target_released(&t.carol).await;
+    let answered = t.first_received_ms(t.carol.addr(), "SIP/2.0 200 ");
+    let held = t.sent_ms(t.carol.addr(), "ACK ")[0] - answered;
+    assert_eq!(held, HOLD_BOUND.as_millis() as u64, "how long C's ACK waited");
+    assert!(t.sent_ms(t.alice.addr(), "INVITE ").is_empty(), "A was never re-INVITEd");
+
+    t.asked.expect(487).await;
+    t.alice.receive("BYE").await.respond(200, "OK").await;
+    t.bob.receive("CANCEL").await.respond(200, "OK").await;
+    t.held.respond(487, "Request Terminated").await;
+    t.bob.receive("BYE").await.respond(200, "OK").await;
+    t.bob.receive("ACK").await;
+    settle_until(|| t.b2bua.is_reaped()).await;
+    t.b2bua.assert_fully_reaped();
+    let events = cdr_events(&t.b2bua);
+    assert!(
+        events.iter().any(|(_, r)| r.as_deref() == Some("release-reroute-timeout")),
+        "the reroute ends on its bound: {events:?}"
+    );
+    let _ = t.h.finish().await;
 }

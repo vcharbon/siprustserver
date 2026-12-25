@@ -8,15 +8,16 @@
 //! The answer is A's: the a-realign re-INVITE carries C's offer to her, and
 //! the ACK to C waits for her 2xx and carries her answer (RFC 3725 §4.1, flow
 //! I). An offer of A's INVITE changes nothing: the replacement INVITE makes
-//! none of hers (ADR-0074). While it waits, C's re-sent 2xx draws no ACK. When her answer never
-//! comes (she refuses, or never answers), the ACK answers C's offer rejecting
-//! every stream (RFC 3264 §6) ahead of the teardown's BYE, inside C's 64·T1
-//! window on its 2xx (§13.3.1.4). The same holds where A's INVITE carries a
-//! body that is no session description. The replacement INVITE, offering
-//! nothing, solicits no reliable provisional: an offer in one would be owed
-//! its answer in a PRACK (RFC 3262 §5) before A could give it. Where the
-//! route substitutes an offer, C's 2xx answers it: the ACK to C leaves at once
-//! and the reroute guard keeps its configured span.
+//! none of hers (ADR-0074). While it waits, C's re-sent 2xx draws no ACK. When
+//! her answer never comes (she refuses, or never answers), the ACK answers C's
+//! offer rejecting every stream (RFC 3264 §6) ahead of the teardown's BYE,
+//! inside C's 64·T1 window on its 2xx (§13.3.1.4). The same holds where A's
+//! INVITE carries a body that is no session description, which rides to C. The
+//! replacement INVITE, offering nothing, solicits no reliable provisional: an
+//! offer in one would be owed its answer in a PRACK (RFC 3262 §5) before A
+//! could give it. Where the route substitutes an offer, C's 2xx answers it:
+//! the ACK to C leaves at once and the reroute guard keeps its configured
+//! span.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -339,12 +340,16 @@ async fn the_ack_to_the_replacements_offer_carries_the_callers_answer() {
 }
 
 /// The same ladder where A's INVITE carries a body that is no session
-/// description: the replacement INVITE offers nothing, and C's offer is
-/// answered by A.
+/// description: the replacement INVITE carries that body whole, offering
+/// nothing, and C's offer is answered by A.
 #[tokio::test(start_paused = true)]
 async fn a_non_sdp_body_in_the_callers_invite_is_no_offer_to_the_replacement() {
     let mut t =
         realigning("release-reroute-delayed-offer-non-sdp", 1, CallerInvite::NonSdpBody).await;
+    let dialled = t.replacement.request();
+    assert_eq!(String::from_utf8_lossy(dialled.body()), NON_SDP_BODY, "her body rides");
+    let types: Vec<&str> = dialled.raw(HeaderName::ContentType).collect();
+    assert_eq!(types, ["application/xml"], "typed as she typed it");
     alice_answers(&mut t).await;
     completes(t).await;
 }

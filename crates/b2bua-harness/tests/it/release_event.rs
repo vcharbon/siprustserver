@@ -8,9 +8,9 @@
 //!      consult carried the `CallSnapshot`, the callback_context, and the
 //!      `max_call_duration` event kind.
 //!   3. Subscribed + engine says `Route` → the CONNECTED call is rerouted:
-//!      replacement b-leg dialed (no offer), answered, ACKed; the a-leg is
-//!      re-INVITEd onto the new answer SDP; the old b-leg is BYEd; the call
-//!      continues and a normal hangup works. The reroute route's
+//!      replacement b-leg dialed (no offer); its 2xx offers; the a-leg is
+//!      re-INVITEd onto that offer; the ACK of the new leg's 2xx carries her
+//!      answer; the old b-leg is BYEd; the call continues and a normal hangup works. The reroute route's
 //!      `call_limiter` holds replace the original route's and are released
 //!      at hangup.
 //!   4. The reroute route OWNS the follow-up policy: its features re-arm the
