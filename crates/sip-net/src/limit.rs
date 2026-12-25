@@ -123,7 +123,8 @@ impl PeerRates {
     }
 
     /// Past `messages` the connection ends, whatever the message: the bound of what is
-    /// never refused. `None` as [`new`](Self::new) has it.
+    /// never refused. It counts all the connections of the peer, so the boxes that share
+    /// its name share it. `None` as [`new`](Self::new) has it.
     pub fn closing_past(self, messages: Rate) -> Option<Self> {
         if messages.is_none() {
             return None;
@@ -141,11 +142,13 @@ impl MessageLimit for PeerRates {
         if before_close.as_mut().is_some_and(|rates| !rates.take(peer.clone(), now)) {
             return LimitVerdict::Close;
         }
-        if message.opens_a_call && !calls.take(peer.clone(), now) {
+        let opens = message.opens_a_call;
+        if !messages.has_one(peer, now) || (opens && !calls.has_one(peer, now)) {
             return LimitVerdict::Refuse;
         }
-        if !messages.take(peer.clone(), now) {
-            return LimitVerdict::Refuse;
+        messages.take(peer.clone(), now);
+        if opens {
+            calls.take(peer.clone(), now);
         }
         LimitVerdict::Pass
     }

@@ -185,6 +185,21 @@ impl MessageLimit for Noted {
     }
 }
 
+/// However its version is spelt, an answer is one, and is never refused.
+#[test]
+fn an_answer_is_known_for_one_as_the_parser_reads_it() {
+    let (limited, a) = (Limited::by(Says(LimitVerdict::Refuse)), peer("a"));
+    for version in ["SIP/2.0", "sip/2.0"] {
+        let raw = Bytes::from(format!(
+            "{version} 200 OK\r\nVia: SIP/2.0/TLS 192.0.2.1:5061;branch=z9hG4bK-1\r\n\
+             From: <sip:a@a.example>;tag=1\r\nTo: <sip:b@b.example>;tag=2\r\n\
+             Call-ID: answer\r\nCSeq: 1 INVITE\r\nContact: <sip:b@192.0.2.7>\r\n\
+             Content-Length: 0\r\n\r\n"
+        ));
+        assert_eq!(limited.read(raw, Some(&a), 0), PreIngressAction::Accept, "{version}");
+    }
+}
+
 /// Bytes no parser reads are a message like others to it: they cost as much.
 #[test]
 fn what_is_no_message_is_judged_too_and_dropped_past_the_limit() {

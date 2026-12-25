@@ -9,6 +9,7 @@ use tokio::time::Instant;
 
 use super::dials::DialLimits;
 use super::door::DoorLimits;
+use super::rate::Rate;
 use super::secure::Securing;
 use crate::traffic::Traffic;
 use crate::types::BindUdpOpts;
@@ -28,6 +29,10 @@ pub struct StreamLimits {
     pub max_queued: usize,
     /// The most bytes of them. A longer message enters when none waits.
     pub max_queued_bytes: usize,
+    /// The messages of one connection, or of all those of one authenticated peer, that
+    /// the pre-ingress hook may answer or drop. Past it, such a connection is not read
+    /// until the next is due: to refuse a flood costs this side a bounded time.
+    pub refused: Rate,
     /// The longest time a connection goes unread. `Duration::MAX` never closes
     /// it.
     pub unread_within: Duration,
@@ -46,7 +51,8 @@ pub struct StreamLimits {
     /// The most of them that come from an address the
     /// [`Securing`](Securing::knows) does not know: the rest is kept for the others.
     /// Past it, the next takes the place of the oldest from the address that has the
-    /// most of them, and is closed where that is its own.
+    /// most of them, and is closed where that is its own. Where the known ones hold more
+    /// than the rest, one of the address that has several makes way likewise.
     pub max_securing_unknown: usize,
     /// The most dialled connections being secured. The next fails at once.
     pub max_securing_dialled: usize,
@@ -68,6 +74,7 @@ impl StreamLimits {
         message_within: Duration::from_secs(5),
         max_queued: 32,
         max_queued_bytes: 262_144,
+        refused: Rate { per_second: 1_000, burst: 1_000 },
         unread_within: Duration::from_secs(8),
         max_unwritten: 262_144,
         write_within: Duration::from_secs(10),
@@ -115,7 +122,9 @@ impl StreamLimits {
         ];
         let none = counts.into_iter().filter(|(_, most)| *most == 0).map(|(name, _)| name);
         let never = times.into_iter().filter(|(_, most)| most.is_zero()).map(|(name, _)| name);
+        let refused = self.refused.is_none().then_some("refused");
         let closed = self.door.closed_by().into_iter().chain(self.dials.closed_by());
+        let closed = closed.chain(refused);
         if let Some(name) = none.chain(never).chain(closed).next() {
             return Err(format!("{name} is 0: no connection would be served"));
         }

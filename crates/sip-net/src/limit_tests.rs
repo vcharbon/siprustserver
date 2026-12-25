@@ -120,6 +120,22 @@ async fn each_peer_has_rates_of_its_own() {
     assert_eq!(invites(&a, 2), [Pass, Refuse], "one call a second");
 }
 
+/// A call that one rate refuses costs the other nothing.
+#[tokio::test(start_paused = true)]
+async fn what_is_refused_spends_nothing_of_either_rate() {
+    use LimitVerdict::{Pass, Refuse};
+    let a = peer("a");
+    let few_messages = PeerRates::new(rate(1, 2), rate(1_000, 1)).expect("rates");
+    assert_eq!(few_messages.judge(&request(&a, "INFO")), Pass);
+    for _ in 0..5 {
+        assert_eq!(few_messages.judge(&request(&a, "INVITE")), Refuse);
+    }
+    for _ in 0..2 {
+        advance(Duration::from_millis(10)).await;
+        assert_eq!(few_messages.judge(&request(&a, "INVITE")), Pass);
+    }
+}
+
 /// What is never refused is bounded all the same, where the operator says so.
 #[tokio::test(start_paused = true)]
 async fn past_the_last_rate_the_connection_ends() {

@@ -97,7 +97,8 @@ type Shut = fn(&mut StreamLimits);
 #[tokio::test(start_paused = true)]
 async fn a_limit_that_serves_no_connection_is_refused_with_the_listener() {
     let net = SimulatedSignalingNetwork::new(0);
-    let cases: [(Shut, &str); 11] = [
+    let cases: [(Shut, &str); 12] = [
+        (|limits| limits.refused.per_second = 0, "refused"),
         (|of| of.max_securing = 0, "max_securing is 0"),
         (|of| of.max_securing_unknown = 0, "max_securing_unknown is 0"),
         (|of| of.max_securing_dialled = 0, "max_securing_dialled is 0"),

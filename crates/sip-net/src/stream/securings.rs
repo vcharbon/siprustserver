@@ -1,6 +1,7 @@
 //! The accepted connections being secured: so many at once, fewer from addresses nobody
-//! knows. Where those are too many, a newcomer takes the place of the oldest from the
-//! address that has the most, so that few addresses never keep the others out.
+//! knows. Where there are too many, a newcomer takes the place of the oldest from the
+//! address that has the most, so that few addresses never keep the others out, be they
+//! known.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
@@ -12,21 +13,21 @@ use super::door::Site;
 use super::limits::{places, StreamLimits};
 use crate::poison;
 
-struct Stranger {
+struct Waiting {
     nth: u64,
     given_up: Arc<Notify>,
 }
 
-/// Those from addresses nobody knows, oldest first. One told to give up is no more here,
-/// though its place is held until its socket is gone.
+/// Those from addresses that are known, or from those that are not, oldest first. One told
+/// to give up is no more here, though its place is held until its socket is gone.
 #[derive(Default)]
-struct Strangers {
-    of: HashMap<Site, VecDeque<Stranger>>,
+struct Line {
+    of: HashMap<Site, VecDeque<Waiting>>,
     all: usize,
     next: u64,
 }
 
-impl Strangers {
+impl Line {
     fn remove(&mut self, site: Site, nth: u64) {
         let Some(of_site) = self.of.get_mut(&site) else { return };
         let before = of_site.len();
@@ -37,16 +38,19 @@ impl Strangers {
         }
     }
 
+    fn count_of(&self, site: Site) -> usize {
+        self.of.get(&site).map_or(0, VecDeque::len)
+    }
+
     /// Tells the oldest of the site that has the most to give up, of several the one
-    /// whose oldest came first; `false` where `site` itself has as many.
-    fn make_room_for(&mut self, site: Site) -> bool {
-        let own = self.of.get(&site).map_or(0, VecDeque::len);
+    /// whose oldest came first; `false` where none has more than `most`.
+    fn make_room(&mut self, most: usize) -> bool {
         let oldest = self.of.iter().filter_map(|(site, of_site)| {
             Some((of_site.len(), std::cmp::Reverse(of_site.front()?.nth), *site))
         });
         let heaviest = oldest.max_by_key(|(len, first, _)| (*len, *first));
         let Some((len, std::cmp::Reverse(nth), heaviest)) = heaviest else { return false };
-        if len <= own {
+        if len <= most {
             return false;
         }
         let first = self.of.get(&heaviest).and_then(VecDeque::front);
@@ -58,10 +62,26 @@ impl Strangers {
     fn add(&mut self, site: Site) -> (u64, Arc<Notify>) {
         self.next = self.next.wrapping_add(1);
         let (nth, given_up) = (self.next, Arc::new(Notify::new()));
-        let one = Stranger { nth, given_up: given_up.clone() };
+        let one = Waiting { nth, given_up: given_up.clone() };
         self.of.entry(site).or_default().push_back(one);
         self.all = self.all.saturating_add(1);
         (nth, given_up)
+    }
+}
+
+#[derive(Default)]
+struct Lines {
+    known: Line,
+    strangers: Line,
+}
+
+impl Lines {
+    fn line(&mut self, is_known: bool) -> &mut Line {
+        if is_known {
+            &mut self.known
+        } else {
+            &mut self.strangers
+        }
     }
 }
 
@@ -71,7 +91,7 @@ pub(super) struct Securings {
     max: usize,
     of_strangers: Arc<Semaphore>,
     max_strangers: usize,
-    strangers: Arc<Mutex<Strangers>>,
+    lines: Arc<Mutex<Lines>>,
 }
 
 impl Securings {
@@ -81,7 +101,7 @@ impl Securings {
             max: limits.max_securing.min(Semaphore::MAX_PERMITS),
             of_strangers: Arc::new(places(limits.max_securing_unknown)),
             max_strangers: limits.max_securing_unknown,
-            strangers: Arc::default(),
+            lines: Arc::default(),
         }
     }
 
@@ -94,69 +114,74 @@ impl Securings {
     }
 
     /// One from `address`, which `is_known` to be some peer's; `None` where there is no
-    /// place for it.
+    /// place for it. One of a known address makes way only for an address that would
+    /// still have fewer: those that come back together let each other end.
     pub fn enter(&self, address: IpAddr, is_known: bool) -> Option<Entered> {
-        if is_known {
-            return Some(Entered { listed: None, given_up: None });
-        }
         let site = Site::of(address);
-        let mut strangers = poison::securings(&self.strangers);
-        if strangers.all >= self.max_strangers && !strangers.make_room_for(site) {
+        let mut lines = poison::securings(&self.lines);
+        let own = lines.line(is_known).count_of(site);
+        let is_full = lines.known.all.saturating_add(lines.strangers.all) >= self.max;
+        let may_enter = if !is_known && lines.strangers.all >= self.max_strangers {
+            lines.strangers.make_room(own)
+        } else if is_full {
+            lines.known.make_room(own.saturating_add(1))
+                || (!is_known && lines.strangers.make_room(own))
+        } else {
+            true
+        };
+        if !may_enter {
             return None;
         }
-        let (nth, given_up) = strangers.add(site);
-        drop(strangers);
-        let listed = Listed { strangers: self.strangers.clone(), site, nth };
-        Some(Entered { listed: Some(listed), given_up: Some(given_up) })
+        let (nth, given_up) = lines.line(is_known).add(site);
+        drop(lines);
+        let listed = Listed { lines: self.lines.clone(), is_known, site, nth };
+        Some(Entered { listed, given_up })
     }
 
     /// The place of one that `entered`, waited for while the one that gives it up lets
-    /// go of it; `None` where there is none.
-    pub async fn place(&self, listed: Option<Listed>) -> Option<Place> {
-        let stranger = match listed {
-            None => None,
-            Some(listed) => Some((self.of_strangers.clone().acquire_owned().await.ok()?, listed)),
+    /// go of it.
+    pub async fn place(&self, listed: Listed) -> Option<Place> {
+        let stranger = if listed.is_known {
+            None
+        } else {
+            Some(self.of_strangers.clone().acquire_owned().await.ok()?)
         };
-        let all = self.all.clone().try_acquire_owned().ok()?;
-        Some(Place { _all: all, _stranger: stranger })
+        let all = self.all.clone().acquire_owned().await.ok()?;
+        Some(Place { _all: all, _stranger: stranger, _listed: listed })
     }
 }
 
 /// One that may wait for a place, and be told to give it up.
 pub(super) struct Entered {
-    pub listed: Option<Listed>,
-    given_up: Option<Arc<Notify>>,
+    pub listed: Listed,
+    given_up: Arc<Notify>,
 }
 
 impl Entered {
-    /// What resolves once another takes its place; never for one that is known.
+    /// What resolves once another takes its place.
     pub fn given_up(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
         let given_up = self.given_up.clone();
-        async move {
-            match given_up {
-                Some(given_up) => given_up.notified().await,
-                None => std::future::pending().await,
-            }
-        }
+        async move { given_up.notified().await }
     }
 }
 
-/// Counted among the strangers until it is dropped, or told to give up.
+/// Counted in its line until it is dropped, or told to give up.
 pub(super) struct Listed {
-    strangers: Arc<Mutex<Strangers>>,
+    lines: Arc<Mutex<Lines>>,
+    is_known: bool,
     site: Site,
     nth: u64,
 }
 
 impl Listed {
-    fn strangers(&self) -> MutexGuard<'_, Strangers> {
-        poison::securings(&self.strangers)
+    fn lines(&self) -> MutexGuard<'_, Lines> {
+        poison::securings(&self.lines)
     }
 }
 
 impl Drop for Listed {
     fn drop(&mut self) {
-        self.strangers().remove(self.site, self.nth);
+        self.lines().line(self.is_known).remove(self.site, self.nth);
     }
 }
 
@@ -164,7 +189,8 @@ impl Drop for Listed {
 /// waits for that of a stranger finds both.
 pub(super) struct Place {
     _all: OwnedSemaphorePermit,
-    _stranger: Option<(OwnedSemaphorePermit, Listed)>,
+    _stranger: Option<OwnedSemaphorePermit>,
+    _listed: Listed,
 }
 
 #[cfg(test)]

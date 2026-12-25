@@ -25,6 +25,14 @@ impl Rate {
         self.each().saturating_mul(self.burst.saturating_sub(1))
     }
 
+    /// Spends one at `now`, whether there is one or not, of what is spent until
+    /// `spent_until`, and says how long to wait for it.
+    pub(super) fn wait_for_one(self, spent_until: &mut Instant, now: Instant) -> Duration {
+        let from = (*spent_until).max(now);
+        *spent_until = from.checked_add(self.each()).unwrap_or(from);
+        from.saturating_duration_since(now).saturating_sub(self.all_but_one())
+    }
+
     pub(crate) fn is_none(self) -> bool {
         self.per_second == 0 || self.burst == 0
     }
@@ -45,6 +53,14 @@ pub(crate) struct Rates<K> {
 impl<K: Hash + Eq> Rates<K> {
     pub fn new(rate: Rate) -> Self {
         Self { rate, recent: HashMap::new(), older: HashMap::new() }
+    }
+
+    /// Whether `who` has one left.
+    pub fn has_one(&self, who: &K, now: Instant) -> bool {
+        let spent_until = self.recent.get(who).or_else(|| self.older.get(who));
+        let ahead =
+            spent_until.map_or(Duration::ZERO, |until| until.saturating_duration_since(now));
+        ahead <= self.rate.all_but_one()
     }
 
     /// Spends one of `who`'s; `false` where it has none left.

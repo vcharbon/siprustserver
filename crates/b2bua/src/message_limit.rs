@@ -36,10 +36,13 @@ pub fn limited(
     Arc::new(move |arrival: &mut Arrival, src: SocketAddr, load: QueueLoad| {
         let Some(peer) = arrival.peer().cloned() else { return then(arrival, src, load) };
         let (transport, len) = (arrival.transport(), arrival.raw().len());
-        let kind = MessageKind::of_written(arrival.raw());
-        let request = match arrival.parse(&parser) {
-            Ok(Ok(SipMessage::Request(request))) => Some(request),
-            _ => None,
+        let written = MessageKind::of_written(arrival.raw());
+        let (kind, request) = match arrival.parse(&parser) {
+            Ok(Ok(message @ SipMessage::Request(request))) => {
+                (MessageKind::of(message), Some(request))
+            }
+            Ok(Ok(message)) => (MessageKind::of(message), None),
+            _ => (written, None),
         };
         let class = request.filter(|req| *req.method() == Method::Invite).map(class_of);
         let message = PeerMessage {

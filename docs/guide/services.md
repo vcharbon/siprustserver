@@ -348,7 +348,15 @@ that can name many: each name it proves takes one of these places for the life o
 `limited_by` holds each authenticated peer to a number of messages. `PeerRates` gives every peer
 the same rates, of new calls and of messages; write a `MessageLimit` of your own to give each
 customer its own. Past the limit, a new call gets a 503 and a request in a dialog gets a 500 with
-a `Retry-After`. A limit can also close the connection.
+a `Retry-After`. A limit can also close the connection. A peer that sends too much is read at the
+rate of `limits.refused`, so to refuse it costs little.
+
+Set a limit when you do not trust each peer to send a sensible rate. With none, one peer can use
+all the new calls that the worker accepts in a second, and on a worker of 2 threads it can use
+enough CPU for the worker to refuse the calls of all. Two things stay with a limit. A peer can mark
+its calls as emergency calls: only a limit that closes the connection holds those. And boxes that
+share one name share its rates, its places and its connections: one that sends too much has the
+calls of the others refused, and a limit that closes can close theirs.
 
 Then `spawn` and `spawn_anchored` start the worker on one socket for each home. A worker of several homes binds
 the address that each home shows: it cannot bind a private address and show a public one. The

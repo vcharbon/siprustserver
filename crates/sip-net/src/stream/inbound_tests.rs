@@ -54,6 +54,25 @@ async fn a_reader_of_a_full_queue_leaves_the_thread_every_budget() {
     assert!(left as u64 >= 3 * COOP_BUDGET, "it ran within a budget of takes ({left} left)");
 }
 
+/// Opening more connections has no more of a peer's messages refused in a second.
+#[tokio::test(start_paused = true)]
+async fn what_is_refused_is_counted_for_a_peer_whatever_its_connections() {
+    let inbound = Inbound::new(64);
+    let (limits, a) = (StreamLimits::DEFAULT, PeerName::new("a").expect("a name"));
+    let b = PeerName::new("b").expect("a name");
+    let refused = Rate { per_second: 10, burst: 2 };
+    let lanes = [inbound.lane(&limits, Some(&a)), inbound.lane(&limits, Some(&a))];
+    let other = inbound.lane(&limits, Some(&b));
+    let waits: Vec<_> = lanes
+        .iter()
+        .cycle()
+        .take(5)
+        .map(|lane| lane.wait_of_one_refused(refused).as_millis())
+        .collect();
+    assert_eq!(waits, [0, 0, 100, 200, 300]);
+    assert!(other.wait_of_one_refused(refused).is_zero());
+}
+
 /// Opening more connections gives a peer no more of what is served last.
 #[tokio::test]
 async fn what_waits_aside_is_counted_for_a_peer_whatever_its_connections() {

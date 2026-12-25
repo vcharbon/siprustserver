@@ -358,7 +358,7 @@ its count falls. With a mean call duration `T`, `L` live calls and a ceiling `C`
 | `b2bua_udp_tail_dropped_total` | Datagrams lost at a full input queue. |
 | `b2bua_event_queue_refusing` | 1 while check 7 refuses. |
 | `b2bua_udp_queue_wait_ms` | The wait of the oldest datagram in the UDP input queue. |
-| `sip_net_listener_unread_connections{listener}` | Connections a worker does not read now, because it takes messages too slowly. |
+| `sip_net_listener_unread_connections{listener}` | Connections a worker does not read now, because it takes messages too slowly, or refused too many of theirs. |
 | `sip_net_listener_connections{listener}` | Connections that peers opened, against `sip_net_listener_connections_max`. |
 | `sip_net_listener_turned_away_total{listener,reason}` | Connections closed at the door. `full`: strangers or too many peers fill the listener. `address_full`, `address_rate`: one address opens too many. `peer_full`, `peer_rate`: one authenticated peer does. |
 | `sip_net_listener_handshakes_total{listener,result}` | Connections that a TLS listener secured, or why it refused them. `crowded` shows a flood. |

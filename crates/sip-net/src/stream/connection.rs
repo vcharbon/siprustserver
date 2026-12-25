@@ -282,6 +282,22 @@ async fn place<'a>(
     timeout(shared.limits.unread_within, shared.inbound.place(lane, len)).await.ok().flatten()
 }
 
+/// Leaves the connection unread for as long as the rate of what is refused of its peer
+/// asks.
+async fn after_a_refusal<'a>(
+    shared: &'a Shared,
+    connection: &Connection,
+    Reading { lane, behind, .. }: &mut Reading<'a>,
+) {
+    let wait = lane.wait_of_one_refused(shared.limits.refused);
+    if wait.is_zero() {
+        return;
+    }
+    behind.get_or_insert_with(|| shared.inbound.behind(connection.id));
+    let _unread = shared.tally.unread();
+    tokio::time::sleep(wait).await;
+}
+
 /// Queues one message as the pre-ingress hook decides, once it has a place. A
 /// message that gets none ends its connection; one that arrives after the
 /// endpoint is dropped is ignored.
@@ -304,7 +320,10 @@ async fn deliver<'a>(
         reading.row(shared).message(shared.transport(), Direction::In, kind);
     }
     match verdict {
-        PreIngressAction::Drop => bump(&counters.pre_ingress_dropped),
+        PreIngressAction::Drop => {
+            bump(&counters.pre_ingress_dropped);
+            after_a_refusal(shared, connection, reading).await;
+        }
         PreIngressAction::Close => {
             bump(&counters.pre_ingress_dropped);
             return Err(CloseReason::OverLimit);
@@ -317,6 +336,7 @@ async fn deliver<'a>(
             } else {
                 reading.row(shared).message(shared.transport(), Direction::Out, kind);
             }
+            after_a_refusal(shared, connection, reading).await;
         }
         PreIngressAction::Accept | PreIngressAction::AcceptAhead => {
             let arrival_ms = u64::try_from(shared.clock.now_ms()).unwrap_or(0);

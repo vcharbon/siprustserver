@@ -7,7 +7,7 @@ use sip_net::stream::{Insecure, PeerName, Securing};
 use sip_tls::{Destination, KnownAddresses, RecentPeers, Tls, TlsSettings};
 use sip_tls_testkit::{Holder, TestAuthority};
 
-use crate::dialling::trunk;
+use crate::dialling::{dialled, server, trunk, TRUNK};
 use crate::setup::*;
 
 fn knows(tls: &Tls, last: u8) -> bool {
@@ -78,6 +78,42 @@ async fn a_peer_that_stays_connected_is_remembered() {
     assert!(knows(&tls, 7));
     tokio::time::sleep(hour * 2).await;
     assert!(!knows(&tls, 7));
+}
+
+/// The addresses it was told of.
+#[derive(Default)]
+struct Noted(std::sync::Mutex<Vec<IpAddr>>);
+
+impl KnownAddresses for Noted {
+    fn proved(&self, address: IpAddr, _: &PeerName) {
+        self.0.lock().expect("notes").push(address);
+    }
+
+    fn knows(&self, _: IpAddr) -> bool {
+        false
+    }
+}
+
+/// Where this side connects to is no address a peer comes from, however long it stays.
+#[tokio::test(start_paused = true)]
+async fn an_address_this_side_connects_to_is_not_remembered() {
+    let (world, carriers) = (World::new(), TestAuthority::new("carriers"));
+    let shows = carriers.issue(&Holder::of(&[TRUNK]));
+    let noted = Arc::new(Noted::default());
+    let settings = TlsSettings {
+        destinations: vec![trunk(&carriers)],
+        known_addresses: Some(noted.clone()),
+        ..world.settings()
+    };
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    let hour = std::time::Duration::from_secs(3_600);
+    let to_trunk = dialled(&tls, 5, server(&shows, &shows, V13)).await.0.expect("secured");
+    let from_a_box = met(&tls, at(7), HERE, client(&world.a_box())).await.0.expect("secured");
+    let watched = [to_trunk.unfit, from_a_box.unfit].map(tokio::spawn);
+    tokio::time::sleep(hour).await;
+    assert!(watched.iter().all(|one| !one.is_finished()));
+    let noted = noted.0.lock().expect("notes").clone();
+    assert!(noted.len() > 2 && noted.iter().all(|one| *one == at(7).ip()), "{noted:?}");
 }
 
 struct Faulty;

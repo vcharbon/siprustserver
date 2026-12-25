@@ -83,8 +83,9 @@ The versions, ciphers, groups, provider and clock are all written in `crypto.rs`
 The server name is checked on the first message, due within 2 s, before any costly work. At most
 256 accepted connections are being secured (`StreamLimits::max_securing`), each for 5 s. A quarter
 is kept for addresses the operator states or a memory it gives knows (`KnownAddresses`). Past the
-rest, a newcomer takes the place of the oldest from the address that has the most. `DoorLimits` bounds the connections of an address and of a peer. A chain holds at
-most 4 certificates beside the peer's and 32 KB, and only an authority one of them names is asked.
+rest, a newcomer takes the place of the oldest from the address that has the most, known or not.
+`DoorLimits` bounds the connections of an address and of a peer. A chain holds at most 4
+certificates beside the peer's and 32 KB, and only an authority one names is asked.
 
 ### 6. Settings are replaced whole
 

@@ -18,6 +18,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
 use super::limits::StreamLimits;
+use super::rate::Rate;
 use super::secure::PeerName;
 use crate::poison;
 use crate::queue::QueueLoad;
@@ -39,6 +40,8 @@ pub(super) struct Lane {
     max_bytes: u32,
     /// How many of its messages wait aside.
     aside: AtomicUsize,
+    /// Until when it has spent what may be refused of it.
+    refused_until: Mutex<Instant>,
 }
 
 impl Lane {
@@ -50,7 +53,14 @@ impl Lane {
             bytes: places(usize::try_from(max_bytes).unwrap_or(usize::MAX)),
             max_bytes,
             aside: AtomicUsize::default(),
+            refused_until: Mutex::new(Instant::now()),
         }
+    }
+
+    /// One more of its messages is refused before it entered: how long its connection
+    /// goes unread for it, at the rate of `refused`.
+    pub fn wait_of_one_refused(&self, refused: Rate) -> Duration {
+        refused.wait_for_one(&mut poison::inbound(&self.refused_until), Instant::now())
     }
 
     /// What a message of `len` bytes takes: all the lane's when it is longer,

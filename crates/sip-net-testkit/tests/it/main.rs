@@ -17,5 +17,6 @@ mod simulated;
 mod stream_dials;
 mod stream_places;
 mod stream_pull;
+mod stream_refused;
 mod stream_secured;
 mod streams;

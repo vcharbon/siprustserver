@@ -233,6 +233,8 @@ async fn a_peers_call_goes_through_and_a_stranger_is_let_in_nowhere() {
     let to = format!("<sip:15556789@{NODE_NAME}>");
     let invite = request("INVITE", &format!("sip:15556789@{second};transport=tls"), &to, 1);
     trunk.send_to(invite.as_bytes(), second).await.expect("waits");
+    timeout(SOON, callee.peek_from(&mut [0; 16])).await.expect("a call").expect("received");
+    trunk.send_to(invite.as_bytes(), second).await.expect("a copy past the limit");
     answers(&callee, "INVITE").await;
     let ok = heard(&*trunk).await;
     assert!(ok.starts_with("SIP/2.0 200 "), "{ok}");
@@ -270,10 +272,10 @@ async fn a_peers_call_goes_through_and_a_stranger_is_let_in_nowhere() {
     let says = |line: &str| assert!(body.lines().any(|told| told == line), "{line}:\n{body}");
     let of_trunk = "peer=\"trunk.example\",transport=\"tls\"";
     says(&format!("sip_net_connections_open{{{of_trunk},direction=\"in\"}} 1"));
-    says(&format!("sip_net_messages_total{{{of_trunk},direction=\"in\",kind=\"INVITE\"}} 2"));
+    says(&format!("sip_net_messages_total{{{of_trunk},direction=\"in\",kind=\"INVITE\"}} 3"));
     says(&format!("sip_net_messages_total{{{of_trunk},direction=\"in\",kind=\"ACK\"}} 2"));
     let limited = "sip_net_message_limit_total{peer=\"trunk.example\"";
-    says(&format!("{limited},verdict=\"refused\",kind=\"INVITE\"}} 1"));
+    says(&format!("{limited},verdict=\"refused\",kind=\"INVITE\"}} 2"));
     says(&format!("{limited},verdict=\"spared\",kind=\"ACK\"}} 2"));
     says(&format!("sip_net_messages_total{{{of_trunk},direction=\"out\",kind=\"2xx\"}} 1"));
     says("sip_net_listener_handshakes_total{listener=\"trunks\",result=\"secured\"} 1");
