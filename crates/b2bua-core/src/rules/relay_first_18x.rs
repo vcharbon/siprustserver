@@ -87,12 +87,22 @@ fn source_leg_not_cancelling(ctx: &RuleContext) -> bool {
     ctx.source_leg().map(|l| l.disposition() != LegDisposition::Cancelling).unwrap_or(true)
 }
 
-/// The fake-prack mask is still up: alice holds no committed callee SDP, because
-/// no a-facing 2xx has confirmed her dialog yet. The a-leg is the one that
+/// No a-facing 2xx has confirmed alice's dialog yet. The a-leg is the one that
 /// decides — a b-leg can confirm without facing the caller (an unadopted media
 /// leg answered by the service, a crossing 200 being reaped).
+fn caller_unanswered(ctx: &RuleContext) -> bool {
+    ctx.call.a_leg().state() != LegState::Confirmed
+}
+
+/// The 2xx answers alice's own INVITE. Once she holds its final, a 2xx on a
+/// leg dialled since is its dialler's (the release reroute's replacement).
+fn answers_the_caller(ctx: &RuleContext) -> bool {
+    caller_unanswered(ctx) && source_leg_not_cancelling(ctx)
+}
+
+/// The fake-prack mask is still up: alice holds no committed callee SDP.
 fn is_fake_prack_masking(ctx: &RuleContext) -> bool {
-    is_fake_prack(ctx) && ctx.call.a_leg().state() != LegState::Confirmed
+    is_fake_prack(ctx) && caller_unanswered(ctx)
 }
 
 /// fake-prack AND the current UPDATE carries **no body** — the session-refresh
@@ -258,7 +268,7 @@ define_service! {
                 .status_class(2)
                 .direction(Direction::FromB)
                 .leg_states(&[LegState::Trying, LegState::Early])
-                .filter(source_leg_not_cancelling),
+                .filter(answers_the_caller),
             handle: |ctx| {
                 let resp = ctx.response()?;
                 let b_tag = resp.to().tag().map(str::to_owned).unwrap_or_default();
