@@ -4,19 +4,23 @@
 
 use std::sync::Arc;
 
+use b2bua::admission::Refusals;
 use b2bua::config::Home;
-use sip_message::Transport;
+use b2bua::message_limit::limited;
+use sip_message::{CustomParser, Transport};
 use sip_net::stream::Securing;
-use sip_net::types::BindUdpOpts;
-use sip_net::{BindStreamOpts, SignalingNetwork, StreamLimits, Traffic, UdpEndpoint};
+use sip_net::types::{BindUdpOpts, PreIngressHook};
+use sip_net::{BindStreamOpts, MessageLimit, SignalingNetwork, StreamLimits, Traffic, UdpEndpoint};
 
 use crate::threads;
 
-/// What secures each home over TLS, and where the peers of all are counted.
+/// What secures each home over TLS, where the peers of all are counted, and what holds
+/// them to a number of messages.
 #[derive(Clone, Default)]
 pub struct Connections {
     securing: Vec<(String, Arc<dyn Securing>)>,
     traffic: Arc<Traffic>,
+    limit: Option<Arc<dyn MessageLimit>>,
 }
 
 impl Connections {
@@ -31,6 +35,28 @@ impl Connections {
     pub fn counted_in(mut self, traffic: Arc<Traffic>) -> Self {
         self.traffic = traffic;
         self
+    }
+
+    /// The messages of the authenticated peers, on every home, held to `limit`: a
+    /// [`PeerRates`](sip_net::PeerRates), or one of the host's own. Without it, no peer
+    /// is held to any but the bounds of its connections.
+    pub fn limited_by(mut self, limit: Arc<dyn MessageLimit>) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// `brake`, the messages of peers held to the limit before it.
+    pub(crate) fn limiting(
+        &self,
+        brake: PreIngressHook,
+        (refusals, parser): (&Refusals, CustomParser),
+    ) -> PreIngressHook {
+        match &self.limit {
+            None => brake,
+            Some(limit) => {
+                limited(limit.clone(), self.traffic.clone(), refusals.clone(), parser, brake)
+            }
+        }
     }
 
     pub(crate) fn traffic(&self) -> &Arc<Traffic> {

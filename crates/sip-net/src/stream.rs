@@ -24,16 +24,19 @@ mod inbound;
 mod keeping;
 mod limits;
 mod outbox;
+mod rate;
 mod secure;
 mod table;
 mod tcp;
 
 pub use bytes::{ByteDuplex, ByteListener, ByteStream, ByteStreams};
 pub use counters::{CloseReason, StreamCounters};
-pub use door::{site_of, DoorLimits, Rate, TurnedAway};
+pub use door::{site_of, DoorLimits, TurnedAway};
 pub use endpoint::{canonical, StreamEndpoint, StreamWatch};
 pub use inbound::QueuePlace;
 pub use limits::{BindStreamOpts, StreamLimits};
+pub use rate::Rate;
+pub(crate) use rate::Rates;
 pub(crate) use secure::PeerKey;
 pub use secure::{
     BadPeerName, Ends, Insecure, PeerCertificate, PeerIdentity, PeerName, Secured, Securing,

@@ -389,7 +389,7 @@ fn deliver(shared: Arc<SimShared>, raw: Vec<u8>, src: SocketAddr, dst: SocketAdd
         let load = queue.load();
         let mut arrival = Arrival::new(Bytes::from(raw));
         match crate::pre_ingress::judge(pre.as_ref(), &mut arrival, src, load, &counters) {
-            PreIngressAction::Drop => {
+            PreIngressAction::Drop | PreIngressAction::Close => {
                 counters.pre_ingress_dropped.fetch_add(1, Ordering::Relaxed);
             }
             PreIngressAction::Reply { datagram, to } => {

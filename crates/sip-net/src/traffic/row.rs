@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use sip_message::{Method, SipMessage, Transport};
 
+use crate::limit::Over;
 use crate::stream::{CloseReason, Insecure};
 
 /// Every transport, in label order.
@@ -83,7 +84,8 @@ const OTHER: usize = Method::NATIVE_TOKENS.len();
 pub struct MessageKind(usize);
 
 impl MessageKind {
-    fn of_method(method: &str) -> Self {
+    /// That of the requests `method`.
+    pub fn of_method(method: &str) -> Self {
         let known = Method::NATIVE_TOKENS.iter().position(|token| *token == method);
         Self(known.unwrap_or(OTHER))
     }
@@ -107,6 +109,10 @@ impl MessageKind {
         }
         let method = written.split(|byte| *byte == b' ').next().unwrap_or_default();
         std::str::from_utf8(method).map_or(Self(OTHER), Self::of_method)
+    }
+
+    pub fn is_request(self) -> bool {
+        self.0 <= OTHER
     }
 
     /// The metric-label spelling.
@@ -161,6 +167,7 @@ pub struct Row {
     dialled: [AtomicU64; Insecure::ALL.len() + 2],
     unreached: AtomicU64,
     strays: AtomicU64,
+    over_limit: [[AtomicU64; KINDS.len()]; Over::ALL.len()],
 }
 
 fn bump(count: Option<&AtomicU64>) {
@@ -205,6 +212,15 @@ impl Row {
     /// and that was refused to it.
     pub fn strayed(&self) {
         bump(Some(&self.strays));
+    }
+
+    /// Counts one message past the limit set on the peer.
+    pub(crate) fn limited(&self, over: Over, kind: MessageKind) {
+        bump(self.over_limit.get(over as usize).and_then(|counts| counts.get(kind.0)));
+    }
+
+    pub fn over_limit(&self, over: Over, kind: MessageKind) -> u64 {
+        read(self.over_limit.get(over as usize).and_then(|counts| counts.get(kind.0)))
     }
 
     /// The connections open now.

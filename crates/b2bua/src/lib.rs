@@ -60,6 +60,7 @@ pub mod initial_consult;
 pub mod lifecycle;
 pub mod limiter;
 pub mod loops;
+pub mod message_limit;
 pub mod metrics;
 pub mod model_invariants;
 pub mod new_calls;

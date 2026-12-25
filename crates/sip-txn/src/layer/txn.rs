@@ -20,6 +20,7 @@ use super::home::HomeId;
 use super::key::{ServerTxnId, ServerTxnKey};
 use super::lifetime::Lifetime;
 use super::next_hop::NextHop;
+use super::refusals::HeldInvite;
 use super::reliable::{Back, Toward};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -316,7 +317,7 @@ impl Transaction {
             answer_origin: None,
             lifetime,
             orphaned: false,
-            held: false,
+            held: None,
             seeded: false,
             copies: None,
             cancel_copies: None,
@@ -540,7 +541,7 @@ pub(super) struct Transaction {
     /// whose identity the node's shared refusals hold while it lives, so no
     /// stage ahead of this layer refuses a copy of it; leaving the map
     /// releases the hold.
-    pub(super) held: bool,
+    pub(super) held: Option<HeldInvite>,
     /// A server INVITE transaction a seed rebuilt from a record, not one a
     /// request this layer received opened: it answers no copy of its own.
     pub(super) seeded: bool,

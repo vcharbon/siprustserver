@@ -29,6 +29,7 @@
 pub mod arrival;
 pub mod capture;
 pub mod fragmentation;
+pub mod limit;
 pub mod listeners;
 pub mod net;
 pub mod parse_guard;
@@ -44,6 +45,7 @@ pub mod types;
 
 pub use arrival::{framing_of, Arrival};
 pub use capture::CaptureEndpoint;
+pub use limit::{MessageLimit, PeerRates};
 pub use net::{SignalingNetwork, UdpEndpoint};
 pub use parse_guard::{parse_datagram, ParseOutcome, ParserPanicked};
 pub use real::RealSignalingNetwork;

@@ -292,16 +292,20 @@ async fn deliver<'a>(
         return Ok(());
     }
     let counters = &shared.datagrams;
-    let mut arrival = Arrival::on_connection(message);
+    let mut arrival = Arrival::on_connection(message, shared.transport(), reading.peer.clone());
     let load = shared.inbound.load();
     let hook = shared.pre_ingress.as_ref();
     let verdict = pre_ingress::judge(hook, &mut arrival, connection.peer, load, counters);
-    if matches!(verdict, PreIngressAction::Drop | PreIngressAction::Reply { .. }) {
+    if !matches!(verdict, PreIngressAction::Accept | PreIngressAction::AcceptAhead) {
         let kind = MessageKind::of_written(arrival.raw());
         reading.row(shared).message(shared.transport(), Direction::In, kind);
     }
     match verdict {
         PreIngressAction::Drop => bump(&counters.pre_ingress_dropped),
+        PreIngressAction::Close => {
+            bump(&counters.pre_ingress_dropped);
+            return Err(CloseReason::OverLimit);
+        }
         PreIngressAction::Reply { datagram, .. } => {
             bump(&counters.pre_ingress_replies);
             let kind = MessageKind::of_written(&datagram);
@@ -315,7 +319,6 @@ async fn deliver<'a>(
             let arrival_ms = u64::try_from(shared.clock.now_ms()).unwrap_or(0);
             let mut packet = arrival.into_packet(connection.peer, arrival_ms);
             packet.connection = Some(connection.id);
-            packet.peer = reading.peer.clone();
             let Some(place) = place(shared, connection, reading, packet.raw.len()).await else {
                 shared.inbound.refused(&packet);
                 bump(&counters.tail_dropped);

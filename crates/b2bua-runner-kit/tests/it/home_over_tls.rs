@@ -4,6 +4,7 @@
 //! never served plain: the boot is refused instead.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use b2bua::B2buaCore;
 use b2bua_runner_kit::{ConfigCheck, Connections, FurtherHome, RunnerBase, RunnerEnv};
 use sip_clock::Clock;
 use sip_message::{sniff, Transport};
+use sip_net::limit::{LimitVerdict, MessageLimit, PeerMessage};
 use sip_net::stream::{ByteStream, Ends, Insecure, PeerName, Secured, Securing};
 use sip_net::{
     BindStreamOpts, BindUdpOpts, RealSignalingNetwork, SignalingNetwork, Traffic, UdpEndpoint,
@@ -84,6 +86,19 @@ impl Securing for Noting {
 
     fn expected(&self, address: SocketAddr) -> Vec<PeerName> {
         self.0.expected(address)
+    }
+}
+
+/// Refuses all it may once the first call is open.
+#[derive(Default)]
+struct OneCall(AtomicBool);
+
+impl MessageLimit for OneCall {
+    fn judge(&self, message: &PeerMessage<'_>) -> LimitVerdict {
+        if message.opens_a_call && !self.0.swap(true, Ordering::Relaxed) {
+            return LimitVerdict::Pass;
+        }
+        LimitVerdict::Refuse
     }
 }
 
@@ -208,6 +223,7 @@ async fn a_peers_call_goes_through_and_a_stranger_is_let_in_nowhere() {
     let noting = Noting(tls(NODE_NAME, (&carriers, &carriers), None), let_in_on.clone());
     let connections =
         Connections::default().secured("trunks", Arc::new(noting)).counted_in(traffic);
+    let connections = connections.limited_by(Arc::new(OneCall::default()));
     let env = env(first, second, Transport::Tls);
     let metrics = env.metrics_addr.parse().expect("an address");
     let (base, core) = node(env, &connections, callee.local_addr().expect("bound")).await;
@@ -228,6 +244,14 @@ async fn a_peers_call_goes_through_and_a_stranger_is_let_in_nowhere() {
     trunk.send_to(request("ACK", target, &to, 1).as_bytes(), second).await.expect("sends");
     answers(&callee, "ACK").await;
 
+    let another = invite.replace("over-tls", "one-too-many").replace("INVITE1", "INVITE9");
+    trunk.send_to(another.as_bytes(), second).await.expect("sends");
+    let refused = heard(&*trunk).await;
+    assert!(refused.starts_with("SIP/2.0 503 ") && refused.contains("one-too-many"), "{refused}");
+    let ack = another.replace("INVITE sip", "ACK sip").replace("1 INVITE", "1 ACK");
+    let ack = ack.replace(&format!("<sip:15556789@{NODE_NAME}>"), &header(&refused, "To"));
+    trunk.send_to(ack.as_bytes(), second).await.expect("sends");
+
     let foreign = tls(TRUNK, (&others, &carriers), Some(second));
     let stranger = party("127.0.0.95:0", foreign).await;
     let options = request("OPTIONS", &format!("sip:{second}"), "<sip:node.example>", 1);
@@ -246,8 +270,11 @@ async fn a_peers_call_goes_through_and_a_stranger_is_let_in_nowhere() {
     let says = |line: &str| assert!(body.lines().any(|told| told == line), "{line}:\n{body}");
     let of_trunk = "peer=\"trunk.example\",transport=\"tls\"";
     says(&format!("sip_net_connections_open{{{of_trunk},direction=\"in\"}} 1"));
-    says(&format!("sip_net_messages_total{{{of_trunk},direction=\"in\",kind=\"INVITE\"}} 1"));
-    says(&format!("sip_net_messages_total{{{of_trunk},direction=\"in\",kind=\"ACK\"}} 1"));
+    says(&format!("sip_net_messages_total{{{of_trunk},direction=\"in\",kind=\"INVITE\"}} 2"));
+    says(&format!("sip_net_messages_total{{{of_trunk},direction=\"in\",kind=\"ACK\"}} 2"));
+    let limited = "sip_net_message_limit_total{peer=\"trunk.example\"";
+    says(&format!("{limited},verdict=\"refused\",kind=\"INVITE\"}} 1"));
+    says(&format!("{limited},verdict=\"spared\",kind=\"ACK\"}} 2"));
     says(&format!("sip_net_messages_total{{{of_trunk},direction=\"out\",kind=\"2xx\"}} 1"));
     says("sip_net_listener_handshakes_total{listener=\"trunks\",result=\"secured\"} 1");
     says("sip_net_listener_handshakes_total{listener=\"trunks\",result=\"untrusted\"} 1");

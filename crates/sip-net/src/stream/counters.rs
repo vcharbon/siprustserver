@@ -32,6 +32,8 @@ pub enum CloseReason {
     /// [`first_message_within`](super::StreamLimits::first_message_within) or
     /// [`idle_within`](super::StreamLimits::idle_within).
     Idle,
+    /// Its peer sent more than a [`MessageLimit`](crate::limit::MessageLimit) bears.
+    OverLimit,
     /// The endpoint was dropped.
     Released,
     /// Its peer is accepted no more: its certificate ended or was revoked, or
@@ -46,7 +48,7 @@ pub enum CloseReason {
 
 impl CloseReason {
     /// Every reason, in counter order.
-    pub const ALL: [CloseReason; 11] = [
+    pub const ALL: [CloseReason; 12] = [
         CloseReason::PeerClosed,
         CloseReason::Broken,
         CloseReason::Framing,
@@ -54,6 +56,7 @@ impl CloseReason {
         CloseReason::InboundFull,
         CloseReason::NotReading,
         CloseReason::Idle,
+        CloseReason::OverLimit,
         CloseReason::Released,
         CloseReason::PeerUnfit,
         CloseReason::RefusedByPeer,
@@ -70,6 +73,7 @@ impl CloseReason {
             CloseReason::InboundFull => "inbound_full",
             CloseReason::NotReading => "not_reading",
             CloseReason::Idle => "idle",
+            CloseReason::OverLimit => "over_limit",
             CloseReason::Released => "released",
             CloseReason::PeerUnfit => "peer_unfit",
             CloseReason::RefusedByPeer => "refused_by_peer",

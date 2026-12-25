@@ -1,9 +1,11 @@
 //! Whom a door lets in, on the paused clock.
 
 use std::net::Ipv4Addr;
+use std::time::Duration;
 
 use tokio::time::advance;
 
+use super::super::rate::REMEMBERED;
 use super::*;
 use crate::stream::secure::{PeerKeys, PeerName};
 

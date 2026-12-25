@@ -217,7 +217,7 @@ async fn recv_loop(
         let mut arrival = Arrival::new(Bytes::copy_from_slice(buf.get(..n).unwrap_or(&buf)));
         let load = queue.load();
         match pre_ingress::judge(pre_ingress.as_ref(), &mut arrival, src, load, &counters) {
-            PreIngressAction::Drop => {
+            PreIngressAction::Drop | PreIngressAction::Close => {
                 counters.pre_ingress_dropped.fetch_add(1, Ordering::Relaxed);
             }
             PreIngressAction::Reply { datagram, to } => {

@@ -363,6 +363,7 @@ its count falls. With a mean call duration `T`, `L` live calls and a ceiling `C`
 | `sip_net_listener_turned_away_total{listener,reason}` | Connections closed at the door. `full`: strangers or too many peers fill the listener. `address_full`, `address_rate`: one address opens too many. `peer_full`, `peer_rate`: one authenticated peer does. |
 | `sip_net_listener_handshakes_total{listener,result}` | Connections that a TLS listener secured, or why it refused them. `crowded` shows a flood. |
 | `sip_net_messages_total{peer,transport,direction,kind}` | The messages of each authenticated peer, those that the overload brake answers included: which one sends too much. |
+| `sip_net_message_limit_total{peer,verdict,kind}` | Messages past the limit that you set on peers. `spared` counts those that a limit never refuses: BYE, ACK, CANCEL, PRACK, answers, emergency calls. |
 | `sip_net_listener_pre_ingress_total{listener,action}` | What the overload brake did with the messages of a TCP or TLS home. `replied` is the 503 of the brake. |
 | `sip_net_messages_unreached_total{peer}` | Messages that no connection took to a peer. `_overflow` includes the peers that the worker never connected to. |
 | `b2bua_cap_trips_total{cap}` | Calls ended for a bound. |

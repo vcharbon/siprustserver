@@ -4,11 +4,13 @@
 //! parsing the datagram again.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use sip_message::parser::Framing;
-use sip_message::{Bytes, SipParser};
+use sip_message::{Bytes, SipParser, Transport};
 
 use crate::parse_guard::{parse_datagram, ParseOutcome};
+use crate::stream::PeerIdentity;
 use crate::types::UdpPacket;
 
 /// A received datagram and, once a hook asked for it, its parse. The parse
@@ -18,24 +20,45 @@ use crate::types::UdpPacket;
 pub struct Arrival {
     raw: Bytes,
     parsed: Option<Box<ParseOutcome>>,
-    on_connection: bool,
+    connection: Option<Carrier>,
+}
+
+/// The connection a message was read from.
+#[derive(Debug)]
+struct Carrier {
+    transport: Transport,
+    peer: Option<Arc<PeerIdentity>>,
 }
 
 impl Arrival {
     /// The datagram `raw`, not parsed yet.
     pub fn new(raw: Bytes) -> Self {
-        Self { raw, parsed: None, on_connection: false }
+        Self { raw, parsed: None, connection: None }
     }
 
-    /// The message `raw` read from a connection, not parsed yet.
-    pub fn on_connection(raw: Bytes) -> Self {
-        Self { on_connection: true, ..Self::new(raw) }
+    /// The message `raw` read from a connection over `transport` to `peer`, `None`
+    /// where nobody is authenticated, not parsed yet.
+    pub fn on_connection(
+        raw: Bytes,
+        transport: Transport,
+        peer: Option<Arc<PeerIdentity>>,
+    ) -> Self {
+        Self { connection: Some(Carrier { transport, peer }), ..Self::new(raw) }
     }
 
     /// Whether it came on a connection: its sender sends no copy, and it waits
     /// where it is instead of being lost at a full queue.
     pub fn came_once(&self) -> bool {
-        self.on_connection
+        self.connection.is_some()
+    }
+
+    /// The authenticated peer that sent it, if any.
+    pub fn peer(&self) -> Option<&Arc<PeerIdentity>> {
+        self.connection.as_ref()?.peer.as_ref()
+    }
+
+    pub fn transport(&self) -> Transport {
+        self.connection.as_ref().map_or(Transport::Udp, |carrier| carrier.transport)
     }
 
     /// The datagram's bytes.
@@ -49,7 +72,7 @@ impl Arrival {
     /// the reading is the same whichever stage made it. The message shares the
     /// datagram's buffer.
     pub fn parse(&mut self, parser: &dyn SipParser) -> &ParseOutcome {
-        let (raw, framing) = (&self.raw, framing_of(self.on_connection));
+        let (raw, framing) = (&self.raw, framing_of(self.came_once()));
         self.parsed.get_or_insert_with(|| {
             Box::new(parse_datagram(raw.clone(), |b| parser.parse_framed(b, framing)))
         })
@@ -63,7 +86,8 @@ impl Arrival {
     /// The queued packet: the datagram from `src` stamped `arrival_ms`, with
     /// its parse when one was made.
     pub fn into_packet(self, src: SocketAddr, arrival_ms: u64) -> UdpPacket {
-        UdpPacket { parsed: self.parsed, ..UdpPacket::unparsed(self.raw, src, arrival_ms) }
+        let peer = self.connection.and_then(|carrier| carrier.peer);
+        UdpPacket { parsed: self.parsed, peer, ..UdpPacket::unparsed(self.raw, src, arrival_ms) }
     }
 }
 
@@ -131,7 +155,10 @@ mod tests {
         let raw = Bytes::from(unstated);
         let parser = CustomParser::new();
         assert!(matches!(Arrival::new(raw.clone()).parse(&parser), Ok(Ok(_))));
-        assert!(matches!(Arrival::on_connection(raw).parse(&parser), Ok(Err(_))));
+        assert!(matches!(
+            Arrival::on_connection(raw, Transport::Tcp, None).parse(&parser),
+            Ok(Err(_))
+        ));
     }
 
     #[test]

@@ -329,8 +329,8 @@ impl Owner {
     fn hold_seeded_identity(&mut self, id: TxnRef<'_>) {
         let Some(refusals) = self.refusals.clone() else { return };
         let Some(txn) = self.txn_mut(id) else { return };
-        txn.held = true;
-        refusals.hold(txn.branch(), &txn.call_id, &txn.from_tag);
+        let held = refusals.hold((txn.branch(), &txn.call_id, &txn.from_tag), txn.with_peer());
+        txn.held = Some(held);
     }
 
     /// A client INVITE keyed by `invite`'s branch, attributed from its Via as

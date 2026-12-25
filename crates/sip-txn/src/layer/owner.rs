@@ -435,8 +435,8 @@ impl Owner {
                 if self.unattributed.left(&t.call_id, id) {
                     self.unattributed_settled(&t.call_id);
                 }
-                if t.held {
-                    self.release_hold(t.branch(), &t.call_id, &t.from_tag);
+                if let (Some(refusals), Some(held)) = (&self.refusals, t.held.take()) {
+                    refusals.release(held);
                 }
                 self.sync_active();
                 if t.orphaned {

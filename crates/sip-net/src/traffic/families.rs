@@ -6,13 +6,15 @@ use sip_message::Transport;
 
 use super::row::{kinds, DialResult, Direction, OpenedBy, Row, TRANSPORTS};
 use super::Traffic;
+use crate::limit::Over;
 use crate::stream::{CloseReason, Insecure};
 
 assert_exposition_order!(OpenedBy: Peer, ThisSide);
 assert_exposition_order!(Direction: In, Out);
+assert_exposition_order!(Over: Refused, Spared, Closed, Fault);
 assert_exposition_order!(CloseReason:
-    PeerClosed, Broken, Framing, SlowMessage, InboundFull, NotReading, Idle, Released, PeerUnfit,
-    RefusedByPeer, Fault);
+    PeerClosed, Broken, Framing, SlowMessage, InboundFull, NotReading, Idle, OverLimit, Released,
+    PeerUnfit, RefusedByPeer, Fault);
 assert_exposition_order!(Insecure:
     Crowded, Slow, Broken, Protocol, ServerName, NoCertificate, Untrusted, ChainTooLong, Dates,
     Revoked, RevocationUnknown, Unnamed, KeyNotProven, RefusedByPeer, Fault);
@@ -25,9 +27,11 @@ const OPENED_BY_VALUES: [&str; 2] = label_values!(OpenedBy::ALL, OpenedBy::label
 const OPENED_BY: Dim = Dim::new("direction", &OPENED_BY_VALUES);
 const WAY_VALUES: [&str; 2] = label_values!(Direction::ALL, Direction::label);
 const WAY: Dim = Dim::new("direction", &WAY_VALUES);
-const REASON_VALUES: [&str; 11] = label_values!(CloseReason::ALL, CloseReason::label);
+const REASON_VALUES: [&str; 12] = label_values!(CloseReason::ALL, CloseReason::label);
 const REASON: Dim = Dim::new("reason", &REASON_VALUES);
 const KIND: Dim = Dim::new("kind", &super::row::KINDS);
+const VERDICT_VALUES: [&str; 4] = label_values!(Over::ALL, Over::label);
+const VERDICT: Dim = Dim::new("verdict", &VERDICT_VALUES);
 /// A dial's outcome: `opened`, `not_connected`, or why it was not secured.
 const RESULT: Dim = Dim::new("result", &[]);
 
@@ -80,8 +84,16 @@ const STRAYS: Family = Family::counter(
 )
 .semi_open();
 
+const LIMITED: Family = Family::counter(
+    "sip_net_message_limit_total",
+    Labels::Product(&[PEER, VERDICT, KIND]),
+    "Messages of a peer that the limit set on peers did not simply pass, by kind: refused, spared (past the limit and let through, because it ends or completes something or is an emergency call), closed with its connection, or fault (the limit failed, and the message passed).",
+)
+.semi_open();
+
 /// The families of a [`Traffic`], in exposition order.
-pub const FAMILIES: &[Family] = &[OPEN, OPENED, CLOSED, DIALS, MESSAGES, UNREACHED, STRAYS];
+pub const FAMILIES: &[Family] =
+    &[OPEN, OPENED, CLOSED, DIALS, MESSAGES, UNREACHED, STRAYS, LIMITED];
 
 type Counts = Vec<(Vec<String>, u64)>;
 
@@ -137,6 +149,13 @@ impl Traffic {
                 met.map(|count| (labels(peer, []), count)).into_iter().collect()
             })
         };
+        let limited = of_each(&|peer, row| {
+            let each = Over::ALL.into_iter().flat_map(|over| kinds().map(move |kind| (over, kind)));
+            let named = each.map(|(over, kind)| {
+                (labels(peer, [over.label(), kind.label()]), row.over_limit(over, kind))
+            });
+            named.filter(|(_, count)| *count > 0).collect()
+        });
         let mut text = String::new();
         OPEN.render_rows(&mut text, by_connection(Row::open_now));
         OPENED.render_rows(&mut text, by_connection(Row::opened_so_far));
@@ -145,6 +164,7 @@ impl Traffic {
         MESSAGES.render_rows(&mut text, messages);
         UNREACHED.render_rows(&mut text, by_peer(Row::messages_unreached));
         STRAYS.render_rows(&mut text, by_peer(Row::strays));
+        LIMITED.render_rows(&mut text, limited);
         text
     }
 }

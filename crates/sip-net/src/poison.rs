@@ -1,7 +1,7 @@
 //! The crate's named locks (ADR-0051 §7): every [`crate::queue::PacketQueue`]
 //! takes its state under `packet_queue`, a stream endpoint whom it let in, its connections,
 //! what they received and what each has to write under theirs, a node the peers it
-//! counts under `traffic`, and a poisoned one is recovered and
+//! counts under `traffic`, a limit what each spent under `peer_rates`, and a poisoned one is recovered and
 //! counted (`sip_net_poisoned_lock_recoveries_total{lock}`).
 
 use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -10,6 +10,7 @@ use lock_poison::Recoveries;
 use metric_catalogue::{Dim, Family, Labels};
 
 const PACKET_QUEUE: &str = "packet_queue";
+const PEER_RATES: &str = "peer_rates";
 const STREAM_DOOR: &str = "stream_door";
 const STREAM_INBOUND: &str = "stream_inbound";
 const STREAM_OUTBOX: &str = "stream_outbox";
@@ -17,8 +18,8 @@ const STREAM_TABLE: &str = "stream_table";
 const TRAFFIC: &str = "traffic";
 
 /// Every lock name, in counter order: the `lock` label's values.
-pub const LOCKS: [&str; 6] =
-    [PACKET_QUEUE, STREAM_DOOR, STREAM_INBOUND, STREAM_OUTBOX, STREAM_TABLE, TRAFFIC];
+pub const LOCKS: [&str; 7] =
+    [PACKET_QUEUE, PEER_RATES, STREAM_DOOR, STREAM_INBOUND, STREAM_OUTBOX, STREAM_TABLE, TRAFFIC];
 
 /// The recoveries of the crate's locks in this process.
 pub static RECOVERIES: Recoveries<{ LOCKS.len() }> = Recoveries::new(LOCKS);
@@ -26,6 +27,11 @@ pub static RECOVERIES: Recoveries<{ LOCKS.len() }> = Recoveries::new(LOCKS);
 /// Lock a queue's state `m`.
 pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     RECOVERIES.mutex(m, PACKET_QUEUE)
+}
+
+/// Lock what the peers spent of their rates.
+pub(crate) fn peer_rates<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    RECOVERIES.mutex(m, PEER_RATES)
 }
 
 /// Lock whom a stream listener let in.

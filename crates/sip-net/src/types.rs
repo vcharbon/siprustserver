@@ -312,6 +312,8 @@ pub enum PreIngressAction {
     /// `pre_ingress_replies`). The ingress brake's stateless 503 path, whose
     /// `to` is the request's response target (RFC 3261 §18.2.2).
     Reply { datagram: Vec<u8>, to: SocketAddr },
+    /// End the connection it came on, nothing answered; a datagram is dropped.
+    Close,
 }
 
 /// Arrival-time filter installed at `bind_udp`. Receives the datagram (its

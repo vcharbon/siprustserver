@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use sip_message::generators::GenerateError;
 use sip_message::{SipRequest, SipResponse};
+use sip_net::stream::PeerName;
 use sip_retransmit::{Class, COPY_WINDOW};
 use tokio::time::Instant;
 
@@ -54,6 +55,11 @@ pub enum RefusedCopy {
     Absorbed,
 }
 
+/// The hold on the identity of an INVITE a server transaction opened with, given back
+/// with [`InviteRefusals::release`] as it leaves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct HeldInvite(u64);
+
 /// What the transaction layer decides for an INVITE no transaction matches.
 pub(super) enum Admission {
     /// A copy of a refused INVITE: it draws that refusal again, or nothing
@@ -62,7 +68,7 @@ pub(super) enum Admission {
     /// Refused now, at the caller's ceiling.
     Refuse,
     /// Admitted; `held` when its identity is now held for a transaction.
-    Admit { held: bool },
+    Admit { held: Option<HeldInvite> },
 }
 
 /// One node's refusals of new INVITEs. Clone shares the instance.
@@ -90,7 +96,8 @@ struct Shared {
 /// identity, and the first arrival of the refusal it was queued for.
 type Queued = (Instant, u64, Instant);
 
-/// The identities (top-`Via` branch, Call-ID, From-tag) as keyed hashes:
+/// The identities (top-`Via` branch, Call-ID, From-tag, authenticated peer) as keyed
+/// hashes:
 /// those refused, each with the copies of its INVITE, until 64·T1 after its
 /// last copy (Timer B, the longest a UAC retransmits an INVITE), queued in
 /// the order they are due to be looked at; and those a live server
@@ -193,8 +200,8 @@ impl InviteRefusals {
     /// Whether `req` is a copy of an INVITE refused in the last 64·T1 after
     /// its last copy, counted, and what it draws (ADR-0063 §1): the refusal
     /// on Timer A's schedule, nothing past it. `None` for no refused INVITE.
-    pub fn refused_copy(&self, req: &SipRequest) -> Option<RefusedCopy> {
-        let key = self.key(req);
+    pub fn refused_copy(&self, req: &SipRequest, of: Option<&PeerName>) -> Option<RefusedCopy> {
+        let key = self.key(req, of);
         let mut memo = self.lock();
         let copy = memo.copy(key);
         self.mirror(&memo);
@@ -222,8 +229,8 @@ impl InviteRefusals {
     }
 
     /// Refuse the INVITE `req` unless a live server transaction holds it.
-    pub fn refuse(&self, req: &SipRequest) -> Verdict {
-        let key = self.key(req);
+    pub fn refuse(&self, req: &SipRequest, of: Option<&PeerName>) -> Verdict {
+        let key = self.key(req, of);
         let mut memo = self.lock();
         if memo.held.contains_key(&key) {
             return Verdict::Held;
@@ -235,8 +242,8 @@ impl InviteRefusals {
 
     /// Whether `req` shares the identity of an INVITE refused in the last
     /// 64·T1: a copy of it, or the ACK to its refusal (RFC 3261 §17.1.1.3).
-    pub fn refused(&self, req: &SipRequest) -> bool {
-        let key = self.key(req);
+    pub fn refused(&self, req: &SipRequest, of: Option<&PeerName>) -> bool {
+        let key = self.key(req, of);
         let mut memo = self.lock();
         let refused = memo.holds_refusal(key);
         self.mirror(&memo);
@@ -248,8 +255,12 @@ impl InviteRefusals {
     /// the RFC schedule, absorbed past it and counted; otherwise it is
     /// refused when `refuse`, else admitted, and an initial one (no To-tag)
     /// is held until [`release`](Self::release).
-    pub(super) fn admit(&self, req: &SipRequest, refuse: bool) -> Admission {
-        let key = self.key(req);
+    pub(super) fn admit(
+        &self,
+        (req, of): (&SipRequest, Option<&PeerName>),
+        refuse: bool,
+    ) -> Admission {
+        let key = self.key(req, of);
         let mut memo = self.lock();
         let admission = if let Some(copy) = memo.copy(key) {
             self.count(Some(copy));
@@ -259,9 +270,9 @@ impl InviteRefusals {
             Admission::Refuse
         } else if req.to().tag().is_none() {
             memo.hold(key);
-            Admission::Admit { held: true }
+            Admission::Admit { held: Some(HeldInvite(key)) }
         } else {
-            Admission::Admit { held: false }
+            Admission::Admit { held: None }
         };
         self.mirror(&memo);
         admission
@@ -270,19 +281,18 @@ impl InviteRefusals {
     /// Hold the identity (`branch`, `call_id`, `from_tag`) for a server
     /// transaction rebuilt from a record, which no judgement admitted. The
     /// call exists on this node, so any refusal of that identity is cleared.
-    pub(super) fn hold(&self, branch: &str, call_id: &str, from_tag: &str) {
-        let key = self.identity(branch, call_id, from_tag);
+    pub(super) fn hold(&self, txn: (&str, &str, &str), of: Option<&PeerName>) -> HeldInvite {
+        let key = self.identity(txn, of);
         let mut memo = self.lock();
         memo.refused.remove(&key);
         memo.hold(key);
         self.mirror(&memo);
+        HeldInvite(key)
     }
 
-    /// Release one hold on the identity (`branch`, `call_id`, `from_tag`),
-    /// taken by [`admit`](Self::admit) or [`hold`](Self::hold) for a
+    /// Release a hold [`admit`](Self::admit) or [`hold`](Self::hold) gave a
     /// transaction now leaving.
-    pub(super) fn release(&self, branch: &str, call_id: &str, from_tag: &str) {
-        let key = self.identity(branch, call_id, from_tag);
+    pub(super) fn release(&self, HeldInvite(key): HeldInvite) {
         let mut memo = self.lock();
         if let Some(n) = memo.held.get_mut(&key) {
             *n -= 1;
@@ -294,22 +304,26 @@ impl InviteRefusals {
 
     /// The key of `req`'s transaction identity. An ACK to a non-2xx final
     /// shares its INVITE's branch, Call-ID and From-tag (RFC 3261 §17.1.1.3).
-    fn key(&self, req: &SipRequest) -> u64 {
-        self.identity(
-            req.top_via().branch().unwrap_or_default(),
-            req.call_id().as_str(),
-            req.from().tag().unwrap_or_default(),
-        )
+    fn key(&self, req: &SipRequest, of: Option<&PeerName>) -> u64 {
+        let branch = req.top_via().branch().unwrap_or_default();
+        let from_tag = req.from().tag().unwrap_or_default();
+        self.identity((branch, req.call_id().as_str(), from_tag), of)
     }
 
-    /// The memo's key of (`branch`, `call_id`, `from_tag`), the branch hashed
-    /// ignoring ASCII case as it compares (RFC 3261 §7.3.1).
-    fn identity(&self, branch: &str, call_id: &str, from_tag: &str) -> u64 {
+    /// The memo's key of (`branch`, `call_id`, `from_tag`) as the authenticated peer
+    /// `of` states it: what one states stands for nothing of another's. The branch is
+    /// hashed ignoring ASCII case as it compares (RFC 3261 §7.3.1).
+    fn identity(
+        &self,
+        (branch, call_id, from_tag): (&str, &str, &str),
+        of: Option<&PeerName>,
+    ) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut state = self.shared.hasher.build_hasher();
         sip_message::header::hash_branch(branch, &mut state);
         call_id.hash(&mut state);
         from_tag.hash(&mut state);
+        of.hash(&mut state);
         state.finish()
     }
 
@@ -354,16 +368,23 @@ Content-Length: 0\r\n\r\n"
         }))
     }
 
+    fn admitted(admission: Admission) -> HeldInvite {
+        match admission {
+            Admission::Admit { held: Some(held) } => held,
+            _ => panic!("it is admitted, and held"),
+        }
+    }
+
     /// The first refusal of an INVITE is its first; a copy is refused again.
     #[tokio::test(start_paused = true)]
     async fn a_refused_invite_is_remembered() {
         let r = refusals();
         assert!(!r.remembers());
-        assert_eq!(r.refuse(&invite("z9hG4bK-a", None)), Verdict::Refused { first: true });
+        assert_eq!(r.refuse(&invite("z9hG4bK-a", None), None), Verdict::Refused { first: true });
         assert!(r.remembers());
-        assert_eq!(r.refuse(&invite("z9hG4bK-a", None)), Verdict::Refused { first: false });
-        assert!(r.refused(&invite("z9hG4bK-a", None)));
-        assert!(!r.refused(&invite("z9hG4bK-b", None)));
+        assert_eq!(r.refuse(&invite("z9hG4bK-a", None), None), Verdict::Refused { first: false });
+        assert!(r.refused(&invite("z9hG4bK-a", None), None));
+        assert!(!r.refused(&invite("z9hG4bK-b", None), None));
     }
 
     /// An INVITE the layer admitted is held: a stage ahead of it spares its
@@ -372,11 +393,11 @@ Content-Length: 0\r\n\r\n"
     async fn an_admitted_invite_is_spared_until_released() {
         let r = refusals();
         let req = invite("z9hG4bK-a", None);
-        assert!(matches!(r.admit(&req, false), Admission::Admit { held: true }));
-        assert_eq!(r.refuse(&req), Verdict::Held);
+        let held = admitted(r.admit((&req, None), false));
+        assert_eq!(r.refuse(&req, None), Verdict::Held);
         assert!(!r.remembers(), "sparing remembers no refusal");
-        r.release("z9hG4bK-a", "z9hG4bK-a@10.0.0.1", "alice-tag");
-        assert_eq!(r.refuse(&req), Verdict::Refused { first: true });
+        r.release(held);
+        assert_eq!(r.refuse(&req, None), Verdict::Refused { first: true });
     }
 
     /// An INVITE refused ahead of the layer is refused again by it, whatever
@@ -385,10 +406,10 @@ Content-Length: 0\r\n\r\n"
     async fn the_layer_repeats_a_refusal_made_ahead_of_it() {
         let r = refusals();
         let req = invite("z9hG4bK-a", None);
-        r.refuse(&req);
-        assert!(matches!(r.admit(&req, false), Admission::Repeat(RefusedCopy::Answered)));
-        assert!(matches!(r.admit(&invite("z9hG4bK-b", None), true), Admission::Refuse));
-        assert_eq!(r.refuse(&invite("z9hG4bK-b", None)), Verdict::Refused { first: false });
+        r.refuse(&req, None);
+        assert!(matches!(r.admit((&req, None), false), Admission::Repeat(RefusedCopy::Answered)));
+        assert!(matches!(r.admit((&invite("z9hG4bK-b", None), None), true), Admission::Refuse));
+        assert_eq!(r.refuse(&invite("z9hG4bK-b", None), None), Verdict::Refused { first: false });
     }
 
     /// The copies of a refused INVITE draw its refusal for Timer A's
@@ -398,14 +419,14 @@ Content-Length: 0\r\n\r\n"
     async fn a_refused_invites_copies_draw_it_on_timer_as_schedule() {
         let r = refusals();
         let req = invite("z9hG4bK-a", None);
-        r.refuse(&req);
-        let drawn: Vec<_> = (0..8).map(|_| r.refused_copy(&req)).collect();
+        r.refuse(&req, None);
+        let drawn: Vec<_> = (0..8).map(|_| r.refused_copy(&req, None)).collect();
         let answered = drawn.iter().filter(|c| **c == Some(RefusedCopy::Answered)).count();
         assert_eq!(answered, 6, "Timer A's re-sends: {drawn:?}");
-        assert!(matches!(r.admit(&req, false), Admission::Repeat(RefusedCopy::Absorbed)));
+        assert!(matches!(r.admit((&req, None), false), Admission::Repeat(RefusedCopy::Absorbed)));
         assert_eq!(r.copies_absorbed(), 3);
         tokio::time::advance(Duration::from_millis(T1)).await;
-        assert_eq!(r.refused_copy(&req), Some(RefusedCopy::Answered), "T1 after");
+        assert_eq!(r.refused_copy(&req, None), Some(RefusedCopy::Answered), "T1 after");
     }
 
     /// A refusal copied past 64·T1 of its first arrival draws nothing and is
@@ -414,15 +435,15 @@ Content-Length: 0\r\n\r\n"
     async fn a_refusal_copied_past_64_t1_is_kept_and_answers_nothing() {
         let r = refusals();
         let req = invite("z9hG4bK-a", None);
-        r.refuse(&req);
+        r.refuse(&req, None);
         tokio::time::advance(Duration::from_millis(TIMER_B - 1)).await;
-        assert_eq!(r.refused_copy(&req), Some(RefusedCopy::Answered), "inside 64·T1");
+        assert_eq!(r.refused_copy(&req, None), Some(RefusedCopy::Answered), "inside 64·T1");
         tokio::time::advance(Duration::from_millis(TIMER_B - 1)).await;
-        assert_eq!(r.refused_copy(&req), Some(RefusedCopy::Absorbed), "past it");
+        assert_eq!(r.refused_copy(&req, None), Some(RefusedCopy::Absorbed), "past it");
         tokio::time::advance(Duration::from_millis(TIMER_B - 1)).await;
-        assert!(r.refused(&req), "64·T1 after its last copy, less 1 ms");
+        assert!(r.refused(&req, None), "64·T1 after its last copy, less 1 ms");
         tokio::time::advance(Duration::from_millis(1)).await;
-        assert_eq!(r.refused_copy(&req), None, "forgotten 64·T1 after its last copy");
+        assert_eq!(r.refused_copy(&req, None), None, "forgotten 64·T1 after its last copy");
     }
 
     /// An INVITE carrying a To-tag is never held: no stage ahead judges one.
@@ -430,7 +451,7 @@ Content-Length: 0\r\n\r\n"
     async fn an_in_dialog_invite_is_not_held() {
         let r = refusals();
         let req = invite("z9hG4bK-a", Some("bob-tag"));
-        assert!(matches!(r.admit(&req, false), Admission::Admit { held: false }));
+        assert!(matches!(r.admit((&req, None), false), Admission::Admit { held: None }));
     }
 
     /// Two transactions holding one identity keep it held until both leave.
@@ -438,12 +459,12 @@ Content-Length: 0\r\n\r\n"
     async fn a_hold_is_counted() {
         let r = refusals();
         let req = invite("z9hG4bK-a", None);
-        r.admit(&req, false);
-        r.admit(&req, false);
-        r.release("z9hG4bK-a", "z9hG4bK-a@10.0.0.1", "alice-tag");
-        assert_eq!(r.refuse(&req), Verdict::Held);
-        r.release("z9hG4bK-a", "z9hG4bK-a@10.0.0.1", "alice-tag");
-        assert_eq!(r.refuse(&req), Verdict::Refused { first: true });
+        let (one, other) =
+            (admitted(r.admit((&req, None), false)), admitted(r.admit((&req, None), false)));
+        r.release(one);
+        assert_eq!(r.refuse(&req, None), Verdict::Held);
+        r.release(other);
+        assert_eq!(r.refuse(&req, None), Verdict::Refused { first: true });
     }
 
     /// A refusal is forgotten after 64·T1, and the oldest first past the
@@ -451,15 +472,31 @@ Content-Length: 0\r\n\r\n"
     #[tokio::test(start_paused = true)]
     async fn a_refusal_is_forgotten_after_64_t1_or_past_capacity() {
         let r = refusals();
-        r.refuse(&invite("z9hG4bK-a", None));
+        r.refuse(&invite("z9hG4bK-a", None), None);
         tokio::time::advance(std::time::Duration::from_millis(TIMER_B)).await;
-        assert!(!r.refused(&invite("z9hG4bK-a", None)));
+        assert!(!r.refused(&invite("z9hG4bK-a", None), None));
         assert!(!r.remembers());
 
         let small = InviteRefusals::with_capacity(r.shared.answer.clone(), 1);
-        small.refuse(&invite("z9hG4bK-a", None));
-        small.refuse(&invite("z9hG4bK-b", None));
-        assert!(!small.refused(&invite("z9hG4bK-a", None)));
-        assert!(small.refused(&invite("z9hG4bK-b", None)));
+        small.refuse(&invite("z9hG4bK-a", None), None);
+        small.refuse(&invite("z9hG4bK-b", None), None);
+        assert!(!small.refused(&invite("z9hG4bK-a", None), None));
+        assert!(small.refused(&invite("z9hG4bK-b", None), None));
+    }
+
+    /// Two peers may state one identity, by mistake or not: the refusal of one is
+    /// not the other's, nor is its transaction.
+    #[test]
+    fn what_one_peer_states_stands_for_nothing_of_anothers() {
+        let (a, b) = (PeerName::new("a").expect("a name"), PeerName::new("b").expect("a name"));
+        let (r, req) = (refusals(), invite("z9hG4bK-a", None));
+        r.refuse(&req, Some(&a));
+        assert!(r.refused(&req, Some(&a)));
+        assert!(!r.refused(&req, Some(&b)) && !r.refused(&req, None));
+        let held = admitted(r.admit((&req, Some(&b)), false));
+        assert_eq!(r.refuse(&req, Some(&b)), Verdict::Held);
+        assert_eq!(r.refuse(&req, Some(&a)), Verdict::Refused { first: false });
+        r.release(held);
+        assert_eq!(r.refuse(&req, Some(&b)), Verdict::Refused { first: true });
     }
 }

@@ -341,7 +341,7 @@ impl Owner {
                 NewInvite::Admitted { held } => held,
             }
         } else {
-            false
+            None
         };
 
         // ── New server transaction ─────────────────────────────────────────────

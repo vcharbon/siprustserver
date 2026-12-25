@@ -343,6 +343,11 @@ places for the peers that connect from an address you did not state, set `known_
 `RecentPeers`, or to a memory of your own. Group the peers of an authority
 that can name many: each name it proves takes one of these places for the life of the worker.
 
+`limited_by` holds each authenticated peer to a number of messages. `PeerRates` gives every peer
+the same rates, of new calls and of messages; write a `MessageLimit` of your own to give each
+customer its own. Past the limit, a new call gets a 503 and a request in a dialog gets a 500 with
+a `Retry-After`. A limit can also close the connection.
+
 Then `spawn` and `spawn_anchored` start the worker on one socket for each home. A worker of several homes binds
 the address that each home shows: it cannot bind a private address and show a public one. The
 worker checks all the homes before it binds a socket, and refuses to start, with a line that

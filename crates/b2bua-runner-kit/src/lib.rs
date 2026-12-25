@@ -316,7 +316,9 @@ impl RunnerEnv {
         let mut further_homes = Vec::with_capacity(self.further_homes.len());
         let stated = self.further_homes.iter().zip(further_queues);
         for (home, (stated, queue_max)) in homes.iter().skip(1).zip(stated) {
-            let queue = (queue_max, brake_hook(queue_max));
+            let parser = self.addresses.front.parser(&self.parser_limits);
+            let hook = connections.limiting(brake_hook(queue_max), (&refusals, parser));
+            let queue = (queue_max, hook);
             let opts = self.bind_opts(homes_env::bound_at(home), queue);
             let endpoint = connections.bind(&net, (home, stated.limits), opts).await?;
             log_socket_buffers(name, endpoint.as_ref(), self.udp_rcvbuf, self.udp_sndbuf);

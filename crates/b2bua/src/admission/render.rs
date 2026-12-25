@@ -100,7 +100,24 @@ impl Refusals {
     pub fn answer(&self, req: &SipRequest) -> Result<SipResponse, GenerateError> {
         self.render.answer(req)
     }
+
+    /// The answer to `req`, whose sender is to send less: [`answer`](Self::answer)
+    /// outside a dialog, a 500 with a `Retry-After` in one (RFC 3261 §14.2).
+    pub fn answer_later(&self, req: &SipRequest) -> Result<SipResponse, GenerateError> {
+        if req.to().tag().is_none() {
+            return self.answer(req);
+        }
+        let retry_after = ("Retry-After".to_string().into(), RETRY_AFTER_S.to_string().into());
+        let opts = GenerateResponseOpts {
+            extra_headers: vec![SipHeader { name: retry_after.0, value: retry_after.1 }],
+            ..Default::default()
+        };
+        generate_response(req, 500, "Server Internal Error", &opts)
+    }
 }
+
+/// How long a peer told to send less waits before it repeats a request of a dialog.
+const RETRY_AFTER_S: u32 = 5;
 
 #[cfg(test)]
 mod tests {

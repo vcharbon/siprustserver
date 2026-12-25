@@ -7,6 +7,7 @@ use sip_message::{Method, Transport};
 
 use super::row::KINDS;
 use super::*;
+use crate::limit::Over;
 use crate::stream::Insecure;
 
 const TLS_IN: (Transport, OpenedBy) = (Transport::Tls, OpenedBy::Peer);
@@ -28,6 +29,7 @@ fn meet(traffic: &Traffic, peer: Option<&PeerName>) {
     row.dialled(DialResult::Opened);
     row.unreached();
     row.strayed();
+    row.limited(Over::Refused, MessageKind::of_method("INVITE"));
 }
 
 #[test]

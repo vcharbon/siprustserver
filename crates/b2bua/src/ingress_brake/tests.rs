@@ -232,7 +232,9 @@ fn new_non_emergency_invites_past_the_threshold_are_rejected() {
             PreIngressAction::Accept => {
                 assert!(i < 2, "INVITE {i} below threshold must be accepted");
             }
-            PreIngressAction::Drop => panic!("brake never silently drops"),
+            PreIngressAction::Drop | PreIngressAction::Close => {
+                panic!("brake never silently drops")
+            }
             PreIngressAction::AcceptAhead => panic!("an INVITE is never queued ahead"),
         }
     }
@@ -366,7 +368,10 @@ fn an_engaged_brake_drops_nothing_that_came_on_a_connection() {
     );
     let bye = sip_message::Bytes::from(in_dialog_buf("BYE", 1));
     let judge = |mut arrival: Arrival| hook(&mut arrival, src(), QueueLoad::at_depth(2));
-    assert_eq!(judge(Arrival::on_connection(bye.clone())), PreIngressAction::Accept);
+    assert_eq!(
+        judge(Arrival::on_connection(bye.clone(), sip_message::Transport::Tcp, None)),
+        PreIngressAction::Accept
+    );
     assert_eq!(counters.unattributed_dropped(), 0);
     assert_eq!(judge(Arrival::new(bye)), PreIngressAction::Drop);
 }
@@ -474,7 +479,10 @@ fn a_copy_refused_by_another_stage_draws_its_refusal() {
     let refusals = refusals();
     let (hook, counters) = brake_over(refusals.clone());
     let invite = new_invite(7);
-    assert!(matches!(refusals.memo().refuse(&parsed(&invite)), Memo::Refused { first: true }));
+    assert!(matches!(
+        refusals.memo().refuse(&parsed(&invite), None),
+        Memo::Refused { first: true }
+    ));
     let expected = serialize(&SipMessage::Response(
         refusals.memo().answer(&parsed(&invite)).expect("a refusal"),
     ));
@@ -494,7 +502,10 @@ fn a_copy_of_a_refused_emergency_invite_is_repeated_not_bypassed() {
     let refusals = refusals();
     let (hook, counters) = brake_over(refusals.clone());
     let invite = invite_buf(3, true, None);
-    assert!(matches!(refusals.memo().refuse(&parsed(&invite)), Memo::Refused { first: true }));
+    assert!(matches!(
+        refusals.memo().refuse(&parsed(&invite), None),
+        Memo::Refused { first: true }
+    ));
     assert!(matches!(hook(&invite, src(), 2), PreIngressAction::Reply { .. }));
     assert_eq!(counters.emergency_bypassed(), 0);
     assert_eq!(counters.refused(Class::Normal), 0);
@@ -545,7 +556,10 @@ fn a_refused_copy_is_answered_where_and_as_the_transaction_layer_answers_it() {
     let (hook, _counters) = brake_over(refusals.clone());
     let invite = nat_invite(2, "");
     let stamped = sip_message::received::stamp_received(parsed(&invite), nat_source());
-    assert!(matches!(refusals.memo().refuse(&stamped.request), Memo::Refused { first: true }));
+    assert!(matches!(
+        refusals.memo().refuse(&stamped.request, None),
+        Memo::Refused { first: true }
+    ));
     let expected = serialize(&SipMessage::Response(
         refusals.memo().answer(&stamped.request).expect("a refusal"),
     ));
