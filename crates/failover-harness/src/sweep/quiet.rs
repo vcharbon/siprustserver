@@ -24,8 +24,9 @@ use sip_retransmit::{Class, Schedule};
 
 use super::aftermath::{probe_reads_dead_after, READY_POLL, REBOOT_AFTER};
 use super::at::{At, SilentAt};
-use super::{in_cell, panic_text, run_cell, uncut, uncut_finding};
-use super::{CellReport, Cut, Incident, Ran, Ratchet, ServiceDeadline, SweepShape};
+use super::uncut::{self, Late};
+use super::{in_cell, panic_text, run_cell, uncut_finding};
+use super::{Baseline, CellReport, Cut, Incident, Ran, Ratchet, ServiceDeadline, SweepShape};
 use crate::cluster::ClusterRecipe;
 use crate::turn_points::{Turn, TurnAt, TurnPoint};
 use crate::windows::Tier;
@@ -35,6 +36,9 @@ use crate::windows::Tier;
 /// about when a proxy nobody told reads the primary dead.
 const BEFORE_THE_NEXT: [Duration; 3] =
     [Duration::from_millis(1), Duration::from_millis(700), Duration::from_millis(3_500)];
+
+/// The sync level the sweep runs at: a quiet call is promised nothing at `off`.
+const LEVEL: SyncLevel = SyncLevel::Applied;
 
 /// How long the parties pause: past every [`BEFORE_THE_NEXT`] and the silence
 /// ahead of it.
@@ -170,10 +174,18 @@ fn late_by(incident: Incident, point: Point, answers_after: Duration) -> Duratio
     unnoticed + taken_back + answers_after.saturating_sub(sent) + HOPS
 }
 
-/// The finding of a cell whose latest message is `latest`, past `bound`.
-fn too_late(name: &str, latest: Option<&(String, u64)>, bound: Duration) -> Option<String> {
-    let (what, late) = latest.filter(|(_, late)| Duration::from_millis(*late) > bound)?;
-    Some(format!("[{name}] {what} is {late} ms late, past {bound:?}"))
+/// What a turn waits for its backup, the replication fabric's round trip: a
+/// survivor that has none left is that much faster.
+const ROUND_TRIP: Duration = Duration::from_millis(2);
+
+/// The finding of a cell whose messages were as late as `late` tells: one past
+/// `bound`, or earlier than `turns` spared round trips make it.
+fn untimely(name: &str, late: &[(String, Late)], bound: Duration, turns: usize) -> Option<String> {
+    let ms = |d: Duration| Late::try_from(d.as_millis()).unwrap_or(Late::MAX);
+    let spared = ROUND_TRIP.saturating_mul(u32::try_from(turns).unwrap_or(u32::MAX));
+    let within = -ms(spared)..=ms(bound);
+    let (what, late) = late.iter().find(|(_, late)| !within.contains(late))?;
+    Some(format!("[{name}] {what} is {late} ms late, not within {within:?}"))
 }
 
 /// `shape`, its parties pausing [`PAUSE`] between their acts.
@@ -227,42 +239,76 @@ impl SweepShape for Paused<'_> {
     }
 }
 
-/// Cut `shape` by `incident` in every silence of its baseline, at the `applied`
-/// sync level, and hold the failing cells and the count of the quiet Guaranteed
-/// ones to `ratchet`. Panics on a shape with no silence to cut.
-pub fn quiet_sweep(shape: &dyn SweepShape, incident: Incident, ratchet: &Ratchet) {
-    let level = SyncLevel::Applied;
-    let shape = &Paused(shape);
-    let prefix = format!("{}/quiet/{}/", shape.id(), incident.label());
-    let uncut = super::baseline(shape, level);
+/// `shape` paced for its silences, its uncut run, and where to cut it. Panics on
+/// a shape with no silence to cut.
+fn paced(shape: &dyn SweepShape) -> (Paused<'_>, Baseline, Vec<Point>) {
+    let paused = Paused(shape);
+    let uncut = super::baseline(&paused, LEVEL);
     let points = cut_points(&uncut.silences, &uncut.turns);
-    assert!(!points.is_empty(), "{prefix}*: no silence to cut, so nothing is tested");
-    let mut ran = Vec::new();
-    for point in points {
-        let cut = Cut { at: point.at, incident };
-        let bound = late_by(incident, point, shape.service_answers_after());
-        let name = format!("{prefix}{}", cut.at.label());
-        let sink = Mutex::default();
-        let outcome =
-            in_cell(&name, || run_cell(shape, &name, Some(cut), level, false, None, &sink));
-        let measured = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let latest = uncut::latest(&uncut.observed, &measured.observed);
-        let quiet = is_quiet(&measured);
-        eprintln!("[{name}] silent for {:?}, latest {latest:?}", measured.silent_for);
-        let failure = match outcome {
-            Err(payload) => Some(panic_text(payload.as_ref())),
-            Ok(_) => uncut_finding(&name, incident, &uncut.observed, &measured)
-                .or_else(|| too_late(&name, latest.as_ref().filter(|_| quiet), bound)),
-        };
-        ran.push(Ran { name, at: cut.at, measured, window: Default::default(), failure });
-    }
+    assert!(!points.is_empty(), "{}: no silence to cut, so nothing is tested", shape.id());
+    (paused, uncut, points)
+}
+
+/// Run `shape` cut at `point` by `incident` and judge it against `uncut`;
+/// `report` keeps its unified report.
+fn run_point(
+    shape: &Paused<'_>,
+    uncut: &Baseline,
+    incident: Incident,
+    point: Point,
+    report: bool,
+) -> Ran {
+    let cut = Cut { at: point.at, incident };
+    let name = format!("{}{}", prefix(shape, incident), cut.at.label());
+    let bound = late_by(incident, point, shape.service_answers_after());
+    let sink = Mutex::default();
+    let outcome = in_cell(&name, || run_cell(shape, &name, Some(cut), LEVEL, report, None, &sink));
+    let measured = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let late = uncut::lateness(&uncut.observed, &measured.observed);
+    let extremes = (late.iter().map(|l| l.1).min(), late.iter().map(|l| l.1).max());
+    eprintln!("[{name}] silent for {:?}, late by {extremes:?} ms", measured.silent_for);
+    let timed = if is_quiet(&measured) { &late[..] } else { &[] };
+    let failure = match outcome {
+        Err(payload) => Some(panic_text(payload.as_ref())),
+        Ok(_) => uncut_finding(&name, incident, &uncut.observed, &measured)
+            .or_else(|| untimely(&name, timed, bound, uncut.turns.len())),
+    };
+    Ran { name, at: cut.at, measured, window: Default::default(), failure }
+}
+
+/// The prefix of the cells of one test.
+fn prefix(shape: &dyn SweepShape, incident: Incident) -> String {
+    format!("{}/quiet/{}/", shape.id(), incident.label())
+}
+
+/// Cut `shape` by `incident` in every silence of its baseline and hold the
+/// failing cells and the count of the quiet Guaranteed ones to `ratchet`. Panics
+/// on a shape with no silence to cut.
+pub fn quiet_sweep(shape: &dyn SweepShape, incident: Incident, ratchet: &Ratchet) {
+    let (paused, uncut, points) = paced(shape);
+    let ran: Vec<Ran> =
+        points.into_iter().map(|p| run_point(&paused, &uncut, incident, p, false)).collect();
     let guaranteed = ran
         .iter()
         .filter(|r| r.measured.tier == Some(Tier::Guaranteed) && is_quiet(&r.measured))
         .count();
+    let prefix = prefix(shape, incident);
     eprintln!("{prefix}: {} cells, {guaranteed} quiet and guaranteed", ran.len());
     super::report::write(&prefix, &ran, 0);
     ratchet.hold(&prefix, &ran, guaranteed, &[]);
+}
+
+/// Run the one quiet cell of `shape` whose name ends in `cut`, as `q2-700ms`,
+/// its unified report kept under `target/seq-reports/`: the reproduction of a
+/// failing cell. Panics on any finding, and on a cut point the shape has not.
+pub fn replay(shape: &dyn SweepShape, incident: Incident, cut: &str) {
+    let (paused, uncut, points) = paced(shape);
+    let labels: Vec<String> = points.iter().map(|p| p.at.label()).collect();
+    let named = points.into_iter().find(|p| p.at.label() == cut);
+    let point = named.unwrap_or_else(|| panic!("{}: {cut} is none of {labels:?}", shape.id()));
+    if let Some(finding) = run_point(&paused, &uncut, incident, point, true).failure {
+        panic!("{finding}");
+    }
 }
 
 /// Whether the call was quiet when the incident struck `cell`.
@@ -359,13 +405,15 @@ mod tests {
         assert_eq!(late_by(Incident::BackupKilled, point, ANSWERS_AFTER), Duration::ZERO);
     }
 
+    /// Three turns spare 6 ms. An early message hides no late one.
     #[test]
-    fn a_message_past_its_bound_is_a_finding() {
-        let latest = ("bob: REQ BYE".to_string(), 501);
-        let bound = Duration::from_millis(500);
-        let found = too_late("cell", Some(&latest), bound).expect("one ms past");
-        assert!(found.contains("bob: REQ BYE is 501 ms late"), "{found}");
-        assert_eq!(too_late("cell", Some(&(latest.0, 500)), bound), None);
-        assert_eq!(too_late("cell", None, bound), None);
+    fn a_message_past_its_bound_or_too_early_is_a_finding() {
+        let found = |late: &[Late]| {
+            let late: Vec<_> = late.iter().map(|l| ("bob: BYE".to_string(), *l)).collect();
+            untimely("cell", &late, Duration::from_millis(500), 3)
+        };
+        assert!(found(&[-6, 501]).is_some_and(|f| f.contains("bob: BYE is 501 ms late")));
+        assert!(found(&[0, -7]).is_some());
+        assert_eq!((found(&[-6, 0, 500]), found(&[])), (None, None));
     }
 }

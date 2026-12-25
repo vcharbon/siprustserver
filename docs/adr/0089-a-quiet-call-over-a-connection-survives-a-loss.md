@@ -51,6 +51,10 @@ Over UDP, the bounds a quiet call is held to are these.
 | Primary restarted | Not late | The same, plus the restart when the service is asked again |
 | Primary killed, the proxy not told | Its first repeat past the probe's verdict (3.6 s): 7.5 s at most | The same, plus the verdict |
 
+A message may come early by one replication round trip per turn: a survivor with no backup waits for none.
+The B2BUA's own keepalive OPTIONS has no bound: it may shift, or wait for the
+call's next message (R1, exception 6), and the sweep does not judge when it comes.
+
 A new call whose backend had not answered, taken over past its start bound, is refused 503 (ADR-0070
 §4). The quiet sweep's ratchet lists those cells.
 

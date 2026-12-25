@@ -30,6 +30,14 @@ stay out of the split that never heals. Its lane is `just sweep`;
 `just sweep-report` counts its rows and tiers.
 _Avoid_: "matrix" (the hand-listed transparent matrix of ADR-0013).
 
+**Quiet sweep**:
+Every shape of a catalogue, its parties pausing, cut in each silence of its call
+instead of at its turn points (ADR-0089). A cell is **quiet** when, by its own
+record, no message of the call was on any hop for one sync cap before the
+incident; it is then held to the uncut run and to how late the incident may make
+a message. A consumer adds shapes with `quiet_sweep!` and a ratchet of its own,
+`quiet-sweep.ratchet` here; `sweep::quiet::replay` runs one cell by name.
+
 **Sweep ratchet**:
 `failover-sweep.ratchet`: the cells that fail today, each with the ADR section
 that owns its correction and its cause, and each test's count of Guaranteed

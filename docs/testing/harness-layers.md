@@ -200,6 +200,11 @@ default lane: the upstream sweep alone is about an hour of CPU.
   replication), `Left` (the turn's effects sent) and `Applied` (the write
   applied at the backup; only for a turn that wrote). The harness holds the
   turn at the armed sub-point until the incident struck (`turn_points`).
+- **Silences.** The quiet sweep (`quiet_sweep!`, in the same lane) cuts each
+  shape in its silences instead, and also judges how late a message comes
+  ([ADR-0089](../adr/0089-a-quiet-call-over-a-connection-survives-a-loss.md)).
+  Its cells are named `<shape>/quiet/<incident>/q<k>-<n>ms`, or `t<k>-<point>`
+  at the turn that ends a silence.
 - **Incidents.** `failover_harness::Incident`: primary killed, primary
   killed unannounced (the proxy's probe reads it dead 2 s later, its endpoint
   reads not ready 40 s later and leaves the slice 5 min later), primary rebooted (restarted at a new address

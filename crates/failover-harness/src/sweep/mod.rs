@@ -291,8 +291,8 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
 
 /// Run the one cell of `shape` cut at `at` by `incident` at `level`, its
 /// unified report kept under `target/seq-reports/`: the reproduction of a
-/// failing cell. Panics on any finding.
-pub fn replay(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, at: impl Into<At>) {
+/// failing cell. Panics on any finding. A quiet cell's is [`quiet::replay`].
+pub fn replay(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, at: TurnAt) {
     replay_capture(shape, incident, level, at, None);
 }
 
@@ -303,10 +303,10 @@ pub fn replay_capture(
     shape: &dyn SweepShape,
     incident: Incident,
     level: SyncLevel,
-    at: impl Into<At>,
+    at: TurnAt,
     owned: Option<OwnedLapses>,
 ) -> Vec<RecordedSipEntry> {
-    let at = at.into();
+    let at = At::Turn(at);
     let uncut = baseline(shape, level).observed;
     let name = cell_name(shape.id(), level, incident, at);
     let sink = Mutex::default();

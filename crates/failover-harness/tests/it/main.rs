@@ -102,6 +102,7 @@ mod forward_flush_never_regresses_backup_progress;
 mod generation_pin;
 mod generation_pin_off_wire;
 mod ghost_of_a_departed_primary;
+mod quiet_replay;
 
 mod death_on_a_live_node;
 mod event_ahead_of_the_meeting;

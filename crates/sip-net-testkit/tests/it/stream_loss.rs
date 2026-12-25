@@ -99,6 +99,98 @@ async fn what_a_dead_reader_had_not_read_is_lost_and_not_counted() {
     assert_eq!(one.write(&[0]).await.expect_err("closed").kind(), ErrorKind::BrokenPipe);
 }
 
+/// The process died while bytes were on their way: nobody acknowledges them,
+/// and its kernel's reset comes back.
+#[tokio::test(start_paused = true)]
+async fn bytes_that_reach_a_dead_reader_are_never_acknowledged() {
+    let (net, _listener, mut one, two) = connected().await;
+    let asked = Instant::now();
+    one.write_all(&[0; 700]).await.expect("writes");
+    sleep(TRANSIT / 2).await;
+    drop(two);
+    let mut buf = [0; 10];
+    assert_eq!(one.read(&mut buf).await.expect("its end came first"), 0);
+    assert_eq!(asked.elapsed(), TRANSIT * 3 / 2);
+    sleep(TRANSIT * 5).await;
+    assert_eq!(net.unacknowledged(at(1), at(2)), 700);
+    assert_eq!(drained(&mut one).await.1, Some(ErrorKind::ConnectionReset));
+}
+
+/// A peer dead for less than a transit is not known to be: the write is taken,
+/// and only the next one, once the reset is back, is refused.
+#[tokio::test(start_paused = true)]
+async fn a_write_to_a_peer_just_dead_is_taken_and_never_acknowledged() {
+    let (net, _listener, mut one, two) = connected().await;
+    drop(two);
+    one.write_all(&[0; 700]).await.expect("nobody knows yet");
+    sleep(TRANSIT * 2 - Duration::from_millis(1)).await;
+    one.write_all(&[0; 50]).await.expect("the reset is on its way");
+    sleep(Duration::from_millis(1)).await;
+    assert_eq!(one.write(&[0]).await.expect_err("known").kind(), ErrorKind::BrokenPipe);
+    assert_eq!(net.unacknowledged(at(1), at(2)), 750);
+}
+
+/// A machine gone says nothing: only the limit on what is unacknowledged tells.
+#[tokio::test(start_paused = true)]
+async fn a_silent_network_carries_no_end_and_no_reset() {
+    for unread in [false, true] {
+        let net = SimulatedStreams::new(TRANSIT);
+        net.unacknowledged_within(Duration::from_millis(500));
+        let listener = net.listen(at(2)).await.expect("listens");
+        let (mut one, two) = open(&net, &*listener).await;
+        if unread {
+            one.write_all(&[0; 100]).await.expect("writes");
+            sleep(TRANSIT * 2).await;
+        }
+        net.stall(at(1), at(2));
+        drop(two);
+        sleep(TRANSIT * 5).await;
+        let asked = Instant::now();
+        one.write_all(&[0; 700]).await.expect("the kernel takes it");
+        assert_eq!(drained(&mut one).await, (0, Some(ErrorKind::TimedOut)), "{unread}");
+        assert_eq!(asked.elapsed(), Duration::from_millis(500), "{unread}");
+        assert_eq!(net.unacknowledged(at(1), at(2)), 700, "{unread}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reset_stays_one_however_late_it_is_read() {
+    let net = SimulatedStreams::new(TRANSIT);
+    net.unacknowledged_within(Duration::from_millis(500));
+    let listener = net.listen(at(2)).await.expect("listens");
+    let (mut one, _two) = open(&net, &*listener).await;
+    one.write_all(&[0; 700]).await.expect("writes");
+    net.reset(at(1), at(2));
+    sleep(Duration::from_millis(600)).await;
+    assert_eq!(drained(&mut one).await, (0, Some(ErrorKind::ConnectionReset)));
+}
+
+/// Who gave a connection up acknowledges nothing more, and its kernel resets
+/// who still writes to it.
+#[tokio::test(start_paused = true)]
+async fn an_end_that_gave_up_acknowledges_nothing_more() {
+    let net = SimulatedStreams::new(TRANSIT);
+    net.unacknowledged_within(Duration::from_millis(500));
+    let listener = net.listen(at(2)).await.expect("listens");
+    let (mut one, mut two) = open(&net, &*listener).await;
+    one.write_all(&vec![0; 70_000]).await.expect_err("no room is made");
+    two.write_all(&[0; 300]).await.expect("it knows nothing yet");
+    sleep(TRANSIT * 4).await;
+    assert_eq!(net.unacknowledged(at(2), at(1)), 300);
+    assert_eq!(drained(&mut two).await, (65_536, Some(ErrorKind::ConnectionReset)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_connection_is_at_rest_once_what_arrived_is_read() {
+    let (net, _listener, mut one, mut two) = connected().await;
+    one.write_all(&[0; 100]).await.expect("writes");
+    sleep(TRANSIT).await;
+    net.stall(at(1), at(2));
+    one.write_all(&[0; 50]).await.expect("writes");
+    assert_eq!(two.read(&mut [0; 200]).await.expect("reads"), 100);
+    assert_eq!(net.in_flight(), 0);
+}
+
 #[tokio::test(start_paused = true)]
 async fn silence_ends_a_connection_only_for_who_waits_on_an_acknowledgement() {
     let net = SimulatedStreams::new(TRANSIT);
@@ -120,7 +212,7 @@ async fn silence_ends_a_connection_only_for_who_waits_on_an_acknowledgement() {
     assert_eq!(one.write(&[0]).await.expect_err("dead").kind(), ErrorKind::TimedOut);
     assert_eq!(net.unacknowledged(at(1), at(2)), 700);
     let told = timeout(Duration::from_secs(60), drained(&mut two)).await;
-    assert!(told.is_err(), "the other end wrote nothing, so it learns nothing");
+    assert!(told.is_err(), "it wrote nothing, and a simulated end probes nobody");
 }
 
 #[tokio::test(start_paused = true)]

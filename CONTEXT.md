@@ -271,12 +271,13 @@ Definitions: [ha-blind-boundary.md](docs/glossary/ha-blind-boundary.md).
 
 Definitions: [failover-sweep.md](docs/glossary/failover-sweep.md).
 
-- **Turn point**: a sub-point of a turn at the primary, where a sweep incident arms.
-- **Failover sweep**: every shape cut at every turn point by each sweep incident at each sync level.
-- **Sweep ratchet**: `failover-sweep.ratchet`, the cells that fail today with their owning ADR section.
+- **Turn point**: a sub-point of a turn at the primary, where a cut lands.
+- **Failover sweep**: every shape cut at every turn point, per incident and sync level.
+- **Quiet sweep**: every shape cut in its silences. ADR-0089.
+- **Sweep ratchet**: `failover-sweep.ratchet`, the cells that fail today.
 - **Clean end**: the SUT ending a call as RFC 3261 allows after an incident: a non-2xx final, a BYE, a NOTIFY. ADR-0055.
 - **Window table**: every deviation an incident may cause. ADR-0055.
-- **Tier** (Guaranteed / Degraded / Off): how much a cell may deviate, measured from its run. ADR-0055.
+- **Tier** (Guaranteed / Degraded / Off): how much a cell may deviate, as measured. ADR-0055.
 - **Declared window**: an RFC-rule window or dialog-verdict waiver of the window table.
 
 ## The rig

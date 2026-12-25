@@ -39,7 +39,7 @@ mod transcript;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use lateness::latest;
+pub use lateness::{lateness, Late};
 use lost_bye::Used;
 use observed::Disposition;
 pub use observed::Observed;

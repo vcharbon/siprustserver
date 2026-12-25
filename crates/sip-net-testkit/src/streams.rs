@@ -14,6 +14,7 @@
 //! that arrived before it reads an error, and a writer may ask what was never
 //! acknowledged ([`SimulatedStreams::unacknowledged`]).
 
+mod end;
 mod pipe;
 
 use std::collections::HashMap;
@@ -28,7 +29,8 @@ use sip_net::stream::{ByteListener, ByteStream, ByteStreams, Ends};
 use tokio::sync::mpsc;
 
 use crate::simulated::FlowPick;
-use pipe::{Pipe, SimStream};
+use end::SimStream;
+use pipe::Pipe;
 
 /// Where a dialled connection leaves from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
