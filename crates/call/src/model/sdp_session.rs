@@ -18,7 +18,10 @@ use super::leg::Leg;
 pub struct DialogSdpSession {
     /// The `o=` value of the last description this stack sent on the leg.
     pub sent_origin: Option<String>,
-    /// The `m=` values of that description, in order.
+    /// The `m=` values of that description, in order; those the dialog carried
+    /// before it where it is an offer the peer refused
+    /// ([`offer_refused`](Self::offer_refused)), as for
+    /// [`sent_slots`](Self::sent_slots) and its author.
     pub sent_media: Vec<String>,
     /// A digest (64-bit FNV-1a) of that description apart from its `o=`
     /// line, as composed before its form: a later one with the same digest
@@ -204,9 +207,10 @@ impl DialogSdpSession {
 
     /// The dialog carries again the streams the offer this stack last sent
     /// there displaced ([`SentDescription::displaced`]), the peer having
-    /// refused it.
-    /// The version and the description that offer stated stay the last sent: a
-    /// later description goes past them (RFC 3264 §8).
+    /// refused it. The version and the description that offer stated stay the
+    /// last sent: a later description goes past them (RFC 3264 §8). One offer
+    /// of this stack's is open on a dialog at a time (RFC 3264 §4), so the last
+    /// sent is the refused one.
     pub fn offer_refused(&mut self) {
         if let Some(before) = self.take_displaced() {
             self.sent_media = before.media;
