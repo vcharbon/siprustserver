@@ -23,14 +23,29 @@ struct State {
     arrived: VecDeque<u8>,
     /// The bytes of both.
     held: usize,
+    /// What was written and is not acknowledged, each piece with the instant it
+    /// is, `None` for never.
+    unacknowledged: VecDeque<(Option<Instant>, usize)>,
+    /// How long bytes written take to arrive.
+    transit: Duration,
     /// The pieces a reader has still to see.
     awaited: i64,
     /// The writer is gone: its reader ends once all has arrived.
     finished: bool,
     /// The reader is gone.
     unread: bool,
+    /// Nothing more is written, and its reader reads an error once it read all
+    /// that arrives.
     broken: bool,
+    /// Its writer, and its reader, gave the connection up as dead: that end
+    /// alone.
+    dead_to_writer: bool,
+    dead_to_reader: bool,
     silent: bool,
+    /// The bytes ever written.
+    written: u64,
+    /// How often its reader made room.
+    drained: u64,
     /// Bytes arrive as they are written.
     at_once: bool,
     /// The state of the draws that cut reads; `None` reads all.
@@ -52,6 +67,37 @@ impl State {
         }
     }
 
+    /// Count what is acknowledged by now.
+    fn acknowledge(&mut self) {
+        let now = Instant::now();
+        while self.unacknowledged.front().is_some_and(|(due, _)| due.is_some_and(|due| due <= now))
+        {
+            self.unacknowledged.pop_front();
+        }
+    }
+
+    /// The bytes ever acknowledged.
+    fn acknowledged(&self) -> u64 {
+        let waiting: usize = self.unacknowledged.iter().map(|(_, bytes)| bytes).sum();
+        self.written.saturating_sub(u64::try_from(waiting).unwrap_or(0))
+    }
+
+    /// Lose what is on its way, the acknowledgements of what arrived included.
+    fn lose_in_flight(&mut self) {
+        self.land();
+        self.acknowledge();
+        self.unacknowledged.iter_mut().for_each(|(due, _)| *due = None);
+        self.in_flight.clear();
+        self.held = self.arrived.len();
+    }
+
+    /// When a byte written now arrives: after those before it.
+    fn arrives(&self) -> Instant {
+        let transit = if self.at_once { Duration::ZERO } else { self.transit };
+        let due = Instant::now() + transit;
+        self.in_flight.back().map_or(due, |(last, _)| due.max(*last))
+    }
+
     /// The most bytes the next read takes: a few, or up to a common segment.
     fn cut(&mut self) -> usize {
         let Some(state) = &mut self.draws else { return usize::MAX };
@@ -67,7 +113,6 @@ impl State {
 #[derive(Debug)]
 pub(super) struct Pipe {
     state: Mutex<State>,
-    transit: Duration,
     window: usize,
     /// The pieces every way of the network has still to show a reader.
     awaited: Arc<AtomicI64>,
@@ -80,7 +125,7 @@ impl Pipe {
         draws: Option<u64>,
         awaited: Arc<AtomicI64>,
     ) -> Self {
-        Self { state: Mutex::new(State { draws, ..State::default() }), transit, window, awaited }
+        Self { state: Mutex::new(State { draws, transit, ..State::default() }), window, awaited }
     }
 
     fn await_one_more(&self, state: &mut State) {
@@ -101,28 +146,50 @@ impl Pipe {
         self.lock().at_once = at_once;
     }
 
+    /// Bytes written from now on take `transit`.
+    pub fn delay(&self, transit: Duration) {
+        self.lock().transit = transit;
+    }
+
+    /// The bytes written and not acknowledged, whether it failed or not.
+    pub fn unacknowledged(&self) -> usize {
+        let mut state = self.lock();
+        state.acknowledge();
+        state.unacknowledged.iter().map(|(_, bytes)| bytes).sum()
+    }
+
+    /// The network breaks it: what is in flight is lost.
     pub fn reset(&self) {
         let mut state = self.lock();
+        state.lose_in_flight();
         state.broken = true;
-        self.await_none(&mut state);
+        if state.arrived.is_empty() {
+            self.await_none(&mut state);
+        }
+        state.wake();
+    }
+
+    /// Its writer breaks it, behind what it wrote.
+    fn abort(&self) {
+        let mut state = self.lock();
+        state.broken = true;
         state.wake();
     }
 
     pub fn stall(&self) {
         let mut state = self.lock();
         state.silent = true;
-        state.in_flight.clear();
-        state.held = state.arrived.len();
+        state.lose_in_flight();
         if state.arrived.is_empty() {
             self.await_none(&mut state);
         }
     }
 
-    /// Lets the writer's end or last bytes be seen one transit from now.
-    fn wake_reader_on_arrival(self: &Arc<Self>) {
+    /// Lets the writer's end or last bytes be seen once they arrive, at `due`.
+    fn wake_reader_at(self: &Arc<Self>, due: Instant) {
         let pipe = self.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(pipe.transit).await;
+            tokio::time::sleep_until(due).await;
             let mut state = pipe.lock();
             state.land();
             state.reader.take().into_iter().for_each(Waker::wake);
@@ -131,6 +198,9 @@ impl Pipe {
 
     fn write(self: &Arc<Self>, cx: &Context<'_>, bytes: &[u8]) -> Poll<io::Result<usize>> {
         let mut state = self.lock();
+        if state.dead_to_writer {
+            return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+        }
         if state.broken || state.unread {
             return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
         }
@@ -140,27 +210,35 @@ impl Pipe {
             return Poll::Pending;
         }
         state.held += taken;
-        if !state.silent {
-            let transit = if state.at_once { Duration::ZERO } else { self.transit };
-            state.in_flight.push_back((Instant::now() + transit, bytes[..taken].to_vec()));
-            self.await_one_more(&mut state);
-            if state.at_once {
-                state.reader.take().into_iter().for_each(Waker::wake);
-            } else {
-                drop(state);
-                self.wake_reader_on_arrival();
-            }
+        state.written += u64::try_from(taken).unwrap_or(0);
+        if state.silent {
+            state.unacknowledged.push_back((None, taken));
+            return Poll::Ready(Ok(taken));
+        }
+        let due = state.arrives();
+        let back = if state.at_once { Duration::ZERO } else { state.transit };
+        state.unacknowledged.push_back((Some(due + back), taken));
+        state.in_flight.push_back((due, bytes[..taken].to_vec()));
+        self.await_one_more(&mut state);
+        if state.at_once {
+            state.reader.take().into_iter().for_each(Waker::wake);
+        } else {
+            drop(state);
+            self.wake_reader_at(due);
         }
         Poll::Ready(Ok(taken))
     }
 
     fn read(&self, cx: &Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
         let mut state = self.lock();
-        if state.broken {
-            return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
-        }
         state.land();
         if state.arrived.is_empty() {
+            if state.dead_to_reader {
+                return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+            }
+            if state.broken && state.in_flight.is_empty() {
+                return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
+            }
             if state.finished && state.in_flight.is_empty() && !state.silent {
                 return Poll::Ready(Ok(()));
             }
@@ -170,6 +248,7 @@ impl Pipe {
         let taken = state.cut().min(state.arrived.len()).min(buf.remaining());
         let bytes: Vec<u8> = state.arrived.drain(..taken).collect();
         state.held -= taken;
+        state.drained += 1;
         if state.held == 0 {
             self.await_none(&mut state);
         }
@@ -181,22 +260,50 @@ impl Pipe {
 
 /// One end of a connection. Dropped, its peer reads the end of the stream one
 /// transit later; dropped on bytes it did not read, or written to once dropped,
-/// its peer reads an error and loses what it had not read, as over TCP.
+/// its peer reads an error after what had arrived, as over TCP.
 pub(super) struct SimStream {
     reads: Arc<Pipe>,
     writes: Arc<Pipe>,
+    /// How long it waits for an acknowledgement, or for room, before it gives
+    /// the connection up; for ever where `None`.
+    within: Option<Duration>,
 }
 
 impl SimStream {
-    pub fn new(reads: Arc<Pipe>, writes: Arc<Pipe>) -> Self {
-        Self { reads, writes }
+    pub fn new(reads: Arc<Pipe>, writes: Arc<Pipe>, within: Option<Duration>) -> Self {
+        Self { reads, writes, within }
     }
 
     fn finish(&self) {
-        let already = std::mem::replace(&mut self.writes.lock().finished, true);
+        let mut state = self.writes.lock();
+        let already = std::mem::replace(&mut state.finished, true);
+        let due = state.arrives();
+        drop(state);
         if !already && tokio::runtime::Handle::try_current().is_ok() {
-            self.writes.wake_reader_on_arrival();
+            self.writes.wake_reader_at(due);
         }
+    }
+
+    /// Give the connection up at its limit from now, unless by then `served`
+    /// holds of the way it writes.
+    fn give_up_unless(&self, served: impl Fn(&mut State) -> bool + Send + 'static) {
+        let Some(within) = self.within else { return };
+        let (reads, writes) = (Arc::downgrade(&self.reads), Arc::downgrade(&self.writes));
+        tokio::spawn(async move {
+            tokio::time::sleep(within).await;
+            let (Some(reads), Some(writes)) = (reads.upgrade(), writes.upgrade()) else { return };
+            let mut state = writes.lock();
+            state.acknowledge();
+            if served(&mut state) {
+                return;
+            }
+            state.dead_to_writer = true;
+            state.wake();
+            drop(state);
+            let mut state = reads.lock();
+            state.dead_to_reader = true;
+            state.wake();
+        });
     }
 }
 
@@ -217,9 +324,21 @@ impl AsyncWrite for SimStream {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         if self.writes.lock().unread {
-            self.reads.reset();
+            self.reads.abort();
         }
-        self.writes.write(cx, buf)
+        let written = self.writes.write(cx, buf);
+        if self.within.is_none() {
+            return written;
+        }
+        let state = self.writes.lock();
+        let (count, drained) = (state.written, state.drained);
+        drop(state);
+        match written {
+            Poll::Ready(Ok(_)) => self.give_up_unless(move |s| s.acknowledged() >= count),
+            Poll::Pending => self.give_up_unless(move |s| s.drained > drained),
+            Poll::Ready(Err(_)) => {}
+        }
+        written
     }
 
     fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -242,7 +361,7 @@ impl Drop for SimStream {
         state.wake();
         drop(state);
         if ignored {
-            self.writes.reset();
+            self.writes.abort();
         }
     }
 }

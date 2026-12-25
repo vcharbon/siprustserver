@@ -9,7 +9,10 @@
 //!
 //! A test breaks connections by the two addresses of a pair
 //! ([`SimulatedStreams::reset`], [`stall`](SimulatedStreams::stall)) and dials
-//! by the address dialled ([`SimulatedStreams::set_dial`]).
+//! by the address dialled ([`SimulatedStreams::set_dial`]). What is lost, and
+//! what each end learns of it, is what a kernel's TCP gives: a reader takes all
+//! that arrived before it reads an error, and a writer may ask what was never
+//! acknowledged ([`SimulatedStreams::unacknowledged`]).
 
 mod pipe;
 
@@ -24,6 +27,7 @@ use async_trait::async_trait;
 use sip_net::stream::{ByteListener, ByteStream, ByteStreams, Ends};
 use tokio::sync::mpsc;
 
+use crate::simulated::FlowPick;
 use pipe::{Pipe, SimStream};
 
 /// Where a dialled connection leaves from.
@@ -62,7 +66,12 @@ type Accepted = (ByteStream, Ends);
 
 #[derive(Default)]
 struct Fabric {
-    listeners: HashMap<SocketAddr, mpsc::UnboundedSender<Accepted>>,
+    /// The listeners of an address, by place: one, but where it is shared.
+    listeners: HashMap<SocketAddr, Vec<Option<mpsc::UnboundedSender<Accepted>>>>,
+    shared: HashMap<SocketAddr, FlowPick>,
+    /// The transit between two addresses, where it is not the network's.
+    delays: HashMap<(SocketAddr, SocketAddr), Duration>,
+    unacknowledged_within: Option<Duration>,
     dials: HashMap<SocketAddr, Dial>,
     /// Both ways of each connection, by its two addresses.
     connections: Vec<(SocketAddr, SocketAddr, [Weak<Pipe>; 2])>,
@@ -169,8 +178,48 @@ impl SimulatedStreams {
         between.flat_map(|(_, _, pipes)| pipes.iter().filter_map(Weak::upgrade)).collect()
     }
 
-    /// Break every connection between `a` and `b`: both ends read an error,
-    /// and what was in flight is lost. Answers how many broke.
+    /// Every later connection is given up by the end whose bytes stay
+    /// unacknowledged, or find no room, for `within` (`TCP_USER_TIMEOUT`). None
+    /// is by default.
+    pub fn unacknowledged_within(&self, within: Duration) {
+        self.lock().unacknowledged_within = Some(within);
+    }
+
+    /// The bytes `from` wrote to `to` on their newest connection that nothing
+    /// acknowledged, for as long as either end holds it, failed or not.
+    pub fn unacknowledged(&self, from: SocketAddr, to: SocketAddr) -> usize {
+        let written = |(x, y, [out, back]): &(SocketAddr, SocketAddr, [Weak<Pipe>; 2])| {
+            let pipe = if (*x, *y) == (from, to) {
+                out
+            } else if (*y, *x) == (from, to) {
+                back
+            } else {
+                return None;
+            };
+            pipe.upgrade()
+        };
+        let newest = self.lock().connections.iter().rev().find_map(written);
+        newest.map_or(0, |pipe| pipe.unacknowledged())
+    }
+
+    /// What is written from now on between `a` and `b` takes `transit`, on the
+    /// connections open now and on later ones, which open as slowly.
+    pub fn delay(&self, a: SocketAddr, b: SocketAddr, transit: Duration) {
+        self.lock().delays.extend([((a, b), transit), ((b, a), transit)]);
+        self.pipes(a, b).iter().for_each(|pipe| pipe.delay(transit));
+    }
+
+    /// Make `addr` an address several listeners serve: from now on each
+    /// listener at it takes its lowest free place, and a dial from `src` reaches
+    /// the one in place `pick(src)`, refused where none is. A connection stays
+    /// with the listener that took it.
+    pub fn share_address(&self, addr: SocketAddr, pick: FlowPick) {
+        self.lock().shared.insert(addr, pick);
+    }
+
+    /// Break every connection between `a` and `b`: what was in flight is lost,
+    /// and both ends read an error after what had arrived. Answers how many
+    /// broke.
     pub fn reset(&self, a: SocketAddr, b: SocketAddr) -> usize {
         let pipes = self.pipes(a, b);
         pipes.iter().for_each(|pipe| pipe.reset());
@@ -192,12 +241,16 @@ impl ByteStreams for SimulatedStreams {
     async fn listen(&self, addr: SocketAddr) -> io::Result<Box<dyn ByteListener>> {
         let (accepted, arrivals) = mpsc::unbounded_channel();
         let mut fabric = self.lock();
-        if fabric.listeners.contains_key(&addr) {
+        let shared = fabric.shared.contains_key(&addr);
+        let places = fabric.listeners.entry(addr).or_default();
+        let free = places.iter().position(Option::is_none).unwrap_or(places.len());
+        if free > 0 && !shared {
             return Err(io::Error::new(io::ErrorKind::AddrInUse, format!("{addr} is taken")));
         }
-        fabric.listeners.insert(addr, accepted);
+        places.resize(places.len().max(free + 1), None);
+        places[free] = Some(accepted);
         let arrivals = tokio::sync::Mutex::new(arrivals);
-        Ok(Box::new(SimListener { addr, arrivals, fabric: self.fabric.clone() }))
+        Ok(Box::new(SimListener { addr, place: free, arrivals, fabric: self.fabric.clone() }))
     }
 
     async fn connect(&self, from: SocketAddr, to: SocketAddr) -> io::Result<ByteStream> {
@@ -210,19 +263,27 @@ impl ByteStreams for SimulatedStreams {
             let opened = (dial == Dial::Answered).then(|| self.open(from, to)).flatten();
             return opened.ok_or_else(|| io::ErrorKind::ConnectionRefused.into());
         }
-        tokio::time::sleep(self.transit).await;
+        let transit = self.transit_between(from, to);
+        tokio::time::sleep(transit).await;
         let opened = (dial == Dial::Answered).then(|| self.open(from, to)).flatten();
-        tokio::time::sleep(self.transit).await;
+        tokio::time::sleep(transit).await;
         opened.ok_or_else(|| io::Error::from(io::ErrorKind::ConnectionRefused))
     }
 }
 
 impl SimulatedStreams {
+    fn transit_between(&self, a: SocketAddr, b: SocketAddr) -> Duration {
+        self.lock().delays.get(&(a, b)).copied().unwrap_or(self.transit)
+    }
+
     /// The dialler's end of a new connection to the listener at `to`, whose end
     /// it is handed; `None` where nothing listens.
     fn open(&self, from: SocketAddr, to: SocketAddr) -> Option<ByteStream> {
+        let transit = self.transit_between(from, to);
         let mut fabric = self.lock();
-        let Some(accepted) = fabric.listeners.get(&to).cloned() else {
+        let place = fabric.shared.get(&to).map_or(0, |pick| pick(from));
+        let listener = fabric.listeners.get(&to).and_then(|places| places.get(place)?.clone());
+        let Some(accepted) = listener else {
             fabric.unserved.push((from, to));
             return None;
         };
@@ -237,20 +298,23 @@ impl SimulatedStreams {
             Cutting::Seeded(seed) => Some(seed ^ (u64::from(nth) << 1 | way)),
         };
         let window = if fabric.timed_as_datagrams { usize::MAX } else { pipe::WINDOW };
-        let way = |n| Pipe::new(self.transit, window, seed(n), self.awaited.clone());
+        let way = |n| Pipe::new(transit, window, seed(n), self.awaited.clone());
         let out = Arc::new(way(0));
         let back = Arc::new(way(1));
         [&out, &back].iter().for_each(|pipe| pipe.arrive_at_once(fabric.handshakes_at_once));
         fabric.connections.retain(|(_, _, pipes)| pipes.iter().any(|p| p.strong_count() > 0));
         fabric.connections.push((from, to, [Arc::downgrade(&out), Arc::downgrade(&back)]));
         let ends = Ends { local: to, peer: from };
-        accepted.send((Box::new(SimStream::new(out.clone(), back.clone())), ends)).ok()?;
-        Some(Box::new(SimStream::new(back, out)))
+        let within = fabric.unacknowledged_within;
+        let theirs = SimStream::new(out.clone(), back.clone(), within);
+        accepted.send((Box::new(theirs), ends)).ok()?;
+        Some(Box::new(SimStream::new(back, out, within)))
     }
 }
 
 struct SimListener {
     addr: SocketAddr,
+    place: usize,
     arrivals: tokio::sync::Mutex<mpsc::UnboundedReceiver<Accepted>>,
     fabric: Arc<Mutex<Fabric>>,
 }
@@ -270,6 +334,7 @@ impl ByteListener for SimListener {
 impl Drop for SimListener {
     fn drop(&mut self) {
         let mut fabric = self.fabric.lock().unwrap_or_else(PoisonError::into_inner);
-        fabric.listeners.remove(&self.addr);
+        let places = fabric.listeners.get_mut(&self.addr);
+        places.and_then(|places| places.get_mut(self.place)).into_iter().for_each(|p| *p = None);
     }
 }
