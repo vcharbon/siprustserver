@@ -15,6 +15,8 @@ use b2bua_harness::{settle_until, stated, B2buaSut};
 use call::ReleaseEventKind;
 use scenario_harness::Harness;
 
+use crate::common::transfer::transferee_answers;
+
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 
@@ -89,7 +91,6 @@ async fn each_reliable_provisional_to_an_own_reinvite_is_pracked() {
     while let Some(mut again) = carol.try_receive_tolerating("INVITE", &[]).await {
         again.respond(200, "OK").with_sdp(ANSWER).with_to_tag(&tag).await;
     }
-    carol.receive("ACK").await;
     let mut realign = alice.receive("INVITE").await;
     let realign_cseq = realign.request().cseq().seq();
 
@@ -112,8 +113,7 @@ async fn each_reliable_provisional_to_an_own_reinvite_is_pracked() {
         Some(format!("2 {realign_cseq} INVITE").as_str()),
     );
     second.respond(200, "OK").await;
-    realign.respond(200, "OK").with_sdp(OFFER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &carol, OFFER).await;
     bob.receive("BYE").await.respond(200, "OK").await;
 
     h.advance(Duration::from_secs(5)).await;

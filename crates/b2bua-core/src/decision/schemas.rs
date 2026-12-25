@@ -166,7 +166,9 @@ pub fn read_stated_port(stated: Option<&serde_json::Value>) -> Option<u16> {
 /// Body directive on a route: leave the inbound body, drop it, substitute a
 /// new one (`update_body` absent/null/value), or send the inbound
 /// session description beside the stated parts, which replace every other part
-/// the inbound body frames (RFC 5621 §3).
+/// the inbound body frames (RFC 5621 §3). A leg dialled once the caller is
+/// answered carries no description of hers (ADR-0074): `Keep` leaves the inbound
+/// body less its description, `AttachParts` the stated parts alone.
 #[derive(Debug, Clone, Default, Serialize)]
 pub enum BodyUpdate {
     #[default]

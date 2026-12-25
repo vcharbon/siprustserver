@@ -4,7 +4,7 @@
 //!
 //! One of them re-INVITEs shortly before the call's maximum duration, the
 //! other holds its final, the cap fires and the replacement C answers. The
-//! re-INVITE carrying C's answer waits for the end of the INVITE in progress
+//! re-INVITE carrying C's offer waits for the end of the INVITE in progress
 //! on A's dialog. It leaves
 //!
 //! ```text
@@ -30,6 +30,7 @@ use scenario_harness::{Agent, Dialog, Harness, InDialogTxn, ServerTxn};
 use sip_message::generators::InDialogMethod;
 
 use crate::common::sdp::apart_from_origin;
+use crate::common::transfer::transferee_answers;
 
 const ALICE_OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\n";
 const BOB_ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\n";
@@ -37,9 +38,9 @@ const BOB_ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 
 const ALICE_SECOND: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10002 RTP/AVP 8\r\n";
 /// B's description in the held re-INVITE round: his offer or his answer.
 const BOB_SECOND: &str = "v=0\r\no=bob 1 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20002 RTP/AVP 8\r\n";
-/// C's answer to the replacement INVITE, which carries A's offer.
-const CAROL_ANSWER: &str = "v=0\r\no=carol 7 7 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\n";
-/// A's answer to the re-INVITE carrying [`CAROL_ANSWER`] once she stated
+/// C's offer in its 2xx to the replacement INVITE, which makes none.
+const CAROL_OFFER: &str = "v=0\r\no=carol 7 7 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\n";
+/// A's answer to the re-INVITE carrying [`CAROL_OFFER`] once she stated
 /// [`ALICE_SECOND`]; where she refused B's offer instead, that is her answer.
 const ALICE_REALIGNED: &str = "v=0\r\no=alice 1 3 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10004 RTP/AVP 8\r\n";
 
@@ -127,8 +128,7 @@ impl Held {
             }
         };
         let mut carol_uas = carol.receive("INVITE").await;
-        carol_uas.respond(200, "OK").with_sdp(CAROL_ANSWER).await;
-        carol.receive("ACK").await;
+        carol_uas.respond(200, "OK").with_sdp(CAROL_OFFER).await;
         let mut held = Held { h, b2bua, alice, bob, carol, alice_dialog, bob_dialog, asked, held };
         held.realign_waits(asker).await;
         held
@@ -170,18 +170,17 @@ impl Held {
             .collect()
     }
 
-    /// The re-INVITE carrying C's answer reaches A, who gives `answer`: B is
-    /// BYEd, the reroute completes, and A's BYE ends the call on C.
+    /// The re-INVITE carrying C's offer reaches A, who gives `answer`, which
+    /// the ACK of C's 2xx carries: B is BYEd, the reroute completes, and A's BYE ends the call on C.
     async fn completes(mut self, answer: &str) {
         let mut realign = self.alice.receive("INVITE").await;
         assert_eq!(
             apart_from_origin(&String::from_utf8_lossy(realign.request().body())),
-            apart_from_origin(CAROL_ANSWER),
-            "the re-INVITE to A carries C's answer",
+            apart_from_origin(CAROL_OFFER),
+            "the re-INVITE to A carries C's offer",
         );
         assert!(self.sent_ms(self.bob.addr(), "BYE ").is_empty(), "B keeps the call until then");
-        realign.respond(200, "OK").with_sdp(answer).await;
-        self.alice.receive("ACK").await;
+        transferee_answers(&mut realign, &self.alice, &self.carol, answer).await;
         self.bob.receive("BYE").await.respond(200, "OK").await;
         let mut bye = self.alice_dialog.bye().await;
         self.carol.receive("BYE").await.respond(200, "OK").await;
@@ -206,7 +205,7 @@ fn cdr_events(b2bua: &B2buaSut) -> Vec<(CdrEventType, Option<String>)> {
 }
 
 /// A answers B's re-INVITE 200: it is relayed to him, his ACK is relayed to
-/// her, and the re-INVITE carrying C's answer leaves then.
+/// her, and the re-INVITE carrying C's offer leaves then.
 #[tokio::test(start_paused = true)]
 async fn the_callers_200_goes_to_the_displaced_callee_then_the_realign_leaves() {
     let mut t = Held::until_c_answered("reroute-realign-awaits-her-200", Asker::Callee).await;
@@ -218,7 +217,7 @@ async fn the_callers_200_goes_to_the_displaced_callee_then_the_realign_leaves() 
 }
 
 /// A refuses B's re-INVITE: her refusal is relayed to him, ends no call, and
-/// the re-INVITE carrying C's answer leaves in that turn.
+/// the re-INVITE carrying C's offer leaves in that turn.
 #[tokio::test(start_paused = true)]
 async fn the_callers_refusal_goes_to_the_displaced_callee_and_the_realign_leaves_with_it() {
     let mut t = Held::until_c_answered("reroute-realign-awaits-her-488", Asker::Callee).await;
@@ -233,7 +232,7 @@ async fn the_callers_refusal_goes_to_the_displaced_callee_and_the_realign_leaves
 }
 
 /// B gives A's own re-INVITE its final after C answered: it is relayed to her,
-/// and the re-INVITE carrying C's answer leaves on her ACK.
+/// and the re-INVITE carrying C's offer leaves on her ACK.
 async fn the_displaced_callee_answers_late(name: &str, status: u16) {
     let mut t = Held::until_c_answered(name, Asker::Caller).await;
     if status == 200 {

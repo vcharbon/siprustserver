@@ -25,9 +25,11 @@ use b2bua_harness::{settle_until, B2buaSut};
 use call::ReleaseEventKind;
 use scenario_harness::{Agent, ClientInvite, Harness};
 
+use crate::common::transfer::transferee_answers;
+
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
-const MEDIA_ANSWER: &str = "v=0\r\no=media 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
+const MEDIA_OFFER: &str = "v=0\r\no=media 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
 const ALICE_REALIGN: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const FROM_TAG: &str = "alice-tag";
 const CAP_SEC: i64 = 60;
@@ -120,15 +122,13 @@ async fn established(
 /// and bob released.
 async fn reroute_completes(alice: &Agent, bob: &Agent, media: &Agent) {
     let mut media_uas = media.receive("INVITE").await;
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
+    media_uas.respond(200, "OK").with_sdp(MEDIA_OFFER).await;
     let tag = media_uas.dialog().local_tag().to_string();
     while let Some(mut retrans) = media.try_receive_tolerating("INVITE", &[]).await {
-        retrans.respond(200, "OK").with_sdp(MEDIA_ANSWER).with_to_tag(&tag).await;
+        retrans.respond(200, "OK").with_sdp(MEDIA_OFFER).with_to_tag(&tag).await;
     }
-    media.receive("ACK").await;
     let mut realign = alice.receive("INVITE").await;
-    realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, alice, media, ALICE_REALIGN).await;
     bob.receive("BYE").await.respond(200, "OK").await;
 }
 
@@ -221,11 +221,9 @@ async fn a_reroute_fold_landing_on_a_reroute_in_progress_dials_nothing() {
         "no second replacement leg",
     );
 
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
-    media.receive("ACK").await;
+    media_uas.respond(200, "OK").with_sdp(MEDIA_OFFER).await;
     let mut realign = alice.receive("INVITE").await;
-    realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &media, ALICE_REALIGN).await;
     bob.receive("BYE").await.respond(200, "OK").await;
     assert_eq!(releases.load(Ordering::SeqCst), 1, "one release consult for the call");
 
@@ -334,11 +332,9 @@ async fn release_answer_expired_then_both_answers_land(name: &str) -> TwoAnswers
 
     // ── #2's reroute toward media2 completes; #1's answer lands later ──────
     let mut media_uas = media2.receive("INVITE").await;
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
-    media2.receive("ACK").await;
+    media_uas.respond(200, "OK").with_sdp(MEDIA_OFFER).await;
     let mut realign = alice.receive("INVITE").await;
-    realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &media2, ALICE_REALIGN).await;
     bob.receive("BYE").await.respond(200, "OK").await;
     h.advance(Duration::from_secs(5)).await;
     let first_dialled = media1.try_receive_tolerating("INVITE", &[]).await.is_some();

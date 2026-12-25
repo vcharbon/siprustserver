@@ -1,7 +1,7 @@
 //! A call whose maximum duration reroutes it to C while the caller A holds the
 //! stack's own resync re-INVITE, sent because B's 200 steers media otherwise
 //! than his early media, promoted to her 200. C's 200 is the reroute's, and
-//! the re-INVITE carrying its answer to A waits for her final to the resync
+//! the re-INVITE carrying its offer to A waits for her final to the resync
 //! (RFC 3261 §14.1), leaves once that final is ACKed, and the call goes on
 //! between A and C.
 
@@ -18,13 +18,14 @@ use call::ReleaseEventKind;
 use scenario_harness::Harness;
 
 use crate::common::sdp::apart_from_origin;
+use crate::common::transfer::transferee_answers;
 
 const ALICE_OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\n";
 const BOB_EARLY: &str = "v=0\r\no=bob 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\n";
 /// B's answer in his 200, which the resync offers A.
 const BOB_FINAL: &str = "v=0\r\no=bob 1 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20002 RTP/AVP 8\r\n";
 const ALICE_RESYNCED: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10002 RTP/AVP 8\r\n";
-const CAROL_ANSWER: &str = "v=0\r\no=carol 7 7 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\n";
+const CAROL_OFFER: &str = "v=0\r\no=carol 7 7 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\n";
 const ALICE_REALIGNED: &str = "v=0\r\no=alice 1 3 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10004 RTP/AVP 8\r\n";
 
 /// The maximum duration of the A-B call, short enough for A's INVITE client to
@@ -74,8 +75,7 @@ async fn the_realign_waits_for_the_answer_to_the_resync() {
 
     h.advance(CAP).await;
     let mut carol_uas = carol.receive("INVITE").await;
-    carol_uas.respond(200, "OK").with_sdp(CAROL_ANSWER).await;
-    carol.receive("ACK").await;
+    carol_uas.respond(200, "OK").with_sdp(CAROL_OFFER).await;
     h.advance(SETTLED).await;
     assert_eq!(b2bua.take_model_violations(), Vec::<String>::new(), "no re-INVITE is refused");
 
@@ -83,14 +83,13 @@ async fn the_realign_waits_for_the_answer_to_the_resync() {
     alice.receive("ACK").await;
     h.advance(SETTLED).await;
     let realign = alice.try_receive_tolerating("INVITE", &[]).await;
-    let mut realign = realign.expect("the re-INVITE carrying C's answer leaves");
+    let mut realign = realign.expect("the re-INVITE carrying C's offer leaves");
     assert_eq!(
         apart_from_origin(&String::from_utf8_lossy(realign.request().body())),
-        apart_from_origin(CAROL_ANSWER),
-        "it carries C's answer",
+        apart_from_origin(CAROL_OFFER),
+        "it carries C's offer",
     );
-    realign.respond(200, "OK").with_sdp(ALICE_REALIGNED).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &carol, ALICE_REALIGNED).await;
     bob.receive("BYE").await.respond(200, "OK").await;
 
     let mut bye = alice_dialog.bye().await;

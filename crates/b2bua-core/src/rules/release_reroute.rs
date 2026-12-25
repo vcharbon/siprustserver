@@ -11,22 +11,23 @@
 //!     limiter reject on the reroute route.
 //!   - `reroute` → apply the `Route`-shaped decision to the CONNECTED call:
 //!     create the replacement b-leg (INVITE toward the new destination,
-//!     carrying A's INVITE-snapshot offer unless the route overrides the
-//!     body), on its 2xx **re-INVITE the a-leg** with the new leg's
-//!     description (the bridge — same one-way-audio discipline as the
-//!     REFER machine's a-realign, `refer_transfer.rs`), and on A's 2xx
-//!     `Merge(a, new)` + **BYE the b-leg she is bridged to**. The new leg's
-//!     2xx is ACKed at once where it answers an offer; where the INVITE
-//!     offered nothing its 2xx makes the offer, and the ACK waits for A's 2xx
-//!     and carries her answer (RFC 3725 §4.1, flow I), at most 60·T1
-//!     (`held_ack::HELD_ACK_BOUND_MS`). While an INVITE is in progress on
+//!     making no offer unless the route substitutes the body, ADR-0074), on
+//!     its 2xx **re-INVITE the a-leg** with the new leg's description (the
+//!     bridge — same one-way-audio discipline as the REFER machine's
+//!     a-realign, `refer_transfer.rs`), and on A's 2xx `Merge(a, new)` +
+//!     **BYE the b-leg she is bridged to**. The new leg's 2xx makes the offer,
+//!     and its ACK waits for A's 2xx and carries her answer (RFC 3725 §4.1,
+//!     flow I), at most 60·T1 (`held_ack::HELD_ACK_BOUND_MS`); a 2xx answering
+//!     a substitute offer is ACKed at once. While an INVITE is in progress on
 //!     A's dialog, that re-INVITE waits in the slice and leaves as that INVITE
-//!     ends (ADR-0064 §3). The whole treatment is
-//!     bounded by one overall guard timer (`release_reroute_guard_sec`).
+//!     ends (ADR-0064 §3). The whole treatment is bounded by one overall guard
+//!     timer (`release_reroute_guard_sec`), which ends the wait of a held ACK
+//!     too.
 //!
 //! **Failure policy (documented choice):** any failure of the treatment — the
-//! replacement leg rejects / never answers, A rejects the realign re-INVITE
-//! (a 491, or a 500 with `Retry-After`, only past its retries, ADR-0075),
+//! replacement leg rejects / never answers / answers with no offer an INVITE
+//! that made none, A rejects the realign re-INVITE (a 491, or a 500 with
+//! `Retry-After`, only past its retries, ADR-0075),
 //! or the guard expires — tears the WHOLE call down locally (reason
 //! `release-reroute-failed`/`-timeout`). The release event already declared
 //! the call over; the reroute was the alternative treatment, and when it
@@ -115,19 +116,20 @@ fn is_new_leg(ctx: &RuleContext) -> bool {
     ctx.call.reroute_state().map(|r| r.new_leg_id.as_str()) == Some(ctx.source_leg_id)
 }
 
-/// Whether `resp`, the replacement leg's 2xx, makes an offer its ACK owes the
-/// answer to: it carries a session description and the INVITE that dialled
-/// the leg carried none (RFC 3264 §4). That INVITE solicits no reliable
-/// provisional (`capabilities::withheld_option_tags`), so the offer comes in
-/// this 2xx.
-fn offers_to_its_ack(ctx: &RuleContext, resp: &sip_message::SipResponse) -> bool {
-    resp.sdp().is_some()
-        && ctx
-            .call
-            .b_legs()
-            .iter()
-            .find(|l| l.leg_id == ctx.source_leg_id)
-            .is_some_and(|l| !relay::dialled_invite_carries_offer(l))
+/// Whether the INVITE that dialled the replacement leg, the event's source,
+/// left the offer to the leg's 2xx (RFC 3264 §4). That INVITE solicits no
+/// reliable provisional (`capabilities::withheld_option_tags`), so the offer
+/// comes in the 2xx, never before.
+fn offer_left_to_the_2xx(ctx: &RuleContext) -> bool {
+    let mut legs = ctx.call.b_legs().iter();
+    legs.find(|l| l.leg_id == ctx.source_leg_id)
+        .is_some_and(|l| !relay::dialled_invite_carries_offer(l))
+}
+
+/// The replacement leg's 2xx makes no offer though its INVITE left it the
+/// offer to make (RFC 3261 §13.2.1): there is nothing to offer A.
+fn withholds_the_offer(ctx: &RuleContext) -> bool {
+    offer_left_to_the_2xx(ctx) && ctx.response().is_some_and(|r| r.sdp().is_none())
 }
 
 /// The reroute guard re-armed to end the wait of the ACK held for A's answer
@@ -302,11 +304,45 @@ fn b_invite_timeout() -> RuleDefinition {
     )
 }
 
+/// `reroute-b-200-without-offer` — the replacement leg's 2xx makes no offer
+/// where its INVITE left it to ([`withholds_the_offer`]): the 2xx is ACKed
+/// bare, as it owes no answer, and the reroute fails as on a refusal, which
+/// BYEs the leg. A is never re-INVITEd offerless.
+fn b_200_without_offer() -> RuleDefinition {
+    rule(
+        "reroute-b-200-without-offer",
+        &["confirm-dialog", "relay-reinvite-response"],
+        Match::response()
+            .method("INVITE")
+            .status_class(2)
+            .direction(Direction::FromB)
+            .leg_states(&[LegState::Trying, LegState::Early])
+            .filter(|ctx| is_new_leg(ctx) && withholds_the_offer(ctx)),
+        |ctx| {
+            let status = ctx.response()?.status();
+            let new_leg = ctx.source_leg_id.to_string();
+            let mut actions = vec![
+                RuleAction::ConfirmDialog { leg_id: new_leg.clone() },
+                RuleAction::AckLegAnswering { leg_id: new_leg.clone(), answer: None },
+                RuleAction::cancel(TimerKey::leg(TimerType::NoAnswer, &new_leg)),
+                RuleAction::AddCdrEvent {
+                    event_type: CdrEventType::Reject,
+                    leg_id: new_leg,
+                    status_code: Some(i64::from(status)),
+                    reason: Some("release-reroute-failed".into()),
+                },
+            ];
+            actions.extend(fail_teardown(ctx, "release-reroute-failed"));
+            ok(actions)
+        },
+    )
+}
+
 /// `release-result-reroute`: the release consult answered with a route, whose
 /// replacement leg is dialled as the initial route's is, features and limiter
-/// holds included. A call going away, or one a reroute is under way on, dials
-/// none. One guard bounds the whole of it, so no reroute extends a call past its
-/// cap.
+/// holds included, but makes no offer of A's (`RouteFold::body_past_her_answer`).
+/// A call going away, or one a reroute is under way on, dials none. One guard
+/// bounds the whole of it, so no reroute extends a call past its cap.
 fn result_reroute() -> RuleDefinition {
     rule(
         "release-result-reroute",
@@ -324,9 +360,12 @@ fn result_reroute() -> RuleDefinition {
                 _ => return None,
             };
             let fold = super::defaults::parse_route_fold(payload)?;
+            let Some(her_invite) = ctx.caller_invite() else {
+                return Some(RuleHandleResult::unrecoverable());
+            };
             let new_leg_id = ctx.call.next_b_leg_id();
             let mut actions = super::defaults::route_fold_parity_actions(&fold, ctx);
-            let leg_body = fold.leg_body(ctx);
+            let leg_body = fold.body_past_her_answer(&her_invite);
             let attempt = fold.attempt(call::AttemptCause::Reroute, payload);
             actions.push(RuleAction::CreateLeg {
                 home: fold.dialled_from(ctx),
@@ -404,6 +443,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
             },
         ),
         result_reroute(),
+        b_200_without_offer(),
         rule(
             "reroute-b-200",
             &["confirm-dialog", "relay-reinvite-response"],
@@ -412,7 +452,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                 .status_class(2)
                 .direction(Direction::FromB)
                 .leg_states(&[LegState::Trying, LegState::Early])
-                .filter(is_new_leg),
+                .filter(|ctx| is_new_leg(ctx) && !withholds_the_offer(ctx)),
             |ctx| {
                 let resp = ctx.response()?;
                 let st = ctx.call.reroute_state()?.clone();
@@ -422,7 +462,7 @@ pub fn release_reroute_rules() -> Vec<RuleDefinition> {
                 let cap = cap_at_answer(ctx)
                     .map(|delay| RuleAction::arm(TimerKey::call(TimerType::GlobalDuration), delay));
                 let held_ack_bound =
-                    offers_to_its_ack(ctx, resp).then(|| guard_bounding_held_ack(ctx, &new_state));
+                    offer_left_to_the_2xx(ctx).then(|| guard_bounding_held_ack(ctx, &new_state));
                 let mut actions: Vec<RuleAction> = cap
                     .into_iter()
                     .chain([

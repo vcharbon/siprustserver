@@ -19,11 +19,13 @@ use call::ReleaseEventKind;
 use scenario_harness::Harness;
 use sip_message::generators::InDialogMethod;
 
+use crate::common::transfer::transferee_answers;
+
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 const BOB_REOFFER: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20002 RTP/AVP 0\r\n";
 const ALICE_REANSWER: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10002 RTP/AVP 0\r\n";
-const MEDIA_ANSWER: &str = "v=0\r\no=media 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
+const MEDIA_OFFER: &str = "v=0\r\no=media 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
 const ALICE_REALIGN: &str = "v=0\r\no=alice 1 3 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 /// The route's cap: short enough that the realign leaves while the caller's
 /// earlier 2xx may still be repeated (64·T1).
@@ -90,8 +92,7 @@ async fn a_copy_of_an_earlier_2xx_does_not_answer_the_reroute_realign() {
     assert_eq!(earlier_ack.len(), 1, "alice's 200 to bob's re-INVITE drew one ACK");
 
     let mut media_uas = media.receive("INVITE").await;
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
-    media.receive("ACK").await;
+    media_uas.respond(200, "OK").with_sdp(MEDIA_OFFER).await;
     let mut realign = alice.receive("INVITE").await;
 
     let before_copy = h.wire_entries().len();
@@ -113,8 +114,7 @@ async fn a_copy_of_an_earlier_2xx_does_not_answer_the_reroute_realign() {
     );
     alice.drain().await;
 
-    realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &media, ALICE_REALIGN).await;
     bob.receive("BYE").await.respond(200, "OK").await;
 
     let mut bye = alice_dialog.bye().await;

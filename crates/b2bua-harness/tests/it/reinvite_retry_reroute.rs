@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{
-    CallReleaseResponse, NewCallResponse, ReleaseOutcome, ScriptedDecisionEngine,
+    BodyUpdate, CallReleaseResponse, NewCallResponse, ReleaseOutcome, ScriptedDecisionEngine,
 };
 use b2bua_harness::{settle_until, B2buaSut};
 use call::{CdrEventType, ReleaseEventKind};
@@ -23,6 +23,7 @@ use crate::common::reinvite_retry::{
     request_pending, retry_after, retry_of, waited_ms, NON_OWNER_WAIT_MS, RETRIES,
 };
 use crate::common::sdp::apart_from_origin;
+use crate::common::transfer::{target_released, transferee_answers};
 use scenario_harness::{Agent, Dialog, Harness, ServerTxn};
 use sip_message::generators::InDialogMethod;
 
@@ -30,12 +31,14 @@ use sip_message::generators::InDialogMethod;
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 /// B's answer to [`OFFER`].
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
-/// The replacement leg's answer to the INVITE carrying [`OFFER`]: what the
-/// a-realign re-INVITE offers A.
-const CAROL_ANSWER: &str = "v=0\r\no=carol 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
+/// The replacement leg's description in its 2xx, what the a-realign
+/// re-INVITE offers A: its offer, or its answer to [`SUBSTITUTE`].
+const CAROL_SESSION: &str = "v=0\r\no=carol 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
 /// The replacement leg's offer in its own re-INVITE in the wait, its session
 /// one version up.
 const CAROL_SECOND: &str = "v=0\r\no=carol 7 8 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30002 RTP/AVP 0\r\n";
+/// The offer a release route substitutes for the replacement leg.
+const SUBSTITUTE: &str = "v=0\r\no=route 5 5 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 40000 RTP/AVP 0\r\n";
 /// A's answer to the a-realign re-INVITE, her session one version up.
 const ALICE_REALIGN: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 
@@ -43,8 +46,19 @@ const ALICE_REALIGN: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN 
 /// consult.
 const CAP: Duration = Duration::from_secs(60);
 
+/// Who makes the offer of the exchange with the replacement leg C.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Offerer {
+    /// C, in its 2xx: its ACK waits for A's answer, and until then C may
+    /// offer nothing more (RFC 3264 §4) nor re-INVITE (RFC 3261 §14.1).
+    Replacement,
+    /// The release route, [`SUBSTITUTE`]: C's 2xx answers it and is ACKed at
+    /// once.
+    Route,
+}
+
 /// The parties once the replacement leg C answered and A holds the a-realign
-/// re-INVITE carrying C's answer.
+/// re-INVITE carrying C's description.
 struct ARealigning {
     h: Harness,
     b2bua: B2buaSut,
@@ -54,12 +68,13 @@ struct ARealigning {
     alice_dialog: Dialog,
     carol_dialog: Dialog,
     a_realign: ServerTxn,
+    offerer: Offerer,
 }
 
 /// A calls B on a route capped at [`CAP`] and subscribed to its expiry; the
-/// release consult answers with a route to C, which answers; A receives the
-/// a-realign re-INVITE.
-async fn a_realigning(name: &str) -> ARealigning {
+/// release consult answers with a route to C, `offerer` making the offer of
+/// their exchange; C answers and A receives the a-realign re-INVITE.
+async fn a_realigning(name: &str, offerer: Offerer) -> ARealigning {
     let h = Harness::with_transit_delay(name, 1);
     let alice = h.agent("alice", "127.0.0.1:5062").await;
     let bob = h.agent("bob", "127.0.0.1:5072").await;
@@ -73,8 +88,12 @@ async fn a_realigning(name: &str) -> ARealigning {
                 r.subscriptions = vec![ReleaseEventKind::MaxCallDuration];
                 NewCallResponse::Route(r)
             })
-            .on_release(|_req| {
-                ReleaseOutcome::Respond(CallReleaseResponse::Route(route_to("127.0.0.1", 5092)))
+            .on_release(move |_req| {
+                let mut r = route_to("127.0.0.1", 5092);
+                if offerer == Offerer::Route {
+                    r.update_body = BodyUpdate::Replace(SUBSTITUTE.into());
+                }
+                ReleaseOutcome::Respond(CallReleaseResponse::Route(r))
             })
             .build(),
     );
@@ -92,16 +111,18 @@ async fn a_realigning(name: &str) -> ARealigning {
 
     h.advance(CAP + Duration::from_secs(1)).await;
     let mut carol_uas = carol.receive("INVITE").await;
-    carol_uas.respond(200, "OK").with_sdp(CAROL_ANSWER).await;
-    carol.receive("ACK").await;
+    carol_uas.respond(200, "OK").with_sdp(CAROL_SESSION).await;
+    if offerer == Offerer::Route {
+        carol.receive("ACK").await;
+    }
     let a_realign = alice.receive("INVITE").await;
     assert_eq!(
         apart_from_origin(&String::from_utf8_lossy(a_realign.request().body())),
-        apart_from_origin(CAROL_ANSWER),
-        "the a-realign re-INVITE offers the replacement leg's answer"
+        apart_from_origin(CAROL_SESSION),
+        "the a-realign re-INVITE offers the replacement leg's description"
     );
     let carol_dialog = carol_uas.dialog();
-    ARealigning { h, b2bua, alice, bob, carol, alice_dialog, carol_dialog, a_realign }
+    ARealigning { h, b2bua, alice, bob, carol, alice_dialog, carol_dialog, a_realign, offerer }
 }
 
 impl ARealigning {
@@ -127,8 +148,15 @@ impl ARealigning {
 /// A answers `retry`: the reroute completes (B BYE'd), A's BYE ends the call,
 /// which reaps.
 async fn completes(mut t: ARealigning, mut retry: ServerTxn) {
-    retry.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    t.alice.receive("ACK").await;
+    match t.offerer {
+        Offerer::Replacement => {
+            transferee_answers(&mut retry, &t.alice, &t.carol, ALICE_REALIGN).await;
+        }
+        Offerer::Route => {
+            retry.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
+            t.alice.receive("ACK").await;
+        }
+    }
     t.bob.receive("BYE").await.respond(200, "OK").await;
     let mut alice_bye = t.alice_dialog.bye().await;
     t.carol.receive("BYE").await.respond(200, "OK").await;
@@ -145,7 +173,7 @@ async fn completes(mut t: ARealigning, mut retry: ServerTxn) {
 /// reroute.
 #[tokio::test(start_paused = true)]
 async fn the_callers_491_is_retried_within_2_s_and_the_reroute_completes() {
-    let mut t = a_realigning("reinvite-retry-reroute-491").await;
+    let mut t = a_realigning("reinvite-retry-reroute-491", Offerer::Route).await;
     request_pending(&mut t.a_realign, &t.alice).await;
 
     let mut carol_reinvite =
@@ -167,7 +195,7 @@ async fn the_callers_491_is_retried_within_2_s_and_the_reroute_completes() {
 /// §8). The retry then completes the reroute.
 #[tokio::test(start_paused = true)]
 async fn the_callers_update_offer_in_the_wait_draws_491_and_the_reroute_completes() {
-    let mut t = a_realigning("reinvite-retry-reroute-a-update").await;
+    let mut t = a_realigning("reinvite-retry-reroute-a-update", Offerer::Replacement).await;
     request_pending(&mut t.a_realign, &t.alice).await;
 
     let mut alice_update =
@@ -184,7 +212,7 @@ async fn the_callers_update_offer_in_the_wait_draws_491_and_the_reroute_complete
 /// then completes the reroute.
 #[tokio::test(start_paused = true)]
 async fn the_replacement_legs_update_offer_in_the_wait_draws_491_and_the_reroute_completes() {
-    let mut t = a_realigning("reinvite-retry-reroute-c-update").await;
+    let mut t = a_realigning("reinvite-retry-reroute-c-update", Offerer::Route).await;
     request_pending(&mut t.a_realign, &t.alice).await;
 
     let mut carol_update = t.carol_dialog.request(InDialogMethod::Update, Some(CAROL_SECOND)).await;
@@ -199,7 +227,7 @@ async fn the_replacement_legs_update_offer_in_the_wait_draws_491_and_the_reroute
 /// leaves again one second on, and A's 2xx to it completes the reroute.
 #[tokio::test(start_paused = true)]
 async fn the_callers_500_with_retry_after_is_retried_after_it_and_the_reroute_completes() {
-    let mut t = a_realigning("reinvite-retry-reroute-500").await;
+    let mut t = a_realigning("reinvite-retry-reroute-500", Offerer::Replacement).await;
     retry_after(&mut t.a_realign, &t.alice, 1).await;
 
     let retry = retry_of(&t.a_realign, &t.alice).await;
@@ -208,11 +236,11 @@ async fn the_callers_500_with_retry_after_is_retried_after_it_and_the_reroute_co
 }
 
 /// A refuses the a-realign re-INVITE and each of its three retries 491: the
-/// fourth 491 is its answer, and the reroute fails as on any refusal (A, B and
-/// C BYE'd).
+/// fourth 491 is its answer, and the reroute fails as on any refusal (C's offer
+/// rejected in its ACK; A, B and C BYE'd).
 #[tokio::test(start_paused = true)]
 async fn the_callers_491_to_the_third_retry_fails_the_reroute() {
-    let mut t = a_realigning("reinvite-retry-reroute-491-x4").await;
+    let mut t = a_realigning("reinvite-retry-reroute-491-x4", Offerer::Replacement).await;
     for _ in 0..RETRIES {
         request_pending(&mut t.a_realign, &t.alice).await;
         let retry = retry_of(&t.a_realign, &t.alice).await;
@@ -223,7 +251,7 @@ async fn the_callers_491_to_the_third_retry_fails_the_reroute() {
 
     t.alice.receive("BYE").await.respond(200, "OK").await;
     t.bob.receive("BYE").await.respond(200, "OK").await;
-    t.carol.receive("BYE").await.respond(200, "OK").await;
+    target_released(&t.carol).await;
     settle_until(|| t.b2bua.is_reaped()).await;
     t.b2bua.assert_fully_reaped();
     t.assert_cdr(CdrEventType::Reject, "release-reroute-failed");

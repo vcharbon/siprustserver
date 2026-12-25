@@ -37,9 +37,11 @@ use http_net::{HttpRequest, HttpResponse, HttpService};
 use scenario_harness::{Harness, Party};
 use sip_message::generators::InDialogMethod;
 
+use crate::common::transfer::transferee_answers;
+
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
-const MEDIA_ANSWER: &str = "v=0\r\no=media 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
+const MEDIA_OFFER: &str = "v=0\r\no=media 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
 const ALICE_REALIGN: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 
 /// The limiter client's fail-open budget.
@@ -225,17 +227,14 @@ async fn release_reroute_keeping_an_id_at_its_cap_is_admitted() {
     }
     rig.expect_holds([0, 1, 1], "the reroute is admitted net of the y the call keeps").await;
     let mut media_uas = media.receive("INVITE").await;
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
+    media_uas.respond(200, "OK").with_sdp(MEDIA_OFFER).await;
     let tag = media_uas.dialog().local_tag().to_string();
     while let Some(mut retrans) = media.try_receive_tolerating("INVITE", &[]).await {
-        retrans.respond(200, "OK").with_sdp(MEDIA_ANSWER).with_to_tag(&tag).await;
+        retrans.respond(200, "OK").with_sdp(MEDIA_OFFER).with_to_tag(&tag).await;
     }
-    media.receive("ACK").await;
 
-    // The a-leg is re-INVITEd onto the media answer; the displaced b-leg is BYEd.
     let mut realign = alice.receive("INVITE").await;
-    realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &media, ALICE_REALIGN).await;
     bob.receive("BYE").await.respond(200, "OK").await;
     rig.expect_holds([0, 1, 1], "the rerouted call holds y and z").await;
 

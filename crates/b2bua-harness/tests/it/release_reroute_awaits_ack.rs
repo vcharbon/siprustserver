@@ -6,7 +6,7 @@
 //! consult answers with a route to C, and C answers the replacement INVITE
 //! inside that window. The 2xx this stack sent A awaits her ACK, so an INVITE
 //! transaction is in progress on her dialog: the a-realign re-INVITE waits
-//! for her ACK and leaves on it, carrying C's answer, and the call goes on
+//! for her ACK and leaves on it, carrying C's offer, and the call goes on
 //! A↔C. A repeat of her ACK, or a copy of her earlier one, releases nothing
 //! more, and a copy of an earlier 2xx of hers completes no reroute. Where B
 //! re-INVITEs instead and his ACK of A's 2xx is in flight, her dialog awaits
@@ -26,6 +26,7 @@ use call::{CdrEventType, ReleaseEventKind};
 
 use crate::common::held_acks::{acks_held, reinvite_acks_held};
 use crate::common::sdp::apart_from_origin;
+use crate::common::transfer::{target_released, transferee_answers};
 use scenario_harness::{Agent, Dialog, Harness, ServerTxn, WaiverScope};
 use sip_message::generators::InDialogMethod;
 use sip_net_testkit::RecordedSipEntry;
@@ -40,8 +41,8 @@ const ALICE_SECOND: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN I
 /// B's description in that exchange, his session one version up: his
 /// answer, or his offer where he re-INVITEs.
 const BOB_SECOND: &str = "v=0\r\no=bob 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20002 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
-/// C's answer to the replacement INVITE, which carries [`ALICE_OFFER`].
-const CAROL_ANSWER: &str = "v=0\r\no=carol 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
+/// C's offer in its 2xx to the replacement INVITE, which makes none.
+const CAROL_OFFER: &str = "v=0\r\no=carol 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
 /// A's answer to the a-realign re-INVITE, her session one version past
 /// [`ALICE_SECOND`].
 const ALICE_REALIGN_ANSWER: &str = "v=0\r\no=alice 1 3 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10004 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
@@ -212,8 +213,7 @@ impl Setup {
 /// route to C; B refreshes the session where `setup` says. [`LEAD`] before
 /// the cap, the re-inviter `setup` names re-INVITEs with an offer, the other
 /// party answers 200 and the re-inviter receives it and ACKs it as `setup`
-/// says. The cap fires, the stack dials C with A's offer, C answers and is
-/// ACKed.
+/// says. The cap fires, the stack dials C, who answers with an offer.
 async fn a_realign_due(name: &str, n: u16, setup: Setup) -> ARealignDue {
     let (alice_port, bob_port, b2bua_port, carol_port) = (5741 + n, 5751 + n, 5761 + n, 5771 + n);
     let alice_addr: SocketAddr = format!("127.0.0.1:{alice_port}").parse().expect("an address");
@@ -289,13 +289,8 @@ async fn a_realign_due(name: &str, n: u16, setup: Setup) -> ARealignDue {
     };
 
     let mut carol_uas = carol.receive("INVITE").await;
-    assert_eq!(
-        apart_from_origin(&String::from_utf8_lossy(carol_uas.request().body())),
-        apart_from_origin(ALICE_OFFER),
-        "the replacement INVITE carries A's offer"
-    );
-    carol_uas.respond(200, "OK").with_sdp(CAROL_ANSWER).await;
-    carol.receive("ACK").await;
+    assert!(carol_uas.request().sdp().is_none(), "the replacement INVITE makes no offer");
+    carol_uas.respond(200, "OK").with_sdp(CAROL_OFFER).await;
     ARealignDue { h, b2bua, alice, bob, carol, alice_dialog, reinviter, reinvite_cseq }
 }
 
@@ -308,17 +303,17 @@ fn cdr_events(b2bua: &B2buaSut) -> Vec<(CdrEventType, Option<String>)> {
         .collect()
 }
 
-/// A receives the a-realign re-INVITE, carrying C's answer, and answers it:
-/// the stack ACKs her, BYEs B and the reroute completes. A's BYE then ends
+/// A receives the a-realign re-INVITE, carrying C's offer, and answers it:
+/// the stack ACKs her, C is ACKed with her answer, B is BYEd and the reroute
+/// completes. A's BYE then ends
 /// the call on C, and the call reaps fully.
 async fn reroute_completes(mut t: ARealignDue, mut a_realign: ServerTxn) {
     assert_eq!(
         apart_from_origin(&String::from_utf8_lossy(a_realign.request().body())),
-        apart_from_origin(CAROL_ANSWER),
-        "the a-realign re-INVITE carries C's answer"
+        apart_from_origin(CAROL_OFFER),
+        "the a-realign re-INVITE carries C's offer"
     );
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN_ANSWER).await;
-    t.alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &t.alice, &t.carol, ALICE_REALIGN_ANSWER).await;
     t.bob.receive("BYE").await.respond(200, "OK").await;
     let mut alice_bye = t.alice_dialog.bye().await;
     t.carol.receive("BYE").await.respond(200, "OK").await;
@@ -518,8 +513,8 @@ async fn a_repeated_callee_ack_releases_the_a_realign_once() {
 
 /// A's ACK of her re-INVITE's 2xx never comes: the a-realign re-INVITE never
 /// leaves. The reroute guard fires [`GUARD`] after the release consult's
-/// answer and ends the call: A, B and C are BYEd, and the CDR names the
-/// reroute's timeout.
+/// answer and ends the call: C's offer is rejected in the ACK it waits for,
+/// A, B and C are BYEd, and the CDR names the reroute's timeout.
 #[tokio::test(start_paused = true)]
 async fn the_guard_ends_a_reroute_still_waiting_for_the_callers_ack() {
     let name = "reroute-realign-awaits-ack-guard";
@@ -543,7 +538,7 @@ async fn the_guard_ends_a_reroute_still_waiting_for_the_callers_ack() {
     t.alice.receive("BYE").await.respond(200, "OK").await;
     t.bob.receive("ACK").await;
     t.bob.receive("BYE").await.respond(200, "OK").await;
-    t.carol.receive("BYE").await.respond(200, "OK").await;
+    target_released(&t.carol).await;
 
     t.assert_no_refusal();
     settle_until(|| t.b2bua.is_reaped()).await;

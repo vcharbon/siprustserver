@@ -3,6 +3,8 @@
 
 use super::*;
 
+use crate::common::transfer::transferee_answers;
+
 /// Release reroute of an established call: the route `[x, y]` is replaced by
 /// the reroute `[y, z]` toward a media server. Once the reroute is applied the
 /// call holds `y` and `z` once each; the hangup releases them.
@@ -53,17 +55,14 @@ async fn release_reroute_replaces_the_route_holds() {
     h.advance(Duration::from_secs(61)).await;
     let mut media_uas = media.receive("INVITE").await;
     rig.expect_holds([0, 1, 1], "the reroute's holds alone once it is applied").await;
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
+    media_uas.respond(200, "OK").with_sdp(MEDIA_OFFER).await;
     let tag = media_uas.dialog().local_tag().to_string();
     while let Some(mut retrans) = media.try_receive_tolerating("INVITE", &[]).await {
-        retrans.respond(200, "OK").with_sdp(MEDIA_ANSWER).with_to_tag(&tag).await;
+        retrans.respond(200, "OK").with_sdp(MEDIA_OFFER).with_to_tag(&tag).await;
     }
-    media.receive("ACK").await;
 
-    // The a-leg is re-INVITEd onto the media answer; the displaced b-leg is BYEd.
     let mut realign = alice.receive("INVITE").await;
-    realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &media, ALICE_REALIGN).await;
     bob.receive("BYE").await.respond(200, "OK").await;
     rig.expect_holds([0, 1, 1], "the rerouted call holds y and z").await;
 
@@ -140,15 +139,13 @@ async fn release_reroute_admit_answer_lost(
         rig.refresh_witnesses();
     }
     let mut media_uas = media.receive("INVITE").await;
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
+    media_uas.respond(200, "OK").with_sdp(MEDIA_OFFER).await;
     let tag = media_uas.dialog().local_tag().to_string();
     while let Some(mut retrans) = media.try_receive_tolerating("INVITE", &[]).await {
-        retrans.respond(200, "OK").with_sdp(MEDIA_ANSWER).with_to_tag(&tag).await;
+        retrans.respond(200, "OK").with_sdp(MEDIA_OFFER).with_to_tag(&tag).await;
     }
-    media.receive("ACK").await;
     let mut realign = alice.receive("INVITE").await;
-    realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &media, ALICE_REALIGN).await;
     bob.receive("BYE").await.respond(200, "OK").await;
     rig.expect_holds(held, "the set the limiter holds for the rerouted call").await;
 
@@ -263,15 +260,13 @@ async fn release_reroute_naming_no_limiter_frees_a_set_whose_answer_was_lost() {
     let mut media_uas = media.receive("INVITE").await;
     rig.expect_holds([0, 0, 0], "the reroute's empty replacement freed x").await;
     assert_eq!(replacing(&limiter), 1, "the reroute's empty replacement left");
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
+    media_uas.respond(200, "OK").with_sdp(MEDIA_OFFER).await;
     let tag = media_uas.dialog().local_tag().to_string();
     while let Some(mut retrans) = media.try_receive_tolerating("INVITE", &[]).await {
-        retrans.respond(200, "OK").with_sdp(MEDIA_ANSWER).with_to_tag(&tag).await;
+        retrans.respond(200, "OK").with_sdp(MEDIA_OFFER).with_to_tag(&tag).await;
     }
-    media.receive("ACK").await;
     let mut realign = alice.receive("INVITE").await;
-    realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &media, ALICE_REALIGN).await;
     bob.receive("BYE").await.respond(200, "OK").await;
     rig.expect_holds([0, 0, 0], "the rerouted call holds nothing").await;
 
@@ -417,15 +412,13 @@ async fn release_consult_in_flight_is_the_only_one_of_the_call() {
         }
     }
     let mut media_uas = reroute.expect("the reroute dials the media peer");
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
+    media_uas.respond(200, "OK").with_sdp(MEDIA_OFFER).await;
     let tag = media_uas.dialog().local_tag().to_string();
     while let Some(mut retrans) = media.try_receive_tolerating("INVITE", &[]).await {
-        retrans.respond(200, "OK").with_sdp(MEDIA_ANSWER).with_to_tag(&tag).await;
+        retrans.respond(200, "OK").with_sdp(MEDIA_OFFER).with_to_tag(&tag).await;
     }
-    media.receive("ACK").await;
     let mut realign = alice.receive("INVITE").await;
-    realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &media, ALICE_REALIGN).await;
     bob.receive("BYE").await.respond(200, "OK").await;
     rig.expect_holds([0, 1, 1], "the applied reroute is the set the limiter holds").await;
     assert_eq!(releases.load(Ordering::SeqCst), 1, "one release consult for the call");

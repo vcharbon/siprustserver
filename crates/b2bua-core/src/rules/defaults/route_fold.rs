@@ -12,7 +12,8 @@ use b2bua_sdk::header_update::{payload_adds, payload_lines};
 use b2bua_sdk::lifecycle::{AttemptOpening, RouteAnswer};
 use b2bua_sdk::model::{Body, RuleAction, RuleContext, TimerDelay};
 
-use crate::rules::relay::{named_home, StatedHome, UnknownHome};
+use crate::rules::relay::{body_making_no_offer, named_home, StatedHome, UnknownHome};
+use sip_message::SipRequest;
 
 /// Whether a decision fold has landed on a call already going away — the
 /// call-scoped clause of [`call::helpers::leg_is_going_away`]. A `/call/new`
@@ -62,8 +63,9 @@ pub struct RouteFold {
     /// `update_body` wire shape: absent = keep A's INVITE body, null = drop
     /// (`Some(vec![])`), string = substitute.
     pub body_override: Option<Vec<u8>>,
-    /// `attach_parts`: A's session description sent beside these parts
-    /// (`BodyUpdate::AttachParts`); absent = none attached.
+    /// `attach_parts`: the parts sent beside the session description the leg
+    /// is dialled with (`BodyUpdate::AttachParts`), alone on a leg dialled with
+    /// none; absent = none attached.
     pub attach_parts: Option<Vec<sip_message::MultipartPart>>,
 }
 
@@ -155,8 +157,8 @@ impl RouteFold {
         .ringing(self.no_answer)
     }
 
-    /// The body the fold's leg is minted with: A's INVITE body beside the
-    /// attached parts, the substitute, or `None` to relay A's body.
+    /// The body of a leg dialled while A awaits her final: A's INVITE body
+    /// beside the attached parts, the substitute, or `None` to relay A's body.
     pub fn leg_body(&self, ctx: &RuleContext) -> Option<Body> {
         match (&self.attach_parts, &self.body_override) {
             (Some(parts), _) => Some(
@@ -168,6 +170,19 @@ impl RouteFold {
             ),
             (None, Some(bytes)) => Some(Body::own(bytes.clone(), None)),
             (None, None) => None,
+        }
+    }
+
+    /// The body of a leg dialled once A is answered, `her_invite` being the
+    /// INVITE she called with. It makes no offer of hers, whose description may
+    /// be of a session she holds no longer (ADR-0074): the attached parts alone,
+    /// the substitute as the route states it, or her body less its description.
+    /// `None` relays her body, which makes no offer.
+    pub fn body_past_her_answer(&self, her_invite: &SipRequest) -> Option<Body> {
+        match (&self.attach_parts, &self.body_override) {
+            (Some(parts), _) => Some(Body::own(Vec::new(), None).with_parts(parts.clone())),
+            (None, Some(bytes)) => Some(Body::own(bytes.clone(), None)),
+            (None, None) => body_making_no_offer(her_invite),
         }
     }
 }

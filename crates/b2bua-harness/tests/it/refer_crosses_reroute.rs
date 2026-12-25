@@ -39,8 +39,8 @@ const BOB_SECOND: &str = "v=0\r\no=bob 1 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 
 const CHARLIE_ANSWER: &str = "v=0\r\no=charlie 9 8 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\n";
 /// C's offer in the 2xx to the offerless re-INVITE.
 const CHARLIE_OFFER: &str = "v=0\r\no=charlie 9 9 IN IP4 192.0.2.30\r\ns=-\r\nc=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 30002 RTP/AVP 8\r\n";
-/// D's answer to the replacement INVITE, which carries A's offer.
-const DAVE_ANSWER: &str = "v=0\r\no=dave 7 7 IN IP4 192.0.2.40\r\ns=-\r\nc=IN IP4 192.0.2.40\r\nt=0 0\r\nm=audio 40000 RTP/AVP 8\r\n";
+/// D's offer in its 2xx to the replacement INVITE, which makes none.
+const DAVE_OFFER: &str = "v=0\r\no=dave 7 7 IN IP4 192.0.2.40\r\ns=-\r\nc=IN IP4 192.0.2.40\r\nt=0 0\r\nm=audio 40000 RTP/AVP 8\r\n";
 /// A's first answer to a re-INVITE.
 const ALICE_SECOND: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10002 RTP/AVP 8\r\n";
 /// A's answer to a re-INVITE after [`ALICE_SECOND`].
@@ -150,8 +150,7 @@ impl Capped {
     /// The cap fires and D, dialled, answers.
     async fn replacement_answers(&self) -> Dialog {
         let mut dialled = self.replacement_rings().await;
-        dialled.respond(200, "OK").with_sdp(DAVE_ANSWER).await;
-        self.dave.receive("ACK").await;
+        dialled.respond(200, "OK").with_sdp(DAVE_OFFER).await;
         self.h.advance(SETTLED).await;
         dialled.dialog()
     }
@@ -162,21 +161,21 @@ impl Capped {
         self.dave.receive("INVITE").await
     }
 
-    /// The re-INVITE carrying D's answer has reached A, the `nth` INVITE the
+    /// The re-INVITE carrying D's offer has reached A, the `nth` INVITE the
     /// stack sent her.
     async fn realign(&self, nth: usize) -> ServerTxn {
         self.h.advance(SETTLED).await;
         let realign = self.alice.try_receive_tolerating("INVITE", &[]).await;
-        let realign = realign.expect("the re-INVITE carrying D's answer leaves");
-        assert_eq!(offered(&realign), apart_from_origin(DAVE_ANSWER), "D's answer");
+        let realign = realign.expect("the re-INVITE carrying D's offer leaves");
+        assert_eq!(offered(&realign), apart_from_origin(DAVE_OFFER), "D's offer");
         assert_eq!(self.invites_to_alice(), nth, "INVITEs to A");
         realign
     }
 
-    /// A answers `realign`: `displaced` is released.
+    /// A answers `realign`, the ACK of D's 2xx carrying her answer:
+    /// `displaced` is released.
     async fn joined_to_dave(&self, mut realign: ServerTxn, answer: &str, displaced: &Agent) {
-        realign.respond(200, "OK").with_sdp(answer).await;
-        self.alice.receive("ACK").await;
+        transferee_answers(&mut realign, &self.alice, &self.dave, answer).await;
         self.h.advance(SETTLED).await;
         let bye = displaced.try_receive_tolerating("BYE", &[]).await;
         bye.expect("A's peer until then is released").respond(200, "OK").await;
@@ -267,10 +266,9 @@ async fn a_target_answering_across_its_cancel_is_released() {
     t.transfer_opens("refer-allow-c").await;
     let mut ringing = t.charlie.receive("INVITE").await;
     ringing.respond(180, "Ringing").await;
-    t.replacement_rings().await.respond(200, "OK").with_sdp(DAVE_ANSWER).await;
+    t.replacement_rings().await.respond(200, "OK").with_sdp(DAVE_OFFER).await;
     t.h.advance(HOP).await;
     ringing.respond(200, "OK").with_sdp(CHARLIE_ANSWER).await;
-    t.dave.receive("ACK").await;
     t.referrer_told("487").await;
     t.charlie.receive("CANCEL").await.respond(200, "OK").await;
     t.charlie.receive("ACK").await;
@@ -294,7 +292,7 @@ async fn a_replacement_answering_before_the_target_offers_releases_the_target() 
 }
 
 /// B's own re-INVITE holds A's dialog: C's offer waits for it when D answers,
-/// and D's answer alone leaves once she refused it.
+/// and D's offer alone leaves once she refused it.
 #[tokio::test(start_paused = true)]
 async fn a_replacement_answering_while_the_targets_offer_waits_releases_the_target() {
     let mut t = Capped::call("refer-target-offer-waits-crosses-reroute").await;
@@ -358,7 +356,7 @@ async fn a_replacement_answering_while_the_targets_offer_is_at_the_transferee_wa
     let mut transfer = t.target_offers().await;
     transfer.respond(100, "Trying").await;
     t.replacement_answers().await;
-    assert_eq!(t.invites_to_alice(), 1, "D's answer waits for hers to C");
+    assert_eq!(t.invites_to_alice(), 1, "D's offer waits for her answer to C's");
     transferee_answers(&mut transfer, &t.alice, &t.charlie, ALICE_SECOND).await;
     t.bob.receive("BYE").await.respond(200, "OK").await;
     let (realign, charlie) = (t.realign(2).await, t.charlie.clone());
@@ -374,8 +372,7 @@ async fn a_replacement_answering_after_the_transfer_completed_displaces_the_targ
     dialling_d.respond(180, "Ringing").await;
     transferee_answers(&mut transfer, &t.alice, &t.charlie, ALICE_SECOND).await;
     t.bob.receive("BYE").await.respond(200, "OK").await;
-    dialling_d.respond(200, "OK").with_sdp(DAVE_ANSWER).await;
-    t.dave.receive("ACK").await;
+    dialling_d.respond(200, "OK").with_sdp(DAVE_OFFER).await;
     let (realign, charlie) = (t.realign(2).await, t.charlie.clone());
     t.goes_on_with_dave(realign, ALICE_THIRD, &charlie).await;
 }

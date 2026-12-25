@@ -133,7 +133,8 @@ pub struct B2buaConfig {
     /// reroute is applied, cancelled on completion; on expiry the call is torn
     /// down (the release event stands — a wedged reroute must never extend the
     /// call past its cap). Default 120, mirroring `refer_overall_safety_sec`
-    /// (the same two-re-INVITE realign shape).
+    /// (the same two-re-INVITE realign shape). Once the replacement's 2xx
+    /// offers, at most 60·T1 (30 s) of it is left (ADR-0074).
     pub release_reroute_guard_sec: i64,
     /// In-dialog OPTIONS keepalive interval, seconds. The B2BUA arms a keepalive
     /// timer at dialog confirmation and re-arms it each cycle; on expiry it pokes
