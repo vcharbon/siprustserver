@@ -304,6 +304,7 @@ mod release_event;
 mod release_reason;
 mod release_reroute_awaits_ack;
 mod release_reroute_awaits_final;
+mod release_reroute_current_session;
 mod release_reroute_delayed_offer;
 mod release_reroute_during_promotion_resync;
 mod release_reroute_silent_replacement;
