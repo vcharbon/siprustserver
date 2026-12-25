@@ -486,7 +486,10 @@ async fn requests_at_peer(rig: &Rig, wait: u64) -> Vec<(String, String)> {
 
 /// What the peer receives once the 200 of the last of `forks`, handed up while
 /// the call held its INVITE, is offered behind the call's release.
-async fn sent_for_the_last_fork_behind_the_release(forks: &[&str]) -> Vec<(String, String)> {
+async fn sent_for_the_last_fork_behind_the_release(
+    forks: &[&str],
+    release: RemovalClass,
+) -> Vec<(String, String)> {
     const BRANCH: &str = "z9hG4bK-dialled";
     let mut rig = rig().await;
     rig.txn.send_request(dialled(BRANCH), addr(PEER), call::TxnKind::Invite).await.unwrap();
@@ -499,7 +502,7 @@ async fn sent_for_the_last_fork_behind_the_release(forks: &[&str]) -> Vec<(Strin
     requests_at_peer(&rig, 10).await;
 
     rig.txn.cancel_txns_for_call("c").await.unwrap();
-    let gate = park_with_release_of(&rig, RemovalClass::Terminated).await;
+    let gate = park_with_release_of(&rig, release).await;
     rig.offer_matched((&last, matched), Box::pin(async {})).await;
     gate.notify_one();
     rig.drained().await;
@@ -516,13 +519,24 @@ fn ack_and_bye(tag: &str) -> [(String, String); 2] {
 /// (RFC 3261 §13.2.2.4), as one arriving after the release is.
 #[tokio::test(start_paused = true)]
 async fn a_forks_2xx_queued_behind_the_release_is_acked_and_byed() {
-    let sent = sent_for_the_last_fork_behind_the_release(&["first", "second"]).await;
+    let sent =
+        sent_for_the_last_fork_behind_the_release(&["first", "second"], RemovalClass::Terminated)
+            .await;
     assert_eq!(sent, ack_and_bye("second"), "the second fork is ACKed and BYEd");
 }
 
 /// So is the INVITE's first 2xx, its client transaction's outcome.
 #[tokio::test(start_paused = true)]
 async fn a_first_2xx_queued_behind_the_release_is_acked_and_byed() {
-    let sent = sent_for_the_last_fork_behind_the_release(&["only"]).await;
+    let sent = sent_for_the_last_fork_behind_the_release(&["only"], RemovalClass::Terminated).await;
     assert_eq!(sent, ack_and_bye("only"), "the answer is ACKed and BYEd");
+}
+
+/// So is one behind the release of a queue its call had already left: a late
+/// message of the ended call opened it, and its turn found no call.
+#[tokio::test(start_paused = true)]
+async fn a_forks_2xx_queued_behind_a_turn_with_no_call_is_acked_and_byed() {
+    let forks = ["first", "second"];
+    let sent = sent_for_the_last_fork_behind_the_release(&forks, RemovalClass::Orphan).await;
+    assert_eq!(sent, ack_and_bye("second"), "the second fork is ACKed and BYEd");
 }
