@@ -83,8 +83,9 @@ pub enum ReleaseEventKind {
 pub enum ReroutePhase {
     /// Replacement b-leg INVITE sent, awaiting its final response.
     BLegDialing,
-    /// Re-INVITE toward A with the replacement leg's answer SDP in flight, or
-    /// parked until the INVITE in progress on A's dialog ends
+    /// Re-INVITE toward A offering the replacement leg's description, its
+    /// 2xx's offer or its answer to a substitute one, in flight, or parked
+    /// until the INVITE in progress on A's dialog ends
     /// ([`RerouteState::pending_a_realign`]).
     ARealigning,
 }

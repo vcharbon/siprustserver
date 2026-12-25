@@ -161,9 +161,12 @@ pub struct Dialog {
     /// that ACK arrives or Timer H passes (§14.1 rule 2).
     #[serde(default)]
     pub refused_invite: Option<RefusedInvite>,
-    /// Under the `fake-prack` strategy, the description a 2xx without one gives
-    /// the caller: the reliable 18x's answer, or her offer answered from the
-    /// latest early UPDATE offer.
+    /// An answer kept for a 2xx that carries none. Under the `fake-prack`
+    /// strategy, what the 2xx gives the caller: the reliable 18x's answer, or
+    /// her offer answered from the latest early UPDATE offer. For an INVITE of
+    /// this stack's own account, the answer the peer gave its offer in a
+    /// reliable provisional (RFC 3262 §5), read back for that INVITE alone
+    /// ([`reliable_answer`](crate::helpers::reliable::reliable_answer)).
     #[serde(with = "serde_bytes")]
     pub cached_sdp: Option<Vec<u8>>,
     /// The session this early dialog carries where the stack has described

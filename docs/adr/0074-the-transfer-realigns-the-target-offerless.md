@@ -37,5 +37,8 @@ keep and replicate.
 - A rollback while C's ACK is held ACKs C with every stream rejected, then BYEs it.
 - An offerless dialling INVITE states no `100rel`, so C's offer comes in its 2xx, never in a
   provisional whose PRACK would owe the answer (RFC 3262 §5).
-- A 2xx of the reroute's C that makes no offer (RFC 3261 §13.2.1) fails the reroute: C is ACKed
-  and BYEd, A is not re-INVITEd.
+- An answer given in a reliable provisional stands where the 2xx after it carries none (RFC 3262
+  §5): A's to the a-realign goes in C's ACK, C's to a substitute offer goes in the a-realign. It is
+  read for the INVITE it answered alone, never for a retry of it.
+- A 2xx of the reroute's C that leaves no description, its offer or its answer (RFC 3261 §13.2.1),
+  fails the reroute: C is ACKed and BYEd, A is not re-INVITEd.
