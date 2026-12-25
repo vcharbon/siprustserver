@@ -17,6 +17,7 @@ use sip_txn::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+mod aside;
 mod by_peer;
 mod late;
 

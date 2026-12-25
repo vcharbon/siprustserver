@@ -191,7 +191,7 @@ async fn read(
 ) -> CloseReason {
     let mut reading = Reading {
         splitter: StreamSplitter::new(shared.limits.max_message),
-        lane: Lane::new(&shared.limits),
+        lane: shared.inbound.lane(&shared.limits, peer.as_ref().map(|peer| &peer.name)),
         turn: 0,
         behind: None,
         peer,

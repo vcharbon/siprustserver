@@ -116,7 +116,7 @@ pub(super) struct Owner {
     pub(super) deferred_events: VecDeque<TransactionEvent>,
     /// Critical events waiting for room on the unattributed lane, in order: at
     /// most one per INVITE transaction (`layer::unattributed_lane`).
-    pub(super) deferred_unattributed: VecDeque<TransactionEvent>,
+    pub(super) deferred_unattributed: VecDeque<Queued>,
     /// [`TransactionConfig::deferred_bound`](crate::TransactionConfig).
     pub(super) deferred_bound: Option<DeferredBound>,
     /// [`TransactionConfig::invite_refusals`](crate::TransactionConfig).

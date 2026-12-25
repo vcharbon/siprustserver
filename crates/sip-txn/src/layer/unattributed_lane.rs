@@ -28,9 +28,9 @@ pub(super) enum Lane {
     Keepalive,
 }
 
-/// How many places of the unattributed lane `lane` one connection takes at most: a
-/// quarter, one at least. A connection carries the calls of many, so a burst of
-/// them is no flood.
+/// How many places of the unattributed lane `lane` one authenticated peer takes at most,
+/// or one connection where nobody is authenticated: a quarter, one at least. It carries
+/// the calls of many, so a burst of them is no flood.
 fn share(lane: &mpsc::Sender<Queued>) -> usize {
     lane.max_capacity().div_ceil(4)
 }
@@ -69,7 +69,7 @@ impl Owner {
     }
 
     /// Whether a request riding `lane` may go on: `false` when the
-    /// unattributed lane is full, or its connection's [share](share) of it, the
+    /// unattributed lane is full, or its sender's [share](share) of it, the
     /// request then dropped as a lost datagram
     /// is, before anything is made for it, and counted. The event queue
     /// always lets a request go on: its own discipline applies at the offer.
@@ -87,12 +87,14 @@ impl Owner {
 
     /// Offer a critical `event` to `lane`: [`emit_critical`](Self::emit_critical)
     /// on the event queue; on the unattributed lane, taken, or deferred when
-    /// the lane is full, so it stays behind the request it follows.
+    /// the lane is full, so it stays behind the request it follows. It is counted in
+    /// its sender's share, which it may pass.
     pub(super) fn emit_critical_on(&mut self, lane: Lane, event: TransactionEvent) {
         match lane {
             Lane::Events | Lane::Keepalive => self.emit_critical(event),
             Lane::Unattributed => {
-                self.deferred_unattributed.push_back(event);
+                self.deferred_unattributed
+                    .push_back(Queued::counted(event, self.on_stream.as_ref()));
                 self.flush_deferred_unattributed();
             }
         }
@@ -102,11 +104,11 @@ impl Owner {
     /// `true` when none is left. A closed lane takes no more.
     pub(super) fn flush_deferred_unattributed(&mut self) -> bool {
         let Some(tx) = self.unattributed_tx.as_ref() else { return true };
-        while let Some(event) = self.deferred_unattributed.pop_front() {
-            match tx.try_send(Queued::free(event)) {
+        while let Some(queued) = self.deferred_unattributed.pop_front() {
+            match tx.try_send(queued) {
                 Ok(()) => {}
                 Err(mpsc::error::TrySendError::Full(refused)) => {
-                    self.deferred_unattributed.push_front(refused.event);
+                    self.deferred_unattributed.push_front(refused);
                     self.arm_event_retry();
                     return false;
                 }

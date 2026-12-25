@@ -19,7 +19,7 @@ fn packet(tag: u64) -> UdpPacket {
 fn holding(count: u64) -> Inbound {
     let inbound = Inbound::new(1_024);
     let limits = StreamLimits { max_queued: 1_024, ..StreamLimits::default() };
-    let lane = Lane::new(&limits);
+    let lane = inbound.lane(&limits, None);
     for tag in 0..count {
         let place = inbound.free_place(&lane, 1).expect("a free place");
         assert!(inbound.put(ConnectionId::new(1), packet(tag), place));
@@ -52,4 +52,30 @@ async fn a_reader_of_a_full_queue_leaves_the_thread_every_budget() {
     }
     let left = other.await.expect("the other task ran");
     assert!(left as u64 >= 3 * COOP_BUDGET, "it ran within a budget of takes ({left} left)");
+}
+
+/// Opening more connections gives a peer no more of what is served last.
+#[tokio::test]
+async fn what_waits_aside_is_counted_for_a_peer_whatever_its_connections() {
+    let inbound = Inbound::new(64);
+    let limits = StreamLimits::DEFAULT;
+    let peer = |name: &str| PeerName::new(name).expect("a name");
+    let place_of = |of: Option<&PeerName>| {
+        let place = inbound.free_place(&inbound.lane(&limits, of), 1).expect("a place");
+        QueuePlace { held: Some(Arc::new(place)), _aside: None }
+    };
+    let (a, b) = (peer("a"), peer("b"));
+    let places = [Some(&a), Some(&a), Some(&b), None, None].map(place_of);
+    let [first, second, other, stranger, another] = &places;
+    let waiting = first.set_aside(1).expect("the first");
+    assert!(second.set_aside(1).is_none() && !second.has_room_aside(1));
+    let _others = [other, stranger, another].map(|place| place.set_aside(1).expect("its own"));
+    drop(places);
+    assert!(!place_of(Some(&a)).has_room_aside(1), "it waits though its connections ended");
+    drop(waiting);
+    assert!(place_of(Some(&a)).has_room_aside(1));
+    for n in 0..1_000 {
+        drop(inbound.lane(&limits, Some(&peer(&format!("box{n}")))));
+    }
+    assert!(inbound.lock().asides.len() <= 2, "forgotten with its last connection");
 }

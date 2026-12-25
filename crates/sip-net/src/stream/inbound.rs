@@ -10,13 +10,14 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
 
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
 use super::limits::StreamLimits;
+use super::secure::PeerName;
 use crate::poison;
 use crate::queue::QueueLoad;
 use crate::types::{ConnectionId, RecvDisposition, RecvTap, UdpPacket};
@@ -33,17 +34,18 @@ pub(super) struct Lane {
     messages: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
     max_bytes: u32,
+    /// What waits aside, of the connection or of all those of its peer.
     aside: Arc<AtomicUsize>,
 }
 
 impl Lane {
-    pub fn new(limits: &StreamLimits) -> Self {
+    fn new(limits: &StreamLimits, aside: Arc<AtomicUsize>) -> Self {
         let max_bytes = u32::try_from(limits.max_queued_bytes).unwrap_or(u32::MAX).max(1);
         Self {
             messages: places(limits.max_queued),
             bytes: places(usize::try_from(max_bytes).unwrap_or(usize::MAX)),
             max_bytes,
-            aside: Arc::default(),
+            aside,
         }
     }
 
@@ -63,7 +65,8 @@ pub(super) struct Place {
     aside: Arc<AtomicUsize>,
 }
 
-/// One of the messages of a connection that wait aside, no longer once dropped.
+/// One of the messages of a connection, or of an authenticated peer, that wait aside, no
+/// longer once dropped.
 #[derive(Debug)]
 struct Aside(Arc<AtomicUsize>);
 
@@ -101,7 +104,8 @@ impl QueuePlace {
 
     /// The place of what waits behind the work of calls: none in the connection's
     /// queue, so its calls are read however long it waits. `None` where `most` of
-    /// that connection's messages wait so.
+    /// the messages of its peer wait so, on whatever connection, or of that connection
+    /// where nobody is authenticated.
     pub fn set_aside(&self, most: usize) -> Option<Self> {
         let Some(place) = self.held.as_ref() else { return Some(Self::default()) };
         Some(Self { held: None, _aside: Some(Aside::among(&place.aside, most)?) })
@@ -145,6 +149,9 @@ struct Held {
     turns: VecDeque<ConnectionId>,
     /// Since when each connection that is behind has been.
     behind: HashMap<ConnectionId, Instant>,
+    /// What waits aside of each authenticated peer, for as long as it has a connection
+    /// or something waits.
+    asides: HashMap<PeerName, Weak<AtomicUsize>>,
     depth: usize,
     closed: bool,
 }
@@ -156,6 +163,17 @@ impl Held {
             self.turns.iter().filter_map(|connection| self.lanes.get(connection)?.front());
         let next = heads.find(|head| head.behind.is_none());
         next.map_or(Duration::ZERO, |next| next.entered.elapsed())
+    }
+
+    /// What waits aside of `peer`, whatever its connections.
+    fn aside_of(&mut self, peer: &PeerName) -> Arc<AtomicUsize> {
+        if let Some(aside) = self.asides.get(peer).and_then(Weak::upgrade) {
+            return aside;
+        }
+        self.asides.retain(|_, aside| aside.strong_count() > 0);
+        let aside = Arc::default();
+        self.asides.insert(peer.clone(), Arc::downgrade(&aside));
+        aside
     }
 
     fn push(&mut self, connection: ConnectionId, waiting: Waiting) {
@@ -219,6 +237,13 @@ impl Inbound {
 
     fn lock(&self) -> MutexGuard<'_, Held> {
         poison::inbound(&self.held)
+    }
+
+    /// The lane of a new connection held to `limits`, to `peer` if any is
+    /// authenticated.
+    pub fn lane(&self, limits: &StreamLimits, peer: Option<&PeerName>) -> Lane {
+        let aside = peer.map(|peer| self.lock().aside_of(peer)).unwrap_or_default();
+        Lane::new(limits, aside)
     }
 
     pub fn capacity(&self) -> usize {

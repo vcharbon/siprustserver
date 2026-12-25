@@ -35,7 +35,14 @@ impl Queued {
         Self { event, _place: None, _queued: queued }
     }
 
-    /// `event` for a lane served after the work of calls, where a connection has
+    /// [`aside`](Self::aside) for an event that is never dropped: it takes its place
+    /// among those of its sender whatever their number, so fewer others enter.
+    pub(super) fn counted(event: TransactionEvent, on: Option<&OnStream>) -> Self {
+        let queued = on.and_then(|on| on.place.set_aside(usize::MAX)).unwrap_or_default();
+        Self { event, _place: None, _queued: queued }
+    }
+
+    /// `event` for a lane served after the work of calls, where a sender has
     /// `most` waiting: `None` past them.
     pub(super) fn aside(
         event: TransactionEvent,
