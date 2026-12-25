@@ -20,8 +20,9 @@ pub struct StreamLimits {
     pub max_message: usize,
     /// The longest time from a message's first byte to its last.
     pub message_within: Duration,
-    /// The most messages of one connection that wait to be taken, or whose
-    /// consumer keeps their place ([`QueuePlace`](super::QueuePlace)).
+    /// The most messages of one connection, or of all those of one authenticated peer,
+    /// that wait to be taken, or whose consumer keeps their place
+    /// ([`QueuePlace`](super::QueuePlace)).
     pub max_queued: usize,
     /// The most bytes of them. A longer message enters when none waits.
     pub max_queued_bytes: usize,

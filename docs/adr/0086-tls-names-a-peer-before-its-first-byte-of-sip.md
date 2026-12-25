@@ -80,11 +80,10 @@ The versions, ciphers, groups, provider and clock are all written in `crypto.rs`
 
 ### 5. What a stranger can cost is bounded
 
-The server name is checked on the first message, before any costly work. At most 256 accepted
-connections are being secured (`StreamLimits::max_securing`), each for 5 s, and 64 of one
-authority's wait; the next is closed. A chain holds at most 4 certificates beside the peer's and 32 KB in all, and only an
-authority one of them names as its issuer is asked. Handshakes may run on a runtime of their own
-(`securing_on`).
+The server name is checked on the first message, due within 2 s, before any costly work. At most
+256 accepted connections are being secured (`StreamLimits::max_securing`), each for 5 s. A quarter is kept for addresses the operator states or a memory it gives knows
+(`KnownAddresses`). `DoorLimits` bounds the connections of an address and of a peer. A chain holds at most 4 certificates beside the peer's and 32 KB in all, and only
+an authority one of them names as its issuer is asked. `securing_on` runs handshakes apart.
 
 ### 6. Settings are replaced whole
 
@@ -116,8 +115,7 @@ The long lane replays every scenario over TLS (`SCENARIO_TRANSPORT=tls`).
 ## Limits
 
 - **A runner's home over TLS** is refused at boot unless something secures it.
-- Nothing bounds the connections of one address, nor how long an authenticated peer stays idle.
-  Silent strangers may hold the 256 places, 5 s each.
+- With no memory given, a customer that comes back competes with a flood of strangers.
 - **Lists are read as the TLS library reads them**: one signed by an authority's new key does not
   revoke whom the old key issued, who is let in as long as the old key's own list is in date. A path
   that holds certificates of both under one name is unknown. A new connection has its lists read

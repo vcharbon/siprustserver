@@ -77,5 +77,28 @@ async fn what_waits_aside_is_counted_for_a_peer_whatever_its_connections() {
     for n in 0..1_000 {
         drop(inbound.lane(&limits, Some(&peer(&format!("box{n}")))));
     }
-    assert!(inbound.lock().asides.len() <= 2, "forgotten with its last connection");
+    assert!(inbound.lock().lanes.len() <= 2, "forgotten with its last connection");
+}
+
+/// One that opens more connections neither queues more nor is served more.
+#[tokio::test]
+async fn the_connections_of_a_peer_share_its_places_and_its_turn() {
+    let inbound = Inbound::new(1_024);
+    let limits = StreamLimits::DEFAULT;
+    let peer = |name: &str| PeerName::new(name).expect("a name");
+    let (busy, other) = (peer("busy"), peer("other"));
+    let mut entered = 0;
+    for n in 0..8 {
+        let lane = inbound.lane(&limits, Some(&busy));
+        while let Some(place) = inbound.free_place(&lane, 1) {
+            assert!(inbound.put(ConnectionId::new(n), packet(entered), place));
+            entered += 1;
+        }
+    }
+    assert_eq!(entered, limits.max_queued as u64);
+    let lane = inbound.lane(&limits, Some(&other));
+    let place = inbound.free_place(&lane, 1).expect("its own");
+    assert!(inbound.put(ConnectionId::new(9), packet(900), place));
+    let taken = [inbound.poll(), inbound.poll()].map(|taken| taken.expect("waits").arrival_ms);
+    assert_eq!(taken, [0, 900], "the next turn is the other's");
 }

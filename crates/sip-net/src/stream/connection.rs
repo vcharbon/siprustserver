@@ -152,7 +152,7 @@ async fn write(
 /// What one connection's reader keeps from one message to the next.
 struct Reading<'a> {
     splitter: StreamSplitter,
-    lane: Lane,
+    lane: Arc<Lane>,
     /// Items handed up since the last yield, whatever number of reads they took.
     turn: usize,
     behind: Option<Behind<'a>>,

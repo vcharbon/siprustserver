@@ -52,21 +52,19 @@ that is answered with no transaction over UDP has one here until its final.
 
 ### 5. A connection is pulled
 
-Each connection has 32 places, and connections are taken in turn, one message each. A message
-keeps its place until the call engine takes what it raised, so no connection fills the queue all
-of them share. The
-transaction layer takes a message only while the events that connections raised hold less than
+Each connection has 32 places, or each authenticated peer whatever its connections. They are
+taken in turn, one message each. A message keeps its place until the call engine takes what it
+raised, so none fills the queue all share. The transaction layer takes a message only while the events that connections raised hold less than
 their share of the event queue (`TransactionConfig::stream_events`; in the B2BUA a setting,
 `connection_depth`, always below the depth at which it refuses every new call, half by default). A connection past its places is not read, so its peer
 is slowed by the transport and no message is dropped. New calls on connections draw 503 from
 a depth of their own below that share (`connection_refuse_depth`, three quarters by default), and those of one connection that waited behind for the age at which
-the event queue refuses. What a connection holds back counts against that connection
-alone: the node's own gate leaves out the messages that waited behind. A connection left unread for 8 s
+the event queue refuses. The node's own gate leaves out the messages that waited behind. A connection left unread for 8 s
 is closed. Datagrams are taken as if there were no connections.
 
-Requests that name no call here wait behind the work of calls, and hold no place of their
-connection there: the BYE of its live call is read however many wait. One connection has a quarter
-of that lane at most, and the next draws 503.
+Requests that name no call here wait behind the work of calls, and hold none of those places:
+the BYE of a live call is read however many wait. One sender has a quarter
+of that lane at most, past which it draws 503.
 
 ### 6. Nothing is sent twice, so nothing is dropped in silence
 
@@ -108,7 +106,7 @@ twice.
   each refuses every new call for them, and one that spends 1.6 ms keeps a refusal it began.
 - The time a connection has been behind stands for its messages' own wait, which nobody can read:
   a peer never caught up is refused its new calls though the last one just left it.
-- Nothing bounds how many connections one peer opens, and an idle one is kept.
+- An authenticated peer may stay idle. Its connections are bounded (`DoorLimits`).
 - `/metrics` names a bounded number of peers (`sip_net::traffic`), the rest as one.
 - Homes over connections serve a standalone node: the front proxy speaks UDP, and ADR-0080's
   Limits on several homes hold.
