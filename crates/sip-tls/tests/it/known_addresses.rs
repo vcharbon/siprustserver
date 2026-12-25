@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use sip_net::stream::{Insecure, PeerName, Securing};
-use sip_tls::{KnownAddresses, RecentPeers, Tls, TlsSettings};
+use sip_tls::{Destination, KnownAddresses, RecentPeers, Tls, TlsSettings};
 use sip_tls_testkit::{Holder, TestAuthority};
 
 use crate::dialling::trunk;
@@ -46,6 +46,38 @@ async fn an_address_is_remembered_once_a_peer_proved_itself_there() {
     assert_eq!(refused.err(), Some(Insecure::Untrusted), "a known address proves nothing");
     tls.replace(&settings).expect("serves");
     assert!(knows(&tls, 7), "the memory is the operator's: other settings go on with it");
+}
+
+/// The addresses of one network are one host's to take.
+#[tokio::test]
+async fn a_destination_is_known_by_its_ipv6_network() {
+    let world = World::new();
+    let place: std::net::SocketAddr = "[2001:db8:1:2::5]:5061".parse().expect("an address");
+    let destination = Destination { place: place.into(), ..trunk(&world.ours) };
+    let settings = TlsSettings { destinations: vec![destination], ..world.settings() };
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    let is_known = |text: &str| tls.knows(text.parse().expect("an address"));
+    assert!(is_known("2001:db8:1:2::9") && !is_known("2001:db8:1:3::5"));
+}
+
+/// The address of a peer that never leaves is known for as long, and for as long again
+/// once it left.
+#[tokio::test(start_paused = true)]
+async fn a_peer_that_stays_connected_is_remembered() {
+    let world = World::new();
+    let known_addresses: Option<Arc<dyn KnownAddresses>> = Some(Arc::new(RecentPeers::default()));
+    let settings = TlsSettings { known_addresses, ..world.settings() };
+    let tls = Tls::new(&settings, clock()).expect("serves");
+    let secured = met(&tls, at(7), HERE, client(&world.a_box())).await.0.expect("secured");
+    let watched = tokio::spawn(secured.unfit);
+    let hour = std::time::Duration::from_secs(3_600);
+    tokio::time::sleep(hour * 60).await;
+    assert!(!watched.is_finished() && knows(&tls, 7));
+    watched.abort();
+    tokio::time::sleep(hour * 23).await;
+    assert!(knows(&tls, 7));
+    tokio::time::sleep(hour * 2).await;
+    assert!(!knows(&tls, 7));
 }
 
 struct Faulty;

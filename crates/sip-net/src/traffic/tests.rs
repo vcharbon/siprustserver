@@ -147,6 +147,6 @@ fn each_result_of_a_dial_is_counted_apart() {
     for result in &results {
         row.dialled(*result);
     }
-    assert_eq!(results.len(), Insecure::ALL.len() + 2);
+    assert_eq!(results.len(), Insecure::ALL.len() + 3);
     assert!(results.iter().all(|result| row.dials(*result) == 1));
 }

@@ -4,16 +4,21 @@
 use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
 use sip_net::StreamLimits;
 
-/// What the process opens beside the connections it accepts: its sockets, those it dials
-/// to its peers, its files and its backends.
+/// What the process opens beside the connections of its homes: its sockets, its files and
+/// its backends.
 const RESERVE: u64 = 1_024;
 
 /// What homes that hold their connections to `limits` may have open together, and the
 /// reserve; `None` where no home takes any.
 fn needed(limits: impl Iterator<Item = StreamLimits>) -> Option<u64> {
     let of_a_home = |home: StreamLimits| {
-        let open = home.door.max_connections.saturating_add(home.max_securing_dialled);
-        u64::try_from(open).unwrap_or(u64::MAX)
+        let open = [
+            home.door.max_connections,
+            home.max_securing,
+            home.max_securing_unknown,
+            home.dials.max,
+        ];
+        u64::try_from(open.into_iter().fold(0, usize::saturating_add)).unwrap_or(u64::MAX)
     };
     limits.map(of_a_home).reduce(u64::saturating_add).map(|all| all.saturating_add(RESERVE))
 }
@@ -35,8 +40,8 @@ pub(crate) fn enough_for(limits: impl Iterator<Item = StreamLimits>) -> Result<(
         return Ok(());
     }
     Err(format!(
-        "the homes may have {needed} files open (their max_connections and \
-         max_securing_dialled, and {RESERVE}), and this process no more than {}: raise its limit \
+        "the homes may have {needed} files open (their max_connections, \
+         max_securing, max_securing_unknown and dials.max, and {RESERVE}), and this process no more than {}: raise its limit \
          or lower theirs",
         limit.maximum.unwrap_or(u64::MAX)
     ))
@@ -55,8 +60,11 @@ mod tests {
     #[test]
     fn a_home_over_connections_needs_what_it_may_hold() {
         assert_eq!(needed(std::iter::empty()), None);
-        assert_eq!(needed([with(4_096)].into_iter()), Some(4_096 + 256 + 1_024));
-        assert_eq!(needed([with(100), with(200)].into_iter()), Some(300 + 512 + 1_024));
+        assert_eq!(needed([with(4_096)].into_iter()), Some(4_096 + 256 + 192 + 1_024 + 1_024));
+        assert_eq!(
+            needed([with(100), with(200)].into_iter()),
+            Some(300 + 2 * (256 + 192 + 1_024) + 1_024)
+        );
         assert_eq!(needed([with(usize::MAX), with(1)].into_iter()), Some(u64::MAX));
     }
 
@@ -70,6 +78,6 @@ mod tests {
         enough_for([with(4_096)].into_iter()).expect("raised");
         assert_eq!(getrlimit(Resource::Nofile).current, Some(8_192));
         let refused = enough_for([with(4_096), with(4_096)].into_iter()).expect_err("too few");
-        assert!(refused.contains("9728") && refused.contains("8192"), "{refused}");
+        assert!(refused.contains("12160") && refused.contains("8192"), "{refused}");
     }
 }

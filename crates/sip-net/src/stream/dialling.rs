@@ -9,6 +9,7 @@ use tokio::time::Instant;
 
 use super::connection::Held;
 use super::counters::bump;
+use super::dials::{Dialled, DialledTo};
 use super::endpoint::Shared;
 use super::limits::from_now;
 use super::secure::{Ends, Insecure};
@@ -35,15 +36,15 @@ impl Shared {
     /// takes it, and serves it. What waits on it waits until then, or goes on a
     /// connection its peer has open as the address fails. A place with others after
     /// it has half of the time left, so that one that never answers hides none.
-    pub async fn dial(&self, connection: Arc<Connection>, others: Vec<SocketAddr>) {
+    pub async fn dial(&self, connection: Arc<Connection>, others: Vec<SocketAddr>, to: DialledTo) {
         let mut dialling = Dialling { shared: self, connection, is_open: false };
         let deadline = self.limits.secured_by();
         let mut others = others.into_iter();
-        let held = loop {
+        let (held, _dialled) = loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let kept_for_others = if others.len() == 0 { Duration::ZERO } else { left / 2 };
             let by = deadline.checked_sub(kept_for_others).unwrap_or(deadline);
-            let opened = self.opened(&dialling.connection, by).await;
+            let opened = self.opened(&dialling.connection, (by, to)).await;
             let result = opened.as_ref().map_or_else(|failed| *failed, |_| DialResult::Opened);
             self.traffic.of(dialling.connection.meant_for.as_ref()).dialled(result);
             if let Ok(held) = opened {
@@ -83,8 +84,14 @@ impl Shared {
     }
 
     /// The bytes of `connection`, opened to its peer and secured as that peer's
-    /// where the listener secures connections, by `deadline`; or why not.
-    async fn opened(&self, connection: &Connection, deadline: Instant) -> Result<Held, DialResult> {
+    /// where the listener secures connections, by `deadline`, with its place among
+    /// those this side opened; or why not.
+    async fn opened(
+        &self,
+        connection: &Connection,
+        (deadline, to): (Instant, DialledTo),
+    ) -> Result<(Held, Dialled), DialResult> {
+        let dialled = self.dials.place(connection.peer.ip(), to).ok_or(DialResult::Full)?;
         let place =
             self.securing.as_ref().map(|_| self.securings_dialled.clone().try_acquire_owned());
         let place =
@@ -93,18 +100,22 @@ impl Shared {
         let opening = self.streams.connect(self.local, connection.peer);
         let opening = tokio::time::timeout_at(connected_by, opening).await;
         let Ok(Ok(stream)) = opening else { return Err(DialResult::NotConnected) };
-        let Some(securing) = self.securing.clone() else { return Ok(Held::plain(stream)) };
+        let Some(securing) = self.securing.clone() else {
+            return Ok((Held::plain(stream), dialled));
+        };
         let nobody = DialResult::Insecure(Insecure::Unnamed);
-        let to = connection.meant_for.clone().ok_or(nobody)?;
+        let whom = connection.meant_for.clone().ok_or(nobody)?;
         let ends = Ends { local: self.local, peer: connection.peer };
         let securing = async move {
             let _place = place;
-            securing.connect(stream, ends, &to).await
+            securing.connect(stream, ends, &whom).await.map(|secured| (secured, dialled))
         };
-        let secured = self.secured(deadline, securing);
+        let secured = self.secured((deadline, std::future::pending()), securing);
         let refused = match secured.await {
-            Ok(secured) if Some(self.peers.of(&secured.peer.name)) == connection.id.peer() => {
-                return Ok(Held::secured(secured));
+            Ok((secured, dialled))
+                if Some(self.peers.of(&secured.peer.name)) == connection.id.peer() =>
+            {
+                return Ok((Held::secured(secured), dialled));
             }
             Ok(_) => Insecure::Unnamed,
             Err(reason) => reason,

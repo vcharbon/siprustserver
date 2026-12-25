@@ -81,9 +81,10 @@ The versions, ciphers, groups, provider and clock are all written in `crypto.rs`
 ### 5. What a stranger can cost is bounded
 
 The server name is checked on the first message, due within 2 s, before any costly work. At most
-256 accepted connections are being secured (`StreamLimits::max_securing`), each for 5 s. A quarter is kept for addresses the operator states or a memory it gives knows
-(`KnownAddresses`). `DoorLimits` bounds the connections of an address and of a peer. A chain holds at most 4 certificates beside the peer's and 32 KB in all, and only
-an authority one of them names as its issuer is asked. `securing_on` runs handshakes apart.
+256 accepted connections are being secured (`StreamLimits::max_securing`), each for 5 s. A quarter
+is kept for addresses the operator states or a memory it gives knows (`KnownAddresses`). Past the
+rest, a newcomer takes the place of the oldest from the address that has the most. `DoorLimits` bounds the connections of an address and of a peer. A chain holds at
+most 4 certificates beside the peer's and 32 KB, and only an authority one of them names is asked.
 
 ### 6. Settings are replaced whole
 
@@ -115,7 +116,7 @@ The long lane replays every scenario over TLS (`SCENARIO_TRANSPORT=tls`).
 ## Limits
 
 - **A runner's home over TLS** is refused at boot unless something secures it.
-- With no memory given, a customer that comes back competes with a flood of strangers.
+- A stranger behind a customer's NAT slows its boxes coming back.
 - **Lists are read as the TLS library reads them**: one signed by an authority's new key does not
   revoke whom the old key issued, who is let in as long as the old key's own list is in date. A path
   that holds certificates of both under one name is unknown. A new connection has its lists read

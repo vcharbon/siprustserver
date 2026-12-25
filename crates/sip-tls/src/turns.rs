@@ -70,16 +70,41 @@ impl Turns {
         }
     }
 
-    /// Refused where too many wait already: each holds a place of the listener's.
-    pub async fn of_a_new_one(&self) -> Result<Turn, Insecure> {
+    /// Refused where too many wait already: each holds a place of the listener's. One
+    /// this side `dialled` holds none of those, and waits with those of its authority
+    /// alone.
+    pub async fn of_a_new_one(&self, dialled: bool) -> Result<Turn, Insecure> {
+        if let Ok(turn) = self.new.clone().try_acquire_owned() {
+            return Ok(turn);
+        }
         let waiting = self.waiting.clone().try_acquire_owned();
         let _waiting = waiting.map_err(|_| Insecure::Crowded)?;
-        let of_all = self.waiting_of_all.clone().try_acquire_owned();
-        let _of_all = of_all.map_err(|_| Insecure::Crowded)?;
+        let of_all = (!dialled).then(|| self.waiting_of_all.clone().try_acquire_owned());
+        let _of_all = of_all.transpose().map_err(|_| Insecure::Crowded)?;
         self.new.clone().acquire_owned().await.map_err(|_| Insecure::Fault)
     }
 
     pub async fn of_an_open_one(&self) -> Result<Turn, Insecure> {
         self.again.clone().acquire_owned().await.map_err(|_| Insecure::Fault)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Settings replaced over and over give nobody more places to wait in.
+    #[test]
+    fn an_authority_added_waits_among_all_the_others() {
+        let labels: [Arc<str>; 2] = ["old".into(), "new".into()];
+        let before = Turns::of_each(labels.iter().take(1));
+        let mut after = Turns::of_each(labels.iter());
+        Turns::keep(&mut after, &before);
+        let of_all = |turns: &HashMap<Arc<str>, Turns>, label: &Arc<str>| {
+            turns.get(label).expect("its turns").waiting_of_all.clone()
+        };
+        let [old, new] = &labels;
+        assert!(Arc::ptr_eq(&of_all(&after, old), &of_all(&before, old)));
+        assert!(Arc::ptr_eq(&of_all(&after, new), &of_all(&before, old)));
     }
 }

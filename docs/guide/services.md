@@ -332,15 +332,17 @@ address and port. A home can show another host in its Contact (`contact_host`), 
 name of its certificate. Each home gets the same socket buffers and an ingress brake of its own,
 so a refusal goes out from the home that the INVITE came in on. Each has the same queue bound; a
 home on TCP or TLS can have its own (`queue_max`) and its own bounds
-(`limits`): of a connection, and of how many it may have, in all, from one address and from one peer. All the homes use one refusal memo.
+(`limits`): of a connection, of how many peers may open, in all, from one address and from one
+peer, and of how many the worker opens. On TCP nobody proves a name, so the boxes behind one NAT
+count as one address: raise `limits.door.max_per_address` for them. All the homes use one refusal memo.
 
 For a home on TLS, call `bind_with` in place of `bind`, with `Connections::default().secured(name,
 tls)`. `tls` is a `sip_tls::Tls`: keep it, and call `replace` on it to change certificates or
 peers while the worker runs. The worker never serves a TLS home without it. `counted_in` gives the
 number of peers that the metrics show apart, and their groups. A `NamedPeers` entry that gives one
-name to many boxes (`peer`) makes them one peer: raise `limits.door.max_per_peer` for them. To keep
-places for the peers that connect from an address you did not state, set `known_addresses` to a
-`RecentPeers`, or to a memory of your own. Group the peers of an authority
+name to many boxes (`peer`) makes them one peer: raise `limits.door.max_per_peer` and
+`limits.max_queued` for them. To keep places for the peers that
+connect from an address you did not state, set `known_addresses` to a `RecentPeers`, or to a memory of your own. Group the peers of an authority
 that can name many: each name it proves takes one of these places for the life of the worker.
 
 `limited_by` holds each authenticated peer to a number of messages. `PeerRates` gives every peer

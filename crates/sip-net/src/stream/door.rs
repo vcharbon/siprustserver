@@ -20,8 +20,9 @@ use crate::poison;
 /// How many connections peers may open to a listener.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DoorLimits {
-    /// The most connections peers opened, those being secured included. What this
-    /// side opens is not counted: no number of strangers stops it.
+    /// The most connections peers opened. On a listener that secures its connections one
+    /// counts once its peer is known, so strangers take none of them
+    /// ([`max_securing`](super::StreamLimits::max_securing) bounds theirs).
     pub max_connections: usize,
     /// The most of one IP address (of an IPv6 one, its /64) whose peer is not
     /// authenticated: on a listener that secures nothing, all of them.
@@ -116,16 +117,17 @@ pub fn site_of(address: IpAddr) -> IpAddr {
 
 /// A [`site_of`] an address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct Site(IpAddr);
+pub(super) struct Site(IpAddr);
 
 impl Site {
-    fn of(address: IpAddr) -> Self {
+    pub fn of(address: IpAddr) -> Self {
         Self(site_of(address))
     }
 }
 
 #[derive(Debug)]
 struct Inside {
+    /// Those that count against the most there may be.
     all: usize,
     strangers: HashMap<Site, usize>,
     of_peers: HashMap<PeerKey, usize>,
@@ -133,12 +135,12 @@ struct Inside {
     by_peers: Rates<PeerKey>,
 }
 
-fn enter<K: Hash + Eq>(counts: &mut HashMap<K, usize>, who: K) {
+pub(super) fn enter<K: Hash + Eq>(counts: &mut HashMap<K, usize>, who: K) {
     let count = counts.entry(who).or_default();
     *count = count.saturating_add(1);
 }
 
-fn leave<K: Hash + Eq>(counts: &mut HashMap<K, usize>, who: &K) {
+pub(super) fn leave<K: Hash + Eq>(counts: &mut HashMap<K, usize>, who: &K) {
     if let Some(count) = counts.get_mut(who) {
         *count = count.saturating_sub(1);
         if *count == 0 {
@@ -147,7 +149,7 @@ fn leave<K: Hash + Eq>(counts: &mut HashMap<K, usize>, who: &K) {
     }
 }
 
-fn is_past<K: Hash + Eq>(counts: &HashMap<K, usize>, who: &K, max: usize) -> bool {
+pub(super) fn is_past<K: Hash + Eq>(counts: &HashMap<K, usize>, who: &K, max: usize) -> bool {
     counts.get(who).is_some_and(|count| *count >= max)
 }
 
@@ -155,11 +157,13 @@ fn is_past<K: Hash + Eq>(counts: &HashMap<K, usize>, who: &K, max: usize) -> boo
 #[derive(Debug)]
 pub(super) struct Door {
     limits: DoorLimits,
+    /// Whether who comes in proves who it is.
+    proves: bool,
     inside: Mutex<Inside>,
 }
 
 impl Door {
-    pub fn new(limits: DoorLimits) -> Arc<Self> {
+    pub fn new(limits: DoorLimits, proves: bool) -> Arc<Self> {
         let inside = Inside {
             all: 0,
             strangers: HashMap::new(),
@@ -167,7 +171,7 @@ impl Door {
             from_addresses: Rates::new(limits.new_per_address),
             by_peers: Rates::new(limits.new_per_peer),
         };
-        Arc::new(Self { limits, inside: Mutex::new(inside) })
+        Arc::new(Self { limits, proves, inside: Mutex::new(inside) })
     }
 
     fn inside(&self) -> MutexGuard<'_, Inside> {
@@ -178,16 +182,18 @@ impl Door {
     pub fn enter(self: &Arc<Self>, address: IpAddr) -> Result<Guest, TurnedAway> {
         let site = Site::of(address);
         let mut inside = self.inside();
-        if !inside.from_addresses.take(site, Instant::now()) {
-            return Err(TurnedAway::AddressRate);
+        if !self.proves && inside.all >= self.limits.max_connections {
+            return Err(TurnedAway::Full);
         }
         if is_past(&inside.strangers, &site, self.limits.max_per_address) {
             return Err(TurnedAway::AddressFull);
         }
-        if inside.all >= self.limits.max_connections {
-            return Err(TurnedAway::Full);
+        if !inside.from_addresses.take(site, Instant::now()) {
+            return Err(TurnedAway::AddressRate);
         }
-        inside.all = inside.all.saturating_add(1);
+        if !self.proves {
+            inside.all = inside.all.saturating_add(1);
+        }
         enter(&mut inside.strangers, site);
         drop(inside);
         Ok(Guest { door: self.clone(), who: Who::Stranger(site) })
@@ -216,12 +222,16 @@ impl Guest {
     pub fn is(&mut self, peer: PeerKey) -> Result<(), TurnedAway> {
         let Who::Stranger(site) = self.who else { return Ok(()) };
         let mut inside = self.door.inside();
-        if !inside.by_peers.take(peer, Instant::now()) {
-            return Err(TurnedAway::PeerRate);
+        if inside.all >= self.door.limits.max_connections {
+            return Err(TurnedAway::Full);
         }
         if is_past(&inside.of_peers, &peer, self.door.limits.max_per_peer) {
             return Err(TurnedAway::PeerFull);
         }
+        if !inside.by_peers.take(peer, Instant::now()) {
+            return Err(TurnedAway::PeerRate);
+        }
+        inside.all = inside.all.saturating_add(1);
         inside.from_addresses.give_back(&site);
         leave(&mut inside.strangers, &site);
         enter(&mut inside.of_peers, peer);
@@ -233,10 +243,18 @@ impl Guest {
 impl Drop for Guest {
     fn drop(&mut self) {
         let mut inside = self.door.inside();
-        inside.all = inside.all.saturating_sub(1);
-        match self.who {
-            Who::Stranger(site) => leave(&mut inside.strangers, &site),
-            Who::Peer(peer) => leave(&mut inside.of_peers, &peer),
+        let is_counted = match self.who {
+            Who::Stranger(site) => {
+                leave(&mut inside.strangers, &site);
+                !self.door.proves
+            }
+            Who::Peer(peer) => {
+                leave(&mut inside.of_peers, &peer);
+                true
+            }
+        };
+        if is_counted {
+            inside.all = inside.all.saturating_sub(1);
         }
     }
 }

@@ -37,7 +37,8 @@ async fn a_peers_connections_are_counted_under_its_name_until_they_end() {
 /// label is made of it.
 #[tokio::test(start_paused = true)]
 async fn a_connection_refused_adds_no_label() {
-    let limits = StreamLimits { max_securing: 1, ..StreamLimits::default() };
+    let limits =
+        StreamLimits { max_securing: 1, max_securing_unknown: 1, ..StreamLimits::default() };
     let guarded = Guarded::new(&[], limits).await;
     for (last, line) in [(2, "no name\n"), (3, "panic\n")] {
         let _refused = guarded.peer(last, line).await;
@@ -89,7 +90,8 @@ async fn a_dial_is_counted_for_the_peer_expected_with_why_it_failed() {
 /// refused by nothing it claimed or came from.
 #[tokio::test(start_paused = true)]
 async fn a_listener_tells_what_it_secured_and_refused_under_its_own_name() {
-    let limits = StreamLimits { max_securing: 2, ..StreamLimits::default() };
+    let limits =
+        StreamLimits { max_securing: 2, max_securing_unknown: 2, ..StreamLimits::default() };
     let guarded = Guarded::new(&[], limits).await;
     let mut alice = guarded.peer(7, &format!("alice\n{}", message(1))).await;
     let _refused = guarded.peer(8, "mallory@evil\n").await;

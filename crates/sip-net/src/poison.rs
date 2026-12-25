@@ -1,5 +1,6 @@
 //! The crate's named locks (ADR-0051 §7): every [`crate::queue::PacketQueue`]
-//! takes its state under `packet_queue`, a stream endpoint whom it let in, its connections,
+//! takes its state under `packet_queue`, a stream endpoint whom it let in, whom it opened
+//! connections to, the strangers it is securing, its connections,
 //! what they received and what each has to write under theirs, a node the peers it
 //! counts under `traffic`, a limit what each spent under `peer_rates`, and a poisoned one is recovered and
 //! counted (`sip_net_poisoned_lock_recoveries_total{lock}`).
@@ -11,15 +12,26 @@ use metric_catalogue::{Dim, Family, Labels};
 
 const PACKET_QUEUE: &str = "packet_queue";
 const PEER_RATES: &str = "peer_rates";
+const STREAM_DIALS: &str = "stream_dials";
 const STREAM_DOOR: &str = "stream_door";
 const STREAM_INBOUND: &str = "stream_inbound";
 const STREAM_OUTBOX: &str = "stream_outbox";
+const STREAM_SECURINGS: &str = "stream_securings";
 const STREAM_TABLE: &str = "stream_table";
 const TRAFFIC: &str = "traffic";
 
 /// Every lock name, in counter order: the `lock` label's values.
-pub const LOCKS: [&str; 7] =
-    [PACKET_QUEUE, PEER_RATES, STREAM_DOOR, STREAM_INBOUND, STREAM_OUTBOX, STREAM_TABLE, TRAFFIC];
+pub const LOCKS: [&str; 9] = [
+    PACKET_QUEUE,
+    PEER_RATES,
+    STREAM_DIALS,
+    STREAM_DOOR,
+    STREAM_INBOUND,
+    STREAM_OUTBOX,
+    STREAM_SECURINGS,
+    STREAM_TABLE,
+    TRAFFIC,
+];
 
 /// The recoveries of the crate's locks in this process.
 pub static RECOVERIES: Recoveries<{ LOCKS.len() }> = Recoveries::new(LOCKS);
@@ -32,6 +44,16 @@ pub(crate) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Lock what the peers spent of their rates.
 pub(crate) fn peer_rates<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     RECOVERIES.mutex(m, PEER_RATES)
+}
+
+/// Lock the connections a stream listener opened.
+pub(crate) fn dials<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    RECOVERIES.mutex(m, STREAM_DIALS)
+}
+
+/// Lock the strangers whose connections are being secured.
+pub(crate) fn securings<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    RECOVERIES.mutex(m, STREAM_SECURINGS)
 }
 
 /// Lock whom a stream listener let in.

@@ -230,7 +230,10 @@ async fn read(
         started = match (reading.splitter.mid_message(), started) {
             (false, _) => None,
             (true, Some(at)) if messages == 0 => Some(at),
-            (true, _) => Some(Instant::now()),
+            (true, _) => {
+                carried.begun();
+                Some(Instant::now())
+            }
         };
     }
 }

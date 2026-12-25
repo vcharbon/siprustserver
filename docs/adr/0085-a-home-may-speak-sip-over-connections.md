@@ -89,7 +89,8 @@ PRACK waits past the bound of its call's queue. Departures:
 `Content-Length` is mandatory, and the parser refuses a message whose declared length is not the
 one it was split at. Per listener (`StreamLimits`): 64 KiB a message, 5 s from its first byte to
 its last, 10 s to write one, 1.5 s to open a connection. Past a bound, or on a framing error,
-the connection is closed and the reason counted.
+the connection is closed and the reason counted. `DialLimits` bounds those this
+side opens: a request says where it is answered.
 
 ### 8. The suites run over both
 
@@ -106,7 +107,7 @@ twice.
   each refuses every new call for them, and one that spends 1.6 ms keeps a refusal it began.
 - The time a connection has been behind stands for its messages' own wait, which nobody can read:
   a peer never caught up is refused its new calls though the last one just left it.
-- An authenticated peer may stay idle. Its connections are bounded (`DoorLimits`).
+- An authenticated peer may stay idle.
 - `/metrics` names a bounded number of peers (`sip_net::traffic`), the rest as one.
 - Homes over connections serve a standalone node: the front proxy speaks UDP, and ADR-0080's
   Limits on several homes hold.

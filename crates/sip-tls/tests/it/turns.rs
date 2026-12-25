@@ -8,12 +8,13 @@ use std::time::Duration;
 
 use rustls::pki_types::UnixTime;
 use sip_net::stream::{Insecure, Unfit};
-use sip_tls::{Revocation, RevocationCheck, Tls, TlsSettings, VerifiedPath};
+use sip_tls::{Destination, Revocation, RevocationCheck, Tls, TlsSettings, VerifiedPath};
 use sip_tls_testkit::{Holder, TestAuthority, DAY, NOW};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
+use crate::dialling::{dialled, server, trunk};
 use crate::setup::*;
 
 /// How long nothing happens before it is taken never to.
@@ -326,6 +327,41 @@ async fn no_more_than_so_many_new_peers_of_all_authorities_wait() {
     while let Some(one) = coming.join_next().await {
         assert_eq!(one.expect("no panic"), Ok(()));
     }
+}
+
+/// Whose own check is quick waits for nobody's, and this side's own connections wait
+/// with those of their authority alone.
+#[tokio::test]
+async fn checks_that_never_answer_stop_neither_another_authority_nor_a_dial() {
+    let mut three = Three::new();
+    let to_third = Destination {
+        authorities: vec![trusted("third", &three.others[1])],
+        ..trunk(&three.world.ours)
+    };
+    let dialling = TlsSettings { destinations: vec![to_third], ..three.settings.clone() };
+    three.tls.replace(&dialling).expect("serves");
+    let shows = three.others[1].issue(&Holder::of(&[crate::dialling::TRUNK]));
+    three.check.hold(&["customers", "second"]);
+    let _stuck: Vec<_> = (0..132).map(|n| three.comes(LABELS[n % 2])).collect();
+    three.asked(4).await;
+    let third = three.comes("third");
+    assert_eq!(timeout(LONG / 2, third).await.expect("at once").expect("no panic"), Ok(()));
+    three.asked(1).await;
+
+    three.check.hold(&LABELS);
+    let _busy = [three.comes("third"), three.comes("third")];
+    three.asked(2).await;
+    let refused = three.comes("third");
+    let refused = timeout(LONG / 2, refused).await.expect("at once").expect("no panic");
+    assert_eq!(refused, Err(Insecure::Crowded));
+    let tls = three.tls.clone();
+    let server = server(&shows, &shows, &[&rustls::version::TLS13]);
+    let dial = tokio::spawn(async move { dialled(&tls, 5, server).await.0.map(drop) });
+    three.asked(0).await;
+    assert!(!dial.is_finished(), "it waits");
+    three.check.hold(&["customers", "second"]);
+    assert_eq!(timeout(LONG / 2, dial).await.expect("its turn").expect("no panic"), Ok(()));
+    three.check.hold(&[]);
 }
 
 /// It tells nothing as it fails, and is asked again though nothing changes.

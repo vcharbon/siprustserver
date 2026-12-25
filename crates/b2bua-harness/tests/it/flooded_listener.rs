@@ -40,8 +40,8 @@ fn domain_of(party: SocketAddr) -> String {
 }
 
 /// TLS for `party`, who goes to the node, or for the node, who goes to Bob. The node
-/// remembers from where its peers come.
-fn tls_of(party: SocketAddr, authority: &TestAuthority) -> Tls {
+/// `remembers` from where its peers come, or not.
+fn tls_of(party: SocketAddr, authority: &TestAuthority, remembers: bool) -> Tls {
     let issued = authority.issue(&Holder::of(&[domain_of(party).as_str()]));
     let trusted = Authority::new("run", vec![authority.certificate()]).expect("reads");
     let entry = PeerEntry { pattern: "*.example.com".into(), authority: None, peer: None };
@@ -56,7 +56,7 @@ fn tls_of(party: SocketAddr, authority: &TestAuthority) -> Tls {
     };
     let settings = TlsSettings {
         destinations: vec![destination],
-        known_addresses: Some(Arc::new(RecentPeers::default())),
+        known_addresses: remembers.then(|| Arc::new(RecentPeers::default()) as Arc<_>),
         ..TlsSettings::new(
             OwnCertificate::new(issued.chain, issued.key),
             vec![domain_of(party)],
@@ -69,7 +69,7 @@ fn tls_of(party: SocketAddr, authority: &TestAuthority) -> Tls {
 
 /// The first bytes `party` writes to be known by the node.
 async fn hello(party: SocketAddr, authority: &TestAuthority) -> Vec<u8> {
-    let tls = tls_of(party, authority);
+    let tls = tls_of(party, authority, false);
     let (near, mut far) = tokio::io::duplex(65_536);
     let ends = Ends { local: party, peer: at(NODE) };
     let node = PeerName::new(&domain_of(at(NODE))).expect("a name");
@@ -81,6 +81,14 @@ async fn hello(party: SocketAddr, authority: &TestAuthority) -> Vec<u8> {
     };
     said.truncate(read);
     said
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Over {
+    Tcp,
+    Tls,
+    /// The node remembers from where its peers come.
+    TlsRemembering,
 }
 
 struct Scene {
@@ -95,13 +103,14 @@ struct Scene {
 }
 
 impl Scene {
-    async fn new(name: &str, is_secured: bool) -> Self {
+    async fn new(name: &str, over: Over) -> Self {
         let net = SimulatedSignalingNetwork::new(5);
         let authority = Arc::new(TestAuthority::new("run"));
         let issuing = authority.clone();
-        let securing =
-            SecuringAt::new(move |party| Arc::new(tls_of(party, &issuing)) as Arc<dyn Securing>);
-        let h = if is_secured {
+        let securing = SecuringAt::new(move |party| {
+            Arc::new(tls_of(party, &issuing, over == Over::TlsRemembering)) as Arc<dyn Securing>
+        });
+        let h = if over != Over::Tcp {
             Harness::over_connections_secured_by(name, net.clone(), securing)
         } else {
             Harness::over_connections(name, net.clone())
@@ -172,7 +181,16 @@ async fn strangers(net: SimulatedSignalingNetwork, sayings: Vec<Vec<u8>>) {
 
 #[tokio::test(start_paused = true)]
 async fn strangers_who_flood_the_handshakes_keep_no_peer_out() {
-    let s = Scene::new("flooded-by-strangers", true).await;
+    flooded_handshakes(Scene::new("flooded-by-strangers", Over::TlsRemembering).await).await;
+}
+
+/// Nothing tells the node who comes back.
+#[tokio::test(start_paused = true)]
+async fn strangers_who_flood_the_handshakes_keep_no_newcomer_out() {
+    flooded_handshakes(Scene::new("newcomer-among-strangers", Over::Tls).await).await;
+}
+
+async fn flooded_handshakes(s: Scene) {
     let hello = hello(at(MALLORY), &s.authority).await;
     let part = hello[..hello.len() / 2].to_vec();
     let sayings = vec![Vec::new(), part, hello, b"INVITE sip:x SIP/2.0\r\n\r\n".to_vec()];
@@ -180,8 +198,9 @@ async fn strangers_who_flood_the_handshakes_keep_no_peer_out() {
     let counts = s.counts();
     let most = StreamLimits::DEFAULT.max_securing_unknown as u64;
     assert_eq!(counts.securing, most, "all that strangers may have is taken");
-    let [slow, unread] = [Insecure::Slow, Insecure::Protocol].map(|why| counts.insecure(why));
-    assert!(slow > 50 && unread > 50, "{counts:?}");
+    let [gave_way, unread] =
+        [Insecure::Crowded, Insecure::Protocol].map(|why| counts.insecure(why));
+    assert!(gave_way > 1_000 && unread > 50, "{counts:?}");
     assert!(counts.turned_away(TurnedAway::AddressRate) == 0, "each address is within its own");
     s.h.advance(6_000 * MS).await;
     assert_eq!((s.counts().securing, s.counts().inside), (0, 2), "Alice and Carol");
@@ -190,7 +209,7 @@ async fn strangers_who_flood_the_handshakes_keep_no_peer_out() {
 
 #[tokio::test(start_paused = true)]
 async fn strangers_who_flood_a_plain_listener_keep_nobody_out() {
-    let s = Scene::new("flooded-by-strangers-in-the-clear", false).await;
+    let s = Scene::new("flooded-by-strangers-in-the-clear", Over::Tcp).await;
     let sayings = [&b""[..], b"INVITE sip:x@192.0.2.10 SIP/2.0\r\nVia: SIP/2.0/TCP 19", b"\0\0\0"];
     let sayings = sayings.map(<[u8]>::to_vec).to_vec();
     s.others_are_served_through(strangers(s.net.clone(), sayings)).await;
@@ -207,7 +226,7 @@ async fn strangers_who_flood_a_plain_listener_keep_nobody_out() {
 /// Mallory proves who it is, opens connection after connection and writes on each, one
 /// after the other, what belongs to no call, reading no answer.
 async fn a_peer(net: SimulatedSignalingNetwork, authority: Arc<TestAuthority>) {
-    let tls = Arc::new(tls_of(at(MALLORY), &authority));
+    let tls = Arc::new(tls_of(at(MALLORY), &authority, false));
     for port in 20_000..=u16::MAX {
         let (net, tls) = (net.clone(), tls.clone());
         tokio::spawn(async move {
@@ -230,6 +249,39 @@ async fn a_peer(net: SimulatedSignalingNetwork, authority: Arc<TestAuthority>) {
     }
 }
 
+/// One that states another port in each request, and closes behind them, has few
+/// connections opened to it.
+#[tokio::test(start_paused = true)]
+async fn a_stranger_has_few_connections_opened_to_it() {
+    let s = Scene::new("answers-elsewhere", Over::Tcp).await;
+    let stated = |n: u16| SocketAddr::from(([198, 51, 100, 1], 20_000 + n));
+    let mut listening = Vec::new();
+    for n in 0..900 {
+        listening.push(s.net.streams().listen(stated(n)).await.expect("listens"));
+    }
+    let net = s.net.clone();
+    let flood = async move {
+        for nth in 0..30 {
+            let from = SocketAddr::from(([198, 51, 100, 1], 10_000 + nth));
+            let mut one = net.streams().connect(from, at(NODE)).await.expect("connects");
+            for n in nth * 30..(nth + 1) * 30 {
+                let text = stray("BYE", &format!("else{n}"), stated(n)).replace("/TLS", "/TCP");
+                let _ = one.write_all(text.as_bytes()).await;
+            }
+            drop(one);
+            sleep(100 * MS).await;
+        }
+        std::future::pending().await
+    };
+    s.others_are_served_through(flood).await;
+    let counts = s.counts();
+    let most = StreamLimits::DEFAULT.dials.max_per_address as u64;
+    assert_eq!(counts.dialled, most + 1, "to it, and to Bob: {counts:?}");
+    assert!(counts.unreached > 500, "{counts:?}");
+    drop(listening);
+    s.finish().await;
+}
+
 fn stray(method: &str, call: &str, from: SocketAddr) -> String {
     let tag = if method == "OPTIONS" { "" } else { ";tag=none" };
     format!(
@@ -243,7 +295,7 @@ fn stray(method: &str, call: &str, from: SocketAddr) -> String {
 /// Each message costs the node 1 ms, and the peer sends six in that time.
 #[tokio::test(start_paused = true)]
 async fn a_peer_who_floods_its_connections_takes_nothing_of_the_others() {
-    let s = Scene::new("flooded-by-a-peer", true).await;
+    let s = Scene::new("flooded-by-a-peer", Over::Tls).await;
     s.inbound.set(MS);
     s.others_are_served_through(a_peer(s.net.clone(), s.authority.clone())).await;
     let counts = s.counts();

@@ -278,15 +278,18 @@ async fn a_peer_not_known_yet_is_neither_read_nor_found() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn connections_past_what_may_be_secured_at_once_are_closed_and_the_known_ones_served() {
-    let limits = StreamLimits { max_securing: 2, ..StreamLimits::default() };
+async fn past_what_may_be_secured_at_once_the_oldest_is_closed_and_the_known_ones_served() {
+    let limits =
+        StreamLimits { max_securing: 2, max_securing_unknown: 2, ..StreamLimits::default() };
     let guarded = Guarded::new(&[], limits).await;
     let mut known = guarded.peer(9, "alice\n").await;
     elapse(100).await;
-    let _silent = (guarded.peer(2, "").await, guarded.peer(3, "").await);
-    let mut third = guarded.peer(4, "").await;
+    let mut first = guarded.peer(2, "").await;
+    elapse(1).await;
+    let mut silent = [guarded.peer(3, "").await, guarded.peer(4, "").await];
     elapse(50).await;
-    assert!(is_closed(&mut third).await);
+    assert!(is_closed(&mut first).await);
+    assert!(!is_closed(&mut silent[0]).await && !is_closed(&mut silent[1]).await);
     assert_eq!(guarded.counts().insecure(Insecure::Crowded), 1);
 
     known.write_all(message(1).as_bytes()).await.expect("writes");
@@ -397,7 +400,8 @@ async fn a_peer_accepted_no_more_is_cut() {
 
 #[tokio::test(start_paused = true)]
 async fn a_fault_while_one_connection_is_secured_leaves_the_others() {
-    let limits = StreamLimits { max_securing: 1, ..StreamLimits::default() };
+    let limits =
+        StreamLimits { max_securing: 1, max_securing_unknown: 1, ..StreamLimits::default() };
     let guarded = Guarded::new(&[], limits).await;
     let mut faulty = guarded.peer(2, "panic\n").await;
     elapse(50).await;

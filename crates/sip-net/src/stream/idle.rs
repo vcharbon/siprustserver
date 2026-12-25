@@ -11,19 +11,34 @@ use super::limits::{from_now, StreamLimits};
 pub(super) struct Carried {
     opened: Instant,
     last_ms: AtomicU64,
+    /// When the message on its way began.
+    begun_ms: AtomicU64,
     a_message: AtomicBool,
 }
 
 impl Carried {
     /// Nothing yet. One this side `dialled` has a message to carry.
     pub fn new(dialled: bool) -> Self {
-        Self { opened: Instant::now(), last_ms: AtomicU64::new(0), a_message: dialled.into() }
+        Self {
+            opened: Instant::now(),
+            last_ms: AtomicU64::new(0),
+            begun_ms: AtomicU64::new(0),
+            a_message: dialled.into(),
+        }
     }
 
     /// It carried something, either way.
     pub fn bytes(&self) {
-        let ms = u64::try_from(self.opened.elapsed().as_millis()).unwrap_or(u64::MAX);
-        self.last_ms.store(ms, Relaxed);
+        self.last_ms.store(self.now_ms(), Relaxed);
+    }
+
+    /// The first bytes of a message came.
+    pub fn begun(&self) {
+        self.begun_ms.store(self.now_ms(), Relaxed);
+    }
+
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.opened.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
     /// Its peer sent a message.
@@ -31,19 +46,23 @@ impl Carried {
         self.a_message.store(true, Relaxed);
     }
 
-    fn last(&self) -> Instant {
-        let after = Duration::from_millis(self.last_ms.load(Relaxed));
-        self.opened.checked_add(after).unwrap_or(self.opened)
+    /// `within` from what `at` tells.
+    fn after(&self, at: &AtomicU64, within: Duration) -> Instant {
+        let from = self.opened.checked_add(Duration::from_millis(at.load(Relaxed)));
+        from.and_then(|from| from.checked_add(within)).unwrap_or_else(|| from_now(within))
     }
 
-    /// When it is of no use, as far as is known now.
+    /// When it is of no use, as far as is known now. A first message that began in time
+    /// has its own time to end.
     fn ends_at(&self, limits: &StreamLimits) -> Instant {
-        let (from, within) = if self.a_message.load(Relaxed) {
-            (self.last(), limits.idle_within)
-        } else {
-            (self.opened, limits.first_message_within)
-        };
-        from.checked_add(within).unwrap_or_else(|| from_now(within))
+        if self.a_message.load(Relaxed) {
+            return self.after(&self.last_ms, limits.idle_within);
+        }
+        let first = self.after(&AtomicU64::new(0), limits.first_message_within);
+        match self.begun_ms.load(Relaxed) {
+            0 => first,
+            _ => first.max(self.after(&self.begun_ms, limits.message_within)),
+        }
     }
 
     /// Resolves once it carried nothing for as long as `limits` allow. It wakes at

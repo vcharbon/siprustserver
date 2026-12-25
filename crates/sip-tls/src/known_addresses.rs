@@ -31,7 +31,8 @@ struct Proved {
 }
 
 /// The addresses peers proved themselves from of late, in memory: forgotten as the
-/// process ends. An IPv6 one stands for its /64.
+/// process ends. An IPv6 one stands for its /64. One that several share stays the first's:
+/// no other has it forgotten.
 pub struct RecentPeers {
     kept_for: Duration,
     proved: Mutex<HashMap<IpAddr, Proved>>,
@@ -67,6 +68,11 @@ impl KnownAddresses for RecentPeers {
     fn proved(&self, address: IpAddr, peer: &PeerName) {
         let mut proved = self.proved_at();
         let site = site_of(address);
+        let fresh = |one: &&mut Proved| one.peer != *peer && one.at.elapsed() < self.kept_for;
+        if let Some(of_another) = proved.get_mut(&site).filter(fresh) {
+            of_another.at = Instant::now();
+            return;
+        }
         proved.remove(&site);
         if proved.values().filter(|one| one.peer == *peer).count() >= MOST_OF_ONE {
             forget_oldest(&mut proved, |one| one.peer == *peer);
@@ -119,6 +125,31 @@ mod tests {
         }
         let left: Vec<u32> = (100..200).filter(|n| known.knows(ip(*n))).collect();
         assert_eq!(left, (184..200).collect::<Vec<_>>());
+        assert!(known.knows(ip(1)));
+    }
+
+    /// Who has all it may loses none by coming back.
+    #[tokio::test(start_paused = true)]
+    async fn an_address_proved_again_costs_no_other() {
+        let known = RecentPeers::default();
+        for n in 0..16 {
+            known.proved(ip(n), &name("box"));
+            tokio::time::advance(Duration::from_millis(1)).await;
+        }
+        known.proved(ip(9), &name("box"));
+        assert!((0..16).all(|n| known.knows(ip(n))));
+    }
+
+    /// An address several peers prove themselves from stays known whatever one of them
+    /// does.
+    #[tokio::test(start_paused = true)]
+    async fn no_peer_has_a_shared_address_forgotten() {
+        let known = RecentPeers::default();
+        known.proved(ip(1), &name("honest"));
+        for n in [1].into_iter().chain(100..200) {
+            tokio::time::advance(Duration::from_millis(1)).await;
+            known.proved(ip(n), &name("restless"));
+        }
         assert!(known.knows(ip(1)));
     }
 

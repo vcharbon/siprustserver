@@ -4,8 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::runtime::Handle;
+use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
+use super::dials::DialLimits;
 use super::door::DoorLimits;
 use super::secure::Securing;
 use crate::traffic::Traffic;
@@ -43,6 +45,8 @@ pub struct StreamLimits {
     pub max_securing: usize,
     /// The most of them that come from an address the
     /// [`Securing`](Securing::knows) does not know: the rest is kept for the others.
+    /// Past it, the next takes the place of the oldest from the address that has the
+    /// most of them, and is closed where that is its own.
     pub max_securing_unknown: usize,
     /// The most dialled connections being secured. The next fails at once.
     pub max_securing_dialled: usize,
@@ -54,6 +58,8 @@ pub struct StreamLimits {
     pub idle_within: Duration,
     /// How many connections peers may open.
     pub door: DoorLimits,
+    /// How many this side may.
+    pub dials: DialLimits,
 }
 
 impl StreamLimits {
@@ -73,6 +79,7 @@ impl StreamLimits {
         first_message_within: Duration::from_secs(32),
         idle_within: Duration::from_secs(600),
         door: DoorLimits::DEFAULT,
+        dials: DialLimits::DEFAULT,
     };
 }
 
@@ -108,16 +115,30 @@ impl StreamLimits {
         ];
         let none = counts.into_iter().filter(|(_, most)| *most == 0).map(|(name, _)| name);
         let never = times.into_iter().filter(|(_, most)| most.is_zero()).map(|(name, _)| name);
-        match none.chain(never).chain(self.door.closed_by()).next() {
-            Some(name) => Err(format!("{name} is 0: no connection would be served")),
-            None => Ok(()),
+        let closed = self.door.closed_by().into_iter().chain(self.dials.closed_by());
+        if let Some(name) = none.chain(never).chain(closed).next() {
+            return Err(format!("{name} is 0: no connection would be served"));
         }
+        if self.max_securing_unknown > self.max_securing {
+            return Err(
+                "max_securing_unknown is past max_securing: no place would be kept for the \
+                        addresses that are known"
+                    .to_string(),
+            );
+        }
+        Ok(())
     }
 
     /// When a connection accepted or dialled now is to be secured by.
     pub(super) fn secured_by(&self) -> Instant {
         from_now(self.secured_within)
     }
+}
+
+/// `max` places, as many as a semaphore holds at most.
+pub(super) fn places(max: usize) -> Semaphore {
+    #[expect(clippy::disallowed_methods, reason = "clamped to MAX_PERMITS")]
+    Semaphore::new(max.min(Semaphore::MAX_PERMITS))
 }
 
 /// The instant `within` from now, or a year from now where there is none so far.

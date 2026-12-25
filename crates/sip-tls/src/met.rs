@@ -106,7 +106,10 @@ impl Met {
         let first = certificate.authorities.first().ok_or(Insecure::Fault)?;
         let turns = serving.turns.get(first).ok_or(Insecure::Fault)?;
         let turn = match asked {
-            Asked::Whether => turns.of_a_new_one().await?,
+            Asked::Whether => {
+                let dialled = matches!(self.opened_by, OpenedBy::Us(_));
+                turns.of_a_new_one(dialled).await?
+            }
             Asked::IfRevoked | Asked::Nothing => turns.of_an_open_one().await?,
         };
         Ok(Some(turn))

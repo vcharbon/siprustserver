@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use tokio::time::sleep;
 
 use crate::judging::Asked;
-use crate::met::{told, Judged, Known, Met};
+use crate::met::{told, Judged, Known, Met, OpenedBy};
 use crate::settings::Serving;
 
 /// A connection after its handshake.
@@ -41,7 +41,8 @@ impl Watched {
         self.serving.borrow().judged_every
     }
 
-    /// Resolves once its certificate, or the settings, tell of no such peer.
+    /// Resolves once its certificate, or the settings, tell of no such peer. Until then the
+    /// address of one that connected is known for as long as it stays.
     async fn until_another(mut self) {
         loop {
             let judged_every = self.judged_every();
@@ -53,6 +54,9 @@ impl Watched {
             let judged = self.met.judge(&serving, Asked::Nothing);
             if !judged.is_ok_and(|known| self.is_as_named(&known)) {
                 return;
+            }
+            if matches!(self.met.opened_by, OpenedBy::Peer) {
+                serving.proved(self.met.peer.ip(), &self.name);
             }
         }
     }

@@ -58,8 +58,12 @@ async fn a_securing_that_holds_its_thread_is_given_up_in_time() {
         .expect("a runtime");
     let holds = Held::default();
     let goes_on = holds.0.clone();
-    let limits =
-        StreamLimits { secured_within: IN_TIME, max_securing: 2, ..StreamLimits::default() };
+    let limits = StreamLimits {
+        secured_within: IN_TIME,
+        max_securing: 2,
+        max_securing_unknown: 2,
+        ..StreamLimits::default()
+    };
     let opts = BindStreamOpts::new(BindUdpOpts::new(at(SERVER), 512)).with_limits(limits);
     let mut opts = opts.secured_by(Arc::new(holds));
     opts.securing_on = Some(apart.handle().clone());
@@ -79,26 +83,36 @@ async fn a_securing_that_holds_its_thread_is_given_up_in_time() {
     let _held = (connect(7).await.expect("connects"), connect(8).await.expect("connects"));
     until(|| counts().insecure(Insecure::Slow) == 2).await;
     assert_eq!(counts().securing, 2, "their sockets are held, and so are their places");
-    assert_eq!(counts().inside, 2);
     let _third = connect(9).await.expect("connects");
     until(|| counts().insecure(Insecure::Crowded) == 1).await;
 
     *goes_on.0.lock().unwrap() = true;
     goes_on.1.notify_all();
-    until(|| counts().securing == 0 && counts().inside == 0).await;
+    until(|| counts().securing == 0).await;
     apart.shutdown_background();
 }
+
+type Shut = fn(&mut StreamLimits);
 
 #[tokio::test(start_paused = true)]
 async fn a_limit_that_serves_no_connection_is_refused_with_the_listener() {
     let net = SimulatedSignalingNetwork::new(0);
-    let none = StreamLimits { max_securing: 0, ..StreamLimits::default() };
-    let mut shut = StreamLimits::DEFAULT;
-    shut.door.new_per_peer.burst = 0;
-    let never = StreamLimits { secured_within: Duration::ZERO, ..StreamLimits::default() };
-    for (limits, why) in
-        [(none, "max_securing is 0"), (never, "secured_within is 0"), (shut, "new_per_peer is 0")]
-    {
+    let cases: [(Shut, &str); 11] = [
+        (|of| of.max_securing = 0, "max_securing is 0"),
+        (|of| of.max_securing_unknown = 0, "max_securing_unknown is 0"),
+        (|of| of.max_securing_dialled = 0, "max_securing_dialled is 0"),
+        (|of| of.secured_within = Duration::ZERO, "secured_within is 0"),
+        (|of| of.first_message_within = Duration::ZERO, "first_message_within is 0"),
+        (|of| of.idle_within = Duration::ZERO, "idle_within is 0"),
+        (|of| of.door.new_per_peer.burst = 0, "new_per_peer is 0"),
+        (|of| of.dials.max = 0, "dials.max is 0"),
+        (|of| of.dials.max_per_address = 0, "dials.max_per_address is 0"),
+        (|of| of.dials.max_to_answer = 0, "dials.max_to_answer is 0"),
+        (|of| of.max_securing = 128, "max_securing_unknown is past max_securing"),
+    ];
+    for (shut, why) in cases {
+        let mut limits = StreamLimits::DEFAULT;
+        shut(&mut limits);
         let opts = BindStreamOpts::new(BindUdpOpts::new(at(SERVER), 512)).with_limits(limits);
         let refused = net.bind_stream(opts).await.err().expect("refused");
         assert!(refused.message.contains(why), "{refused}");

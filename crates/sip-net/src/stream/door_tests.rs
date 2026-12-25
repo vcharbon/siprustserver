@@ -34,7 +34,7 @@ fn turned_away(entered: Result<Guest, TurnedAway>) -> Option<TurnedAway> {
 
 #[tokio::test(start_paused = true)]
 async fn an_address_has_so_many_connections_until_one_ends() {
-    let door = Door::new(LIMITS);
+    let door = Door::new(LIMITS, false);
     let (first, _second) = (door.enter(ip(1)).expect("enters"), door.enter(ip(1)).expect("enters"));
     assert_eq!(turned_away(door.enter(ip(1))), Some(TurnedAway::AddressFull));
     let _other = door.enter(ip(2)).expect("another address enters");
@@ -46,7 +46,7 @@ async fn an_address_has_so_many_connections_until_one_ends() {
 
 #[tokio::test(start_paused = true)]
 async fn an_address_opens_them_so_fast() {
-    let door = Door::new(LIMITS);
+    let door = Door::new(LIMITS, false);
     for _ in 0..3 {
         drop(door.enter(ip(1)).expect("enters"));
     }
@@ -61,7 +61,7 @@ async fn an_address_opens_them_so_fast() {
 /// who it is.
 #[tokio::test(start_paused = true)]
 async fn who_proves_its_name_takes_nothing_of_its_address() {
-    let door = Door::new(DoorLimits { max_connections: 1_000, ..LIMITS });
+    let door = Door::new(DoorLimits { max_connections: 1_000, ..LIMITS }, true);
     let keys = PeerKeys::default();
     let mut inside = Vec::new();
     for n in 0..200 {
@@ -77,7 +77,7 @@ async fn who_proves_its_name_takes_nothing_of_its_address() {
 /// its address's.
 #[tokio::test(start_paused = true)]
 async fn a_peer_opens_them_so_fast_from_wherever() {
-    let door = Door::new(LIMITS);
+    let door = Door::new(LIMITS, false);
     let keys = PeerKeys::default();
     let come = |from: u8| -> Result<(), TurnedAway> { door.enter(ip(from))?.is(key(&keys, "box")) };
     for from in 1..=3 {
@@ -91,7 +91,7 @@ async fn a_peer_opens_them_so_fast_from_wherever() {
 
 #[tokio::test(start_paused = true)]
 async fn a_peer_has_so_many_connections_and_no_other_fewer() {
-    let door = Door::new(DoorLimits { new_per_peer: ANY, ..LIMITS });
+    let door = Door::new(DoorLimits { new_per_peer: ANY, ..LIMITS }, true);
     let keys = PeerKeys::default();
     let come = |from: u8, name: &str| {
         let mut guest = door.enter(ip(from))?;
@@ -108,11 +108,43 @@ async fn a_peer_has_so_many_connections_and_no_other_fewer() {
 
 #[tokio::test(start_paused = true)]
 async fn all_addresses_together_have_so_many() {
-    let door = Door::new(LIMITS);
+    let door = Door::new(LIMITS, false);
     let mut inside: Vec<_> = (1..=6).map(|n| door.enter(ip(n)).expect("enters")).collect();
     assert_eq!(turned_away(door.enter(ip(7))), Some(TurnedAway::Full));
     inside.pop();
     assert!(door.enter(ip(7)).is_ok());
+}
+
+/// Of those that prove who they are, strangers take no place, and a peer past the most is
+/// told so.
+#[tokio::test(start_paused = true)]
+async fn strangers_take_no_place_of_the_peers_where_each_proves_its_name() {
+    let limits = DoorLimits { max_connections: 2, new_per_peer: ANY, ..LIMITS };
+    let door = Door::new(limits, true);
+    let keys = PeerKeys::default();
+    let _strangers: Vec<_> = (1..=9).map(|n| door.enter(ip(n)).expect("enters")).collect();
+    let come = |name: &str| {
+        let mut guest = door.enter(ip(20))?;
+        guest.is(key(&keys, name)).map(|()| guest)
+    };
+    let first = come("first").expect("enters");
+    let _second = come("second").expect("enters");
+    assert_eq!((turned_away(come("third")), door.count()), (Some(TurnedAway::Full), 2));
+    drop(first);
+    let _third = come("third").expect("there is room again");
+}
+
+/// What is refused for want of room costs nothing of the rate.
+#[tokio::test(start_paused = true)]
+async fn an_address_that_is_full_spends_no_rate() {
+    let door = Door::new(LIMITS, true);
+    let first = door.enter(ip(1)).expect("enters");
+    let _second = door.enter(ip(1)).expect("enters");
+    for _ in 0..50 {
+        assert_eq!(turned_away(door.enter(ip(1))), Some(TurnedAway::AddressFull));
+    }
+    drop(first);
+    assert!(door.enter(ip(1)).is_ok());
 }
 
 /// Whoever holds an IPv6 network holds all of its addresses, and an IPv4 address
@@ -137,6 +169,19 @@ async fn the_rates_remembered_are_bounded() {
     }
     assert!(!rates.take(99_999, now), "of late: remembered");
     assert!(rates.take(0, now), "long ago: forgotten");
+}
+
+/// Who spent its rate has none left, though many others came since.
+#[tokio::test(start_paused = true)]
+async fn what_was_spent_is_remembered_among_the_older() {
+    let mut rates = Rates::new(Rate { per_second: 1, burst: 1 });
+    let now = Instant::now();
+    assert!(rates.take(0, now));
+    for who in 1..=u32::try_from(REMEMBERED / 2).expect("a number") {
+        rates.take(who, now);
+    }
+    assert!(rates.older.contains_key(&0));
+    assert!(!rates.take(0, now));
 }
 
 #[test]

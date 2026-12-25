@@ -1,6 +1,6 @@
 //! A stream listener as an endpoint: messages in and out by address.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
@@ -10,19 +10,21 @@ use async_trait::async_trait;
 use sip_clock::Clock;
 use sip_message::{Bytes, Transport};
 use tokio::runtime::Handle;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::bytes::{ByteListener, ByteStream, ByteStreams};
 use super::connection::{serve, Held};
 use super::counters::{bump, CloseReason, StreamCounters, Tally};
+use super::dials::{DialledTo, Dials};
 use super::door::{Door, Guest, TurnedAway};
 use super::inbound::Inbound;
 use super::keeping::keep;
-use super::limits::{BindStreamOpts, StreamLimits};
+use super::limits::{places, BindStreamOpts, StreamLimits};
 use super::outbox::Refused;
 use super::secure::{Ends, Insecure, PeerKey, PeerKeys, PeerName, Securing};
+use super::securings::Securings;
 use super::table::{Connection, Table};
 use crate::net::{Counters, UdpEndpoint};
 use crate::traffic::{Counted, OpenedBy, Traffic};
@@ -50,12 +52,11 @@ pub(super) struct Shared {
     pub clock: Clock,
     pub securing: Option<Arc<dyn Securing>>,
     securing_on: Handle,
-    /// The accepted connections that may be secured at once.
-    securings: Arc<Semaphore>,
-    /// Those of them from addresses nobody knows.
-    securings_unknown: Arc<Semaphore>,
-    /// The dialled ones.
+    /// The accepted connections being secured.
+    securings: Securings,
+    /// The dialled ones that may be at once.
     pub securings_dialled: Arc<Semaphore>,
+    pub dials: Arc<Dials>,
     door: Arc<Door>,
     pub peers: PeerKeys,
 }
@@ -90,13 +91,12 @@ impl Shared {
     }
 
     fn counters(&self) -> StreamCounters {
-        let max = self.limits.max_securing.min(Semaphore::MAX_PERMITS);
         let own_ends_at = self.securing.as_ref().and_then(|securing| {
             catch_unwind(AssertUnwindSafe(|| securing.own_ends_at())).unwrap_or_default()
         });
         let mut counters = self.tally.read();
-        counters.securing = count(max.saturating_sub(self.securings.available_permits()));
-        counters.max_securing = count(max);
+        counters.securing = count(self.securings.count());
+        counters.max_securing = count(self.securings.max());
         counters.inside = count(self.door.count());
         counters.max_inside = count(self.limits.door.max_connections);
         counters.unwritten = count(self.table.unwritten());
@@ -148,22 +148,26 @@ impl Shared {
     }
 
     /// What `securing` makes of a connection by `deadline`, on the runtime for
-    /// it. A panic there refuses the connection. One that holds its thread is waited
-    /// for no longer; what it holds is let go of once that thread goes on.
+    /// it, unless it is `given_up` before. A panic there refuses the connection. One that
+    /// holds its thread is waited for no longer; what it holds is let go of once that
+    /// thread goes on.
     pub async fn secured<T: Send + 'static>(
         &self,
-        deadline: Instant,
+        (deadline, given_up): (Instant, impl std::future::Future<Output = ()>),
         securing: impl std::future::Future<Output = Result<T, Insecure>> + Send + 'static,
     ) -> Result<T, Insecure> {
         let bounded = async move {
             tokio::time::timeout_at(deadline, securing).await.unwrap_or(Err(Insecure::Slow))
         };
         let mut task = self.securing_on.spawn(bounded);
-        let Ok(secured) = tokio::time::timeout_at(deadline, &mut task).await else {
-            task.abort();
-            return Err(Insecure::Slow);
+        let given_up = tokio::select! {
+            biased;
+            secured = &mut task => return secured.unwrap_or(Err(Insecure::Fault)),
+            () = tokio::time::sleep_until(deadline) => Insecure::Slow,
+            () = given_up => Insecure::Crowded,
         };
-        secured.unwrap_or(Err(Insecure::Fault))
+        task.abort();
+        Err(given_up)
     }
 
     /// Serves `stream`, which `peer` opened, once its peer is known where the
@@ -175,30 +179,30 @@ impl Shared {
         let Some(securing) = self.securing.clone() else {
             return self.serve_accepted(Held::plain(stream), peer, guest).await;
         };
-        let Some(place) = self.place_among_secured(&*securing, peer.ip()) else {
+        let deadline = self.limits.secured_by();
+        let is_known = securing.knows(peer.ip());
+        let Some(entered) = self.securings.enter(peer.ip(), is_known) else {
             return self.leave_unsecured(Insecure::Crowded, peer);
         };
-        let deadline = self.limits.secured_by();
+        let mut given_up = std::pin::pin!(entered.given_up());
+        let place = tokio::select! {
+            place = self.securings.place(entered.listed) => place,
+            () = tokio::time::sleep_until(deadline) => None,
+            () = &mut given_up => None,
+        };
+        let Some(place) = place else {
+            return self.leave_unsecured(Insecure::Crowded, peer);
+        };
         let securing = async move {
             let _place = place;
             securing.accept(stream, ends).await.map(|secured| (secured, guest))
         };
-        match self.secured(deadline, securing).await {
+        match self.secured((deadline, given_up), securing).await {
             Ok((secured, guest)) => {
                 self.serve_accepted(Held::secured(secured), peer, guest).await;
             }
             Err(reason) => self.leave_unsecured(reason, peer),
         }
-    }
-
-    /// A place among the connections being secured, for one from `address`.
-    fn place_among_secured(&self, securing: &dyn Securing, address: IpAddr) -> Option<Places> {
-        let of_unknown = if securing.knows(address) {
-            None
-        } else {
-            Some(self.securings_unknown.clone().try_acquire_owned().ok()?)
-        };
-        Some((self.securings.clone().try_acquire_owned().ok()?, of_unknown))
     }
 
     /// Counts and tells why `peer` is not let in: nothing it sent is told.
@@ -246,7 +250,7 @@ impl Shared {
             places.filter(|place| *place != dst).collect()
         };
         let opening = is_new.then(others);
-        Ok(Found { connection, opening })
+        Ok(Found { connection, opening, to: DialledTo::Ask })
     }
 
     /// Where this side connects to `name`, the first to try first, of the addresses
@@ -269,7 +273,11 @@ impl Shared {
     fn way_of(&self, recipient: &Recipient, dst: SocketAddr) -> Way {
         match self.key_of(recipient) {
             Some(who) => self.way_with(who, recipient, dst),
-            None if matches!(recipient, Recipient::Connection(_)) => self.way_to(dst),
+            None if matches!(recipient, Recipient::Connection(_)) => {
+                let mut found = self.way_to(dst)?;
+                found.to = DialledTo::Answer;
+                Ok(found)
+            }
             None => Err(Refused::Unserved),
         }
     }
@@ -317,7 +325,7 @@ impl Shared {
 
     fn way_with(&self, who: PeerKey, recipient: &Recipient, dst: SocketAddr) -> Way {
         match self.open_or_place(who, recipient, dst) {
-            Leads::Open(connection) => Ok(Found { connection, opening: None }),
+            Leads::Open(connection) => Ok(Found::open(connection)),
             Leads::Place(name, at) => self.way_at(at, Some((who, name))),
             Leads::Nowhere => Err(Refused::Unserved),
         }
@@ -338,11 +346,11 @@ impl Shared {
 
     /// The connection `found`, one that is new being opened from here on.
     fn begin(self: &Arc<Self>, found: Found) -> Arc<Connection> {
-        let Found { connection, opening } = found;
+        let Found { connection, opening, to } = found;
         if let Some(others) = opening {
             self.traffic.met(connection.meant_for.as_ref());
             let (shared, connection) = (self.clone(), connection.clone());
-            tokio::spawn(async move { shared.dial(connection, others).await });
+            tokio::spawn(async move { shared.dial(connection, others, to).await });
         }
         connection
     }
@@ -375,9 +383,6 @@ impl Shared {
     }
 }
 
-/// A place of a connection being secured, and of one from an address nobody knows.
-type Places = (OwnedSemaphorePermit, Option<OwnedSemaphorePermit>);
-
 /// Where a message for a peer leads.
 enum Leads {
     Open(Arc<Connection>),
@@ -391,6 +396,13 @@ struct Found {
     connection: Arc<Connection>,
     /// Of one to open, where else its peer may be reached.
     opening: Option<Vec<SocketAddr>>,
+    to: DialledTo,
+}
+
+impl Found {
+    fn open(connection: Arc<Connection>) -> Self {
+        Self { connection, opening: None, to: DialledTo::Ask }
+    }
 }
 
 type Way = Result<Found, Refused>;
@@ -459,6 +471,7 @@ impl StreamEndpoint {
             addr: bind.addr,
             message: e.to_string(),
         })?;
+        let door = Door::new(limits.door, securing.is_some());
         let shared = Arc::new(Shared {
             streams,
             local: listener.local_addr(),
@@ -473,10 +486,10 @@ impl StreamEndpoint {
             clock: bind.clock,
             securing,
             securing_on: securing_on.unwrap_or_else(Handle::current),
-            securings: Arc::new(places(limits.max_securing)),
-            securings_unknown: Arc::new(places(limits.max_securing_unknown)),
+            securings: Securings::new(&limits),
             securings_dialled: Arc::new(places(limits.max_securing_dialled)),
-            door: Door::new(limits.door),
+            dials: Dials::new(limits.dials),
+            door,
             peers: PeerKeys::default(),
         });
         let accepting = tokio::spawn(accept(shared.clone(), listener));
@@ -501,12 +514,6 @@ impl StreamEndpoint {
 
 fn count(of: usize) -> u64 {
     u64::try_from(of).unwrap_or(u64::MAX)
-}
-
-/// `max` places, as many as a semaphore holds at most.
-fn places(max: usize) -> Semaphore {
-    #[expect(clippy::disallowed_methods, reason = "clamped to MAX_PERMITS")]
-    Semaphore::new(max.min(Semaphore::MAX_PERMITS))
 }
 
 fn refusal(refused: Refused) -> SendError {
@@ -567,7 +574,7 @@ impl UdpEndpoint for StreamEndpoint {
         let message = Bytes::copy_from_slice(buf);
         let shared = &self.shared;
         let open = shared.named_by(recipient);
-        let open = open.map(|connection| Found { connection, opening: None });
+        let open = open.map(Found::open);
         let mut put = self.put(&message, open.ok_or(Refused::Ending));
         for _ in 0..2 {
             if put == Err(Refused::Ending) {

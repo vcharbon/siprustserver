@@ -238,8 +238,12 @@ b2bua-runner sip_net_dials_total counter semi_open {peer,result}
 b2bua-runner sip_net_messages_total counter semi_open {peer,transport,direction,kind}
 b2bua-runner sip_net_messages_unreached_total counter semi_open {peer}
 b2bua-runner sip_net_messages_stray_total counter semi_open {peer}
+b2bua-runner sip_net_message_limit_total counter semi_open {peer,verdict,kind}
 b2bua-runner sip_net_listener_handshakes_total counter semi_open {listener,result}
+b2bua-runner sip_net_listener_turned_away_total counter semi_open {listener,reason}
 b2bua-runner sip_net_listener_pre_ingress_total counter semi_open {listener,action}
+b2bua-runner sip_net_listener_connections gauge semi_open {listener}
+b2bua-runner sip_net_listener_connections_max gauge semi_open {listener}
 b2bua-runner sip_net_listener_securing gauge semi_open {listener}
 b2bua-runner sip_net_listener_securing_max gauge semi_open {listener}
 b2bua-runner sip_net_listener_certificate_end_seconds gauge semi_open {listener}

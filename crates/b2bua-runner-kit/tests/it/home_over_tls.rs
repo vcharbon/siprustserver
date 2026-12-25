@@ -326,6 +326,10 @@ async fn a_home_over_tls_is_served_secured_or_not_at_all() {
     let why = "max_securing is 0: no connection would be served";
     let is_told = |said: &str| said.starts_with("home \"trunks\" at ") && said.ends_with(why);
     assert!(refused.as_deref().is_some_and(is_told), "{refused:?}");
+    let mut vast = env(free("127.0.0.96"), free("127.0.0.97"), Transport::Tls);
+    vast.further_homes[0].limits.door.max_connections = usize::MAX;
+    let refused = vast.bind_with("home-over-tls", &with("trunks")).await.err();
+    assert!(refused.as_deref().is_some_and(|why| why.contains("files open")), "{refused:?}");
     let mut unread = env(free("127.0.0.96"), free("127.0.0.97"), Transport::Tls);
     unread.further_homes[0].contact_host = Some("no host".to_string());
     let refused = unread.bind_with("home-over-tls", &with("trunks")).await.err();
