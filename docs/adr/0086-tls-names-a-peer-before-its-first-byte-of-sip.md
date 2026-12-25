@@ -117,7 +117,7 @@ The long lane replays every scenario over TLS (`SCENARIO_TRANSPORT=tls`).
 ## Limits
 
 - **A runner's home over TLS** is refused at boot unless something secures it.
-- A stranger behind a customer's NAT slows its boxes coming back.
+- A stranger behind a customer's NAT slows its return.
 - **Lists are read as the TLS library reads them**: one signed by an authority's new key does not
   revoke whom the old key issued, who is let in as long as the old key's own list is in date. A path
   that holds certificates of both under one name is unknown. A new connection has its lists read
