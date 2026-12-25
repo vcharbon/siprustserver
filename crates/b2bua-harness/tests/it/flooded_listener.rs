@@ -249,6 +249,41 @@ async fn a_peer(net: SimulatedSignalingNetwork, authority: Arc<TestAuthority>) {
     }
 }
 
+/// Boxes that prove one name share its places: each is answered all it asks, though
+/// together they send at once several times what has a place, on a node slowed to 1 ms a
+/// message.
+#[tokio::test(start_paused = true)]
+async fn boxes_that_share_a_name_are_all_answered() {
+    let s = Scene::new("boxes-of-one-name", Over::Tls).await;
+    s.inbound.set(MS);
+    let tls = Arc::new(tls_of(at(MALLORY), &s.authority, false));
+    let mut boxes = tokio::task::JoinSet::new();
+    for nth in 1..=20_u8 {
+        let (net, tls) = (s.net.clone(), tls.clone());
+        boxes.spawn(async move {
+            let from = SocketAddr::from(([198, 51, 100, nth], 5060));
+            let stream = net.streams().connect(from, at(NODE)).await.expect("connects");
+            let node = PeerName::new(&domain_of(at(NODE))).expect("a name");
+            let ends = Ends { local: from, peer: at(NODE) };
+            let mut stream = tls.connect(stream, ends, &node).await.expect("secured").stream;
+            let mut heard = Vec::new();
+            for second in 0..5 {
+                let asked = (0..10).map(|n| stray("OPTIONS", &format!("{nth}-{second}-{n}"), from));
+                stream.write_all(asked.collect::<String>().as_bytes()).await.expect("sent");
+                let until = sleep(1_000 * MS);
+                let hears = async { while stream.read_buf(&mut heard).await.expect("open") > 0 {} };
+                tokio::select! { () = until => {}, () = hears => panic!("closed") }
+            }
+            String::from_utf8(heard).expect("text").matches("SIP/2.0 200 ").count()
+        });
+    }
+    s.h.advance(6_000 * MS).await;
+    let answered = boxes.join_all().await;
+    assert_eq!(answered, [50; 20]);
+    s.inbound.set(Duration::ZERO);
+    s.finish().await;
+}
+
 /// One that states another port in each request, and closes behind them, has few
 /// connections opened to it.
 #[tokio::test(start_paused = true)]
