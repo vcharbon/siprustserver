@@ -174,15 +174,22 @@ fn late_by(incident: Incident, point: Point, answers_after: Duration) -> Duratio
     unnoticed + taken_back + answers_after.saturating_sub(sent) + HOPS
 }
 
-/// What a turn waits for its backup, the replication fabric's round trip: a
-/// survivor that has none left is that much faster.
-const ROUND_TRIP: Duration = Duration::from_millis(2);
+/// What `turns` turns of `shape` wait for its backup, one round trip of the
+/// replication fabric each: a survivor that has none left is that much faster.
+fn spared(shape: &dyn SweepShape, turns: usize) -> Duration {
+    let round_trip = Duration::from_millis(2 * (1 + shape.replication_delay_ms()));
+    round_trip.saturating_mul(u32::try_from(turns).unwrap_or(u32::MAX))
+}
 
 /// The finding of a cell whose messages were as late as `late` tells: one past
-/// `bound`, or earlier than `turns` spared round trips make it.
-fn untimely(name: &str, late: &[(String, Late)], bound: Duration, turns: usize) -> Option<String> {
+/// `bound`, or early by more than `spared`.
+fn untimely(
+    name: &str,
+    late: &[(String, Late)],
+    bound: Duration,
+    spared: Duration,
+) -> Option<String> {
     let ms = |d: Duration| Late::try_from(d.as_millis()).unwrap_or(Late::MAX);
-    let spared = ROUND_TRIP.saturating_mul(u32::try_from(turns).unwrap_or(u32::MAX));
     let within = -ms(spared)..=ms(bound);
     let (what, late) = late.iter().find(|(_, late)| !within.contains(late))?;
     Some(format!("[{name}] {what} is {late} ms late, not within {within:?}"))
@@ -271,7 +278,7 @@ fn run_point(
     let failure = match outcome {
         Err(payload) => Some(panic_text(payload.as_ref())),
         Ok(_) => uncut_finding(&name, incident, &uncut.observed, &measured)
-            .or_else(|| untimely(&name, timed, bound, uncut.turns.len())),
+            .or_else(|| untimely(&name, timed, bound, spared(shape, uncut.turns.len()))),
     };
     Ran { name, at: cut.at, measured, window: Default::default(), failure }
 }
@@ -363,6 +370,7 @@ macro_rules! quiet_sweep {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sweep::catalogue::Basic;
 
     fn silent(before_the_next: Duration, own: bool) -> Point {
         let at = SilentAt { silence: 1, before_the_next, after_placement: PAUSE }.into();
@@ -410,7 +418,7 @@ mod tests {
     fn a_message_past_its_bound_or_too_early_is_a_finding() {
         let found = |late: &[Late]| {
             let late: Vec<_> = late.iter().map(|l| ("bob: BYE".to_string(), *l)).collect();
-            untimely("cell", &late, Duration::from_millis(500), 3)
+            untimely("cell", &late, Duration::from_millis(500), spared(&Basic, 3))
         };
         assert!(found(&[-6, 501]).is_some_and(|f| f.contains("bob: BYE is 501 ms late")));
         assert!(found(&[0, -7]).is_some());
