@@ -3,6 +3,7 @@
 //! are the readers every emission site shares.
 
 use sip_message::header::{HeaderName, HeaderValue, MediaType};
+use sip_message::multipart::MultipartError;
 use sip_message::{generators, DescriptionAt, SipHeader, SipRequest, SipResponse, SipStr};
 
 use b2bua_sdk::model::Body;
@@ -64,8 +65,18 @@ pub(crate) fn spliced(
     at: &DescriptionAt,
     rewrite: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
 ) -> Vec<u8> {
-    let Some(rewritten) = body.get(at.range()).and_then(rewrite) else { return body };
-    at.restated(&body, &rewritten).unwrap_or(body)
+    restated(&body, at, rewrite).ok().flatten().unwrap_or(body)
+}
+
+/// `body` with `rewrite` of the description `at` names in its place, `None`
+/// where `rewrite` gives nothing; the refusal of a restatement that would
+/// frame the body otherwise ([`DescriptionAt::restated`]).
+pub(crate) fn restated(
+    body: &[u8],
+    at: &DescriptionAt,
+    rewrite: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+) -> Result<Option<Vec<u8>>, MultipartError> {
+    body.get(at.range()).and_then(rewrite).map(|sdp| at.restated(body, &sdp)).transpose()
 }
 
 /// True iff `req` carries a session description: a body typed

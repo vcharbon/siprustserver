@@ -7,8 +7,8 @@ use sip_message::{anchor_description, anchored_stream, Bytes};
 
 use super::{anchor_of, facing, session_owed, set_anchor, EarlyKey, Statement};
 use crate::effects::{OutboundBody, OutboundSipEffect};
-use crate::rules::relay::body::{request_description, spliced};
-use crate::rules::relay::{description_in, Author, Carried, Leaving};
+use crate::rules::relay::body::{request_description, restated, spliced};
+use crate::rules::relay::{description_in, Author, Carried, Leaving, UnreadableAddress};
 
 /// `leaving`, its session description written by `author`, as it leaves on
 /// `leg_id` of an anchored `call` inside its dialog `dialog`: that
@@ -43,31 +43,36 @@ pub fn anchor_on_leg(
 /// description), moved onto the callee side in the body's place for it and
 /// what a peer author states noted. The leg's record of the INVITE is
 /// rebound to the moved bytes, so every copy a node sends from the record is
-/// the INVITE that left (RFC 3261 §17.1.1.2). A body holding no description,
-/// and one the restatement refuses, leave as they are.
+/// the INVITE that left (RFC 3261 §17.1.1.2). A body holding no description
+/// leaves as it is; an INVITE the moved description cannot be stated in is
+/// refused, never dialled with its author's address.
 pub fn anchor_dialled_invite(
     call: &mut Call,
     leg: &mut Leg,
     by: Option<Author<'_>>,
     effect: &mut OutboundSipEffect,
-) {
-    let OutboundBody::Request(req) = &effect.body else { return };
+) -> Result<(), UnreadableAddress> {
+    let OutboundBody::Request(req) = &effect.body else { return Ok(()) };
     if !session_owed(call) {
-        return;
+        return Ok(());
     }
-    let Some(at) = request_description(req) else { return };
+    let Some(at) = request_description(req) else { return Ok(()) };
     let caller = call.a_leg.leg_id.clone();
     let author = by.unwrap_or(Author::Leg(&caller));
-    let body = spliced(req.body().to_vec(), &at, |sdp| {
+    let moved = restated(req.body(), &at, |sdp| {
         anchored(call, &leg.leg_id, author, None, Carried::Opening, sdp)
     });
-    if body == req.body().as_ref() {
-        return;
-    }
-    if let Ok(dialled) = req.thaw().with_body(Bytes::from(body)).freeze() {
-        call::helpers::restate_leg_invite(leg, req.image(), dialled.image());
-        effect.body = OutboundBody::Request(dialled);
-    }
+    let Some(body) = moved.map_err(|e| unstatable(&e))? else { return Ok(()) };
+    let dialled = req.thaw().with_body(Bytes::from(body)).freeze().map_err(|e| unstatable(&e))?;
+    call::helpers::restate_leg_invite(leg, req.image(), dialled.image());
+    effect.body = OutboundBody::Request(dialled);
+    Ok(())
+}
+
+/// The refusal of an INVITE whose moved description cannot be stated, for
+/// `why`.
+fn unstatable(why: &dyn std::fmt::Display) -> UnreadableAddress {
+    UnreadableAddress { field: "body", value: String::new(), reason: why.to_string(), past: None }
 }
 
 /// `sdp`, standing `carried`, moved onto the side of `call`'s anchor facing
@@ -109,3 +114,6 @@ fn spoken_in(call: &Call, from: &str, leg_id: &str, dialog: Option<&DialogId>) -
     let fronted = front.fronts.iter().rev().find(|f| f.leg_id == from)?;
     Some(EarlyKey::new(from, fronted.peer_tag.clone()))
 }
+
+#[cfg(test)]
+mod tests;

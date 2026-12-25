@@ -160,7 +160,11 @@ impl ActionExecutor<'_> {
         }
         fx.buffered.extend(BufferedObservabilityEffect::skipped("originated INVITE", skipped));
         let dialled_by = body_override.map(|body| relay::Author::from(&body.author));
-        crate::anchor::anchor_dialled_invite(call, &mut leg, dialled_by, &mut effect);
+        let anchored =
+            crate::anchor::anchor_dialled_invite(call, &mut leg, dialled_by, &mut effect);
+        if let Err(err) = anchored {
+            return self.undialled(call, fx, ctx, &leg_id, &err);
+        }
         let author = match body_override {
             Some(body) => relay::Author::from(&body.author),
             None => relay::Author::Leg(&call.a_leg.leg_id),
