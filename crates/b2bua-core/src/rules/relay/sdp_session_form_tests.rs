@@ -178,6 +178,7 @@ fn the_calls_restatement_is_read_through_an_early_dialog() {
             dialog: Some(&f1),
             author: Author::Leg("a"),
             authored_on: None,
+            wrote: None,
             carried: Carried::answering(&Method::Update, 200),
             answers: Answers::Nothing,
         };
@@ -266,6 +267,7 @@ fn to_caller_in(
         dialog: Some(&id),
         author,
         authored_on: None,
+        wrote: None,
         carried,
         answers: Answers::Nothing,
     };
@@ -370,6 +372,7 @@ fn the_policy_sees_each_in_dialog_crossing_as_it_stands() {
             dialog: None,
             author,
             authored_on: None,
+            wrote: None,
             carried,
             answers: Answers::Nothing,
         };

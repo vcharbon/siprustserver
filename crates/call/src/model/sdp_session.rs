@@ -121,6 +121,19 @@ pub struct LegSdpFacts {
     pub has_restated: bool,
 }
 
+/// The streams of a description this stack sent on a dialog
+/// ([`DialogSdpSession::sent_media`], [`DialogSdpSession::sent_slots`],
+/// [`DialogSdpSession::sent_slots_author`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamLayout {
+    /// Its `m=` values, in order.
+    pub media: Vec<String>,
+    /// Where it restated another author's: the author's stream each carries.
+    pub slots: Vec<Option<u32>>,
+    /// The leg whose peer wrote the description `slots` restated.
+    pub slots_author: Option<String>,
+}
+
 /// What the last description the stack sent on a dialog under the origin it
 /// owns there stated.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +154,13 @@ pub struct SentDescription {
     pub bytes: Vec<u8>,
     /// The leg whose peer wrote it; `None` for one this stack wrote.
     pub author: Option<String>,
+    /// Where it is an offer inside the dialog: the streams the dialog carried
+    /// as it left, which it carries again once the peer refuses the offer (RFC
+    /// 3264 §8). `None` for an answer, and once an exchange this stack relays
+    /// or a PRACK or ACK of the peer's answered it. The record's last field,
+    /// left out while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub displaced: Option<Box<StreamLayout>>,
 }
 
 /// A description a leg's peer wrote, and where its streams went as it left
@@ -167,6 +187,34 @@ impl Leg {
 }
 
 impl DialogSdpSession {
+    /// The streams of the last description this stack sent on the dialog.
+    pub fn layout(&self) -> StreamLayout {
+        StreamLayout {
+            media: self.sent_media.clone(),
+            slots: self.sent_slots.clone(),
+            slots_author: self.sent_slots_author.clone(),
+        }
+    }
+
+    /// The streams the offer this stack last sent on the dialog displaced, no
+    /// longer kept: the peer answered it or refused it.
+    pub fn take_displaced(&mut self) -> Option<Box<StreamLayout>> {
+        self.sent_description.as_mut()?.displaced.take()
+    }
+
+    /// The dialog carries again the streams the offer this stack last sent
+    /// there displaced ([`SentDescription::displaced`]), the peer having
+    /// refused it.
+    /// The version and the description that offer stated stay the last sent: a
+    /// later description goes past them (RFC 3264 §8).
+    pub fn offer_refused(&mut self) {
+        if let Some(before) = self.take_displaced() {
+            self.sent_media = before.media;
+            self.sent_slots = before.slots;
+            self.sent_slots_author = before.slots_author;
+        }
+    }
+
     /// The `o=` value the session author's own sequence on the dialog last
     /// reached: its own where every restatement there kept to its own
     /// description, the one the stack last sent otherwise.

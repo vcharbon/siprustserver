@@ -112,6 +112,7 @@ pub(crate) use stated_text::{
 pub(crate) use unbuilt::unbuilt;
 
 // One session per dialog, whoever authored the description (RFC 3264 §8).
+pub(crate) use held_description::note_offer_refused;
 pub use owned_origin::{
     next_owned_origin_on, own_dialled_invite, own_on_dialog, own_on_released_dialog,
     state_leg_origin, ORIGIN_EXT,

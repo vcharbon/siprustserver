@@ -187,6 +187,11 @@ fn chain_turn(
         if let SipMessage::Response(resp) = message.as_ref() {
             let leg = source_leg_id;
             let fx = &mut ladder_fx;
+            if let Some((holder, record)) = resolved.record.as_deref() {
+                if resp.status() >= 300 && !held {
+                    crate::rules::relay::note_offer_refused(&mut call, leg, holder, record);
+                }
+            }
             response_facts::record(&mut exec, &mut call, fx, leg, resp, screened);
             // Only the final on this stack's NOTIFY's own transaction ends
             // the wait behind it and speaks for its subscription: a final to

@@ -23,6 +23,7 @@ fn send_framed(call: &mut Call, to: &str, carried: Carried, body: &str) -> Strin
         dialog: None,
         author: from,
         authored_on: None,
+        wrote: None,
         carried,
         answers: Answers::Nothing,
     };
@@ -74,6 +75,7 @@ fn a_description_located_in_another_body_leaves_it_as_written() {
         dialog: None,
         author: Author::Leg("b-2"),
         authored_on: None,
+        wrote: None,
         carried: Carried::InDialog,
         answers: Answers::Nothing,
     };

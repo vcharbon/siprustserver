@@ -43,6 +43,7 @@ fn offered_to_a(c: &mut Call) -> Vec<u8> {
         dialog: None,
         author: Author::Leg("b-1"),
         authored_on: None,
+        wrote: None,
         carried: Carried::Opening,
         answers: Answers::Nothing,
     };

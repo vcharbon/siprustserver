@@ -101,6 +101,7 @@ fn only_an_answer_to_an_unread_offer_leaves_without_the_padding() {
             dialog: None,
             author,
             authored_on: None,
+            wrote: None,
             carried: Carried::InDialog,
             answers,
         };

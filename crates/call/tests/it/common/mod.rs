@@ -169,10 +169,16 @@ fn representative_a_leg() -> Leg {
             sent_description: Some(Box::new(SentDescription {
                 bytes: b"v=0\r\no=bob 202 3 IN IP4 203.0.113.42\r\n".to_vec(),
                 author: Some("b-3".into()),
+                displaced: Some(Box::new(call::StreamLayout {
+                    media: vec!["audio 20000 RTP/AVP 8".into()],
+                    slots: vec![Some(0)],
+                    slots_author: Some("b-3".into()),
+                })),
             })),
             held_description: Some(Box::new(SentDescription {
                 bytes: b"v=0\r\no=bob 202 2 IN IP4 203.0.113.42\r\n".to_vec(),
                 author: None,
+                displaced: None,
             })),
             sent_slots: vec![Some(0), None],
             sent_slots_author: Some("b-3".into()),
