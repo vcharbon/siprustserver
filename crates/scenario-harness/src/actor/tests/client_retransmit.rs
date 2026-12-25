@@ -12,7 +12,7 @@ use sip_net::{Arrival, PreIngressAction};
 
 use crate::actor::*;
 use crate::realcall::InvitePlan;
-use crate::{Harness, ANSWER_SDP, OFFER_SDP};
+use crate::{Harness, ANSWER_SDP, OFFER_SDP, SIMULATED_TRANSIT_DELAY_MS};
 
 /// The datagrams `agent` received whose start line is a `method` request.
 fn received(agent: &crate::Agent, method: &str) -> usize {
@@ -22,7 +22,7 @@ fn received(agent: &crate::Agent, method: &str) -> usize {
 
 #[tokio::test(start_paused = true)]
 async fn a_prack_left_unanswered_is_retransmitted_until_its_final() {
-    let h = Harness::new("actor-prack-timer-e").describe(
+    let h = Harness::with_hop_resends("actor-prack-timer-e", SIMULATED_TRANSIT_DELAY_MS).describe(
         "alice PRACKs bob's reliable 183; bob answers the PRACK only after 1.2 s, so \
          alice's Timer E retransmits it once at T1; the call then completes",
     );
@@ -88,10 +88,11 @@ async fn a_prack_left_unanswered_is_retransmitted_until_its_final() {
 
 #[tokio::test(start_paused = true)]
 async fn a_reinvite_left_unanswered_is_retransmitted_until_a_response() {
-    let h = Harness::new("actor-reinvite-timer-a").describe(
-        "alice re-INVITEs the established call; bob answers it only after 1.2 s, so \
+    let h = Harness::with_hop_resends("actor-reinvite-timer-a", SIMULATED_TRANSIT_DELAY_MS)
+        .describe(
+            "alice re-INVITEs the established call; bob answers it only after 1.2 s, so \
          alice's Timer A retransmits it once at T1; the call then completes",
-    );
+        );
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
 
@@ -254,7 +255,7 @@ async fn bye_answered_late(h: &Harness, silenced: bool) -> crate::Agent {
 
 #[tokio::test(start_paused = true)]
 async fn a_bye_left_unanswered_is_retransmitted_until_its_final() {
-    let h = Harness::new("actor-bye-timer-e").describe(
+    let h = Harness::with_hop_resends("actor-bye-timer-e", SIMULATED_TRANSIT_DELAY_MS).describe(
         "alice hangs up; bob answers the BYE only after 1.2 s, so alice's Timer E \
          retransmits it once at T1",
     );
@@ -276,7 +277,7 @@ async fn a_party_playing_a_peer_that_never_retransmits_sends_its_bye_once() {
 
 #[tokio::test(start_paused = true)]
 async fn a_non_2xx_final_left_unacked_is_retransmitted_until_its_ack() {
-    let h = Harness::new("actor-timer-g").describe(
+    let h = Harness::with_hop_resends("actor-timer-g", SIMULATED_TRANSIT_DELAY_MS).describe(
         "bob rejects alice's INVITE 486; the first 486 is lost before alice, so no ACK \
          comes and bob's Timer G sends the 486 again at T1; alice ACKs that one",
     );

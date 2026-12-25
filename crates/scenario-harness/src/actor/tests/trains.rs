@@ -9,7 +9,7 @@ use sip_message::{SipMessage, SipParser};
 
 use crate::actor::*;
 use crate::realcall::{CallCtx, InvitePlan};
-use crate::{Agent, Harness, ANSWER_SDP, OFFER_SDP};
+use crate::{Agent, Harness, ANSWER_SDP, OFFER_SDP, SIMULATED_TRANSIT_DELAY_MS};
 
 fn caller(alice: &Agent, bob: &Agent, bye: bool) -> ActorSpec {
     let plan = InvitePlan {
@@ -270,7 +270,7 @@ fn sent_rseqs(h: &Harness, bob: &Agent) -> Vec<u32> {
 /// absorbs the copy and still answers once.
 #[tokio::test(start_paused = true)]
 async fn a_held_prack_200_leaves_its_hold_after_the_prack_and_once() {
-    let h = Harness::new("actor-trains-prack-hold");
+    let h = Harness::with_hop_resends("actor-trains-prack-hold", SIMULATED_TRANSIT_DELAY_MS);
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
     let holds = [700u64, 150];

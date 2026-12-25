@@ -1,7 +1,8 @@
 //! The router panics as it takes one event in, before any turn of the event's
 //! call has it (ADR-0051 §5). A SIP datagram is then a datagram the network
 //! lost: its peer sends it again (RFC 3261 §17.1.1.2, §17.1.2.2, §13.3.1.4)
-//! and the call goes on. A new INVITE is answered the bare 503 instead
+//! and the call goes on. Over a connection only a 2xx to an INVITE and a
+//! reliable provisional are sent again; its peer gives any other up. A new INVITE is answered the bare 503 instead
 //! (ADR-0022). The report of a CANCEL goes to its turn all the same. Any other
 //! event nobody sends again ends its call, as a panicked turn does (ADR-0020
 //! X6). The node serves on in every case.
@@ -14,6 +15,7 @@ use b2bua::turn_probe::{Hold, SharedStep, TurnMark, TurnPoint, TurnProbe};
 use b2bua::{CallEvent, TurnProbes};
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use scenario_harness::callflow::{ANSWER_SDP, OFFER_SDP};
+use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
 use sip_message::generators::InDialogMethod;
 use sip_message::{Method, SipMessage, SipRequest, SipResponse};
 use tokio::sync::Notify;
@@ -104,9 +106,22 @@ fn a_reinvite(event: &CallEvent) -> bool {
 /// A scene whose worker panics on what `picks` names once the returned probe
 /// is armed.
 async fn panicking_on(name: &str, picks: fn(&CallEvent) -> bool) -> (B2buaScene, Arc<PanicsOn>) {
+    panicking_over(Harness::new(name), picks).await
+}
+
+/// [`panicking_on`], what the worker panics on sent again hop by hop, which
+/// nothing is over a connection.
+async fn panicking_on_a_copy(
+    name: &str,
+    picks: fn(&CallEvent) -> bool,
+) -> (B2buaScene, Arc<PanicsOn>) {
+    panicking_over(Harness::with_hop_resends(name, SIMULATED_TRANSIT_DELAY_MS), picks).await
+}
+
+async fn panicking_over(h: Harness, picks: fn(&CallEvent) -> bool) -> (B2buaScene, Arc<PanicsOn>) {
     let probe = PanicsOn::picking(picks);
     let probes = TurnProbes::new(probe.clone());
-    let s = B2buaScene::with_b2bua(name, |bob_port| {
+    let s = B2buaScene::on_harness(h, |bob_port| {
         B2buaSut::route_all_to("127.0.0.1", bob_port).turn_probe(probes)
     })
     .await;
@@ -158,7 +173,7 @@ async fn a_new_invite_is_refused_at_once() {
 /// The first copy of alice's BYE is lost; the next ends the call.
 #[tokio::test(start_paused = true)]
 async fn a_bye_is_served_on_its_retransmission() {
-    let (s, probe) = panicking_on("ingress-bye", |e| asks(e, Method::Bye)).await;
+    let (s, probe) = panicking_on_a_copy("ingress-bye", |e| asks(e, Method::Bye)).await;
     let mut dialog = s.establish().await;
     probe.arm(1);
     let mut bye = dialog.bye().await;
@@ -175,7 +190,7 @@ async fn a_bye_is_served_on_its_retransmission() {
 /// The first copy of alice's re-INVITE is lost; the next is relayed.
 #[tokio::test(start_paused = true)]
 async fn a_reinvite_is_served_on_its_retransmission() {
-    let (s, probe) = panicking_on("ingress-reinvite", a_reinvite).await;
+    let (s, probe) = panicking_on_a_copy("ingress-reinvite", a_reinvite).await;
     let mut dialog = s.establish().await;
     probe.arm(1);
     let mut round = dialog.reinvite(Some(OFFER_SDP)).await;
@@ -469,7 +484,7 @@ async fn a_verdict_lost_raises_no_other() {
 /// left of the copies.
 #[tokio::test(start_paused = true)]
 async fn the_copies_of_a_message_that_always_panics_leave_its_call_up() {
-    let (s, probe) = panicking_on("ingress-poisoned", |e| asks(e, Method::Message)).await;
+    let (s, probe) = panicking_on_a_copy("ingress-poisoned", |e| asks(e, Method::Message)).await;
     let mut dialog = s.establish().await;
     let open = s.b2bua.txn_metrics().active_transactions();
     probe.arm(usize::MAX);

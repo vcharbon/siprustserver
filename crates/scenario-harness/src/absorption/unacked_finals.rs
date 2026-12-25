@@ -1,7 +1,8 @@
 //! This endpoint's finals to an INVITE, passed to the transport again after
 //! T1 and doubling up to T2 until their ACK arrives or 64·T1 passed: a 2xx by
-//! the UAS core (RFC 3261 §13.3.1.4), a non-2xx by the INVITE server
-//! transaction on Timer G until Timer H (§17.2.1).
+//! the UAS core over any transport (RFC 3261 §13.3.1.4), a non-2xx by the
+//! INVITE server transaction on Timer G until Timer H, over an unreliable one
+//! alone (§17.2.1).
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -13,6 +14,7 @@ use tokio::time::Instant;
 
 use super::due_order::by_content;
 use super::given_up::{GivenUp, GivenUps};
+use super::repeats_hop_by_hop;
 use crate::rfc_timers::{SIXTY_FOUR_T1, T1, T2};
 
 /// The final's dialog and number: Call-ID, the UAS's To-tag, the CSeq.
@@ -42,13 +44,15 @@ impl UnackedFinals {
         let Some(tag) = r.to().tag().filter(|_| invite_final) else { return };
         let key = (r.call_id().to_string(), tag.to_string(), r.cseq().seq());
         let now = Instant::now();
+        let until = now + SIXTY_FOUR_T1;
+        let repeats = r.status() < 300 || repeats_hop_by_hop(r.top_via());
         self.pending.lock().unwrap().entry(key).or_insert_with(|| Pending {
             wire: wire.to_vec(),
             dst,
             status: r.status(),
-            next: now + T1,
+            next: if repeats { now + T1 } else { until },
             interval: T1,
-            until: now + SIXTY_FOUR_T1,
+            until,
         });
     }
 
@@ -84,7 +88,7 @@ impl UnackedFinals {
         self.pending.lock().unwrap().retain(|(c, t, _), _| !(c == call_id && t == tag));
     }
 
-    /// When the next final is due again, if one awaits its ACK.
+    /// When the next final is due again or given up, if one awaits its ACK.
     pub(super) fn next_due(&self) -> Option<Instant> {
         self.pending.lock().unwrap().values().map(|p| p.next).min()
     }
