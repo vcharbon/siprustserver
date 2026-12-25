@@ -229,3 +229,28 @@ async fn the_callers_491_to_the_third_retry_fails_the_reroute() {
     t.assert_cdr(CdrEventType::Reject, "release-reroute-failed");
     let _ = t.h.finish().await;
 }
+
+/// A accepts the a-realign re-INVITE: the streams its offer displaced on her
+/// dialog, kept for the refusal that would bring them back (RFC 3264 §8), go
+/// with her 2xx, whose answer crosses to no other leg.
+#[tokio::test(start_paused = true)]
+async fn the_callers_2xx_to_the_realign_keeps_nothing_of_the_streams_it_displaced() {
+    let mut t = a_realigning("reinvite-reroute-displaced").await;
+    let id = t.alice_dialog.call_id();
+    let call_ref = call::derive_call_ref("w0", id, t.alice_dialog.local_tag());
+    let displaced = |b2bua: &B2buaSut| {
+        let live = b2bua.live_call(&call_ref).expect("the call is live");
+        live.a_leg.sdp_session.sent_description.expect("the a-realign offer").displaced
+    };
+    assert!(displaced(&t.b2bua).is_some(), "the offer is open");
+    t.a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
+    t.alice.receive("ACK").await;
+    t.bob.receive("BYE").await.respond(200, "OK").await;
+    assert_eq!(displaced(&t.b2bua), None, "her 2xx closed it");
+    let mut alice_bye = t.alice_dialog.bye().await;
+    t.carol.receive("BYE").await.respond(200, "OK").await;
+    alice_bye.expect(200).await;
+    settle_until(|| t.b2bua.is_reaped()).await;
+    t.b2bua.assert_fully_reaped();
+    let _ = t.h.finish().await;
+}

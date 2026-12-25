@@ -346,6 +346,7 @@ mod sdp_prack_offer_answered_here;
 mod sdp_refused_offer;
 mod sdp_restated_answer_m_lines;
 mod sdp_session_continuity;
+mod sdp_unanswered_offer;
 mod sdp_unread_offer;
 mod second_final_refused;
 mod served_advertisement;
