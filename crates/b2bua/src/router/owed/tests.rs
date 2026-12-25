@@ -120,7 +120,13 @@ impl Rig {
     /// Offer `body` for the request `event` on call `c`, as the router does:
     /// a discard is paid what it owes.
     async fn offer(&self, event: &CallEvent, body: DispatchBody) {
-        let class = DispatchClass::of(event, false).expect("a classed event");
+        self.offer_matched((event, false), body).await;
+    }
+
+    /// [`offer`](Self::offer), the event with whether it is a response that
+    /// matched its client transaction.
+    async fn offer_matched(&self, (event, matched): (&CallEvent, bool), body: DispatchBody) {
+        let class = DispatchClass::of(event, matched).expect("a classed event");
         let offer = self.dispatcher.offer("c", body, class);
         if let Outcome::Discarded(d) = offer.outcome {
             self.answer().render(event, d.why, d.owed, self.admitted).await;
@@ -136,12 +142,18 @@ impl Rig {
 
 /// The next event the layer hands up within `wait`, as the router sees it.
 async fn next_event(rig: &mut Rig, wait: u64) -> Option<CallEvent> {
+    next_matched(rig, wait).await.map(|(event, _)| event)
+}
+
+/// [`next_event`], with whether it is a response that matched its client
+/// transaction.
+async fn next_matched(rig: &mut Rig, wait: u64) -> Option<(CallEvent, bool)> {
     tokio::time::timeout(Duration::from_millis(wait), rig.events.recv())
         .await
         .ok()
         .flatten()
         .and_then(|event| crate::router::txn_event::call_event(event, 0))
-        .map(|(event, _)| event)
+        .map(|(event, arrival)| (event, arrival.matched_client_txn))
 }
 
 /// Park a body on call `c` until the returned gate opens, with the call's
@@ -472,27 +484,45 @@ async fn requests_at_peer(rig: &Rig, wait: u64) -> Vec<(String, String)> {
     out
 }
 
-/// A fork's 2xx the layer handed up while the call held its INVITE, offered
-/// behind the call's release: it is ACKed and its dialog BYEd (RFC 3261
-/// §13.2.2.4), as one arriving after the release is.
-#[tokio::test(start_paused = true)]
-async fn a_forks_2xx_queued_behind_the_release_is_acked_and_byed() {
+/// What the peer receives once the 200 of the last of `forks`, handed up while
+/// the call held its INVITE, is offered behind the call's release.
+async fn sent_for_the_last_fork_behind_the_release(forks: &[&str]) -> Vec<(String, String)> {
     const BRANCH: &str = "z9hG4bK-dialled";
     let mut rig = rig().await;
     rig.txn.send_request(dialled(BRANCH), addr(PEER), call::TxnKind::Invite).await.unwrap();
-    for fork in ["first", "second"] {
+    let mut last = None;
+    for fork in forks {
         rig.peer.send_to(&answered(BRANCH, fork), addr(LAYER)).await.unwrap();
+        last = next_matched(&mut rig, 100).await;
     }
-    next_event(&mut rig, 100).await.expect("the first fork's 2xx reaches the router");
-    let late = next_event(&mut rig, 100).await.expect("and the second's");
+    let (last, matched) = last.expect("the last fork's 2xx reaches the router");
     requests_at_peer(&rig, 10).await;
 
     rig.txn.cancel_txns_for_call("c").await.unwrap();
     let gate = park_with_release_of(&rig, RemovalClass::Terminated).await;
-    rig.offer(&late, Box::pin(async {})).await;
+    rig.offer_matched((&last, matched), Box::pin(async {})).await;
     gate.notify_one();
     rig.drained().await;
-    let sent = requests_at_peer(&rig, 100).await;
-    let owed = ["ACK", "BYE"].map(|method| (method.to_string(), "second".to_string()));
-    assert_eq!(sent, owed, "the second fork is ACKed and BYEd");
+    requests_at_peer(&rig, 100).await
+}
+
+/// The ACK and the BYE of the dialog of the peer's fork `tag`.
+fn ack_and_bye(tag: &str) -> [(String, String); 2] {
+    ["ACK", "BYE"].map(|method| (method.to_string(), tag.to_string()))
+}
+
+/// A second fork's 2xx the layer handed up while the call held its INVITE,
+/// offered behind the call's release: it is ACKed and its dialog BYEd
+/// (RFC 3261 §13.2.2.4), as one arriving after the release is.
+#[tokio::test(start_paused = true)]
+async fn a_forks_2xx_queued_behind_the_release_is_acked_and_byed() {
+    let sent = sent_for_the_last_fork_behind_the_release(&["first", "second"]).await;
+    assert_eq!(sent, ack_and_bye("second"), "the second fork is ACKed and BYEd");
+}
+
+/// So is the INVITE's first 2xx, its client transaction's outcome.
+#[tokio::test(start_paused = true)]
+async fn a_first_2xx_queued_behind_the_release_is_acked_and_byed() {
+    let sent = sent_for_the_last_fork_behind_the_release(&["only"]).await;
+    assert_eq!(sent, ack_and_bye("only"), "the answer is ACKed and BYEd");
 }

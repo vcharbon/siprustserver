@@ -241,7 +241,7 @@ pub enum Room {
 }
 
 /// What the router owes the sender of an event discarded unrun. Each discard
-/// owes exactly one of an answer, a forget or nothing. A forget is a no-op on
+/// owes exactly one of an answer, a forget, a handing back or nothing. A forget is a no-op on
 /// a transaction that has already sent something, so no answer and forget of
 /// one request can race into the wrong order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
