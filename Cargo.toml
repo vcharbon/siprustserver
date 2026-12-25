@@ -253,9 +253,17 @@ debug = "line-tables-only"
 # links. They build at `opt-level = 1`: smaller test binaries, a cheaper
 # relink, faster tests, for a one-time rebuild when the lockfile moves. This
 # glob covers dependencies only — workspace crates keep the line tables set
-# above and `opt-level = 0`, so an edit rebuilds them fast.
+# above and `opt-level = 0`, so an edit rebuilds them fast, but the two below.
 [profile.dev.package."*"]
 debug = false
+opt-level = 1
+
+# The parser and the RFC audit are where the simulated suites spend their CPU:
+# built at 1, for a few seconds more on an edit of either.
+[profile.dev.package.sip-message]
+opt-level = 1
+
+[profile.dev.package.rfc-rules]
 opt-level = 1
 
 # First-party code is unsafe-free by policy. Every member crate opts in with
