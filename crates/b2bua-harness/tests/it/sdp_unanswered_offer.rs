@@ -5,7 +5,6 @@
 use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaScene};
-use sip_message::generators::InDialogMethod;
 
 /// Past Timer F of the PRACK (RFC 3261 §17.1.2.2).
 const PAST_TIMER_F: Duration = Duration::from_secs(33);
@@ -18,8 +17,8 @@ fn audio(user: &str, version: u64, port: u16) -> String {
 }
 
 /// bob answers alice's offer in a reliable 183; the PRACK of it offers audio
-/// and video, and he never answers it. He then answers the INVITE: alice's
-/// next offer, audio alone, reaches him as written.
+/// and video, and he never answers it. The call goes on: once he answers the
+/// INVITE, his dialog carries the one audio stream they agreed.
 #[tokio::test(start_paused = true)]
 async fn a_stream_of_a_prack_offer_never_answered_is_gone() {
     let s = B2buaScene::new("sdp-prack-offer-timed-out").await;
@@ -41,16 +40,10 @@ async fn a_stream_of_a_prack_offer_never_answered_is_gone() {
     call.expect(200).await;
     let mut dialog = call.ack().await;
     s.bob.receive("ACK").await;
-
-    let offer = audio("alice 1", 3, 10006);
-    let mut reinvite = dialog.request(InDialogMethod::Invite, Some(&offer)).await;
-    let mut at_bob = s.bob.receive("INVITE").await;
-    let received = String::from_utf8_lossy(at_bob.request().body()).into_owned();
-    assert_eq!(received, offer, "her one stream");
-    at_bob.respond(200, "OK").with_sdp(&audio("bob 7", 2, 20002)).await;
-    reinvite.expect(200).await;
-    dialog.ack(None).await;
-    s.bob.receive("ACK").await;
+    let call_ref = call::derive_call_ref("w0", dialog.call_id(), dialog.local_tag());
+    let live = s.b2bua.live_call(&call_ref).expect("the call is live");
+    let media = live.b_legs[0].sdp_session.layout().media;
+    assert_eq!(media.len(), 1, "the streams of bob's session: {media:?}");
     s.hangup(&mut dialog).await;
     settle_until(|| !s.b2bua.cdr_records().is_empty()).await;
     s.finish().await;

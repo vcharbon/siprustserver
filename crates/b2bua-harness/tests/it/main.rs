@@ -342,6 +342,8 @@ mod sdp_later_response_prack_answered_here;
 mod sdp_m_line_count;
 mod sdp_m_line_count_early;
 mod sdp_origin_break;
+mod sdp_own_offer_refused;
+mod sdp_own_offer_streams;
 mod sdp_prack_offer_answered_here;
 mod sdp_refused_offer;
 mod sdp_restated_answer_m_lines;
