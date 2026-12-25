@@ -126,3 +126,7 @@ impl ActorScenario for Cells {
 #[cfg(test)]
 #[path = "cells_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cells_build_tests.rs"]
+mod build_tests;

@@ -1,0 +1,57 @@
+//! What [`Cells`] builds: the nth call placed is the run seed's and n's
+//! alone, whatever token the environment gives it.
+
+use scenario_harness::Harness;
+
+use super::*;
+
+/// One call built: the seed and the draw recorded for it, then every party's
+/// goals, the environment's own token left out of their text.
+type Built = (u64, String, Vec<String>);
+
+/// The first `count` calls `config` builds between two parties, each under a
+/// token of its own that names `run`.
+async fn built(run: &str, config: FuzzConfig, count: u64) -> Vec<Built> {
+    let h = Harness::new(format!("cells-built-{run}"));
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let config = FuzzConfig { replayed_call_id: true, ..config };
+    let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config, true).unwrap();
+    let mut calls = Vec::new();
+    for n in 0..count {
+        let token = format!("{run}-token-{n}");
+        let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", &*token);
+        let call = cells.build(&env).expect("the call builds");
+        let goals = call.actors.iter().flat_map(|a| {
+            let text = |step| format!("{} {step:?}", a.role).replace(&token, "<token>");
+            a.goals.iter().map(move |g| text(&g.step))
+        });
+        let goals = goals.collect();
+        let drawn = callfuzz::drawn().lock().unwrap().remove(&token).expect("the draw is kept");
+        calls.push((drawn.seed, drawn.desc, goals));
+    }
+    h.finish().await;
+    calls
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_runs_of_one_seed_build_the_same_calls_under_different_tokens() {
+    let config = |run_seed| FuzzConfig { run_seed, ..FuzzConfig::default() };
+    let first = built("first", config(7), 40).await;
+    let second = built("second", config(7), 40).await;
+    for (n, (one, other)) in first.iter().zip(&second).enumerate() {
+        assert_eq!(one, other, "call {n}");
+    }
+    let seeds: std::collections::BTreeSet<u64> = first.iter().map(|(seed, ..)| *seed).collect();
+    assert_eq!(seeds.len(), first.len(), "each call of a run draws a seed of its own");
+    assert_ne!(first, built("another-seed", config(8), 40).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_built_alone_from_its_seed_is_the_call_of_the_run() {
+    let run = built("run", FuzzConfig { run_seed: 7, ..FuzzConfig::default() }, 40).await;
+    for call in &run[30..] {
+        let alone = FuzzConfig { run_seed: 8, call_seed: Some(call.0), ..FuzzConfig::default() };
+        assert_eq!(&built("alone", alone, 1).await[0], call);
+    }
+}

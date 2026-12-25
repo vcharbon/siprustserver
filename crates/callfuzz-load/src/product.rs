@@ -122,3 +122,7 @@ impl Product for Fuzzed {
         Ok(registry)
     }
 }
+
+#[cfg(test)]
+#[path = "product_tests.rs"]
+mod tests;

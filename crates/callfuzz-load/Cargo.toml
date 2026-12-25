@@ -23,3 +23,6 @@ scenario-harness = { path = "../scenario-harness" }
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 tikv-jemallocator = { version = "0.7", features = ["profiling"] }
 jemalloc-stats = { path = "../jemalloc-stats" }
+
+[dev-dependencies]
+tokio = { workspace = true }

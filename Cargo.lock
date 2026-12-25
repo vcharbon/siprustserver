@@ -882,6 +882,7 @@ dependencies = [
  "loadgen",
  "scenario-harness",
  "tikv-jemallocator",
+ "tokio",
 ]
 
 [[package]]
