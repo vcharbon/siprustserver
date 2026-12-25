@@ -4,6 +4,7 @@
 //! their PRACK, a REFER with its NOTIFYs, a BYE crossing each in-dialog
 //! request, the B2BUA's keepalive, a forked answer and a media-server leg.
 
+mod paced;
 mod plays;
 
 use std::net::SocketAddr;
@@ -18,6 +19,7 @@ use callshapes::{ByeFeed, DwellKnob, Establishment, Script, ShapePlan, Stage, Te
 use scenario_harness::actor::ActorScenario;
 use scenario_harness::realcall::CallEnv;
 
+pub use paced::{LateCancel, LateReject, SlowRefusal};
 pub use plays::{ByeCrossing, Crossed, InfoCall, MediaLeg, REFER_KEY};
 
 use super::{SweepShape, BOB, MEDIA};

@@ -6,7 +6,7 @@
 
 use b2bua::repl::SyncLevel;
 
-use super::{Incident, Ran};
+use super::{At, Incident, Ran};
 use crate::turn_points::TurnAt;
 use crate::windows::TABLE;
 
@@ -24,7 +24,7 @@ pub(super) fn dead_windows(
             .then_some((row, TurnAt { turn: w.turn, point: w.point }))
     });
     witnessed
-        .filter_map(|(row, at)| match ran.iter().find(|r| r.at == at) {
+        .filter_map(|(row, at)| match ran.iter().find(|r| r.at == At::Turn(at)) {
             Some(r) if r.measured.fired.contains(&row.id) => None,
             Some(r) => {
                 Some(format!("a dead window: {} does not fire in its witness {}", row.id, r.name))

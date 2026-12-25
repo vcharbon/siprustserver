@@ -30,8 +30,10 @@ use sip_message::Method;
 use sip_net_testkit::{CaptureIndex, RecordedSipEntry};
 
 use super::aftermath::Aftermath;
+use super::at::At;
 use super::end_known::{self, Survival};
 use super::parties::{self, Parties, ALICE};
+use super::quiet::{self, Silence};
 use super::uncut::Observed;
 use super::window::{self, Windows};
 use super::SweepShape;
@@ -39,7 +41,7 @@ use super::{new_call, service_deadline};
 use crate::cluster::{Cluster, ClusterRecipe};
 use crate::incident::Incident;
 use crate::roles::Placement;
-use crate::turn_points::{HeldTurn, Released, Turn, TurnAt, TurnPoint};
+use crate::turn_points::{HeldTurn, Released, Turn, TurnPoint};
 use crate::windows::{self, CutFacts, Kind, Row, Strike, Tier};
 use crate::OwnedLapses;
 
@@ -57,7 +59,7 @@ const SETTLE_BUDGET: Duration = Duration::from_secs(900);
 /// Where and how a cell is cut.
 #[derive(Clone, Copy, Debug)]
 pub struct Cut {
-    pub at: TurnAt,
+    pub at: At,
     pub incident: Incident,
 }
 
@@ -72,6 +74,11 @@ pub struct CellReport {
     pub evidence: bool,
     /// The uncut run's window of each cut point of its call.
     pub windows: Windows,
+    /// The uncut run's silences.
+    pub silences: Vec<Silence>,
+    /// How long no message of the call had been on any hop when the incident
+    /// struck.
+    pub silent_for: Duration,
     /// The nodes whose transaction layer sent held messages at their bound
     /// in the run, before the strike or after it, once each.
     pub bound_passed_on: Vec<String>,
@@ -104,6 +111,13 @@ pub struct CellReport {
 }
 
 impl CellReport {
+    /// Note that `node`'s transaction layer sent held messages at their bound.
+    fn passed_on(&mut self, node: String) {
+        if !self.bound_passed_on.contains(&node) {
+            self.bound_passed_on.push(node);
+        }
+    }
+
     fn fire(&mut self, row: &'static Row) {
         if !self.fired.contains(&row.id) {
             self.fired.push(row.id);
@@ -145,7 +159,8 @@ pub async fn run_cell(
         cluster.fh.delay(&placement.backup, &placement.primary, delay);
     }
     let turn_points = cluster.fh.turn_points().clone();
-    let mut reached = cut.map(|c| turn_points.arm(c.at));
+    let placed_ms = now_ms(&cluster);
+    let mut awaited = cut.map(|c| c.at.awaited(&turn_points));
 
     let scenario = shape.scenario();
     let mut env = parties.env(cluster.proxy.addr(), name);
@@ -158,6 +173,7 @@ pub async fn run_cell(
     let mut struck = None;
     let mut unaccepted = false;
     let mut struck_ms = 0;
+    let mut silent_for = Duration::ZERO;
     let mut aftermath = Aftermath::default();
     let mut call_ref: Option<String> = None;
     let mut settled = Duration::ZERO;
@@ -166,13 +182,13 @@ pub async fn run_cell(
     loop {
         tokio::select! {
             biased;
-            held = async { reached.as_mut().expect("guarded").await }, if reached.is_some() => {
-                reached = None;
-                let held = held.expect("the turn points keep the arm");
+            held = async { awaited.as_mut().expect("guarded").reached().await }, if awaited.is_some() => {
+                awaited = None;
                 let cut = cut.expect("armed");
                 let alice = ALICE.parse().expect("alice's address");
                 let entries = cluster.fh.sip_entries();
                 struck_ms = entries.iter().map(|e| e.sent_ms).max().unwrap_or(0);
+                silent_for = quiet::silent_for(&entries, now_ms(&cluster));
                 unaccepted =
                     !cut.incident.loses_no_worker() && !new_call::accepted(entries, alice);
                 let strike = strike(&mut cluster, &placement, cut, held);
@@ -201,7 +217,7 @@ pub async fn run_cell(
                 let clear = cluster.is_clear_of(call).await;
                 let pending = aftermath.pending();
                 let quiet = clear
-                    && reached.is_none()
+                    && awaited.is_none()
                     && !pending
                     && !answered
                     && !awaiting_ack
@@ -214,7 +230,7 @@ pub async fn run_cell(
         }
     }
 
-    if let Some(cut) = cut.filter(|_| reached.is_some()) {
+    if let Some(cut) = cut.filter(|_| awaited.is_some()) {
         panic!("[{name}] the call never reached {}", cut.at.label());
     }
     let call_ref = call_ref.unwrap_or_else(|| first_call(&cluster, name));
@@ -233,6 +249,7 @@ pub async fn run_cell(
         tier: cluster.fh.tier(),
         observed,
         unaccepted,
+        silent_for,
         lease_freed: cluster.limiter.stats().lease_expired_calls,
         lease_freed_while_up,
         ..CellReport::default()
@@ -252,14 +269,13 @@ pub async fn run_cell(
         cell.entries = cluster.fh.sip_entries();
     }
     for pass in turn_points.all_bound_passes() {
-        if !cell.bound_passed_on.contains(&pass.node) {
-            cell.bound_passed_on.push(pass.node);
-        }
+        cell.passed_on(pass.node);
     }
     if cut.is_none() {
-        let primary = cluster.node(&placement.primary).sip_addr();
         let entries = cluster.fh.sip_entries();
-        let primary = (placement.primary.as_str(), primary);
+        let primary = (placement.primary.as_str(), primary_addr);
+        let turn_before = |place| turn_points.turn_before(&call_ref, place);
+        cell.silences = quiet::silences(&entries, placed_ms, primary_addr, turn_before);
         cell.windows = window::measure(&turn_points, &call_ref, &turns, &entries, primary);
     }
     for fired in cluster.fh.fired_rows() {
@@ -391,6 +407,19 @@ fn hold_the_guaranteed_tier(
     }
 }
 
+/// Whether the backup held the write of `turn` and its effects had left when it
+/// was cut at `point`, `None` in a silence, which follows both. The turn's
+/// release says in which order it reached the two: the write applied first
+/// under `applied` with no cap hit, else the effects gone first.
+fn held_and_left(turn: Option<&Turn>, point: Option<TurnPoint>) -> bool {
+    match point {
+        None => true,
+        Some(TurnPoint::Logged) => false,
+        Some(TurnPoint::Left) => turn.is_some_and(|t| t.released == Some(Released::Applied)),
+        Some(TurnPoint::Applied) => turn.is_some_and(|t| t.released.is_some()),
+    }
+}
+
 /// What the cell measured of its cut turn, read by the outcome rows. `dead`
 /// is the dead primary's turns: `turns`, or those as they stood when the
 /// primary restarted.
@@ -401,16 +430,12 @@ fn cut_facts(
     turns: &[Turn],
     dead: &[Turn],
 ) -> CutFacts {
-    let turn = turns.get(cut.at.turn - 1);
-    // The sub-points reach the write applied and the effects left in the
-    // order the turn's release says: under `applied` with no cap hit the
-    // write is applied before the effects leave, else after.
-    let held_and_left = match cut.at.point {
-        TurnPoint::Logged => false,
-        TurnPoint::Left => turn.is_some_and(|t| t.released == Some(Released::Applied)),
-        TurnPoint::Applied => turn.is_some_and(|t| t.released.is_some()),
+    let (turn, point) = match cut.at {
+        At::Turn(at) => (turns.get(at.turn - 1), Some(at.point)),
+        At::Silent(_) => (None, None),
     };
-    let held = held_and_left || cut.at.point == TurnPoint::Applied;
+    let held_and_left = held_and_left(turn, point);
+    let held = held_and_left || point == Some(TurnPoint::Applied);
     let capture = CaptureIndex::new(cluster.fh.sip_entries());
     let living: Vec<_> = cluster
         .workers
@@ -432,6 +457,11 @@ fn cut_facts(
             cluster.node(&placement.primary).sip_addr(),
         ),
     }
+}
+
+/// Now, on the clock the recorded messages are stamped with.
+fn now_ms(cluster: &Cluster) -> u64 {
+    u64::try_from(cluster.fh.now_ms()).unwrap_or(0)
 }
 
 /// The CDRs every node wrote for `call_ref`.
@@ -522,11 +552,16 @@ fn first_call(cluster: &Cluster, name: &str) -> String {
         .unwrap_or_else(|| panic!("[{name}] no call took a turn"))
 }
 
-/// Befall the call's owners with `cut`'s incident while `held` stands at its
-/// turn point, and strike it on the harness. A node the incident kills stays
-/// frozen there; any other goes on. Returns the strike.
-fn strike(cluster: &mut Cluster, placement: &Placement, cut: Cut, held: HeldTurn) -> Strike {
-    let strike = strike_of(cluster, &held, cut);
+/// Befall the call's owners with `cut`'s incident while `held`, if a turn runs,
+/// stands at its turn point, and strike it on the harness. A node the incident
+/// kills stays frozen there; any other goes on. Returns the strike.
+fn strike(
+    cluster: &mut Cluster,
+    placement: &Placement,
+    cut: Cut,
+    held: Option<HeldTurn>,
+) -> Strike {
+    let strike = strike_of(cluster, held.as_ref(), cut);
     cluster.fh.strike(strike);
     let victim = match cut.incident {
         Incident::PrimaryKilled | Incident::UnbackedKilled => {
@@ -562,21 +597,26 @@ fn strike(cluster: &mut Cluster, placement: &Placement, cut: Cut, held: HeldTurn
             None
         }
     };
-    if victim != Some(held.node.as_str()) {
+    if let Some(held) = held.filter(|held| victim != Some(held.node.as_str())) {
         held.release();
     }
     strike
 }
 
 /// The strike of `cut`: inside the replication window, but for a kill of the
-/// primary, announced or not, at an applied sub-point past which the primary wrote no later
-/// turn — the backup then holds everything the dead primary did.
-fn strike_of(cluster: &Cluster, held: &HeldTurn, cut: Cut) -> Strike {
-    let applied_and_no_later_write = cut.at.point == TurnPoint::Applied && {
-        let turns = cluster.fh.turn_points().turns(&held.call_ref);
-        !turns.iter().skip(cut.at.turn).any(|t| t.wrote)
+/// primary, announced or not, at an applied sub-point past which the primary
+/// wrote no later turn, or in a silence with every write applied: the backup
+/// then holds everything the dead primary did.
+fn strike_of(cluster: &Cluster, held: Option<&HeldTurn>, cut: Cut) -> Strike {
+    let points = cluster.fh.turn_points();
+    let all_applied = match (cut.at, held) {
+        (At::Turn(at), Some(held)) => {
+            let turns = points.turns(&held.call_ref);
+            at.point == TurnPoint::Applied && !turns.iter().skip(at.turn).any(|t| t.wrote)
+        }
+        _ => points.first_call().is_some_and(|(_, t)| t.iter().all(|t| !t.wrote || t.applied)),
     };
-    let in_window = !(cut.incident.kills_the_primary() && applied_and_no_later_write);
+    let in_window = !(cut.incident.kills_the_primary() && all_applied);
     Strike::Incident { incident: cut.incident, in_window }
 }
 

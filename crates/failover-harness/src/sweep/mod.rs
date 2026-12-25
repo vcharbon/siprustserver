@@ -30,11 +30,13 @@
 
 mod aftermath;
 mod answered;
+mod at;
 pub mod catalogue;
 mod cell;
 mod end_known;
 mod new_call;
 mod parties;
+pub mod quiet;
 mod ratchet;
 pub mod report;
 mod service_deadline;
@@ -43,6 +45,7 @@ pub mod window;
 mod witness;
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use b2bua::cdr::CdrRecord;
 pub use b2bua::repl::SyncLevel;
@@ -50,6 +53,7 @@ use scenario_harness::actor::ActorScenario;
 use scenario_harness::realcall::CallEnv;
 use sip_net_testkit::RecordedSipEntry;
 
+pub use at::{At, SilentAt};
 pub use cell::{run_cell, CellReport, Cut, PRIMARY};
 pub use parties::{Parties, ALICE, BOB, BOB2, CHARLIE, MEDIA, MEDIA_ROLE};
 pub use ratchet::Ratchet;
@@ -103,6 +107,13 @@ pub trait SweepShape: Send + Sync {
         Vec::new()
     }
 
+    /// How long the outside service the call waits on takes to answer: a
+    /// survivor asks it again (R1, exception 4), so the call waits as long
+    /// again. None by default.
+    fn service_answers_after(&self) -> Duration {
+        Duration::ZERO
+    }
+
     /// Whether the shape is cut by a split that never heals
     /// ([`Incident::Split`]): a representative few are, to check that the
     /// degraded mode leaks nothing.
@@ -126,7 +137,7 @@ pub fn level_label(level: SyncLevel) -> &'static str {
 }
 
 /// The name of a cell: `<shape>/<level>/<incident>/t<k>-<point>`.
-pub fn cell_name(shape: &str, level: SyncLevel, incident: Incident, at: TurnAt) -> String {
+pub fn cell_name(shape: &str, level: SyncLevel, incident: Incident, at: At) -> String {
     format!("{}{}", test_prefix(shape, level, incident), at.label())
 }
 
@@ -140,6 +151,8 @@ pub fn test_prefix(shape: &str, level: SyncLevel, incident: Incident) -> String 
 pub struct Baseline {
     pub turns: Vec<crate::turn_points::Turn>,
     pub windows: window::Windows,
+    /// Its silences.
+    pub silences: Vec<quiet::Silence>,
     /// What the parties observed and the CDRs the call left.
     pub observed: Observed,
 }
@@ -153,7 +166,12 @@ pub fn baseline(shape: &dyn SweepShape, level: SyncLevel) -> Baseline {
         .unwrap_or_else(|payload| std::panic::resume_unwind(payload));
     assert!(!turns.is_empty(), "[{name}] the call took no turn at its primary");
     let report = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-    Baseline { turns, windows: report.windows, observed: report.observed }
+    Baseline {
+        turns,
+        windows: report.windows,
+        silences: report.silences,
+        observed: report.observed,
+    }
 }
 
 /// Whether a cell in `tier`, struck by `incident`, is held to the uncut run:
@@ -213,7 +231,7 @@ fn uncut_finding(
 /// window, and its failure.
 pub struct Ran {
     pub name: String,
-    pub at: TurnAt,
+    pub at: At,
     pub measured: CellReport,
     pub window: window::Window,
     pub failure: Option<String>,
@@ -230,7 +248,7 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
     if incident == Incident::Split && !shape.splits_unhealed() {
         eprintln!("{prefix}: no cell, the shape is not cut by a split that never heals");
     } else {
-        let Baseline { turns, windows, observed: uncut } = baseline(shape, level);
+        let Baseline { turns, windows, observed: uncut, .. } = baseline(shape, level);
         for (i, turn) in turns.iter().enumerate() {
             let points = turn
                 .points()
@@ -243,6 +261,7 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
                     narrow += 1;
                     continue;
                 }
+                let at = At::Turn(at);
                 let name = cell_name(shape.id(), level, incident, at);
                 let cut = Some(Cut { at, incident });
                 let sink = Mutex::default();
@@ -273,7 +292,7 @@ pub fn sweep(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, ratch
 /// Run the one cell of `shape` cut at `at` by `incident` at `level`, its
 /// unified report kept under `target/seq-reports/`: the reproduction of a
 /// failing cell. Panics on any finding.
-pub fn replay(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, at: TurnAt) {
+pub fn replay(shape: &dyn SweepShape, incident: Incident, level: SyncLevel, at: impl Into<At>) {
     replay_capture(shape, incident, level, at, None);
 }
 
@@ -284,9 +303,10 @@ pub fn replay_capture(
     shape: &dyn SweepShape,
     incident: Incident,
     level: SyncLevel,
-    at: TurnAt,
+    at: impl Into<At>,
     owned: Option<OwnedLapses>,
 ) -> Vec<RecordedSipEntry> {
+    let at = at.into();
     let uncut = baseline(shape, level).observed;
     let name = cell_name(shape.id(), level, incident, at);
     let sink = Mutex::default();

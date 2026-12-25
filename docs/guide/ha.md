@@ -117,6 +117,14 @@ The price: every effect of a turn waits for the backup's apply, the 100 Trying i
 100 Trying of a new call waits up to one sync cap after the call's first write, 100 ms by
 default, when the backup is slow (ADR-0055 §3, ADR-0070).
 
+#### A call over TCP or TLS
+
+The front proxy carries UDP only: a leg over TCP or TLS has no HA yet. The rule it will be held to
+is weaker than R1, since nobody repeats a message over a connection
+([ADR-0089](../adr/0089-a-quiet-call-over-a-connection-survives-a-loss.md)). A call that had no message
+for one sync cap (100 ms) before the loss sees no loss, only a delay. A busier one has no promise on how
+it goes on or ends, but R3 and R4 hold. One leg over TCP or TLS puts the whole call under this rule.
+
 ### R2. When protection fails, a call is never worse off than without HA
 
 This holds on a worker that the proxies still reach.
@@ -528,6 +536,7 @@ cells, which must not fall.
 | Rule | What proves it |
 |---|---|
 | R1 | Each Guaranteed cell is compared with the same call run with no incident, R1's exceptions folded and CDRs taken once per `incarnation`. 1 872 cells are Guaranteed, in 79 tests: the four kills and proxies that disagree, on each flow, plus the plain call with its replication delayed 45 ms each way, which stays Guaranteed (at 60 ms no cell is). `restart_bound_of_a_quiet_call.rs` restarts a lost worker seconds inside and seconds past the bound; `keepalive_after_a_takeover.rs` holds exception 6. |
+| R1, late by how much | The quiet sweep (ADR-0089) cuts each flow in its silences, over UDP: 384 cells, 376 of them quiet. It holds them to the uncut run and to a bound on the delay. Its own list is `quiet-sweep.ratchet`. |
 | R2 | In the Degraded and Off tiers, every deviation must be a row of the window table, and each row names a cell that must trigger it. An incident that loses no worker (a replication cut, proxies that disagree) is compared with the uncut run in every tier. |
 | R3 | A teardown ends every failover run, each sweep cell and each hand-written test: once the calls are over, the limiter holds no set and none was freed by its lease where a surviving copy knew the call ended; past the copy lifetime no worker holds a call, copy, transaction or timer. |
 | R4 | `bystander_of_a_lost_worker.rs`: among three workers, a call whose owners both survive sees what it sees with no loss, an INFO in flight across the loss included. |

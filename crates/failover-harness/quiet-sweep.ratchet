@@ -1,0 +1,73 @@
+# The ratchet of the quiet sweep (ADR-0089): the cells that fail, each with the
+# decision that owns it, and the count of each test's quiet Guaranteed cells.
+
+# The kill is noticed past the new call's start bound: the survivor refuses
+# the caller, and does not ask the backend again.
+slow-refusal/quiet/primary-killed-unannounced/q1-1ms ADR-0070 §4 # 503 for the backend's 403
+slow-refusal/quiet/primary-killed-unannounced/q1-700ms ADR-0070 §4 # 503 for the backend's 403
+slow-refusal/quiet/primary-killed-unannounced/t1-logged ADR-0070 §4 # 503 for the backend's 403
+
+guaranteed basic/quiet/backup-killed 6
+guaranteed basic/quiet/primary-killed 6
+guaranteed basic/quiet/primary-killed-unannounced 6
+guaranteed basic/quiet/primary-rebooted 6
+guaranteed forked/quiet/backup-killed 6
+guaranteed forked/quiet/primary-killed 6
+guaranteed forked/quiet/primary-killed-unannounced 6
+guaranteed forked/quiet/primary-rebooted 6
+guaranteed info/quiet/backup-killed 6
+guaranteed info/quiet/primary-killed 6
+guaranteed info/quiet/primary-killed-unannounced 6
+guaranteed info/quiet/primary-rebooted 6
+guaranteed info-x-bye/quiet/backup-killed 6
+guaranteed info-x-bye/quiet/primary-killed 6
+guaranteed info-x-bye/quiet/primary-killed-unannounced 6
+guaranteed info-x-bye/quiet/primary-rebooted 6
+guaranteed keepalive/quiet/backup-killed 11
+guaranteed keepalive/quiet/primary-killed 11
+guaranteed keepalive/quiet/primary-killed-unannounced 11
+guaranteed keepalive/quiet/primary-rebooted 11
+guaranteed late-cancel/quiet/backup-killed 3
+guaranteed late-cancel/quiet/primary-killed 3
+guaranteed late-cancel/quiet/primary-killed-unannounced 3
+guaranteed late-cancel/quiet/primary-rebooted 3
+guaranteed late-reject/quiet/backup-killed 3
+guaranteed late-reject/quiet/primary-killed 3
+guaranteed late-reject/quiet/primary-killed-unannounced 3
+guaranteed late-reject/quiet/primary-rebooted 3
+guaranteed media-leg/quiet/backup-killed 6
+guaranteed media-leg/quiet/primary-killed 6
+guaranteed media-leg/quiet/primary-killed-unannounced 6
+guaranteed media-leg/quiet/primary-rebooted 6
+guaranteed prack/quiet/backup-killed 3
+guaranteed prack/quiet/primary-killed 3
+guaranteed prack/quiet/primary-killed-unannounced 3
+guaranteed prack/quiet/primary-rebooted 3
+guaranteed refer/quiet/backup-killed 6
+guaranteed refer/quiet/primary-killed 6
+guaranteed refer/quiet/primary-killed-unannounced 6
+guaranteed refer/quiet/primary-rebooted 6
+guaranteed refer-x-bye/quiet/backup-killed 6
+guaranteed refer-x-bye/quiet/primary-killed 6
+guaranteed refer-x-bye/quiet/primary-killed-unannounced 6
+guaranteed refer-x-bye/quiet/primary-rebooted 6
+guaranteed reinvite/quiet/backup-killed 9
+guaranteed reinvite/quiet/primary-killed 9
+guaranteed reinvite/quiet/primary-killed-unannounced 9
+guaranteed reinvite/quiet/primary-rebooted 9
+guaranteed reinvite-x-bye/quiet/backup-killed 7
+guaranteed reinvite-x-bye/quiet/primary-killed 7
+guaranteed reinvite-x-bye/quiet/primary-killed-unannounced 7
+guaranteed reinvite-x-bye/quiet/primary-rebooted 7
+guaranteed slow-refusal/quiet/backup-killed 4
+guaranteed slow-refusal/quiet/primary-killed 4
+guaranteed slow-refusal/quiet/primary-killed-unannounced 4
+guaranteed slow-refusal/quiet/primary-rebooted 4
+guaranteed update/quiet/backup-killed 6
+guaranteed update/quiet/primary-killed 6
+guaranteed update/quiet/primary-killed-unannounced 6
+guaranteed update/quiet/primary-rebooted 6
+guaranteed update-x-bye/quiet/backup-killed 6
+guaranteed update-x-bye/quiet/primary-killed 6
+guaranteed update-x-bye/quiet/primary-killed-unannounced 6
+guaranteed update-x-bye/quiet/primary-rebooted 6

@@ -91,7 +91,7 @@ pub(super) struct Transcript {
 
 /// An in-dialog OPTIONS: the B2BUA's keepalive, as no sweep shape has a party
 /// send one.
-fn is_keepalive(s: &Seen) -> bool {
+pub(super) fn is_keepalive(s: &Seen) -> bool {
     matches!(&s.kind, Kind::Request(m) if m.as_str() == "OPTIONS") && !s.to_tag.is_empty()
 }
 
