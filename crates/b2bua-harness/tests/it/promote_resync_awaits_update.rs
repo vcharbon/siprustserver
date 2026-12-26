@@ -4,7 +4,9 @@
 //! offers in an UPDATE, then the second fork answers with a session of its own.
 //! The re-INVITE offering it to A waits for her final to the UPDATE offer (RFC
 //! 3264 §4), and for her ACK of the promoted 200 where that is due as well (RFC
-//! 3261 §14.1): it leaves in the turn of the later of the two.
+//! 3261 §14.1): it leaves in the turn of the later of the two. While it waits,
+//! an offer of the second fork's draws the 491 it draws once the re-INVITE is at
+//! A (RFC 3261 §14.2, RFC 3311 §5.2); he offers again once she has answered it.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -23,7 +25,9 @@ const FIRST_EARLY: &str = "v=0\r\no=first 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN I
 const FIRST_SECOND: &str = "v=0\r\no=first 1 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20002 RTP/AVP 8\r\n";
 /// The second fork's answer in its 200, which the resync offers A.
 const SECOND_FINAL: &str = "v=0\r\no=second 5 1 IN IP4 192.0.2.21\r\ns=-\r\nc=IN IP4 192.0.2.21\r\nt=0 0\r\nm=audio 21000 RTP/AVP 8\r\n";
-/// A's answers to the UPDATE offer and to the resync.
+/// The second fork's own offer, made once his 200 is ACKed.
+const SECOND_MOVED: &str = "v=0\r\no=second 5 2 IN IP4 192.0.2.21\r\ns=-\r\nc=IN IP4 192.0.2.21\r\nt=0 0\r\nm=audio 21002 RTP/AVP 8\r\n";
+/// A's answers to the UPDATE offer and to the resync, where she moves.
 const ALICE_SECOND: &str = "v=0\r\no=alice 1 2 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10002 RTP/AVP 8\r\n";
 const ALICE_THIRD: &str = "v=0\r\no=alice 1 3 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10004 RTP/AVP 8\r\n";
 
@@ -44,6 +48,8 @@ struct Resynced {
     call: ClientInvite,
     /// Her dialog, once she ACKed that 200.
     dialog: Option<Dialog>,
+    /// The second fork's dialog.
+    second: Dialog,
     /// The UPDATE at the first fork, and at A.
     asked: InDialogTxn,
     held: ServerTxn,
@@ -85,7 +91,8 @@ impl Resynced {
         uas.adopt_to_tag(SECOND);
         uas.respond(200, "OK").with_sdp(SECOND_FINAL).await;
         bob.receive("ACK").await;
-        let t = Resynced { h, b2bua, alice, bob, call, dialog, asked, held };
+        let second = uas.dialog();
+        let t = Resynced { h, b2bua, alice, bob, call, dialog, second, asked, held };
         t.still_waits("her final to the UPDATE offer").await;
         t
     }
@@ -105,16 +112,21 @@ impl Resynced {
         sent.filter(|e| e.raw.starts_with(b"INVITE ")).map(|e| e.sent_ms).collect()
     }
 
-    /// A answers the UPDATE offer, and the first fork hears it.
-    async fn she_answers(&mut self) {
-        self.held.respond(200, "OK").with_sdp(ALICE_SECOND).await;
+    /// A answers the UPDATE offer with `answer`, and the first fork hears it.
+    async fn she_answers(&mut self, answer: &str) {
+        self.held.respond(200, "OK").with_sdp(answer).await;
         self.asked.expect(200).await;
     }
 
-    /// The resync left as the stack took A's last message whose start line
-    /// begins `start`: it offers the second fork's session, she answers it, and
-    /// they talk until she hangs up.
+    /// [`Self::resync_answered_on`] `start`, and the two talk until she hangs up.
     async fn completes_on(mut self, start: &str) {
+        self.resync_answered_on(start, ALICE_THIRD).await;
+        self.ends().await;
+    }
+
+    /// The resync left as the stack took A's last message whose start line
+    /// begins `start`, offering the second fork's session, and she gives `answer`.
+    async fn resync_answered_on(&mut self, start: &str, answer: &str) {
         self.h.advance(SETTLED).await;
         let wire = self.h.wire_entries();
         let mut hers = wire.iter().filter(|e| e.from == self.alice.addr());
@@ -129,13 +141,75 @@ impl Resynced {
             apart_from_origin(SECOND_FINAL),
             "the resync offers the second fork's session",
         );
-        resync.respond(200, "OK").with_sdp(ALICE_THIRD).await;
+        resync.respond(200, "OK").with_sdp(answer).await;
         self.alice.receive("ACK").await;
+    }
+
+    /// A hangs up on the second fork, and nothing of the call is left.
+    async fn ends(mut self) {
         hangup(self.dialog.as_mut().expect("she ACKed her 200"), &self.bob).await;
         assert!(self.b2bua.take_model_violations().is_empty(), "no re-INVITE was refused");
         settle_until(|| self.b2bua.is_reaped()).await;
         self.b2bua.assert_fully_reaped();
         let _ = self.h.finish().await;
+    }
+
+    /// The descriptions the stack offered A in a request, oldest first.
+    fn offers_to_alice(&self) -> Vec<String> {
+        let (stack, alice): (SocketAddr, SocketAddr) = (self.b2bua.addr, self.alice.addr());
+        let wire = self.h.wire_entries();
+        let sent = wire.iter().filter(|e| e.from == stack && e.to == alice && e.reemit.is_none());
+        let sent = sent.map(|e| String::from_utf8_lossy(&e.raw).into_owned());
+        sent.filter(|m| (m.starts_with("INVITE ") || m.starts_with("UPDATE ")) && m.contains("m="))
+            .collect()
+    }
+
+    /// The second fork offers in a `method` request while the resync waits: it
+    /// is refused 491 and A, whose dialog holds the first fork's offer, sees
+    /// nothing of it.
+    async fn the_waiting_resync_refuses(&mut self, method: InDialogMethod) {
+        let mut his = self.second.request(method, Some(SECOND_MOVED)).await;
+        self.h.advance(SETTLED).await;
+        assert_eq!(self.offers_to_alice().len(), 1, "A holds one offer at a time");
+        his.expect(491).await;
+    }
+
+    /// The second fork offers again in a `method` request, which A answers.
+    async fn the_fork_moves(&mut self, method: InDialogMethod) {
+        let mut his = self.second.request(method, Some(SECOND_MOVED)).await;
+        let mut at_alice = self.alice.receive(method.as_str()).await;
+        at_alice.respond(200, "OK").with_sdp(OFFER).await;
+        his.expect(200).await;
+        if method == InDialogMethod::Invite {
+            let cseq = his.sent_invite().expect("his re-INVITE").cseq().seq();
+            self.second.ack_for(cseq, None).await;
+            self.alice.receive("ACK").await;
+        }
+        let last = self.offers_to_alice().pop().expect("an offer to A");
+        assert!(last.contains("m=audio 21002 "), "A's last offer is his latest: {last}");
+    }
+
+    /// A re-INVITEs, and the second fork answers.
+    async fn she_reinvites(&mut self) {
+        let dialog = self.dialog.as_mut().expect("she ACKed her 200");
+        let mut hers = dialog.request(InDialogMethod::Invite, Some(OFFER)).await;
+        self.bob.receive("INVITE").await.respond(200, "OK").with_sdp(SECOND_MOVED).await;
+        hers.expect(200).await;
+        let cseq = hers.sent_invite().expect("her re-INVITE").cseq().seq();
+        dialog.ack_for(cseq, None).await;
+        self.bob.receive("ACK").await;
+    }
+
+    /// The second fork offers in a `method` request while the resync waits, and
+    /// again once A answered it; she then re-INVITEs and hangs up. Her session
+    /// never moves: every answer of hers is the description she opened with.
+    async fn the_fork_offers_twice(mut self, method: InDialogMethod) {
+        self.the_waiting_resync_refuses(method).await;
+        self.she_answers(OFFER).await;
+        self.resync_answered_on("SIP/2.0 200 ", OFFER).await;
+        self.the_fork_moves(method).await;
+        self.she_reinvites().await;
+        self.ends().await;
     }
 }
 
@@ -143,7 +217,7 @@ impl Resynced {
 #[tokio::test(start_paused = true)]
 async fn the_resync_leaves_with_the_callers_final_to_the_update() {
     let mut t = Resynced::due("promote-resync-awaits-update", true).await;
-    t.she_answers().await;
+    t.she_answers(ALICE_SECOND).await;
     t.completes_on("SIP/2.0 200 ").await;
 }
 
@@ -153,7 +227,7 @@ async fn the_ack_releases_no_resync_while_the_update_is_open() {
     let mut t = Resynced::due("promote-resync-ack-then-update-final", false).await;
     t.dialog = Some(t.call.ack().await);
     t.still_waits("her final to the UPDATE offer").await;
-    t.she_answers().await;
+    t.she_answers(ALICE_SECOND).await;
     t.completes_on("SIP/2.0 200 ").await;
 }
 
@@ -161,8 +235,22 @@ async fn the_ack_releases_no_resync_while_the_update_is_open() {
 #[tokio::test(start_paused = true)]
 async fn the_update_final_releases_no_resync_while_the_ack_is_due() {
     let mut t = Resynced::due("promote-resync-update-final-then-ack", false).await;
-    t.she_answers().await;
+    t.she_answers(ALICE_SECOND).await;
     t.still_waits("her ACK of the promoted 200").await;
     t.dialog = Some(t.call.ack().await);
     t.completes_on("ACK ").await;
+}
+
+/// The second fork re-INVITEs while the resync waits.
+#[tokio::test(start_paused = true)]
+async fn the_waiting_resync_refuses_the_forks_reinvite() {
+    let t = Resynced::due("promote-resync-waits-fork-reinvite", true).await;
+    t.the_fork_offers_twice(InDialogMethod::Invite).await;
+}
+
+/// The second fork offers in an UPDATE while the resync waits.
+#[tokio::test(start_paused = true)]
+async fn the_waiting_resync_refuses_the_forks_update_offer() {
+    let t = Resynced::due("promote-resync-waits-fork-update", true).await;
+    t.the_fork_offers_twice(InDialogMethod::Update).await;
 }
