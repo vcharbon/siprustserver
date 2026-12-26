@@ -5,7 +5,7 @@
 
 use crate::error::SipParseError;
 use crate::sip_str::SipStr;
-use crate::{dead_notice, info_package, probe_signature, trace_sample, worker_report};
+use crate::{dead_notice, info_package, outside, probe_signature, trace_sample, worker_report};
 
 use super::cardinality::{Cardinality, Held};
 use super::charging::ChargingVector;
@@ -26,10 +26,10 @@ use super::value::{Folding, HeaderValue};
 use super::via::Via;
 
 /// The extension headers this crate reads or writes by a name it holds as a
-/// constant: RFC 6086's Info Packages, the trace sampling override, and what
-/// a worker, a front proxy and a liveness prober state on an out-of-dialog
-/// OPTIONS.
-const NAMED_EXTENSIONS: [&str; 8] = [
+/// constant: RFC 6086's Info Packages, the trace sampling override, what a
+/// worker, a front proxy and a liveness prober state on an out-of-dialog
+/// OPTIONS, and what a front proxy and a worker state on their link.
+const NAMED_EXTENSIONS: [&str; 9] = [
     info_package::INFO_PACKAGE,
     info_package::RECV_INFO,
     trace_sample::TRACE_SAMPLE_HEADER,
@@ -38,6 +38,7 @@ const NAMED_EXTENSIONS: [&str; 8] = [
     worker_report::X_OVERLOAD,
     dead_notice::X_WORKER_DEAD,
     probe_signature::X_PROBE_SIGNATURE,
+    outside::X_SIPRUST_OUTSIDE,
 ];
 
 impl HeaderName {
@@ -45,7 +46,8 @@ impl HeaderName {
     /// form: a known header, an extension header a value type or the table
     /// of single-valued headers names, or one this crate names as a constant
     /// (`Info-Package`, `Recv-Info`, `X-Trace-Sample`, `X-Readiness`,
-    /// `X-Incarnation`, `X-Overload`, `X-Worker-Dead`, `X-Probe-Signature`).
+    /// `X-Incarnation`, `X-Overload`, `X-Worker-Dead`, `X-Probe-Signature`,
+    /// `X-Siprust-Outside`).
     /// Any other is an extension header the stack reads nowhere.
     pub fn read_by_stack(&self) -> bool {
         let HeaderKey::Extension(wire) = self.key() else {
