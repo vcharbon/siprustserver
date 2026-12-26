@@ -191,13 +191,18 @@ async fn a_caller_who_acks_after_the_restart_is_byed_on_her_ack() {
 async fn a_caller_who_never_acks_is_byed_after_the_restart_when_her_2xx_is_given_up() {
     let name = "caller-never-acks-after-the-restart";
     let mut s = Scene::start(name).await;
+    s.fh.allow_rfc_violation(
+        "no-ack-to-dialog-creating-2xx",
+        "alice deliberately never ACKs: the BYE behind her ACK is under test",
+    );
     let (_call, call_ref) = hung_up_before_her_ack(&mut s).await;
 
     let is_bye = |line: &String| line.starts_with("BYE ");
     let since = s.recorded();
-    s.fh.advance(GIVEN_UP - 5 * T1).await;
+    s.fh.advance(GIVEN_UP - 2 * T1).await;
     assert!(!s.reached(s.alice.addr(), since).iter().any(is_bye), "no BYE ahead of her ACK");
-    s.fh.advance(5 * T1).await;
+    assert!(s.alice.drain_tu().await > 0, "her 200 is repeated until then");
+    s.fh.advance(T1).await;
     s.alice.receive("BYE").await.respond(200, "OK").await;
     s.ends(name, &call_ref).await;
 }

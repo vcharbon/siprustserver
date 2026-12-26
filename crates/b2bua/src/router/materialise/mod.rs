@@ -23,7 +23,8 @@
 //!    a call that already ended, kept for its primary to meet or reclaim;
 //!    serving it would re-arm timers and run rules on a released copy) and
 //!    serves a `Terminating` one, which still owes the teardown's end; a
-//!    reclaim discharges a terminal body through the reclaim funnel instead of
+//!    reclaim discharges a body that is over for its primary
+//!    ([`over_for_its_primary`]) through the reclaim funnel instead of
 //!    re-serving a dead dialog, `Terminating` forced terminal (ADR-0020 X3);
 //! 4. `reanchor` — every instant of the copy moved into this node's clock
 //!    frame by the persisted skew offset (ADR-0055 §9), right after the read;
@@ -96,7 +97,7 @@ mod tests;
 
 use std::sync::Arc;
 
-use call::{Call, CallModelState};
+use call::{Call, CallModelState, QueuedRequest};
 use sip_message::{Method, SipMessage};
 use sip_txn::{HomeId, Reoffer};
 
@@ -105,6 +106,7 @@ use super::restore_hygiene::{
     forget_keepalive_probes, reanchor, sanitize_restored_timers, Smoothing,
 };
 use super::RouterCtx;
+use crate::rules::actions::possibly_confirmed;
 use crate::store::{Enveloped, MaterialiseOrigin, ReplicaMiss};
 use crate::turn_probe::SharedStep;
 use b2bua_sdk::event::CallEvent;
@@ -236,9 +238,7 @@ pub(super) async fn materialise_after(
             ctx.state.note_takeover(call_ref, "refused_terminated");
             return Materialised::Refused(Reason::Terminated);
         }
-        Origin::Reclaim | Origin::Park
-            if matches!(call.state, CallModelState::Terminated | CallModelState::Terminating) =>
-        {
+        Origin::Reclaim | Origin::Park if over_for_its_primary(&call) => {
             let ended = Enveloped::new(call, topology);
             let cause = super::ended_body::Cause::Reclaim;
             super::ended_body::pay(ctx, call_ref, cause, ended, now_ms).await;
@@ -512,6 +512,28 @@ pub(super) fn may_be_taken_over_for_an_invite(call: &Call) -> bool {
 pub(super) fn has_work_to_serve(call: &Call) -> bool {
     // No deadline has passed at the earliest instant.
     !seeds::seeds_for(call, i64::MIN).is_empty()
+}
+
+/// Whether nothing is left of `call` for the primary that takes it back to
+/// serve: it ended, or it is ending and owes no party a BYE still to compose
+/// ([`owes_a_bye`]). What its last turn composed leaves without a live copy
+/// (`unsent_seeds`).
+pub(super) fn over_for_its_primary(call: &Call) -> bool {
+    match call.state {
+        CallModelState::Terminated => true,
+        CallModelState::Terminating => !owes_a_bye(call),
+        _ => false,
+    }
+}
+
+/// Whether a dialog of `call` waits for a BYE of this stack that no turn has
+/// composed: one queued behind the ACK of its 2xx (RFC 3261 §15) or behind this
+/// stack's own NOTIFY, or one a caller dialog held possibly confirmed is due.
+fn owes_a_bye(call: &Call) -> bool {
+    let mut dialogs =
+        std::iter::once(&call.a_leg).chain(&call.b_legs).flat_map(|leg| leg.dialogs.iter());
+    possibly_confirmed::holds_any(call)
+        || dialogs.any(|d| d.queued.iter().any(|q| matches!(q.request, QueuedRequest::Bye { .. })))
 }
 
 /// The typed miss of the store read, named from the origin's side.

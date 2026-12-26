@@ -7,12 +7,13 @@ use std::collections::{BTreeSet, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
-use call::{Call, CallModelState, TimerType};
+use call::{Call, TimerType};
 use futures_util::FutureExt;
 use tokio::sync::watch;
 
 use super::super::materialise::{
-    arm, materialise, may_be_taken_over_for_an_invite, Materialised, Origin, Reason,
+    arm, materialise, may_be_taken_over_for_an_invite, over_for_its_primary, Materialised, Origin,
+    Reason,
 };
 use super::super::restore_hygiene::{reanchor, Smoothing};
 use super::super::undecided::{is_undecided, settle_undecided};
@@ -153,11 +154,11 @@ pub(in crate::router) struct Deferral {
     pub(in crate::router) scanned: Option<Call>,
 }
 
-/// Whether the scanned `call` ends on its park: ended or ending, or a record
-/// that does not serve a copy at `now_ms` ([`record_reads`]).
+/// Whether the scanned `call` ends on its park: over for this node
+/// ([`over_for_its_primary`]), or a record that does not serve a copy at
+/// `now_ms` ([`record_reads`]).
 fn ends_on_its_turn(call: &Call, now_ms: i64) -> bool {
-    matches!(call.state, CallModelState::Terminating | CallModelState::Terminated)
-        || record_reads(call, now_ms).is_err()
+    over_for_its_primary(call) || record_reads(call, now_ms).is_err()
 }
 
 /// How a batch of the arming pass ended.
