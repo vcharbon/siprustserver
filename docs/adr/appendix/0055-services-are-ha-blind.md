@@ -337,8 +337,7 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   `B2BUA_REPL_ACK_BOUND_MS` (200 ms) past the final: above the cap, so the
   turn's release beats it while the backup keeps up, and below T1, so it
   leaves before the callee repeats its final; a boot refuses a bound off that
-  range, naming it and the cap. A node with no replication holds that ACK too,
-  for 200 ms at most: a PRACK an earlier turn owes leaves ahead of it. The 200 to a CANCEL and the 487 to the INVITE
+  range, naming it and the cap. The 200 to a CANCEL and the 487 to the INVITE
   it cancels are held likewise: the layer answers the CANCEL's transaction at
   once and hands the call its `Cancelled` event, and the turn that takes it
   releases both after its write, or the layer sends them
@@ -354,6 +353,10 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   answers are held draws nothing; a node killed holding them
   leaves the caller's repeated CANCEL to the backup, which answers it on the
   transaction its takeover seeds and CANCELs the callee.
+- **A node with no replication holds the ACK alone**, for a fixed 200 ms at
+  most, and sends a CANCEL's answers at once. A PRACK that an earlier turn of
+  the call owes then leaves ahead of the ACK of the failure that ends its
+  dialog, unless that turn lasts past the bound.
 
 A graceful drain is transparent: it exits once the backup has caught up and
 every outbox is empty. A call a peer is not shown to hold keeps the drain
