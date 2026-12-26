@@ -193,6 +193,7 @@ mod release_all_takeover;
 mod release_reroute_held_ack_node_loss;
 mod release_reroute_held_update_node_loss;
 mod released_copy;
+mod reliable_answer_in_the_2xx_takeover;
 mod reoffer_of_a_dead_primary;
 mod reoffer_on_the_backup;
 mod replica_of_a_lost_member;

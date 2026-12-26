@@ -21,9 +21,10 @@ use crate::scene::{Anchored, ALICE_MEDIA, ANSWER, BOB_MEDIA, HOP, OFFER};
 const BOB_RSEQ: u32 = 4711;
 
 /// Alice's address once her re-offer is accepted.
-const ALICE_MOVED: &str = "192.0.2.10:49180";
+pub(crate) const ALICE_MOVED: &str = "192.0.2.10:49180";
 /// Alice's re-offer: her session's next version, received at [`ALICE_MOVED`].
-const REOFFER: &str = "v=0\r\no=alice 2890844526 2890844527 IN IP4 192.0.2.10\r\ns=-\r\n\
+pub(crate) const REOFFER: &str =
+    "v=0\r\no=alice 2890844526 2890844527 IN IP4 192.0.2.10\r\ns=-\r\n\
                        c=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 49180 RTP/AVP 0\r\n";
 
 /// Alice's offer after a refused [`REOFFER`]: her session's next version
@@ -38,7 +39,7 @@ const BOTH_WAYS: (Option<ClipName>, Option<ClipName>) =
 /// A decision routing to bob at `bob_port` that declares `Supported: 100rel`
 /// toward the dialled face: every INVITE that makes an offer the stack sends
 /// bob offers the extension, whatever alice's offered.
-fn offering_100rel_toward_bob(bob_port: u16) -> Arc<ScriptedDecisionEngine> {
+pub(crate) fn offering_100rel_toward_bob(bob_port: u16) -> Arc<ScriptedDecisionEngine> {
     let decision = ScriptedDecisionEngine::builder().fallback(move |_| {
         let mut route = route_to("127.0.0.1", bob_port);
         route.features.advertise_capabilities = Some(AdvertiseCapabilitiesFeature {

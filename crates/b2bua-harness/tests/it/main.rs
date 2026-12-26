@@ -320,6 +320,7 @@ mod release_while_the_answer_is_owed_in_ack;
 mod reliable_1xx_crossing_cancel;
 mod reliable_1xx_giveup_in_dialog;
 mod reliable_1xx_out_of_order;
+mod reliable_answer_in_the_2xx;
 mod reliable_provisional_repeat_prack;
 mod remote_target_user_parameters;
 mod reoffer_late_events_of_the_first_call;
