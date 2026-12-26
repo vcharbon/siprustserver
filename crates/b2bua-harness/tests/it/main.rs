@@ -290,6 +290,7 @@ mod reinvite_retry_promote;
 mod reinvite_retry_reroute;
 mod reinvite_retry_transfer;
 mod reinvite_target_bye;
+mod rejecting_ack_continues_the_session;
 mod relay_policy;
 mod relayed_cseq;
 mod relayed_prack_final;
