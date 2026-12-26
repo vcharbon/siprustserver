@@ -171,8 +171,8 @@ impl Held {
     async fn completes(mut self, from: &Agent) {
         self.fh.advance(SETTLED).await;
         let entries = self.fh.sip_entries();
-        let finals = entries.iter().filter(|e| e.from == from.addr());
-        let answered = finals.filter(|e| e.raw.starts_with(b"SIP/2.0 200 ")).next_back();
+        let mut finals = entries.iter().filter(|e| e.from == from.addr());
+        let answered = finals.rfind(|e| e.raw.starts_with(b"SIP/2.0 200 "));
         let answered = answered.expect("the final to the UPDATE").sent_ms;
         let left = self.invites_to_alice();
         assert_eq!(left.len(), 1, "one re-INVITE left toward A: {left:?}");
