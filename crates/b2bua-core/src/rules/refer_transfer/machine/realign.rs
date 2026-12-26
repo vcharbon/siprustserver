@@ -29,7 +29,8 @@ use call::TimerKey;
 /// the offer is [`c_realign_200_without_offer`]'s. While an INVITE is in
 /// progress on A's dialog or an UPDATE offer unanswered there
 /// ([`pending_reinvite::her_dialog_is_held`]), the a-realign re-INVITE waits
-/// in the transfer state and leaves as the last of them ends ([`a_realign_on_ack`], [`a_realign_on_final`], or
+/// in the transfer state and leaves as the last of them ends
+/// ([`a_realign_on_ack`], [`a_realign_on_final`], or
 /// [`pending_reinvite::a_realign_freed_by_own_invite`]), under A's watchdog.
 ///
 /// [`RuleContext::answers_last_sent_invite`]: b2bua_sdk::model::RuleContext::answers_last_sent_invite
