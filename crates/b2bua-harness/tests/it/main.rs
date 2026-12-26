@@ -229,6 +229,7 @@ mod promote_pem;
 mod promote_pem_answers;
 mod promote_pem_cancelled_sibling;
 mod promote_pem_invite_bound;
+mod promote_pem_reliable_fork;
 mod promote_pem_ring_deadline;
 mod promote_resync_awaits_update;
 mod promote_resync_deferred_retries;
