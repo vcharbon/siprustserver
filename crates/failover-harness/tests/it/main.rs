@@ -110,6 +110,7 @@ mod event_behind_the_backups_ending;
 mod held_cancel_takeover;
 mod held_copy_beside_the_takeover;
 mod held_request_takeover;
+mod hop_dialled_by_a_lost_worker;
 mod inflight_resend;
 mod instants_across_takeovers;
 mod invite_copy_met_by_a_parked_call;
