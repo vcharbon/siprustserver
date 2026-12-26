@@ -90,9 +90,9 @@ holds that dialog until the peer answers it (RFC 3264 §4). The peer's UPDATE of
 491 (RFC 3311 §5.2) and its re-INVITE draws 491 as glare (`open_offer`, `invite_glare`); a
 bodiless UPDATE is still relayed. An offer of this stack's own, sent or, the transfer's
 aside, waiting (`own_reinvite_parked`), holds its dialog for the other party too, whose offer
-draws the same 491. Of the UPDATEs and PRACKs on that dialog the guard reads this stack's own only: a relayed
-UPDATE still unanswered draws its sender's next UPDATE a 500 (RFC 3311 §5.2), and holds no other
-request of theirs. A description in any other method offers nothing.
+draws the same 491. Of the UPDATEs and PRACKs on that dialog the guard reads this stack's own
+only: a relayed UPDATE still unanswered draws its sender's next UPDATE a 500 (RFC 3311 §5.2), and
+holds no other request of theirs. A description in any other method offers nothing.
 
 A relayed UPDATE offer without its final holds this stack's own re-INVITE too, on the dialog it
 was sent on and on the one it was relayed to (`call::helpers::relayed_update_offers`): §3's
