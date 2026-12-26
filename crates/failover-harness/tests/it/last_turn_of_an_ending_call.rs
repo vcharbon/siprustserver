@@ -26,9 +26,10 @@
 
 use std::time::Duration;
 
-use call::Call;
+use call::{Call, CallModelState};
 use failover_harness::HeldTurn;
 use scenario_harness::{ClientInvite, Dialog};
+use sip_message::generators::InDialogMethod;
 use sip_message::Method;
 
 use crate::away_backup_support::{resend_while_unanswered, ANSWER};
@@ -204,5 +205,50 @@ async fn a_caller_who_never_acks_is_byed_after_the_restart_when_her_2xx_is_given
     assert!(s.alice.drain_tu().await > 0, "her 200 is repeated until then");
     s.fh.advance(T1).await;
     s.alice.receive("BYE").await.respond(200, "OK").await;
+    s.ends(name, &call_ref).await;
+}
+
+/// The primary is away past both the end of her 2xx's repeats and the
+/// teardown's backstop: her BYE leaves as the call is taken back, behind the
+/// 200's last repeat.
+#[tokio::test(start_paused = true)]
+async fn a_caller_who_never_acks_is_byed_by_a_primary_back_after_the_give_up() {
+    let name = "caller-never-acks-primary-back-late";
+    let mut s = Scene::start(name).await;
+    s.fh.allow_rfc_violation(
+        "no-ack-to-dialog-creating-2xx",
+        "alice deliberately never ACKs: the BYE behind her ACK is under test",
+    );
+    let (mut call, call_ref) = hung_up_before_her_ack(&mut s).await;
+    s.fh.advance(GIVEN_UP - 5 * T1).await;
+    s.primary.crash();
+    s.fh.advance(10 * T1).await;
+    s.alice.drain_tu().await;
+
+    s.primary.restart_in_place().await;
+    s.primary_ready_within(RESTORED_WITHIN).await;
+    call.expect(200).await;
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    s.ends(name, &call_ref).await;
+}
+
+/// The callee goes silent as he rings: the caller's early UPDATE times out
+/// toward him and begins the termination, her INVITE unanswered. The primary
+/// restarted meanwhile answers it as the call ends (RFC 3261 §13.3.1).
+#[tokio::test(start_paused = true)]
+async fn a_caller_unanswered_as_her_call_ends_draws_its_final_after_the_restart() {
+    let name = "caller-unanswered-as-her-call-ends";
+    let mut s = Scene::start(name).await;
+    let (mut call, _uas, call_ref) = s.ringing().await;
+    let tag = call.early_remote_tag().to_string();
+    let _update = call.send_request(InDialogMethod::Update).with_to_tag(&tag).send().await;
+    s.fh.advance(GIVEN_UP + T1).await;
+    let live = s.primary.live_call(&call_ref).expect("the primary serves the call");
+    assert_eq!(live.state, CallModelState::Terminating);
+
+    s.restart_the_primary().await;
+    s.primary_ready_within(RESTORED_WITHIN).await;
+    s.fh.advance(GIVEN_UP).await;
+    call.expect(503).await;
     s.ends(name, &call_ref).await;
 }

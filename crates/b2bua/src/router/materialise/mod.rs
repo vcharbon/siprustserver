@@ -97,7 +97,8 @@ mod tests;
 
 use std::sync::Arc;
 
-use call::{Call, CallModelState, QueuedRequest};
+use call::helpers::TERMINATING_TIMEOUT_MS;
+use call::{Call, CallModelState, QueuedRequest, TimerEntry, TimerType};
 use sip_message::{Method, SipMessage};
 use sip_txn::{HomeId, Reoffer};
 
@@ -337,12 +338,15 @@ async fn serve(
     // The answer deadlines of the requests sent again are the re-send's to
     // arm: one already past would read the answer as lost first.
     let resend = !call.awaited.is_empty() && call.state == call::CallModelState::Active;
-    let timers = call
+    let mut timers: Vec<_> = call
         .timers
         .iter()
         .filter(|t| !(resend && crate::off_turn::resend::awaited_deadline(call, t.timer_type())))
         .cloned()
         .collect();
+    if owes_a_bye(call) {
+        put_the_backstop_behind_the_bye(&mut timers, now_ms);
+    }
     ctx.timers.restore(timers, call_ref.to_string(), call.incarnation()).await;
     for ack in owed_acks::owed_acks(call, origin, now_ms, trigger) {
         Box::pin(super::commit::emit(ctx, call_ref, call, &ack, now_ms)).await;
@@ -368,6 +372,15 @@ async fn serve(
         let _ = ctx.reentry_tx.send(super::resend::notice(call));
     }
     seeded
+}
+
+/// Leave the teardown's backstop in `timers` a whole term from `now_ms`: past
+/// due beside the deadline the owed BYE leaves at, it could end the call first.
+fn put_the_backstop_behind_the_bye(timers: &mut [TimerEntry], now_ms: i64) {
+    let whole = now_ms.saturating_add(TERMINATING_TIMEOUT_MS);
+    for t in timers.iter_mut().filter(|t| *t.timer_type() == TimerType::TerminatingTimeout) {
+        t.fire_at = t.fire_at.max(whole);
+    }
 }
 
 /// Arm the parked call `call_ref` (ADR-0055 §8): the keepalive probes it
@@ -515,13 +528,15 @@ pub(super) fn has_work_to_serve(call: &Call) -> bool {
 }
 
 /// Whether nothing is left of `call` for the primary that takes it back to
-/// serve: it ended, or it is ending and owes no party a BYE still to compose
-/// ([`owes_a_bye`]). What its last turn composed leaves without a live copy
-/// (`unsent_seeds`).
+/// serve: it ended, or it is ending and owes no party a message still to
+/// compose, a BYE ([`owes_a_bye`]) or its caller's final (ADR-0022). What its
+/// last turn composed leaves without a live copy (`unsent_seeds`).
 pub(super) fn over_for_its_primary(call: &Call) -> bool {
     match call.state {
         CallModelState::Terminated => true,
-        CallModelState::Terminating => !owes_a_bye(call),
+        CallModelState::Terminating => {
+            !owes_a_bye(call) && call.a_leg.invite_final_sent().is_some()
+        }
         _ => false,
     }
 }

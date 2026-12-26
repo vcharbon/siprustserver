@@ -14,7 +14,7 @@ use futures_util::FutureExt;
 
 use super::super::commit::Steps;
 use super::super::cut_short::stored::{cdr_written, refuse_undecided, release_stored};
-use super::super::materialise::{materialise, Materialised, Origin};
+use super::super::materialise::{materialise, over_for_its_primary, Materialised, Origin};
 use super::super::restore_hygiene::reanchor;
 use super::super::undecided::owe_unrecorded_admit;
 use super::super::RouterCtx;
@@ -78,11 +78,11 @@ pub(super) async fn park_behind_a_boundary(ctx: &Arc<RouterCtx>, call_ref: &str,
 }
 
 /// Park `call_ref`, which a first try on its queue may have made resident as
-/// it panicked, for the second to announce; `false` for a call that try ended or
-/// was ending, which leaves nothing to park.
+/// it panicked, for the second to announce; `false` for a call that is over for
+/// this node ([`over_for_its_primary`]), which leaves nothing to park.
 pub(super) fn leave_for_the_second_try(ctx: &RouterCtx, call_ref: &str) -> bool {
-    match ctx.state.model_state(call_ref) {
-        Some(CallModelState::Terminating | CallModelState::Terminated) => false,
+    match ctx.state.peek(call_ref) {
+        Some(call) if over_for_its_primary(&call) => false,
         None => true,
         Some(_) => {
             ctx.state.park(call_ref);
@@ -98,8 +98,7 @@ async fn announce_placed(ctx: &Arc<RouterCtx>, call: Call) {
     let backup_writes = |placed: Option<CallTopology>| placed.map_or(0, |t| t.bak_gen);
     let Some((stored, _)) = ctx.state.peek_reclaimable_raw(&call.call_ref).await else { return };
     let live = ctx.state.peek_enveloped(&call.call_ref).and_then(|held| held.topology);
-    if stored.call.state == CallModelState::Active
-        && backup_writes(stored.topology) <= backup_writes(live)
+    if !over_for_its_primary(&stored.call) && backup_writes(stored.topology) <= backup_writes(live)
     {
         announce_reclaim(ctx, call);
     }

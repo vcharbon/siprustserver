@@ -72,7 +72,8 @@ With the primary as sole discharge authority, exactly-once holds by construction
 cross-node CDR or limiter idempotency. The primary discharges exactly once: immediately if
 alive (its Reclaim-tail puller reconciles the dominating terminal into the LIVE map and
 discharges via the funnel, ADR-0014), or on reboot reclaim (a reclaimed
-`Terminated`/`Terminating` body discharges instead of re-serving).
+`Terminated`/`Terminating` body discharges instead of re-serving, unless it is `Terminating` and
+still owes a party a BYE, or its caller a final, that no turn composed).
 
 If the primary never returns, the deferred Element's alive-timer expires. The
 paced replica reap then evicts it, releases the call's limiter key and counts its
