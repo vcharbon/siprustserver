@@ -44,6 +44,7 @@ use layer_harness::{
 use rtp_trace::MediaTrace;
 
 use crate::media::{MediaPlane, Settled};
+use sip_net::stream::{ByteStreams, PeerIdentity};
 use sip_net::{BindStreamOpts, Recipient, StreamCounters};
 
 use crate::net::{SignalingNetwork, UdpEndpoint};
@@ -529,6 +530,15 @@ impl SignalingNetwork for RecordingSignalingNetwork {
         let bind = opts.bind.clone();
         let endpoint = self.0.inner.bind_stream(opts).await?;
         Ok(self.recorded(endpoint, &bind, BindPlane::Sip))
+    }
+
+    fn byte_streams(&self) -> Option<Arc<dyn ByteStreams>> {
+        self.0.inner.byte_streams()
+    }
+
+    /// Recorded message by message, as a listener is.
+    fn adopt(&self, endpoint: Box<dyn UdpEndpoint>, opts: &BindUdpOpts) -> Box<dyn UdpEndpoint> {
+        self.recorded(self.0.inner.adopt(endpoint, opts), opts, BindPlane::Sip)
     }
 
     async fn drain_undeliverable(&self) -> Vec<UndeliveredPacket> {

@@ -38,11 +38,12 @@ pub use door::{site_of, DoorLimits, TurnedAway};
 pub use endpoint::{canonical, StreamEndpoint, StreamWatch};
 pub use inbound::QueuePlace;
 pub use limits::{BindStreamOpts, StreamLimits};
+pub(crate) use outbox::Outbox;
 pub use rate::Rate;
 pub(crate) use rate::Rates;
-pub(crate) use secure::PeerKey;
 pub use secure::{
     BadPeerName, Ends, Insecure, PeerCertificate, PeerIdentity, PeerName, Secured, Securing,
     TlsVersion, Unfit,
 };
+pub(crate) use secure::{PeerKey, PeerKeys};
 pub use tcp::TcpStreams;

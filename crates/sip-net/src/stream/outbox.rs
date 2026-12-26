@@ -59,7 +59,7 @@ impl Unheard {
 
 /// Why a message was not taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Refused {
+pub(crate) enum Refused {
     /// The bound is reached: an open connection is cut.
     Full,
     /// The connection is ending.
@@ -69,7 +69,7 @@ pub(super) enum Refused {
 }
 
 #[derive(Debug)]
-pub(super) struct Outbox {
+pub(crate) struct Outbox {
     waiting: Mutex<Waiting>,
     /// Woken for the writer, the one task that takes messages.
     changed: Notify,

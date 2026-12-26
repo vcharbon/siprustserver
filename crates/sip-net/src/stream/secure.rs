@@ -255,7 +255,7 @@ pub(crate) struct PeerKey(u64);
 
 /// What draws a [`PeerKey`].
 #[derive(Debug, Default)]
-pub(super) struct PeerKeys(std::hash::RandomState);
+pub(crate) struct PeerKeys(std::hash::RandomState);
 
 impl PeerKeys {
     pub fn of(&self, name: &PeerName) -> PeerKey {

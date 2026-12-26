@@ -21,7 +21,7 @@ use async_trait::async_trait;
 
 use crate::net::UdpEndpoint;
 use crate::pcapng;
-use crate::stream::StreamCounters;
+use crate::stream::{PeerIdentity, StreamCounters};
 use crate::types::{
     Recipient, RecvTap, SendError, SendTap, SocketBuffers, UdpEndpointCounters, UdpPacket,
 };
@@ -160,6 +160,16 @@ impl UdpEndpoint for CaptureEndpoint {
         let to = self.inner.reached_on(recipient, dst);
         self.record(self.inner.egress_local_addr(to), to, buf);
         self.inner.send_on(buf, dst, recipient).await
+    }
+
+    async fn pass_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        peer: Option<&Arc<PeerIdentity>>,
+    ) -> Result<(), SendError> {
+        self.record(self.inner.egress_local_addr(dst), dst, buf);
+        self.inner.pass_on(buf, dst, peer).await
     }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.inner.reached_on(recipient, dst)

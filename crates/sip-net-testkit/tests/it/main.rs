@@ -7,6 +7,7 @@
 
 mod contracts;
 mod cross_rules;
+mod link;
 mod media_binds;
 mod media_outside;
 mod media_plane;

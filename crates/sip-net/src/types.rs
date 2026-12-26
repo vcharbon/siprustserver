@@ -110,6 +110,9 @@ pub struct UdpPacket {
     /// The authenticated peer that sent it; `None` where the endpoint
     /// authenticates nobody.
     pub peer: Option<Arc<PeerIdentity>>,
+    /// The authenticated peer a front proxy is asked to hand it to, and nobody else.
+    /// Stated on the link of the two alone ([`crate::link`]).
+    pub meant_for: Option<Box<PeerAt>>,
     /// How long before this message was taken its connection fell behind: the
     /// message waited that long at most, unread and then queued. Zero over UDP
     /// and for one that entered the queue while its connection was not behind.
@@ -131,6 +134,7 @@ impl UdpPacket {
             place: None,
             connection: None,
             peer: None,
+            meant_for: None,
             behind: Duration::ZERO,
             queued: QueuePlace::default(),
         }

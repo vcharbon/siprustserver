@@ -16,7 +16,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sip_message::Transport;
 
-use crate::stream::{BindStreamOpts, PeerName, StreamCounters};
+use crate::stream::{BindStreamOpts, ByteStreams, PeerIdentity, PeerName, StreamCounters};
 use crate::traffic::Traffic;
 use crate::types::{
     BindError, BindErrorReason, BindUdpOpts, Recipient, SendError, SendErrorKind,
@@ -58,6 +58,19 @@ pub trait UdpEndpoint: Send + Sync {
                 kind: SendErrorKind::NotConnected,
             }),
         }
+    }
+
+    /// Sends to `dst`, a worker, what `peer` sent this side or this side answers in
+    /// its place: on a link it says whose it is ([`crate::link`]), and elsewhere it is
+    /// as [`send_to`](Self::send_to). An endpoint that wraps another forwards it.
+    async fn pass_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        peer: Option<&Arc<PeerIdentity>>,
+    ) -> Result<(), SendError> {
+        let _ = peer;
+        self.send_to(buf, dst).await
     }
 
     /// The address [`send_on`](Self::send_on) sends to now, what a record of the
@@ -220,6 +233,14 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     ) -> Result<(), SendError> {
         (**self).send_on(buf, dst, recipient).await
     }
+    async fn pass_on(
+        &self,
+        buf: &[u8],
+        dst: SocketAddr,
+        peer: Option<&Arc<PeerIdentity>>,
+    ) -> Result<(), SendError> {
+        (**self).pass_on(buf, dst, peer).await
+    }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         (**self).reached_on(recipient, dst)
     }
@@ -296,6 +317,19 @@ pub trait SignalingNetwork: Send + Sync {
             addr: opts.bind.addr,
             message: "this network carries no connections".to_string(),
         })
+    }
+
+    /// The connections it opens and accepts, for what is no SIP listener: the link of
+    /// a front proxy and a worker ([`crate::link`]). `None` where it carries none.
+    fn byte_streams(&self) -> Option<Arc<dyn ByteStreams>> {
+        None
+    }
+
+    /// `endpoint`, bound with `opts` on this network's connections by its caller, as
+    /// the network hands out its own: a decorator watches it as any other.
+    fn adopt(&self, endpoint: Box<dyn UdpEndpoint>, opts: &BindUdpOpts) -> Box<dyn UdpEndpoint> {
+        let _ = opts;
+        endpoint
     }
 
     /// Drain packets that could not be delivered (simulated fabric only;
