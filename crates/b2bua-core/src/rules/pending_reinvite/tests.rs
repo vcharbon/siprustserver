@@ -141,6 +141,12 @@ fn an_update_final_frees_nothing_while_an_invite_is_in_progress() {
 }
 
 #[test]
+fn an_update_final_frees_nothing_while_a_refusal_awaits_its_ack() {
+    let refused = call::model::RefusedInvite { cseq: 1, timer_h_at_ms: 32_000 };
+    assert!(!frees(200, &his_offer(), |d| d.refused_invite = Some(refused)));
+}
+
+#[test]
 fn the_final_to_an_update_offering_nothing_frees_nothing() {
     let bare = RequestRecord { offered: false, ..his_offer() };
     assert!(!frees(200, &bare, |_| {}));
