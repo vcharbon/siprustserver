@@ -72,11 +72,8 @@ fn an_update_offer_answered_on_the_caller_face_waits_on_the_current_peer() {
     assert_eq!(refusal(&call), None, "b-2 answered reliably: the offer relays");
 }
 
-/// b-1's UPDATE offer while an offer relayed to the caller has no final: one b-1
-/// made in an UPDATE draws 500 (RFC 3311 §5.2) and one it made in a PRACK
-/// nothing; another fork's, in either, draws 491 (RFC 3264 §4).
-#[test]
-fn an_offer_relayed_for_another_party_refuses_an_update_offer_as_crossing() {
+/// The caller answered and bridged to b-1, whose dialog is [`b1_dialog`].
+fn bridged_to_b1() -> call::Call {
     let mut call = test_call();
     confirm_a(&mut call);
     let mut callee = b_leg_pending();
@@ -84,28 +81,55 @@ fn an_offer_relayed_for_another_party_refuses_an_update_offer_as_crossing() {
     with_dialog(&mut callee, "btag");
     call::helpers::add_b_leg(&mut call, callee);
     call::helpers::merge_leg(&mut call, "a", "b-1");
+    call
+}
 
-    let update = in_dialog_request(Method::Update);
-    let config = B2buaConfig::default();
-    let sender =
-        |peer_tag: &str| call::DialogId { our_tag: "svc".into(), peer_tag: peer_tag.into() };
-    let resolved = call::helpers::Resolved { dialog: Some(sender("btag")), ..Default::default() };
-    let refusal = |open: Option<(&str, &str)>| {
-        let mut call = call.clone();
+/// The dialog of b-1's leg with the peer tag `peer_tag`.
+fn b1_dialog(peer_tag: &str) -> call::DialogId {
+    call::DialogId { our_tag: "svc".into(), peer_tag: peer_tag.into() }
+}
+
+/// What an UPDATE offer b-1 sends on its dialog `btag` draws.
+fn b1_update_refusal(call: &call::Call) -> Option<b2bua_sdk::model::GlareRefusal> {
+    let update = SipMessage::Request(in_dialog_request(Method::Update));
+    let event = CallEvent::sip(update, "10.0.0.2:5070".parse().unwrap());
+    let resolved =
+        call::helpers::Resolved { dialog: Some(b1_dialog("btag")), ..Default::default() };
+    context(call, &event, "b-1", &B2buaConfig::default()).resolving(&resolved).update_refusal()
+}
+
+/// b-1's UPDATE offer while an offer relayed to the caller has no final: one b-1
+/// made in an UPDATE draws 500 (RFC 3311 §5.2) and one it made in a PRACK
+/// nothing; another fork's, in either, draws 491 (RFC 3264 §4).
+#[test]
+fn an_offer_relayed_for_another_party_refuses_an_update_offer_as_crossing() {
+    let quiet = bridged_to_b1();
+    assert_eq!(b1_update_refusal(&quiet), None, "no offer is open");
+    let refusal = |method: &str, peer_tag: &str| {
+        let mut call = quiet.clone();
         let hers = call.a_leg.dialogs.confirmed_mut().expect("the caller's dialog");
-        hers.requests.extend(open.map(|(method, peer_tag)| call::RequestRecord {
+        hers.requests.push(call::RequestRecord {
             offered: true,
             source_call_id: "bcid@x".into(),
-            source_dialog: Some(Box::new(sender(peer_tag))),
+            source_dialog: Some(Box::new(b1_dialog(peer_tag))),
             ..call::RequestRecord::relayed(method, 2, 2)
-        }));
-        let source = "10.0.0.2:5070".parse().unwrap();
-        let event = CallEvent::sip(SipMessage::Request(update.clone()), source);
-        context(&call, &event, "b-1", &config).resolving(&resolved).update_refusal()
+        });
+        b1_update_refusal(&call)
     };
-    assert_eq!(refusal(None), None, "no offer is open");
-    assert_eq!(refusal(Some(("UPDATE", "other-fork"))), Some(Crossing), "another fork's UPDATE");
-    assert_eq!(refusal(Some(("PRACK", "other-fork"))), Some(Crossing), "another fork's PRACK");
-    assert_eq!(refusal(Some(("UPDATE", "btag"))), Some(Unanswered), "its own UPDATE");
-    assert_eq!(refusal(Some(("PRACK", "btag"))), None, "its own PRACK");
+    assert_eq!(refusal("UPDATE", "other-fork"), Some(Crossing), "another fork's UPDATE");
+    assert_eq!(refusal("PRACK", "other-fork"), Some(Crossing), "another fork's PRACK");
+    assert_eq!(refusal("UPDATE", "btag"), Some(Unanswered), "its own UPDATE");
+    assert_eq!(refusal("PRACK", "btag"), None, "its own PRACK");
+}
+
+/// A re-INVITE of the stack's own that waits for the caller's dialog, no other
+/// offer open there, draws b-1's UPDATE offer 491.
+#[test]
+fn an_own_reinvite_that_waits_refuses_an_update_offer_as_crossing() {
+    let mut call = bridged_to_b1();
+    call.promote_pem = Some(call::PromotePemState {
+        pending_resync: Some(Box::default()),
+        ..call::PromotePemState::default()
+    });
+    assert_eq!(b1_update_refusal(&call), Some(Crossing));
 }
