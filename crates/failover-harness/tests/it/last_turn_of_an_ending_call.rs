@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use call::Call;
 use failover_harness::HeldTurn;
-use scenario_harness::Dialog;
+use scenario_harness::{ClientInvite, Dialog};
 use sip_message::Method;
 
 use crate::away_backup_support::{resend_while_unanswered, ANSWER};
@@ -41,6 +41,8 @@ const ONE_WAY_MS: u64 = 20;
 const RESTORED_WITHIN: Duration = Duration::from_secs(5);
 /// RFC 3261 T1, Timer E's first interval (§17.1.2.2).
 const T1: Duration = Duration::from_millis(500);
+/// 64·T1, when the repeats of an unacknowledged 2xx end (§13.3.1.4).
+const GIVEN_UP: Duration = Duration::from_secs(32);
 
 /// The parties' dialogs of a call answered on the primary, over the slow link.
 async fn established(s: &mut Scene) -> (Dialog, Dialog, String) {
@@ -154,5 +156,48 @@ async fn a_callers_cancel_applied_before_the_restart_is_answered_and_stops_the_r
     let mut methods: Vec<_> = to_bob.iter().filter_map(|line| line.split(' ').next()).collect();
     methods.dedup();
     assert_eq!(methods, ["CANCEL", "ACK"], "no INVITE rings him anew: {to_bob:?}");
+    s.ends(name, &call_ref).await;
+}
+
+/// A call the callee answered and hung up before the caller's ACK, its
+/// primary restarted in place since: the caller's pending INVITE. Her BYE
+/// waits for her ACK or the end of the 2xx's repeats (RFC 3261 §15).
+async fn hung_up_before_her_ack(s: &mut Scene) -> (ClientInvite, String) {
+    let (mut call, mut uas, call_ref) = s.ringing().await;
+    slow_link(s).await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut bye = uas.dialog().bye().await;
+    s.bob.receive("ACK").await;
+    bye.expect(200).await;
+    s.fh.advance(Duration::from_millis(100)).await;
+    s.restart_the_primary().await;
+    s.primary_ready_within(RESTORED_WITHIN).await;
+    (call, call_ref)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_who_acks_after_the_restart_is_byed_on_her_ack() {
+    let name = "caller-acks-after-the-restart";
+    let mut s = Scene::start(name).await;
+    let (mut call, call_ref) = hung_up_before_her_ack(&mut s).await;
+
+    let _alices = call.ack().await;
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    s.ends(name, &call_ref).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_who_never_acks_is_byed_after_the_restart_when_her_2xx_is_given_up() {
+    let name = "caller-never-acks-after-the-restart";
+    let mut s = Scene::start(name).await;
+    let (_call, call_ref) = hung_up_before_her_ack(&mut s).await;
+
+    let is_bye = |line: &String| line.starts_with("BYE ");
+    let since = s.recorded();
+    s.fh.advance(GIVEN_UP - 5 * T1).await;
+    assert!(!s.reached(s.alice.addr(), since).iter().any(is_bye), "no BYE ahead of her ACK");
+    s.fh.advance(5 * T1).await;
+    s.alice.receive("BYE").await.respond(200, "OK").await;
     s.ends(name, &call_ref).await;
 }
