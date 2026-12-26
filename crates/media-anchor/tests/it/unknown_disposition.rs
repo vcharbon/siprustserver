@@ -1,6 +1,6 @@
 //! A session description the caller requires under a disposition the stack
 //! does not serve for one (RFC 3261 §8.2.3, §20.11, RFC 5621 §8.4), on an
-//! anchored call: the request that could offer or answer with it is refused 415 and
+//! anchored call: an INVITE or an UPDATE holding it is refused 415 and
 //! reaches no callee, so no party reads an address past the relay; the
 //! dialog it was sent in goes on as it was.
 
@@ -118,10 +118,10 @@ async fn a_later_offer_of_an_unknown_disposition_is_refused_and_the_call_goes_on
     anchored.finish().await;
 }
 
-/// A PRACK so refused leaves the provisional to acknowledge: alice's next
-/// one, with no body, reaches bob, and the call is answered.
+/// A PRACK is owed a 2xx (RFC 3262 §3), whatever its description's
+/// disposition: it reaches bob as alice wrote it, and the call is answered.
 #[tokio::test(start_paused = true)]
-async fn a_prack_of_an_unknown_disposition_is_refused_and_the_next_one_acknowledges() {
+async fn a_prack_of_an_unknown_disposition_is_relayed_and_acknowledges() {
     let anchored = Anchored::new("disposition-prack", 8).await;
     let scene = &anchored.scene;
     let invite = scene.alice.invite(&scene.bob).with_sdp(OFFER);
@@ -131,20 +131,18 @@ async fn a_prack_of_an_unknown_disposition_is_refused_and_the_next_one_acknowled
     uas.respond(183, "Session Progress").reliable(1).with_sdp(ANSWER).await;
     let shown = call.expect(183).await;
 
-    let body = Some((FRAMED.to_string(), framed("x-none;handling=required", MOVED)));
-    let (mut refused, _) = call.try_prack_carrying(&shown, body).await.unwrap();
-    scene.h.advance(HOP * 2).await;
-    let at_bob = scene.bob.take_queued().await;
-    assert!(at_bob.is_none(), "the PRACK reached the callee: {at_bob:?}");
-    refused.expect(415).await;
-
-    let (mut prack, _) = call.try_prack_carrying(&shown, None).await.unwrap();
-    scene.bob.receive("PRACK").await.respond(200, "OK").await;
+    let written = framed("x-none;handling=required", MOVED);
+    let body = Some((FRAMED.to_string(), written.clone()));
+    let (mut prack, _) = call.try_prack_carrying(&shown, body).await.unwrap();
+    let mut asked = scene.bob.receive("PRACK").await;
+    assert_eq!(asked.request().body().as_ref(), written, "the PRACK's body as written");
+    asked.respond(200, "OK").await;
     prack.expect(200).await;
     uas.respond(200, "OK").await;
     call.expect(200).await;
     let mut dialog = call.ack().await;
     scene.bob.receive("ACK").await;
+    assert_eq!(anchored.stated(Side::A).await, Some(ALICE_MEDIA.parse().unwrap()));
     scene.hangup(&mut dialog).await;
     anchored.finish().await;
 }

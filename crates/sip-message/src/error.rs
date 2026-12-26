@@ -33,7 +33,7 @@ pub enum RefusalAnswer {
     UnsupportedEncoding,
     /// `415 Unsupported Media Type` stating `Accept: application/sdp`: the
     /// request requires a session description under a disposition the stack
-    /// does not know (RFC 3261 §8.2.3, RFC 5621 §8.4).
+    /// does not serve for one (RFC 3261 §8.2.3, RFC 5621 §8.4).
     UnsupportedDisposition,
 }
 

@@ -24,6 +24,7 @@ const STORED: SipParserLimits = SipParserLimits {
     exemptions: Exemptions::NONE,
     first_ingress: FirstIngressBound::DEFAULT,
     at_first_ingress: false,
+    user_agent: false,
 };
 
 /// The message `image` holds. A refusal is a stack defect or a damaged

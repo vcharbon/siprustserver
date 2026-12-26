@@ -167,11 +167,12 @@ impl Template {
     }
 }
 
-/// The parser a party's new request meets at its first hop, at the default
-/// limits and with no exemption.
+/// The parser a party's new request meets at a user agent, its first hop, at
+/// the default limits and with no exemption.
 pub fn production() -> CustomParser {
     CustomParser::with_limits(SipParserLimits {
         at_first_ingress: true,
+        user_agent: true,
         ..SipParserLimits::DEFAULT
     })
 }

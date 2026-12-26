@@ -5,14 +5,14 @@
 //! the stack decodes none (RFC 3261 §8.2.3), and no Content-Transfer-Encoding
 //! but an identity one (RFC 2045 §6.2, §6.4); and a `multipart/…` one reads
 //! whole ([`Multipart::read`]: RFC 2045, RFC 2046 §5.1). A request refused
-//! for an encoding is answered `415`, any other refusal here `400`. An INVITE,
-//! an UPDATE and a PRACK are also refused `415` for a session description they
-//! require under a disposition the stack does not know ([`unknown_required`]);
-//! no other message is, since a response or an ACK draws no answer and a
-//! request ending a call is never refused for its body's disposition. A typed
-//! body the stack sends is held to the same reading ([`typed_body_refusal`]);
-//! an untyped one leaves as the draft holds it, which a 200 to OPTIONS under
-//! `options-body-no-type` relays. A tool's reading ([`BodyReading::Aside`])
+//! for an encoding is answered `415`, any other refusal here `400`. A user
+//! agent's ingress ([`SipParserLimits::user_agent`]) also refuses `415` a
+//! session description under a disposition the stack does not serve for one
+//! ([`unserved_required`]) in an INVITE or an UPDATE: a PRACK is owed a 2xx
+//! (RFC 3262 §3), an ACK or a response draws no answer to refuse it with, and
+//! every other request negotiates no session. A typed body the stack sends is held to the reading of its
+//! type ([`typed_body_refusal`]); an untyped one leaves as the draft holds it,
+//! which a 200 to OPTIONS under `options-body-no-type` relays. A tool's reading ([`BodyReading::Aside`])
 //! hands a typed body's refusal back beside the message; a body with no
 //! Content-Type stays a refusal of the message under every reading.
 
@@ -22,7 +22,7 @@ use crate::error::{RefusalAnswer, SipParseError};
 use crate::header::{HeaderId, HeaderValue as _, MediaType};
 use crate::header_table::HeaderTable;
 use crate::method::Method;
-use crate::multipart::{coding, unknown_required, Multipart, MultipartRefusal};
+use crate::multipart::{coding, unserved_required, Multipart, MultipartRefusal};
 use crate::parser::{Exemption, SipParserLimits};
 
 /// What a parse does with a body that does not read as its type says.
@@ -38,9 +38,9 @@ pub(crate) enum BodyReading {
 /// The message a body rides, as the body rules tell messages apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Carrier {
-    /// A request that may offer or answer and draws a response: an INVITE, an
-    /// UPDATE or a PRACK (RFC 3261 §13.2.1, RFC 3311, RFC 3262 §5).
-    Negotiates,
+    /// A request that may offer and may be refused: an INVITE or an UPDATE
+    /// (RFC 3261 §13.2.1, RFC 3311 §5.2).
+    Offers,
     /// A 200 to OPTIONS, which `options-body-no-type` lets carry an untyped
     /// body.
     OptionsAnswer,
@@ -52,7 +52,7 @@ impl Carrier {
     /// The carrier a request of `method` is.
     pub(super) fn request(method: &str) -> Self {
         match Method::from_wire(method) {
-            Method::Invite | Method::Update | Method::Prack => Self::Negotiates,
+            Method::Invite | Method::Update => Self::Offers,
             _ => Self::Other,
         }
     }
@@ -74,7 +74,7 @@ pub(super) enum BodyRefusal {
     Untyped(SipParseError),
     /// The body does not read as its Content-Type says
     /// ([`typed_body_refusal`]), or holds a session description required
-    /// under a disposition the stack does not know.
+    /// under a disposition the stack does not serve for one.
     Unread(SipParseError),
 }
 
@@ -120,15 +120,16 @@ pub(super) fn body_type_refusal(
         Ok(framed) => framed,
         Err(refusal) => return Some(BodyRefusal::Unread(refusal)),
     };
-    if carrier != Carrier::Negotiates {
+    if carrier != Carrier::Offers || !limits.user_agent {
         return None;
     }
     let disposition = headers.of_id(HeaderId::ContentDisposition).next();
     let disposition = disposition.map(|line| line.value.as_str());
-    let unknown = unknown_required(&media, disposition, framed.as_ref())?;
+    let unserved = unserved_required(&media, disposition, body, framed.as_ref())?;
     let reason = format!(
-        "Content-Type {:?} body: a session description is required under the unknown \
-         Content-Disposition {unknown:?} (RFC 3261 §8.2.3, §20.11)",
+        "Content-Type {:?} body: a session description is required under \
+         Content-Disposition {unserved:?}, which the stack does not serve for one \
+         (RFC 3261 §8.2.3, RFC 5621 §8.4)",
         media.token()
     );
     let refusal = SipParseError::new(reason).with_answer(RefusalAnswer::UnsupportedDisposition);
