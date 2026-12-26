@@ -19,7 +19,7 @@ use b2bua::decision::{
 use b2bua_harness::{settle_until, B2buaSut};
 use call::ReleaseEventKind;
 use scenario_harness::callflow::hangup;
-use scenario_harness::Harness;
+use scenario_harness::{Agent, Dialog, Harness, InDialogTxn, ServerTxn};
 use sip_message::generators::InDialogMethod;
 
 const ALICE_OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 8\r\n";
@@ -55,72 +55,123 @@ fn ports_offered(h: &Harness, stack: SocketAddr, alice: SocketAddr) -> Vec<Strin
     requests.filter_map(port).collect()
 }
 
+/// The parties once the replacement INVITE reached C, B's UPDATE offer at A.
+struct Rerouted {
+    h: Harness,
+    b2bua: B2buaSut,
+    alice: Agent,
+    bob: Agent,
+    carol: Agent,
+    alice_dialog: Dialog,
+    /// The UPDATE at B, and at A.
+    his: InDialogTxn,
+    held: ServerTxn,
+    /// The replacement INVITE at C.
+    dialled: ServerTxn,
+}
+
+impl Rerouted {
+    async fn new(name: &str) -> Rerouted {
+        let h = Harness::with_transit_delay(name, 1);
+        let alice = h.agent_auto("alice").await;
+        let bob = h.agent_auto("bob").await;
+        let carol = h.agent_auto("carol").await;
+        let (b, c) = (bob.addr(), carol.addr());
+        let decision = ScriptedDecisionEngine::builder()
+            .fallback(move |_req| {
+                let mut r = route_to(&b.ip().to_string(), b.port());
+                r.features.platform.max_duration_ms = CAP.as_millis() as i64;
+                r.callback_context = Some("ctx-release".into());
+                r.subscriptions = vec![ReleaseEventKind::MaxCallDuration];
+                NewCallResponse::Route(r)
+            })
+            .on_release(move |_req| {
+                let mut r = route_to(&c.ip().to_string(), c.port());
+                r.update_body = BodyUpdate::Replace(ROUTE_OFFER.into());
+                ReleaseOutcome::Respond(CallReleaseResponse::Route(r))
+            })
+            .build();
+        let b2bua = B2buaSut::builder(Arc::new(decision))
+            .tune(|c| {
+                c.keepalive_interval_sec = 3_600;
+                c.reaper_enabled = false;
+            })
+            .start(&h, "b2bua", &h.next_addr().to_string())
+            .await;
+
+        let invite = alice.invite(&bob).with_sdp(ALICE_OFFER).with_header("Supported", "100rel");
+        let mut call = invite.through(b2bua.addr).send().await;
+        let mut uas = bob.receive("INVITE").await;
+        uas.respond(200, "OK").with_sdp(BOB_ANSWER).await;
+        call.expect(200).await;
+        let alice_dialog = call.ack().await;
+        bob.receive("ACK").await;
+
+        h.advance(CAP - LEAD).await;
+        let his = uas.dialog().request(InDialogMethod::Update, Some(BOB_SECOND)).await;
+        let held = alice.receive("UPDATE").await;
+        let dialled = carol.receive("INVITE").await;
+        Rerouted { h, b2bua, alice, bob, carol, alice_dialog, his, held, dialled }
+    }
+
+    /// The media port of each offer the stack made A.
+    fn offered(&self) -> Vec<String> {
+        ports_offered(&self.h, self.b2bua.addr, self.alice.addr())
+    }
+
+    /// C, on its dialog `carol_dialog`, offers in an UPDATE while B's offer is
+    /// open at A: refused 491, and A sees nothing of it.
+    async fn carol_is_refused(&self, carol_dialog: &mut Dialog) {
+        let mut hers = carol_dialog.request(InDialogMethod::Update, Some(CAROL_MOVED)).await;
+        self.h.advance(SETTLED).await;
+        assert_eq!(self.offered(), ["20002"], "A holds B's offer alone until she answers it");
+        hers.expect(491).await;
+    }
+
+    /// C has answered: A's final to B's offer lets the re-INVITE out, the
+    /// reroute completes, C offers again and is served, and A hangs up.
+    async fn completes(mut self, mut carol_dialog: Dialog) {
+        self.held.respond(200, "OK").with_sdp(ALICE_SECOND).await;
+        self.his.expect(200).await;
+        let mut realign = self.alice.receive("INVITE").await;
+        realign.respond(200, "OK").with_sdp(ALICE_THIRD).await;
+        self.alice.receive("ACK").await;
+        self.bob.receive("BYE").await.respond(200, "OK").await;
+
+        let mut again = carol_dialog.request(InDialogMethod::Update, Some(CAROL_MOVED)).await;
+        self.alice.receive("UPDATE").await.respond(200, "OK").with_sdp(ALICE_FOURTH).await;
+        again.expect(200).await;
+        assert_eq!(self.offered(), ["20002", "30000", "30002"], "A ends on C's latest description");
+
+        hangup(&mut self.alice_dialog, &self.carol).await;
+        assert!(self.b2bua.take_model_violations().is_empty(), "no re-INVITE was refused");
+        settle_until(|| self.b2bua.is_reaped()).await;
+        self.b2bua.assert_fully_reaped();
+        let _ = self.h.finish().await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_waiting_realign_refuses_the_replacements_update_offer() {
-    let h = Harness::with_transit_delay("reroute-waiting-realign-refuses-update", 1);
-    let alice = h.agent_auto("alice").await;
-    let bob = h.agent_auto("bob").await;
-    let carol = h.agent_auto("carol").await;
-    let (b, c) = (bob.addr(), carol.addr());
-    let decision = ScriptedDecisionEngine::builder()
-        .fallback(move |_req| {
-            let mut r = route_to(&b.ip().to_string(), b.port());
-            r.features.platform.max_duration_ms = CAP.as_millis() as i64;
-            r.callback_context = Some("ctx-release".into());
-            r.subscriptions = vec![ReleaseEventKind::MaxCallDuration];
-            NewCallResponse::Route(r)
-        })
-        .on_release(move |_req| {
-            let mut r = route_to(&c.ip().to_string(), c.port());
-            r.update_body = BodyUpdate::Replace(ROUTE_OFFER.into());
-            ReleaseOutcome::Respond(CallReleaseResponse::Route(r))
-        })
-        .build();
-    let mut b2bua = B2buaSut::builder(Arc::new(decision))
-        .tune(|c| {
-            c.keepalive_interval_sec = 3_600;
-            c.reaper_enabled = false;
-        })
-        .start(&h, "b2bua", &h.next_addr().to_string())
-        .await;
+    let mut t = Rerouted::new("reroute-waiting-realign-refuses-update").await;
+    t.dialled.respond(200, "OK").with_sdp(CAROL_ANSWER).await;
+    t.carol.receive("ACK").await;
+    let mut carol_dialog = t.dialled.dialog();
+    t.carol_is_refused(&mut carol_dialog).await;
+    t.completes(carol_dialog).await;
+}
 
-    let mut call = alice.invite(&bob).with_sdp(ALICE_OFFER).through(b2bua.addr).send().await;
-    let mut uas = bob.receive("INVITE").await;
-    uas.respond(200, "OK").with_sdp(BOB_ANSWER).await;
-    call.expect(200).await;
-    let mut alice_dialog = call.ack().await;
-    bob.receive("ACK").await;
-
-    h.advance(CAP - LEAD).await;
-    let mut his = uas.dialog().request(InDialogMethod::Update, Some(BOB_SECOND)).await;
-    let mut held = alice.receive("UPDATE").await;
-    let mut dialled = carol.receive("INVITE").await;
-    dialled.respond(200, "OK").with_sdp(CAROL_ANSWER).await;
-    carol.receive("ACK").await;
-    let mut carol_dialog = dialled.dialog();
-
-    let mut hers = carol_dialog.request(InDialogMethod::Update, Some(CAROL_MOVED)).await;
-    h.advance(SETTLED).await;
-    let offered = ports_offered(&h, b2bua.addr, alice.addr());
-    assert_eq!(offered, ["20002"], "A holds B's offer alone until she answers it");
-    hers.expect(491).await;
-
-    held.respond(200, "OK").with_sdp(ALICE_SECOND).await;
-    his.expect(200).await;
-    let mut realign = alice.receive("INVITE").await;
-    realign.respond(200, "OK").with_sdp(ALICE_THIRD).await;
-    alice.receive("ACK").await;
-    bob.receive("BYE").await.respond(200, "OK").await;
-
-    let mut again = carol_dialog.request(InDialogMethod::Update, Some(CAROL_MOVED)).await;
-    alice.receive("UPDATE").await.respond(200, "OK").with_sdp(ALICE_FOURTH).await;
-    again.expect(200).await;
-    let offered = ports_offered(&h, b2bua.addr, alice.addr());
-    assert_eq!(offered, ["20002", "30000", "30002"], "A ends on C's latest description");
-
-    hangup(&mut alice_dialog, &carol).await;
-    assert!(b2bua.take_model_violations().is_empty(), "no re-INVITE was refused");
-    settle_until(|| b2bua.is_reaped()).await;
-    b2bua.assert_fully_reaped();
-    let _ = h.finish().await;
+/// C answers the route's offer in a reliable 183, so it may offer in an UPDATE
+/// while it rings (RFC 3311 §5.1). No re-INVITE waits yet: B's offer, relayed to
+/// A and unanswered, draws C's the same 491.
+#[tokio::test(start_paused = true)]
+async fn the_displaced_callees_open_offer_refuses_the_ringing_replacements() {
+    let mut t = Rerouted::new("reroute-open-offer-refuses-ringing-update").await;
+    t.dialled.respond(183, "Session Progress").with_sdp(CAROL_ANSWER).reliable(1).await;
+    t.carol.receive("PRACK").await.respond(200, "OK").await;
+    let mut carol_dialog = t.dialled.dialog();
+    t.carol_is_refused(&mut carol_dialog).await;
+    t.dialled.respond(200, "OK").await;
+    t.carol.receive("ACK").await;
+    t.completes(carol_dialog).await;
 }

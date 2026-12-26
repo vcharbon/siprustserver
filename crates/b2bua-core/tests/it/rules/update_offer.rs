@@ -1,7 +1,9 @@
-//! An UPDATE offer answered on the caller's face.
+//! What an UPDATE offer draws while another offer is open on the dialog it
+//! would be relayed onto.
 
 use super::fixtures::*;
 use super::*;
+use b2bua_sdk::model::GlareRefusal::{Crossing, Unanswered};
 
 /// The caller's early dialog `a1` (her INVITE offered) maps to b-2 after a
 /// reroute; b-1's reliable 183 answered her offer there. Her UPDATE offer on
@@ -65,7 +67,45 @@ fn an_update_offer_answered_on_the_caller_face_waits_on_the_current_peer() {
         let ctx = context(call, &event, "a", &config).resolving(&resolved);
         ctx.update_refusal()
     };
-    assert_eq!(refusal(&call), Some(b2bua_sdk::model::GlareRefusal::Crossing));
+    assert_eq!(refusal(&call), Some(Crossing));
     call.provisionals.push(shown("b-2", "b2"));
     assert_eq!(refusal(&call), None, "b-2 answered reliably: the offer relays");
+}
+
+/// b-1's UPDATE offer while an offer relayed to the caller has no final: one b-1
+/// made in an UPDATE draws 500 (RFC 3311 §5.2) and one it made in a PRACK
+/// nothing; another fork's, in either, draws 491 (RFC 3264 §4).
+#[test]
+fn an_offer_relayed_for_another_party_refuses_an_update_offer_as_crossing() {
+    let mut call = test_call();
+    confirm_a(&mut call);
+    let mut callee = b_leg_pending();
+    call::testkit::stage_leg(&mut callee, LegState::Confirmed);
+    with_dialog(&mut callee, "btag");
+    call::helpers::add_b_leg(&mut call, callee);
+    call::helpers::merge_leg(&mut call, "a", "b-1");
+
+    let update = in_dialog_request(Method::Update);
+    let config = B2buaConfig::default();
+    let sender =
+        |peer_tag: &str| call::DialogId { our_tag: "svc".into(), peer_tag: peer_tag.into() };
+    let resolved = call::helpers::Resolved { dialog: Some(sender("btag")), ..Default::default() };
+    let refusal = |open: Option<(&str, &str)>| {
+        let mut call = call.clone();
+        let hers = call.a_leg.dialogs.confirmed_mut().expect("the caller's dialog");
+        hers.requests.extend(open.map(|(method, peer_tag)| call::RequestRecord {
+            offered: true,
+            source_call_id: "bcid@x".into(),
+            source_dialog: Some(Box::new(sender(peer_tag))),
+            ..call::RequestRecord::relayed(method, 2, 2)
+        }));
+        let source = "10.0.0.2:5070".parse().unwrap();
+        let event = CallEvent::sip(SipMessage::Request(update.clone()), source);
+        context(&call, &event, "b-1", &config).resolving(&resolved).update_refusal()
+    };
+    assert_eq!(refusal(None), None, "no offer is open");
+    assert_eq!(refusal(Some(("UPDATE", "other-fork"))), Some(Crossing), "another fork's UPDATE");
+    assert_eq!(refusal(Some(("PRACK", "other-fork"))), Some(Crossing), "another fork's PRACK");
+    assert_eq!(refusal(Some(("UPDATE", "btag"))), Some(Unanswered), "its own UPDATE");
+    assert_eq!(refusal(Some(("PRACK", "btag"))), None, "its own PRACK");
 }

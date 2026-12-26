@@ -7,6 +7,10 @@
 //! 3261 §14.1): it leaves in the turn of the later of the two. While it waits,
 //! an offer of the second fork's draws the 491 it draws once the re-INVITE is at
 //! A (RFC 3261 §14.2, RFC 3311 §5.2); he offers again once she has answered it.
+//!
+//! A second fork answering with the promoted media calls for no resync. His offer
+//! draws the same 491 while the first fork's is open at A, and is served after her
+//! final to that one.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -25,6 +29,8 @@ const FIRST_EARLY: &str = "v=0\r\no=first 1 1 IN IP4 192.0.2.20\r\ns=-\r\nc=IN I
 const FIRST_SECOND: &str = "v=0\r\no=first 1 2 IN IP4 192.0.2.20\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20002 RTP/AVP 8\r\n";
 /// The second fork's answer in its 200, which the resync offers A.
 const SECOND_FINAL: &str = "v=0\r\no=second 5 1 IN IP4 192.0.2.21\r\ns=-\r\nc=IN IP4 192.0.2.21\r\nt=0 0\r\nm=audio 21000 RTP/AVP 8\r\n";
+/// The second fork's answer where it carries the promoted media.
+const SECOND_SAME_MEDIA: &str = "v=0\r\no=second 5 1 IN IP4 192.0.2.21\r\ns=-\r\nc=IN IP4 192.0.2.20\r\nt=0 0\r\nm=audio 20000 RTP/AVP 8\r\n";
 /// The second fork's own offer, made once his 200 is ACKed.
 const SECOND_MOVED: &str = "v=0\r\no=second 5 2 IN IP4 192.0.2.21\r\ns=-\r\nc=IN IP4 192.0.2.21\r\nt=0 0\r\nm=audio 21002 RTP/AVP 8\r\n";
 /// A's answers to the UPDATE offer and to the resync, where she moves.
@@ -59,6 +65,11 @@ impl Resynced {
     /// A ACKs the promoted 200 at once where `she_acks`. Nothing leaves toward
     /// her as the second fork answers.
     async fn due(name: &str, she_acks: bool) -> Resynced {
+        Resynced::answered_by_the_second(name, she_acks, SECOND_FINAL).await
+    }
+
+    /// [`Self::due`] with the second fork's 200 carrying `answer`.
+    async fn answered_by_the_second(name: &str, she_acks: bool, answer: &str) -> Resynced {
         let h = Harness::with_transit_delay(name, 1);
         let alice = h.agent_auto("alice").await;
         let bob = h.agent_auto("bob").await;
@@ -89,7 +100,7 @@ impl Resynced {
         let held = alice.receive("UPDATE").await;
 
         uas.adopt_to_tag(SECOND);
-        uas.respond(200, "OK").with_sdp(SECOND_FINAL).await;
+        uas.respond(200, "OK").with_sdp(answer).await;
         bob.receive("ACK").await;
         let second = uas.dialog();
         let t = Resynced { h, b2bua, alice, bob, call, dialog, second, asked, held };
@@ -164,10 +175,9 @@ impl Resynced {
             .collect()
     }
 
-    /// The second fork offers in a `method` request while the resync waits: it
-    /// is refused 491 and A, whose dialog holds the first fork's offer, sees
-    /// nothing of it.
-    async fn the_waiting_resync_refuses(&mut self, method: InDialogMethod) {
+    /// The second fork offers in a `method` request while A's dialog holds the
+    /// first fork's offer: it is refused 491 and she sees nothing of it.
+    async fn the_fork_is_refused(&mut self, method: InDialogMethod) {
         let mut his = self.second.request(method, Some(SECOND_MOVED)).await;
         self.h.advance(SETTLED).await;
         assert_eq!(self.offers_to_alice().len(), 1, "A holds one offer at a time");
@@ -204,12 +214,24 @@ impl Resynced {
     /// again once A answered it; she then re-INVITEs and hangs up. Her session
     /// never moves: every answer of hers is the description she opened with.
     async fn the_fork_offers_twice(mut self, method: InDialogMethod) {
-        self.the_waiting_resync_refuses(method).await;
+        self.the_fork_is_refused(method).await;
         self.she_answers(OFFER).await;
         self.resync_answered_on("SIP/2.0 200 ", OFFER).await;
         self.the_fork_moves(method).await;
         self.she_reinvites().await;
         self.ends().await;
+    }
+
+    /// No resync is due: the second fork answered with the promoted media. It
+    /// offers in a `method` request over the first fork's open offer, and again
+    /// once A answered that one; she then re-INVITEs and hangs up.
+    async fn the_same_media_fork_offers_twice(name: &str, method: InDialogMethod) {
+        let mut t = Resynced::answered_by_the_second(name, true, SECOND_SAME_MEDIA).await;
+        t.the_fork_is_refused(method).await;
+        t.she_answers(OFFER).await;
+        t.the_fork_moves(method).await;
+        t.she_reinvites().await;
+        t.ends().await;
     }
 }
 
@@ -253,4 +275,18 @@ async fn the_waiting_resync_refuses_the_forks_reinvite() {
 async fn the_waiting_resync_refuses_the_forks_update_offer() {
     let t = Resynced::due("promote-resync-waits-fork-update", true).await;
     t.the_fork_offers_twice(InDialogMethod::Update).await;
+}
+
+/// The second fork re-INVITEs over the first fork's UPDATE offer.
+#[tokio::test(start_paused = true)]
+async fn a_forks_reinvite_over_the_other_forks_update_offer_draws_491() {
+    Resynced::the_same_media_fork_offers_twice("fork-reinvite-over-update", InDialogMethod::Invite)
+        .await;
+}
+
+/// The second fork offers in an UPDATE over the first fork's.
+#[tokio::test(start_paused = true)]
+async fn a_forks_update_offer_over_the_other_forks_draws_491() {
+    Resynced::the_same_media_fork_offers_twice("fork-update-over-update", InDialogMethod::Update)
+        .await;
 }
