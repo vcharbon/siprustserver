@@ -10,7 +10,7 @@ use sip_message::SipParser;
 use sip_net::UdpEndpoint;
 use sip_txn::{Home, TransactionConfig, TransactionEvents, TransactionLayer};
 
-use crate::config::B2buaConfig;
+use crate::config::{B2buaConfig, Front};
 
 use crate::admission::Refusals;
 use crate::capacity::CapacityGate;
@@ -218,7 +218,8 @@ impl B2buaCore {
     ) -> Result<Self, HomesRefused> {
         deps.config.validate_homes().map_err(HomesRefused::Config)?;
         let stated = deps.config.home_count();
-        if stated > 1 && deps.replication.is_some() {
+        let is_alone = deps.config.front == Front::Standalone;
+        if stated > 1 && is_alone && deps.replication.is_some() {
             return Err(HomesRefused::Replicated { stated });
         }
         let mut endpoints = endpoints.into_iter();

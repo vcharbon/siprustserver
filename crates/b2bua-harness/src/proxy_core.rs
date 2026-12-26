@@ -104,6 +104,19 @@ pub fn spawn_proxy_reading(
         .map(|(id, sa)| WorkerEntry::alive(*id, ProxyAddr::new(sa.ip().to_string(), sa.port())))
         .collect();
     let registry = SimulatedWorkerRegistry::with_clock(entries, clock.clone());
+    spawn_proxy_over(registry, (endpoint, addr), external, clock, id_seed, limits)
+}
+
+/// [`spawn_proxy_reading`] over the workers of `registry`, which another core of the same
+/// proxy may route on too.
+pub fn spawn_proxy_over(
+    registry: SimulatedWorkerRegistry,
+    (endpoint, addr): (Box<dyn UdpEndpoint>, SocketAddr),
+    external: Option<ExternalProxyFace>,
+    clock: Clock,
+    id_seed: u64,
+    limits: SipParserLimits,
+) -> ProxyCoreParts {
     let registry_dyn: Arc<dyn WorkerRegistry> = Arc::new(registry.clone());
     let hmac =
         Arc::new(StaticHmacKeyProvider::new(HmacKey::new("k1", vec![7u8; 32]), None).unwrap());

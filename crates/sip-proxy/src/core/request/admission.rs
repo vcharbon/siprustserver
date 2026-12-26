@@ -43,7 +43,7 @@ impl ProxyCore {
     pub(super) async fn admit_new_call(
         &self,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
         is_emergency: bool,
     ) -> Result<(), RouteOutcome> {
         if is_emergency {

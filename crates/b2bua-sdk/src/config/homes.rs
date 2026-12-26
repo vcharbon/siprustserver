@@ -26,8 +26,12 @@ pub struct Home {
     /// The host the Contact of a leg on this home states, on the port of the
     /// home, where it is not [`ip`](Self::ip): the name of the certificate this
     /// side shows, which some peers route by, or the public address of a node
-    /// behind a NAT. The Via states `ip` all the same.
+    /// behind a NAT. The Via states `ip` all the same. Behind the front proxy, the
+    /// host of the proxy's outside address whose legs live here.
     pub contact_host: Option<ContactHost>,
+    /// The port the Contact of a leg on this home states, where it is not
+    /// [`port`](Self::port): behind the front proxy, that of the same outside address.
+    pub contact_port: Option<u16>,
 }
 
 /// The host of a Contact: a domain name, or an IP address a peer reaches one node
@@ -151,7 +155,7 @@ impl B2buaConfig {
     }
 
     /// The `(ip, port)` a leg on the home `name` states in its Via and, alone,
-    /// in its Contact ([`Self::home_contact_host`] may state another host there):
+    /// in its Contact ([`Self::home_contact`] may state another there):
     /// the node's own address for the first home, named or
     /// not, and for a name no home bears, which no send leaves from
     /// ([`Self::home_index`]); a further home's canonical text.
@@ -163,12 +167,20 @@ impl B2buaConfig {
         }
     }
 
-    /// The host a leg on the home `name` names states in its Contact on a node
-    /// alone: the one that home states for it, else its address.
-    pub fn home_contact_host(&self, name: Option<&str>) -> &str {
-        let home = self.home_index(name).and_then(|index| self.homes.get(usize::from(index)));
-        let stated = home.and_then(|home| home.contact_host.as_ref());
-        stated.map_or(self.home_address(name).0, ContactHost::as_str)
+    /// The `(host, port)` a leg on the home `name` names states in its Contact: the
+    /// one that home states for it, else, for the first home,
+    /// [`contact_address`](Self::contact_address), and for a further one its address.
+    pub fn home_contact(&self, name: Option<&str>) -> (&str, u16) {
+        let index = self.home_index(name);
+        let own = match index {
+            Some(1..) => self.home_address(name),
+            _ => self.contact_address(),
+        };
+        let Some(home) = index.and_then(|index| self.homes.get(usize::from(index))) else {
+            return own;
+        };
+        let host = home.contact_host.as_ref().map_or(own.0, ContactHost::as_str);
+        (host, home.contact_port.unwrap_or(own.1))
     }
 
     /// The transport of the home `name` names: the first's for `None`, and for
@@ -203,8 +215,17 @@ impl B2buaConfig {
         u8::try_from(place).ok()
     }
 
-    /// The place among the node's homes of the one `via` states: a top Via
-    /// stating one was written by this node.
+    /// Whether `via` states the address of the home `name` names.
+    pub fn is_home_stated_by(&self, name: Option<&str>, via: &Via) -> bool {
+        let (host, port) = via.host_port();
+        let (own, own_port) = self.home_address(name);
+        port == own_port
+            && Transport::of_via(via) == Some(self.home_transport(name))
+            && same_address(host, own)
+    }
+
+    /// The place among the node's homes of the one `via` states, the first of those at
+    /// its address: a top Via stating one was written by this node.
     pub fn home_stated_by(&self, via: &Via) -> Option<u8> {
         let (host, port) = via.host_port();
         self.home_at(host, port, Transport::of_via(via)?)
@@ -228,10 +249,10 @@ impl B2buaConfig {
 
     /// Each check [`Self::homes`] fails, `out` taking one line per finding:
     /// each home is named and has a port, the first is the node's own
-    /// address, the names are unique, no two share address and transport, and homes
-    /// beyond the first serve a node alone, never one behind the front proxy,
-    /// whose Contact names the proxy. Each address is a [`HomeAddress`],
-    /// read and refused where it was written.
+    /// address, the names are unique, and no two of a node alone share address and
+    /// transport. Behind the front proxy, see
+    /// [`check_homes_behind_proxy`](Self::check_homes_behind_proxy). Each address is a
+    /// [`HomeAddress`], read and refused where it was written.
     pub(super) fn check_homes(&self, out: &mut Vec<String>) {
         let Some(first) = self.homes.first() else { return };
         let own = (self.sip_local_ip.as_str(), self.sip_local_port);
@@ -261,7 +282,8 @@ impl B2buaConfig {
             let at_home = |other: &&Home| {
                 (other.port, &other.ip, other.transport) == (home.port, &home.ip, home.transport)
             };
-            if let Some(twin) = earlier.clone().find(at_home) {
+            let alone = self.front == Front::Standalone;
+            if let Some(twin) = earlier.clone().find(at_home).filter(|_| alone) {
                 out.push(format!(
                     "homes {:?} and {:?} share the address {}:{} over {}: a home is one local \
                      address",
@@ -269,23 +291,52 @@ impl B2buaConfig {
                 ));
             }
         }
-        let stated = self.homes.iter().any(|home| home.contact_host.is_some());
-        if stated && self.front != Front::Standalone {
-            out.push(
-                "a home states a host for its Contacts behind the front proxy: they name the proxy"
-                    .to_string(),
-            );
+        if self.front != Front::Standalone {
+            self.check_homes_behind_proxy(out);
         }
         if self.homes.len() > 256 {
             out.push(format!("{} homes: a node serves at most 256", self.homes.len()));
         }
-        if self.homes.len() > 1 && self.front != Front::Standalone {
+    }
+
+    /// Behind the front proxy every leg is reached at the proxy: the first home is the
+    /// one its datagrams come to, and each further one stands for one outside address the
+    /// proxy holds connections at, which it states for its Contacts and shares with no
+    /// other. All may be at the one address the proxy's links come to.
+    fn check_homes_behind_proxy(&self, out: &mut Vec<String>) {
+        let states = |home: &Home| home.contact_host.is_some() || home.contact_port.is_some();
+        if self.homes.first().is_some_and(states) {
             out.push(
-                "homes beyond the first behind the front proxy: every Contact names the proxy \
-                 and every request reaches the node through it, so a leg cannot live on a home \
-                 of its own"
+                "the first home states an address for its Contacts behind the front proxy: they \
+                 name the proxy's"
                     .to_string(),
             );
+        }
+        for (index, home) in self.homes.iter().enumerate().skip(1) {
+            if !home.transport.is_reliable() {
+                out.push(format!(
+                    "home {:?} over {} is beyond the first behind the front proxy: datagrams come \
+                     to the first",
+                    home.name, home.transport
+                ));
+            }
+            if home.contact_host.is_none() || home.contact_port.is_none() {
+                out.push(format!(
+                    "home {:?} behind the front proxy states no outside address for its Contacts: \
+                     a host and a port",
+                    home.name
+                ));
+                continue;
+            }
+            let outside =
+                |home: &Home| (home.contact_host.clone(), home.contact_port, home.transport);
+            let mut earlier = self.homes.iter().take(index).skip(1);
+            if let Some(twin) = earlier.find(|other| outside(other) == outside(home)) {
+                out.push(format!(
+                    "homes {:?} and {:?} stand for one outside address of the front proxy",
+                    twin.name, home.name
+                ));
+            }
         }
     }
 

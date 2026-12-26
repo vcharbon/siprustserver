@@ -25,6 +25,7 @@ fn two_homes(config: &mut B2buaConfig) {
         ip: ip.parse().expect("an address"),
         port,
         contact_host: None,
+        contact_port: None,
     };
     let inner = home("inner", &config.sip_local_ip, config.sip_local_port);
     config.homes = vec![inner, home("outer", OUTER, 5080)];

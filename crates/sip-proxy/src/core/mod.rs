@@ -12,6 +12,7 @@
 //! (ADR-0025). Its defaults live in [`ProxyCoreBuilder`].
 
 mod builder;
+mod connections;
 #[cfg(test)]
 mod crossing_tests;
 #[cfg(test)]
@@ -42,7 +43,7 @@ use std::time::Duration;
 use sip_clock::Clock;
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
-use sip_net::{parse_datagram, ParserPanicked, UdpEndpoint, UdpPacket};
+use sip_net::{framing_of, parse_datagram, ParserPanicked, Recipient, UdpEndpoint, UdpPacket};
 
 use crate::addr::ProxyAddr;
 use crate::cancel_lru::CancelBranchLru;
@@ -60,6 +61,8 @@ use crate::strategy::RoutingStrategy;
 use crate::trace::ProxyTraces;
 use crate::worker_signs::WorkerSigns;
 pub use builder::ProxyCoreBuilder;
+use connections::{OnConnection, Whose};
+use request::Arrival;
 
 /// The per-peer bucket a failed send belongs in: an oversize datagram accuses
 /// the message, everything else the peer or the socket.
@@ -141,6 +144,8 @@ pub(crate) struct ProxyCoreParts {
     /// The workers' last advertisement the proxy answers a supervision OPTIONS
     /// with; `None` relays every OPTIONS.
     pub supervision: Option<Arc<WorkerCapabilities>>,
+    /// See [`ProxyCore::run`].
+    pub run: u64,
 }
 
 pub struct ProxyCore {
@@ -172,6 +177,9 @@ pub struct ProxyCore {
     pulse: Arc<ShardPulse>,
     first_view: Arc<FirstView>,
     supervision: Option<Arc<WorkerCapabilities>>,
+    /// Drawn as the core is built, where its outside face carries connections: a Via that
+    /// names one of another run names none of this one.
+    run: u64,
 }
 
 impl ProxyCore {
@@ -221,6 +229,7 @@ impl ProxyCore {
             traces: parts.traces,
             first_view: parts.first_view,
             supervision: parts.supervision,
+            run: parts.run,
         }
     }
 
@@ -310,7 +319,8 @@ impl ProxyCore {
     /// worker-outbound b-leg R-URI — goes through the [`NamedForwarder`], which
     /// serves cache hits inline and resolves misses on a spawned task so the
     /// recv loop NEVER waits on DNS (see [`crate::resolver`]); `on_sent` is
-    /// told the address a send to a name leaves for. Every refusal is
+    /// told the address a send to a name leaves for. A message for an authenticated peer
+    /// at a name goes where that peer is. Every refusal is
     /// counted; the kind of one the socket answered inline is returned, `None`
     /// when the datagram left or a resolve sends it later.
     async fn send_to(
@@ -319,12 +329,18 @@ impl ProxyCore {
         target: &ProxyAddr,
         face: Face,
         on_sent: Option<OnSent>,
+        whose: &Whose,
     ) -> Option<sip_net::SendErrorKind> {
         self.metrics.record_face_egress(face);
-        let Some(dst) = target.to_socket_addr() else {
+        let endpoint = self.endpoint_of(face);
+        let where_it_is = || match whose {
+            Whose::For(Recipient::Peer(peer)) => endpoint.address_of(&peer.name),
+            _ => None,
+        };
+        let Some(dst) = target.to_socket_addr().or_else(where_it_is) else {
             return self.named_of(face).send(bytes, target, on_sent).await;
         };
-        let e = self.endpoint_of(face).send_to(bytes, dst).await.err()?;
+        let e = whose.send(&**endpoint, bytes, dst).await.err()?;
         self.metrics.record_send_failure();
         self.metrics.record_peer_failure(&dst, self.classify_peer(target), peer_failure_kind(&e));
         Some(e.kind)
@@ -343,9 +359,9 @@ impl ProxyCore {
     }
 
     /// Send an own final to `dst`, on `face`, the one its request arrived on.
-    async fn send_response(&self, bytes: &[u8], dst: SocketAddr, face: Face) {
+    async fn send_response(&self, bytes: &[u8], dst: SocketAddr, face: Face, whose: &Whose) {
         self.metrics.record_face_egress(face);
-        if let Err(e) = self.endpoint_of(face).send_to(bytes, dst).await {
+        if let Err(e) = whose.send(&**self.endpoint_of(face), bytes, dst).await {
             self.metrics.record_send_failure();
             let target = ProxyAddr::from(dst);
             self.metrics.record_peer_failure(
@@ -404,16 +420,21 @@ impl ProxyCore {
             self.pulse.took_packet(self.shard, now_ms);
             self.intake_age.record(now_ms.saturating_sub(pkt.arrival_ms));
             self.metrics.record_face_ingress(face);
+            let is_over_connections = self.endpoint_of(face).transport().is_reliable();
+            let on =
+                (is_over_connections && self.external.is_some()).then(|| OnConnection::of(&pkt));
             let UdpPacket { raw, src, parsed, .. } = pkt;
+            let arrival = Arrival { src, face, on: on.as_ref() };
+            let framing = framing_of(is_over_connections);
             let parsed = match parsed {
                 Some(parsed) => *parsed,
-                None => parse_datagram(raw.clone(), |b| self.parser.parse_shared(b)),
+                None => parse_datagram(raw.clone(), |b| self.parser.parse_framed(b, framing)),
             };
             let msg = match parsed {
                 Ok(Ok(msg)) => msg,
                 Ok(Err(error)) => {
                     crate::refused_sample::sample(src, &error, &raw, now_ms);
-                    self.refuse_unparsed(&error, src, face).await;
+                    self.refuse_unparsed(&error, arrival).await;
                     self.pulse.waiting(self.shard);
                     continue;
                 }
@@ -424,8 +445,8 @@ impl ProxyCore {
                 }
             };
             match msg {
-                SipMessage::Request(_) => self.handle_request(msg, src, face).await,
-                SipMessage::Response(resp) => self.handle_response(resp, src, face).await,
+                SipMessage::Request(_) => self.handle_request(msg, arrival).await,
+                SipMessage::Response(resp) => self.handle_response(resp, arrival).await,
             }
             self.pulse.waiting(self.shard);
         }

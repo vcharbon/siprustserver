@@ -1,6 +1,6 @@
 //! A worker of several homes is refused before anything is spawned: with
-//! replication wired, since a seed names no home (ADR-0080), with an endpoint
-//! bound elsewhere than its home, and on one endpoint.
+//! replication wired on a node alone, whose addresses no other worker has, with an
+//! endpoint bound elsewhere than its home, and on one endpoint.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -31,6 +31,7 @@ fn config() -> B2buaConfig {
         ip: SocketAddr::from((ip, port)).ip().try_into().expect("a home address"),
         port,
         contact_host: None,
+        contact_port: None,
     };
     B2buaConfig {
         self_ordinal: "w0".into(),
@@ -79,7 +80,7 @@ async fn replication(clock: &Clock) -> ReplicationSetup {
     }
 }
 
-/// Two homes with replication wired: refused, naming the two homes.
+/// Two homes of a node alone with replication wired: refused, naming the two homes.
 #[tokio::test(start_paused = true)]
 async fn several_homes_on_a_replicated_worker_are_refused() {
     let clock = Clock::test_at(0);

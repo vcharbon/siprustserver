@@ -201,6 +201,8 @@ impl ProxyCoreBuilder {
         let refusals = self.refusals.unwrap_or_else(|| Arc::new(Refusals::new(&self.id_gen)));
         let parse_refusals =
             self.parse_refusals.unwrap_or_else(|| Arc::new(ParseRefusals::new(&self.id_gen)));
+        let carries = |face: &ExternalFaceParts| face.endpoint.transport().is_reliable();
+        let run = if self.external.as_ref().is_some_and(carries) { self.id_gen.draw() } else { 0 };
         ProxyCore::new(ProxyCoreParts {
             endpoint,
             advertised: self.advertised,
@@ -224,6 +226,7 @@ impl ProxyCoreBuilder {
             first_view: self.first_view.unwrap_or_else(FirstView::given),
             parser: self.parser,
             supervision: self.supervision,
+            run,
         })
     }
 }

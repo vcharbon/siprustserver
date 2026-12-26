@@ -165,6 +165,8 @@ impl FailoverHarness {
             .chain(self.views.all_sip_addrs().iter())
             .map(|a| a.to_string())
             .chain(self.relay_lanes.iter().cloned())
+            .chain(self.link_lanes(self.all_worker_sip_addrs.iter().copied()))
+            .chain(self.link_lanes(self.views.all_sip_addrs().into_iter()))
             .collect();
         AuditedEvents::of(self.harness.recording().channel().snapshot(), scoped_out)
     }

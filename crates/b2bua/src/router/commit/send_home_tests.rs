@@ -24,6 +24,7 @@ fn two_homes() -> B2buaConfig {
         ip: ip.parse().expect("an address"),
         port: 5060,
         contact_host: None,
+        contact_port: None,
     };
     B2buaConfig {
         sip_local_ip: "192.0.2.10".into(),
@@ -81,6 +82,21 @@ fn a_request_leaves_from_the_home_its_top_via_names_else_its_legs() {
         home_of(&config, &call, &bye("203.0.113.9:5060", Some("b-1"))),
         Some(HomeId::new(1))
     );
+}
+
+/// Homes that share the worker's address, as those behind the front proxy do: the Via
+/// states no one of them, the leg does.
+#[test]
+fn a_request_whose_via_names_several_homes_leaves_from_its_legs() {
+    let mut config = two_homes();
+    for name in ["third", "fourth"] {
+        config.homes.push(Home { name: name.into(), ..config.homes[1].clone() });
+    }
+    for (name, place) in [("south", 1), ("third", 2), ("fourth", 3)] {
+        let call = call_with_leg_on(Some(name));
+        let bye = bye("198.51.100.10:5060", Some("b-1"));
+        assert_eq!(home_of(&config, &call, &bye), Some(HomeId::new(place)), "{name}");
+    }
 }
 
 #[test]

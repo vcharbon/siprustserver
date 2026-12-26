@@ -100,6 +100,7 @@ pub(crate) fn configure(config: &mut B2buaConfig, homes: &BoundHomes) {
                 port: at.port(),
                 transport: *transport,
                 contact_host: None,
+                contact_port: None,
             }
         })
         .collect();

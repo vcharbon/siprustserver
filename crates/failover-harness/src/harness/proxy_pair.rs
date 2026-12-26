@@ -140,6 +140,7 @@ impl FailoverHarness {
             probe_task: None,
             notices,
             node,
+            connections: None,
         }
     }
 }

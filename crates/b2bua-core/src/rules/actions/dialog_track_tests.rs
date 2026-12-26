@@ -27,6 +27,13 @@ fn read(raw: &str, record_route: &str) -> SipMessage {
     CustomParser::with_limits(lenient).parse(raw.as_bytes()).expect("parses leniently")
 }
 
+fn any_call() -> Call {
+    use crate::test_call::{invite, src};
+    let config = B2buaConfig::default();
+    let mut ids = TurnIds::fixed(1);
+    crate::initial_invite::build_initial_call(&invite("routes"), src(), &config, &mut ids, 0)
+}
+
 fn ok_200(record_route: &str) -> sip_message::SipResponse {
     let raw = format!(
         "SIP/2.0 200 OK\r\n\
@@ -87,7 +94,7 @@ fn an_unreadable_record_route_never_yields_an_empty_route_set() {
     let resp = ok_200(UNREADABLE_RR);
     assert!(uac_route_set(&resp).is_err(), "the fixture's recorded route must not read");
     assert_eq!(
-        exec.dialog_route_set(uac_route_set(&resp), "call-1", "b-1"),
+        exec.dialog_route_set(uac_route_set(&resp), &any_call(), "b-1"),
         vec![PROXY_ROUTE.to_string()],
         "UAC side: an unreadable recorded route routes via the front proxy, not pod-direct",
     );
@@ -95,7 +102,7 @@ fn an_unreadable_record_route_never_yields_an_empty_route_set() {
     let req = invite(UNREADABLE_RR);
     assert!(uas_route_set(&req).is_err(), "the fixture's recorded route must not read");
     assert_eq!(
-        exec.dialog_route_set(uas_route_set(&req), "call-1", "a"),
+        exec.dialog_route_set(uas_route_set(&req), &any_call(), "a"),
         vec![PROXY_ROUTE.to_string()],
         "UAS side: same fallback",
     );
@@ -116,7 +123,7 @@ fn without_a_front_proxy_the_fallback_is_empty_but_the_read_still_fails() {
     };
     let resp = ok_200(UNREADABLE_RR);
     assert!(uac_route_set(&resp).is_err());
-    assert!(exec.dialog_route_set(uac_route_set(&resp), "call-1", "b-1").is_empty());
+    assert!(exec.dialog_route_set(uac_route_set(&resp), &any_call(), "b-1").is_empty());
 }
 
 // The readable path is unchanged: the UAC reverses the recorded routes
@@ -136,7 +143,7 @@ fn readable_recorded_routes_keep_their_dialog_order() {
 
     let resp = ok_200(combined);
     assert_eq!(
-        exec.dialog_route_set(uac_route_set(&resp), "call-1", "b-1"),
+        exec.dialog_route_set(uac_route_set(&resp), &any_call(), "b-1"),
         vec![
             "<sip:10.0.0.9:5060;target=1;lr>".to_string(),
             "<sip:10.0.0.9:5060;outbound;lr>".to_string(),
@@ -145,7 +152,7 @@ fn readable_recorded_routes_keep_their_dialog_order() {
 
     let req = invite(combined);
     assert_eq!(
-        exec.dialog_route_set(uas_route_set(&req), "call-1", "a"),
+        exec.dialog_route_set(uas_route_set(&req), &any_call(), "a"),
         vec![
             "<sip:10.0.0.9:5060;outbound;lr>".to_string(),
             "<sip:10.0.0.9:5060;target=1;lr>".to_string(),

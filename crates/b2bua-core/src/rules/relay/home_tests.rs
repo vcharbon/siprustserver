@@ -22,6 +22,7 @@ fn two_homes() -> B2buaConfig {
                 ip: "192.0.2.10".parse().expect("an address"),
                 port: 5060,
                 contact_host: None,
+                contact_port: None,
             },
             Home {
                 transport: Transport::Udp,
@@ -29,6 +30,7 @@ fn two_homes() -> B2buaConfig {
                 ip: "198.51.100.10".parse().expect("an address"),
                 port: 5080,
                 contact_host: None,
+                contact_port: None,
             },
         ],
         ..B2buaConfig::default()
@@ -56,6 +58,7 @@ fn homes_by_transport() -> B2buaConfig {
         port,
         transport,
         contact_host: None,
+        contact_port: None,
     };
     B2buaConfig {
         sip_local_ip: "192.0.2.10".into(),

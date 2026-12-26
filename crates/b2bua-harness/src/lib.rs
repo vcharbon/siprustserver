@@ -59,13 +59,15 @@ pub use home_routes::HomeRoutes;
 pub use inbound_pace::{InboundPace, PacedInbound};
 pub use limiter::{LimiterCount, LimiterLeak, LimiterProbe, DEFAULT_LIMITER_ID};
 pub use probe::{probe_signature, signed_probe};
-pub use proxy_core::{spawn_proxy_core, spawn_proxy_reading, ExternalProxyFace, ProxyCoreParts};
+pub use proxy_core::{
+    spawn_proxy_core, spawn_proxy_over, spawn_proxy_reading, ExternalProxyFace, ProxyCoreParts,
+};
 pub use router_pace::{Pace, RouterPace};
 pub use scene::{B2buaScene, ALICE_PORT, B2BUA_PORT, BOB_PORT};
 pub use settle::settle_until;
-pub use spawn_core::spawn_b2bua_core;
 #[cfg(feature = "media")]
 pub use spawn_core::{spawn_anchored_b2bua_core, NoticeSource, RecordsGiven, RelayGiven};
+pub use spawn_core::{spawn_b2bua_core, spawn_homed_b2bua_core, Endpoints};
 pub use spawn_params::{cluster_key, B2buaSpawnParams};
 use terminated::{TerminatedCalls, TerminatedCallsWriter};
 pub use wire_reads::{invite_final_statuses, stated, stated_by_response};

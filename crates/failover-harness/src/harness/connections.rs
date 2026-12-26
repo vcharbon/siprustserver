@@ -1,0 +1,207 @@
+//! A cluster whose front proxy also holds connections: at each of its outside
+//! addresses over TCP or TLS a core of its own takes them, and reaches the workers over
+//! one link each ([`sip_net::link`]). Everything over UDP is as without them.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use b2bua_harness::ExternalProxyFace;
+use scenario_harness::Harness;
+use sip_message::Transport;
+use sip_net::link::{
+    LinkLimits, Outside, ProxyLinks, ProxyLinksOpts, WorkerLinks, WorkerLinksOpts,
+};
+use sip_net::stream::ByteStreams;
+use sip_net::{UaRole, UdpEndpoint};
+use sip_proxy::ProxyMetrics;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use super::{signalling, FailoverHarness, ProxySut, ReplicatedB2buaSut};
+
+/// The Via-branch seed of the core of the first outside address; the next ones count on.
+const FIRST_SEED: u64 = 0xC0FF_EE01;
+
+/// The name of the lane, and of the workers' home, of `outside`.
+fn name_of(outside: &Outside) -> String {
+    format!("{}-{}", outside.transport.in_via().to_ascii_lowercase(), outside.address.port())
+}
+
+/// What the proxy holds connections with, ended with it.
+pub(super) struct OutsideFaces {
+    links: ProxyLinks,
+    metrics: Vec<Arc<ProxyMetrics>>,
+    tasks: Vec<JoinHandle<()>>,
+    /// Kept: the links are held for as long as somebody may state their workers.
+    _workers: watch::Sender<Arc<[SocketAddr]>>,
+}
+
+impl Drop for OutsideFaces {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
+/// How a worker is reached at the proxy's outside addresses.
+#[derive(Clone)]
+pub(super) struct Linked {
+    outsides: Vec<Outside>,
+    /// Whether the worker takes calls, as it tells the proxies on each link.
+    ready: Arc<watch::Sender<bool>>,
+}
+
+impl Linked {
+    pub(super) fn at(outsides: &[Outside]) -> Self {
+        Self { outsides: outsides.to_vec(), ready: Arc::new(watch::channel(true).0) }
+    }
+
+    /// The homes of a worker at `own`: its own, over UDP, and one for each outside
+    /// address of the proxy. None beside its own where the proxy holds no connection.
+    pub(super) fn homes(&self, own: SocketAddr) -> Vec<b2bua::config::Home> {
+        if self.outsides.is_empty() {
+            return Vec::new();
+        }
+        let home = |name: String, transport| b2bua::config::Home {
+            name,
+            ip: own.ip().try_into().unwrap_or_else(|why| panic!("a worker's home: {why}")),
+            port: own.port(),
+            transport,
+            contact_host: None,
+            contact_port: None,
+        };
+        let linked = self.outsides.iter().map(|outside| b2bua::config::Home {
+            contact_host: Some(outside.address.ip().to_string().parse().expect("a host")),
+            contact_port: Some(outside.address.port()),
+            ..home(name_of(outside), outside.transport)
+        });
+        std::iter::once(home("udp".into(), Transport::Udp)).chain(linked).collect()
+    }
+}
+
+impl FailoverHarness {
+    /// [`new`](Self::new), the proxy holding connections over TCP at each of `outsides`,
+    /// and the `parties` having theirs over TCP; everybody else is on UDP.
+    pub fn over_connections(
+        name: &str,
+        worker_ordinals: &[&str],
+        outsides: &[&str],
+        parties: &[&str],
+    ) -> Self {
+        let (net, faults) = signalling::SignallingFaults::fabric();
+        let over_streams: Vec<&str> = outsides.iter().chain(parties).copied().collect();
+        let harness = Harness::over_connections_at(name, net.clone(), &over_streams);
+        let mut fh = Self::over(name, worker_ordinals, harness, (net, faults));
+        let outside = |at: &&str| Outside {
+            transport: Transport::Tcp,
+            address: at.parse().unwrap_or_else(|why| panic!("bad addr {at:?}: {why}")),
+        };
+        fh.outsides = outsides.iter().map(outside).collect();
+        fh
+    }
+
+    fn byte_streams(&self) -> Arc<dyn ByteStreams> {
+        self.harness.network().byte_streams().expect("the fabric carries byte streams")
+    }
+
+    /// `proxy`, over `workers`, holding connections at each outside address of this
+    /// harness: a core each, which routes on the registry of `proxy`.
+    pub(super) async fn hold_connections(
+        &mut self,
+        proxy: &mut ProxySut,
+        workers: &[(&str, SocketAddr)],
+    ) {
+        if self.outsides.is_empty() {
+            return;
+        }
+        let at: Arc<[SocketAddr]> = workers.iter().map(|(_, at)| *at).collect();
+        let (told, watched) = watch::channel(at);
+        let opts = ProxyLinksOpts {
+            local: proxy.addr,
+            outsides: self.outsides.clone(),
+            workers: watched,
+            limits: LinkLimits::DEFAULT,
+            clock: self.clock.clone(),
+        };
+        let links = ProxyLinks::open(self.byte_streams(), opts);
+        let roles = || std::collections::HashSet::from([UaRole::Proxy]);
+        let (mut metrics, mut tasks) = (Vec::new(), Vec::new());
+        let faces = self.outsides.clone().into_iter().zip(links.endpoints());
+        for (seed, (outside, link)) in (FIRST_SEED..).zip(faces) {
+            let name = name_of(&outside);
+            let lane = format!("proxy-{name}");
+            let listen = outside.address.to_string();
+            let (endpoint, addr) = self.harness.bind_sut_with_roles(&lane, &listen, roles()).await;
+            let link = self.harness.adopt_sut(&format!("{lane}-link"), link, &name, roles());
+            self.relay_lanes.push(addr.to_string());
+            self.relay_lanes.push(format!("{}#{name}", proxy.addr));
+            let parts = proxy.node.enter(|| {
+                b2bua_harness::spawn_proxy_over(
+                    proxy.registry.clone(),
+                    (link, proxy.addr),
+                    Some(ExternalProxyFace { endpoint, addr }),
+                    self.clock.clone(),
+                    seed,
+                    self.proxy_limits.clone(),
+                )
+            });
+            metrics.push(parts.metrics);
+            tasks.push(parts.task);
+        }
+        proxy.connections = Some(OutsideFaces { links, metrics, tasks, _workers: told });
+    }
+
+    /// The lanes of the links of the workers at `at`.
+    pub(super) fn link_lanes<'a>(
+        &'a self,
+        at: impl Iterator<Item = SocketAddr> + 'a,
+    ) -> impl Iterator<Item = String> + 'a {
+        at.flat_map(|at| self.outsides.iter().map(move |o| format!("{at}#{}", name_of(o))))
+    }
+}
+
+impl ProxySut {
+    /// Whether the worker at `address` takes calls on its link now.
+    pub fn is_linked_to(&self, address: SocketAddr) -> bool {
+        self.connections.as_ref().is_some_and(|held| held.links.serves(address))
+    }
+
+    /// The metrics of the core of each outside address, in their order.
+    pub fn outside_metrics(&self) -> &[Arc<ProxyMetrics>] {
+        self.connections.as_ref().map_or(&[], |held| &held.metrics)
+    }
+}
+
+impl ReplicatedB2buaSut {
+    /// The endpoints of the homes of this worker's next incarnation beyond its own, in
+    /// their order, each the end of every link for one outside address.
+    pub(super) async fn linked_endpoints(&self) -> Vec<Box<dyn UdpEndpoint>> {
+        let outsides = self.linked.outsides.clone();
+        if outsides.is_empty() {
+            return Vec::new();
+        }
+        let network = self.harness.network();
+        let proxy = self.front.outbound_proxy().expect("a worker behind the proxy").0.clone();
+        let opts = WorkerLinksOpts {
+            local: self.sip_addr,
+            outsides: outsides.clone(),
+            may_be_proxy: Arc::new(move |ip| ip.to_string() == proxy),
+            incarnation: self.incarnation_key(),
+            ready: self.linked.ready.subscribe(),
+            limits: LinkLimits::DEFAULT,
+            clock: self.clock.clone(),
+        };
+        let streams = network.byte_streams().expect("the fabric carries byte streams");
+        let links = WorkerLinks::listen(streams, opts)
+            .await
+            .unwrap_or_else(|why| panic!("{} listens for links: {why}", self.ordinal));
+        let recorded = |(outside, link): (&Outside, Box<dyn UdpEndpoint>)| {
+            let label = name_of(outside);
+            let name = format!("{}-{label}", self.sip_name);
+            let roles = std::collections::HashSet::from([UaRole::Uac, UaRole::Uas]);
+            self.harness.adopt_sut(&name, link, &label, roles)
+        };
+        outsides.iter().zip(links.endpoints()).map(recorded).collect()
+    }
+}

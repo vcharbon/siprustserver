@@ -112,8 +112,14 @@ pub(crate) fn checked(env: &RunnerEnv) -> Result<Vec<Home>, String> {
     let advertise = env.addresses.advertise;
     let ip = HomeAddress::try_from(advertise.ip())
         .map_err(|why| format!("B2BUA_ADVERTISE={advertise}: {why}"))?;
-    let first =
-        Home { name, ip, port: advertise.port(), transport: Transport::Udp, contact_host: None };
+    let first = Home {
+        name,
+        ip,
+        port: advertise.port(),
+        transport: Transport::Udp,
+        contact_host: None,
+        contact_port: None,
+    };
     let homes = std::iter::once(Ok(first))
         .chain(env.further_homes.iter().map(further_home))
         .collect::<Result<Vec<_>, _>>()?;
@@ -147,6 +153,7 @@ fn further_home(home: &FurtherHome) -> Result<Home, String> {
         port: address.port(),
         transport: home.transport,
         contact_host,
+        contact_port: None,
     })
 }
 

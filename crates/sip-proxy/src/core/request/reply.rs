@@ -39,7 +39,7 @@ impl ProxyCore {
     pub(super) async fn reply_reject(
         &self,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
         status: u16,
         reason: &str,
         extra: &[SipHeader],
@@ -61,7 +61,11 @@ impl ProxyCore {
     /// every later copy drawing the same 513 from
     /// [`repeat_refusal`](Self::repeat_refusal) and its CANCEL a 200. An ACK is
     /// dropped.
-    pub(super) async fn reply_too_large(&self, req: &SipRequest, arrival: Arrival) -> RouteOutcome {
+    pub(super) async fn reply_too_large(
+        &self,
+        req: &SipRequest,
+        arrival: Arrival<'_>,
+    ) -> RouteOutcome {
         if req.method() == Method::Ack {
             self.metrics.record_reject("ack_not_answered");
         } else {
@@ -78,7 +82,7 @@ impl ProxyCore {
     pub(super) async fn reply_malformed_uri(
         &self,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
     ) -> RouteOutcome {
         self.reply_reject(req, arrival, 400, "Bad Request", &[], "malformed_request_uri").await
     }
@@ -89,7 +93,7 @@ impl ProxyCore {
     pub(super) async fn reply_unsupported_scheme(
         &self,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
     ) -> RouteOutcome {
         self.reply_reject(
             req,
@@ -110,7 +114,7 @@ impl ProxyCore {
     pub(super) async fn refuse_new(
         &self,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
         metric: &str,
     ) -> RouteOutcome {
         if let Ok(resp) = self.refusals.refuse(req, arrival.src, self.now_ms()) {
@@ -126,7 +130,7 @@ impl ProxyCore {
     pub(super) async fn repeat_refusal(
         &self,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
     ) -> Option<RouteOutcome> {
         let repeat = self.refusals.repeat(req, arrival.src, self.now_ms())?;
         self.answer_copy(req, arrival, repeat).await;
@@ -140,14 +144,14 @@ impl ProxyCore {
     pub(super) async fn cancel_refused(
         &self,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
     ) -> Option<RouteOutcome> {
         let repeat = self.refusals.cancel(req, arrival.src, self.now_ms())?;
         self.answer_copy(req, arrival, repeat).await;
         Some(RouteOutcome { decision: RoutingDecisionKind::Cancel, target: None })
     }
 
-    async fn answer_copy(&self, req: &SipRequest, arrival: Arrival, repeat: Repeat) {
+    async fn answer_copy(&self, req: &SipRequest, arrival: Arrival<'_>, repeat: Repeat) {
         match repeat {
             Repeat::Answer(resp) => self.send_own_final(req, arrival, &resp).await,
             Repeat::Absorbed => self.metrics.record_reject(COPY_PAST_SCHEDULE),
@@ -159,7 +163,7 @@ impl ProxyCore {
     async fn reply(
         &self,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
         status: u16,
         reason: &str,
         extra: &[SipHeader],
@@ -175,7 +179,7 @@ impl ProxyCore {
         }
     }
 
-    async fn send_own_final(&self, req: &SipRequest, arrival: Arrival, resp: &SipResponse) {
+    async fn send_own_final(&self, req: &SipRequest, arrival: Arrival<'_>, resp: &SipResponse) {
         self.send_own_final_to(req.call_id().as_str(), arrival, resp).await;
     }
 
@@ -188,11 +192,13 @@ impl ProxyCore {
     pub(super) async fn send_own_final_to(
         &self,
         call_id: &str,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
         resp: &SipResponse,
     ) {
-        let dst = response_destination(resp.top_via()).unwrap_or(arrival.src);
-        self.send_response(resp.image(), dst, arrival.face).await;
+        let (whose, once_closed) = self.whose_own_final(arrival, resp.top_via());
+        let answered_at = || response_destination(resp.top_via());
+        let dst = once_closed.or_else(answered_at).unwrap_or(arrival.src);
+        self.send_response(resp.image(), dst, arrival.face, &whose).await;
         self.metrics.record_message(Direction::Outbound, MessageResult::Responded);
         emit::responded(&self.traces, call_id, self.trace_ms(), dst, resp.image());
     }
@@ -205,7 +211,7 @@ impl ProxyCore {
     pub(super) async fn reply_select_failure(
         &self,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
         err: SelectError,
     ) -> RouteOutcome {
         let metric = match &err {

@@ -8,13 +8,18 @@ use common::*;
 use std::sync::Arc;
 
 use sip_message::generators::{generate_response, GenerateResponseOpts};
+use sip_message::Transport;
 use sip_message::{CustomParser, SipMessage, SipParser};
+use sip_net::link::{
+    LinkLimits, Outside, ProxyLinks, ProxyLinksOpts, WorkerLinks, WorkerLinksOpts,
+};
 use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork, StreamLimits, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 use sip_txn::{
     EventQueueClass, Home, InviteClass, InviteRefusals, NewCallGate, TransactionConfig,
     TransactionEvent, TransactionEvents, TransactionLayer,
 };
+use tokio::sync::watch;
 
 /// The event queue's bound in these tests, and the share of connections.
 const QUEUE: usize = 64;
@@ -131,6 +136,39 @@ async fn connections_stop_at_their_share_and_datagrams_still_enter() {
     let came: Vec<_> = taken.iter().filter(|id| id.starts_with("connection")).collect();
     assert_eq!(came, on_connection.iter().collect::<Vec<_>>(), "all of them, in order");
     assert_eq!(node.drops(EventQueueClass::RequestOther), dropped);
+}
+
+/// The link of a front proxy carries every peer: leaving it unread would hold them all
+/// for the one that sends too much, so its messages enter as datagrams do.
+#[tokio::test(start_paused = true)]
+async fn the_link_of_a_front_proxy_is_read_past_the_share_of_connections() {
+    let net = SimulatedSignalingNetwork::new(1);
+    let outsides = vec![Outside { transport: Transport::Tcp, address: addr("198.51.100.1:5060") }];
+    let streams = || net.byte_streams().expect("byte streams");
+    let (limits, clock) = (LinkLimits::DEFAULT, sip_clock::Clock::test_at(0));
+    let opts = WorkerLinksOpts {
+        local: addr(B2BUA),
+        outsides: outsides.clone(),
+        may_be_proxy: Arc::new(|ip| ip == addr(PEER).ip()),
+        incarnation: "w#1".into(),
+        ready: watch::channel(true).1,
+        limits,
+        clock: clock.clone(),
+    };
+    let worker = WorkerLinks::listen(streams(), opts).await.expect("listens");
+    let endpoint = worker.endpoints().remove(0);
+    let config = TransactionConfig { udp_queue_max: QUEUE / 4, ..config() };
+    let homes = vec![Home { endpoint, advertised: None }];
+    let (txn, _events) =
+        TransactionLayer::spawn_homed(homes, Arc::new(CustomParser::new()), config)
+            .expect("the home is served");
+
+    let (_told, workers) = watch::channel(Arc::from([addr(B2BUA)]));
+    let opts = ProxyLinksOpts { local: addr(PEER), outsides, workers, limits, clock };
+    let link = ProxyLinks::open(streams(), opts).endpoints().remove(0);
+    elapse_ms(50).await;
+    send_infos(&*link, &names("linked", QUEUE - 1)).await;
+    assert_eq!(txn.metrics().event_queue_depth(), QUEUE - 1, "past the share of {SHARE}");
 }
 
 #[tokio::test(start_paused = true)]

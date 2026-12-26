@@ -40,7 +40,7 @@ impl ProxyCore {
     pub(super) async fn request_uri_target(
         &self,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
         c: &Classified,
     ) -> Result<ProxyAddr, RouteOutcome> {
         let uri = c.request_uri_past_own_maddr.as_ref().unwrap_or_else(|| req.request_uri());
@@ -60,7 +60,7 @@ impl ProxyCore {
         &self,
         msg: &SipMessage,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
         opts: SelectOpts,
     ) -> Result<ProxyAddr, RouteOutcome> {
         if opts.admit_as_new {
@@ -95,7 +95,7 @@ impl ProxyCore {
         &self,
         msg: &SipMessage,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
         c: &Classified,
         invite: Option<&CancelEntry>,
     ) -> Result<ProxyAddr, RouteOutcome> {
@@ -244,7 +244,7 @@ impl ProxyCore {
         &self,
         msg: &SipMessage,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
         cookie: &RouteParams,
         rtx_hit: Option<&CancelEntry>,
     ) -> Result<Chosen, RouteOutcome> {

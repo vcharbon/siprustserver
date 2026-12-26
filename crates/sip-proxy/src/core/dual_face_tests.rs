@@ -20,6 +20,7 @@ use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser};
 use sip_net::{SendError, UdpEndpoint, UdpEndpointCounters, UdpPacket};
 
+use super::request::Arrival;
 use crate::addr::ProxyAddr;
 use crate::core::{ExternalFaceParts, ProxyCore, ProxyCoreBuilder};
 use crate::observability::metrics::{Face, RoutingDecisionKind};
@@ -209,8 +210,10 @@ Content-Length: 0\r\n\r\n"
 #[tokio::test]
 async fn inbound_invite_egresses_internal_with_internal_via_and_per_face_rr() {
     let f = dual_face_core();
-    let outcome =
-        f.core.route_request(&caller_invite("df-in@test"), caller_src(), Face::External).await;
+    let outcome = f
+        .core
+        .route_request(&caller_invite("df-in@test"), Arrival::at(caller_src(), Face::External))
+        .await;
     assert_eq!(outcome.decision, RoutingDecisionKind::SelectNew);
     assert_eq!(outcome.target, Some(ProxyAddr::new(W1, 5060)));
 
@@ -269,8 +272,10 @@ async fn inbound_invite_egresses_internal_with_internal_via_and_per_face_rr() {
 async fn worker_outbound_invite_egresses_external_with_external_via_and_mirrored_rr() {
     let f = dual_face_core();
     let src = format!("{W1}:5060").parse().unwrap();
-    let outcome =
-        f.core.route_request(&worker_bleg_invite("df-out@test"), src, Face::Internal).await;
+    let outcome = f
+        .core
+        .route_request(&worker_bleg_invite("df-out@test"), Arrival::at(src, Face::Internal))
+        .await;
     assert_eq!(outcome.decision, RoutingDecisionKind::WorkerOutbound);
     assert_eq!(outcome.target, Some(ProxyAddr::new(CALLEE, 5060)));
 
@@ -333,7 +338,9 @@ CSeq: 1 INVITE\r\n\
 Content-Length: 0\r\n\r\n"
     );
     let SipMessage::Response(resp) = parse_msg(&raw) else { panic!("response") };
-    f.core.handle_response(resp, format!("{W1}:5060").parse().unwrap(), Face::Internal).await;
+    f.core
+        .handle_response(resp, Arrival::at(format!("{W1}:5060").parse().unwrap(), Face::Internal))
+        .await;
     let sent = f.take_sent();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, "ext", "a caller-bound response must egress the EXTERNAL socket");
@@ -350,7 +357,7 @@ CSeq: 1 INVITE\r\n\
 Content-Length: 0\r\n\r\n"
     );
     let SipMessage::Response(resp) = parse_msg(&raw) else { panic!("response") };
-    f.core.handle_response(resp, callee_src(), Face::External).await;
+    f.core.handle_response(resp, Arrival::at(callee_src(), Face::External)).await;
     let sent = f.take_sent();
     assert_eq!(sent.len(), 1, "the external-face top Via must be recognised as ours");
     assert_eq!(sent[0].0, "int", "a worker-bound response must egress the INTERNAL socket");
@@ -364,7 +371,9 @@ Content-Length: 0\r\n\r\n"
 #[tokio::test]
 async fn relayed_non_2xx_ack_follows_the_invite_face() {
     let f = dual_face_core();
-    f.core.route_request(&caller_invite("df-ack@test"), caller_src(), Face::External).await;
+    f.core
+        .route_request(&caller_invite("df-ack@test"), Arrival::at(caller_src(), Face::External))
+        .await;
     let fwd_invite = f.take_sent();
     let invite_via = header_lines(&fwd_invite[0].2, "Via");
     let proxy_branch = invite_via[0]
@@ -384,7 +393,9 @@ CSeq: 1 INVITE\r\n\
 Content-Length: 0\r\n\r\n"
     );
     let SipMessage::Response(resp) = parse_msg(&raw) else { panic!("response") };
-    f.core.handle_response(resp, format!("{W1}:5060").parse().unwrap(), Face::Internal).await;
+    f.core
+        .handle_response(resp, Arrival::at(format!("{W1}:5060").parse().unwrap(), Face::Internal))
+        .await;
 
     let sent = f.take_sent();
     assert_eq!(
@@ -406,7 +417,8 @@ Call-ID: df-ack@test\r\n\
 CSeq: 1 ACK\r\n\
 Content-Length: 0\r\n\r\n"
     );
-    let outcome = f.core.route_request(&parse_msg(&raw_ack), caller_src(), Face::External).await;
+    let outcome =
+        f.core.route_request(&parse_msg(&raw_ack), Arrival::at(caller_src(), Face::External)).await;
     assert_eq!(outcome.decision, RoutingDecisionKind::AckHop);
 
     let sent = f.take_sent();
@@ -453,7 +465,10 @@ Content-Length: 0\r\n\r\n"
     );
     let outcome = f
         .core
-        .route_request(&parse_msg(&raw), format!("{CALLEE}:5060").parse().unwrap(), Face::External)
+        .route_request(
+            &parse_msg(&raw),
+            Arrival::at(format!("{CALLEE}:5060").parse().unwrap(), Face::External),
+        )
         .await;
     assert_eq!(
         outcome.decision,
@@ -494,7 +509,10 @@ Content-Length: 0\r\n\r\n"
     );
     let outcome = f
         .core
-        .route_request(&parse_msg(&raw), format!("{W1}:5060").parse().unwrap(), Face::Internal)
+        .route_request(
+            &parse_msg(&raw),
+            Arrival::at(format!("{W1}:5060").parse().unwrap(), Face::Internal),
+        )
         .await;
     assert_eq!(outcome.decision, RoutingDecisionKind::WorkerOutbound);
     assert_eq!(outcome.target, Some(ProxyAddr::new(CALLER, 5060)));
@@ -599,7 +617,10 @@ async fn ack_of_a_final_from_another_port(
     let worker: SocketAddr = format!("{W1}:5060").parse().unwrap();
     let callee_send: SocketAddr = format!("{CALLEE}:{CALLEE_SEND_PORT}").parse().unwrap();
     let f = dual_face_core();
-    let outcome = f.core.route_request(&worker_bleg_invite(call_id), worker, Face::Internal).await;
+    let outcome = f
+        .core
+        .route_request(&worker_bleg_invite(call_id), Arrival::at(worker, Face::Internal))
+        .await;
     assert_eq!(outcome.target, Some(ProxyAddr::new(CALLEE, 5060)), "the INVITE's destination");
     let forwarded = f.take_sent();
     assert_eq!(forwarded[0].1, callee_src());
@@ -608,15 +629,17 @@ async fn ack_of_a_final_from_another_port(
     let SipMessage::Response(final_486) = callee_486(call_id, &invite_branch) else {
         panic!("response")
     };
-    f.core.handle_response(final_486, callee_send, Face::External).await;
+    f.core.handle_response(final_486, Arrival::at(callee_send, Face::External)).await;
     let relayed = f.take_sent();
     assert_eq!(relayed.len(), 1, "the 486 relays to the worker");
     assert_eq!(relayed[0].1, worker);
 
     let other = dual_face_core();
     let instance = if through_another_instance { &other } else { &f };
-    let ack =
-        instance.core.route_request(&worker_ack_of_the_486(call_id), worker, Face::Internal).await;
+    let ack = instance
+        .core
+        .route_request(&worker_ack_of_the_486(call_id), Arrival::at(worker, Face::Internal))
+        .await;
     let sent = instance.take_sent();
     assert_eq!(sent.len(), 1, "the ACK is forwarded: {:?}", ack.decision);
     let ack_branch = top_via_branch_of(&sent[0].2);
@@ -665,7 +688,10 @@ fn past_the_bound(msg: &SipMessage) -> SipMessage {
 async fn a_new_request_past_the_bound_is_answered_on_the_external_face() {
     let fx = dual_face_core();
     fx.core
-        .handle_request(past_the_bound(&caller_invite("past-ext")), caller_src(), Face::External)
+        .handle_request(
+            past_the_bound(&caller_invite("past-ext")),
+            Arrival::at(caller_src(), Face::External),
+        )
         .await;
     let sent = fx.take_sent();
     let [(face, dst, bytes)] = sent.as_slice() else { panic!("one answer: {sent:?}") };
@@ -680,7 +706,10 @@ async fn a_workers_request_past_the_bound_is_forwarded_on_the_internal_face() {
     let fx = dual_face_core();
     let worker: SocketAddr = format!("{W1}:5070").parse().expect("an address");
     fx.core
-        .handle_request(past_the_bound(&worker_bleg_invite("past-int")), worker, Face::Internal)
+        .handle_request(
+            past_the_bound(&worker_bleg_invite("past-int")),
+            Arrival::at(worker, Face::Internal),
+        )
         .await;
     let sent = fx.take_sent();
     let [(face, _, bytes)] = sent.as_slice() else { panic!("one forward: {sent:?}") };

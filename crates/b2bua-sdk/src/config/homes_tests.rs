@@ -8,7 +8,14 @@ fn address(text: &str) -> HomeAddress {
 
 fn home(name: &str, ip: &str, port: u16) -> Home {
     let transport = Transport::Udp;
-    Home { name: name.to_string(), ip: address(ip), port, transport, contact_host: None }
+    Home {
+        name: name.to_string(),
+        ip: address(ip),
+        port,
+        transport,
+        contact_host: None,
+        contact_port: None,
+    }
 }
 
 fn two_homes() -> B2buaConfig {
@@ -164,18 +171,56 @@ fn a_home_is_named_and_has_a_port() {
     assert!(refused.contains("home \"portless\" at 203.0.113.11 states port 0"), "{refused}");
 }
 
-#[test]
-fn homes_beyond_the_first_serve_a_node_alone() {
+/// A worker behind the proxy whose homes beyond the first stand for the outside addresses
+/// `outsides` of it, over TLS, all at the worker's own address.
+fn behind_the_proxy(outsides: &[(&str, u16)]) -> B2buaConfig {
     let mut config = two_homes();
     config.front = Front::single_face("192.0.2.1", 5060);
-    let refused = config.validate().expect_err("homes behind the proxy");
-    assert!(refused.contains("behind the front proxy"), "{refused}");
     config.homes.truncate(1);
-    assert!(config.validate_homes().is_ok(), "one home behind the proxy is today's node");
+    for (place, (host, port)) in outsides.iter().enumerate() {
+        config.homes.push(Home {
+            transport: Transport::Tls,
+            contact_host: Some(host.parse().expect("a host")),
+            contact_port: Some(*port),
+            ..home(&format!("outside-{place}"), "192.0.2.10", 5060)
+        });
+    }
+    config
 }
 
-/// Two homes at one address and port differ by their transport, and a Via
-/// tells which it states.
+#[test]
+fn a_home_behind_the_proxy_stands_for_one_of_its_outside_addresses() {
+    let config = behind_the_proxy(&[("sip1.example.com", 5061), ("sip2.example.com", 5061)]);
+    assert_eq!(config.validate(), Ok(()));
+    assert_eq!(config.home_contact(None), ("192.0.2.1", 5060), "the first home's");
+    assert_eq!(config.home_contact(Some("outside-0")), ("sip1.example.com", 5061));
+    assert_eq!(config.home_contact(Some("outside-1")), ("sip2.example.com", 5061));
+    assert_eq!(config.home_address(Some("outside-1")), ("192.0.2.10", 5060));
+}
+
+#[test]
+fn a_home_behind_the_proxy_that_stands_for_no_address_of_its_own_is_refused() {
+    let refused = |config: B2buaConfig| config.validate_homes().expect_err("a finding");
+    let twins = behind_the_proxy(&[("sip1.example.com", 5061), ("sip1.example.com", 5061)]);
+    let twins = refused(twins);
+    assert!(twins.contains("stand for one outside address"), "{twins}");
+
+    let mut config = behind_the_proxy(&[("sip1.example.com", 5061)]);
+    config.homes[1].contact_port = None;
+    let nowhere = refused(config);
+    assert!(nowhere.contains("states no outside address"), "{nowhere}");
+
+    let mut config = behind_the_proxy(&[("sip1.example.com", 5061)]);
+    config.homes[1].transport = Transport::Udp;
+    let datagrams = refused(config);
+    assert!(datagrams.contains("datagrams come to the first"), "{datagrams}");
+
+    let mut config = behind_the_proxy(&[]);
+    config.homes[0].contact_port = Some(5070);
+    let first = refused(config);
+    assert!(first.contains("the first home states an address"), "{first}");
+}
+
 #[test]
 fn homes_of_one_address_are_told_apart_by_their_transport() {
     let over = |name: &str, transport| Home { transport, ..home(name, "192.0.2.10", 5060) };

@@ -19,7 +19,7 @@ use sip_message::Transport;
 use crate::stream::{BindStreamOpts, ByteStreams, PeerIdentity, PeerName, StreamCounters};
 use crate::traffic::Traffic;
 use crate::types::{
-    BindError, BindErrorReason, BindUdpOpts, Recipient, SendError, SendErrorKind,
+    BindError, BindErrorReason, BindUdpOpts, ConnectionId, Recipient, SendError, SendErrorKind,
     UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 
@@ -86,6 +86,15 @@ pub trait UdpEndpoint: Send + Sync {
     /// authenticated. An endpoint that wraps another forwards it.
     fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
         let _ = dst;
+        None
+    }
+
+    /// The connection numbered `number` here, of the authenticated peer `peer` or of
+    /// nobody known, open or not: what [`send_on`](Self::send_on) takes to answer on
+    /// it, and that peer once it is gone. `None` where nothing is numbered. An endpoint
+    /// that wraps another forwards it.
+    fn connection_of(&self, number: u64, peer: Option<&PeerName>) -> Option<ConnectionId> {
+        let _ = (number, peer);
         None
     }
 
@@ -243,6 +252,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
     }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         (**self).reached_on(recipient, dst)
+    }
+    fn connection_of(&self, number: u64, peer: Option<&PeerName>) -> Option<ConnectionId> {
+        (**self).connection_of(number, peer)
     }
     fn peer_at(&self, dst: SocketAddr) -> Option<PeerName> {
         (**self).peer_at(dst)

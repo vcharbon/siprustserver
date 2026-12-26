@@ -32,6 +32,7 @@ use crate::headers::via_marks_same_face;
 use crate::observability::metrics::{Direction, Face, MessageResult, UntrustedClaim};
 use crate::trace::emit;
 
+use super::request::Arrival;
 use super::ProxyCore;
 use owner::OwnerRoute;
 
@@ -44,15 +45,10 @@ fn rejects_the_setup(status: u16, method: &Method) -> bool {
 }
 
 impl ProxyCore {
-    /// `src` is the datagram's source: the node that sent this final, which
-    /// is the hop a §17.1.1.3 ACK for it must reach. `face` is the face it
-    /// arrived on.
-    pub(super) async fn handle_response(
-        &self,
-        resp: SipResponse,
-        src: std::net::SocketAddr,
-        face: Face,
-    ) {
+    /// The source of `arrival` is the node that sent this final, which is the hop a
+    /// §17.1.1.3 ACK for it must reach.
+    pub(super) async fn handle_response(&self, resp: SipResponse, arrival: Arrival<'_>) {
+        let Arrival { src, face, .. } = arrival;
         let cseq = resp.cseq().clone();
         self.metrics.record_message(Direction::Inbound, MessageResult::Forwarded);
         self.metrics.record_response(cseq.method().as_str(), resp.status());
@@ -119,9 +115,12 @@ impl ProxyCore {
             self.metrics.record_message(Direction::Outbound, MessageResult::Dropped);
             return;
         };
-        let next_hop = ProxyAddr::new(host, port);
         let egress = self.egress.response(face, owner_named, marked);
-        let _ = self.send_to(&bytes, &next_hop, egress, None).await;
+        let msg = SipMessage::Response(resp);
+        let (whose, once_closed) = self.whose_response(&msg, arrival, (ours, next), egress);
+        let SipMessage::Response(resp) = msg else { return };
+        let next_hop = once_closed.map_or_else(|| ProxyAddr::new(host, port), ProxyAddr::from);
+        let _ = self.send_to(&bytes, &next_hop, egress, None, &whose).await;
         self.metrics.record_message(Direction::Outbound, MessageResult::Forwarded);
         if let Some(call_id) = &traced {
             emit::relayed(&self.traces, call_id, at_ms, &next_hop, &bytes);
@@ -141,7 +140,7 @@ impl ProxyCore {
     #[cfg(test)]
     pub(super) async fn handle_response_from(&self, resp: SipResponse, src: std::net::SocketAddr) {
         assert!(self.external.is_none(), "a dual-face test names the response's face");
-        self.handle_response(resp, src, Face::Internal).await
+        self.handle_response(resp, Arrival::at(src, Face::Internal)).await
     }
 
     /// Where a response arriving on the external face goes (ADR-0048): its next

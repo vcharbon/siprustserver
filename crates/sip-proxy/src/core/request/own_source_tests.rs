@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 
 use sip_message::SipMessage;
 
+use super::Arrival;
 use crate::core::dual_face_tests::{
     dual_face_core, parse_msg, CALLEE, EXT_PORT, EXT_VIP, INT_PORT, INT_VIP, W1,
 };
@@ -46,7 +47,8 @@ async fn a_request_from_the_proxys_own_address_is_answered_482() {
         [(ext_vip(), Face::Internal, "int"), (int_vip(), Face::External, "ext")]
     {
         let fx = dual_face_core();
-        let outcome = fx.core.route_request(&looped("INVITE", src, ""), src, face).await;
+        let outcome =
+            fx.core.route_request(&looped("INVITE", src, ""), Arrival::at(src, face)).await;
         assert_eq!(outcome.decision, RoutingDecisionKind::Reject, "from {src}");
         let sent = fx.take_sent();
         let [(on, dst, bytes)] = sent.as_slice() else { panic!("one answer: {sent:?}") };
@@ -61,7 +63,7 @@ async fn a_request_from_the_proxys_own_address_is_answered_482() {
 async fn an_ack_from_the_proxys_own_address_draws_nothing() {
     let fx = dual_face_core();
     let ack = looped("ACK", ext_vip(), ";tag=bobtag");
-    fx.core.route_request(&ack, ext_vip(), Face::Internal).await;
+    fx.core.route_request(&ack, Arrival::at(ext_vip(), Face::Internal)).await;
     let sent = fx.take_sent();
     assert!(sent.is_empty(), "nothing is sent: {sent:?}");
 }

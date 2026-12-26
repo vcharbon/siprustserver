@@ -104,18 +104,24 @@ pub(super) struct Served {
     advertised: Option<String>,
     /// Whether its messages come on connections.
     over_streams: bool,
+    /// Whether leaving them unread slows the peers that send them, and nobody else:
+    /// where the connections are its own, never on the link of a front proxy, which
+    /// carries the messages of every peer.
+    paused_when_full: bool,
 }
 
 impl Served {
     fn new(home: HomeId, Home { endpoint, advertised }: Home) -> Self {
-        let over_streams = endpoint.stream_counters().is_some();
-        Self { home, endpoint: Arc::from(endpoint), advertised, over_streams }
+        let over_streams = endpoint.transport().is_reliable();
+        let paused_when_full = endpoint.stream_counters().is_some();
+        let endpoint = Arc::from(endpoint);
+        Self { home, endpoint, advertised, over_streams, paused_when_full }
     }
 
-    /// The next message of this home, one of a connection only while `intake`
-    /// has room for it. Cancellation-safe.
+    /// The next message of this home, one of a connection of its own only while
+    /// `intake` has room for it. Cancellation-safe.
     async fn next(&self, intake: Intake<'_>) -> Option<UdpPacket> {
-        if self.over_streams {
+        if self.paused_when_full {
             intake.has_room().await;
         }
         self.endpoint.recv().await
@@ -205,7 +211,7 @@ impl Homes {
 
     /// The next datagram, with the home it arrived on; `None` once a home's
     /// endpoint is closed, or when there is no home. One home is read as
-    /// its endpoint alone. A message on a connection is taken only while
+    /// its endpoint alone. A message on a connection of its own is taken only while
     /// `intake` has room for it.
     pub(super) async fn recv(&mut self, intake: Intake<'_>) -> Option<(UdpPacket, HomeId)> {
         match self.served.as_slice() {

@@ -68,7 +68,7 @@ impl ActionExecutor<'_> {
         if let Some(target) = contact_uri(resp.contacts()) {
             straggler.remote_target = target;
         }
-        straggler.route_set = self.dialog_route_set(uac_route_set(resp), &call.call_ref, leg_id);
+        straggler.route_set = self.dialog_route_set(uac_route_set(resp), call, leg_id);
         if let Some(released) =
             call::helpers::sent_exchange(&straggler).filter(|x| x.emitted_ack.is_some())
         {

@@ -11,7 +11,7 @@ use sip_message::draft::RequestDraft;
 use sip_message::{SipMessage, SipRequest};
 
 use crate::addr::ProxyAddr;
-use crate::headers::{record_route, record_route_flagged, stated_owners};
+use crate::headers::{reached_over, record_route, record_route_flagged, stated_owners};
 use crate::observability::metrics::Face;
 use crate::strategy::RouteParams;
 
@@ -67,16 +67,19 @@ impl ProxyCore {
         let (external_party_adv, worker_party_adv) =
             if is_worker_outbound { (egress_adv, ingress_adv) } else { (ingress_adv, egress_adv) };
         let cross_face = ingress_adv != egress_adv;
+        let over = self.endpoint_of(egress).transport();
         let cookie_rr = match &stickiness {
             Some(params) => record_route(external_party_adv, params.iter()),
             None => record_route(external_party_adv, std::iter::empty()),
         };
+        let cookie_rr = reached_over(over, cookie_rr);
         let outbound_rr = match (&stickiness, cross_face) {
             (Some(params), true) => {
                 record_route_flagged(worker_party_adv, params.iter(), "outbound")
             }
             _ => record_route_flagged(worker_party_adv, std::iter::empty(), "outbound"),
         };
+        let outbound_rr = reached_over(over, outbound_rr);
         let draft = if is_worker_outbound {
             draft.push_front(outbound_rr).push_front(cookie_rr)
         } else {

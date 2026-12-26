@@ -75,7 +75,7 @@ impl ActionExecutor<'_> {
             .iter()
             .any(|l| l.leg_id == leg_id && l.disposition() == LegDisposition::Cancelling);
         let remote_target = contact_uri(resp.contacts()).unwrap_or_default();
-        let route_set = self.dialog_route_set(uac_route_set(resp), &call.call_ref, leg_id);
+        let route_set = self.dialog_route_set(uac_route_set(resp), call, leg_id);
         if !winner.is_empty() {
             self.track_b_early_dialog(call, leg_id, resp, &winner);
         }

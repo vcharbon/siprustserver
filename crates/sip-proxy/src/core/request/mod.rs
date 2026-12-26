@@ -70,14 +70,25 @@ use crate::addr::ProxyAddr;
 use crate::observability::metrics::{Direction, Face, MessageResult, RoutingDecisionKind};
 use crate::trace::emit;
 
+use super::connections::OnConnection;
 use super::ProxyCore;
 
-/// How a request reached this proxy: its datagram's source and the face it
-/// arrived on. An own final to it leaves on that face.
+/// How a message reached this proxy: its source, the face it arrived on, and the
+/// connection it came on, if any. An own final to a request leaves on that face.
 #[derive(Debug, Clone, Copy)]
-pub(in crate::core) struct Arrival {
+pub(in crate::core) struct Arrival<'a> {
     pub(in crate::core) src: SocketAddr,
     pub(in crate::core) face: Face,
+    /// `None` for a datagram, and on a proxy of one face, which answers by address.
+    pub(in crate::core) on: Option<&'a OnConnection>,
+}
+
+#[cfg(test)]
+impl Arrival<'_> {
+    /// A datagram from `src` on `face`.
+    pub(in crate::core) fn at(src: SocketAddr, face: Face) -> Self {
+        Self { src, face, on: None }
+    }
 }
 
 /// Outcome of routing a request — what to meter after the work is done.
@@ -100,11 +111,12 @@ impl ProxyCore {
     /// The request is recorded on its call's trace (ADR-0026) before it is routed:
     /// a datagram of a traced call after the one that opens its span is recorded
     /// here and only here, a repeat that reaches activation again included.
-    pub(super) async fn handle_request(&self, msg: SipMessage, src: SocketAddr, face: Face) {
+    pub(super) async fn handle_request(&self, msg: SipMessage, arrival: Arrival<'_>) {
+        let Arrival { src, face, .. } = arrival;
         let start_ms = self.now_ms();
         let SipMessage::Request(req) = &msg else { return };
         if let Some(refusal) = self.first_ingress_refusal(req, src, face) {
-            self.refuse_unparsed(&refusal, src, face).await;
+            self.refuse_unparsed(&refusal, arrival).await;
             return;
         }
         self.metrics.record_message(Direction::Inbound, MessageResult::Forwarded);
@@ -115,7 +127,7 @@ impl ProxyCore {
         emit::sip_in(&self.traces, call_id, at_ms, src, req.image());
         let initial_invite = matches!(req.method(), Method::Invite) && req.to().tag().is_none();
 
-        let outcome = self.route_request(&msg, src, face).await;
+        let outcome = self.route_request(&msg, arrival).await;
 
         // ADR-0026 §4
         if initial_invite && outcome.decision == RoutingDecisionKind::Reject {
@@ -134,7 +146,7 @@ impl ProxyCore {
     #[cfg(test)]
     pub(in crate::core) async fn handle_request_from(&self, msg: SipMessage, src: SocketAddr) {
         assert!(self.external.is_none(), "a dual-face test names the request's face");
-        self.handle_request(msg, src, Face::Internal).await
+        self.handle_request(msg, Arrival::at(src, Face::Internal)).await
     }
 
     /// A test's `route_request`, as [`Self::handle_request_from`].
@@ -145,6 +157,6 @@ impl ProxyCore {
         src: SocketAddr,
     ) -> RouteOutcome {
         assert!(self.external.is_none(), "a dual-face test names the request's face");
-        self.route_request(msg, src, Face::Internal).await
+        self.route_request(msg, Arrival::at(src, Face::Internal)).await
     }
 }

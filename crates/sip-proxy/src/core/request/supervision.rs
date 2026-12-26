@@ -37,7 +37,7 @@ impl ProxyCore {
     pub(super) async fn answer_supervision(
         &self,
         req: &SipRequest,
-        arrival: Arrival,
+        arrival: Arrival<'_>,
     ) -> Option<RouteOutcome> {
         let capabilities = self.supervision.as_ref()?;
         if req.method() != Method::Options

@@ -25,6 +25,18 @@ impl FailoverHarness {
         self.spawn_proxy_inner(addr, workers, None).await
     }
 
+    /// [`spawn_proxy`](Self::spawn_proxy), the proxy holding connections at the outside
+    /// addresses of this harness too.
+    pub async fn spawn_proxy_with_connections(
+        &mut self,
+        addr: &str,
+        workers: &[(&str, SocketAddr)],
+    ) -> ProxySut {
+        let mut proxy = self.spawn_proxy(addr, workers).await;
+        self.hold_connections(&mut proxy, workers).await;
+        proxy
+    }
+
     pub(super) async fn spawn_proxy_inner(
         &self,
         addr: &str,
@@ -68,6 +80,7 @@ impl FailoverHarness {
             probe_task,
             notices,
             node,
+            connections: None,
         }
     }
 
@@ -129,6 +142,7 @@ impl FailoverHarness {
             probe_task: None,
             notices,
             node,
+            connections: None,
         }
     }
 }

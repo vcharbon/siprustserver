@@ -70,7 +70,7 @@ impl ActionExecutor<'_> {
         // (UAC side). Without this a PRACK/UPDATE on the early dialog rides the
         // preloaded bootstrap Route only and under-reproduces the route set (the
         // §12.2.1.1 audit catches it behind a front proxy).
-        let route_set = self.dialog_route_set(uac_route_set(resp), &call.call_ref, source_leg_id);
+        let route_set = self.dialog_route_set(uac_route_set(resp), call, source_leg_id);
         // An early dialog opened behind this stack's CANCEL of the INVITE is
         // ending from the start (RFC 3261 §9.1).
         let state = if leg.cancel_sent() {
@@ -267,7 +267,7 @@ impl ActionExecutor<'_> {
         // Record-Route entries in forward order, one entry per recorded route (a
         // comma-combined header — the proxy's double-record-route halves — is
         // two), same as the b-leg path above.
-        let route_set = self.dialog_route_set(uas_route_set(&a_invite), &call.call_ref, &a_leg_id);
+        let route_set = self.dialog_route_set(uas_route_set(&a_invite), call, &a_leg_id);
         let invite_cseq = i64::from(a_invite.cseq().seq());
         let mut dialog = caller_facing_dialog(&tag, &call.a_leg_invite.from_tag, invite_cseq);
         dialog.remote_target = remote_target;
@@ -311,13 +311,15 @@ impl ActionExecutor<'_> {
     pub(super) fn dialog_route_set(
         &mut self,
         read: Result<Vec<String>, SipParseError>,
-        call_ref: &str,
+        call: &Call,
         leg_id: &str,
     ) -> Vec<String> {
         match read {
             Ok(set) => set,
             Err(err) => {
-                let fallback = relay::outbound_proxy_route_set(self.config);
+                let call_ref = &call.call_ref;
+                let over = self.config.home_transport(relay::leg_home(call, leg_id));
+                let fallback = relay::outbound_proxy_route_set(self.config, over);
                 let route = fallback.first().map(String::as_str).unwrap_or("<none configured>");
                 tracing::warn!(
                     %call_ref,
