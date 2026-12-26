@@ -32,14 +32,14 @@ use sip_message::header::{HeaderName, MediaType, ParamValue, RSeq};
 use sip_message::types::SipResponse;
 
 /// `user`'s description number `version`: one audio stream on `port`.
-fn sdp(user: &str, version: u32, port: u16) -> String {
+pub(crate) fn sdp(user: &str, version: u32, port: u16) -> String {
     format!(
         "v=0\r\no={user} 1 {version} IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n\
          m=audio {port} RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n"
     )
 }
 
-fn body_of(resp: &SipResponse) -> String {
+pub(crate) fn body_of(resp: &SipResponse) -> String {
     String::from_utf8_lossy(resp.body()).into_owned()
 }
 
@@ -63,7 +63,7 @@ fn offering_100rel(mut route: RouteDecision) -> NewCallResponse {
 
 /// alice and bob either side of a B2BUA that declares `100rel` toward each,
 /// masking the 18x under `mask` where one is named.
-async fn scene(name: &str, mask: Option<RelayFirst18xStrategy>) -> B2buaScene {
+pub(crate) async fn scene(name: &str, mask: Option<RelayFirst18xStrategy>) -> B2buaScene {
     B2buaScene::with_b2bua(name, |bob_port| {
         let decision = ScriptedDecisionEngine::builder().fallback(move |_req| {
             offering_100rel(match mask {
@@ -77,7 +77,7 @@ async fn scene(name: &str, mask: Option<RelayFirst18xStrategy>) -> B2buaScene {
 }
 
 /// alice's INVITE offers and states no `100rel`; bob holds it.
-async fn invited(s: &B2buaScene) -> (ClientInvite, ServerTxn) {
+pub(crate) async fn invited(s: &B2buaScene) -> (ClientInvite, ServerTxn) {
     let offer = sdp("alice", 1, 10000);
     let call = s.alice.invite(&s.bob).with_sdp(&offer).through(s.b2bua.addr).send().await;
     let uas = s.bob.receive("INVITE").await;
@@ -86,7 +86,12 @@ async fn invited(s: &B2buaScene) -> (ClientInvite, ServerTxn) {
 
 /// `answerer` answers the offer of `offered` in a reliable 183 numbered
 /// `rseq`, which the stack acknowledges.
-async fn answers_reliably(offered: &mut ServerTxn, answerer: &Agent, rseq: u32, answer: &str) {
+pub(crate) async fn answers_reliably(
+    offered: &mut ServerTxn,
+    answerer: &Agent,
+    rseq: u32,
+    answer: &str,
+) {
     offered.respond(183, "Session Progress").reliable(rseq).with_sdp(answer).await;
     answerer.receive("PRACK").await.respond(200, "OK").await;
 }
@@ -98,7 +103,7 @@ fn assert_plain(shown: &SipResponse, answer: &str) {
 }
 
 /// The established call of `s`, bob answering in his 200: her dialog and his.
-async fn established(s: &B2buaScene) -> (Dialog, Dialog) {
+pub(crate) async fn established(s: &B2buaScene) -> (Dialog, Dialog) {
     let (mut call, mut uas) = invited(s).await;
     uas.respond(200, "OK").with_sdp(&sdp("bob", 1, 20000)).await;
     call.expect(200).await;

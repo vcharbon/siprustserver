@@ -434,6 +434,7 @@ mod untyped_options_body;
 mod unusable_record_route;
 mod update_across_a_2xx_offer;
 mod update_matrix;
+mod update_offer_over_an_unshown_answer;
 mod update_offer_pending;
 mod update_response_relay;
 mod uri_maddr_target;
