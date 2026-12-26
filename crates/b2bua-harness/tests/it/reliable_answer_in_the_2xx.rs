@@ -282,6 +282,31 @@ async fn a_200_carrying_another_body_keeps_it_beside_the_answer() {
     s.finish().await;
 }
 
+/// alice offers `100rel` on her INVITE and acknowledges the answer herself:
+/// bob's bodiless 200 reaches her as he sent it.
+#[tokio::test(start_paused = true)]
+async fn a_bodiless_200_to_the_initial_invite_stays_so_where_she_acknowledged_the_answer() {
+    let s = scene("reliable-answer-initial-acknowledged", None).await;
+    let offer = sdp("alice", 1, 10000);
+    let invite = s.alice.invite(&s.bob).with_sdp(&offer).with_header("Supported", "100rel");
+    let mut call = invite.through(s.b2bua.addr).send().await;
+    let mut uas = s.bob.receive("INVITE").await;
+    let answer = sdp("bob", 1, 20000);
+    uas.respond(183, "Session Progress").reliable(1).with_sdp(&answer).await;
+    let shown = call.expect(183).await;
+    assert_eq!(body_of(&shown), answer, "the answer, reliably");
+    let mut prack = call.try_prack(&shown).await.expect("a reliable 183");
+    s.bob.receive("PRACK").await.respond(200, "OK").await;
+    prack.expect(200).await;
+
+    uas.respond(200, "OK").await;
+    assert_eq!(body_of(&call.expect(200).await), "", "she holds the answer");
+    let mut dialog = call.ack().await;
+    s.bob.receive("ACK").await;
+    s.hangup(&mut dialog).await;
+    s.finish().await;
+}
+
 /// alice offers `100rel` on her re-INVITE alone. She acknowledges the answer
 /// to it herself, so bob's bodiless 200 reaches her bodiless, and the answer
 /// to her initial INVITE, shown her unreliably, is not given again.
