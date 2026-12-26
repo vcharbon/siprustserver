@@ -248,9 +248,10 @@ impl ActionExecutor<'_> {
         self.ack_rejecting_offer(call, fx, leg_id, &offer);
     }
 
-    /// ACK `leg_id`'s confirmed dialog on this stack's own account, answering
+    /// ACK `leg_id`'s established dialog on this stack's own account, answering
     /// `offer`, the offer its 2xx made, with every stream rejected (RFC 3264
-    /// §6), in the session this stack stated on the dialog (§8).
+    /// §6), in the session this stack stated on the dialog (§8), a BYE already
+    /// answered there or not.
     pub(super) fn ack_rejecting_offer(
         &mut self,
         call: &mut Call,
@@ -259,7 +260,7 @@ impl ActionExecutor<'_> {
         offer: &[u8],
     ) {
         let Some(leg) = call::helpers::find_leg(call, leg_id) else { return };
-        let origin = leg.dialogs.confirmed().and_then(|d| relay::next_origin_on(leg, d));
+        let origin = leg.dialogs.established().and_then(|d| relay::next_origin_on(leg, d));
         let options = sip_message::BuildHeldSdpOptions {
             local_ip: self.config.home_address(leg.home.as_deref()).0.to_string(),
             now_ms: self.now_ms,
