@@ -49,7 +49,9 @@ silence".
    later timeout of the transaction is reported. A provisional after the
    report leaves Timer B armed: the long INVITE bound is not swapped in. A
    node that takes the call over reads the same end from the record
-   (`OutboundInvite::timer_b_at_ms`).
+   (`OutboundInvite::timer_b_at_ms`). One that finds no word of the hop there
+   sends the INVITE again, which a live hop answers (RFC 3261 §17.2.1), and runs
+   the deadline and Timer B from that copy.
 5. **Only the initial INVITE reads it.** An in-dialog INVITE and every
    non-INVITE keep Timer B / Timer F, and a provisional before the deadline
    swaps in the long `invite_txn_timeout_sec` bound as before.
@@ -72,4 +74,5 @@ silence".
 (`b_leg_that_draws_nothing_fails_at_the_first_response_bound_as_response`),
 `b2bua-harness/tests/it/timed_out_invite_cancel.rs`
 (`a_silent_hop_let_stand_answers_the_caller_480`),
-`sip-txn/tests/it/hop_alive.rs`.
+`sip-txn/tests/it/hop_alive.rs`, `sip-txn/tests/it/seed_timer_b.rs`,
+`failover-harness/tests/it/hop_dialled_by_a_lost_worker.rs`.

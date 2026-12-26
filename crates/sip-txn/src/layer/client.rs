@@ -205,14 +205,8 @@ impl Owner {
         self.open_txn_with(head, |txn| txn.peer = hop.peer);
         let (max_ms, timeout_kind) = self.client_timeout(txn_type, &msg);
         self.start_client_retransmit(&branch, buf, dest, max_ms, timeout_kind);
-        if txn_type == TxnKind::Invite
-            && msg.to().tag().is_none()
-            && self.invite_first_response_timeout_ms <= max_ms
-        {
-            self.arm(
-                Timer::FirstResponse(branch.clone()),
-                ms(self.invite_first_response_timeout_ms),
-            );
+        if txn_type == TxnKind::Invite {
+            self.arm_first_response(&branch, &msg, max_ms);
         }
 
         match txn_type {

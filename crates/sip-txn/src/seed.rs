@@ -9,8 +9,8 @@ use sip_message::{SipRequest, SipResponse};
 /// One transaction to rebuild, typed on the record's terms
 /// ([`TransactionLayer::seed`](crate::TransactionLayer::seed)). The first copy
 /// of its request, and of its final, already left the wire from the node that
-/// held it: an INVITE seed runs no retransmit ladder; a client one the record
-/// holds no provisional for re-sends its INVITE once, unless it gave up.
+/// held it. A client INVITE the record holds no provisional for is re-sent at the
+/// seed, unless it gave up; no other INVITE seed is.
 #[derive(Debug, Clone)]
 pub enum TxnSeed {
     /// A client INVITE this side sent toward `dest`, still awaiting its final:
@@ -18,10 +18,11 @@ pub enum TxnSeed {
     /// `lg` params. No retransmit ladder runs. `bound_ms` is what is left
     /// of the Timer B the first copy started, for an INVITE nothing answered
     /// (RFC 3261 §17.1.1.2): the seed then ends unreported, its hop reported
-    /// dead already (ADR-0044); with none the INVITE bound is armed from the seed.
+    /// dead already (ADR-0044); with none the seed runs from now as an INVITE just
+    /// sent, or on the INVITE bound where a provisional is on record.
     /// `provisional` says the record holds a provisional for it: the seed opens
     /// `Proceeding`, else `Trying`, where a CANCEL waits for one (RFC 3261
-    /// §9.1), and the INVITE is re-sent once at the seed so the callee resends
+    /// §9.1), and the INVITE is re-sent at the seed so the callee resends
     /// its latest provisional (§17.2.1).
     /// `cancel` is a CANCEL the record says this side sent for it: held until
     /// its first provisional (§9.1), so sent at the seed, with no INVITE, on

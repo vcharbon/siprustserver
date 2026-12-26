@@ -480,7 +480,7 @@ pub(super) struct Transaction {
     /// as [`last_response`](Self::last_response). On an Accepted INVITE client
     /// txn, the INVITE's image, which stands in for `original_request`.
     pub(super) retransmit_buf: Option<Bytes>,
-    /// On a client INVITE seeded `Trying` (ADR-0014): its INVITE, re-sent once
+    /// On a client INVITE seeded `Trying` (ADR-0014): its INVITE, re-sent
     /// at the seed (ADR-0058 X1), taken at that send.
     pub(super) seed_resend: Option<Bytes>,
     /// On a client INVITE that took a non-2xx final: its ACK and where it

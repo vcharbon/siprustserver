@@ -53,14 +53,14 @@ wait. A CANCEL the record says was sent with no provisional on record is still
 held when the node that sent it dies: the record keeps the headers it stated
 (`OutboundInvite::cancel_headers`), and the seed carries it rebuilt, held on
 the `Trying` transaction until the callee's first provisional reaches the
-survivor. A `Trying` seed runs no Timer A ladder but re-sends its INVITE once,
-at the seed, as a client in `Trying` retransmits (§17.1.1.2): the callee's
+survivor. A `Trying` seed re-sends its INVITE at the seed, as a client in
+`Trying` retransmits (§17.1.1.2): the callee's
 server transaction answers that retransmission with its latest provisional
 (§17.2.1), which the survivor takes — a reliable one PRACKed — and which
 releases a CANCEL held on it (carried by the seed or sent later by the
-survivor). One resend only; the INVITE bound still ends a callee that answers
-nothing, and what is left of its Timer B an INVITE whose hop was reported dead
-(ADR-0044). Past it the seed sends nothing and holds the CANCEL for the 64·T1 of
+survivor). A callee that answers nothing ends as one dialled at the seed does
+(Timer A, the first-response deadline, Timer B); an INVITE whose hop was reported
+dead is re-sent once and ends at what is left of its Timer B (ADR-0044). Past it the seed sends nothing and holds the CANCEL for the 64·T1 of
 the give-up.
 
 ### X2 — The caller is answered at once

@@ -2,12 +2,12 @@
 //! re-INVITE is relayed to the callee and replicated; its serving node's 100 is
 //! lost on the way to the caller, so the caller's re-send takes the call over
 //! on the survivor (RFC 3261 §17.1.1.2). The callee answered the relayed
-//! re-INVITE with a 100 at once, to the serving node, and says nothing more:
+//! re-INVITE with a 100 at once, to the serving node, repeats it to the copy the
+//! survivor sends (§17.2.1) and says nothing more:
 //! the survivor's seeded client transaction gives up at the INVITE bound, the
 //! survivor ends the dialog it got no answer on (§12.2.1.2) — the caller's
-//! pending re-INVITE draws its 487 (§15.1.2), the callee draws no CANCEL (the
-//! record holds no provisional for the round, §9.1) and both parties draw a
-//! BYE, the callee answering its pending re-INVITE 487 (§15.1.2) — and the
+//! pending re-INVITE draws its 487 (§15.1.2), the callee its CANCEL (§9.1) — and both
+//! parties draw a BYE, the callee answering its pending re-INVITE 487 (§15.1.2) — and the
 //! call ends with one CDR and full release on both nodes.
 //!
 //! Two ways to the takeover: the caller's re-send with the kill unannounced to
@@ -69,6 +69,7 @@ async fn a_taken_over_reinvite_round_the_callee_never_answers_gives_up_at_its_bo
     fh.advance(Duration::from_millis(200)).await;
     assert_taken_over_once(survivor_of(&pri_ord, &w_b1, &w_b2), hydrated_before);
     assert_eq!(round_invites_sent_to(&fh, bob.addr(), REOFFER), 1, "one b-leg INVITE");
+    at_bob.respond(100, "Trying").await;
 
     // ── The seeded round gives up at its bound, not before ──────────────────
     fh.advance(invite_bound() - Duration::from_secs(1)).await;
@@ -89,7 +90,7 @@ async fn a_taken_over_reinvite_round_the_callee_never_answers_gives_up_at_its_bo
     assert_eq!(round_final.status(), 487, "the pending re-INVITE ends with the dialog");
     reinvite.ack_non_2xx(&round_final).await.expect("the caller hop-ACKs the 487");
     alice.receive("BYE").await.respond(200, "OK").await;
-    // The callee's next request is the BYE: no CANCEL comes first (§9.1).
+    bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
     let mut bye = bob.receive("BYE").await;
     bye.respond(200, "OK").await;
     at_bob.respond(487, "Request Terminated").await;
@@ -123,6 +124,7 @@ async fn a_reinvite_round_in_flight_at_its_nodes_departure_gives_up_at_its_bound
     let hydrated_before = kill_announced(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     assert_taken_over_once(survivor_of(&pri_ord, &w_b1, &w_b2), hydrated_before);
     assert_eq!(round_invites_sent_to(&fh, bob.addr(), REOFFER), 1, "one b-leg INVITE");
+    at_bob.respond(100, "Trying").await;
 
     // ── The seeded round gives up at its bound, not before ──────────────────
     fh.advance(invite_bound() - Duration::from_secs(1)).await;
@@ -134,6 +136,7 @@ async fn a_reinvite_round_in_flight_at_its_nodes_departure_gives_up_at_its_bound
     let round_final = reinvite.expect(487).await;
     assert_eq!(round_final.status(), 487, "the pending re-INVITE ends with the dialog");
     alice.receive("BYE").await.respond(200, "OK").await;
+    bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
     let mut bye = bob.receive("BYE").await;
     bye.respond(200, "OK").await;
     at_bob.respond(487, "Request Terminated").await;

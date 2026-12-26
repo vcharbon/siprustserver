@@ -9,8 +9,9 @@ use sip_message::received::response_destination;
 use sip_message::{serialize, Method, SipMessage, SipRequest, SipResponse};
 
 use crate::seed::{Reoffer, TxnSeed};
-use crate::timers::ms;
+use crate::timers::{ms, TIMER_B};
 use call::{TxnKind, TxnTimeoutKind};
+use sip_retransmit::{Class, Ladder, Schedule};
 
 use super::budget_gate::Direction;
 use super::home::{Arrival, HomeId, Homes};
@@ -339,12 +340,15 @@ impl Owner {
     /// no retransmit ladder: the node that sent it ran Timer A. It opens
     /// `Proceeding` when the record holds a provisional for it, else `Trying`,
     /// so a CANCEL on it waits for one (RFC 3261 §9.1). A `Trying` seed
-    /// re-sends its INVITE once, at the seed, as a client in `Trying`
+    /// re-sends its INVITE at the seed, as a client in `Trying`
     /// retransmits (§17.1.1.2): the callee's server transaction answers that
     /// copy with its latest provisional (§17.2.1), so the copy learns a
     /// provisional the record lost, PRACKs a reliable one, and releases a
     /// CANCEL held on it. The bound runs from the seed, for `bound_ms`
-    /// where the seed states what is left of the first copy's Timer B.
+    /// where the seed states what is left of the first copy's Timer B. A
+    /// `Trying` seed that states none runs as an INVITE sent now, a hop silent
+    /// to that copy being a dead one: Timer A, whose first rung is that copy,
+    /// Timer B and the first-response deadline (ADR-0044).
     /// `cancel` is held on it ([`seed_held_cancel`](Self::seed_held_cancel)), and leaves at the seed
     /// of one in `Proceeding`. `false` when the INVITE
     /// names no branch or a client transaction holds it.
@@ -356,7 +360,16 @@ impl Owner {
         cancel: Option<Box<SipRequest>>,
     ) -> bool {
         let Some(branch) = self.vacant_client_branch(&invite) else { return false };
-        let full = self.invite_initial_timeout_ms;
+        let sent_now = !provisional && bound_ms.is_none();
+        let (full, kind) = if sent_now {
+            self.client_timeout(TxnKind::Invite, &invite)
+        } else {
+            (self.invite_initial_timeout_ms, TxnTimeoutKind::Transaction)
+        };
+        let ladder = sent_now.then(|| self.invite_ladder(full)).flatten();
+        if sent_now {
+            self.arm_first_response(&branch, &invite, full);
+        }
         let left = ms(bound_ms.map_or(full, |left| left.min(full)));
         let bound = self.arm(Timer::ClientTimeout(branch.clone()), left);
         let resend = (!provisional)
@@ -364,8 +377,9 @@ impl Owner {
         let state = if provisional { TxnState::Proceeding } else { TxnState::Trying };
         let head = client_invite_head(call_ref, &branch, invite, dest, state);
         self.open_txn_with(head, |txn| {
-            txn.timeout_kind = TxnTimeoutKind::Transaction;
+            txn.timeout_kind = kind;
             txn.timeout_key = Some(bound);
+            txn.ladder = ladder;
             txn.seed_resend = resend;
             txn.dead_hop_reported = bound_ms.is_some();
         });
@@ -416,6 +430,13 @@ impl Owner {
         true
     }
 
+    /// Timer A of a seeded INVITE bounded at `max_ms`, on the home a seed
+    /// opens on; `None` where that home's transport retransmits nothing.
+    fn invite_ladder(&self, max_ms: u64) -> Option<Ladder> {
+        let schedule = Schedule::rfc(Class::InviteClient).with_give_up(ms(max_ms.min(TIMER_B)));
+        self.ladder_on(HomeId::FIRST, schedule).map(|(ladder, _)| ladder)
+    }
+
     /// The branch of `invite`, `None` where it names none or a client
     /// transaction holds it.
     fn vacant_client_branch(&self, invite: &SipRequest) -> Option<String> {
@@ -423,11 +444,11 @@ impl Owner {
         (!self.clients.contains_key(branch)).then(|| branch.to_string())
     }
 
-    /// Re-send, once, the INVITE of the seeded `Trying` transaction at
-    /// `branch`: the callee's server transaction answers it with its latest
-    /// provisional (RFC 3261 §17.2.1). No ladder: the one fire re-arms
-    /// nothing. A transaction past its bound, or whose INVITE was already
-    /// re-sent, re-sends nothing.
+    /// Re-send the INVITE of the seeded `Trying` transaction at `branch`: the
+    /// callee's server transaction answers it with its latest provisional (RFC
+    /// 3261 §17.2.1). Its ladder, if it has one, goes on from there. A
+    /// transaction past its bound, or whose INVITE was already re-sent,
+    /// re-sends nothing.
     pub(super) fn release_seed_resend(&mut self, branch: &str) {
         let Some(buf) = self
             .clients

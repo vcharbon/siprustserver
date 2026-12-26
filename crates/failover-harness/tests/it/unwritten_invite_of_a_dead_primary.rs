@@ -306,7 +306,7 @@ async fn a_dead_primarys_undecided_invite_is_left_to_the_takeover() {
 }
 
 /// The caller sends the copies Timer A owes, from T1 on, until a final
-/// beyond those she heard before reaches her or her Timer B fires.
+/// to `call` reaches her or her Timer B fires.
 /// `probe_reads_dead`: the proxy's probe reads that worker dead this long
 /// after the INVITE.
 pub(crate) async fn retransmit_until_a_final(
@@ -315,7 +315,6 @@ pub(crate) async fn retransmit_until_a_final(
     alice: &Agent,
     mut probe_reads_dead: Option<(Duration, &str)>,
 ) {
-    let heard = finals_to(cluster, alice).len();
     let (mut now, mut next, mut gap) = (Duration::ZERO, T1, T1 * 2);
     while next < TIMER_B {
         if let Some((at, worker)) = probe_reads_dead.take_if(|(at, _)| *at < next) {
@@ -325,7 +324,7 @@ pub(crate) async fn retransmit_until_a_final(
         }
         cluster.fh.advance(next - now).await;
         now = next;
-        if finals_to(cluster, alice).len() > heard {
+        if !finals_of(cluster, call, alice).is_empty() {
             return;
         }
         call.retransmit().await;
@@ -347,16 +346,29 @@ pub(crate) fn finals_to(cluster: &Cluster, alice: &Agent) -> Vec<(u16, u64)> {
     finals.collect()
 }
 
+/// [`finals_to`] of `call`'s own INVITE.
+pub(crate) fn finals_of(cluster: &Cluster, call: &ClientInvite, alice: &Agent) -> Vec<(u16, u64)> {
+    let of_the_call =
+        |(cseq, status, _): &(u32, u16, u64)| *cseq == call.invite_cseq() && *status >= 200;
+    let finals = invite_responses(cluster, alice).into_iter().filter(of_the_call);
+    finals.map(|(_, status, at)| (status, at)).collect()
+}
+
 /// Every response to an INVITE delivered to `alice`, by status, with when it
 /// arrived.
 pub(crate) fn responses_to(cluster: &Cluster, alice: &Agent) -> Vec<(u16, u64)> {
+    invite_responses(cluster, alice).into_iter().map(|(_, status, at)| (status, at)).collect()
+}
+
+/// [`responses_to`], each after its CSeq number.
+fn invite_responses(cluster: &Cluster, alice: &Agent) -> Vec<(u32, u16, u64)> {
     let parser = CustomParser::new();
     let delivered = cluster.fh.sip_entries().into_iter().filter(|e| e.delivered);
     delivered
         .filter(|e| e.to == alice.addr())
         .filter_map(|e| match parser.parse(&e.raw) {
             Ok(SipMessage::Response(r)) if *r.cseq().method() == Method::Invite => {
-                Some((r.status(), e.received_ms.unwrap_or(e.sent_ms)))
+                Some((r.cseq().seq(), r.status(), e.received_ms.unwrap_or(e.sent_ms)))
             }
             _ => None,
         })

@@ -7,7 +7,8 @@
 //! node's departure is announced its backup takes the call over at once and
 //! ends it at that deadline, as the node would have: the caller gets its 480,
 //! the callee its CANCEL (held while its INVITE drew no provisional, §9.1, the
-//! INVITE re-sent once so the callee resends its latest one, §17.2.1). An
+//! INVITE re-sent so the callee resends its latest one, §17.2.1). A callee
+//! silent to that copy too is given up on at the first-response deadline. An
 //! established call of the same node, with nothing in flight, is not taken
 //! over: it stays reactive (ADR-0014 §1).
 //!
@@ -27,7 +28,7 @@ use scenario_harness::Inbound;
 use crate::departure_support::{
     bring_up_deciding, call_id_placed_on, kill_announced, CountedDecision,
 };
-use crate::inflight_resend::{reboot_and_reclaim, settle_to_one_cdr};
+use crate::inflight_resend::{reboot_and_reclaim, settle_to_one_cdr, KILL_SETTLE};
 
 pub(crate) const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 pub(crate) const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
@@ -37,6 +38,8 @@ const BOB: &str = "127.0.0.1:5070";
 
 /// The route's ring deadline.
 const NO_ANSWER: Duration = Duration::from_secs(10);
+/// The default first-response deadline (ADR-0044), from the INVITE the backup sends.
+const FIRST_RESPONSE_MS: i64 = 5_000;
 /// How late after its deadline the caller's final may arrive.
 const DEADLINE_SLACK_MS: i64 = 1_000;
 
@@ -308,6 +311,7 @@ async fn a_call_ringing_at_its_nodes_departure_ends_at_its_replicated_deadline()
 async fn a_call_whose_callee_sent_a_100_alone_ends_at_its_replicated_deadline() {
     let mut p = place("trying-callee-departure", Callee::TryingOnly).await;
     let deadline = depart(&mut p).await;
+    p.at_bob.respond(100, "Trying").await;
     ring_until(&p, deadline).await;
     p.fh.advance(Duration::from_millis(600)).await;
     final_at(&mut p, deadline).await;
@@ -324,9 +328,11 @@ async fn a_call_whose_callee_sent_a_100_alone_ends_at_its_replicated_deadline() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_call_whose_callee_is_silent_ends_at_its_replicated_deadline() {
+async fn a_call_whose_callee_is_silent_ends_at_the_backups_first_response_deadline() {
     let mut p = place("silent-callee-departure", Callee::Silent).await;
-    let deadline = depart(&mut p).await;
+    let rings_until = depart(&mut p).await;
+    let deadline = p.fh.now_ms() - KILL_SETTLE.as_millis() as i64 + FIRST_RESPONSE_MS;
+    assert!(deadline < rings_until, "a silent hop is given up on before a ringing one");
     ring_until(&p, deadline).await;
     p.fh.advance(Duration::from_millis(600)).await;
     final_at(&mut p, deadline).await;

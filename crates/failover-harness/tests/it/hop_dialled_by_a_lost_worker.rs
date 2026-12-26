@@ -17,7 +17,7 @@ use scenario_harness::ServerTxn;
 
 use crate::dead_hop_leg_taken_over::ANSWER;
 use crate::departure_support::{bring_up_deciding, kill_announced, placed};
-use crate::inflight_resend::{settle_to_one_cdr, split_mut, survivor_of, REPLICATE};
+use crate::inflight_resend::{settle_to_one_cdr, split_mut, REPLICATE};
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 

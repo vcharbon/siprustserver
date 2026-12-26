@@ -25,6 +25,15 @@ impl Owner {
         }
     }
 
+    /// Arm the first-response deadline of `invite`, sent on `branch` and given
+    /// up on at `max_ms`: an initial INVITE's alone, and none past its give-up.
+    pub(super) fn arm_first_response(&mut self, branch: &str, invite: &SipRequest, max_ms: u64) {
+        let deadline_ms = self.invite_first_response_timeout_ms;
+        if invite.to().tag().is_none() && deadline_ms <= max_ms {
+            self.arm(Timer::FirstResponse(branch.to_string()), ms(deadline_ms));
+        }
+    }
+
     /// The TU's first-response deadline on an initial INVITE (ADR-0044): a
     /// branch still unanswered is reported dead to the TU, once, and the
     /// transaction keeps Timer A to Timer B, where it gives up unreported. A

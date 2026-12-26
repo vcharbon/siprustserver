@@ -1,10 +1,12 @@
-//! Client INVITE seeds of a hop already reported dead: one bounded by what is
-//! left of its first copy's Timer B, one Timer B ended (RFC 3261 §17.1.1.2).
+//! Client INVITE seeds and the bounds of a hop that says nothing (RFC 3261
+//! §17.1.1.2): a hop already reported dead, inside its first copy's Timer B and
+//! past it, and a hop nothing is known of.
 
 use crate::common;
+use call::TxnTimeoutKind;
 use common::*;
 use sip_message::{SipMessage, SipRequest};
-use sip_txn::{TransactionEvent, TxnSeed};
+use sip_txn::{TransactionConfig, TransactionEvent, TxnSeed};
 
 const CALL_REF: &str = "w0|seed-bound@10.0.0.9|atag";
 const CALL_ID: &str = "seed-bound";
@@ -12,6 +14,34 @@ const BRANCH: &str = "z9hG4bK-seed-bound";
 
 /// Timer B and the hold that follows a give-up, 64·T1 each.
 const HOLD_MS: u64 = 32_000;
+
+/// The first-response deadline of [`first_response_stack`].
+const FIRST_RESPONSE_MS: u64 = 5_000;
+
+/// The bound of an INVITE in Proceeding, past Timer B.
+const RINGING_MS: u64 = 60_000;
+
+async fn first_response_stack() -> Stack {
+    let config = TransactionConfig {
+        udp_queue_max: 64,
+        invite_initial_timeout_ms: RINGING_MS,
+        invite_first_response_timeout_ms: FIRST_RESPONSE_MS,
+        ..common::config()
+    };
+    Stack::build_with_config(5, 64, config).await
+}
+
+/// The seed of an INVITE the record holds no word of the hop for.
+fn unheard() -> TxnSeed {
+    TxnSeed::ClientInvite {
+        invite: invite(),
+        dest: addr(PEER),
+        provisional: false,
+        cancel: None,
+        ack_ahead: None,
+        bound_ms: None,
+    }
+}
 
 fn invite() -> SipRequest {
     invite_with_cr_lg(CALL_REF, CALL_ID, BRANCH, "b-1")
@@ -124,4 +154,40 @@ async fn a_seed_past_timer_b_is_gone_at_the_end_of_its_hold() {
     elapse_ms(9_100).await;
     assert_eq!(stack.txn.metrics().active_transactions(), 0);
     assert!(!timed_out(&stack.drain_events()));
+}
+
+/// Nothing on record says the hop is alive or dead: the seed runs as an INVITE
+/// sent now. Silent to the copies Timer A paces from the seed, the hop is
+/// reported dead once, at the first-response deadline, and Timer B ends the
+/// transaction (ADR-0044).
+#[tokio::test(start_paused = true)]
+async fn a_seed_of_a_hop_that_stays_silent_reports_it_dead_at_the_first_response_deadline() {
+    let mut stack = first_response_stack().await;
+    stack.txn.seed(CALL_REF, vec![unheard()]).await.unwrap();
+    elapse_ms(FIRST_RESPONSE_MS - 100).await;
+    assert_eq!(requests(&stack.drain_peer()), ["INVITE"; 3], "at 0, 1 s and 3 s");
+    assert!(!timed_out(&stack.drain_events()), "not before the deadline");
+    elapse_ms(200).await;
+    let dead = stack.drain_events();
+    let reported = |e: &TransactionEvent| {
+        matches!(e, TransactionEvent::Timeout { kind: TxnTimeoutKind::Response, .. })
+    };
+    assert_eq!(dead.iter().filter(|e| reported(e)).count(), 1);
+    elapse_ms(2 * HOLD_MS).await;
+    assert!(!timed_out(&stack.drain_events()), "reported once");
+    assert_eq!(stack.txn.metrics().active_transactions(), 0);
+}
+
+/// The copy draws a 100: the hop is alive, the copies stop, and the INVITE bound
+/// replaces Timer B.
+#[tokio::test(start_paused = true)]
+async fn a_seed_whose_copy_draws_a_100_is_not_reported_dead() {
+    let mut stack = first_response_stack().await;
+    stack.txn.seed(CALL_REF, vec![unheard()]).await.unwrap();
+    elapse_ms(20).await;
+    stack.inject(&response_bytes(100, "Trying", "INVITE", BRANCH, CALL_ID, false)).await;
+    elapse_ms(HOLD_MS + 1_000).await;
+    assert_eq!(requests(&stack.drain_peer()), ["INVITE"], "Timer A stops on the 100");
+    assert!(!timed_out(&stack.drain_events()), "past the deadline and past Timer B");
+    assert_eq!(stack.txn.metrics().active_transactions(), 1);
 }

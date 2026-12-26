@@ -214,7 +214,7 @@ storage-only step).
 
 **Seed**: a transaction the materialisation rebuilds from a **request
 record**, one path for every method: a client INVITE from the sent image of an
-INVITE awaiting its final, re-sent once at the seed when the record holds no
+INVITE awaiting its final, re-sent at the seed when the record holds no
 provisional for it (RFC 3261 §17.1.1.2), a Proceeding server INVITE holding the request
 rebuilt from the a-leg snapshot or a pending relayed re-INVITE's record, an
 Accepted server INVITE (RFC 6026) holding a 2xx a dialog retains awaiting its

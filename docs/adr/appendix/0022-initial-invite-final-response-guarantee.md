@@ -142,7 +142,7 @@ or, on a response carrying none (the answer to a worker's in-dialog INVITE), fro
 the Via the proxy pushed on that INVITE (ADR-0009 X1). The survivor takes the
 call over on it, and a round its replica holds completes there
 (`failover-harness/tests/it/reinvite_answer_failover.rs`), or gives up at the
-seeded transaction's INVITE bound when the callee never answers
+seeded transaction's bound when the callee never answers
 (`reinvite_round_gives_up_after_takeover.rs`). A forged cookie routes nothing.
 A non-INVITE response answers a client transaction only its sender holds
 (§17.1.2) and follows the Via.
