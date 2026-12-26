@@ -46,6 +46,9 @@ mod detach_tests;
 
 mod description;
 
+mod disposition;
+pub(crate) use disposition::unknown_required;
+
 mod draft;
 pub use draft::MultipartPart;
 

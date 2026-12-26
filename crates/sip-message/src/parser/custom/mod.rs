@@ -39,9 +39,8 @@ pub mod structured_headers;
 mod top_via;
 mod vouched;
 
-use crate::method::Method;
-use body_type::body_type_refusal;
 pub(crate) use body_type::BodyReading;
+use body_type::{body_type_refusal, Carrier};
 use extract_fields::{extract_request_fields, extract_response_fields, ExtractMode, RequestEager};
 use header_index::HeaderIndex;
 use scanner::Scanner;
@@ -334,8 +333,9 @@ impl CustomParser {
                 let eager: RequestEager =
                     extract_request_fields(&idx, &uri, limits, Some(method), mode)
                         .map_err(refuse)?;
+                let carrier = Carrier::request(method);
                 let refusal =
-                    body_type_refusal(&headers_vec, &body, false, limits).filter(|_| reads_body);
+                    body_type_refusal(&headers_vec, &body, carrier, limits).filter(|_| reads_body);
                 let body_aside = reading.hold(refusal).map_err(refuse)?;
                 if limits.at_first_ingress && eager.common.to().tag().is_none() {
                     let lines = headers_vec.lines().iter();
@@ -357,9 +357,9 @@ impl CustomParser {
             }
             StartLine::Status(sl) => {
                 let core = extract_response_fields(&idx, sl.status, limits, mode)?;
-                let options_200 = sl.status == 200 && *core.cseq().method() == Method::Options;
-                let refusal = body_type_refusal(&headers_vec, &body, options_200, limits)
-                    .filter(|_| reads_body);
+                let carrier = Carrier::response(sl.status, core.cseq().method());
+                let refusal =
+                    body_type_refusal(&headers_vec, &body, carrier, limits).filter(|_| reads_body);
                 let body_aside = reading.hold(refusal)?;
                 let optional = optional_headers::extract_optional_indexed(&idx);
                 let response = SipMessage::Response(SipResponse::new(

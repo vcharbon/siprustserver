@@ -31,6 +31,10 @@ pub enum RefusalAnswer {
     /// request's body is coded in an encoding the stack does not decode
     /// (RFC 3261 §8.2.3, §21.4.13).
     UnsupportedEncoding,
+    /// `415 Unsupported Media Type` stating `Accept: application/sdp`: the
+    /// request requires a session description under a disposition the stack
+    /// does not know (RFC 3261 §8.2.3, RFC 5621 §8.4).
+    UnsupportedDisposition,
 }
 
 impl SipParseError {

@@ -598,7 +598,9 @@ Not built for an anchored call:
   anchored, every other one is put on port 0;
 - a description other than the session's: an `early-session` part (RFC
   3959), a second description beside the first and one in a failure
-  response cross with their author's address;
+  response cross with their author's address; so does one under a
+  disposition the stack does not know, unless ADR-0054 §3 refuses the request
+  that carries it;
 - a re-INVITE refused after a provisional not sent reliably previewed an
   answer: the refused stream stays on the offerer's dialog, at port 0;
 - ICE: `a=candidate` and `a=remote-candidates` ride as written;

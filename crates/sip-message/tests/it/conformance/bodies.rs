@@ -73,6 +73,98 @@ fn answered_415(name: &str, template: Template) -> Row {
     Row::new(format!("body/{name}"), outcome)
 }
 
+/// Ingress refuses the request for a session description it requires under a
+/// disposition the stack does not know, and answers it `415` (RFC 3261 §8.2.3, RFC 5621 §8.1).
+fn answered_415_disposition(name: &str, template: Template) -> Row {
+    let outcome = match read(&template.bytes()) {
+        Err(e) if e.answer == RefusalAnswer::UnsupportedDisposition => Ok(()),
+        Err(e) => Err(format!("answered {:?}: {}", e.answer, e.reason)),
+        Ok(_) => Err("accepted".to_string()),
+    };
+    Row::new(format!("body/{name}"), outcome)
+}
+
+/// A bare description disposed `disposition` in a request of `method`.
+fn disposed(method: &str, disposition: &str) -> Template {
+    let template = Template::request(method).add("Content-Type: application/sdp");
+    template.add(format!("Content-Disposition: {disposition}")).body(SDP)
+}
+
+/// What ingress makes of a description by its disposition type, its handling
+/// and the message it rides (RFC 3261 §20.11, RFC 5621 §8.1 to §8.3).
+fn disposition_rows() -> Vec<Row> {
+    let part = sdp_part();
+    let unknown = "Content-Disposition: x-none;handling=required";
+    let framed = |kind: &str, lines: &[&str]| {
+        let body = format!("--b\r\n{unknown}\r\n{part}\r\n--b--\r\n");
+        invite(&format!("multipart/{kind};boundary=b"), lines, body)
+    };
+    let nested_in = |head: &str| {
+        mixed(&format!(
+            "--b\r\n{head}Content-Type: multipart/mixed;boundary=c\r\n\r\n\
+             --c\r\n{unknown}\r\n{part}\r\n--c--\r\n\r\n--b--\r\n"
+        ))
+    };
+    let answer = Template::response(200, "INVITE").add("Content-Type: application/sdp");
+    let mut rows = vec![
+        offers_nothing("unknown-disposition-required-200", answer.add(unknown).body(SDP)),
+        answered_415_disposition("unknown-disposition-no-handling", disposed("INVITE", "x-none")),
+        answered_415_disposition(
+            "unknown-disposition-other-handling",
+            disposed("INVITE", "x-none;handling=x-other"),
+        ),
+        answered_415_disposition("unknown-disposition-part", framed("mixed", &[])),
+        answered_415_disposition("unknown-disposition-part-of-a-related", framed("related", &[])),
+        answered_415_disposition("unknown-disposition-nested-part", nested_in("")),
+        answered_415_disposition(
+            "unknown-disposition-beside-the-session",
+            mixed(&format!("--b\r\n{part}\r\n--b\r\n{unknown}\r\n{part}\r\n--b--\r\n")),
+        ),
+        offers_nothing(
+            "unknown-disposition-optional",
+            disposed("INVITE", "x-none;HANDLING=Optional"),
+        ),
+        offers_nothing(
+            "unknown-disposition-part-of-an-optional-body",
+            framed("mixed", &["Content-Disposition: render;handling=optional"]),
+        ),
+        offers_nothing(
+            "unknown-disposition-part-of-an-optional-part",
+            nested_in("Content-Disposition: render;handling=optional\r\n"),
+        ),
+        offers_nothing("unknown-disposition-alternative", framed("alternative", &[])),
+        offers_nothing(
+            "unknown-disposition-of-another-type",
+            invite("text/plain", &[unknown], "hi"),
+        ),
+        offers(
+            "unknown-disposition-of-another-type-beside-the-session",
+            mixed(&format!("--b\r\n{unknown}\r\n\r\nhi\r\n--b\r\n{part}\r\n--b--\r\n")),
+        ),
+        offers(
+            "unknown-disposition-of-the-container",
+            invite("multipart/mixed;boundary=b", &[unknown], format!("--b\r\n{part}\r\n--b--\r\n")),
+        ),
+        offers("session-in-another-case", disposed("INVITE", "SESSION;handling=required")),
+    ];
+    for method in ["INVITE", "UPDATE", "PRACK"] {
+        let name = format!("unknown-disposition-required-{method}");
+        rows.push(answered_415_disposition(&name, disposed(method, "x-none;handling=required")));
+    }
+    for method in ["ACK", "BYE", "INFO", "MESSAGE"] {
+        let name = format!("unknown-disposition-required-{method}");
+        rows.push(offers_nothing(&name, disposed(method, "x-none;handling=required")));
+    }
+    let known = "early-session render signal icon alert Info-Package by-reference recipient-list \
+                 recipient-list-history recording-session aib notification inline attachment \
+                 form-data";
+    for known in known.split_whitespace() {
+        let name = format!("disposition-{known}");
+        rows.push(offers_nothing(&name, disposed("INVITE", &format!("{known};handling=required"))));
+    }
+    rows
+}
+
 /// The reason words of each body rule ingress applies.
 const NO_DELIMITER: &str = "is no delimiter line";
 const BARE_BREAK: &str = "follows a bare lf or cr";
@@ -358,6 +450,7 @@ fn description_rows() -> Vec<Row> {
 #[test]
 fn every_body_reads_as_its_rfc_says() {
     settle("body", &body_rows());
+    settle("body", &disposition_rows());
 }
 
 #[test]

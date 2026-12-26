@@ -1,8 +1,8 @@
 //! What an ingress does with a datagram the parser refused: a request whose
 //! refusal carries a partial is answered statelessly with the answer the
 //! refusal names, `400 Invalid Request` (RFC 3261 §8.2.6, §16.3) or `415
-//! Unsupported Media Type` for a body coded in an encoding the stack does not
-//! decode (§8.2.3); anything else is dropped unanswered. One token bucket per
+//! Unsupported Media Type` for a body the stack does not process (§8.2.3);
+//! anything else is dropped unanswered. One token bucket per
 //! ingress caps those answers, so a flood of malformed requests (whose source
 //! address may be forged) draws a bounded rate of them.
 

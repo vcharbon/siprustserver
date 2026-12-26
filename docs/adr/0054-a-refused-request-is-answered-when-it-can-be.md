@@ -69,7 +69,12 @@ the header line, and no escaping is needed. No body.
 A request refused for a body coded in an encoding the stack does not decode (a
 `Content-Encoding` other than `identity` on a body it reads) is answered `415
 Unsupported Media Type` instead, stating `Accept-Encoding: identity` (§8.2.3,
-§21.4.13). Everything else here and below holds for it as for the 400.
+§21.4.13). So is an INVITE, an UPDATE or a PRACK whose `application/sdp` body or
+part stands under a `Content-Disposition` type the stack does not know, its
+handling not `optional`: it states `Accept: application/sdp`. An ACK and a
+response carrying one draw no answer and are read as they come, and no other
+request is refused for it, a BYE above all. Everything else here and below
+holds for a 415 as for the 400.
 
 The 400 is stateless: no server transaction, sent to its stamped top Via's
 response target, where every response to that request goes (§18.2.2, RFC 3581
