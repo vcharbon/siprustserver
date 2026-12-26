@@ -14,10 +14,9 @@ use tokio::time::{sleep, timeout};
 
 use super::end::{bump, End, Inlet, LinkCounters, LinkLimits};
 use super::endpoint::{LinkEndpoint, Way, Whose};
-use super::envelope::{CameOn, Facts, Greeting, Outside, Welcome};
+use super::facts::{CameOn, GoesTo, Outside};
 use super::line::Line;
 use crate::net::UdpEndpoint;
-use crate::poison;
 use crate::stream::{canonical, ByteStream, ByteStreams, CloseReason};
 use crate::types::{Recipient, SendError, UdpPacket};
 
@@ -36,8 +35,7 @@ pub struct ProxyLinksOpts {
 struct Shared {
     streams: Arc<dyn ByteStreams>,
     local: SocketAddr,
-    greeting: Greeting,
-    end: End<Welcome>,
+    end: End,
     serials: AtomicU32,
 }
 
@@ -68,7 +66,6 @@ impl ProxyLinks {
             streams,
             local,
             end: End::new(&outsides, limits, clock),
-            greeting: Greeting { holds: outsides },
             serials: AtomicU32::default(),
         });
         let keeping = tokio::spawn(keep(shared.clone(), workers));
@@ -84,7 +81,7 @@ impl ProxyLinks {
         self.0.shared.end.inlets().iter().map(endpoint).collect()
     }
 
-    /// Whether the worker at `address` takes calls on its link now.
+    /// Whether the link of the worker at `address` is open.
     pub fn serves(&self, address: SocketAddr) -> bool {
         self.0.shared.line_to(address).is_some()
     }
@@ -95,21 +92,19 @@ impl ProxyLinks {
 }
 
 impl Shared {
-    /// The line to `worker` once it said it is ready.
-    fn line_to(&self, worker: SocketAddr) -> Option<Arc<Line<Welcome>>> {
+    fn line_to(&self, worker: SocketAddr) -> Option<Arc<Line>> {
         let worker = canonical(worker);
-        self.end.line(|line| line.far == worker && line.has_said(|welcome| welcome.is_ready))
+        self.end.line(|line| line.far == worker)
     }
 
     async fn serve(&self, stream: ByteStream, worker: SocketAddr) {
         let serial = self.serials.fetch_add(1, Relaxed);
         let line = Arc::new(Line::new(serial, worker, &self.end.limits));
-        let greeting = Facts::Greeting(self.greeting.clone()).around(&[]);
-        if greeting.map(|greeting| line.outbox.push(greeting)).is_err() || !self.end.hold(&line) {
+        if !self.end.hold(&line) {
             return;
         }
         let _held = LetGo { end: &self.end, line: &line };
-        let take = |facts, message| self.take(&line, facts, message);
+        let take = |message: Bytes| self.take(&line, &message);
         let ended = line.carry(stream, &self.end.limits, take).await;
         if ended == CloseReason::Framing {
             bump(&self.end.tally.misread);
@@ -117,30 +112,20 @@ impl Shared {
         tracing::warn!(%worker, reason = ended.label(), "the link to a worker ended");
     }
 
-    fn take(&self, line: &Line<Welcome>, facts: Facts, message: Bytes) -> Result<(), CloseReason> {
-        match facts {
-            Facts::Welcome(welcome) => {
-                *poison::link(&line.said) = Some(welcome);
-                Ok(())
-            }
-            Facts::GoesTo(to) => {
-                let packet = UdpPacket::unparsed(message, line.far, 0);
-                self.end
-                    .deliver(to.outside, UdpPacket { meant_for: to.peer.map(Box::new), ..packet });
-                Ok(())
-            }
-            Facts::Greeting(_) | Facts::CameOn(_) => Err(CloseReason::Framing),
-        }
+    fn take(&self, line: &Line, message: &[u8]) {
+        let Some((to, message)) = self.end.read::<GoesTo>(message) else { return };
+        let packet = UdpPacket::unparsed(message, line.far, 0);
+        self.end.deliver(to.outside, UdpPacket { meant_for: to.peer.map(Box::new), ..packet });
     }
 }
 
 /// Lets go of a line once dropped, however its task ends.
-pub(super) struct LetGo<'a, Said> {
-    pub end: &'a End<Said>,
-    pub line: &'a Line<Said>,
+pub(super) struct LetGo<'a> {
+    pub end: &'a End,
+    pub line: &'a Line,
 }
 
-impl<Said> Drop for LetGo<'_, Said> {
+impl Drop for LetGo<'_> {
     fn drop(&mut self) {
         self.end.let_go(self.line);
     }
@@ -202,7 +187,7 @@ impl Way for Own {
             Whose::From(peer) => Some(peer.clone()),
             Whose::Nobody | Whose::To(_) => None,
         };
-        let facts = Facts::CameOn(CameOn { outside, peer });
+        let facts = CameOn { outside, peer };
         self.shared.end.put(self.shared.line_to(dst), &facts, buf)
     }
 

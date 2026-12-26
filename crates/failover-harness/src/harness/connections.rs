@@ -49,13 +49,11 @@ impl Drop for OutsideFaces {
 #[derive(Clone)]
 pub(super) struct Linked {
     outsides: Vec<Outside>,
-    /// Whether the worker takes calls, as it tells the proxies on each link.
-    ready: Arc<watch::Sender<bool>>,
 }
 
 impl Linked {
     pub(super) fn at(outsides: &[Outside]) -> Self {
-        Self { outsides: outsides.to_vec(), ready: Arc::new(watch::channel(true).0) }
+        Self { outsides: outsides.to_vec() }
     }
 
     /// The homes of a worker at `own`: its own, over UDP, and one for each outside
@@ -170,7 +168,7 @@ impl FailoverHarness {
 }
 
 impl ProxySut {
-    /// Whether the worker at `address` takes calls on its link now.
+    /// Whether the link of the worker at `address` is open.
     pub fn is_linked_to(&self, address: SocketAddr) -> bool {
         self.connections.as_ref().is_some_and(|held| held.links.serves(address))
     }
@@ -195,8 +193,6 @@ impl ReplicatedB2buaSut {
             local: self.sip_addr,
             outsides: outsides.clone(),
             may_be_proxy: Arc::new(move |ip| ip.to_string() == proxy),
-            incarnation: self.incarnation_key(),
-            ready: self.linked.ready.subscribe(),
             limits: LinkLimits::DEFAULT,
             clock: self.clock.clone(),
         };

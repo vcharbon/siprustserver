@@ -10,7 +10,7 @@ use sip_clock::Clock;
 use sip_message::Transport;
 
 use super::end::Inlet;
-use super::envelope::Outside;
+use super::facts::Outside;
 use crate::net::UdpEndpoint;
 use crate::stream::PeerIdentity;
 use crate::types::{Recipient, RecvTap, SendError, UdpEndpointCounters, UdpPacket};
@@ -116,8 +116,9 @@ impl UdpEndpoint for LinkEndpoint {
         self.inlet.counters.snapshot()
     }
 
+    /// What carries the link, whatever the peers of the outside address use.
     fn transport(&self) -> Transport {
-        self.inlet.outside.transport
+        Transport::Tcp
     }
 
     fn install_recv_tap(&self, tap: RecvTap) -> bool {

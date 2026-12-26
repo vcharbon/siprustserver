@@ -5,9 +5,15 @@
 
 /// Percent-encode all but RFC 3986 unreserved characters.
 pub fn encode_param(s: &str) -> String {
+    encode_param_but(s, &[])
+}
+
+/// [`encode_param`], the bytes of `kept` as they are too; [`decode_param`] reads it.
+pub(crate) fn encode_param_but(s: &str, kept: &[u8]) -> String {
     let mut out = String::with_capacity(s.len());
     for &b in s.as_bytes() {
         let unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~');
+        let unreserved = unreserved || kept.contains(&b);
         if unreserved {
             out.push(b as char);
         } else {

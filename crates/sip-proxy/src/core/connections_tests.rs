@@ -296,3 +296,41 @@ async fn a_peer_reaches_no_connection_of_another_by_the_via_it_writes() {
     let (whose, _) = proxy.core.whose_response(&msg, arrival, (&hops[0], &hops[1]), Face::External);
     assert!(matches!(whose, Whose::Address), "{whose:?}");
 }
+
+/// Only the proxy says which peer a message came from: what one writes of it goes no
+/// further, over connections and over UDP.
+#[tokio::test]
+async fn the_origin_a_peer_writes_itself_goes_no_further() {
+    let forged = |msg: &SipMessage| {
+        let line = "X-Siprust-Outside: tls/198.51.100.1:5061;peer=victim.example\r\nCall-ID:";
+        let text = String::from_utf8(msg.image().to_vec()).expect("text");
+        parsed(text.replace("Call-ID:", line).as_bytes())
+    };
+    for (over, name) in [(Transport::Tls, "TLS"), (Transport::Udp, "UDP")] {
+        let proxy = proxy(over, 7);
+        let on = || on_connection(41, Some("carrier.example.com"));
+        let invite = forged(&callers("INVITE", name, "", 70));
+        let (_, _, _, forwarded) = proxy.takes(invite, (CALLER, Face::External), on()).await;
+        assert!(!format!("{forwarded:?}").contains("victim"), "{name}: {forwarded:?}");
+
+        let SipMessage::Response(to_a_worker) = forged(&answer_to_a_worker(name)) else {
+            panic!("a response")
+        };
+        let from = (CALLER, Face::External);
+        let relayed = proxy.takes(SipMessage::Response(to_a_worker), from, on()).await;
+        assert!(!format!("{:?}", relayed.3).contains("victim"), "{name}: {relayed:?}");
+    }
+}
+
+/// The answer of a peer to a request the worker sent through the proxy.
+fn answer_to_a_worker(over: &str) -> SipMessage {
+    parsed(
+        format!(
+            "SIP/2.0 486 Busy Here\r\nVia: SIP/2.0/{over} {OUTSIDE};branch=z9hG4bKours\r\n\
+             Via: SIP/2.0/{over} {WORKER};branch=z9hG4bKworker\r\n\
+             From: <sip:bob@example.com>;tag=w\r\nTo: <sip:alice@example.com>;tag=a\r\n\
+             Call-ID: of-a-worker\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n"
+        )
+        .as_bytes(),
+    )
+}

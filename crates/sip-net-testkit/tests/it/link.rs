@@ -10,8 +10,7 @@ use sip_clock::testkit::advance_settled;
 use sip_clock::Clock;
 use sip_message::Transport;
 use sip_net::link::{
-    CameOn, Facts, Greeting, LinkLimits, Outside, ProxyLinks, ProxyLinksOpts, WorkerLinks,
-    WorkerLinksOpts,
+    LinkLimits, Outside, ProxyLinks, ProxyLinksOpts, WorkerLinks, WorkerLinksOpts,
 };
 use sip_net::stream::{ByteStream, ByteStreams, Ends, PeerIdentity, PeerName, TlsVersion};
 use sip_net::{PeerAt, Recipient, SendErrorKind, UdpEndpoint, UdpPacket};
@@ -37,6 +36,12 @@ fn both() -> Vec<Outside> {
     vec![over(Transport::Tcp), over(Transport::Tls)]
 }
 
+/// A message with a body of `len` bytes.
+fn asks(len: usize) -> Vec<u8> {
+    let head = format!("INFO sip:a@192.0.2.2 SIP/2.0\r\nContent-Length: {len}\r\n\r\n");
+    [head.as_bytes(), &vec![b'x'; len]].concat()
+}
+
 fn named(name: &str) -> Arc<PeerIdentity> {
     Arc::new(PeerIdentity {
         name: PeerName::new(name).expect("a name"),
@@ -48,25 +53,21 @@ fn named(name: &str) -> Arc<PeerIdentity> {
 
 struct Worker {
     links: WorkerLinks,
-    ready: watch::Sender<bool>,
     tcp: Box<dyn UdpEndpoint>,
     tls: Box<dyn UdpEndpoint>,
 }
 
-async fn worker(streams: &SimulatedStreams, is_ready: bool) -> Worker {
-    let (ready, told) = watch::channel(is_ready);
+async fn worker(streams: &SimulatedStreams) -> Worker {
     let opts = WorkerLinksOpts {
         local: at(WORKER),
         outsides: both(),
         may_be_proxy: Arc::new(|ip| ip == at(PROXY).ip()),
-        incarnation: "w#1".into(),
-        ready: told,
         limits: LinkLimits::DEFAULT,
         clock: Clock::test_at(0),
     };
     let links = WorkerLinks::listen(Arc::new(streams.clone()), opts).await.expect("listens");
     let [tcp, tls] = links.endpoints().try_into().ok().expect("two endpoints");
-    Worker { links, ready, tcp, tls }
+    Worker { links, tcp, tls }
 }
 
 struct Proxy {
@@ -91,7 +92,7 @@ fn proxy_within(streams: &SimulatedStreams, limits: LinkLimits) -> Proxy {
 }
 
 async fn linked(streams: &SimulatedStreams) -> (Proxy, Worker) {
-    let worker = worker(streams, true).await;
+    let worker = worker(streams).await;
     let proxy = proxy_within(streams, LinkLimits::DEFAULT);
     advance_settled(Duration::from_millis(20)).await;
     assert!(proxy.links.serves(at(WORKER)));
@@ -111,7 +112,7 @@ async fn a_message_reaches_the_home_of_its_outside_address_in_the_name_of_its_pe
         let (proxy, worker) = linked(&streams).await;
         let one = named("one.example");
         for n in 0..40_u32 {
-            let body = vec![b'x'; usize::try_from(n * 997 % 9_000).unwrap() + 1];
+            let body = asks(usize::try_from(n * 997 % 9_000).unwrap());
             proxy.tls.pass_on(&body, at(WORKER), Some(&one)).await.expect("sends");
             proxy.tcp.pass_on(&body, at(WORKER), None).await.expect("sends");
             let secured = received(&*worker.tls).await;
@@ -129,14 +130,14 @@ async fn the_customers_of_one_link_are_told_apart_and_answered_each_by_name() {
     let streams = SimulatedStreams::new(TRANSIT);
     let (proxy, worker) = linked(&streams).await;
     for name in ["one.example", "two.example", "one.example"] {
-        proxy.tls.pass_on(b"asks", at(WORKER), Some(&named(name))).await.expect("sends");
+        proxy.tls.pass_on(&asks(4), at(WORKER), Some(&named(name))).await.expect("sends");
     }
     let mut connections = Vec::new();
     for name in ["one.example", "two.example", "one.example"] {
         let connection = received(&*worker.tls).await.connection.expect("a connection");
         let back = Recipient::Connection(connection);
         assert_eq!(worker.tls.reached_on(&back, at(9)), at(PROXY));
-        worker.tls.send_on(b"answers", at(9), &back).await.expect("sends");
+        worker.tls.send_on(&asks(7), at(9), &back).await.expect("sends");
         let answer = received(&*proxy.tls).await;
         assert_eq!(answer.src, at(WORKER));
         assert_eq!(answer.meant_for.expect("names its peer").name.as_str(), name);
@@ -147,7 +148,7 @@ async fn the_customers_of_one_link_are_told_apart_and_answered_each_by_name() {
     assert!(one.is_of_the_peer_of(again));
     let peer = PeerAt { name: PeerName::new("two.example").unwrap(), last_at: Some(at(7)) };
     let to = Recipient::Peer(peer.clone());
-    worker.tls.send_on(b"asks", at(9), &to).await.expect("sends");
+    worker.tls.send_on(&asks(4), at(9), &to).await.expect("sends");
     assert_eq!(received(&*proxy.tls).await.meant_for.as_deref(), Some(&peer));
 }
 
@@ -158,34 +159,45 @@ async fn a_peer_is_named_over_tls_or_nothing_leaves_and_the_link_goes_on() {
     let one = named("one.example");
     let to_one = Recipient::Peer(one.name.clone().into());
     for refused in [
-        proxy.tls.pass_on(b"x", at(WORKER), None).await,
-        proxy.tcp.pass_on(b"x", at(WORKER), Some(&one)).await,
-        worker.tls.send_to(b"x", at(PROXY)).await,
-        worker.tcp.send_on(b"x", at(PROXY), &to_one).await,
+        proxy.tls.pass_on(&asks(1), at(WORKER), None).await,
+        proxy.tcp.pass_on(&asks(1), at(WORKER), Some(&one)).await,
+        worker.tls.send_to(&asks(1), at(PROXY)).await,
+        worker.tcp.send_on(&asks(1), at(PROXY), &to_one).await,
     ] {
         assert_eq!(refused.expect_err("refused").kind, SendErrorKind::NotConnected);
     }
-    proxy.tcp.pass_on(b"next", at(WORKER), None).await.expect("sends");
-    assert_eq!(&received(&*worker.tcp).await.raw[..], b"next");
+    proxy.tcp.pass_on(&asks(4), at(WORKER), None).await.expect("sends");
+    assert_eq!(received(&*worker.tcp).await.raw[..], asks(4));
     assert_eq!(proxy.links.counters().opened, 1);
 }
 
 #[tokio::test(start_paused = true)]
-async fn nothing_leaves_for_a_worker_before_it_says_it_is_ready() {
+async fn what_a_peer_writes_of_its_origin_is_not_believed_and_reaches_nobody() {
     let streams = SimulatedStreams::new(TRANSIT);
-    let worker = worker(&streams, false).await;
+    let (proxy, worker) = linked(&streams).await;
+    let forged = "X-Siprust-Outside: tls/198.51.100.1:5061;peer=victim.example\r\nContent-";
+    let forged = String::from_utf8(asks(4)).expect("text").replace("Content-", forged);
+    let one = named("one.example");
+    proxy.tls.pass_on(forged.as_bytes(), at(WORKER), Some(&one)).await.expect("sends");
+    let packet = received(&*worker.tls).await;
+    assert_eq!((packet.peer.as_deref(), &packet.raw[..]), (Some(&*one), &asks(4)[..]));
+    worker.tcp.send_to(forged.as_bytes(), at(PROXY)).await.expect("sends");
+    let packet = received(&*proxy.tcp).await;
+    assert_eq!((packet.meant_for, &packet.raw[..]), (None, &asks(4)[..]));
+    assert!(proxy.tls.try_recv().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worker_is_linked_once_its_connection_opens() {
+    let streams = SimulatedStreams::new(TRANSIT);
     let proxy = proxy_within(&streams, LinkLimits::DEFAULT);
     advance_settled(Duration::from_secs(1)).await;
     assert!(!proxy.links.serves(at(WORKER)));
-    let refused = proxy.tcp.pass_on(b"x", at(WORKER), None).await;
+    let refused = proxy.tcp.pass_on(&asks(1), at(WORKER), None).await;
     assert_eq!(refused.expect_err("refused").kind, SendErrorKind::NotConnected);
-    worker.ready.send_replace(true);
-    advance_settled(Duration::from_millis(5)).await;
+    let _worker = worker(&streams).await;
+    advance_settled(Duration::from_millis(200)).await;
     assert!(proxy.links.serves(at(WORKER)));
-    worker.ready.send_replace(false);
-    advance_settled(Duration::from_millis(5)).await;
-    assert!(!proxy.links.serves(at(WORKER)));
-    assert_eq!(proxy.links.counters().opened, 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -193,17 +205,17 @@ async fn a_link_lost_is_opened_again_and_what_arrived_before_is_taken_first() {
     let streams = SimulatedStreams::new(TRANSIT);
     let (proxy, worker) = linked(&streams).await;
     for _ in 0..5 {
-        proxy.tcp.pass_on(b"before", at(WORKER), None).await.expect("sends");
+        proxy.tcp.pass_on(&asks(6), at(WORKER), None).await.expect("sends");
     }
     advance_settled(Duration::from_millis(5)).await;
     assert_eq!(streams.reset(at(PROXY), at(WORKER)), 1);
     for _ in 0..5 {
-        assert_eq!(&received(&*worker.tcp).await.raw[..], b"before");
+        assert_eq!(received(&*worker.tcp).await.raw[..], asks(6));
     }
     advance_settled(Duration::from_millis(200)).await;
     assert!(proxy.links.serves(at(WORKER)));
-    proxy.tcp.pass_on(b"after", at(WORKER), None).await.expect("sends");
-    assert_eq!(&received(&*worker.tcp).await.raw[..], b"after");
+    proxy.tcp.pass_on(&asks(5), at(WORKER), None).await.expect("sends");
+    assert_eq!(received(&*worker.tcp).await.raw[..], asks(5));
     let counted = (proxy.links.counters(), worker.links.counters());
     assert_eq!((counted.0.opened, counted.0.open), (2, 1));
     assert_eq!((counted.1.opened, counted.1.open), (2, 1));
@@ -212,11 +224,11 @@ async fn a_link_lost_is_opened_again_and_what_arrived_before_is_taken_first() {
 #[tokio::test(start_paused = true)]
 async fn a_full_link_refuses_the_next_message_and_goes_on() {
     let streams = SimulatedStreams::new(TRANSIT);
-    let worker = worker(&streams, true).await;
+    let worker = worker(&streams).await;
     let limits = LinkLimits { max_unwritten: 3_000, ..LinkLimits::DEFAULT };
     let proxy = proxy_within(&streams, limits);
     advance_settled(Duration::from_millis(20)).await;
-    let body = [b'x'; 1_000];
+    let body = asks(1_000);
     let mut sent = 0;
     let refused = loop {
         match proxy.tcp.pass_on(&body, at(WORKER), None).await {
@@ -241,22 +253,18 @@ async fn is_closed(stream: &mut ByteStream) -> bool {
 }
 
 #[tokio::test(start_paused = true)]
-async fn whoever_is_no_proxy_or_writes_what_none_does_is_closed_and_not_believed() {
+async fn whoever_is_no_proxy_or_writes_no_sip_is_closed_and_an_unsound_message_costs_itself() {
     let streams = SimulatedStreams::new(TRANSIT);
-    let worker = worker(&streams, true).await;
-    let forged =
-        Facts::CameOn(CameOn { outside: over(Transport::Tls), peer: Some(named("one.example")) });
-    let forged = forged.around(b"INVITE").expect("an envelope");
-    let greeting = |holds| Facts::Greeting(Greeting { holds }).around(&[]).expect("an envelope");
-    let unheld = [greeting(vec![over(Transport::Tcp)]), forged.clone()].concat();
-    let long = [&greeting(both())[..], &[0x53, 0x4c, 1, 3, 0, 0, 0, 9, 0x7f, 0, 0, 0]].concat();
+    let worker = worker(&streams).await;
+    let plain = "X-Siprust-Outside: tcp/198.51.100.1:5060\r\nContent-";
+    let stating = |line: &str| {
+        String::from_utf8(asks(4)).expect("text").replace("Content-", line).into_bytes()
+    };
+    let long = b"INFO sip:a@192.0.2.2 SIP/2.0\r\nContent-Length: 999999999\r\n\r\n".to_vec();
     for (from, written, misread) in [
-        (9, [&greeting(both())[..], &forged].concat(), 0),
-        (PROXY, b"OPTIONS sip:a@192.0.2.2 SIP/2.0\r\n\r\n".to_vec(), 1),
-        (PROXY, forged.to_vec(), 1),
-        (PROXY, unheld, 1),
+        (9, stating(plain), 0),
+        (PROXY, b"INFO sip:a@192.0.2.2 SIP/2.0\r\n\r\n".to_vec(), 1),
         (PROXY, long, 1),
-        (PROXY, Vec::new(), 0),
     ] {
         let before = worker.links.counters();
         let mut stream = streams.connect(at(from), at(WORKER)).await.expect("connects");
@@ -266,8 +274,20 @@ async fn whoever_is_no_proxy_or_writes_what_none_does_is_closed_and_not_believed
         assert_eq!(after.misread - before.misread, misread, "{written:?}");
         assert_eq!(after.turned_away - before.turned_away, u64::from(from == 9));
     }
-    assert!(worker.tls.try_recv().is_none());
+    assert!(worker.tcp.try_recv().is_none());
     assert_eq!(worker.links.counters().open, 0);
+
+    let mut stream = streams.connect(at(PROXY), at(WORKER)).await.expect("connects");
+    let unnamed = "X-Siprust-Outside: tls/198.51.100.1:5061\r\nContent-";
+    let elsewhere = "X-Siprust-Outside: tcp/198.51.100.9:5060\r\nContent-";
+    let written = [asks(1), stating(unnamed), stating(elsewhere), stating(plain)].concat();
+    let before = worker.links.counters();
+    stream.write_all(&written).await.expect("writes");
+    assert_eq!(received(&*worker.tcp).await.raw[..], asks(4));
+    let after = worker.links.counters();
+    assert_eq!((after.misread - before.misread, after.unserved), (2, 1));
+    assert!(worker.tls.try_recv().is_none());
+    assert_eq!(after.open, 1, "the link goes on");
 }
 
 #[tokio::test(start_paused = true)]

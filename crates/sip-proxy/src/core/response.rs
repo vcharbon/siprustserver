@@ -24,8 +24,9 @@
 //! owner.
 
 use sip_message::header::Via;
+use sip_message::outside::X_SIPRUST_OUTSIDE;
 use sip_message::types::SipResponse;
-use sip_message::{Method, SipMessage};
+use sip_message::{HeaderName, Method, SipMessage};
 
 use crate::addr::ProxyAddr;
 use crate::headers::via_marks_same_face;
@@ -107,7 +108,11 @@ impl ProxyCore {
             },
         };
 
-        let Ok(popped) = resp.thaw().pop_top::<Via>() else {
+        let thawed = match face {
+            Face::External => resp.thaw().remove(&HeaderName::from(X_SIPRUST_OUTSIDE)),
+            Face::Internal => resp.thaw(),
+        };
+        let Ok(popped) = thawed.pop_top::<Via>() else {
             self.metrics.record_message(Direction::Outbound, MessageResult::Dropped);
             return;
         };

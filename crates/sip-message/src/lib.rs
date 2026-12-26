@@ -64,6 +64,7 @@ pub mod mscml;
 pub mod multipart;
 pub mod option_tags;
 pub mod origin_text;
+pub mod outside;
 pub mod param_codec;
 #[cfg(feature = "sniff")]
 pub mod payload;

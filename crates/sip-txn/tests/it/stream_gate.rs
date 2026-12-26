@@ -150,8 +150,6 @@ async fn the_link_of_a_front_proxy_is_read_past_the_share_of_connections() {
         local: addr(B2BUA),
         outsides: outsides.clone(),
         may_be_proxy: Arc::new(|ip| ip == addr(PEER).ip()),
-        incarnation: "w#1".into(),
-        ready: watch::channel(true).1,
         limits,
         clock: clock.clone(),
     };

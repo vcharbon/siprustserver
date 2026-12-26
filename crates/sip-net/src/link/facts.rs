@@ -1,0 +1,222 @@
+//! What a message on the link of a front proxy and a worker states of the connection it
+//! came on or is for: one [`X-Siprust-Outside`](sip_message::outside) header, which the
+//! reader takes off.
+//!
+//! ```text
+//! X-Siprust-Outside: tls/198.51.100.1:5061;peer=carrier.example.com;from=203.0.113.9:40312;reached=198.51.100.1:5061;tls=1.3
+//! X-Siprust-Outside: tls/198.51.100.1:5061;peer=carrier.example.com;at=203.0.113.9:5061
+//! ```
+//!
+//! The first is towards the worker, the second towards the proxy. The certificate of
+//! `peer` adds `sha256`, `serial` and `issuer`, in hexadecimal digits, and an
+//! `authority` and a `name` for each of its own. A parameter of another name is not
+//! read.
+
+use std::fmt::Write as _;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use sip_message::outside::{self, NotCarried};
+use sip_message::{Bytes, Transport};
+
+use crate::stream::{Ends, PeerCertificate, PeerIdentity, PeerName, TlsVersion};
+use crate::types::PeerAt;
+
+const PEER: &str = "peer";
+const FROM: &str = "from";
+const REACHED: &str = "reached";
+const TLS: &str = "tls";
+const AT: &str = "at";
+const FINGERPRINT: &str = "sha256";
+const SERIAL: &str = "serial";
+const ISSUER: &str = "issuer";
+const AUTHORITY: &str = "authority";
+const NAME: &str = "name";
+
+/// One address peers reach the front proxy at over connections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Outside {
+    pub transport: Transport,
+    pub address: SocketAddr,
+}
+
+/// Where a message for the worker came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameOn {
+    pub outside: Outside,
+    /// The peer that sent it: over TLS always, over TCP never.
+    pub peer: Option<Arc<PeerIdentity>>,
+}
+
+/// Whom a message for the proxy is for; where it goes is what the message says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoesTo {
+    pub outside: Outside,
+    /// The authenticated peer it is for, and nobody else: over TLS always, over TCP
+    /// never.
+    pub peer: Option<PeerAt>,
+}
+
+/// What one end of a link states on each message it sends.
+pub(super) trait Stated: Sized {
+    fn outside(&self) -> Outside;
+
+    fn params(&self) -> Params;
+
+    fn read(outside: Outside, params: &Params) -> Option<Self>;
+
+    /// Whether it names a peer over TLS, or nobody over TCP.
+    fn is_sound(&self) -> bool;
+
+    /// `message` as it leaves on a link.
+    fn stamp(&self, message: &[u8]) -> Result<Bytes, NotCarried> {
+        if !self.is_sound() {
+            return Err(NotCarried::Unread);
+        }
+        let Outside { transport, address } = self.outside();
+        let Params(params) = self.params();
+        outside::stamp(message, &outside::Outside { transport, address, params })
+    }
+
+    /// What `message`, which came on a link, states, and the message without it.
+    fn take(message: &[u8]) -> Result<(Self, Bytes), NotCarried> {
+        let (outside::Outside { transport, address, params }, message) = outside::take(message)?;
+        let stated = Self::read(Outside { transport, address }, &Params(params));
+        let stated = stated.filter(Self::is_sound).ok_or(NotCarried::Unread)?;
+        Ok((stated, message))
+    }
+}
+
+/// The parameters of one value.
+#[derive(Default)]
+pub(super) struct Params(Vec<(String, String)>);
+
+impl Params {
+    fn with(mut self, name: &str, value: impl ToString) -> Self {
+        self.0.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    fn all<'a>(&'a self, sought: &'static str) -> impl Iterator<Item = &'a str> {
+        self.0.iter().filter(move |(name, _)| name == sought).map(|(_, value)| value.as_str())
+    }
+
+    /// The one value of `name`; an error where there are several.
+    fn one(&self, name: &'static str) -> Result<Option<&str>, ()> {
+        let mut values = self.all(name);
+        match (values.next(), values.next()) {
+            (value, None) => Ok(value),
+            (_, Some(_)) => Err(()),
+        }
+    }
+
+    fn need(&self, name: &'static str) -> Option<&str> {
+        self.one(name).ok().flatten()
+    }
+}
+
+impl Stated for CameOn {
+    fn outside(&self) -> Outside {
+        self.outside
+    }
+
+    fn is_sound(&self) -> bool {
+        self.peer.is_some() == (self.outside.transport == Transport::Tls)
+    }
+
+    fn params(&self) -> Params {
+        let Some(peer) = &self.peer else { return Params::default() };
+        let version = match peer.version {
+            TlsVersion::V1_2 => "1.2",
+            TlsVersion::V1_3 => "1.3",
+        };
+        let params = Params::default()
+            .with(PEER, &peer.name)
+            .with(FROM, peer.ends.peer)
+            .with(REACHED, peer.ends.local)
+            .with(TLS, version);
+        let Some(shown) = &peer.certificate else { return params };
+        let params = params
+            .with(FINGERPRINT, hex(&shown.fingerprint))
+            .with(SERIAL, hex(&shown.serial))
+            .with(ISSUER, hex(&shown.issuer));
+        let params =
+            shown.authorities.iter().fold(params, |params, label| params.with(AUTHORITY, label));
+        shown.names.iter().fold(params, |params, name| params.with(NAME, name))
+    }
+
+    fn read(outside: Outside, params: &Params) -> Option<Self> {
+        let Some(name) = params.one(PEER).ok()? else { return Some(Self { outside, peer: None }) };
+        let ends = Ends {
+            local: params.need(REACHED)?.parse().ok()?,
+            peer: params.need(FROM)?.parse().ok()?,
+        };
+        let version = match params.need(TLS)? {
+            "1.2" => TlsVersion::V1_2,
+            "1.3" => TlsVersion::V1_3,
+            _ => return None,
+        };
+        let certificate = match params.one(FINGERPRINT).ok()? {
+            Some(fingerprint) => Some(PeerCertificate {
+                authorities: params.all(AUTHORITY).map(Arc::from).collect(),
+                names: params.all(NAME).map(str::to_string).collect(),
+                issuer: unhex(params.need(ISSUER)?)?,
+                serial: unhex(params.need(SERIAL)?)?,
+                fingerprint: unhex(fingerprint)?.try_into().ok()?,
+            }),
+            None => None,
+        };
+        let name = PeerName::new(name).ok()?;
+        let peer = PeerIdentity { name, certificate, ends, version };
+        Some(Self { outside, peer: Some(Arc::new(peer)) })
+    }
+}
+
+impl Stated for GoesTo {
+    fn outside(&self) -> Outside {
+        self.outside
+    }
+
+    fn is_sound(&self) -> bool {
+        self.peer.is_some() == (self.outside.transport == Transport::Tls)
+    }
+
+    fn params(&self) -> Params {
+        let Some(peer) = &self.peer else { return Params::default() };
+        let params = Params::default().with(PEER, &peer.name);
+        match peer.last_at {
+            Some(at) => params.with(AT, at),
+            None => params,
+        }
+    }
+
+    fn read(outside: Outside, params: &Params) -> Option<Self> {
+        let Some(name) = params.one(PEER).ok()? else { return Some(Self { outside, peer: None }) };
+        let last_at = match params.one(AT).ok()? {
+            Some(at) => Some(at.parse().ok()?),
+            None => None,
+        };
+        Some(Self { outside, peer: Some(PeerAt { name: PeerName::new(name).ok()?, last_at }) })
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let digit =
+        |byte: &u8| char::from(*byte).to_digit(16).and_then(|digit| u8::try_from(digit).ok());
+    let byte = |pair: &[u8]| match pair {
+        [high, low] => Some(digit(high)? << 4 | digit(low)?),
+        _ => None,
+    };
+    text.as_bytes().chunks(2).map(byte).collect()
+}
+
+#[cfg(test)]
+#[path = "facts_tests.rs"]
+mod tests;

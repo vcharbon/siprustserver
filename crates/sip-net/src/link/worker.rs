@@ -10,12 +10,11 @@ use std::time::Duration;
 
 use sip_clock::Clock;
 use sip_message::{Bytes, Transport};
-use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::end::{bump, End, Inlet, LinkCounters, LinkLimits};
 use super::endpoint::{LinkEndpoint, Way, Whose};
-use super::envelope::{CameOn, Facts, GoesTo, Greeting, Outside, Welcome};
+use super::facts::{CameOn, GoesTo, Outside};
 use super::line::Line;
 use super::proxy::LetGo;
 use crate::net::UdpEndpoint;
@@ -41,10 +40,6 @@ pub struct WorkerLinksOpts {
     /// What a link says of a peer is believed, so a connection from any other address is
     /// closed unread.
     pub may_be_proxy: MayBeProxy,
-    /// Drawn anew each time the worker starts.
-    pub incarnation: String,
-    /// Whether the worker takes calls, told again as it changes.
-    pub ready: watch::Receiver<bool>,
     pub limits: LinkLimits,
     pub clock: Clock,
 }
@@ -52,9 +47,7 @@ pub struct WorkerLinksOpts {
 struct Shared {
     local: SocketAddr,
     may_be_proxy: MayBeProxy,
-    incarnation: String,
-    ready: watch::Receiver<bool>,
-    end: End<Greeting>,
+    end: End,
     serials: AtomicU32,
     keys: PeerKeys,
     /// The name of each peer heard, by its key: an answer names a connection, and so
@@ -87,8 +80,6 @@ impl WorkerLinks {
         let shared = Arc::new(Shared {
             local: listener.local_addr(),
             may_be_proxy: opts.may_be_proxy,
-            incarnation: opts.incarnation,
-            ready: opts.ready,
             end: End::new(&opts.outsides, opts.limits, opts.clock),
             serials: AtomicU32::default(),
             keys: PeerKeys::default(),
@@ -99,7 +90,7 @@ impl WorkerLinks {
     }
 
     /// The endpoint of each outside address, in the order stated. The address a message
-    /// is sent to is not read: it goes to a proxy that holds that outside address.
+    /// is sent to is not read: it goes to a front proxy, whose the outside address is.
     pub fn endpoints(&self) -> Vec<Box<dyn UdpEndpoint>> {
         let endpoint = |inlet: &Arc<Inlet>| -> Box<dyn UdpEndpoint> {
             Box::new(LinkEndpoint { inlet: inlet.clone(), way: self.0.clone() })
@@ -137,55 +128,16 @@ impl Shared {
             return bump(&self.end.tally.turned_away);
         }
         let _held = LetGo { end: &self.end, line: &line };
-        let take = |facts, message| self.take(&line, facts, message);
-        let ended = tokio::select! {
-            ended = line.carry(stream, &self.end.limits, take) => ended,
-            () = self.tell_ready(&line) => CloseReason::Released,
-        };
+        let take = |message: Bytes| self.take(&line, &message);
+        let ended = line.carry(stream, &self.end.limits, take).await;
         if ended == CloseReason::Framing {
             bump(&self.end.tally.misread);
         }
         tracing::warn!(%proxy, reason = ended.label(), "the link of a front proxy ended");
     }
 
-    /// Says on `line` each change of whether this worker takes calls.
-    async fn tell_ready(&self, line: &Line<Greeting>) {
-        let mut ready = self.ready.clone();
-        ready.mark_unchanged();
-        while ready.changed().await.is_ok() {
-            if line.has_said(|_| true) {
-                self.welcome(line);
-            }
-        }
-        std::future::pending::<()>().await;
-    }
-
-    fn welcome(&self, line: &Line<Greeting>) {
-        let incarnation = self.incarnation.clone();
-        let welcome = Welcome { incarnation, is_ready: *self.ready.borrow() };
-        if let Ok(envelope) = Facts::Welcome(welcome).around(&[]) {
-            let _ = line.outbox.push(envelope);
-        }
-    }
-
-    fn take(&self, line: &Line<Greeting>, facts: Facts, message: Bytes) -> Result<(), CloseReason> {
-        match facts {
-            Facts::Greeting(greeting) => {
-                *poison::link(&line.said) = Some(greeting);
-                self.welcome(line);
-                Ok(())
-            }
-            Facts::CameOn(came)
-                if line.has_said(|greeting| greeting.holds.contains(&came.outside)) =>
-            {
-                self.deliver(line, came, message);
-                Ok(())
-            }
-            Facts::CameOn(_) | Facts::Welcome(_) | Facts::GoesTo(_) => Err(CloseReason::Framing),
-        }
-    }
-
-    fn deliver(&self, line: &Line<Greeting>, came: CameOn, message: Bytes) {
+    fn take(&self, line: &Line, message: &[u8]) {
+        let Some((came, message)) = self.end.read::<CameOn>(message) else { return };
         let key = came.peer.as_ref().map(|peer| {
             let key = self.keys.of(&peer.name);
             poison::link(&self.named).entry(key).or_insert_with(|| peer.name.clone());
@@ -196,18 +148,12 @@ impl Shared {
         self.end.deliver(came.outside, UdpPacket { connection, peer: came.peer, ..packet });
     }
 
-    /// A line to a proxy that holds `outside`: the one of `connection` where it is still
-    /// open, else the most recent.
-    fn line_for(
-        &self,
-        outside: Outside,
-        connection: Option<ConnectionId>,
-    ) -> Option<Arc<Line<Greeting>>> {
-        let holds = |line: &Line<Greeting>| line.has_said(|said| said.holds.contains(&outside));
+    /// The line of `connection` where it is still open, else the most recent.
+    fn line_for(&self, connection: Option<ConnectionId>) -> Option<Arc<Line>> {
         let its_own = connection.and_then(|connection| {
-            self.end.line(|line| u64::from(line.serial) == connection.number() && holds(line))
+            self.end.line(|line| u64::from(line.serial) == connection.number())
         });
-        its_own.or_else(|| self.end.line(holds))
+        its_own.or_else(|| self.end.line(|_| true))
     }
 }
 
@@ -241,15 +187,15 @@ impl Way for Own {
             let message = "peers are named over TLS, and there alone".to_string();
             return Err(SendError { message, kind: SendErrorKind::NotConnected });
         }
-        let facts = Facts::GoesTo(GoesTo { outside, peer });
-        self.shared.end.put(self.shared.line_for(outside, connection), &facts, buf)
+        let facts = GoesTo { outside, peer };
+        self.shared.end.put(self.shared.line_for(connection), &facts, buf)
     }
 
-    fn reached(&self, outside: Outside, recipient: &Recipient) -> Option<SocketAddr> {
+    fn reached(&self, _: Outside, recipient: &Recipient) -> Option<SocketAddr> {
         let connection = match recipient {
             Recipient::Connection(connection) => Some(*connection),
             Recipient::Peer(_) => None,
         };
-        self.shared.line_for(outside, connection).map(|line| line.far)
+        self.shared.line_for(connection).map(|line| line.far)
     }
 }

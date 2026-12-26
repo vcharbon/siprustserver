@@ -12,7 +12,8 @@ use std::sync::Arc;
 use sip_message::emergency::is_emergency_request;
 use sip_message::header::{ProxyRequire, Unsupported, Via};
 use sip_message::option_tags::RESOURCE_PRIORITY;
-use sip_message::{hops, Method, SipMessage, SipRequest};
+use sip_message::outside::X_SIPRUST_OUTSIDE;
+use sip_message::{hops, HeaderName, Method, SipMessage, SipRequest};
 
 use crate::addr::ProxyAddr;
 use crate::branch::stateless_branch;
@@ -208,7 +209,11 @@ impl ProxyCore {
             None
         };
 
-        let Some((mut draft, c)) = self.classify(msg, req, src, face, req.thaw()) else {
+        let thawed = match face {
+            Face::External => req.thaw().remove(&HeaderName::from(X_SIPRUST_OUTSIDE)),
+            Face::Internal => req.thaw(),
+        };
+        let Some((mut draft, c)) = self.classify(msg, req, src, face, thawed) else {
             return self.drop_unforwardable();
         };
 

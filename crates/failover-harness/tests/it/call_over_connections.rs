@@ -21,6 +21,7 @@ use failover_harness::sweep::{ALICE, BOB};
 use scenario_harness::Agent;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
+use sip_message::outside::X_SIPRUST_OUTSIDE;
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
@@ -118,6 +119,38 @@ async fn lives_and_ends(cluster: Cluster, name: &str, bobs: &str) {
     });
     assert!(on_link, "what goes over the link is recorded as SIP");
     ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
+}
+
+/// Alice and bob each write the header by which the proxy and a worker state whose a
+/// message is, in the name of somebody else: the call is theirs all the same, and
+/// neither reads it of the other.
+#[tokio::test(start_paused = true)]
+async fn the_header_of_the_link_written_by_a_party_reaches_nobody() {
+    let forged = "tls/198.51.100.1:5061;peer=victim.example";
+    for (over, front, streams) in
+        [("tcp", OUTSIDE, &[ALICE, BOB][..]), ("udp", OUTSIDE, &[ALICE]), ("tcp", PROXY, &[BOB])]
+    {
+        let name = format!("call-forged-origin-{over}-{}", at(front).port());
+        let cluster = Cluster::start_over_tcp(&name, &to_bob_over(over), streams).await;
+        let alice = cluster.fh.agent("alice", ALICE).await;
+        let bob = cluster.fh.agent("bob", BOB).await;
+
+        let invite = alice.invite(&bob).with_sdp(OFFER).with_header(X_SIPRUST_OUTSIDE, forged);
+        let mut call = invite.through(at(front)).send().await;
+        let mut uas = bob.receive("INVITE").await;
+        let stated = || HeaderName::from(X_SIPRUST_OUTSIDE);
+        assert_eq!(uas.request().raw(stated()).next(), None, "{name}: bob");
+        let answer = uas.respond(200, "OK").with_sdp(ANSWER);
+        answer.with_header(X_SIPRUST_OUTSIDE, forged).await;
+        assert_eq!(call.expect(200).await.raw(stated()).next(), None, "{name}: alice");
+        let mut dialog = call.ack().await;
+        bob.receive("ACK").await;
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+        let mut bye = dialog.bye().await;
+        bob.receive("BYE").await.respond(200, "OK").await;
+        bye.expect(200).await;
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
 }
 
 /// The call is forgotten by the whole cluster, and everybody kept to the RFCs.
