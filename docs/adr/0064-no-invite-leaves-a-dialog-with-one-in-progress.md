@@ -86,13 +86,13 @@ is at her completes first. The reroute then releases the peer she has. A REFER m
 ### §4 An unanswered offer holds its dialog for the peer's offers
 
 An offer this stack sent on a dialog, relayed or its own, in an INVITE, an UPDATE or a PRACK,
-holds that dialog until the peer answers it (RFC 3264 §4). The peer's UPDATE offer on it draws
-491 (RFC 3311 §5.2) and its re-INVITE draws 491 as glare (`open_offer`, `invite_glare`); a
-bodiless UPDATE is still relayed. An offer of this stack's own, sent or, the transfer's
-aside, waiting (`own_reinvite_parked`), holds its dialog for the other party too, whose offer
-draws the same 491. Of the UPDATEs and PRACKs on that dialog the guard reads this stack's own
-only: a relayed UPDATE still unanswered draws its sender's next UPDATE a 500 (RFC 3311 §5.2), and
-holds no other request of theirs. A description in any other method offers nothing.
+holds that dialog until the peer answers it (RFC 3264 §4). The peer's UPDATE offer on it draws 491
+(RFC 3311 §5.2) and its re-INVITE draws 491 as glare (`open_offer`, `invite_glare`); a bodiless
+UPDATE is still relayed. An offer of this stack's own, sent or, the transfer's aside, waiting
+(`own_reinvite_parked`), holds its dialog for the other party too, whose offer draws the same 491.
+So does an UPDATE or PRACK offer relayed there for another party (`other_offer_unanswered`); an
+unanswered UPDATE of the same party's draws its next UPDATE 500 (RFC 3311 §5.2), and holds nothing
+else of its own. A description in any other method offers nothing.
 
 A relayed UPDATE offer without its final holds this stack's own re-INVITE too, on the dialog it
 was sent on and on the one it was relayed to (`call::helpers::relayed_update_offers`): §3's
