@@ -51,7 +51,7 @@ silence".
    node that takes the call over reads the same end from the record
    (`OutboundInvite::timer_b_at_ms`). One that finds no word of the hop there
    sends the INVITE again, which a live hop answers (RFC 3261 §17.2.1), and runs
-   the deadline and Timer B from that copy.
+   the deadline and Timer B from that copy, Timer A's first rung.
 5. **Only the initial INVITE reads it.** An in-dialog INVITE and every
    non-INVITE keep Timer B / Timer F, and a provisional before the deadline
    swaps in the long `invite_txn_timeout_sec` bound as before.

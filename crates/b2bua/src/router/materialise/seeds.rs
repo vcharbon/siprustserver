@@ -174,7 +174,7 @@ fn record_seeds(
 /// it, held until a provisional (RFC 3261 §9.1). That record may be ahead of
 /// the wire, so the CANCEL may never have left, or behind it, so the INVITE may
 /// have its final: the seed opens as an INVITE that drew no provisional and
-/// sends it once, which the callee answers with its latest provisional,
+/// sends it again, which the callee answers with its latest provisional,
 /// releasing the CANCEL, or with its final, which ends the transaction with the
 /// CANCEL unsent (§17.2.1). A record that does not rebuild the caller's INVITE
 /// is never served (ADR-0052 §11): it seeds none. An INVITE whose hop is dead

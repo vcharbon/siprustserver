@@ -15,7 +15,7 @@ use sip_message::{SipRequest, SipResponse};
 pub enum TxnSeed {
     /// A client INVITE this side sent toward `dest`, still awaiting its final:
     /// keyed by the INVITE's top-Via branch and attributed from its Via `cr` /
-    /// `lg` params. No retransmit ladder runs. `bound_ms` is what is left
+    /// `lg` params. `bound_ms` is what is left
     /// of the Timer B the first copy started, for an INVITE nothing answered
     /// (RFC 3261 §17.1.1.2): the seed then ends unreported, its hop reported
     /// dead already (ADR-0044); with none the seed runs from now as an INVITE just

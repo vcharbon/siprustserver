@@ -655,13 +655,13 @@ async fn a_seed_with_a_provisional_and_a_cancel_sends_the_cancel_alone() {
 }
 
 /// A client INVITE seeded with no provisional on record re-sends its INVITE
-/// once, at the seed, as a client in `Trying` retransmits (RFC 3261
+/// at the seed, as a client in `Trying` retransmits (RFC 3261
 /// §17.1.1.2): the callee resends its latest provisional (§17.2.1), and a
 /// CANCEL held on the seed — the one it carries, or one the TU sends later —
-/// goes out on it. A seed holding a provisional re-sends nothing, and no seed
-/// re-sends twice.
+/// goes out on it. A seed holding a provisional re-sends nothing, nor does
+/// one whose copy drew one.
 #[tokio::test(start_paused = true)]
-async fn a_seed_with_no_provisional_re_sends_its_invite_once() {
+async fn a_seed_with_no_provisional_re_sends_its_invite_until_one() {
     let stack = Stack::build(TRANSIT, 64, 64).await;
     let (carried, later) = ("z9hG4bK-seed-carried", "z9hG4bK-seed-later");
     let seed = TxnSeed::ClientInvite {

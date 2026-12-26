@@ -336,8 +336,7 @@ impl Owner {
 
     /// A client INVITE keyed by `invite`'s branch, attributed from its Via as
     /// `do_send_request` attributes the INVITEs it sends (falling back to
-    /// `call_ref` when the Via names no `cr`), with the INVITE bound armed and
-    /// no retransmit ladder: the node that sent it ran Timer A. It opens
+    /// `call_ref` when the Via names no `cr`), with its bound armed. It opens
     /// `Proceeding` when the record holds a provisional for it, else `Trying`,
     /// so a CANCEL on it waits for one (RFC 3261 §9.1). A `Trying` seed
     /// re-sends its INVITE at the seed, as a client in `Trying`

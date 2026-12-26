@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use failover_harness::FailoverHarness;
 use scenario_harness::agent::Inbound;
+use scenario_harness::rfc_timers::SIXTY_FOUR_T1;
 use sip_message::generators::InDialogMethod;
 use sip_message::{Method, SipMessage};
 
@@ -106,7 +107,21 @@ async fn a_taken_over_reinvite_round_the_callee_never_answers_gives_up_at_its_bo
 
 #[tokio::test(start_paused = true)]
 async fn a_reinvite_round_in_flight_at_its_nodes_departure_gives_up_at_its_bound() {
-    let mut fh = FailoverHarness::new("reinvite-round-gives-up-departure", &["b1", "b2"]);
+    gives_up_after_the_departure("reinvite-round-gives-up-departure", true).await;
+}
+
+/// The callee says nothing at all: the round ends at the Timer B of the copy
+/// the survivor sent (RFC 3261 §17.1.1.2), and no CANCEL leaves (§9.1).
+#[tokio::test(start_paused = true)]
+async fn a_reinvite_round_a_silent_callee_never_heard_gives_up_at_timer_b() {
+    gives_up_after_the_departure("reinvite-round-silent-departure", false).await;
+}
+
+/// The caller's re-INVITE is in flight when its node departs. The callee has
+/// answered it 100, to the survivor's copy too, when `trying`.
+async fn gives_up_after_the_departure(name: &str, trying: bool) {
+    let bound = if trying { invite_bound() } else { SIXTY_FOUR_T1 };
+    let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
     let alice = fh.agent("alice", ALICE).await;
     let bob = fh.agent("bob", BOB).await;
     let (proxy, mut w_b1, mut w_b2) = bring_up(&mut fh).await;
@@ -118,16 +133,20 @@ async fn a_reinvite_round_in_flight_at_its_nodes_departure_gives_up_at_its_bound
     let mut reinvite = dialog.reinvite(Some(REOFFER)).await;
     reinvite.expect(100).await;
     let mut at_bob = bob.receive("INVITE").await;
-    at_bob.respond(100, "Trying").await;
+    if trying {
+        at_bob.respond(100, "Trying").await;
+    }
     fh.advance(REPLICATE).await;
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     let hydrated_before = kill_announced(&mut fh, primary, survivor, &pri_ord, &proxy).await;
     assert_taken_over_once(survivor_of(&pri_ord, &w_b1, &w_b2), hydrated_before);
     assert_eq!(round_invites_sent_to(&fh, bob.addr(), REOFFER), 1, "one b-leg INVITE");
-    at_bob.respond(100, "Trying").await;
+    if trying {
+        at_bob.respond(100, "Trying").await;
+    }
 
     // ── The seeded round gives up at its bound, not before ──────────────────
-    fh.advance(invite_bound() - Duration::from_secs(1)).await;
+    fh.advance(bound - Duration::from_secs(1)).await;
     while let Some(msg) = alice.take_queued().await {
         let provisional = matches!(&msg, SipMessage::Response(r) if r.status() < 200);
         assert!(provisional, "nothing but a provisional reaches the caller before the bound");
@@ -136,8 +155,10 @@ async fn a_reinvite_round_in_flight_at_its_nodes_departure_gives_up_at_its_bound
     let round_final = reinvite.expect(487).await;
     assert_eq!(round_final.status(), 487, "the pending re-INVITE ends with the dialog");
     alice.receive("BYE").await.respond(200, "OK").await;
-    bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
-    let mut bye = bob.receive("BYE").await;
+    if trying {
+        bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
+    }
+    let mut bye = bob.receive_absorbing("BYE", &["INVITE"]).await;
     bye.respond(200, "OK").await;
     at_bob.respond(487, "Request Terminated").await;
     fh.advance(Duration::from_millis(500)).await;
