@@ -33,7 +33,8 @@ A non-2xx final closes this side's INVITE (`close_rejected_invite_round`). The T
 an INVITE this side originated, with no response (RFC 3261 §17.1.1.2), ends it in progress:
 the record keeps it marked (`ended_at_timer_b`). A late 2xx to a re-INVITE whose round
 ended with no 2xx taken, rejected or past Timer B, is owed nothing (RFC 6026 §7.2): the
-client transaction absorbs it, then the dialog gate drops it, and the peer, never ACKed, ends the dialog with a BYE at 64·T1 (§13.3.1.4).
+client transaction absorbs it, then the dialog gate drops it, and the peer, never ACKed, ends
+the dialog with a BYE at 64·T1 (§13.3.1.4).
 
 ### §2 The INVITE is refused, never queued
 
@@ -87,11 +88,11 @@ is at her completes first. The reroute then releases the peer she has. A REFER m
 An offer this stack sent on a dialog, relayed or its own, in an INVITE, an UPDATE or a PRACK,
 holds that dialog until the peer answers it (RFC 3264 §4). The peer's UPDATE offer on it draws
 491 (RFC 3311 §5.2) and its re-INVITE draws 491 as glare (`open_offer`, `invite_glare`); a
-bodiless UPDATE is still relayed. An offer of this stack's own holds the dialog it rides for the
-other party too: that party's offer, which would be relayed onto it, draws the same 491. Of the
-UPDATEs and PRACKs on that dialog the guard reads this stack's own only: a relayed UPDATE
-still unanswered draws its sender's next UPDATE a 500 (RFC 3311 §5.2), and holds no
-other request of theirs. A description in any other method offers nothing.
+bodiless UPDATE is still relayed. An offer of this stack's own, sent or waiting as in §3
+(`own_reinvite_parked`), holds its dialog for the other party too, whose offer draws the same
+491. Of the UPDATEs and PRACKs on that dialog the guard reads this stack's own only: a relayed
+UPDATE still unanswered draws its sender's next UPDATE a 500 (RFC 3311 §5.2), and holds no other
+request of theirs. A description in any other method offers nothing.
 
 A relayed UPDATE offer without its final holds this stack's own re-INVITE too, on the dialog it
 was sent on and on the one it was relayed to (`call::helpers::relayed_update_offers`): §3's

@@ -12,6 +12,7 @@ use super::invite_records::{
 use super::leg::find_leg;
 use super::lens::{update_dialog, update_leg};
 use super::peering::relay_peer_dialog;
+use super::services::own_reinvite_parked;
 
 // ── CSeq ────────────────────────────────────────────────────────────────────
 
@@ -154,7 +155,8 @@ pub fn refusal_unacknowledged(call: &Call, leg_id: &str, id: &DialogId) -> Optio
 /// target's, whose early dialog the relay would ride. An offer this side made
 /// in an UPDATE or a PRACK, still unanswered, holds a dialog as well (RFC 3264
 /// §4): on the sender's, relayed or its own ([`request_offer_unanswered`]); on
-/// the relay target's, its own ([`own_request_offer_unanswered`]).
+/// the relay target's, its own ([`own_request_offer_unanswered`]), or its own
+/// re-INVITE that waits to leave there ([`own_reinvite_parked`]).
 pub fn invite_glare(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
     let named = named_dialog(call, source_leg_id, source);
     named.is_some_and(|d| invite_transaction_open(d) || request_offer_unanswered(d))
@@ -163,6 +165,7 @@ pub fn invite_glare(call: &Call, source_leg_id: &str, source: Option<&DialogId>)
             invite_transaction_open(d)
                 || initial_invite_unanswered(call, leg)
                 || own_request_offer_unanswered(d)
+                || own_reinvite_parked(call, &leg.leg_id)
         })
 }
 

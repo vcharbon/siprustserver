@@ -36,7 +36,8 @@ pub enum OpenOffer {
 /// `source`, if any: the 2xx offers of the last INVITEs on either dialog, an
 /// own re-INVITE waiting on either to leave again, its relayed re-INVITE, an
 /// offer this stack sent on `source` still unanswered or one of its own on the
-/// dialog the request would be relayed onto, the call's initial
+/// dialog the request would be relayed onto, sent or waiting to be
+/// ([`call::helpers::own_reinvite_parked`]), the call's initial
 /// INVITE (the caller) or the INVITE this stack dialled it with (a callee). An
 /// offerless INVITE whose offer this stack showed in a reliable provisional is
 /// open until the PRACK; one whose offer a 2xx made is open until the ACK
@@ -62,7 +63,10 @@ pub fn open_offer(
         return Some(open);
     }
     if own.is_some_and(|d| sent_offer_unanswered(call, source_leg_id, d, false))
-        || peer.is_some_and(|(leg, d)| sent_offer_unanswered(call, &leg.leg_id, d, true))
+        || peer.is_some_and(|(leg, d)| {
+            sent_offer_unanswered(call, &leg.leg_id, d, true)
+                || call::helpers::own_reinvite_parked(call, &leg.leg_id)
+        })
     {
         return Some(OpenOffer::Stack);
     }

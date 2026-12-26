@@ -5,7 +5,8 @@
 //! of its early dialogs (500). A relayed INVITE or UPDATE of the sender's is
 //! found by the dialog it was sent on, whatever dialog its relay is on. An
 //! UPDATE offer relayed either way holds the dialog against this side's own
-//! (RFC 3264 §4).
+//! (RFC 3264 §4), and one of this side's own that waits to leave there holds it
+//! against the other party's.
 
 use crate::common::representative_call;
 use call::helpers::*;
@@ -141,4 +142,28 @@ fn a_request_that_is_no_update_offer_opens_none() {
     let callee = call.b_legs[0].dialogs.confirmed_mut().expect("a dialog");
     callee.requests.extend([bare, info]);
     assert!(owing(&call).is_empty());
+}
+
+/// A re-INVITE of this side's own waits for the caller's dialog: her peer's
+/// INVITE, which would be relayed there, meets glare, and hers does not.
+#[test]
+fn an_own_reinvite_that_waits_is_glare_for_the_other_party_alone() {
+    let mut quiet = quiet_call();
+    *quiet.a_leg.invite_final_sent_mut() = Some(200);
+    let callee = quiet.b_legs[0].leg_id.clone();
+    let callee_id = quiet.b_legs[0].dialogs.confirmed().expect("a dialog").id();
+    merge_leg(&mut quiet, "a", callee.clone());
+    let glare = |call: &Call| {
+        (invite_glare(call, &callee, Some(&callee_id)), invite_glare(call, "a", Some(&a_id())))
+    };
+    assert_eq!(glare(&quiet), (false, false), "nothing waits");
+
+    let mut resync = quiet.clone();
+    let pending_resync = Some(Box::default());
+    resync.promote_pem = Some(PromotePemState { pending_resync, ..PromotePemState::default() });
+    assert_eq!(glare(&resync), (true, false), "the promotion's resync");
+
+    let mut realign = quiet.clone();
+    realign.reroute.as_mut().expect("a reroute").pending_a_realign = Some(Box::default());
+    assert_eq!(glare(&realign), (true, false), "the release reroute's a-realign");
 }

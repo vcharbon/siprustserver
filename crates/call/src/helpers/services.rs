@@ -79,6 +79,20 @@ pub fn set_promote_pem(call: &mut Call, state: Option<crate::model::PromotePemSt
     call.promote_pem = state;
 }
 
+// ── A re-INVITE waiting in a treatment's state ──────────────────────────────
+
+/// Whether a re-INVITE of this stack's own waits in a treatment's state for
+/// `leg_id`'s dialog, the originator's, to be free (ADR-0064 §3): the
+/// promotion's resync, or the release reroute's a-realign. The other party's
+/// offer finds it open there as one that left (§4). A transfer's a-realign is
+/// not read: its target's requests are relayed nowhere before the merge
+/// ([`super::RelayPeer::Unadopted`]), its referrer's refused.
+pub fn own_reinvite_parked(call: &Call, leg_id: &str) -> bool {
+    let resync = call.promote_pem.as_ref().and_then(|s| s.pending_resync.as_ref());
+    let a_realign = call.reroute.as_ref().and_then(|s| s.pending_a_realign.as_ref());
+    leg_id == call.a_leg.leg_id && resync.or(a_realign).is_some()
+}
+
 // ── REFER transfer ──────────────────────────────────────────────────────────
 
 /// Whether the routing decision directed LOCAL REFER processing for this call
