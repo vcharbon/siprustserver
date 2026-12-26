@@ -155,8 +155,8 @@ pub fn refusal_unacknowledged(call: &Call, leg_id: &str, id: &DialogId) -> Optio
 /// target's, whose early dialog the relay would ride. An offer this side made
 /// in an UPDATE or a PRACK, still unanswered, holds a dialog as well (RFC 3264
 /// §4): on the sender's, relayed or its own ([`request_offer_unanswered`]); on
-/// the relay target's, its own ([`own_request_offer_unanswered`]), or its own
-/// re-INVITE that waits to leave there ([`own_reinvite_parked`]).
+/// the relay target's, any but the sender's ([`other_offer_unanswered`]), or its
+/// own re-INVITE that waits to leave there ([`own_reinvite_parked`]).
 pub fn invite_glare(call: &Call, source_leg_id: &str, source: Option<&DialogId>) -> bool {
     let named = named_dialog(call, source_leg_id, source);
     named.is_some_and(|d| invite_transaction_open(d) || request_offer_unanswered(d))
@@ -164,7 +164,7 @@ pub fn invite_glare(call: &Call, source_leg_id: &str, source: Option<&DialogId>)
         || relay_peer_dialog(call, source_leg_id, source).is_some_and(|(leg, d)| {
             invite_transaction_open(d)
                 || initial_invite_unanswered(call, leg)
-                || own_request_offer_unanswered(d)
+                || other_offer_unanswered(call, source_leg_id, source, d)
                 || own_reinvite_parked(call, &leg.leg_id)
         })
 }
@@ -280,10 +280,19 @@ pub fn request_offer_unanswered(dialog: &Dialog) -> bool {
     unanswered_request_offers(dialog).next().is_some()
 }
 
-/// [`request_offer_unanswered`] for this stack's own requests only: what the
-/// glare guards read on the dialog a peer's request would be relayed onto.
-pub fn own_request_offer_unanswered(dialog: &Dialog) -> bool {
-    unanswered_request_offers(dialog).any(RequestRecord::is_own)
+/// [`request_offer_unanswered`] on `target`, the dialog a request that
+/// `source_leg_id`'s peer sends on its dialog `source` would be relayed onto,
+/// for any offer but that peer's: this stack's own, or one relayed there for
+/// another party. Where `source` names no dialog, this stack's own alone.
+pub fn other_offer_unanswered(
+    call: &Call,
+    source_leg_id: &str,
+    source: Option<&DialogId>,
+    target: &Dialog,
+) -> bool {
+    let sender = named_dialog_of(call, source_leg_id, source);
+    unanswered_request_offers(target)
+        .any(|r| r.is_own() || sender.is_some_and(|(leg, d)| !r.sent_on(leg, d)))
 }
 
 /// The UPDATEs and PRACKs this side sent on `dialog` that carried an offer
