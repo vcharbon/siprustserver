@@ -32,7 +32,8 @@ pub(super) struct Relaying<'a> {
     /// The body relayed toward alice: dropped (bare-180 downgrade), its
     /// description left out (a provisional describing an older version of her
     /// session), replaced by a staged policy body (fake-prack cached SDP on the
-    /// 200 OK), or the response's own body verbatim.
+    /// 200 OK), the response's own beside the answer it leaves out
+    /// ([`relay::answer_left_out`]), or the response's own body verbatim.
     pub body: Vec<u8>,
     pub content_type: Option<MediaType>,
     /// The lines describing a body left without its description, stated on
@@ -73,6 +74,12 @@ impl<'a> Relaying<'a> {
             (body, content_type, SourceBody::Dropped)
         } else if let Some(call::PolicyUpdateBody::Bytes(b)) = call.policy_update_body.take() {
             (b, Some(relay::sdp()), SourceBody::Replaced)
+        } else if let Some((body, content_type, lines)) =
+            relay::answer_left_out(call, source_leg_id, resp)
+                .and_then(|answer| relay::with_description(resp, answer))
+        {
+            descriptors = lines;
+            (body, content_type, SourceBody::Dropped)
         } else {
             // A body stating no type (a 200 to OPTIONS under an exemption) has
             // none this stack can state for it, so it does not ride.

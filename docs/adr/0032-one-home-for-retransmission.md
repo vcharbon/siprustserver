@@ -102,7 +102,9 @@ oracle folds byte-identical datagrams from one emitter into one token. Detail:
   left owed is waived, never PRACKed.
 - `prack_disposition` gives `Relay`, `Answer200` or `Refuse481` to every received PRACK.
 - `Dialog.owed_answer` names the one offer a dialog this stack dialled still owes an answer to.
-- A provisional is shown reliably only to an INVITE that offered `100rel`.
+- A provisional is shown reliably only to an INVITE that offered `100rel`. Shown otherwise it
+  answers nothing (RFC 3262 §5): the answer it carried is kept, and the 2xx of a responder who
+  leaves it out carries it to the offerer (RFC 3261 §13.2.1).
 
 Per-turn invariants hold the step to its contract. Detail:
 [appendix X6](appendix/0032-one-home-for-retransmission.md#decision-x6-a-reliable-provisional-is-one-record-and-the-prack-this-stack-owes-is-the-engines).

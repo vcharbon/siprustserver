@@ -95,8 +95,8 @@ pub fn described_before(call: &Call, id: &ProvisionalId) -> bool {
     })
 }
 
-/// Keep `answer`, the description the provisional `id` gave this stack's own
-/// offer, on the responder's dialog ([`crate::Dialog::cached_sdp`]), for
+/// Keep `answer`, the description the provisional `id` gave the offer of its
+/// INVITE, on the responder's dialog ([`crate::Dialog::cached_sdp`]), for
 /// [`reliable_answer`].
 pub fn keep_reliable_answer(call: &mut Call, id: &ProvisionalId, answer: &[u8]) {
     super::lens::update_leg(call, &id.leg, |leg| {
@@ -107,24 +107,53 @@ pub fn keep_reliable_answer(call: &mut Call, id: &ProvisionalId, answer: &[u8]) 
 }
 
 /// The answer the responder `responder_tag` of `leg_id` gave, in a reliable
-/// provisional, the offer of the INVITE numbered `invite_cseq`, sent on this
-/// stack's own account ([`keep_reliable_answer`]): its 2xx need not repeat it
-/// (RFC 3262 §5). `None` where no reliable provisional to that very INVITE
-/// carried a description, whatever an earlier one of the dialog drew.
+/// provisional shown to no one reliably, the offer of the INVITE numbered
+/// `invite_cseq` ([`keep_reliable_answer`]): its 2xx need not repeat it (RFC
+/// 3262 §5), and this stack alone holds it. `None` where no reliable
+/// provisional to that very INVITE carried a description, whatever an earlier
+/// one of the dialog drew, and where one was shown reliably
+/// ([`answer_shown_reliably`]).
 pub fn reliable_answer<'a>(
     call: &'a Call,
     leg_id: &str,
     responder_tag: &str,
     invite_cseq: u32,
 ) -> Option<&'a [u8]> {
-    let given = call.provisionals.iter().any(|p| {
-        p.id.leg == leg_id
-            && p.id.responder_tag == responder_tag
-            && p.id.invite_cseq == CSeq(invite_cseq)
-            && p.responder_sdp
-    });
-    let leg = super::leg::find_leg(call, leg_id).filter(|_| given)?;
+    let invite_cseq = CSeq(invite_cseq);
+    let given = to_the_invite(call, leg_id, responder_tag, invite_cseq).any(|p| p.responder_sdp);
+    if !given || answer_shown_reliably(call, leg_id, responder_tag, invite_cseq) {
+        return None;
+    }
+    let leg = super::leg::find_leg(call, leg_id)?;
     super::leg::dialog_with_peer(leg, responder_tag)?.cached_sdp.as_deref()
+}
+
+/// Whether a reliable provisional of the responder `responder_tag` of
+/// `leg_id` to the INVITE numbered `invite_cseq` left toward the party that
+/// INVITE came from reliable, carrying a description: that party holds the
+/// answer (RFC 3262 §5). One numbered but not yet on the wire is not counted.
+pub fn answer_shown_reliably(
+    call: &Call,
+    leg_id: &str,
+    responder_tag: &str,
+    invite_cseq: CSeq,
+) -> bool {
+    to_the_invite(call, leg_id, responder_tag, invite_cseq)
+        .filter_map(|p| p.shown.as_ref())
+        .any(Shown::gave_description)
+}
+
+/// The reliable provisionals the responder `responder_tag` of `leg_id` sent to
+/// the INVITE numbered `invite_cseq`.
+fn to_the_invite<'a>(
+    call: &'a Call,
+    leg_id: &'a str,
+    responder_tag: &'a str,
+    invite_cseq: CSeq,
+) -> impl Iterator<Item = &'a Provisional> {
+    call.provisionals.iter().filter(move |p| {
+        p.id.leg == leg_id && p.id.responder_tag == responder_tag && p.id.invite_cseq == invite_cseq
+    })
 }
 
 /// Whether the shown dialog `tag` has shown a reliable provisional yet: the

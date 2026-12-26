@@ -23,7 +23,8 @@ use crate::effects::{HandlerEffects, HandlerResult, QuietTurn};
 use crate::obligations::ObligationSet;
 use crate::owners::Owners;
 use crate::rules::actions::{
-    offer_answered, possibly_confirmed, refer_settled, target_refresh, Owed, Settle, Taken,
+    keep_unshown_answer, offer_answered, possibly_confirmed, refer_settled, target_refresh, Owed,
+    Settle, Taken,
 };
 use crate::rules::lifecycle_delivery::{close_turn, TurnStart};
 use crate::rules::relay::{note_offer_settled, CountedCopy};
@@ -296,6 +297,9 @@ fn chain_turn(
     } else {
         HandlerResult { call: call.clone(), effects: HandlerEffects::new() }
     };
+    if taken == Some(Taken::Recorded) {
+        keep_unshown_answer(&mut result.call, event, source_leg_id);
+    }
     // The final to the INVITE that dialled the leg is its outcome, recorded
     // after the rules matched the leg as the response found it: a rule that
     // acted on it already recorded it, the first final standing (§17.1.1.2).

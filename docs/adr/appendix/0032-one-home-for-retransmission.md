@@ -167,6 +167,11 @@ repeats to its give-up (RFC 3262 §4).
 - **Opt-in.** A provisional is shown reliably only to an INVITE that offered
   `100rel` (§3); otherwise it leaves unreliably and the engine PRACKs it. The
   live audit's `reliable-needs-client-opt-in` gates rather than advises.
+- **The answer shown to no one reliably.** `Dialog.cached_sdp` keeps it on the
+  responder's dialog, so it replicates. `reliable_answer` reads it for that
+  responder and that INVITE alone, never another fork's or an earlier
+  INVITE's, and the relay of the 2xx puts it beside whatever else the 2xx
+  carries, through the same session step as any description.
 
 Per-turn invariants hold the step to its contract: no `Pending` provisional
 shown to no one at the end of a turn, none on a leg whose INVITE has its final
@@ -199,6 +204,6 @@ past Timer L; `Scope::Provisionals` names no 2xx),
 byte-identity rule in the `rfc-rules` census. X6:
 `b2bua-harness/tests/it/{prack_disposition,reliable_1xx_out_of_order,
 reliable_provisional_repeat_prack,prack_owed_at_final,prack_owed_at_cancel,
-prack_rejects_an_unanswered_offer}.rs`, `b2bua/src/router/provisional_turn_tests.rs`,
+prack_rejects_an_unanswered_offer,reliable_answer_in_the_2xx}.rs`, `b2bua/src/router/provisional_turn_tests.rs`,
 the provisional invariants in `b2bua/src/model_invariants_provisionals.rs`,
 and the `prack-2xx-or-481` and `reliable-needs-client-opt-in` rules.

@@ -267,12 +267,13 @@ impl<'a> RuleCall<'a> {
     pub fn promote_pem_window_open(&self) -> bool {
         call::helpers::promote_pem_window_open(self.0)
     }
-    /// The SDP cached on a b-leg early dialog (`fake-prack`).
+    /// The SDP cached on a b-leg early dialog: `fake-prack`'s, else the answer
+    /// it gave in a reliable provisional shown to no one reliably.
     pub fn cached_sdp_for_leg_dialog(&self, leg_id: &str, b_tag: &str) -> Option<&'a [u8]> {
         call::helpers::cached_sdp_for_leg_dialog(self.0, leg_id, b_tag)
     }
-    /// The answer a reliable provisional of `leg_id` gave the offer of the
-    /// INVITE `resp` is a final to, one of this stack's own account
+    /// The answer a reliable provisional of `leg_id`, shown to no one
+    /// reliably, gave the offer of the INVITE `resp` is a final to
     /// ([`call::helpers::reliable::reliable_answer`]).
     pub fn reliable_answer(&self, leg_id: &str, resp: &SipResponse) -> Option<&'a [u8]> {
         let tag = resp.to().tag()?;

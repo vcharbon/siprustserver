@@ -163,9 +163,9 @@ pub struct Dialog {
     pub refused_invite: Option<RefusedInvite>,
     /// An answer kept for a 2xx that carries none. Under the `fake-prack`
     /// strategy, what the 2xx gives the caller: the reliable 18x's answer, or
-    /// her offer answered from the latest early UPDATE offer. For an INVITE of
-    /// this stack's own account, the answer the peer gave its offer in a
-    /// reliable provisional (RFC 3262 §5), read back for that INVITE alone
+    /// her offer answered from the latest early UPDATE offer. Otherwise the
+    /// answer the peer gave an INVITE's offer in a reliable provisional (RFC
+    /// 3262 §5) shown to no one reliably, read back for that INVITE alone
     /// ([`reliable_answer`](crate::helpers::reliable::reliable_answer)).
     #[serde(with = "serde_bytes")]
     pub cached_sdp: Option<Vec<u8>>,

@@ -26,6 +26,27 @@ pub(crate) fn invite_carried_offer(call: &Call, leg_id: &str, invite_cseq: i64) 
         .is_none_or(|r| r.sdp().is_some())
 }
 
+/// The answer `resp`, a 2xx from `leg_id` carrying no session description to
+/// an INVITE that made an offer, leaves out: the one its responder gave that
+/// very INVITE in a reliable provisional (RFC 3262 §5), which the party the
+/// offer came from was not shown reliably and so does not hold
+/// ([`call::helpers::reliable::reliable_answer`]). Her 2xx carries it (RFC
+/// 3261 §13.2.1).
+pub(crate) fn answer_left_out<'a>(
+    call: &'a Call,
+    leg_id: &str,
+    resp: &SipResponse,
+) -> Option<&'a [u8]> {
+    let cseq = resp.cseq();
+    let accepts = (200..300).contains(&resp.status()) && cseq.method() == Method::Invite;
+    if !accepts || resp.sdp().is_some() {
+        return None;
+    }
+    let answer =
+        call::helpers::reliable::reliable_answer(call, leg_id, resp.to().tag()?, cseq.seq());
+    answer.filter(|_| invite_carried_offer(call, leg_id, i64::from(cseq.seq())))
+}
+
 /// Whether a reliable provisional on the responder `tag`'s dialog of `leg_id`
 /// carried the offer of the INVITE `invite_cseq` (RFC 3264 §4), shown to the
 /// caller or absorbed: that dialog's offer/answer exchange rides the

@@ -96,8 +96,9 @@ pub use originate::build_b_leg_on;
 pub(crate) use originate::{decided_sets, dialling_invite};
 pub use owed_answer::owe_ack_of_untaken_2xx;
 pub(crate) use owed_answer::{
-    ack_answer_on_leg, bare_ack_owed, invite_carried_offer, offer_deferred_to_ack, offer_of_2xx,
-    offer_owed_in_ack, offered_reliably, owe_answer_in_ack, owe_answer_in_own_ack, owes_bare_ack,
+    ack_answer_on_leg, answer_left_out, bare_ack_owed, invite_carried_offer, offer_deferred_to_ack,
+    offer_of_2xx, offer_owed_in_ack, offered_reliably, owe_answer_in_ack, owe_answer_in_own_ack,
+    owes_bare_ack,
 };
 pub(crate) use refer_id::restate_refer_id;
 pub(crate) use repeat::{
@@ -142,7 +143,7 @@ pub use provisional_withhold::withhold_from_relayed_provisional;
 pub use address::{redirect_contact, UnreadableAddress};
 pub use body::{
     body_making_no_offer, carries_sdp, describe_body, description_in, description_of, media_type,
-    mints_offer, sdp, without_description, without_description_in,
+    mints_offer, sdp, with_description, without_description, without_description_in,
 };
 pub(crate) use dialog::shown_tag_of;
 pub use dialog::{received_on, target_dest, to_gen_dialog, uas_addresses, wire_cseq};

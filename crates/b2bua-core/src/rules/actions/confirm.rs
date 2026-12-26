@@ -104,7 +104,8 @@ impl ActionExecutor<'_> {
     /// 2xx is the answer to her INVITE, the a-leg is confirmed and the
     /// caller-facing dialog fronting the winner (or the one the relay will
     /// show it under) is confirmed, the others retiring. The answer body
-    /// relayed toward her is kept as her dialog's cached SDP.
+    /// relayed toward her, the one the 2xx leaves out included
+    /// ([`relay::answer_left_out`]), is kept as her dialog's cached SDP.
     fn reidentify_caller_dialog(&mut self, call: &mut Call, resp: &SipResponse, retired: &Retired) {
         let Retired { leg_id, winner, crossed_cancel } = retired;
         // The answer to her INVITE: relayed — a live call (a terminating
@@ -140,7 +141,10 @@ impl ActionExecutor<'_> {
         // the description alone wherever the body framed it.
         let answer_body = match call.policy_update_body.clone() {
             Some(call::PolicyUpdateBody::Bytes(b)) => Some(b),
-            _ => resp.sdp().map(<[u8]>::to_vec),
+            _ => resp
+                .sdp()
+                .or_else(|| relay::answer_left_out(call, leg_id, resp))
+                .map(<[u8]>::to_vec),
         };
         if let (Some(body), Some(d)) = (answer_body, own_a_dialog_mut(call)) {
             d.cached_sdp = Some(body);

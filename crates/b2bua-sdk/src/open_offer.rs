@@ -235,7 +235,7 @@ fn shown_answer(call: &Call, shown: &str, cseq: i64) -> bool {
 /// its sender holds the answer (RFC 3262 §5). One numbered but not yet on the
 /// wire is not counted.
 pub fn answer_shown(call: &Call, shown: &str, cseq: i64) -> bool {
-    shown_on(call, shown, cseq).any(|s| s.carried_sdp && !matches!(s.ladder, Ladder::Unsent))
+    shown_on(call, shown, cseq).any(Shown::gave_description)
 }
 
 /// The PRACK `prack` that `source_leg_id`'s peer sent on its dialog `source`
