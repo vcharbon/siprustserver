@@ -126,3 +126,7 @@ impl Product for Fuzzed {
 #[cfg(test)]
 #[path = "product_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "product_calls_tests.rs"]
+mod calls_tests;

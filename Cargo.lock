@@ -881,6 +881,7 @@ dependencies = [
  "jemalloc-stats",
  "loadgen",
  "scenario-harness",
+ "sip-message",
  "tikv-jemallocator",
  "tokio",
 ]

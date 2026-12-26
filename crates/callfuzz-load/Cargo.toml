@@ -25,4 +25,5 @@ tikv-jemallocator = { version = "0.7", features = ["profiling"] }
 jemalloc-stats = { path = "../jemalloc-stats" }
 
 [dev-dependencies]
+sip-message = { path = "../sip-message" }
 tokio = { workspace = true }

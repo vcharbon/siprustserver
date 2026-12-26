@@ -67,8 +67,9 @@ fn the_command_line_is_refused_where_a_flag_states_nothing_it_may() {
     assert!(refused("--fuzz-cells", "then=dance").contains("no cell states then=dance"));
 }
 
-/// The registry of a run between a caller and a callee.
-fn registry() -> ShapeRegistry {
+/// The registry of a run between a caller and a callee, under the flags
+/// `args` states.
+pub(super) fn registry(args: &[&str]) -> ShapeRegistry {
     let addr = |s: &str| s.parse().expect("an address");
     let roles = [("alice", "127.0.0.1:6000"), ("bob", "127.0.0.1:6001"), ("lb", "127.0.0.1:5060")];
     let endpoint = EndpointConfig {
@@ -81,12 +82,12 @@ fn registry() -> ShapeRegistry {
         recv_timeout_ms: 1000,
         egress: None,
     };
-    Fuzzed.registry(&flags(&[]), &RunLayout { endpoint: &endpoint }).expect("the shapes")
+    Fuzzed.registry(&flags(args), &RunLayout { endpoint: &endpoint }).expect("the shapes")
 }
 
 #[test]
 fn the_shapes_offered_are_the_cell_and_the_wrapped_calls_between_two_parties() {
-    let registry = registry();
+    let registry = registry(&[]);
     for kept in [CELL_ID, "fz_basic_call", "fz_reinvite", "fz_forked", "fz_invite_reject"] {
         assert!(registry.get(kept).is_some(), "{kept} is offered");
     }
