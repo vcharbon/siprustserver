@@ -1071,9 +1071,10 @@ the re-anchor deadband of each other.
   - `W-off-possibly-confirmed-bye`, off only, the same incidents: a 2xx of a
     leg the copy never dialled has it refuse the caller (§4), hold her dialog
     possibly confirmed, since the dead primary may have answered her, and BYE
-    it at 64·T1, asking no decision again. The BYE's writer itself refused
-    the INVITE another node had served before it, 64·T1 before the BYE or
-    more: any other BYE of an early dialog keeps the finding;
+    it at 64·T1, asking no decision again; the primary that takes the call back
+    meanwhile sends that BYE. The copy refused the INVITE another node had
+    served before it, 64·T1 before the BYE or more: any other BYE of an early
+    dialog keeps the finding;
   - `W-stale-after-final`, a kill of the primary, a stall past the cap then
     a kill, and a split, healed or not, in the Degraded tier: a copy's
     provisional or non-2xx after the final the other owner sent the caller,

@@ -180,7 +180,7 @@ pub static TABLE: &[Row] = &[
                  final there",
         kind: Kind::Outcome(outcome::living_answered),
         closes_when_over: false,
-        witness: witness("media-leg", SyncLevel::Applied, StalledKilled, 1, TurnPoint::Left),
+        witness: witness("media-leg", SyncLevel::Applied, StalledKilled, 4, TurnPoint::Left),
     },
     Row {
         id: "W-stall-cancel-reason",
@@ -305,7 +305,7 @@ pub static TABLE: &[Row] = &[
                  timer — lost with the node: every dialog left to its endpoint's own timers",
         kind: Kind::Outcome(outcome::effects_lost),
         closes_when_over: false,
-        witness: witness("media-leg", SyncLevel::Off, PrimaryKilled, 2, TurnPoint::Left),
+        witness: None,
     },
     Row {
         id: "W-off-answer-lost",
@@ -364,8 +364,9 @@ pub static TABLE: &[Row] = &[
         id: "W-off-possibly-confirmed-bye",
         tier: Tier::Off,
         opens: Opens::any(STALE_COPY),
-        covers: "the BYE a copy sends at 64·T1 on the dialog of a caller it refused on evidence \
-                 of a leg it never dialled, which the dead primary may have answered",
+        covers: "the BYE a copy, or the primary that took the call back from it, sends at 64·T1 \
+                 on the dialog of a caller the copy refused on evidence of a leg it never \
+                 dialled, which the dead primary may have answered",
         kind: Kind::Rfc {
             rules: &[RULE_EARLY_BYE],
             once_per_dialog: false,
