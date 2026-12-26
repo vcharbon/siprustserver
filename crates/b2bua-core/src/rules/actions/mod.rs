@@ -65,6 +65,7 @@ mod provisional_arrival;
 mod record_write;
 mod reinvite_cancel;
 mod reinvite_retry;
+pub(crate) use reinvite_retry::offer_answered;
 mod relay_pending_response;
 mod relay_request;
 mod relay_response;

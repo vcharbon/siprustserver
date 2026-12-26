@@ -1,0 +1,111 @@
+use std::collections::BTreeMap;
+
+use callfuzz::Dim;
+use e2e_model::EndpointConfig;
+use loadgen::app::parse_from;
+
+use super::*;
+
+/// The flags the command line `args` states after the command's name.
+fn flags(args: &[&str]) -> FuzzFlags {
+    let line = ["callfuzz-loadgen"].iter().chain(args);
+    parse_from(&Fuzzed, line).expect("the command line parses").0
+}
+
+fn rated(rates: &[&str]) -> Result<FuzzConfig, String> {
+    FuzzFlags { fuzz_rate: rates.iter().map(|r| r.to_string()).collect(), ..flags(&[]) }.config()
+}
+
+/// The rates `config` states for the cancel, the bare final and the offer.
+fn three(config: &FuzzConfig) -> [u64; 3] {
+    [Dim::Cancel, Dim::BareFinal, Dim::Offer].map(|dim| config.pct(dim))
+}
+
+#[test]
+fn a_rate_states_its_dimension_and_leaves_the_others_at_their_defaults() {
+    let config = rated(&["bare-final=100"]).unwrap();
+    assert_eq!(three(&config), [25, 100, 50]);
+}
+
+#[test]
+fn all_states_every_rate_and_a_later_word_its_own() {
+    let config = rated(&["all=0", "offer=40"]).unwrap();
+    assert_eq!(three(&config), [0, 0, 40]);
+    let drawn = TABLE.iter().filter(|row| config.pct(row.dim) != 0).map(|row| row.word);
+    assert_eq!(drawn.collect::<Vec<_>>(), ["offer"]);
+    assert_eq!(three(&rated(&["offer=40", "all=0"]).unwrap()), [0, 0, 0], "the last word holds");
+}
+
+#[test]
+fn a_rate_that_states_no_known_dimension_or_no_percent_is_refused() {
+    let refused = |rate| rated(&[rate]).unwrap_err();
+    assert_eq!(refused("offer=101"), "\"offer=101\" is over 100 percent");
+    assert_eq!(three(&rated(&["offer=100"]).unwrap()), [25, 30, 100], "100 is a percent");
+    assert_eq!(refused("offer"), "\"offer\" holds no =");
+    assert_eq!(refused("offer=-1"), "\"offer=-1\" states no percent");
+    assert_eq!(refused("offer="), "\"offer=\" states no percent");
+    let unknown = refused("dance=5");
+    assert!(unknown.starts_with("\"dance\" is none of all, cancel, "), "{unknown}");
+    assert!(unknown.contains(", bare-final, "), "{unknown}");
+}
+
+#[test]
+fn the_seeds_are_read_in_decimal_and_in_hex() {
+    let config = flags(&["--fuzz-seed", "0x1f", "--fuzz-call-seed", "42"]).config().unwrap();
+    assert_eq!((config.run_seed, config.call_seed), (31, Some(42)));
+}
+
+#[test]
+fn the_command_line_is_refused_where_a_flag_states_nothing_it_may() {
+    let refused = |flag, value| {
+        let parsed = parse_from(&Fuzzed, ["callfuzz-loadgen", flag, value]);
+        parsed.map(|_| ()).expect_err("the command line is refused").to_string()
+    };
+    assert!(refused("--fuzz-seed", "seven").contains("\"seven\" is no seed"));
+    assert!(refused("--fuzz-call-seed", "0xzz").contains("\"0xzz\" is no seed"));
+    assert!(refused("--fuzz-rate", "offer=101").contains("over 100 percent"));
+    assert!(refused("--fuzz-cells", "then=dance").contains("no cell states then=dance"));
+}
+
+/// The registry of a run between a caller and a callee, under the flags
+/// `args` states.
+pub(super) fn registry(args: &[&str]) -> ShapeRegistry {
+    let addr = |s: &str| s.parse().expect("an address");
+    let roles = [("alice", "127.0.0.1:6000"), ("bob", "127.0.0.1:6001"), ("lb", "127.0.0.1:5060")];
+    let endpoint = EndpointConfig {
+        schema: None,
+        infra_shape: "test".into(),
+        roles: roles
+            .map(|(role, at)| (role.to_string(), addr(at)))
+            .into_iter()
+            .collect::<BTreeMap<_, _>>(),
+        recv_timeout_ms: 1000,
+        egress: None,
+    };
+    Fuzzed.registry(&flags(args), &RunLayout { endpoint: &endpoint }).expect("the shapes")
+}
+
+#[test]
+fn the_shapes_offered_are_the_cell_and_the_wrapped_calls_between_two_parties() {
+    let registry = registry(&[]);
+    for kept in [CELL_ID, "fz_basic_call", "fz_reinvite", "fz_forked", "fz_invite_reject"] {
+        assert!(registry.get(kept).is_some(), "{kept} is offered");
+    }
+    let left_out = [
+        "refer",
+        "refer_charlie_reject",
+        "rerouting_prack",
+        "rerouting_noanswer",
+        "long_call",
+        "options_hold",
+    ];
+    let shipped = ShapeRegistry::with_defaults();
+    for id in left_out {
+        assert!(shipped.get(id).is_some(), "{id} is shipped");
+        assert!(registry.get(&format!("fz_{id}")).is_none(), "{id} is offered");
+    }
+    for shape in registry.iter() {
+        let roles: Vec<_> = shape.callee_legs().iter().map(|leg| leg.role).collect();
+        assert_eq!(roles, ["bob"], "{} asks for another callee", shape.id);
+    }
+}

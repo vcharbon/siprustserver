@@ -3,7 +3,8 @@
 //! Each description that leaves on the dialog is recorded ([`note_sent`]): an
 //! answer completes its exchange, an offer only once the peer answers it, in
 //! a 2xx relayed back or in a PRACK or ACK it sends ([`note_offer_answered`]);
-//! a refused or open offer moves nothing.
+//! a refused, unanswered or open offer moves nothing, and the streams of one
+//! refused or timed out leave the dialog's state ([`note_offer_settled`]).
 //!
 //! A later response to an INVITE whose offer a reliable provisional already
 //! answered on the dialog, or the final to an offerless INVITE whose offer a
@@ -17,10 +18,12 @@
 //! offerless INVITE it carries no description, PRACKed or not, a second offer
 //! being barred there (RFC 3261 §13.2.1).
 
-use call::{Call, DialogId, DialogSdpSession, SentDescription};
-use sip_message::{parse_origin, parse_origin_value};
+use call::helpers::RecordHolder;
+use call::{Call, DialogId, DialogSdpSession, RequestRecord, SentDescription, StreamLayout};
+use sip_message::{parse_origin, parse_origin_value, Method};
 
 use super::sdp_dialogs::{dialog_session, dialog_session_mut};
+use super::sdp_role::offers_in;
 use super::sdp_session::{note_absorbed_offer, Author};
 
 /// What a later response to an INVITE whose offer the peer already holds the
@@ -79,16 +82,20 @@ pub(super) fn later_response(
 
 /// Record `bytes`, written by `author`, as the last description sent on the
 /// dialog whose session state is `state`: the description the peer holds too
-/// where it `completes` an exchange, an answer to the peer's offer.
+/// where it `completes` an exchange, an answer to the peer's offer;
+/// `displaced` the streams the dialog carried before it, where it is an offer
+/// inside the dialog ([`SentDescription::displaced`]).
 pub(super) fn note_sent(
     state: &mut DialogSdpSession,
     bytes: &[u8],
     author: Author<'_>,
     completes: bool,
+    displaced: Option<Box<StreamLayout>>,
 ) {
     let sent = Box::new(SentDescription {
         bytes: bytes.to_vec(),
         author: author.leg().map(str::to_string),
+        displaced,
     });
     if completes {
         state.held_description = Some(sent.clone());
@@ -101,7 +108,44 @@ pub(super) fn note_sent(
 /// peer now holds that offer.
 pub(super) fn note_offer_answered(call: &mut Call, leg_id: &str, dialog: Option<&DialogId>) {
     if let Some(state) = dialog_session_mut(call, leg_id, dialog) {
+        state.take_displaced();
         state.held_description.clone_from(&state.sent_description);
+    }
+}
+
+/// Record what became of the request `record` of this stack's, relayed or its
+/// own, on the dialog of `leg_id` that `holder` names, by the `status` its
+/// peer answered it, `None` where its transaction timed out. A session
+/// description it offered (RFC 3264 §4) and the peer refused, or never
+/// answered, moves nothing (§8, RFC 3261 §14.1, RFC 3311 §5.2): the dialog
+/// carries again the streams it carried before
+/// ([`DialogSdpSession::offer_refused`]), which a 2xx leaves nothing of.
+/// Nothing on a provisional, where the request offered none, where a reliable
+/// provisional of the peer's had answered the INVITE's offer (RFC 3262 §5),
+/// the exchange then complete, or on a retired dialog.
+pub(crate) fn note_offer_settled(
+    call: &mut Call,
+    leg_id: &str,
+    (holder, record): (&RecordHolder, &RequestRecord),
+    status: Option<u16>,
+) {
+    let RecordHolder::Dialog(dialog) = holder else { return };
+    let method = Method::from_wire(&record.method);
+    let provisional = status.is_some_and(|status| status < 200);
+    let answered = method == Method::Invite
+        && b2bua_sdk::open_offer::responder_answered(
+            call,
+            leg_id,
+            &dialog.peer_tag,
+            Some(record.outbound_cseq),
+        );
+    if provisional || !record.offered || !offers_in(&method) || answered {
+        return;
+    }
+    let Some(state) = dialog_session_mut(call, leg_id, Some(dialog)) else { return };
+    match status {
+        Some(200..=299) => drop(state.take_displaced()),
+        _ => state.offer_refused(),
     }
 }
 

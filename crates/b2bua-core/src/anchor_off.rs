@@ -7,7 +7,7 @@ use call::{Call, DialogId};
 use sip_message::{SipRequest, SipResponse};
 
 use crate::effects::{HandlerEffects, OutboundSipEffect};
-use crate::rules::relay::{Author, Carried, Leaving};
+use crate::rules::relay::{Author, Carried, Leaving, UnreadableAddress};
 
 /// `leaving`, as handed.
 pub(crate) fn anchor_on_leg(
@@ -27,7 +27,8 @@ pub(crate) fn anchor_dialled_invite(
     _leg: &mut call::Leg,
     _by: Option<Author<'_>>,
     _effect: &mut OutboundSipEffect,
-) {
+) -> Result<(), UnreadableAddress> {
+    Ok(())
 }
 
 /// `call` left as `cross` makes it, and what `cross` returns: no call holds

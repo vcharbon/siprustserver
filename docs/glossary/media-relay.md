@@ -596,11 +596,16 @@ Not built for an anchored call:
   far address is stated, and `RelayAnchor::unaddressed` counts it;
 - more than one stream: the first audio stream on a port other than 0 is
   anchored, every other one is put on port 0;
+- a description other than the session's: an `early-session` part (RFC
+  3959), a second description beside the first and one in a failure
+  response cross with their author's address; so does one under any
+  disposition but `session`, unless ADR-0054 §3 refuses its request;
+- a re-INVITE refused after a provisional not sent reliably previewed an
+  answer: the refused stream stays on the offerer's dialog, at port 0;
 - ICE: `a=candidate` and `a=remote-candidates` ride as written;
 - `a=rtcp-mux` (RFC 5761) toward the parties: the descriptions the stack
   rewrites keep the attribute, while the relay takes RTCP on its own RTCP
   ports;
-- a multipart dialled INVITE, which leaves as it is;
 - an exchange inside an early dialog (UPDATE, PRACK) of a fork that a
   masking policy shows the caller under the tag of another fork: it moves
   the fork the caller's dialog showed last.

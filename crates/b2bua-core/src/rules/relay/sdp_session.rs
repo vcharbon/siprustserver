@@ -34,7 +34,8 @@
 //! ([`PeerDescribed`]), or by media type where the answer was made to another
 //! offer (a replaced one); an offered m-line it does not answer leaves rejected
 //! and a stream past the offer's is dropped. Any other description keeps every
-//! m-line the stack last stated to the peer, one it no longer describes
+//! m-line the stack last stated to the peer, an offer the peer refused aside
+//! ([`super::held_description`]), one it no longer describes
 //! rejected at its position, and every m-line its author wrote: a description
 //! that is no answer is never trimmed (RFC 3264 §8). A description already so
 //! laid leaves as written; one laid out keeps its `o=` line unless restated.
@@ -122,7 +123,7 @@ use call::{
     Call, DialogId, DialogSdpSession, Leg, LegSdpFacts, LegState, PeerDescribed, SentDescription,
 };
 
-use super::body::description_in;
+use super::body::{description_in, spliced};
 use super::held_description::{note_sent, LaterResponse};
 use super::owned_origin::{self, Owner};
 use super::sdp_dialogs::{dialog_session, dialog_session_mut, start_early_session};
@@ -191,6 +192,7 @@ pub fn continue_on_leg(
     policy: &dyn SdpFormPolicy,
 ) -> Leaving {
     let carried = role(rides, None).carried;
+    let wrote = author.leg().and_then(|_| StatedSession::of(leaving.stated()?));
     let leaving = crate::anchor::anchor_on_leg(call, leg_id, dialog, author, carried, leaving);
     let later = later(call, leg_id, dialog, author, rides, leaving.stated());
     let leaving = match later {
@@ -202,7 +204,8 @@ pub fn continue_on_leg(
         description_in(&leaving.body, leaving.content_type.as_ref(), &leaving.headers);
     let described = description.is_some();
     let authored_on = authored_on(rides);
-    let crossing = Crossing { dialog, author, authored_on, carried, answers };
+    let wrote = wrote.as_ref();
+    let crossing = Crossing { dialog, author, authored_on, wrote, carried, answers };
     let body = continue_crossing(call, leg_id, crossing, leaving.body, description, policy);
     note_answered(call, leg_id, dialog, author, rides, described);
     Leaving { body, ..leaving }
@@ -230,12 +233,15 @@ pub(super) fn continue_crossing(
 
 /// What a description is as it crosses: the dialog it crosses, who wrote it
 /// and on which dialog of the author's leg it came (`None`: that leg's one
-/// dialog), where it stands in its exchange, and the peer's offer it answers.
+/// dialog), what the peer that wrote it stated before it was moved onto a
+/// relay (`None`: it crosses as that peer wrote it), where it stands in its
+/// exchange, and the peer's offer it answers.
 #[derive(Clone, Copy)]
 pub(super) struct Crossing<'a> {
     pub(super) dialog: Option<&'a DialogId>,
     pub(super) author: Author<'a>,
     pub(super) authored_on: Option<&'a DialogId>,
+    pub(super) wrote: Option<&'a StatedSession>,
     pub(super) carried: Carried,
     pub(super) answers: Answers<'a>,
 }
@@ -255,14 +261,14 @@ fn continue_session(
     description: Option<DescriptionAt>,
     formed: Formed<'_>,
 ) -> Vec<u8> {
-    let Crossing { dialog, author, authored_on, carried, answers } = crossing;
+    let Crossing { dialog, author, authored_on, wrote, carried, answers } = crossing;
     let Some(at) = description else {
         return body;
     };
     if carried == Carried::Outside {
         return match (formed.owner, dialog_session(call, leg_id, dialog)) {
             (Some(owner), Some(state)) => {
-                owned_origin::spliced(body, &at, |sdp| owned_origin::current(state, owner, sdp))
+                spliced(body, &at, |sdp| owned_origin::current(state, owner, sdp))
             }
             _ => body,
         };
@@ -272,7 +278,7 @@ fn continue_session(
         left_unread(call, leg_id, dialog);
         return match (formed.owner, dialog_session_mut(call, leg_id, dialog)) {
             (Some(owner), Some(state)) => {
-                owned_origin::spliced(body, &at, |sdp| owned_origin::own(state, owner, sdp))
+                spliced(body, &at, |sdp| owned_origin::own(state, owner, sdp))
             }
             _ => body,
         };
@@ -294,7 +300,8 @@ fn continue_session(
         _ => None,
     };
     if let Author::Leg(from) = author {
-        note_crossing(call, from, sdp, reordered.as_ref().map(|(_, order)| order.clone()));
+        let order = reordered.as_ref().map(|(_, order)| order.clone());
+        note_crossing(call, from, wrote.cloned().or_else(|| StatedSession::of(sdp)), order);
     }
     let reordered = reordered.map(|(sdp, _)| sdp);
     let written = reordered.as_deref().unwrap_or(sdp);
@@ -361,6 +368,8 @@ fn continue_session(
         });
     let restating = restated.is_some();
     let restates_call = restating && counts;
+    let displaced = (carried.in_dialog() && matches!(answers, Answers::Nothing))
+        .then(|| Box::new(state.layout()));
     let held = at.is_framed().then(|| state.clone());
     let out = match restated {
         Some(r) => {
@@ -419,7 +428,7 @@ fn continue_session(
         state.sent_media = now.media;
         state.sent_digest = composed_digest;
         state.sent_canonical = reformed;
-        note_sent(state, &out, author, !matches!(answers, Answers::Nothing));
+        note_sent(state, &out, author, !matches!(answers, Answers::Nothing), displaced);
     }
     if matches!(out, Cow::Borrowed(_)) && reordered.is_none() && laid.is_none() {
         return body;
@@ -434,9 +443,11 @@ fn continue_session(
         Err(_) => {
             if let Some(held) = held {
                 *state = held;
+                state.take_displaced();
             }
             if let (Author::Leg(from), Some(as_written)) = (author, body.get(at.range())) {
-                note_crossing(call, from, as_written, None);
+                let stated = wrote.cloned().or_else(|| StatedSession::of(as_written));
+                note_crossing(call, from, stated, None);
             }
             body
         }
@@ -448,19 +459,25 @@ fn continue_session(
 /// what the peer sends back ([`in_restated_author_order`]).
 fn left_unread(call: &mut Call, leg_id: &str, dialog: Option<&DialogId>) {
     if let Some(state) = dialog_session_mut(call, leg_id, dialog) {
+        state.take_displaced();
         state.sent_slots.clear();
         state.sent_slots_author = None;
     }
 }
 
-/// Record `sdp`, written by the peer of `from`, as that peer's last
-/// description to leave on another leg, its streams in the positions `order`
-/// gives them there (as written where `None`).
-fn note_crossing(call: &mut Call, from: &str, sdp: &[u8], order: Option<Vec<Option<u32>>>) {
+/// Record `wrote`, what the peer of `from` stated (`None`: unread), as that
+/// peer's last description to leave on another leg, its streams in the
+/// positions `order` gives them there (as written where `None`).
+fn note_crossing(
+    call: &mut Call,
+    from: &str,
+    wrote: Option<StatedSession>,
+    order: Option<Vec<Option<u32>>>,
+) {
     let Some(leg) = leg_mut(call, from) else {
         return;
     };
-    leg.sdp_facts.peer_described = StatedSession::of(sdp).map(|described| {
+    leg.sdp_facts.peer_described = wrote.map(|described| {
         let order = order
             .unwrap_or_else(|| (0..described.media.len()).map(|j| u32::try_from(j).ok()).collect());
         Box::new(PeerDescribed { origin: described.origin, media: described.media, order })
@@ -549,6 +566,7 @@ pub fn opened(invite: &OutboundSipEffect, author: Author<'_>) -> DialogSdpSessio
         sent_description: Some(Box::new(SentDescription {
             bytes: sdp.to_vec(),
             author: author.leg().map(str::to_string),
+            displaced: None,
         })),
         author_origin: matches!(author, Author::Leg(_)).then(|| origin.value().to_string()),
         session_author: match author {

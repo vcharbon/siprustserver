@@ -31,9 +31,13 @@ pub enum Front {
 impl Front {
     /// `limits` as this mode reads the wire: a worker alone is the first hop of
     /// a party's new request, and one behind the proxy reads what the proxy
-    /// accepted, with room (ADR-0001).
+    /// accepted, with room (ADR-0001). In either it is a user agent.
     pub fn reads_under(&self, limits: &SipParserLimits) -> SipParserLimits {
-        SipParserLimits { at_first_ingress: *self == Front::Standalone, ..limits.clone() }
+        SipParserLimits {
+            at_first_ingress: *self == Front::Standalone,
+            user_agent: true,
+            ..limits.clone()
+        }
     }
 
     /// The worker's one ingress parser: `limits`, as this mode reads the wire

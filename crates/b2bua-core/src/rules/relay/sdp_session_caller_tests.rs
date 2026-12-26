@@ -34,6 +34,7 @@ fn to_caller(c: &mut Call, tag: &str, author: Author<'_>, carried: Carried, body
         dialog: Some(&id),
         author,
         authored_on: None,
+        wrote: None,
         carried,
         answers: Answers::Nothing,
     };

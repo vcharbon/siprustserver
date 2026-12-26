@@ -1,7 +1,9 @@
 //! The proptest strategies of a dialog's session state ([`DialogSdpSession`])
 //! and of a leg's facts ([`LegSdpFacts`]).
 
-use call::model::{DialogSdpSession, LegSdpFacts, OwnedSent, PeerDescribed, SentDescription};
+use call::model::{
+    DialogSdpSession, LegSdpFacts, OwnedSent, PeerDescribed, SentDescription, StreamLayout,
+};
 use proptest::prelude::*;
 
 pub(super) fn arb_sdp_session() -> impl Strategy<Value = DialogSdpSession> {
@@ -77,8 +79,25 @@ pub(super) fn arb_sdp_facts() -> impl Strategy<Value = LegSdpFacts> {
 }
 
 fn arb_sent_description() -> impl Strategy<Value = SentDescription> {
-    (proptest::collection::vec(any::<u8>(), 0..64), proptest::option::of("(a|b-[0-9]{1,2})"))
-        .prop_map(|(bytes, author)| SentDescription { bytes, author })
+    (
+        proptest::collection::vec(any::<u8>(), 0..64),
+        proptest::option::of("(a|b-[0-9]{1,2})"),
+        proptest::option::of(arb_stream_layout()),
+    )
+        .prop_map(|(bytes, author, displaced)| SentDescription {
+            bytes,
+            author,
+            displaced: displaced.map(Box::new),
+        })
+}
+
+fn arb_stream_layout() -> impl Strategy<Value = StreamLayout> {
+    (
+        proptest::collection::vec("[a-z]{1,8} [0-9]{1,5} [A-Z/]{1,8} [0-9 ]{1,12}", 0..3),
+        proptest::collection::vec(proptest::option::of(0u32..4), 0..3),
+        proptest::option::of("(a|b-[0-9]{1,2})"),
+    )
+        .prop_map(|(media, slots, slots_author)| StreamLayout { media, slots, slots_author })
 }
 
 fn arb_peer_described() -> impl Strategy<Value = PeerDescribed> {

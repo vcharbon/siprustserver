@@ -69,7 +69,14 @@ the header line, and no escaping is needed. No body.
 A request refused for a body coded in an encoding the stack does not decode (a
 `Content-Encoding` other than `identity` on a body it reads) is answered `415
 Unsupported Media Type` instead, stating `Accept-Encoding: identity` (§8.2.3,
-§21.4.13). Everything else here and below holds for it as for the 400.
+§21.4.13). A worker, never the proxy (§16.3), also answers 415, stating
+`Accept: application/sdp`, to an INVITE or an UPDATE whose non-empty
+`application/sdp` body or part stands under a `Content-Disposition` type other
+than `session`, `early-session` and `by-reference`. These are read as they
+come: one stated `handling=optional`, a part framed, at any level, in a body or
+part so stated or in a `multipart/alternative` one, a part whose disposition
+does not read, and one in any other message, a PRACK included (RFC 3262 §3).
+Everything else here and below holds for a 415 as for the 400.
 
 The 400 is stateless: no server transaction, sent to its stamped top Via's
 response target, where every response to that request goes (§18.2.2, RFC 3581

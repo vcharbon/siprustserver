@@ -165,10 +165,9 @@ async fn an_answer_reusing_a_refused_offers_version_carries_the_offers_m_lines()
 
 /// bob re-offers below his version, so alice holds his session restated. His
 /// audio+video re-offer reaches her restated and she refuses it 488. bob then
-/// re-offers audio alone, without the video m-line of his refused offer, which
-/// is no step of his session (RFC 3264 §8): alice receives it restated as
-/// version 8 with the video m-line at port 0, and her answer reaches bob with
-/// his offer's one m-line.
+/// re-offers audio alone: the refused offer was no step of his session (RFC
+/// 3264 §8), so alice receives his one m-line, restated as version 8, and her
+/// answer reaches bob as written.
 #[tokio::test(start_paused = true)]
 async fn an_answer_to_a_smaller_offer_after_a_refused_larger_one_carries_its_m_lines() {
     let s = B2buaScene::new("sdp-answer-to-a-smaller-offer-after-a-refused-one").await;
@@ -184,10 +183,8 @@ async fn an_answer_to_a_smaller_offer_after_a_refused_larger_one_carries_its_m_l
     refused(&mut bob_dialog, &s.alice, &larger, &bob(7, &(audio(20004) + &video(20006)))).await;
 
     let smaller = bob(6, &audio(20008));
-    let restated = bob(8, &(audio(20008) + &video(0)));
-    let a3 = alice(3, &(audio(10008) + &video(0)));
-    let answered = alice(3, &audio(10008));
-    reinvite(&mut bob_dialog, &s.alice, (&smaller, &restated), (&a3, &answered)).await;
+    let a3 = alice(3, &audio(10008));
+    reinvite(&mut bob_dialog, &s.alice, (&smaller, &bob(8, &audio(20008))), (&a3, &a3)).await;
     hang_up(s, alice_dialog).await;
 }
 

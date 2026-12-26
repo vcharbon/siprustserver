@@ -76,8 +76,14 @@ fn send_in(
     body: &str,
     form: SdpForm,
 ) -> String {
-    let crossing =
-        Crossing { dialog: None, author, authored_on: None, carried, answers: Answers::Nothing };
+    let crossing = Crossing {
+        dialog: None,
+        author,
+        authored_on: None,
+        wrote: None,
+        carried,
+        answers: Answers::Nothing,
+    };
     let at = Some(DescriptionAt::whole(body.len()));
     let out = continue_crossing(call, to, crossing, body.as_bytes().to_vec(), at, policy(form));
     String::from_utf8(out).unwrap()
@@ -93,6 +99,7 @@ fn in_f1(c: &mut Call, author: Author<'_>, carried: Carried, body: &str) -> Stri
         dialog: Some(&f1),
         author,
         authored_on: None,
+        wrote: None,
         carried,
         answers: Answers::Nothing,
     };

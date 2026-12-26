@@ -457,7 +457,7 @@ backups serve too.
 | `B2BUA_REPL` | off | Turns the replication on. |
 | `B2BUA_REPL_SYNC` | `applied` | The sync level: `applied` or `off`. |
 | `B2BUA_REPL_SYNC_CAP_MS` | 100 | The sync cap. It must stay below the two bounds of the next row. |
-| `B2BUA_REPL_ACK_BOUND_MS`, `B2BUA_REPL_CANCEL_BOUND_MS` | 200, 200 | The longest wait of the ACK of a failure response, and of the answers to a CANCEL. Each must stay below SIP timer T1 (500 ms). |
+| `B2BUA_REPL_ACK_BOUND_MS`, `B2BUA_REPL_CANCEL_BOUND_MS` | 200, 200 | The longest wait of the ACK of a failure response, and of the answers to a CANCEL. Each must stay below SIP timer T1 (500 ms). A worker without replication does not read them: it holds the ACK for 200 ms at most, and does not hold the answers to a CANCEL. |
 | `B2BUA_REPL_BACKLOG_HIGH_ENTRIES`, `_HIGH_AGE_MS` | 10 000, 5 000 | The backlog above which a new call gets no backup. |
 | `B2BUA_REPL_BACKLOG_LOW_ENTRIES`, `_LOW_AGE_MS` | 1 000, 1 000 | The backlog below which a new call gets a backup again. |
 | `B2BUA_REBOOT_BUDGET_SEC` | 600 | The lifetime of a copy that no write refreshes. |

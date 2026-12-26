@@ -73,6 +73,111 @@ fn answered_415(name: &str, template: Template) -> Row {
     Row::new(format!("body/{name}"), outcome)
 }
 
+/// Ingress refuses the request for a session description it requires under a
+/// disposition the stack does not serve for one, and answers it `415` (RFC 3261 §8.2.3, RFC 5621 §8.1).
+fn answered_415_disposition(name: &str, template: Template) -> Row {
+    let outcome = match read(&template.bytes()) {
+        Err(e) if e.answer == RefusalAnswer::UnsupportedDisposition => Ok(()),
+        Err(e) => Err(format!("answered {:?}: {}", e.answer, e.reason)),
+        Ok(_) => Err("accepted".to_string()),
+    };
+    Row::new(format!("body/{name}"), outcome)
+}
+
+/// A bare description disposed `disposition` in a request of `method`.
+fn disposed(method: &str, disposition: &str) -> Template {
+    let template = Template::request(method).add("Content-Type: application/sdp");
+    template.add(format!("Content-Disposition: {disposition}")).body(SDP)
+}
+
+/// What ingress makes of a description by its disposition type, its handling
+/// and the message it rides (RFC 3261 §20.11, RFC 5621 §8.1 to §8.3).
+fn disposition_rows() -> Vec<Row> {
+    let part = sdp_part();
+    let unknown = "Content-Disposition: x-none;handling=required";
+    let framed = |kind: &str, lines: &[&str]| {
+        let body = format!("--b\r\n{unknown}\r\n{part}\r\n--b--\r\n");
+        invite(&format!("multipart/{kind};boundary=b"), lines, body)
+    };
+    let nested_in = |head: &str| {
+        mixed(&format!(
+            "--b\r\n{head}Content-Type: multipart/mixed;boundary=c\r\n\r\n\
+             --c\r\n{unknown}\r\n{part}\r\n--c--\r\n\r\n--b--\r\n"
+        ))
+    };
+    let answer = Template::response(200, "INVITE").add("Content-Type: application/sdp");
+    let mut rows = vec![
+        offers_nothing("unknown-disposition-required-200", answer.add(unknown).body(SDP)),
+        answered_415_disposition("unknown-disposition-no-handling", disposed("INVITE", "x-none")),
+        answered_415_disposition(
+            "unknown-disposition-other-handling",
+            disposed("INVITE", "x-none;handling=x-other"),
+        ),
+        answered_415_disposition("unknown-disposition-part", framed("mixed", &[])),
+        answered_415_disposition("unknown-disposition-part-of-a-related", framed("related", &[])),
+        answered_415_disposition("unknown-disposition-nested-part", nested_in("")),
+        answered_415_disposition(
+            "unknown-disposition-beside-the-session",
+            mixed(&format!("--b\r\n{part}\r\n--b\r\n{unknown}\r\n{part}\r\n--b--\r\n")),
+        ),
+        offers_nothing(
+            "unknown-disposition-optional",
+            disposed("INVITE", "x-none;HANDLING=Optional"),
+        ),
+        offers_nothing(
+            "unknown-disposition-part-of-an-optional-body",
+            framed("mixed", &["Content-Disposition: render;handling=optional"]),
+        ),
+        offers_nothing(
+            "unknown-disposition-part-of-an-optional-part",
+            nested_in("Content-Disposition: render;handling=optional\r\n"),
+        ),
+        offers_nothing("unknown-disposition-alternative", framed("alternative", &[])),
+        offers_nothing(
+            "unknown-disposition-of-another-type",
+            invite("text/plain", &[unknown], "hi"),
+        ),
+        offers(
+            "unknown-disposition-of-another-type-beside-the-session",
+            mixed(&format!("--b\r\n{unknown}\r\n\r\nhi\r\n--b\r\n{part}\r\n--b--\r\n")),
+        ),
+        offers(
+            "unknown-disposition-of-the-container",
+            invite("multipart/mixed;boundary=b", &[unknown], format!("--b\r\n{part}\r\n--b--\r\n")),
+        ),
+        offers("session-in-another-case", disposed("INVITE", "SESSION;handling=required")),
+    ];
+    rows.push(offers_nothing(
+        "unknown-disposition-optional-quoted",
+        disposed("INVITE", "x-none;handling=\"optional\""),
+    ));
+    let empty = format!("{unknown}\r\nContent-Type: application/sdp\r\n\r\n");
+    rows.push(offers(
+        "unknown-disposition-of-an-empty-part",
+        mixed(&format!("--b\r\n{empty}\r\n--b\r\n{part}\r\n--b--\r\n")),
+    ));
+    for method in ["INVITE", "UPDATE"] {
+        let name = format!("unknown-disposition-required-{method}");
+        rows.push(answered_415_disposition(&name, disposed(method, "x-none;handling=required")));
+    }
+    for method in ["PRACK", "ACK", "BYE", "INFO", "MESSAGE"] {
+        let name = format!("unknown-disposition-required-{method}");
+        rows.push(offers_nothing(&name, disposed(method, "x-none;handling=required")));
+    }
+    for served in ["early-session", "by-reference"] {
+        let name = format!("disposition-{served}");
+        let template = disposed("INVITE", &format!("{served};handling=required"));
+        rows.push(offers_nothing(&name, template));
+    }
+    let other = "render signal icon alert Info-Package recipient-list recipient-list-history \
+                 recording-session aib notification inline attachment form-data";
+    for other in other.split_whitespace() {
+        let name = format!("disposition-{other}");
+        rows.push(answered_415_disposition(&name, disposed("INVITE", other)));
+    }
+    rows
+}
+
 /// The reason words of each body rule ingress applies.
 const NO_DELIMITER: &str = "is no delimiter line";
 const BARE_BREAK: &str = "follows a bare lf or cr";
@@ -173,7 +278,7 @@ fn body_rows() -> Vec<Row> {
         answered("nested-with-no-close", "no close delimiter", nested_under_c(&format!("--c\r\n{part}"))),
         // RFC 5621 §8.2: a description's disposition.
         offers_nothing("bare-early-session", invite("application/sdp", &["Content-Disposition: early-session"], SDP)),
-        offers_nothing("bare-render", invite("application/sdp", &["Content-Disposition: render"], SDP)),
+        answered_415_disposition("bare-render", invite("application/sdp", &["Content-Disposition: render"], SDP)),
         offers_nothing("early-session-part", mixed(&format!("--b\r\nContent-Disposition: early-session\r\n{part}\r\n--b--\r\n"))),
         offers("session-after-an-early-session-part", mixed(&format!("--b\r\nContent-Disposition: early-session\r\nContent-Type: application/sdp\r\n\r\n{other_sdp}\r\n--b\r\n{part}\r\n--b--\r\n"))),
         offers("session-on-a-bare-description", invite("application/sdp", &["Content-Disposition: session;handling=required"], SDP)),
@@ -200,7 +305,7 @@ fn body_rows() -> Vec<Row> {
         offers("coded-optional-render-part", mixed(&format!("--b\r\n{part}\r\n--b\r\nContent-Type: application/sdp\r\nContent-Disposition: render;handling=optional\r\nContent-Encoding: gzip\r\n\r\nzz\r\n--b--\r\n"))),
         offers("coded-early-session-part", mixed(&format!("--b\r\nContent-Disposition: early-session\r\nContent-Transfer-Encoding: base64\r\nContent-Type: application/sdp\r\n\r\ndj0w\r\n--b\r\n{part}\r\n--b--\r\n"))),
         offers("coded-opaque-part", mixed(&format!("--b\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Transfer-Encoding: base64\r\n\r\naGk=\r\n--b\r\n{part}\r\n--b--\r\n"))),
-        offers_nothing("coded-bare-render", invite("application/sdp", &["Content-Disposition: render", "Content-Encoding: gzip"], SDP)),
+        answered_415_disposition("coded-bare-render", invite("application/sdp", &["Content-Disposition: render", "Content-Encoding: gzip"], SDP)),
         // RFC 3261 §20.15, RFC 2046 §5.1.1: ingress refuses what no reader frames.
         answered("no-content-type", "no Content-Type", Template::request("INVITE").body(SDP)),
         answered("content-type-with-no-subtype", HEADER_READ, invite("application", &[], SDP)),
@@ -358,6 +463,7 @@ fn description_rows() -> Vec<Row> {
 #[test]
 fn every_body_reads_as_its_rfc_says() {
     settle("body", &body_rows());
+    settle("body", &disposition_rows());
 }
 
 #[test]

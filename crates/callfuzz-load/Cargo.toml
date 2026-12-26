@@ -1,0 +1,29 @@
+[package]
+name = "callfuzz-load"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The load generator with the seeded call-flow fuzzer in it, against any SIP element that routes a call to the generator's callee: the generated cells and the shipped shapes under the fuzz wrapper, drawn by ordinal, so two systems get the same calls from one run seed; not production code."
+
+[package.metadata.ha]
+side = "aware"
+
+[lints]
+workspace = true
+
+[dependencies]
+callfuzz = { path = "../callfuzz" }
+callshapes = { path = "../callshapes" }
+clap = { version = "4", features = ["derive"] }
+e2e-model = { path = "../e2e-model" }
+loadgen = { path = "../loadgen" }
+scenario-harness = { path = "../scenario-harness" }
+
+[target.'cfg(not(target_env = "msvc"))'.dependencies]
+tikv-jemallocator = { version = "0.7", features = ["profiling"] }
+jemalloc-stats = { path = "../jemalloc-stats" }
+
+[dev-dependencies]
+sip-message = { path = "../sip-message" }
+tokio = { workspace = true }

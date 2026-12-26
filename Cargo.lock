@@ -871,6 +871,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "callfuzz-load"
+version = "0.1.0"
+dependencies = [
+ "callfuzz",
+ "callshapes",
+ "clap",
+ "e2e-model",
+ "jemalloc-stats",
+ "loadgen",
+ "scenario-harness",
+ "sip-message",
+ "tikv-jemallocator",
+ "tokio",
+]
+
+[[package]]
 name = "callshapes"
 version = "0.1.0"
 dependencies = [

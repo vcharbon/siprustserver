@@ -278,7 +278,7 @@ fn shown_on<'a>(call: &'a Call, shown: &'a str, cseq: i64) -> impl Iterator<Item
 
 /// The responder on `leg_id`'s dialog `tag` sent a reliable provisional with a
 /// description, to the INVITE of CSeq `cseq` where given.
-fn responder_answered(call: &Call, leg_id: &str, tag: &str, cseq: Option<i64>) -> bool {
+pub fn responder_answered(call: &Call, leg_id: &str, tag: &str, cseq: Option<i64>) -> bool {
     call.provisionals.iter().any(|p| {
         p.id.leg == leg_id
             && p.id.responder_tag == tag

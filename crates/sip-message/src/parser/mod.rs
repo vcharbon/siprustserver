@@ -101,6 +101,11 @@ pub struct SipParserLimits {
     /// partial that answers it. An element that cannot tell by the datagram asks
     /// [`CustomParser::first_ingress_refusal`](custom::CustomParser::first_ingress_refusal).
     pub at_first_ingress: bool,
+    /// Whether this parser is a user agent's ingress, which refuses an INVITE
+    /// or an UPDATE for a session description under a disposition the
+    /// stack does not serve for one (RFC 3261 §8.2.3). A proxy forwards it
+    /// (§16.3) and a tool reads it: `false` by default.
+    pub user_agent: bool,
 }
 
 /// The transport framing of the bytes a parser is handed. Over a datagram the
@@ -148,5 +153,6 @@ impl SipParserLimits {
         exemptions: Exemptions::NONE,
         first_ingress: FirstIngressBound::DEFAULT,
         at_first_ingress: false,
+        user_agent: false,
     };
 }

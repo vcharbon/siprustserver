@@ -232,6 +232,31 @@ async fn a_coded_offer_is_answered_415_listing_identity_and_its_ack_is_absorbed(
     assert!(rig.to_worker().is_empty(), "the ACK to the proxy's own 415 ends here");
 }
 
+/// A body's disposition is its user agent's to judge (RFC 3261 §8.2.3,
+/// §16.3): the proxy forwards an INVITE requiring a session description under
+/// one no element knows, the body and the lines describing it as they came.
+#[tokio::test(start_paused = true)]
+async fn an_offer_of_an_unknown_disposition_is_forwarded_as_it_came() {
+    let rig = Rig::new().await;
+    let disposition = "Content-Disposition: x-none;handling=required\r\n";
+    let offer = String::from_utf8(coded_offer("identity")).expect("text");
+    let offer = offer.replace("Content-Encoding: identity\r\n", disposition);
+    rig.send(offer.as_bytes()).await;
+    rig.settle().await;
+    let forwarded = rig.to_worker();
+    assert_eq!(forwarded.len(), 1, "the INVITE is forwarded");
+    assert!(rig.to_caller().iter().all(|raw| response(raw).status() < 200), "no final of its own");
+    assert_eq!(rig.counters(), (0, 0, 0));
+    let text = String::from_utf8(forwarded[0].clone()).expect("text");
+    let (_, body) = offer.split_once("\r\n\r\n").expect("a body");
+    assert!(text.ends_with(&format!("\r\n\r\n{body}")), "{text}");
+    assert!(
+        text.contains(&format!("\r\nContent-Type: application/sdp\r\n{disposition}")),
+        "{text}"
+    );
+    busy_at_callee(addr(PROXY), &*rig.caller, offer.as_bytes(), &*rig.worker, &forwarded[0]).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_malformed_ack_is_dropped_unanswered() {
     let rig = Rig::new().await;

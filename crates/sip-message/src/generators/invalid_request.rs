@@ -1,7 +1,7 @@
 //! The stateless answer to a request the parser refused (RFC 3261 §8.2.6,
 //! §16.3): `400 Invalid Request`, or `415 Unsupported Media Type` for a body
-//! coded in an encoding the stack does not decode (§8.2.3), built from the
-//! refused request's [`RequestPartial`], never from a parsed message.
+//! the stack does not process (§8.2.3), built from the refused request's
+//! [`RequestPartial`], never from a parsed message.
 
 use super::emit;
 use super::error::GenerateError;
@@ -20,8 +20,8 @@ const INVALID_REQUEST_STATUS: u16 = 400;
 /// The reason phrase of [`INVALID_REQUEST_STATUS`].
 const INVALID_REQUEST_REASON: &str = "Invalid Request";
 
-/// The status of the answer to a request whose body is coded in an encoding
-/// the stack does not decode.
+/// The status of the answer to a request whose body the stack does not
+/// process.
 const UNSUPPORTED_MEDIA_TYPE_STATUS: u16 = 415;
 
 /// The reason phrase of [`UNSUPPORTED_MEDIA_TYPE_STATUS`].
@@ -36,8 +36,10 @@ const MISCELLANEOUS_WARNING: u16 = 399;
 /// Call-ID and CSeq echoed as received, the top Via stamped with the packet's
 /// `source` host and port (§18.2.1, RFC 3581 §4), `to_tag` added to a To that
 /// has none (§8.2.6.2), and `Warning: 399 <warn_agent> "<reason>"` naming the
-/// refusal. A `415` lists the one encoding the stack reads,
-/// `Accept-Encoding: identity` (§21.4.13).
+/// refusal. A `415` states what the stack takes in place of what it refuses
+/// (§21.4.13): `Accept-Encoding: identity` for an encoding, `Accept:
+/// application/sdp` for a disposition, which no header can name (RFC 5621
+/// §8.1).
 pub fn generate_invalid_request(
     partial: &RequestPartial,
     answer: RefusalAnswer,
@@ -46,11 +48,15 @@ pub fn generate_invalid_request(
     to_tag: &str,
     source: &(String, u16),
 ) -> Result<SipResponse, GenerateError> {
-    let (status, phrase) = match answer {
-        RefusalAnswer::InvalidRequest => (INVALID_REQUEST_STATUS, INVALID_REQUEST_REASON),
-        RefusalAnswer::UnsupportedEncoding => {
-            (UNSUPPORTED_MEDIA_TYPE_STATUS, UNSUPPORTED_MEDIA_TYPE_REASON)
-        }
+    let accepted = match answer {
+        RefusalAnswer::InvalidRequest => None,
+        RefusalAnswer::UnsupportedEncoding => Some((HeaderName::AcceptEncoding, "identity")),
+        RefusalAnswer::UnsupportedDisposition => Some((HeaderName::Accept, "application/sdp")),
+    };
+    let (status, phrase) = if accepted.is_some() {
+        (UNSUPPORTED_MEDIA_TYPE_STATUS, UNSUPPORTED_MEDIA_TYPE_REASON)
+    } else {
+        (INVALID_REQUEST_STATUS, INVALID_REQUEST_REASON)
     };
     let mut draft = ResponseDraft::new(status, SipStr::from_static(phrase));
     for (i, via) in partial.via_lines().iter().enumerate() {
@@ -67,8 +73,8 @@ pub fn generate_invalid_request(
     draft = draft
         .push_raw(HeaderName::CallId, partial.call_id_line().clone())
         .push_raw(HeaderName::CSeq, partial.cseq_line().clone());
-    if answer == RefusalAnswer::UnsupportedEncoding {
-        draft = draft.push_raw(HeaderName::AcceptEncoding, SipStr::from_static("identity"));
+    if let Some((name, value)) = accepted {
+        draft = draft.push_raw(name, SipStr::from_static(value));
     }
     draft = draft.push_raw(
         HeaderName::Warning,

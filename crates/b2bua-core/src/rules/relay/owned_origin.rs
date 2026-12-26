@@ -12,11 +12,11 @@
 
 use call::{Call, Dialog, DialogId, DialogSdpSession, Leg, LegState, OwnedSent};
 use serde::{Deserialize, Serialize};
-use sip_message::header::{HeaderName, Uri};
+use sip_message::header::Uri;
 use sip_message::origin_text::{apart_from_origin, under_origin_as_text};
-use sip_message::{owned_origin, parse_origin_value, Bytes, DescriptionAt, SipRequest, SipStr};
+use sip_message::{owned_origin, parse_origin_value, Bytes, DescriptionAt, SipStr};
 
-use super::body::{description_in, media_type};
+use super::body::{request_description, spliced};
 use super::sdp_dialogs::early_dialog_mut;
 use super::sdp_session::{digest, leg_mut, leg_ref};
 use crate::config::{LegOrigin, OriginAddress};
@@ -141,25 +141,6 @@ pub(super) fn own(state: &mut DialogSdpSession, owner: &Owner, sdp: &[u8]) -> Op
 pub(super) fn current(state: &DialogSdpSession, owner: &Owner, sdp: &[u8]) -> Option<Vec<u8>> {
     let origin = state.owned.as_ref().map_or_else(|| owner.first(), |held| held.origin.clone());
     under_origin_as_text(sdp, &origin)
-}
-
-/// `body` with `rewrite` of the description `at` names in its place
-/// ([`DescriptionAt::restated`]); `body` as it is where `rewrite` gives
-/// nothing or the restatement is refused.
-pub(super) fn spliced(
-    body: Vec<u8>,
-    at: &DescriptionAt,
-    rewrite: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
-) -> Vec<u8> {
-    let Some(owned) = body.get(at.range()).and_then(rewrite) else { return body };
-    at.restated(&body, &owned).unwrap_or(body)
-}
-
-/// Where `req` holds its session description, as its `Content-Type` and
-/// `Content-Disposition` state ([`description_in`]).
-fn request_description(req: &SipRequest) -> Option<DescriptionAt> {
-    let content_type = req.raw(HeaderName::ContentType).next().and_then(media_type);
-    description_in(req.body(), content_type.as_ref(), req.headers())
 }
 
 /// The `o=` value one version above `value`; `None` at the top version.

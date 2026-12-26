@@ -3,6 +3,7 @@
 //! are the readers every emission site shares.
 
 use sip_message::header::{HeaderName, HeaderValue, MediaType};
+use sip_message::multipart::MultipartError;
 use sip_message::{generators, DescriptionAt, SipHeader, SipRequest, SipResponse, SipStr};
 
 use b2bua_sdk::model::Body;
@@ -47,6 +48,35 @@ pub fn description_of<'b>(
     lines: &[SipHeader],
 ) -> Option<&'b [u8]> {
     body.get(description_in(body, content_type, lines)?.range())
+}
+
+/// Where `req` holds its session description, as its `Content-Type` and
+/// `Content-Disposition` state ([`description_in`]).
+pub(crate) fn request_description(req: &SipRequest) -> Option<DescriptionAt> {
+    let content_type = req.raw(HeaderName::ContentType).next().and_then(media_type);
+    description_in(req.body(), content_type.as_ref(), req.headers())
+}
+
+/// `body` with `rewrite` of the description `at` names in its place
+/// ([`DescriptionAt::restated`]); `body` as it is where `rewrite` gives
+/// nothing or the restatement is refused.
+pub(crate) fn spliced(
+    body: Vec<u8>,
+    at: &DescriptionAt,
+    rewrite: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+) -> Vec<u8> {
+    restated(&body, at, rewrite).ok().flatten().unwrap_or(body)
+}
+
+/// `body` with `rewrite` of the description `at` names in its place, `None`
+/// where `rewrite` gives nothing; the refusal of a restatement that would
+/// frame the body otherwise ([`DescriptionAt::restated`]).
+pub(crate) fn restated(
+    body: &[u8],
+    at: &DescriptionAt,
+    rewrite: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+) -> Result<Option<Vec<u8>>, MultipartError> {
+    body.get(at.range()).and_then(rewrite).map(|sdp| at.restated(body, &sdp)).transpose()
 }
 
 /// True iff `req` carries a session description: a body typed
