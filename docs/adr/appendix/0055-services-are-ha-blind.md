@@ -337,7 +337,8 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   `B2BUA_REPL_ACK_BOUND_MS` (200 ms) past the final: above the cap, so the
   turn's release beats it while the backup keeps up, and below T1, so it
   leaves before the callee repeats its final; a boot refuses a bound off that
-  range, naming it and the cap. The 200 to a CANCEL and the 487 to the INVITE
+  range, naming it and the cap. A node with no replication holds that ACK too,
+  for 200 ms at most: a PRACK an earlier turn owes leaves ahead of it. The 200 to a CANCEL and the 487 to the INVITE
   it cancels are held likewise: the layer answers the CANCEL's transaction at
   once and hands the call its `Cancelled` event, and the turn that takes it
   releases both after its write, or the layer sends them

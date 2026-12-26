@@ -23,6 +23,9 @@ use tokio::time::Instant;
 /// A message to the worker and its answer back, neither held anywhere.
 const ROUND_TRIP: Duration = Duration::from_millis(2 * SIMULATED_TRANSIT_DELAY_MS);
 
+/// The longest the transaction layer holds the ACK of a refusal for its turn.
+const ACK_BOUND: Duration = Duration::from_millis(200);
+
 /// How long a setup lasts, or bob rings, before it is given up.
 const GIVEN_UP: Duration = Duration::from_secs(5);
 
@@ -206,8 +209,8 @@ async fn a_panic_on_the_answers_to_a_cancel_loses_no_message() {
 }
 
 /// bob refuses, and the step that releases the ACK of his final panics: it
-/// leaves at once all the same, and the turn that ends the call sends alice
-/// the final, with no verdict.
+/// leaves at the layer's bound, ahead of his first repeat, and the turn that
+/// ends the call sends alice the final, with no verdict.
 #[tokio::test(start_paused = true)]
 async fn a_panic_on_the_ack_of_a_refusal_loses_no_message() {
     let (s, probe) = scene("panicked-ack-step", GivenUp::Setup).await;
@@ -216,7 +219,7 @@ async fn a_panic_on_the_ack_of_a_refusal_loses_no_message() {
     let refused = Instant::now();
     uas.respond(486, "Busy Here").await;
     uas.expect_ack().await;
-    assert!(refused.elapsed() <= ROUND_TRIP, "ACKed after {:?}", refused.elapsed());
+    assert_eq!(refused.elapsed(), ROUND_TRIP + ACK_BOUND, "ACKed at the bound");
     call.expect(486).await;
     assert_released(&s, 0).await;
     let alice = s.alice.addr();

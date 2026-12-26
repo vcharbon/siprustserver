@@ -80,9 +80,12 @@ impl Default for WritePath {
 
 impl WritePath {
     /// The write path of a node with no replication: no backup to wait for,
-    /// so the transaction layer holds neither an ACK nor a CANCEL's answers.
+    /// so the transaction layer holds no CANCEL's answers. It holds the ACK of
+    /// a failure for the turn that takes it all the same: the PRACK an earlier
+    /// turn of the call sends leaves ahead of that ACK (RFC 3262 §4, RFC 3261
+    /// §13.2.2.3), but for a turn that lasts past the bound.
     pub fn unwired() -> Self {
-        Self { ack_bound: Duration::ZERO, cancel_bound: Duration::ZERO, ..Self::default() }
+        Self { cancel_bound: Duration::ZERO, ..Self::default() }
     }
 
     /// `Err` naming the setting out of range: a cap not above zero, not below
