@@ -1,7 +1,7 @@
-//! What the router owes the sender of a request its call's queue discarded
-//! unrun, so no request is left unanswered: the request comes back with its
-//! [`Owed`] (the dispatch row's), rendered here from the request itself
-//! ([`OwedAnswer`]).
+//! What the router owes the sender of a message its call's queue discarded
+//! unrun, so no request is left unanswered and no 2xx unacknowledged: the
+//! message comes back with its [`Owed`] (the dispatch row's), rendered here
+//! from the message itself ([`OwedAnswer`]).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -58,16 +58,23 @@ impl<'a> OwedAnswer<'a> {
         Self { on_call: resident.map(|call| (ctx, call)), ..Self::of(ctx) }
     }
 
-    /// Pay what `event`, discarded for `why`, is owed, and count it. Only a
-    /// request is ever owed something. `admitted` when it is a new INVITE the
-    /// router's rungs admitted; a new INVITE that is not is a copy of a call
-    /// already here, and its refusal is counted as a copy.
+    /// Pay what `event`, discarded for `why`, is owed; an answered request is
+    /// counted, a response is owed at most its
+    /// [handing back](super::unheld::hand_back). `admitted` when it is a new
+    /// INVITE the router's rungs admitted; a new INVITE that is not is a copy
+    /// of a call already here, and its refusal is counted as a copy.
     pub(super) async fn render(&self, event: &CallEvent, why: Discard, owed: Owed, admitted: bool) {
         let CallEvent::Sip { message, src, home, .. } = event else { return };
-        let SipMessage::Request(req) = message.as_ref() else { return };
+        let req = match message.as_ref() {
+            SipMessage::Request(req) => req,
+            SipMessage::Response(resp) if owed == Owed::HandBack => {
+                return super::unheld::hand_back(self.txn, resp).await;
+            }
+            SipMessage::Response(_) => return,
+        };
         let arrival = (*src, *home);
         match owed {
-            Owed::Nothing => {}
+            Owed::Nothing | Owed::HandBack => {}
             Owed::Forget => {
                 if let Some(key) = TxnKey::of(req) {
                     key.forget(self.txn);

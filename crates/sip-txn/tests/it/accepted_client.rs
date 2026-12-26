@@ -574,3 +574,41 @@ async fn a_late_2xx_to_an_own_invite_past_the_bound_is_acked_and_byed() {
     assert!(!reqs(&out, "ACK").is_empty(), "the late 2xx draws its ACK: {out:?}");
     assert!(!reqs(&out, "BYE").is_empty(), "and its BYE: {out:?}");
 }
+
+/// A 2xx the layer handed up while the call held the INVITE's transaction and
+/// its consumer hands back: nothing while the call still holds it, the TU
+/// owning the ACK; once the call released it, the ACK and the BYE of a 2xx
+/// arriving then, a later repeat drawing the same ACK alone.
+#[tokio::test(start_paused = true)]
+async fn a_2xx_handed_back_is_acked_and_byed_once_its_call_released_it() {
+    let mut stack = Stack::build(5, 64, 64).await;
+    let (call_ref, call_id, branch) = ("self|call-B1", "callid-B1", "z9hG4bK-B1");
+    let invite = offerless_invite(call_ref, call_id, branch);
+    stack.txn.send_request(invite, addr(CALLEE), TxnKind::Invite).await.unwrap();
+    let late = ok(1, branch, call_id, "late", &[], "");
+    stack.inject(&ok(1, branch, call_id, "won", &[], "")).await;
+    stack.inject(&late).await;
+    elapse_ms(20).await;
+    assert_eq!(responses(&stack.drain_events()), vec![(200, true), (200, false)], "both go up");
+    stack.drain_peer();
+
+    stack.txn.take_back_2xx(parse_response(&late)).await.unwrap();
+    elapse_ms(20).await;
+    assert!(stack.drain_peer().is_empty(), "the call holds the INVITE: the TU owns the ACK");
+
+    stack.txn.cancel_txns_for_call(call_ref).await.unwrap();
+    stack.txn.take_back_2xx(parse_response(&late)).await.unwrap();
+    elapse_ms(20).await;
+    let out = stack.drain_peer();
+    let ack = reqs(&out, "ACK").pop().expect("handed back after the release: ACKed");
+    assert_eq!(ack.to().tag(), Some("late"));
+    let bye = reqs(&out, "BYE").pop().expect("and its dialog BYEd");
+    assert_eq!(bye.to().tag(), Some("late"));
+
+    stack.inject(&late).await;
+    elapse_ms(20).await;
+    let out = stack.drain_peer();
+    let again = reqs(&out, "ACK").pop().expect("a repeat is ACKed");
+    assert_eq!(again.image(), ack.image(), "with the same ACK");
+    assert!(reqs(&out, "BYE").is_empty(), "and draws no second BYE");
+}

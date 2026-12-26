@@ -418,9 +418,8 @@ pub(super) fn a_realign_200() -> RuleDefinition {
         handle: |ctx| {
             let st = state(ctx)?.clone();
             let c_leg_id = st.c_leg_id.clone()?;
-            let resp = ctx.response()?;
             let acks = std::iter::once(RuleAction::AckLeg { leg_id: "a".to_string(), body: None })
-                .chain(held_ack::ack_carrying_callers_answer(ctx, &c_leg_id, resp));
+                .chain(held_ack::ack_carrying_callers_answer(ctx, &c_leg_id));
             ok(acks.chain([
                 RuleAction::cancel(TimerKey::leg(call::TimerType::ReferReinviteAnswer, "a")),
                 RuleAction::cancel(TimerKey::call(call::TimerType::ReferOverallSafety)),

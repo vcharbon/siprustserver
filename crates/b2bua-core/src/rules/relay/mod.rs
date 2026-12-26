@@ -141,8 +141,8 @@ pub use provisional_withhold::withhold_from_relayed_provisional;
 // Reading text back into typed values (decision fields, dialog state, bodies).
 pub use address::{redirect_contact, UnreadableAddress};
 pub use body::{
-    carries_sdp, describe_body, description_in, description_of, media_type, mints_offer, sdp,
-    without_description, without_description_in,
+    body_making_no_offer, carries_sdp, describe_body, description_in, description_of, media_type,
+    mints_offer, sdp, without_description, without_description_in,
 };
 pub(crate) use dialog::shown_tag_of;
 pub use dialog::{received_on, target_dest, to_gen_dialog, uas_addresses, wire_cseq};

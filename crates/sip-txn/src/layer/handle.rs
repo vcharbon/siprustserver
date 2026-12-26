@@ -529,6 +529,16 @@ impl TransactionLayer {
         self.roundtrip(|reply| Command::CancelTxnsForCall { call_ref, origins, reply }).await
     }
 
+    /// Hand back `resp`, a 2xx to an INVITE this layer handed up while the
+    /// INVITE's call held its transaction, the call released before it took
+    /// the 2xx: it draws what one arriving after the release does, its ACK and
+    /// the BYE of a dialog nothing holds (ADR-0034). A 2xx whose INVITE client
+    /// transaction a call holds, or this layer does not, draws nothing.
+    pub async fn take_back_2xx(&self, resp: SipResponse) -> Result<(), TransactionLayerClosed> {
+        let resp = Box::new(resp);
+        self.roundtrip(|reply| Command::TakeBack2xx { resp, reply }).await
+    }
+
     /// How many transactions still serve `call_ref`: those on its books (any
     /// role/state), plus the in-dialog server transactions of a Call-ID in
     /// `call_ids` that opened attributed to no call and have sent no final,

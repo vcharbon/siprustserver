@@ -32,12 +32,14 @@
 
 mod align;
 mod cancel_race;
+mod lateness;
 mod lost_bye;
 mod observed;
 mod transcript;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use lateness::{lateness, Late};
 use lost_bye::Used;
 use observed::Disposition;
 pub use observed::Observed;

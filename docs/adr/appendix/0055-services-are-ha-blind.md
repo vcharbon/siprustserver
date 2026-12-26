@@ -918,7 +918,10 @@ the re-anchor deadband of each other.
     BYE was lost with the primary, the request may also be carried out
     before the call ends, and the BYE's retransmission may then draw 481;
   - during an unannounced kill, a service deadline shorter than the takeover
-    time may expire; the call ends or continues cleanly.
+    time may expire; the call ends or continues cleanly;
+  - a new call whose decision backend had not answered when its primary was
+    lost is refused 503 if it is taken over past its start bound: the backend
+    is not asked again (ADR-0070 item 4).
 
   **The window table** (`failover-harness`, `windows`). Every deviation an
   incident may cause is one row: an RFC-rule window, a dialog-verdict waiver,

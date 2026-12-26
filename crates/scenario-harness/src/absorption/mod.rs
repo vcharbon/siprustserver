@@ -59,7 +59,10 @@ use sip_net_testkit::repeat::{repeat_belongs_to_tu, RepeatTables};
 
 use std::net::SocketAddr;
 
-use sip_message::{CustomParser, SipMessage, SipParseError, SipParser, SipRequest, SipResponse};
+use sip_message::header::Via;
+use sip_message::{
+    CustomParser, SipMessage, SipParseError, SipParser, SipRequest, SipResponse, Transport,
+};
 
 pub use given_up::GivenUp;
 pub use kept::{Answer, Image, KeptView};
@@ -347,7 +350,7 @@ impl Absorption {
     /// When a datagram this endpoint sent is due again: a final to an INVITE
     /// awaiting its ACK (§13.3.1.4, §17.2.1), a request awaiting its answer
     /// (§17.1.1.2, §17.1.2.2), or a reliable provisional awaiting its PRACK
-    /// (RFC 3262 §3).
+    /// (RFC 3262 §3). One a connection carries once is due when it is given up.
     pub fn next_due(&self) -> Option<tokio::time::Instant> {
         if !self.retransmits.load(Ordering::Relaxed) {
             return None;
@@ -502,6 +505,14 @@ impl Absorption {
     fn hop_ack_claims_msg(&self, msg: &SipMessage) -> bool {
         matches!(msg, SipMessage::Request(r) if self.hop_ack_claims(r))
     }
+}
+
+/// Whether what a transaction owes its next hop alone, on the hop `via` names,
+/// goes again until it is answered: over an unreliable transport (RFC 3261
+/// §17.1.1.2, §17.1.2.2, §17.2.1), which one this stack does not speak is
+/// taken for.
+fn repeats_hop_by_hop(via: &Via) -> bool {
+    !Transport::of_via(via).is_some_and(Transport::is_reliable)
 }
 
 #[cfg(test)]

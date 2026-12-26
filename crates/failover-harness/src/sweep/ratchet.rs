@@ -139,7 +139,7 @@ mod tests {
 
     /// The cells `all`, those of `failing` failing.
     fn ran(all: &[&str], failing: &[&str]) -> Vec<Ran> {
-        let at = TurnAt { turn: 1, point: TurnPoint::Left };
+        let at = TurnAt { turn: 1, point: TurnPoint::Left }.into();
         all.iter()
             .map(|c| Ran {
                 name: c.to_string(),

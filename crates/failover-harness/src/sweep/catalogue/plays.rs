@@ -26,7 +26,7 @@ fn established(s: &StateInner) -> bool {
 }
 
 /// The caller, originating toward bob, with `goals` after her INVITE.
-fn caller(env: &CallEnv<'_>, goals: Vec<Goal>) -> ActorSpec {
+pub(super) fn caller(env: &CallEnv<'_>, goals: Vec<Goal>) -> ActorSpec {
     let mut all = vec![Goal::new(
         Barrier::None,
         GoalStep::Invite { callee: "bob", plan: Some(env.invite_plan(&["bob"])) },
@@ -50,7 +50,7 @@ fn caller(env: &CallEnv<'_>, goals: Vec<Goal>) -> ActorSpec {
 }
 
 /// A callee answering as `role`, with `goals`.
-fn callee(
+pub(super) fn callee(
     role: &'static str,
     agent: &scenario_harness::Agent,
     disposition: Disposition,

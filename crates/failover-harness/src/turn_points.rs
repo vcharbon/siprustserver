@@ -255,6 +255,15 @@ impl TurnPoints {
         self.lock().stamps.get(&(call_ref.to_string(), at)).copied()
     }
 
+    /// The last turn of `call_ref`, numbered from 1, that started before `place`
+    /// in the order of the run's recorded messages.
+    pub fn turn_before(&self, call_ref: &str, place: u64) -> Option<usize> {
+        let logged = |((call, at), stamp): (&(String, TurnAt), &u64)| {
+            (call == call_ref && at.point == TurnPoint::Logged && *stamp < place).then_some(at.turn)
+        };
+        self.lock().stamps.iter().filter_map(logged).max()
+    }
+
     /// The turns `call_ref` took at its primary so far.
     pub fn turns(&self, call_ref: &str) -> Vec<Turn> {
         self.lock().calls.get(call_ref).cloned().unwrap_or_default()
@@ -277,7 +286,8 @@ impl TurnPoints {
         inner.bound_passes.iter().filter(held).cloned().collect()
     }
 
-    /// The first call that took a turn, with its turns so far.
+    /// The first call that took a turn on any node, with the turns its primary
+    /// took so far: none when it died before the first.
     pub fn first_call(&self) -> Option<(String, Vec<Turn>)> {
         let inner = self.lock();
         let call_ref = inner.order.first()?.clone();
@@ -339,11 +349,11 @@ impl Inner {
         self.reasked |= mark.reasked;
         let primary = call::call_ref_primary(mark.call_ref)?;
         let at_primary = primary == mark.node;
+        if !self.order.iter().any(|c| c == mark.call_ref) {
+            self.order.push(mark.call_ref.to_string());
+        }
         match (mark.point, at_primary) {
             (TurnPoint::Logged, true) => {
-                if !self.calls.contains_key(mark.call_ref) {
-                    self.order.push(mark.call_ref.to_string());
-                }
                 let turns = self.calls.entry(mark.call_ref.to_string()).or_default();
                 let (version, wrote, on_request) = (mark.version, mark.wrote, mark.on_request);
                 let (on_answer, called_out) = (mark.on_answer, mark.called_out);

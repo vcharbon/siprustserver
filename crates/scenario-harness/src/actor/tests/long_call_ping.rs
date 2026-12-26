@@ -15,7 +15,7 @@ use sip_net::{Arrival, PreIngressAction};
 use crate::actor::scenarios::LongCall;
 use crate::actor::*;
 use crate::realcall::{CallCtx, CallEnv};
-use crate::Harness;
+use crate::{Harness, SIMULATED_TRANSIT_DELAY_MS};
 
 /// The `sent_ms` and start line of the first recorded message `pick` selects.
 fn first_sent(
@@ -31,11 +31,12 @@ fn first_sent(
 
 #[tokio::test(start_paused = true)]
 async fn the_bye_waits_for_the_answer_to_a_lost_ping() {
-    let h = Harness::new("actor-long-call-lost-ping").describe(
-        "long_call with a 100 ms hold: the first copy of alice's OPTIONS ping is \
+    let h = Harness::with_hop_resends("actor-long-call-lost-ping", SIMULATED_TRANSIT_DELAY_MS)
+        .describe(
+            "long_call with a 100 ms hold: the first copy of alice's OPTIONS ping is \
          lost before bob, Timer E resends it at T1, bob answers it, and alice's \
          BYE leaves 100 ms after that 200",
-    );
+        );
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let copies = Arc::new(AtomicUsize::new(0));
     let counter = copies.clone();

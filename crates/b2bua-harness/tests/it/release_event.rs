@@ -8,9 +8,9 @@
 //!      consult carried the `CallSnapshot`, the callback_context, and the
 //!      `max_call_duration` event kind.
 //!   3. Subscribed + engine says `Route` → the CONNECTED call is rerouted:
-//!      replacement b-leg dialed (A's offer), answered, ACKed; the a-leg is
-//!      re-INVITEd onto the new answer SDP; the old b-leg is BYEd; the call
-//!      continues and a normal hangup works. The reroute route's
+//!      replacement b-leg dialed (no offer); its 2xx offers; the a-leg is
+//!      re-INVITEd onto that offer; the ACK of the new leg's 2xx carries her
+//!      answer; the old b-leg is BYEd; the call continues and a normal hangup works. The reroute route's
 //!      `call_limiter` holds replace the original route's and are released
 //!      at hangup.
 //!   4. The reroute route OWNS the follow-up policy: its features re-arm the
@@ -36,6 +36,7 @@ use b2bua::limiter::CallLimiter;
 use b2bua_harness::{settle_until, B2buaSut};
 
 use crate::common::sdp::apart_from_origin;
+use crate::common::transfer::transferee_answers;
 use call::{DecisionKind, ReleaseEventKind};
 use call_limiter::{CallStore, LimiterConfig, LimiterMetrics, LimiterServer};
 use http_net::{HttpServerHandle, HttpTransport};
@@ -45,8 +46,8 @@ use sip_clock::Clock;
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
-// The announcement / MRF target's answer (the SDP the a-leg must be realigned to).
-const MRF_ANSWER: &str = "v=0\r\no=mrf 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
+// The announcement / MRF target's offer (the SDP the a-leg must be realigned to).
+const MRF_OFFER: &str = "v=0\r\no=mrf 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
 const ALICE_REALIGN: &str = "v=0\r\no=alice 1 2 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 
 const LIMITER_ADDR: &str = "10.0.0.1:8080";
@@ -412,29 +413,19 @@ async fn subscribed_route_reroutes_established_call_then_normal_hangup() {
     // ── the cap expires; the engine converts release → reroute ─────────────
     h.advance(Duration::from_secs(61)).await;
 
-    // Replacement b-leg toward the MRF carries A's original offer. It rings
-    // first: A's INVITE transaction answered a minute ago, so the ring reaches
-    // her as nothing and is accounted on the replacement leg.
     let mut mrf_uas = mrf.receive("INVITE").await;
-    assert_eq!(
-        String::from_utf8_lossy(mrf_uas.request().body()),
-        OFFER,
-        "replacement INVITE carries A's INVITE-snapshot offer",
-    );
+    assert!(mrf_uas.request().body().is_empty(), "the replacement INVITE makes no offer");
     mrf_uas.respond(180, "Ringing").await;
-    mrf_uas.respond(200, "OK").with_sdp(MRF_ANSWER).await;
-    absorb_invite_retransmit(&mrf, &mrf_uas, MRF_ANSWER).await;
-    mrf.receive("ACK").await;
+    mrf_uas.respond(200, "OK").with_sdp(MRF_OFFER).await;
+    absorb_invite_retransmit(&mrf, &mrf_uas, MRF_OFFER).await;
 
-    // The a-leg is re-INVITEd onto the MRF's answer SDP (the bridge).
     let mut a_realign = alice.receive("INVITE").await;
     assert_eq!(
         apart_from_origin(&String::from_utf8_lossy(a_realign.request().body())),
-        apart_from_origin(MRF_ANSWER),
-        "a-leg realign re-INVITE offers the replacement leg's answer SDP",
+        apart_from_origin(MRF_OFFER),
+        "a-leg realign re-INVITE carries the replacement leg's offer",
     );
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &mrf, ALICE_REALIGN).await;
 
     // The displaced original b-leg is BYEd.
     bob.receive("BYE").await.respond(200, "OK").await;
@@ -536,12 +527,10 @@ async fn rerouted_call_survives_displaced_callee_bye_crossing_ours() {
     // ── the cap expires; the engine converts release → reroute ─────────────
     h.advance(Duration::from_secs(61)).await;
     let mut mrf_uas = mrf.receive("INVITE").await;
-    mrf_uas.respond(200, "OK").with_sdp(MRF_ANSWER).await;
-    absorb_invite_retransmit(&mrf, &mrf_uas, MRF_ANSWER).await;
-    mrf.receive("ACK").await;
+    mrf_uas.respond(200, "OK").with_sdp(MRF_OFFER).await;
+    absorb_invite_retransmit(&mrf, &mrf_uas, MRF_OFFER).await;
     let mut a_realign = alice.receive("INVITE").await;
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &mrf, ALICE_REALIGN).await;
 
     // ── the displaced b-leg is BYEd; bob hangs up at the same instant ──────
     let mut our_bye = bob.receive("BYE").await;
@@ -613,12 +602,10 @@ async fn reroute_route_rearms_cap_and_owns_subscriptions() {
     // First expiry → reroute to the MRF.
     h.advance(Duration::from_secs(61)).await;
     let mut mrf_uas = mrf.receive("INVITE").await;
-    mrf_uas.respond(200, "OK").with_sdp(MRF_ANSWER).await;
-    absorb_invite_retransmit(&mrf, &mrf_uas, MRF_ANSWER).await;
-    mrf.receive("ACK").await;
+    mrf_uas.respond(200, "OK").with_sdp(MRF_OFFER).await;
+    absorb_invite_retransmit(&mrf, &mrf_uas, MRF_OFFER).await;
     let mut a_realign = alice.receive("INVITE").await;
-    a_realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut a_realign, &alice, &mrf, ALICE_REALIGN).await;
     bob.receive("BYE").await.respond(200, "OK").await;
     assert_eq!(consults.load(Ordering::SeqCst), 1, "first expiry consulted once");
 

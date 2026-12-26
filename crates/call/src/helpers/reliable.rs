@@ -95,6 +95,38 @@ pub fn described_before(call: &Call, id: &ProvisionalId) -> bool {
     })
 }
 
+/// Keep `answer`, the description the provisional `id` gave this stack's own
+/// offer, on the responder's dialog ([`crate::Dialog::cached_sdp`]), for
+/// [`reliable_answer`].
+pub fn keep_reliable_answer(call: &mut Call, id: &ProvisionalId, answer: &[u8]) {
+    super::lens::update_leg(call, &id.leg, |leg| {
+        if let Some(d) = super::leg::dialog_with_peer_mut(leg, &id.responder_tag) {
+            d.cached_sdp = Some(answer.to_vec());
+        }
+    });
+}
+
+/// The answer the responder `responder_tag` of `leg_id` gave, in a reliable
+/// provisional, the offer of the INVITE numbered `invite_cseq`, sent on this
+/// stack's own account ([`keep_reliable_answer`]): its 2xx need not repeat it
+/// (RFC 3262 §5). `None` where no reliable provisional to that very INVITE
+/// carried a description, whatever an earlier one of the dialog drew.
+pub fn reliable_answer<'a>(
+    call: &'a Call,
+    leg_id: &str,
+    responder_tag: &str,
+    invite_cseq: u32,
+) -> Option<&'a [u8]> {
+    let given = call.provisionals.iter().any(|p| {
+        p.id.leg == leg_id
+            && p.id.responder_tag == responder_tag
+            && p.id.invite_cseq == CSeq(invite_cseq)
+            && p.responder_sdp
+    });
+    let leg = super::leg::find_leg(call, leg_id).filter(|_| given)?;
+    super::leg::dialog_with_peer(leg, responder_tag)?.cached_sdp.as_deref()
+}
+
 /// Whether the shown dialog `tag` has shown a reliable provisional yet: the
 /// first number of a dialog is drawn at random (RFC 3262 §3), every later one
 /// follows it.

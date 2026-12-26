@@ -102,6 +102,7 @@ mod forward_flush_never_regresses_backup_progress;
 mod generation_pin;
 mod generation_pin_off_wire;
 mod ghost_of_a_departed_primary;
+mod quiet_replay;
 
 mod death_on_a_live_node;
 mod event_ahead_of_the_meeting;
@@ -188,6 +189,7 @@ mod relay_the_primary_never_read;
 mod relayed_to_a_withdrawn_primary;
 mod release_all;
 mod release_all_takeover;
+mod release_reroute_held_ack_node_loss;
 mod released_copy;
 mod reoffer_of_a_dead_primary;
 mod reoffer_on_the_backup;

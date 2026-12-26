@@ -15,7 +15,8 @@ fn arb_remote_info() -> impl Strategy<Value = RemoteInfo> {
 }
 
 fn arb_leg_peer() -> impl Strategy<Value = LegPeer> {
-    ("[a-z][a-z0-9-]{0,11}", proptest::option::of(any::<std::net::SocketAddr>()))
+    let at = any::<(std::net::IpAddr, u16)>().prop_map(std::net::SocketAddr::from);
+    ("[a-z][a-z0-9-]{0,11}", proptest::option::of(at))
         .prop_map(|(name, last_at)| LegPeer { name, last_at })
 }
 

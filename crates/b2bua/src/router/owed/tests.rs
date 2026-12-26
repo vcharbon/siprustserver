@@ -120,7 +120,13 @@ impl Rig {
     /// Offer `body` for the request `event` on call `c`, as the router does:
     /// a discard is paid what it owes.
     async fn offer(&self, event: &CallEvent, body: DispatchBody) {
-        let class = DispatchClass::of(event, false).expect("a classed event");
+        self.offer_matched((event, false), body).await;
+    }
+
+    /// [`offer`](Self::offer), the event with whether it is a response that
+    /// matched its client transaction.
+    async fn offer_matched(&self, (event, matched): (&CallEvent, bool), body: DispatchBody) {
+        let class = DispatchClass::of(event, matched).expect("a classed event");
         let offer = self.dispatcher.offer("c", body, class);
         if let Outcome::Discarded(d) = offer.outcome {
             self.answer().render(event, d.why, d.owed, self.admitted).await;
@@ -136,12 +142,18 @@ impl Rig {
 
 /// The next event the layer hands up within `wait`, as the router sees it.
 async fn next_event(rig: &mut Rig, wait: u64) -> Option<CallEvent> {
+    next_matched(rig, wait).await.map(|(event, _)| event)
+}
+
+/// [`next_event`], with whether it is a response that matched its client
+/// transaction.
+async fn next_matched(rig: &mut Rig, wait: u64) -> Option<(CallEvent, bool)> {
     tokio::time::timeout(Duration::from_millis(wait), rig.events.recv())
         .await
         .ok()
         .flatten()
         .and_then(|event| crate::router::txn_event::call_event(event, 0))
-        .map(|(event, _)| event)
+        .map(|(event, arrival)| (event, arrival.matched_client_txn))
 }
 
 /// Park a body on call `c` until the returned gate opens, with the call's
@@ -423,4 +435,108 @@ async fn an_ack_is_owed_nothing() {
     let event = next_event(&mut rig, 100).await.expect("the ACK reaches the router");
     let row = DispatchClass::of(&event, false).expect("classed").row();
     assert_eq!((row.unrun, row.ended, row.capped), (Owed::Nothing, Owed::Nothing, Owed::Nothing));
+}
+
+/// The INVITE this node sent the peer for call `c`, on `branch`.
+fn dialled(branch: &str) -> SipRequest {
+    let raw = format!(
+        "INVITE sip:bob@10.0.0.1:5060 SIP/2.0\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5080;branch={branch};cr=c;lg=b-1\r\n\
+             Max-Forwards: 70\r\n\
+             From: <sip:alice@127.0.0.1>;tag=ours\r\n\
+             To: <sip:bob@10.0.0.1>\r\n\
+             Call-ID: dialled@unit\r\n\
+             CSeq: 1 INVITE\r\n\
+             Contact: <sip:b2bua@127.0.0.1:5080>\r\n\
+             Content-Length: 0\r\n\r\n"
+    );
+    match CustomParser::new().parse(raw.as_bytes()).expect("parses") {
+        SipMessage::Request(invite) => invite,
+        SipMessage::Response(_) => unreachable!("an INVITE"),
+    }
+}
+
+/// The 200 of the peer's fork `tag` to [`dialled`] on `branch`.
+fn answered(branch: &str, tag: &str) -> Vec<u8> {
+    format!(
+        "SIP/2.0 200 OK\r\n\
+             Via: SIP/2.0/UDP 127.0.0.1:5080;branch={branch};cr=c;lg=b-1\r\n\
+             From: <sip:alice@127.0.0.1>;tag=ours\r\n\
+             To: <sip:bob@10.0.0.1>;tag={tag}\r\n\
+             Call-ID: dialled@unit\r\n\
+             CSeq: 1 INVITE\r\n\
+             Contact: <sip:bob@10.0.0.1:5060>\r\n\
+             Content-Length: 0\r\n\r\n"
+    )
+    .into_bytes()
+}
+
+/// The methods and To-tags of the requests `rig.peer` receives within `wait`.
+async fn requests_at_peer(rig: &Rig, wait: u64) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(wait);
+    while let Ok(Some(p)) = tokio::time::timeout_at(deadline, rig.peer.recv()).await {
+        if let Ok(SipMessage::Request(r)) = CustomParser::new().parse(&p.raw) {
+            let tag = r.to().tag().unwrap_or_default().to_string();
+            out.push((r.method().as_str().to_string(), tag));
+        }
+    }
+    out
+}
+
+/// What the peer receives once the 200 of the last of `forks`, handed up while
+/// the call held its INVITE, is offered behind the call's release.
+async fn sent_for_the_last_fork_behind_the_release(
+    forks: &[&str],
+    release: RemovalClass,
+) -> Vec<(String, String)> {
+    const BRANCH: &str = "z9hG4bK-dialled";
+    let mut rig = rig().await;
+    rig.txn.send_request(dialled(BRANCH), addr(PEER), call::TxnKind::Invite).await.unwrap();
+    let mut last = None;
+    for fork in forks {
+        rig.peer.send_to(&answered(BRANCH, fork), addr(LAYER)).await.unwrap();
+        last = next_matched(&mut rig, 100).await;
+    }
+    let (last, matched) = last.expect("the last fork's 2xx reaches the router");
+    requests_at_peer(&rig, 10).await;
+
+    rig.txn.cancel_txns_for_call("c").await.unwrap();
+    let gate = park_with_release_of(&rig, release).await;
+    rig.offer_matched((&last, matched), Box::pin(async {})).await;
+    gate.notify_one();
+    rig.drained().await;
+    requests_at_peer(&rig, 100).await
+}
+
+/// The ACK and the BYE of the dialog of the peer's fork `tag`.
+fn ack_and_bye(tag: &str) -> [(String, String); 2] {
+    ["ACK", "BYE"].map(|method| (method.to_string(), tag.to_string()))
+}
+
+/// A second fork's 2xx the layer handed up while the call held its INVITE,
+/// offered behind the call's release: it is ACKed and its dialog BYEd
+/// (RFC 3261 §13.2.2.4), as one arriving after the release is.
+#[tokio::test(start_paused = true)]
+async fn a_forks_2xx_queued_behind_the_release_is_acked_and_byed() {
+    let sent =
+        sent_for_the_last_fork_behind_the_release(&["first", "second"], RemovalClass::Terminated)
+            .await;
+    assert_eq!(sent, ack_and_bye("second"), "the second fork is ACKed and BYEd");
+}
+
+/// So is the INVITE's first 2xx, its client transaction's outcome.
+#[tokio::test(start_paused = true)]
+async fn a_first_2xx_queued_behind_the_release_is_acked_and_byed() {
+    let sent = sent_for_the_last_fork_behind_the_release(&["only"], RemovalClass::Terminated).await;
+    assert_eq!(sent, ack_and_bye("only"), "the answer is ACKed and BYEd");
+}
+
+/// So is one behind the release of a queue its call had already left: a late
+/// message of the ended call opened it, and its turn found no call.
+#[tokio::test(start_paused = true)]
+async fn a_forks_2xx_queued_behind_a_turn_with_no_call_is_acked_and_byed() {
+    let forks = ["first", "second"];
+    let sent = sent_for_the_last_fork_behind_the_release(&forks, RemovalClass::Orphan).await;
+    assert_eq!(sent, ack_and_bye("second"), "the second fork is ACKed and BYEd");
 }

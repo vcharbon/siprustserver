@@ -43,6 +43,10 @@ impl Owner {
                 let disposition = self.do_reoffer(homes, *message, (src, home)).await;
                 let _ = reply.send(disposition);
             }
+            Command::TakeBack2xx { resp, reply } => {
+                self.take_back_2xx(homes, &resp).await;
+                let _ = reply.send(());
+            }
             Command::CancelTxnsForCall { call_ref, origins, reply } => {
                 self.do_cancel_txns_for_call(&call_ref, origins);
                 let _ = reply.send(());

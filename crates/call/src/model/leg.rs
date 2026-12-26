@@ -25,7 +25,8 @@ pub struct RemoteInfo {
 pub struct LegPeer {
     pub name: String,
     /// Where it last wrote on the leg from. Several boxes may prove one name: what is
-    /// for the leg goes to this one before the others, while it is connected.
+    /// for the leg goes to this one before the others, while it is connected. An IP
+    /// address and a port: a copy of the call carries no IPv6 scope or flow label.
     #[serde(default)]
     pub last_at: Option<SocketAddr>,
 }

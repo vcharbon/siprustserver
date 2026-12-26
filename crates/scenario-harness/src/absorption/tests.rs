@@ -471,6 +471,57 @@ async fn a_sent_request_is_due_again_until_its_final() {
     assert_eq!(unanswered.given_up(), vec![info], "and kept as given up");
 }
 
+/// Every instant, since its sending, at which `wire` goes again unanswered, and
+/// what the endpoint gives up once 64·T1 passed.
+async fn sent_again_at(wire: &str) -> (Vec<u64>, Vec<GivenUp>) {
+    let dst: SocketAddr = "10.0.0.1:5060".parse().unwrap();
+    let start = tokio::time::Instant::now();
+    let a = Absorption::transaction_view();
+    a.note_sent(&parse(wire), wire.as_bytes(), dst, 0);
+    let mut again = Vec::new();
+    while let Some(due) = a.next_due() {
+        let ms = u64::try_from((due - start).as_millis()).unwrap();
+        again.extend(a.take_due(due).iter().map(|_| ms));
+    }
+    (again, a.given_up())
+}
+
+/// Over a connection no request and no non-2xx final goes again (RFC 3261
+/// §17.1.1.2, §17.1.2.2, §17.2.1), and each is given up at 64·T1 as over UDP;
+/// what one end owes the other end goes again on any transport: a 2xx to an
+/// INVITE (§13.3.1.4) and a reliable provisional (RFC 3262 §3).
+#[tokio::test(start_paused = true)]
+async fn a_connection_carries_each_hop_by_hop_message_once() {
+    let over = |wire: &str, via: &str| wire.replace("SIP/2.0/UDP", via);
+    for via in ["SIP/2.0/TCP", "SIP/2.0/TLS"] {
+        for wire in [INVITE, INFO, BUSY] {
+            let (udp_again, udp_gave_up) = sent_again_at(wire).await;
+            assert!(!udp_again.is_empty(), "over UDP it goes again: {wire}");
+            let (again, gave_up) = sent_again_at(&over(wire, via)).await;
+            assert_eq!(again, Vec::<u64>::new(), "{via}: {wire}");
+            assert_eq!((gave_up.len(), gave_up), (1, udp_gave_up), "{via}: {wire}");
+        }
+        for wire in [OK, RELIABLE_183] {
+            let udp = sent_again_at(wire).await;
+            assert!(!udp.0.is_empty(), "over UDP it goes again: {wire}");
+            assert_eq!(sent_again_at(&over(wire, via)).await, udp, "{via}: {wire}");
+        }
+    }
+}
+
+/// A provisional to a non-INVITE request sent over a connection starts no
+/// repeat of it (RFC 3261 §17.1.2.2).
+#[tokio::test(start_paused = true)]
+async fn a_provisional_starts_no_repeat_over_a_connection() {
+    let over = |wire: &str| wire.replace("SIP/2.0/UDP", "SIP/2.0/TCP");
+    let dst: SocketAddr = "10.0.0.2:5060".parse().unwrap();
+    let start = tokio::time::Instant::now();
+    let a = Absorption::transaction_view();
+    a.note_sent(&parse(&over(INFO)), over(INFO).as_bytes(), dst, 0);
+    sight(&a, &over(INFO_OK).replace("200 OK", "100 Trying"));
+    assert_eq!(a.next_due(), Some(start + std::time::Duration::from_millis(64 * 500)));
+}
+
 /// The order the eight copies of `wire` that differ in `slot` go again in,
 /// all due in one instant on the call `call_id`, once first sent in the order
 /// `sent`.

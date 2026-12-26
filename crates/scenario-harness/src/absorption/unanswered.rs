@@ -2,8 +2,8 @@
 //! over an unreliable transport: a request other than ACK goes again on its
 //! timer until it is answered — an INVITE on Timer A (after T1, doubling)
 //! until any response, any other request on Timer E (after T1, doubling up
-//! to T2; T2 once a provisional came) until its final — and is given up at
-//! 64·T1 (Timer B, Timer F).
+//! to T2; T2 once a provisional came) until its final. Over a reliable one it
+//! never goes again. Over both it is given up at 64·T1 (Timer B, Timer F).
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -15,6 +15,7 @@ use tokio::time::Instant;
 
 use super::due_order::by_content;
 use super::given_up::{GivenUp, GivenUps};
+use super::repeats_hop_by_hop;
 use crate::rfc_timers::{SIXTY_FOUR_T1, T1, T2};
 
 /// A client transaction: its top-Via branch and its method (§17.1.3).
@@ -26,6 +27,8 @@ struct Pending {
     dst: SocketAddr,
     invite: bool,
     gives_up: GivenUp,
+    /// Whether it goes again: `next` is `until` for one that does not.
+    repeats: bool,
     next: Instant,
     interval: Duration,
     until: Instant,
@@ -50,14 +53,17 @@ impl Unanswered {
         let now = Instant::now();
         let out_of_dialog = r.to().tag().is_none();
         let gives_up = GivenUp::Request { method: method.to_string(), out_of_dialog };
+        let until = now + SIXTY_FOUR_T1;
+        let repeats = repeats_hop_by_hop(r.top_via());
         self.pending.lock().unwrap().entry(key).or_insert_with(|| Pending {
             wire: wire.to_vec(),
             dst,
             invite: method == "INVITE",
             gives_up,
-            next: now + T1,
+            repeats,
+            next: if repeats { now + T1 } else { until },
             interval: T1,
-            until: now + SIXTY_FOUR_T1,
+            until,
         });
     }
 
@@ -71,13 +77,14 @@ impl Unanswered {
         let Some(p) = pending.get_mut(&key) else { return };
         if p.invite || r.status() >= 200 {
             pending.remove(&key);
-        } else if p.interval < T2 {
+        } else if p.repeats && p.interval < T2 {
             p.interval = T2;
             p.next = Instant::now() + T2;
         }
     }
 
-    /// When the next request is due again, if one awaits its answer.
+    /// When the next request is due again or given up, if one awaits its
+    /// answer.
     pub(super) fn next_due(&self) -> Option<Instant> {
         self.pending.lock().unwrap().values().map(|p| p.next).min()
     }

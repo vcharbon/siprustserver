@@ -12,6 +12,7 @@ pub mod capabilities;
 pub mod charging;
 pub mod defaults;
 pub mod docgen;
+mod drawn_description;
 pub mod ended_dialog_2xx;
 pub mod evidence;
 pub mod executor;

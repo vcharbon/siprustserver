@@ -129,6 +129,18 @@ pub fn without_description(resp: &SipResponse) -> (Vec<u8>, Option<MediaType>, V
     detached(content_type, &generators::body_descriptors(resp.headers()), resp.body())
 }
 
+/// The body an INVITE dialled in place of `invite` carries to make no offer:
+/// `invite`'s with its session description left out
+/// ([`sip_message::detach_description`]). `None` where `invite` makes no offer
+/// itself, so that its whole body rides.
+pub fn body_making_no_offer(invite: &SipRequest) -> Option<Body> {
+    invite.sdp()?;
+    let content_type = invite.raw(HeaderName::ContentType).next();
+    let described = generators::body_descriptors(invite.headers());
+    let (bytes, media_type, descriptors) = detached(content_type, &described, invite.body());
+    Some(Body { descriptors, ..Body::own(bytes, media_type.map(|t| t.to_string())) })
+}
+
 /// `body`, typed `content_type` and leaving beside `lines`, with its session
 /// description left out ([`sip_message::detach_description`]): the bytes,
 /// their media type, and `lines` with the ones describing the body replaced by

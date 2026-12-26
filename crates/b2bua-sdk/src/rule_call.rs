@@ -11,7 +11,7 @@ use call::{
 
 use sip_message::header::HeaderName;
 use sip_message::parser::read_stored;
-use sip_message::{SipHeader, SipMessage};
+use sip_message::{SipHeader, SipMessage, SipResponse};
 
 use crate::lifecycle::RouteAnswer;
 
@@ -270,6 +270,13 @@ impl<'a> RuleCall<'a> {
     /// The SDP cached on a b-leg early dialog (`fake-prack`).
     pub fn cached_sdp_for_leg_dialog(&self, leg_id: &str, b_tag: &str) -> Option<&'a [u8]> {
         call::helpers::cached_sdp_for_leg_dialog(self.0, leg_id, b_tag)
+    }
+    /// The answer a reliable provisional of `leg_id` gave the offer of the
+    /// INVITE `resp` is a final to, one of this stack's own account
+    /// ([`call::helpers::reliable::reliable_answer`]).
+    pub fn reliable_answer(&self, leg_id: &str, resp: &SipResponse) -> Option<&'a [u8]> {
+        let tag = resp.to().tag()?;
+        call::helpers::reliable::reliable_answer(self.0, leg_id, tag, resp.cseq().seq())
     }
 
     // ── subscribed release events + established-call reroute ──────────────────

@@ -18,6 +18,8 @@ use call::features::MaxDurationAnchor;
 use call::ReleaseEventKind;
 use scenario_harness::Harness;
 
+use crate::common::transfer::transferee_answers;
+
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 
@@ -80,7 +82,7 @@ async fn the_cap_runs_from_the_answer_under_the_answer_anchor() {
 /// cap, which fires on the rerouted call and tears it down.
 #[tokio::test(start_paused = true)]
 async fn a_rerouted_call_runs_under_the_reroute_s_cap_from_its_answer() {
-    const MEDIA_ANSWER: &str = "v=0\r\no=media 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
+    const MEDIA_OFFER: &str = "v=0\r\no=media 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 0\r\n";
     let h = Harness::new("b2bua-max-duration-anchor-answer-reroute");
     let alice = h.agent("alice", "127.0.0.1:5069").await;
     let bob = h.agent("bob", "127.0.0.1:5079").await;
@@ -124,11 +126,9 @@ async fn a_rerouted_call_runs_under_the_reroute_s_cap_from_its_answer() {
     // The cap raises the release; the reroute toward the media server lands.
     h.advance(Duration::from_secs(MAX_DURATION_SEC as u64 + 1)).await;
     let mut media_uas = media.receive("INVITE").await;
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
-    media.receive("ACK").await;
+    media_uas.respond(200, "OK").with_sdp(MEDIA_OFFER).await;
     let mut realign = alice.receive("INVITE").await;
-    realign.respond(200, "OK").with_sdp(OFFER).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &media, OFFER).await;
     bob.receive("BYE").await.respond(200, "OK").await;
 
     // The reroute's cap runs from the replacement leg's answer.

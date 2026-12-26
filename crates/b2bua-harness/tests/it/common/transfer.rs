@@ -1,7 +1,7 @@
-//! The close of a blind transfer's realign (RFC 3725 §4.1, flow I): the
-//! offerless c-realign re-INVITE drew the target C's offer in its 2xx, the
-//! a-realign re-INVITE carried it to the transferee A, and the ACK of C's 2xx
-//! waits for A's answer.
+//! The close of a realign of A onto C (RFC 3725 §4.1, flow I): an offerless
+//! INVITE drew C's offer in its 2xx, the a-realign re-INVITE carried it to A,
+//! and the ACK of C's 2xx waits for A's answer. C is a blind transfer's target
+//! re-INVITEd, or the replacement a release reroute dialled.
 
 use scenario_harness::agent::ServerTxn;
 use scenario_harness::Agent;
@@ -9,8 +9,8 @@ use scenario_harness::Agent;
 use super::sdp::apart_from_origin;
 
 /// A answers the a-realign re-INVITE `a_realign` with `answer` and the stack
-/// ACKs her 2xx; the ACK of C's c-realign 2xx then reaches C carrying her
-/// answer (RFC 3261 §13.2.2.4).
+/// ACKs her 2xx; the ACK of C's 2xx then reaches C carrying her answer
+/// (RFC 3261 §13.2.2.4).
 pub async fn transferee_answers(
     a_realign: &mut ServerTxn,
     alice: &Agent,
@@ -27,9 +27,9 @@ pub async fn transferee_answers(
     );
 }
 
-/// C is released after A's answer can never come: the ACK of its c-realign
-/// 2xx answers its offer rejecting every stream (RFC 3264 §6), then the
-/// teardown's BYE, which C answers.
+/// C is released after A's answer can never come: the ACK of its 2xx answers
+/// its offer rejecting every stream (RFC 3264 §6), then the teardown's BYE,
+/// which C answers.
 pub async fn target_released(charlie: &Agent) {
     let ack = charlie.receive("ACK").await;
     let body = String::from_utf8_lossy(ack.request().body()).into_owned();

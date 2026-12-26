@@ -8,7 +8,8 @@
 //!
 //! A burst INVITE still waiting for a permit hears no 100 and is refused 503
 //! at its start bound (ADR-0070), asking the backend nothing; every other is
-//! CANCELed by its caller (RFC 3261 §9.1). The backend answers once released,
+//! CANCELed by its caller (RFC 3261 §9.1). The callers that hold the share are the
+//! first ones: the next calls once they do. The backend answers once released,
 //! each answer lands on a cancelled call and is dropped, and every call ends.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -112,6 +113,8 @@ async fn a_new_call_burst_on_a_stalled_backend_leaves_an_established_calls_bye_i
         let caller = s.h.agent(&format!("carol{i}"), &format!("127.0.0.1:{}", 5062 + i)).await;
         let invite = caller.invite(&s.bob).with_sdp(OFFER_SDP).through(s.b2bua.addr).send().await;
         burst.push(invite);
+        let asked = 1 + burst.len().min(SHARE);
+        settle_until(|| engine.normal.load(Ordering::SeqCst) == asked).await;
     }
     let dave = s.h.agent("dave", "127.0.0.1:5069").await;
     let mut urgent = dave

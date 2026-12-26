@@ -7,15 +7,17 @@
 //! 2xx, and the ACK of that 2xx MUST carry the answer (RFC 3261 §13.2.2.4).
 //! The answer is A's: the a-realign re-INVITE carries C's offer to her, and
 //! the ACK to C waits for her 2xx and carries her answer (RFC 3725 §4.1, flow
-//! I). While it waits, C's re-sent 2xx draws no ACK. When her answer never
-//! comes (she refuses, or never answers), the ACK answers C's offer rejecting
-//! every stream (RFC 3264 §6) ahead of the teardown's BYE, inside C's 64·T1
-//! window on its 2xx (§13.3.1.4). The same holds where A's INVITE carries a
-//! body that is no session description. The replacement INVITE, offering
-//! nothing, solicits no reliable provisional: an offer in one would be owed
-//! its answer in a PRACK (RFC 3262 §5) before A could give it. Where the
-//! replacement INVITE offers, the ACK to C leaves at once and the reroute
-//! guard keeps its configured span.
+//! I). An offer of A's INVITE changes nothing: the replacement INVITE makes
+//! none of hers (ADR-0074). While it waits, C's re-sent 2xx draws no ACK. When
+//! her answer never comes (she refuses, or never answers), the ACK answers C's
+//! offer rejecting every stream (RFC 3264 §6) ahead of the teardown's BYE,
+//! inside C's 64·T1 window on its 2xx (§13.3.1.4). The same holds where A's
+//! INVITE carries a body that is no session description, which rides to C. The
+//! replacement INVITE, offering nothing, solicits no reliable provisional: an
+//! offer in one would be owed its answer in a PRACK (RFC 3262 §5) before A
+//! could give it. Where the route substitutes an offer, C's 2xx answers it:
+//! the ACK to C leaves at once and the reroute guard keeps its configured
+//! span.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -23,7 +25,7 @@ use std::time::Duration;
 
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{
-    CallReleaseResponse, NewCallResponse, ReleaseOutcome, ScriptedDecisionEngine,
+    BodyUpdate, CallReleaseResponse, NewCallResponse, ReleaseOutcome, ScriptedDecisionEngine,
 };
 use b2bua_harness::{settle_until, B2buaSut};
 use call::{CdrEventType, ReleaseEventKind};
@@ -43,7 +45,9 @@ const ALICE_OFFER: &str = ALICE_ANSWER;
 const BOB_ANSWER: &str = BOB_OFFER;
 /// C's offer in the 2xx to the offerless replacement INVITE.
 const CAROL_OFFER: &str = "v=0\r\no=carol 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
-/// C's answer to the replacement INVITE carrying [`ALICE_OFFER`].
+/// The offer the release route substitutes, where it states one.
+const ROUTE_OFFER: &str = "v=0\r\no=route 5 5 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 40000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n";
+/// C's answer to [`ROUTE_OFFER`].
 const CAROL_ANSWER: &str = CAROL_OFFER;
 /// A's answer to [`CAROL_OFFER`] in her 2xx to the a-realign re-INVITE, her
 /// session one version up.
@@ -65,8 +69,8 @@ const HOLD_BOUND: Duration = Duration::from_secs(30);
 /// C's give-up on its unacknowledged 2xx: 64·T1 (RFC 3261 §13.3.1.4).
 const TARGET_GIVE_UP: Duration = Duration::from_secs(32);
 
-/// What A's INVITE carries.
-#[derive(Clone, Copy)]
+/// What A's INVITE carries, and whether the release route makes an offer.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum CallerInvite {
     /// No body: B offers in its 2xx, A answers in her ACK.
     Offerless,
@@ -74,6 +78,9 @@ enum CallerInvite {
     NonSdpBody,
     /// An offer B answers in his 2xx.
     Offering,
+    /// An offer B answers in his 2xx, the release route stating
+    /// [`ROUTE_OFFER`].
+    OfferingThenRouted,
 }
 
 /// The parties once C has answered the replacement INVITE and A holds the
@@ -180,10 +187,11 @@ async fn realigning_under(
                 NewCallResponse::Route(r)
             })
             .on_release(move |_req| {
-                ReleaseOutcome::Respond(CallReleaseResponse::Route(route_to(
-                    "127.0.0.1",
-                    carol_port,
-                )))
+                let mut r = route_to("127.0.0.1", carol_port);
+                if invite == CallerInvite::OfferingThenRouted {
+                    r.update_body = BodyUpdate::Replace(ROUTE_OFFER.into());
+                }
+                ReleaseOutcome::Respond(CallReleaseResponse::Route(r))
             })
             .build(),
     );
@@ -203,12 +211,12 @@ async fn realigning_under(
         CallerInvite::NonSdpBody => {
             to_bob.with_body("application/xml", NON_SDP_BODY.as_bytes().to_vec())
         }
-        CallerInvite::Offering => to_bob.with_sdp(ALICE_OFFER),
+        CallerInvite::Offering | CallerInvite::OfferingThenRouted => to_bob.with_sdp(ALICE_OFFER),
     };
     let mut call = to_bob.send().await;
     let mut bob_uas = bob.receive("INVITE").await;
     let alice_dialog = match invite {
-        CallerInvite::Offering => {
+        CallerInvite::Offering | CallerInvite::OfferingThenRouted => {
             bob_uas.respond(200, "OK").with_sdp(BOB_ANSWER).await;
             call.expect(200).await;
             call.ack().await
@@ -224,12 +232,9 @@ async fn realigning_under(
     h.advance(PAST_THE_CAP).await;
     let mut replacement = carol.receive("INVITE").await;
     let carols_description = match invite {
-        CallerInvite::Offering => CAROL_ANSWER,
-        CallerInvite::Offerless | CallerInvite::NonSdpBody => {
-            assert!(
-                replacement.request().sdp().is_none(),
-                "A's INVITE offered nothing: neither does the replacement INVITE"
-            );
+        CallerInvite::OfferingThenRouted => CAROL_ANSWER,
+        CallerInvite::Offerless | CallerInvite::NonSdpBody | CallerInvite::Offering => {
+            assert!(replacement.request().sdp().is_none(), "the replacement INVITE makes no offer");
             CAROL_OFFER
         }
     };
@@ -335,12 +340,16 @@ async fn the_ack_to_the_replacements_offer_carries_the_callers_answer() {
 }
 
 /// The same ladder where A's INVITE carries a body that is no session
-/// description: the replacement INVITE offers nothing, and C's offer is
-/// answered by A.
+/// description: the replacement INVITE carries that body whole, offering
+/// nothing, and C's offer is answered by A.
 #[tokio::test(start_paused = true)]
 async fn a_non_sdp_body_in_the_callers_invite_is_no_offer_to_the_replacement() {
     let mut t =
         realigning("release-reroute-delayed-offer-non-sdp", 1, CallerInvite::NonSdpBody).await;
+    let dialled = t.replacement.request();
+    assert_eq!(String::from_utf8_lossy(dialled.body()), NON_SDP_BODY, "her body rides");
+    let types: Vec<&str> = dialled.raw(HeaderName::ContentType).collect();
+    assert_eq!(types, ["application/xml"], "typed as she typed it");
     alice_answers(&mut t).await;
     completes(t).await;
 }
@@ -464,13 +473,22 @@ async fn held_to_the_bound(t: Realigning) {
     torn_down(t, "release-reroute-timeout").await;
 }
 
-/// Where the replacement INVITE carries A's offer, C's 2xx answers it: the
-/// ACK leaves at once, bare, and the reroute guard keeps its configured span
-/// while A, having sent a provisional, holds the a-realign re-INVITE past
-/// 60·T1. Her answer completes the reroute.
+/// A offered in her INVITE: C's ACK waits for her answer to the same bound,
+/// not to the 120 s guard.
+#[tokio::test(start_paused = true)]
+async fn the_bound_holds_where_the_caller_offered_in_her_invite() {
+    let t = realigning("release-reroute-offering-caller-guard", 9, CallerInvite::Offering).await;
+    held_to_the_bound(t).await;
+}
+
+/// Where the release route states an offer, C's 2xx answers it: the ACK leaves
+/// at once, bare, and the reroute guard keeps its configured span while A,
+/// having sent a provisional, holds the a-realign re-INVITE past 60·T1. Her
+/// answer completes the reroute.
 #[tokio::test(start_paused = true)]
 async fn an_offering_replacement_is_acked_at_once_under_the_whole_guard() {
-    let mut t = realigning("release-reroute-offering-guard", 6, CallerInvite::Offering).await;
+    let mut t =
+        realigning("release-reroute-offering-guard", 6, CallerInvite::OfferingThenRouted).await;
     assert_eq!(t.acks_to_carol().len(), 1, "C's answering 2xx is ACKed at once");
     let ack = t.carol.receive("ACK").await;
     assert!(ack.request().body().is_empty(), "the ACK of C's answer carries no body");

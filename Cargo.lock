@@ -1626,6 +1626,7 @@ dependencies = [
  "sip-net",
  "sip-net-testkit",
  "sip-proxy",
+ "sip-retransmit",
  "sip-txn",
  "tokio",
  "topology",

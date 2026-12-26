@@ -55,9 +55,9 @@ renegotiation waits for the first's final and ACK, and asks then.
 
 ### §3 Every producer waits on its own
 
-The release reroute ACKs the answer that calls for its re-INVITE earlier in the same action
-list. The transfer realign holds the ACK of the target's offering 2xx until the originator
-answers the a-realign (ADR-0074). The early-media promotion's resync is called for by the
+The transfer and the release reroute hold the ACK of the new peer's offering 2xx until the
+originator answers the a-realign (ADR-0074); a 2xx answering an offer is ACKed earlier in the
+same action list. The early-media promotion's resync is called for by the
 callee's 200, which may overtake the caller's ACK of the promoted 200: the resync then waits
 in the promotion's state (`PendingResync`) and leaves on that ACK (`promote-resync-on-a-ack`).
 

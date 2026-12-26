@@ -23,6 +23,8 @@ use call::ReleaseEventKind;
 use scenario_harness::{Harness, WaiverScope};
 use sip_message::generators::InDialogMethod;
 
+use crate::common::transfer::transferee_answers;
+
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
 /// Each party's later descriptions: its own session, the next version (RFC
@@ -351,7 +353,7 @@ async fn a_newcomer_toward_a_face_owed_our_ack_carries_no_retry_after() {
     b2bua.assert_fully_reaped();
 }
 
-const MEDIA_ANSWER: &str = "v=0\r\no=media 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30005 RTP/AVP 0\r\n";
+const MEDIA_OFFER: &str = "v=0\r\no=media 7 7 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 30005 RTP/AVP 0\r\n";
 const ALICE_REALIGN: &str = "v=0\r\no=alice 1 3 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 
 /// A release reroute is in flight while alice's first re-INVITE still awaits
@@ -417,11 +419,9 @@ async fn a_newcomer_during_a_reroute_over_its_unanswered_reinvite_is_refused_500
     reinv1.expect(200).await;
     alice_dialog.ack_for(cseq1, None).await;
     bob.receive("ACK").await;
-    media_uas.respond(200, "OK").with_sdp(MEDIA_ANSWER).await;
-    media.receive("ACK").await;
+    media_uas.respond(200, "OK").with_sdp(MEDIA_OFFER).await;
     let mut realign = alice.receive("INVITE").await;
-    realign.respond(200, "OK").with_sdp(ALICE_REALIGN).await;
-    alice.receive("ACK").await;
+    transferee_answers(&mut realign, &alice, &media, ALICE_REALIGN).await;
     bob.receive("BYE").await.respond(200, "OK").await;
 
     let mut bye = alice_dialog.bye().await;

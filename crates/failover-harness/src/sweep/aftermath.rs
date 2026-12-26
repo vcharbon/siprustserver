@@ -27,7 +27,7 @@ const STALL_FOR: Duration = Duration::from_millis(300);
 /// How long the proxy's OPTIONS probe takes to read an unannounced kill dead
 /// (ADR-0031 case 3a): the latest verdict of the default probe, the kill
 /// landing right after the worker answered a probe (ADR-0047 D1).
-fn probe_reads_dead_after() -> Duration {
+pub(super) fn probe_reads_dead_after() -> Duration {
     HealthProbeConfig::default().verdict_within()
 }
 /// How long an unannounced kill's endpoint reads ready (ADR-0031 case 3a, the
@@ -38,9 +38,9 @@ const NOT_READY_AFTER: Duration = Duration::from_secs(40);
 const DEPARTS_AFTER: Duration = Duration::from_secs(300);
 /// How long the orchestrator takes to restart a killed primary
 /// ([`Incident::PrimaryRebooted`]).
-const REBOOT_AFTER: Duration = Duration::from_secs(1);
+pub(super) const REBOOT_AFTER: Duration = Duration::from_secs(1);
 /// How often a restarted primary is looked at until it is ready.
-const READY_POLL: Duration = Duration::from_millis(100);
+pub(super) const READY_POLL: Duration = Duration::from_millis(100);
 /// How long a restarted primary has to become ready.
 const READY_WITHIN: Duration = Duration::from_secs(30);
 

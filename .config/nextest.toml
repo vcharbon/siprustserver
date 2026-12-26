@@ -24,8 +24,8 @@ retries = 0
 slow-timeout = { period = "30s", terminate-after = 4 }
 status-level = "slow"
 final-status-level = "slow"
-# The failover sweep runs in its own lane (`just sweep`), never here.
-default-filter = 'not test(/(^|::)failover_sweep::/)'
+# The failover and quiet sweeps run in their own lane (`just sweep`), never here.
+default-filter = 'not test(/(^|::)(failover|quiet)_sweep::/)'
 
 [[profile.default.overrides]]
 filter = 'package(loadgen) & binary(it) & test(/^smoke::/)'
@@ -48,12 +48,12 @@ not (
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # The failover sweep lane (`just sweep`, ADR-0055 §11): the tests the
-# `failover_sweep!` macro expands, on the paused clock. One test sweeps one
+# `failover_sweep!` and `quiet_sweep!` macros expand, on the paused clock. One test sweeps one
 # shape under one incident at one sync level, cell after cell; the slowest
 # take three minutes, the lane about an hour of CPU, so it stays out of the
 # default lane.
 [profile.sweep]
-default-filter = 'test(/(^|::)failover_sweep::/)'
+default-filter = 'test(/(^|::)(failover|quiet)_sweep::/)'
 slow-timeout = { period = "60s", terminate-after = 5 }
 
 # The no-panic property lanes (ADR-0051 §8) are time-boxed: fixed case counts

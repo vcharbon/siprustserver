@@ -18,9 +18,9 @@
 //! | `Ack` | B | S | C | yes | no | nothing | nothing |
 //! | `OtherRequest` | B | S | C | yes | no | forget the transaction | BYE 200, other 481 |
 //! | `StrayCancel` | B | S | C | yes | no | nothing | 481 stateless |
-//! | `Response` | B | S | C | yes | yes | nothing | — |
+//! | `Response` | B | S | C | yes | yes | nothing (handed back behind a release) | — |
 //! | `EndingOnce` | PB | S | C | yes | no | forget | capped refusal |
-//! | `TxnOutcome` | A | S | C | yes | yes | nothing | — |
+//! | `TxnOutcome` | A | S | C | yes | yes | nothing (handed back behind a release) | — |
 //! | `Cancelled` | PB | S | C | yes | yes | nothing | — |
 //! | `Timer` | A | S | C | no | yes | nothing | — |
 //! | `Internal` | A | S | C | no | yes | nothing | — |
@@ -196,7 +196,7 @@ impl DispatchClass {
             // The room stays bounded: a peer repeating them fills the queue
             // and no more.
             DispatchClass::Response => {
-                Row { past_lifetime_cap: true, ..Row::bounded(Nothing, Nothing, Nothing) }
+                Row { past_lifetime_cap: true, ..Row::bounded(Nothing, HandBack, Nothing) }
             }
             DispatchClass::EndingOnce => {
                 Row { room: Room::PastBounds, ..DispatchClass::OtherRequest.row() }
@@ -204,7 +204,7 @@ impl DispatchClass {
             // At most three per transaction the call sent (a `Timeout` may
             // precede the final a CANCEL provokes, RFC 3261 §9.1, and a 2xx
             // may follow a non-2xx), so no peer floods with them.
-            DispatchClass::TxnOutcome => Row::own_work().counted(),
+            DispatchClass::TxnOutcome => Row { ended: HandBack, ..Row::own_work().counted() },
             // One per CANCEL the layer answered, bounded by its producer like
             // a transaction outcome. It keeps its room on a capped call:
             // without it the call never learns the caller cancelled, and its
@@ -241,7 +241,7 @@ pub enum Room {
 }
 
 /// What the router owes the sender of an event discarded unrun. Each discard
-/// owes exactly one of an answer, a forget or nothing. A forget is a no-op on
+/// owes exactly one of an answer, a forget, a handing back or nothing. A forget is a no-op on
 /// a transaction that has already sent something, so no answer and forget of
 /// one request can race into the wrong order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,6 +251,10 @@ pub enum Owed {
     /// Forget the request's server transaction while it has sent nothing, so
     /// the peer's retransmission (RFC 3261 §17.1.2.2) is admitted afresh.
     Forget,
+    /// A 2xx to an INVITE of the released call goes back to the transaction
+    /// layer, which owns its ACK from then on (ADR-0034); any other response
+    /// is owed nothing.
+    HandBack,
     /// The bare new-call 503: a new call refused before any call state
     /// exists.
     NewCallRefused,
@@ -352,11 +356,13 @@ impl Row {
         Row { counted: true, ..self }
     }
 
-    /// What a discard for `why` owes.
+    /// What a discard for `why` owes. A handing back is owed behind any
+    /// release: the transaction layer sends nothing for a call that lives on.
     pub fn owed(&self, why: Discard) -> Owed {
         match why {
             Discard::Capped => self.capped,
             Discard::Released(RemovalClass::Terminated) => self.ended,
+            Discard::Released(_) if self.ended == Owed::HandBack => Owed::HandBack,
             Discard::QueueFull | Discard::AtCap | Discard::Released(_) => self.unrun,
         }
     }

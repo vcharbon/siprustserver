@@ -35,7 +35,9 @@ Every INVITE client transaction that takes a 2xx is held in **Accepted** for
   it names (the INVITE's Call-ID, From-tag and CSeq number, the ACK's
   To-tag); a BYE the TU sends on a dialog marks that dialog ended, and so
   does the TU's 2xx to the peer's BYE on it (§15.1.2).
-- **Once the call releases it**, the layer, as for any orphan below.
+- **Once the call releases it**, the layer, as for any orphan below. A 2xx it
+  handed up before the release and no turn of the call took is handed back
+  (`take_back_2xx`): it draws what one arriving after the release does.
 
 An Accepted transaction is off its call's books: the 2xx met its obligation
 to the call, so `has_txns_for`, `ActiveTxnCount` and the ADR-0014
@@ -57,7 +59,7 @@ its own obligations with no consumer:
   that ACK again and nothing else. A dialog no ACK left for gets an ACK built from the INVITE
   and the 2xx alone (`generate_ack_for_2xx_from_invite`). A 2xx to an initial INVITE created a
   dialog nothing holds: unless a BYE already ended it, the layer sends its BYE
-  (`generate_bye_for_2xx_from_invite`). A transaction remembers 16 dialogs; a new one past
+  (`generate_bye_for_2xx_from_invite`), which states no `Reason`. A transaction remembers 16 dialogs; a new one past
   them is ACKed each time and not BYEd. Detail:
   [appendix, 2xx final](appendix/0034-orphaned-client-transactions-outlive-the-call.md#an-orphans-2xx-final).
 

@@ -1,0 +1,79 @@
+# A quiet call over a connection survives a loss
+
+**Status:** accepted. Extends ADR-0055 (what a loss may change) and ADR-0085 (SIP over connections).
+The quiet sweep holds calls over UDP to it. The front proxy carries no connection yet; a leg over
+TCP or TLS reaches a B2BUA directly, with no HA.
+
+**Owner:** `crates/failover-harness/src/sweep/{quiet,at}.rs`, `sweep/uncut/lateness.rs`.
+
+## Context
+
+Over UDP the endpoints repeat what is not answered, and R1 (`docs/guide/ha.md`) rests on it: a message
+that dies with a worker is sent again. Over a connection nobody repeats (RFC 3261 §17.1.1.2, §17.1.2.2,
+§17.2.1), but for a 2xx to an INVITE (§13.3.1.4) and a reliable provisional (RFC 3262 §3). What a dead
+worker's machine had acknowledged and the worker had not read is lost, and nobody knows it.
+
+A rule that lists each such message would have as many cases as there are instants. This one has a
+single condition, which a test can measure.
+
+## Decision
+
+### 1. One leg over a connection puts the whole call under this rule
+
+A call with a leg over TCP or TLS is a stream call. A call with none keeps R1 to R6.
+
+### 2. Quiet is measured before the loss, and only before
+
+A call is quiet at a loss when, for one sync cap before it (100 ms by default), no message of it
+was on any hop. A message still on its way is not over. What is sent after the loss does not count,
+however soon: it is delivered, late at worst.
+
+| | Promise |
+|---|---|
+| A quiet stream call | Its parties see what they would have seen with no loss, late by at most §3. |
+| Any other stream call | None on how it goes on or ends. |
+| A new call sent once the proxy knows the loss | Another worker serves it. |
+| A new call sent before that | None: served, refused or unanswered. |
+| Every call, whatever was promised | Nothing left behind (R3), no other call touched (R4). |
+
+A planned exit of a worker has no such condition: it can close its connections in order, so every
+stream call is held to the uncut run. An incident that loses no message (a backup lost, the replication
+cut) keeps the full promise.
+
+### 3. Late has a bound, stated per incident
+
+Over UDP, the bounds a quiet call is held to are these.
+
+| The loss | A party's next message | What the primary owed by itself |
+|---|---|---|
+| Backup killed | Not late | Not late |
+| Primary killed, the proxy told | Not late | A final the backup holds: one T1. Else the outside service's answer time, asked again. |
+| Primary restarted | Not late | The same, plus the restart when the service is asked again |
+| Primary killed, the proxy not told | Its first repeat past the probe's verdict (3.6 s): 7.5 s at most | The same, plus the verdict |
+
+A message may come early by one replication round trip per turn: a survivor with no backup waits for none.
+The B2BUA's own keepalive OPTIONS has no bound: it may shift, or wait for the
+call's next message (R1, exception 6), and the sweep does not judge when it comes.
+
+A new call whose backend had not answered, taken over past its start bound, is refused 503 (ADR-0070
+§4; R1, exception 11). The quiet sweep's ratchet lists those cells.
+
+### 4. The quiet sweep is the rule's judge
+
+Every shape is cut in every silence of its uncut run: 1 ms, 700 ms and 3.5 s before the message that
+ends it, and at the sub-points of the primary's turn when a timer or a backend's answer ends it. The
+three delays stand for a message that crosses the loss, one sent while the backup still reads the
+primary's last frame as life, and one sent about when the probe reads it dead.
+
+A cell measures its silence from its own recorded messages; its plan is never believed. A cell that was not
+quiet counts for nothing, and a shape with no silence fails its test. The count of quiet Guaranteed
+cells is held exactly by `quiet-sweep.ratchet`, apart from the turn-point sweep's.
+
+## Considered
+
+- **A list of the messages a loss may cost.** Exact, and as long as the protocol. A tester could
+  not say from a capture whether a call was covered.
+- **Quiet on both sides of the loss.** The proxy still holds what it wrote after the loss, so nothing
+  excuses losing it.
+- **A copy of each message to the backup before it is acknowledged.** It would cover every call, for
+  one more round trip on every message.
