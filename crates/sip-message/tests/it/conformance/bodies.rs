@@ -147,6 +147,15 @@ fn disposition_rows() -> Vec<Row> {
         ),
         offers("session-in-another-case", disposed("INVITE", "SESSION;handling=required")),
     ];
+    rows.push(offers_nothing(
+        "unknown-disposition-optional-quoted",
+        disposed("INVITE", "x-none;handling=\"optional\""),
+    ));
+    let empty = format!("{unknown}\r\nContent-Type: application/sdp\r\n\r\n");
+    rows.push(offers(
+        "unknown-disposition-of-an-empty-part",
+        mixed(&format!("--b\r\n{empty}\r\n--b\r\n{part}\r\n--b--\r\n")),
+    ));
     for method in ["INVITE", "UPDATE", "PRACK"] {
         let name = format!("unknown-disposition-required-{method}");
         rows.push(answered_415_disposition(&name, disposed(method, "x-none;handling=required")));

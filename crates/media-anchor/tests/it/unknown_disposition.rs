@@ -1,6 +1,6 @@
 //! A session description the caller requires under a disposition the stack
-//! does not know (RFC 3261 §8.2.3, §20.11, RFC 5621 §8.1), on an anchored
-//! call: the request that could offer or answer with it is refused 415 and
+//! does not serve for one (RFC 3261 §8.2.3, §20.11, RFC 5621 §8.4), on an
+//! anchored call: the request that could offer or answer with it is refused 415 and
 //! reaches no callee, so no party reads an address past the relay; the
 //! dialog it was sent in goes on as it was.
 
@@ -63,11 +63,23 @@ async fn an_invite_requiring_an_unknown_disposition_is_refused() {
     an_invite_is_refused("disposition-required", "application/sdp", disposition, body).await;
 }
 
-/// A disposition with no `handling` is required (RFC 3261 §20.11).
 #[tokio::test(start_paused = true)]
 async fn an_unknown_disposition_stating_no_handling_is_refused() {
     let body = OFFER.as_bytes().to_vec();
     an_invite_is_refused("disposition-no-handling", "application/sdp", Some("x-none"), body).await;
+}
+
+/// A disposition registered for other content is not served for a session
+/// description: no party reads it from there.
+#[tokio::test(start_paused = true)]
+async fn a_description_under_a_disposition_of_other_content_is_refused() {
+    for disposition in ["render", "attachment", "inline", "signal", "icon", "alert"] {
+        let body = OFFER.as_bytes().to_vec();
+        let name = format!("disposition-{disposition}");
+        an_invite_is_refused(&name, "application/sdp", Some(disposition), body).await;
+        let stated = format!("{disposition};handling=required");
+        an_invite_is_refused(&format!("{name}-framed"), FRAMED, None, framed(&stated, OFFER)).await;
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -133,6 +133,31 @@ fn multipart_invite(call_id: &str, boundary: &str) -> String {
     )
 }
 
+/// What a user agent would refuse for its disposition (RFC 3261 §8.2.3) reads:
+/// the INVITE opens its leg and its body is recorded as readable.
+#[test]
+fn a_description_under_an_unknown_disposition_keeps_its_invite_in_the_leg() {
+    let sdp = "v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n\
+               m=audio 49170 RTP/AVP 0\r\n";
+    let message = invite("c1", "<sip:alice@example.com>", CONTACT, "").replace(
+        "Content-Length: 0\r\n\r\n",
+        &format!(
+            "Content-Type: application/sdp\r\nContent-Disposition: x-none;handling=required\r\n\
+             Content-Length: {}\r\n\r\n{sdp}",
+            sdp.len()
+        ),
+    );
+    let flows = build_flows(&[dg(1_000, message)], &FlowConfig::standard(ToolReading::plain_rfc()));
+    let refused = &flows.stats.parse_failed_by_reason;
+    assert_eq!(flows.legs.len(), 1, "the INVITE opens its leg, refused: {refused:?}");
+    let opts = EnrichOptions::under(ToolReading::plain_rfc());
+    let doc = flows_to_doc(&flows, &DecodeStats::default(), &opts).expect("model enriches");
+    let json = serde_json::to_value(&doc).expect("document serializes");
+    let kept = &json["legs"][0]["msgs"][0];
+    assert_eq!(kept["body"]["content_type"], "application/sdp", "{kept}");
+    assert!(kept.get("body_unreadable").is_none(), "{kept}");
+}
+
 /// Every key of `datagrams`' set-aside tables, refused and header-failed.
 fn keys_of(datagrams: &[Datagram]) -> Vec<String> {
     let flows = build_flows(datagrams, &FlowConfig::standard(ToolReading::plain_rfc()));
