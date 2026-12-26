@@ -103,7 +103,7 @@ impl Held {
         let alice = fh.agent("alice", ALICE).await;
         let bob = fh.agent("bob", BOB).await;
         let carol = fh.agent("carol", CAROL).await;
-        let (proxy, mut b1, b2) = bring_up_deciding(&mut fh, decision()).await;
+        let (proxy, b1, b2) = bring_up_deciding(&mut fh, decision()).await;
 
         let invite = alice.invite(&bob).with_sdp(ALICE_OFFER);
         let placed = invite.identity(call_id_placed_on("b1", name), "alice-tag");
@@ -172,7 +172,7 @@ impl Held {
         self.fh.advance(SETTLED).await;
         let entries = self.fh.sip_entries();
         let finals = entries.iter().filter(|e| e.from == from.addr());
-        let answered = finals.filter(|e| e.raw.starts_with(b"SIP/2.0 200 ")).last();
+        let answered = finals.filter(|e| e.raw.starts_with(b"SIP/2.0 200 ")).next_back();
         let answered = answered.expect("the final to the UPDATE").sent_ms;
         let left = self.invites_to_alice();
         assert_eq!(left.len(), 1, "one re-INVITE left toward A: {left:?}");

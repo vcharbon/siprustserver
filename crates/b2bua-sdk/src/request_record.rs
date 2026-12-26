@@ -32,6 +32,39 @@ impl<'a> RuleContext<'a> {
         self.relayed_pending().is_some()
     }
 
+    /// The legs whose final to a relayed UPDATE offer is awaited on the dialog
+    /// a re-INVITE of this stack toward `leg_id` rides
+    /// ([`call::helpers::relayed_update_offers`]) once the current event is
+    /// taken: `leg_id` for an offer relayed to it, its peer for one it sent.
+    /// The offer the current final answers is awaited no longer.
+    pub fn update_finals_awaited(&self, leg_id: &str) -> Vec<&'a str> {
+        let mut offers = self.update_offers(leg_id);
+        offers.retain(|(_, answered)| !answered);
+        offers.into_iter().map(|(owes, _)| owes).collect()
+    }
+
+    /// Whether the current final answers an UPDATE offer
+    /// [`Self::update_finals_awaited`] counted until it.
+    pub fn answers_update_offer(&self, leg_id: &str) -> bool {
+        self.update_offers(leg_id).iter().any(|(_, answered)| *answered)
+    }
+
+    /// Every such offer: the leg that owes its final, and whether the current
+    /// response is that final.
+    fn update_offers(&self, leg_id: &str) -> Vec<(&'a str, bool)> {
+        let call = self.call.0;
+        let leg = call::helpers::find_leg(call, leg_id);
+        let Some(dialog) = leg.and_then(call::helpers::carrying_dialog) else { return Vec::new() };
+        let answered = self.answered_record().filter(|r| r.method == "UPDATE");
+        let answered = answered.filter(|_| self.response().is_some_and(|r| r.status() >= 200));
+        let taken = |owes: &call::Leg, r: &call::RequestRecord| {
+            owes.leg_id == self.source_leg_id
+                && answered.is_some_and(|a| a.outbound_cseq == r.outbound_cseq)
+        };
+        let offers = call::helpers::relayed_update_offers(call, leg_id, &dialog.id()).into_iter();
+        offers.map(|(owes, r)| (owes.leg_id.as_str(), taken(owes, r))).collect()
+    }
+
     /// Whether the current response answers the INVITE this stack last sent on
     /// the dialog it names ([`Self::dialog`]): it echoes that INVITE's CSeq,
     /// number and method (RFC 3261 §12.2.1.2, §17.1.3), so the response to a

@@ -169,8 +169,9 @@ pub(super) fn overall_timeout() -> RuleDefinition {
 /// of the session (RFC 5589 §6.1): its BYE is answered 200 and ends B's leg
 /// alone; the transfer goes on to merge A↔C. Where B leaves without ACKing A's
 /// 2xx to its re-INVITE ([`pending_reinvite::her_2xx_unacknowledged`]), this
-/// stack ACKs it (RFC 3261 §13.2.2.4), and an a-realign re-INVITE waiting for
-/// that ACK leaves (ADR-0064 §3).
+/// stack ACKs it (RFC 3261 §13.2.2.4). A parked a-realign re-INVITE leaves
+/// where his leaving frees her dialog
+/// ([`pending_reinvite::her_peer_leaving_frees_her_dialog`], ADR-0064 §3).
 pub(super) fn referrer_bye_in_realign() -> RuleDefinition {
     sm_rule! {
         id: "transfer-referrer-bye",
@@ -207,9 +208,9 @@ pub(super) fn referrer_bye_in_realign() -> RuleDefinition {
             ];
             if pending_reinvite::her_2xx_unacknowledged(ctx) {
                 actions.push(RuleAction::AckLeg { leg_id: "a".to_string(), body: None });
-                if ctx.call.refusal_unacknowledged("a").is_none() {
-                    actions.extend(realign::parked_a_realign(ctx).into_iter().flatten());
-                }
+            }
+            if pending_reinvite::her_peer_leaving_frees_her_dialog(ctx) {
+                actions.extend(realign::parked_a_realign(ctx).into_iter().flatten());
             }
             ok(actions)
         },

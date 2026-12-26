@@ -11,8 +11,7 @@
 
 RFC 3261 §14.1 forbids a UAC a new INVITE in a dialog while one is in progress in either
 direction. Inbound, `reinvite-glare` refuses a peer's INVITE that would be
-relayed onto such a dialog (§14.2). Two re-INVITEs on one leg in the same turn strand one's
-offer and its 2xx un-ACKed.
+relayed onto such a dialog (§14.2).
 
 ## Decision
 
@@ -34,45 +33,42 @@ A non-2xx final closes this side's INVITE (`close_rejected_invite_round`). The T
 an INVITE this side originated, with no response (RFC 3261 §17.1.1.2), ends it in progress:
 the record keeps it marked (`ended_at_timer_b`). A late 2xx to a re-INVITE whose round
 ended with no 2xx taken, rejected or past Timer B, is owed nothing (RFC 6026 §7.2): the
-client transaction absorbs it while it lives, the dialog gate drops it after, no ACK leaves,
-and the peer, never ACKed, ends the dialog with a BYE at 64·T1 (§13.3.1.4). A dialling
-INVITE's late 2xx confirms a dialog no call holds: it is ACKed and that dialog BYEd
-(§13.2.2.4, §15).
+client transaction absorbs it, then the dialog gate drops it, and the peer, never ACKed, ends the dialog with a BYE at 64·T1 (§13.3.1.4).
 
 ### §2 The INVITE is refused, never queued
 
 A re-INVITE action, an in-dialog INVITE request, or the relay of a peer's INVITE onto such a
 dialog is not sent. The turn reports the defect `one-invite-in-progress-per-dialog`
 (ADR-0052 §8): its detail names the rule refused, the leg, the dialog, and what holds it,
-with the CSeq and the rule that sent this side's INVITE. Production logs it with the call's
-dump and counts it in `b2bua_model_defects_total{invariant}`; a harness run fails on it unless
-the scenario takes it. A refused relay answers its sender as glare: 491, or 500 where the
-sender's own INVITE is unanswered (§14.2).
+with the CSeq and the rule that sent this side's INVITE. A refused relay answers its sender as
+glare: 491, or 500 where the sender's own INVITE is unanswered (§14.2).
 
 Queuing lost: an offer built for the dialog as it stood may be stale once the first
-transaction ends, and a queue would hide the rule's error. A rule that needs a second
-renegotiation waits for the first's final and ACK, and asks then.
+transaction ends, and a queue would hide the rule's error.
 
 ### §3 Every producer waits on its own
 
 The transfer and the release reroute hold the ACK of the new peer's offering 2xx until the
-originator answers the a-realign (ADR-0074); a 2xx answering an offer is ACKed earlier in the
-same action list. The early-media promotion's resync is called for by the
-callee's 200, which may overtake the caller's ACK of the promoted 200: the resync then waits
-in the promotion's state (`PendingResync`) and leaves on that ACK (`promote-resync-on-a-ack`).
+originator answers the a-realign (ADR-0074). The early-media promotion's resync is called for
+by the callee's 200, which may overtake the caller's ACK of the promoted 200, or her final to
+an UPDATE offer of a fork's (§4): the resync then waits in the promotion's state
+(`PendingResync`) and leaves on that ACK (`promote-resync-on-a-ack`) or that final
+(`promote-resync-on-update-final`).
 
 The a-realign of the transfer and of the release reroute, due while an INVITE is in progress on
-the originator's dialog, waits the same way in the state of its treatment, bounded by the
-transfer's re-INVITE watchdog or the reroute guard. It leaves in the turn of the message that
-ends that INVITE:
+the originator's dialog or an UPDATE offer unanswered there, waits the same way in the state of
+its treatment, bounded by the transfer's re-INVITE watchdog or the reroute guard. It leaves in
+the turn of the message that ends what holds her dialog, the last one where several do:
 
-| in progress on her dialog | released by |
+| holding her dialog | released by |
 | --- | --- |
 | her re-INVITE, relayed on or answered 2xx | her ACK of its final |
 | this side's refusal of her re-INVITE (§5) | her ACK of it |
 | her peer's re-INVITE, relayed to her | her refusal, relayed to him; or his ACK of her 2xx, relayed to her |
 | the same, CANCELled as he left | her final; this side ACKs a 2xx |
 | the same, answered 2xx and un-ACKed as he left | his BYE; this side ACKs her 2xx (§13.2.2.4) |
+| her UPDATE offer, relayed to her peer | his final, relayed to her; or his BYE, which answers it 487 |
+| her peer's UPDATE offer, relayed to her | her final, relayed to him, his BYE taken or not |
 | the promotion's resync, sent or waiting for its retry | her 2xx, ACKed; her refusal ends the call |
 | the transfer's a-realign, for the reroute's | the same |
 
@@ -94,10 +90,14 @@ holds that dialog until the peer answers it (RFC 3264 §4). The peer's UPDATE of
 bodiless UPDATE is still relayed. An offer of this stack's own holds the dialog it rides for the
 other party too: that party's offer, which would be relayed onto it, draws the same 491. Of the
 UPDATEs and PRACKs on that dialog the guard reads this stack's own only: a relayed UPDATE
-still unanswered draws its sender's next UPDATE a 500 (RFC 3311 §5.2), and holds nothing
-else. A description in any other method offers nothing. The executor does not refuse this
-stack's own re-INVITE toward a party whose UPDATE offer it relayed and has not answered; a rule
-asking for one is owed the wait for that final, which §3's producers do not make.
+still unanswered draws its sender's next UPDATE a 500 (RFC 3311 §5.2), and holds no
+other request of theirs. A description in any other method offers nothing.
+
+A relayed UPDATE offer without its final holds this stack's own re-INVITE too, on the dialog it
+was sent on and on the one it was relayed to (`call::helpers::relayed_update_offers`): §3's
+producers wait for that final, and a service's re-INVITE owes the same wait in its own state.
+The executor does not check it. No timer is added: Timer F of an UPDATE with no final ends the
+call (ADR-0068), unless the treatment's bound comes first.
 
 ### §5 A refusal awaiting its ACK holds this side's own INVITE
 
@@ -106,10 +106,9 @@ leaves its server transaction Completed until the peer's ACK confirms it (RFC 32
 and until then this side initiates no INVITE there (§14.1 rule 2). The turn that sends it notes
 it on the dialog (`Dialog::refused_invite`, `call::helpers::refusal_unacknowledged`); the router
 sends a final so noted through `send_refusal_awaiting_ack`, whose transaction hands that ACK up
-once. The ACK of any other non-2xx final ends at its transaction. The
-dialog gate marks the ACK naming the noted refusal (`Resolved::acked_refusal`), and it clears
-the note before any rule reads it, which makes that ACK's turn a write (ADR-0014); a turn past
-Timer H drops the note. Only a rule matching with `taking_refusal_acks` sees that ACK:
+once. The dialog gate marks the ACK naming the noted refusal (`Resolved::acked_refusal`), and
+clears the note before any rule reads it, which makes that ACK's turn a write (ADR-0014); a turn
+past Timer H drops the note. Only a rule matching with `taking_refusal_acks` sees that ACK:
 `relay-ack`, which absorbs it, and the rules releasing what waits on it.
 
 The peer's next INVITE meets no glare for it, and the executor does not refuse this side's

@@ -82,6 +82,54 @@ fn a_ack_awaited(ctx: &RuleContext) -> bool {
     call::helpers::carrying_dialog(ctx.call.a_leg()).and_then(call::helpers::answered_2xx).is_some()
 }
 
+/// Whether the resync waits in the promotion's state (ADR-0064 §3), `ctx`'s
+/// message taken: for that ACK ([`a_ack_awaited`]), or for the final to an
+/// UPDATE offer unanswered on her dialog ([`pending_reinvite::update_offer_open`]).
+fn resync_waits(ctx: &RuleContext) -> bool {
+    a_ack_awaited(ctx) || pending_reinvite::update_offer_open(ctx)
+}
+
+/// Whether a resync waits and nothing holds it once `ctx`'s message is taken.
+fn frees_the_resync(ctx: &RuleContext) -> bool {
+    let waiting = ctx.call.promote_pem_state().is_some_and(|s| s.pending_resync.is_some());
+    waiting && !resync_waits(ctx)
+}
+
+/// `ctx`'s message relayed to its peer, as the core relays it, then the resync
+/// that waited for it.
+fn release_resync(ctx: &RuleContext) -> Option<RuleHandleResult> {
+    let state = ctx.call.promote_pem_state()?.clone();
+    let pending = state.pending_resync.clone()?;
+    let lines = pending_reinvite::lines(&pending);
+    let mut actions = vec![RuleAction::RelayToPeer { transform: MessageTransform::default() }];
+    actions.extend(resync(ctx, &pending.leg_id, &pending.body, &lines, state));
+    ok(actions)
+}
+
+/// promote-resync-on-a-ack — Alice's ACK of the promoted 200 releases the
+/// resync ([`frees_the_resync`]); any other ACK of hers is `relay-ack`'s.
+fn resync_on_a_ack() -> RuleDefinition {
+    rule(
+        "promote-resync-on-a-ack",
+        &["relay-ack"],
+        Match::request().method("ACK").direction(Direction::FromA).filter(frees_the_resync),
+        release_resync,
+    )
+}
+
+/// promote-resync-on-update-final — the final to the UPDATE offer open on
+/// Alice's dialog releases the resync ([`frees_the_resync`]).
+fn resync_on_update_final() -> RuleDefinition {
+    rule(
+        "promote-resync-on-update-final",
+        &["relay-non-invite-200", "relay-non-invite-failure"],
+        Match::response()
+            .method("UPDATE")
+            .filter(|ctx| ctx.answers_update_offer("a") && frees_the_resync(ctx)),
+        release_resync,
+    )
+}
+
 /// Whether `resp` answers the resync re-INVITE that first left under
 /// `first`, or a send of it again after a refusal for now (ADR-0075): the
 /// INVITE this stack last sent on Alice's dialog, numbered from `first` on,
@@ -314,7 +362,7 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                     actions.push(RuleAction::SetPromotePem { state: None });
                     return ok(actions);
                 }
-                if a_ack_awaited(ctx) {
+                if resync_waits(ctx) {
                     let pending = pending_reinvite::park(&b, resp.body(), resp.headers());
                     let pending_resync = Some(Box::new(pending));
                     actions.push(RuleAction::SetPromotePem {
@@ -326,22 +374,8 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                 ok(actions)
             },
         ),
-        rule(
-            "promote-resync-on-a-ack",
-            &["relay-ack"],
-            Match::request().method("ACK").direction(Direction::FromA).filter(|ctx| {
-                ctx.call.promote_pem_state().is_some_and(|s| s.pending_resync.is_some())
-            }),
-            |ctx| {
-                let state = ctx.call.promote_pem_state()?.clone();
-                let pending = state.pending_resync.clone()?;
-                let lines = pending_reinvite::lines(&pending);
-                let relay_ack = RuleAction::RelayToPeer { transform: MessageTransform::default() };
-                let mut actions = vec![relay_ack];
-                actions.extend(resync(ctx, &pending.leg_id, &pending.body, &lines, state));
-                ok(actions)
-            },
-        ),
+        resync_on_a_ack(),
+        resync_on_update_final(),
         // ── Rule 4: resync-reinvite-response (from-a INVITE response) ────────
         rule(
             "promote-resync-reinvite-response",

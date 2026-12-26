@@ -239,6 +239,25 @@ pub fn peer_update_pending(call: &Call, source_leg_id: &str, source: Option<&Dia
     })
 }
 
+/// The relayed UPDATE offers awaiting their final on `leg_id`'s dialog `id`,
+/// each with the leg that owes that final: an offer the dialog's peer sent on
+/// it, relayed to another leg, and one another leg sent, relayed onto it.
+/// Until then no other offer leaves on the dialog, in either direction (RFC
+/// 3264 §4, RFC 3311 §5.2). An UPDATE with no description offers nothing.
+pub fn relayed_update_offers<'a>(
+    call: &'a Call,
+    leg_id: &str,
+    id: &DialogId,
+) -> Vec<(&'a Leg, &'a RequestRecord)> {
+    let Some((leg, dialog)) = named_dialog_of(call, leg_id, Some(id)) else { return Vec::new() };
+    let hers = std::iter::once(&call.a_leg).chain(&call.b_legs).flat_map(|holder| {
+        let records = holder.dialogs.iter().flat_map(|d| &d.requests);
+        records.filter(|r| r.sent_on(leg, dialog)).map(move |r| (holder, r))
+    });
+    let onto = dialog.requests.iter().filter(|r| r.is_relay()).map(|r| (leg, r));
+    hers.chain(onto).filter(|(_, r)| r.method == "UPDATE" && r.offered).collect()
+}
+
 /// Whether a request this side sent within `source_leg_id`'s dialog `source`,
 /// relayed or its own, awaits its final: the dialog holds a request of the
 /// UAS's pending, which a 491 to its peer's request names (RFC 3261

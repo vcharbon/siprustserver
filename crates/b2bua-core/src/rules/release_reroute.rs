@@ -20,11 +20,11 @@
 //!     flow I), at most 60·T1 (`held_ack::HELD_ACK_BOUND_MS`); a 2xx answering
 //!     a substitute offer is ACKed at once. Either description may have come
 //!     in a reliable provisional, its 2xx carrying none
-//!     (`drawn_description`). While an INVITE is in progress on A's dialog,
-//!     that re-INVITE waits in the slice and leaves as that INVITE ends
-//!     (ADR-0064 §3). The whole treatment is bounded by one overall guard
-//!     timer (`release_reroute_guard_sec`), which ends the wait of a held ACK
-//!     too.
+//!     (`drawn_description`). While an INVITE is in progress on A's dialog
+//!     or an UPDATE offer unanswered there, that re-INVITE waits in the slice
+//!     and leaves as the last of them ends (ADR-0064 §3). The whole treatment
+//!     is bounded by one overall guard timer (`release_reroute_guard_sec`),
+//!     which ends the wait of a held ACK too.
 //!
 //! **Failure policy (documented choice):** any failure of the treatment — the
 //! replacement leg rejects / never answers / answers describing no session, A
@@ -231,14 +231,20 @@ fn release_a_realign(ctx: &RuleContext, taking: RuleAction) -> Option<RuleHandle
     ok(vec![taking, leaving, state])
 }
 
-/// `reroute-a-realign-on-final` — A's final that ends the displaced b-leg's
-/// re-INVITE toward her ([`pending_reinvite::final_freeing_her_dialog`]): her
-/// refusal, relayed to it. The parked a-realign re-INVITE leaves in that turn.
+/// `reroute-a-realign-on-final` — the final that leaves A's dialog free
+/// ([`pending_reinvite::final_freeing_her_dialog`]): her refusal of the
+/// displaced b-leg's re-INVITE, or the final to an UPDATE offer between them,
+/// relayed to its sender. The parked a-realign re-INVITE leaves in that turn.
 fn a_realign_on_final() -> RuleDefinition {
     rule(
         "reroute-a-realign-on-final",
-        &["relay-reinvite-response", "resolve-cancelled-reinvite-response"],
-        Match::response().method("INVITE").direction(Direction::FromA).filter(|ctx| {
+        &[
+            "relay-reinvite-response",
+            "resolve-cancelled-reinvite-response",
+            "relay-non-invite-200",
+            "relay-non-invite-failure",
+        ],
+        Match::response().methods(&["INVITE", "UPDATE"]).filter(|ctx| {
             ctx.call.reroute_state().is_some_and(|r| r.pending_a_realign.is_some())
                 && pending_reinvite::final_freeing_her_dialog(ctx).is_some()
         }),

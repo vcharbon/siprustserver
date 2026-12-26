@@ -118,7 +118,7 @@ impl Resynced {
         self.h.advance(SETTLED).await;
         let wire = self.h.wire_entries();
         let hers = wire.iter().filter(|e| e.from == self.alice.addr());
-        let last = hers.filter(|e| e.raw.starts_with(start.as_bytes())).last();
+        let last = hers.filter(|e| e.raw.starts_with(start.as_bytes())).next_back();
         let taken = last.and_then(|e| e.received_ms);
         assert!(taken.is_some(), "the stack took {start:?}");
         assert_eq!(self.invites_to_alice().first().copied(), taken, "in the turn of {start:?}");

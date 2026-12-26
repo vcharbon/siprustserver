@@ -3,7 +3,9 @@
 //! sent on the dialog with no 2xx taken (491), and the sender's
 //! dialog-creating INVITE still without a final when the newcomer names one
 //! of its early dialogs (500). A relayed INVITE or UPDATE of the sender's is
-//! found by the dialog it was sent on, whatever dialog its relay is on.
+//! found by the dialog it was sent on, whatever dialog its relay is on. An
+//! UPDATE offer relayed either way holds the dialog against this side's own
+//! (RFC 3264 §4).
 
 use crate::common::representative_call;
 use call::helpers::*;
@@ -105,4 +107,38 @@ fn a_cancelled_relay_awaits_no_final_of_its_senders() {
     let relay = RequestRecord { cancelled: true, ..callers_relay(&call, "INVITE") };
     call.b_legs[0].dialogs.confirmed_mut().expect("a dialog").sent_invite = Some(relay);
     assert!(!sender_invite_unanswered(&call, "a", Some(&a_id())));
+}
+
+/// The legs owing the final of an UPDATE offer open on the caller's dialog.
+fn owing(call: &Call) -> Vec<&str> {
+    relayed_update_offers(call, "a", &a_id()).iter().map(|(leg, _)| leg.leg_id.as_str()).collect()
+}
+
+/// An UPDATE offer is open on the caller's dialog whichever side sent it, and
+/// the leg it was relayed to owes the final.
+#[test]
+fn an_update_offer_relayed_either_way_is_open_on_the_callers_dialog() {
+    let mut call = quiet_call();
+    assert!(owing(&call).is_empty(), "a quiet dialog has none");
+    let callee_leg = call.b_legs[0].leg_id.clone();
+    let hers = RequestRecord { offered: true, ..callers_relay(&call, "UPDATE") };
+    call.b_legs[0].dialogs.confirmed_mut().expect("a dialog").requests.push(hers);
+    assert_eq!(owing(&call), [callee_leg.as_str()], "hers, at the callee");
+
+    call.b_legs[0].dialogs.confirmed_mut().expect("a dialog").requests.clear();
+    let his = RequestRecord { offered: true, ..RequestRecord::relayed("UPDATE", 5, 2) };
+    call.a_leg.dialogs.confirmed_mut().expect("her dialog").requests.push(his);
+    assert_eq!(owing(&call), ["a"], "the callee's, at her");
+}
+
+/// An UPDATE carrying no description offers nothing, and another request holds
+/// no offer of an UPDATE's.
+#[test]
+fn a_request_that_is_no_update_offer_opens_none() {
+    let mut call = quiet_call();
+    let bare = callers_relay(&call, "UPDATE");
+    let info = RequestRecord { offered: true, ..callers_relay(&call, "INFO") };
+    let callee = call.b_legs[0].dialogs.confirmed_mut().expect("a dialog");
+    callee.requests.extend([bare, info]);
+    assert!(owing(&call).is_empty());
 }
