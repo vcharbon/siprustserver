@@ -69,7 +69,7 @@ None of the off-home ones refreshes the reaper's stamp or counts toward the life
 | an empty name, port 0, one name or address twice | `HomesRefused::Config`, by every spawn | `config::homes::tests` |
 | a first home other than the node's own address | `HomesRefused::Config`, by every spawn | `config::homes::tests`, `node::homes_refused::tests` |
 | several homes on a spawn of one endpoint | `HomesRefused::OneEndpoint` | `node::homes_refused::tests` |
-| several homes with replication wired | `HomesRefused::Replicated` | `node::homes_refused::tests` |
+| several homes with replication wired and no front proxy | `HomesRefused::Replicated` | `node::homes_refused::tests` |
 | an endpoint bound elsewhere than its home | `HomesRefused::Bound` | `node::homes_refused::tests` |
 
 ## The runner kit

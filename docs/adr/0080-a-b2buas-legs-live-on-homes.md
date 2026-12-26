@@ -99,16 +99,16 @@ is not ended by the trip: its lifetime cap ends it.
 
 ## Limits
 
-- Homes serve a standalone node: `validate_homes` refuses a second home behind the front proxy,
-  whose Contact names the proxy. A spawn of one endpoint refuses several homes
-  (`HomesRefused::OneEndpoint`); a spawn of one endpoint per home refuses them with replication
-  wired (`HomesRefused::Replicated`) and an endpoint bound to another port, or another address
-  but a wildcard, than its home's (`HomesRefused::Bound`). No spawned worker of several homes
-  is replicated.
+- Behind the front proxy the first home takes the datagrams, and each further one stands for an
+  outside address the proxy holds connections at, which it states (`Home::contact_port`);
+  `validate_homes` refuses any other. A spawn of one endpoint refuses several homes
+  (`HomesRefused::OneEndpoint`); a spawn of one per home refuses them replicated with no front
+  proxy (`HomesRefused::Replicated`), and an endpoint bound elsewhere than its home
+  (`HomesRefused::Bound`).
 - `Leg::home` rides the replicated call body; a seed names no home, so a call opened from a seed
-  opens on the first home. The paths replication alone reaches (a release committing a CANCEL,
-  a seeded or deferred re-offer, a non-2xx ACK an unheld chain builds on another node's Via) are
-  unreachable on every node a spawn accepts with several homes.
+  opens on the first home. What replication alone reaches (a release committing a CANCEL, a
+  seeded or deferred re-offer, a non-2xx ACK an unheld chain builds on another node's Via) is so
+  wrong on a further home behind the proxy, which the runner kit refuses.
 - A party once dialled for a call, its leg failed or ended, still refreshes that call's stamps
   and spends its lifetime cap from its own home, as on a node of one home; the call's maximum
   duration still ends it.

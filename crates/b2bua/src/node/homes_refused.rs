@@ -31,8 +31,8 @@ pub enum HomesRefused {
     },
     /// The transaction layer refused the homes, nothing spawned.
     Layer(sip_txn::SpawnError),
-    /// Several homes on a replicated worker that no front proxy stands before: the
-    /// worker that takes its calls over is at none of these addresses.
+    /// Several homes on a replicated worker with no front proxy: a seed names no home
+    /// (ADR-0080).
     Replicated {
         /// The homes the configuration states.
         stated: usize,
@@ -114,8 +114,7 @@ impl std::fmt::Display for HomesRefused {
             Self::Layer(refused) => write!(f, "the transaction layer refused the homes: {refused}"),
             Self::Replicated { stated } => write!(
                 f,
-                "{stated} homes on a replicated worker with no front proxy: the worker that takes \
-                 its calls over is at none of them"
+                "{stated} homes on a replicated worker with no front proxy: a seed names no home"
             ),
             Self::Bound { home, stated, bound } => {
                 write!(f, "home {home:?} states {stated} and its endpoint is bound to {bound}")

@@ -13,6 +13,7 @@ use sip_net::link::{
 };
 use sip_net::stream::ByteStreams;
 use sip_net::{UaRole, UdpEndpoint};
+use sip_net_testkit::{Dial, Dialling};
 use sip_proxy::ProxyMetrics;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -99,6 +100,13 @@ impl FailoverHarness {
         };
         fh.outsides = outsides.iter().map(outside).collect();
         fh
+    }
+
+    /// Every connection leaves from a port used once and none opens to `party`, as to one
+    /// behind a NAT: it is reached on the connections it opened alone.
+    pub fn is_reached_by_nobody(&self, party: SocketAddr) {
+        self.sip_net.streams().dial_from(Dialling::Ephemeral);
+        self.sip_net.streams().set_dial(party, Dial::Refused);
     }
 
     fn byte_streams(&self) -> Arc<dyn ByteStreams> {

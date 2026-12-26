@@ -16,8 +16,9 @@ use std::time::Duration;
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallDecisionEngine, NewCallResponse, ScriptedDecisionEngine};
 use failover_harness::assert_call_fully_over;
-use failover_harness::cluster::{Cluster, ClusterRecipe, OUTSIDE, WORKERS};
+use failover_harness::cluster::{Cluster, ClusterRecipe, OUTSIDE, PROXY, WORKERS};
 use failover_harness::sweep::{ALICE, BOB};
+use scenario_harness::Agent;
 use sip_message::generators::InDialogMethod;
 use sip_message::header::HeaderName;
 
@@ -54,6 +55,31 @@ async fn a_caller_over_tcp_reaches_a_callee_over_udp() {
     lives_and_ends(cluster, name, "UDP").await;
 }
 
+/// Alice is behind a NAT: her answers reach her on the connection she opened or not at
+/// all (RFC 3261 §18.2.2).
+#[tokio::test(start_paused = true)]
+async fn a_caller_nobody_can_connect_to_is_answered_on_its_connection() {
+    let name = "call-over-tcp-behind-a-nat";
+    let cluster = Cluster::start_over_tcp(name, &to_bob_over("udp"), &[ALICE]).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    cluster.fh.is_reached_by_nobody(at(ALICE));
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(180, "Ringing").await;
+    call.expect(180).await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+    let mut bye = dialog.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
+}
+
 /// Alice, over TCP, calls bob, each sends a request within the dialog, and bob hangs up.
 async fn lives_and_ends(cluster: Cluster, name: &str, bobs: &str) {
     for (ordinal, worker) in WORKERS {
@@ -85,10 +111,21 @@ async fn lives_and_ends(cluster: Cluster, name: &str, bobs: &str) {
     let mut bye = callees.bye().await;
     alice.receive("BYE").await.respond(200, "OK").await;
     bye.expect(200).await;
-    let over = cluster.fh.settle_terminal(async || cluster.is_clear_of(&call_ref).await).await;
+    let on_link = cluster.fh.sip_entries().iter().any(|entry| {
+        let ends = (entry.from, entry.to);
+        let to_a_worker = WORKERS.iter().any(|(_, worker)| ends == (at(PROXY), at(worker)));
+        to_a_worker && String::from_utf8_lossy(&entry.raw).starts_with("INVITE ")
+    });
+    assert!(on_link, "what goes over the link is recorded as SIP");
+    ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
+}
+
+/// The call is forgotten by the whole cluster, and everybody kept to the RFCs.
+async fn ends_clean(cluster: Cluster, name: &str, call_ref: &str, parties: &[&Agent]) {
+    let over = cluster.fh.settle_terminal(async || cluster.is_clear_of(call_ref).await).await;
     assert!(over, "the cluster forgets the call");
-    cluster.fh.linger_peers(&[&alice, &bob], Duration::from_secs(3)).await;
-    assert_call_fully_over(&cluster.nodes(), &call_ref, &cluster.limiter).await;
+    cluster.fh.linger_peers(parties, Duration::from_secs(3)).await;
+    assert_call_fully_over(&cluster.nodes(), call_ref, &cluster.limiter).await;
     cluster.fh.assert_sip_rfc_clean(name);
     cluster.fh.tear_down().await;
 }
