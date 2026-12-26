@@ -112,6 +112,9 @@ list.
    primary yet. If the two workers change the call within one replication delay of each other,
    the call gets a clean end. A service can also read an error in place of the answer to its
    request (ADR-0055 §7).
+11. A new call whose decision backend had not answered when its primary was killed unannounced may
+   be refused 503. The kill takes up to 3.6 s to notice, and past the start bound (4 s by default)
+   the backup does not ask the backend again (ADR-0070 §4).
 
 The price: every effect of a turn waits for the backup's apply, the 100 Trying included. The
 100 Trying of a new call waits up to one sync cap after the call's first write, 100 ms by

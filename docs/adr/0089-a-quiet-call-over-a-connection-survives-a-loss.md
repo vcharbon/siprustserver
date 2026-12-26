@@ -56,7 +56,7 @@ The B2BUA's own keepalive OPTIONS has no bound: it may shift, or wait for the
 call's next message (R1, exception 6), and the sweep does not judge when it comes.
 
 A new call whose backend had not answered, taken over past its start bound, is refused 503 (ADR-0070
-§4). The quiet sweep's ratchet lists those cells.
+§4; R1, exception 11). The quiet sweep's ratchet lists those cells.
 
 ### 4. The quiet sweep is the rule's judge
 
