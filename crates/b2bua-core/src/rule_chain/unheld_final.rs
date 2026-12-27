@@ -1,14 +1,14 @@
 //! A non-2xx final to an INVITE that answered none of this node's client
 //! transactions: its transaction layer sent no hop-by-hop ACK (RFC 3261
-//! §17.1.1.3), and the INVITE is one another owner sent, a leg's dialling
-//! INVITE whose responses reach this node as the call's primary (ADR-0055
-//! §8). When the rules sent no ACK for it and the record retains none that
-//! answers its copies (ADR-0057 §10), it is ACKed as a node that holds
-//! no client transaction of it answers it, from its verified via-extension
-//! (ADR-0055 §12, [`crate::unheld_response`]), as an unheld answer the
-//! shell's book bounds (ADR-0063 §2); one whose extension does not verify
-//! draws nothing, nor does one whose Via names this node: its own transaction
-//! absorbed that final and its repeats while it lived.
+//! §17.1.1.3). Another owner sent the INVITE, a leg's dialling one whose
+//! responses reach this node as the call's primary (ADR-0055 §8); or this node
+//! did, and holds no transaction of it any more: it restarted after the record
+//! took the final and before the ACK left, or every hold of the INVITE is
+//! over. When the rules sent no ACK for it and the record retains none that
+//! answers its copies (ADR-0057 §10), it is ACKed from its verified
+//! via-extension (ADR-0055 §12, [`crate::unheld_response`]), as an unheld
+//! answer the shell's book bounds (ADR-0063 §2); one whose extension does not
+//! verify draws nothing.
 
 use sip_ids::TurnIds;
 use sip_message::{Method, SipMessage, SipResponse};
@@ -33,9 +33,6 @@ pub(super) fn ack_unheld_final(
     let CallEvent::Sip { message, src, home, .. } = event else { return };
     let SipMessage::Response(resp) = message.as_ref() else { return };
     if answered_here || resp.status() < 300 || resp.cseq().method() != Method::Invite {
-        return;
-    }
-    if config.home_stated_by(resp.top_via()).is_some() {
         return;
     }
     let unheld_acks = effects.unheld.iter().map(|a| &a.ack);

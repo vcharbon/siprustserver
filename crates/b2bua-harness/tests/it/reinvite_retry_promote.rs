@@ -252,9 +252,9 @@ async fn each_send_of_the_resync_records_the_end_of_its_own_bound() {
 
 /// A copy of A's 491 to the resync reaches the stack once the transaction it
 /// answered is gone (RFC 3261 §17.1.1.2, Timer D), while the retry, one CSeq
-/// up, rings: it refuses a send the retry replaced and is no answer. No
-/// retry leaves, the call is not ended, and A's 2xx to the retry closes the
-/// window.
+/// up, rings: it refuses a send the retry replaced and is no answer. It draws
+/// its ACK alone (§17.1.1.3): no retry leaves, the call is not ended, and A's
+/// 2xx to the retry closes the window.
 #[tokio::test(start_paused = true)]
 async fn a_late_copy_of_the_491_to_the_replaced_send_is_no_answer() {
     let mut t = resyncing("reinvite-retry-promote-late-491").await;
@@ -271,6 +271,8 @@ async fn a_late_copy_of_the_491_to_the_replaced_send_is_no_answer() {
     t.h.advance(Duration::from_secs(33)).await;
     t.alice.try_send_datagram(&refusal.raw, b2bua).await.expect("the copy leaves");
     t.h.advance(Duration::from_millis(100)).await;
+    let ack = t.alice.receive("ACK").await;
+    assert_eq!(ack.request().cseq().seq(), t.resync.request().cseq().seq(), "the copy's ACK");
     assert_eq!(t.alice.drain_tu().await, 0, "no retry and no BYE reach A");
     assert_eq!(t.bob.drain_tu().await, 0, "no BYE reaches B");
     resynced(t, retry).await;

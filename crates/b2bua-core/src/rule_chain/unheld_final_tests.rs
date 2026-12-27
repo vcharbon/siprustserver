@@ -1,9 +1,9 @@
-//! A non-2xx final to a leg's dialling INVITE another owner sent reaches this
-//! node, the call's primary (ADR-0055 §8), on a call it holds: its transaction
+//! A non-2xx final to an INVITE another owner sent (ADR-0055 §8), or this node
+//! before it restarted, reaches this node on a call it holds: its transaction
 //! layer holds no client transaction of the INVITE and sent no ACK, so the
 //! turn ACKs it hop by hop from the verified via-extension (RFC 3261
-//! §17.1.1.3, ADR-0055 §12). A final the layer matched, or one whose Via names
-//! this node, draws no ACK of the turn's.
+//! §17.1.1.3, ADR-0055 §12). A final the layer matched draws no ACK of the
+//! turn's, nor does one whose extension does not verify.
 
 use b2bua_sdk::event::CallEvent;
 use call::{Call, Direction, LegState};
@@ -57,9 +57,8 @@ fn call_with_an_ended_dial() -> Call {
 }
 
 /// The callee's 487 to the INVITE sent on `c-1` from `sender`, the
-/// via-extension signed under the cluster key.
-fn refused(call: &Call, sender: (&str, u16)) -> CallEvent {
-    let k = key();
+/// via-extension signed under `k`.
+fn refused(call: &Call, sender: (&str, u16), k: &sip_ids::SigningKey) -> CallEvent {
     let facts = RequestFacts { method: "INVITE", uri: CALLEE_URI, route: "", offer: true };
     let via = build_call_via(
         &StackIdentityOpts {
@@ -72,7 +71,7 @@ fn refused(call: &Call, sender: (&str, u16)) -> CallEvent {
             is_emergency: false,
             backup: Some("w1"),
             primary: Some("w0"),
-            request: Some((facts, &k)),
+            request: Some((facts, k)),
         },
         "z9hG4bKdialled".to_string(),
     );
@@ -88,14 +87,19 @@ fn refused(call: &Call, sender: (&str, u16)) -> CallEvent {
 /// The turn `call` takes on the callee's 487, sent from `sender`,
 /// `matched_client_txn` as the layer read it.
 fn turn_on_the_487(call: Call, sender: (&str, u16), matched_client_txn: bool) -> HandlerResult {
+    let event = refused(&call, sender, &key());
+    turn_on(call, &event, matched_client_txn)
+}
+
+/// The turn `call` takes on `event`, a final to `c-1`'s INVITE.
+fn turn_on(call: Call, event: &CallEvent, matched_client_txn: bool) -> HandlerResult {
     let config = config();
     let rules = default_rules();
     let obligations = ObligationSet::core();
     let fw = Framework { config: &config, rules: &rules, obligations: &obligations };
-    let event = refused(&call, sender);
     let call_ref = call.call_ref.clone();
     let input = TurnInput {
-        event: &event,
+        event,
         call_ref: &call_ref,
         source_leg_id: "c-1",
         direction: Direction::FromB,
@@ -111,7 +115,11 @@ fn turn_on_the_487(call: Call, sender: (&str, u16), matched_client_txn: bool) ->
 /// `sender`, sends or hands the book as unheld answers, `matched_client_txn`
 /// as the layer read it.
 fn acks_sent(sender: (&str, u16), matched_client_txn: bool) -> Vec<String> {
-    let result = turn_on_the_487(call_with_an_ended_dial(), sender, matched_client_txn);
+    acks_of(&turn_on_the_487(call_with_an_ended_dial(), sender, matched_client_txn))
+}
+
+/// The Request-URIs of the ACKs `result` sends or hands the book.
+fn acks_of(result: &HandlerResult) -> Vec<String> {
     let unheld = result.effects.unheld.iter().flat_map(|a| std::iter::once(&a.ack).chain(&a.bye));
     result
         .effects
@@ -129,6 +137,8 @@ fn acks_sent(sender: (&str, u16), matched_client_txn: bool) -> Vec<String> {
 
 /// The other owner, `w1`.
 const OTHER: (&str, u16) = ("127.0.0.2", 5092);
+/// This node, `w0`.
+const THIS: (&str, u16) = ("127.0.0.1", 5091);
 
 #[test]
 fn an_unmatched_non_2xx_to_another_owners_dial_is_acked_from_its_extension() {
@@ -138,11 +148,22 @@ fn an_unmatched_non_2xx_to_another_owners_dial_is_acked_from_its_extension() {
 #[test]
 fn a_non_2xx_the_layer_matched_draws_no_second_ack() {
     assert_eq!(acks_sent(OTHER, true), Vec::<String>::new());
+    assert_eq!(acks_sent(THIS, true), Vec::<String>::new());
 }
 
 #[test]
-fn a_non_2xx_whose_via_names_this_node_draws_no_ack() {
-    assert_eq!(acks_sent(("127.0.0.1", 5091), false), Vec::<String>::new());
+fn an_unmatched_non_2xx_whose_via_names_this_node_is_acked_from_its_extension() {
+    assert_eq!(acks_sent(THIS, false), vec![CALLEE_URI.to_string()]);
+}
+
+#[test]
+fn an_unmatched_non_2xx_no_worker_signed_draws_no_ack() {
+    let forged = sip_ids::SigningKey::new(&[7u8; 32]).expect("a 32-byte key");
+    for sender in [OTHER, THIS] {
+        let call = call_with_an_ended_dial();
+        let event = refused(&call, sender, &forged);
+        assert_eq!(acks_of(&turn_on(call, &event, false)), Vec::<String>::new());
+    }
 }
 
 /// The second home of a node of two homes, its first `127.0.0.1:5091`.
@@ -164,7 +185,7 @@ fn turn_on_the_outer_home(sender: (&str, u16)) -> HandlerResult {
     let obligations = ObligationSet::core();
     let fw = Framework { config: &config, rules: &rules, obligations: &obligations };
     let call = call_with_an_ended_dial();
-    let mut event = refused(&call, sender);
+    let mut event = refused(&call, sender, &key());
     if let CallEvent::Sip { home, .. } = &mut event {
         *home = 1;
     }
@@ -182,17 +203,18 @@ fn turn_on_the_outer_home(sender: (&str, u16)) -> HandlerResult {
     rule_chain_turn(&fw, call, input, &mut turn(1)).expect("the turn crosses no cap")
 }
 
-/// On a node of two homes, a non-2xx whose Via names the second home is this
-/// node's own transaction's: the turn sends it no ACK (ADR-0080).
+/// On a node of two homes, the ACK of a non-2xx whose Via names the second home
+/// states that home, the one its INVITE left from (RFC 3261 §17.1.1.3,
+/// ADR-0080).
 #[test]
-fn a_non_2xx_whose_via_names_another_home_of_this_node_draws_no_ack() {
+fn the_ack_of_a_non_2xx_whose_via_names_another_home_states_that_home() {
     let result = turn_on_the_outer_home(OUTER);
-    assert!(result.effects.unheld.is_empty(), "no unheld ACK: {:?}", result.effects.unheld);
-    let acks =
-        result.effects.outbound.iter().filter(
-            |e| matches!(&e.body, OutboundBody::Request(r) if r.method().as_str() == "ACK"),
-        );
-    assert_eq!(acks.count(), 0, "no ACK of the turn's");
+    let [answer] = result.effects.unheld.as_slice() else {
+        panic!("one unheld answer: {:?}", result.effects.unheld)
+    };
+    let OutboundBody::Request(ack) = &answer.ack.body else { panic!("a request") };
+    assert_eq!(ack.method().as_str(), "ACK");
+    assert_eq!(ack.top_via().host_port(), OUTER);
 }
 
 /// A copy of the 487 on the call that took its first arrival leaves the body

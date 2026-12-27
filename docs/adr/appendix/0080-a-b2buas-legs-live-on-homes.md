@@ -35,7 +35,8 @@ writer's own level with the leg on the second home (`b2bua-core`, `b2bua`, `b2bu
 | a leg on a home the configuration does not state, a home the layer does not serve | none; unreachable on every node a spawn accepts: a leg's home is checked against the node's homes, which no generation changes, and the layer serves one endpoint per stated home | `send_home::tests` |
 | an answer to a request | the arrival home, a server transaction's own winning | the layer (ADR-0079 §3) |
 | an unheld response's ACK and BYE | the response's arrival home (`router/unheld.rs`) | `two_homes::released` |
-| a response whose Via names this node in another spelling | none: owed nothing | `router::unheld_final_tests` |
+| a 2xx whose Via names this node in another spelling | none: owed nothing | `router::unheld_final_tests` |
+| a held call's non-2xx no transaction matches, its Via naming a home of this node: ACK | that home (`rule_chain/unheld_final.rs`) | `rule_chain::unheld_final_tests` |
 | a released call's failed leg's late 2xx: ACK, BYE | the home it arrived on | `two_homes::own_home` |
 | a CANCEL's held answers | the release names the INVITE's home | `two_homes::reinvite_cancel` |
 | an OPTIONS keepalive's answer | the arrival home | `two_homes::sides` |

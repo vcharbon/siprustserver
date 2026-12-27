@@ -56,14 +56,14 @@ Hiding it is the embedder's: a rewrite point, or a decision's new Request-URI, F
 
 A request leaves from the home its top Via names, else from its leg's home. A response leaves
 from the home its request arrived on: the B2BUA names the arrival home on every answer; the
-name is immaterial where a server transaction exists. An
-answer another node's request is owed (an ACK and a BYE of an unheld 2xx) leaves from the home
-the response arrived on and states its address; a response whose top Via names a home of this
-node answers this node's own request and is owed none of these. Once a call is
-released, a failed leg's late 2xx is ACKed and BYEd from the home it arrived on. Every home a
-spawned worker's configuration states is served (Limits): an emission whose leg names no home of
-the configuration, which no leg this node writes does, or that names no leg of its call on a
-node of several homes, cannot leave (`CannotLeave::UnservedHome`).
+name is immaterial where a server transaction exists. An answer another node's request is owed
+(an ACK and a BYE of an unheld 2xx) leaves from the home the response arrived on and states its
+address; one whose top Via names a home of this node is owed at most, from that home, the ACK
+of a held call's unmatched non-2xx. Once a call is released, a failed leg's late 2xx is ACKed
+and BYEd from its arrival home. Every home a spawned worker's configuration states is served
+(Limits): an emission whose leg names no home of the configuration, which no leg this node
+writes does, or that names no leg of its call on a node of several homes, cannot leave
+(`CannotLeave::UnservedHome`).
 
 ### 4. The wrong home
 
