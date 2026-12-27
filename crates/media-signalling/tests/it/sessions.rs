@@ -188,3 +188,19 @@ fn messages_with_no_description_negotiate_nothing() {
     reading.feed(0, &Message { raw: &bye, at: at(0) });
     assert!(reading.finish().is_none());
 }
+
+/// A description beside another part of its body states its media as a bare
+/// one does (RFC 5621 §3.1).
+#[test]
+fn a_description_in_a_multipart_body_is_stated() {
+    let parts = format!(
+        "--b1\r\nContent-Type: application/isup\r\n\r\n\u{1}\r\n--b1\r\nContent-Type: \
+         application/sdp\r\n\r\n{}\r\n--b1--\r\n",
+        sdp(49170, "sendrecv")
+    );
+    let wire = message("INVITE sip:bob@example.com SIP/2.0", "1 INVITE", false, Some(parts));
+    let wire = String::from_utf8(wire).unwrap();
+    let mixed = wire.replacen("application/sdp", "multipart/mixed;boundary=b1", 1);
+    let stream = media_signalling::stated(mixed.as_bytes());
+    assert_eq!(stream.and_then(|stream| stream.rtp), addr(49170));
+}
