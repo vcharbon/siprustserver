@@ -251,8 +251,14 @@ impl Call {
 
     /// What its parties heard.
     pub(super) async fn heard(self) -> Heard {
+        self.recorded_with(Stalls::default()).await
+    }
+
+    /// What they heard, recorded by a generator that did not run at `stalls`.
+    pub(super) async fn recorded_with(self, stalls: Stalls) -> Heard {
         let Self { binder, audio, signalled, .. } = self;
-        audio.stop().await.judged(&binder.media_trace(), signalled.finish())
+        let ended = audio.stop().await.stalled(stalls);
+        ended.judged(&binder.media_trace(), signalled.finish())
     }
 
     /// The call answered, held by its caller after a second for one more, then

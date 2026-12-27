@@ -18,50 +18,81 @@ pub const MEDIA: &str = "media";
 /// The clause of a change that took longer than a run allows.
 pub const SLOW_CHANGE: &str = "media-slow-change";
 
-/// One change of a call that talks, toward a party that hears the other
-/// through it: the audio owed that party from the change to the next one.
+/// The kind of a change that closes a way of a call.
+pub const CLOSING: &str = "closing";
+
+/// What a change came to for the party that hears it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Outcome {
+    /// The other party was heard after it.
+    Heard,
+    /// Nothing was, from the first packet after it until the way closed or the
+    /// call ended.
+    NeverHeard,
+    /// All it owed was waited for in a wait an earlier change began.
+    InAnEarlierWait,
+    /// It owed nothing before the next one.
+    OwedNothing,
+    /// It closed the way: nothing was to be heard.
+    Closed,
+}
+
+/// One change of a call that talks, toward a party that hears the other: the
+/// audio owed that party from the change to the next one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
-    /// The word of the dimension that changes what the other party says, or
-    /// `move`, `hold`, `resume` or `reoffer` for a signalled one.
+    /// The word of the dimension that changes what the other party says;
+    /// `move`, `hold`, `resume` or `reoffer` for an offer accepted; `answer` for
+    /// the answer; `exchange` for the time an offer waited for its answer;
+    /// [`CLOSING`].
     pub kind: String,
     /// The leg that hears.
     pub to: String,
-    /// How long after the answer the change held from: for a signalled one, when
-    /// its offerer was delivered the 2xx.
+    /// How long after the answer the change held from: for an offer, when its
+    /// offerer was delivered the 2xx.
     pub at_ms: u64,
     pub owed_ms: u64,
-    /// What was missed before the first heard: all that was owed, where none
-    /// was.
-    pub interrupted_ms: u64,
-    /// What was missed in all.
+    /// The longest wait that began in it: from the instant a packet left its
+    /// sender to the first arrival of it, or of one sent after it, whenever that
+    /// was. Of a way it closed, how long audio still came.
+    pub wait_ms: u64,
+    /// What never arrived.
     pub missed_ms: u64,
-    pub never_heard: bool,
+    pub outcome: Outcome,
 }
 
 impl Change {
-    /// Whether the audio was not back within `within_ms`; one never heard that
-    /// owed no longer than that says nothing.
+    /// Whether its listener waited longer than `within_ms`, or a way it closed
+    /// still carried audio past that.
     pub fn outlasts(&self, within_ms: u64) -> bool {
-        self.interrupted_ms > within_ms
+        self.wait_ms > within_ms
     }
 }
 
 impl std::fmt::Display for Change {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { kind, to, at_ms, owed_ms, interrupted_ms, never_heard, .. } = self;
-        let back = if *never_heard { "none of it heard" } else { "missed before the first heard" };
-        write!(f, "{kind} toward {to} at {at_ms} ms: {interrupted_ms} of {owed_ms} ms {back}")
+        let Self { kind, to, at_ms, owed_ms, wait_ms, missed_ms, outcome } = self;
+        write!(f, "{kind} toward {to} at {at_ms} ms: ")?;
+        match outcome {
+            Outcome::Closed => write!(f, "audio still came for {wait_ms} ms"),
+            Outcome::NeverHeard => write!(f, "nothing heard for the {wait_ms} ms left"),
+            _ => write!(f, "{wait_ms} ms without audio, {missed_ms} of {owed_ms} ms missed"),
+        }
     }
 }
 
 /// What the changes of one kind cost the parties that heard them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Cost {
-    /// What was missed of each before the first heard, the least first.
-    interrupted_ms: Vec<u64>,
+    /// The longest wait of each whose listener heard the other party, or of each
+    /// closed way how long audio still came, the least first.
+    waits_ms: Vec<u64>,
+    missed_ms: u64,
     never_heard: usize,
+    in_an_earlier_wait: usize,
+    owed_nothing: usize,
 }
 
 impl Cost {
@@ -70,28 +101,35 @@ impl Cost {
         let mut costs: BTreeMap<String, Self> = BTreeMap::new();
         for change in changes {
             let cost = costs.entry(change.kind.clone()).or_default();
-            cost.interrupted_ms.push(change.interrupted_ms);
-            cost.never_heard += usize::from(change.never_heard);
+            cost.missed_ms += change.missed_ms;
+            match change.outcome {
+                Outcome::Heard | Outcome::Closed => cost.waits_ms.push(change.wait_ms),
+                Outcome::NeverHeard => cost.never_heard += 1,
+                Outcome::InAnEarlierWait => cost.in_an_earlier_wait += 1,
+                Outcome::OwedNothing => cost.owed_nothing += 1,
+            }
         }
-        costs.values_mut().for_each(|cost| cost.interrupted_ms.sort_unstable());
+        costs.values_mut().for_each(|cost| cost.waits_ms.sort_unstable());
         costs
     }
 
-    /// The least that `percent` of the changes do not exceed.
+    /// The least that `percent` of the waits do not exceed.
     fn percentile(&self, percent: usize) -> u64 {
-        let nth = (self.interrupted_ms.len() * percent).div_ceil(100);
-        self.interrupted_ms.get(nth.saturating_sub(1)).copied().unwrap_or(0)
+        let nth = (self.waits_ms.len() * percent).div_ceil(100);
+        self.waits_ms.get(nth.saturating_sub(1)).copied().unwrap_or(0)
     }
 }
 
 impl std::fmt::Display for Cost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (count, never_heard) = (self.interrupted_ms.len(), self.never_heard);
+        let Self { waits_ms, missed_ms, never_heard, in_an_earlier_wait, owed_nothing } = self;
         let [median, p99, worst] = [50, 99, 100].map(|percent| self.percentile(percent));
         write!(
             f,
-            "{count} heard after median {median} ms, p99 {p99} ms, worst {worst} ms; \
-             {never_heard} never heard"
+            "{} waited median {median} ms, p99 {p99} ms, worst {worst} ms; {never_heard} never \
+             heard, {in_an_earlier_wait} in an earlier wait, {owed_nothing} owed nothing; \
+             {missed_ms} ms missed",
+            waits_ms.len()
         )
     }
 }
@@ -119,9 +157,12 @@ pub struct Line {
     #[serde(default)]
     pub charged: BTreeMap<String, u64>,
     /// What each change of what its parties say, or of the session they signal,
-    /// cost the party that hears it; a signalled one is measured by packets alone.
+    /// cost the party that hears it; none where it is not judged by its packets.
     #[serde(default)]
     pub changes: Vec<Change>,
+    /// The longest the generator itself did not run while the call went on.
+    #[serde(default)]
+    pub generator_late_ms: u64,
     /// Why each stream its judge could not verify was not judged.
     pub unverified: Vec<String>,
     /// Its findings of the check [`MEDIA`], one per clause; the call's own
@@ -134,26 +175,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_cost_is_the_spread_of_what_its_kinds_changes_missed() {
-        let change = |kind: &str, interrupted_ms| Change {
+    fn a_cost_is_the_spread_of_the_waits_that_ended_and_a_count_of_the_others() {
+        let change = |kind: &str, wait_ms, outcome| Change {
             kind: kind.into(),
             to: "bob".into(),
             at_ms: 0,
             owed_ms: 400,
-            interrupted_ms,
-            missed_ms: interrupted_ms,
-            never_heard: interrupted_ms == 400,
+            wait_ms,
+            missed_ms: wait_ms,
+            outcome,
         };
-        let mut changes: Vec<Change> = (0..199).map(|_| change("move", 20)).collect();
-        changes.extend([change("move", 400), change("hold", 0)]);
-        changes.swap(3, 199);
+        let mut changes = vec![change("move", 1, Outcome::Heard); 196];
+        changes.extend([90, 80, 21].map(|ms| change("move", ms, Outcome::Heard)));
+        changes.extend([
+            change("move", 400, Outcome::NeverHeard),
+            change("move", 0, Outcome::InAnEarlierWait),
+            change("move", 0, Outcome::OwedNothing),
+            change("move", 0, Outcome::OwedNothing),
+            change(CLOSING, 7, Outcome::Closed),
+        ]);
         let costs = Cost::of(&changes);
         let said: Vec<_> = costs.iter().map(|(kind, cost)| format!("{kind}={cost}")).collect();
         assert_eq!(
             said,
             [
-                "hold=1 heard after median 0 ms, p99 0 ms, worst 0 ms; 0 never heard",
-                "move=200 heard after median 20 ms, p99 20 ms, worst 400 ms; 1 never heard",
+                "closing=1 waited median 7 ms, p99 7 ms, worst 7 ms; 0 never heard, \
+                 0 in an earlier wait, 0 owed nothing; 7 ms missed",
+                "move=199 waited median 1 ms, p99 80 ms, worst 90 ms; 1 never heard, \
+                 1 in an earlier wait, 2 owed nothing; 787 ms missed",
             ]
         );
     }

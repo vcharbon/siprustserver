@@ -27,7 +27,8 @@ USAGE
                                                               call (callfuzz::carried), if any
                                          load-result.json     the target's address, if there
                                        and prints, for each kind of change in the calls' audio,
-                                       what was missed after it before the first heard.
+                                       how long its listener waited for a packet owed or
+                                       a later one, and how late the generator itself ran.
                                        <command> replays a finding, {seed} for its call's
   callfuzz-out ladder <run> <call>     the text ladder of <call>
   callfuzz-out pcap <run> <call> [<file>]

@@ -37,11 +37,14 @@ impl Stated {
     }
 }
 
+/// The kind of the answer, the first of a call's changes.
+pub(super) const ANSWER: &str = "answer";
+
 /// A change of the session that was accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Turn {
     /// `move`, `hold`, `resume`, or `reoffer` for one that changes neither where
-    /// its offerer takes its audio nor which way it flows.
+    /// its offerer takes its audio nor which way it flows; [`ANSWER`].
     pub(super) kind: &'static str,
     /// When its offer was sent, and when its offerer was delivered the 2xx: the
     /// change holds from there.
@@ -69,7 +72,7 @@ pub(super) struct Signalled {
 }
 
 impl Signalled {
-    /// The changes accepted, in the order they held.
+    /// The answer, then the changes accepted, in the order they held.
     pub(super) fn turns(&self) -> &[Turn] {
         &self.turns
     }
@@ -99,6 +102,12 @@ impl Signalled {
         if let Some(stated) = Stated::by(wire) {
             self.stated[nth] = Some(stated);
         }
+    }
+
+    /// The call was answered at `now_ms`, each party having stated its session.
+    pub(super) fn answered(&mut self, now_ms: u64) {
+        let turn = Turn { kind: ANSWER, asked_ms: now_ms, from_ms: now_ms, stated: self.stated };
+        self.turns.push(turn);
     }
 
     /// The final of the offer the party `nth` waits for: a refused one leaves

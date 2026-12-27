@@ -137,12 +137,21 @@ fn text(dir: &Path, name: &str) -> Result<String, String> {
 mod tests;
 
 /// What the changes of the calls of the run under `dir` cost the parties that
-/// heard them, a line per kind; none where its calls carry no audio.
+/// heard them, a line per kind, then how late the generator itself ran; none
+/// where its calls carry no audio.
 pub fn costs(dir: &Path) -> Result<Vec<String>, String> {
     if !dir.join(AUDIO).exists() {
         return Ok(Vec::new());
     }
     let heard: Vec<Line> = lines(&text(dir, AUDIO)?, AUDIO)?;
     let costs = Cost::of(heard.iter().flat_map(|call| &call.changes));
-    Ok(costs.iter().map(|(kind, cost)| format!("change {kind}: {cost}")).collect())
+    let costs = costs.iter().map(|(kind, cost)| format!("change {kind}: {cost}"));
+    let late = |past_ms| heard.iter().filter(|call| call.generator_late_ms > past_ms).count();
+    let worst_ms = heard.iter().map(|call| call.generator_late_ms).max().unwrap_or(0);
+    let generator = format!(
+        "generator: {worst_ms} ms late at worst; over 20 ms in {} calls, over 100 ms in {}",
+        late(20),
+        late(100)
+    );
+    Ok(costs.chain([generator]).collect())
 }

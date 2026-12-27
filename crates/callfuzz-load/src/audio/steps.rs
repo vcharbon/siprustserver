@@ -194,6 +194,9 @@ impl Steps {
         if let Read::Meets(step) = read {
             self.met.insert(step);
         }
+        if read == Read::Meets(ANSWERED) {
+            self.signalled.answered(now_ms);
+        }
         read
     }
 

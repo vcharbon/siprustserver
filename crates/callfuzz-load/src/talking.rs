@@ -10,7 +10,7 @@ use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -24,6 +24,7 @@ use sip_net::SignalingNetwork;
 
 use crate::audio::{Audio, Heard, CALLEE, CALLER};
 use crate::cells::{Cells, CELL_ID};
+use crate::lateness::Lateness;
 
 /// The directory, under the run's, of the figures `<seed>.json`.
 pub const REPORTS: &str = "media";
@@ -50,6 +51,8 @@ pub struct Talking {
     network: Arc<dyn SignalingNetwork>,
     kept: Arc<Kept>,
     blocks: AtomicU16,
+    /// Kept from the first call on.
+    lateness: OnceLock<Arc<Lateness>>,
 }
 
 impl Talking {
@@ -64,11 +67,12 @@ impl Talking {
         let path = dir.join(AUDIO);
         let lines = File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let kept = Arc::new(Kept { dir: dir.to_path_buf(), lines: Mutex::new(lines) });
-        Ok(Self { cells, by, within_ms: None, network, kept, blocks: AtomicU16::new(0) })
+        let (blocks, lateness) = (AtomicU16::new(0), OnceLock::new());
+        Ok(Self { cells, by, within_ms: None, network, kept, blocks, lateness })
     }
 
-    /// This, a call failing where the audio of a change is not back
-    /// `within_ms`, where that is stated.
+    /// This, a call failing where a listener waits longer than `within_ms` after
+    /// a change, where that is stated.
     pub fn holding_within(self, within_ms: Option<u64>) -> Self {
         Self { within_ms, ..self }
     }
@@ -111,7 +115,9 @@ impl Beside for Talking {
             }
         });
         let (token, within_ms, kept) = (call.token.into(), self.within_ms, self.kept.clone());
-        Ok(Some(Box::new(Talk { token, within_ms, audio, kept })))
+        let lateness = self.lateness.get_or_init(|| Lateness::watched(call.clock.clone())).clone();
+        let since_ms = u64::try_from(call.clock.now_ms()).unwrap_or(0);
+        Ok(Some(Box::new(Talk { token, within_ms, audio, kept, lateness, since_ms })))
     }
 }
 
@@ -121,6 +127,9 @@ struct Talk {
     within_ms: Option<u64>,
     audio: Audio,
     kept: Arc<Kept>,
+    lateness: Arc<Lateness>,
+    /// When the call began.
+    since_ms: u64,
 }
 
 #[async_trait]
@@ -130,11 +139,11 @@ impl BesideCall for Talk {
     }
 
     async fn ended(self: Box<Self>, binder: &AgentBinder) {
-        let Self { token, within_ms, audio, kept } = *self;
+        let Self { token, within_ms, audio, kept, lateness, since_ms } = *self;
         if audio.tap().answered() {
             tokio::time::sleep(LISTENS_ON).await;
         }
-        let ended = audio.stop().await;
+        let ended = audio.stop().await.stalled(lateness.since(since_ms));
         let (trace, negotiated) = (binder.media_trace(), binder.negotiated_media());
         let heard = move || ended.judged(&trace, negotiated).held_within(within_ms);
         let judged = move || kept.write(&token, heard());
@@ -167,6 +176,7 @@ impl Kept {
             findings,
             unverified,
             changes,
+            generator_late_ms,
             report,
         } = heard;
         if let Some(report) = report.filter(|_| !(findings.is_empty() && unverified.is_empty())) {
@@ -183,6 +193,7 @@ impl Kept {
             carried,
             charged,
             changes,
+            generator_late_ms,
             unverified,
             findings,
         };

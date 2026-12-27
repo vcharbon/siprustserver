@@ -37,13 +37,17 @@ use rtp_trace::MediaTrace;
 use scenario_harness::ListenerQuality;
 use sip_clock::Clock;
 
+use crate::lateness::Stalls;
+
 mod changes;
 mod drawn;
 mod moves;
 mod section;
 mod signalled;
 mod steps;
+mod waits;
 
+use changes::Measured;
 pub(crate) use drawn::binds_events;
 pub use drawn::{Admits, Drawn};
 use drawn::{Said, When};
@@ -85,6 +89,7 @@ pub struct Ended {
     refused: Vec<Refusal>,
     /// The changes of the session its parties signalled.
     turns: Vec<Turn>,
+    stalls: Stalls,
 }
 
 /// What became of a call's audio.
@@ -109,15 +114,19 @@ pub struct Heard {
     /// Why each stream the judgement could not verify was not judged; it is
     /// no finding.
     pub unverified: Vec<String>,
-    /// What each change of the call cost the party that hears it.
+    /// What each change of the call cost the party that hears it, judged by its
+    /// packets.
     pub changes: Vec<Change>,
+    /// The longest the generator did not run while the call went on.
+    pub generator_late_ms: u64,
     /// The judgement's figures, of a call that talked.
     pub report: Option<MediaReport>,
 }
 
 impl Heard {
-    /// This, failed where the audio of a change was not back within `within_ms`,
-    /// where a run states that.
+    /// This, failed where a listener waited longer than `within_ms` for audio it
+    /// was owed, or a way a change closed carried audio past that, where a run
+    /// states that.
     pub fn held_within(mut self, within_ms: Option<u64>) -> Self {
         let Some(within_ms) = within_ms else { return self };
         let late = self.changes.iter().filter(|change| change.outlasts(within_ms));
@@ -198,7 +207,8 @@ impl Audio {
         let refused = drawn.refusals().filter(not_its_peers).collect();
         let turns = steps.signalled().turns().to_vec();
         drop(steps);
-        Ended { runs, drawn, document, judging, talked, referred, refused, turns }
+        let stalls = Stalls::default();
+        Ended { runs, drawn, document, judging, talked, referred, refused, turns, stalls }
     }
 
     /// [`stop`](Self::stop), and what the parties heard off `plane`.
@@ -208,10 +218,16 @@ impl Audio {
 }
 
 impl Ended {
+    /// This, recorded by a generator that did not run at `stalls`.
+    pub fn stalled(self, stalls: Stalls) -> Self {
+        Self { stalls, ..self }
+    }
+
     /// What the call's parties heard, by the plane's media `trace` and what
     /// its SIP `negotiated`.
     pub fn judged(self, trace: &MediaTrace, negotiated: Option<(Signalling, Formats)>) -> Heard {
-        let Self { runs, drawn, document, judging, talked, referred, refused, turns } = self;
+        let Self { runs, drawn, document, judging, talked, referred, refused, turns, stalls } =
+            self;
         if !talked {
             return Heard::default();
         }
@@ -242,15 +258,26 @@ impl Ended {
             JudgedBy::Packets => by_kind(&report, &charged),
             JudgedBy::Audio => BTreeMap::new(),
         };
-        let mut changes = changes::said(&drawn, &report.figures, &talks(&document));
-        if judging.by.is_packets() {
-            let ended_ms = ended_ms(&runs);
-            let within = (ended_ms.saturating_sub(talked_ms), ended_ms);
-            changes.extend(changes::signalled(&turns, trace, &runs, within));
-            changes.extend(changes::dialled(&report.figures, trace, within.0));
-        }
+        let call =
+            Measured { drawn: &drawn, turns: &turns, runs: &runs, ended_ms: ended_ms(&runs) };
+        let changes = match judging.by {
+            JudgedBy::Packets => call.changes(trace, &stalls),
+            JudgedBy::Audio => Vec::new(),
+        };
+        let generator_late_ms = stalls.worst_ms();
         let report = Some(report);
-        Heard { talked, too_short, held, carried, charged, findings, unverified, changes, report }
+        Heard {
+            talked,
+            too_short,
+            held,
+            carried,
+            charged,
+            findings,
+            unverified,
+            changes,
+            generator_late_ms,
+            report,
+        }
     }
 }
 
@@ -376,21 +403,6 @@ fn owe_one_outcome(document: &mut PivotV3, steps: &Steps) {
         let expect = Some(Expect { heard: Hears::Any, on: None });
         stream.play.get_or_insert_default().expect = expect;
     }
-}
-
-/// The streams of `document` that are the talks of its caller, then of its
-/// callee, in the order they come: those it times from the answer, on the
-/// party's own socket.
-fn talks(document: &PivotV3) -> [Vec<usize>; 2] {
-    let streams = document.media.iter().flat_map(|media| &media.streams).enumerate();
-    let talks = streams.filter(|(_, stream)| {
-        let own = stream.play.as_ref().is_none_or(|play| play.socket.is_none());
-        own && stream.start.step == ANSWERED
-    });
-    let talks: Vec<_> = talks.collect();
-    [CALLER, CALLEE].map(|leg| {
-        talks.iter().filter(|(_, stream)| stream.leg == leg).map(|(index, _)| *index).collect()
-    })
 }
 
 /// Whether what `document` states from `step` on was said.
