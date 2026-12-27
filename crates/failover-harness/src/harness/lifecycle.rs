@@ -29,6 +29,15 @@ impl ReplicatedB2buaSut {
         self.retire_incarnation("crash");
     }
 
+    /// The machine vanishes: as [`crash`](Self::crash), but it closes nothing, so a peer
+    /// reads its streams silent. The caller stalled them.
+    pub fn vanish(&mut self) {
+        if let Some(mut core) = self.core.take() {
+            core.abort();
+        }
+        self.crash();
+    }
+
     /// EXIT a process drained under `bounds` as its shutdown does: its
     /// drained close runs ([`B2buaCore::close_drained`]), then its sockets
     /// close, each delivering what the process already sent, unlike

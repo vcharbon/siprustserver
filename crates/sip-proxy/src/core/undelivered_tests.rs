@@ -347,8 +347,11 @@ async fn a_message_for_a_worker_names_the_other_owner_of_its_call() {
         assert_eq!(named(&sent.1), None, "a cookie that does not verify");
     }
 
-    let (_, whose, worker, _) = from(asks("INVITE", "", "")).await;
-    assert_eq!(named(&whose), None, "another worker would call a second time");
+    for route in [pop.route(OUTSIDE, WORKER), String::new()] {
+        let (_, whose, _, _) = from(asks("INVITE", "", &route)).await;
+        assert_eq!(named(&whose), None, "another worker would call a second time");
+    }
+    let (_, _, worker, _) = from(asks("INVITE", "", "")).await;
     let (_, whose, dst, _) = from(asks("CANCEL", "", "")).await;
     assert_eq!((dst, named(&whose)), (worker, Some(of(&worker.to_string()))));
 }

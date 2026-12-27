@@ -19,6 +19,7 @@ use b2bua::decision::{CallDecisionEngine, CallTreatment, NewCallResponse, Script
 use failover_harness::assert_call_fully_over;
 use failover_harness::cluster::{Cluster, ClusterRecipe, OTHER_OUTSIDE, OUTSIDE, PROXY, WORKERS};
 use failover_harness::sweep::{ALICE, BOB};
+use failover_harness::Placement;
 use scenario_harness::Agent;
 use sip_message::generators::{InDialogMethod, OutOfDialogMethod};
 use sip_message::header::HeaderName;
@@ -184,6 +185,37 @@ async fn a_quiet_call_over_tcp_goes_on_at_its_outside_address_on_the_other_worke
         assert_eq!(ended.request().top_via().transport(), "TCP");
         ended.respond(200, "OK").await;
         bye.expect(200).await;
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
+}
+
+/// The machine of the worker of a quiet call goes silent, and alice hangs up at once,
+/// however long before that the other worker last heard it: that one asks for its death
+/// rather than take what it heard a moment ago for life, and ends the call.
+#[tokio::test(start_paused = true)]
+async fn a_request_right_behind_the_last_word_of_a_lost_worker_is_served() {
+    for after in (1_000..1_500).step_by(100) {
+        let name = format!("call-over-tcp-silent-{after}");
+        let mut cluster =
+            Cluster::start_over(Transport::Tcp, &name, &to(BOB, "tcp"), &[ALICE, BOB]).await;
+        let alice = cluster.fh.agent("alice", ALICE).await;
+        let bob = cluster.fh.agent("bob", BOB).await;
+        let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+        let mut uas = bob.receive("INVITE").await;
+        let (primary, backup) = failover_harness::worker_ordinals(uas.request());
+        uas.respond(200, "OK").with_sdp(ANSWER).await;
+        call.expect(200).await;
+        let mut dialog = call.ack().await;
+        bob.receive("ACK").await;
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+        cluster.fh.advance(Duration::from_millis(after)).await;
+        let placement = Placement { primary, backup, call_id: call_ref.clone() };
+        cluster.vanish(&placement);
+
+        let mut bye = dialog.bye().await;
+        bob.receive("BYE").await.respond(200, "OK").await;
+        bye.expect(200).await;
+        cluster.fh.depart(&placement.primary);
         ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
     }
 }

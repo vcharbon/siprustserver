@@ -172,7 +172,7 @@ impl Cluster {
     pub fn vanish(&mut self, placement: &Placement) {
         let (primary, proxy) = (placement.primary.as_str(), self.proxy.addr());
         self.fh.fall_silent(primary, &placement.backup, (self.node(primary).sip_addr(), proxy));
-        self.node_mut(primary).crash();
+        self.node_mut(primary).vanish();
     }
 
     /// Restart the killed `ordinal` empty, at a new incarnation and the address
