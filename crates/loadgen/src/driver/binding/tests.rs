@@ -18,7 +18,7 @@ use sip_message::sniff;
 use sip_net::{BindUdpOpts, SignalingNetwork, UdpEndpoint};
 use sip_net_testkit::SimulatedSignalingNetwork;
 
-use super::call_binder;
+use super::{call_binder, call_key};
 use crate::loss_store::LossStore;
 use crate::mux::{CallRouting, Correlation, EndpointSpec, MuxCore, Role};
 use crate::{DropDir, TargetedDrop};
@@ -120,4 +120,17 @@ async fn a_2xx_to_an_early_request_that_left_behind_the_uas_final_is_a_finding()
     let rules: Vec<String> =
         binder.rfc_findings(&[]).findings.into_iter().map(|f| f.rule).collect();
     assert_eq!(rules, [DIALOG_ENDED_ANSWERED]);
+}
+
+/// The caller's Call-ID is the key and names the run; an element that keeps
+/// 64 characters of `<prefix>-<the caller's>` still carries it whole.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_call_id_key_names_its_run_and_outlives_a_64_character_bound() {
+    let correlation = Correlation::call_id("^leg[0-9]+-(.+)$").unwrap();
+    let nonce = "callfuzz-loadgen-1700000000000";
+    let key = || call_key(&correlation, None, Some(nonce)).unwrap();
+    let (one, other) = (key(), key());
+    assert!(one.ends_with(nonce) && one != other, "{one} {other}");
+    assert!(format!("leg12-{one}").len() <= 64, "{one}");
 }

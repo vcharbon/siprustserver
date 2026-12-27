@@ -8,7 +8,7 @@ use e2e_model::LegSpec;
 use scenario_harness::{Agent, AgentBinder};
 use sip_clock::Clock;
 
-use super::seeds::mint_token;
+use super::seeds::{mint_token, mint_token_of};
 use super::MuxTransport;
 use crate::class::CallOutcome;
 use crate::loss_store::LossStore;
@@ -105,7 +105,7 @@ pub(super) fn call_key(
         return correlation.caller_key(from);
     }
     Ok(match nonce.filter(|_| correlation.is_call_id()) {
-        Some(nonce) => format!("{}.{nonce}", mint_token()),
+        Some(nonce) => mint_token_of(nonce),
         None => mint_token(),
     })
 }

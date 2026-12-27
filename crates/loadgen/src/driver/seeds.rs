@@ -16,6 +16,14 @@ pub(super) fn mint_token() -> String {
     format!("lg{}", uuid::Uuid::new_v4().simple())
 }
 
+/// A random token for a run whose `nonce` it names, short enough that a Call-ID
+/// of it, an element's own prefix added, stays under 64 characters with the
+/// default run name: an element may cut a longer one.
+pub(super) fn mint_token_of(nonce: &str) -> String {
+    let random = uuid::Uuid::new_v4().as_u64_pair().0;
+    format!("lg{random:016x}.{nonce}")
+}
+
 pub(super) fn xorshift(state: &mut u64) -> u64 {
     let mut x = *state;
     x ^= x << 13;
