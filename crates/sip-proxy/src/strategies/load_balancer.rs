@@ -131,7 +131,12 @@ pub struct LoadBalancerStrategy {
     observer: Arc<WorkerLoadObserver>,
     metrics: Arc<ProxyMetrics>,
     clock: Clock,
+    /// [`placing_on`](LoadBalancerStrategy::placing_on).
+    is_linked: Option<IsLinked>,
 }
+
+/// Whether what carries the calls of a worker, by its address, is there now.
+pub type IsLinked = Arc<dyn Fn(&ProxyAddr) -> bool + Send + Sync>;
 
 impl LoadBalancerStrategy {
     pub fn new(
@@ -141,7 +146,15 @@ impl LoadBalancerStrategy {
         metrics: Arc<ProxyMetrics>,
         clock: Clock,
     ) -> Self {
-        Self { registry, hmac, observer, metrics, clock }
+        Self { registry, hmac, observer, metrics, clock, is_linked: None }
+    }
+
+    /// Place new calls on the workers `is_linked` holds for alone, whatever their health.
+    /// The calls that exist stay where they are: a link is opened again sooner than a call
+    /// is moved.
+    pub fn placing_on(mut self, is_linked: IsLinked) -> Self {
+        self.is_linked = Some(is_linked);
+        self
     }
 
     fn sign(&self, primary: &str, backup: &str, msg: &SipMessage, call_id: &str) -> RouteParams {
@@ -223,7 +236,10 @@ impl RoutingStrategy for LoadBalancerStrategy {
         let call_id = call_id_of(msg).unwrap_or("");
         let is_emergency = opts.emergency_override || is_emergency_invite(msg);
         let in_dialog = is_in_dialog(msg) && !opts.admit_as_new;
-        let snapshot = self.registry.snapshot();
+        let mut snapshot = self.registry.snapshot();
+        if let Some(is_linked) = self.is_linked.as_ref().filter(|_| !in_dialog) {
+            snapshot.retain(|worker| is_linked(&worker.address));
+        }
 
         let alive = placeable(snapshot.iter());
         let candidates: Vec<_> = if is_emergency || in_dialog {

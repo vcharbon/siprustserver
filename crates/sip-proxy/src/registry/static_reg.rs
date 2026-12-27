@@ -148,6 +148,9 @@ impl WorkerRegistry for StaticWorkerRegistry {
     fn snapshot(&self) -> Vec<WorkerEntry> {
         self.set.snapshot()
     }
+    fn places(&self) -> tokio::sync::watch::Receiver<Arc<[std::net::SocketAddr]>> {
+        self.set.places()
+    }
     fn probed(&self) -> Vec<WorkerEntry> {
         self.set.probed()
     }

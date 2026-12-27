@@ -58,7 +58,20 @@ connection of ADR-0085 §3 does, `timeout_kind: "unreachable"`. A 503 of the pee
 leaves a call up where it answers a liveness probe, and the word of the proxy ends it. The name of a
 host is not looked up for a named peer: whoever is there may be another (ADR-0087 §4).
 
-### 6. The link is not encrypted
+### 6. A new call goes where a link is open
+
+A worker takes a new call from outside over a connection while the proxy reads it alive and its link
+is open, else another does, and with none the call draws 503. A call that exists is not moved for a
+link: that is opened again sooner. The UDP core places by health alone. The proxy links to each
+worker it probes, wherever its address moves.
+
+An end with no room stops reading its link, so nothing read is lost. The other end's room fills, and
+it refuses the next request at once.
+
+A worker answers by the link the request came on. What it sends first leaves by the link the outside
+address of the call was last heard on, so by the proxy that holds the address, else by the latest.
+
+### 7. The link is not encrypted
 
 A `sips` call crosses it over TCP. Proxy and worker are one SIP entity to whoever is outside, and
 what is between them is that entity's own (RFC 3261 §26.2.2). The network between them is trusted as

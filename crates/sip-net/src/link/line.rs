@@ -1,6 +1,7 @@
 //! One open connection of a link: messages read off it and written on it until either
 //! side ends it.
 
+use std::future::Future;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -21,7 +22,7 @@ const PER_TURN: usize = 32;
 /// One connection of a link.
 #[derive(Debug)]
 pub(super) struct Line {
-    /// Never used twice by one end.
+    /// Never used twice by one end, and never 0.
     pub serial: u32,
     pub far: SocketAddr,
     pub outbox: Outbox,
@@ -35,13 +36,13 @@ impl Line {
     }
 
     /// Carries what `outbox` holds to the other end and hands `take` each message of
-    /// it, until either ends. A write that fails ends no read: what the other end sent
+    /// it, the next being read once it is taken, until either ends. A write that fails ends no read: what the other end sent
     /// before is taken first, for as long as a write may take.
-    pub async fn carry(
+    pub async fn carry<T: Future<Output = ()>>(
         &self,
         stream: ByteStream,
         limits: &LinkLimits,
-        take: impl FnMut(Bytes),
+        take: impl FnMut(Bytes) -> T,
     ) -> CloseReason {
         let (reader, writer) = tokio::io::split(stream);
         let mut reading = std::pin::pin!(read(&self.outbox, reader, limits.max_message, take));
@@ -73,11 +74,11 @@ async fn write(
     CloseReason::Released
 }
 
-async fn read(
+async fn read<T: Future<Output = ()>>(
     outbox: &Outbox,
     mut reader: impl AsyncRead + Unpin,
     max_message: usize,
-    mut take: impl FnMut(Bytes),
+    mut take: impl FnMut(Bytes) -> T,
 ) -> CloseReason {
     let mut splitter = StreamSplitter::new(max_message);
     let mut buf = vec![0_u8; READ_BYTES];
@@ -91,7 +92,7 @@ async fn read(
         splitter.push(buf.get(..read).unwrap_or_default());
         loop {
             match splitter.next_item() {
-                Ok(Some(StreamItem::Message(message))) => take(message),
+                Ok(Some(StreamItem::Message(message))) => take(message).await,
                 Ok(Some(StreamItem::Ping)) => outbox.answer_ping(),
                 Ok(None) => break,
                 Err(_) => return CloseReason::Framing,

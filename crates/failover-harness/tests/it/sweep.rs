@@ -43,3 +43,24 @@ failover_harness::quiet_sweep! {
     forked => Forked,
     media_leg => MediaServer,
 }
+
+failover_harness::over_connections! {
+    basic => Basic,
+    cancel => Cancel,
+    reject => Reject,
+    reinvite => Reinvite,
+    update => Update,
+    info => Info,
+    prack => Prack,
+    refer => Refer,
+    reinvite_x_bye => CrossingBye(Crossed::Reinvite),
+    update_x_bye => CrossingBye(Crossed::Update),
+    info_x_bye => CrossingBye(Crossed::Info),
+    refer_x_bye => CrossingBye(Crossed::Refer),
+    keepalive => Keepalive,
+    forked => Forked,
+    media_leg => MediaServer,
+    late_cancel => LateCancel,
+    late_reject => LateReject,
+    slow_refusal => SlowRefusal,
+}

@@ -153,7 +153,8 @@ pub enum RuleAction {
     },
     CreateLeg {
         /// The name of the node's home the leg lives on (ADR-0080); `None`
-        /// is the caller's leg's home.
+        /// is the one over TLS for a named `peer`, else over UDP, at the address of the
+        /// caller's leg's home, or that home where none is over UDP there.
         home: Option<String>,
         /// The name of the authenticated peer the leg is with (ADR-0087): it is
         /// reached by that name, `destination` stating where it listens, if it

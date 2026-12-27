@@ -26,7 +26,9 @@ use sip_proxy::load_observer::{LoadObserverConfig, WorkerLoadObserver};
 use sip_proxy::registry::simulated::SimulatedWorkerRegistry;
 use sip_proxy::registry::{WorkerEntry, WorkerRegistry};
 use sip_proxy::security::hmac::{HmacKey, StaticHmacKeyProvider};
-use sip_proxy::{LoadBalancerStrategy, ProxyAddr, ProxyCoreBuilder, ProxyMetrics, RoutingStrategy};
+use sip_proxy::{
+    IsLinked, LoadBalancerStrategy, ProxyAddr, ProxyCoreBuilder, ProxyMetrics, RoutingStrategy,
+};
 use sip_txn::IdGen;
 use tokio::task::JoinHandle;
 
@@ -83,6 +85,8 @@ pub struct ExternalProxyFace {
     pub addr: SocketAddr,
     /// Where else peers reach this proxy, each address another core's.
     pub also_at: Vec<SocketAddr>,
+    /// What carries the calls of a worker to it, where that is not the socket all share.
+    pub is_linked: Option<IsLinked>,
 }
 
 /// [`spawn_proxy_core`] generalized: an optional dual-face external endpoint,
@@ -123,13 +127,17 @@ pub fn spawn_proxy_over(
     let hmac =
         Arc::new(StaticHmacKeyProvider::new(HmacKey::new("k1", vec![7u8; 32]), None).unwrap());
     let observer = Arc::new(WorkerLoadObserver::new(LoadObserverConfig::default()));
-    let strategy: Arc<dyn RoutingStrategy> = Arc::new(LoadBalancerStrategy::new(
+    let mut strategy = LoadBalancerStrategy::new(
         registry_dyn.clone(),
         hmac,
         observer.clone(),
         Arc::new(ProxyMetrics::new()),
         clock.clone(),
-    ));
+    );
+    if let Some(is_linked) = external.as_ref().and_then(|face| face.is_linked.clone()) {
+        strategy = strategy.placing_on(is_linked);
+    }
+    let strategy: Arc<dyn RoutingStrategy> = Arc::new(strategy);
 
     let metrics = Arc::new(ProxyMetrics::new());
     let id_gen = Arc::new(IdGen::seeded(id_seed));

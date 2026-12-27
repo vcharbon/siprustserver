@@ -75,7 +75,7 @@ pub mod worker_signs;
 pub use addr::ProxyAddr;
 pub use core::{ExternalFaceParts, ProxyCore, ProxyCoreBuilder};
 pub use observability::ProxyMetrics;
-pub use strategies::{ForwardAllStrategy, LoadBalancerStrategy};
+pub use strategies::{ForwardAllStrategy, IsLinked, LoadBalancerStrategy};
 pub use strategy::{
     DecodeResult, RankPlacement, RouteParams, RoutingStrategy, SelectError, SelectOpts,
 };

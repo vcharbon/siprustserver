@@ -26,6 +26,7 @@ fn at(last: u8) -> SocketAddr {
 
 const PROXY: u8 = 1;
 const WORKER: u8 = 2;
+const OTHER_PROXY: u8 = 3;
 
 fn over(transport: Transport) -> Outside {
     let port = if transport == Transport::Tls { 5061 } else { 5060 };
@@ -58,11 +59,15 @@ struct Worker {
 }
 
 async fn worker(streams: &SimulatedStreams) -> Worker {
+    worker_within(streams, LinkLimits::DEFAULT).await
+}
+
+async fn worker_within(streams: &SimulatedStreams, limits: LinkLimits) -> Worker {
     let opts = WorkerLinksOpts {
         local: at(WORKER),
         outsides: both(),
-        may_be_proxy: Arc::new(|ip| ip == at(PROXY).ip()),
-        limits: LinkLimits::DEFAULT,
+        may_be_proxy: Arc::new(|ip| [at(PROXY).ip(), at(OTHER_PROXY).ip()].contains(&ip)),
+        limits,
         clock: Clock::test_at(0),
     };
     let links = WorkerLinks::listen(Arc::new(streams.clone()), opts).await.expect("listens");
@@ -78,9 +83,13 @@ struct Proxy {
 }
 
 fn proxy_within(streams: &SimulatedStreams, limits: LinkLimits) -> Proxy {
+    proxy_at(streams, PROXY, limits)
+}
+
+fn proxy_at(streams: &SimulatedStreams, own: u8, limits: LinkLimits) -> Proxy {
     let (workers, told) = watch::channel(Arc::from([at(WORKER)]));
     let opts = ProxyLinksOpts {
-        local: at(PROXY),
+        local: at(own),
         outsides: both(),
         workers: told,
         limits,
@@ -286,6 +295,58 @@ async fn a_full_link_refuses_the_next_message_and_goes_on() {
     proxy.tcp.pass_on(&body, at(WORKER), Origin::Nobody).await.expect("has room again");
     received(&*worker.tcp).await;
     assert_eq!((proxy.links.counters().opened, proxy.links.counters().unsent), (1, 1));
+}
+
+/// A reader that is behind loses nothing: its end stops reading the link, until the other
+/// end has no room and refuses at once.
+#[tokio::test(start_paused = true)]
+async fn an_end_that_is_behind_stops_reading_and_loses_nothing() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let worker = worker_within(&streams, LinkLimits { max_queued: 2, ..LinkLimits::DEFAULT }).await;
+    let proxy = proxy_within(&streams, LinkLimits { max_unwritten: 4_000, ..LinkLimits::DEFAULT });
+    advance_settled(Duration::from_millis(20)).await;
+    let mut taken = 0;
+    while proxy.tcp.pass_on(&asks(1_000 + taken), at(WORKER), Origin::Nobody).await.is_ok() {
+        taken += 1;
+        advance_settled(Duration::from_millis(5)).await;
+    }
+    assert!(taken > 5, "past the two that wait to be read: {taken}");
+    for nth in 0..taken {
+        assert_eq!(received(&*worker.tcp).await.raw[..], asks(1_000 + nth), "the {nth}th");
+    }
+    proxy.tcp.pass_on(&asks(9), at(WORKER), Origin::Nobody).await.expect("has room again");
+    assert_eq!(received(&*worker.tcp).await.raw[..], asks(9));
+    assert_eq!(worker.tcp.counters().tail_dropped, 0);
+    assert_eq!(proxy.links.counters().opened, 1);
+}
+
+/// One proxy at a time holds an outside address: what a worker sends from there goes to
+/// the one it last heard on it, however recent the link of the other is.
+#[tokio::test(start_paused = true)]
+async fn a_worker_sends_to_the_proxy_that_holds_the_outside_address() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let worker = worker(&streams).await;
+    let first = proxy_at(&streams, PROXY, LinkLimits::DEFAULT);
+    advance_settled(Duration::from_millis(20)).await;
+    let other = proxy_at(&streams, OTHER_PROXY, LinkLimits::DEFAULT);
+    advance_settled(Duration::from_millis(20)).await;
+    let anywhere = at(9);
+    worker.tcp.send_to(&asks(1), anywhere).await.expect("sends");
+    assert_eq!(received(&*other.tcp).await.raw[..], asks(1), "heard on none: the latest");
+
+    let peer = named("carrier.example.com");
+    for (holder, len) in [(&first, 2), (&other, 3), (&first, 4)] {
+        holder.tls.pass_on(&asks(1), at(WORKER), Origin::Peer(&peer)).await.expect("sends");
+        received(&*worker.tls).await;
+        let to = Recipient::Peer(PeerAt::from(peer.name.clone()));
+        worker.tls.send_on(&asks(len), anywhere, &to).await.expect("sends");
+        assert_eq!(received(&*holder.tls).await.raw[..], asks(len));
+    }
+    drop(first);
+    advance_settled(Duration::from_millis(20)).await;
+    let to = Recipient::Peer(PeerAt::from(peer.name.clone()));
+    worker.tls.send_on(&asks(5), anywhere, &to).await.expect("sends");
+    assert_eq!(received(&*other.tls).await.raw[..], asks(5), "its link closed: the other");
 }
 
 /// Whether the worker closed `stream`: its read ends within a minute.

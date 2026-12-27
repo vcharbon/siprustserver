@@ -25,8 +25,8 @@ impl ActionExecutor<'_> {
     /// CANCELled) and `Break` stops the rule's remaining actions, which
     /// presumed the leg. A leg naming a home the node does not serve is
     /// refused alike, its `Reject` CDR at 503 naming the home. An admitted leg
-    /// lives on the home it names, the caller's leg's when it names none
-    /// (ADR-0080), and is recorded with its `InviteSent` as its INVITE leaves,
+    /// lives on the home it names, else on the one a route that states none is
+    /// dialled from (ADR-0080), and is recorded with its `InviteSent` as its INVITE leaves,
     /// under the decision current at this turn. A leg dialled for an attempt
     /// opens it and joins it.
     #[allow(clippy::too_many_arguments)]

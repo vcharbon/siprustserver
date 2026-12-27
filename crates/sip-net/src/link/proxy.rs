@@ -66,7 +66,7 @@ impl ProxyLinks {
             streams,
             local,
             end: End::new(&outsides, limits, clock),
-            serials: AtomicU32::default(),
+            serials: AtomicU32::new(1),
         });
         let keeping = tokio::spawn(keep(shared.clone(), workers));
         Self(Arc::new(Own { shared, keeping }))
@@ -104,7 +104,7 @@ impl Shared {
             return;
         }
         let _held = LetGo { end: &self.end, line: &line };
-        let take = |message: Bytes| self.take(&line, &message);
+        let take = |message: Bytes| self.take(&line, message);
         let ended = line.carry(stream, &self.end.limits, take).await;
         if ended == CloseReason::Framing {
             bump(&self.end.tally.misread);
@@ -112,10 +112,11 @@ impl Shared {
         tracing::warn!(%worker, reason = ended.label(), "the link to a worker ended");
     }
 
-    fn take(&self, line: &Line, message: &[u8]) {
-        let Some((to, message)) = self.end.read::<GoesTo>(message) else { return };
+    async fn take(&self, line: &Line, message: Bytes) {
+        let Some((to, message)) = self.end.read::<GoesTo>(&message) else { return };
         let packet = UdpPacket::unparsed(message, line.far, 0);
-        self.end.deliver(to.outside, UdpPacket { meant_for: to.peer.map(Box::new), ..packet });
+        let packet = UdpPacket { meant_for: to.peer.map(Box::new), ..packet };
+        self.end.deliver(line, to.outside, packet).await;
     }
 }
 

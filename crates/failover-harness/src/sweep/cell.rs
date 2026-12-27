@@ -356,6 +356,11 @@ async fn start_cluster(
     level: SyncLevel,
 ) -> Cluster {
     let recipe = shape.recipe();
+    if let Some(transport) = shape.connections() {
+        let parties = [ALICE, parties::BOB, parties::BOB2, parties::CHARLIE];
+        let connected = if shape.dials_by_itself() { &parties[..1] } else { &parties[..] };
+        return Cluster::start_over_at(transport, name, &recipe, connected, level).await;
+    }
     match cut.map(|c| c.incident) {
         Some(Incident::UnbackedKilled) => Cluster::start_at(name, &unbacked(recipe), level).await,
         Some(Incident::ProxiesDisagree) => {

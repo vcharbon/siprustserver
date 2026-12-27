@@ -276,6 +276,10 @@ impl SweepShape for MediaServer {
         "media-leg"
     }
 
+    fn dials_by_itself(&self) -> bool {
+        true
+    }
+
     fn recipe(&self) -> ClusterRecipe {
         let (bob, media) = (addr(BOB), addr(MEDIA));
         let mut recipe = ClusterRecipe::deciding(move |_| -> Arc<dyn CallDecisionEngine> {

@@ -32,6 +32,8 @@ pub const PROXY: &str = "127.0.0.1:5080";
 pub const OUTSIDE: &str = "127.0.0.1:5081";
 /// Where else it does: a peer has one connection to each.
 pub const OTHER_OUTSIDE: &str = "127.0.0.1:5082";
+/// Where the links of the second of two proxies leave from; those of the first, [`PROXY`].
+pub const OTHER_INSIDE: &str = "127.0.0.1:5083";
 /// The two workers, by ordinal and SIP address.
 pub const WORKERS: [(&str, &str); 2] = [("b1", "127.0.0.1:5091"), ("b2", "127.0.0.1:5092")];
 /// The limiter server on the HTTP fabric.
@@ -46,6 +48,8 @@ enum Behind<'a> {
     TwoProxies(&'a [SocketAddr]),
     /// One that holds connections too over this transport, these parties being on them.
     ProxyWithConnections(Transport, &'a [&'a str]),
+    /// Two such instances, the first at [`OUTSIDE`] and the second at [`OTHER_OUTSIDE`].
+    TwoProxiesWithConnections(Transport, &'a [&'a str]),
 }
 
 fn addr(s: &str) -> SocketAddr {
@@ -185,7 +189,31 @@ impl Cluster {
         parties: &[&str],
     ) -> Cluster {
         let level = crate::harness::sync_level_from_env();
+        Self::start_over_at(transport, name, recipe, parties, level).await
+    }
+
+    /// [`start_over`](Self::start_over), every worker at the replication sync `level`.
+    pub async fn start_over_at(
+        transport: Transport,
+        name: &str,
+        recipe: &ClusterRecipe,
+        parties: &[&str],
+        level: SyncLevel,
+    ) -> Cluster {
         let behind = Behind::ProxyWithConnections(transport, parties);
+        Self::start_with(name, recipe, level, behind).await
+    }
+
+    /// [`start_over`](Self::start_over) behind two proxies, the first holding the connections
+    /// at [`OUTSIDE`], the second those at [`OTHER_OUTSIDE`]. Datagrams reach the first.
+    pub async fn start_over_two_proxies(
+        transport: Transport,
+        name: &str,
+        recipe: &ClusterRecipe,
+        parties: &[&str],
+    ) -> Cluster {
+        let level = crate::harness::sync_level_from_env();
+        let behind = Behind::TwoProxiesWithConnections(transport, parties);
         Self::start_with(name, recipe, level, behind).await
     }
 
@@ -209,7 +237,8 @@ impl Cluster {
         let ordinals: Vec<&str> = WORKERS.iter().map(|(o, _)| *o).collect();
         let tune = recipe.tune.clone();
         let harness = match behind {
-            Behind::ProxyWithConnections(transport, parties) => {
+            Behind::ProxyWithConnections(transport, parties)
+            | Behind::TwoProxiesWithConnections(transport, parties) => {
                 let at = (transport, &[OUTSIDE, OTHER_OUTSIDE][..]);
                 FailoverHarness::over_connections(name, &ordinals, at, parties)
             }
@@ -235,6 +264,12 @@ impl Cluster {
             Behind::OneProxy => (fh.spawn_proxy(PROXY, &pool).await, None),
             Behind::ProxyWithConnections(..) => {
                 (fh.spawn_proxy_with_connections(PROXY, &pool).await, None)
+            }
+            Behind::TwoProxiesWithConnections(..) => {
+                let inside_b = addr(OTHER_INSIDE);
+                let pair = fh.spawn_proxy_pair_with_connections(PROXY, inside_b, &pool).await;
+                let ProxyPair { a, b, .. } = pair;
+                (a, Some(b))
             }
             Behind::TwoProxies(senders) => {
                 let pair = fh.spawn_proxy_pair(PROXY, &pool).await;

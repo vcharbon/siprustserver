@@ -65,6 +65,7 @@ pub use incident::Incident;
 pub use roles::{Cause, Placement, Role};
 pub use runner::run_cell;
 pub use scenario::{Cell, DialogState, Event, Fault, Party, Recovery};
+pub use sip_message::Transport;
 pub use turn_points::{HeldTurn, Released, Turn, TurnAt, TurnPoint, TurnPoints};
 pub use views::{Belief, View, ViewLedger};
 pub use windows::{Strike, Tier, Transitional};

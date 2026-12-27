@@ -4,6 +4,9 @@
 //! synchronously and lock-free; only background mutators (the health probe,
 //! the membership watcher) write.
 
+use std::net::SocketAddr;
+use std::sync::Arc;
+
 use crate::addr::ProxyAddr;
 
 pub mod composed;
@@ -89,6 +92,11 @@ pub trait WorkerRegistry: Send + Sync {
     ///
     /// [`snapshot`]: WorkerRegistry::snapshot
     fn probed(&self) -> Vec<WorkerEntry>;
+    /// Where the [`probed`] workers are, told again when one comes, goes or moves and not
+    /// when its health changes. A worker whose host is a name is not in it.
+    ///
+    /// [`probed`]: WorkerRegistry::probed
+    fn places(&self) -> tokio::sync::watch::Receiver<Arc<[SocketAddr]>>;
     /// Whether [`snapshot`] routes on the probe's answers: members are present
     /// and none reads ready (ADR-0050 §11).
     ///

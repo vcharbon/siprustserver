@@ -84,7 +84,7 @@ impl WorkerLinks {
             local: listener.local_addr(),
             may_be_proxy: opts.may_be_proxy,
             end: End::new(&opts.outsides, opts.limits, opts.clock),
-            serials: AtomicU32::default(),
+            serials: AtomicU32::new(1),
             keys: PeerKeys::default(),
             named: Mutex::default(),
         });
@@ -131,7 +131,7 @@ impl Shared {
             return bump(&self.end.tally.turned_away);
         }
         let _held = LetGo { end: &self.end, line: &line };
-        let take = |message: Bytes| self.take(&line, &message);
+        let take = |message: Bytes| self.take(&line, message);
         let ended = line.carry(stream, &self.end.limits, take).await;
         if ended == CloseReason::Framing {
             bump(&self.end.tally.misread);
@@ -139,8 +139,8 @@ impl Shared {
         tracing::warn!(%proxy, reason = ended.label(), "the link of a front proxy ended");
     }
 
-    fn take(&self, line: &Line, message: &[u8]) {
-        let Some((came, message)) = self.end.read::<CameOn>(message) else { return };
+    async fn take(&self, line: &Line, message: Bytes) {
+        let Some((came, message)) = self.end.read::<CameOn>(&message) else { return };
         if came.unreached && !message.starts_with(ANSWER) {
             return bump(&self.end.tally.misread);
         }
@@ -151,18 +151,21 @@ impl Shared {
         });
         let connection = Some(ConnectionId::of_peer(u64::from(line.serial), key));
         let packet = UdpPacket::unparsed(message, line.far, 0);
-        self.end.deliver(
-            came.outside,
-            UdpPacket { connection, peer: came.peer, unreached: came.unreached, ..packet },
-        );
+        let unreached = came.unreached;
+        let packet = UdpPacket { connection, peer: came.peer, unreached, ..packet };
+        self.end.deliver(line, came.outside, packet).await;
     }
 
-    /// The line of `connection` where it is still open, else the most recent.
-    fn line_for(&self, connection: Option<ConnectionId>) -> Option<Arc<Line>> {
-        let its_own = connection.and_then(|connection| {
-            self.end.line(|line| u64::from(line.serial) == connection.number())
-        });
-        its_own.or_else(|| self.end.line(|_| true))
+    /// The line of `connection` where it is still open, else the one `outside` was last
+    /// heard on, whose proxy holds that address, else the most recent.
+    fn line_for(&self, outside: Outside, connection: Option<ConnectionId>) -> Option<Arc<Line>> {
+        let numbered = |number: u64| self.end.line(|line| u64::from(line.serial) == number);
+        let its_own = connection.and_then(|connection| numbered(connection.number()));
+        let heard_on = || {
+            let inlet = self.end.inlet(outside)?;
+            numbered(inlet.heard_on.load(Relaxed).into())
+        };
+        its_own.or_else(heard_on).or_else(|| self.end.line(|_| true))
     }
 }
 
@@ -197,14 +200,14 @@ impl Way for Own {
             return Err(SendError { message, kind: SendErrorKind::NotConnected });
         }
         let facts = GoesTo { outside, peer };
-        self.shared.end.put(self.shared.line_for(connection), &facts, buf)
+        self.shared.end.put(self.shared.line_for(outside, connection), &facts, buf)
     }
 
-    fn reached(&self, _: Outside, recipient: &Recipient) -> Option<SocketAddr> {
+    fn reached(&self, outside: Outside, recipient: &Recipient) -> Option<SocketAddr> {
         let connection = match recipient {
             Recipient::Connection(connection) => Some(*connection),
             Recipient::Peer(_) => None,
         };
-        self.shared.line_for(connection).map(|line| line.far)
+        self.shared.line_for(outside, connection).map(|line| line.far)
     }
 }

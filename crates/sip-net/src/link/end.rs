@@ -2,7 +2,7 @@
 //! outside address and nobody took yet.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -23,7 +23,8 @@ pub struct LinkLimits {
     /// The longest message, in bytes: what a peer may send and what the link states of
     /// it, a certificate's facts at most.
     pub max_message: usize,
-    /// The messages that wait to be taken, per outside address.
+    /// The messages that wait to be taken, per outside address. Past them the end stops
+    /// reading, so the other has no more room and refuses at once what it is given.
     pub max_queued: usize,
     /// The most bytes that wait to be written: those of every customer together, for as
     /// long as a dead node is not known to be. A message past them is refused, and the
@@ -92,6 +93,8 @@ pub(super) struct Inlet {
     pub outside: Outside,
     pub queue: PacketQueue,
     pub counters: Counters,
+    /// The line it was last heard on, 0 before any.
+    pub heard_on: AtomicU32,
     /// Told of each message no link took.
     pub unreached: OnceLock<UnreachedTap>,
 }
@@ -120,6 +123,7 @@ impl End {
                 outside: *outside,
                 queue: PacketQueue::new(limits.max_queued),
                 counters: Counters::default(),
+                heard_on: AtomicU32::default(),
                 unreached: OnceLock::new(),
             })
         };
@@ -142,13 +146,23 @@ impl End {
         S::take(message).inspect_err(|_| bump(&self.tally.misread)).ok()
     }
 
-    /// Queues `packet`, which came for `outside`.
-    pub fn deliver(&self, outside: Outside, packet: UdpPacket) {
-        let Some(inlet) = self.inlets.iter().find(|inlet| inlet.outside == outside) else {
-            return bump(&self.tally.unserved);
+    pub fn inlet(&self, outside: Outside) -> Option<&Arc<Inlet>> {
+        self.inlets.iter().find(|inlet| inlet.outside == outside)
+    }
+
+    /// Queues `packet`, which came for `outside` on `line`, once there is room for it: the
+    /// line is not read meanwhile.
+    pub async fn deliver(&self, line: &Line, outside: Outside, packet: UdpPacket) {
+        let Some(inlet) = self.inlet(outside) else {
+            if self.tally.unserved.fetch_add(1, Relaxed) == 0 {
+                tracing::warn!(from = %line.far, ?outside,
+                    "messages for an outside address not served here are dropped");
+            }
+            return;
         };
+        inlet.heard_on.store(line.serial, Relaxed);
         let arrival_ms = u64::try_from(self.clock.now_ms()).unwrap_or(0);
-        if inlet.queue.offer(UdpPacket { arrival_ms, ..packet }) {
+        if inlet.queue.offer_in_turn(UdpPacket { arrival_ms, ..packet }).await {
             bump(&inlet.counters.enqueued);
         } else {
             bump(&inlet.counters.tail_dropped);

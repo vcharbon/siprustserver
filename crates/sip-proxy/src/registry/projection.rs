@@ -32,12 +32,13 @@
 //!   their snapshots, never from deltas.
 
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 use sip_clock::Clock;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use topology::{Membership, Peer};
 
 use crate::addr::ProxyAddr;
@@ -101,6 +102,8 @@ pub(crate) struct WorkerSet {
     read_dead: broadcast::Sender<WorkerId>,
     /// Each worker the health view turns `Alive` from `Slow` (ADR-0069).
     read_recovered: broadcast::Sender<WorkerId>,
+    /// Where the probed workers are.
+    places: watch::Sender<Arc<[SocketAddr]>>,
 }
 
 /// How many dead verdicts a slow reader of [`WorkerSet::read_dead`] may fall
@@ -127,6 +130,7 @@ impl WorkerSet {
             clock,
             read_dead,
             read_recovered,
+            places: watch::Sender::new(Arc::from([])),
         };
         set.recompose();
         set
@@ -171,6 +175,13 @@ impl WorkerSet {
         }
         self.tombstones.prune(now_ms);
         self.note_routing(!entries.is_empty() && no_ready);
+        let now: Arc<[SocketAddr]> =
+            probed.iter().filter_map(|worker| worker.address.to_socket_addr()).collect();
+        self.places.send_if_modified(|told| {
+            let moved = *told != now;
+            *told = now;
+            moved
+        });
         self.probed.store(Arc::new(probed));
         self.projection.store(Arc::new(entries));
     }
@@ -299,6 +310,10 @@ impl WorkerSet {
     /// and any ready one, whether the projection holds it or not.
     pub(crate) fn probed(&self) -> Vec<WorkerEntry> {
         self.probed.load().as_ref().clone()
+    }
+    /// [`WorkerRegistry::places`](super::WorkerRegistry::places).
+    pub(crate) fn places(&self) -> watch::Receiver<Arc<[SocketAddr]>> {
+        self.places.subscribe()
     }
     /// Whether the projection routes on the probe's answers: members are
     /// present and none reads ready.

@@ -33,7 +33,7 @@ impl FailoverHarness {
         workers: &[(&str, SocketAddr)],
     ) -> ProxySut {
         let mut proxy = self.spawn_proxy(addr, workers).await;
-        self.hold_connections(&mut proxy, workers).await;
+        self.hold_connections(&mut proxy).await;
         proxy
     }
 
@@ -119,6 +119,7 @@ impl FailoverHarness {
             endpoint: ext_ep,
             addr: ext_sock,
             also_at: Vec::new(),
+            is_linked: None,
         };
         let node = NodeScope::named(name);
         let parts = node.enter(|| {

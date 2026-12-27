@@ -24,6 +24,7 @@ use sip_message::generators::{InDialogMethod, OutOfDialogMethod};
 use sip_message::header::HeaderName;
 use sip_message::outside::X_SIPRUST_OUTSIDE;
 use sip_message::Transport;
+use sip_proxy::registry::WorkerHealth;
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
@@ -185,6 +186,122 @@ async fn a_quiet_call_over_tcp_goes_on_at_its_outside_address_on_the_other_worke
         bye.expect(200).await;
         ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
     }
+}
+
+/// Two proxies, each holding one address and linked to both workers: a call at each at the
+/// same time. What a worker has for a caller, bob's requests first of all, leaves by the
+/// proxy that holds the address of the call.
+#[tokio::test(start_paused = true)]
+async fn each_call_goes_by_the_proxy_that_holds_its_address() {
+    for (transport, [alices, _], named) in OVER {
+        let name = format!("call-over-{named}-two-proxies");
+        let recipe = to(BOB, "udp");
+        let cluster = Cluster::start_over_two_proxies(transport, &name, &recipe, &[alices]).await;
+        let second = cluster.second_proxy.as_ref().expect("two proxies");
+        for (_, worker) in WORKERS {
+            assert!(cluster.proxy.is_linked_to(at(worker)) && second.is_linked_to(at(worker)));
+        }
+        let alice = cluster.fh.agent("alice", alices).await;
+        let bob = cluster.fh.agent("bob", BOB).await;
+        let mut callees = Vec::new();
+        for front in [OUTSIDE, OTHER_OUTSIDE, OUTSIDE, OTHER_OUTSIDE] {
+            let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(front)).send().await;
+            let mut uas = bob.receive("INVITE").await;
+            uas.respond(200, "OK").with_sdp(ANSWER).await;
+            call.expect(200).await;
+            call.ack().await;
+            bob.receive("ACK").await;
+            callees.push((front, uas.dialog()));
+        }
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+        for (front, dialog) in &mut callees {
+            let sent_before = cluster.fh.sip_entries().len();
+            let mut info = dialog.request(InDialogMethod::Info, None).await;
+            alice.receive("INFO").await.respond(200, "OK").await;
+            info.expect(200).await;
+            let mut bye = dialog.bye().await;
+            alice.receive("BYE").await.respond(200, "OK").await;
+            bye.expect(200).await;
+            let entries = cluster.fh.sip_entries().split_off(sent_before);
+            let to_alice: Vec<_> =
+                entries.iter().filter(|e| e.to == at(alices)).map(|e| e.from).collect();
+            assert_eq!(to_alice, [at(front); 2], "{name}");
+        }
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
+}
+
+/// A worker the proxy reads alive and has no link to takes no call: every one goes to the
+/// other. Its link opens again by itself, and it takes calls again.
+#[tokio::test(start_paused = true)]
+async fn a_worker_with_no_link_takes_no_call_until_it_has_one() {
+    let name = "call-over-tcp-one-link-down";
+    let cluster = Cluster::start_over(Transport::Tcp, name, &to(BOB, "tcp"), &[ALICE, BOB]).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    let (unlinked, worker) = WORKERS[0];
+    cluster.fh.is_lost_to(at(worker), at(PROXY));
+    cluster.fh.advance(Duration::from_millis(100)).await;
+    assert!(!cluster.proxy.is_linked_to(at(worker)));
+    for _ in 0..12 {
+        assert_ne!(answered_by(&cluster, &alice, &bob).await, unlinked);
+    }
+    cluster.fh.is_reached_again(at(worker));
+    cluster.fh.advance(Duration::from_secs(10)).await;
+    assert!(cluster.proxy.is_linked_to(at(worker)));
+    let mut answering = Vec::new();
+    for _ in 0..12 {
+        answering.push(answered_by(&cluster, &alice, &bob).await);
+    }
+    assert!(answering.iter().any(|by| by == unlinked), "{answering:?}");
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+    ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
+}
+
+/// A worker lost and replaced at a new address is linked to there, and takes calls.
+#[tokio::test(start_paused = true)]
+async fn a_worker_back_at_a_new_address_is_linked_and_takes_calls() {
+    let name = "call-over-tcp-worker-replaced";
+    let mut cluster =
+        Cluster::start_over(Transport::Tcp, name, &to(BOB, "tcp"), &[ALICE, BOB]).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", BOB).await;
+    let (replaced, former) = WORKERS[0];
+    cluster.kill_and_depart(replaced);
+    cluster.fh.advance(Duration::from_secs(1)).await;
+    let now = cluster.reboot(replaced).await;
+    assert_ne!(now, at(former));
+    cluster.fh.advance(Duration::from_secs(10)).await;
+    cluster.fh.readmit(replaced, now);
+    cluster.proxy.set_health(replaced, WorkerHealth::Alive);
+    cluster.fh.advance(Duration::from_secs(1)).await;
+    assert_eq!(
+        [cluster.proxy.is_linked_to(now), cluster.proxy.is_linked_to(at(former))],
+        [true, false]
+    );
+    let mut answering = Vec::new();
+    for _ in 0..12 {
+        answering.push(answered_by(&cluster, &alice, &bob).await);
+    }
+    assert!(answering.iter().any(|by| by == replaced), "{answering:?}");
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+    ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
+}
+
+/// The worker that takes a call of alice to bob, answered and ended.
+async fn answered_by(cluster: &Cluster, alice: &Agent, bob: &Agent) -> String {
+    let mut call = alice.invite(bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    let (primary, _) = failover_harness::worker_ordinals(uas.request());
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let mut bye = dialog.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    cluster.fh.advance(Duration::from_millis(100)).await;
+    primary
 }
 
 /// Alice calls bob, each over its transport, she sends a request within the dialog, and he

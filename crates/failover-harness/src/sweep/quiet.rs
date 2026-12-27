@@ -19,6 +19,7 @@ use b2bua::cdr::CdrRecord;
 use b2bua::repl::{SyncLevel, WritePath};
 use scenario_harness::actor::ActorScenario;
 use scenario_harness::realcall::CallEnv;
+use sip_message::Transport;
 use sip_net_testkit::RecordedSipEntry;
 use sip_retransmit::{Class, Schedule};
 
@@ -201,6 +202,14 @@ struct Paused<'a>(&'a dyn SweepShape);
 impl SweepShape for Paused<'_> {
     fn id(&self) -> &'static str {
         self.0.id()
+    }
+
+    fn dials_by_itself(&self) -> bool {
+        self.0.dials_by_itself()
+    }
+
+    fn connections(&self) -> Option<Transport> {
+        self.0.connections()
     }
 
     fn recipe(&self) -> ClusterRecipe {
