@@ -17,14 +17,16 @@ use crate::carried;
 use crate::draws::{read_draws, DRAWS};
 use crate::heard::{Line, AUDIO, MEDIA};
 use crate::join::{join, FaultCosts, Joined};
+use crate::rerun::Recorded;
 
 /// The run's outcome records, the name loadgen gives them under its
 /// `--out-dir`.
 pub const RECORDS: &str = "call-outcomes.jsonl";
 /// The run's whole message log (loadgen's `--message-records`).
 pub const MESSAGE_LOG: &str = "message-log.jsonl";
-/// The run's own report, read for the target it called and its wall time.
-const LOAD_RESULT: &str = "load-result.json";
+/// The run's own report, read for the target it called, its wall time and its
+/// command.
+pub(crate) const LOAD_RESULT: &str = "load-result.json";
 
 /// The command that prints a call's ladder, from a checkout.
 const LADDER: &str = "cargo run -q -p callfuzz --bin callfuzz-out -- ladder {dir} {seed}";
@@ -44,7 +46,10 @@ pub fn judge(dir: &Path) -> Result<Verdict, String> {
         _ => None,
     };
     let joined = join(&records, draws.as_ref().unwrap_or(&BTreeMap::new()), FaultCosts::default());
-    let commands = Commands { ladder: Some(LADDER.into()), replay: None };
+    let commands = Commands {
+        ladder: Some(LADDER.into()),
+        replay: Recorded::load(dir).ok().and_then(|r| r.replay()),
+    };
     let mut out = Output::new(dir, run_of(dir, &joined)?, commands, Keep::Failing);
     out.judged(Section::BlackBox, OUTCOME, records.len() as u64);
     for line in &joined.failed {

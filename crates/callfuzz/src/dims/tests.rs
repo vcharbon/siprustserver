@@ -96,7 +96,12 @@ async fn a_dimension_is_drawn_only_where_the_call_meets_its_needs() {
     for row in TABLE.iter().filter(|row| !matches!(row.draw, Draw::Audio)) {
         let config = only(row.dim);
         let faulted = [FuzzConfig { lossy: true, ..config }, FuzzConfig { echoes: true, ..config }];
-        let drawn_on_basic = (0..32).any(|seed| !drawn(row.dim, basic(), &config, seed).is_empty());
+        let notes: Vec<Vec<String>> =
+            (0..32).map(|seed| drawn(row.dim, basic(), &config, seed)).collect();
+        let drawn_on_basic = notes.iter().any(|notes| !notes.is_empty());
+        for note in notes.iter().flatten() {
+            assert_eq!(drawn_in(note), [row.dim], "{note} names its dimension alone");
+        }
         assert!(drawn_on_basic, "{} draws on the basic call", row.word);
         for seed in 0..32 {
             let mut missed: Vec<(&str, Vec<String>)> = Vec::new();
@@ -123,6 +128,14 @@ async fn a_dimension_is_drawn_only_where_the_call_meets_its_needs() {
         }
     }
     h.finish().await;
+}
+
+/// A change of the audio is named by its party and its word.
+#[test]
+fn a_change_of_the_audio_names_its_dimension() {
+    let draw =
+        "by=caller | audio alice:leap(ts wraps)@4864ms bob:early-talk(200ms) | Wrap jitter<9ms";
+    assert_eq!(drawn_in(draw), [Dim::Jitter, Dim::Leap, Dim::EarlyTalk]);
 }
 
 /// With every act after the end drawn often, no call holds two.

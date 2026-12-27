@@ -12,6 +12,10 @@ use scenario_harness::actor::{ActorCall, ActorSpec};
 
 use crate::{FuzzConfig, Rng};
 
+mod drawn;
+
+pub use drawn::drawn_in;
+
 /// One dimension of the draw, in the order the draw takes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dim {

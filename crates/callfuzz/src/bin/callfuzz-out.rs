@@ -1,12 +1,14 @@
 //! `callfuzz-out`: a run's directory judged into the four files of
 //! `callfuzz::out`, and read back: a call's ladder or capture, the signatures
-//! new against a baseline run, two runs compared, `TRIAGE.md` again.
+//! new against a baseline run, two runs compared, `TRIAGE.md` again; or one of
+//! its calls placed again, or reduced (`callfuzz::rerun`).
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use callfuzz::out::{self, Message, RunFiles, Verdict};
+use callfuzz::rerun::{self, Options, Refused};
 
 const HELP: &str = "\
 callfuzz-out: the failing calls of a run, judged from its directory and read back
@@ -38,6 +40,20 @@ USAGE
                                        per signature with the calls of each, sig A B check
                                        clause rule step, then the calls failed in one alone,
                                        their signatures, the first shown first, and their draw
+  callfuzz-out replay <run> <seed> [--times <n>] [--fuzz-rate <word>=<percent>]…
+                                       the call of <seed> again, n times (1) in one run of the
+                                       callfuzz-loadgen beside this command, under the run's own
+                                       command (its load-result.json holds it) and any rate stated
+                                       here, judged under <run>/replay-<seed>: how many of the n
+                                       failed, and how many each way
+  callfuzz-out minimise <run> <seed> [--times <n>] [--fuzz-rate <word>=<percent>]…
+                                       what the call needs to fail as it first did: each dimension
+                                       it drew taken away in turn, n calls (3) a step, left out
+                                       while one of them still fails so; then the shortest
+                                       commands that fail
+                                       Both place calls at the address the run called: have the
+                                       system under test running there, and run them where the run
+                                       was started, its generator ended.
   callfuzz-out triage <run>            write <run>/TRIAGE.md again from the three files
   callfuzz-out write <run>             write the four files from JSON lines on stdin: a head
                                        line, then judged, finding, record (a joined
@@ -65,7 +81,9 @@ EXAMPLE, from a checkout, the server under test at 192.0.2.5:5060
 
 EXIT
   0 done, whatever the verdict; 1 no message of <call> was kept (it did not fail, or the
-  log lost it), or the runs to compare did not draw the same calls; 2 usage; 3 a file did not read or write, its path and line named";
+  log lost it), the runs to compare did not draw the same calls, or no call was placed
+  again: the run drew none of that seed, or nobody answers at its address; 2 usage;
+  3 a file did not read or write, its path and line named, or the generator did not run";
 
 /// Why a verb did not complete, and its exit code.
 struct Failure(u8, String);
@@ -101,6 +119,8 @@ fn run(args: &[&str]) -> Result<(), Failure> {
             signatures(Path::new(dir), Some(Path::new(base)))
         }
         ["compare", a, b] => compare(Path::new(a), Path::new(b)),
+        ["replay", dir, seed, rest @ ..] => again(rerun::replay, dir, seed, rest, usage),
+        ["minimise", dir, seed, rest @ ..] => again(rerun::minimise, dir, seed, rest, usage),
         ["triage", dir] => {
             let files = load(Path::new(dir))?;
             let path = Path::new(dir).join(out::TRIAGE);
@@ -194,6 +214,30 @@ fn signatures(dir: &Path, baseline: Option<&Path>) -> Result<(), Failure> {
 fn compare(a: &Path, b: &Path) -> Result<(), Failure> {
     let side = |dir| out::Side::load(dir).map_err(unread);
     print_lines(out::compare(&side(a)?, &side(b)?).map_err(|why| Failure(1, why))?);
+    Ok(())
+}
+
+/// A verb that places a call again.
+type Again = fn(&Path, &Path, u64, &Options) -> Result<Vec<String>, Refused>;
+
+/// `verb` on the call `seed` of the run `dir`, placed by the generator beside
+/// this command.
+fn again(
+    verb: Again,
+    dir: &str,
+    seed: &str,
+    rest: &[&str],
+    usage: impl Fn(&str) -> Failure,
+) -> Result<(), Failure> {
+    let options = Options::parse(rest).map_err(|why| usage(&why))?;
+    let seed = out::parse_seed(seed).ok_or_else(|| usage(&format!("{seed:?} is no seed")))?;
+    let own = std::env::current_exe().map_err(|e| io(Path::new("callfuzz-out"), e))?;
+    let generator = own.with_file_name(rerun::GENERATOR);
+    let lines = verb(&generator, Path::new(dir), seed, &options).map_err(|why| match why {
+        Refused::Nothing(why) => Failure(1, why),
+        Refused::Io(why) => Failure(3, why),
+    })?;
+    print_lines(lines);
     Ok(())
 }
 

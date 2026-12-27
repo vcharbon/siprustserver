@@ -61,7 +61,7 @@ impl Call {
 
 /// `text` as one word of a shell command, quoted where the shell would read
 /// it as anything else.
-fn shell_word(text: &str) -> String {
+pub(crate) fn shell_word(text: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c);
     match !text.is_empty() && text.chars().all(plain) {
         true => text.to_string(),

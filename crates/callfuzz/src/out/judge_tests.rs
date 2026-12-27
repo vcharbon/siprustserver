@@ -104,13 +104,16 @@ fn a_run_without_draws_keeps_its_failing_call_by_its_call_id() {
 }
 
 /// A drawn run names each call's seed: a failing one's, and one's drawn,
-/// logged and never recorded, both with their messages.
+/// logged and never recorded, both with their messages and the command that
+/// places the call again, where the report states the run's.
 #[test]
 fn a_drawn_run_keeps_a_call_it_never_recorded() {
     let dir = scratch("drawn");
     put(&dir, RECORDS, &[record("c1", "status_486"), record("c2", "ok:rejected")]);
     put(&dir, MESSAGE_LOG, &[refused("c1"), refused("c2"), refused("c3")].concat());
     draws(&dir, &[(1, "c1"), (2, "c2"), (3, "c3")]);
+    let command = ["bin/callfuzz-loadgen", "--cps", "5"];
+    put(&dir, LOAD_RESULT, &[json!({"meta": {"target": SUT, "commandLine": command}})]);
 
     let verdict = judge(&dir).unwrap();
     assert_eq!((verdict.run.asked, verdict.run.placed, verdict.failed), (3, 2, 2));
@@ -122,6 +125,8 @@ fn a_drawn_run_keeps_a_call_it_never_recorded() {
         .collect();
     let (first, third) = (seed_text(1), seed_text(3));
     assert_eq!(found, [("ending", first.as_str()), ("undrawn", third.as_str())]);
+    let replay = format!("bin/callfuzz-out replay {} {first}", dir.display());
+    assert_eq!(files.findings[0].replay.as_deref(), Some(replay.as_str()));
     for (seed, call_id) in [(&first, "c1"), (&third, "c3")] {
         let of_call = files.messages_of(seed);
         assert_eq!(of_call.len(), 3, "{call_id}");
