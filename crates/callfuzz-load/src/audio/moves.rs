@@ -114,6 +114,11 @@ impl Move {
         1 + self.then.iter().filter(|act| **act == Some(Act::Again)).count()
     }
 
+    /// Whether the party comes back to a port it left.
+    pub(super) fn comes_back(&self) -> bool {
+        self.moves() > 1
+    }
+
     /// Whether more follows it.
     pub(crate) fn opens_a_row(&self) -> bool {
         self.then[0].is_some()

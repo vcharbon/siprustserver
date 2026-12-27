@@ -306,6 +306,79 @@ async fn a_short_gap_puts_moves_in_a_row() {
     h.finish().await;
 }
 
+/// What a call built with `config` draws beside its audio, and what it sends.
+async fn built_as(config: FuzzConfig, count: u64) -> Vec<(ActorCall, callfuzz::Drawn)> {
+    let h = Harness::new("cells-built-as");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let to = "192.0.2.2:40004".parse().unwrap();
+    let build = |n| {
+        let config = FuzzConfig { call_seed: Some(n), replayed_call_id: true, ..config };
+        let filter = Filter::parse("xfer=none,then=bye,end=caller-bye").unwrap();
+        let cells = Cells::new(&filter, config, true).unwrap();
+        let token = format!("built-as-{}-{n}", config.change_gap);
+        let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", &token);
+        env.media = [CALLER, CALLEE].map(|role| (role, MEDIA.parse().unwrap())).to_vec();
+        env.media.extend(crate::audio::MOVED_ROLES.map(|role| (role, to)));
+        let call = cells.build(&env).expect("the call builds");
+        let drawn = callfuzz::drawn().lock().unwrap().remove(&token).expect("the draw is kept");
+        (call, drawn)
+    };
+    let built = (0..count).map(build).collect();
+    h.finish().await;
+    built
+}
+
+/// The goals of `call` that change its session.
+fn reoffers(call: &ActorCall) -> Vec<&Goal> {
+    let goals = call.actors.iter().flat_map(|actor| &actor.goals);
+    goals.filter(|goal| matches!(goal.step, GoalStep::Reoffer { .. })).collect()
+}
+
+/// A row takes the refusals drawn from its call alone: whatever else is drawn is
+/// what a long gap draws, and the draw says which refusals none gives.
+#[tokio::test(start_paused = true)]
+async fn a_row_moves_nothing_drawn_after_it() {
+    let config =
+        FuzzConfig::default().with(callfuzz::Dim::Move, 100).with(callfuzz::Dim::Answers, 100);
+    let of = |gap: &str| FuzzConfig { change_gap: gap.parse().unwrap(), ..config };
+    let (slow, quick) = (built_as(of("1200-2000"), 200).await, built_as(of("0"), 200).await);
+    let beside = |drawn: &callfuzz::Drawn| drawn.desc.rsplit(" | ").next().map(str::to_owned);
+    let refuses = |(_, method, status, _): &callfuzz::Refusal| {
+        ["INVITE", "UPDATE"].contains(method) && [488, 500].contains(status)
+    };
+    let mut untold = 0;
+    for ((alone, one), (call, other)) in slow.iter().zip(&quick) {
+        assert_eq!(beside(one), beside(other));
+        if reoffers(call).len() > reoffers(alone).len() {
+            assert!(!other.refusals.iter().any(refuses), "{other:?}");
+            untold += usize::from(one.refusals.iter().any(refuses));
+        }
+    }
+    assert!(untold > 20, "{untold}");
+}
+
+/// Each change of a row comes its own gap after the one before.
+#[tokio::test(start_paused = true)]
+async fn each_change_of_a_row_draws_its_own_gap() {
+    let config = TABLE.iter().fold(FuzzConfig::default(), |c, row| c.with(row.dim, 0));
+    let config = config.with(callfuzz::Dim::Move, 100);
+    let config = FuzzConfig { change_gap: "300-700".parse().unwrap(), ..config };
+    let (mut rows, mut uneven) = (0, 0);
+    for (call, drawn) in built_as(config, 200).await {
+        let reoffers = reoffers(&call);
+        let first = reoffers.iter().position(|goal| {
+            matches!(goal.step, GoalStep::Reoffer { change: SessionChange::Move(_), .. })
+        });
+        let row = first.map(|first| &reoffers[first + 1..]).unwrap_or_default();
+        let gaps: Vec<_> = row.iter().map(|goal| goal.delay.as_millis()).collect();
+        assert!(gaps.iter().all(|ms| (300..=700).contains(ms)), "{gaps:?}: {drawn:?}");
+        rows += usize::from(gaps.len() > 1);
+        uneven += usize::from(gaps.windows(2).any(|two| two[0] != two[1]));
+    }
+    assert!(rows > 30 && uneven * 10 > rows * 9, "{uneven} of {rows}");
+}
+
 /// The REFER drawn is one party's, its refusal drawn with it; a call whose
 /// audio no one plays sends none.
 #[tokio::test(start_paused = true)]

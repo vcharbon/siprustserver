@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use callfuzz::{dims, Dim, FuzzConfig, Refusal, Requester, Rng};
+use callfuzz::{dims, Dim, FuzzConfig, Gap, Refusal, Requester, Rng};
 use pivot_schema::media::{Continues, StreamStart};
 use pivot_schema::path::PathHop;
 use rtp_player_core::Opening;
@@ -59,7 +59,7 @@ pub struct Drawn {
     pub(super) seed: u64,
     notes: Vec<Note>,
     lasts_ms: u64,
-    signals_every_ms: u64,
+    change_gap: Gap,
     last_ms: u64,
 }
 
@@ -246,7 +246,6 @@ impl Drawn {
         });
         let refers = if admits.acts { draw.refers() } else { None };
         let moves = if admits.acts { draw.moves() } else { None };
-        let signals_every_ms = config.change_gap.draw(&mut draw.seed.fork("signalled-gap"));
         let last_ms = draw.last_ms();
         let Draw { mut notes, lasts_ms, .. } = draw;
         notes.sort_by_key(|note| (note.when, note.party));
@@ -258,7 +257,7 @@ impl Drawn {
             seed,
             notes,
             lasts_ms,
-            signals_every_ms,
+            change_gap: config.change_gap,
             last_ms,
         }
     }
@@ -267,6 +266,11 @@ impl Drawn {
     /// leaves may talk on.
     pub fn moves(&self) -> Option<(&'static str, bool)> {
         self.moves.map(|moves| (moves.roles()[0], moves.old_port_goes_on()))
+    }
+
+    /// Whether a party that moves its audio comes back to a port it left.
+    pub fn comes_back(&self) -> bool {
+        self.moves.is_some_and(|moves| moves.comes_back())
     }
 
     /// The refusals drawn of its parties' acts.
@@ -282,9 +286,11 @@ impl Drawn {
         self.lasts_ms
     }
 
-    /// How long after one change of the session the parties signal the next one.
-    pub(crate) fn signals_every(&self) -> Duration {
-        Duration::from_millis(self.signals_every_ms)
+    /// How long after one change of the session the parties signal the next one,
+    /// drawn for each.
+    pub(crate) fn signalled_gaps(&self) -> impl FnMut() -> Duration {
+        let (gap, mut rng) = (self.change_gap, Rng::new(self.seed).fork("signalled-gap"));
+        move || Duration::from_millis(gap.draw(&mut rng))
     }
 
     /// How long a call must go on after the move of it, where one is drawn.
