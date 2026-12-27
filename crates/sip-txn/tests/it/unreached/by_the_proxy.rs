@@ -145,7 +145,7 @@ async fn a_refusal_taken_over_leaves_at_once_and_once() {
         awaits_ack: false,
     };
     let peer = Some(PeerAt::from(PeerName::new("box20").unwrap()));
-    let seed = sip_txn::HomedSeed { txn, home: HomeId::FIRST, peer };
+    let seed = sip_txn::HomedSeed { peer, ..txn.into() };
     assert_eq!(node.txn.seed("w0|in|a", vec![seed]).await.expect("seeded"), 1);
     elapse_ms(10).await;
     let refused: Vec<_> = std::iter::from_fn(|| node.proxy.try_recv()).collect();
