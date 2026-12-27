@@ -226,7 +226,7 @@ fn dialog_creating_seed(
     let mut seed = dialled_seed(leg, dialled, record, reads)?;
     if let TxnSeed::ClientInvite { bound_ms, invite_left_ms, provisional, .. } = &mut seed {
         *bound_ms = left;
-        *invite_left_ms = invite_left(record, now_ms);
+        *invite_left_ms = invite_left(leg, record, now_ms);
         if left.is_none() && *invite_left_ms == Some(0) {
             *provisional = drew_provisional(leg);
         }
@@ -235,10 +235,10 @@ fn dialog_creating_seed(
 }
 
 /// What is left at `now_ms` of the INVITE bound the first copy of `record`, an
-/// INVITE this stack sent, started: 0 once it ended, `None` where the record
-/// names no end.
-fn invite_left(record: &RequestRecord, now_ms: i64) -> Option<u64> {
-    let ends_at = record.deadline_ms?;
+/// INVITE sent on `leg`, started: 0 once it ended, `None` where the record names
+/// no end.
+fn invite_left(leg: &Leg, record: &RequestRecord, now_ms: i64) -> Option<u64> {
+    let ends_at = call::helpers::invite_deadline(leg, record)?;
     Some(u64::try_from(ends_at.saturating_sub(now_ms)).unwrap_or(0))
 }
 
@@ -321,7 +321,7 @@ fn sent_invite_seed(
     let provisional = initial_in_flight && drew_provisional(leg) && cancel.is_none();
     let mut seed = client_seed(sent, provisional, cancel, reads)?;
     if let TxnSeed::ClientInvite { ack_ahead, invite_left_ms, .. } = &mut seed {
-        *invite_left_ms = invite_left(record, now_ms);
+        *invite_left_ms = invite_left(leg, record, now_ms);
         *ack_ahead = call::helpers::sent_exchange(dialog)
             .and_then(|x| x.earlier_acks.first())
             .and_then(|newest| {
