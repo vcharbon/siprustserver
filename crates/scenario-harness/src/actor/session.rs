@@ -99,6 +99,9 @@ pub enum SessionChange {
     Stream { add: bool },
     /// The party changes its audio codecs (RFC 3264 §8.3.2).
     Codecs(CodecChange),
+    /// The party takes its media at this address from here, on hold no more
+    /// (RFC 3264 §8.3.1).
+    Move(SocketAddr),
 }
 
 impl SessionChange {
@@ -108,6 +111,7 @@ impl SessionChange {
             SessionChange::Hold(_) => "hold",
             SessionChange::Stream { .. } => "stream",
             SessionChange::Codecs(_) => "codecs",
+            SessionChange::Move(_) => "move",
         }
     }
 }
@@ -190,6 +194,10 @@ impl Sessions {
             }
             SessionChange::Codecs(change) => {
                 self.codecs = self.codecs.changed(change, self.initial_codecs);
+            }
+            SessionChange::Move(address) => {
+                self.address = Some(address);
+                self.stance = Stance::Active;
             }
         }
     }

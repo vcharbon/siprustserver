@@ -232,3 +232,18 @@ fn a_party_at_an_ipv6_address_states_its_family() {
     assert!(offered.contains("o=bob 7 1 IN IP6 2001:db8::7\r\n"), "{offered}");
     assert!(offered.contains("c=IN IP6 2001:db8::7\r\n"), "{offered}");
 }
+
+/// The move resumes a held session, under one identity.
+#[test]
+fn a_party_that_moves_states_its_new_address_and_is_on_hold_no_more() {
+    let at = |port| Some(std::net::SocketAddr::from(([198, 51, 100, 7], port)));
+    let mut s = Sessions::default().at(at(40_000));
+    let d = || DialogKey::of("t1", "t2");
+    s.reoffer(d(), OWN);
+    s.change(SessionChange::Hold(super::Stance::Inactive));
+    assert!(s.reoffer(d(), OWN).contains("a=inactive"));
+    s.change(SessionChange::Move(at(40_004).unwrap()));
+    let moved = s.reoffer(d(), OWN);
+    assert!(moved.contains("m=audio 40004 ") && !moved.contains("a=inactive"), "{moved}");
+    assert_eq!(origin(&moved), "bob 7 3 IN IP4 198.51.100.7");
+}

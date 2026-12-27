@@ -150,6 +150,9 @@ pub enum GoalStep {
     /// `ReInvite` obligation; an UPDATE opens an `Update` one. Either advances
     /// the leg's `reneg` sub-flow once answered.
     Reoffer { change: super::SessionChange, by: Reoffer },
+    /// Refuse every re-INVITE taken from here on with this final (RFC 3261
+    /// §14.2), whatever [`Answers`](super::Answers) stated.
+    RefuseReinvites(u16),
     /// Send `method` on an EARLY dialog, before the INVITE's final: a caller on
     /// its pending INVITE's early dialog, a [`Disposition::Held`](super::Disposition::Held) callee on the
     /// early dialog of `fork` (`None`: its own tag) once that dialog's
@@ -332,6 +335,7 @@ impl GoalStep {
             GoalStep::Update => "update",
             GoalStep::UpdateEarly => "update_early",
             GoalStep::Reoffer { change, .. } => change.label(),
+            GoalStep::RefuseReinvites(_) => "refuse_reinvites",
             GoalStep::EarlyRequest { .. } => "early_request",
             GoalStep::EarlyInfo { .. } => "early_info",
             GoalStep::Ring { .. } => "ring",
