@@ -2,10 +2,12 @@
 //! leg, which its sender's retransmission recovers, or, of a `100`, the next
 //! copy of the INVITE. Drawn from the call's seed alone, before the call is
 //! built, since the lane that carries the call binds its network first: a
-//! message the built call sends none of loses nothing, and the draw says so.
+//! message the built call sends none of loses nothing, and the draw says so
+//! where the call alone tells it ([`note`]).
 
 use scenario_harness::actor::answers::Reply;
-use scenario_harness::actor::{ActorCall, ActorSpec, Disposition, GoalStep, Reoffer};
+use scenario_harness::actor::{ActorCall, ActorSpec, Disposition, GoalStep, Reoffer, Stray};
+use scenario_harness::StrayMethod;
 use sip_net_testkit::{Named, NamedLoss};
 
 use crate::dims::Dim;
@@ -23,38 +25,54 @@ pub fn lost_message(seed: u64, config: &FuzzConfig) -> Option<NamedLoss> {
 }
 
 /// The note of `lost` on `call`: `lost(<message>@<leg>)`, `:unsent` in it
-/// where no goal of the call sends that message.
+/// where nothing in the call sends that message on that leg. Without it a call
+/// may still send none: a CANCEL and the answer it races are known only on the
+/// wire.
 pub(crate) fn note(lost: &NamedLoss, call: &ActorCall) -> String {
-    let unsent = if sends(call, lost.message) { "" } else { ":unsent" };
+    let unsent = if sends(call, lost) { "" } else { ":unsent" };
     format!("lost({}@{}{unsent})", lost.message.word(), lost.leg.unwrap_or("caller"))
 }
 
-/// Whether `call` may send `message`: `false` only where nothing in it does.
-fn sends(call: &ActorCall, message: Named) -> bool {
+/// Whether `call` may send the message of `lost` on its leg: `false` only
+/// where nothing in it does. A transfer re-INVITEs the caller alone, and a
+/// re-INVITE may glare with the other side's offer: 491 (RFC 3261 §14.2).
+fn sends(call: &ActorCall, lost: &NamedLoss) -> bool {
     let any = |of: fn(&GoalStep) -> bool| {
         call.actors.iter().flat_map(|a| &a.goals).any(|goal| of(&goal.step))
     };
     let reinvites = |actor: &ActorSpec| actor.goals.iter().any(|goal| is_reinvite(&goal.step));
     let transfers = any(|step| matches!(step, GoalStep::Refer { .. }));
-    let strays = any(|step| matches!(step, GoalStep::Stray(_)))
-        || call.actors.iter().any(|a| a.side_acts.after_the_call());
+    let is_cancel = |stray: &Stray| stray.method == StrayMethod::Cancel;
+    let strays = call.actors.iter().any(|actor| {
+        let late = actor.side_acts.after_end.as_ref().map(|late| &late.stray);
+        let in_call = actor.goals.iter().filter_map(|goal| match &goal.step {
+            GoalStep::Stray(stray) => Some(stray),
+            _ => None,
+        });
+        in_call.chain(late).any(is_cancel)
+    });
+    let offers = |actor: &&ActorSpec| actor.goals.iter().any(|goal| renegotiates(&goal.step));
+    let sides = call.actors.iter().filter(offers).count() + usize::from(transfers);
     let released = call.silent()
         || crate::wrap::caller_cancels(call)
         || call.actors.iter().any(|a| a.answers.prack == Reply::Never);
-    match message {
+    match lost.message {
         Named::Reliable18x | Named::Prack | Named::PrackOk => {
             call.actors.iter().any(rings_reliably)
         }
         Named::Cancel => released || strays,
-        Named::Reinvite => transfers || call.actors.iter().any(reinvites),
+        Named::Reinvite => transfers && lost.leg.is_none() || call.actors.iter().any(reinvites),
         Named::Refusal | Named::RefusalAck => {
             released
-                || transfers
                 || call.actors.iter().any(refuses)
-                || call.actors.iter().filter(|a| reinvites(a)).count() > 1
+                || (transfers || call.actors.iter().any(reinvites)) && sides > 1
         }
         _ => true,
     }
+}
+
+fn renegotiates(step: &GoalStep) -> bool {
+    matches!(step, GoalStep::Reinvite | GoalStep::Update | GoalStep::Reoffer { .. })
 }
 
 fn is_reinvite(step: &GoalStep) -> bool {
@@ -63,8 +81,10 @@ fn is_reinvite(step: &GoalStep) -> bool {
 
 /// Whether `actor` refuses an INVITE it takes.
 fn refuses(actor: &ActorSpec) -> bool {
-    let rejects = |step: &GoalStep| {
-        matches!(step, GoalStep::Reject { .. } | GoalStep::RefuseReinvites(_) | GoalStep::Final(_))
+    let rejects = |step: &GoalStep| match step {
+        GoalStep::Reject { .. } | GoalStep::RefuseReinvites(_) => true,
+        GoalStep::Final(held) => held.status >= 300,
+        _ => false,
     };
     matches!(actor.disposition, Disposition::Reject(_))
         || actor.answers.reinvite.refuse.is_some()

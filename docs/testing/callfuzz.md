@@ -62,7 +62,9 @@ fails only where the element does not recover.
 - `lost-message`: the first copy of one message is lost, on the caller's leg or the callee's:
   `invite`, `100`, `reliable-18x`, `prack`, `prack-200`, `2xx`, `ack-2xx`, `non-2xx`,
   `ack-non-2xx`, `cancel`, `bye` or `re-invite`. The draw says which, `lost(2xx@caller)`;
-  `:unsent` follows where nothing in the call sends it, and nothing is then lost.
+  `:unsent` follows where nothing in the call sends it, and nothing is then lost. A call may
+  lose nothing without saying so, a 2xx a CANCEL beat for one: `[DROPPED]` in the ladder is
+  what was lost.
 - The rates lose, hold back, repeat or echo any datagram. An exchange meets two at most
   (`--exchange-faults-max`), so a retransmission always gets through.
 - The faults come from the call's seed: a replay loses the same messages.
