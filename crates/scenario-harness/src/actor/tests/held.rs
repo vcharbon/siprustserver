@@ -463,9 +463,14 @@ async fn an_early_act_the_answer_overtakes_is_dropped() {
                 ],
             ),
         ],
-        vec![established_phase()],
+        vec![
+            established_phase(),
+            phase("hung_up", |s| {
+                s.leg_received_method("bob", "BYE") && !s.leg_received_method("bob", "INFO")
+            }),
+        ],
     );
     let verdict = run_call(call, Duration::from_secs(5)).await;
-    assert!(verdict.is_ok(), "the call settles without the INFO, got {verdict:?}");
+    assert!(verdict.is_ok(), "she hangs up without the INFO, got {verdict:?}");
     h.finish().await;
 }

@@ -64,7 +64,8 @@ fails only where the element does not recover.
   `ack-non-2xx`, `cancel`, `bye` or `re-invite`. The draw says which, `lost(2xx@caller)`;
   `:unsent` follows where nothing in the call sends it, and nothing is then lost. A call may
   lose nothing without saying so, a 2xx a CANCEL beat for one: `[DROPPED]` in the ladder is
-  what was lost.
+  what was lost. Few calls send a `cancel` or a `non-2xx`: 1,500 calls lose each message on each
+  leg, 200 do not.
 - The rates lose, hold back, repeat or echo any datagram. An exchange meets two at most
   (`--exchange-faults-max`), so a retransmission always gets through.
 - The faults come from the call's seed: a replay loses the same messages.
