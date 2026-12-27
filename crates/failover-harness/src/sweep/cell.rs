@@ -38,7 +38,7 @@ use super::quiet::{self, Silence};
 use super::uncut::Observed;
 use super::window::{self, Windows};
 use super::SweepShape;
-use super::{new_call, service_deadline};
+use super::{new_call, service_deadline, taken};
 use crate::cluster::{Cluster, ClusterRecipe};
 use crate::incident::Incident;
 use crate::roles::Placement;
@@ -282,8 +282,9 @@ pub async fn run_cell(
     }
     cluster.fh.fired_rows().into_iter().for_each(|fired| cell.fire(fired.row));
     let promised_nothing = quiet::is_promised_nothing(shape, &cell);
-    let given_up = if promised_nothing { Vec::new() } else { parties.given_up() };
-    let mut failures: Vec<String> = unanswered(&given_up, fails_fast).into_iter().collect();
+    let left = || taken::left_unanswered(&cluster, struck_ms);
+    let given_up = || unanswered(&parties.given_up(), fails_fast);
+    let mut failures = Vec::from_iter(if promised_nothing { left() } else { given_up() });
     match (cut, struck) {
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);

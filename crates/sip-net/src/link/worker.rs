@@ -247,7 +247,8 @@ impl Way for Own {
             return Err(SendError { message, kind: SendErrorKind::NotConnected });
         }
         let facts = GoesTo { outside, peer };
-        self.shared.end.put(self.shared.line_for(outside, connection), &facts, buf, None)
+        let line = || Some((self.shared.line_for(outside, connection)?, None));
+        self.shared.end.put(line, &facts, buf).map(drop)
     }
 
     fn reached(&self, outside: Outside, recipient: &Recipient) -> Option<SocketAddr> {

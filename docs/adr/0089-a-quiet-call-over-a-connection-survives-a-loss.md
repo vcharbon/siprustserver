@@ -1,7 +1,8 @@
 # A quiet call over a connection survives a loss
 
 **Status:** accepted. Extends ADR-0055 (what a loss may change), ADR-0085 (SIP over connections) and
-ADR-0090 (the front proxy holds the connections). It holds for the loss of one worker, or of its link.
+ADR-0090 (the front proxy holds the connections). It holds for the loss of one
+worker, and for a reset of its link.
 
 **Owner:** `crates/failover-harness/src/sweep/{quiet,at}.rs`, `sweep/uncut/lateness.rs`;
 `crates/sip-net/src/link/{outbox,line,proxy}.rs`, `crates/sip-proxy/src/core/connections.rs`.
@@ -77,7 +78,8 @@ A cell measures its silence from its own recorded messages; its plan is never be
 quiet counts for nothing, and a shape with no silence fails its test. The count of quiet Guaranteed
 cells is held exactly by `quiet-sweep.ratchet`, apart from the turn-point sweep's.
 
-A stream call that was not quiet is still held to R3 and R4, and to the protocol. The one gap it
+A stream call that was not quiet is still held to R3 and R4, and to the protocol: a worker that
+outlives the loss answers each request it took. The one gap it
 may leave in a dialog's CSeqs is that of a request the capture shows lost on a link.
 
 ### 5. What a lost link had taken is written again, or goes to the call's other owner
@@ -90,6 +92,8 @@ may leave in a dialog's CSeqs is that of a request the capture shows lost on a l
   message the proxy kept or is given for it goes, the same bytes, to the other worker the call's signed
   cookie names. With no such worker, or no link to it, it is refused to its sender (ADR-0090 §4). An
   initial INVITE goes to nobody else: the callee could ring twice.
+- **A live worker that stops reading is lost too**, once its queue and the kernel's buffers are full for
+  as long as a silent machine is given. It is past serving, and its calls are refused while it lives.
 - **The backup asks before it serves.** A message that comes on a link for another worker's call is
   held while that worker's death is asked of the replication, however lately it was heard. Alive, the
   worker keeps the call and the request is refused.

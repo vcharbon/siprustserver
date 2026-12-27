@@ -107,7 +107,8 @@ async fn a_message_with_no_other_owner_comes_back() {
 }
 
 /// A link that breaks between two living ends is resumed: the worker has each message of
-/// the proxy, the proxy no message of the worker twice, and the other owner nothing.
+/// the proxy, in order, and again at most those the break left unacknowledged; the proxy
+/// has no message of the worker twice, and the other owner nothing.
 #[tokio::test(start_paused = true)]
 async fn a_link_that_breaks_loses_nothing_for_the_worker_and_repeats_nothing_to_the_proxy() {
     let streams = SimulatedStreams::new(TRANSIT);
@@ -122,9 +123,11 @@ async fn a_link_that_breaks_loses_nothing_for_the_worker_and_repeats_nothing_to_
     tokio::task::yield_now().await;
     assert_eq!(streams.reset(at(PROXY), at(WORKER)), 1);
     advance_settled(GIVEN_UP).await;
-    let mut had = lengths(&*its.tcp);
-    had.dedup();
-    assert_eq!(had, [1, 2, 3].map(|len| asks(len).len()));
+    let had = lengths(&*its.tcp);
+    let [first, second, third] = [1, 2, 3].map(|len| asks(len).len());
+    let resent = had.strip_prefix(&[first]).expect("the first, acknowledged, once");
+    assert!(resent.ends_with(&[second, third]), "in order: {had:?}");
+    assert!([second, third].iter().all(|len| resent.iter().filter(|r| *r == len).count() <= 2));
     let told = lengths(&*proxy.tcp);
     let mut once = told.clone();
     once.dedup();

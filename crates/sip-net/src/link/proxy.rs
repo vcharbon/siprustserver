@@ -149,13 +149,14 @@ impl Shared {
     /// if its worker said that it reached nobody, naming the peer that sent it.
     fn take_back(&self, line: &Line) {
         let another = |given: &Given| self.line_to(given.other?);
-        self.end.take_back(line, another, |inlet, came: CameOn, message| {
+        let moved = self.end.take_back(line, another, |inlet, came: CameOn, message| {
             let sender = came.peer.map(|peer| {
                 Box::new(PeerAt { name: peer.name.clone(), last_at: Some(peer.ends.peer) })
             });
             let packet = UdpPacket::unparsed(message, line.far, self.end.now_ms());
             inlet.give_back(UdpPacket { meant_for: sender, unreached: true, ..packet });
         });
+        self.end.tally.to_the_other.fetch_add(moved, Relaxed);
     }
 
     async fn take(&self, line: &Line, message: Bytes) {
@@ -258,15 +259,14 @@ impl Way for Own {
             Origin::Nobody => (None, false),
         };
         let facts = CameOn { outside, peer, unreached };
-        let Shared { end, .. } = &*self.shared;
-        if let Some(line) = self.shared.line_to(dst) {
-            return end.put(Some(line), &facts, buf, other);
-        }
-        let to_the_other = other.and_then(|other| self.shared.line_to(other));
-        if to_the_other.is_some() {
+        let its_own = || Some((self.shared.line_to(dst)?, other));
+        let of_the_other = || Some((self.shared.line_to(other?)?, None));
+        let end = &self.shared.end;
+        let taken = end.put(|| its_own().or_else(of_the_other), &facts, buf)?;
+        if taken.far != canonical(dst) {
             bump(&end.tally.to_the_other);
         }
-        end.put(to_the_other, &facts, buf, None)
+        Ok(())
     }
 
     fn reached(&self, _: Outside, _: &Recipient) -> Option<SocketAddr> {

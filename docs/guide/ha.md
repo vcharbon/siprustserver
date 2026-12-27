@@ -132,7 +132,8 @@ the whole call under it.
   goes silent.
 - A busier call has no promise on how it goes on or ends, but R3 and R4 hold.
 
-This holds when one worker is lost, or its link to the proxy. A planned exit of a worker and the loss
+This holds when one worker is lost, or when its link to the proxy is reset. It does not hold when that
+link goes silent with the two ends alive: what the worker sent on it in the last second is lost. A planned exit of a worker and the loss
 of a proxy are not covered yet: they can end these calls.
 
 ### R2. When protection fails, a call is never worse off than without HA

@@ -82,8 +82,10 @@ pub(super) fn owner_by_hearing(
         return Owner::Here;
     }
     let Some(streams) = &ctx.peer_streams else { return Owner::Here };
-    let held = || confirm_routed(ctx, primary, Routed { event: event.clone(), refuted });
-    match streams.hearing(primary) {
+    let hearing = streams.hearing(primary);
+    let asked = (primary, hearing == Hearing::Heard);
+    let held = || confirm_routed(ctx, asked, Routed { event: event.clone(), refuted });
+    match hearing {
         Hearing::NoFlow => Owner::Here,
         Hearing::Heard if !confirming(ctx, primary) && !came_on_a_connection(ctx, event) => {
             Owner::Primary(primary.to_string())

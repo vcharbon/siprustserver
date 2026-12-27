@@ -149,7 +149,8 @@ impl FailoverHarness {
     }
 
     /// A request on its way is lost from here on, and nobody sends it again: each dialog
-    /// may miss one CSeq (RFC 3261 §12.2.2 lets a UAS read a gap).
+    /// may miss one CSeq (RFC 3261 §12.2.2 lets a UAS read a gap). The audit of the same gap
+    /// still asks the capture for the request it lost.
     pub fn excuse_one_lost_request(&self) {
         let why = "a request on a connection was lost with it, and is sent once";
         for party in self.harness.judged_parties() {

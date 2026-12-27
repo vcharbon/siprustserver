@@ -266,10 +266,10 @@ the proxy nodes reach the SIP port of a worker on TCP.
 | `max_message` | 163 840 bytes | The longest message, with what the link adds. At least `max_message` of each address plus 98 304. |
 | `max_unwritten` | 8 MiB | The bytes that wait to be written. Past it, a request is refused at once. |
 | `max_queued` | 8192 | The messages that wait to be read, for each address. Past it, the side stops reading. |
-| `write_within` | 10 s | A link that does not write a message in this time is closed and opened again. Below 32 s. |
+| `write_within` | 10 s | A link that does not write a message in this time is closed and opened again. Below 32 s, and at least twice `unacknowledged`. |
 | `connect_within`, `reopened_after` | 500 ms, 100 ms | The time to open a link, and the pause before the next try. |
 | `resumed_within` | 500 ms | A link that breaks is opened again at once. Past this time, its messages go to the other worker of each call. |
-| `unacknowledged` | 500 ms | The time without an acknowledgement after which the machine of the worker is lost. The kernel sees it up to twice as late. |
+| `unacknowledged` | 500 ms | The time without an acknowledgement after which the machine of the worker is lost. The kernel sees it up to twice as late. A worker that reads nothing for this time, its queue full, is lost too. |
 | `keepalive` | 1 s | The silence after which the kernel asks the other machine if it is there. |
 | `max_lines` | 64 | The links a worker accepts. |
 
@@ -291,7 +291,7 @@ proxy that stops, can end calls of these peers.
 | `sip_net_link_unopened_total` | Tries of the proxy to open a link that failed. It climbs while a worker is out. If it climbs with all the workers up, the address the links leave from is wrong. |
 | `sip_net_link_misread_total`, `sip_net_link_unserved_total`, `sip_net_link_turned_away_total` | Always 0. If not, the proxy and the worker do not have the same addresses, or a connection came from an address that is not a proxy. |
 | `sip_net_link_unsent_total` | Messages that no link took: none open, or full. |
-| `sip_net_link_resumed_total` | Links that broke and were opened again in time, with no message lost. If it climbs with no worker restarted, look at the network between the proxies and the workers. |
+| `sip_net_link_resumed_total` | Links that broke and were opened again in time. If it climbs with no worker restarted, look at the network between the proxies and the workers. |
 | `sip_net_link_to_the_other_total` | Messages given to the other worker of their call, because the first was out of reach. It climbs when a worker is lost, and stops when it is back. |
 | `sip_net_listener_*`, `sip_net_connections_open`, `sip_net_messages_total`, `sip_net_message_limit_total` | The connections and the messages of each peer, see [overload.md](overload.md). |
 | `sip_proxy_worker_pool_empty` | The proxy knows no worker. |

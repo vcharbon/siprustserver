@@ -176,17 +176,19 @@ impl End {
     }
 
     /// `line` takes no more, and each message on it that the other end may not have goes on
-    /// the line `another` finds for it, once, else to `give_back` with what it states.
+    /// the line `another` finds for it, once, else to `give_back` with what it states. How
+    /// many went on another.
     pub fn take_back<S: Stated>(
         &self,
         line: &Line,
         another: impl Fn(&Given) -> Option<Arc<Line>>,
         give_back: impl Fn(&Inlet, S, Bytes),
-    ) {
+    ) -> u64 {
+        let mut moved: u64 = 0;
         for given in line.outbox.take_all() {
             let last = Given { other: None, ..given.clone() };
             if another(&given).is_some_and(|other| other.outbox.push(last).is_ok()) {
-                bump(&self.tally.to_the_other);
+                moved = moved.saturating_add(1);
                 continue;
             }
             let Ok((facts, message)) = S::take(&given.message) else { continue };
@@ -194,6 +196,7 @@ impl End {
                 give_back(inlet, facts, message);
             }
         }
+        moved
     }
 
     pub fn now_ms(&self) -> u64 {
@@ -206,21 +209,18 @@ impl End {
         lines.iter().rev().find(|line| !line.outbox.is_ending() && sought(line)).cloned()
     }
 
-    /// Puts `message` on `line`, stating `facts`, for `other` where that line is lost;
-    /// refused where there is none or it has no room.
+    /// Puts `message`, stating `facts`, on the line `find` gives now, and with it who else
+    /// may take it where that line is lost; refused where there is none or it has no room.
+    /// `find` is asked again where the line ended meanwhile, so it gives none that ends.
     pub fn put(
         &self,
-        line: Option<Arc<Line>>,
+        find: impl Fn() -> Option<(Arc<Line>, Option<SocketAddr>)>,
         facts: &impl Stated,
         message: &[u8],
-        other: Option<SocketAddr>,
-    ) -> Result<(), SendError> {
+    ) -> Result<Arc<Line>, SendError> {
         let refused = |kind, message: &str| {
             bump(&self.tally.unsent);
             Err(SendError { message: message.to_string(), kind })
-        };
-        let Some(line) = line else {
-            return refused(SendErrorKind::NotConnected, "no link carries it");
         };
         let Ok(message) = facts.stamp(message) else {
             return refused(SendErrorKind::NotConnected, "it cannot state whose it is");
@@ -228,11 +228,16 @@ impl End {
         if message.len() > self.limits.max_message {
             return refused(SendErrorKind::MessageTooLong, "longer than a link carries");
         }
-        match line.outbox.push(Given { message, other }) {
-            Ok(()) => Ok(()),
-            Err(Refused::Ending) => refused(SendErrorKind::NotConnected, "the link ends"),
-            Err(Refused::Full) => refused(SendErrorKind::WouldBlock, "the link has no room"),
+        while let Some((line, other)) = find() {
+            match line.outbox.push(Given { message: message.clone(), other }) {
+                Ok(()) => return Ok(line),
+                Err(Refused::Ending) => {}
+                Err(Refused::Full) => {
+                    return refused(SendErrorKind::WouldBlock, "the link has no room")
+                }
+            }
         }
+        refused(SendErrorKind::NotConnected, "no link carries it")
     }
 
     pub fn counters(&self) -> LinkCounters {

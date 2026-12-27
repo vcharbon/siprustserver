@@ -113,16 +113,43 @@ fn a_confirmation_holds_at_most_held_max_routed_messages() {
         refuted,
     };
     assert_eq!(
-        book.start_pending("w0", Told::Routed, Some((routed(Refuted::Left), HELD_MAX))),
+        book.start_pending(
+            "w0",
+            Told::Routed { heard: false },
+            Some((routed(Refuted::Left), HELD_MAX))
+        ),
         (true, true)
     );
     for _ in 1..HELD_MAX {
-        let (started, held) =
-            book.start_pending("w0", Told::Routed, Some((routed(Refuted::Left), HELD_MAX)));
+        let (started, held) = book.start_pending(
+            "w0",
+            Told::Routed { heard: false },
+            Some((routed(Refuted::Left), HELD_MAX)),
+        );
         assert!(!started && held, "one wait, the message held");
     }
     let foreign = Refuted::DroppedAsForeign { received: Instant::now() };
-    let past = book.start_pending("w0", Told::Routed, Some((routed(foreign), HELD_MAX)));
+    let past =
+        book.start_pending("w0", Told::Routed { heard: false }, Some((routed(foreign), HELD_MAX)));
     assert_eq!(past, (false, false), "one past the cap is not held");
     assert_eq!(book.end_pending("w0").held.len(), HELD_MAX);
+}
+
+/// A confirmation asked for a message that came on a connection, its worker
+/// heard, holds no datagram for that worker until something else doubts it.
+#[test]
+fn a_question_about_a_heard_worker_doubts_it_only_with_another_verdict() {
+    let book = VerdictBook::default();
+    for (told, doubted) in [
+        (Told::Routed { heard: true }, false),
+        (Told::Routed { heard: false }, true),
+        (Told::Routed { heard: true }, true),
+    ] {
+        book.start_pending("w0", told, None);
+        assert_eq!(book.is_doubted("w0"), doubted);
+    }
+    book.end_pending("w0");
+    assert!(!book.is_doubted("w0"));
+    book.start_pending("w0", Told::Notice { seq: 1 }, None);
+    assert!(book.is_doubted("w0"));
 }

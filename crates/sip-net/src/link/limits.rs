@@ -17,7 +17,9 @@ pub struct LinkLimits {
     /// long as a dead node is not known to be. A message past them is refused, and the
     /// connection goes on.
     pub max_unwritten: usize,
-    /// The longest time one message may take to be written.
+    /// The longest time one message may take to be written, at least twice
+    /// [`unacknowledged`](Self::unacknowledged): the kernel first gives up what it holds,
+    /// or a message written again elsewhere could still reach the far end.
     pub write_within: Duration,
     /// The longest time to open the connection.
     pub connect_within: Duration,
@@ -29,7 +31,8 @@ pub struct LinkLimits {
     pub resumed_within: Duration,
     /// How long what is written may stay unacknowledged before the far machine is lost
     /// ([`sockets`](Self::sockets)). The kernel sees it at its next retransmission, so up to
-    /// twice as late.
+    /// twice as late. A machine that answers but takes nothing for so long, its process
+    /// having stopped reading and its buffers being full, is lost as well.
     pub unacknowledged: Duration,
     /// The silence after which the kernel asks the far machine whether it is there, in whole
     /// seconds, so that a link nothing is sent on is lost with it too.
@@ -96,6 +99,13 @@ impl LinkLimits {
                 self.keepalive
             ));
         }
+        if self.unacknowledged.saturating_mul(2) > self.write_within {
+            return Err(format!(
+                "write_within of the link, {:?}, is under twice its unacknowledged, {:?}: a \
+                 message given to another worker could still reach the first",
+                self.write_within, self.unacknowledged
+            ));
+        }
         if self.write_within >= TIMER_F {
             return Err(format!(
                 "write_within of the link, {:?}, is not under {TIMER_F:?}: what it gives back \
@@ -145,6 +155,7 @@ mod tests {
             (LinkLimits { max_unwritten: GOOD.max_message - 1, ..GOOD }, "never find room"),
             (LinkLimits { keepalive: Duration::from_millis(999), ..GOOD }, "whole ones"),
             (LinkLimits { write_within: TIMER_F, ..GOOD }, "given up already"),
+            (LinkLimits { write_within: Duration::from_millis(999), ..GOOD }, "still reach"),
         ];
         for (limits, why) in refused {
             let said = limits.validate().expect_err(why);

@@ -644,15 +644,15 @@ fn spawn_wire(shared: Arc<SimShared>, src: SocketAddr, dst: SocketAddr) -> Wire 
             Duration::from_millis(wire.max(node).max(1))
         };
         let dead = || dir_actor.is_dead() || view.node_fault().cut;
-        let held = || {
+        let stalled = || {
             let node = view.node_fault();
             dir_actor.stalled.load(Ordering::SeqCst)
                 || node.stalled
                 || (node.served_stalled && shared_actor.is_listener(view.wire.0))
-                || view.partitioned()
         };
+        let held = || stalled() || view.partitioned();
         let let_through = async || {
-            while held() && !dead() {
+            while stalled() && !dead() {
                 dir_actor.wake.notified().await;
             }
         };

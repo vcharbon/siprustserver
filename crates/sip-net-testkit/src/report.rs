@@ -453,7 +453,8 @@ fn paired_sip_entries(
     // fabric's pre-ingress synthetic reply — is not an
     // entry, so fully-recorded reports carry no duplicate.)
     for r in &recvs {
-        if r.paired || recorded_binds.contains(&r.src) {
+        let came_twice_on_a_link = link_label(r.bind_key).is_some();
+        if r.paired || (recorded_binds.contains(&r.src) && !came_twice_on_a_link) {
             continue;
         }
         out.push((
@@ -529,7 +530,7 @@ mod tests {
     }
 
     /// A link that is lost gives what its end never took to another of its label, and to
-    /// none of another.
+    /// none of another; a message that comes twice on links shows twice.
     #[test]
     fn a_message_a_link_gave_to_another_end_went_there() {
         const SENDER: &str = "127.0.0.1:5080#one";
@@ -543,13 +544,16 @@ mod tests {
                 send(SENDER, "127.0.0.1:5091", ok, 3),
                 arrive(taker, "127.0.0.1:5080", ok, 4),
             ];
-            let entries = to_sip_entries(&evs);
-            assert_eq!(entries.len(), 1);
-            (entries[0].to.port(), entries[0].delivered)
+            let shown = |evs: &[_]| -> Vec<_> {
+                to_sip_entries(evs).iter().map(|e| (e.to.port(), e.delivered)).collect()
+            };
+            let once = shown(&evs);
+            let again = arrive(LOST, "127.0.0.1:5080", ok, 5);
+            (once, shown(&[evs, vec![again]].concat()).len())
         };
-        assert_eq!(entry("127.0.0.1:5092#one"), (5092, true));
-        assert_eq!(entry("127.0.0.1:5092#two"), (5091, false));
-        assert_eq!(entry("127.0.0.1:5092"), (5091, false));
+        assert_eq!(entry("127.0.0.1:5092#one"), (vec![(5092, true)], 2));
+        assert_eq!(entry("127.0.0.1:5092#two"), (vec![(5091, false), (5092, true)], 2));
+        assert_eq!(entry("127.0.0.1:5092"), (vec![(5091, false)], 1));
     }
 
     /// Both halves of one wire message — the send stamp and its paired arrival

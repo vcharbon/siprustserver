@@ -49,7 +49,8 @@ pub enum Fault {
         rate: LinkRate,
     },
     /// Pause delivery on `src → dst`: the staging queue grows, nothing is
-    /// delivered, until a matching [`Fault::Resume`].
+    /// delivered, the end of a stream included, until a matching
+    /// [`Fault::Resume`].
     Stall {
         /// Source endpoint.
         src: SocketAddr,
