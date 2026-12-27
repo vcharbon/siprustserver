@@ -63,29 +63,22 @@ async fn a_call_built_alone_from_its_seed_is_the_call_of_the_run() {
     }
 }
 
-/// A party of a transferred call refuses no renegotiation: its realigns
-/// settle the transfer. One of any other call may.
+/// The parties of a cell may refuse a renegotiation.
 #[tokio::test(start_paused = true)]
-async fn only_a_call_without_a_transfer_refuses_a_renegotiation() {
+async fn a_party_drawn_to_answer_late_may_refuse_a_renegotiation() {
     let h = Harness::new("cells-refusals");
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
-    let charlie = h.agent("charlie", "127.0.0.1:5080").await;
-    let refusing = |filter: &str| {
-        let config = FuzzConfig::default().with(callfuzz::Dim::Answers, 100);
-        let cells = Cells::new(&Filter::parse(filter).unwrap(), config).unwrap();
-        let refuses = |n: usize| {
-            let token = format!("{filter}-{n}");
-            let (peer, target) = (&bob, Some(&charlie));
-            let env = CallEnv::for_functional(&alice, peer, target, bob.addr(), "X-Test", token);
-            let call = cells.build(&env).expect("the call builds");
-            let answers = call.actors.iter().map(|a| a.answers);
-            answers.into_iter().any(|a| a.reinvite.refuse.or(a.update.refuse).is_some())
-        };
-        (0..40).filter(|&n| refuses(n)).count()
+    let config = FuzzConfig::default().with(callfuzz::Dim::Answers, 100);
+    let cells = Cells::new(&Filter::default(), config).unwrap();
+    let refuses = |n: &usize| {
+        let token = format!("refusals-{n}");
+        let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", token);
+        let call = cells.build(&env).expect("the call builds");
+        let answers = call.actors.iter().map(|a| a.answers);
+        answers.into_iter().any(|a| a.reinvite.refuse.or(a.update.refuse).is_some())
     };
-    assert_eq!(refusing("xfer=blind"), 0);
-    assert!(refusing("xfer=none") > 10);
+    assert!((0..40).filter(refuses).count() > 10);
     h.finish().await;
 }
 

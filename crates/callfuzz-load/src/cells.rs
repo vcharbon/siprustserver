@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use callfuzz::{call_seed, FuzzConfig, FuzzWrap, Policy, Rng};
-use callshapes::generator::{self, AfterAnswer, Cell, Ending, Talk};
+use callshapes::generator::{self, AfterAnswer, Cell, Ending, Talk, Transferred};
 use callshapes::plan::{Script, Stage};
 use callshapes::shapes::default_binder;
+use e2e_model::ShapeDescriptor;
 use scenario_harness::actor::{ActorCall, ActorScenario, Branch, GoalStep};
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::StepError;
@@ -17,6 +18,19 @@ use crate::audio::{binds_events, carried_by, Admits, Drawn};
 
 /// The shape's id.
 pub const CELL_ID: &str = "fz_cell";
+
+/// The party a cell's transfer goes to.
+const TARGET: &str = "charlie";
+
+/// The shape, without its load body: the callees it binds.
+pub fn shape() -> ShapeDescriptor {
+    ShapeDescriptor::new(CELL_ID)
+}
+
+/// Whether every callee of `cell` is one [`shape`] binds.
+fn is_bound(cell: &Cell) -> bool {
+    cell.transfer == Transferred::None || shape().callee_legs().iter().any(|l| l.role == TARGET)
+}
 
 /// The REFER a party's peer refuses 405, as it does each one it takes.
 const REFERS: Script = Script::ReferRefused { refer_to: "<sip:15550100@example.com>" };
@@ -28,7 +42,7 @@ const REFERS: Script = Script::ReferRefused { refer_to: "<sip:15550100@example.c
 pub struct Filter(Vec<(String, Vec<String>, bool)>);
 
 impl Filter {
-    /// Reads `then=reinvite|hold,xfer=none,end!=ack-withheld`: `=` keeps the
+    /// Reads `then=reinvite|hold,talk=short,end!=ack-withheld`: `=` keeps the
     /// values listed, `!=` leaves them out. A dimension or a value no cell
     /// spells is refused.
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -52,11 +66,12 @@ impl Filter {
         Ok(Self(terms))
     }
 
-    /// This filter, with the terms of `base` on the dimensions it does not
-    /// name.
+    /// This filter on top of `base`: a `=` term takes the place of the terms
+    /// `base` has on its dimension, a `!=` term leaves its values out too.
     pub fn over(mut self, base: Self) -> Self {
-        let named: Vec<String> = self.0.iter().map(|(name, ..)| name.clone()).collect();
-        self.0.extend(base.0.into_iter().filter(|(name, ..)| !named.contains(name)));
+        let kept = self.0.iter().filter(|(_, _, keeps)| *keeps);
+        let restated: Vec<String> = kept.map(|(name, ..)| name.clone()).collect();
+        self.0.extend(base.0.into_iter().filter(|(name, ..)| !restated.contains(name)));
         self
     }
 
@@ -96,13 +111,21 @@ struct Placed {
 }
 
 impl Cells {
-    /// The cells `filter` keeps of those `config` leaves in
-    /// ([`FuzzConfig::cells`]), what it names over what `config` does, fuzzed
-    /// under `config`; the parties of an answered call probe their dialog
-    /// where it says so ([`generator::probed_plan`]).
+    /// The cells whose callees the shape binds ([`shape`]) that `filter`, over
+    /// the one of `config` ([`FuzzConfig::cells`], [`Filter::over`]), keeps,
+    /// fuzzed under `config`; the parties of an answered call probe their
+    /// dialog where it says so ([`generator::probed_plan`]). A filter that
+    /// keeps no such cell is refused.
     pub fn new(filter: &Filter, config: FuzzConfig) -> Result<Self, String> {
-        let kept = filter.clone().over(Filter::parse(config.cells)?).cells()?;
-        Ok(Self { cells: kept, config, placed: Mutex::default() })
+        let mut cells = filter.clone().over(Filter::parse(config.cells)?).cells()?;
+        cells.retain(is_bound);
+        if cells.is_empty() {
+            return Err(format!(
+                "every cell the filter keeps transfers its call to {TARGET}, a party {CELL_ID} \
+                 does not bind"
+            ));
+        }
+        Ok(Self { cells, config, placed: Mutex::default() })
     }
 
     /// The seed of the run's `nth` call, from 0.

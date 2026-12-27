@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use callfuzz::dims::TABLE;
 use callfuzz::Dim;
@@ -6,6 +6,7 @@ use e2e_model::EndpointConfig;
 use loadgen::app::parse_from;
 
 use super::*;
+use crate::cells::CELL_ID;
 
 /// The flags the command line `args` states after the command's name.
 fn flags(args: &[&str]) -> FuzzFlags {
@@ -84,28 +85,65 @@ fn the_command_line_is_refused_where_a_flag_states_nothing_it_may() {
     assert!(refused("--fuzz-cells", "then=dance").contains("no cell states then=dance"));
 }
 
-/// The black-box draw leaves out what the preset names; a rate, or the
-/// dimension of a cell, stated beside it holds over it.
+/// What docs/testing/callfuzz.md types to put each row of its table back:
+/// beside `--fuzz-black-box`, the last in its place.
+const KEEPALIVE: &str = "end=caller-bye|callee-bye|cancel-before-1xx|cancel-crossing-1xx|\
+    cancel-after-1xx|cancel-then-early-bye|cancel-crossing-final|cancel-after-final|\
+    ack-withheld|bye-before-ack|prack-withheld|bye-crossing-ack|keepalive-unanswered";
+const PRACK: &str = "end=caller-bye|callee-bye|cancel-before-1xx|cancel-crossing-1xx|\
+    cancel-after-1xx|cancel-then-early-bye|cancel-crossing-final|cancel-after-final|\
+    ack-withheld|bye-before-ack|prack-withheld|bye-crossing-ack|prack-unanswered";
+const PROBED: [&str; 6] = [
+    "--fuzz-cells",
+    "end!=keepalive-unanswered|prack-unanswered",
+    "--fuzz-rate",
+    "nat=0",
+    "--fuzz-rate",
+    "origin-break=0",
+];
+
+/// The black-box draw leaves out what the preset names. Each term the page
+/// gives puts its row back and nothing else.
 #[test]
-fn the_black_box_draw_yields_to_what_is_stated_beside_it() {
+fn each_row_of_the_black_box_draw_is_put_back_as_the_page_types_it() {
     let config = |args: &[&str]| flags(args).config().unwrap();
-    let rates =
-        |config: &FuzzConfig| [Dim::Copy, Dim::Nat, Dim::OriginBreak].map(|d| config.pct(d));
-    let plain = config(&["--fuzz-black-box"]);
-    assert_eq!((rates(&plain), plain.probe), ([0, 0, 0], false));
-    assert_eq!(rates(&config(&["--fuzz-rate", "nat=20", "--fuzz-black-box"])), [0, 20, 0]);
-    let draws = |args: &[&str], ending: &str| {
+    let endings = |args: &[&str]| -> BTreeSet<String> {
         let cells = Fuzzed::default().cells(&flags(args)).unwrap();
-        let ending = format!("end={ending}");
-        (0..2000).any(|n| cells.cell_of(cells.seed_at(n)).to_string().contains(&ending))
+        let word = |cell: &str| cell.split(' ').find(|w| w.starts_with("end=")).map(str::to_owned);
+        (0..40_000).filter_map(|n| word(&cells.cell_of(cells.seed_at(n)).to_string())).collect()
     };
-    let short = ["--fuzz-cells", "then=bye,talk=short,xfer=none"];
-    let black_box = ["--fuzz-black-box", short[0], short[1]];
-    for ending in ["keepalive-unanswered", "prack-unanswered"] {
-        assert!(draws(&short, ending) && !draws(&black_box, ending), "{ending}");
-        let stated = format!("end={ending}");
-        assert!(draws(&["--fuzz-black-box", "--fuzz-cells", &stated], ending), "{ending}");
+    let plain = config(&["--fuzz-black-box"]);
+    let rates = [Dim::Copy, Dim::Nat, Dim::OriginBreak].map(|dim| plain.pct(dim));
+    assert_eq!((rates, plain.probe), ([0, 0, 0], false));
+    for (dim, rate, pct) in [
+        (Dim::Copy, "copy=5", 5),
+        (Dim::Nat, "nat=20", 20),
+        (Dim::OriginBreak, "origin-break=5", 5),
+    ] {
+        let stated = config(&["--fuzz-black-box", "--fuzz-rate", rate]);
+        assert_eq!(stated, plain.with(dim, pct), "{rate}");
     }
+    let (every, fair) = (endings(&[]), endings(&["--fuzz-black-box"]));
+    let left_out: Vec<&String> = every.difference(&fair).collect();
+    assert_eq!(left_out, ["end=keepalive-unanswered", "end=prack-unanswered"]);
+    for (term, back) in [(KEEPALIVE, left_out[0]), (PRACK, left_out[1])] {
+        let stated = endings(&["--fuzz-black-box", "--fuzz-cells", term]);
+        assert_eq!(stated.difference(&fair).collect::<Vec<_>>(), [back], "{term}");
+        assert!(stated.is_superset(&fair), "{term}");
+    }
+    assert_eq!(config(&PROBED), FuzzConfig { probe: true, cells: "", ..plain });
+    assert_eq!(endings(&PROBED), fair);
+}
+
+/// An ending left out beside the preset leaves the preset's own out too.
+#[test]
+fn a_term_that_leaves_cells_out_adds_to_the_black_box_draw() {
+    let args = ["--fuzz-black-box", "--fuzz-cells", "end!=ack-withheld,then=bye,talk=short"];
+    let cells = Fuzzed::default().cells(&flags(&args)).unwrap();
+    let drawn = (0..2000).map(|n| cells.cell_of(cells.seed_at(n)).to_string());
+    let left_out = ["end=ack-withheld", "end=keepalive-unanswered", "end=prack-unanswered"];
+    let found: Vec<String> = drawn.filter(|c| left_out.iter().any(|out| c.contains(out))).collect();
+    assert_eq!(found, Vec::<String>::new());
 }
 
 /// The registry of a run between a caller and a callee, under the flags

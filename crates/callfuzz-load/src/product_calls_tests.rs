@@ -9,7 +9,7 @@ use scenario_harness::Harness;
 use sip_message::generators::InDialogMethod;
 
 use super::tests::registry;
-use super::*;
+use crate::cells::CELL_ID;
 
 /// The first `count` calls the shape `id` builds under the flags `args`.
 async fn built(id: &str, args: &[&str], count: usize) -> Vec<ActorCall> {
