@@ -28,6 +28,9 @@ use crate::types::{ConnectionId, PeerAt, Recipient, SendError, SendErrorKind, Ud
 /// The wait after a failed accept, so that a lasting failure does not spin.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(10);
 
+/// How an answer begins.
+const ANSWER: &[u8] = b"SIP/2.0 ";
+
 /// Whether an address may be a front proxy's.
 pub type MayBeProxy = Arc<dyn Fn(IpAddr) -> bool + Send + Sync>;
 
@@ -138,6 +141,9 @@ impl Shared {
 
     fn take(&self, line: &Line, message: &[u8]) {
         let Some((came, message)) = self.end.read::<CameOn>(message) else { return };
+        if came.unreached && !message.starts_with(ANSWER) {
+            return bump(&self.end.tally.misread);
+        }
         let key = came.peer.as_ref().map(|peer| {
             let key = self.keys.of(&peer.name);
             poison::link(&self.named).entry(key).or_insert_with(|| peer.name.clone());
@@ -145,7 +151,10 @@ impl Shared {
         });
         let connection = Some(ConnectionId::of_peer(u64::from(line.serial), key));
         let packet = UdpPacket::unparsed(message, line.far, 0);
-        self.end.deliver(came.outside, UdpPacket { connection, peer: came.peer, ..packet });
+        self.end.deliver(
+            came.outside,
+            UdpPacket { connection, peer: came.peer, unreached: came.unreached, ..packet },
+        );
     }
 
     /// The line of `connection` where it is still open, else the most recent.
@@ -174,13 +183,13 @@ impl Way for Own {
         whose: Whose<'_>,
     ) -> Result<(), SendError> {
         let (peer, connection) = match whose {
-            Whose::To(Recipient::Peer(peer)) => (Some(peer.clone()), None),
-            Whose::To(Recipient::Connection(connection)) => {
+            Whose::To(Some(Recipient::Peer(peer))) => (Some(peer.clone()), None),
+            Whose::To(Some(Recipient::Connection(connection))) => {
                 let named = poison::link(&self.shared.named);
                 let name = connection.peer().and_then(|key| named.get(&key).cloned());
                 (name.map(PeerAt::from), Some(*connection))
             }
-            Whose::Nobody | Whose::From(_) => (None, None),
+            Whose::To(None) | Whose::Of(_) => (None, None),
         };
         if peer.is_some() != (outside.transport == Transport::Tls) {
             bump(&self.shared.end.tally.unsent);

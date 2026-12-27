@@ -139,7 +139,8 @@ the cookie.
 An in-dialog request whose two workers are
 both absent or not `Alive`, or that reaches a proxy before its first
 worker view, is dropped and counted
-(`sip_proxy_no_target_dropped_total{kind}`), never answered `503`: the
+(`sip_proxy_no_target_dropped_total{kind}`), never answered `503` (but on a
+connection, ADR-0090 §4): the
 sender's retransmission reaches the next view. A worker that receives a
 copy of a replicated call's initial INVITE (the call's CSeq, and a branch
 naming the call's server transaction, unanswered or answered 2xx in the

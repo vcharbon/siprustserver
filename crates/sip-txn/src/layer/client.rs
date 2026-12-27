@@ -353,6 +353,9 @@ impl Owner {
         resp: SipResponse,
         arrival: Arrival,
     ) {
+        if self.is_told_unreached {
+            return self.take_unreached(homes, resp).await;
+        }
         self.inbound_response(homes, resp, arrival, false).await;
     }
 

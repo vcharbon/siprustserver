@@ -92,7 +92,7 @@ impl Arrival<'_> {
 }
 
 /// Outcome of routing a request — what to meter after the work is done.
-pub(super) struct RouteOutcome {
+pub(in crate::core) struct RouteOutcome {
     pub(super) decision: RoutingDecisionKind,
     /// The forwarded-to target; `None` for a request not forwarded.
     pub(super) target: Option<ProxyAddr>,

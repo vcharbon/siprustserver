@@ -5,9 +5,11 @@
 //! ```text
 //! X-Siprust-Outside: tls/198.51.100.1:5061;peer=carrier.example.com;from=203.0.113.9:40312;reached=198.51.100.1:5061;tls=1.3
 //! X-Siprust-Outside: tls/198.51.100.1:5061;peer=carrier.example.com;at=203.0.113.9:5061
+//! X-Siprust-Outside: tls/198.51.100.1:5061;unreached=yes
 //! ```
 //!
-//! The first is towards the worker, the second towards the proxy. The certificate of
+//! The first is towards the worker, the second towards the proxy, and the third on the
+//! proxy's own answer to a request of the worker that reached nobody. The certificate of
 //! `peer` adds `sha256`, `serial` and `issuer`, in hexadecimal digits, and an
 //! `authority` and a `name` for each of its own. A parameter of another name is not
 //! read.
@@ -32,6 +34,8 @@ const SERIAL: &str = "serial";
 const ISSUER: &str = "issuer";
 const AUTHORITY: &str = "authority";
 const NAME: &str = "name";
+const UNREACHED: &str = "unreached";
+const YES: &str = "yes";
 
 /// One address peers reach the front proxy at over connections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -46,6 +50,8 @@ pub struct CameOn {
     pub outside: Outside,
     /// The peer that sent it: over TLS always, over TCP never.
     pub peer: Option<Arc<PeerIdentity>>,
+    /// The proxy's own answer to a request that reached nobody, and so of no peer.
+    pub unreached: bool,
 }
 
 /// Whom a message for the proxy is for; where it goes is what the message says.
@@ -121,10 +127,14 @@ impl Stated for CameOn {
     }
 
     fn is_sound(&self) -> bool {
-        self.peer.is_some() == (self.outside.transport == Transport::Tls)
+        let is_named = self.outside.transport == Transport::Tls && !self.unreached;
+        self.peer.is_some() == is_named
     }
 
     fn params(&self) -> Params {
+        if self.unreached {
+            return Params::default().with(UNREACHED, YES);
+        }
         let Some(peer) = &self.peer else { return Params::default() };
         let version = match peer.version {
             TlsVersion::V1_2 => "1.2",
@@ -146,7 +156,14 @@ impl Stated for CameOn {
     }
 
     fn read(outside: Outside, params: &Params) -> Option<Self> {
-        let Some(name) = params.one(PEER).ok()? else { return Some(Self { outside, peer: None }) };
+        let unreached = match params.one(UNREACHED).ok()? {
+            Some(YES) => true,
+            Some(_) => return None,
+            None => false,
+        };
+        let Some(name) = params.one(PEER).ok()? else {
+            return Some(Self { outside, peer: None, unreached });
+        };
         let ends = Ends {
             local: params.need(REACHED)?.parse().ok()?,
             peer: params.need(FROM)?.parse().ok()?,
@@ -168,7 +185,7 @@ impl Stated for CameOn {
         };
         let name = PeerName::new(name).ok()?;
         let peer = PeerIdentity { name, certificate, ends, version };
-        Some(Self { outside, peer: Some(Arc::new(peer)) })
+        Some(Self { outside, peer: Some(Arc::new(peer)), unreached })
     }
 }
 

@@ -44,8 +44,8 @@ use layer_harness::{
 use rtp_trace::MediaTrace;
 
 use crate::media::{MediaPlane, Settled};
-use sip_net::stream::{ByteStreams, PeerIdentity};
-use sip_net::{BindStreamOpts, Recipient, StreamCounters};
+use sip_net::stream::ByteStreams;
+use sip_net::{BindStreamOpts, Origin, Recipient, StreamCounters};
 
 use crate::net::{SignalingNetwork, UdpEndpoint};
 use crate::rfc_audit::{audit_view, dispatched, judge, rfc_cross_message_rules, Judged, RfcAudit};

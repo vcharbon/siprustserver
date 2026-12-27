@@ -11,6 +11,8 @@ use sip_txn::timers::TIMER_B;
 use sip_txn::TransactionEvent;
 use tokio::io::AsyncWriteExt;
 
+mod by_the_proxy;
+
 const CALLEE: &str = "192.0.2.20:5060";
 
 /// The `Timeout`s among `events`: each its method and kind.

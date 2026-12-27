@@ -18,34 +18,39 @@ use crate::registry::static_reg::StaticWorkerRegistry;
 use crate::registry::{WorkerEntry, WorkerRegistry};
 use crate::strategies::forward_all::ForwardAllStrategy;
 
-const OUTSIDE: &str = "198.51.100.1:5061";
-const INSIDE: &str = "192.0.2.1:5080";
-const WORKER: &str = "192.0.2.8:5060";
+pub(in crate::core) const OUTSIDE: &str = "198.51.100.1:5061";
+pub(in crate::core) const INSIDE: &str = "192.0.2.1:5080";
+pub(in crate::core) const WORKER: &str = "192.0.2.8:5060";
 /// Where the caller's connection comes from, which nobody listens at.
-const CALLER: &str = "203.0.113.10:49152";
+pub(in crate::core) const CALLER: &str = "203.0.113.10:49152";
 
-fn at(addr: &str) -> SocketAddr {
+pub(in crate::core) fn at(addr: &str) -> SocketAddr {
     addr.parse().expect("an address")
 }
 
 /// What left a face: the face, for whom, to where, and the message.
-type Sent = (Face, String, SocketAddr, SipMessage);
+pub(in crate::core) type Sent = (Face, String, SocketAddr, SipMessage);
 
 struct Tap {
     face: Face,
     addr: SocketAddr,
     transport: Transport,
     sent: Arc<Mutex<Vec<Sent>>>,
+    closed: Arc<Mutex<Option<Face>>>,
 }
 
 impl Tap {
     fn took(&self, whose: String, dst: SocketAddr, buf: &[u8]) -> Result<(), SendError> {
+        if *self.closed.lock().unwrap() == Some(self.face) {
+            let kind = sip_net::SendErrorKind::NotConnected;
+            return Err(SendError { message: "no connection".into(), kind });
+        }
         self.sent.lock().unwrap().push((self.face, whose, dst, parsed(buf)));
         Ok(())
     }
 }
 
-fn parsed(buf: &[u8]) -> SipMessage {
+pub(in crate::core) fn parsed(buf: &[u8]) -> SipMessage {
     CustomParser::new().parse(buf).expect("the core sends what parses")
 }
 
@@ -65,12 +70,16 @@ impl UdpEndpoint for Tap {
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        peer: Option<&Arc<PeerIdentity>>,
+        origin: Origin<'_>,
     ) -> Result<(), SendError> {
-        let whose = peer.map_or("from nobody known".into(), |peer| {
-            let shown = if peer.certificate.is_some() { " with its certificate" } else { "" };
-            format!("from {}{shown}", peer.name)
-        });
+        let whose = match origin {
+            Origin::Nobody => "from nobody known".into(),
+            Origin::Unreached => "nobody was reached".into(),
+            Origin::Peer(peer) => {
+                let shown = if peer.certificate.is_some() { " with its certificate" } else { "" };
+                format!("from {}{shown}", peer.name)
+            }
+        };
         self.took(whose, dst, buf)
     }
     fn connection_of(&self, number: u64, _: Option<&PeerName>) -> Option<ConnectionId> {
@@ -102,20 +111,32 @@ impl UdpEndpoint for Tap {
     }
 }
 
-struct Proxy {
-    core: ProxyCore,
+pub(in crate::core) struct Proxy {
+    pub core: ProxyCore,
     sent: Arc<Mutex<Vec<Sent>>>,
+    /// The face that carries nothing now, if any.
+    pub closed: Arc<Mutex<Option<Face>>>,
 }
 
 /// A proxy whose outside face is over `transport`; `run` tells one start from another.
 fn proxy(transport: Transport, run: u64) -> Proxy {
-    let sent = Arc::<Mutex<Vec<Sent>>>::default();
-    let tap = |face, addr| Box::new(Tap { face, addr: at(addr), transport, sent: sent.clone() });
     let worker = ProxyAddr::from(at(WORKER));
     let workers = vec![WorkerEntry::alive("w1", worker.clone())];
     let registry: Arc<dyn WorkerRegistry> = Arc::new(StaticWorkerRegistry::from_entries(workers));
     let strategy = Arc::new(ForwardAllStrategy::new(worker));
-    let mut core = ProxyCoreBuilder::for_test(ProxyAddr::from(at(INSIDE)), strategy, registry)
+    let core = ProxyCoreBuilder::for_test(ProxyAddr::from(at(INSIDE)), strategy, registry);
+    built(core, transport, run)
+}
+
+/// The proxy `core` is, between [`OUTSIDE`] and the link of its workers.
+pub(in crate::core) fn built(core: ProxyCoreBuilder, transport: Transport, run: u64) -> Proxy {
+    let sent = Arc::<Mutex<Vec<Sent>>>::default();
+    let closed = Arc::<Mutex<Option<Face>>>::default();
+    let tap = |face, addr| {
+        let (sent, closed) = (sent.clone(), closed.clone());
+        Box::new(Tap { face, addr: at(addr), transport, sent, closed })
+    };
+    let mut core = core
         .clock(Clock::test_at(0))
         .external_face(ExternalFaceParts {
             endpoint: tap(Face::External, OUTSIDE),
@@ -123,17 +144,32 @@ fn proxy(transport: Transport, run: u64) -> Proxy {
         })
         .build(tap(Face::Internal, INSIDE));
     core.run = run;
-    Proxy { core, sent }
+    Proxy { core, sent, closed }
 }
 
 impl Proxy {
-    async fn takes(&self, msg: SipMessage, (src, face): (&str, Face), on: OnConnection) -> Sent {
-        let arrival = Arrival { src: at(src), face, on: Some(&on) };
+    /// What leaves once the core took `msg`, a datagram where it came on no connection.
+    pub async fn sends(
+        &self,
+        msg: SipMessage,
+        (src, face): (&str, Face),
+        on: Option<OnConnection>,
+    ) -> Vec<Sent> {
+        let arrival = Arrival { src: at(src), face, on: on.as_ref() };
         match msg {
             SipMessage::Response(resp) => self.core.handle_response(resp, arrival).await,
             request => self.core.handle_request(request, arrival).await,
         }
-        let mut sent = std::mem::take(&mut *self.sent.lock().unwrap());
+        self.left()
+    }
+
+    /// What left since the last call.
+    pub fn left(&self) -> Vec<Sent> {
+        std::mem::take(&mut *self.sent.lock().unwrap())
+    }
+
+    pub async fn takes(&self, msg: SipMessage, from: (&str, Face), on: OnConnection) -> Sent {
+        let mut sent = self.sends(msg, from, Some(on)).await;
         assert_eq!(sent.len(), 1, "one message leaves");
         sent.remove(0)
     }
@@ -154,7 +190,7 @@ fn carrier(name: &str) -> Arc<PeerIdentity> {
     })
 }
 
-fn on_connection(number: u64, peer: Option<&str>) -> OnConnection {
+pub(in crate::core) fn on_connection(number: u64, peer: Option<&str>) -> OnConnection {
     OnConnection {
         connection: Some(ConnectionId::new(number)),
         peer: peer.map(carrier),
@@ -163,7 +199,7 @@ fn on_connection(number: u64, peer: Option<&str>) -> OnConnection {
 }
 
 /// What a worker says on its link, for the peer `name`.
-fn of_worker(name: Option<&str>) -> OnConnection {
+pub(in crate::core) fn of_worker(name: Option<&str>) -> OnConnection {
     let name = name.map(|name| PeerName::new(name).expect("a name"));
     let meant_for = name.map(|name| Box::new(PeerAt { name, last_at: None }));
     OnConnection { connection: Some(ConnectionId::new(900)), peer: None, meant_for }

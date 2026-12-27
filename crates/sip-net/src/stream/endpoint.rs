@@ -558,7 +558,7 @@ impl UdpEndpoint for StreamEndpoint {
             Err(Refused::Ending) => self.put(&message, self.shared.way_to(dst)),
             put => put,
         };
-        if matches!(put, Err(Refused::Full | Refused::Unserved)) {
+        if put.is_err() {
             self.shared.tell_unreached(message, dst);
         }
         put.map_err(refusal)

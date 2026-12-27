@@ -90,7 +90,7 @@ impl ProxyCore {
     /// memo: its loose Route, a worker's Request-URI, its cookie, else the
     /// rendezvous winner among the serving workers (ADR-0009 X7). No CANCEL meets
     /// an admission gate or draws a 503: with no worker to take it, it is dropped
-    /// and counted. `invite` is the INVITE's entry in the memo.
+    /// and counted, or draws a 481 on a connection. `invite` is the INVITE's entry in the memo.
     pub(super) async fn cancel_target(
         &self,
         msg: &SipMessage,
@@ -114,12 +114,12 @@ impl ProxyCore {
                 return self.request_uri_target(req, arrival, c).await;
             }
             let cookie = c.cookie.as_ref();
-            return self.admitted_target(msg, cookie, NoTargetDrop::Cancel);
+            return self.admitted_target((msg, req), arrival, cookie, NoTargetDrop::Cancel).await;
         };
         self.metrics.record_cancel_lookup(CancelLookup::Hit);
         match self.follow_live_hop(found.target, found.stickiness.as_ref(), msg) {
             Some(target) => Ok(target),
-            None => Err(self.drop_without_target(NoTargetDrop::Cancel)),
+            None => Err(self.without_target(req, arrival, NoTargetDrop::Cancel).await),
         }
     }
 
@@ -148,17 +148,18 @@ impl ProxyCore {
 
     /// Where a request of an admitted transaction goes when no memo of this
     /// instance places it (ADR-0009 X7), [`admitted_hop`](Self::admitted_hop).
-    /// It meets no admission gate and is never answered: with no worker to
-    /// take it, it is dropped and counted under `drop`.
-    pub(super) fn admitted_target(
+    /// It meets no admission gate; with no worker to take it, it is dropped and counted
+    /// under `drop`, or refused where it came on a connection.
+    pub(super) async fn admitted_target(
         &self,
-        msg: &SipMessage,
+        (msg, req): (&SipMessage, &SipRequest),
+        arrival: Arrival<'_>,
         cookie: Option<&RouteParams>,
         drop: NoTargetDrop,
     ) -> Result<ProxyAddr, RouteOutcome> {
         match self.admitted_hop(msg, cookie) {
             Some(target) => Ok(target),
-            None => Err(self.drop_without_target(drop)),
+            None => Err(self.without_target(req, arrival, drop).await),
         }
     }
 
@@ -227,7 +228,7 @@ impl ProxyCore {
 
     /// Drop a request no alive worker can take, unanswered: its sender's
     /// retransmission meets the next worker view (ADR-0050 §5).
-    pub(super) fn drop_without_target(&self, kind: NoTargetDrop) -> RouteOutcome {
+    pub(in crate::core) fn drop_without_target(&self, kind: NoTargetDrop) -> RouteOutcome {
         self.metrics.record_no_target_dropped(kind);
         self.metrics.record_reject("no_target_dropped");
         RouteOutcome { decision: RoutingDecisionKind::Reject, target: None }
@@ -263,7 +264,7 @@ impl ProxyCore {
                 return Err(self.reply_reject(req, arrival, status, &reason, &[], metric).await);
             }
             DecodeResult::Unroutable => {
-                return Err(self.drop_without_target(NoTargetDrop::InDialog));
+                return Err(self.without_target(req, arrival, NoTargetDrop::InDialog).await);
             }
             DecodeResult::Unknown { is_emergency } => is_emergency,
         };

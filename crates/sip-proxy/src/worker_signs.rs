@@ -27,6 +27,8 @@ pub struct WorkerSigns {
     registry: Arc<dyn WorkerRegistry>,
     advertised: ProxyAddr,
     external: Option<ProxyAddr>,
+    /// Where another core of this proxy is reached.
+    elsewhere: Arc<[ProxyAddr]>,
 }
 
 /// The leading run of a request's Route entries naming this proxy.
@@ -50,7 +52,12 @@ impl WorkerSigns {
         advertised: ProxyAddr,
         external: Option<ProxyAddr>,
     ) -> Self {
-        Self { registry, advertised, external }
+        Self { registry, advertised, external, elsewhere: Arc::default() }
+    }
+
+    /// The same signs, `addresses` being this proxy's own too, each another core's.
+    pub(crate) fn also_at(self, addresses: Vec<ProxyAddr>) -> Self {
+        Self { elsewhere: addresses.into(), ..self }
     }
 
     /// Whether `req`, received from `src` on a face that trusts the signs,
@@ -93,18 +100,27 @@ impl WorkerSigns {
         OwnRoutes { count, direction, outbound_marker }
     }
 
-    /// Whether a Route / Record-Route URI names this proxy, on either face, by
+    /// Whether a Route / Record-Route URI names this proxy, at any of its addresses, by
     /// its authority or by its next hop: forwarding an entry whose `maddr`
     /// names this proxy would loop on Max-Forwards.
     pub(crate) fn is_self_route(&self, uri: &Uri) -> bool {
         let (host, port) = uri.host_port();
         let (target, target_port) = uri.next_hop();
-        self.is_self_addr(host, port) || self.is_self_addr(target, target_port)
+        self.is_own_addr(host, port) || self.is_own_addr(target, target_port)
     }
 
-    /// Whether `host:port` names this proxy: either face's advertise.
+    /// Whether `host:port` names this core: either face's advertise.
     pub(crate) fn is_self_addr(&self, host: &str, port: u16) -> bool {
-        let names = |at: &ProxyAddr| port == at.port && same_host(host, &at.host);
+        let names = |at: &ProxyAddr| names(at, host, port);
         names(&self.advertised) || self.external.as_ref().is_some_and(names)
     }
+
+    /// Whether `host:port` names this proxy: this core or another of its own.
+    pub(crate) fn is_own_addr(&self, host: &str, port: u16) -> bool {
+        self.is_self_addr(host, port) || self.elsewhere.iter().any(|at| names(at, host, port))
+    }
+}
+
+fn names(at: &ProxyAddr, host: &str, port: u16) -> bool {
+    port == at.port && same_host(host, &at.host)
 }

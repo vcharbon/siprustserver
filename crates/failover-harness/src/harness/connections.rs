@@ -80,20 +80,26 @@ impl Linked {
 }
 
 impl FailoverHarness {
-    /// [`new`](Self::new), the proxy holding connections over TCP at each of `outsides`,
-    /// and the `parties` having theirs over TCP; everybody else is on UDP.
+    /// [`new`](Self::new), the proxy holding connections over `transport` at each of
+    /// `outsides`, and the `parties` having theirs over it; everybody else is on UDP.
+    /// Over TLS each peer is known by its IP address.
     pub fn over_connections(
         name: &str,
         worker_ordinals: &[&str],
-        outsides: &[&str],
+        (transport, outsides): (Transport, &[&str]),
         parties: &[&str],
     ) -> Self {
         let (net, faults) = signalling::SignallingFaults::fabric();
         let over_streams: Vec<&str> = outsides.iter().chain(parties).copied().collect();
-        let harness = Harness::over_connections_at(name, net.clone(), &over_streams);
+        let harness = match transport {
+            Transport::Tls => {
+                Harness::over_connections_of_known_peers_at(name, net.clone(), &over_streams)
+            }
+            _ => Harness::over_connections_at(name, net.clone(), &over_streams),
+        };
         let mut fh = Self::over(name, worker_ordinals, harness, (net, faults));
         let outside = |at: &&str| Outside {
-            transport: Transport::Tcp,
+            transport,
             address: at.parse().unwrap_or_else(|why| panic!("bad addr {at:?}: {why}")),
         };
         fh.outsides = outsides.iter().map(outside).collect();
@@ -105,6 +111,14 @@ impl FailoverHarness {
     pub fn is_reached_by_nobody(&self, party: SocketAddr) {
         self.sip_net.streams().dial_from(Dialling::Ephemeral);
         self.sip_net.streams().set_dial(party, Dial::Refused);
+    }
+
+    /// The connections of `party` to the proxy at `outside` break, and none opens to
+    /// `party` again.
+    pub fn is_lost_to(&self, party: SocketAddr, outside: SocketAddr) {
+        let streams = self.sip_net.streams();
+        streams.set_dial(party, Dial::Refused);
+        assert!(streams.reset(party, outside) > 0, "{party} had a connection to {outside}");
     }
 
     fn byte_streams(&self) -> Arc<dyn ByteStreams> {
@@ -142,11 +156,13 @@ impl FailoverHarness {
             let link = self.harness.adopt_sut(&format!("{lane}-link"), link, &name, roles());
             self.relay_lanes.push(addr.to_string());
             self.relay_lanes.push(format!("{}#{name}", proxy.addr));
+            let others = self.outsides.iter().map(|other| other.address);
+            let also_at = others.filter(|other| *other != addr).collect();
             let parts = proxy.node.enter(|| {
                 b2bua_harness::spawn_proxy_over(
                     proxy.registry.clone(),
                     (link, proxy.addr),
-                    Some(ExternalProxyFace { endpoint, addr }),
+                    Some(ExternalProxyFace { endpoint, addr, also_at }),
                     self.clock.clone(),
                     seed,
                     self.proxy_limits.clone(),

@@ -115,7 +115,11 @@ impl FailoverHarness {
         self.relay_lanes.push(int_sock.to_string());
         self.relay_lanes.push(ext_sock.to_string());
 
-        let external = b2bua_harness::ExternalProxyFace { endpoint: ext_ep, addr: ext_sock };
+        let external = b2bua_harness::ExternalProxyFace {
+            endpoint: ext_ep,
+            addr: ext_sock,
+            also_at: Vec::new(),
+        };
         let node = NodeScope::named(name);
         let parts = node.enter(|| {
             b2bua_harness::spawn_proxy_reading(

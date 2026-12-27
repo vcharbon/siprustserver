@@ -233,7 +233,9 @@ internal VIP and `B2BUA_CONTACT_ADDRESS` set to the external VIP.
 |---|---|
 | `route_guard_withdrawn` | 1 while the node is out of the routes. |
 | `route_guard_withdrawals_total{cause}` | Each withdrawal and its cause. |
-| `sip_proxy_no_target_dropped_total` | Requests inside a dialog with no live owner. |
+| `sip_proxy_no_target_dropped_total` | Requests inside a dialog with no live owner, dropped for their next copy. |
+| `sip_proxy_rejects_total{reason="worker_not_linked"}` | Requests on a connection refused because no link carried them to their worker. |
+| `sip_proxy_rejects_total{reason="peer_unreached"}` | Requests of a worker that no connection to their peer carried. |
 | `sip_proxy_worker_pool_empty` | The proxy knows no worker. |
 | `sip_proxy_worker_health{worker,state}` | The state the proxy reads for each worker: `alive`, `slow`, `unknown` or `dead`. |
 | `sip_proxy_worker_slow_total{worker}` | Each turn of a worker to slow. |

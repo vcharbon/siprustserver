@@ -36,7 +36,7 @@ impl ProxyCore {
     /// absorbed past it (ADR-0063 §1), counted `copy_past_schedule`.
     /// An ACK is never answered (RFC 3261 §17), so a rejected ACK is dropped,
     /// counted `ack_not_answered`.
-    pub(super) async fn reply_reject(
+    pub(in crate::core) async fn reply_reject(
         &self,
         req: &SipRequest,
         arrival: Arrival<'_>,
@@ -111,7 +111,7 @@ impl ProxyCore {
     /// draws the same 503 from [`repeat_refusal`](Self::repeat_refusal).
     /// A request whose lines no response can echo is counted and left
     /// unanswered.
-    pub(super) async fn refuse_new(
+    pub(in crate::core) async fn refuse_new(
         &self,
         req: &SipRequest,
         arrival: Arrival<'_>,
@@ -205,9 +205,8 @@ impl ProxyCore {
 
     /// Refuse the request a `select_for_new_dialog` failure leaves without a
     /// target, with the bare 503 counted under the failure's reject label.
-    /// An ACK is dropped,
-    /// and so is any request with no target before the proxy's first worker
-    /// view: its sender's retransmission meets the view (ADR-0050 §5).
+    /// An ACK is dropped, and so is a datagram with no target before the proxy's first
+    /// worker view: its sender's retransmission meets the view (ADR-0050 §5).
     pub(super) async fn reply_select_failure(
         &self,
         req: &SipRequest,
@@ -222,7 +221,7 @@ impl ProxyCore {
             return self.drop_without_target(NoTargetDrop::of(req));
         }
         if matches!(err, SelectError::NoTarget { .. }) && !self.first_view.is_in() {
-            return self.drop_without_target(NoTargetDrop::of(req));
+            return self.without_target(req, arrival, NoTargetDrop::of(req)).await;
         }
         self.refuse_new(req, arrival, metric).await
     }

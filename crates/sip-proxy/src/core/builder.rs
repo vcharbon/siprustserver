@@ -48,6 +48,7 @@ pub struct ProxyCoreBuilder {
     first_view: Option<Arc<FirstView>>,
     parser: CustomParser,
     supervision: Option<Arc<WorkerCapabilities>>,
+    also_at: Vec<ProxyAddr>,
 }
 
 impl ProxyCoreBuilder {
@@ -83,6 +84,7 @@ impl ProxyCoreBuilder {
             first_view: None,
             parser,
             supervision: None,
+            also_at: Vec::new(),
         }
     }
 
@@ -195,6 +197,12 @@ impl ProxyCoreBuilder {
         self.supervision = Some(capabilities);
         self
     }
+    /// The addresses peers reach this proxy at through another core: a Route that names one
+    /// is this proxy's own (RFC 3261 §16.4), whichever its request came by.
+    pub fn also_at(mut self, addresses: Vec<ProxyAddr>) -> Self {
+        self.also_at = addresses;
+        self
+    }
     pub fn build(self, endpoint: Box<dyn UdpEndpoint>) -> ProxyCore {
         let clock = self.clock.unwrap_or_else(Clock::system);
         let traces = self.traces.unwrap_or_else(|| Arc::new(ProxyTraces::from_env(clock.now_ms())));
@@ -227,6 +235,7 @@ impl ProxyCoreBuilder {
             parser: self.parser,
             supervision: self.supervision,
             run,
+            also_at: self.also_at,
         })
     }
 }

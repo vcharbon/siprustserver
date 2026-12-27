@@ -306,6 +306,9 @@ impl ProxyCore {
         if refused == Some(sip_net::SendErrorKind::MessageTooLong) {
             return self.reply_too_large(req, arrival).await;
         }
+        if refused.is_some() && egress == Face::Internal && arrival.on.is_some() {
+            return self.refuse_undelivered(req, arrival, "worker_not_linked").await;
+        }
         self.metrics.record_message(Direction::Outbound, MessageResult::Forwarded);
         self.trace_forward(call_id.as_str(), decision, &target, egress, stickiness, &bytes);
 
@@ -354,10 +357,11 @@ impl ProxyCore {
             let went = found.target.clone();
             match self.follow_live_hop(went, found.minted.as_ref(), msg) {
                 Some(target) => Ok((target, RoutingDecisionKind::SelectNew, None)),
-                None => Err(self.drop_without_target(NoTargetDrop::Initial)),
+                None => Err(self.without_target(req, arrival, NoTargetDrop::Initial).await),
             }
         } else if method == Method::Ack {
-            let target = self.admitted_target(msg, None, NoTargetDrop::Initial);
+            let target = self.admitted_target((msg, req), arrival, None, NoTargetDrop::Initial);
+            let target = target.await;
             target.map(|t| (t, RoutingDecisionKind::AckHop, None))
         } else {
             let admit_as_new = self.admits_as_new(msg, arrival.face, None);

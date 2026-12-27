@@ -18,7 +18,7 @@ use super::facts::{CameOn, GoesTo, Outside};
 use super::line::Line;
 use crate::net::UdpEndpoint;
 use crate::stream::{canonical, ByteStream, ByteStreams, CloseReason};
-use crate::types::{Recipient, SendError, UdpPacket};
+use crate::types::{Origin, Recipient, SendError, UdpPacket};
 
 /// What a proxy opens its links with.
 pub struct ProxyLinksOpts {
@@ -183,11 +183,12 @@ impl Way for Own {
         dst: SocketAddr,
         whose: Whose<'_>,
     ) -> Result<(), SendError> {
-        let peer = match whose {
-            Whose::From(peer) => Some(peer.clone()),
-            Whose::Nobody | Whose::To(_) => None,
+        let (peer, unreached) = match whose {
+            Whose::Of(Origin::Peer(peer)) => (Some(peer.clone()), false),
+            Whose::Of(Origin::Unreached) => (None, true),
+            Whose::Of(Origin::Nobody) | Whose::To(_) => (None, false),
         };
-        let facts = CameOn { outside, peer };
+        let facts = CameOn { outside, peer, unreached };
         self.shared.end.put(self.shared.line_to(dst), &facts, buf)
     }
 

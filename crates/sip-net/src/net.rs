@@ -16,11 +16,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sip_message::Transport;
 
-use crate::stream::{BindStreamOpts, ByteStreams, PeerIdentity, PeerName, StreamCounters};
+use crate::stream::{BindStreamOpts, ByteStreams, PeerName, StreamCounters};
 use crate::traffic::Traffic;
 use crate::types::{
-    BindError, BindErrorReason, BindUdpOpts, ConnectionId, Recipient, SendError, SendErrorKind,
-    UdpEndpointCounters, UdpPacket, UndeliveredPacket,
+    BindError, BindErrorReason, BindUdpOpts, ConnectionId, Origin, Recipient, SendError,
+    SendErrorKind, UdpEndpointCounters, UdpPacket, UndeliveredPacket,
 };
 
 /// A bound UDP endpoint. Owns its inbound queue (the `recv` side) and the
@@ -60,16 +60,16 @@ pub trait UdpEndpoint: Send + Sync {
         }
     }
 
-    /// Sends to `dst`, a worker, what `peer` sent this side or this side answers in
+    /// Sends to `dst`, a worker, what `origin` sent this side or this side answers in
     /// its place: on a link it says whose it is ([`crate::link`]), and elsewhere it is
     /// as [`send_to`](Self::send_to). An endpoint that wraps another forwards it.
     async fn pass_on(
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        peer: Option<&Arc<PeerIdentity>>,
+        origin: Origin<'_>,
     ) -> Result<(), SendError> {
-        let _ = peer;
+        let _ = origin;
         self.send_to(buf, dst).await
     }
 
@@ -246,9 +246,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        peer: Option<&Arc<PeerIdentity>>,
+        origin: Origin<'_>,
     ) -> Result<(), SendError> {
-        (**self).pass_on(buf, dst, peer).await
+        (**self).pass_on(buf, dst, origin).await
     }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         (**self).reached_on(recipient, dst)

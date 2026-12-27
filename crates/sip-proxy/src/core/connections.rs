@@ -12,7 +12,7 @@ use sip_message::header::{ParamValue, Via};
 use sip_message::received::reopened_destination;
 use sip_message::{Method, SipMessage};
 use sip_net::stream::{Ends, PeerIdentity};
-use sip_net::{ConnectionId, PeerAt, Recipient, SendError, UdpEndpoint, UdpPacket};
+use sip_net::{ConnectionId, Origin, PeerAt, Recipient, SendError, UdpEndpoint, UdpPacket};
 
 use crate::observability::metrics::Face;
 
@@ -48,6 +48,8 @@ pub(in crate::core) enum Whose {
     Address,
     /// For a worker, in the name of the peer that sent it, if any is authenticated.
     From(Option<Arc<PeerIdentity>>),
+    /// For a worker, this proxy's own word that its request reached nobody.
+    Unreached,
     For(Recipient),
 }
 
@@ -61,7 +63,11 @@ impl Whose {
     ) -> Result<(), SendError> {
         match self {
             Self::Address => endpoint.send_to(bytes, dst).await,
-            Self::From(peer) => endpoint.pass_on(bytes, dst, peer.as_ref()).await,
+            Self::From(peer) => {
+                let origin = peer.as_ref().map_or(Origin::Nobody, Origin::Peer);
+                endpoint.pass_on(bytes, dst, origin).await
+            }
+            Self::Unreached => endpoint.pass_on(bytes, dst, Origin::Unreached).await,
             Self::For(recipient) => endpoint.send_on(bytes, dst, recipient).await,
         }
     }
@@ -183,4 +189,4 @@ fn as_told(peer: &Arc<PeerIdentity>, msg: &SipMessage) -> Arc<PeerIdentity> {
 
 #[cfg(test)]
 #[path = "connections_tests.rs"]
-mod tests;
+pub(in crate::core) mod tests;

@@ -102,7 +102,12 @@ impl Owner {
         })
     }
 
+    /// The front proxy's word that nobody was reached is of no peer, and is for whoever
+    /// asked.
     fn answers_for_another(&self, resp: &SipResponse) -> bool {
+        if self.is_told_unreached {
+            return false;
+        }
         let asked = self.clients.get(resp.top_via().branch().unwrap_or_default());
         let sender = self.sender.as_ref().map(|sender| &sender.name);
         asked.is_some_and(|txn| txn.peer.as_ref().map(|peer| &peer.name) != sender)

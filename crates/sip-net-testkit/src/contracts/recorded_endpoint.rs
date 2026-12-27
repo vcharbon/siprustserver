@@ -124,9 +124,9 @@ impl UdpEndpoint for RecordedEndpoint {
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        peer: Option<&Arc<PeerIdentity>>,
+        origin: Origin<'_>,
     ) -> Result<(), SendError> {
-        self.record_send(buf, dst, self.inner.pass_on(buf, dst, peer)).await
+        self.record_send(buf, dst, self.inner.pass_on(buf, dst, origin)).await
     }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.inner.reached_on(recipient, dst)

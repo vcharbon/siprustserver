@@ -1,0 +1,72 @@
+# The front proxy holds the connections
+
+**Status:** accepted. Extends ADR-0048 (the two faces), ADR-0085 (SIP over connections) and
+ADR-0087 (a leg is with one peer). Restricts ADR-0050 §5 to datagrams.
+
+**Owner:** `crates/sip-net/src/link/` (the link), `crates/sip-message/src/outside.rs` (its header),
+`crates/sip-proxy/src/core/{connections,undelivered}.rs`, `crates/sip-txn/src/layer/unreached.rs`.
+
+## Context
+
+A TCP or TLS connection lives in one process. Held by a worker, it dies with the worker, and its
+peer has to connect to another address. Held by the proxy, it outlives the worker, which then no
+longer sees who is connected, on what, nor whether a message left.
+
+## Decision
+
+### 1. A link is SIP over one TCP connection
+
+The proxy keeps one connection open to each worker, for all its outside addresses. It carries plain
+SIP, with no greeting and no envelope. One header, `X-Siprust-Outside`, states on each message which
+outside address it came on or goes to, and the peer: over TLS always, over TCP never. Each end
+removes every copy a message has before it writes its own, and reads its own alone. The proxy removes
+the header from all that comes from outside, over UDP too, so nobody outside states one.
+
+### 2. A core for each outside address, a home for each at the worker
+
+The home of a leg names the outside address the leg is on. Contact and Record-Route state that
+address and its transport, and the Via on the link says TCP. The UDP core has no part in it.
+A Route that names any address of this proxy is its own (RFC 3261 §16.4).
+
+### 3. An answer finds its connection by the proxy's Via
+
+The proxy writes the number of the connection a request came on in its own Via, with a mark of its
+run, and reads both on an answer of a worker alone. A number is used once in a run, and serves only
+the peer the worker names.
+
+### 4. What came on a connection is never dropped in silence
+
+Nobody sends it again. Where a datagram without a worker is dropped for its next copy (ADR-0050 §5),
+a request that came on a connection is refused: 503, or 481 for a CANCEL. So is one that no link
+carries to its worker. No in-dialog request draws a 481 here, which would end its dialog
+(§12.2.1.2). An ACK is counted. Two silences stay: a supervision OPTIONS with no worker to serve
+(ADR-0069), on purpose, whose sender reads it as this proxy being out; and a request whose lines
+cannot be rewritten, for which no answer can be written either (ADR-0085 §6).
+
+### 5. A worker is told that nobody was reached
+
+A worker's request that no connection to its peer carried draws the 503 of RFC 3261 §16.9, marked
+`unreached=yes` and naming no peer. The worker's transaction acknowledges it and ends as the failed
+connection of ADR-0085 §3 does, `timeout_kind: "unreachable"`. A 503 of the peer is an answer: it
+leaves a call up where it answers a liveness probe, and the word of the proxy ends it.
+
+### 6. The link is not encrypted
+
+A `sips` call crosses it over TCP. Proxy and worker are one SIP entity to whoever is outside, and
+what is between them is that entity's own (RFC 3261 §26.2.2). The network between them is trusted as
+the internal face is (ADR-0048 §1).
+
+## Limits
+
+- Over plain TCP no peer is told from another, as on a worker that holds the connections itself: a
+  CANCEL is known by what it names (§9.2).
+- A caller nobody can connect to is reached by a request over TLS alone, by its name.
+
+## Alternatives considered
+
+- **An envelope around each message.** Rejected: a trace of the link would not be SIP, and no tool of
+  SIP would read it.
+- **TLS on the link.** Rejected: it protects from whoever is already on the internal plane, which the
+  UDP path trusts as much.
+- **A plain 503 for a peer not reached.** Rejected: the worker would take it for the word of a peer
+  that is alive.

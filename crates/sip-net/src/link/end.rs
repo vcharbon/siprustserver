@@ -1,8 +1,9 @@
 //! What both ends of a link share: its bounds, its counts, and what arrived for each
 //! outside address and nobody took yet.
 
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use sip_clock::Clock;
@@ -14,7 +15,7 @@ use crate::net::Counters;
 use crate::poison;
 use crate::queue::PacketQueue;
 use crate::stream::StreamLimits;
-use crate::types::{SendError, SendErrorKind, UdpPacket};
+use crate::types::{SendError, SendErrorKind, UdpPacket, UnreachedTap};
 
 /// The bounds of each connection of a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +92,16 @@ pub(super) struct Inlet {
     pub outside: Outside,
     pub queue: PacketQueue,
     pub counters: Counters,
+    /// Told of each message no link took.
+    pub unreached: OnceLock<UnreachedTap>,
+}
+
+impl Inlet {
+    pub fn tell_unreached(&self, message: &[u8], to: SocketAddr) {
+        if let Some(tap) = self.unreached.get() {
+            tap(Bytes::copy_from_slice(message), to);
+        }
+    }
 }
 
 /// One end of a link: its open connections and an inlet per outside address.
@@ -109,6 +120,7 @@ impl End {
                 outside: *outside,
                 queue: PacketQueue::new(limits.max_queued),
                 counters: Counters::default(),
+                unreached: OnceLock::new(),
             })
         };
         Self {

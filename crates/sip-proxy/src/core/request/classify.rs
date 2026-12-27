@@ -70,7 +70,7 @@ impl ProxyCore {
     fn past_own_maddr(&self, uri: &Uri) -> Option<Uri> {
         uri.maddr()?;
         let (target, port) = uri.next_hop();
-        self.is_self_addr(target, port).then(|| uri.clone().without_own_maddr())
+        self.signs.is_own_addr(target, port).then(|| uri.clone().without_own_maddr())
     }
 
     /// Pop the proxy's own Route entries off `draft` and classify `req`, the

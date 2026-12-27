@@ -66,6 +66,17 @@ pub enum Recipient {
     Peer(PeerAt),
 }
 
+/// Whose word a message is that a front proxy hands a worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin<'a> {
+    /// A peer nobody authenticated.
+    Nobody,
+    Peer(&'a Arc<PeerIdentity>),
+    /// The proxy's own: the final of a request of the worker that no connection to its
+    /// peer carried.
+    Unreached,
+}
+
 /// An authenticated peer, and which of the boxes that may prove its name is meant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerAt {
@@ -113,6 +124,9 @@ pub struct UdpPacket {
     /// The authenticated peer a front proxy is asked to hand it to, and nobody else.
     /// Stated on the link of the two alone ([`crate::link`]).
     pub meant_for: Option<Box<PeerAt>>,
+    /// The front proxy's own answer to a request that reached nobody, so of no peer
+    /// ([`Origin::Unreached`]).
+    pub unreached: bool,
     /// How long before this message was taken its connection fell behind: the
     /// message waited that long at most, unread and then queued. Zero over UDP
     /// and for one that entered the queue while its connection was not behind.
@@ -135,6 +149,7 @@ impl UdpPacket {
             connection: None,
             peer: None,
             meant_for: None,
+            unreached: false,
             behind: Duration::ZERO,
             queued: QueuePlace::default(),
         }

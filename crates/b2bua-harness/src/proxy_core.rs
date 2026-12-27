@@ -81,6 +81,8 @@ pub fn spawn_proxy_core(
 pub struct ExternalProxyFace {
     pub endpoint: Box<dyn UdpEndpoint>,
     pub addr: SocketAddr,
+    /// Where else peers reach this proxy, each address another core's.
+    pub also_at: Vec<SocketAddr>,
 }
 
 /// [`spawn_proxy_core`] generalized: an optional dual-face external endpoint,
@@ -137,10 +139,12 @@ pub fn spawn_proxy_over(
             .clock(clock)
             .metrics(metrics.clone());
     if let Some(ext) = external {
-        builder = builder.external_face(sip_proxy::ExternalFaceParts {
+        let face = sip_proxy::ExternalFaceParts {
             endpoint: ext.endpoint,
             advertised: ProxyAddr::from(ext.addr),
-        });
+        };
+        let also_at = ext.also_at.into_iter().map(ProxyAddr::from).collect();
+        builder = builder.external_face(face).also_at(also_at);
     }
     let core = builder.build(endpoint);
     let task = observe::spawn_keeping_node(core.run());

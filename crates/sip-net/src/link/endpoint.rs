@@ -12,15 +12,16 @@ use sip_message::Transport;
 use super::end::Inlet;
 use super::facts::Outside;
 use crate::net::UdpEndpoint;
-use crate::stream::PeerIdentity;
-use crate::types::{Recipient, RecvTap, SendError, UdpEndpointCounters, UdpPacket};
+use crate::types::{
+    Origin, Recipient, RecvTap, SendError, SendErrorKind, UdpEndpointCounters, UdpPacket,
+    UnreachedTap,
+};
 
 /// Whose a message is, or whom it is for.
 pub(super) enum Whose<'a> {
-    /// Stated by its sender as an address alone.
-    Nobody,
-    To(&'a Recipient),
-    From(&'a Arc<PeerIdentity>),
+    /// For a peer; `None` where an address alone states it.
+    To(Option<&'a Recipient>),
+    Of(Origin<'a>),
 }
 
 /// How an end sends.
@@ -48,14 +49,18 @@ pub(super) struct LinkEndpoint {
 
 impl LinkEndpoint {
     fn send(&self, buf: &[u8], dst: SocketAddr, whose: Whose<'_>) -> Result<(), SendError> {
-        self.way.send(buf, self.inlet.outside, dst, whose)
+        let sent = self.way.send(buf, self.inlet.outside, dst, whose);
+        if sent.as_ref().is_err_and(|refused| refused.kind != SendErrorKind::MessageTooLong) {
+            self.inlet.tell_unreached(buf, dst);
+        }
+        sent
     }
 }
 
 #[async_trait]
 impl UdpEndpoint for LinkEndpoint {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
-        self.send(buf, dst, Whose::Nobody)
+        self.send(buf, dst, Whose::To(None))
     }
 
     async fn send_on(
@@ -64,16 +69,16 @@ impl UdpEndpoint for LinkEndpoint {
         dst: SocketAddr,
         recipient: &Recipient,
     ) -> Result<(), SendError> {
-        self.send(buf, dst, Whose::To(recipient))
+        self.send(buf, dst, Whose::To(Some(recipient)))
     }
 
     async fn pass_on(
         &self,
         buf: &[u8],
         dst: SocketAddr,
-        peer: Option<&Arc<PeerIdentity>>,
+        origin: Origin<'_>,
     ) -> Result<(), SendError> {
-        self.send(buf, dst, peer.map_or(Whose::Nobody, Whose::From))
+        self.send(buf, dst, Whose::Of(origin))
     }
 
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
@@ -119,6 +124,10 @@ impl UdpEndpoint for LinkEndpoint {
     /// What carries the link, whatever the peers of the outside address use.
     fn transport(&self) -> Transport {
         Transport::Tcp
+    }
+
+    fn install_unreached_tap(&self, tap: UnreachedTap) -> bool {
+        self.inlet.unreached.set(tap).is_ok()
     }
 
     fn install_recv_tap(&self, tap: RecvTap) -> bool {

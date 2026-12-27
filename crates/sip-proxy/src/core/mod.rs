@@ -33,6 +33,7 @@ mod request;
 mod response;
 #[cfg(test)]
 mod supervision_tests;
+mod undelivered;
 #[cfg(test)]
 mod worker_ack_tests;
 
@@ -146,6 +147,8 @@ pub(crate) struct ProxyCoreParts {
     pub supervision: Option<Arc<WorkerCapabilities>>,
     /// See [`ProxyCore::run`].
     pub run: u64,
+    /// See [`ProxyCoreBuilder::also_at`].
+    pub also_at: Vec<ProxyAddr>,
 }
 
 pub struct ProxyCore {
@@ -206,7 +209,8 @@ impl ProxyCore {
             parts.registry.clone(),
             parts.advertised.clone(),
             external.as_ref().map(|e| e.advertised.clone()),
-        );
+        )
+        .also_at(parts.also_at);
         Self {
             signs,
             endpoint,
@@ -407,11 +411,16 @@ impl ProxyCore {
         };
         let _stats_guard = AbortOnDrop(stats);
 
+        let mut unreached = self.watch_unreached();
         loop {
             let (pkt, face) = match &self.external {
                 Some(ext) => tokio::select! {
                     p = self.endpoint.recv() => (p, Face::Internal),
                     p = ext.endpoint.recv() => (p, Face::External),
+                    Some(message) = unreached.recv() => {
+                        self.answer_unreached(message).await;
+                        continue;
+                    }
                 },
                 None => (self.endpoint.recv().await, Face::Internal),
             };

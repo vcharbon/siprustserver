@@ -78,6 +78,9 @@ pub(super) struct Owner {
     /// The authenticated peer that sent the message of this turn; `None` where
     /// peers are not authenticated, and out of such a turn.
     pub(super) sender: Option<Arc<PeerIdentity>>,
+    /// The front proxy says in what this turn reads that a request of this node reached
+    /// nobody.
+    pub(super) is_told_unreached: bool,
     /// The entry stamps of the events in `events_tx`'s queue.
     pub(super) event_ages: Arc<EventAges>,
     /// The keepalive lane ([`TransactionConfig::keepalive_lane`](crate::TransactionConfig)),
@@ -224,6 +227,7 @@ impl Owner {
             reliable,
             on_stream: None,
             sender: None,
+            is_told_unreached: false,
             event_ages,
             keepalive_tx,
             unattributed_tx,

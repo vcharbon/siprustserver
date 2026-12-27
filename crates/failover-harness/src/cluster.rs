@@ -22,6 +22,8 @@ use http_net_testkit::SimulatedHttpNetwork;
 use sip_clock::Clock;
 
 use crate::harness::WorkerGenerations;
+use sip_message::Transport;
+
 use crate::{FailoverHarness, Instance, ProxyPair, ProxySut, ReplicatedB2buaSut};
 
 /// The proxy every party dials and every worker's legs egress through.
@@ -40,8 +42,8 @@ enum Behind<'a> {
     OneProxy,
     /// Two instances, the flow of each of these senders reaching the second.
     TwoProxies(&'a [SocketAddr]),
-    /// One that holds connections too, these parties being over them.
-    ProxyWithConnections(&'a [&'a str]),
+    /// One that holds connections too over this transport, these parties being on them.
+    ProxyWithConnections(Transport, &'a [&'a str]),
 }
 
 fn addr(s: &str) -> SocketAddr {
@@ -172,11 +174,17 @@ impl Cluster {
         Self::start_with(name, recipe, level, Behind::TwoProxies(second)).await
     }
 
-    /// [`start`](Self::start), the proxy holding connections over TCP at [`OUTSIDE`] too,
-    /// where each of `parties` has its own; everybody else is on UDP.
-    pub async fn start_over_tcp(name: &str, recipe: &ClusterRecipe, parties: &[&str]) -> Cluster {
+    /// [`start`](Self::start), the proxy holding connections over `transport` at
+    /// [`OUTSIDE`] too, where each of `parties` has its own; everybody else is on UDP.
+    pub async fn start_over(
+        transport: Transport,
+        name: &str,
+        recipe: &ClusterRecipe,
+        parties: &[&str],
+    ) -> Cluster {
         let level = crate::harness::sync_level_from_env();
-        Self::start_with(name, recipe, level, Behind::ProxyWithConnections(parties)).await
+        let behind = Behind::ProxyWithConnections(transport, parties);
+        Self::start_with(name, recipe, level, behind).await
     }
 
     async fn start_with(
@@ -199,8 +207,9 @@ impl Cluster {
         let ordinals: Vec<&str> = WORKERS.iter().map(|(o, _)| *o).collect();
         let tune = recipe.tune.clone();
         let harness = match behind {
-            Behind::ProxyWithConnections(parties) => {
-                FailoverHarness::over_connections(name, &ordinals, &[OUTSIDE], parties)
+            Behind::ProxyWithConnections(transport, parties) => {
+                let at = (transport, &[OUTSIDE][..]);
+                FailoverHarness::over_connections(name, &ordinals, at, parties)
             }
             _ => FailoverHarness::new(name, &ordinals),
         };
@@ -222,7 +231,7 @@ impl Cluster {
         let pool: Vec<(&str, SocketAddr)> = WORKERS.iter().map(|(o, a)| (*o, addr(a))).collect();
         let (proxy, second_proxy) = match behind {
             Behind::OneProxy => (fh.spawn_proxy(PROXY, &pool).await, None),
-            Behind::ProxyWithConnections(_) => {
+            Behind::ProxyWithConnections(..) => {
                 (fh.spawn_proxy_with_connections(PROXY, &pool).await, None)
             }
             Behind::TwoProxies(senders) => {

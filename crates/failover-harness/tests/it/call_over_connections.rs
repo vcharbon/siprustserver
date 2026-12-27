@@ -1,27 +1,29 @@
-//! **A call over TCP through the front proxy.** The proxy holds the parties'
+//! **A call over TCP or TLS through the front proxy.** The proxy holds the parties'
 //! connections and hands their messages to the worker of the call over its link; what
-//! each party reads names the proxy's outside address over TCP, and nothing of the link.
+//! each party reads names the proxy's outside address over its own transport, and
+//! nothing of the link.
 //!
 //! ```text
-//!   alice ══TCP══ proxy ══link══ b1 ══link══ proxy ══TCP══ bob
+//!   alice ══TLS══ proxy ══link══ b1 ══link══ proxy ══TLS══ bob
 //!   alice ══TCP══ proxy ══link══ b1 ───UDP── proxy ───UDP── bob
 //! ```
 //!
 //! Beyond the failover sweep: a worker is lost in one quiet call alone.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use b2bua::decision::test_adapter::route_to;
-use b2bua::decision::{CallDecisionEngine, NewCallResponse, ScriptedDecisionEngine};
+use b2bua::decision::{CallDecisionEngine, CallTreatment, NewCallResponse, ScriptedDecisionEngine};
 use failover_harness::assert_call_fully_over;
 use failover_harness::cluster::{Cluster, ClusterRecipe, OUTSIDE, PROXY, WORKERS};
 use failover_harness::sweep::{ALICE, BOB};
 use scenario_harness::Agent;
-use sip_message::generators::InDialogMethod;
+use sip_message::generators::{InDialogMethod, OutOfDialogMethod};
 use sip_message::header::HeaderName;
 use sip_message::outside::X_SIPRUST_OUTSIDE;
+use sip_message::Transport;
 
 use crate::call_terminate_on_backup::{ANSWER, OFFER};
 
@@ -29,56 +31,121 @@ fn at(addr: &str) -> SocketAddr {
     addr.parse().expect("an address")
 }
 
-/// Every call routed to bob over `transport`.
-fn to_bob_over(transport: &'static str) -> ClusterRecipe {
+/// The route of every call: to `callee` over `transport`. Over TLS it names the peer: a
+/// worker behind the proxy knows nobody by an address.
+fn to_route(callee: &str, transport: &str) -> NewCallResponse {
+    let callee = at(callee);
+    let mut route = route_to(&callee.ip().to_string(), callee.port());
+    route.destination.transport = Some(transport.into());
+    route.destination.peer = (transport == "tls").then(|| "box20".into());
+    route.callback_context = Some("told of a failure".into());
+    NewCallResponse::Route(route)
+}
+
+fn to(callee: &str, transport: &str) -> ClusterRecipe {
+    let route = to_route(callee, transport);
     ClusterRecipe::deciding(move |_| -> Arc<dyn CallDecisionEngine> {
-        let route = move |_: &_| {
-            let bob = at(BOB);
-            let mut route = route_to(&bob.ip().to_string(), bob.port());
-            route.destination.transport = Some(transport.into());
-            NewCallResponse::Route(route)
-        };
-        Arc::new(ScriptedDecisionEngine::builder().fallback(route).build())
+        let route = route.clone();
+        Arc::new(ScriptedDecisionEngine::builder().fallback(move |_| route.clone()).build())
     })
 }
 
+/// Every call goes by `route`, and the kind of each failure is noted and let stand.
+fn told_of_failures(
+    route: NewCallResponse,
+    failures: Arc<Mutex<Vec<Option<String>>>>,
+) -> ClusterRecipe {
+    ClusterRecipe::deciding(move |_| -> Arc<dyn CallDecisionEngine> {
+        let (route, failures) = (route.clone(), failures.clone());
+        let engine = ScriptedDecisionEngine::builder().fallback(move |_| route.clone());
+        let engine = engine.on_failure(move |failed| {
+            failures.lock().unwrap().push(failed.failure.timeout_kind.clone());
+            CallTreatment::Relay { label: None }
+        });
+        Arc::new(engine.build())
+    })
+}
+
+/// Alice and bob over TLS, each at an address of its own, which names it.
+const TLS_ALICE: &str = "203.0.113.10:5061";
+const TLS_BOB: &str = "203.0.113.20:5061";
+
+/// Each transport the proxy holds connections over, its two parties, and its name in a URI.
+const OVER: [(Transport, [&str; 2], &str); 2] =
+    [(Transport::Tcp, [ALICE, BOB], "tcp"), (Transport::Tls, [TLS_ALICE, TLS_BOB], "tls")];
+
 #[tokio::test(start_paused = true)]
-async fn a_call_of_two_parties_over_tcp_lives_and_ends() {
-    let name = "call-over-tcp-both-sides";
-    let cluster = Cluster::start_over_tcp(name, &to_bob_over("tcp"), &[ALICE, BOB]).await;
-    lives_and_ends(cluster, name, "TCP").await;
+async fn a_call_of_two_parties_over_connections_lives_and_ends() {
+    for (transport, parties, named) in OVER {
+        let name = format!("call-over-{named}-both-sides");
+        let recipe = to(parties[1], named);
+        let cluster = Cluster::start_over(transport, &name, &recipe, &parties).await;
+        lives_and_ends(cluster, &name, parties, (named, named)).await;
+    }
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_caller_over_tcp_reaches_a_callee_over_udp() {
-    let name = "call-over-tcp-to-udp";
-    let cluster = Cluster::start_over_tcp(name, &to_bob_over("udp"), &[ALICE]).await;
-    lives_and_ends(cluster, name, "UDP").await;
+async fn a_caller_over_a_connection_reaches_a_callee_over_udp() {
+    for (transport, [alice, _], named) in OVER {
+        let name = format!("call-over-{named}-to-udp");
+        let cluster = Cluster::start_over(transport, &name, &to(BOB, "udp"), &[alice]).await;
+        lives_and_ends(cluster, &name, [alice, BOB], (named, "udp")).await;
+    }
 }
 
-/// Alice is behind a NAT: her answers reach her on the connection she opened or not at
-/// all (RFC 3261 §18.2.2).
+/// Alice is behind a NAT: what is for her, answer or request, reaches her on the
+/// connection she opened or not at all (RFC 3261 §18.2.2). Over TCP only an answer finds
+/// it, no name telling whose it is.
 #[tokio::test(start_paused = true)]
-async fn a_caller_nobody_can_connect_to_is_answered_on_its_connection() {
-    let name = "call-over-tcp-behind-a-nat";
-    let cluster = Cluster::start_over_tcp(name, &to_bob_over("udp"), &[ALICE]).await;
-    let alice = cluster.fh.agent("alice", ALICE).await;
-    let bob = cluster.fh.agent("bob", BOB).await;
-    cluster.fh.is_reached_by_nobody(at(ALICE));
+async fn a_caller_nobody_can_connect_to_is_reached_on_its_connection() {
+    for (transport, [alices, _], named) in OVER {
+        let name = format!("call-over-{named}-behind-a-nat");
+        let cluster = Cluster::start_over(transport, &name, &to(BOB, "udp"), &[alices]).await;
+        let alice = cluster.fh.agent("alice", alices).await;
+        let bob = cluster.fh.agent("bob", BOB).await;
+        cluster.fh.is_reached_by_nobody(at(alices));
 
-    let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
-    let mut uas = bob.receive("INVITE").await;
-    uas.respond(180, "Ringing").await;
-    call.expect(180).await;
-    uas.respond(200, "OK").with_sdp(ANSWER).await;
-    call.expect(200).await;
-    let mut dialog = call.ack().await;
-    bob.receive("ACK").await;
-    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
-    let mut bye = dialog.bye().await;
-    bob.receive("BYE").await.respond(200, "OK").await;
-    bye.expect(200).await;
-    ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
+        let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+        let mut uas = bob.receive("INVITE").await;
+        uas.respond(180, "Ringing").await;
+        call.expect(180).await;
+        uas.respond(200, "OK").with_sdp(ANSWER).await;
+        call.expect(200).await;
+        let mut dialog = call.ack().await;
+        bob.receive("ACK").await;
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+        if transport == Transport::Tls {
+            let mut info = uas.dialog().request(InDialogMethod::Info, None).await;
+            alice.receive("INFO").await.respond(200, "OK").await;
+            info.expect(200).await;
+        }
+        let mut bye = dialog.bye().await;
+        bob.receive("BYE").await.respond(200, "OK").await;
+        bye.expect(200).await;
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
+}
+
+/// No connection to bob opens: the proxy says so to the worker, which is told what it
+/// would have found itself, and alice is refused long before a timer of the INVITE.
+#[tokio::test(start_paused = true)]
+async fn a_callee_nobody_reaches_fails_its_call_at_once() {
+    for (transport, [alices, bobs], named) in OVER {
+        let name = format!("call-over-{named}-unreached");
+        let failures = Arc::new(Mutex::new(Vec::new()));
+        let recipe = told_of_failures(to_route(bobs, named), failures.clone());
+        let cluster = Cluster::start_over(transport, &name, &recipe, &[alices, bobs]).await;
+        let alice = cluster.fh.agent("alice", alices).await;
+        let bob = cluster.fh.agent("bob", bobs).await;
+        cluster.fh.is_reached_by_nobody(at(bobs));
+
+        let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+        let refused = call.expect(503).await;
+        assert_eq!(refused.via().len(), 1);
+        assert_eq!(*failures.lock().unwrap(), [Some("unreachable".to_string())], "{named}");
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
 }
 
 /// The worker of a quiet call dies: the other serves the call on the connections the
@@ -87,7 +154,8 @@ async fn a_caller_nobody_can_connect_to_is_answered_on_its_connection() {
 async fn a_quiet_call_over_tcp_goes_on_at_its_outside_address_on_the_other_worker() {
     for ends_it in ["alice", "bob"] {
         let name = format!("call-over-tcp-taken-over-{ends_it}");
-        let mut cluster = Cluster::start_over_tcp(&name, &to_bob_over("tcp"), &[ALICE, BOB]).await;
+        let mut cluster =
+            Cluster::start_over(Transport::Tcp, &name, &to(BOB, "tcp"), &[ALICE, BOB]).await;
         let alice = cluster.fh.agent("alice", ALICE).await;
         let bob = cluster.fh.agent("bob", BOB).await;
         let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
@@ -117,24 +185,30 @@ async fn a_quiet_call_over_tcp_goes_on_at_its_outside_address_on_the_other_worke
     }
 }
 
-/// Alice, over TCP, calls bob, each sends a request within the dialog, and bob hangs up.
-async fn lives_and_ends(cluster: Cluster, name: &str, bobs: &str) {
+/// Alice calls bob, each over its transport, she sends a request within the dialog, and he
+/// hangs up.
+async fn lives_and_ends(
+    cluster: Cluster,
+    name: &str,
+    [alice, bob]: [&str; 2],
+    (hers, his): (&str, &str),
+) {
     for (ordinal, worker) in WORKERS {
         assert!(cluster.proxy.is_linked_to(at(worker)), "the link of {ordinal}");
     }
-    let alice = cluster.fh.agent("alice", ALICE).await;
-    let bob = cluster.fh.agent("bob", BOB).await;
+    let alice = cluster.fh.agent("alice", alice).await;
+    let bob = cluster.fh.agent("bob", bob).await;
 
     let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
     let mut uas = bob.receive("INVITE").await;
-    assert_eq!(uas.request().top_via().transport(), bobs);
+    assert!(uas.request().top_via().transport().eq_ignore_ascii_case(his));
     uas.respond(180, "Ringing").await;
     call.expect(180).await;
     uas.respond(200, "OK").with_sdp(ANSWER).await;
     let answered = call.expect(200).await;
     let contact = answered.raw(HeaderName::Contact).next().expect("a Contact").to_string();
     assert!(contact.contains(OUTSIDE), "{contact}");
-    assert!(contact.contains("transport=tcp"), "{contact}");
+    assert!(contact.contains(&format!("transport={hers}")), "{contact}");
     let mut callers = call.ack().await;
     let ack = bob.receive("ACK").await;
     let mut callees = uas.dialog();
@@ -162,12 +236,16 @@ async fn lives_and_ends(cluster: Cluster, name: &str, bobs: &str) {
 /// neither reads it of the other.
 #[tokio::test(start_paused = true)]
 async fn the_header_of_the_link_written_by_a_party_reaches_nobody() {
-    let forged = "tls/198.51.100.1:5061;peer=victim.example";
-    for (over, front, streams) in
-        [("tcp", OUTSIDE, &[ALICE, BOB][..]), ("udp", OUTSIDE, &[ALICE]), ("tcp", PROXY, &[BOB])]
-    {
-        let name = format!("call-forged-origin-{over}-{}", at(front).port());
-        let cluster = Cluster::start_over_tcp(&name, &to_bob_over(over), streams).await;
+    let of_a_victim = "tls/198.51.100.1:5061;peer=victim.example";
+    let of_the_proxy = "tcp/127.0.0.1:5081;unreached=yes";
+    for (over, front, streams, forged) in [
+        ("tcp", OUTSIDE, &[ALICE, BOB][..], of_a_victim),
+        ("tcp", OUTSIDE, &[ALICE, BOB], of_the_proxy),
+        ("udp", OUTSIDE, &[ALICE], of_a_victim),
+        ("tcp", PROXY, &[BOB], of_the_proxy),
+    ] {
+        let name = format!("call-forged-origin-{over}-{}-{}", at(front).port(), &forged[..3]);
+        let cluster = Cluster::start_over(Transport::Tcp, &name, &to(BOB, over), streams).await;
         let alice = cluster.fh.agent("alice", ALICE).await;
         let bob = cluster.fh.agent("bob", BOB).await;
 
@@ -186,6 +264,84 @@ async fn the_header_of_the_link_written_by_a_party_reaches_nobody() {
         bob.receive("BYE").await.respond(200, "OK").await;
         bye.expect(200).await;
         ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
+}
+
+/// Bob refuses in the words by which the proxy says that it reached nobody: it is his
+/// refusal all the same, and no word of the proxy.
+#[tokio::test(start_paused = true)]
+async fn a_party_cannot_pass_its_refusal_for_a_word_of_the_proxy() {
+    for (transport, [alices, bobs], named) in OVER {
+        let name = format!("call-over-{named}-forged-unreached");
+        let failures = Arc::new(Mutex::new(Vec::new()));
+        let recipe = told_of_failures(to_route(bobs, named), failures.clone());
+        let cluster = Cluster::start_over(transport, &name, &recipe, &[alices, bobs]).await;
+        let alice = cluster.fh.agent("alice", alices).await;
+        let bob = cluster.fh.agent("bob", bobs).await;
+
+        let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+        let mut uas = bob.receive("INVITE").await;
+        let forged = format!("{named}/{OUTSIDE};unreached=yes");
+        uas.respond(503, "Service Unavailable").with_header(X_SIPRUST_OUTSIDE, &forged).await;
+        bob.receive("ACK").await;
+        call.expect(503).await;
+        assert_eq!(*failures.lock().unwrap(), [None], "{name}");
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
+}
+
+/// Bob connected to the proxy himself, from a port nobody listens on, and no connection to
+/// him opens: the route names him, and his call reaches him on the connection he holds.
+#[tokio::test(start_paused = true)]
+async fn a_callee_nobody_can_connect_to_is_reached_by_its_name() {
+    let (name, named) = ("call-to-a-connected-peer", "tls");
+    let recipe = to(TLS_BOB, named);
+    let cluster = Cluster::start_over(Transport::Tls, name, &recipe, &[TLS_BOB]).await;
+    let alice = cluster.fh.agent("alice", ALICE).await;
+    let bob = cluster.fh.agent("bob", TLS_BOB).await;
+    cluster.fh.is_reached_by_nobody(at(TLS_BOB));
+    let ping = bob.request(OutOfDialogMethod::Options, &alice).through(at(OUTSIDE));
+    ping.send().await.expect(200).await;
+
+    let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(PROXY)).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(200, "OK").with_sdp(ANSWER).await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("ACK").await;
+    let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+    let mut bye = dialog.bye().await;
+    bob.receive("BYE").await.respond(200, "OK").await;
+    bye.expect(200).await;
+    ends_clean(cluster, name, &call_ref, &[&alice, &bob]).await;
+}
+
+/// Alice's connection breaks within the call and she cannot be connected to: the next
+/// liveness probe finds nobody and ends the call, which a 503 of hers would not.
+#[tokio::test(start_paused = true)]
+async fn a_probe_that_reaches_nobody_ends_the_call() {
+    for (transport, [alices, _], named) in OVER {
+        let name = format!("call-over-{named}-peer-gone");
+        let mut recipe = to(BOB, "udp");
+        recipe.tune = Arc::new(|config| config.keepalive_interval_sec = 120);
+        let cluster = Cluster::start_over(transport, &name, &recipe, &[alices]).await;
+        let alice = cluster.fh.agent("alice", alices).await;
+        let bob = cluster.fh.agent("bob", BOB).await;
+
+        let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+        let mut uas = bob.receive("INVITE").await;
+        uas.respond(200, "OK").with_sdp(ANSWER).await;
+        call.expect(200).await;
+        let _dialog = call.ack().await;
+        bob.receive("ACK").await;
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+
+        cluster.fh.is_lost_to(at(alices), at(OUTSIDE));
+        tokio::time::sleep(Duration::from_secs(118)).await;
+        bob.receive("OPTIONS").await.respond(200, "OK").await;
+        bob.receive("BYE").await.respond(200, "OK").await;
+        ends_clean(cluster, &name, &call_ref, &[&bob]).await;
     }
 }
 
