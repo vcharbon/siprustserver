@@ -4,7 +4,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use callfuzz::dims::{Draw, TABLE};
 use callfuzz::out::parse_seed;
 use callfuzz::{wrapped_shapes, FuzzConfig, Policy};
 use e2e_model::{ShapeDescriptor, ShapeRegistry};
@@ -47,7 +46,8 @@ pub struct FuzzFlags {
     #[arg(long, default_value = "")]
     pub fuzz_cells: String,
     /// The rate of one dimension of the draw, `<word>=<percent>`, repeatable;
-    /// `all=<percent>` states every one, a later word its own.
+    /// `all`, `audio` and `signalling` state those of a kind, a later word
+    /// its own.
     #[arg(long)]
     pub fuzz_rate: Vec<String>,
     /// The drawn names and values may hold every character their grammar
@@ -99,8 +99,7 @@ impl FuzzFlags {
             config.rates.state(rate)?;
         }
         if self.fuzz_audio.is_none() {
-            let audio = TABLE.iter().filter(|row| matches!(row.draw, Draw::Audio));
-            audio.for_each(|row| config.rates.set(row.dim, 0));
+            config.rates.state("audio=0")?;
         }
         Ok(config)
     }

@@ -202,19 +202,28 @@ impl Rates {
         self.0[dim as usize] = pct;
     }
 
-    /// Reads `<word>=<percent>`: the rate of the dimension of that word, or
-    /// of every one for `all`. Any other word or percent is refused.
+    /// Reads `<word>=<percent>`: the rate of the dimension of that word, of
+    /// every one for `all`, of those of the audio for `audio` or of the others
+    /// for `signalling`. Any other word or percent is refused.
     pub fn state(&mut self, rate: &str) -> Result<(), String> {
         let (word, pct) = rate.split_once('=').ok_or(format!("{rate:?} holds no ="))?;
         let pct: u64 = pct.parse().map_err(|_| format!("{rate:?} states no percent"))?;
         if pct > 100 {
             return Err(format!("{rate:?} is over 100 percent"));
         }
-        let named: Vec<_> =
-            TABLE.iter().filter(|row| word == "all" || row.word == word).map(|r| r.dim).collect();
+        let holds = |row: &&Row| match word {
+            "all" => true,
+            "audio" => matches!(row.draw, Draw::Audio),
+            "signalling" => !matches!(row.draw, Draw::Audio),
+            _ => row.word == word,
+        };
+        let named: Vec<_> = TABLE.iter().filter(holds).map(|row| row.dim).collect();
         if named.is_empty() {
             let words: Vec<_> = TABLE.iter().map(|row| row.word).collect();
-            return Err(format!("{word:?} is none of all, {}", words.join(", ")));
+            return Err(format!(
+                "{word:?} is none of all, audio, signalling, {}",
+                words.join(", ")
+            ));
         }
         named.into_iter().for_each(|dim| self.set(dim, pct));
         Ok(())
