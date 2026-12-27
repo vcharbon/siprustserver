@@ -89,6 +89,13 @@ impl MuxNetwork {
         self
     }
 
+    /// The parties bound so far that are echo peers
+    /// ([`NetFaults::echo_rate`](crate::NetFaults)), by lane label: their
+    /// repeats are their own deviation, never the SUT's.
+    pub fn echo_parties(&self) -> Vec<String> {
+        self.echo_parties.lock().unwrap().clone()
+    }
+
     /// Whether an exchange of this call's endpoints still awaits the SUT: a
     /// client transaction its final, or a 2xx of theirs its ACK. Never
     /// without the engine.
@@ -172,6 +179,7 @@ impl MuxCore {
             wire_tap: None,
             copy_tap: None,
             engines: Mutex::new(Vec::new()),
+            echo_parties: Mutex::new(Vec::new()),
             others: None,
         }
     }

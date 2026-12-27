@@ -79,6 +79,8 @@ pub struct MuxNetwork {
     pub(super) copy_tap: Option<Arc<dyn CopyTap>>,
     /// The retransmit engine of every endpoint bound on this network.
     pub(super) engines: Mutex<Vec<Arc<CallTxns>>>,
+    /// The parties whose bind drew an echo peer ([`NetFaults::echo_rate`](super::NetFaults)).
+    pub(super) echo_parties: Mutex<Vec<String>>,
     /// Where a bind at an address the mux defines no endpoint at is made;
     /// `None`: such a bind is refused.
     pub(super) others: Option<Arc<dyn SignalingNetwork>>,
@@ -161,12 +163,17 @@ impl SignalingNetwork for MuxNetwork {
             lane,
         );
         let txns = self.retransmit.then(|| {
+            let echo_pace = drop.echo_pace();
+            if let Some(party) = opts.lane_label.as_deref().or(leg).filter(|_| echo_pace.is_some())
+            {
+                self.echo_parties.lock().unwrap().push(party.to_string());
+            }
             Arc::new(CallTxns::new(
                 mux.endpoint.clone(),
                 drop.clone(),
                 mux.stats.clone(),
                 taps.clone(),
-                drop.echo_pace(),
+                echo_pace,
             ))
         });
         if let Some(txns) = &txns {

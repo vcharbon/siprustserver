@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use rfc_rules::RuleId;
 use sip_message::sniff::identity;
 use sip_net::{
     Recipient, RecvTap, SendError, SendTap, SocketBuffers, StreamCounters, UdpEndpoint,
@@ -16,9 +17,23 @@ use sip_net::{
 };
 use tokio::time::Instant;
 
+use super::waiver::WaiverScope;
+
 mod policy;
 
 pub use policy::{EchoPolicy, Verdict, ECHO_CAP, ECHO_PACES};
+
+/// The rules an echo peer's repeats of its own requests break.
+const BROKEN_RULES: [RuleId; 2] =
+    [RuleId::NoReInviteWhileInviteInProgress, RuleId::RequestCopyAfterFinal];
+
+/// The waivers the echo peer `party` declares, on itself alone: its echo of a
+/// request is a copy past that request's final, and its echo of a re-INVITE
+/// answered while its next one runs reads as a second re-INVITE in progress.
+pub fn waivers(party: &str) -> [WaiverScope; 2] {
+    let echoed = "an echo peer re-sends a request on every final to it (RFC 3261 §14.1, §17.1)";
+    BROKEN_RULES.map(|rule| WaiverScope::rule(rule.token(), echoed).on_party(party).conditional())
+}
 
 /// What an echo party's run came to: the echoes it sent, and the message
 /// whose echoes reached [`ECHO_CAP`], if one did.
