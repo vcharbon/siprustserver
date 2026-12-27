@@ -237,10 +237,20 @@ impl Call {
     }
 
     /// The peer of the party `nth` accepts its re-INVITE `cseq` as `answers`.
-    pub(super) fn accepts(&mut self, (nth, cseq): (usize, u32), answers: &str) {
+    pub(super) fn accepts(&mut self, offer: (usize, u32), answers: &str) {
+        self.accepts_told(offer, (answers, answers));
+    }
+
+    /// The peer of the party `nth` accepts its re-INVITE `cseq` as `answers`,
+    /// which that party is told as `told`.
+    pub(super) fn accepts_told(
+        &mut self,
+        (nth, cseq): (usize, u32),
+        (answers, told): (&str, &str),
+    ) {
         let (far, own) = (1 - nth, self.own);
         self.signals(far, true, &drawing(200, cseq, Some(&sdp(self.parties[far], answers))));
-        self.signals(nth, false, &drawing(200, cseq, Some(&sdp(own[nth], answers))));
+        self.signals(nth, false, &drawing(200, cseq, Some(&sdp(own[nth], told))));
     }
 
     /// Its caller hangs up.

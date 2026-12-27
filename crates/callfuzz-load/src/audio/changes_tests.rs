@@ -24,16 +24,22 @@ async fn called(drawn: Drawn) -> Call {
     Call::on(&fabric, 0, (drawn, 40_000, JudgedBy::Packets)).await
 }
 
-/// The caller moves its audio once it talked for a second and holds the call
-/// `until_ms` later, the relay sending to its old port for `late_ms`.
-async fn moved(late_ms: u64, until_ms: u64) -> Heard {
-    let drawn =
-        first(&[(Dim::Move, 100)], "1200-2000", |text| text == "audio alice:move(same source)");
-    let mut call = called(drawn).await;
+/// A call whose caller moves alone, answered, its first second said; and where
+/// the caller moves to.
+async fn about_to_move() -> (Call, SocketAddr) {
+    let moves = |text: &str| text == "audio alice:move(same source)";
+    let mut call = called(first(&[(Dim::Move, 100)], "1200-2000", moves)).await;
     let addresses = call.audio.addresses();
     let to = addresses.iter().find(|(role, _)| *role == MOVED_ROLES[0]).unwrap().1;
     call.is_answered();
     call.goes_on_for(1000).await;
+    (call, to)
+}
+
+/// The caller moves its audio once it talked for a second and holds the call
+/// `until_ms` later, the relay sending to its old port for `late_ms`.
+async fn moved(late_ms: u64, until_ms: u64) -> Heard {
+    let (mut call, to) = about_to_move().await;
     call.reoffers((0, 2), (to, "sendrecv", "sendrecv"));
     call.goes_on_for(late_ms).await;
     call.parties[0] = to;
@@ -175,4 +181,78 @@ async fn what_a_generator_reads_late_is_no_wait_of_its_listener() {
         let heard = call.recorded_with(stalls).await;
         assert_eq!(clauses(&heard.held_within(Some(200))), slow);
     }
+}
+
+/// 100 ms the relay kept of the callee's audio, sent as the caller's move is
+/// accepted to the port it leaves, or to its new one.
+#[tokio::test(start_paused = true)]
+async fn audio_that_crosses_a_move_is_heard_on_either_port() {
+    for new in [false, true] {
+        let (mut call, to) = about_to_move().await;
+        let old = call.parties[0];
+        call.misdeed = Misdeed::Queues;
+        call.goes_on_for(100).await;
+        call.reoffers((0, 2), (to, "sendrecv", "sendrecv"));
+        call.parties[0] = if new { to } else { old };
+        call.does_for(Misdeed::Queues, 0).await;
+        call.parties[0] = to;
+        call.goes_on_for(1000).await;
+        call.hangs_up();
+        let heard = call.heard().await;
+        let [answer] = toward(&heard, "answer", CALLER)[..] else { panic!("{:?}", heard.changes) };
+        assert!((80..=110).contains(&answer.wait_ms) && answer.missed_ms == 0, "{new}: {answer}");
+    }
+}
+
+/// The caller hears on the port it offers before its offer is accepted.
+#[tokio::test(start_paused = true)]
+async fn audio_at_the_port_a_party_offers_ends_a_wait() {
+    let (mut call, to) = about_to_move().await;
+    call.does_for(Misdeed::Deaf, 100).await;
+    call.asks((0, 2), (to, "sendrecv", "sendrecv"));
+    call.parties[0] = to;
+    call.goes_on_for(300).await;
+    call.accepts((0, 2), "sendrecv");
+    call.goes_on_for(1000).await;
+    call.hangs_up();
+    let heard = call.heard().await;
+    let [answer] = toward(&heard, "answer", CALLER)[..] else { panic!("{:?}", heard.changes) };
+    assert!((80..=120).contains(&answer.wait_ms), "{answer}");
+}
+
+/// The caller re-offers its session, its peer goes on with it, and the system
+/// tells the caller to say nothing for the 300 ms left.
+#[tokio::test(start_paused = true)]
+async fn what_a_party_is_wrongly_told_not_to_say_is_waited_for() {
+    for (told, slow) in [("sendrecv", vec![]), ("sendonly", vec![SLOW_CHANGE])] {
+        let mut call = called(tests::drawn(1, &[])).await;
+        call.is_answered();
+        call.goes_on_for(1000).await;
+        call.asks((0, 2), (call.parties[0], "sendrecv", "sendrecv"));
+        call.accepts_told((0, 2), ("sendrecv", told));
+        call.goes_on_for(300).await;
+        call.hangs_up();
+        let heard = call.heard().await;
+        let never = toward(&heard, "reoffer", CALLEE)[0].outcome == Outcome::NeverHeard;
+        assert_eq!(never, told == "sendonly", "{:?}", heard.changes);
+        assert_eq!(clauses(&heard.held_within(Some(200))), slow, "{told}");
+    }
+}
+
+/// The generator did not run from the last of a hold of 500 ms to the resume's
+/// first audio: that was not sent while the way was closed.
+#[tokio::test(start_paused = true)]
+async fn what_is_read_late_as_a_way_opens_again_is_not_heard_while_it_was_closed() {
+    let mut call = called(tests::drawn(1, &[])).await;
+    let own = call.parties[0];
+    call.is_answered();
+    call.goes_on_for(1000).await;
+    call.reoffers((0, 2), (own, "inactive", "inactive"));
+    call.goes_on_for(500).await;
+    call.reoffers((0, 3), (own, "sendrecv", "sendrecv"));
+    call.goes_on_for(500).await;
+    call.hangs_up();
+    let heard = call.recorded_with(Stalls::from((1490, 1530))).await;
+    let [closing] = toward(&heard, CLOSING, CALLER)[..] else { panic!("{:?}", heard.changes) };
+    assert!(closing.wait_ms <= 20, "{closing}");
 }
