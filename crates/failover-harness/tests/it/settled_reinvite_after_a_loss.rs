@@ -44,6 +44,7 @@ use crate::departure_support::{bring_up_deciding, call_id_placed_on};
 use crate::inflight_resend::{reboot_and_reclaim, settle_to_one_cdr, KILL_SETTLE, REPLICATE};
 use crate::transfer::transferee_answers;
 
+mod ack_never_left;
 mod her_own_cancel;
 mod past_timer_b;
 

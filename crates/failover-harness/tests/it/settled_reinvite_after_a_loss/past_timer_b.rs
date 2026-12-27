@@ -135,6 +135,33 @@ async fn a_100_past_timer_b_draws_the_held_cancel_a_worker_lost_or_not() {
     he_ends_it_late("settled-late-100-reactive", Some(Next::BackupOnAMessage), true).await;
 }
 
+/// Bob answered nothing to a re-INVITE of the stack's own, and refuses it once
+/// its transaction and the hold after its Timer B are over: no client
+/// transaction of it is left on any node, and his final is ACKed (RFC 3261
+/// §17.1.1.3).
+async fn he_refuses_past_its_hold(name: &str, lost: Option<Next>) {
+    let mut s = Scene::answered(name, refusing::services).await;
+    let mut message = s.alice_dialog.request(InDialogMethod::Message, None).await;
+    message.expect(200).await;
+    let mut at_bob = s.bob.receive("INVITE").await;
+    s.fh.advance(PAST_TIMER_B).await;
+    s.fh.advance(TXN_OVER).await;
+    through(&mut s, lost).await;
+    s.target_is_acked((&s.bob, &mut at_bob), 488, &s.alice).await;
+    s.alice_hangs_up(name).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_no_loss_a_488_past_every_hold_of_its_reinvite_is_acked() {
+    he_refuses_past_its_hold("settled-past-its-hold", None).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_488_past_every_hold_of_its_reinvite_is_acked_after_a_loss() {
+    he_refuses_past_its_hold("settled-past-its-hold-backup", Some(Next::Backup)).await;
+    he_refuses_past_its_hold("settled-past-its-hold-restart", Some(Next::Restarted)).await;
+}
+
 /// Bob rings for 70 s, then a service refuses alice's re-INVITE: the worker is
 /// lost as the backup applied that turn, before any of it left, so bob never
 /// saw the CANCEL. `next` serves the call and alice takes her answers there.
