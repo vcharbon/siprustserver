@@ -52,7 +52,7 @@ pub(super) struct Again<'a> {
 }
 
 impl Recorded {
-    /// The command of the run under `dir`, from its [`LOAD_RESULT`].
+    /// The command of the run under `dir`, from its `load-result.json`.
     pub fn load(dir: &Path) -> Result<Self, String> {
         let path = dir.join(LOAD_RESULT);
         let at = |e: String| format!("{}: {e}", path.display());
