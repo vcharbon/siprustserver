@@ -12,7 +12,8 @@ use super::{continue_crossing, continue_on_leg, Answers, Author, Carried, Crossi
 use crate::config::{AsWritten, B2buaConfig, SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::initial_invite::build_initial_call;
 use crate::rules::relay::{
-    adopt_confirmed_dialog, next_origin_in_dialog, next_origin_on, next_owned_origin_on, Rides,
+    adopt_confirmed_dialog, continue_from_retired, next_origin_in_dialog, next_origin_on,
+    next_owned_origin_on, Rides,
 };
 use crate::test_call::{invite, src};
 
@@ -681,6 +682,35 @@ fn a_retired_fork_continues_its_own_session_once_its_sibling_confirmed() {
     let (confirmed, confirmed_owned) = next("f2");
     assert_eq!(confirmed.as_deref(), Some("alice 1 6 IN IP4 192.0.2.1"));
     assert_eq!(confirmed_owned.as_deref(), Some("- 9 6 IN IP4 198.51.100.1"));
+}
+
+/// A late answer to the caller's UPDATE from `f1`, a fork that lost, continues
+/// her session and leaves what `b-1`'s peer last described on the confirmed
+/// `f2` in place: her answer to an offer made there is laid by it (RFC 3264
+/// §6).
+#[test]
+fn a_retired_forks_answer_leaves_the_confirmed_peers_description() {
+    let mut c = forked();
+    adopt_confirmed_dialog(&mut c.b_legs[0], "f2");
+    call::testkit::stage_leg(&mut c.b_legs[0], LegState::Confirmed);
+    let confirmed = sdp("bob 202 1 IN IP4 192.0.2.2", 20000);
+    send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &confirmed);
+    let described = c.b_legs[0].sdp_facts.peer_described.clone();
+    assert!(described.is_some());
+
+    let f1 = call::DialogId { our_tag: "as".into(), peer_tag: "f1".into() };
+    let caller = call::DialogId { our_tag: "b".into(), peer_tag: "a".into() };
+    let record = call::RequestRecord::relayed("UPDATE", 7, 7);
+    let rides = Rides::RelayedResponse { record: &record, status: 200, answered_on: &f1 };
+    let late = Leaving::description(sdp("eve 404 1 IN IP4 192.0.2.4", 40000).into_bytes());
+    let author = Author::Leg("b-1");
+    let out = continue_from_retired(&mut c, "a", &caller, author, rides, late, &AsWritten);
+    assert_eq!(
+        o_line(std::str::from_utf8(&out.body).unwrap()),
+        "o=bob 202 2 IN IP4 192.0.2.2",
+        "one above what she holds",
+    );
+    assert_eq!(c.b_legs[0].sdp_facts.peer_described, described);
 }
 
 /// A relayed early-dialog exchange keeps the dialog's state current: the
