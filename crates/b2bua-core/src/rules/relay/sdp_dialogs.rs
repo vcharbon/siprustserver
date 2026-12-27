@@ -77,9 +77,10 @@ pub(super) fn dialog_session_mut<'a>(
 
 /// Gives dialog `id` of leg `leg_id` a session state of its own as a
 /// description first crosses it: a copy of the leg's own, the opening state
-/// while the leg is unconfirmed. Once it is confirmed only a dialog the
-/// opening INVITE offered nothing is without one ([`adopt_dialog`]), and what
-/// crosses it moves nothing on the confirmed dialog. Nothing for the confirmed
+/// while the leg is unconfirmed. Once it is confirmed, only a dialog whose
+/// opening INVITE offered nothing, or a fork first heard since, is without one
+/// ([`adopt_dialog`]): it starts from the confirmed dialog's state, and what
+/// crosses it moves nothing there. Nothing for the confirmed
 /// dialog, whose state is the leg's, for no such dialog, or for one that holds
 /// a state already.
 pub(super) fn start_early_session(call: &mut Call, leg_id: &str, id: &DialogId) {

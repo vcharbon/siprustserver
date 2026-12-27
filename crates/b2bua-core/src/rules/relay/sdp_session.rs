@@ -213,8 +213,9 @@ pub fn continue_on_leg(
 /// [`continue_on_leg`] for a response, riding `rides`, that `author`'s peer
 /// gives in a dialog another's answer retired, relayed back into `dialog`: the
 /// session `dialog` carries continues, whichever dialog of `leg_id` it is. What
-/// a retired dialog says never moves the call's media relay, and completes no
-/// exchange of its author's leg.
+/// a retired dialog says never moves the call's media relay, completes no
+/// exchange of its author's leg, and is not what that leg's peer last described
+/// ([`LegSdpFacts::peer_described`]).
 pub fn continue_from_retired(
     call: &mut Call,
     leg_id: &str,
@@ -230,7 +231,12 @@ pub fn continue_from_retired(
     let authored_on = authored_on(rides);
     let crossing =
         Crossing { dialog: Some(dialog), author, authored_on, wrote: None, carried, answers };
+    let from = author.leg();
+    let described = from.and_then(|from| leg_ref(call, from)?.sdp_facts.peer_described.clone());
     let body = continue_crossing(call, leg_id, crossing, leaving.body, description, policy);
+    if let Some(from) = from.and_then(|from| leg_mut(call, from)) {
+        from.sdp_facts.peer_described = described;
+    }
     Leaving { body, ..leaving }
 }
 
