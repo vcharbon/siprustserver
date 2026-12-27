@@ -22,6 +22,9 @@ use plan_fields::{
 };
 
 mod plan_fields;
+mod second_destination;
+
+pub use second_destination::SecondDestination;
 
 type NewCallRule = Box<dyn Fn(&NewCallRequest) -> Option<NewCallResponse> + Send + Sync>;
 /// A scripted `/call/refer` outcome a test can request. `Hang` models an HTTP

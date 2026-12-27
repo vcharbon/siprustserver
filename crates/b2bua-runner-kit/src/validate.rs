@@ -33,7 +33,7 @@ pub fn validate_default_dest(
 ) -> Result<(), String> {
     if classify_admission(dest_host, worker_allowed_target_suffixes) == AdmissionVerdict::Reject {
         return Err(format!(
-            "B2BUA_DEST host {dest_host:?} is rejected by its own destination \
+            "destination host {dest_host:?} is rejected by its own destination \
              allow-list WORKER_ALLOWED_TARGET_SUFFIXES={worker_allowed_target_suffixes:?}: \
              every default-routed call would be 503'd before the b-leg. Add a \
              matching suffix (e.g. \".svc.cluster.local\"), use an IP literal, or \

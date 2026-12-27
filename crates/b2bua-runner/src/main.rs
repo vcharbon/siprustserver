@@ -12,7 +12,9 @@
 //!     calls to a fixed UAS mirrors the k8s `worker -> sipp-uas` topology).
 //!     It attaches an always-on `B2BUA_STRESS_LIMITER` entry to every call
 //!     (full-chain stress) and honors an inbound `X-Api-Call` `call_limiter`
-//!     array so a dedicated stream can enforce a real cap.
+//!     array so a dedicated stream can enforce a real cap. `B2BUA_DEST2`
+//!     makes it `route_all_with_second`: a call goes there when the first
+//!     destination fails, and no `X-Api-Call` is read.
 //!   - CDR  : the JSON-lines file `B2BUA_CDR_FILE` names, else the RabbitMQ
 //!     sink when `B2BUA_CDR_RABBITMQ_URL` is set, else the kit's discarding
 //!     `NullCdrWriter` — any of them behind the bounded `BufferedCdrWriter`
@@ -36,6 +38,11 @@
 //!                   IP-literal ip:port every Contact names.
 //!                   (the full consistency table: `b2bua_runner_kit::addresses_from_lookup`)
 //!   B2BUA_DEST      downstream UAS host:port          (default 127.0.0.1:5070)
+//!   B2BUA_DEST2     a second UAS host:port, tried when B2BUA_DEST times out or refuses
+//!                   with a status of B2BUA_FAILOVER_ON (default none)
+//!   B2BUA_FAILOVER_ON those statuses, comma-separated (default 408,480,500,502,503,504)
+//!   B2BUA_NO_ANSWER_MS how long B2BUA_DEST may ring before B2BUA_DEST2 is tried
+//!                   (default 20000)
 //!   B2BUA_METRICS   /metrics, /ready, /healthz listen addr (default 0.0.0.0:9091)
 //!   B2BUA_ADMIN     operator and debug routes' listen addr, loopback only
 //!                   (default 127.0.0.1:9094)
@@ -152,6 +159,7 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 use std::env;
 use std::sync::Arc;
 
+use b2bua::decision::test_adapter::SecondDestination;
 use b2bua::decision::ScriptedDecisionEngine;
 use b2bua_runner_kit::{env_or, split_host_port, validate_default_dest, ConfigCheck, RunnerEnv};
 use call::LimiterEntry;
@@ -170,6 +178,19 @@ fn stress_limiter_from_env() -> Option<LimiterEntry> {
         .and_then(|s| s.trim().parse::<i64>().ok())
         .unwrap_or(999_999);
     Some(LimiterEntry { id, limit })
+}
+
+/// The second destination `B2BUA_DEST2` names and what a call goes to it on;
+/// `None` when unset, an error for a value that is no number.
+fn second_destination_from_env() -> Result<Option<SecondDestination>, String> {
+    let Ok(dest) = env::var("B2BUA_DEST2") else { return Ok(None) };
+    let (host, port) = split_host_port(&dest);
+    let statuses = env_or("B2BUA_FAILOVER_ON", "408,480,500,502,503,504");
+    let status = |s: &str| s.trim().parse().map_err(|e| format!("B2BUA_FAILOVER_ON {s:?}: {e}"));
+    let failover_on = statuses.split(',').map(status).collect::<Result<_, _>>()?;
+    let rings = env_or("B2BUA_NO_ANSWER_MS", "20000");
+    let no_answer_ms = rings.parse().map_err(|e| format!("B2BUA_NO_ANSWER_MS {rings:?}: {e}"))?;
+    Ok(Some(SecondDestination { host, port, failover_on, no_answer_ms: Some(no_answer_ms) }))
 }
 
 fn main() -> std::process::ExitCode {
@@ -209,6 +230,16 @@ async fn run() -> Result<std::process::ExitCode, String> {
     // Request-URI name; without it the b-leg INVITE to a name fails at send.
     let dest = env_or("B2BUA_DEST", "127.0.0.1:5070");
     let (dest_host, dest_port) = split_host_port(&dest);
+    let second = second_destination_from_env()?;
+    let hosts: Vec<String> =
+        second.iter().map(|s| s.host.clone()).chain([dest_host.clone()]).collect();
+    let (host, stress) = (dest_host.clone(), stress_limiter_from_env());
+    let engine = match second {
+        Some(second) => {
+            ScriptedDecisionEngine::route_all_with_second(host, dest_port, second, stress)
+        }
+        None => ScriptedDecisionEngine::route_all_to_with_limiter(host, dest_port, stress),
+    };
 
     // Generic runner plumbing (b2bua-runner-kit): env grammar → bind (ingress
     // brake installed) → the worker's addresses → validated config + metrics/clock.
@@ -216,16 +247,7 @@ async fn run() -> Result<std::process::ExitCode, String> {
 
     let cdr_sink = base.cdr_sink_from_env()?;
 
-    let mut deps = base
-        .deps(
-            Arc::new(ScriptedDecisionEngine::route_all_to_with_limiter(
-                dest_host.clone(),
-                dest_port,
-                stress_limiter_from_env(),
-            )),
-            cdr_sink,
-        )
-        .await;
+    let mut deps = base.deps(Arc::new(engine), cdr_sink).await;
 
     // Replication (opt-in): `None` leaves the node unwired.
     deps.replication = base.replication_setup_from_env().await?;
@@ -237,7 +259,9 @@ async fn run() -> Result<std::process::ExitCode, String> {
     // configuration: the default callee is admissible under the worker's own
     // allow-list, or every call would be 503'd.
     let mut check = ConfigCheck::new();
-    check.take(validate_default_dest(&dest_host, &deps.config.worker_allowed_target_suffixes));
+    for host in &hosts {
+        check.take(validate_default_dest(host, &deps.config.worker_allowed_target_suffixes));
+    }
     let core = base.spawn(deps, Vec::new(), check)?;
 
     tracing::info!(
