@@ -37,6 +37,8 @@ struct Tap {
     transport: Transport,
     sent: Arc<Mutex<Vec<Sent>>>,
     closed: Arc<Mutex<Option<Face>>>,
+    /// What its core reads, in order; nothing more comes.
+    arriving: Arc<Mutex<Vec<UdpPacket>>>,
 }
 
 impl Tap {
@@ -89,10 +91,14 @@ impl UdpEndpoint for Tap {
         self.transport
     }
     async fn recv(&self) -> Option<UdpPacket> {
+        if let Some(packet) = self.try_recv() {
+            return Some(packet);
+        }
         std::future::pending().await
     }
     fn try_recv(&self) -> Option<UdpPacket> {
-        None
+        let mut arriving = self.arriving.lock().unwrap();
+        (!arriving.is_empty()).then(|| arriving.remove(0))
     }
     fn local_addr(&self) -> SocketAddr {
         self.addr
@@ -116,6 +122,8 @@ pub(in crate::core) struct Proxy {
     sent: Arc<Mutex<Vec<Sent>>>,
     /// The face that carries nothing now, if any.
     pub closed: Arc<Mutex<Option<Face>>>,
+    /// What its inside face reads, once the core runs.
+    pub arriving_inside: Arc<Mutex<Vec<UdpPacket>>>,
 }
 
 /// A proxy whose outside face is over `transport`; `run` tells one start from another.
@@ -132,9 +140,12 @@ fn proxy(transport: Transport, run: u64) -> Proxy {
 pub(in crate::core) fn built(core: ProxyCoreBuilder, transport: Transport, run: u64) -> Proxy {
     let sent = Arc::<Mutex<Vec<Sent>>>::default();
     let closed = Arc::<Mutex<Option<Face>>>::default();
+    let arriving_inside = Arc::<Mutex<Vec<UdpPacket>>>::default();
     let tap = |face, addr| {
         let (sent, closed) = (sent.clone(), closed.clone());
-        Box::new(Tap { face, addr: at(addr), transport, sent, closed })
+        let arriving =
+            if face == Face::Internal { arriving_inside.clone() } else { Arc::default() };
+        Box::new(Tap { face, addr: at(addr), transport, sent, closed, arriving })
     };
     let mut core = core
         .clock(Clock::test_at(0))
@@ -144,7 +155,7 @@ pub(in crate::core) fn built(core: ProxyCoreBuilder, transport: Transport, run: 
         })
         .build(tap(Face::Internal, INSIDE));
     core.run = run;
-    Proxy { core, sent, closed }
+    Proxy { core, sent, closed, arriving_inside }
 }
 
 impl Proxy {
@@ -166,6 +177,15 @@ impl Proxy {
     /// What left since the last call.
     pub fn left(&self) -> Vec<Sent> {
         std::mem::take(&mut *self.sent.lock().unwrap())
+    }
+
+    /// What leaves as the core reads `packets` on its inside face.
+    pub async fn reads_inside(self, packets: Vec<UdpPacket>) -> Vec<Sent> {
+        *self.arriving_inside.lock().unwrap() = packets;
+        let Self { core, sent, .. } = self;
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), core.run()).await;
+        let mut sent = sent.lock().unwrap();
+        std::mem::take(&mut *sent)
     }
 
     pub async fn takes(&self, msg: SipMessage, from: (&str, Face), on: OnConnection) -> Sent {

@@ -204,10 +204,6 @@ impl SweepShape for Paused<'_> {
         self.0.id()
     }
 
-    fn dials_by_itself(&self) -> bool {
-        self.0.dials_by_itself()
-    }
-
     fn connections(&self) -> Option<Transport> {
         self.0.connections()
     }
@@ -334,7 +330,8 @@ fn is_quiet(cell: &CellReport) -> bool {
 
 /// Expand shapes into the quiet sweep's tests, one per shape and incident,
 /// each holding its cells to the ratchet at `$ratchet` (a path):
-/// `quiet_sweep::<shape>::<incident>`.
+/// `quiet_sweep::<shape>::<incident>`; and one per shape and stream transport, uncut
+/// ([`uncut_over`](super::uncut_over)): `quiet_sweep::<shape>::over_tcp` and `over_tls`.
 #[macro_export]
 macro_rules! quiet_sweep {
     (ratchet: $ratchet:expr; $( $name:ident => $shape:expr ),+ $(,)?) => {
@@ -345,7 +342,8 @@ macro_rules! quiet_sweep {
                 mod $name {
                     #[allow(unused_imports)]
                     use super::*;
-                    use $crate::sweep::{quiet::quiet_sweep, Incident, Ratchet};
+                    use $crate::sweep::{quiet::quiet_sweep, uncut_over, Incident, Ratchet};
+                    use $crate::Transport;
 
                     fn run(incident: Incident) {
                         quiet_sweep(&$shape, incident, &Ratchet::load($ratchet));
@@ -369,6 +367,16 @@ macro_rules! quiet_sweep {
                     #[test]
                     fn backup_killed() {
                         run(Incident::BackupKilled);
+                    }
+
+                    #[test]
+                    fn over_tcp() {
+                        uncut_over(&$shape, Transport::Tcp);
+                    }
+
+                    #[test]
+                    fn over_tls() {
+                        uncut_over(&$shape, Transport::Tls);
                     }
                 }
             )+

@@ -66,10 +66,13 @@ link: that is opened again sooner. The UDP core places by health alone. The prox
 worker it probes, wherever its address moves.
 
 An end with no room stops reading its link, so nothing read is lost. The other end's room fills, and
-it refuses the next request at once.
+it refuses the next request at once. Past `write_within` it closes the link, and each message not
+wholly written comes back: the proxy refuses a request to its sender (§4), a worker ends the
+transaction as `unreachable`.
 
 A worker answers by the link the request came on. What it sends first leaves by the link the outside
 address of the call was last heard on, so by the proxy that holds the address, else by the latest.
+A proxy that does not hold the address says that nobody was reached (§5).
 
 ### 7. The link is not encrypted
 

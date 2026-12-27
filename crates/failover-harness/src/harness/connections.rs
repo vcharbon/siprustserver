@@ -24,7 +24,7 @@ use super::{signalling, FailoverHarness, ProxySut, ReplicatedB2buaSut};
 const FIRST_SEED: u64 = 0xC0FF_EE01;
 
 /// The name of the lane, and of the workers' home, of `outside`.
-fn name_of(outside: &Outside) -> String {
+pub(crate) fn name_of(outside: &Outside) -> String {
     format!("{}-{}", outside.transport.in_via().to_ascii_lowercase(), outside.address.port())
 }
 

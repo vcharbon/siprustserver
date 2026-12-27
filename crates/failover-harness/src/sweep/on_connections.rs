@@ -1,5 +1,5 @@
 //! A shape of the sweep with every party on a connection to the front proxy and every leg
-//! dialled over it, but those a service dials by itself. Its parties see what they see over
+//! dialled over it. Its parties see what they see over
 //! UDP.
 
 use std::net::SocketAddr;
@@ -17,14 +17,17 @@ use b2bua::repl::SyncLevel;
 use scenario_harness::actor::ActorScenario;
 use scenario_harness::realcall::CallEnv;
 use sip_message::Transport;
+use sip_net::link::Outside;
 use sip_net_testkit::PeersByAddress;
 
 use super::{baseline, uncut, ServiceDeadline, SweepShape};
 use crate::cluster::{ClusterRecipe, OUTSIDE};
+use crate::harness::connections::name_of as home_named_after;
 
 /// Run `shape` with no incident over UDP then over `transport`, each held to every check of
 /// a cell. Panics where a party, or a CDR, tells the two apart.
-pub fn uncut_over(shape: &dyn SweepShape, transport: Transport, level: SyncLevel) {
+pub fn uncut_over(shape: &dyn SweepShape, transport: Transport) {
+    let level = SyncLevel::Applied;
     let datagrams = baseline(shape, level).observed;
     let on_connections = baseline(&OnConnections { shape, transport }, level).observed;
     let found = uncut::differences_of_a_bystander(&datagrams, &on_connections);
@@ -41,10 +44,6 @@ struct OnConnections<'a> {
 impl SweepShape for OnConnections<'_> {
     fn id(&self) -> &'static str {
         self.shape.id()
-    }
-
-    fn dials_by_itself(&self) -> bool {
-        self.shape.dials_by_itself()
     }
 
     fn connections(&self) -> Option<Transport> {
@@ -103,16 +102,33 @@ impl DialsOver {
     /// Over TLS the leg names its peer: behind the proxy a worker knows nobody by an address.
     fn dial(&self, to: &mut SipDestination) {
         to.transport = Some(self.transport.in_via().to_ascii_lowercase());
-        if self.transport == Transport::Tls {
-            let port = to.port.unwrap_or(SipDestination::DEFAULT_PORT);
-            let at = to.host.parse().map(|ip| SocketAddr::new(ip, port)).expect("an address");
-            to.peer = Some(PeersByAddress::name_of(at));
+        to.peer = self.peer_at(&to.host, to.port.unwrap_or(SipDestination::DEFAULT_PORT));
+    }
+
+    fn peer_at(&self, host: &str, port: u16) -> Option<String> {
+        let at = SocketAddr::new(host.parse().expect("an address"), port);
+        (self.transport == Transport::Tls).then(|| PeersByAddress::name_of(at))
+    }
+
+    /// Both legs `request` has the announcement service dial.
+    fn dial_announced(&self, request: &mut serde_json::Value) {
+        let address = OUTSIDE.parse().expect("an address");
+        let home = home_named_after(&Outside { transport: self.transport, address });
+        for party in ["mrf", "dest"] {
+            let port = request[format!("{party}_port")].as_u64().and_then(|p| p.try_into().ok());
+            let host = request[format!("{party}_host")].as_str().expect("a host");
+            let peer = self.peer_at(host, port.expect("a port"));
+            request[format!("{party}_home")] = home.clone().into();
+            request[format!("{party}_peer")] = peer.into();
         }
     }
 
     fn treat(&self, mut treatment: CallTreatment) -> CallTreatment {
         if let CallTreatment::Route(route) = &mut treatment {
             self.dial(&mut route.destination);
+            if let Some(request) = route.service_ext.get_mut(announcement::EXT_KEY) {
+                self.dial_announced(request);
+            }
         }
         treatment
     }
@@ -170,29 +186,4 @@ impl CallDecisionEngine for DialsOver {
         }
         Ok(decided)
     }
-}
-
-/// Every shape listed, run uncut over TCP and over TLS ([`uncut_over`]).
-#[macro_export]
-macro_rules! over_connections {
-    ( $( $name:ident => $shape:expr ),+ $(,)?) => {
-        mod over_connections {
-            #[allow(unused_imports)]
-            use super::*;
-            use $crate::sweep::{uncut_over, SyncLevel};
-            $(
-                mod $name {
-                    use super::*;
-                    #[test]
-                    fn tcp() {
-                        uncut_over(&$shape, $crate::Transport::Tcp, SyncLevel::Applied);
-                    }
-                    #[test]
-                    fn tls() {
-                        uncut_over(&$shape, $crate::Transport::Tls, SyncLevel::Applied);
-                    }
-                }
-            )+
-        }
-    };
 }

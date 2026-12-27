@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use sip_clock::Clock;
 use sip_message::Transport;
+use sip_net::stream::PeerName;
+use sip_net::{PeerAt, UdpPacket};
 use tokio::time::Instant;
 
 use super::super::connections::tests::*;
@@ -270,4 +272,53 @@ async fn a_route_naming_another_address_of_this_proxy_is_its_own() {
     }
     let foreign = UntrustedClaim::ForeignRoute;
     assert_eq!(pop.proxy.core.metrics().external_untrusted_total(foreign), 0);
+}
+
+/// What the link of a worker gives back, having taken it, is refused to who sent it on the
+/// connection it came on. What would have answered a worker is gone.
+#[tokio::test(start_paused = true)]
+async fn what_the_link_gives_back_is_refused_to_its_sender() {
+    let to_tag = ";tag=b";
+    for (method, to_tag, peer, status) in [
+        ("INVITE", "", CARRIER, Some(503)),
+        ("INVITE", "", None, Some(503)),
+        ("BYE", to_tag, CARRIER, Some(503)),
+        ("CANCEL", "", CARRIER, Some(481)),
+        ("ACK", to_tag, CARRIER, None),
+    ] {
+        let pop = pop(FirstView::given());
+        let route = pop.route(OUTSIDE, WORKER);
+        let on = Some(on_connection(41, peer));
+        let msg = asks(method, to_tag, &route);
+        let sent = pop.proxy.sends(msg, (CALLER, Face::External), on).await;
+        let [(Face::Internal, _, worker, forwarded)] = sent.as_slice() else {
+            panic!("{method} leaves for its worker: {sent:?}")
+        };
+        let given_back = |raw: &Bytes| UdpPacket {
+            meant_for: peer.map(|name| {
+                Box::new(PeerAt { name: PeerName::new(name).expect("a name"), last_at: None })
+            }),
+            unreached: true,
+            ..UdpPacket::unparsed(raw.clone(), *worker, 0)
+        };
+        let SipMessage::Request(req) = forwarded else { panic!("a request") };
+        let busy = sip_message::generators::generate_response(
+            req,
+            200,
+            "OK",
+            &sip_message::generators::GenerateResponseOpts::default(),
+        );
+        let packets = vec![given_back(req.image()), given_back(busy.expect("a 200").image())];
+        let refused: Vec<_> = pop.proxy.reads_inside(packets).await;
+        let told = refused.into_iter().map(|(face, whose, _, msg)| match msg {
+            SipMessage::Response(resp) => {
+                let received = resp.top_via().received().map(|at| at.to_string());
+                assert_eq!(received.as_deref(), Some("203.0.113.10"), "{method}");
+                (face, whose, resp.status(), resp.via().len())
+            }
+            other => panic!("{method}: {other:?}"),
+        });
+        let expected = status.map(|s| (Face::External, "connection 41".to_string(), s, 1));
+        assert_eq!(told.collect::<Vec<_>>(), Vec::from_iter(expected), "{method}");
+    }
 }

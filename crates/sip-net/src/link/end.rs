@@ -100,6 +100,16 @@ pub(super) struct Inlet {
 }
 
 impl Inlet {
+    /// Queues `packet`, whose room is that of the line it was to leave by.
+    pub fn give_back(&self, packet: UdpPacket) {
+        self.count(self.queue.give_back(packet));
+    }
+
+    fn count(&self, is_queued: bool) {
+        let counted = if is_queued { &self.counters.enqueued } else { &self.counters.tail_dropped };
+        bump(counted);
+    }
+
     pub fn tell_unreached(&self, message: &[u8], to: SocketAddr) {
         if let Some(tap) = self.unreached.get() {
             tap(Bytes::copy_from_slice(message), to);
@@ -150,23 +160,23 @@ impl End {
         self.inlets.iter().find(|inlet| inlet.outside == outside)
     }
 
+    /// Counts a message of `line` for `outside`, which this end does not serve.
+    pub fn count_unserved(&self, line: &Line, outside: Outside) {
+        if self.tally.unserved.fetch_add(1, Relaxed) == 0 {
+            tracing::warn!(from = %line.far, ?outside,
+                "messages come for an outside address not served here");
+        }
+    }
+
     /// Queues `packet`, which came for `outside` on `line`, once there is room for it: the
     /// line is not read meanwhile.
     pub async fn deliver(&self, line: &Line, outside: Outside, packet: UdpPacket) {
         let Some(inlet) = self.inlet(outside) else {
-            if self.tally.unserved.fetch_add(1, Relaxed) == 0 {
-                tracing::warn!(from = %line.far, ?outside,
-                    "messages for an outside address not served here are dropped");
-            }
-            return;
+            return self.count_unserved(line, outside);
         };
         inlet.heard_on.store(line.serial, Relaxed);
-        let arrival_ms = u64::try_from(self.clock.now_ms()).unwrap_or(0);
-        if inlet.queue.offer_in_turn(UdpPacket { arrival_ms, ..packet }).await {
-            bump(&inlet.counters.enqueued);
-        } else {
-            bump(&inlet.counters.tail_dropped);
-        }
+        let arrival_ms = self.now_ms();
+        inlet.count(inlet.queue.offer_in_turn(UdpPacket { arrival_ms, ..packet }).await);
     }
 
     /// Holds `line`; `false` past the most it may hold.
@@ -181,8 +191,23 @@ impl End {
     }
 
     pub fn let_go(&self, line: &Line) {
-        line.outbox.finish();
         poison::link(&self.lines).retain(|held| held.serial != line.serial);
+    }
+
+    /// `line` takes no more, and `give_back` each message on it that was not wholly
+    /// written, with what it states: the other end has no part of it.
+    pub fn take_back<S: Stated>(&self, line: &Line, give_back: impl Fn(&Inlet, S, Bytes)) {
+        line.outbox.finish();
+        for message in line.outbox.take_unwritten() {
+            let Ok((facts, message)) = S::take(&message) else { continue };
+            if let Some(inlet) = self.inlet(facts.outside()) {
+                give_back(inlet, facts, message);
+            }
+        }
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        u64::try_from(self.clock.now_ms()).unwrap_or(0)
     }
 
     /// The most recent line that takes messages and that `sought` holds for.

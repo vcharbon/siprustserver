@@ -48,10 +48,15 @@ async fn a_write_that_fails_ends_no_read_before_its_last_message() {
     let line = Line::new(1, address, &LinkLimits::DEFAULT);
     line.outbox.push(Bytes::from_static(b"lost")).expect("takes it");
     let mut taken = 0;
-    let ended = line.carry(Box::new(Deaf(near)), &LinkLimits::DEFAULT, |_| {
-        taken += 1;
-        std::future::ready(())
-    });
+    let ended = line.carry(
+        Box::new(Deaf(near)),
+        &LinkLimits::DEFAULT,
+        |_| {
+            taken += 1;
+            std::future::ready(())
+        },
+        || line.outbox.finish(),
+    );
     assert_eq!((ended.await, taken), (CloseReason::Broken, 3));
     assert!(line.outbox.is_ending(), "nothing more is put on it");
 }

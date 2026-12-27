@@ -80,11 +80,6 @@ pub trait SweepShape: Send + Sync {
         ClusterRecipe::routing_to(BOB.parse().expect("bob's address"))
     }
 
-    /// Whether a service of the shape dials the callees itself, naming no home: over UDP.
-    fn dials_by_itself(&self) -> bool {
-        false
-    }
-
     /// What the parties reach the proxy over, and it them, where that is a connection.
     fn connections(&self) -> Option<Transport> {
         None

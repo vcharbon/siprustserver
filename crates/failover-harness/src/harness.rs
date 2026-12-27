@@ -53,7 +53,7 @@ use crate::views::ViewLedger;
 
 mod acceptance;
 mod clocks;
-mod connections;
+pub(crate) mod connections;
 mod exits;
 mod flows;
 mod handle;

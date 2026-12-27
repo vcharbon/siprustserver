@@ -18,7 +18,7 @@ use super::facts::{CameOn, GoesTo, Outside};
 use super::line::Line;
 use crate::net::UdpEndpoint;
 use crate::stream::{canonical, ByteStream, ByteStreams, CloseReason};
-use crate::types::{Origin, Recipient, SendError, UdpPacket};
+use crate::types::{Origin, PeerAt, Recipient, SendError, UdpPacket};
 
 /// What a proxy opens its links with.
 pub struct ProxyLinksOpts {
@@ -103,31 +103,53 @@ impl Shared {
         if !self.end.hold(&line) {
             return;
         }
-        let _held = LetGo { end: &self.end, line: &line };
+        let take_back = || self.take_back(&line);
+        let _held = LetGo { end: &self.end, line: &line, take_back: &take_back };
         let take = |message: Bytes| self.take(&line, message);
-        let ended = line.carry(stream, &self.end.limits, take).await;
+        let ended = line.carry(stream, &self.end.limits, take, take_back).await;
         if ended == CloseReason::Framing {
             bump(&self.end.tally.misread);
         }
         tracing::warn!(%worker, reason = ended.label(), "the link to a worker ended");
     }
 
+    /// Hands the core each message `line` did not write, as if its worker said that it
+    /// reached nobody, naming the peer that sent it.
+    fn take_back(&self, line: &Line) {
+        self.end.take_back(line, |inlet, came: CameOn, message| {
+            let sender = came.peer.map(|peer| {
+                Box::new(PeerAt { name: peer.name.clone(), last_at: Some(peer.ends.peer) })
+            });
+            let packet = UdpPacket::unparsed(message, line.far, self.end.now_ms());
+            inlet.give_back(UdpPacket { meant_for: sender, unreached: true, ..packet });
+        });
+    }
+
     async fn take(&self, line: &Line, message: Bytes) {
         let Some((to, message)) = self.end.read::<GoesTo>(&message) else { return };
         let packet = UdpPacket::unparsed(message, line.far, 0);
         let packet = UdpPacket { meant_for: to.peer.map(Box::new), ..packet };
+        if self.end.inlet(to.outside).is_none() {
+            self.end.count_unserved(line, to.outside);
+            let Some(any) = self.end.inlets().first() else { return };
+            let told = UdpPacket { unreached: true, ..packet };
+            return self.end.deliver(line, any.outside, told).await;
+        }
         self.end.deliver(line, to.outside, packet).await;
     }
 }
 
-/// Lets go of a line once dropped, however its task ends.
+/// Lets go of a line once dropped, however its task ends, and takes back what it did not
+/// write.
 pub(super) struct LetGo<'a> {
     pub end: &'a End,
     pub line: &'a Line,
+    pub take_back: &'a (dyn Fn() + Sync),
 }
 
 impl Drop for LetGo<'_> {
     fn drop(&mut self) {
+        (self.take_back)();
         self.end.let_go(self.line);
     }
 }

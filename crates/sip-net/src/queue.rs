@@ -172,6 +172,15 @@ impl PacketQueue {
         }
     }
 
+    /// Queue `pkt` however many wait: for what this side holds already and gives back,
+    /// which the bound on what it holds bounds. `false` once the queue is closed.
+    pub fn give_back(&self, pkt: UdpPacket) -> bool {
+        match self.enter_within(pkt, false, usize::MAX) {
+            Ok(()) => true,
+            Err((back, refused)) => self.refuse(&back, refused),
+        }
+    }
+
     fn offer_in(&self, pkt: UdpPacket, ahead: bool) -> bool {
         match self.enter(pkt, ahead) {
             Ok(()) => true,
@@ -188,12 +197,21 @@ impl PacketQueue {
 
     /// Queue `pkt`, given back with the reason where it cannot be.
     fn enter(&self, pkt: UdpPacket, ahead: bool) -> Result<(), (Box<UdpPacket>, RecvDisposition)> {
+        self.enter_within(pkt, ahead, self.cap)
+    }
+
+    fn enter_within(
+        &self,
+        pkt: UdpPacket,
+        ahead: bool,
+        cap: usize,
+    ) -> Result<(), (Box<UdpPacket>, RecvDisposition)> {
         let mut g = self.lock();
         let ahead = ahead && g.ahead.len() < AHEAD_MAX;
         if g.closed {
             return Err((Box::new(pkt), RecvDisposition::InboxClosed));
         }
-        if !ahead && g.buf.len() >= self.cap {
+        if !ahead && g.buf.len() >= cap {
             return Err((Box::new(pkt), RecvDisposition::InboxOverflow));
         }
         if let Some(tap) = self.tap.get() {

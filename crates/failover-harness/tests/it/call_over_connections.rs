@@ -231,6 +231,26 @@ async fn each_call_goes_by_the_proxy_that_holds_its_address() {
     }
 }
 
+/// A worker that never heard on an address may ask the proxy that does not hold it, which
+/// says so at once: bob is dialled at the address of either, and the call that reaches
+/// nobody fails long before a timer of its INVITE.
+#[tokio::test(start_paused = true)]
+async fn the_proxy_that_does_not_hold_the_address_says_so_at_once() {
+    for (transport, [_, bobs], named) in OVER {
+        let name = format!("call-udp-to-{named}-two-proxies");
+        let failures = Arc::new(Mutex::new(Vec::new()));
+        let recipe = told_of_failures(to_route(bobs, named), failures.clone());
+        let cluster = Cluster::start_over_two_proxies(transport, &name, &recipe, &[bobs]).await;
+        let alice = cluster.fh.agent("alice", ALICE).await;
+        let bob = cluster.fh.agent("bob", bobs).await;
+        let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(PROXY)).send().await;
+        call.expect(503).await;
+        assert_eq!(*failures.lock().unwrap(), [Some("unreachable".to_string())], "{named}");
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
+}
+
 /// A worker the proxy reads alive and has no link to takes no call: every one goes to the
 /// other. Its link opens again by itself, and it takes calls again.
 #[tokio::test(start_paused = true)]

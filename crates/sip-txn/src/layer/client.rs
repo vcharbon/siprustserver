@@ -544,7 +544,8 @@ impl Owner {
     /// a response is dropped before it counts under its Call-ID: its request
     /// left from that transaction's home, the address its top Via names (RFC
     /// 3261 §18.1.1), so one arriving elsewhere does not match the sent-by it
-    /// would carry (§18.1.2).
+    /// would carry (§18.1.2). The front proxy's word that a request reached nobody
+    /// is taken on any home: the proxy asked may hold another address.
     pub(super) fn response_off_home(
         &self,
         homes: &Homes,
@@ -552,7 +553,7 @@ impl Owner {
         home: HomeId,
     ) -> bool {
         let SipMessage::Response(resp) = message else { return false };
-        if homes.count() < 2 {
+        if homes.count() < 2 || self.is_told_unreached {
             return false;
         }
         let branch = resp.top_via().branch().unwrap_or_default();

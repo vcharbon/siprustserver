@@ -2,7 +2,7 @@
 //! sends it again there, so its sender would wait for its own timer.
 //!
 //! - A request no worker takes, or that no link carries to its worker, draws a 503, and a
-//!   CANCEL a 481. A datagram is dropped all the same, for its next copy (ADR-0050 §5).
+//!   CANCEL a 481; so does one the link had taken and gives back. A datagram is dropped all the same, for its next copy (ADR-0050 §5).
 //! - A request of a worker that no connection to its peer carried draws the 503 of RFC
 //!   3261 §16.9, which says that nobody was reached
 //!   ([`Origin::Unreached`](sip_net::Origin::Unreached)): the worker tells it from a 503
@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use sip_message::generators::{generate_response, GenerateResponseOpts};
 use sip_message::header::Via;
 use sip_message::received::response_destination;
 use sip_message::{Bytes, Method, SipMessage, SipParser, SipRequest};
@@ -52,13 +53,60 @@ impl ProxyCore {
         }
         let as_sent = forwarded.thaw().pop_top::<Via>().ok().and_then(|draft| draft.freeze().ok());
         let Some(req) = as_sent else { return };
+        self.tell_unreached(&req).await;
+    }
+
+    /// Answer the worker that sent `req`, which reached nobody.
+    async fn tell_unreached(&self, req: &SipRequest) {
         let Some(worker) = response_destination(req.top_via()) else { return };
-        let Ok(resp) = self.refusals.refuse(&req, worker, self.now_ms()) else { return };
+        let Ok(resp) = self.refusals.refuse(req, worker, self.now_ms()) else { return };
         self.metrics.record_reject("peer_unreached");
         self.send_response(resp.image(), worker, Face::Internal, &Whose::Unreached).await;
         self.metrics.record_message(Direction::Outbound, MessageResult::Responded);
         let call_id = req.call_id().as_str();
         emit::responded(&self.traces, call_id, self.trace_ms(), worker, resp.image());
+    }
+
+    /// Refuse to its sender `msg`, which the link of a worker says went nowhere: a request
+    /// this proxy sent that worker, on the connection it came on, which the Via of this
+    /// proxy names; or one of the worker, for an outside address not served here. An
+    /// answer is counted and gone.
+    pub(in crate::core) async fn refuse_given_back(&self, msg: SipMessage, arrival: Arrival<'_>) {
+        let SipMessage::Request(forwarded) = msg else {
+            return self.metrics.record_message(Direction::Outbound, MessageResult::Dropped);
+        };
+        let ours = forwarded.top_via().clone();
+        let (host, port) = ours.host_port();
+        if !self.is_self_addr(host, port) {
+            if *forwarded.method() != Method::Ack {
+                self.tell_unreached(&forwarded).await;
+            }
+            return;
+        }
+        let as_received = forwarded.thaw().pop_top::<Via>().ok();
+        let Some(req) = as_received.and_then(|draft| draft.freeze().ok()) else { return };
+        let Some(sender) = response_destination(req.top_via()) else { return };
+        let refusal = match *req.method() {
+            Method::Ack => return self.metrics.record_reject("ack_not_answered"),
+            Method::Cancel => {
+                let opts = GenerateResponseOpts {
+                    to_tag: Some(self.refusals.to_tag(&req)),
+                    ..Default::default()
+                };
+                generate_response(&req, 481, "Call/Transaction Does Not Exist", &opts)
+            }
+            _ => self.refusals.refuse(&req, sender, self.now_ms()),
+        };
+        let Ok(resp) = refusal else { return };
+        let msg = SipMessage::Response(resp);
+        let (whose, once_closed) =
+            self.whose_response(&msg, arrival, (&ours, req.top_via()), Face::External);
+        self.metrics.record_reject("worker_link_lost");
+        let to = once_closed.unwrap_or(sender);
+        self.send_response(msg.image(), to, Face::External, &whose).await;
+        self.metrics.record_message(Direction::Outbound, MessageResult::Responded);
+        let call_id = req.call_id().as_str();
+        emit::responded(&self.traces, call_id, self.trace_ms(), to, msg.image());
     }
 
     /// `req`, which no worker alive takes: dropped and counted under `kind`, or refused

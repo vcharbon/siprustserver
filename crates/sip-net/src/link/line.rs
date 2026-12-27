@@ -36,13 +36,15 @@ impl Line {
     }
 
     /// Carries what `outbox` holds to the other end and hands `take` each message of
-    /// it, the next being read once it is taken, until either ends. A write that fails ends no read: what the other end sent
-    /// before is taken first, for as long as a write may take.
+    /// it, the next being read once it is taken, until either ends. A write that fails ends
+    /// no read: `write_failed` is told, and what the other end sent before is taken first,
+    /// for as long as a write may take.
     pub async fn carry<T: Future<Output = ()>>(
         &self,
         stream: ByteStream,
         limits: &LinkLimits,
         take: impl FnMut(Bytes) -> T,
+        write_failed: impl FnOnce(),
     ) -> CloseReason {
         let (reader, writer) = tokio::io::split(stream);
         let mut reading = std::pin::pin!(read(&self.outbox, reader, limits.max_message, take));
@@ -51,7 +53,7 @@ impl Line {
             reason = &mut reading => return reason,
             reason = write(&self.outbox, limits.write_within, writer) => reason,
         };
-        self.outbox.finish();
+        write_failed();
         match timeout(limits.write_within, reading).await {
             Ok(_) | Err(_) => written,
         }

@@ -437,7 +437,7 @@ impl ProxyCore {
             let is_over_connections = self.endpoint_of(face).transport().is_reliable();
             let on =
                 (is_over_connections && self.external.is_some()).then(|| OnConnection::of(&pkt));
-            let UdpPacket { raw, src, parsed, .. } = pkt;
+            let UdpPacket { raw, src, parsed, unreached: is_given_back, .. } = pkt;
             let arrival = Arrival { src, face, on: on.as_ref() };
             let framing = framing_of(is_over_connections);
             let parsed = match parsed {
@@ -459,6 +459,7 @@ impl ProxyCore {
                 }
             };
             match msg {
+                msg if is_given_back => self.refuse_given_back(msg, arrival).await,
                 SipMessage::Request(_) => self.handle_request(msg, arrival).await,
                 SipMessage::Response(resp) => self.handle_response(resp, arrival).await,
             }

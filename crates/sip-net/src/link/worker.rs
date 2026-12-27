@@ -130,9 +130,14 @@ impl Shared {
         if !self.end.hold(&line) {
             return bump(&self.end.tally.turned_away);
         }
-        let _held = LetGo { end: &self.end, line: &line };
+        let take_back = || {
+            self.end.take_back(&line, |inlet, _: GoesTo, message| {
+                inlet.tell_unreached(&message, line.far);
+            });
+        };
+        let _held = LetGo { end: &self.end, line: &line, take_back: &take_back };
         let take = |message: Bytes| self.take(&line, message);
-        let ended = line.carry(stream, &self.end.limits, take).await;
+        let ended = line.carry(stream, &self.end.limits, take, take_back).await;
         if ended == CloseReason::Framing {
             bump(&self.end.tally.misread);
         }

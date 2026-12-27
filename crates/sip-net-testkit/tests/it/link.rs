@@ -320,6 +320,66 @@ async fn an_end_that_is_behind_stops_reading_and_loses_nothing() {
     assert_eq!(proxy.links.counters().opened, 1);
 }
 
+/// A worker that stops reading for longer than a message may take to be written loses its
+/// link. Each message not wholly written comes back to the end that sent it, once, naming
+/// its peer, however many may wait there; the others reached the worker.
+#[tokio::test(start_paused = true)]
+async fn what_a_lost_link_did_not_write_comes_back() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let one_waits = LinkLimits { max_queued: 1, ..LinkLimits::DEFAULT };
+    let worker = worker_within(&streams, one_waits).await;
+    let proxy = proxy_within(&streams, one_waits);
+    advance_settled(Duration::from_millis(20)).await;
+    let peer = named("carrier.example.com");
+    let sent = 40;
+    for nth in 0..sent {
+        let message = asks(8_000 + nth);
+        proxy.tls.pass_on(&message, at(WORKER), Origin::Peer(&peer)).await.expect("sends");
+    }
+    advance_settled(LinkLimits::DEFAULT.write_within + Duration::from_secs(1)).await;
+    let mut back = Vec::new();
+    while let Some(packet) = proxy.tls.try_recv() {
+        assert!(packet.unreached, "the word of the link, not of the worker");
+        assert_eq!(packet.src, at(WORKER));
+        assert_eq!(packet.meant_for.map(|peer| peer.name), Some(peer.name.clone()));
+        back.push(packet.raw);
+    }
+    let mut read = Vec::new();
+    for _ in 0..sent - back.len() {
+        read.push(received(&*worker.tls).await.raw);
+    }
+    assert!(!back.is_empty() && !read.is_empty(), "{} of {sent} back", back.len());
+    let all: Vec<_> = read.into_iter().chain(back).collect();
+    for (nth, message) in all.iter().enumerate() {
+        assert_eq!(message[..], asks(8_000 + nth), "the {nth}th");
+    }
+    advance_settled(LinkLimits::DEFAULT.write_within).await;
+    assert!(worker.tls.try_recv().is_none(), "none came twice");
+    assert!(proxy.links.serves(at(WORKER)), "and the link is open again");
+}
+
+/// What a worker sent and the link did not write is told as what no link takes is.
+#[tokio::test(start_paused = true)]
+async fn a_worker_is_told_of_what_its_lost_link_did_not_write() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let worker = worker(&streams).await;
+    let told = Arc::new(Mutex::new(0));
+    let count = told.clone();
+    worker.tcp.install_unreached_tap(Arc::new(move |_, _| *count.lock().unwrap() += 1));
+    let proxy = proxy_within(&streams, LinkLimits { max_queued: 1, ..LinkLimits::DEFAULT });
+    advance_settled(Duration::from_millis(20)).await;
+    for nth in 0..40 {
+        worker.tcp.send_to(&asks(8_000 + nth), at(9)).await.expect("sends");
+    }
+    assert_eq!(*told.lock().unwrap(), 0);
+    advance_settled(LinkLimits::DEFAULT.write_within + Duration::from_secs(1)).await;
+    let told = *told.lock().unwrap();
+    for nth in 0..40 - told {
+        assert_eq!(received(&*proxy.tcp).await.raw[..], asks(8_000 + nth));
+    }
+    assert!(told > 0);
+}
+
 /// One proxy at a time holds an outside address: what a worker sends from there goes to
 /// the one it last heard on it, however recent the link of the other is.
 #[tokio::test(start_paused = true)]
@@ -347,6 +407,34 @@ async fn a_worker_sends_to_the_proxy_that_holds_the_outside_address() {
     let to = Recipient::Peer(PeerAt::from(peer.name.clone()));
     worker.tls.send_on(&asks(5), anywhere, &to).await.expect("sends");
     assert_eq!(received(&*other.tls).await.raw[..], asks(5), "its link closed: the other");
+}
+
+/// A proxy asked for an outside address it does not hold sends nothing from another: its
+/// core reads that the message went nowhere.
+#[tokio::test(start_paused = true)]
+async fn a_message_for_an_address_the_proxy_does_not_hold_went_nowhere() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let worker = worker(&streams).await;
+    let (_workers, told) = watch::channel(Arc::from([at(WORKER)]));
+    let opts = ProxyLinksOpts {
+        local: at(PROXY),
+        outsides: vec![over(Transport::Tcp)],
+        workers: told,
+        limits: LinkLimits::DEFAULT,
+        clock: Clock::test_at(0),
+    };
+    let links = ProxyLinks::open(Arc::new(streams.clone()), opts);
+    let tcp = links.endpoints().remove(0);
+    advance_settled(Duration::from_millis(20)).await;
+    let peer = PeerAt::from(named("carrier.example.com").name.clone());
+    let to = Recipient::Peer(peer.clone());
+    worker.tls.send_on(&asks(3), at(9), &to).await.expect("sends");
+    worker.tcp.send_to(&asks(4), at(9)).await.expect("sends");
+    let [nowhere, held] = [received(&*tcp).await, received(&*tcp).await];
+    assert_eq!((&nowhere.raw[..], nowhere.unreached), (&asks(3)[..], true));
+    assert_eq!(nowhere.meant_for.map(|to| to.name), Some(peer.name));
+    assert_eq!((&held.raw[..], held.unreached), (&asks(4)[..], false));
+    assert_eq!(links.counters().unserved, 1);
 }
 
 /// Whether the worker closed `stream`: its read ends within a minute.

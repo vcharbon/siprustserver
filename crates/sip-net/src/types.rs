@@ -125,7 +125,9 @@ pub struct UdpPacket {
     /// Stated on the link of the two alone ([`crate::link`]).
     pub meant_for: Option<Box<PeerAt>>,
     /// The front proxy's own answer to a request that reached nobody, so of no peer
-    /// ([`Origin::Unreached`]).
+    /// ([`Origin::Unreached`]). To that proxy, a message that went nowhere: its own, which
+    /// the link of a worker, now closed, did not carry, `meant_for` being the peer that
+    /// sent it; or one of a worker for an outside address the proxy does not serve.
     pub unreached: bool,
     /// How long before this message was taken its connection fell behind: the
     /// message waited that long at most, unread and then queued. Zero over UDP
