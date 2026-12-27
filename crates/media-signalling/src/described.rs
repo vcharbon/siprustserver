@@ -18,12 +18,9 @@ const TELEPHONE_EVENT: &str = "telephone-event";
 const COMFORT_NOISE: &str = "CN";
 
 /// The first audio stream of `raw`'s session description, when it carries
-/// one.
+/// one, in any framing.
 pub fn stated(raw: &[u8]) -> Option<StatedStream> {
-    if !sniff::content_type_is(raw, "application/sdp") {
-        return None;
-    }
-    first_audio_stream(sniff::body(raw)?)
+    first_audio_stream(sniff::session_description(raw)?)
 }
 
 /// What a message's description states as the offers and answers read it:
