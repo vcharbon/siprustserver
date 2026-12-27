@@ -5,20 +5,22 @@ use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Arc;
+use std::time::Duration;
 
 use sip_clock::Clock;
 use sip_message::Bytes;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
+use tokio::time::{sleep, timeout, Instant};
 
 use super::end::{bump, End, Inlet, LinkCounters};
 use super::endpoint::{LinkEndpoint, Way, Whose};
 use super::facts::{CameOn, GoesTo, Outside};
 use super::limits::LinkLimits;
 use super::line::Line;
+use super::outbox::Given;
 use crate::net::UdpEndpoint;
-use crate::stream::{canonical, ByteStream, ByteStreams, CloseReason};
+use crate::stream::{canonical, ByteStreams, CloseReason, CountedStream};
 use crate::types::{Origin, PeerAt, Recipient, SendError, UdpPacket};
 
 /// What a proxy opens its links with.
@@ -98,7 +100,23 @@ impl Shared {
         self.end.line(|line| line.far == worker)
     }
 
-    async fn serve(&self, stream: ByteStream, worker: SocketAddr) {
+    /// Opens a connection to `worker`, within `at_most`.
+    async fn open(
+        &self,
+        worker: SocketAddr,
+        at_most: Duration,
+    ) -> std::io::Result<Box<dyn CountedStream>> {
+        let opening = self.streams.connect_counted(self.local, worker);
+        let opened = timeout(at_most, opening).await;
+        let opened = opened.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()));
+        opened.inspect_err(|_| bump(&self.end.tally.unopened))
+    }
+
+    /// Carries the link of `worker` on `stream`, and on another as often as one breaks and
+    /// the next opens at once, whose far machine takes a message again it may have had: the
+    /// transactions of the worker absorb the copy (RFC 3261 §17.2). A connection that broke
+    /// as soon as it opened is not followed by another.
+    async fn serve(&self, mut stream: Box<dyn CountedStream>, worker: SocketAddr) {
         let serial = self.serials.fetch_add(1, Relaxed);
         let line = Arc::new(Line::new(serial, worker, &self.end.limits));
         if !self.end.hold(&line, usize::MAX) {
@@ -106,18 +124,32 @@ impl Shared {
         }
         let take_back = || self.take_back(&line);
         let _held = LetGo { end: &self.end, line: &line, take_back: &take_back };
-        let take = |message: Bytes| self.take(&line, message);
-        let ended = line.carry(stream, &self.end.limits, take, take_back).await;
-        if ended == CloseReason::Framing {
-            bump(&self.end.tally.misread);
+        let limits = &self.end.limits;
+        loop {
+            let opened = Instant::now();
+            let take = |message: Bytes| self.take(&line, message);
+            let counted = |stream: &Box<dyn CountedStream>| stream.unacknowledged();
+            let ended = line.carry((stream, counted), limits, take, take_back).await;
+            if ended.reason == CloseReason::Framing {
+                bump(&self.end.tally.misread);
+            }
+            tracing::warn!(%worker, reason = ended.reason.label(), "the link to a worker broke");
+            if !ended.may_resume || opened.elapsed() < limits.resumed_within {
+                return;
+            }
+            line.outbox.rewind();
+            let Ok(next) = self.open(worker, limits.resumed_within).await else { return };
+            self.end.count_resumed();
+            stream = next;
         }
-        tracing::warn!(%worker, reason = ended.label(), "the link to a worker ended");
     }
 
-    /// Hands the core each message `line` did not write, as if its worker said that it
-    /// reached nobody, naming the peer that sent it.
+    /// Gives each message `line` was given and its worker's machine may not have to the
+    /// other owner of its call; with none, or no link to it, hands it back to the core, as
+    /// if its worker said that it reached nobody, naming the peer that sent it.
     fn take_back(&self, line: &Line) {
-        self.end.take_back(line, |inlet, came: CameOn, message| {
+        let another = |given: &Given| self.line_to(given.other?);
+        self.end.take_back(line, another, |inlet, came: CameOn, message| {
             let sender = came.peer.map(|peer| {
                 Box::new(PeerAt { name: peer.name.clone(), last_at: Some(peer.ends.peer) })
             });
@@ -140,8 +172,8 @@ impl Shared {
     }
 }
 
-/// Lets go of a line once dropped, however its task ends, and takes back what it did not
-/// write.
+/// Lets go of a line once dropped, however its task ends, and takes back what its far end
+/// may not have.
 pub(super) struct LetGo<'a> {
     pub end: &'a End,
     pub line: &'a Line,
@@ -184,15 +216,12 @@ async fn keep_open(shared: Arc<Shared>, worker: SocketAddr) {
     let limits = shared.end.limits;
     let mut is_told = false;
     loop {
-        let opening = shared.streams.connect(shared.local, worker);
-        let opened = timeout(limits.connect_within, opening).await;
-        match opened.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into())) {
+        match shared.open(worker, limits.connect_within).await {
             Ok(stream) => {
                 is_told = false;
                 shared.serve(stream, worker).await;
             }
             Err(error) => {
-                bump(&shared.end.tally.unopened);
                 if !std::mem::replace(&mut is_told, true) {
                     tracing::warn!(%worker, from = %shared.local, %error,
                         "no link opens to a worker: tried again until one does");
@@ -219,13 +248,25 @@ impl Way for Own {
         dst: SocketAddr,
         whose: Whose<'_>,
     ) -> Result<(), SendError> {
-        let (peer, unreached) = match whose {
-            Whose::Of(Origin::Peer(peer)) => (Some(peer.clone()), false),
-            Whose::Of(Origin::Unreached) => (None, true),
-            Whose::Of(Origin::Nobody) | Whose::To(_) => (None, false),
+        let (origin, other) = match whose {
+            Whose::Of(origin, other) => (origin, other),
+            Whose::To(_) => (Origin::Nobody, None),
+        };
+        let (peer, unreached) = match origin {
+            Origin::Peer(peer) => (Some(peer.clone()), false),
+            Origin::Unreached => (None, true),
+            Origin::Nobody => (None, false),
         };
         let facts = CameOn { outside, peer, unreached };
-        self.shared.end.put(self.shared.line_to(dst), &facts, buf)
+        let Shared { end, .. } = &*self.shared;
+        if let Some(line) = self.shared.line_to(dst) {
+            return end.put(Some(line), &facts, buf, other);
+        }
+        let to_the_other = other.and_then(|other| self.shared.line_to(other));
+        if to_the_other.is_some() {
+            bump(&end.tally.to_the_other);
+        }
+        end.put(to_the_other, &facts, buf, None)
     }
 
     fn reached(&self, _: Outside, _: &Recipient) -> Option<SocketAddr> {

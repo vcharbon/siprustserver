@@ -19,6 +19,7 @@ use sip_message::{Bytes, Method, SipMessage, SipParser, SipRequest};
 use sip_net::{framing_of, parse_datagram};
 use tokio::sync::mpsc;
 
+use crate::addr::ProxyAddr;
 use crate::observability::metrics::{Direction, Face, MessageResult, NoTargetDrop};
 use crate::trace::emit;
 
@@ -99,8 +100,9 @@ impl ProxyCore {
         };
         let Ok(resp) = refusal else { return };
         let msg = SipMessage::Response(resp);
+        let to = ProxyAddr::from(sender);
         let (whose, once_closed) =
-            self.whose_response(&msg, arrival, (&ours, req.top_via()), Face::External);
+            self.whose_response(&msg, arrival, (&ours, req.top_via()), (Face::External, &to));
         self.metrics.record_reject("worker_link_lost");
         let to = once_closed.unwrap_or(sender);
         self.send_response(msg.image(), to, Face::External, &whose).await;

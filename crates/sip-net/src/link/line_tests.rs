@@ -4,6 +4,7 @@ use std::task::{Context, Poll};
 
 use tokio::io::{DuplexStream, ReadBuf};
 
+use super::super::outbox::Given;
 use super::*;
 
 /// A stream whose far end reads nothing more, and whose last bytes are still to read.
@@ -46,10 +47,11 @@ async fn a_write_that_fails_ends_no_read_before_its_last_message() {
         }
     });
     let line = Line::new(1, address, &LinkLimits::DEFAULT);
-    line.outbox.push(Bytes::from_static(b"lost")).expect("takes it");
+    let lost = Given { message: Bytes::from_static(b"lost"), other: None };
+    line.outbox.push(lost).expect("takes it");
     let mut taken = 0;
     let ended = line.carry(
-        Box::new(Deaf(near)),
+        (Deaf(near), |_| None),
         &LinkLimits::DEFAULT,
         |_| {
             taken += 1;
@@ -57,6 +59,6 @@ async fn a_write_that_fails_ends_no_read_before_its_last_message() {
         },
         || line.outbox.finish(),
     );
-    assert_eq!((ended.await, taken), (CloseReason::Broken, 3));
-    assert!(line.outbox.is_ending(), "nothing more is put on it");
+    assert_eq!((ended.await.reason, taken), (CloseReason::Broken, 3));
+    assert!(!line.outbox.is_ending(), "the far machine answers: the line may be resumed");
 }

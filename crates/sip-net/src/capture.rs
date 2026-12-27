@@ -167,9 +167,10 @@ impl UdpEndpoint for CaptureEndpoint {
         buf: &[u8],
         dst: SocketAddr,
         origin: Origin<'_>,
+        other: Option<SocketAddr>,
     ) -> Result<(), SendError> {
         self.record(self.inner.egress_local_addr(dst), dst, buf);
-        self.inner.pass_on(buf, dst, origin).await
+        self.inner.pass_on(buf, dst, origin, other).await
     }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.inner.reached_on(recipient, dst)

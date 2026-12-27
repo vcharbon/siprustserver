@@ -32,10 +32,11 @@ impl FailoverHarness {
     /// transactions (e.g. `response-echoes-request-via` §8.1.3/§17.1.3 response matching).
     pub fn assert_full_rfc_clean(&self, cell: &str) {
         let events = self.harness.recording().channel().snapshot();
+        let restarts = self.views.restarts();
         let findings = self.rfc_acceptance.full_suite_gating(
             &events,
             self.is_sut(),
-            self.serving_changes(),
+            self.serving_changes(&restarts),
             &self.views.owner_facts(),
         );
         assert!(
@@ -85,18 +86,21 @@ impl FailoverHarness {
     /// Classify the cross-message audit of the run — see
     /// [`RfcAcceptance::partition`](crate::rfc_acceptance::RfcAcceptance::partition).
     pub(super) fn partition_rfc_findings(&self) -> Partitioned {
+        let restarts = self.views.restarts();
         self.rfc_acceptance.partition(
             &self.audited_events(),
             self.is_sut(),
-            self.serving_changes(),
+            self.serving_changes(&restarts),
             &self.views.owner_facts(),
         )
     }
 
     /// What this run did so far that may explain a caller's extra 100: a
-    /// decision asked again, a routed message relayed.
-    fn serving_changes(&self) -> ServingChanges {
-        ServingChanges { reasked: self.turn_points.reasked(), relayed: self.views.relayed() }
+    /// decision asked again, a routed message relayed, the processes of `restarts`
+    /// started again.
+    fn serving_changes<'a>(&self, restarts: &'a [(SocketAddr, u64)]) -> ServingChanges<'a> {
+        let (reasked, relayed) = (self.turn_points.reasked(), self.views.relayed());
+        ServingChanges { reasked, relayed, restarts }
     }
 
     /// Every address the run bound as a system under test: each lane bound as

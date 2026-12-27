@@ -1,7 +1,7 @@
 //! What both ends of a link share: its counts, and what arrived for each
 //! outside address and nobody took yet.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -11,6 +11,7 @@ use sip_message::Bytes;
 use super::facts::{Outside, Stated};
 use super::limits::LinkLimits;
 use super::line::Line;
+use super::outbox::{Given, Refused};
 use crate::net::Counters;
 use crate::poison;
 use crate::queue::PacketQueue;
@@ -20,6 +21,7 @@ use crate::types::{SendError, SendErrorKind, UdpPacket, UnreachedTap};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkCounters {
     pub open: u64,
+    /// Connections opened, those that resumed a link among them.
     pub opened: u64,
     /// Tries to open one that failed.
     pub unopened: u64,
@@ -33,6 +35,10 @@ pub struct LinkCounters {
     pub unserved: u64,
     /// Messages not sent: no connection to carry them, or no room on it.
     pub unsent: u64,
+    /// Links a new connection resumed.
+    pub resumed: u64,
+    /// Messages for a worker given to the other owner of their call, its own being lost.
+    pub to_the_other: u64,
 }
 
 #[derive(Debug, Default)]
@@ -43,6 +49,8 @@ pub(super) struct Tally {
     pub turned_away: AtomicU64,
     pub unserved: AtomicU64,
     pub unsent: AtomicU64,
+    pub resumed: AtomicU64,
+    pub to_the_other: AtomicU64,
 }
 
 pub(super) fn bump(counter: &AtomicU64) {
@@ -151,16 +159,37 @@ impl End {
         true
     }
 
+    /// Counts a connection that resumed a link.
+    pub fn count_resumed(&self) {
+        bump(&self.tally.opened);
+        bump(&self.tally.resumed);
+    }
+
+    /// The lines of the far ends at `ip`, the most recent first.
+    pub fn lines_from(&self, ip: IpAddr) -> Vec<Arc<Line>> {
+        let lines = poison::link(&self.lines);
+        lines.iter().rev().filter(|line| line.far.ip() == ip).cloned().collect()
+    }
+
     pub fn let_go(&self, line: &Line) {
         poison::link(&self.lines).retain(|held| held.serial != line.serial);
     }
 
-    /// `line` takes no more, and `give_back` each message on it that was not wholly
-    /// written, with what it states: the other end has no part of it.
-    pub fn take_back<S: Stated>(&self, line: &Line, give_back: impl Fn(&Inlet, S, Bytes)) {
-        line.outbox.finish();
-        for message in line.outbox.take_unwritten() {
-            let Ok((facts, message)) = S::take(&message) else { continue };
+    /// `line` takes no more, and each message on it that the other end may not have goes on
+    /// the line `another` finds for it, once, else to `give_back` with what it states.
+    pub fn take_back<S: Stated>(
+        &self,
+        line: &Line,
+        another: impl Fn(&Given) -> Option<Arc<Line>>,
+        give_back: impl Fn(&Inlet, S, Bytes),
+    ) {
+        for given in line.outbox.take_all() {
+            let last = Given { other: None, ..given.clone() };
+            if another(&given).is_some_and(|other| other.outbox.push(last).is_ok()) {
+                bump(&self.tally.to_the_other);
+                continue;
+            }
+            let Ok((facts, message)) = S::take(&given.message) else { continue };
             if let Some(inlet) = self.inlet(facts.outside()) {
                 give_back(inlet, facts, message);
             }
@@ -177,13 +206,14 @@ impl End {
         lines.iter().rev().find(|line| !line.outbox.is_ending() && sought(line)).cloned()
     }
 
-    /// Puts `message` on `line`, stating `facts`; refused where there is none or it has no
-    /// room.
+    /// Puts `message` on `line`, stating `facts`, for `other` where that line is lost;
+    /// refused where there is none or it has no room.
     pub fn put(
         &self,
         line: Option<Arc<Line>>,
         facts: &impl Stated,
         message: &[u8],
+        other: Option<SocketAddr>,
     ) -> Result<(), SendError> {
         let refused = |kind, message: &str| {
             bump(&self.tally.unsent);
@@ -198,9 +228,10 @@ impl End {
         if message.len() > self.limits.max_message {
             return refused(SendErrorKind::MessageTooLong, "longer than a link carries");
         }
-        match line.outbox.push_within(message) {
+        match line.outbox.push(Given { message, other }) {
             Ok(()) => Ok(()),
-            Err(_) => refused(SendErrorKind::WouldBlock, "the link has no room"),
+            Err(Refused::Ending) => refused(SendErrorKind::NotConnected, "the link ends"),
+            Err(Refused::Full) => refused(SendErrorKind::WouldBlock, "the link has no room"),
         }
     }
 
@@ -214,6 +245,8 @@ impl End {
             turned_away: read(&self.tally.turned_away),
             unserved: read(&self.tally.unserved),
             unsent: read(&self.tally.unsent),
+            resumed: read(&self.tally.resumed),
+            to_the_other: read(&self.tally.to_the_other),
         }
     }
 

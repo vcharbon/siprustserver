@@ -199,14 +199,6 @@ impl Outbox {
         std::mem::take(&mut waiting.messages)
     }
 
-    /// Every message not wholly written, the oldest first, once its writer is no more.
-    pub fn take_unwritten(&self) -> Vec<Bytes> {
-        let mut waiting = poison::outbox(&self.waiting);
-        waiting.bytes = 0;
-        let in_hand = waiting.in_hand.take();
-        in_hand.into_iter().chain(std::mem::take(&mut waiting.messages)).collect()
-    }
-
     /// The next message to write; `None` once the connection is ending and
     /// nothing waits.
     pub async fn next(&self) -> Option<Bytes> {

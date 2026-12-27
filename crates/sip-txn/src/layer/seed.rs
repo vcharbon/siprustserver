@@ -253,7 +253,9 @@ impl Owner {
     /// A server INVITE Completed on the non-2xx `response` (RFC 3261 §17.2.1),
     /// keyed by its top Via, the final sent toward that Via's response target
     /// (RFC 3261 §18.2.2; `dest` where it names none) on Timer G from now
-    /// until the ACK, handed up when the seed awaits it, or Timer H. An
+    /// until the ACK, handed up when the seed awaits it, or Timer H. Over
+    /// connections, where nothing is sent twice and no copy of the INVITE draws
+    /// it, it leaves now: the record may be ahead of the wire. An
     /// occupant that has sent no final takes `response` as its final and sends
     /// it to its own destination, now and on Timer G.
     /// `false` when the response names no branch or its identity holds a
@@ -272,11 +274,14 @@ impl Owner {
         let Some(key) = ServerTxnId::of_response(&response).map(ServerTxnId::to_key) else {
             return false;
         };
-        let occupant = match self.server(key.id()) {
+        let leaves_now = match self.server(key.id()) {
             Some(occupant) if !occupant.state.is_active() || !on.is_of(occupant) => return false,
             Some(occupant) => {
                 let source = occupant.toward().unwrap_or(Toward::answer(dest));
                 self.attribute_server(key.id(), call_ref);
+                if let Some(txn) = self.server_mut(key.id()) {
+                    txn.destination = Some(source.address());
+                }
                 Some(source)
             }
             None => {
@@ -298,7 +303,7 @@ impl Owner {
                 };
                 self.open_txn_with(head, |txn| txn.back = on.back(response.top_via()));
                 self.hold_seeded_identity(TxnRef::Server(key.id()));
-                None
+                self.is_reliable(on.home).then(|| on.toward(response.top_via(), dest))
             }
         };
         self.record_uas_tag(key.id(), &response);
@@ -308,9 +313,6 @@ impl Owner {
             txn.last_response_status = Some(response.status());
             txn.original_request = None;
         }
-        if let (Some(source), Some(txn)) = (&occupant, self.server_mut(key.id())) {
-            txn.destination = Some(source.address());
-        }
         if awaits_ack {
             self.await_refusal_ack(&response);
         }
@@ -318,7 +320,7 @@ impl Owner {
         if let Some(left) = bound_ms {
             self.hold_for(TxnRef::Server(key.id()), Hold::TimerH, ms(left));
         }
-        if let Some(source) = occupant {
+        if let Some(source) = leaves_now {
             let call_id = response.call_id().as_str();
             self.send_buffer((on.homes, on.home), call_id, response.image(), source).await;
         }

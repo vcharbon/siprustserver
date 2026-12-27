@@ -11,7 +11,6 @@ use b2bua::config::{ContactHost, Front, Home, HomeAddress};
 use sip_clock::Clock;
 use sip_message::Transport;
 use sip_net::link::{LinkLimits, MayBeProxy, Outside, WorkerLinks, WorkerLinksOpts};
-use sip_net::stream::TcpStreams;
 
 use crate::{homes_env, BoundHome, RunnerEnv};
 
@@ -73,28 +72,20 @@ pub struct Links {
     /// addresses the proxies' links leave from and no wider, with a network policy
     /// that says the same.
     pub may_be_proxy: MayBeProxy,
+    /// How soon the kernel finds a dead one is among them.
     pub limits: LinkLimits,
-    /// How the kernel finds a dead one.
-    pub tcp: TcpStreams,
 }
 
 impl Links {
     /// From the addresses `may_be_proxy` holds for, all else by default.
     pub fn from(may_be_proxy: impl Fn(IpAddr) -> bool + Send + Sync + 'static) -> Self {
-        Self {
-            may_be_proxy: Arc::new(may_be_proxy),
-            limits: LinkLimits::default(),
-            tcp: TcpStreams::default(),
-        }
+        Self { may_be_proxy: Arc::new(may_be_proxy), limits: LinkLimits::default() }
     }
 }
 
 impl fmt::Debug for Links {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Links")
-            .field("limits", &self.limits)
-            .field("tcp", &self.tcp)
-            .finish_non_exhaustive()
+        f.debug_struct("Links").field("limits", &self.limits).finish_non_exhaustive()
     }
 }
 
@@ -152,7 +143,7 @@ pub(crate) async fn serve(
         limits: links.limits,
         clock,
     };
-    let taken = WorkerLinks::listen(Arc::new(links.tcp), opts).await;
+    let taken = WorkerLinks::listen(Arc::new(links.limits.sockets()), opts).await;
     let taken =
         taken.map_err(|e| format!("the front proxies' links are not taken at {own}: {e}"))?;
     let homes = env.outside_homes.iter().zip(taken.endpoints());

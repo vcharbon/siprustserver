@@ -160,9 +160,10 @@ impl UdpEndpoint for ParanoidEndpoint {
         buf: &[u8],
         dst: SocketAddr,
         origin: Origin<'_>,
+        other: Option<SocketAddr>,
     ) -> Result<(), SendError> {
         self.check_send(buf, dst);
-        self.inner.pass_on(buf, dst, origin).await
+        self.inner.pass_on(buf, dst, origin, other).await
     }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         self.inner.reached_on(recipient, dst)

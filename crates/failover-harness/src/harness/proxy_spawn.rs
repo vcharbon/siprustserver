@@ -69,7 +69,7 @@ impl FailoverHarness {
         // The registry is the `proxy` observer's source — the ledger samples it
         // for presence ⊕ health after every advance chunk.
         self.views.attach_proxy(registry.clone());
-        self.views.watch_proxy([sock.to_string()], registry.clone());
+        self.views.watch_proxy([sock.to_string()], registry.clone(), None);
         ProxySut {
             addr: sock,
             ext_addr: None,
@@ -136,7 +136,7 @@ impl FailoverHarness {
         let b2bua_harness::ProxyCoreParts { addr: sock, registry, metrics, observer: _, task } =
             parts;
         let notices = self.spawn_dead_notifier(&node, sock, &registry).await;
-        self.views.watch_proxy([sock.to_string(), ext_sock.to_string()], registry.clone());
+        self.views.watch_proxy([sock.to_string(), ext_sock.to_string()], registry.clone(), None);
         ProxySut {
             addr: sock,
             ext_addr: Some(ext_sock),

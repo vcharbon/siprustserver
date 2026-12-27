@@ -9,6 +9,12 @@ use super::{FailoverHarness, ReplicatedB2buaSut};
 use crate::views::Belief;
 
 impl FailoverHarness {
+    /// The worker process at `addr` is another from now on: what it sends is another
+    /// node's to the audit of who served a call.
+    pub fn note_restarted_in_place(&mut self, addr: SocketAddr) {
+        self.views.restarted_at(addr);
+    }
+
     /// **Start a replacement incarnation of `ordinal` ALONGSIDE the running
     /// one** — the orchestrator recreating a withdrawn worker while its old
     /// process is still up. The new incarnation comes up at gen+1 on a fresh SIP

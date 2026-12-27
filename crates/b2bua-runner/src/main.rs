@@ -124,6 +124,8 @@
 //!   B2BUA_DEAD_VERDICT_HOLD_MS   the longest a verdict waits for the
 //!                                replication link to confirm it, and what a
 //!                                proxy told is kept; >= Timer F       (42000)
+//!   B2BUA_DEAD_VERDICT_HELD_MAX  the most messages held per worker while
+//!                                its death is confirmed                (1024)
 //!
 //! SIGTERM, or the worker's own endpoint withdrawn with no SIGTERM, latches
 //! the worker into `Draining` (OPTIONS `200` with `X-Readiness: new=refuse;

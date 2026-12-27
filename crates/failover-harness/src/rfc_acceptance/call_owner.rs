@@ -125,7 +125,7 @@ fn popped_via(i: usize, vias: &[Via], capture: &CaptureIndex, proxy: &ProxyReads
 }
 
 /// The lane of one end of an entry: the recorded one, else its bare address.
-fn lane(recorded: &Option<String>, at: SocketAddr) -> String {
+pub(super) fn lane(recorded: &Option<String>, at: SocketAddr) -> String {
     recorded.clone().unwrap_or_else(|| at.to_string())
 }
 

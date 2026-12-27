@@ -40,12 +40,25 @@ const UNSENT: Family = Family::counter(
     "Messages no link took: none open, or no room on it. A request among them was refused.",
 );
 
+const RESUMED: Family = Family::counter(
+    "sip_net_link_resumed_total",
+    Labels::None,
+    "Links that went on over a new connection when theirs broke, with what was waiting on them.",
+);
+const TO_THE_OTHER: Family = Family::counter(
+    "sip_net_link_to_the_other_total",
+    Labels::None,
+    "Messages of a peer for a worker out of reach, given to the other worker that holds their call.",
+);
+
 /// The families of the links, in exposition order.
-pub const FAMILIES: &[Family] = &[OPEN, OPENED, UNOPENED, MISREAD, TURNED_AWAY, UNSERVED, UNSENT];
+pub const FAMILIES: &[Family] =
+    &[OPEN, OPENED, UNOPENED, MISREAD, TURNED_AWAY, UNSERVED, UNSENT, RESUMED, TO_THE_OTHER];
 
 /// The exposition of [`FAMILIES`], all zero where this side holds no link.
 pub fn prometheus_text(counted: LinkCounters) -> String {
-    let LinkCounters { open, opened, unopened, misread, turned_away, unserved, unsent } = counted;
+    let LinkCounters { open, opened, unopened, misread, turned_away, unserved, unsent, .. } =
+        counted;
     let mut text = String::new();
     OPEN.render_value(&mut text, open);
     OPENED.render_value(&mut text, opened);
@@ -54,5 +67,7 @@ pub fn prometheus_text(counted: LinkCounters) -> String {
     TURNED_AWAY.render_value(&mut text, turned_away);
     UNSERVED.render_value(&mut text, unserved);
     UNSENT.render_value(&mut text, unsent);
+    RESUMED.render_value(&mut text, counted.resumed);
+    TO_THE_OTHER.render_value(&mut text, counted.to_the_other);
     text
 }

@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sip_net::stream::{ByteListener, ByteStream, ByteStreams, Ends};
+use sip_net::stream::{ByteListener, ByteStream, ByteStreams, CountedStream, Ends};
 use tokio::sync::mpsc;
 
 use crate::simulated::FlowPick;
@@ -256,6 +256,20 @@ impl ByteStreams for SimulatedStreams {
     }
 
     async fn connect(&self, from: SocketAddr, to: SocketAddr) -> io::Result<ByteStream> {
+        Ok(Box::new(self.dial(from, to).await?))
+    }
+
+    async fn connect_counted(
+        &self,
+        from: SocketAddr,
+        to: SocketAddr,
+    ) -> io::Result<Box<dyn CountedStream>> {
+        Ok(Box::new(self.dial(from, to).await?))
+    }
+}
+
+impl SimulatedStreams {
+    async fn dial(&self, from: SocketAddr, to: SocketAddr) -> io::Result<SimStream> {
         let dial = self.lock().dials.get(&to).copied().unwrap_or_default();
         if dial == Dial::Unanswered {
             std::future::pending::<()>().await;
@@ -271,16 +285,14 @@ impl ByteStreams for SimulatedStreams {
         tokio::time::sleep(transit).await;
         opened.ok_or_else(|| io::Error::from(io::ErrorKind::ConnectionRefused))
     }
-}
 
-impl SimulatedStreams {
     fn transit_between(&self, a: SocketAddr, b: SocketAddr) -> Duration {
         self.lock().delays.get(&(a, b)).copied().unwrap_or(self.transit)
     }
 
     /// The dialler's end of a new connection to the listener at `to`, whose end
     /// it is handed; `None` where nothing listens.
-    fn open(&self, from: SocketAddr, to: SocketAddr) -> Option<ByteStream> {
+    fn open(&self, from: SocketAddr, to: SocketAddr) -> Option<SimStream> {
         let transit = self.transit_between(from, to);
         let mut fabric = self.lock();
         let place = fabric.shared.get(&to).map_or(0, |pick| pick(from));
@@ -310,7 +322,7 @@ impl SimulatedStreams {
         let within = fabric.unacknowledged_within;
         let theirs = SimStream::new(out.clone(), back.clone(), within);
         accepted.send((Box::new(theirs), ends)).ok()?;
-        Some(Box::new(SimStream::new(back, out, within)))
+        Some(SimStream::new(back, out, within))
     }
 }
 

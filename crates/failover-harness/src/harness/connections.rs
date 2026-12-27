@@ -25,7 +25,7 @@ use super::{signalling, FailoverHarness, ProxySut, ReplicatedB2buaSut};
 const FIRST_SEED: u64 = 0xC0FF_EE01;
 
 /// How long what is sent on a connection stays unacknowledged before it is dead.
-pub(crate) const UNACKNOWLEDGED: Duration = Duration::from_millis(500);
+pub(crate) const UNACKNOWLEDGED: Duration = LinkLimits::DEFAULT.unacknowledged;
 
 /// The name of the lane, and of the workers' home, of `outside`.
 pub(crate) fn name_of(outside: &Outside) -> String {
@@ -182,8 +182,9 @@ impl FailoverHarness {
             let listen = outside.address.to_string();
             let (endpoint, addr) = self.harness.bind_sut_with_roles(&lane, &listen, roles()).await;
             let link = self.harness.adopt_sut(&format!("{lane}-link"), link, &name, roles());
-            self.relay_lanes.push(addr.to_string());
-            self.relay_lanes.push(format!("{inside}#{name}"));
+            let lanes = [addr.to_string(), format!("{inside}#{name}")];
+            self.relay_lanes.extend(lanes.iter().cloned());
+            self.views.watch_proxy(lanes, proxy.registry.clone(), Some(links.clone()));
             let others = self.outsides.iter().map(|other| other.address);
             let also_at = others.filter(|other| *other != addr).collect();
             let of_links = links.clone();

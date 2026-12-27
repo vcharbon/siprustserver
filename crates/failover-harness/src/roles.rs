@@ -181,6 +181,7 @@ impl Cluster {
         self.fh.mark(ordinal, None, "reboot", "restart empty, higher gen, same address");
         let addr = self.node_mut(ordinal).restart_in_place().await;
         self.fh.note_worker_rebound(ordinal, addr);
+        self.fh.note_restarted_in_place(addr);
     }
 
     /// Split the two owners of the placed call: the replication between them

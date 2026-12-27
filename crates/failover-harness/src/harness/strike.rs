@@ -4,6 +4,7 @@
 //! its end, which of the rows that fired it accepts.
 
 use b2bua::repl::{SyncLevel, WritePath};
+use scenario_harness::dialogs::DIALOG_CSEQ_SKIP;
 use scenario_harness::WaiverScope;
 
 use super::{FailoverHarness, HarnessHandle};
@@ -145,6 +146,16 @@ impl FailoverHarness {
                 closed.join("\n")
             )
         })
+    }
+
+    /// A request on its way is lost from here on, and nobody sends it again: each dialog
+    /// may miss one CSeq (RFC 3261 §12.2.2 lets a UAS read a gap).
+    pub fn excuse_one_lost_request(&self) {
+        let why = "a request on a connection was lost with it, and is sent once";
+        for party in self.harness.judged_parties() {
+            let skip = WaiverScope::rule(DIALOG_CSEQ_SKIP, why).on_party(party);
+            self.harness.waive(skip.from_now_once_per_dialog().conditional());
+        }
     }
 
     /// Record that the test rewrote what replication carries: a stalled or

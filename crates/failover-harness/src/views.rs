@@ -38,6 +38,7 @@ use b2bua::metrics::B2buaMetrics;
 use b2bua::repl::{PeerLink, Readiness, ReplicationSupervisor};
 use layer_harness::EventSequencer;
 use sip_clock::Clock;
+use sip_net::link::ProxyLinks;
 use sip_proxy::registry::simulated::SimulatedWorkerRegistry;
 use sip_proxy::registry::{WorkerHealth, WorkerRegistry};
 use topology::SimulatedMembership;
@@ -192,6 +193,8 @@ struct Inner {
     proxy: Option<SimulatedWorkerRegistry>,
     /// `(observer, subject) → last recorded belief` — the change filter.
     last: HashMap<(String, String), Belief>,
+    /// The processes started again in place ([`ViewLedger::restarts`]).
+    restarts: Vec<(SocketAddr, u64)>,
 }
 
 /// The cluster's observers and every belief change they went through. Shared
@@ -216,6 +219,7 @@ impl ViewLedger {
                 fanned: Vec::new(),
                 proxy: None,
                 last: HashMap::new(),
+                restarts: Vec::new(),
             }),
             proxies: Mutex::default(),
             clock,
@@ -228,14 +232,15 @@ impl ViewLedger {
         self.inner.lock().unwrap().proxy = Some(registry);
     }
 
-    /// Read `registry`, the one of the front proxy on `lanes`, from now on
-    /// ([`proxy_reads`](Self::proxy_reads)).
+    /// Read `registry`, the one of the front proxy on `lanes`, from now on, and the
+    /// `links` it reaches its workers on ([`proxy_reads`](Self::proxy_reads)).
     pub fn watch_proxy(
         &self,
         lanes: impl IntoIterator<Item = String>,
         registry: SimulatedWorkerRegistry,
+        links: Option<ProxyLinks>,
     ) {
-        self.proxies.lock().unwrap().watch(lanes, registry);
+        self.proxies.lock().unwrap().watch(lanes, registry, links);
         self.read_proxies();
     }
 
@@ -512,6 +517,17 @@ impl ViewLedger {
     /// The facts that say which owner of a call a response is for.
     pub fn owner_facts(&self) -> OwnerFacts {
         OwnerFacts { workers: self.sip_addrs_by_worker(), proxies: self.proxy_reads() }
+    }
+
+    /// The process at `at` is another from now on.
+    pub fn restarted_at(&self, at: SocketAddr) {
+        self.inner.lock().unwrap().restarts.push((at, self.seq.issued()));
+    }
+
+    /// Every address whose process was started again in place, with the capture instant
+    /// it was, in order.
+    pub fn restarts(&self) -> Vec<(SocketAddr, u64)> {
+        self.inner.lock().unwrap().restarts.clone()
     }
 
     /// Whether any incarnation, live or dead, relayed a routed message to the

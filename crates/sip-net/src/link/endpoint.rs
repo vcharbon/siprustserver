@@ -21,7 +21,8 @@ use crate::types::{
 pub(super) enum Whose<'a> {
     /// For a peer; `None` where an address alone states it.
     To(Option<&'a Recipient>),
-    Of(Origin<'a>),
+    /// And the worker that may take it where its own is lost.
+    Of(Origin<'a>, Option<SocketAddr>),
 }
 
 /// How an end sends.
@@ -77,8 +78,9 @@ impl UdpEndpoint for LinkEndpoint {
         buf: &[u8],
         dst: SocketAddr,
         origin: Origin<'_>,
+        other: Option<SocketAddr>,
     ) -> Result<(), SendError> {
-        self.send(buf, dst, Whose::Of(origin))
+        self.send(buf, dst, Whose::Of(origin, other))
     }
 
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {

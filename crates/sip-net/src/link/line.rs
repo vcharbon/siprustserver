@@ -1,17 +1,23 @@
-//! One open connection of a link: messages read off it and written on it until either
-//! side ends it.
+//! One link as an end holds it: messages read off its connection and written on it, and
+//! the connection that takes over where one broke.
 
 use std::future::Future;
+use std::io;
 use std::net::SocketAddr;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use sip_message::stream::{StreamItem, StreamSplitter};
 use sip_message::Bytes;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use super::limits::LinkLimits;
-use crate::stream::{ByteStream, CloseReason, Outbox};
+use super::outbox::Outbox;
+use super::told::Told;
+use crate::poison;
+use crate::stream::{ByteStream, CloseReason};
 
 /// The bytes one read takes at most.
 const READ_BYTES: usize = 65_536;
@@ -19,65 +25,105 @@ const READ_BYTES: usize = 65_536;
 /// The messages taken before the other tasks of the thread get their turn.
 const PER_TURN: usize = 32;
 
-/// One connection of a link.
-#[derive(Debug)]
+/// One link, on one connection after the other.
 pub(super) struct Line {
     /// Never used twice by one end, and never 0.
     pub serial: u32,
+    /// Where its first connection came from or went to.
     pub far: SocketAddr,
     pub outbox: Outbox,
+    /// Where an end that opens none takes the next connection of a line whose own broke.
+    next: Mutex<Option<oneshot::Sender<ByteStream>>>,
+}
+
+/// How a connection of a line ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Ended {
+    pub reason: CloseReason,
+    /// The far machine said so, and no message of it: another connection may resume the
+    /// line.
+    pub may_resume: bool,
+}
+
+impl Ended {
+    fn for_good(reason: CloseReason) -> Self {
+        Self { reason, may_resume: false }
+    }
+
+    fn by(error: &io::Error) -> Self {
+        use io::ErrorKind::{HostUnreachable, NetworkUnreachable, TimedOut};
+        let is_silent = matches!(error.kind(), TimedOut | HostUnreachable | NetworkUnreachable);
+        Self { reason: CloseReason::Broken, may_resume: !is_silent }
+    }
 }
 
 impl Line {
     pub fn new(serial: u32, far: SocketAddr, limits: &LinkLimits) -> Self {
-        let outbox = Outbox::new(limits.max_unwritten);
-        outbox.open();
-        Self { serial, far, outbox }
+        Self { serial, far, outbox: Outbox::new(limits.max_unwritten), next: Mutex::default() }
     }
 
     /// Carries what `outbox` holds to the other end and hands `take` each message of
-    /// it, the next being read once it is taken, until either ends. A write that fails ends
-    /// no read: `write_failed` is told, and what the other end sent before is taken first,
-    /// for as long as a write may take. An end that did not read is told that no more comes,
-    /// so it ends the connection as soon as it reads on.
-    pub async fn carry<T: Future<Output = ()>>(
+    /// it, the next being read once it is taken, until either ends; `unacknowledged` is
+    /// what `stream` tells ([`CountedStream`](crate::stream::CountedStream)). A write that
+    /// fails ends no read: what the other end sent before is taken first. Where that goes
+    /// on, or the other end did not read, the line is over: `write_failed` is told, and
+    /// the reads have as long as a write may take. An end that did not read is told that
+    /// no more comes, so it ends the connection as soon as it reads on.
+    pub async fn carry<S: AsyncRead + AsyncWrite + Unpin, T: Future<Output = ()>>(
         &self,
-        stream: ByteStream,
+        (stream, unacknowledged): (S, fn(&S) -> Option<usize>),
         limits: &LinkLimits,
         take: impl FnMut(Bytes) -> T,
         write_failed: impl FnOnce(),
-    ) -> CloseReason {
+    ) -> Ended {
+        let stream = Told::new(stream, unacknowledged, self.outbox.acknowledged());
         let (reader, writer) = tokio::io::split(stream);
         let mut reading = std::pin::pin!(read(&self.outbox, reader, limits.max_message, take));
         let written = tokio::select! {
             biased;
-            reason = &mut reading => return reason,
-            reason = write(&self.outbox, limits.write_within, writer) => reason,
+            ended = &mut reading => return ended,
+            ended = write(&self.outbox, limits.write_within, writer) => ended,
         };
+        if written.may_resume {
+            if let Ok(read) = timeout(limits.resumed_within, &mut reading).await {
+                return Ended { may_resume: read.may_resume, ..written };
+            }
+        }
         write_failed();
-        match timeout(limits.write_within, reading).await {
-            Ok(_) | Err(_) => written,
+        let _ = timeout(limits.write_within, reading).await;
+        Ended::for_good(written.reason)
+    }
+
+    /// The connection that takes the line over, handed by [`resume`](Self::resume) from
+    /// here on.
+    pub fn next_connection(&self) -> oneshot::Receiver<ByteStream> {
+        let (hand, handed) = oneshot::channel();
+        *poison::link(&self.next) = Some(hand);
+        handed
+    }
+
+    /// Has the line go on over `stream`; gives it back where it waits for none.
+    pub fn resume(&self, stream: ByteStream) -> Result<(), ByteStream> {
+        match poison::link(&self.next).take() {
+            Some(hand) => hand.send(stream),
+            None => Err(stream),
         }
     }
 }
 
-async fn write(
-    outbox: &Outbox,
-    within: Duration,
-    mut writer: impl AsyncWrite + Unpin,
-) -> CloseReason {
-    while let Some(message) = outbox.next().await {
-        match timeout(within, writer.write_all(&message)).await {
-            Ok(Ok(())) => outbox.written(message.len()),
-            Ok(Err(_)) => return CloseReason::Broken,
+async fn write(outbox: &Outbox, within: Duration, mut writer: impl AsyncWrite + Unpin) -> Ended {
+    while let Some(turn) = outbox.next().await {
+        match timeout(within, writer.write_all(turn.bytes())).await {
+            Ok(Ok(())) => outbox.written(&turn),
+            Ok(Err(error)) => return Ended::by(&error),
             Err(_) => {
                 let _ = timeout(within, writer.shutdown()).await;
-                return CloseReason::NotReading;
+                return Ended::for_good(CloseReason::NotReading);
             }
         }
     }
     let _ = timeout(within, writer.shutdown()).await;
-    CloseReason::Released
+    Ended::for_good(CloseReason::Released)
 }
 
 async fn read<T: Future<Output = ()>>(
@@ -85,14 +131,17 @@ async fn read<T: Future<Output = ()>>(
     mut reader: impl AsyncRead + Unpin,
     max_message: usize,
     mut take: impl FnMut(Bytes) -> T,
-) -> CloseReason {
+) -> Ended {
     let mut splitter = StreamSplitter::new(max_message);
     let mut buf = vec![0_u8; READ_BYTES];
     let mut taken: usize = 0;
     loop {
         let read = match reader.read(&mut buf).await {
-            Ok(0) if !splitter.mid_message() => return CloseReason::PeerClosed,
-            Ok(0) | Err(_) => return CloseReason::Broken,
+            Ok(0) if !splitter.mid_message() => {
+                return Ended { reason: CloseReason::PeerClosed, may_resume: true }
+            }
+            Ok(0) => return Ended { reason: CloseReason::Broken, may_resume: true },
+            Err(error) => return Ended::by(&error),
             Ok(read) => read,
         };
         splitter.push(buf.get(..read).unwrap_or_default());
@@ -101,7 +150,7 @@ async fn read<T: Future<Output = ()>>(
                 Ok(Some(StreamItem::Message(message))) => take(message).await,
                 Ok(Some(StreamItem::Ping)) => outbox.answer_ping(),
                 Ok(None) => break,
-                Err(_) => return CloseReason::Framing,
+                Err(_) => return Ended::for_good(CloseReason::Framing),
             }
             taken = taken.saturating_add(1);
             if taken >= PER_TURN {

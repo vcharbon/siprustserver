@@ -298,7 +298,9 @@ impl ProxyCore {
 
         let Ok(bytes) = draft.freeze_bytes() else { return self.unforwardable(req, arrival).await };
         let on_sent = self.settle_on_send(&target, memo_keys);
-        let whose = self.whose_request(msg, arrival, egress);
+        let invite_cookie = cancelled_invite.as_ref().and_then(|found| found.stickiness.as_ref());
+        let stated = c.cookie.as_ref().or(invite_cookie);
+        let whose = self.whose_request(msg, arrival, (egress, &target), stated);
         let refused = self.send_to(&bytes, &target, egress, on_sent, &whose).await;
         if refused == Some(sip_net::SendErrorKind::MessageTooLong) {
             return self.reply_too_large(req, arrival).await;

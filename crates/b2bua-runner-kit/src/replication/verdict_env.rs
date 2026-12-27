@@ -6,6 +6,9 @@
 //!                                 kept: a repeat of its last notice inside it
 //!                                 is the same verdict, an older one refused
 //!                                                                       (42000)
+//!   B2BUA_DEAD_VERDICT_HELD_MAX   the most messages held per worker while its
+//!                                 death is confirmed, each whole; past it one
+//!                                 is left to the worker               (1024)
 //! ```
 //!
 //! Unset takes the default. A value that is not a positive integer refuses the
@@ -25,8 +28,11 @@ pub(crate) fn verdict_bounds(
     let d = VerdictBounds::default();
     let key = "B2BUA_DEAD_VERDICT_HOLD_MS";
     let v = positive(&get, key, u64::try_from(d.hold_ms).unwrap_or(0))?;
-    let bounds =
-        VerdictBounds { hold_ms: i64::try_from(v).map_err(|_| format!("{key} is out of range"))? };
+    let hold_ms = i64::try_from(v).map_err(|_| format!("{key} is out of range"))?;
+    let held_key = "B2BUA_DEAD_VERDICT_HELD_MAX";
+    let most = positive(&get, held_key, u64::try_from(d.held_max).unwrap_or(0))?;
+    let held_max = usize::try_from(most).map_err(|_| format!("{held_key} is out of range"))?;
+    let bounds = VerdictBounds { hold_ms, held_max };
     bounds.validate().map_err(|why| format!("{key}: {why}"))?;
     Ok(bounds)
 }
@@ -45,9 +51,10 @@ mod tests {
     }
 
     #[test]
-    fn the_hold_is_read() {
-        let b = read(&[("B2BUA_DEAD_VERDICT_HOLD_MS", "40000")]).unwrap();
-        assert_eq!(b.hold_ms, 40_000);
+    fn the_bounds_are_read() {
+        let set =
+            [("B2BUA_DEAD_VERDICT_HOLD_MS", "40000"), ("B2BUA_DEAD_VERDICT_HELD_MAX", "4096")];
+        assert_eq!(read(&set), Ok(VerdictBounds { hold_ms: 40_000, held_max: 4_096 }));
     }
 
     #[test]
@@ -57,8 +64,9 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_that_is_not_a_positive_integer_refuses_the_boot() {
-        let key = "B2BUA_DEAD_VERDICT_HOLD_MS";
-        assert!(read(&[(key, "0")]).unwrap_err().contains(key));
+    fn a_bound_that_is_not_a_positive_integer_refuses_the_boot() {
+        for key in ["B2BUA_DEAD_VERDICT_HOLD_MS", "B2BUA_DEAD_VERDICT_HELD_MAX"] {
+            assert!(read(&[(key, "0")]).unwrap_err().contains(key));
+        }
     }
 }

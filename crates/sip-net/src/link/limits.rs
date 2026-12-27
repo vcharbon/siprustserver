@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::stream::StreamLimits;
+use crate::stream::{StreamLimits, TcpStreams};
 
 /// The bounds of each connection of a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,8 +21,19 @@ pub struct LinkLimits {
     pub write_within: Duration,
     /// The longest time to open the connection.
     pub connect_within: Duration,
-    /// The pause before a connection that ended is opened again.
+    /// The pause before a connection that did not open, or was not resumed, is opened again.
     pub reopened_after: Duration,
+    /// How long a link whose connection broke, its far machine answering, keeps what it is
+    /// given for the connection that resumes it. Past it, and at once where none opens, the
+    /// far end is lost.
+    pub resumed_within: Duration,
+    /// How long what is written may stay unacknowledged before the far machine is lost
+    /// ([`sockets`](Self::sockets)). The kernel sees it at its next retransmission, so up to
+    /// twice as late.
+    pub unacknowledged: Duration,
+    /// The silence after which the kernel asks the far machine whether it is there, in whole
+    /// seconds, so that a link nothing is sent on is lost with it too.
+    pub keepalive: Duration,
     /// The most connections a worker holds. A proxy holds one to each of its workers.
     pub max_lines: usize,
 }
@@ -41,8 +52,16 @@ impl LinkLimits {
         write_within: Duration::from_secs(10),
         connect_within: Duration::from_millis(500),
         reopened_after: Duration::from_millis(100),
+        resumed_within: Duration::from_millis(500),
+        unacknowledged: Duration::from_millis(500),
+        keepalive: Duration::from_secs(1),
         max_lines: 64,
     };
+
+    /// What a host opens and takes the connections of a link with.
+    pub fn sockets(&self) -> TcpStreams {
+        TcpStreams { keepalive: self.keepalive, unacknowledged: self.unacknowledged }
+    }
 
     /// `Err` says which limit would carry nothing, or contradicts another.
     pub fn validate(&self) -> Result<(), String> {
@@ -56,6 +75,8 @@ impl LinkLimits {
             ("write_within", self.write_within),
             ("connect_within", self.connect_within),
             ("reopened_after", self.reopened_after),
+            ("resumed_within", self.resumed_within),
+            ("unacknowledged", self.unacknowledged),
         ];
         let none = counts.into_iter().filter(|(_, most)| *most == 0).map(|(name, _)| name);
         let never = times.into_iter().filter(|(_, most)| most.is_zero()).map(|(name, _)| name);
@@ -67,6 +88,12 @@ impl LinkLimits {
                 "max_unwritten of the link, {}, is under its max_message, {}: the longest \
                  message would never find room",
                 self.max_unwritten, self.max_message
+            ));
+        }
+        if self.keepalive < Duration::from_secs(1) {
+            return Err(format!(
+                "keepalive of the link, {:?}, is under a second: the kernel counts whole ones",
+                self.keepalive
             ));
         }
         if self.write_within >= TIMER_F {
@@ -113,7 +140,10 @@ mod tests {
             (LinkLimits { max_lines: 0, ..GOOD }, "max_lines of the link is 0"),
             (LinkLimits { reopened_after: Duration::ZERO, ..GOOD }, "reopened_after"),
             (LinkLimits { connect_within: Duration::ZERO, ..GOOD }, "connect_within"),
+            (LinkLimits { resumed_within: Duration::ZERO, ..GOOD }, "resumed_within"),
+            (LinkLimits { unacknowledged: Duration::ZERO, ..GOOD }, "unacknowledged"),
             (LinkLimits { max_unwritten: GOOD.max_message - 1, ..GOOD }, "never find room"),
+            (LinkLimits { keepalive: Duration::from_millis(999), ..GOOD }, "whole ones"),
             (LinkLimits { write_within: TIMER_F, ..GOOD }, "given up already"),
         ];
         for (limits, why) in refused {

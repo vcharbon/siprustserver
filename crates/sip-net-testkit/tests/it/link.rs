@@ -18,15 +18,16 @@ use sip_net_testkit::{Cutting, SimulatedStreams};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
-const TRANSIT: Duration = Duration::from_millis(1);
+pub(crate) const TRANSIT: Duration = Duration::from_millis(1);
 
-fn at(last: u8) -> SocketAddr {
+pub(crate) fn at(last: u8) -> SocketAddr {
     SocketAddr::from(([192, 0, 2, last], 5060))
 }
 
-const PROXY: u8 = 1;
-const WORKER: u8 = 2;
+pub(crate) const PROXY: u8 = 1;
+pub(crate) const WORKER: u8 = 2;
 const OTHER_PROXY: u8 = 3;
+pub(crate) const OTHER_WORKER: u8 = 4;
 
 fn over(transport: Transport) -> Outside {
     let port = if transport == Transport::Tls { 5061 } else { 5060 };
@@ -38,7 +39,7 @@ fn both() -> Vec<Outside> {
 }
 
 /// A message with a body of `len` bytes.
-fn asks(len: usize) -> Vec<u8> {
+pub(crate) fn asks(len: usize) -> Vec<u8> {
     let head = format!("INFO sip:a@192.0.2.2 SIP/2.0\r\nContent-Length: {len}\r\n\r\n");
     [head.as_bytes(), &vec![b'x'; len]].concat()
 }
@@ -52,10 +53,10 @@ fn named(name: &str) -> Arc<PeerIdentity> {
     })
 }
 
-struct Worker {
-    links: WorkerLinks,
-    tcp: Box<dyn UdpEndpoint>,
-    tls: Box<dyn UdpEndpoint>,
+pub(crate) struct Worker {
+    pub links: WorkerLinks,
+    pub tcp: Box<dyn UdpEndpoint>,
+    pub tls: Box<dyn UdpEndpoint>,
 }
 
 async fn worker(streams: &SimulatedStreams) -> Worker {
@@ -63,8 +64,12 @@ async fn worker(streams: &SimulatedStreams) -> Worker {
 }
 
 async fn worker_within(streams: &SimulatedStreams, limits: LinkLimits) -> Worker {
+    worker_at(streams, WORKER, limits).await
+}
+
+pub(crate) async fn worker_at(streams: &SimulatedStreams, own: u8, limits: LinkLimits) -> Worker {
     let opts = WorkerLinksOpts {
-        local: at(WORKER),
+        local: at(own),
         outsides: both(),
         may_be_proxy: Arc::new(|ip| [at(PROXY).ip(), at(OTHER_PROXY).ip()].contains(&ip)),
         limits,
@@ -75,10 +80,10 @@ async fn worker_within(streams: &SimulatedStreams, limits: LinkLimits) -> Worker
     Worker { links, tcp, tls }
 }
 
-struct Proxy {
-    links: ProxyLinks,
-    tcp: Box<dyn UdpEndpoint>,
-    tls: Box<dyn UdpEndpoint>,
+pub(crate) struct Proxy {
+    pub links: ProxyLinks,
+    pub tcp: Box<dyn UdpEndpoint>,
+    pub tls: Box<dyn UdpEndpoint>,
     _workers: watch::Sender<Arc<[SocketAddr]>>,
 }
 
@@ -87,7 +92,18 @@ fn proxy_within(streams: &SimulatedStreams, limits: LinkLimits) -> Proxy {
 }
 
 fn proxy_at(streams: &SimulatedStreams, own: u8, limits: LinkLimits) -> Proxy {
-    let (workers, told) = watch::channel(Arc::from([at(WORKER)]));
+    proxy_to(streams, own, &[WORKER], limits)
+}
+
+/// The proxy at `own`, linked to each of `workers`.
+pub(crate) fn proxy_to(
+    streams: &SimulatedStreams,
+    own: u8,
+    workers: &[u8],
+    limits: LinkLimits,
+) -> Proxy {
+    let workers: Vec<SocketAddr> = workers.iter().map(|worker| at(*worker)).collect();
+    let (workers, told) = watch::channel(Arc::from(workers));
     let opts = ProxyLinksOpts {
         local: at(own),
         outsides: both(),
@@ -108,7 +124,7 @@ async fn linked(streams: &SimulatedStreams) -> (Proxy, Worker) {
     (proxy, worker)
 }
 
-async fn received(endpoint: &dyn UdpEndpoint) -> UdpPacket {
+pub(crate) async fn received(endpoint: &dyn UdpEndpoint) -> UdpPacket {
     let packet = tokio::time::timeout(Duration::from_secs(5), endpoint.recv()).await;
     packet.expect("a message arrives").expect("the endpoint is open")
 }
@@ -122,8 +138,8 @@ async fn a_message_reaches_the_home_of_its_outside_address_in_the_name_of_its_pe
         let one = named("one.example");
         for n in 0..40_u32 {
             let body = asks(usize::try_from(n * 997 % 9_000).unwrap());
-            proxy.tls.pass_on(&body, at(WORKER), Origin::Peer(&one)).await.expect("sends");
-            proxy.tcp.pass_on(&body, at(WORKER), Origin::Nobody).await.expect("sends");
+            proxy.tls.pass_on(&body, at(WORKER), Origin::Peer(&one), None).await.expect("sends");
+            proxy.tcp.pass_on(&body, at(WORKER), Origin::Nobody, None).await.expect("sends");
             let secured = received(&*worker.tls).await;
             assert_eq!((&secured.raw[..], secured.src), (&body[..], at(PROXY)), "seed {seed}");
             assert_eq!(secured.peer.as_deref(), Some(&*one));
@@ -139,7 +155,11 @@ async fn the_customers_of_one_link_are_told_apart_and_answered_each_by_name() {
     let streams = SimulatedStreams::new(TRANSIT);
     let (proxy, worker) = linked(&streams).await;
     for name in ["one.example", "two.example", "one.example"] {
-        proxy.tls.pass_on(&asks(4), at(WORKER), Origin::Peer(&named(name))).await.expect("sends");
+        proxy
+            .tls
+            .pass_on(&asks(4), at(WORKER), Origin::Peer(&named(name)), None)
+            .await
+            .expect("sends");
     }
     let mut connections = Vec::new();
     for name in ["one.example", "two.example", "one.example"] {
@@ -168,14 +188,14 @@ async fn a_peer_is_named_over_tls_or_nothing_leaves_and_the_link_goes_on() {
     let one = named("one.example");
     let to_one = Recipient::Peer(one.name.clone().into());
     for refused in [
-        proxy.tls.pass_on(&asks(1), at(WORKER), Origin::Nobody).await,
-        proxy.tcp.pass_on(&asks(1), at(WORKER), Origin::Peer(&one)).await,
+        proxy.tls.pass_on(&asks(1), at(WORKER), Origin::Nobody, None).await,
+        proxy.tcp.pass_on(&asks(1), at(WORKER), Origin::Peer(&one), None).await,
         worker.tls.send_to(&asks(1), at(PROXY)).await,
         worker.tcp.send_on(&asks(1), at(PROXY), &to_one).await,
     ] {
         assert_eq!(refused.expect_err("refused").kind, SendErrorKind::NotConnected);
     }
-    proxy.tcp.pass_on(&asks(4), at(WORKER), Origin::Nobody).await.expect("sends");
+    proxy.tcp.pass_on(&asks(4), at(WORKER), Origin::Nobody, None).await.expect("sends");
     assert_eq!(received(&*worker.tcp).await.raw[..], asks(4));
     assert_eq!(proxy.links.counters().opened, 1);
 }
@@ -187,7 +207,11 @@ async fn what_a_peer_writes_of_its_origin_is_not_believed_and_reaches_nobody() {
     let forged = "X-Siprust-Outside: tls/198.51.100.1:5061;peer=victim.example\r\nContent-";
     let forged = String::from_utf8(asks(4)).expect("text").replace("Content-", forged);
     let one = named("one.example");
-    proxy.tls.pass_on(forged.as_bytes(), at(WORKER), Origin::Peer(&one)).await.expect("sends");
+    proxy
+        .tls
+        .pass_on(forged.as_bytes(), at(WORKER), Origin::Peer(&one), None)
+        .await
+        .expect("sends");
     let packet = received(&*worker.tls).await;
     assert_eq!((packet.peer.as_deref(), &packet.raw[..]), (Some(&*one), &asks(4)[..]));
     worker.tcp.send_to(forged.as_bytes(), at(PROXY)).await.expect("sends");
@@ -204,7 +228,7 @@ async fn an_answer_that_says_nobody_was_reached_is_of_no_peer() {
     let answer = b"SIP/2.0 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
     for (at_proxy, at_worker) in [(&proxy.tls, &worker.tls), (&proxy.tcp, &worker.tcp)] {
         for message in [&asks(0)[..], answer] {
-            at_proxy.pass_on(message, at(WORKER), Origin::Unreached).await.expect("sends");
+            at_proxy.pass_on(message, at(WORKER), Origin::Unreached, None).await.expect("sends");
         }
         let packet = received(&**at_worker).await;
         assert_eq!((&packet.raw[..], packet.peer), (&answer[..], None));
@@ -212,7 +236,7 @@ async fn an_answer_that_says_nobody_was_reached_is_of_no_peer() {
     }
     assert_eq!(worker.links.counters().misread, 2);
     let one = named("one.example");
-    proxy.tls.pass_on(answer, at(WORKER), Origin::Peer(&one)).await.expect("sends");
+    proxy.tls.pass_on(answer, at(WORKER), Origin::Peer(&one), None).await.expect("sends");
     assert!(!received(&*worker.tls).await.unreached);
 }
 
@@ -245,7 +269,7 @@ async fn a_worker_is_linked_once_its_connection_opens() {
     let proxy = proxy_within(&streams, LinkLimits::DEFAULT);
     advance_settled(Duration::from_secs(1)).await;
     assert!(!proxy.links.serves(at(WORKER)));
-    let refused = proxy.tcp.pass_on(&asks(1), at(WORKER), Origin::Nobody).await;
+    let refused = proxy.tcp.pass_on(&asks(1), at(WORKER), Origin::Nobody, None).await;
     assert_eq!(refused.expect_err("refused").kind, SendErrorKind::NotConnected);
     let _worker = worker(&streams).await;
     advance_settled(Duration::from_millis(200)).await;
@@ -257,7 +281,7 @@ async fn a_link_lost_is_opened_again_and_what_arrived_before_is_taken_first() {
     let streams = SimulatedStreams::new(TRANSIT);
     let (proxy, worker) = linked(&streams).await;
     for _ in 0..5 {
-        proxy.tcp.pass_on(&asks(6), at(WORKER), Origin::Nobody).await.expect("sends");
+        proxy.tcp.pass_on(&asks(6), at(WORKER), Origin::Nobody, None).await.expect("sends");
     }
     advance_settled(Duration::from_millis(5)).await;
     assert_eq!(streams.reset(at(PROXY), at(WORKER)), 1);
@@ -266,7 +290,7 @@ async fn a_link_lost_is_opened_again_and_what_arrived_before_is_taken_first() {
     }
     advance_settled(Duration::from_millis(200)).await;
     assert!(proxy.links.serves(at(WORKER)));
-    proxy.tcp.pass_on(&asks(5), at(WORKER), Origin::Nobody).await.expect("sends");
+    proxy.tcp.pass_on(&asks(5), at(WORKER), Origin::Nobody, None).await.expect("sends");
     assert_eq!(received(&*worker.tcp).await.raw[..], asks(5));
     let counted = (proxy.links.counters(), worker.links.counters());
     assert_eq!((counted.0.opened, counted.0.open), (2, 1));
@@ -283,7 +307,7 @@ async fn a_full_link_refuses_the_next_message_and_goes_on() {
     let body = asks(1_000);
     let mut sent = 0;
     let refused = loop {
-        match proxy.tcp.pass_on(&body, at(WORKER), Origin::Nobody).await {
+        match proxy.tcp.pass_on(&body, at(WORKER), Origin::Nobody, None).await {
             Ok(()) => sent += 1,
             Err(refused) => break refused,
         }
@@ -292,7 +316,7 @@ async fn a_full_link_refuses_the_next_message_and_goes_on() {
     for _ in 0..sent {
         received(&*worker.tcp).await;
     }
-    proxy.tcp.pass_on(&body, at(WORKER), Origin::Nobody).await.expect("has room again");
+    proxy.tcp.pass_on(&body, at(WORKER), Origin::Nobody, None).await.expect("has room again");
     received(&*worker.tcp).await;
     assert_eq!((proxy.links.counters().opened, proxy.links.counters().unsent), (1, 1));
 }
@@ -306,7 +330,7 @@ async fn an_end_that_is_behind_stops_reading_and_loses_nothing() {
     let proxy = proxy_within(&streams, LinkLimits { max_unwritten: 4_000, ..LinkLimits::DEFAULT });
     advance_settled(Duration::from_millis(20)).await;
     let mut taken = 0;
-    while proxy.tcp.pass_on(&asks(1_000 + taken), at(WORKER), Origin::Nobody).await.is_ok() {
+    while proxy.tcp.pass_on(&asks(1_000 + taken), at(WORKER), Origin::Nobody, None).await.is_ok() {
         taken += 1;
         advance_settled(Duration::from_millis(5)).await;
     }
@@ -314,7 +338,7 @@ async fn an_end_that_is_behind_stops_reading_and_loses_nothing() {
     for nth in 0..taken {
         assert_eq!(received(&*worker.tcp).await.raw[..], asks(1_000 + nth), "the {nth}th");
     }
-    proxy.tcp.pass_on(&asks(9), at(WORKER), Origin::Nobody).await.expect("has room again");
+    proxy.tcp.pass_on(&asks(9), at(WORKER), Origin::Nobody, None).await.expect("has room again");
     assert_eq!(received(&*worker.tcp).await.raw[..], asks(9));
     assert_eq!(worker.tcp.counters().tail_dropped, 0);
     assert_eq!(proxy.links.counters().opened, 1);
@@ -334,7 +358,7 @@ async fn what_a_lost_link_did_not_write_comes_back() {
     let sent = 40;
     for nth in 0..sent {
         let message = asks(8_000 + nth);
-        proxy.tls.pass_on(&message, at(WORKER), Origin::Peer(&peer)).await.expect("sends");
+        proxy.tls.pass_on(&message, at(WORKER), Origin::Peer(&peer), None).await.expect("sends");
     }
     advance_settled(LinkLimits::DEFAULT.write_within + Duration::from_secs(1)).await;
     let mut back = Vec::new();
@@ -396,17 +420,22 @@ async fn a_worker_sends_to_the_proxy_that_holds_the_outside_address() {
 
     let peer = named("carrier.example.com");
     for (holder, len) in [(&first, 2), (&other, 3), (&first, 4)] {
-        holder.tls.pass_on(&asks(1), at(WORKER), Origin::Peer(&peer)).await.expect("sends");
+        holder.tls.pass_on(&asks(1), at(WORKER), Origin::Peer(&peer), None).await.expect("sends");
         received(&*worker.tls).await;
         let to = Recipient::Peer(PeerAt::from(peer.name.clone()));
         worker.tls.send_on(&asks(len), anywhere, &to).await.expect("sends");
         assert_eq!(received(&*holder.tls).await.raw[..], asks(len));
     }
     drop(first);
-    advance_settled(Duration::from_millis(20)).await;
-    let to = Recipient::Peer(PeerAt::from(peer.name.clone()));
-    worker.tls.send_on(&asks(5), anywhere, &to).await.expect("sends");
-    assert_eq!(received(&*other.tls).await.raw[..], asks(5), "its link closed: the other");
+    let given_up = LinkLimits::DEFAULT.resumed_within + Duration::from_millis(20);
+    for (len, until) in [(5, Duration::from_millis(20)), (6, given_up)] {
+        advance_settled(until).await;
+        let to = Recipient::Peer(PeerAt::from(peer.name.clone()));
+        worker.tls.send_on(&asks(len), anywhere, &to).await.expect("sends");
+    }
+    for len in [5, 6] {
+        assert_eq!(received(&*other.tls).await.raw[..], asks(len), "its link closed: the other");
+    }
 }
 
 /// A proxy asked for an outside address it does not hold sends nothing from another: its
@@ -487,13 +516,13 @@ async fn a_worker_stated_no_more_loses_its_link_and_no_end_outlives_its_endpoint
     let streams = SimulatedStreams::new(TRANSIT);
     let (proxy, worker) = linked(&streams).await;
     proxy._workers.send_replace(Arc::from([]));
-    advance_settled(Duration::from_millis(500)).await;
+    advance_settled(Duration::from_secs(1)).await;
     assert_eq!((proxy.links.counters().open, worker.links.counters().open), (0, 0));
     proxy._workers.send_replace(Arc::from([at(WORKER)]));
     advance_settled(Duration::from_millis(500)).await;
     assert_eq!(worker.links.counters().open, 1);
     drop(proxy);
-    advance_settled(Duration::from_millis(500)).await;
+    advance_settled(Duration::from_secs(1)).await;
     assert_eq!(worker.links.counters().open, 0);
 }
 
@@ -538,7 +567,11 @@ async fn a_worker_that_caught_up_is_linked_again_at_once() {
     let proxy = proxy_within(&streams, LinkLimits::DEFAULT);
     advance_settled(Duration::from_millis(20)).await;
     for nth in 0..40 {
-        proxy.tcp.pass_on(&asks(8_000 + nth), at(WORKER), Origin::Nobody).await.expect("sends");
+        proxy
+            .tcp
+            .pass_on(&asks(8_000 + nth), at(WORKER), Origin::Nobody, None)
+            .await
+            .expect("sends");
     }
     while proxy.links.serves(at(WORKER)) {
         advance_settled(Duration::from_millis(100)).await;

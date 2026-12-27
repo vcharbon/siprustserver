@@ -14,7 +14,10 @@ use sip_message::{Method, SipMessage};
 use sip_net::stream::{Ends, PeerIdentity};
 use sip_net::{ConnectionId, Origin, PeerAt, Recipient, SendError, UdpEndpoint, UdpPacket};
 
+use crate::addr::ProxyAddr;
+use crate::headers::via_cookie_params;
 use crate::observability::metrics::Face;
+use crate::strategy::RouteParams;
 
 use super::request::Arrival;
 use super::ProxyCore;
@@ -46,8 +49,9 @@ impl OnConnection {
 pub(in crate::core) enum Whose {
     /// Whoever is at the address.
     Address,
-    /// For a worker, in the name of the peer that sent it, if any is authenticated.
-    From(Option<Arc<PeerIdentity>>),
+    /// For a worker, in the name of the peer that sent it, if any is authenticated, and
+    /// the other worker that holds the call, for when that one is lost.
+    From(Option<Arc<PeerIdentity>>, Option<SocketAddr>),
     /// For a worker, this proxy's own word that its request reached nobody.
     Unreached,
     For(Recipient),
@@ -63,27 +67,34 @@ impl Whose {
     ) -> Result<(), SendError> {
         match self {
             Self::Address => endpoint.send_to(bytes, dst).await,
-            Self::From(peer) => {
+            Self::From(peer, other) => {
                 let origin = peer.as_ref().map_or(Origin::Nobody, Origin::Peer);
-                endpoint.pass_on(bytes, dst, origin).await
+                endpoint.pass_on(bytes, dst, origin, *other).await
             }
-            Self::Unreached => endpoint.pass_on(bytes, dst, Origin::Unreached).await,
+            Self::Unreached => endpoint.pass_on(bytes, dst, Origin::Unreached, None).await,
             Self::For(recipient) => endpoint.send_on(bytes, dst, recipient).await,
         }
     }
 }
 
 impl ProxyCore {
-    /// Whom the request `msg`, forwarded on `egress`, is for or from.
+    /// Whom the request `msg`, forwarded to `target` on `egress`, is for or from; `stated`
+    /// is the cookie its Route carried, or the one its CANCEL goes by. One that opens a call
+    /// is for one worker alone: another would call a second time.
     pub(in crate::core) fn whose_request(
         &self,
         msg: &SipMessage,
         arrival: Arrival<'_>,
-        egress: Face,
+        (egress, target): (Face, &ProxyAddr),
+        stated: Option<&RouteParams>,
     ) -> Whose {
         let Some(on) = arrival.on else { return Whose::Address };
         match egress {
-            Face::Internal => Whose::From(on.peer.as_ref().map(|peer| as_told(peer, msg))),
+            Face::Internal => {
+                let stated = stated.filter(|_| !opens_a_call(msg));
+                let other = stated.and_then(|stated| self.other_owner(msg, stated, target));
+                Whose::From(on.peer.as_ref().map(|peer| as_told(peer, msg)), other)
+            }
             Face::External => match &on.meant_for {
                 Some(peer) => Whose::For(Recipient::Peer((**peer).clone())),
                 None => Whose::Address,
@@ -91,7 +102,27 @@ impl ProxyCore {
         }
     }
 
-    /// Whom the response `msg`, relayed on `egress`, is for or from, and where it goes
+    /// Where the worker is that holds the call of `msg` beside the one at `target`, by
+    /// `stated`, the cookie of a Route or a Via of this proxy, once it verifies.
+    fn other_owner(
+        &self,
+        msg: &SipMessage,
+        stated: &RouteParams,
+        target: &ProxyAddr,
+    ) -> Option<SocketAddr> {
+        let cookie = self.strategy.verified_cookie(stated, msg)?;
+        let its = self.registry.lookup_by_address(target)?.id;
+        let primary = self.strategy.stickiness_primary(&cookie)?;
+        let backup = self.strategy.stickiness_backup(&cookie)?;
+        let other = match (its == primary, its == backup) {
+            (true, false) => backup,
+            (false, true) => primary,
+            _ => return None,
+        };
+        self.registry.resolve(other)?.address.to_socket_addr()
+    }
+
+    /// Whom the response `msg`, relayed to `target` on `egress`, is for or from, and where it goes
     /// once the connection its request came in on is closed: `ours` is the Via this
     /// proxy pushed on that request and `next` the one of the hop that sent it. A
     /// connection is named by a worker's answer alone: a peer may write any there.
@@ -100,11 +131,12 @@ impl ProxyCore {
         msg: &SipMessage,
         arrival: Arrival<'_>,
         (ours, next): (&Via, &Via),
-        egress: Face,
+        (egress, target): (Face, &ProxyAddr),
     ) -> (Whose, Option<SocketAddr>) {
         let Some(on) = arrival.on else { return (Whose::Address, None) };
         if egress == Face::Internal {
-            return (Whose::From(on.peer.as_ref().map(|peer| as_told(peer, msg))), None);
+            let other = self.other_owner(msg, &via_cookie_params(ours), target);
+            return (Whose::From(on.peer.as_ref().map(|peer| as_told(peer, msg)), other), None);
         }
         if arrival.face == Face::External {
             return (Whose::Address, None);
@@ -137,7 +169,7 @@ impl ProxyCore {
             (Face::External, None) => (Whose::Address, None),
             (Face::Internal, _) => {
                 let in_its_place = |peer: &PeerAt| self.standing_for(peer);
-                (Whose::From(on.meant_for.as_deref().map(in_its_place)), Some(arrival.src))
+                (Whose::From(on.meant_for.as_deref().map(in_its_place), None), Some(arrival.src))
             }
         }
     }
@@ -177,14 +209,17 @@ impl ProxyCore {
 /// `peer` as a worker is told of it with `msg`: the certificate goes with the INVITE
 /// that may open a call, and only the name with the rest.
 fn as_told(peer: &Arc<PeerIdentity>, msg: &SipMessage) -> Arc<PeerIdentity> {
-    let opens_a_call = match msg {
-        SipMessage::Request(req) => *req.method() == Method::Invite && req.to().tag().is_none(),
-        SipMessage::Response(_) => false,
-    };
-    if opens_a_call || peer.certificate.is_none() {
+    if opens_a_call(msg) || peer.certificate.is_none() {
         return peer.clone();
     }
     Arc::new(PeerIdentity { certificate: None, ..(**peer).clone() })
+}
+
+fn opens_a_call(msg: &SipMessage) -> bool {
+    match msg {
+        SipMessage::Request(req) => *req.method() == Method::Invite && req.to().tag().is_none(),
+        SipMessage::Response(_) => false,
+    }
 }
 
 #[cfg(test)]

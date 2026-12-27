@@ -322,3 +322,33 @@ async fn what_the_link_gives_back_is_refused_to_its_sender() {
         assert_eq!(told.collect::<Vec<_>>(), Vec::from_iter(expected), "{method}");
     }
 }
+
+/// Whom each message for a worker leaves with as the one to have it where its own link
+/// does not carry it: the other worker its cookie names, whichever of the two it is for;
+/// nobody for one that opens a call, or whose cookie does not verify or names one worker.
+#[tokio::test(start_paused = true)]
+async fn a_message_for_a_worker_names_the_other_owner_of_its_call() {
+    let pop = pop(FirstView::given());
+    let from = async |msg: SipMessage| {
+        let on = on_connection(41, CARRIER);
+        pop.proxy.takes(msg, (CALLER, Face::External), on).await
+    };
+    let named = |whose: &str| whose.split_once(", else to ").map(|(_, other)| other.to_string());
+    let of = |worker: &str| if worker == WORKER { OTHER_WORKER } else { WORKER }.to_string();
+
+    for worker in [WORKER, OTHER_WORKER] {
+        let route = pop.route(OUTSIDE, worker);
+        for method in ["BYE", "INVITE", "ACK"] {
+            let (_, whose, dst, _) = from(asks(method, ";tag=b", &route)).await;
+            assert_eq!((dst, named(&whose)), (at(worker), Some(of(worker))), "{method}");
+        }
+        let forged = route.replace("w_bak=", "w_bak=x");
+        let sent = from(asks("BYE", ";tag=b", &forged)).await;
+        assert_eq!(named(&sent.1), None, "a cookie that does not verify");
+    }
+
+    let (_, whose, worker, _) = from(asks("INVITE", "", "")).await;
+    assert_eq!(named(&whose), None, "another worker would call a second time");
+    let (_, whose, dst, _) = from(asks("CANCEL", "", "")).await;
+    assert_eq!((dst, named(&whose)), (worker, Some(of(&worker.to_string()))));
+}

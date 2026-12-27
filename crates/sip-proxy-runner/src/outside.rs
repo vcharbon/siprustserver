@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 use sip_message::Transport;
 use sip_net::link::{self, LinkLimits, Outside, ProxyLinks, ProxyLinksOpts};
 use sip_net::listeners::{self, Listener};
-use sip_net::stream::{open_files, Securing, TcpStreams};
+use sip_net::stream::{open_files, Securing};
 use sip_net::types::{BindUdpOpts, PreIngressAction, PreIngressHook};
 use sip_net::{
     BindError, BindStreamOpts, MessageLimit, PeerRates, SignalingNetwork, StreamLimits, Traffic,
@@ -107,14 +107,13 @@ pub struct Links {
     /// own, never one that moves between proxies, as the answers of a worker come back to
     /// it. An unspecified one leaves the choice to the kernel, as for the probes.
     pub from: IpAddr,
+    /// How soon the kernel finds a dead one is among them.
     pub limits: LinkLimits,
-    /// How the kernel finds a dead one.
-    pub tcp: TcpStreams,
 }
 
 impl Links {
     pub fn from(from: IpAddr) -> Self {
-        Self { from, limits: LinkLimits::default(), tcp: TcpStreams::default() }
+        Self { from, limits: LinkLimits::default() }
     }
 
     /// `Err` where nothing leaves from its address, or not to a worker `registry` lists.
@@ -269,7 +268,7 @@ impl OutsideFaces {
             limits: links.limits,
             clock: shared.clock.clone(),
         };
-        let links = ProxyLinks::open(Arc::new(links.tcp), opts);
+        let links = ProxyLinks::open(Arc::new(links.limits.sockets()), opts);
         let of_links = links.clone();
         let is_linked: IsLinked =
             Arc::new(move |worker| worker.to_socket_addr().is_some_and(|at| of_links.serves(at)));

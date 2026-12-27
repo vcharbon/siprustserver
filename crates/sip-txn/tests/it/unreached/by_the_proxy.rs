@@ -74,7 +74,7 @@ impl Linked {
 
     async fn refused(&self, method: &str, branch: &str, origin: Origin<'_>) {
         let text = response_bytes(503, "Service Unavailable", method, branch, "out", true);
-        self.proxy.pass_on(&text, addr(B2BUA), origin).await.expect("on the link");
+        self.proxy.pass_on(&text, addr(B2BUA), origin, None).await.expect("on the link");
         elapse_ms(10).await;
     }
 
@@ -129,4 +129,29 @@ async fn a_word_of_the_proxy_on_nothing_that_waits_is_nobodys() {
     assert_eq!(node.read_by_the_proxy(), ["INVITE"]);
     assert_eq!(node.told().len(), 0);
     assert_eq!(node.txn.metrics().active_transactions(), 1);
+}
+
+/// A refusal taken over from another node leaves at the seed, once: nothing is sent twice
+/// over a connection, and no copy of the INVITE comes to draw it.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_taken_over_leaves_at_once_and_once() {
+    let mut node = Linked::new(config()).await;
+    let image = response_bytes(486, "Busy Here", "INVITE", "z9hG4bK-taken-over", "in", true);
+    let txn = sip_txn::TxnSeed::ServerRejected {
+        response: parse_response(&image),
+        dest: addr(CALLEE),
+        leg_id: None,
+        bound_ms: None,
+        awaits_ack: false,
+    };
+    let peer = Some(PeerAt::from(PeerName::new("box20").unwrap()));
+    let seed = sip_txn::HomedSeed { txn, home: HomeId::FIRST, peer };
+    assert_eq!(node.txn.seed("w0|in|a", vec![seed]).await.expect("seeded"), 1);
+    elapse_ms(10).await;
+    let refused: Vec<_> = std::iter::from_fn(|| node.proxy.try_recv()).collect();
+    assert_eq!(refused.len(), 1, "at the seed");
+    elapse_ms(TIMER_B + 1_000).await;
+    assert!(node.proxy.try_recv().is_none(), "once");
+    assert_eq!(node.told().len(), 0);
+    assert_eq!(node.txn.metrics().active_transactions(), 0);
 }

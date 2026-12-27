@@ -61,15 +61,18 @@ pub trait UdpEndpoint: Send + Sync {
     }
 
     /// Sends to `dst`, a worker, what `origin` sent this side or this side answers in
-    /// its place: on a link it says whose it is ([`crate::link`]), and elsewhere it is
-    /// as [`send_to`](Self::send_to). An endpoint that wraps another forwards it.
+    /// its place: on a link it says whose it is ([`crate::link`]), and goes to `other`,
+    /// the worker that holds the call too, where `dst` is lost before it has the message.
+    /// Elsewhere it is as [`send_to`](Self::send_to). An endpoint that wraps another
+    /// forwards it.
     async fn pass_on(
         &self,
         buf: &[u8],
         dst: SocketAddr,
         origin: Origin<'_>,
+        other: Option<SocketAddr>,
     ) -> Result<(), SendError> {
-        let _ = origin;
+        let _ = (origin, other);
         self.send_to(buf, dst).await
     }
 
@@ -247,8 +250,9 @@ impl UdpEndpoint for std::sync::Arc<dyn UdpEndpoint> {
         buf: &[u8],
         dst: SocketAddr,
         origin: Origin<'_>,
+        other: Option<SocketAddr>,
     ) -> Result<(), SendError> {
-        (**self).pass_on(buf, dst, origin).await
+        (**self).pass_on(buf, dst, origin, other).await
     }
     fn reached_on(&self, recipient: &Recipient, dst: SocketAddr) -> SocketAddr {
         (**self).reached_on(recipient, dst)

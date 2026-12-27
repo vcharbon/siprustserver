@@ -73,6 +73,7 @@ impl UdpEndpoint for Tap {
         buf: &[u8],
         dst: SocketAddr,
         origin: Origin<'_>,
+        other: Option<SocketAddr>,
     ) -> Result<(), SendError> {
         let whose = match origin {
             Origin::Nobody => "from nobody known".into(),
@@ -82,6 +83,8 @@ impl UdpEndpoint for Tap {
                 format!("from {}{shown}", peer.name)
             }
         };
+        let or_else = other.map(|other| format!(", else to {other}")).unwrap_or_default();
+        let whose = whose + &or_else;
         self.took(whose, dst, buf)
     }
     fn connection_of(&self, number: u64, _: Option<&PeerName>) -> Option<ConnectionId> {
@@ -349,7 +352,8 @@ async fn a_peer_reaches_no_connection_of_another_by_the_via_it_writes() {
 
     let hops: Vec<Via> = forged.via().iter().cloned().collect();
     let msg = SipMessage::Response(forged);
-    let (whose, _) = proxy.core.whose_response(&msg, arrival, (&hops[0], &hops[1]), Face::External);
+    let (vias, caller) = ((&hops[0], &hops[1]), ProxyAddr::from(at(CALLER)));
+    let (whose, _) = proxy.core.whose_response(&msg, arrival, vias, (Face::External, &caller));
     assert!(matches!(whose, Whose::Address), "{whose:?}");
 }
 

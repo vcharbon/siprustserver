@@ -11,12 +11,14 @@ use std::time::Duration;
 use sip_clock::Clock;
 use sip_message::{Bytes, Transport};
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
 use super::end::{bump, End, Inlet, LinkCounters};
 use super::endpoint::{LinkEndpoint, Way, Whose};
 use super::facts::{CameOn, GoesTo, Outside};
 use super::limits::LinkLimits;
 use super::line::Line;
+use super::outbox::Given;
 use super::proxy::LetGo;
 use crate::net::UdpEndpoint;
 use crate::poison;
@@ -107,6 +109,11 @@ impl WorkerLinks {
     }
 }
 
+/// Whether `other` is another line of the proxy of `line`.
+fn is_beside(other: &Line, line: &Line) -> bool {
+    other.serial != line.serial && other.far.ip() == line.far.ip()
+}
+
 async fn accept(shared: Arc<Shared>, listener: Box<dyn ByteListener>) {
     loop {
         let Ok((stream, Ends { peer, .. })) = listener.accept().await else {
@@ -125,24 +132,58 @@ async fn accept(shared: Arc<Shared>, listener: Box<dyn ByteListener>) {
 }
 
 impl Shared {
+    /// Carries the link of `proxy` on `stream`, and on each connection it opens in time for
+    /// one that broke. What was written on that one is not written again: the proxy keeps no
+    /// state that would absorb the copy. What was not goes on another line of that proxy,
+    /// else on the most recent one: a proxy gone for good left its outside addresses to it.
     async fn serve(&self, stream: ByteStream, proxy: SocketAddr) {
+        let Err(mut stream) = self.resume(stream, proxy) else {
+            return self.end.count_resumed();
+        };
         let serial = self.serials.fetch_add(1, Relaxed);
         let line = Arc::new(Line::new(serial, proxy, &self.end.limits));
         if !self.end.hold(&line, self.end.limits.max_lines) {
             return bump(&self.end.tally.turned_away);
         }
         let take_back = || {
-            self.end.take_back(&line, |inlet, _: GoesTo, message| {
+            let another = |_: &Given| {
+                let beside = self.end.line(|other| is_beside(other, &line));
+                beside.or_else(|| self.end.line(|other| other.serial != line.serial))
+            };
+            self.end.take_back(&line, another, |inlet, _: GoesTo, message| {
                 inlet.tell_unreached(&message, line.far);
             });
         };
         let _held = LetGo { end: &self.end, line: &line, take_back: &take_back };
-        let take = |message: Bytes| self.take(&line, message);
-        let ended = line.carry(stream, &self.end.limits, take, take_back).await;
-        if ended == CloseReason::Framing {
-            bump(&self.end.tally.misread);
+        loop {
+            let take = |message: Bytes| self.take(&line, message);
+            let untold = |_: &ByteStream| None;
+            let ended = line.carry((stream, untold), &self.end.limits, take, take_back).await;
+            if ended.reason == CloseReason::Framing {
+                bump(&self.end.tally.misread);
+            }
+            tracing::warn!(%proxy, reason = ended.reason.label(), "the link of a proxy broke");
+            if !ended.may_resume || self.end.line(|other| is_beside(other, &line)).is_some() {
+                return;
+            }
+            line.outbox.rewind();
+            let next = timeout(self.end.limits.resumed_within, line.next_connection()).await;
+            let Ok(Ok(next)) = next else { return };
+            stream = next;
         }
-        tracing::warn!(%proxy, reason = ended.label(), "the link of a front proxy ended");
+    }
+
+    /// Has a line of `proxy` whose connection broke go on over `stream`; gives it back where
+    /// none waits. The kernel gives a proxy another port for each, so its IP address tells it.
+    fn resume(&self, stream: ByteStream, proxy: SocketAddr) -> Result<(), ByteStream> {
+        let mut stream = stream;
+        for line in self.end.lines_from(proxy.ip()) {
+            match line.resume(stream) {
+                Ok(()) => return Ok(()),
+                Err(given_back) => stream = given_back,
+            }
+        }
+        Err(stream)
     }
 
     async fn take(&self, line: &Line, message: Bytes) {
@@ -198,7 +239,7 @@ impl Way for Own {
                 let name = connection.peer().and_then(|key| named.get(&key).cloned());
                 (name.map(PeerAt::from), Some(*connection))
             }
-            Whose::To(None) | Whose::Of(_) => (None, None),
+            Whose::To(None) | Whose::Of(..) => (None, None),
         };
         if peer.is_some() != (outside.transport == Transport::Tls) {
             bump(&self.shared.end.tally.unsent);
@@ -206,7 +247,7 @@ impl Way for Own {
             return Err(SendError { message, kind: SendErrorKind::NotConnected });
         }
         let facts = GoesTo { outside, peer };
-        self.shared.end.put(self.shared.line_for(outside, connection), &facts, buf)
+        self.shared.end.put(self.shared.line_for(outside, connection), &facts, buf, None)
     }
 
     fn reached(&self, outside: Outside, recipient: &Recipient) -> Option<SocketAddr> {

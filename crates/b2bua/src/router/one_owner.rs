@@ -6,7 +6,8 @@
 //! - While the flow hears the worker ([`Hearing::Heard`]), one leaving the
 //!   membership set included, and no confirmation of its death is pending,
 //!   the worker holds the call and the message is left to it ([`leave`]).
-//! - Otherwise, while the flow runs, the message is held while the worker's
+//! - Otherwise, and for a message that came on a connection however lately the worker
+//!   was heard, while the flow runs, the message is held while the worker's
 //!   death is asked of the flow ([`super::dead_verdict::confirm_routed`]), the
 //!   pending confirmation of a proxy's verdict included, and taken in again
 //!   once confirmed, or left to the worker once refuted.
@@ -24,8 +25,9 @@
 //! server transaction the layer opened here for its request is relinquished
 //! unanswered, so its copies reach the router again and are relayed in turn.
 //!
-//! What came on a connection is not relayed, as an envelope names no home, and no copy of
-//! it comes: a request is refused with a `Retry-After`, which ends no dialog
+//! What came on a connection comes here because the worker's own link is lost or the
+//! worker reads dead, and nobody sends it again. It is not relayed, as an envelope names
+//! no home: a request is refused with a `Retry-After`, which ends no dialog
 //! (RFC 5057 §5.1), once the front proxy may read the worker alive again.
 
 use std::sync::Arc;
@@ -83,10 +85,17 @@ pub(super) fn owner_by_hearing(
     let held = || confirm_routed(ctx, primary, Routed { event: event.clone(), refuted });
     match streams.hearing(primary) {
         Hearing::NoFlow => Owner::Here,
-        Hearing::Heard if !confirming(ctx, primary) => Owner::Primary(primary.to_string()),
+        Hearing::Heard if !confirming(ctx, primary) && !came_on_a_connection(ctx, event) => {
+            Owner::Primary(primary.to_string())
+        }
         Hearing::Heard | Hearing::Unheard if held() => Owner::Held,
         Hearing::Heard | Hearing::Unheard => Owner::Primary(primary.to_string()),
     }
+}
+
+fn came_on_a_connection(ctx: &RouterCtx, event: &CallEvent) -> bool {
+    let CallEvent::Sip { home, .. } = event else { return false };
+    ctx.txn.is_over_connections(sip_txn::HomeId::new(*home))
 }
 
 /// Leave `event` to `primary`, the worker that holds its call: relayed to it,
@@ -94,7 +103,7 @@ pub(super) fn owner_by_hearing(
 /// here relinquished. One that came on a connection is refused here.
 pub(super) async fn leave(ctx: &RouterCtx, event: &CallEvent, primary: &str) {
     let CallEvent::Sip { message, src, datagram, home, .. } = event else { return };
-    if ctx.txn.is_over_connections(sip_txn::HomeId::new(*home)) {
+    if came_on_a_connection(ctx, event) {
         ctx.metrics.bump_routed_dropped();
         if let SipMessage::Request(req) = message.as_ref() {
             refuse(ctx, req, (*src, *home)).await;

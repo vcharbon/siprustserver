@@ -13,7 +13,8 @@
 //! and the shape's check of every CDR. A Guaranteed cell
 //! fires no row, and the evidence rule ends none of its calls. A call whose
 //! caller had heard nothing at the strike may fail, with no CDR, only as a
-//! new call fails fast ([`new_call`]).
+//! new call fails fast ([`new_call`]). The parties of a call promised nothing
+//! ([`quiet::is_promised_nothing`]) are not judged, every other check holds.
 
 use std::net::SocketAddr;
 use std::sync::Mutex;
@@ -191,6 +192,9 @@ pub async fn run_cell(
                 silent_for = quiet::silent_for(&entries, now_ms(&cluster));
                 unaccepted =
                     !cut.incident.loses_no_worker() && !new_call::accepted(entries, alice);
+                if shape.connections().is_some() && !quiet::is_quiet_for(silent_for) {
+                    cluster.fh.excuse_one_lost_request();
+                }
                 let strike = strike(&mut cluster, &placement, cut, held);
                 if goal_drop_row(strike, level).is_some() {
                     ctx.accept_clean_ends();
@@ -281,8 +285,11 @@ pub async fn run_cell(
     for fired in cluster.fh.fired_rows() {
         cell.fire(fired.row);
     }
-    let mut failures: Vec<String> =
-        unanswered(&parties.given_up(), fails_fast).into_iter().collect();
+    let promised_nothing = quiet::is_promised_nothing(shape, &cell);
+    let mut failures: Vec<String> = unanswered(&parties.given_up(), fails_fast)
+        .into_iter()
+        .filter(|_| !promised_nothing)
+        .collect();
     match (cut, struck) {
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);
@@ -298,7 +305,7 @@ pub async fn run_cell(
             if !verdict.is_success() {
                 match outcome_row(strike, level, &facts, &verdict, &obs) {
                     Some(row) => cell.fire(row),
-                    None if fails_fast => {}
+                    None if fails_fast || promised_nothing => {}
                     None if unaccepted => failures.push(format!(
                         "the parties failed: {}",
                         cell.new_call_departure.as_deref().unwrap_or_default()

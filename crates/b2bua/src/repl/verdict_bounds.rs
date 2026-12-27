@@ -18,17 +18,24 @@ pub struct VerdictBounds {
     /// (`b2bua_dead_notices_refused_total`). At least Timer F, so no repeat
     /// is read as a new verdict.
     pub hold_ms: i64,
+    /// The most routed messages held per worker while its death is confirmed,
+    /// each a message of a peer whole; one past it is left to the worker at
+    /// once, which refuses a request that came on a connection.
+    pub held_max: usize,
 }
 
 impl Default for VerdictBounds {
     fn default() -> Self {
-        Self { hold_ms: DEFAULT_HOLD_MS }
+        Self { hold_ms: DEFAULT_HOLD_MS, held_max: 1_024 }
     }
 }
 
 impl VerdictBounds {
-    /// `Err` naming the bound out of range: a hold under Timer F.
+    /// `Err` naming the bound out of range: a hold under Timer F, no message held.
     pub fn validate(&self) -> Result<(), String> {
+        if self.held_max == 0 {
+            return Err("no message is held while a worker's death is confirmed".to_string());
+        }
         if self.hold_ms < TIMER_F.cast_signed() {
             return Err(format!(
                 "the verdict hold {} ms is under Timer F ({} ms)",
@@ -52,8 +59,10 @@ mod tests {
 
     #[test]
     fn a_hold_under_timer_f_is_refused() {
-        let short = VerdictBounds { hold_ms: 31_999 };
+        let short = VerdictBounds { hold_ms: 31_999, ..VerdictBounds::default() };
         assert!(short.validate().unwrap_err().contains("Timer F"));
-        assert_eq!(VerdictBounds { hold_ms: 32_000 }.validate(), Ok(()));
+        let least = VerdictBounds { hold_ms: 32_000, held_max: 1 };
+        assert_eq!(least.validate(), Ok(()));
+        assert!(VerdictBounds { held_max: 0, ..least }.validate().is_err());
     }
 }

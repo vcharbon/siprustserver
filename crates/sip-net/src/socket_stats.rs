@@ -1,6 +1,6 @@
-//! What the kernel knows about a bound UDP socket and the stack cannot count
-//! itself: its effective buffer sizes and the datagrams it dropped before any
-//! `recv_from` saw them.
+//! What the kernel knows about a socket and the stack cannot count itself: of a
+//! bound UDP one its effective buffer sizes and the datagrams it dropped before any
+//! `recv_from` saw them, of a TCP one what its peer has not acknowledged.
 
 use std::os::fd::AsFd;
 
@@ -65,9 +65,34 @@ pub fn rx_dropped(socket: &impl AsFd) -> std::io::Result<u64> {
     }
 }
 
+/// The bytes written on the TCP connection `socket` that its peer's machine has not
+/// acknowledged, sent or not; what it was at the loss, once the connection is lost.
+/// `None` off Linux.
+pub fn unacknowledged(socket: &impl AsFd) -> std::io::Result<Option<usize>> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+
+        let mut waiting: libc::c_int = 0;
+        // SAFETY: the fd is borrowed live for the call; `TIOCOUTQ` writes one `c_int`.
+        #[allow(unsafe_code)]
+        let rc =
+            unsafe { libc::ioctl(socket.as_fd().as_raw_fd(), libc::TIOCOUTQ, &raw mut waiting) };
+        if rc != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(usize::try_from(waiting).ok())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = socket;
+        Ok(None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::was_clamped;
+    use super::{unacknowledged, was_clamped};
 
     /// A 4 MiB request under a 3 MiB `rmem_max` reads back 6 MiB, above the
     /// request, and is still a clamp.
@@ -78,5 +103,39 @@ mod tests {
         assert!(!was_clamped(4 * MIB, 8 * MIB));
         assert!(was_clamped(4 * MIB, 6 * MIB));
         assert!(was_clamped(4 * MIB, 416 * 1024));
+    }
+
+    /// The peer's machine acknowledges what it has room for, read by its process or not,
+    /// and the count survives the end of that process.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_a_full_peer_did_not_acknowledge_is_told_until_it_reads() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binds");
+        let mut near =
+            std::net::TcpStream::connect(listener.local_addr().expect("bound")).expect("connects");
+        let (mut far, _) = listener.accept().expect("accepts");
+        near.write_all(b"taken by the far machine").expect("writes");
+        let settled = |near: &std::net::TcpStream, until: fn(usize) -> bool| {
+            (0..200).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                unacknowledged(near).expect("tells").is_some_and(until)
+            })
+        };
+        assert!(settled(&near, |waiting| waiting == 0), "unread, and yet had");
+
+        near.set_nonblocking(true).expect("set");
+        let mut written = 24;
+        while let Ok(len) = near.write(&[b'x'; 65_536]) {
+            written += len;
+        }
+        assert!(settled(&near, |waiting| waiting > 0));
+        let mut read = 0;
+        let mut buf = vec![0; 65_536];
+        while read < written {
+            read += far.read(&mut buf).expect("reads");
+        }
+        assert!(settled(&near, |waiting| waiting == 0), "read, so had");
     }
 }

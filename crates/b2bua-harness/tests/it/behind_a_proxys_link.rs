@@ -144,7 +144,10 @@ impl Scene {
 
     async fn says(&self, who: Customer, text: &str) {
         let who = who.identity();
-        self.tls.pass_on(text.as_bytes(), at(NODE), Origin::Peer(&who)).await.expect("handed over");
+        self.tls
+            .pass_on(text.as_bytes(), at(NODE), Origin::Peer(&who), None)
+            .await
+            .expect("handed over");
     }
 
     /// The one message, the 100s left out, the worker sends to a customer over TLS.
@@ -360,7 +363,7 @@ fn hers_acks(refused: &str) -> String {
 async fn over_tcp_a_setup_is_cancelled_by_whoever_names_it() {
     let s = Scene::new("on-a-link-tcp").await;
     let says = async |text: String| {
-        s.tcp.pass_on(text.as_bytes(), at(NODE), Origin::Nobody).await.expect("handed over");
+        s.tcp.pass_on(text.as_bytes(), at(NODE), Origin::Nobody, None).await.expect("handed over");
     };
     let plain = |text: String| text.replace(TLS, TCP).replace("transport=tls", "transport=tcp");
     says(plain(invite("up"))).await;

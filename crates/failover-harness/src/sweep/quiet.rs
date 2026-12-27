@@ -186,24 +186,28 @@ fn late_by(incident: Incident, point: Point, answers_after: Duration) -> Duratio
 /// - A party's message waits until the proxy gives the primary up, then until the backup
 ///   confirms its death: at once where its machine refuses, else the longest silence of
 ///   the replication and one connect nobody answers.
-/// - What the primary owed by itself waits for the probe's verdict, as over UDP, and
-///   leaves with the takeover.
+/// - What the primary owed by itself waits for the probe's verdict, as over UDP, then as
+///   long for the confirmation, and leaves with the takeover.
 fn late_on_connections_by(incident: Incident, point: Point, answers_after: Duration) -> Duration {
     let limits = LinkLimits::DEFAULT;
     let reopened = limits.reopened_after + HOPS;
     if !incident.kills_the_primary() {
         return reopened;
     }
+    let replication = PullerConfig::default();
+    let unanswered = match incident {
+        Incident::PrimaryVanished => Duration::from_millis(replication.connect_timeout_ms),
+        _ => Duration::ZERO,
+    };
     if point.own {
         let applied = matches!(point.at, At::Turn(TurnAt { point: TurnPoint::Applied, .. }));
         let asked_again = if applied { Duration::ZERO } else { answers_after };
-        return probe_reads_dead_after() + asked_again + HOPS;
+        return probe_reads_dead_after() + unanswered + asked_again + HOPS;
     }
     let confirmed = match incident {
         Incident::PrimaryVanished => {
-            let replication = PullerConfig::default();
-            let silence = replication.idle_timeout_ms + replication.connect_timeout_ms;
-            UNACKNOWLEDGED.max(Duration::from_millis(silence))
+            let silence = Duration::from_millis(replication.idle_timeout_ms) + unanswered;
+            UNACKNOWLEDGED.max(silence)
         }
         _ => limits.connect_within,
     };
@@ -321,6 +325,7 @@ fn run_point(
     let timed = if is_quiet(&measured) { &late[..] } else { &[] };
     let failure = match outcome {
         Err(payload) => Some(panic_text(payload.as_ref())),
+        Ok(_) if is_promised_nothing(shape, &measured) => None,
         Ok(_) => uncut_finding(&name, incident, &uncut.observed, &measured)
             .or_else(|| untimely(&name, timed, bound, spared(shape, uncut.turns.len()))),
     };
@@ -381,7 +386,19 @@ pub fn replay(shape: &dyn SweepShape, incident: Incident, cut: &str) {
 
 /// Whether the call was quiet when the incident struck `cell`.
 fn is_quiet(cell: &CellReport) -> bool {
-    cell.silent_for >= WritePath::default().sync_cap
+    is_quiet_for(cell.silent_for)
+}
+
+/// Whether a call silent for `silent_for` is quiet.
+pub(super) fn is_quiet_for(silent_for: Duration) -> bool {
+    silent_for >= WritePath::default().sync_cap
+}
+
+/// Whether the parties of the call of `cell` are promised nothing: `shape` is on
+/// connections, where a message lost with the primary is sent by nobody again, and the
+/// call was not quiet when the incident struck (ADR-0089 §2).
+pub(super) fn is_promised_nothing(shape: &dyn SweepShape, cell: &CellReport) -> bool {
+    shape.connections().is_some() && cell.tier.is_some() && !is_quiet(cell)
 }
 
 /// Expand shapes into the quiet sweep's tests, one per shape and incident,

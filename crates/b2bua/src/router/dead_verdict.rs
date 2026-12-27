@@ -40,8 +40,8 @@
 //! A message a proxy routes here for a call of a worker this node does not
 //! hear is a verdict too, told by its routing ([`confirm_routed`]): it shares
 //! the one wait per worker, and acts as a notice does once confirmed. The
-//! message waits with it, held off its call's queue, up to [`HELD_MAX`] per
-//! worker: once confirmed it is taken in again, and the worker read dead
+//! message waits with it, held off its call's queue, up to the `held_max` of
+//! [`VerdictBounds`](crate::repl::VerdictBounds) per worker: once confirmed it is taken in again, and the worker read dead
 //! serves it here; refuted, it gets what it was held with ([`Refuted`]): it is
 //! left to the worker ([`super::one_owner::leave`]), or dropped as another
 //! worker's initial INVITE copy ([`super::foreign_copy`]).
@@ -127,16 +127,21 @@ impl VerdictBook {
     }
 
     /// Mark a confirmation pending for `ordinal`, told as `told`, holding
-    /// `routed`, the message that told it, while fewer than [`HELD_MAX`] are;
+    /// `routed`, the message that told it and the most held, while fewer are;
     /// whether none was pending, and whether `routed` is held.
-    fn start_pending(&self, ordinal: &str, told: Told, routed: Option<Routed>) -> (bool, bool) {
+    fn start_pending(
+        &self,
+        ordinal: &str,
+        told: Told,
+        routed: Option<(Routed, usize)>,
+    ) -> (bool, bool) {
         let mut pending = locked(&self.pending, DEAD_VERDICTS);
         let started = !pending.contains_key(ordinal);
         let entry = pending.entry(ordinal.to_string()).or_default();
         entry.noticed |= matches!(told, Told::Notice { .. });
         let held = match routed {
-            Some(event) if entry.held.len() < HELD_MAX => {
-                entry.held.push(event);
+            Some((routed, most)) if entry.held.len() < most => {
+                entry.held.push(routed);
                 true
             }
             _ => false,
@@ -202,10 +207,6 @@ impl VerdictBook {
         }
     }
 }
-
-/// The most routed messages held per worker while its confirmation is
-/// pending; one past it is left to the worker at once.
-pub(super) const HELD_MAX: usize = 1_024;
 
 /// What one pending confirmation stands for.
 #[derive(Default)]
@@ -389,10 +390,14 @@ fn act(ctx: &Arc<RouterCtx>, ordinal: &str, told: Told, generation: Option<u64>,
 /// verdict is, for `routed`, a message a proxy routed here for one of its
 /// calls while this node does not hear it, held until the confirmation ends;
 /// the wait pending for it, if any, stands for this one. Whether `routed` is
-/// held: `false` past [`HELD_MAX`], or on a node that pulls no stream.
+/// held: `false` past the most held, or on a node that pulls no stream.
 pub(super) fn confirm_routed(ctx: &Arc<RouterCtx>, ordinal: &str, routed: Routed) -> bool {
     let Some(streams) = &ctx.peer_streams else { return false };
-    let (started, held) = ctx.dead_verdicts.start_pending(ordinal, Told::Routed, Some(routed));
+    let (started, held) = ctx.dead_verdicts.start_pending(
+        ordinal,
+        Told::Routed,
+        Some((routed, ctx.verdict_bounds.held_max)),
+    );
     if started {
         confirm(ctx, streams.clone(), ordinal.to_string(), Told::Routed);
     }
