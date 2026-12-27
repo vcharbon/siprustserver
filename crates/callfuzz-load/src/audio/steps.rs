@@ -11,6 +11,10 @@ use sip_message::sniff;
 /// rides (RFC 3261 §13.2.1).
 pub(super) const ANSWERED: &str = "answered";
 
+/// The step at which the callee first describes its media before the answer,
+/// in a provisional response.
+pub(super) const ANNOUNCED: &str = "announced";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Party {
     Caller,
@@ -58,13 +62,19 @@ impl Steps {
         if !side.dialog.holds(wire) {
             return Read::Beside;
         }
-        side.described |= sent && sniff::session_description(wire).is_some();
+        let describes = sent && sniff::session_description(wire).is_some();
+        let first = describes && !side.described;
+        side.described |= describes;
         self.accepted |= party == Party::Caller && !sent && accepts(wire);
         let answered = self.accepted && self.caller.described && self.callee.described;
         if answered && !std::mem::replace(&mut self.answered, answered) {
             return Read::Meets(ANSWERED);
         }
-        Read::Held
+        let provisional = sniff::resp_status(wire).is_some_and(|status| status < 200);
+        match first && party == Party::Callee && provisional && !self.answered {
+            true => Read::Meets(ANNOUNCED),
+            false => Read::Held,
+        }
     }
 }
 

@@ -27,6 +27,7 @@ pivot-replay = { path = "../pivot-replay" }
 pivot-schema = { path = "../pivot-schema" }
 scenario-harness = { path = "../scenario-harness" }
 serde_json = { workspace = true }
+rtp-player-core = { path = "../rtp-player-core" }
 rtp-rules = { path = "../rtp-rules" }
 rtp-trace = { path = "../rtp-trace" }
 sip-clock = { path = "../sip-clock" }

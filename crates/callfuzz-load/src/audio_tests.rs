@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use callfuzz::{dims, Dim, FuzzConfig};
 use scenario_harness::Harness;
 
 use super::steps::tests::{answer, bye, invite, sdp};
@@ -12,10 +13,17 @@ use super::*;
 
 const SENDRECV: &str = "sendrecv";
 
+/// A call of `seed` on which nothing is drawn but `rates`.
+fn drawn(seed: u64, rates: &[(Dim, u64)]) -> Drawn {
+    let none = dims::TABLE.iter().fold(FuzzConfig::default(), |c, row| c.with(row.dim, 0));
+    let config = rates.iter().fold(none, |config, (dim, pct)| config.with(*dim, *pct));
+    Drawn::of(seed, &config, true)
+}
+
 async fn bound(h: &Harness) -> Result<Audio, String> {
     let ips = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
     let clock = h.recorder().clock().clone();
-    Audio::bind(h, ips, 40_000, clock, JudgedBy::Packets).await
+    Audio::bind(h, drawn(1, &[]), ips, 40_000, clock, JudgedBy::Packets).await
 }
 
 /// The call of two seconds in which the system answers the caller with a

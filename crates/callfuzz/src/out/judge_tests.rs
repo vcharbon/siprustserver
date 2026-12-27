@@ -145,7 +145,7 @@ fn a_call_whose_audio_was_lost_fails() {
     };
     let heard = |call_id: &str, findings| {
         let call_id = call_id.to_string();
-        json!(Line { call_id, talked: true, unverified: Vec::new(), findings })
+        json!(Line { call_id, talked: true, held: Vec::new(), unverified: Vec::new(), findings })
     };
     put(&dir, AUDIO, &[heard("c1", vec![]), heard("c2", vec![lost])]);
 

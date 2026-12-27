@@ -32,7 +32,7 @@ const FORK_TAGS: &[&str] = &["fk1", "fk2"];
 /// sequence on the early dialog runs past the INVITE's own number.
 const EARLY_COUNT: u32 = 2;
 /// A short talk: well inside every SUT timer.
-const SHORT_TALK: Duration = Duration::from_secs(1);
+pub const SHORT_TALK: Duration = Duration::from_secs(1);
 
 /// Who sends the in-dialog requests of the cell (the early ones and the one
 /// after the answer).

@@ -3,13 +3,16 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use callfuzz::{call_seed, FuzzConfig, FuzzWrap, Policy, Rng};
-use callshapes::generator::{self, Cell};
+use callshapes::generator::{self, AfterAnswer, Cell, Talk};
 use callshapes::shapes::default_binder;
-use scenario_harness::actor::{ActorCall, ActorScenario, Branch};
+use scenario_harness::actor::{ActorCall, ActorScenario, Branch, GoalStep};
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::StepError;
+
+use crate::audio::{binds_events, carried_by, Drawn};
 
 /// The shape's id.
 pub const CELL_ID: &str = "fz_cell";
@@ -109,9 +112,20 @@ impl Cells {
         self.seed_at(nth)
     }
 
-    /// The cell the call `token`, not built yet, will be of.
-    pub fn coming(&self, token: &str) -> Cell {
-        self.cell_of(self.seed_for(token, false))
+    /// The seed the call `token`, not built yet, will draw from.
+    pub fn coming(&self, token: &str) -> u64 {
+        self.seed_for(token, false)
+    }
+
+    /// What the parties of the call of `seed` say, where it carries audio.
+    pub fn audio_of(&self, seed: u64) -> Option<Drawn> {
+        let cell = self.cell_of(seed);
+        let changes_codecs = matches!(
+            cell.after,
+            AfterAnswer::Narrow | AfterAnswer::Renumber | AfterAnswer::TrimKept
+        );
+        let events = !changes_codecs && binds_events(seed, &self.config);
+        carried_by(&cell).then(|| Drawn::of(seed, &self.config, events))
     }
 
     /// The cell the call of `seed` draws.
@@ -127,7 +141,8 @@ impl ActorScenario for Cells {
 
     /// The next call: its cell's plan under every dimension of the
     /// draw. A plan whose parties may refuse a renegotiation says so. A
-    /// party the environment gives a media address states it.
+    /// party the environment gives a media address states it, and the BYE
+    /// waits until what was drawn on the call's audio came to pass.
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         let seed = self.seed_for(&env.token, true);
         let cell = self.cell_of(seed);
@@ -144,6 +159,10 @@ impl ActorScenario for Cells {
         };
         let mut call =
             FuzzWrap { id: CELL_ID, inner: Arc::new(plan), policy, config }.build(env)?;
+        let audio = self.audio_of(seed);
+        if let Some(audio) = &audio {
+            lengthened(&mut call, &cell, Duration::from_millis(audio.lasts_ms()));
+        }
         for actor in &mut call.actors {
             if let Some(at) = env.media_at(actor.role) {
                 actor.media = actor.media.with_address(at);
@@ -151,10 +170,23 @@ impl ActorScenario for Cells {
         }
         let mut drawn = callfuzz::drawn().lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(draw) = drawn.get_mut(&env.token) {
-            draw.desc = format!("{cell} | {}", draw.desc);
+            let audio = audio.map(|audio| format!("{audio} | ")).unwrap_or_default();
+            draw.desc = format!("{cell} | {audio}{}", draw.desc);
         }
         Ok(call)
     }
+}
+
+/// The BYE of `call`, of `cell`, sent late enough that its parties talk for
+/// `lasts` after the answer.
+fn lengthened(call: &mut ActorCall, cell: &Cell, lasts: Duration) {
+    let talk = match cell.talk {
+        Talk::Short => generator::SHORT_TALK,
+        Talk::PastKeepalive => return,
+    };
+    let goals = call.actors.iter_mut().flat_map(|actor| &mut actor.goals);
+    let byes = goals.filter(|g| matches!(g.step, GoalStep::Bye | GoalStep::ByeWith { .. }));
+    byes.for_each(|bye| bye.delay += lasts.saturating_sub(talk));
 }
 
 #[cfg(test)]

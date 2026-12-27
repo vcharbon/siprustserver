@@ -133,7 +133,8 @@ impl Fault for Sound {}
 struct Deafens(AtomicUsize);
 impl Fault for Deafens {
     fn send(&self, dst: SocketAddr) -> Option<SocketAddr> {
-        let kept = dst.port() == FIRST_PORT + 2 && self.0.fetch_add(1, Ordering::Relaxed) >= 10;
+        let kept =
+            dst.port() == FIRST_PORT + CALLEE_AT && self.0.fetch_add(1, Ordering::Relaxed) >= 10;
         (!kept).then_some(dst)
     }
 }

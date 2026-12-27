@@ -21,7 +21,7 @@ use pivot_replay::spec::JudgedBy;
 use scenario_harness::AgentBinder;
 use sip_net::SignalingNetwork;
 
-use crate::audio::{carried_by, Audio, Heard, CALLEE, CALLER};
+use crate::audio::{Audio, Heard, CALLEE, CALLER};
 use crate::cells::{Cells, CELL_ID};
 
 /// The directory, under the run's, of the figures `<seed>.json`.
@@ -30,9 +30,11 @@ pub const REPORTS: &str = "media";
 /// The first port of the calls' blocks, all of them below the host's
 /// ephemeral ports.
 const FIRST_PORT: u16 = 10_000;
-/// The ports of a call: the RTP and RTCP pair of each party, and the video
-/// ports they state ten above.
+/// The ports of a call: the RTP and RTCP pair of each party and of the
+/// stranger beside it, and the video ports they state ten above.
 const BLOCK: u16 = 16;
+/// The callee's first port in its call's block.
+const CALLEE_AT: u16 = 4;
 /// The blocks, taken in turn: the calls that go on at once are fewer.
 const BLOCKS: u16 = 1_250;
 
@@ -71,9 +73,12 @@ impl Beside for Talking {
     }
 
     fn start(&self, call: &Starting<'_>) -> Result<Option<Box<dyn BesideCall>>, String> {
-        if call.id != CELL_ID || !carried_by(&self.cells.coming(call.token)) {
+        if call.id != CELL_ID {
             return Ok(None);
         }
+        let Some(drawn) = self.cells.audio_of(self.cells.coming(call.token)) else {
+            return Ok(None);
+        };
         if !call.binder.is_recording() {
             return Err("its audio is judged off its recording, and it is not recorded".into());
         }
@@ -81,10 +86,10 @@ impl Beside for Talking {
         let (_, callee) = callee.ok_or("it has no callee")?;
         let (caller, callee) = (call.caller.addr(), callee.addr());
         let (ips, port) = ((caller.ip(), callee.ip()), self.next_block());
-        let bound = Audio::bind(call.binder, ips, port, call.clock.clone(), self.by);
+        let bound = Audio::bind(call.binder, drawn, ips, port, call.clock.clone(), self.by);
         let audio = bound.now_or_never().ok_or("its media sockets do not bind at once")??;
         let ports: Vec<u16> = audio.addresses().iter().map(|(_, at)| at.port()).collect();
-        if ports != [port, port + 2] {
+        if ports != [port, port + CALLEE_AT] {
             return Err(format!("a port of its block {port} is taken: it got {ports:?}"));
         }
         let tap = audio.tap();
@@ -136,14 +141,14 @@ impl Kept {
             return Ok(());
         };
         drop(drawn);
-        let Heard { talked, findings, unverified, report } = heard;
+        let Heard { talked, held, findings, unverified, report } = heard;
         if let Some(report) = report.filter(|_| !(findings.is_empty() && unverified.is_empty())) {
             let reports = self.dir.join(REPORTS);
             std::fs::create_dir_all(&reports)?;
             let text = serde_json::to_string_pretty(&report)?;
             std::fs::write(reports.join(format!("{}.json", seed_text(seed))), text + "\n")?;
         }
-        let line = serde_json::to_string(&Line { call_id, talked, unverified, findings })?;
+        let line = serde_json::to_string(&Line { call_id, talked, held, unverified, findings })?;
         writeln!(self.lines.lock().unwrap_or_else(PoisonError::into_inner), "{line}")
     }
 }

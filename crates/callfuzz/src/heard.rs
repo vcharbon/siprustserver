@@ -19,6 +19,9 @@ pub struct Line {
     pub call_id: String,
     /// Whether the call was answered: its parties talked.
     pub talked: bool,
+    /// The words of what its audio was drawn as that came to pass before its
+    /// end, each once ([`crate::dims`]).
+    pub held: Vec<String>,
     /// Why each stream its judge could not verify was not judged.
     pub unverified: Vec<String>,
     /// Its findings of the check [`MEDIA`], one per clause; the call's own

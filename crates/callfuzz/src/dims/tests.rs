@@ -81,7 +81,7 @@ async fn a_dimension_is_drawn_only_where_the_call_meets_its_needs() {
         call.actors.truncate(1);
         call
     };
-    for row in &TABLE {
+    for row in TABLE.iter().filter(|row| !matches!(row.draw, Draw::Audio)) {
         let config = only(row.dim);
         let faulted = [FuzzConfig { lossy: true, ..config }, FuzzConfig { echoes: true, ..config }];
         let drawn_on_basic = (0..32).any(|seed| !drawn(row.dim, basic(), &config, seed).is_empty());

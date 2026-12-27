@@ -34,10 +34,21 @@ pub enum Dim {
     Stray,
     StrayLate,
     Copy,
+    Source,
+    Leap,
+    Silence,
+    Marker,
+    Digits,
+    Loss,
+    Outage,
+    Late,
+    Twice,
+    Stranger,
+    EarlyTalk,
 }
 
 impl Dim {
-    pub const COUNT: usize = 20;
+    pub const COUNT: usize = 31;
 
     /// The knob that states the dimension's rate under `prefix`: the word
     /// upper-cased, `-` read as `_` (`CALLFUZZ_` and `bare-final` name
@@ -78,11 +89,14 @@ impl Needs {
     }
 }
 
-/// How a dimension draws: once on the call, or once on each party.
+/// How a dimension draws: once on the call, or once on each party, or on
+/// what its parties say, which changes no message and which the lane that
+/// plays their audio draws.
 #[derive(Clone, Copy)]
 pub enum Draw {
     Call(fn(&mut Rng, &mut ActorCall, &FuzzConfig, &mut Vec<String>)),
     Party(fn(&mut Rng, &mut ActorSpec, &FuzzConfig, &mut Vec<String>)),
+    Audio,
 }
 
 /// One dimension: its word, default rate in percent, needs, claim and draw.
@@ -144,7 +158,25 @@ pub const TABLE: [Row; Dim::COUNT] = [
         LIVE_CLEAN.and(Needs::TWO_PARTIES),
         Draw::Call(crate::copies::draw),
     ),
+    row(Dim::Source, "source", 15, NONE, Draw::Audio),
+    row(Dim::Leap, "leap", 12, NONE, Draw::Audio),
+    row(Dim::Silence, "silence", 10, NONE, Draw::Audio),
+    row(Dim::Marker, "marker", 8, NONE, Draw::Audio),
+    row(Dim::Digits, "digits", 60, NONE, Draw::Audio),
+    row(Dim::Loss, "loss", 8, NONE, Draw::Audio),
+    row(Dim::Outage, "outage", 5, NONE, Draw::Audio),
+    row(Dim::Late, "late", 8, NONE, Draw::Audio),
+    row(Dim::Twice, "twice", 6, NONE, Draw::Audio),
+    row(Dim::Stranger, "stranger", 8, NONE, Draw::Audio),
+    row(Dim::EarlyTalk, "early-talk", 25, NONE, Draw::Audio),
 ];
+
+/// Whether `dim`, whose draw takes nothing from its stream, falls on each of
+/// the first `N` parties of the call of `seed`, told before the call is built.
+pub fn falls_on<const N: usize>(dim: Dim, seed: u64, config: &FuzzConfig) -> [bool; N] {
+    let mut rng = Rng::new(seed).fork(dim.row().word);
+    std::array::from_fn(|_| rng.chance(config.pct(dim)))
+}
 
 /// The rate of each dimension, in percent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +200,24 @@ impl Rates {
 
     pub fn set(&mut self, dim: Dim, pct: u64) {
         self.0[dim as usize] = pct;
+    }
+
+    /// Reads `<word>=<percent>`: the rate of the dimension of that word, or
+    /// of every one for `all`. Any other word or percent is refused.
+    pub fn state(&mut self, rate: &str) -> Result<(), String> {
+        let (word, pct) = rate.split_once('=').ok_or(format!("{rate:?} holds no ="))?;
+        let pct: u64 = pct.parse().map_err(|_| format!("{rate:?} states no percent"))?;
+        if pct > 100 {
+            return Err(format!("{rate:?} is over 100 percent"));
+        }
+        let named: Vec<_> =
+            TABLE.iter().filter(|row| word == "all" || row.word == word).map(|r| r.dim).collect();
+        if named.is_empty() {
+            let words: Vec<_> = TABLE.iter().map(|row| row.word).collect();
+            return Err(format!("{word:?} is none of all, {}", words.join(", ")));
+        }
+        named.into_iter().for_each(|dim| self.set(dim, pct));
+        Ok(())
     }
 }
 
@@ -234,6 +284,7 @@ pub fn draw(
                     }
                 }
             }
+            Draw::Audio => {}
         }
     }
 }

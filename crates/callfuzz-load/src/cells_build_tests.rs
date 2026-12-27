@@ -1,6 +1,8 @@
 //! What [`Cells`] builds: the nth call placed is the run seed's and n's
 //! alone, whatever token the environment gives it.
 
+use callfuzz::dims::{Draw, TABLE};
+use scenario_harness::actor::ActorSpec;
 use scenario_harness::Harness;
 
 use super::*;
@@ -96,5 +98,46 @@ async fn a_party_given_a_media_address_states_it() {
     };
     let stating: Vec<&str> = call.actors.iter().filter(stating).map(|a| a.role).collect();
     assert_eq!(stating, ["bob"]);
+    h.finish().await;
+}
+
+/// What the audio draws moves the BYE of a call that talks and nothing else
+/// of what its parties do, and its parties dial only where the description
+/// each was given binds telephone events.
+#[tokio::test(start_paused = true)]
+async fn the_audio_drawn_moves_the_bye_alone() {
+    let h = Harness::new("cells-built-audio");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let audio = TABLE.iter().filter(|row| matches!(row.draw, Draw::Audio));
+    let silent = audio.fold(FuzzConfig::default(), |config, row| config.with(row.dim, 0));
+    let of = |config: FuzzConfig, n: u64, token: &str| {
+        let config = config.with(callfuzz::Dim::Codecs, 60);
+        let config = FuzzConfig { call_seed: Some(n), replayed_call_id: true, ..config };
+        let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config, true).unwrap();
+        let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", token);
+        (cells.build(&env).expect("the call builds"), cells.audio_of(n).unwrap())
+    };
+    let (mut moved, mut dialled) = (0, 0);
+    for n in 0..300 {
+        let (drawn, audio) = of(FuzzConfig::default(), n, "t");
+        let (plain, _) = of(silent, n, "t");
+        for (one, other) in drawn.actors.iter().zip(&plain.actors) {
+            assert_eq!(format!("{:?}", one.media), format!("{:?}", other.media));
+            assert_eq!(one.goals.len(), other.goals.len());
+            for (one, other) in one.goals.iter().zip(&other.goals) {
+                assert_eq!(format!("{:?}", one.step), format!("{:?}", other.step), "call {n}");
+                let bye = matches!(one.step, GoalStep::Bye | GoalStep::ByeWith { .. });
+                assert!(one.delay == other.delay || bye, "call {n}: {:?}", one.step);
+                moved += u32::from(one.delay != other.delay);
+            }
+        }
+        if audio.to_string().contains(":digits(") {
+            let binds = |actor: &ActorSpec| format!("{:?}", actor.media).contains("Wide");
+            assert!(drawn.actors.iter().all(binds), "call {n}: {audio}");
+            dialled += 1;
+        }
+    }
+    assert!(moved > 50 && dialled > 30, "{moved} moved, {dialled} dialled");
     h.finish().await;
 }

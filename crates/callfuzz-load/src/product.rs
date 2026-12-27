@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use callfuzz::dims::TABLE;
+use callfuzz::dims::{Draw, TABLE};
 use callfuzz::out::parse_seed;
 use callfuzz::{wrapped_shapes, FuzzConfig, Policy};
 use e2e_model::{ShapeDescriptor, ShapeRegistry};
@@ -85,7 +85,8 @@ fn seed(text: &str) -> Result<u64, String> {
 }
 
 impl FuzzFlags {
-    /// The configuration the flags state, over the fuzzer's defaults.
+    /// The configuration the flags state, over the fuzzer's defaults; no
+    /// audio is drawn where none is said.
     pub fn config(&self) -> Result<FuzzConfig, String> {
         let mut config = FuzzConfig {
             run_seed: seed(&self.fuzz_seed)?,
@@ -95,18 +96,11 @@ impl FuzzFlags {
             ..FuzzConfig::default()
         };
         for rate in &self.fuzz_rate {
-            let (word, pct) = rate.split_once('=').ok_or(format!("{rate:?} holds no ="))?;
-            let pct: u64 = pct.parse().map_err(|_| format!("{rate:?} states no percent"))?;
-            if pct > 100 {
-                return Err(format!("{rate:?} is over 100 percent"));
-            }
-            let named = TABLE.iter().filter(|row| word == "all" || row.word == word);
-            let dims: Vec<_> = named.map(|row| row.dim).collect();
-            if dims.is_empty() {
-                let words: Vec<_> = TABLE.iter().map(|row| row.word).collect();
-                return Err(format!("{word:?} is none of all, {}", words.join(", ")));
-            }
-            dims.into_iter().for_each(|dim| config.rates.set(dim, pct));
+            config.rates.state(rate)?;
+        }
+        if self.fuzz_audio.is_none() {
+            let audio = TABLE.iter().filter(|row| matches!(row.draw, Draw::Audio));
+            audio.for_each(|row| config.rates.set(row.dim, 0));
         }
         Ok(config)
     }

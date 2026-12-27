@@ -1,6 +1,6 @@
 //! The audio of a fuzzed call: each party says a reference voice of its own
-//! from the answer to the end of the call, and must hear the other's
-//! (`section`). The media player, what it follows of the descriptions and
+//! from the answer to the end of the call, as `drawn` for it, and must hear
+//! the other's (`section`). The media player, what it follows of the descriptions and
 //! the judgement are the scenario replay's (`pivot_replay::media`); what
 //! names the instants a voice starts at is read off the parties' own
 //! messages (`steps`).
@@ -13,12 +13,14 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use callfuzz::heard::MEDIA;
 use callfuzz::out::Finding;
 use callshapes::generator::{Cell, Transferred};
 use pivot_interpreter::{Dir, LegTap};
 use pivot_replay::media::director::{Director, LegRun};
+use pivot_replay::media::fold::Start;
 use pivot_replay::media::report::{self, MediaReport};
 use pivot_replay::media::{plan, plane::MediaPlane};
 pub use pivot_replay::spec::JudgedBy;
@@ -29,11 +31,18 @@ use rtp_rules::{Formats, Signalling};
 use rtp_trace::MediaTrace;
 use sip_clock::Clock;
 
+mod drawn;
 mod section;
 mod steps;
 
+pub(crate) use drawn::binds_events;
+pub use drawn::Drawn;
+use drawn::Said;
 pub use section::{CALLEE, CALLER};
-use steps::{Party, Read, Steps};
+use steps::{Party, Read, Steps, ANNOUNCED, ANSWERED};
+
+/// How long before a call's end what a party sends may still cross it.
+const CROSSING_MS: u64 = 200;
 
 /// Whether a call of `cell` carries audio: one between two parties to its
 /// end, whichever early dialog answers.
@@ -44,6 +53,7 @@ pub fn carried_by(cell: &Cell) -> bool {
 /// The audio of one call.
 pub struct Audio {
     director: Director,
+    drawn: Drawn,
     document: PivotV3,
     judging: MediaJudging,
     tap: Tap,
@@ -52,17 +62,20 @@ pub struct Audio {
 /// The audio of a call that ended, not judged yet.
 pub struct Ended {
     runs: Vec<LegRun>,
+    drawn: Drawn,
     document: PivotV3,
     judging: MediaJudging,
     talked: bool,
 }
 
 /// What became of a call's audio.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Heard {
     /// Whether the call was answered: the parties talked. One that was not
     /// owes no audio.
     pub talked: bool,
+    /// The words of what was drawn on it that came to pass.
+    pub held: Vec<String>,
     /// Each kind of failure of the audio, once.
     pub findings: Vec<Finding>,
     /// Why each stream the judgement could not verify was not judged; it is
@@ -73,25 +86,31 @@ pub struct Heard {
 }
 
 impl Audio {
-    /// The audio of a call between a party on `caller` and one on `callee`,
+    /// The audio `drawn` of a call between a party on `caller` and one on `callee`,
     /// their media endpoints bound on `plane` at port pairs from `rtp_base`,
     /// under `clock`, the plane's own; what each hears judged `by`.
     pub async fn bind(
         plane: &dyn MediaPlane,
+        drawn: Drawn,
         (caller, callee): (IpAddr, IpAddr),
         rtp_base: u16,
         clock: Clock,
         by: JudgedBy,
     ) -> Result<Self, String> {
-        let document = section::document();
+        let document = section::document(&drawn);
         let ips = BTreeMap::from([(CALLER.to_owned(), caller), (CALLEE.to_owned(), callee)]);
-        let plans = plan::legs(&document);
+        let mut plans = plan::legs(&document);
+        for (plan, said) in plans.iter_mut().zip(&drawn.parties) {
+            plan.opening = Some(said.opening);
+        }
         let (booked, taping) = (BTreeMap::new(), !by.is_packets());
         let director = Director::bind(plane, plans, &ips, rtp_base, &booked, clock, taping).await;
         let director = director.map_err(|refused| format!("{refused:?}"))?;
-        let judging = MediaJudging { by, ..MediaJudging::default() };
+        let mut judging = MediaJudging { by, ..MediaJudging::default() };
+        let jitter_ms = drawn.parties.iter().map(Said::jitter_ms).max().unwrap_or(0);
+        judging.playout_depth += Duration::from_millis(jitter_ms);
         let tap = Tap { legs: director.tap(), steps: Arc::default() };
-        Ok(Self { director, document, judging, tap })
+        Ok(Self { director, drawn, document, judging, tap })
     }
 
     /// Where each role takes its media, for
@@ -108,10 +127,10 @@ impl Audio {
 
     /// The call ended: its endpoints are gone, their sockets free.
     pub async fn stop(self) -> Ended {
-        let Self { director, document, judging, tap } = self;
+        let Self { director, drawn, document, judging, tap } = self;
         let runs = director.finish().await;
         let talked = tap.steps().answered();
-        Ended { runs, document, judging, talked }
+        Ended { runs, drawn, document, judging, talked }
     }
 
     /// [`stop`](Self::stop), and what the parties heard off `plane`.
@@ -124,18 +143,20 @@ impl Ended {
     /// What the call's parties heard, by the plane's media `trace` and what
     /// its SIP `negotiated`.
     pub fn judged(self, trace: &MediaTrace, negotiated: Option<(Signalling, Formats)>) -> Heard {
-        let Self { runs, document, judging, talked } = self;
+        let Self { runs, drawn, document, judging, talked } = self;
         if !talked {
-            return Heard { talked, findings: Vec::new(), unverified: Vec::new(), report: None };
+            return Heard::default();
         }
-        let (report, failures) =
+        let (report, mut failures) =
             report::judge(MediaReplay::Shape, judging, trace, &runs, negotiated, &document);
+        failures.retain(|failure| !cut_off(failure, &runs, &document));
+        let held = drawn.held(talked_ms(&runs), announced(&runs, &document));
         let streams = report.figures.streams.iter();
         let unverified = streams.filter_map(|stream| {
             Some(format!("from {}: {}", stream.from_leg, stream.unverified.as_ref()?))
         });
         let unverified = unverified.collect();
-        Heard { talked, findings: findings(&failures), unverified, report: Some(report) }
+        Heard { talked, held, findings: findings(&failures), unverified, report: Some(report) }
     }
 }
 
@@ -168,6 +189,48 @@ impl Tap {
     fn steps(&self) -> std::sync::MutexGuard<'_, Steps> {
         self.steps.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Whether `failure` is a digit due less than [`CROSSING_MS`] before a party
+/// of `runs` ended the call, or after it: no one is owed it.
+fn cut_off(failure: &Failure, runs: &[LegRun], document: &PivotV3) -> bool {
+    let Failure::MediaEventLost { stream, event, .. } = failure else { return false };
+    let stated = document.media.iter().find_map(|media| media.streams.get(*stream));
+    let after_us = stated.and_then(|s| Some(s.telephone_events.get(*event)?.at_us));
+    let began_ms = runs.iter().flat_map(|run| &run.starts).find(|s| s.index() == *stream);
+    let (Some(after_us), Some(began_ms)) = (after_us, began_ms.and_then(Start::due_ms)) else {
+        return true;
+    };
+    began_ms + after_us / 1000 + CROSSING_MS >= ended_ms(runs)
+}
+
+/// The instant the first of the parties of `runs` left the call.
+fn ended_ms(runs: &[LegRun]) -> u64 {
+    runs.iter().map(|run| run.ended_ms).min().unwrap_or(0)
+}
+
+/// How long the parties of `runs` talked: from the answer, at which each of
+/// their streams stated from it is timed, to the first end.
+fn talked_ms(runs: &[LegRun]) -> u64 {
+    let answered = |run: &LegRun| {
+        run.plan.plays.iter().filter(|p| p.stream.start.step == ANSWERED).find_map(|played| {
+            let start = run.starts.iter().find(|start| start.index() == played.index)?;
+            let after_ms = u64::try_from(played.stream.start.after_us).ok()? / 1000;
+            start.due_ms()?.checked_sub(after_ms)
+        })
+    };
+    let answered_ms = runs.iter().find_map(answered);
+    answered_ms.map_or(0, |answered_ms| ended_ms(runs).saturating_sub(answered_ms))
+}
+
+/// Whether what `document` states before the answer was said.
+fn announced(runs: &[LegRun], document: &PivotV3) -> bool {
+    let stated = |index: usize| {
+        let stream = document.media.as_ref().and_then(|media| media.streams.get(index));
+        stream.is_some_and(|stream| stream.start.step == ANNOUNCED)
+    };
+    let mut starts = runs.iter().flat_map(|run| &run.starts);
+    starts.any(|start| matches!(start, Start::Played { .. }) && stated(start.index()))
 }
 
 /// One finding per kind among `failures`, stating each of that kind.
