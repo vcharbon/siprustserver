@@ -3,7 +3,9 @@
 //! that copy with its latest provisional (RFC 3261 §17.2.1), and one that stays
 //! silent is reported dead at the first-response deadline (ADR-0044), counted
 //! from the first copy, so the call goes on to its next route when it would have
-//! with no loss. A deadline about to pass leaves the hop 4·T1 to answer the copy.
+//! with no loss. A hop that answered the first copy with its 200 absorbs the
+//! others (RFC 6026 §7.1): a deadline about to pass leaves it the time to repeat
+//! that 200 (RFC 3261 §13.3.1.4).
 //!
 //! Beyond the failover sweep: a hop that answers nothing.
 
@@ -19,7 +21,8 @@ use sip_message::Method;
 
 use crate::dead_hop_leg_taken_over::ANSWER;
 use crate::departure_support::{
-    bring_up_deciding, first_sent_at, kill_announced, placed, restart_in_place,
+    advance_repeating, bring_up_deciding, first_sent_at, kill_announced, placed, restart_in_place,
+    restart_in_place_past_an_answer,
 };
 use crate::inflight_resend::{settle_to_one_cdr, split_mut, REPLICATE};
 
@@ -85,7 +88,25 @@ impl Dialled {
     async fn restarted_in_place(&mut self) {
         let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
         let away = Duration::ZERO;
-        restart_in_place(&mut self.fh, primary, survivor, &self.pri_ord, &self.proxy, away).await;
+        let (ordinal, proxy) = (&self.pri_ord, &self.proxy);
+        restart_in_place(&mut self.fh, primary, survivor, ordinal, proxy, &self.bob, away).await;
+    }
+
+    /// Bob answers while the primary is away; it comes back empty and takes the
+    /// call back.
+    async fn restarted_past_an_answer(&mut self) {
+        let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
+        let at_bob = &mut self.at_bob;
+        restart_in_place_past_an_answer(
+            &mut self.fh,
+            primary,
+            survivor,
+            &self.pri_ord,
+            &self.proxy,
+            &self.bob,
+            async { at_bob.respond(200, "OK").with_sdp(ANSWER).await },
+        )
+        .await;
     }
 
     /// Run the clock to `after` past the INVITE's first copy.
@@ -120,6 +141,11 @@ impl Dialled {
         self.at_bob.respond(180, "Ringing").await;
         self.call.expect(180).await;
         self.at_bob.respond(200, "OK").with_sdp(ANSWER).await;
+        self.answered_by_bob(name).await;
+    }
+
+    /// Bob's 200 reaches the caller, and the call lives until she hangs up.
+    async fn answered_by_bob(mut self, name: &str) {
         self.call.expect(200).await;
         let dialog = self.call.ack().await;
         self.bob.receive("ACK").await;
@@ -203,4 +229,19 @@ async fn a_hop_that_answers_the_survivors_copy_keeps_the_call() {
     call.at_bob.respond(100, "Trying").await;
     call.fh.advance(DEAD_HOP + DEAD_HOP).await;
     call.rings_and_answers(name).await;
+}
+
+/// Bob answered 100, then 200 while the primary was away: the copy it sends once
+/// back draws nothing (RFC 6026 §7.1), and his next 200 is seconds away. The
+/// call is his, not carol's.
+#[tokio::test(start_paused = true)]
+async fn a_hop_that_answered_while_the_primary_was_away_keeps_the_call() {
+    let name = "answered-hop-restarted";
+    let mut call = Dialled::start(name).await;
+    call.at_bob.respond(100, "Trying").await;
+    call.until_past_the_invite(Duration::from_secs(1)).await;
+    call.restarted_past_an_answer().await;
+    advance_repeating(&call.fh, &call.bob, Duration::from_secs(4)).await;
+    assert_eq!(call.dialled_at(&call.carol), None, "bob answered: carol is not dialled");
+    call.answered_by_bob(name).await;
 }

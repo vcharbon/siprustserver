@@ -59,7 +59,7 @@ async fn ends_at_the_bound(name: &str, lost_ms: u64, away: Duration) {
         first_sent_at(&fh, bob.addr(), &Method::Invite, |_| true).expect("bob was dialled");
     until(&fh, dialled + lost_ms).await;
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
-    restart_in_place(&mut fh, primary, survivor, &pri_ord, &proxy, away).await;
+    restart_in_place(&mut fh, primary, survivor, &pri_ord, &proxy, &bob, away).await;
     let ends = (dialled + BOUND_MS).max(dialled + lost_ms + away.as_millis() as u64);
     while (fh.now_ms() as u64) + 1_000 < ends {
         fh.advance(Duration::from_secs(1)).await;

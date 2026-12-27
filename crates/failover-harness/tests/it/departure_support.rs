@@ -3,6 +3,7 @@
 //! consult, the kill the peers are told of, and the call a node placed read
 //! back from its backup.
 
+use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -198,19 +199,64 @@ pub(crate) async fn restart_in_place(
     survivor: &ReplicatedB2buaSut,
     pri_ord: &str,
     proxy: &ProxySut,
+    callee: &Agent,
     away: Duration,
 ) {
     fh.mark(pri_ord, None, "restart", "the serving node restarts empty");
     primary.crash();
     fh.advance(away).await;
+    back_in_place(fh, primary, survivor, pri_ord, proxy, callee).await;
+}
+
+/// [`restart_in_place`], `callee` sending `answer`, his 200, while the primary
+/// is away: it is back while his copies of that 200 are T2 apart (RFC 3261
+/// §13.3.1.4).
+pub(crate) async fn restart_in_place_past_an_answer(
+    fh: &mut FailoverHarness,
+    primary: &mut ReplicatedB2buaSut,
+    survivor: &ReplicatedB2buaSut,
+    pri_ord: &str,
+    proxy: &ProxySut,
+    callee: &Agent,
+    answer: impl Future<Output = ()>,
+) {
+    fh.mark(pri_ord, None, "restart", "the serving node restarts empty");
+    primary.crash();
+    fh.advance(Duration::from_millis(2_800)).await;
+    answer.await;
+    advance_repeating(fh, callee, Duration::from_millis(4_300)).await;
+    back_in_place(fh, primary, survivor, pri_ord, proxy, callee).await;
+}
+
+/// The crashed primary comes back empty and takes its own calls back.
+async fn back_in_place(
+    fh: &mut FailoverHarness,
+    primary: &mut ReplicatedB2buaSut,
+    survivor: &ReplicatedB2buaSut,
+    pri_ord: &str,
+    proxy: &ProxySut,
+    callee: &Agent,
+) {
     let address = primary.reboot().await;
     proxy.set_address(pri_ord, address);
     fh.note_worker_rebound(pri_ord, address);
     survivor.simulate_peer_added(pri_ord);
     while !primary.is_ready() {
-        fh.advance(Duration::from_millis(100)).await;
+        advance_repeating(fh, callee, REPEAT_STEP).await;
     }
     proxy.set_health(pri_ord, WorkerHealth::Alive);
+}
+
+const REPEAT_STEP: Duration = Duration::from_millis(100);
+
+/// Run the clock for `span`, `party` repeating each final it holds no ACK of
+/// (RFC 3261 §13.3.1.4).
+pub(crate) async fn advance_repeating(fh: &FailoverHarness, party: &Agent, span: Duration) {
+    let until = fh.now_ms() + span.as_millis() as i64;
+    while fh.now_ms() < until {
+        fh.advance(REPEAT_STEP).await;
+        party.repeat_unacked_finals().await;
+    }
 }
 
 /// When the first `method` request `chosen` picks left for `to`, in ms on the
