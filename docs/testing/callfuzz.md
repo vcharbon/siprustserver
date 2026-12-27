@@ -98,7 +98,7 @@ needs: decor(bob):cseq-tab, 1xx=reliable
 - What is left is placed once more, then printed as the shortest `replay` and as the generator's
   own command, which writes a new directory, for a report to whoever runs the element.
 - A step lasts as long as the failure's timer: seconds in all for a refusal, two to four minutes
-  where the timer is 15 to 32 s.
+  where the timer is 15 to 32 s, up to ten where `TRIAGE.md` tells no word of that failure.
 
 What is left is stated by two flags, of the generator and of `replay`: `--fuzz-only <word>`,
 repeatable, keeps that piece of the draw as it was drawn (`jitter`, `contact(bob)`, `head:fold`,
