@@ -29,7 +29,7 @@ use super::fold::Start;
 use super::keep::StreamAudio;
 use super::plan::{Played, Reference};
 use super::script::{self, Planned, EVENT_PAYLOAD_TYPE};
-pub(crate) use super::sent_records::sent_records;
+pub(crate) use super::sent_records::{arrivals, sent_records};
 
 /// Where a figure in milliseconds stands against the listener quality.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -281,7 +281,7 @@ pub fn figures(
         })
         .collect();
     let mut heard = HeardBy::new();
-    for record in trace.records() {
+    for record in arrivals(trace, runs) {
         let (Some((leg, on)), Some(n)) = (hearing.get(&record.to), numbered(record)) else {
             continue;
         };
@@ -309,7 +309,8 @@ pub fn figures(
         .filter(|r| sending.contains(&r.from))
         .filter_map(|r| numbered(r).map(|n| n.0))
         .collect();
-    let legs = runs.iter().map(|run| leg_figures(trace, run, &sent_ssrcs, &sent_digits)).collect();
+    let legs = runs.iter().map(|run| leg_figures(trace, runs, run, &sent_ssrcs, &sent_digits));
+    let legs = legs.collect();
     let unaccounted = runs.iter().flat_map(unaccounted).collect();
     Figures { legs, streams, unaccounted }
 }
@@ -598,10 +599,11 @@ fn count(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-/// What `run`'s endpoint sent and heard; `sent_ssrcs` the sources every
+/// What the endpoint of `run`, of `runs`, sent and heard; `sent_ssrcs` the sources every
 /// endpoint sent, `sent_digits` the digits of the events they sent.
 fn leg_figures(
     trace: &MediaTrace,
+    runs: &[LegRun],
     run: &LegRun,
     sent_ssrcs: &BTreeSet<u32>,
     sent_digits: &SentDigits,
@@ -610,11 +612,11 @@ fn leg_figures(
     let hearing: BTreeSet<SocketAddr> = run.hears_at(None).into_iter().map(|(_, at)| at).collect();
     let sent = trace.records().iter().filter(|r| bound.contains(&r.from) && r.seen.rtp().is_some());
     let taken: Vec<Numbered> =
-        trace.records().iter().filter(|r| hearing.contains(&r.to)).filter_map(numbered).collect();
+        arrivals(trace, runs).filter(|r| hearing.contains(&r.to)).filter_map(numbered).collect();
     let sources: BTreeSet<u32> = taken.iter().map(|n| n.0).collect();
     let rtcp = SocketAddr::new(run.local.ip(), run.local.port().saturating_add(1));
     let rtcp_sent = trace.records().iter().filter(|r| r.from == rtcp).count();
-    let rtcp_heard = trace.records().iter().filter(|r| r.to == rtcp).count();
+    let rtcp_heard = arrivals(trace, runs).filter(|r| r.to == rtcp).count();
     let Reference { streams, packets } = run.plan.reference;
     LegFigures {
         leg: run.plan.leg.clone(),

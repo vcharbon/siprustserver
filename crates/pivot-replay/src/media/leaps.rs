@@ -10,6 +10,7 @@ use rtp_trace::{MediaRecord, MediaTrace};
 use scenario_harness::ListenerQuality;
 
 use super::director::LegRun;
+use super::figures::arrivals;
 
 /// How far a timestamp may stand from the time before it is a leap, in ms:
 /// what a receiver's buffer does not absorb.
@@ -31,7 +32,7 @@ pub(super) fn leapt(
     let clean = runs.iter().filter(|run| run.plan.clean_numbering);
     clean
         .flat_map(|run| {
-            let heard = as_one_flow(trace, run);
+            let heard = as_one_flow(trace, runs, run);
             let fails_past_ms = u64::try_from(quality.fails_past.as_millis()).unwrap_or(u64::MAX);
             let sequence = in_sequence(&heard, u64::from(run.plan.ptime_ms()), fails_past_ms);
             [("sequence", sequence), ("timestamp", in_timestamp(&heard, formats))]
@@ -46,11 +47,11 @@ pub(super) fn leapt(
         .collect()
 }
 
-/// What `run`'s party took, as if from one address to one other: a source
+/// What the party of `run`, of `runs`, took, as if from one address to one other: a source
 /// goes on in its numbering wherever either side moved.
-fn as_one_flow(trace: &MediaTrace, run: &LegRun) -> MediaTrace {
+fn as_one_flow(trace: &MediaTrace, runs: &[LegRun], run: &LegRun) -> MediaTrace {
     let hearing: BTreeSet<SocketAddr> = run.hears_at(None).into_iter().map(|(_, at)| at).collect();
-    let taken = trace.records().iter().filter(|record| hearing.contains(&record.to));
+    let taken = arrivals(trace, runs).filter(|record| hearing.contains(&record.to));
     let moved = |record: &MediaRecord| MediaRecord { from: run.local, to: run.local, ..*record };
     MediaTrace::new(taken.map(moved).collect())
 }
