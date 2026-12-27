@@ -1,5 +1,5 @@
-//! The owner's answer to a datagram the parser refused: the stateless 400 or
-//! 415 of [`crate::parse_refusal`] sent to the datagram's source, opening no
+//! The owner's answer to a datagram the parser refused: the stateless 400,
+//! 415 or 505 of [`crate::parse_refusal`] sent to the datagram's source, opening no
 //! transaction, so every copy of the request is answered again; or nothing.
 //! Each outcome is counted. The ACK to such an answer ends here.
 

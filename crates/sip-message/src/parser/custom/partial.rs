@@ -1,6 +1,7 @@
 //! What a refused request still states correctly enough to be answered: the
 //! request line's method and the five header fields a response echoes
-//! (RFC 3261 §8.2.6.2), so a refused request can draw a 400 (§8.2.6, §16.3).
+//! (RFC 3261 §8.2.6.2), so a refused request can draw the answer its refusal
+//! names (§8.2.6, §16.3).
 
 use super::extract_fields::{extract_identity, ExtractMode, Identity};
 use super::header_index::HeaderIndex;

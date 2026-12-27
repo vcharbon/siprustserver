@@ -6,7 +6,7 @@
 use super::scanner::{span_text, Scanner, Span, CR, LF, SP};
 use crate::char_class::is_token_char;
 use crate::control_bytes::is_control;
-use crate::error::SipParseError;
+use crate::error::{RefusalAnswer, SipParseError};
 use crate::parser::SipParserLimits;
 
 /// The start line's elements as image spans — read out by the caller,
@@ -32,12 +32,27 @@ pub enum StartLine {
 }
 
 /// Parse the start line, advancing past the CRLF terminator. `image` is the
-/// decoded message text the scanner walks — spans index into it.
+/// decoded message text the scanner walks — spans index into it. A line of
+/// another SIP version is refused.
 pub fn parse_start_line(
     s: &mut Scanner,
     image: &str,
     limits: &SipParserLimits,
 ) -> Result<StartLine, SipParseError> {
+    match read_start_line(s, image, limits)? {
+        (start, None) => Ok(start),
+        (_, Some(other_version)) => Err(other_version),
+    }
+}
+
+/// [`parse_start_line`], but a request line refused for its SIP version alone
+/// is read, and its refusal handed beside it: the caller refuses the message
+/// with it once what the answer echoes is read.
+pub(super) fn read_start_line(
+    s: &mut Scanner,
+    image: &str,
+    limits: &SipParserLimits,
+) -> Result<(StartLine, Option<SipParseError>), SipParseError> {
     let first_token = read_until_sp(s);
     if first_token.is_empty() {
         return Err(SipParseError::new("Empty start line"));
@@ -58,18 +73,20 @@ pub fn parse_start_line(
     // method holds the `/`, which is no token character.
     let first = span_text(image, &first_token)?;
     if first.get(..4).is_some_and(|lead| lead.eq_ignore_ascii_case("SIP/")) {
-        parse_status_line(s, image, first_token).map(StartLine::Status)
+        parse_status_line(s, image, first_token).map(|line| (StartLine::Status(line), None))
     } else {
-        parse_request_line(s, image, first_token, limits).map(StartLine::Request)
+        parse_request_line(s, image, first_token, limits)
+            .map(|(line, other_version)| (StartLine::Request(line), other_version))
     }
 }
 
+/// The request line and, when its version reads but is not 2.0, that refusal.
 fn parse_request_line(
     s: &mut Scanner,
     image: &str,
     method: Span,
     limits: &SipParserLimits,
-) -> Result<RequestLine, SipParseError> {
+) -> Result<(RequestLine, Option<SipParseError>), SipParseError> {
     // `Method = INVITEm / … / extension-method`, a token (§25.1).
     let method_text = span_text(image, &method)?;
     if limits.wire_grammar && !method_text.bytes().all(is_token_char) {
@@ -104,13 +121,15 @@ fn parse_request_line(
     if version_text != crate::whitespace::trim_end(version_text) {
         return Err(SipParseError::new("Trailing whitespace in request line"));
     }
-    if !is_sip_2_0(version_text) {
-        return Err(SipParseError::new(format!("Unsupported SIP version: {version_text:?}")));
+    if !is_sip_version(version_text) {
+        return Err(unsupported_version(version_text));
     }
+    let other_version = (!is_sip_2_0(version_text))
+        .then(|| unsupported_version(version_text).with_answer(RefusalAnswer::UnsupportedVersion));
 
     s.expect_crlf()?;
 
-    Ok(RequestLine { method, uri, version })
+    Ok((RequestLine { method, uri, version }, other_version))
 }
 
 fn parse_status_line(
@@ -120,7 +139,7 @@ fn parse_status_line(
 ) -> Result<StatusLine, SipParseError> {
     let version_text = span_text(image, &version)?;
     if !is_sip_2_0(version_text) {
-        return Err(SipParseError::new(format!("Unsupported SIP version: {version_text:?}")));
+        return Err(unsupported_version(version_text));
     }
 
     // Status-Code: exactly 3 digits.
@@ -161,6 +180,22 @@ pub fn is_written_response(raw: &[u8]) -> bool {
 /// Whether `version` is SIP/2.0, compared ignoring ASCII case (RFC 3261 §7.1).
 pub(crate) fn is_sip_2_0(version: &str) -> bool {
     version.eq_ignore_ascii_case(crate::draft::SIP_VERSION)
+}
+
+/// Whether `version` reads as a SIP-Version: `SIP/` in any case, digits, a dot
+/// and digits (RFC 3261 §25.1).
+fn is_sip_version(version: &str) -> bool {
+    let number = |digits: &str| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    version
+        .split_once('/')
+        .filter(|(name, _)| name.eq_ignore_ascii_case("SIP"))
+        .and_then(|(_, numbers)| numbers.split_once('.'))
+        .is_some_and(|(major, minor)| number(major) && number(minor))
+}
+
+/// The refusal of a start line whose version is not 2.0.
+fn unsupported_version(version: &str) -> SipParseError {
+    SipParseError::new(format!("Unsupported SIP version: {version:?}"))
 }
 
 /// Read bytes up to SP, or up to the line end (an empty reason phrase),

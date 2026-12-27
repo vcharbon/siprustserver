@@ -99,13 +99,13 @@ pub const PARSE_ERRORS: Family = Family::counter(
 pub const PARSE_REFUSALS_ANSWERED: Family = Family::counter(
     "b2bua_txn_parse_refusals_answered_total",
     Labels::None,
-    "Inbound requests the SIP parser refused and the transaction layer answered with a stateless 400, or a 415 for a body coding it does not decode or a session description's disposition it does not serve (RFC 3261 sections 8.2.3, 8.2.6).",
+    "Inbound requests the SIP parser refused and the transaction layer answered with a stateless 400, or a 415 for a body coding it does not decode or a session description's disposition it does not serve, or a 505 for another SIP version (RFC 3261 sections 8.2.3, 8.2.6, 21.5.6).",
 );
 
 pub const PARSE_REFUSALS_CAPPED: Family = Family::counter(
     "b2bua_txn_parse_refusals_capped_total",
     Labels::None,
-    "Inbound requests the SIP parser refused that a 400 or 415 could answer, dropped because the token bucket capping those answers was empty.",
+    "Inbound requests the SIP parser refused that a 400, 415 or 505 could answer, dropped because the token bucket capping those answers was empty.",
 );
 
 pub const PARSE_PANICS: Family = Family::counter(

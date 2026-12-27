@@ -1,6 +1,6 @@
 //! The stateless path's answer to a datagram the parser refused (RFC 3261
-//! §16.3): the 400 or 415 [`crate::parse_refusals::ParseRefusals`] builds, sent
-//! as the proxy's own final, whose ACK is recognised and absorbed (`route`): by
+//! §16.3): the 400, 415 or 505 [`crate::parse_refusals::ParseRefusals`] builds,
+//! sent as the proxy's own final, whose ACK is recognised and absorbed (`route`): by
 //! its To-tag, or for an in-dialog INVITE, whose final echoes the dialog's
 //! To-tag, by the refusal memo; or nothing. Each outcome is counted.
 
