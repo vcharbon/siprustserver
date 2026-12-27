@@ -31,6 +31,10 @@ const BESIDE_A_LEAP_MS: u64 = 3 * PTIME_MS;
 /// The most talk on either side of a digit, in ms.
 const BESIDE_DIGITS_MS: u64 = 200;
 
+/// How long the end of a digit is said beside its own length, what follows it in
+/// its talk as much later: the packets that end it (RFC 4733 §2.5.1.4).
+const DIGIT_ENDS_MS: u64 = 3 * PTIME_MS;
+
 /// The packet time of what a party says.
 pub(super) const PTIME_MS: u64 = 20;
 
@@ -528,7 +532,9 @@ impl Draw<'_> {
                 self.note(Dim::Digits, party, When::After(talk.from_ms + at_ms), text);
                 at_ms += lasts_ms + 100 + rng.below(200).min(gap.from_ms());
             }
-            let digits_ms = if talk.digits.is_empty() { PTIME_MS } else { at_ms + beside_ms };
+            let ends_ms = talk.digits.len() as u64 * DIGIT_ENDS_MS;
+            let digits_ms =
+                if talk.digits.is_empty() { PTIME_MS } else { at_ms + ends_ms + beside_ms };
             let mut beside = changes.list.iter().skip(nth.saturating_sub(1)).take(1 + nth.min(1));
             let leaps = beside.any(|change| change.dim() == Dim::Leap);
             let holds_ms = digits_ms.max(if leaps { BESIDE_A_LEAP_MS } else { 0 });
