@@ -224,24 +224,29 @@ fn rules(
     negotiated: Option<(Signalling, Formats)>,
     document: &PivotV3,
 ) -> Report {
+    checked(trace, negotiated, Tolerance::CAPTURE, elements(runs, document))
+}
+
+/// The media rules over `trace` within `tolerance`, the packets out of
+/// `elements` held to those into them.
+pub(super) fn checked(
+    trace: &MediaTrace,
+    negotiated: Option<(Signalling, Formats)>,
+    tolerance: Tolerance,
+    elements: Elements,
+) -> Report {
     let (signalling, formats) = match negotiated {
         Some((signalling, formats)) => (Some(signalling), formats),
         None => (None, Formats::rfc3551()),
     };
-    let options = Options {
-        purpose: Purpose::Assert,
-        tolerance: Tolerance::CAPTURE,
-        formats,
-        signalling,
-        elements: elements(runs, document),
-    };
+    let options = Options { purpose: Purpose::Assert, tolerance, formats, signalling, elements };
     check(trace, options)
 }
 
 /// The system's stated ports, each pair of a call's caller leg and one of
 /// its attempts' legs forwarding to each other from the instant both were
 /// stated, RTP with RTP and RTCP with RTCP.
-fn elements(runs: &[LegRun], document: &PivotV3) -> Elements {
+pub(super) fn elements(runs: &[LegRun], document: &PivotV3) -> Elements {
     let by_leg: BTreeMap<&str, &LegRun> = runs.iter().map(|r| (r.plan.leg.as_str(), r)).collect();
     let ports = runs.iter().flat_map(|r| r.stated.iter()).flat_map(|s| [Some(s.rtp), s.rtcp]);
     let mut elements = ports.flatten().fold(Elements::none(), Elements::with_port);

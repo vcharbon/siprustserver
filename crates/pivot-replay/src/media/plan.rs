@@ -78,6 +78,10 @@ pub struct LegPlan {
     /// Where the numbering of the leg's own socket starts; its player's draw
     /// where absent.
     pub opening: Option<Opening>,
+    /// What its endpoint's numberings, its path's draws and its voice are the
+    /// seed's own by. Where absent, the draws and the voice are those of every
+    /// run, the numberings its address's.
+    pub seed: Option<u64>,
 }
 
 impl LegPlan {
@@ -149,6 +153,7 @@ fn empty(leg: &str) -> LegPlan {
         clean_numbering: false,
         path: LegPath::default(),
         opening: None,
+        seed: None,
     }
 }
 
