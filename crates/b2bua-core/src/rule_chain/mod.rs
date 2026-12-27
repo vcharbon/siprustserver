@@ -317,13 +317,11 @@ fn chain_turn(
             }
         }
     }
-    let dialled_cseq =
-        call::helpers::find_leg(&result.call, source_leg_id).and_then(call::Leg::dialled_cseq);
     unheld_final::ack_unheld_final(
         fw.config,
         event,
         matched_client_txn || counted.is_some(),
-        dialled_cseq,
+        call::helpers::find_leg(&result.call, source_leg_id),
         &mut result.effects,
         &mut exec.turn.ids,
         now_ms,

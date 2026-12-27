@@ -71,10 +71,20 @@ pub fn generate_bye_for_unheld_2xx(
     emit::request(draft.set(ContentLength::new(0)))
 }
 
+/// The top Via of the request `final_response` answers as it left: the
+/// response's, less what the next hop stamped on it (`received`, the `rport`
+/// value, RFC 3261 §18.2.1, RFC 3581 §4).
+pub(super) fn via_as_sent(final_response: &SipResponse) -> Via {
+    let via = final_response.top_via().clone().without_param("received");
+    if via.rport().is_some() {
+        return via.requesting_rport();
+    }
+    via
+}
+
 /// The ACK of a non-2xx final to an INVITE whose UAC holds no record of it
-/// (RFC 3261 §17.1.1.3): the INVITE's `request_uri`, the INVITE's top Via as
-/// the final echoes it (branch included), less what the next hop stamped on it
-/// (`received`, the `rport` value, §18.2.1, RFC 3581 §4), From, To and
+/// (RFC 3261 §17.1.1.3): the INVITE's `request_uri`, the INVITE's top Via as it
+/// left ([`via_as_sent`]), branch included, From, To and
 /// Call-ID echoing the final, its CSeq number with method ACK, the `route` the
 /// INVITE carried past its first hop, one header value, when not empty. The
 /// caller states that first hop. No body.
@@ -84,12 +94,8 @@ pub fn generate_ack_for_unheld_non_2xx(
     route: &str,
 ) -> Result<SipRequest, GenerateError> {
     let echoed = |name: HeaderName| final_response.raw_text(name).next().unwrap_or(SipStr::EMPTY);
-    let mut via = final_response.top_via().clone().without_param("received");
-    if via.rport().is_some() {
-        via = via.requesting_rport();
-    }
     let mut draft = RequestDraft::new(Method::Ack, request_uri)
-        .push(via)
+        .push(via_as_sent(final_response))
         .set(MaxForwards::DEFAULT)
         .push_raw(HeaderName::From, echoed(HeaderName::From))
         .push_raw(HeaderName::To, echoed(HeaderName::To))

@@ -7,6 +7,7 @@ use super::emit;
 use super::error::GenerateError;
 use super::in_dialog::{route_for_in_dialog, with_dialog_identity, with_routes};
 use super::spec::{InviteClientTransactionHandle, StackDialog};
+use super::unheld::via_as_sent;
 use crate::draft::RequestDraft;
 use crate::header::{
     CSeq, ContentLength, HeaderName, HeaderValue, MaxForwards, MediaType, RouteEntry, Uri, Via,
@@ -93,9 +94,10 @@ pub fn generate_ack_for_non_2xx(
 /// Build the ACK for a non-2xx final to an INVITE this side sent in `dialog`
 /// when the INVITE itself is not at hand (RFC 3261 §17.1.1.3). The INVITE went
 /// where the dialog's remote target and route set sent it (§12.2.1.1), so its
-/// Request-URI and Route are read from there; the response's topmost Via is the
-/// INVITE's own, branch included; From, To and Call-ID echo the response; the
-/// CSeq is the response's number with method ACK. No body.
+/// Request-URI and Route are read from there; the response's topmost Via, less
+/// what the next hop stamped on it (§18.2.1, RFC 3581 §4), is the INVITE's own,
+/// branch included; From, To and Call-ID echo the response; the CSeq is the
+/// response's number with method ACK. No body.
 pub fn generate_ack_for_non_2xx_in_dialog(
     dialog: &StackDialog,
     final_response: &SipResponse,
@@ -103,7 +105,7 @@ pub fn generate_ack_for_non_2xx_in_dialog(
     let (uri, routes) = route_for_in_dialog(emit::uri(&dialog.remote_target), &dialog.route_set);
     let echoed = |name: HeaderName| final_response.raw_text(name).next().unwrap_or(SipStr::EMPTY);
     let draft = RequestDraft::new(Method::Ack, uri)
-        .push(final_response.top_via().clone())
+        .push(via_as_sent(final_response))
         .set(MaxForwards::DEFAULT)
         .push_raw(HeaderName::From, echoed(HeaderName::From))
         .push_raw(HeaderName::To, echoed(HeaderName::To))

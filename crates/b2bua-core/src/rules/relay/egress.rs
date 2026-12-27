@@ -87,7 +87,7 @@ pub fn apply_b_leg_egress(
 /// value: with a front proxy, the entries past its own that lead the set (the
 /// `;outbound` half and the half after it of its double Record-Route, or the plain
 /// route of [`outbound_proxy_route_set`]); with none, all of them. An owner that
-/// holds no record of the INVITE ACKs its final on it, the first hop being its own
+/// does not hold the dialog ACKs the INVITE's final on it, the first hop being its own
 /// to state.
 pub fn route_past_front(config: &B2buaConfig, route_set: &[String]) -> String {
     let own = match (config.front.outbound_proxy(), route_set.first().and_then(|r| route_uri(r))) {
