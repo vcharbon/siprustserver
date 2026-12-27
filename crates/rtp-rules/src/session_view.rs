@@ -88,6 +88,14 @@ impl End {
         self.epochs.get(held.checked_sub(1)?).copied()
     }
 
+    /// `from_ms`, then each instant up to `at_ms` another exchange held for it
+    /// from: between them they see every exchange that held in that time.
+    pub(crate) fn turns(&self, from_ms: u64, at_ms: u64) -> impl Iterator<Item = u64> + '_ {
+        let within = move |ms: &u64| from_ms < *ms && *ms <= at_ms;
+        let held = self.epochs.iter().map(|e| e.from_ms).filter(within);
+        std::iter::once(from_ms).chain(held)
+    }
+
     /// Whether an exchange holds for it at `at_ms`.
     pub(crate) fn holds_at(&self, at_ms: u64) -> bool {
         self.epoch_index_at(at_ms).is_some()

@@ -303,8 +303,8 @@ impl Negotiated {
     /// the grace never under the millisecond a trace's instants are rounded
     /// to: a packet in the millisecond of the answer that closes its
     /// direction may precede it, as one in the BYE's millisecond precedes
-    /// the end, when an exchange that opened the direction is in force the
-    /// grace before; whether it does.
+    /// the end, when an exchange that opened the direction was in force within
+    /// the grace before; whether it does.
     fn direction(
         &self,
         record: &MediaRecord,
@@ -325,7 +325,8 @@ impl Negotiated {
             Some(why.filter(|_| !view.aside_lets(end, at, record.to)))
         };
         let earlier = record.at_ms.saturating_sub(self.grace_ms.max(ROUNDED_MS));
-        let opened_before = matches!(closed(earlier), Some(None));
+        let opened_before =
+            end.turns(earlier, record.at_ms).any(|at| matches!(closed(at), Some(None)));
         let Some(Some(why)) = closed(record.at_ms).filter(|_| !opened_before) else { return true };
         let (from, to) = (record.from, record.to);
         findings.note(Kind::DirectionClosed, record, || format!("{from} to {to}: {why}"));
@@ -333,7 +334,7 @@ impl Negotiated {
     }
 
     /// Rule 5: a payload type the receiver's description in force lists,
-    /// at the send or the grace before it (RFC 3264 §8.3.2).
+    /// at the send or within the grace before it (RFC 3264 §8.3.2).
     fn payload_type(
         &self,
         record: &MediaRecord,
@@ -347,7 +348,8 @@ impl Negotiated {
                 peer.payload_types.is_empty() || peer.payload_types.contains(&rtp.payload_type)
             })
         };
-        if lists(record.at_ms) || lists(record.at_ms.saturating_sub(self.grace_ms)) {
+        let earlier = record.at_ms.saturating_sub(self.grace_ms);
+        if end.turns(earlier, record.at_ms).any(lists) {
             return;
         }
         let pt = rtp.payload_type.get();
