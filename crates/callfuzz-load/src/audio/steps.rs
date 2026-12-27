@@ -1,0 +1,112 @@
+//! The steps a call's audio starts at, read off the datagrams its parties
+//! send and are delivered. A step is never read off what the system under
+//! test states of its media, which the audio judges: a system that answers
+//! without a description loses its parties' audio. Pure.
+
+use sip_message::sniff;
+
+/// The step at which the call is answered and its media agreed as far as its
+/// parties are concerned: the caller was delivered a 2xx to its INVITE, and
+/// each party has stated its own description, wherever its offer or answer
+/// rides (RFC 3261 §13.2.1).
+pub(super) const ANSWERED: &str = "answered";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Party {
+    Caller,
+    Callee,
+}
+
+/// What a datagram is to the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Read {
+    /// It belongs to no dialog of its party's INVITE.
+    Beside,
+    Held,
+    /// It is the call's, and meets this step.
+    Meets(&'static str),
+}
+
+/// Where a call stands against its steps.
+#[derive(Debug, Default)]
+pub(super) struct Steps {
+    caller: Side,
+    callee: Side,
+    accepted: bool,
+    answered: bool,
+}
+
+/// One party of the call.
+#[derive(Debug, Default)]
+struct Side {
+    dialog: Dialog,
+    described: bool,
+}
+
+impl Steps {
+    /// Whether the call was answered.
+    pub(super) fn answered(&self) -> bool {
+        self.answered
+    }
+
+    /// `party` sent `wire`, or was delivered it where not `sent`.
+    pub(super) fn datagram(&mut self, party: Party, sent: bool, wire: &[u8]) -> Read {
+        let side = match party {
+            Party::Caller => &mut self.caller,
+            Party::Callee => &mut self.callee,
+        };
+        if !side.dialog.holds(wire) {
+            return Read::Beside;
+        }
+        side.described |= sent && sniff::session_description(wire).is_some();
+        self.accepted |= party == Party::Caller && !sent && accepts(wire);
+        let answered = self.accepted && self.caller.described && self.callee.described;
+        if answered && !std::mem::replace(&mut self.answered, answered) {
+            return Read::Meets(ANSWERED);
+        }
+        Read::Held
+    }
+}
+
+/// Whether `wire` is a 2xx to an INVITE.
+fn accepts(wire: &[u8]) -> bool {
+    sniff::resp_status(wire).is_some_and(|status| (200..300).contains(&status))
+        && sniff::cseq_method_token(wire).as_deref() == Some("INVITE")
+}
+
+/// The dialogs a party's initial INVITE opened: its Call-ID, its From tag,
+/// and the To tag of each response to it. A request sent beside them, on a
+/// Call-ID or tags they do not hold, is none of the call's (RFC 3261
+/// §12.2.2).
+#[derive(Debug, Default)]
+struct Dialog {
+    call_id: Option<String>,
+    from: String,
+    to: Vec<String>,
+}
+
+impl Dialog {
+    /// Whether `wire` belongs to the party's call.
+    fn holds(&mut self, wire: &[u8]) -> bool {
+        let (from, to) = (sniff::from_tag(wire), sniff::to_tag(wire));
+        let invites = sniff::req_method(wire).as_deref() == Some("INVITE") && to.is_empty();
+        if invites && self.call_id.is_none() {
+            self.call_id = sniff::call_id(wire);
+            self.from.clone_from(&from);
+        }
+        if self.call_id.is_none() || sniff::call_id(wire) != self.call_id {
+            return false;
+        }
+        let answers_invite = sniff::resp_status(wire).is_some()
+            && sniff::cseq_method_token(wire).as_deref() == Some("INVITE");
+        if answers_invite && from == self.from && !to.is_empty() && !self.to.contains(&to) {
+            self.to.push(to.clone());
+        }
+        let known = |tag: &String| self.to.contains(tag);
+        (from == self.from && (to.is_empty() || known(&to))) || (to == self.from && known(&from))
+    }
+}
+
+#[cfg(test)]
+#[path = "steps_tests.rs"]
+pub(super) mod tests;

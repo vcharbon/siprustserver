@@ -18,12 +18,19 @@ callshapes = { path = "../callshapes" }
 clap = { version = "4", features = ["derive"] }
 e2e-model = { path = "../e2e-model" }
 loadgen = { path = "../loadgen" }
+pivot-interpreter = { path = "../pivot-interpreter" }
+# A call's audio: the player, the endpoint's fold and the judgement of a
+# scenario replay's media.
+pivot-replay = { path = "../pivot-replay" }
+pivot-schema = { path = "../pivot-schema" }
 scenario-harness = { path = "../scenario-harness" }
+serde_json = { workspace = true }
+sip-clock = { path = "../sip-clock" }
+sip-message = { path = "../sip-message", features = ["sniff"] }
 
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 tikv-jemallocator = { version = "0.7", features = ["profiling"] }
 jemalloc-stats = { path = "../jemalloc-stats" }
 
 [dev-dependencies]
-sip-message = { path = "../sip-message" }
 tokio = { workspace = true }

@@ -81,3 +81,20 @@ async fn only_a_call_without_a_transfer_refuses_a_renegotiation() {
     assert!(refusing("xfer=none") > 10);
     h.finish().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_party_given_a_media_address_states_it() {
+    let h = Harness::new("cells-media");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), FuzzConfig::default(), true);
+    let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "cells-media");
+    env.media = vec![("bob", "192.0.2.2:40000".parse().unwrap())];
+    let call = cells.unwrap().build(&env).expect("the call builds");
+    let stating = |a: &&scenario_harness::actor::ActorSpec| {
+        format!("{:?}", a.media).contains("address: Some(192.0.2.2:40000)")
+    };
+    let stating: Vec<&str> = call.actors.iter().filter(stating).map(|a| a.role).collect();
+    assert_eq!(stating, ["bob"]);
+    h.finish().await;
+}

@@ -368,6 +368,11 @@ impl Director {
         booking.holding_only()
     }
 
+    /// Where the endpoint of `leg` sends and takes its media.
+    pub fn local(&self, leg: &str) -> Option<SocketAddr> {
+        self.inner.legs.get(leg).map(|leg| leg.local)
+    }
+
     /// The tap the interpreter's recording tells.
     pub fn tap(&self) -> Arc<dyn LegTap> {
         Arc::new(Tap(self.inner.clone()))
