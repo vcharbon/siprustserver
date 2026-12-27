@@ -12,13 +12,18 @@ use super::*;
 
 const SENDRECV: &str = "sendrecv";
 
+async fn bound(h: &Harness) -> Result<Audio, String> {
+    let ips = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
+    let clock = h.recorder().clock().clone();
+    Audio::bind(h, ips, 40_000, clock, JudgedBy::Packets).await
+}
+
 /// The call of two seconds in which the system answers the caller with a
 /// description of `direction`, at `elsewhere` or at the callee's own
 /// address.
 async fn call(direction: &str, elsewhere: Option<&str>) -> Heard {
     let h = Harness::new("audio-of-a-call");
-    let ips = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
-    let audio = Audio::bind(&h, ips, 40_000, h.recorder().clock().clone()).await.unwrap();
+    let audio = bound(&h).await.unwrap();
     let [(_, caller), (_, callee)] = audio.addresses()[..] else { panic!("two parties") };
     let tap = audio.tap();
     let at_caller = elsewhere.map_or(callee, |at| at.parse().unwrap());
@@ -37,7 +42,8 @@ async fn call(direction: &str, elsewhere: Option<&str>) -> Heard {
 
 #[tokio::test(start_paused = true)]
 async fn the_parties_of_an_answered_call_hear_each_other() {
-    assert_eq!(call(SENDRECV, None).await, Heard { talked: true, findings: Vec::new() });
+    let heard = call(SENDRECV, None).await;
+    assert!(heard.talked && heard.findings.is_empty(), "{heard:?}");
 }
 
 /// The caller, told a direction in which the system takes nothing, says
@@ -63,10 +69,10 @@ async fn a_party_the_system_sends_elsewhere_is_media_lost() {
 #[tokio::test(start_paused = true)]
 async fn a_call_refused_owes_no_audio() {
     let h = Harness::new("audio-of-a-refused-call");
-    let ips = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
-    let audio = Audio::bind(&h, ips, 40_000, h.recorder().clock().clone()).await.unwrap();
+    let audio = bound(&h).await.unwrap();
     let tap = audio.tap();
     tap.datagram(CALLER, true, &invite(Some(&sdp(audio.addresses()[0].1, SENDRECV))));
     tap.datagram(CALLER, false, &answer(486, "b1", None));
-    assert_eq!(audio.finish(&h).await, Heard { talked: false, findings: Vec::new() });
+    let heard = audio.finish(&h).await;
+    assert!(!heard.talked && heard.findings.is_empty(), "{heard:?}");
 }

@@ -1,8 +1,8 @@
 //! The fuzzed cell shape: the nth call of a run is the nth draw among the
 //! cells its [`Filter`] keeps.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use callfuzz::{call_seed, FuzzConfig, FuzzWrap, Policy, Rng};
 use callshapes::generator::{self, Cell};
@@ -70,7 +70,15 @@ pub struct Cells {
     cells: Vec<Cell>,
     config: FuzzConfig,
     probed: bool,
-    placed: AtomicU64,
+    placed: Mutex<Placed>,
+}
+
+/// The calls placed so far.
+#[derive(Default)]
+struct Placed {
+    count: u64,
+    /// The place of each call asked for and not built yet, by its token.
+    waiting: HashMap<String, u64>,
 }
 
 impl Cells {
@@ -79,12 +87,31 @@ impl Cells {
     /// ([`generator::probed_plan`]), which an element answering an in-dialog
     /// request in the peer's place fails.
     pub fn new(filter: &Filter, config: FuzzConfig, probed: bool) -> Result<Self, String> {
-        Ok(Self { cells: filter.cells()?, config, probed, placed: AtomicU64::new(0) })
+        Ok(Self { cells: filter.cells()?, config, probed, placed: Mutex::default() })
     }
 
     /// The seed of the run's `nth` call, from 0.
     pub fn seed_at(&self, nth: u64) -> u64 {
         call_seed(self.config.run_seed, self.config.call_seed, &format!("cell-{nth}"))
+    }
+
+    /// The seed of the call `token`, which takes the run's next place the
+    /// first time it is asked for and leaves it once `built`.
+    fn seed_for(&self, token: &str, built: bool) -> u64 {
+        let mut placed = self.placed.lock().unwrap_or_else(PoisonError::into_inner);
+        let nth = placed.waiting.remove(token).unwrap_or_else(|| {
+            placed.count += 1;
+            placed.count - 1
+        });
+        if !built {
+            placed.waiting.insert(token.to_owned(), nth);
+        }
+        self.seed_at(nth)
+    }
+
+    /// The cell the call `token`, not built yet, will be of.
+    pub fn coming(&self, token: &str) -> Cell {
+        self.cell_of(self.seed_for(token, false))
     }
 
     /// The cell the call of `seed` draws.
@@ -102,7 +129,7 @@ impl ActorScenario for Cells {
     /// draw. A plan whose parties may refuse a renegotiation says so. A
     /// party the environment gives a media address states it.
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
-        let seed = self.seed_at(self.placed.fetch_add(1, Ordering::Relaxed));
+        let seed = self.seed_for(&env.token, true);
         let cell = self.cell_of(seed);
         let plan = match self.probed {
             true => generator::probed_plan(&cell, default_binder()),

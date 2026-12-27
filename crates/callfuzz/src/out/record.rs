@@ -5,6 +5,7 @@
 use serde_json::Value;
 
 use super::finding::{seed_text, Finding, TIMEOUT};
+use crate::heard::{Line, MEDIA};
 use crate::join::Joined;
 
 /// The check of a call's outcome record: an ending its call accepts, no
@@ -21,16 +22,7 @@ pub const ACCOUNTING: &str = "accounting";
 /// `unasked`, and its `late_final`. A passing line has none.
 pub fn record_findings(line: &Value) -> Vec<Finding> {
     let record = &line["record"];
-    let text = |v: &Value| v.as_str().map(str::to_string);
-    let call = Finding {
-        check: OUTCOME.into(),
-        shape: text(&record["shape"]),
-        phase: text(&record["phase_reached"]),
-        seed: text(&line["seed"]),
-        call_id: text(&record["call_id"]),
-        draw: text(&line["draw"]),
-        ..Finding::default()
-    };
+    let call = call_of(OUTCOME, line);
     let mut out = Vec::new();
     let verdict = record["producer_verdict"].as_str().unwrap_or_default();
     if !(verdict.starts_with("ok:") || verdict.starts_with("degraded:")) {
@@ -55,6 +47,33 @@ pub fn record_findings(line: &Value) -> Vec<Finding> {
         });
     }
     out
+}
+
+/// The findings of the call `heard` states, whose joined line is `line`:
+/// those of its audio, the call named as its record's findings name it.
+pub fn heard_findings(line: &Value, heard: &Line) -> Vec<Finding> {
+    let call = call_of(MEDIA, line);
+    let named = |f: &Finding| Finding {
+        clause: f.clause.clone(),
+        observed: f.observed.clone(),
+        ..call.clone()
+    };
+    heard.findings.iter().map(named).collect()
+}
+
+/// A finding of `check` on the call of the joined line `line`.
+fn call_of(check: &str, line: &Value) -> Finding {
+    let record = &line["record"];
+    let text = |v: &Value| v.as_str().map(str::to_string);
+    Finding {
+        check: check.into(),
+        shape: text(&record["shape"]),
+        phase: text(&record["phase_reached"]),
+        seed: text(&line["seed"]),
+        call_id: text(&record["call_id"]),
+        draw: text(&line["draw"]),
+        ..Finding::default()
+    }
 }
 
 /// The findings of a run whose records and draws do not match one to one

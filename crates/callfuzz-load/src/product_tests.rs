@@ -9,7 +9,7 @@ use super::*;
 /// The flags the command line `args` states after the command's name.
 fn flags(args: &[&str]) -> FuzzFlags {
     let line = ["callfuzz-loadgen"].iter().chain(args);
-    parse_from(&Fuzzed, line).expect("the command line parses").0
+    parse_from(&Fuzzed::default(), line).expect("the command line parses").0
 }
 
 fn rated(rates: &[&str]) -> Result<FuzzConfig, String> {
@@ -58,7 +58,7 @@ fn the_seeds_are_read_in_decimal_and_in_hex() {
 #[test]
 fn the_command_line_is_refused_where_a_flag_states_nothing_it_may() {
     let refused = |flag, value| {
-        let parsed = parse_from(&Fuzzed, ["callfuzz-loadgen", flag, value]);
+        let parsed = parse_from(&Fuzzed::default(), ["callfuzz-loadgen", flag, value]);
         parsed.map(|_| ()).expect_err("the command line is refused").to_string()
     };
     assert!(refused("--fuzz-seed", "seven").contains("\"seven\" is no seed"));
@@ -82,7 +82,9 @@ pub(super) fn registry(args: &[&str]) -> ShapeRegistry {
         recv_timeout_ms: 1000,
         egress: None,
     };
-    Fuzzed.registry(&flags(args), &RunLayout { endpoint: &endpoint }).expect("the shapes")
+    Fuzzed::default()
+        .registry(&flags(args), &RunLayout { endpoint: &endpoint })
+        .expect("the shapes")
 }
 
 #[test]

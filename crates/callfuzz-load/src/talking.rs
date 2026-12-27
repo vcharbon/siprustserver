@@ -1,0 +1,153 @@
+//! The audio beside each cell call of a load run ([`loadgen::Beside`]): its
+//! two parties' media endpoints bound for the call alone on their own IP
+//! addresses, and what they heard written under the run's directory as the
+//! call ends, a line of [`AUDIO`] per call and the figures of each call that
+//! failed or could not be judged in [`REPORTS`]. A port that does not bind
+//! places no call.
+
+use std::fs::File;
+use std::io::Write as _;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use async_trait::async_trait;
+use callfuzz::heard::{Line, AUDIO};
+use callfuzz::out::seed_text;
+use futures::FutureExt;
+use loadgen::{Beside, BesideCall, Starting};
+use pivot_replay::spec::JudgedBy;
+use scenario_harness::AgentBinder;
+use sip_net::SignalingNetwork;
+
+use crate::audio::{carried_by, Audio, Heard, CALLEE, CALLER};
+use crate::cells::{Cells, CELL_ID};
+
+/// The directory, under the run's, of the figures `<seed>.json`.
+pub const REPORTS: &str = "media";
+
+/// The first port of the calls' blocks, all of them below the host's
+/// ephemeral ports.
+const FIRST_PORT: u16 = 10_000;
+/// The ports of a call: the RTP and RTCP pair of each party, and the video
+/// ports they state ten above.
+const BLOCK: u16 = 16;
+/// The blocks, taken in turn: the calls that go on at once are fewer.
+const BLOCKS: u16 = 1_250;
+
+/// What runs the audio of a run's cell calls.
+pub struct Talking {
+    cells: Arc<Cells>,
+    by: JudgedBy,
+    network: Arc<dyn SignalingNetwork>,
+    kept: Arc<Kept>,
+    blocks: AtomicU16,
+}
+
+impl Talking {
+    /// The audio of the calls of `cells`, bound on `network`, judged `by`,
+    /// its files under `dir`.
+    pub fn new(
+        cells: Arc<Cells>,
+        by: JudgedBy,
+        network: Arc<dyn SignalingNetwork>,
+        dir: &Path,
+    ) -> Result<Self, String> {
+        let path = dir.join(AUDIO);
+        let lines = File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let kept = Arc::new(Kept { dir: dir.to_path_buf(), lines: Mutex::new(lines) });
+        Ok(Self { cells, by, network, kept, blocks: AtomicU16::new(0) })
+    }
+
+    fn next_block(&self) -> u16 {
+        FIRST_PORT + self.blocks.fetch_add(1, Ordering::Relaxed) % BLOCKS * BLOCK
+    }
+}
+
+impl Beside for Talking {
+    fn network(&self) -> Arc<dyn SignalingNetwork> {
+        self.network.clone()
+    }
+
+    fn start(&self, call: &Starting<'_>) -> Result<Option<Box<dyn BesideCall>>, String> {
+        if call.id != CELL_ID || !carried_by(&self.cells.coming(call.token)) {
+            return Ok(None);
+        }
+        if !call.binder.is_recording() {
+            return Err("its audio is judged off its recording, and it is not recorded".into());
+        }
+        let callee = call.callees.iter().find(|(role, _)| *role == CALLEE);
+        let (_, callee) = callee.ok_or("it has no callee")?;
+        let (caller, callee) = (call.caller.addr(), callee.addr());
+        let (ips, port) = ((caller.ip(), callee.ip()), self.next_block());
+        let bound = Audio::bind(call.binder, ips, port, call.clock.clone(), self.by);
+        let audio = bound.now_or_never().ok_or("its media sockets do not bind at once")??;
+        let ports: Vec<u16> = audio.addresses().iter().map(|(_, at)| at.port()).collect();
+        if ports != [port, port + 2] {
+            return Err(format!("a port of its block {port} is taken: it got {ports:?}"));
+        }
+        let tap = audio.tap();
+        call.binder.watch_sip(move |seen| {
+            let role = [(caller, CALLER), (callee, CALLEE)].into_iter().find(|r| r.0 == seen.at);
+            if let Some((_, role)) = role {
+                tap.datagram(role, seen.sent, seen.wire);
+            }
+        });
+        Ok(Some(Box::new(Talk { token: call.token.into(), audio, kept: self.kept.clone() })))
+    }
+}
+
+/// The audio of one call going on.
+struct Talk {
+    token: String,
+    audio: Audio,
+    kept: Arc<Kept>,
+}
+
+#[async_trait]
+impl BesideCall for Talk {
+    fn media(&self) -> Vec<(&'static str, SocketAddr)> {
+        self.audio.addresses()
+    }
+
+    async fn ended(self: Box<Self>, binder: &AgentBinder) {
+        let Self { token, audio, kept } = *self;
+        let ended = audio.stop().await;
+        let (trace, negotiated) = (binder.media_trace(), binder.negotiated_media());
+        let judged = move || kept.write(&token, ended.judged(&trace, negotiated));
+        let written = tokio::task::spawn_blocking(judged).await;
+        written.expect("the call is judged").expect("what its parties heard is written");
+    }
+}
+
+/// Where what the parties of the run's calls heard is written.
+struct Kept {
+    dir: PathBuf,
+    lines: Mutex<File>,
+}
+
+impl Kept {
+    /// Write what the parties of the call `token` heard; nothing for a call
+    /// that was not built.
+    fn write(&self, token: &str, heard: Heard) -> std::io::Result<()> {
+        let drawn = callfuzz::drawn().lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((seed, call_id)) = drawn.get(token).map(|d| (d.seed, d.call_id.clone())) else {
+            return Ok(());
+        };
+        drop(drawn);
+        let Heard { talked, findings, unverified, report } = heard;
+        if let Some(report) = report.filter(|_| !(findings.is_empty() && unverified.is_empty())) {
+            let reports = self.dir.join(REPORTS);
+            std::fs::create_dir_all(&reports)?;
+            let text = serde_json::to_string_pretty(&report)?;
+            std::fs::write(reports.join(format!("{}.json", seed_text(seed))), text + "\n")?;
+        }
+        let line = serde_json::to_string(&Line { call_id, talked, unverified, findings })?;
+        writeln!(self.lines.lock().unwrap_or_else(PoisonError::into_inner), "{line}")
+    }
+}
+
+#[cfg(test)]
+#[path = "talking_tests.rs"]
+mod tests;

@@ -874,19 +874,27 @@ dependencies = [
 name = "callfuzz-load"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "b2bua-harness",
  "callfuzz",
  "callshapes",
  "clap",
  "e2e-model",
+ "futures",
  "jemalloc-stats",
+ "layer-harness",
  "loadgen",
  "pivot-interpreter",
  "pivot-replay",
  "pivot-schema",
+ "rtp-rules",
+ "rtp-trace",
  "scenario-harness",
  "serde_json",
  "sip-clock",
  "sip-message",
+ "sip-net",
+ "sip-net-testkit",
  "tikv-jemallocator",
  "tokio",
 ]

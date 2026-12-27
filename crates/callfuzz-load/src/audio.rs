@@ -14,13 +14,19 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use callfuzz::heard::MEDIA;
 use callfuzz::out::Finding;
 use callshapes::generator::{Cell, Transferred};
 use pivot_interpreter::{Dir, LegTap};
-use pivot_replay::media::{director::Director, plan, plane::MediaPlane, report};
+use pivot_replay::media::director::{Director, LegRun};
+use pivot_replay::media::report::{self, MediaReport};
+use pivot_replay::media::{plan, plane::MediaPlane};
+pub use pivot_replay::spec::JudgedBy;
 use pivot_replay::spec::{MediaJudging, MediaReplay};
 use pivot_schema::bundle::Failure;
 use pivot_schema::PivotV3;
+use rtp_rules::{Formats, Signalling};
+use rtp_trace::MediaTrace;
 use sip_clock::Clock;
 
 mod section;
@@ -28,10 +34,6 @@ mod steps;
 
 pub use section::{CALLEE, CALLER};
 use steps::{Party, Read, Steps};
-
-/// The check an [`Audio`]'s findings fail, each clause a kind of media
-/// failure.
-pub const CHECK: &str = "media";
 
 /// Whether a call of `cell` carries audio: one between two parties to its
 /// end, whichever early dialog answers.
@@ -43,7 +45,16 @@ pub fn carried_by(cell: &Cell) -> bool {
 pub struct Audio {
     director: Director,
     document: PivotV3,
+    judging: MediaJudging,
     tap: Tap,
+}
+
+/// The audio of a call that ended, not judged yet.
+pub struct Ended {
+    runs: Vec<LegRun>,
+    document: PivotV3,
+    judging: MediaJudging,
+    talked: bool,
 }
 
 /// What became of a call's audio.
@@ -54,26 +65,33 @@ pub struct Heard {
     pub talked: bool,
     /// Each kind of failure of the audio, once.
     pub findings: Vec<Finding>,
+    /// Why each stream the judgement could not verify was not judged; it is
+    /// no finding.
+    pub unverified: Vec<String>,
+    /// The judgement's figures, of a call that talked.
+    pub report: Option<MediaReport>,
 }
 
 impl Audio {
     /// The audio of a call between a party on `caller` and one on `callee`,
     /// their media endpoints bound on `plane` at port pairs from `rtp_base`,
-    /// under `clock`, the plane's own.
+    /// under `clock`, the plane's own; what each hears judged `by`.
     pub async fn bind(
         plane: &dyn MediaPlane,
         (caller, callee): (IpAddr, IpAddr),
         rtp_base: u16,
         clock: Clock,
+        by: JudgedBy,
     ) -> Result<Self, String> {
         let document = section::document();
         let ips = BTreeMap::from([(CALLER.to_owned(), caller), (CALLEE.to_owned(), callee)]);
         let plans = plan::legs(&document);
-        let director =
-            Director::bind(plane, plans, &ips, rtp_base, &BTreeMap::new(), clock, false).await;
+        let (booked, taping) = (BTreeMap::new(), !by.is_packets());
+        let director = Director::bind(plane, plans, &ips, rtp_base, &booked, clock, taping).await;
         let director = director.map_err(|refused| format!("{refused:?}"))?;
+        let judging = MediaJudging { by, ..MediaJudging::default() };
         let tap = Tap { legs: director.tap(), steps: Arc::default() };
-        Ok(Self { director, document, tap })
+        Ok(Self { director, document, judging, tap })
     }
 
     /// Where each role takes its media, for
@@ -88,22 +106,36 @@ impl Audio {
         self.tap.clone()
     }
 
-    /// The call ended: its endpoints gone from `plane`, and what its parties
-    /// heard, by the packets that reached them.
+    /// The call ended: its endpoints are gone, their sockets free.
+    pub async fn stop(self) -> Ended {
+        let Self { director, document, judging, tap } = self;
+        let runs = director.finish().await;
+        let talked = tap.steps().answered();
+        Ended { runs, document, judging, talked }
+    }
+
+    /// [`stop`](Self::stop), and what the parties heard off `plane`.
     pub async fn finish(self, plane: &dyn MediaPlane) -> Heard {
-        let runs = self.director.finish().await;
-        if !self.tap.steps().answered() {
-            return Heard { talked: false, findings: Vec::new() };
+        self.stop().await.judged(&plane.media_trace(), plane.negotiated_media())
+    }
+}
+
+impl Ended {
+    /// What the call's parties heard, by the plane's media `trace` and what
+    /// its SIP `negotiated`.
+    pub fn judged(self, trace: &MediaTrace, negotiated: Option<(Signalling, Formats)>) -> Heard {
+        let Self { runs, document, judging, talked } = self;
+        if !talked {
+            return Heard { talked, findings: Vec::new(), unverified: Vec::new(), report: None };
         }
-        let judged = report::judge(
-            MediaReplay::Shape,
-            MediaJudging::default(),
-            &plane.media_trace(),
-            &runs,
-            plane.negotiated_media(),
-            &self.document,
-        );
-        Heard { talked: true, findings: findings(&judged.1) }
+        let (report, failures) =
+            report::judge(MediaReplay::Shape, judging, trace, &runs, negotiated, &document);
+        let streams = report.figures.streams.iter();
+        let unverified = streams.filter_map(|stream| {
+            Some(format!("from {}: {}", stream.from_leg, stream.unverified.as_ref()?))
+        });
+        let unverified = unverified.collect();
+        Heard { talked, findings: findings(&failures), unverified, report: Some(report) }
     }
 }
 
@@ -145,7 +177,7 @@ fn findings(failures: &[Failure]) -> Vec<Finding> {
         by_kind.entry(kind(failure)).or_default().push(failure.to_string());
     }
     let finding = |(clause, observed): (String, Vec<String>)| Finding {
-        check: CHECK.into(),
+        check: MEDIA.into(),
         clause,
         observed: Some(observed.join("; ")),
         ..Finding::default()

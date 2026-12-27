@@ -4,6 +4,7 @@
 //! name, its own flags and the [`ShapeRegistry`](crate::ShapeRegistry) they select, and calls
 //! [`main`]; it adds no wiring of its own (see [`product`]).
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,8 +13,8 @@ use sip_clock::Clock;
 use crate::case::CaseLoader;
 use crate::outcome::OutcomeSink;
 use crate::{
-    serve_metrics, CallConfig, Driver, DriverCfg, EndpointSpec, LoadRunMeta, MetricsSurface,
-    MuxCore, MuxTransport, RateHandle, Reporter, ReporterCfg, Role, ScenarioInputs,
+    serve_metrics, CallConfig, Driver, DriverCfg, EgressPolicy, EndpointSpec, LoadRunMeta,
+    MetricsSurface, MuxCore, MuxTransport, RateHandle, Reporter, ReporterCfg, Role, ScenarioInputs,
 };
 
 mod args;
@@ -30,6 +31,34 @@ use view::RunView;
 
 /// The file of `--out-dir` that holds the `/metrics` body as the run ended.
 pub const FINAL_METRICS_FILE: &str = "metrics.prom";
+
+/// The per-call settings `args` state, toward `via` under `egress`.
+fn call_config(args: &Args, via: SocketAddr, egress: EgressPolicy) -> CallConfig {
+    CallConfig {
+        via,
+        egress,
+        options_hold: Duration::from_secs(args.options_hold),
+        options_cadence: Duration::from_secs(args.options_cadence),
+        ring_delay: Duration::from_millis(args.ring_delay_ms),
+        talk_time: Duration::from_millis(args.talk_time_ms),
+        reinvite_gap: Duration::from_millis(args.reinvite_gap_ms),
+        long_hold: Duration::from_secs(args.long_hold_secs),
+        teardown_quiesce: Duration::from_millis(250),
+        final_wait: args.final_wait_ms.map(Duration::from_millis),
+    }
+}
+
+/// SIGUSR1 drains the run, as `POST /drain` does: no new call, the calls in
+/// flight end, then the run finishes as at its duration.
+fn drain_on_usr1(rate: RateHandle) -> std::io::Result<()> {
+    let mut usr1 = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
+    tokio::spawn(async move {
+        if usr1.recv().await.is_some() {
+            rate.drain();
+        }
+    });
+    Ok(())
+}
 
 /// Run the complete loadgen application for `product`: its `flags` and the
 /// loadgen `args` parsed (and configured) by [`main`]. The registry is the
@@ -101,6 +130,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     let registry = product
         .registry(flags, &RunLayout { endpoint: &endpoint })
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    let beside = product.beside(flags).map_err(std::io::Error::other)?;
     if args.list_shapes {
         registry.iter().filter(|d| d.load.is_some()).for_each(|d| println!("{}", d.id));
         return Ok(());
@@ -161,18 +191,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
         duration: Duration::from_secs(duration),
         max_in_flight,
         seed,
-        call: CallConfig {
-            via,
-            egress: egress.clone(),
-            options_hold: Duration::from_secs(args.options_hold),
-            options_cadence: Duration::from_secs(args.options_cadence),
-            ring_delay: Duration::from_millis(args.ring_delay_ms),
-            talk_time: Duration::from_millis(args.talk_time_ms),
-            reinvite_gap: Duration::from_millis(args.reinvite_gap_ms),
-            long_hold: Duration::from_secs(args.long_hold_secs),
-            teardown_quiesce: Duration::from_millis(250),
-            final_wait: args.final_wait_ms.map(Duration::from_millis),
-        },
+        call: call_config(&args, via, egress.clone()),
         default_tuning: base_tuning,
         tuning,
         overload_reject,
@@ -182,19 +201,12 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     let outcomes = Arc::new(outcome_sink(&args, name, clock.now_ms())?);
     let driver =
         Driver::new(cfg, scenarios, reporter.clone(), transport).with_outcomes(outcomes.clone());
+    let driver = beside.into_iter().fold(driver, Driver::with_beside);
     // The live rate handle (seeded from `--cps` / the profile): `POST /rate`
     // re-targets it and the governor re-anchors its grid; exported as the
     // `loadgen_target_cps` gauge.
     let rate = driver.rate_handle();
-    // SIGUSR1 drains the run, as `POST /drain` does: no new call, the calls in
-    // flight end, then the run finishes as at its duration.
-    let usr1_rate = rate.clone();
-    let mut usr1 = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
-    tokio::spawn(async move {
-        if usr1.recv().await.is_some() {
-            usr1_rate.drain();
-        }
-    });
+    drain_on_usr1(rate.clone())?;
 
     // The run as its report states it: the index every report page renders
     // from, built from the reporter, the mux, the rate and the outcome sink.

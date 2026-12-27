@@ -1,19 +1,36 @@
 //! The `callfuzz-loadgen` product: the fuzzed shapes behind loadgen's
 //! command, and the run's draws written beside its records.
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 use callfuzz::dims::TABLE;
 use callfuzz::out::parse_seed;
 use callfuzz::{wrapped_shapes, FuzzConfig, Policy};
 use e2e_model::{ShapeDescriptor, ShapeRegistry};
 use loadgen::app::{Args, Product, RunLayout};
+use loadgen::Beside;
+use pivot_replay::spec::JudgedBy;
 use scenario_harness::actor::Branch;
+use sip_net::RealSignalingNetwork;
 
 use crate::cells::{Cells, Filter, CELL_ID};
+use crate::talking::Talking;
 
 /// The command's product.
-pub struct Fuzzed;
+#[derive(Default)]
+pub struct Fuzzed {
+    /// The run's cells, which its shape places and its audio follows.
+    cells: OnceLock<Arc<Cells>>,
+}
+
+impl Fuzzed {
+    fn cells(&self, flags: &FuzzFlags) -> Result<Arc<Cells>, String> {
+        let filter = Filter::parse(&flags.fuzz_cells)?;
+        let cells = Cells::new(&filter, flags.config()?, !flags.fuzz_no_probe)?;
+        Ok(self.cells.get_or_init(|| Arc::new(cells)).clone())
+    }
+}
 
 /// The flags the fuzzer adds.
 #[derive(clap::Args, Debug)]
@@ -44,6 +61,23 @@ pub struct FuzzFlags {
     /// element that answers an in-dialog request in the peer's place.
     #[arg(long)]
     pub fuzz_no_probe: bool,
+    /// The parties of a `fz_cell` call that transfers nothing talk, and what
+    /// each heard is written in this directory, which `callfuzz-out judge`
+    /// reads. Every call must be recorded (`--background-record-every 1`).
+    #[arg(long)]
+    pub fuzz_audio: Option<PathBuf>,
+    /// What a party heard is judged by: `packets` where the element relays
+    /// RTP as it is, `audio` where it writes its own.
+    #[arg(long, default_value = "packets", value_parser = judged_by)]
+    pub fuzz_audio_by: JudgedBy,
+}
+
+fn judged_by(text: &str) -> Result<JudgedBy, String> {
+    match text {
+        "packets" => Ok(JudgedBy::Packets),
+        "audio" => Ok(JudgedBy::Audio),
+        _ => Err("neither packets nor audio".into()),
+    }
 }
 
 fn seed(text: &str) -> Result<u64, String> {
@@ -111,15 +145,22 @@ impl Product for Fuzzed {
 
     fn registry(&self, flags: &FuzzFlags, _: &RunLayout<'_>) -> Result<ShapeRegistry, String> {
         let config = flags.config()?;
-        let cells = Cells::new(&Filter::parse(&flags.fuzz_cells)?, config, !flags.fuzz_no_probe)?;
+        let cells = self.cells(flags)?;
         let shipped = ShapeRegistry::with_defaults();
         let mut shapes = wrapped_shapes(&shipped, config, policy);
-        shapes.push(ShapeDescriptor::new(CELL_ID).load_shared(Arc::new(cells)));
+        shapes.push(ShapeDescriptor::new(CELL_ID).load_shared(cells));
         let mut registry = ShapeRegistry::empty();
         for shape in shapes {
             registry.register(shape);
         }
         Ok(registry)
+    }
+
+    fn beside(&self, flags: &FuzzFlags) -> Result<Option<Arc<dyn Beside>>, String> {
+        let Some(dir) = &flags.fuzz_audio else { return Ok(None) };
+        let network = Arc::new(RealSignalingNetwork::new());
+        let talking = Talking::new(self.cells(flags)?, flags.fuzz_audio_by, network, dir)?;
+        Ok(Some(Arc::new(talking)))
     }
 }
 

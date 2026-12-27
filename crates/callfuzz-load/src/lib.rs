@@ -5,7 +5,8 @@
 //!   ([`cells::Filter`]), under everything [`callfuzz::FuzzWrap`] draws;
 //! - [`product`]: the `callfuzz-loadgen` command, that shape and each shipped
 //!   shape wrapped (`fz_<id>`), its flags and the run's draws;
-//! - [`audio`]: what the parties of a cell call say and must hear.
+//! - [`audio`]: what the parties of a cell call say and must hear;
+//! - [`talking`]: that audio beside each cell call of a run, on real sockets.
 //!
 //! The nth cell call of a run draws from the run seed and n alone: two
 //! systems given one run seed and one rate get the same calls, and one seed
@@ -14,3 +15,4 @@
 pub mod audio;
 pub mod cells;
 pub mod product;
+pub mod talking;

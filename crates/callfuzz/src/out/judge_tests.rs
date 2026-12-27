@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::*;
-use crate::out::{capture, seed_text, RunFiles, TRIAGE};
+use crate::out::{capture, seed_text, Finding, RunFiles, TRIAGE};
 use crate::stamp::Drawn;
 use crate::write_draws;
 
@@ -127,6 +127,39 @@ fn a_drawn_run_keeps_a_call_it_never_recorded() {
         assert!(of_call.iter().all(|m| m.call_id == call_id));
     }
     assert!(files.messages_of("c2").is_empty(), "the passing call is left out");
+}
+
+/// A call whose record passes fails on what its parties did not hear, named
+/// by its seed, its draw and its shape, its messages kept.
+#[test]
+fn a_call_whose_audio_was_lost_fails() {
+    let dir = scratch("heard");
+    put(&dir, RECORDS, &[record("c1", "ok:rejected"), record("c2", "ok:rejected")]);
+    put(&dir, MESSAGE_LOG, &[refused("c1"), refused("c2")].concat());
+    draws(&dir, &[(1, "c1"), (2, "c2")]);
+    let lost = Finding {
+        check: MEDIA.into(),
+        clause: "media-lost".into(),
+        observed: Some("900 ms".into()),
+        ..Finding::default()
+    };
+    let heard = |call_id: &str, findings| {
+        let call_id = call_id.to_string();
+        json!(Line { call_id, talked: true, unverified: Vec::new(), findings })
+    };
+    put(&dir, AUDIO, &[heard("c1", vec![]), heard("c2", vec![lost])]);
+
+    assert_eq!(judge(&dir).unwrap().failed, 1);
+    let files = RunFiles::load(&dir).unwrap();
+    let [found] = &files.findings[..] else { panic!("{:?}", files.findings) };
+    assert_eq!((found.check.as_str(), found.clause.as_str()), (MEDIA, "media-lost"));
+    assert_eq!(found.seed.as_deref(), Some(seed_text(2).as_str()));
+    let facts = [&found.call_id, &found.shape, &found.draw, &found.observed];
+    assert_eq!(facts.map(|f| f.as_deref().unwrap()), ["c2", "basic_call", "a draw", "900 ms"]);
+    assert_eq!(files.messages_of("c2").len(), 3);
+
+    put(&dir, AUDIO, &[heard("c9", vec![])]);
+    assert!(judge(&dir).unwrap_err().contains("no record of call c9"));
 }
 
 /// A run without its message log is refused, the file named.

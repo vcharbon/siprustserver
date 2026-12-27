@@ -29,7 +29,8 @@
 //! stamps the seed into each call's Call-ID and records the draw; [`draws`]
 //! keeps a run's draws in its directory; [`join()`] joins a run's
 //! `call-outcome.v1` records back to their draws. [`out`] is a run's output,
-//! the same four files whatever lane ran it.
+//! the same four files whatever lane ran it. [`heard`] is what the parties
+//! of its calls heard, where they carried audio.
 //!
 //! [`ActorCall`]: scenario_harness::actor::ActorCall
 //! [`ActorScenario`]: scenario_harness::actor::ActorScenario
@@ -42,6 +43,7 @@ mod contact;
 mod copies;
 pub mod dims;
 pub mod draws;
+pub mod heard;
 pub mod held;
 mod holds;
 pub mod identity;

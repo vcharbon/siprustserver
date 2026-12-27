@@ -23,6 +23,7 @@ use scenario_harness::WaiverScope;
 use sip_clock::Clock;
 use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
 
+use crate::beside::{self, Beside, Starting};
 use crate::class::{CallOutcome, Panicked};
 use crate::ctx::{CallCtx, CallEnv};
 use crate::loss_store::LossStore;
@@ -111,6 +112,8 @@ pub(crate) struct Run {
     pub(crate) fault_seed: Option<FaultSeed>,
     /// Told every copy of every call beside the call's own loss store.
     pub(crate) copy_tap: Option<Arc<dyn CopyTap>>,
+    /// What the run's product runs beside each call.
+    pub(crate) beside: Option<Arc<dyn Beside>>,
 }
 
 /// A call's network-fault seed from its correlation token: what makes a call
@@ -168,6 +171,7 @@ impl Driver {
                 settled: None,
                 fault_seed: None,
                 copy_tap: None,
+                beside: None,
             },
         }
     }
@@ -177,6 +181,12 @@ impl Driver {
     /// store, whose place a received copy takes.
     pub fn with_copy_tap(mut self, tap: Arc<dyn CopyTap>) -> Self {
         self.run.copy_tap = Some(tap);
+        self
+    }
+
+    /// Run `beside` beside each call ([`Beside`]).
+    pub fn with_beside(mut self, beside: Arc<dyn Beside>) -> Self {
+        self.run.beside = Some(beside);
         self
     }
 
@@ -340,6 +350,10 @@ pub(crate) async fn run_one(
             .with_rtt_sink(rtts.sink())
             .with_tally(tally.clone())
             .with_copy_tap(copies.clone());
+        let mux_net = match &run.beside {
+            Some(beside) => mux_net.with_others(beside.network()),
+            None => mux_net,
+        };
         let messages = outcomes.as_ref().and_then(|sink| sink.messages.as_ref());
         let net = Arc::new(match (&wire, messages) {
             (Some(w), Some(log)) => {
@@ -364,6 +378,21 @@ pub(crate) async fn run_one(
             },
         }
     };
+    let starting = Starting {
+        id,
+        token: &token,
+        clock: &transport.clock,
+        binder: &binder,
+        caller: &alice,
+        callees: &callee_agents,
+    };
+    let beside = match beside::start(&run, &starting) {
+        Ok(beside) => beside,
+        Err(why) => {
+            let unplaced = CallOutcome::Panic(format!("beside the call: {why}").into());
+            return record_unrun(reporter, outcomes, id, unplaced);
+        }
+    };
     let key = token.clone();
     let agent_for = |role: &str| callee_agents.iter().find(|(r, _)| *r == role).map(|(_, a)| a);
     let bob = agent_for("bob").unwrap_or(&callee_agents[0].1);
@@ -378,7 +407,7 @@ pub(crate) async fn run_one(
         bob2: agent_for("bob2"),
         charlie: agent_for("charlie"),
         callees: callee_agents.iter().map(|(role, agent)| (*role, agent)).collect(),
-        media: Vec::new(),
+        media: beside.as_ref().map(|beside| beside.media()).unwrap_or_default(),
         via: call.via,
         stamp: transport.correlation.stamp(&token),
         token,
@@ -397,6 +426,9 @@ pub(crate) async fn run_one(
     };
     let (result, plan_waivers) = run_body(&body, &env, &ctx).await;
     drop(env);
+    if let Some(beside) = beside {
+        beside.ended(&binder).await;
+    }
 
     let case = case.zip(bound).map(|(case, (input, banner))| CallCase { case, input, banner });
     let call = CallHandles {
