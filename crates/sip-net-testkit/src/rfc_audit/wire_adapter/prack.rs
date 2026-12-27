@@ -47,8 +47,12 @@ pub(super) const LIVE: &[Live] = &[
     )
     .skip(Skip::RelayLanes),
     Live::emitter(RuleId::NoPrackOf100Trying, no_prack_of_100_trying).skip(Skip::RelayLanes),
-    Live::emitter(RuleId::PrackAfterInviteFailure, prack_after_invite_failure)
-        .skip(Skip::RelayLanes),
+    Live::emitter_unless(
+        RuleId::PrackAfterInviteFailure,
+        opened_before_the_ack,
+        prack_after_invite_failure,
+    )
+    .skip(Skip::RelayLanes),
     // Gates: each offer is read within its own call and early dialog, so a B2BUA's two legs never
     // meet in it.
     Live::either_end(RuleId::PrackAnswers1xxOffer, prack_answers_1xx_offer)
@@ -337,6 +341,26 @@ fn no_prack_of_100_trying(f: &rfc_rules::Finding, cid: &str) -> String {
          Require:100rel (callId {cid}) — UAC MUST ignore 100rel on 100 Trying (RFC 3262 \
          §4 / RFC3262-MUST-019)",
     )
+}
+
+/// A PRACK first held after the ACK of its INVITE's failure that the loss
+/// facts explain ([`rfc_rules::loss::sent_before_over_a_loss`]): a copy of its
+/// transaction was lost on its way to the lane before that ACK, so the one
+/// held is a retransmission (RFC 3261 §17.1.2.2).
+fn opened_before_the_ack(
+    facts: &LossFacts,
+    view: &view::BindView,
+    f: &rfc_rules::Finding,
+) -> Explanation {
+    let Decision::Violated(rfc_rules::Evidence::PrackAfterFailure(late)) = &f.decision else {
+        return Explanation::NotExplained;
+    };
+    let (Some(prack), Some(acked_at)) =
+        (view.ident(late.late_prack_msg), view.order(late.failure_ack_msg))
+    else {
+        return Explanation::NotExplained;
+    };
+    rfc_rules::loss::sent_before_over_a_loss(facts, &prack, acked_at)
 }
 
 fn prack_after_invite_failure(f: &rfc_rules::Finding, cid: &str) -> String {

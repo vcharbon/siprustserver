@@ -195,6 +195,32 @@ fn a_prack_after_the_ack_of_the_failure_is_flagged() {
     }
 }
 
+/// At the taker's lane, a PRACK first held after the ACK of its INVITE's 486
+/// is a retransmission where the loss model dropped a copy of it before that
+/// ACK. One dropped after the ACK, or the PRACK of another transaction dropped
+/// before it, explains nothing.
+#[test]
+fn a_prack_whose_copy_was_lost_before_the_ack_of_the_failure_is_not_flagged() {
+    use crate::types::RecvDisposition::LossModel;
+    let invite = invite_3262("z9hG4bK-i", "Supported: 100rel\r\n", None, false);
+    let prack = |branch| prack_3262(branch, "1 1 INVITE", false);
+    let call = |lost_branch, lost_at| {
+        let mut evs = vec![
+            recv(SUT, invite.clone(), ALICE, 0),
+            sent(SUT, inv_resp_3262(183, "z9hG4bK-i", &reliable_rows(1), false), ALICE, 1),
+            sent(SUT, inv_resp_3262(486, "z9hG4bK-i", "", false), ALICE, 3),
+            recv(SUT, req("ACK", "z9hG4bK-i", 1, Some("bt")), ALICE, 5),
+            arrival(SUT, prack(lost_branch), ALICE, lost_at, LossModel, None),
+            recv(SUT, prack("z9hG4bK-p"), ALICE, 7),
+        ];
+        evs.sort_by_key(|e| e.seq);
+        live(RuleId::PrackAfterInviteFailure).check(&evs)
+    };
+    assert!(call("z9hG4bK-p", 2).is_empty(), "{:?}", call("z9hG4bK-p", 2));
+    assert_eq!(call("z9hG4bK-p", 6).len(), 1, "a copy lost after the ACK");
+    assert_eq!(call("z9hG4bK-q", 2).len(), 1, "another transaction's PRACK lost");
+}
+
 /// The CANCEL of the INVITE `invite_3262` opens.
 fn cancel_3262() -> Vec<u8> {
     format!(
