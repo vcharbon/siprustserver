@@ -117,9 +117,12 @@ pub struct Heard {
     /// What each change of the call cost the party that hears it, judged by its
     /// packets.
     pub changes: Vec<Change>,
-    /// How long each offer waited for its answer that left what a party said
-    /// meanwhile owed or not by it: one that closes its way or moves it.
+    /// How long each offer waited for its answer, one way of the call each, that
+    /// closed the way or moved its sender: what was said that way meanwhile is
+    /// in no change.
     pub unmeasured_ms: Vec<u64>,
+    /// What the call was held to by [`held_within`](Self::held_within).
+    pub within_ms: Option<u64>,
     /// The longest the generator did not run while the call went on.
     pub generator_late_ms: u64,
     /// The judgement's figures, of a call that talked.
@@ -131,6 +134,7 @@ impl Heard {
     /// was owed, or a way a change closed carried audio past that, where a run
     /// states that.
     pub fn held_within(mut self, within_ms: Option<u64>) -> Self {
+        self.within_ms = within_ms;
         let Some(within_ms) = within_ms else { return self };
         let late = self.changes.iter().filter(|change| change.outlasts(within_ms));
         let late = late.map(|change| (SLOW_CHANGE.to_owned(), change.to_string()));
@@ -263,9 +267,9 @@ impl Ended {
         };
         let call =
             Measured { drawn: &drawn, turns: &turns, runs: &runs, ended_ms: ended_ms(&runs) };
-        let changes = match judging.by {
-            JudgedBy::Packets => call.changes(trace, &stalls),
-            JudgedBy::Audio => Vec::new(),
+        let (changes, unmeasured_ms) = match judging.by {
+            JudgedBy::Packets => (call.changes(trace, &stalls), call.unmeasured_ms()),
+            JudgedBy::Audio => Default::default(),
         };
         let generator_late_ms = stalls.worst_ms();
         let report = Some(report);
@@ -278,7 +282,8 @@ impl Ended {
             findings,
             unverified,
             changes,
-            unmeasured_ms: Vec::new(),
+            unmeasured_ms,
+            within_ms: None,
             generator_late_ms,
             report,
         }

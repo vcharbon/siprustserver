@@ -176,7 +176,8 @@ impl Kept {
             findings,
             unverified,
             changes,
-            unmeasured_ms: _,
+            unmeasured_ms,
+            within_ms,
             generator_late_ms,
             report,
         } = heard;
@@ -194,6 +195,8 @@ impl Kept {
             carried,
             charged,
             changes,
+            unmeasured_ms,
+            within_ms,
             generator_late_ms,
             unverified,
             findings,

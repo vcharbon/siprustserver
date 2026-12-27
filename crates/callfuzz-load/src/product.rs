@@ -72,10 +72,8 @@ pub struct FuzzFlags {
     /// one before it to complete, and its gap runs from there.
     #[arg(long, default_value_t = Gap::DEFAULT)]
     pub change_gap_ms: Gap,
-    /// A call judged by its packets fails where a listener waits longer than this,
-    /// in milliseconds, for audio it is owed, or a way an offer closed carries
-    /// audio longer than this; where none is stated only a listener's quality
-    /// fails it.
+    /// The longest wait, in milliseconds, a call judged by its packets may hold;
+    /// where none is stated only a listener's quality fails it.
     #[arg(long)]
     pub hold_within_ms: Option<u64>,
     /// What a party heard is judged by: `packets` where the element relays

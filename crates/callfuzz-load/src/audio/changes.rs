@@ -11,9 +11,11 @@
 //!   one it offers next, once it does.
 //! - The answer, a change of what a party says, a digit's end and an offer
 //!   accepted each open a stretch that lasts until the next of them. While an
-//!   offer that moves neither party waits for its answer the stretch is the
-//!   exchange's; what is said while one that moves a party does is owed no one.
-//! - A wait is the change's it began in, however long it lasts.
+//!   offer waits for its answer the stretch is the exchange's, where the offer
+//!   leaves the way open and its sender where it was; elsewhere what is said
+//!   meanwhile is owed no one, and how long that lasted is told.
+//! - A wait is the change's it began in, however long it lasts, a time the way
+//!   was closed meanwhile no part of it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
@@ -50,8 +52,8 @@ struct Sent {
 }
 
 /// What the parties of a call sent and took, by its trace. What the generator
-/// read late, not having run, was taken as early as it may have been: not before
-/// it was sent.
+/// read late, by the stalls allowed for, was taken as early as it may have been:
+/// not before it was sent.
 struct Seen {
     sent: [Vec<Sent>; 2],
     taken: BTreeMap<Numbered, Vec<(SocketAddr, u64)>>,
@@ -101,17 +103,38 @@ pub(super) struct Measured<'c> {
     pub(super) ended_ms: u64,
 }
 
-impl Measured<'_> {
+impl<'c> Measured<'c> {
     /// What each change of the call cost, by its `trace`; `stalls` are the times
     /// the generator that recorded it did not run.
     pub(super) fn changes(self, trace: &MediaTrace, stalls: &Stalls) -> Vec<Change> {
+        let mut changes = self.by(&Seen::of(trace, self.turns, stalls));
+        let read = self.by(&Seen::of(trace, self.turns, &Stalls::default()));
+        for (change, read) in changes.iter_mut().zip(read) {
+            change.read_ms = read.wait_ms;
+        }
+        changes
+    }
+
+    /// What each change cost by what was `seen`; the same changes whenever the
+    /// packets came.
+    fn by(self, seen: &'c Seen) -> Vec<Change> {
         let Some(answer) = self.turns.first() else { return Vec::new() };
-        let seen = Seen::of(trace, self.turns, stalls);
-        let ways = [(0, 1), (1, 0)].map(|(from, to)| Way { call: self, seen: &seen, from, to });
+        let ways = self.ways(seen);
         let mut changes: Vec<Change> =
             ways.iter().flat_map(|way| way.stretches(answer.from_ms)).collect();
         changes.extend(ways.iter().flat_map(|way| way.closings(answer.from_ms)));
         changes
+    }
+
+    fn ways(self, seen: &'c Seen) -> [Way<'c>; 2] {
+        [(0, 1), (1, 0)].map(|(from, to)| Way { call: self, seen, from, to })
+    }
+
+    /// How long each offer waited for its answer, one way of the call each, while
+    /// what was said that way was owed no one.
+    pub(super) fn unmeasured_ms(self) -> Vec<u64> {
+        let nothing = Seen { sent: Default::default(), taken: BTreeMap::new() };
+        self.ways(&nothing).iter().flat_map(Way::unmeasured_ms).collect()
     }
 }
 
@@ -143,12 +166,32 @@ impl Way<'_> {
         self.call.turns.iter().rposition(|turn| turn.from_ms <= at_ms)
     }
 
-    /// Whether the way is open before and after the offer of the `nth` turn,
-    /// which moves neither party.
+    /// Whether the way is open before and after the offer of the `nth` turn, its
+    /// sender where it was: the listener hears it wherever the offer has that
+    /// listen.
     fn is_kept(&self, nth: usize) -> bool {
-        let at = |stated: [Stated; 2]| stated.map(|stated| stated.at);
         let before = nth.checked_sub(1).and_then(|before| self.open(before));
-        before.zip(self.open(nth)).is_some_and(|(was, is)| at(was) == at(is))
+        before.zip(self.open(nth)).is_some_and(|([was, _], [is, _])| was.at == is.at)
+    }
+
+    /// How long the offer of the `nth` turn waited for its answer.
+    fn waited_ms(&self, nth: usize) -> u64 {
+        let turn = &self.call.turns[nth];
+        turn.from_ms - self.asked_ms(nth).min(turn.from_ms)
+    }
+
+    /// When the offer of the `nth` turn began to wait, the turn before it in
+    /// force.
+    fn asked_ms(&self, nth: usize) -> u64 {
+        let turns = self.call.turns;
+        turns[nth].asked_ms.max(turns[nth - 1].from_ms)
+    }
+
+    /// How long each offer waited that closes the way or moves its sender.
+    fn unmeasured_ms(&self) -> Vec<u64> {
+        let offers = 1..self.call.turns.len();
+        let unsettled = offers.filter(|nth| self.open(nth - 1).is_some() && !self.is_kept(*nth));
+        unsettled.map(|nth| self.waited_ms(nth)).collect()
     }
 
     /// Whether what is sent at `at_ms`, in the `nth` turn, is owed.
@@ -189,10 +232,11 @@ impl Way<'_> {
         spans
     }
 
-    /// The packets sent from the address in force within `(from_ms, until_ms)`,
-    /// and those the system alone kept unsaid, as if lost.
-    fn packets(&self, (from_ms, until_ms): (u64, u64)) -> Vec<Packet> {
-        let within = |at_ms: u64| (from_ms..until_ms).contains(&at_ms);
+    /// The packets sent from the address in force while the way was open, within
+    /// one of `spans`, and those the system alone kept unsaid, as if lost.
+    fn packets(&self, spans: &[(u64, u64)]) -> Vec<Packet> {
+        let within =
+            |at_ms: u64| spans.iter().any(|(from, until)| (*from..*until).contains(&at_ms));
         let sent = self.seen.sent[self.from].iter().filter(|sent| within(sent.at_ms));
         let sent = sent.filter_map(|sent| {
             let nth = self.turn_at(sent.at_ms)?;
@@ -241,8 +285,7 @@ impl Way<'_> {
         openings.extend(voices);
         for (nth, turn) in self.call.turns.iter().enumerate() {
             if self.is_kept(nth) {
-                let before = &self.call.turns[nth - 1];
-                openings.push((EXCHANGE, turn.asked_ms.max(before.from_ms)));
+                openings.push((EXCHANGE, self.asked_ms(nth)));
             }
             openings.extend(self.open(nth).map(|_| (turn.kind, turn.from_ms)));
         }
@@ -254,12 +297,11 @@ impl Way<'_> {
     /// What each stretch of the way cost its listener; an exchange in which
     /// nothing was owed is none.
     fn stretches(&self, answered_ms: u64) -> Vec<Change> {
-        let mut waited: Vec<Waited> = Vec::new();
-        for span in self.spans() {
-            let packets = self.packets(span);
-            let waits = waits(&packets, span.1);
-            waited.extend(packets.into_iter().zip(waits).filter_map(|(p, wait)| Some((p, wait?))));
-        }
+        let spans = self.spans();
+        let packets = self.packets(&spans);
+        let waits = waits(&packets, &spans);
+        let waited = packets.into_iter().zip(waits).filter_map(|(p, wait)| Some((p, wait?)));
+        let waited: Vec<Waited> = waited.collect();
         let openings = self.openings(answered_ms);
         let until = openings.iter().skip(1).map(|(_, at_ms)| *at_ms).chain([u64::MAX]);
         let stretches = openings.iter().zip(until).map(|((kind, from_ms), until_ms)| {

@@ -18,9 +18,10 @@ pub struct Stalls(Vec<(u64, u64)>);
 
 impl Stalls {
     /// The earliest instant what was read at `at_ms` may have arrived at: where
-    /// the process had just been run again, that at which it last ran.
+    /// the process had just been run again, that at which it last ran. What was
+    /// read before is proof that it ran.
     pub(crate) fn arrived_ms(&self, at_ms: u64) -> u64 {
-        let next = self.0.partition_point(|(from_ms, _)| *from_ms < at_ms);
+        let next = self.0.partition_point(|(_, until_ms)| *until_ms <= at_ms);
         let before = self.0.get(..next).and_then(<[_]>::last);
         let woke = before.filter(|(_, until_ms)| at_ms <= until_ms + TICK_MS);
         woke.map_or(at_ms, |(from_ms, _)| *from_ms)

@@ -1,6 +1,8 @@
 //! How long a listener waited for each packet it was owed: from the instant the
 //! packet left its sender to the first arrival of it, or of any sent after it
-//! the same way. The time its sender said nothing is no part of it. Pure.
+//! the same way. A packet that never came is waited for on a clock that stands
+//! while its sender says nothing and while the way is closed; one that came late
+//! is as late as it came. Pure.
 
 use super::drawn::PTIME_MS;
 
@@ -26,68 +28,71 @@ pub(super) struct Wait {
     pub(super) begins: bool,
 }
 
-/// The arrival a wait ends at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct End {
-    /// The packet that arrived; `None` for the end of what was sent.
-    nth: Option<usize>,
-    /// Its instant, on a clock that stands while the sender says nothing.
-    at: u64,
-}
+/// The packet whose arrival ends a wait, by its place, and when it came; `None`
+/// for a wait nothing ends.
+type End = Option<(usize, u64)>;
 
-/// The wait for each of `packets` that is owed, the way they were sent closed at
-/// `closes_ms`.
-pub(super) fn waits(packets: &[Packet], closes_ms: u64) -> Vec<Option<Wait>> {
+/// The wait for each of `packets` that is owed, sent while the way was open, each
+/// `(from, until)` of `open`.
+pub(super) fn waits(packets: &[Packet], open: &[(u64, u64)]) -> Vec<Option<Wait>> {
     let Some(last) = packets.last() else { return Vec::new() };
-    let left = left(packets);
-    let closes = left.last().copied().unwrap_or(0) + spoken_ms(last.sent_ms, closes_ms);
-    let mut end = End { nth: None, at: closes };
+    let left = left(packets, open);
+    let closes_ms = open.last().map_or(0, |(_, until_ms)| *until_ms);
+    let closes = left.last().copied().unwrap_or(0) + spoken_ms(open, last.sent_ms, closes_ms);
+    let mut first: End = None;
     let mut ends = Vec::with_capacity(packets.len());
-    for (nth, (packet, left)) in packets.iter().zip(&left).enumerate().rev() {
+    for (nth, packet) in packets.iter().enumerate().rev() {
         if let Some(heard_ms) = packet.heard_ms {
-            let at = left + heard_ms.saturating_sub(packet.sent_ms);
-            if end.nth.is_none() || at <= end.at {
-                end = End { nth: Some(nth), at };
+            if first.is_none_or(|(_, first_ms)| heard_ms <= first_ms) {
+                first = Some((nth, heard_ms));
             }
         }
-        ends.push(end);
+        ends.push(first);
     }
-    let mut open: Option<(End, u64)> = None;
-    let each = packets.iter().zip(&left).zip(ends.iter().rev()).enumerate();
-    each.map(|(nth, ((packet, left), end))| {
+    let mut under_way: Option<(End, u64)> = None;
+    let each = packets.iter().zip(&left).zip(ends.into_iter().rev()).enumerate();
+    each.map(|(nth, ((packet, at), end))| {
         if !packet.owed {
             return None;
         }
-        let ms = end.at.saturating_sub(*left);
-        let goes_on = open.is_some_and(|(before, before_ms)| {
-            let begun = *left < before.at && before.nth != Some(nth);
-            begun && (before.nth == end.nth || ms < before_ms)
+        let ms = match (end, packet.heard_ms) {
+            (None, _) => closes - at,
+            (Some((_, came_ms)), Some(_)) => came_ms.saturating_sub(packet.sent_ms),
+            (Some((by, came_ms)), None) => {
+                left[by] - at + came_ms.saturating_sub(packets[by].sent_ms)
+            }
+        };
+        let goes_on = under_way.is_some_and(|(before, before_ms)| {
+            let begun = before.is_none_or(|(by, came_ms)| packet.sent_ms < came_ms && by != nth);
+            begun && (before == end || ms < before_ms)
         });
         if !goes_on {
-            open = Some((*end, ms));
+            under_way = Some((end, ms));
         }
-        Some(Wait { ms, ended: end.nth.is_some(), begins: !goes_on })
+        Some(Wait { ms, ended: end.is_some(), begins: !goes_on })
     })
     .collect()
 }
 
-/// When each of `packets` left, on a clock that stands while their sender says
-/// nothing.
-fn left(packets: &[Packet]) -> Vec<u64> {
+/// When each of `packets` left, on the clock of what was lost.
+fn left(packets: &[Packet], open: &[(u64, u64)]) -> Vec<u64> {
     let mut left = Vec::with_capacity(packets.len());
     let mut before: Option<(u64, u64)> = None;
     for packet in packets {
-        let now = before.map_or(0, |(sent_ms, at)| at + spoken_ms(sent_ms, packet.sent_ms));
+        let now = before.map_or(0, |(sent_ms, at)| at + spoken_ms(open, sent_ms, packet.sent_ms));
         before = Some((packet.sent_ms, now));
         left.push(now);
     }
     left
 }
 
-/// How much of the time between two packets their sender talked: all of it, or
-/// one packet's where another was due and none came.
-fn spoken_ms(from_ms: u64, to_ms: u64) -> u64 {
-    match to_ms.saturating_sub(from_ms) {
+/// How much of the time between two packets the way was `open` and their sender
+/// talked: all of it, or one packet's where another was due and none came.
+fn spoken_ms(open: &[(u64, u64)], from_ms: u64, to_ms: u64) -> u64 {
+    let within = |(opens_ms, closes_ms): &(u64, u64)| {
+        to_ms.min(*closes_ms).saturating_sub(from_ms.max(*opens_ms))
+    };
+    match open.iter().map(within).sum() {
         apart_ms if apart_ms > 2 * PTIME_MS => PTIME_MS,
         apart_ms => apart_ms,
     }
@@ -103,7 +108,7 @@ mod tests {
         let packet =
             |(sent_ms, heard_ms): &_| Packet { sent_ms: *sent_ms, heard_ms: *heard_ms, owed: true };
         let packets: Vec<_> = sent.iter().map(packet).collect();
-        let waits = waits(&packets, closes_ms);
+        let waits = waits(&packets, &[(0, closes_ms)]);
         let each = waits.into_iter().enumerate().filter_map(|(nth, wait)| Some((nth, wait?)));
         let begun = each.filter(|(_, wait)| wait.begins && wait.ms > 0);
         begun.map(|(nth, wait)| (nth, wait.ms, wait.ended)).collect()
@@ -153,6 +158,28 @@ mod tests {
         assert_eq!(begun(&sent, 3060), [(1, 21, true), (2, 1, true)]);
     }
 
+    /// One of two packets held while its sender said nothing for 3 s, the other
+    /// overtaking it.
+    #[test]
+    fn a_packet_that_came_is_as_late_as_the_first_to_come_after_it() {
+        let sent = [(0, Some(0)), (20, Some(3040)), (3020, Some(3021)), (3040, Some(3041))];
+        assert_eq!(begun(&sent, 3060), [(1, 3001, true), (2, 1, true), (3, 1, true)]);
+    }
+
+    /// A way closed twice for 100 ms, nothing heard of what was sent until it
+    /// opened for the third time.
+    #[test]
+    fn a_wait_for_what_was_lost_stands_while_the_way_is_closed() {
+        let packet = |sent_ms, heard_ms| Packet { sent_ms, heard_ms, owed: true };
+        let packets = [(0, None), (20, None), (150, None), (290, Some(295))];
+        let waits = waits(
+            &packets.map(|(at, heard)| packet(at, heard)),
+            &[(0, 30), (140, 160), (280, 400)],
+        );
+        let wait = |ms, begins| Some(Wait { ms, ended: true, begins });
+        assert_eq!(waits, [wait(65, true), wait(45, false), wait(25, false), wait(5, true)]);
+    }
+
     /// Two packets swapped by their sender's path, each heard as it left.
     #[test]
     fn an_order_of_the_senders_own_costs_nothing() {
@@ -165,6 +192,6 @@ mod tests {
         let packet = |sent_ms, heard_ms, owed| Packet { sent_ms, heard_ms, owed };
         let packets = [packet(0, None, false), packet(20, None, true), packet(40, Some(45), false)];
         let wait = Wait { ms: 25, ended: true, begins: true };
-        assert_eq!(waits(&packets, 60), [None, Some(wait), None]);
+        assert_eq!(waits(&packets, &[(0, 60)]), [None, Some(wait), None]);
     }
 }

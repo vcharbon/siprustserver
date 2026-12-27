@@ -137,8 +137,9 @@ fn text(dir: &Path, name: &str) -> Result<String, String> {
 mod tests;
 
 /// What the changes of the calls of the run under `dir` cost the parties that
-/// heard them, a line per kind, then how late the generator itself ran; none
-/// where its calls carry no audio.
+/// heard them, a line per kind, then how long what was said was owed no one, how
+/// late the generator itself ran, and whether every change was told to keep the
+/// bound the run states, if it does; none where its calls carry no audio.
 pub fn costs(dir: &Path) -> Result<Vec<String>, String> {
     if !dir.join(AUDIO).exists() {
         return Ok(Vec::new());
@@ -146,6 +147,13 @@ pub fn costs(dir: &Path) -> Result<Vec<String>, String> {
     let heard: Vec<Line> = lines(&text(dir, AUDIO)?, AUDIO)?;
     let costs = Cost::of(heard.iter().flat_map(|call| &call.changes));
     let costs = costs.iter().map(|(kind, cost)| format!("change {kind}: {cost}"));
+    let unmeasured = || heard.iter().flat_map(|call| &call.unmeasured_ms);
+    let unmeasured = format!(
+        "unmeasured: {} offers, one way each, {} ms in all, {} ms at worst",
+        unmeasured().count(),
+        unmeasured().sum::<u64>(),
+        unmeasured().max().unwrap_or(&0)
+    );
     let late = |past_ms| heard.iter().filter(|call| call.generator_late_ms > past_ms).count();
     let worst_ms = heard.iter().map(|call| call.generator_late_ms).max().unwrap_or(0);
     let generator = format!(
@@ -153,5 +161,17 @@ pub fn costs(dir: &Path) -> Result<Vec<String>, String> {
         late(20),
         late(100)
     );
-    Ok(costs.chain([generator]).collect())
+    let within_ms = heard.iter().find_map(|call| call.within_ms);
+    let bound = within_ms.map(|within_ms| {
+        let untold: Vec<usize> = heard.iter().map(Line::untold).filter(|n| *n > 0).collect();
+        let (changes, calls) = (untold.iter().sum::<usize>(), untold.len());
+        match changes {
+            0 => format!("bound: every change measured against {within_ms} ms"),
+            _ => format!(
+                "bound: not held to {within_ms} ms: {changes} changes in {calls} calls not \
+                 measured, the generator late"
+            ),
+        }
+    });
+    Ok(costs.chain([unmeasured, generator]).chain(bound).collect())
 }

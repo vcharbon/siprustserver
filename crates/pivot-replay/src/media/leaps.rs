@@ -88,11 +88,14 @@ impl Sent {
         let bound: BTreeSet<SocketAddr> = runs.iter().flat_map(LegRun::bound_at).collect();
         let mut packets: BTreeMap<Numbered, Original> = BTreeMap::new();
         let mut last: BTreeMap<u32, (&MediaRecord, Original)> = BTreeMap::new();
-        for record in trace.records().iter().filter(|record| bound.contains(&record.from)) {
+        let sent = || trace.records().iter().filter(|record| bound.contains(&record.from));
+        let numbers: BTreeSet<Numbered> = sent().filter_map(numbered).collect();
+        for record in sent() {
             let Some(number) = numbered(record) else { continue };
             let first = Original { place: 0, at_ms: record.at_ms, leaps: 0 };
             let original = last.get(&number.0).map_or(first, |(before, last)| {
-                let leapt = leaps_itself(before, record, formats, (ptime_ms, past_ms));
+                let leapt = leaps_itself(before, record, formats, (ptime_ms, past_ms))
+                    && !out_of_order(before, record, &numbers);
                 let (place, leaps) = (last.place + 1, last.leaps + usize::from(leapt));
                 Original { place, at_ms: record.at_ms, leaps }
             });
@@ -163,6 +166,22 @@ fn leaps_itself(
         step_ms.saturating_sub(elapsed_ms) > signed(past_ms) || step_ms < -signed(past_ms)
     };
     leaps(step_ms, LEAP_MS) || leaps(worth_ms, past_ms)
+}
+
+/// Whether a party that sent `before`, then `now`, sent at another time one of the
+/// packets numbered and timed between them, by the `numbers` it sent: the two
+/// left it out of their order, in one numbering.
+fn out_of_order(before: &MediaRecord, now: &MediaRecord, numbers: &BTreeSet<Numbered>) -> bool {
+    let (Some(one), Some(other)) = (before.seen.rtp(), now.seen.rtp()) else { return false };
+    let step = other.seq.get().wrapping_sub(one.seq.get()).cast_signed();
+    let (low, high) = if step > 0 { (one, other) } else { (other, one) };
+    let ticks = low.timestamp.distance(high.timestamp);
+    let timed = |at: u32| (0..=ticks).contains(&at.wrapping_sub(low.timestamp.get()).cast_signed());
+    let ssrc = low.ssrc.get();
+    (1..step.unsigned_abs()).any(|nth| {
+        let seq = low.seq.get().wrapping_add(nth);
+        numbers.range((ssrc, seq, 0)..=(ssrc, seq, u32::MAX)).any(|(.., at)| timed(*at))
+    })
 }
 
 /// The media rules' timestamp rule, at the tolerance of a leap.

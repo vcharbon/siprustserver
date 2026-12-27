@@ -54,9 +54,8 @@ pub struct Change {
     /// offerer was delivered the 2xx.
     pub at_ms: u64,
     pub owed_ms: u64,
-    /// The longest wait that began in it: from the instant a packet left its
-    /// sender to the first arrival of it, or of one sent after it, whenever that
-    /// was. Of a way it closed, how long audio still came.
+    /// The longest wait for a packet that began in it, whenever it ended. Of a way
+    /// it closed, how long audio still came.
     pub wait_ms: u64,
     /// The same with nothing allowed for the times the generator did not run.
     pub read_ms: u64,
@@ -74,8 +73,8 @@ impl Change {
 
     /// Whether only what the generator read late holds it within `within_ms`: the
     /// system may have been as late, and nothing tells.
-    pub fn is_unmeasured(&self, _within_ms: u64) -> bool {
-        false
+    pub fn is_unmeasured(&self, within_ms: u64) -> bool {
+        !self.outlasts(within_ms) && self.read_ms > within_ms
     }
 }
 
@@ -168,6 +167,13 @@ pub struct Line {
     /// cost the party that hears it; none where it is not judged by its packets.
     #[serde(default)]
     pub changes: Vec<Change>,
+    /// How long each offer waited for its answer, one way of the call each, while
+    /// what was said that way was owed no one: it is in no change.
+    #[serde(default)]
+    pub unmeasured_ms: Vec<u64>,
+    /// How long a listener might wait, where the run stated it.
+    #[serde(default)]
+    pub within_ms: Option<u64>,
     /// The longest the generator itself did not run while the call went on.
     #[serde(default)]
     pub generator_late_ms: u64,
@@ -176,6 +182,15 @@ pub struct Line {
     /// Its findings of the check [`MEDIA`], one per clause; the call's own
     /// facts are its record's.
     pub findings: Vec<Finding>,
+}
+
+impl Line {
+    /// How many of its changes the call was held to a bound by and no one can tell
+    /// whether they kept it ([`Change::is_unmeasured`]).
+    pub fn untold(&self) -> usize {
+        let Some(within_ms) = self.within_ms else { return 0 };
+        self.changes.iter().filter(|change| change.is_unmeasured(within_ms)).count()
+    }
 }
 
 #[cfg(test)]

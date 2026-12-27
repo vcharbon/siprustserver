@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::carried::Carried;
+use crate::heard::{Change, Outcome};
 use crate::out::{capture, seed_text, Finding, RunFiles, TRIAGE};
 use crate::stamp::Drawn;
 use crate::write_draws;
@@ -194,6 +195,45 @@ fn a_call_the_system_misrecorded_fails() {
 }
 
 /// A run without its message log is refused, the file named.
+/// Two calls held to 100 ms, a change of the second waited for past it as the
+/// generator read it, not once its own lateness is allowed for.
+#[test]
+fn a_run_says_what_it_could_not_measure_and_whether_its_bound_was_told() {
+    let change = |wait_ms, read_ms| Change {
+        kind: "move".into(),
+        to: "bob".into(),
+        at_ms: 0,
+        owed_ms: 400,
+        wait_ms,
+        read_ms,
+        missed_ms: 0,
+        outcome: Outcome::Heard,
+    };
+    let call = |changes, unmeasured_ms, within_ms| {
+        json!(Line { talked: true, changes, unmeasured_ms, within_ms, ..Line::default() })
+    };
+    let dir = scratch("bound");
+    for (within_ms, read_ms, said) in [
+        (Some(100), 100, Some("bound: every change measured against 100 ms")),
+        (
+            Some(100),
+            101,
+            Some(
+                "bound: not held to 100 ms: 1 changes in 1 calls not measured, the generator late",
+            ),
+        ),
+        (None, 101, None),
+    ] {
+        let one = call(vec![change(5, 5)], vec![], within_ms);
+        let other = call(vec![change(101, 300), change(90, read_ms)], vec![30, 500], within_ms);
+        put(&dir, AUDIO, &[one, other]);
+        let costs = costs(&dir).unwrap();
+        let line = "unmeasured: 2 offers, one way each, 530 ms in all, 500 ms at worst";
+        assert_eq!(costs[1], line);
+        assert_eq!(costs.get(3).map(String::as_str), said);
+    }
+}
+
 #[test]
 fn a_run_without_its_message_log_is_refused() {
     let dir = scratch("unlogged");
