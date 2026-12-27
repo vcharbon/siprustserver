@@ -45,10 +45,16 @@ fn narrow<T: PartialEq + Copy>(rng: &mut Rng, left: &mut Vec<Cell>, dimension: f
 
 /// `config` as a failover call draws from it: a message lost by name on any of
 /// its three legs, and no re-attempt of the caller's INVITE, whose own draw of
-/// the first destination's final knows no second one.
+/// the first destination's final knows no second one. Each destination rings
+/// for a few seconds at most: the call sets up twice within one wait.
 pub fn config(config: FuzzConfig) -> FuzzConfig {
-    let lost_legs = &[None, Some(FIRST), Some(SECOND)];
-    FuzzConfig { lost_legs, ..config }.with(Dim::Reattempt, 0)
+    FuzzConfig {
+        lost_legs: &[None, Some(FIRST), Some(SECOND)],
+        prack_hold_max_ms: config.prack_hold_max_ms.min(600),
+        train_max: config.train_max.min(10),
+        ..config
+    }
+    .with(Dim::Reattempt, 0)
 }
 
 /// The finals the caller's UPDATE of `cell` may meet: it rides the early dialog

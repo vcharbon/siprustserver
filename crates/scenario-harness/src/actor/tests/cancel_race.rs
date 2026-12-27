@@ -167,14 +167,32 @@ async fn a_cancel_racing_the_answer_timer_across_threads_stays_rfc_clean() {
     }
 }
 
+/// What a callee was to ask of the dialog goes with it: his re-INVITE is
+/// dropped though the CANCEL reaches him as its gate opens.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_callee_drops_what_he_was_to_ask_of_the_dialog() {
+    let h = Harness::with_transit_delay("actor-cancel-drops-goals", 1)
+        .describe("alice CANCELs at 2ms the call bob would answer at 20ms, then re-INVITE");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+
+    let mut call =
+        cancel_crossing_plan(&alice, &bob, Duration::from_millis(20), Duration::from_millis(2));
+    let resolved = Barrier::pred("resolved", |s| s.leg_at_least("bob", LegPhase::Confirmed));
+    call.actors[1].goals = vec![Goal::new(resolved, GoalStep::Reinvite)];
+    let verdict = run_call(call, Duration::from_secs(5)).await;
+    assert!(verdict.is_ok(), "the cancelled call ends clean, got {verdict:?}");
+    h.finish().await;
+}
+
 /// A callee told to answer on the CANCEL sends its 2xx where the CANCEL would
 /// have drawn the 487, as an answer that crossed it, and the call goes on to a
 /// BYE.
 #[tokio::test(start_paused = true)]
 async fn an_answer_on_the_cancel_takes_the_place_of_the_487() {
-    let h = Harness::new("actor-answer-on-cancel").describe(
+    let h = Harness::with_transit_delay("actor-answer-on-cancel", 1).describe(
         "alice CANCELs at 2ms, bob would answer at 20ms: told to answer on the CANCEL he \
-         200s the INVITE at once and hangs up",
+         200s the INVITE at once and she hangs up",
     );
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
@@ -182,12 +200,14 @@ async fn an_answer_on_the_cancel_takes_the_place_of_the_487() {
     let mut call =
         cancel_crossing_plan(&alice, &bob, Duration::from_millis(20), Duration::from_millis(2));
     call.actors[1].answers.answer_on_cancel = true;
+    let answered = Barrier::pred("answered", |s| s.leg_at_least("alice", LegPhase::Confirmed));
+    call.actors[0].goals.push(Goal::new(answered, GoalStep::ByeIfConfirmed));
     call.actors[1].waivers().into_iter().for_each(|scope| h.waive(scope));
     let obs = ObservedState::new();
     let ctx = crate::realcall::CallCtx::new();
     let verdict = run_call_with(call, obs.clone(), &ctx, Duration::from_secs(5), None).await;
     assert!(verdict.is_ok(), "the answered call hangs up, got {verdict:?}");
-    assert!(obs.with_snapshot(|s| s.leg("alice").was_confirmed()));
+    assert!(obs.with_snapshot(|s| s.leg("alice").was_confirmed()), "answered, not refused 487");
     h.finish().await;
 }
 

@@ -36,7 +36,9 @@ use crate::{Inbound, ServerTxn, StepError};
 /// late CANCEL "has no effect on the call", §9.2). `record_stray: false` on the
 /// accepted-delta path: the acceptance's own `AcceptedDelta` entry is the
 /// record (a blessed substitution must not double-book as divergence).
-/// A losing fork's late `200` still owed is never sent once the caller cancelled.
+/// A losing fork's late `200` still owed is never sent once the caller
+/// cancelled, and the goals of a held or an answering callee, which act on the
+/// dialog the CANCEL prevented, are dropped.
 pub(super) async fn cancel_pending_initial(
     st: &mut ActorState<'_>,
     now: Instant,
@@ -94,8 +96,7 @@ pub(super) async fn cancel_pending_initial(
         }
         st.obs.record(Observation::LegTerminated { leg: st.role }, now);
         st.scope.mark_terminated();
-        // A held INVITE's goals act on the dialog the CANCEL just prevented.
-        if matches!(st.disposition, Disposition::Held) {
+        if matches!(st.disposition, Disposition::Held | Disposition::RingThenAnswer { .. }) {
             st.goals.abandon();
         }
     }

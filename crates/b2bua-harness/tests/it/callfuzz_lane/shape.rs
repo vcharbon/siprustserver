@@ -25,7 +25,7 @@ pub(super) const THIRD_PORT: u16 = 5090;
 /// How long the first destination rings before the B2BUA gives it up, in ms:
 /// past every ring a refusing one draws and off the parties' round delays, so
 /// no act of theirs ties with it.
-const NO_ANSWER_MS: i64 = 25_130;
+const NO_ANSWER_MS: i64 = 15_130;
 
 /// Which shape a run's calls take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

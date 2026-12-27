@@ -147,8 +147,9 @@ impl Default for FuzzConfig {
     /// `P-Asserted-Identity` as the name-addr header, no free-text header, no
     /// all-chars values, hand-framed multipart bodies, odd header blocks,
     /// every party free to send an odd INFO, strays from the callees `bob` and
-    /// `bob2`, a message lost by name on the caller's leg or `bob`'s, a network that loses nothing, a system that remembers an
-    /// ended call for 300 s, and every cell, its dialog probed.
+    /// `bob2`, a message lost by name on the caller's leg or `bob`'s, a
+    /// network that loses nothing, a system that remembers an ended call for
+    /// 300 s, and every cell, its dialog probed.
     fn default() -> Self {
         FuzzConfig {
             run_seed: 1,
