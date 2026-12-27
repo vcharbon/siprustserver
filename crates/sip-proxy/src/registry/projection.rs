@@ -93,6 +93,7 @@ pub(crate) struct WorkerSet {
     tombstones: Tombstones,
     projection: ArcSwap<Vec<WorkerEntry>>,
     probed: ArcSwap<Vec<WorkerEntry>>,
+    leaving: ArcSwap<Vec<WorkerEntry>>,
     routing_on_answers: AtomicBool,
     /// The projection was composed from an authoritative listing.
     listed: AtomicBool,
@@ -102,7 +103,7 @@ pub(crate) struct WorkerSet {
     read_dead: broadcast::Sender<WorkerId>,
     /// Each worker the health view turns `Alive` from `Slow` (ADR-0069).
     read_recovered: broadcast::Sender<WorkerId>,
-    /// Where the probed workers are.
+    /// Where the probed and the leaving workers are.
     places: watch::Sender<Arc<[SocketAddr]>>,
 }
 
@@ -124,6 +125,7 @@ impl WorkerSet {
             tombstones: Tombstones::default(),
             projection: ArcSwap::from_pointee(Vec::new()),
             probed: ArcSwap::from_pointee(Vec::new()),
+            leaving: ArcSwap::from_pointee(Vec::new()),
             routing_on_answers: AtomicBool::new(false),
             listed: AtomicBool::new(false),
             default_port,
@@ -175,15 +177,36 @@ impl WorkerSet {
         }
         self.tombstones.prune(now_ms);
         self.note_routing(!entries.is_empty() && no_ready);
+        let leaving = self.leaving_among(&members);
+        let placed = probed.iter().chain(&leaving);
         let now: Arc<[SocketAddr]> =
-            probed.iter().filter_map(|worker| worker.address.to_socket_addr()).collect();
+            placed.filter_map(|worker| worker.address.to_socket_addr()).collect();
         self.places.send_if_modified(|told| {
             let moved = *told != now;
             *told = now;
             moved
         });
+        self.leaving.store(Arc::new(leaving));
         self.probed.store(Arc::new(probed));
         self.projection.store(Arc::new(entries));
+    }
+
+    /// The entry of each of `members` that stops on purpose, as it read before: the overlay
+    /// keeps nothing of a worker the probe no longer judges.
+    fn leaving_among(&self, members: &[Peer]) -> Vec<WorkerEntry> {
+        let (left, probed) = (self.leaving.load(), self.probed.load());
+        let is_leaving = |p: &&Peer| p.terminating && !p.ready;
+        let entry = |p: &Peer| {
+            let mut known = left.iter().chain(probed.iter());
+            let same = |w: &&WorkerEntry| w.id == p.ordinal && w.address.host == p.host;
+            known.find(same).cloned().unwrap_or_else(|| WorkerEntry {
+                id: p.ordinal.clone(),
+                address: ProxyAddr::new(p.host.clone(), self.default_port),
+                health: WorkerHealth::Unknown,
+                acceptance: Acceptance::Refuse,
+            })
+        };
+        members.iter().filter(is_leaving).map(entry).collect()
     }
 
     /// Record whether the projection routes on the probe's answers; each turn
@@ -310,6 +333,10 @@ impl WorkerSet {
     /// and any ready one, whether the projection holds it or not.
     pub(crate) fn probed(&self) -> Vec<WorkerEntry> {
         self.probed.load().as_ref().clone()
+    }
+    /// [`WorkerRegistry::leaving`](super::WorkerRegistry::leaving).
+    pub(crate) fn leaving(&self) -> Vec<WorkerEntry> {
+        self.leaving.load().as_ref().clone()
     }
     /// [`WorkerRegistry::places`](super::WorkerRegistry::places).
     pub(crate) fn places(&self) -> watch::Receiver<Arc<[SocketAddr]>> {

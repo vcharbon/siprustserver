@@ -58,6 +58,7 @@ use sip_message::SipMessage;
 use crate::addr::ProxyAddr;
 use crate::load_observer::{EluBand, WorkerLoadObserver};
 use crate::observability::metrics::ProxyMetrics;
+use crate::registry::linked::LinkedRegistry;
 use crate::registry::{WorkerEntry, WorkerHealth, WorkerRegistry};
 use crate::security::hmac::{HmacKeyProvider, TRUNCATED_MAC_BYTES};
 use crate::strategy::{
@@ -153,8 +154,10 @@ impl LoadBalancerStrategy {
 
     /// Place new calls on the workers `is_linked` holds for alone, whatever their health.
     /// The calls that exist stay where they are: a link is opened again sooner than a call
-    /// is moved.
+    /// is moved, a worker that stops on purpose keeping its own while its link is open.
     pub fn placing_on(mut self, is_linked: IsLinked) -> Self {
+        let inner = self.registry;
+        self.registry = Arc::new(LinkedRegistry { inner, is_linked: is_linked.clone() });
         self.is_linked = Some(is_linked);
         self
     }

@@ -25,6 +25,9 @@ impl WorkerRegistry for PanicsOnce {
     fn probed(&self) -> Vec<WorkerEntry> {
         Vec::new()
     }
+    fn leaving(&self) -> Vec<WorkerEntry> {
+        Vec::new()
+    }
     fn places(&self) -> tokio::sync::watch::Receiver<Arc<[std::net::SocketAddr]>> {
         tokio::sync::watch::channel(Arc::from([])).1
     }

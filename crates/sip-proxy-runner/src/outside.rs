@@ -279,6 +279,7 @@ impl OutsideFaces {
             shared
                 .core(shard, placing(is_linked.clone()))
                 .external_face(face_parts)
+                .linked_by(is_linked.clone())
                 .also_at(self.elsewhere(cfg, face))
                 .build(link)
         });

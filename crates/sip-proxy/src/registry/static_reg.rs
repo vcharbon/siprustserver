@@ -154,6 +154,9 @@ impl WorkerRegistry for StaticWorkerRegistry {
     fn probed(&self) -> Vec<WorkerEntry> {
         self.set.probed()
     }
+    fn leaving(&self) -> Vec<WorkerEntry> {
+        self.set.leaving()
+    }
     fn routes_on_answers(&self) -> bool {
         self.set.routes_on_answers()
     }

@@ -153,6 +153,9 @@ pub fn spawn_proxy_over(
         };
         let also_at = ext.also_at.into_iter().map(ProxyAddr::from).collect();
         builder = builder.external_face(face).also_at(also_at);
+        if let Some(is_linked) = ext.is_linked {
+            builder = builder.linked_by(is_linked);
+        }
     }
     let core = builder.build(endpoint);
     let task = observe::spawn_keeping_node(core.run());

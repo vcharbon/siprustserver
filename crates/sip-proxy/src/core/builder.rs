@@ -14,9 +14,11 @@ use crate::liveness::ShardPulse;
 use crate::observability::ProxyMetrics;
 use crate::parse_refusals::ParseRefusals;
 use crate::refusals::Refusals;
+use crate::registry::linked::LinkedRegistry;
 use crate::registry::WorkerRegistry;
 use crate::resolver::{HostResolver, ResolverConfig, SystemResolver};
 use crate::self_gate::{AlwaysAdmitGate, IntakeAgeRecorder, ProxySelfGate};
+use crate::strategies::IsLinked;
 use crate::strategy::RoutingStrategy;
 use crate::trace::ProxyTraces;
 
@@ -116,6 +118,13 @@ impl ProxyCoreBuilder {
     /// (`crate::face`). Absent → single-face.
     pub fn external_face(mut self, parts: ExternalFaceParts) -> Self {
         self.external = Some(parts);
+        self
+    }
+    /// This core reaches the workers on links, `is_linked` telling which are open: a worker
+    /// that stops on purpose keeps its dialogs for as long as its own is.
+    pub fn linked_by(mut self, is_linked: IsLinked) -> Self {
+        let inner = self.registry;
+        self.registry = Arc::new(LinkedRegistry { inner, is_linked });
         self
     }
     /// The answers to refused requests. Pass ONE to every recv shard so a copy
