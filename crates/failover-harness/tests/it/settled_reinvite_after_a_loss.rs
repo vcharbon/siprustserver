@@ -292,6 +292,12 @@ impl Scene {
             .count()
     }
 
+    /// How many messages opening with `start` reached `party`.
+    fn reached_any(&self, party: &Agent, start: &str) -> usize {
+        let entries = self.fh.sip_entries();
+        entries.iter().filter(|e| e.to == party.addr() && e.opens_with(start)).count()
+    }
+
     /// The finals `party` sent to its INVITE numbered `cseq`, copies included.
     fn finals_sent(&self, party: &Agent, cseq: u32) -> usize {
         let parser = CustomParser::new();
@@ -326,7 +332,8 @@ impl Scene {
         status: u16,
         sender: &Agent,
     ) {
-        let heard = self.heard(sender);
+        let answered = format!("SIP/2.0 {status} ");
+        let heard = (self.heard(sender), self.reached_any(sender, &answered));
         held.respond(status, "Request Terminated").await;
         self.fh.advance(SETTLED).await;
         let cseq = held.request().cseq().seq();
@@ -334,7 +341,8 @@ impl Scene {
         assert_eq!(self.reached(target, "ACK ", cseq), sent, "each of his finals is ACKed");
         target.sight_queued().await;
         assert!(!target.repeat_unacked_finals().await, "he awaits no ACK");
-        assert_eq!(self.heard(sender), heard, "its sender hears nothing more");
+        let since = (self.heard(sender), self.reached_any(sender, &answered));
+        assert_eq!(since, heard, "its sender hears nothing more, no copy of it either");
     }
 
     /// `target` answers the re-INVITE `held` with a first provisional, takes
@@ -513,6 +521,7 @@ async fn he_hung_up_and_accepts(name: &str, next: Next) {
     let ack = t.s.bob.receive_absorbing("ACK", &["INVITE"]).await;
     assert!(ack.request().body().is_empty(), "his 200 answered her offer");
     t.s.fh.advance(SETTLED).await;
+    assert_eq!(t.s.reached_any(&t.s.bob, "BYE "), 0, "he hung up: his 200 draws no BYE");
     t.s.bob.sight_queued().await;
     assert!(!t.s.bob.repeat_unacked_finals().await, "he awaits no ACK");
     assert_eq!(t.s.heard(&t.s.alice), heard, "alice hears nothing more");
@@ -573,6 +582,30 @@ async fn refused_and_rings(name: &str, next: Next) {
     }
     s.target_is_cancelled_on((&s.alice, &mut at_alice), (180, "Ringing"), &s.bob).await;
     s.alice_hangs_up(name).await;
+}
+
+/// Both parties stay in the call and the target of a refused re-INVITE answers
+/// nothing: his dialog ends at its Timer B (RFC 3261 §14.1) and the call with
+/// it, `lost` naming who serves it after a loss, or with no loss.
+async fn refused_and_silent(name: &str, lost: Option<Next>) {
+    let mut s = Scene::answered(name, refusing::services).await;
+    let mut hers = s.alice_dialog.reinvite(Some(REOFFER)).await;
+    s.bob.receive("INVITE").await;
+    refused_by_the_service(&mut s.alice_dialog, &mut hers).await;
+    if let Some(next) = lost {
+        s.through_the_loss(next).await;
+    }
+    s.fh.advance(PAST_TIMER_B).await;
+    s.alice.receive("BYE").await.respond(200, "OK").await;
+    s.bob.receive_absorbing("BYE", &["INVITE"]).await.respond(200, "OK").await;
+    s.ends(name, &[]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_reinvite_never_answered_ends_the_call_as_with_no_loss() {
+    refused_and_silent("settled-refused-silent", None).await;
+    refused_and_silent("settled-refused-silent-restart", Some(Next::Restarted)).await;
+    refused_and_silent("settled-refused-silent-backup", Some(Next::Backup)).await;
 }
 
 #[tokio::test(start_paused = true)]
