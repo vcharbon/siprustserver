@@ -1,20 +1,23 @@
-//! Per-call loss injection, composed of two deliberately separate pieces:
-//! - **random loss** — a fabric property, so its model is the network layer's
-//!   [`sip_net_testkit::RandomLoss`]; this module only holds a per-endpoint instance.
+//! Per-call loss injection, composed of three deliberately separate pieces:
+//! - **random faults** — each copy's loss, hold or duplication, drawn from the
+//!   endpoint's seed and the copy's place in its flow ([`places`]).
+//! - **named loss** ([`sip_net_testkit::NamedLoss`]) — the first copy of one
+//!   message of the call, on one leg.
 //! - **targeted loss** ([`TargetedDrop`]) — a deterministic, message-precise
-//!   drop for reproducing a specific lost-message scenario. Pure test
-//!   machinery, so it lives here in the loadgen, NOT in the network layer.
+//!   drop for reproducing a specific lost-message scenario.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use sip_message::exchange::ExchangeId;
 use sip_message::sniff::Identity;
-use sip_net_testkit::RandomLoss;
+use sip_net_testkit::{Named, NamedLossWatch};
 
 use super::datagram::key_of;
+use places::PlaceDraws;
+
+mod places;
 
 /// Which direction a [`TargetedDrop`] fires on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,45 +187,39 @@ impl ExchangeFaults {
     }
 }
 
-/// The per-endpoint draws of [`NetFaults`], from their own generator.
+/// The per-endpoint draws of [`NetFaults`].
 struct FaultDraws {
     faults: NetFaults,
-    dup: RandomLoss,
-    late: RandomLoss,
-    echo: RandomLoss,
-    span: AtomicU64,
+    dup: PlaceDraws,
+    late: PlaceDraws,
+    /// The endpoint's own draw, made once.
+    bind: u64,
 }
 
 impl FaultDraws {
     fn new(faults: NetFaults, seed: u64) -> Self {
-        let salt = |k: u64| (seed ^ k.wrapping_mul(0x9E37_79B9_7F4A_7C15)) | 1;
         Self {
             faults,
-            dup: RandomLoss::new(faults.dup_rate, salt(1)),
-            late: RandomLoss::new(faults.late_rate, salt(2)),
-            echo: RandomLoss::new(faults.echo_rate, salt(4)),
-            span: AtomicU64::new(salt(3)),
+            dup: PlaceDraws::new(faults.dup_rate, key_of((seed, "dup"))),
+            late: PlaceDraws::new(faults.late_rate, key_of((seed, "late"))),
+            bind: key_of((seed, "echo")),
         }
     }
 
-    /// A delay in `[1 ms, late_max]`.
-    fn delay(&self) -> Duration {
-        let mut x = self.span.load(Ordering::Relaxed);
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.span.store(x, Ordering::Relaxed);
+    /// The delay `drawn` gives, in `[1 ms, late_max]`.
+    fn delay(&self, drawn: u64) -> Duration {
         let max = u64::try_from(self.faults.late_max.as_millis()).unwrap_or(u64::MAX).max(1);
-        Duration::from_millis(1 + x % max)
+        Duration::from_millis(1 + drawn % max)
     }
 }
 
-/// One call endpoint's loss verdicts: the network-layer random model (applied
-/// on `send_to` and on inbound route, each datagram independent with
-/// probability `rate` — default 1/1000 when enabled, so P(3 consecutive
-/// drops)=1e-9) plus the optional deterministic [`TargetedDrop`].
+/// One call endpoint's loss verdicts: the random loss (applied on `send_to`
+/// and on inbound route, each copy with probability `rate` — default 1/1000
+/// when enabled, so P(3 consecutive drops)=1e-9), the one named message its
+/// leg loses, and the optional deterministic [`TargetedDrop`].
 pub(super) struct DropModel {
-    random: RandomLoss,
+    random: PlaceDraws,
+    named: Option<NamedLossWatch>,
     targeted: Option<(TargetedDrop, Mutex<TargetState>)>,
     faults: Option<FaultDraws>,
     capped: Option<ExchangeFaults>,
@@ -231,7 +228,8 @@ pub(super) struct DropModel {
 impl DropModel {
     pub(super) fn new(rate: f64, seed: u64, targeted: Option<TargetedDrop>) -> Self {
         Self {
-            random: RandomLoss::new(rate, seed),
+            random: PlaceDraws::new(rate, seed),
+            named: None,
             targeted: targeted.map(|t| (t, Mutex::new(TargetState::default()))),
             faults: None,
             capped: None,
@@ -252,10 +250,18 @@ impl DropModel {
         self
     }
 
-    /// When a second copy of the datagram being sent goes out, if one does.
-    pub(super) fn copy_after(&self) -> Option<Duration> {
+    /// The same model, the first copy of `message` lost too, counted among
+    /// its exchange's faulted copies.
+    pub(super) fn losing(mut self, message: Option<Named>) -> Self {
+        self.named = message.map(NamedLossWatch::new);
+        self
+    }
+
+    /// When a second copy of the datagram of identity `id` being sent goes
+    /// out, if one does.
+    pub(super) fn copy_after(&self, id: &Identity<'_>) -> Option<Duration> {
         let f = self.faults.as_ref()?;
-        f.dup.drops().then(|| f.delay())
+        f.dup.draw(id, false).map(|drawn| f.delay(drawn))
     }
 
     /// Whether this endpoint is an echo peer, drawn once at its bind, and the
@@ -263,7 +269,8 @@ impl DropModel {
     pub(super) fn echo_pace(&self) -> Option<Duration> {
         let f = self.faults.as_ref()?;
         let paces = super::retransmit::ECHO_PACES;
-        f.echo.drops().then(|| paces[usize::from(f.delay().as_millis() % 2 == 1)])
+        let echoes = (f.bind as f64 / u64::MAX as f64) < f.faults.echo_rate;
+        echoes.then(|| paces[usize::from(key_of(f.bind) % 2 == 1)])
     }
 
     /// How long the `holdable` datagram of identity `id` being sent is held
@@ -271,22 +278,34 @@ impl DropModel {
     /// faulted copies.
     pub(super) fn held_for(&self, id: &Identity<'_>, holdable: bool) -> Option<Duration> {
         let f = self.faults.as_ref()?;
-        let drawn = f.late.drops();
+        let drawn = f.late.draw(id, false)?;
         let admitted = || self.capped.as_ref().is_none_or(|c| c.admits(id));
-        (drawn && holdable && admitted()).then(|| f.delay())
+        (holdable && admitted()).then(|| f.delay(drawn))
     }
 
-    /// Whether the random model drops this copy of the message `id` names:
-    /// its draw, unless the cap already holds its exchange's faulted copies.
-    /// `false` (no RNG advance) when disabled.
+    /// Whether this copy of the message `id` names, `inbound` or sent, is
+    /// lost: the named message's first, or its random draw unless the cap
+    /// already holds its exchange's faulted copies.
+    fn loses(&self, id: &Identity<'_>, inbound: bool) -> bool {
+        let admitted = || self.capped.as_ref().is_none_or(|c| c.admits(id));
+        let drawn = self.random.draw(id, inbound).is_some();
+        if self.named.as_ref().is_some_and(|named| named.takes(id)) {
+            admitted();
+            return true;
+        }
+        drawn && admitted()
+    }
+
+    /// Whether the model drops this copy, being sent, of the message `id`
+    /// names. Nothing is kept when no loss is drawn nor named.
     pub(super) fn drops(&self, id: &Identity<'_>) -> bool {
-        self.random.drops() && self.capped.as_ref().is_none_or(|c| c.admits(id))
+        self.loses(id, false)
     }
 
-    /// Inbound-path drop verdict: the probabilistic model, plus the targeted
+    /// Inbound-path drop verdict: the model's, plus the targeted
     /// matcher when it fires on the inbound direction.
     pub(super) fn drops_inbound(&self, id: &Identity<'_>) -> bool {
-        self.drops(id) || self.targeted_hit(id, DropDir::Inbound)
+        self.loses(id, true) || self.targeted_hit(id, DropDir::Inbound)
     }
 
     /// Whether the targeted matcher fires on the datagram of identity `id` in

@@ -31,6 +31,10 @@ const OWN: [(&str, bool); 15] = [
     ("--duration", true),
 ];
 
+/// The network faults a run states by a flag of their word, each of which a
+/// replay takes away by a rate of 0.
+const FAULTS: [&str; 4] = ["drop-rate", "dup-rate", "late-rate", "echo-rate"];
+
 /// A run's command and what it resolved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recorded {
@@ -47,7 +51,8 @@ pub(super) struct Again<'a> {
     pub seed: u64,
     pub shape: &'a str,
     pub times: u32,
-    /// The rates stated after the run's own, `<word>=<percent>`.
+    /// The rates stated after the run's own, `<word>=<percent>`; one that
+    /// [`takes_a_fault_away`] takes the place of the run's flag.
     pub rates: &'a [String],
     /// The pieces of the draw kept and the cells drawn among, each in place of
     /// the run's own where it is stated.
@@ -107,8 +112,13 @@ impl Recorded {
                 Some((flag, value)) => (flag, Some(value.to_string())),
                 None => (arg.as_str(), None),
             };
+            let fault = call
+                .rates
+                .iter()
+                .any(|rate| takes_a_fault_away(rate) && flag_of(flag) == Some(word_of(rate)));
             let own = OWN.iter().find(|(own, _)| *own == flag).map(|(_, valued)| *valued);
-            let Some(valued) = own.or(restated.contains(&(flag, true)).then_some(true)) else {
+            let restated = fault || restated.contains(&(flag, true));
+            let Some(valued) = own.or(restated.then_some(true)) else {
                 kept.push(arg.clone());
                 continue;
             };
@@ -134,15 +144,34 @@ impl Recorded {
         if talks {
             kept.extend(["--fuzz-audio".to_string(), dir.display().to_string()]);
         }
-        let stated = [("--fuzz-rate", call.rates), ("--fuzz-only", call.only)];
-        for (flag, values) in stated {
-            kept.extend(values.iter().flat_map(|value| [flag.to_string(), value.clone()]));
-        }
+        kept.extend(call.rates.iter().flat_map(|rate| {
+            if takes_a_fault_away(rate) {
+                [format!("--{}", word_of(rate)), "0".to_string()]
+            } else {
+                ["--fuzz-rate".to_string(), rate.clone()]
+            }
+        }));
+        kept.extend(call.only.iter().flat_map(|word| ["--fuzz-only".to_string(), word.clone()]));
         kept.extend(
             call.cells.iter().flat_map(|cells| ["--fuzz-cells", cells]).map(str::to_string),
         );
         Ok(kept)
     }
+}
+
+/// Whether `rate` is one of [`FAULTS`] at 0.
+pub(super) fn takes_a_fault_away(rate: &str) -> bool {
+    rate.strip_suffix("=0").is_some_and(|word| FAULTS.contains(&word))
+}
+
+/// The word of `arg`, a flag, without the value it may carry.
+fn flag_of(arg: &str) -> Option<&str> {
+    arg.strip_prefix("--").map(word_of)
+}
+
+/// The word of a rate `<word>=<percent>`.
+fn word_of(rate: &str) -> &str {
+    rate.split('=').next().unwrap_or(rate)
 }
 
 /// The command line that runs `generator` with `args`, its draws written

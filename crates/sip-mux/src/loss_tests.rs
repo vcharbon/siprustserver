@@ -160,3 +160,49 @@ fn a_drop_spec_states_the_targeted_drop() {
         assert!(TargetedDrop::parse(bad).is_err(), "{bad}");
     }
 }
+
+/// An endpoint's seed loses the same copies whatever order its exchanges
+/// interleave in, and whatever number its CSeqs start at.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_seed_loses_the_same_copies_in_any_interleaving() {
+    /// Which exchanges, by rank, lost each of their request's two copies and
+    /// their response's two, `turns` ordering the sends.
+    fn lost(seed: u64, first_cseq: u32, turns: &[Option<u16>]) -> Vec<(Option<u16>, u32, usize)> {
+        let model = DropModel::new(0.3, seed, None);
+        let mut lost = Vec::new();
+        for (turn, status) in turns.iter().enumerate() {
+            let copy = turns[..turn].iter().filter(|s| *s == status).count();
+            for rank in 0..20 {
+                if model.drops(&identity(&info(first_cseq + rank, *status))) {
+                    lost.push((*status, rank, copy));
+                }
+            }
+        }
+        lost.sort_unstable();
+        lost
+    }
+    let mut any = 0;
+    for seed in 1..=8 {
+        let ok = Some(200);
+        let in_turn = lost(seed, 1, &[None, ok, None, ok]);
+        assert_eq!(in_turn, lost(seed, 1, &[ok, ok, None, None]), "the responses first");
+        assert_eq!(in_turn, lost(seed, 900, &[None, ok, None, ok]), "CSeqs from 900");
+        any += in_turn.len();
+    }
+    assert!(any > 0, "some copy lost");
+}
+
+/// A named loss takes the first copy of its message, spends its exchange's
+/// count, and its later copies are the random loss's to take or not.
+#[test]
+#[ignore = "slow lane: loadgen"]
+fn a_named_loss_takes_one_copy_and_counts_against_its_exchange() {
+    let quiet = DropModel::new(0.0, 7, None).losing(Some(Named::Refusal));
+    let drops = |model: &DropModel, bytes: &[u8]| model.drops_inbound(&identity(bytes));
+    let (invite, busy) = (refused("invite"), refused("486"));
+    assert_eq!([&invite, &busy, &busy].map(|m| drops(&quiet, m)), [false, true, false]);
+    let faults = NetFaults { exchange_faults_max: 2, ..NetFaults::default() };
+    let lossy = DropModel::new(1.0, 7, None).with_faults(faults, 9).losing(Some(Named::Refusal));
+    assert_eq!([(); 3].map(|()| drops(&lossy, &busy)), [true, true, false]);
+}

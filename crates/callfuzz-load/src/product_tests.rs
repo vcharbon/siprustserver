@@ -6,7 +6,6 @@ use e2e_model::EndpointConfig;
 use loadgen::app::parse_from;
 
 use super::*;
-use crate::cells::CELL_ID;
 
 /// The flags the command line `args` states after the command's name.
 fn flags(args: &[&str]) -> FuzzFlags {
@@ -126,7 +125,8 @@ const PROBED: [&str; 6] = [
 fn each_row_of_the_black_box_draw_is_put_back_as_the_page_types_it() {
     let config = |args: &[&str]| flags(args).config().unwrap();
     let endings = |args: &[&str]| -> BTreeSet<String> {
-        let cells = Fuzzed::default().cells(&flags(args)).unwrap();
+        let flags = flags(args);
+        let cells = flags.cells(flags.config().unwrap()).unwrap();
         let word = |cell: &str| cell.split(' ').find(|w| w.starts_with("end=")).map(str::to_owned);
         (0..40_000).filter_map(|n| word(&cells.cell_of(cells.seed_at(n)).to_string())).collect()
     };
@@ -157,7 +157,8 @@ fn each_row_of_the_black_box_draw_is_put_back_as_the_page_types_it() {
 #[test]
 fn a_term_that_leaves_cells_out_adds_to_the_black_box_draw() {
     let args = ["--fuzz-black-box", "--fuzz-cells", "end!=ack-withheld,then=bye,talk=short"];
-    let cells = Fuzzed::default().cells(&flags(&args)).unwrap();
+    let flags = flags(&args);
+    let cells = flags.cells(flags.config().unwrap()).unwrap();
     let drawn = (0..2000).map(|n| cells.cell_of(cells.seed_at(n)).to_string());
     let left_out = ["end=ack-withheld", "end=keepalive-unanswered", "end=prack-unanswered"];
     let found: Vec<String> = drawn.filter(|c| left_out.iter().any(|out| c.contains(out))).collect();
@@ -167,6 +168,15 @@ fn a_term_that_leaves_cells_out_adds_to_the_black_box_draw() {
 /// The registry of a run between a caller and a callee, under the flags
 /// `args` states.
 pub(super) fn registry(args: &[&str]) -> ShapeRegistry {
+    on_network(&Fuzzed::default(), args, false).expect("the shapes")
+}
+
+/// [`registry`] of `product`, on a network that loses copies where `lossy`.
+pub(super) fn on_network(
+    product: &Fuzzed,
+    args: &[&str],
+    lossy: bool,
+) -> Result<ShapeRegistry, String> {
     let addr = |s: &str| s.parse().expect("an address");
     let roles = [("alice", "127.0.0.1:6000"), ("bob", "127.0.0.1:6001"), ("lb", "127.0.0.1:5060")];
     let endpoint = EndpointConfig {
@@ -179,9 +189,50 @@ pub(super) fn registry(args: &[&str]) -> ShapeRegistry {
         recv_timeout_ms: 1000,
         egress: None,
     };
-    Fuzzed::default()
-        .registry(&flags(args), &RunLayout { endpoint: &endpoint })
-        .expect("the shapes")
+    product.registry(&flags(args), &RunLayout { endpoint: &endpoint, lossy, echoes: false })
+}
+
+/// The faults of the calls `tokens` name, of shape `shape`, in a run under
+/// `args`.
+fn faults(args: &[&str], shape: &'static str, tokens: &[&str]) -> Vec<CallFaults> {
+    let product = Fuzzed::default();
+    on_network(&product, args, false).expect("the shapes");
+    let of = product.faults(&flags(args)).unwrap().expect("the fuzzer states its faults");
+    tokens.iter().map(|token| of(shape, token)).collect()
+}
+
+/// A call placed again by its seed meets the faults it met in its run, its
+/// lost message among them, whichever shape it is of and wherever it falls.
+#[test]
+fn a_call_placed_again_meets_its_faults() {
+    const LOSING: [&str; 2] = ["--fuzz-rate", "lost-message=100"];
+    let run = faults(&LOSING, CELL_ID, &["a", "b", "c"]);
+    let config = flags(&LOSING).config().unwrap();
+    let cells = flags(&LOSING).cells(config).unwrap();
+    for (nth, met) in run.iter().enumerate() {
+        let seed = cells.seed_at(nth as u64).to_string();
+        let again = [&LOSING[..], &["--fuzz-call-seed", &seed]].concat();
+        assert_eq!(faults(&again, CELL_ID, &["z"]), [*met]);
+        assert_eq!(met.lost, callfuzz::lost_message(cells.seed_at(nth as u64), &config));
+    }
+    let of_token = faults(&LOSING, "fz_basic_call", &["a", "b"]);
+    let seed = config.seed_of("b").to_string();
+    let again = [&LOSING[..], &["--fuzz-call-seed", &seed]].concat();
+    assert_eq!(faults(&again, "fz_basic_call", &["z"]), of_token[1..]);
+    assert_ne!(of_token[0].seed, of_token[1].seed);
+    assert_eq!(faults(&[], CELL_ID, &["a"])[0].lost, None, "none unless asked");
+}
+
+/// The parties send again what is lost, and an exchange loses two copies at
+/// most, unless the run states another number.
+#[test]
+fn the_parties_recover_what_a_run_loses() {
+    let args = |stated: &[&str]| {
+        let line = ["callfuzz-loadgen", "--drop-rate", "0.02"].iter().chain(stated);
+        parse_from(&Fuzzed::default(), line).expect("the command line parses").1
+    };
+    let capped = [&[][..], &["--exchange-faults-max", "0"]].map(args);
+    assert_eq!(capped.map(|a| (a.auto_retransmit, a.exchange_faults_max)), [(true, 2), (true, 0)]);
 }
 
 #[test]

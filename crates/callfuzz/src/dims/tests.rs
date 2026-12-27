@@ -93,7 +93,7 @@ async fn a_dimension_is_drawn_only_where_the_call_meets_its_needs() {
         call.actors.truncate(1);
         call
     };
-    for row in TABLE.iter().filter(|row| !matches!(row.draw, Draw::Audio)) {
+    for row in TABLE.iter().filter(|row| matches!(row.draw, Draw::Call(_) | Draw::Party(_))) {
         let config = only(row.dim);
         let faulted = [FuzzConfig { lossy: true, ..config }, FuzzConfig { echoes: true, ..config }];
         let notes: Vec<Vec<String>> =

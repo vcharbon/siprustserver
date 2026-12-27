@@ -19,6 +19,8 @@
 //!   caller CANCEL at a drawn moment;
 //! - [`draw_trains`]: per-fork provisional trains (RFC 3262 §3) interleaved
 //!   across forks, PRACKs held, finals racing them;
+//! - [`lost_message`]: the one message a call's network loses, on a lane that
+//!   carries the draw's losses;
 //! - [`FuzzWrap`]: all of the above over any [`ActorScenario`], under a
 //!   [`Policy`] the caller supplies per shape.
 //!
@@ -50,6 +52,7 @@ pub mod held;
 mod holds;
 pub mod identity;
 pub mod join;
+mod lost;
 pub mod media;
 mod nat;
 pub mod only;
@@ -71,6 +74,7 @@ pub use dims::Dim;
 pub use draws::{read_draws, write_draws, DRAWS};
 pub use held::{hold_callees, offer_100rel, CANCEL_AFTER_LOSS};
 pub use join::{join, late_final, FaultCosts, Joined};
+pub use lost::lost_message;
 pub use only::Only;
 pub use perturb::perturb;
 pub use rng::{call_seed, stable_hash, Rng};

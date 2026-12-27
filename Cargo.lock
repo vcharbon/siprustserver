@@ -865,6 +865,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sip-message",
+ "sip-net-testkit",
  "sip-pcap",
  "tokio",
 ]

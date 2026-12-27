@@ -52,10 +52,11 @@ pub enum Dim {
     EarlyTalk,
     Move,
     Refer,
+    LostMessage,
 }
 
 impl Dim {
-    pub const COUNT: usize = 33;
+    pub const COUNT: usize = 34;
 
     /// The knob that states the dimension's rate under `prefix`: the word
     /// upper-cased, `-` read as `_` (`CALLFUZZ_` and `bare-final` name
@@ -99,14 +100,18 @@ impl Needs {
     }
 }
 
-/// How a dimension draws: once on the call, or once on each party, or on
-/// what its parties say, which the lane that plays their audio draws and which
-/// changes no message, but for the re-offer of [`Dim::Move`] and the REFER of [`Dim::Refer`].
+/// How a dimension draws: once on the call, or once on each party, on its
+/// network, or on what its parties say, which the lane that plays their audio
+/// draws and which changes no message, but for the re-offer of [`Dim::Move`]
+/// and the REFER of [`Dim::Refer`].
 #[derive(Clone, Copy)]
 pub enum Draw {
     Call(fn(&mut Rng, &mut ActorCall, &FuzzConfig, &mut Vec<String>)),
     Party(fn(&mut Rng, &mut ActorSpec, &FuzzConfig, &mut Vec<String>)),
     Audio,
+    /// What the network does to the call's messages, drawn before the call is
+    /// built ([`crate::lost_message`]) by the lane that carries them.
+    Network,
 }
 
 /// One dimension: its word, default rate in percent, needs, claim and draw.
@@ -183,6 +188,7 @@ pub const TABLE: [Row; Dim::COUNT] = [
     row(Dim::EarlyTalk, "early-talk", 25, NONE, Draw::Audio),
     row(Dim::Move, "move", 15, NONE, Draw::Audio),
     row(Dim::Refer, "refer", 10, NONE, Draw::Audio),
+    row(Dim::LostMessage, "lost-message", 0, NONE, Draw::Network),
 ];
 
 /// Whether `dim`, whose draw takes nothing from its stream, falls on each of
@@ -308,7 +314,7 @@ pub fn draw(
                     }
                 }
             }
-            Draw::Audio => {}
+            Draw::Audio | Draw::Network => {}
         }
     }
 }

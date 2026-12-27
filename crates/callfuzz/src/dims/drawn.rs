@@ -28,6 +28,7 @@ const fn marks(dim: Dim) -> &'static [&'static str] {
         Dim::Stray => &["stray("],
         Dim::StrayLate => &["stray-late("],
         Dim::Copy => &["copy("],
+        Dim::LostMessage => &["lost("],
         _ => &[],
     }
 }

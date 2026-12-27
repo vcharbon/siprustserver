@@ -2,13 +2,14 @@
 
 use std::time::Duration;
 
-use e2e_model::ScenarioInputs;
+use e2e_model::{ScenarioInputs, ShapeRegistry};
 use scenario_harness::actor::{ActorCall, GoalStep};
 use scenario_harness::realcall::CallEnv;
 use scenario_harness::Harness;
 use sip_message::generators::InDialogMethod;
 
-use super::tests::registry;
+use super::tests::{on_network, registry};
+use super::Fuzzed;
 use crate::cells::CELL_ID;
 
 /// The first `count` calls the shape `id` builds under the flags `args`.
@@ -18,10 +19,19 @@ async fn built(id: &str, args: &[&str], count: usize) -> Vec<ActorCall> {
 
 /// As [`built`], in a run whose callees ring for `ring` where it says.
 async fn rung(id: &str, args: &[&str], count: usize, ring: Option<Duration>) -> Vec<ActorCall> {
+    built_of(&registry(args), id, count, ring).await
+}
+
+async fn built_of(
+    shapes: &ShapeRegistry,
+    id: &str,
+    count: usize,
+    ring: Option<Duration>,
+) -> Vec<ActorCall> {
     let h = Harness::new(format!("product-calls-{id}"));
     let alice = h.agent("alice", "127.0.0.1:5060").await;
     let bob = h.agent("bob", "127.0.0.1:5070").await;
-    let shape = registry(args).load_scenario(id, &ScenarioInputs::default()).expect("a load body");
+    let shape = shapes.load_scenario(id, &ScenarioInputs::default()).expect("a load body");
     let calls = (0..count).map(|n| {
         let token = format!("{id}-{n}");
         let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", token);
@@ -127,5 +137,21 @@ async fn a_cancelled_cell_rings_past_its_cancel_in_a_run_that_rings_for_no_time(
             answer > cancel,
             "the answer leaves {answer:?} past the gate, the CANCEL {cancel:?}"
         );
+    }
+}
+
+/// An act timed against a network that keeps every copy is drawn on no other:
+/// neither in a lossy run nor on a call that loses one message.
+#[tokio::test(start_paused = true)]
+async fn a_call_that_loses_copies_draws_no_act_a_loss_would_move() {
+    let plain = ["--fuzz-rate", "all=0", "--fuzz-rate", "reattempt=100"];
+    let losing = [&plain[..], &["--fuzz-rate", "lost-message=100"]].concat();
+    for (args, lossy, drawn) in
+        [(&plain[..], false, true), (&plain, true, false), (&losing, false, false)]
+    {
+        let shapes = on_network(&Fuzzed::default(), args, lossy).unwrap();
+        let calls = built_of(&shapes, "fz_basic_call", 5, None).await;
+        let again = |call: &ActorCall| call.actors.iter().any(|a| a.side_acts.reattempt.is_some());
+        assert_eq!(calls.iter().any(again), drawn, "{args:?}, lossy {lossy}");
     }
 }

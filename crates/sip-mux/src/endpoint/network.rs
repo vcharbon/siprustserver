@@ -62,6 +62,12 @@ impl MuxNetwork {
         self
     }
 
+    /// Lose the first copy of the message `loss` names, on its leg.
+    pub fn with_named_loss(mut self, loss: Option<sip_net_testkit::NamedLoss>) -> Self {
+        self.named_loss = loss;
+        self
+    }
+
     /// Measure the SIP round trips of every endpoint bound on this network
     /// into `sink`.
     pub fn with_rtt_sink(mut self, sink: RttSink) -> Self {
@@ -173,6 +179,7 @@ impl MuxCore {
             retransmit,
             drop_seed: AtomicU64::new(seed | 1),
             drop_nth,
+            named_loss: None,
             faults: Default::default(),
             rtt_sink: None,
             tally: None,

@@ -127,10 +127,16 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     // The ONE environment-axis document (authored file or flag-synthesized):
     // endpoint binds + SUT ingress + recv bound + egress policy.
     let endpoint = endpoint_config(&args, recv_timeout_ms);
+    let layout = RunLayout {
+        endpoint: &endpoint,
+        lossy: mix::loses_copies(&args, &profile, base_tuning),
+        echoes: base_tuning.faults.echo_rate > 0.0,
+    };
     let registry = product
-        .registry(flags, &RunLayout { endpoint: &endpoint })
+        .registry(flags, &layout)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
     let beside = product.beside(flags).map_err(std::io::Error::other)?;
+    let faults = product.faults(flags).map_err(std::io::Error::other)?;
     if args.list_shapes {
         registry.iter().filter(|d| d.load.is_some()).for_each(|d| println!("{}", d.id));
         return Ok(());
@@ -202,6 +208,7 @@ pub async fn run<P: Product>(product: &P, flags: &P::Flags, args: Args) -> std::
     let driver =
         Driver::new(cfg, scenarios, reporter.clone(), transport).with_outcomes(outcomes.clone());
     let driver = beside.into_iter().fold(driver, Driver::with_beside);
+    let driver = faults.into_iter().fold(driver, Driver::with_call_faults);
     // The live rate handle (seeded from `--cps` / the profile): `POST /rate`
     // re-targets it and the governor re-anchors its grid; exported as the
     // `loadgen_target_cps` gauge.

@@ -72,6 +72,18 @@ fn a_call_is_placed_again_under_the_run_s_command() {
     assert_eq!(typed, expected);
 }
 
+/// A network fault at rate 0 replaces the run's own flag, however it was typed.
+#[test]
+fn a_replay_takes_a_network_fault_of_the_run_away() {
+    let faults = ["--drop-rate=0.03", "--late-rate", "0", "--echo-rate", "0.05"];
+    let run = recorded("faults", &[&["callfuzz-loadgen"][..], &faults].concat()).unwrap();
+    let rates = ["echo-rate=0".to_string(), "drop-rate=0".to_string()];
+    let call = Again { seed: 1, shape: "fz_cell", times: 1, rates: &rates, only: &[], cells: None };
+    let args = run.again(&call, Path::new("r")).unwrap().join(" ");
+    assert!(args.starts_with("--late-rate 0 --scenario"), "{args}");
+    assert!(args.ends_with("--echo-rate 0 --drop-rate 0"), "{args}");
+}
+
 /// Its finding names the reader beside the generator; a run no fuzzer drew,
 /// or that states no command, has no replay.
 #[test]
@@ -178,4 +190,6 @@ fn the_options_are_read_and_a_wrong_one_refused() {
     {
         assert!(Options::parse(wrong).is_err(), "{wrong:?}");
     }
+    assert!(Options::parse(&["--fuzz-rate", "drop-rate=0"]).is_ok());
+    assert!(Options::parse(&["--fuzz-rate", "drop-rate=0.1"]).is_err(), "only taken away");
 }

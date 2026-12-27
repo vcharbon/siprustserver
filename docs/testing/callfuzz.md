@@ -18,7 +18,7 @@ mkdir run
 CALLFUZZ_DRAWS=run/draws.jsonl ./target/release/callfuzz-loadgen \
   --target 192.0.2.5:5060 --bind-ip 192.0.2.1 --correlate to-user \
   --scenario fz_cell=1 --fuzz-black-box \
-  --cps 5 --duration 60 --auto-retransmit --background-record-every 1 \
+  --cps 5 --duration 60 --background-record-every 1 \
   --out-dir run --message-records run/message-log.jsonl --message-records-whole
 ```
 
@@ -49,6 +49,26 @@ What a compliant element may fail. A `--fuzz-rate` holds over it, and so does a 
 
 A caller in code starts from the same draw, `callfuzz::FuzzConfig::black_box()`.
 
+## Lose, repeat and delay messages
+
+Off unless stated, added to the command above. The parties send again what is lost, so a call
+fails only where the element does not recover.
+
+```bash
+--fuzz-rate lost-message=100                                             # one named message a call
+--drop-rate 0.03 --late-rate 0.03 --dup-rate 0.02 --echo-rate 0.05       # any datagram, by chance
+```
+
+- `lost-message`: the first copy of one message is lost, on the caller's leg or the callee's:
+  `invite`, `100`, `reliable-18x`, `prack`, `prack-200`, `2xx`, `ack-2xx`, `non-2xx`,
+  `ack-non-2xx`, `cancel`, `bye` or `re-invite`. The draw says which, `lost(2xx@caller)`;
+  `:unsent` follows where nothing in the call sends it, and nothing is then lost.
+- The rates lose, hold back, repeat or echo any datagram. An exchange meets two at most
+  (`--exchange-faults-max`), so a retransmission always gets through.
+- The faults come from the call's seed: a replay loses the same messages.
+- Never drawn by name: a retransmission lost, an unreliable 18x, a message of a transfer's third
+  party. Under any loss `reattempt` is not drawn: it needs a network that keeps every copy.
+
 ## Read
 
 ```bash
@@ -72,8 +92,7 @@ Both verbs place calls: the element is still running, the generator's run has en
 ```
 
 - `replay` says how many of the 5 calls failed, and how. Fewer than 5: the failure needs a race
-  or a state the call alone does not make. On a run with a loss rate, each replay loses other
-  datagrams.
+  or a state the call alone does not make.
 - `minimise` names what the failure needs. It holds the failure the call showed first, or the one
   `--sig <signature>` names among those the call showed, and takes away in halves the pieces of the
   draw and the words of the shape (who hangs up, what is sent early), three calls a step.

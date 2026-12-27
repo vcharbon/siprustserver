@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::command::{Again, Recorded};
+use super::command::{takes_a_fault_away, Again, Recorded};
 use super::place::{free, place, Original, Placed};
 use super::{Refused, Say};
 use crate::out::seed_text;
@@ -11,7 +11,9 @@ use crate::out::seed_text;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Options {
     pub times: Option<u32>,
-    /// Rates stated after the run's own, `<word>=<percent>`.
+    /// Rates stated after the run's own, `<word>=<percent>`; `drop-rate=0`,
+    /// `dup-rate=0`, `late-rate=0` and `echo-rate=0` take that network fault
+    /// of the run away.
     pub rates: Vec<String>,
     /// The pieces of the draw kept ([`crate::Only::parse`]), in place of the
     /// run's own; empty where none is stated.
@@ -34,7 +36,9 @@ impl Options {
                     _ => return Err(format!("--times {n:?} is no number of calls")),
                 },
                 ["--fuzz-rate", rate] => {
-                    crate::FuzzConfig::default().rates.state(rate)?;
+                    if !takes_a_fault_away(rate) {
+                        crate::FuzzConfig::default().rates.state(rate)?;
+                    }
                     options.rates.push(rate.to_string());
                 }
                 ["--fuzz-only", word] => options.only.push(word.to_string()),

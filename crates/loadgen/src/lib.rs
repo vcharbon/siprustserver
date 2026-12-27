@@ -83,7 +83,8 @@ pub use catalogue::CATALOGUE;
 pub use class::{CallOutcome, Panicked, ResultClass};
 pub use ctx::{CallCtx, CallEnv, CoreIdentity, CorrelationStamp};
 pub use driver::{
-    CallConfig, CallTuning, Driver, DriverCfg, FaultSeed, LossViews, MuxTransport, OneCall,
+    CallConfig, CallFaults, CallTuning, Driver, DriverCfg, FaultsOf, LossViews, MuxTransport,
+    OneCall,
 };
 pub use loss_store::loss_fact_store;
 pub use metrics_server::{serve_metrics, serve_metrics_on, LiveReport, MetricsSurface};

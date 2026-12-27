@@ -47,7 +47,8 @@ USAGE
                                        callfuzz-loadgen beside this command, under the run's own
                                        command (its load-result.json holds it) and what is stated
                                        here, judged under <run>/replay-<seed>: how many of the n
-                                       failed, and how many each way
+                                       failed, and how many each way. drop-rate=0, dup-rate=0,
+                                       late-rate=0 and echo-rate=0 take that network fault away
   callfuzz-out minimise <run> <seed> [--sig <signature>] [and what replay takes]
                                        what the call needs to fail as it first did, or as
                                        <signature>, one it showed: the pieces of its draw and the

@@ -16,6 +16,8 @@ workspace = true
 scenario-harness = { path = "../scenario-harness" }
 # `sniff` and `payload`: a run's messages read off their bytes, kept lossless.
 sip-message = { path = "../sip-message", features = ["sniff"] }
+# The message a call loses by name.
+sip-net-testkit = { path = "../sip-net-testkit" }
 # The pcapng writer a call's capture is rebuilt through.
 sip-pcap = { path = "../sip-pcap" }
 serde = { workspace = true }

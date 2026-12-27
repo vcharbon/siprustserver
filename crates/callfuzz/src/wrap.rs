@@ -17,7 +17,7 @@ use scenario_harness::StepError;
 
 use crate::dims::Dim;
 use crate::stamp::{replayed_call_id, state_call_id};
-use crate::{draw_trains, hold_callees, offer_100rel, perturb, seal};
+use crate::{draw_trains, hold_callees, lost_message, offer_100rel, perturb, seal};
 use crate::{FuzzConfig, Rng};
 
 /// What the fuzzer may change on one wrapped scenario.
@@ -45,12 +45,18 @@ pub struct FuzzWrap {
 
 impl FuzzWrap {
     /// Hold callees and draw the caller's CANCEL ([`Dim::Cancel`]).
-    fn mutate(&self, rng: &mut Rng, call: &mut ActorCall, notes: &mut Vec<String>) {
+    fn mutate(
+        &self,
+        rng: &mut Rng,
+        call: &mut ActorCall,
+        config: &FuzzConfig,
+        notes: &mut Vec<String>,
+    ) {
         let roles = self.policy.callee_roles;
         if hold_callees(rng, call, roles, self.policy.callee_reliable, notes) {
             offer_100rel(call);
         }
-        crate::dims::draw(rng, call, &self.config, notes, &[Dim::Cancel]);
+        crate::dims::draw(rng, call, config, notes, &[Dim::Cancel]);
     }
 }
 
@@ -59,25 +65,32 @@ impl ActorScenario for FuzzWrap {
         self.id
     }
 
-    /// The inner call, mutated and perturbed from the call's seed, sealed with
+    /// The inner call, mutated and perturbed from the call's seed, as on a
+    /// lossy network where it loses a message ([`lost_message`]), sealed with
     /// a `Wrap | <inner id> <notes>` draw. Jitter and trains move a caller's
     /// own CANCEL against the final, so a call that CANCELs accepts every
     /// CANCEL race (RFC 3261 §9).
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         let seed = self.config.seed_of(&env.token);
         let mut rng = Rng::new(seed);
+        let lost = lost_message(seed, &self.config);
+        let config = FuzzConfig {
+            callees: self.policy.callee_roles,
+            lossy: self.config.lossy || lost.is_some(),
+            ..self.config
+        };
         let mut call = self.inner.build(env)?;
         let mut notes = vec![self.inner.id().to_string()];
         if self.policy.cancel_endings.is_some() {
-            self.mutate(&mut rng, &mut call, &mut notes);
+            self.mutate(&mut rng, &mut call, &config, &mut notes);
         }
-        let config = FuzzConfig { callees: self.policy.callee_roles, ..self.config };
         perturb(&mut rng, &mut call, &config, &mut notes);
         if self.config.train && self.policy.cancel_endings.is_some() {
             let max = self.config.train_max;
             let reliable = self.policy.callee_reliable;
             draw_trains(seed, &mut call, max, &|_| reliable, &mut notes);
         }
+        notes.extend(lost.map(|lost| crate::lost::note(&lost, &call)));
         if let Some(endings) = self.policy.cancel_endings {
             if caller_cancels(&call) {
                 call.expect = Expect::of(endings);

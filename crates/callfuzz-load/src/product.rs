@@ -5,29 +5,29 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use callfuzz::out::parse_seed;
-use callfuzz::{wrapped_shapes, FuzzConfig, Only, Policy};
+use callfuzz::{lost_message, stable_hash, wrapped_shapes, FuzzConfig, Only, Policy};
 use e2e_model::ShapeRegistry;
 use loadgen::app::{Args, Product, RunLayout};
-use loadgen::Beside;
+use loadgen::{Beside, CallFaults, FaultsOf};
 use pivot_replay::spec::JudgedBy;
 use scenario_harness::actor::Branch;
+use sip_message::exchange::EXCHANGE_FAULTS_MAX;
 use sip_net::RealSignalingNetwork;
 
-use crate::cells::{self, Cells, Filter};
+use crate::cells::{self, Cells, Filter, CELL_ID};
 use crate::talking::Talking;
 
 /// The command's product.
 #[derive(Default)]
 pub struct Fuzzed {
-    /// The run's cells, which its shape places and its audio follows.
-    cells: OnceLock<Arc<Cells>>,
+    /// The run's draw and its cells, which its shape places and its audio and
+    /// its network follow; made with the registry.
+    run: OnceLock<(FuzzConfig, Arc<Cells>)>,
 }
 
 impl Fuzzed {
-    fn cells(&self, flags: &FuzzFlags) -> Result<Arc<Cells>, String> {
-        let filter = Filter::parse(&flags.fuzz_cells)?;
-        let cells = Cells::new(&filter, flags.config()?)?;
-        Ok(self.cells.get_or_init(|| Arc::new(cells)).clone())
+    fn run(&self) -> Result<&(FuzzConfig, Arc<Cells>), String> {
+        self.run.get().ok_or_else(|| "the run's shapes come first".into())
     }
 }
 
@@ -99,7 +99,16 @@ fn seed(text: &str) -> Result<u64, String> {
     parse_seed(text).ok_or(format!("{text:?} is no seed"))
 }
 
+/// [`EXCHANGE_FAULTS_MAX`], as a flag states it.
+const FAULTS_MAX: &str = "2";
+const _: () = assert!(EXCHANGE_FAULTS_MAX == 2);
+
 impl FuzzFlags {
+    /// The cells the flags keep, fuzzed under `config`.
+    fn cells(&self, config: FuzzConfig) -> Result<Cells, String> {
+        Cells::new(&Filter::parse(&self.fuzz_cells)?, config)
+    }
+
     /// The configuration the flags state, over the fuzzer's defaults or its
     /// [`FuzzConfig::black_box`]; no audio is drawn where none is said.
     pub fn config(&self) -> Result<FuzzConfig, String> {
@@ -152,13 +161,24 @@ impl Product for Fuzzed {
         "The load generator, its calls drawn by the seeded call fuzzer"
     }
 
-    fn configure(&self, flags: &FuzzFlags, _: &mut Args) -> Result<(), String> {
-        Cells::new(&Filter::parse(&flags.fuzz_cells)?, flags.config()?).map(|_| ())
+    fn flag_defaults(&self) -> &'static [(&'static str, &'static str)] {
+        &[("exchange_faults_max", FAULTS_MAX)]
     }
 
-    fn registry(&self, flags: &FuzzFlags, _: &RunLayout<'_>) -> Result<ShapeRegistry, String> {
-        let config = flags.config()?;
-        let cells = self.cells(flags)?;
+    /// The parties send again what the network lost, as RFC 3261 §17 has every
+    /// UA do, unless a mix entry says otherwise.
+    fn configure(&self, flags: &FuzzFlags, args: &mut Args) -> Result<(), String> {
+        args.auto_retransmit = true;
+        args.explicit.insert("auto_retransmit".into());
+        flags.cells(flags.config()?).map(|_| ())
+    }
+
+    /// The draw follows the network of `layout`.
+    fn registry(&self, flags: &FuzzFlags, layout: &RunLayout<'_>) -> Result<ShapeRegistry, String> {
+        let (lossy, echoes) = (layout.lossy, layout.echoes);
+        let config = FuzzConfig { lossy, echoes, ..flags.config()? };
+        let cells = Arc::new(flags.cells(config)?);
+        let (config, cells) = self.run.get_or_init(|| (config, cells)).clone();
         let shipped = ShapeRegistry::with_defaults();
         let mut shapes = wrapped_shapes(&shipped, config, policy);
         shapes.push(cells::shape().load_shared(cells));
@@ -172,8 +192,22 @@ impl Product for Fuzzed {
     fn beside(&self, flags: &FuzzFlags) -> Result<Option<Arc<dyn Beside>>, String> {
         let Some(dir) = &flags.fuzz_audio else { return Ok(None) };
         let network = Arc::new(RealSignalingNetwork::new());
-        let talking = Talking::new(self.cells(flags)?, flags.fuzz_audio_by, network, dir)?;
+        let talking = Talking::new(self.run()?.1.clone(), flags.fuzz_audio_by, network, dir)?;
         Ok(Some(Arc::new(talking)))
+    }
+
+    /// Each call's faults follow from its own seed, its lost message among
+    /// them ([`lost_message`]).
+    fn faults(&self, _: &FuzzFlags) -> Result<Option<FaultsOf>, String> {
+        let (config, cells) = self.run()?.clone();
+        Ok(Some(Arc::new(move |shape, token| {
+            let seed = match shape {
+                CELL_ID => cells.coming(token),
+                _ => config.seed_of(token),
+            };
+            let lost = lost_message(seed, &config);
+            CallFaults { seed: seed ^ stable_hash("network"), lost }
+        })))
     }
 }
 

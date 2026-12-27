@@ -19,10 +19,10 @@
 //! `CALLFUZZ_<WORD>` states the percent rate of each dimension of
 //! [`callfuzz::dims::TABLE`] (`CALLFUZZ_ORIGIN_BREAK`, `CALLFUZZ_STRAY_LATE`
 //! …), its table default unless [`LANE_RATES`] states this lane's: a late copy
-//! on 4 % of calls, a re-attempt on 5 %; `CALLFUZZ_LOG_DRAWS=1` prints each
-//! call's draw and the finals its re-attempt drew ([`reattempt`]). The audit
-//! waives the waivers each party's declared deviations need, on this call
-//! alone.
+//! on 4 % of calls, a re-attempt on 5 %, a lost message on 10 %;
+//! `CALLFUZZ_LOG_DRAWS=1` prints each call's draw and the finals its
+//! re-attempt drew ([`reattempt`]). The audit waives the waivers each party's
+//! declared deviations need, on this call alone.
 //!
 //! A call is its seed's alone ([`fuzz_one`]): on one build, under the same
 //! rates, a replay sends the same datagrams at the same instants, and so does
@@ -41,10 +41,11 @@
 //! the call on a lossy network ([`faults`]),
 //! [`EXCHANGE_FAULTS_MAX`](sip_message::exchange::EXCHANGE_FAULTS_MAX) faulted
 //! copies per exchange at most; a call replays with its faults, which its
-//! draw counts. A call one of whose requests a later one overtook
-//! after a loss, refused 500 for it, may fail on that request's transaction
-//! or its direct consequence on the request's leg; the other nets judge it
-//! still ([`overtaken`]).
+//! draw counts. The message a call loses by name (`CALLFUZZ_LOST_MESSAGE`,
+//! [`callfuzz::lost_message`]) is one of them. A call one of whose requests a
+//! later one overtook after a loss, refused 500 for it, may fail on that
+//! request's transaction or its direct consequence on the request's leg; the
+//! other nets judge it still ([`overtaken`]).
 //!
 //! `CALLFUZZ_ECHO` (percent of calls, default 5) makes one drawn party of the
 //! cell an echo peer at a drawn pace ([`Harness::echo_party`]), with or
@@ -53,13 +54,15 @@
 //! That alone judges a loop there: the limits on one interval's messages and
 //! events, which the peer's repeats count toward, are out of their reach
 //! ([`scene_on`]).
-//! `CALLFUZZ_CLEAN=1` sets all three to 0 and refuses a rate stated beside it;
-//! a seed a clean run failed replays with it.
+//! `CALLFUZZ_CLEAN=1` sets all three to 0 and refuses a rate stated beside it,
+//! and loses no message unless `CALLFUZZ_LOST_MESSAGE` is stated; a seed a
+//! clean run failed replays with it.
 
 mod echoed;
 mod faults;
 mod findings;
 mod identity;
+mod lost;
 mod output;
 mod overtaken;
 mod reattempt;
@@ -182,8 +185,9 @@ async fn scene_on(net: Harness, echoes: bool) -> (B2buaScene, Agent) {
 /// The call's goals and endings read the datagrams the fabric loses
 /// ([`Harness::note_losses`]). A scenario that failed on an overtaken
 /// request's 500 or its direct consequence on that request's leg
-/// ([`overtaken::excuses`]) fails no further than the nets after it say. A
-/// plan whose parties may refuse a renegotiation says so
+/// ([`overtaken::excuses`]) fails no further than the nets after it say, and
+/// what its plan waives past that point may match nothing. A plan whose
+/// parties may refuse a renegotiation says so
 /// ([`callshapes::ShapePlan::refusable`]). A call its nets pass is reaped,
 /// then its RFC audit gates, as `B2buaScene::finish` runs them, each stage
 /// noted in `reached`.
@@ -221,9 +225,10 @@ async fn run_call(
         "X-Loadgen-Id",
         token,
     );
+    let mut waivers = Vec::new();
     let verdict = match wrap.build(&env) {
         Ok(call) => {
-            call.waivers().into_iter().for_each(|w| scene.h.waive(w));
+            waivers = call.waivers();
             let ctx = CallCtx::new();
             scene.h.note_losses(ctx.loss_notes(), &scene.alice, &[&scene.bob, &charlie]);
             let verdict = run_built_actor_call(call, &env, &ctx).await;
@@ -239,6 +244,10 @@ async fn run_call(
         broken.iter().map(|b| findings::model(b.lines().next().unwrap_or_default())).collect();
     let events = scene.h.recording().channel().snapshot();
     let overtaken = overtaken::overtaken_requests(&events);
+    let cut_short = matches!(verdict, ScenarioVerdict::Failure { .. });
+    for waiver in waivers {
+        scene.h.waive(if cut_short { waiver.conditional() } else { waiver });
+    }
     if let ScenarioVerdict::Failure { at, cause } = verdict {
         let party = |role: &str| {
             [&scene.alice, &scene.bob, &charlie]
@@ -375,8 +384,9 @@ async fn fuzzed(config: FuzzConfig, faults: Faults, echo: u64, seed: u64) -> Jud
     let label = cell.to_string();
     let name = format!("callfuzz {token}");
     let tally = Arc::new(Tally::default());
-    let net = if faults.any() {
-        let fate = fate_of(faults, seed, tally.clone());
+    let lost = callfuzz::lost_message(seed, &config);
+    let net = if faults.any() || lost.is_some() {
+        let fate = fate_of(faults, lost, seed, tally.clone());
         Harness::with_transit_delay_and_send_fate(name, SIMULATED_TRANSIT_DELAY_MS, fate)
     } else {
         Harness::new(name)
@@ -428,8 +438,9 @@ async fn fuzzed(config: FuzzConfig, faults: Faults, echo: u64, seed: u64) -> Jud
 }
 
 /// The rates this lane draws apart from the table's defaults: a late copy and
-/// a re-attempt, which the B2BUA's own receive path meets unabsorbed.
-const LANE_RATES: [(Dim, u64); 2] = [(Dim::Copy, 4), (Dim::Reattempt, 5)];
+/// a re-attempt, which the B2BUA's own receive path meets unabsorbed, and the
+/// one lost message.
+const LANE_RATES: [(Dim, u64); 3] = [(Dim::Copy, 4), (Dim::Reattempt, 5), (Dim::LostMessage, 10)];
 
 /// How long the B2BUA remembers an ended call's identity: its resurrection
 /// tombstone.
@@ -463,9 +474,12 @@ fn fuzzed_calls_through_the_b2bua() {
             config.rates.set(row.dim, pct);
         }
     }
+    let clean = knob("CALLFUZZ_CLEAN") == Some(1);
+    if clean && knob(&Dim::LostMessage.knob("CALLFUZZ_", "")).is_none() {
+        config.rates.set(Dim::LostMessage, 0);
+    }
     let calls = if config.call_seed.is_some() { 1 } else { calls };
     let from = knob("CALLFUZZ_FROM").unwrap_or(0);
-    let clean = knob("CALLFUZZ_CLEAN") == Some(1);
     let faults =
         Faults { drop: fault("CALLFUZZ_DROP", 2, clean), late: fault("CALLFUZZ_LATE", 2, clean) };
     let echo = fault("CALLFUZZ_ECHO", 5, clean);
