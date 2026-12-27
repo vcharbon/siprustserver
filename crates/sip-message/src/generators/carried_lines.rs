@@ -16,9 +16,17 @@ const ADVERTISEMENT: &[HeaderName] =
 /// advertisement, in wire order, repeats kept.
 pub fn body_and_advertisement_lines(headers: &[SipHeader]) -> Vec<SipHeader> {
     let read = |h: &&SipHeader| {
-        describes_body(&h.name)
-            || HeaderName::ContentType.matches(&h.name)
-            || ADVERTISEMENT.iter().any(|name| name.matches(&h.name))
+        describes_body(&h.name) || HeaderName::ContentType.matches(&h.name) || advertises(h)
     };
     headers.iter().filter(read).cloned().collect()
+}
+
+/// The lines of `headers` that state their sender's advertisement, in wire
+/// order, repeats kept.
+pub fn advertisement_lines(headers: &[SipHeader]) -> Vec<SipHeader> {
+    headers.iter().filter(|h| advertises(h)).cloned().collect()
+}
+
+fn advertises(line: &SipHeader) -> bool {
+    ADVERTISEMENT.iter().any(|name| name.matches(&line.name))
 }

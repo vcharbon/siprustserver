@@ -5,10 +5,10 @@
 //! (`sdp()`) and stating `P-Early-Media` (RFC 5009, whatever its value) into a
 //! synthetic 200 OK toward Alice; opens a promotion window during which
 //! Alice's in-dialog requests are gated; on Bob's real 200 it confirms silently
-//! and, if the 200 holds a description that steers media otherwise than the
-//! promoted one (`sdp_media_equivalent`), resyncs Alice with a
-//! B2BUA-originated re-INVITE. A 200 holding none changes nothing: the 183
-//! carried the answer (RFC 3262 §5). The per-call state lives on the typed
+//! and, if the answering dialog's description, the 200's or the one its
+//! reliable provisional gave (RFC 3262 §5, `drawn_description`), steers media
+//! otherwise than the promoted one (`sdp_media_equivalent`), resyncs Alice with
+//! a B2BUA-originated re-INVITE. A dialog holding none changes nothing. The per-call state lives on the typed
 //! `Call.promote_pem` slice.
 
 use call::features::{FeatureActivations, RelayFirst18xStrategy};
@@ -18,10 +18,10 @@ use call::{
 };
 use sip_message::draft::Entry;
 use sip_message::header::HeaderName;
-use sip_message::sdp_media_equivalent;
-use sip_message::{SipHeader, SipResponse};
+use sip_message::{generators, sdp_media_equivalent, SipHeader, SipResponse};
 
 use super::capabilities::{self, Face, SentMessage};
+use super::drawn_description::{drawn_description, Drawn};
 use super::pending_reinvite;
 use b2bua_sdk::model::{
     Body, LegEnd, Match, MessageTransform, RuleAction, RuleContext, RuleDefinition,
@@ -142,6 +142,25 @@ fn answers_resync(ctx: &RuleContext, resp: &SipResponse, first: i64) -> bool {
     let closed =
         resp.status() >= 300 && ctx.dialog().is_some_and(|d| d.untaken_invite == Some(cseq));
     cseq >= first && (ctx.answers_last_sent_invite() || closed)
+}
+
+/// The description the resync offers Alice once `ctx`'s 200 confirmed B: his
+/// dialog's, where it steers media otherwise than `promoted`, the one she was
+/// answered with. `None`, she stays as she is, where it does not or his dialog
+/// holds none.
+fn moved_session<'a>(ctx: &'a RuleContext, promoted: &[u8]) -> Option<Drawn<'a>> {
+    drawn_description(ctx).filter(|drawn| !sdp_media_equivalent(promoted, drawn.sdp))
+}
+
+/// The lines of `resp`, B's 200, that a resync offering his description reads:
+/// those stating his advertisement, and those describing the body where the
+/// 200 is what carried that description.
+fn resync_lines(resp: &SipResponse) -> Vec<SipHeader> {
+    if resp.sdp().is_some() {
+        generators::body_and_advertisement_lines(resp.headers())
+    } else {
+        generators::advertisement_lines(resp.headers())
+    }
 }
 
 /// The resync re-INVITE toward Alice offering `body`, B's final description
@@ -354,23 +373,20 @@ pub fn promote_pem_rules() -> Vec<RuleDefinition> {
                     reason: None,
                 });
 
-                // No description, or one steering media as the promoted one
-                // → silent bridge, window closes. Otherwise → resync re-INVITE
-                // on the a-leg offering b's body.
-                if resp.sdp().is_none_or(|final_sdp| sdp_media_equivalent(&promoted_sdp, final_sdp))
-                {
+                let Some(offered) = moved_session(ctx, &promoted_sdp) else {
                     actions.push(RuleAction::SetPromotePem { state: None });
                     return ok(actions);
-                }
+                };
+                let lines = resync_lines(resp);
                 if resync_waits(ctx) {
-                    let pending = pending_reinvite::park(&b, resp.body(), resp.headers());
+                    let pending = pending_reinvite::park(&b, offered.body, &lines);
                     let pending_resync = Some(Box::new(pending));
                     actions.push(RuleAction::SetPromotePem {
                         state: Some(PromotePemState { pending_resync, ..state }),
                     });
                     return ok(actions);
                 }
-                actions.extend(resync(ctx, &b, resp.body(), resp.headers(), state));
+                actions.extend(resync(ctx, &b, offered.body, &lines, state));
                 ok(actions)
             },
         ),
