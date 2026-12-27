@@ -140,6 +140,11 @@ impl Steps {
         self.met.contains(step)
     }
 
+    /// Whether a party sent the re-INVITE that moves its audio.
+    pub(super) fn asked_to_move(&self) -> bool {
+        self.moving.as_ref().is_some_and(|moving| moving.asked.is_some())
+    }
+
     /// Whether the call was answered.
     pub(super) fn answered(&self) -> bool {
         self.answered

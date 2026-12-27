@@ -327,16 +327,18 @@ fn talked_ms(runs: &[LegRun]) -> u64 {
 }
 
 /// What a party says of `document` once a move came out one way is owed no one
-/// where it came out the other. Of a move that met neither step both are owed:
-/// the call fails.
+/// where it came out the other, nor either in a call that ended before it was
+/// asked for. Of a move asked for that met neither step both are owed: the
+/// call fails.
 fn owe_one_outcome(document: &mut PivotV3, steps: &Steps) {
-    let other = match (steps.met(MOVED), steps.met(KEPT)) {
-        (true, false) => KEPT,
-        (false, true) => MOVED,
+    let unowed: &[&str] = match (steps.met(MOVED), steps.met(KEPT)) {
+        (true, false) => &[KEPT],
+        (false, true) => &[MOVED],
+        (false, false) if !steps.asked_to_move() => &[KEPT, MOVED],
         _ => return,
     };
     let streams = document.media.iter_mut().flat_map(|media| &mut media.streams);
-    for stream in streams.filter(|stream| stream.start.step == other) {
+    for stream in streams.filter(|stream| unowed.contains(&&*stream.start.step)) {
         let expect = Some(Expect { heard: Hears::Any, on: None });
         stream.play.get_or_insert_default().expect = expect;
     }
