@@ -297,8 +297,9 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   transaction, within Timer H of the call's end, which repeats it until her
   ACK (RFC 3261 §17.2.1). A primary that takes back its own ended call sends
   again the rest of what it composed too: its finals to non-INVITE requests,
-  its own open requests, the BYE above all, and, with no INVITE ahead of it,
-  the CANCEL of an INVITE the record holds a provisional for (§9.1). While its
+  its own open requests, the BYE above all, and the CANCEL of its INVITE: at
+  once, no INVITE ahead of it, where the record holds a provisional (§9.1),
+  else held for one (ADR-0058 X1). While its
   outbox drains, the call stays resident and takes no turn, and neither the
   reaper nor the departure sweep acts on it; it is released once the outbox is
   empty. A takeover copy's terminal turn waits

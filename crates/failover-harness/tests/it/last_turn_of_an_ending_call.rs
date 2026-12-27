@@ -15,9 +15,12 @@
 //!   one CDR, nothing left on either worker
 //! ```
 //!
+//! The callee who answered nothing before the caller gave up has his CANCEL
+//! held at the primary (§9.1), and the restarted one holds it still.
+//!
 //! The timing axes: each replication frame takes 20 ms each way; the kill
 //! lands at the instant the backup applied the ending turn's write, its report
-//! not yet sent; the backup takes nothing over, no verdict on the primary
+//! not yet sent, or, a CANCEL held, once the turn is over; the backup takes nothing over, no verdict on the primary
 //! being taken; the primary's own endpoint reads ready throughout, so nothing
 //! waits for its gate.
 //!
@@ -28,7 +31,7 @@ use std::time::Duration;
 
 use call::{Call, CallModelState};
 use failover_harness::HeldTurn;
-use scenario_harness::{ClientInvite, Dialog};
+use scenario_harness::{ClientInvite, Dialog, ServerTxn};
 use sip_message::generators::InDialogMethod;
 use sip_message::Method;
 
@@ -158,6 +161,104 @@ async fn a_callers_cancel_applied_before_the_restart_is_answered_and_stops_the_r
     methods.dedup();
     assert_eq!(methods, ["CANCEL", "ACK"], "no INVITE rings him anew: {to_bob:?}");
     s.ends(name, &call_ref).await;
+}
+
+/// The caller hangs up on a callee who answered nothing, and the primary
+/// restarts: the CANCEL waits for his ringing, which it stops (RFC 3261 §9.1).
+/// He takes the INVITE once more, in case he rang while no worker heard him.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_held_for_a_silent_callee_leaves_the_restarted_primary_when_he_rings() {
+    let name = "held-cancel-leaves-the-restarted-primary";
+    let mut s = Scene::start(name).await;
+    let (mut uas, call_ref, since) = cancelled_before_a_word(&mut s).await;
+
+    uas.respond(180, "Ringing").await;
+    s.bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    nothing_but(&s, since, &["INVITE", "CANCEL", "ACK"]).await;
+    s.ends(name, &call_ref).await;
+}
+
+/// He refuses the call instead: his final is ACKed (RFC 3261 §17.1.1.3), and
+/// the CANCEL never leaves (§9.2).
+#[tokio::test(start_paused = true)]
+async fn a_final_of_a_cancelled_callee_is_acked_by_the_restarted_primary() {
+    let name = "refusal-acked-by-the-restarted-primary";
+    let mut s = Scene::start(name).await;
+    let (mut uas, call_ref, since) = cancelled_before_a_word(&mut s).await;
+
+    uas.respond(486, "Busy Here").await;
+    s.bob.receive_absorbing("ACK", &["INVITE"]).await;
+    nothing_but(&s, since, &["INVITE", "ACK"]).await;
+    s.ends(name, &call_ref).await;
+}
+
+/// He rings while the primary is down, and once: the INVITE's copy draws that
+/// 180 again (RFC 3261 §17.2.1), and the CANCEL leaves.
+#[tokio::test(start_paused = true)]
+async fn a_callee_who_rang_while_no_worker_heard_is_cancelled_by_the_restarted_primary() {
+    let name = "unheard-ringing-cancelled-by-the-restarted-primary";
+    let mut s = Scene::start(name).await;
+    let (mut uas, call_ref) = given_up_before_a_word(&mut s).await;
+    let since = s.recorded();
+
+    s.primary.crash();
+    uas.respond(180, "Ringing").await;
+    s.fh.advance(Duration::from_millis(100)).await;
+    s.primary.restart_in_place().await;
+    s.primary_ready_within(RESTORED_WITHIN).await;
+    s.bob.receive("CANCEL").await.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    nothing_but(&s, since, &["INVITE", "CANCEL", "ACK"]).await;
+    s.ends(name, &call_ref).await;
+}
+
+/// He rings 40 s after he was dialled: the CANCEL is still held for him.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_held_past_timer_b_leaves_the_restarted_primary_when_he_rings() {
+    let name = "cancel-held-past-timer-b-leaves-the-restarted-primary";
+    let mut s = Scene::start(name).await;
+    let (mut uas, call_ref, since) = cancelled_before_a_word(&mut s).await;
+
+    s.fh.advance(Duration::from_secs(40)).await;
+    uas.respond(180, "Ringing").await;
+    s.bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
+    uas.respond(487, "Request Terminated").await;
+    s.bob.receive("ACK").await;
+    nothing_but(&s, since, &["INVITE", "CANCEL", "ACK"]).await;
+    s.ends(name, &call_ref).await;
+}
+
+/// The callee's INVITE, unanswered, of a call its caller cancelled.
+async fn given_up_before_a_word(s: &mut Scene) -> (ServerTxn, String) {
+    let (mut call, uas, call_ref) = s.unanswered().await;
+    slow_link(s).await;
+    call.cancel().await.expect(200).await;
+    call.expect(487).await;
+    s.fh.advance(Duration::from_millis(100)).await;
+    s.bob.drain().await;
+    (uas, call_ref)
+}
+
+/// [`given_up_before_a_word`], the primary restarted in place since; and where
+/// the trace then stood.
+async fn cancelled_before_a_word(s: &mut Scene) -> (ServerTxn, String, usize) {
+    let (uas, call_ref) = given_up_before_a_word(s).await;
+    let since = s.recorded();
+    s.restart_the_primary().await;
+    s.primary_ready_within(RESTORED_WITHIN).await;
+    (uas, call_ref, since)
+}
+
+/// Since `since` the callee took `methods` alone, their repeats apart.
+async fn nothing_but(s: &Scene, since: usize, methods: &[&str]) {
+    s.fh.advance(2 * T1).await;
+    let to_bob = s.reached(s.bob.addr(), since);
+    let mut took: Vec<_> = to_bob.iter().filter_map(|line| line.split(' ').next()).collect();
+    took.dedup();
+    assert_eq!(took, methods, "{to_bob:?}");
 }
 
 /// A call the callee answered and hung up before the caller's ACK, its

@@ -63,11 +63,26 @@ impl Scene {
         let mut uas = self.bob.receive("INVITE").await;
         uas.respond(180, "Ringing").await;
         call.expect(180).await;
+        let call_ref = self.replicated().await;
+        (call, uas, call_ref)
+    }
+
+    /// [`Scene::ringing`] of a callee who answers nothing yet.
+    pub(crate) async fn unanswered(&self) -> (ClientInvite, ServerTxn, String) {
+        let mut call = self.invite().await;
+        call.expect(100).await;
+        let uas = self.bob.receive("INVITE").await;
+        let call_ref = self.replicated().await;
+        (call, uas, call_ref)
+    }
+
+    /// The `callRef` of the scene's one call, once its last turn is replicated.
+    async fn replicated(&self) -> String {
         self.fh.advance(Duration::from_millis(500)).await;
         let call_ref = self.call_ref();
         assert!(self.primary.serves(&call_ref), "the primary serves the call");
         assert!(self.backup.is_synchronized_backup(&call_ref).await, "its backup holds it");
-        (call, uas, call_ref)
+        call_ref
     }
 
     /// The `callRef` of the scene's one call.

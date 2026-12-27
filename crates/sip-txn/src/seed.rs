@@ -39,8 +39,8 @@ pub enum TxnSeed {
         ack_ahead: Option<(Vec<u8>, SocketAddr)>,
         bound_ms: Option<u64>,
     },
-    /// A client INVITE this side sent toward `dest` that nothing answered and
-    /// Timer B ended (RFC 3261 §17.1.1.2): keyed and attributed as
+    /// A client INVITE this side sent toward `dest` that nothing answered by
+    /// its Timer B (RFC 3261 §17.1.1.2): keyed and attributed as
     /// `ClientInvite` is, held for `bound_ms` from the seed, what is left of
     /// the give-up's hold. Nothing is sent for it and its end is not reported.
     /// A late provisional releases `cancel` (§9.1); a late final is taken as on

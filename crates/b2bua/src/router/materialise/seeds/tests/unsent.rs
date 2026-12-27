@@ -50,19 +50,34 @@ fn an_ended_call_leaves_its_primary_the_open_requests_it_sent_itself() {
     assert_eq!(branches, [Some("z9hG4bK-sent-here")]);
 }
 
-/// The CANCEL of an ended call's INVITE leaves with no INVITE ahead of it, so
-/// only on an INVITE the record holds a provisional for (RFC 3261 §9.1).
+/// The CANCEL of an ended call's INVITE leaves alone where the record holds a
+/// provisional for that INVITE. Else it is held for one (RFC 3261 §9.1), the
+/// INVITE sent once more until 64·T1 past its first copy.
 #[test]
-fn an_ended_call_leaves_the_cancel_of_a_callee_who_rang_and_no_invite() {
+fn an_ended_call_leaves_the_cancel_of_its_callee() {
     let seeds = |call: &Call| unsent_seeds(call, "w0", ENDED_AT);
     let rang = seeds(&dialled_by("w0", LegState::Early, true));
     assert!(
         matches!(&rang[..], [TxnSeed::ClientInvite { provisional: true, cancel: Some(_), .. }]),
         "a CANCEL alone: {rang:?}"
     );
+    let silent = seeds(&dialled_by("w0", LegState::Trying, true));
     assert!(
-        seeds(&dialled_by("w0", LegState::Trying, true)).is_empty(),
-        "no provisional on record"
+        matches!(
+            &silent[..],
+            [TxnSeed::ClientInvite {
+                provisional: false,
+                cancel: Some(_),
+                bound_ms: Some(31_000),
+                ..
+            }]
+        ),
+        "no provisional on record: {silent:?}"
+    );
+    let late = unsent_seeds(&dialled_by("w0", LegState::Trying, true), "w0", 32_000);
+    assert!(
+        matches!(&late[..], [TxnSeed::ClientGivenUp { cancel: Some(_), .. }]),
+        "past 64·T1 no INVITE leaves: {late:?}"
     );
     assert!(seeds(&dialled_by("w0", LegState::Early, false)).is_empty(), "it has no CANCEL");
     assert!(seeds(&dialled_by("w1", LegState::Early, true)).is_empty(), "the other owner's");
@@ -80,5 +95,6 @@ fn an_ended_call_leaves_no_cancel_of_a_reinvite() {
     confirmed(&mut leg).sent_invite = Some(round);
     let call = ended(call_with(LegState::Confirmed, leg));
     assert_eq!(client_branches(&seeds_for(&call, ENDED_AT)), [REINVITE_BRANCH]);
-    assert!(client_branches(&unsent_seeds(&call, "w0", ENDED_AT)).is_empty());
+    let left = unsent_seeds(&call, "w0", ENDED_AT);
+    assert!(left.is_empty(), "{left:?}");
 }

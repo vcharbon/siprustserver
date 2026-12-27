@@ -6,6 +6,7 @@ use super::*;
 use crate::router::materialise::given_up_dialled::given_up_seeds;
 use crate::router::materialise::{
     dialled_invite_seeds, has_invite_to_serve, holds_cancel_on, may_be_taken_over_for_an_invite,
+    unsent_seeds,
 };
 
 const SENT_AT_MS: i64 = 100_000;
@@ -60,6 +61,17 @@ fn past_timer_b_the_invite_is_held_with_its_cancel_for_64_t1() {
     assert_eq!(at(TIMER_B_AT_MS), [(32_000, true)]);
     assert_eq!(at(TIMER_B_AT_MS + 31_999), [(1, true)]);
     assert_eq!(at(TIMER_B_AT_MS + 32_000), []);
+}
+
+/// The primary that takes the call back ended holds that CANCEL as long.
+#[test]
+fn an_ended_call_holds_its_dead_hops_cancel_past_timer_b() {
+    let mut call = rerouted(true);
+    let leg = call.b_legs.first_mut().expect("the dead hop's leg");
+    leg.invite.as_mut().expect("dialled").relayed_by = call::RelayOwner::new("w0", "a-boot");
+    let at = |ordinal, now_ms| held(&unsent_seeds(&call, ordinal, now_ms));
+    assert_eq!(at("w0", TIMER_B_AT_MS + 4_000), [(28_000, true)]);
+    assert_eq!(at("w1", TIMER_B_AT_MS + 4_000), [], "the other owner's");
 }
 
 #[test]
