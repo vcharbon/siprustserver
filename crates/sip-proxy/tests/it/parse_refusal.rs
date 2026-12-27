@@ -1,11 +1,12 @@
 //! A request the parser refuses is answered `400 Invalid Request`, or `415
-//! Unsupported Media Type` for a body coding it does not decode, by the
-//! proxy's stateless path when its Via / From / To / Call-ID / CSeq read
-//! (RFC 3261 §16.3): to its stamped top Via's response target, every copy
-//! answered again, the ACK to the answer absorbed (the proxy is that INVITE's
-//! UAS) and nothing forwarded. A response, an ACK and a request no response
-//! can echo are dropped unanswered; the answers are capped by a token bucket,
-//! an answer it refuses dropped and counted.
+//! Unsupported Media Type` for a body coding it does not decode, or `505
+//! Version Not Supported` for a SIP version other than 2.0, by the proxy's
+//! stateless path when its Via / From / To / Call-ID / CSeq read (RFC 3261
+//! §16.3): to its stamped top Via's response target, every copy answered
+//! again, the ACK to the answer absorbed (the proxy is that INVITE's UAS) and
+//! nothing forwarded. A response, an ACK and a request no response can echo are
+//! dropped unanswered; the answers are capped by a token bucket, an answer it
+//! refuses dropped and counted.
 
 use crate::common::call_end::{ack_final, busy_at_callee};
 use crate::common::retransmits::{timer_a_copies, TIMER_B};
@@ -184,6 +185,66 @@ async fn a_malformed_invite_is_answered_400_each_copy_and_its_ack_is_absorbed() 
     assert!(rig.to_caller().is_empty(), "the ACK draws nothing");
     assert!(rig.to_worker().is_empty(), "the ACK to the proxy's own 400 ends here");
     assert_eq!(rig.counters(), (0, 2, 0));
+}
+
+/// `request` with its request line's version `version`.
+fn of_version(request: &[u8], version: &str) -> Vec<u8> {
+    let text = std::str::from_utf8(request).expect("text");
+    text.replacen(" SIP/2.0\r\n", &format!(" {version}\r\n"), 1).into_bytes()
+}
+
+/// An INVITE, or the OPTIONS of its lines, that reads.
+fn readable(method: &str, branch: &str) -> Vec<u8> {
+    let invite = String::from_utf8(malformed_invite(branch, FROM)).expect("text");
+    invite.replace("Max-Forwards: abc", "Max-Forwards: 70").replace("INVITE", method).into_bytes()
+}
+
+/// RFC 3261 §21.5.6: a request of another SIP version draws `505`, stated in
+/// SIP/2.0, every copy again under one To-tag, and is not forwarded; the ACK
+/// of an INVITE's draws nothing, in either version.
+#[tokio::test(start_paused = true)]
+async fn another_sip_version_is_answered_505_each_copy_and_its_ack_is_absorbed() {
+    let rig = Rig::new().await;
+    for method in ["INVITE", "OPTIONS"] {
+        let branch = format!("z9hG4bK-version-{method}");
+        let request = of_version(&readable(method, &branch), "SIP/7.0");
+        let mut tags = Vec::new();
+        for copy in 1..=2 {
+            rig.send(&request).await;
+            rig.settle().await;
+            let sent = rig.to_caller();
+            assert_eq!(sent.len(), 1, "copy {copy} of the {method} draws one answer");
+            assert!(sent[0].starts_with(b"SIP/2.0 505 Version Not Supported\r\n"));
+            let resp = response(&sent[0]);
+            assert_eq!(resp.top_via().branch(), Some(branch.as_str()));
+            tags.push(resp.to().tag().expect("a To-tag").to_string());
+            assert!(rig.to_worker().is_empty(), "the {method} is not forwarded");
+        }
+        assert_eq!(tags[0], tags[1], "every copy draws the same To-tag (§8.2.6.2)");
+        if method == "INVITE" {
+            let ack = ack(&branch, &tags[0], "70");
+            rig.send(&of_version(&ack, "SIP/7.0")).await;
+            rig.send(&ack).await;
+            rig.settle().await;
+            assert!(rig.to_caller().is_empty(), "the ACK draws nothing");
+            assert!(rig.to_worker().is_empty(), "the ACK to the proxy's own 505 ends here");
+        }
+    }
+    assert_eq!(rig.counters(), (1, 4, 0), "the ACK of another version alone is dropped unread");
+}
+
+/// A version off `SIP/<digits>.<digits>` is a request line that does not
+/// read: dropped unanswered.
+#[tokio::test(start_paused = true)]
+async fn a_version_off_its_grammar_draws_nothing() {
+    let rig = Rig::new().await;
+    for (sent, version) in (1..).zip(["SIP/x.0", "SIP/7"]) {
+        rig.send(&of_version(&readable("OPTIONS", "z9hG4bK-no-version"), version)).await;
+        rig.settle().await;
+        assert!(rig.to_caller().is_empty(), "{version} draws no answer");
+        assert!(rig.to_worker().is_empty(), "{version} is not forwarded");
+        assert_eq!(rig.counters(), (sent, 0, 0));
+    }
 }
 
 /// An INVITE offering a session description under `content_encoding`; its

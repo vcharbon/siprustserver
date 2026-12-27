@@ -136,8 +136,9 @@ authority = srvr / reg-name
 srvr = [[userinfo] hostport]
 reg-name = 1*(unreserved / escaped / "$" / "," / ";" / ":" / "@" / "&" / "=" / "+")
 query = *uric
-; RFC 4475 §3.1.2.16: another version is 505, the element's answer to a message
-; the parser refuses (must/4475-3.1.2.16-version-unknown).
+; RFC 4475 §3.1.2.16: a request of another version is refused by the parser and
+; answered 505 (must/4475-3.1.2.16-version-unknown); an ACK or a response of one
+; draws nothing.
 SIP-Version = "SIP" "/" "2" "." "0"
 
 Request-Line = Method SP Request-URI SP SIP-Version

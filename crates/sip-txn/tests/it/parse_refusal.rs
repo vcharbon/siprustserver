@@ -1,10 +1,11 @@
-//! A request the parser refuses is answered `400 Invalid Request` at ingress,
-//! `415` for a body coded in an encoding the stack does not decode (§8.2.3),
-//! when its Via / From / To / Call-ID / CSeq read (RFC 3261 §8.2.6): to the
-//! packet's source, with no server transaction, every copy answered again,
-//! and the ACK to the 400 drawing nothing. A response, an ACK and a request
-//! no response can echo are dropped unanswered; the 400s are capped by a
-//! token bucket, an answer it refuses dropped and counted.
+//! A request the parser refuses is answered at ingress when its Via / From /
+//! To / Call-ID / CSeq read (RFC 3261 §8.2.6): `400 Invalid Request`, `415`
+//! for a body coded in an encoding the stack does not decode (§8.2.3), `505`
+//! for a SIP version other than 2.0 (§21.5.6). The answer goes to the packet's
+//! source with no server transaction, every copy is answered again, and the
+//! ACK to it draws nothing. A response, an ACK and a request no response can
+//! echo are dropped unanswered; the answers are capped by a token bucket, one
+//! it refuses dropped and counted.
 
 use crate::common;
 use common::*;
@@ -137,6 +138,77 @@ async fn a_coded_description_is_answered_415_accepting_identity() {
     assert!(drain_raw(&stack).is_empty(), "the ACK draws nothing");
     assert!(stack.drain_events().is_empty(), "the ACK to the layer's own 415 ends here");
     assert_eq!(stack.txn.metrics().parse_refusals_answered(), 1);
+}
+
+/// `request` with its request line's version `version`.
+fn of_version(request: &[u8], version: &str) -> Vec<u8> {
+    let text = std::str::from_utf8(request).unwrap();
+    text.replacen(" SIP/2.0\r\n", &format!(" {version}\r\n"), 1).into_bytes()
+}
+
+/// RFC 3261 §21.5.6: a request of another SIP version draws `505`, stated in
+/// SIP/2.0 and stateless: every copy draws it again under one To-tag, no
+/// transaction opens, nothing reaches the consumer. The ACK of an INVITE's
+/// draws nothing, in either version.
+#[tokio::test(start_paused = true)]
+async fn another_sip_version_is_answered_505_each_copy_and_its_ack_draws_nothing() {
+    let mut stack = stack().await;
+    for method in ["INVITE", "OPTIONS"] {
+        let branch = format!("z9hG4bK-version-{method}");
+        let request = inbound_request(method, &branch, "refused@10.0.0.1", None);
+        let request = of_version(&request, "SIP/7.0");
+        let mut tags = Vec::new();
+        for copy in 1..=2 {
+            stack.inject(&request).await;
+            elapse_ms(2 * TRANSIT + 1).await;
+            let sent = drain_raw(&stack);
+            assert_eq!(sent.len(), 1, "copy {copy} of the {method} draws one answer");
+            assert!(sent[0].starts_with(b"SIP/2.0 505 Version Not Supported\r\n"));
+            let resp = response(&sent[0]);
+            assert_eq!(resp.top_via().branch(), Some(branch.as_str()));
+            assert_eq!(resp.cseq().method().as_str(), method);
+            tags.push(resp.to().tag().expect("a To-tag").to_string());
+            assert!(stack.drain_events().is_empty(), "the {method} reaches no consumer");
+            assert_eq!(stack.txn.metrics().active_transactions(), 0, "it opens none");
+        }
+        assert_eq!(tags[0], tags[1], "every copy draws the same To-tag (§8.2.6.2)");
+        if method == "INVITE" {
+            let ack = inbound_request("ACK", &branch, "refused@10.0.0.1", Some(&tags[0]));
+            stack.inject(&of_version(&ack, "SIP/7.0")).await;
+            stack.inject(&ack).await;
+            elapse_ms(2 * TRANSIT + 1).await;
+            assert!(drain_raw(&stack).is_empty(), "the ACK draws nothing");
+            assert!(stack.drain_events().is_empty(), "the ACK to the layer's own 505 ends here");
+        }
+    }
+    let m = stack.txn.metrics();
+    assert_eq!(m.parse_refusals_answered(), 4);
+    assert_eq!(m.parse_errors(), 1, "the ACK of another version alone is dropped unread");
+}
+
+/// A version off `SIP/<digits>.<digits>` is a request line that does not read,
+/// and a response of another version answers nothing here: each is dropped.
+#[tokio::test(start_paused = true)]
+async fn a_version_off_its_grammar_or_on_a_response_draws_nothing() {
+    let mut stack = stack().await;
+    let request = inbound_request("OPTIONS", "z9hG4bK-no-version", "refused@10.0.0.1", None);
+    let resp = "SIP/7.0 200 OK\r\n\
+                Via: SIP/2.0/UDP 127.0.0.1:5070;branch=z9hG4bK-out\r\n\
+                From: <sip:b2bua@127.0.0.1:5070>;tag=b2bua-tag\r\n\
+                To: <sip:bob@10.0.0.1:5555>;tag=bob-tag\r\n\
+                Call-ID: resp@127.0.0.1\r\n\
+                CSeq: 1 OPTIONS\r\n\
+                Content-Length: 0\r\n\r\n";
+    let dropped =
+        [of_version(&request, "SIP/x.0"), of_version(&request, "SIP/7"), resp.as_bytes().to_vec()];
+    for (sent, raw) in (1..).zip(&dropped) {
+        stack.inject(raw).await;
+        elapse_ms(2 * TRANSIT + 1).await;
+        assert!(drain_raw(&stack).is_empty(), "no answer: {}", String::from_utf8_lossy(raw));
+        assert!(stack.drain_events().is_empty());
+        assert_eq!(stack.txn.metrics().parse_errors(), sent);
+    }
+    assert_eq!(stack.txn.metrics().parse_refusals_answered(), 0);
 }
 
 /// The warn-agent is the advertised address, not the bind address; the top

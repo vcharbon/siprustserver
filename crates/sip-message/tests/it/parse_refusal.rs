@@ -4,6 +4,8 @@
 //! reads past a line that breaks the grammar or a gate, so the five are still
 //! read, and reports the first such line; a limit stops it with no partial.
 
+use sip_message::parser::custom::headers::scan_header_name_forms;
+use sip_message::parser::{read_stored, Framing};
 use sip_message::{CustomParser, Method, SipParseError, SipParser, SipParserLimits};
 
 const VIA: &str = "SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-refused";
@@ -82,6 +84,57 @@ fn a_bad_optional_header_leaves_the_partial() {
 fn a_bad_request_uri_leaves_the_partial() {
     let err = refusal(&wire(&invite_lines("INVITE sip:b%G1ob@example.com SIP/2.0", &[])));
     assert!(err.partial().is_some(), "{err:?}");
+}
+
+/// RFC 3261 §21.5.6: a request line that reads but for its version leaves the
+/// partial. The refusal names the version whatever else the request breaks,
+/// since the start line comes first.
+#[test]
+fn another_sip_version_leaves_the_partial() {
+    for version in ["SIP/7.0", "sip/3.0", "SIP/2.1", "SIP/12.34"] {
+        let line = format!("INVITE sip:bob@example.com {version}");
+        let err = refusal(&wire(&invite_lines(&line, &["Expires: x"])));
+        assert_eq!(err.reason, format!("Unsupported SIP version: {version:?}"));
+        let partial = err.partial().expect("the five fields read: a partial");
+        assert_eq!(*partial.method(), Method::Invite);
+        assert_eq!(partial.call_id().as_str(), CALL_ID);
+    }
+}
+
+/// What does not read `SIP/<digits>.<digits>` is no version (RFC 3261 §25.1):
+/// the request line does not read.
+#[test]
+fn a_version_off_its_grammar_leaves_no_partial() {
+    let versions = [
+        "SIP/7",
+        "SIP/7.",
+        "SIP/.0",
+        "SIP/x.0",
+        "SIP/7.0.1",
+        "SIP/-7.0",
+        "SIP7.0",
+        "SIPS/7.0",
+        "HTTP/1.1",
+        "SIP/7.0 ",
+        "",
+    ];
+    for version in versions {
+        let err =
+            refusal(&wire(&invite_lines(&format!("INVITE sip:bob@example.com {version}"), &[])));
+        assert!(err.partial().is_none(), "{version:?}: {err:?}");
+    }
+}
+
+/// A message of another version is accepted by no reading: neither a stored
+/// image, a stream's message, its header fields alone nor its names.
+#[test]
+fn no_reading_accepts_another_sip_version() {
+    let raw = wire(&invite_lines("INVITE sip:bob@example.com SIP/7.0", &[]));
+    let default = CustomParser::new();
+    assert!(default.parse_framed(raw.clone().into(), Framing::Stream).is_err());
+    assert!(default.parse_header_fields(&raw).is_err());
+    assert!(read_stored(&raw).is_err());
+    assert!(scan_header_name_forms(&raw, &SipParserLimits::DEFAULT).is_empty());
 }
 
 /// RFC 3261 §18.3: a datagram shorter than its Content-Length is answered 400.
