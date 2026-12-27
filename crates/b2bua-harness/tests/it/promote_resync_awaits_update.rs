@@ -296,3 +296,60 @@ async fn a_forks_update_offer_over_the_other_forks_draws_491() {
     Resynced::the_same_media_fork_offers_twice("fork-update-over-update", InDialogMethod::Update)
         .await;
 }
+
+/// A took the promoted 200, and her version 2 answers the UPDATE of the second
+/// fork, still ringing. It wins while the first fork's UPDATE waits at A: the
+/// first fork, who holds her version 1, receives her version 3 as her version 2
+/// (RFC 3261 §12.1.2, RFC 3264 §8).
+#[tokio::test(start_paused = true)]
+async fn the_losing_fork_continues_the_version_it_holds() {
+    let h = Harness::with_transit_delay("promote-losing-fork-version", 1);
+    let alice = h.agent_auto("alice").await;
+    let bob = h.agent_auto("bob").await;
+    let (host, port) = (bob.addr().ip().to_string(), bob.addr().port());
+    let b2bua =
+        B2buaSut::route_all_to_with_18x(&host, port, RelayFirst18xStrategy::PromotePemTo200)
+            .tune(|c| c.keepalive_interval_sec = 3_600)
+            .start(&h, "b2bua", &h.next_addr().to_string())
+            .await;
+    let invite = alice.invite(&bob).with_sdp(OFFER).with_header("Supported", "100rel");
+    let mut call = invite.through(b2bua.addr).send().await;
+    let mut uas = bob.receive("INVITE").await;
+    uas.respond(183, "Session Progress")
+        .with_to_tag(FIRST)
+        .with_header("P-Early-Media", "sendrecv")
+        .with_sdp(FIRST_EARLY)
+        .reliable(1)
+        .await;
+    call.expect(200).await;
+    let mut dialog = call.ack().await;
+    bob.receive("PRACK").await.respond(200, "OK").await;
+    uas.respond(183, "Session Progress")
+        .with_to_tag(SECOND)
+        .with_sdp(SECOND_FINAL)
+        .reliable(1)
+        .await;
+    bob.receive("PRACK").await.respond(200, "OK").await;
+    uas.adopt_to_tag(SECOND);
+    let mut moved = uas.dialog().request(InDialogMethod::Update, Some(SECOND_MOVED)).await;
+    alice.receive("UPDATE").await.respond(200, "OK").with_sdp(ALICE_SECOND).await;
+    moved.expect(200).await;
+
+    uas.adopt_to_tag(FIRST);
+    let mut asked = uas.dialog().request(InDialogMethod::Update, Some(FIRST_SECOND)).await;
+    let mut held = alice.receive("UPDATE").await;
+    uas.adopt_to_tag(SECOND);
+    uas.respond(200, "OK").await;
+    bob.receive("ACK").await;
+    held.respond(200, "OK").with_sdp(ALICE_THIRD).await;
+    let heard = asked.expect(200).await;
+
+    alice.receive("INVITE").await.respond(200, "OK").with_sdp(ALICE_THIRD).await;
+    alice.receive("ACK").await;
+    hangup(&mut dialog, &bob).await;
+    settle_until(|| b2bua.is_reaped()).await;
+    b2bua.assert_fully_reaped();
+    let _ = h.finish().await;
+    let received = String::from_utf8_lossy(heard.body()).into_owned();
+    assert_eq!(received, ALICE_THIRD.replace("o=alice 1 3 ", "o=alice 1 2 "));
+}

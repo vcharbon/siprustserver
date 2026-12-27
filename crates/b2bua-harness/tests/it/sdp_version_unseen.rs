@@ -267,3 +267,23 @@ async fn an_offer_a_failed_leg_took_leaves_no_gap_toward_the_next() {
     h.finish().await;
     assert_eq!(received, audio("alice", 2, 10004));
 }
+
+/// alice's version 2 rides a re-INVITE requiring an extension this stack does
+/// not know, refused 420 before any rule reads it (RFC 3261 §8.2.2.3): bob
+/// never saw it, and receives her retry's version 3 as her version 2.
+#[tokio::test(start_paused = true)]
+async fn an_offer_refused_before_the_rules_leaves_no_gap() {
+    let (s, mut alice, _bob) = talking("sdp-version-unseen-refused-at-the-gate").await;
+    let mut refused = alice
+        .send_request(InDialogMethod::Invite)
+        .with_sdp(&audio("alice", 2, 10002))
+        .with_header("Require", "an-extension-unknown-here")
+        .send()
+        .await;
+    refused.expect(420).await;
+    let received =
+        reinvite(&mut alice, &s.bob, &audio("alice", 3, 10004), &audio("bob", 2, 20002)).await;
+    s.hangup(&mut alice).await;
+    s.finish().await;
+    assert_eq!(received, audio("alice", 2, 10004));
+}
