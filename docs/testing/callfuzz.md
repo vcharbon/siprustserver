@@ -108,7 +108,8 @@ The `switched` check reads the parties' datagrams of each call that moved:
 - `stale_media`: the first destination's address in what the caller is told after the switch.
 
 Not drawn: a first destination that sends a `100` and nothing more (a proxy waits 3 minutes on it,
-§16.6), a redirection or a challenge, a third destination, `reattempt`.
+§16.6), a redirection or a challenge, a third destination, `reattempt`. Each destination rings a
+few seconds at most, its trains and PRACK holds shorter than `fz_cell`'s: two set-ups fit one wait.
 
 ## Read
 

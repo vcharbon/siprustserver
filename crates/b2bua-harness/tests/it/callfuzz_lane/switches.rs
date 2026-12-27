@@ -12,10 +12,10 @@ use super::{fuzz_one, lane_config};
 const CALLS: usize = 12;
 
 /// Whether the second destination answers a caller who heard no provisional of
-/// it, on whose one dialog the first described its media.
+/// it, on a dialog the first may have described its media on: any it rang on
+/// may carry a description.
 fn answers_unheard(cell: &Cell) -> bool {
-    let described = matches!(cell.before, Before::EarlyMedia | Before::Reliable);
-    described && cell.outcome == Outcome::AnswersUnrung
+    cell.before != Before::Nothing && cell.outcome == Outcome::AnswersUnrung
 }
 
 /// The first [`CALLS`] calls the lane draws whose first destination `fails`
