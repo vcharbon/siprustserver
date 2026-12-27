@@ -199,3 +199,18 @@ async fn an_endpoint_that_does_not_carry_its_homes_transport_is_refused() {
         assert_eq!(spawned.err(), Some(refused));
     }
 }
+
+/// Behind the front proxy a home whose peers use TLS is served on the link, over TCP:
+/// one given an endpoint of its own over UDP is refused as any other.
+#[test]
+fn a_home_behind_the_front_proxy_is_served_on_an_endpoint_over_tcp() {
+    let mut config = config();
+    config.front = crate::config::Front::single_face("192.0.2.1", 5060);
+    config.homes[1].transport = Transport::Tls;
+    let carried = |by| super::check_carriers(&config, [Transport::Udp, by].into_iter());
+    assert_eq!(carried(Transport::Tcp), Ok(()));
+    for other in [Transport::Udp, Transport::Tls] {
+        let refused = HomesRefused::Transport { place: 1, stated: Transport::Tcp };
+        assert_eq!(carried(other), Err(refused));
+    }
+}

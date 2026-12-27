@@ -21,7 +21,9 @@ pub struct Home {
     pub ip: HomeAddress,
     /// The port every Via and Contact of a leg on this home states.
     pub port: u16,
-    /// The transport every message of a leg on this home uses.
+    /// The transport the peers of a leg on this home use, which its Contact states:
+    /// what carries its messages too, but behind the front proxy
+    /// ([`B2buaConfig::home_carrier`]).
     pub transport: Transport,
     /// The host the Contact of a leg on this home states, on the port of the
     /// home, where it is not [`ip`](Self::ip): the name of the certificate this
@@ -183,12 +185,37 @@ impl B2buaConfig {
         (host, home.contact_port.unwrap_or(own.1))
     }
 
-    /// The transport of the home `name` names: the first's for `None`, and for
-    /// a name no home bears.
+    /// The transport the peers of the home `name` names use: the first's for `None`,
+    /// and for a name no home bears.
     pub fn home_transport(&self, name: Option<&str>) -> Transport {
         let further = self.home_index(name).filter(|index| *index > 0);
         let home = further.and_then(|index| self.homes.get(usize::from(index)));
         home.map_or(self.sip_transport, |home| home.transport)
+    }
+
+    /// The transport that carries the messages of a leg on the home `name` names, which
+    /// its Via states: its peers' own, but for a further home behind the front proxy
+    /// TCP, the proxy's link, whatever the peers of its outside address use.
+    pub fn home_carrier(&self, name: Option<&str>) -> Transport {
+        self.home_index(name).map_or(self.sip_transport, |place| self.carrier_at(place))
+    }
+
+    /// [`home_carrier`](Self::home_carrier) of the home at `place`.
+    pub fn carrier_at(&self, place: u8) -> Transport {
+        let further = self.homes.get(usize::from(place)).filter(|_| place > 0);
+        match further {
+            None => self.sip_transport,
+            Some(home) if self.front == Front::Standalone => home.transport,
+            Some(_) => Transport::Tcp,
+        }
+    }
+
+    /// Whether a leg on the home at `place` is with an authenticated peer of its own:
+    /// over TLS, the first home behind the front proxy apart, whose every connection
+    /// is with the proxy.
+    pub fn knows_peers_at(&self, place: u8) -> bool {
+        self.home_transport(self.home_name(place)) == Transport::Tls
+            && (place > 0 || self.front == Front::Standalone)
     }
 
     /// Whether a leg on the home `name` names may dial a URI that is `secure`,
@@ -220,7 +247,7 @@ impl B2buaConfig {
         let (host, port) = via.host_port();
         let (own, own_port) = self.home_address(name);
         port == own_port
-            && Transport::of_via(via) == Some(self.home_transport(name))
+            && Transport::of_via(via) == Some(self.home_carrier(name))
             && same_address(host, own)
     }
 
@@ -231,8 +258,8 @@ impl B2buaConfig {
         self.home_at(host, port, Transport::of_via(via)?)
     }
 
-    /// The place among the node's homes of the one at `(host, port)` over
-    /// `transport`: the first for the node's own address in any spelling,
+    /// The place among the node's homes of the one at `(host, port)` that
+    /// `transport` carries: the first for the node's own address in any spelling,
     /// `None` for an address no home has. A request whose top Via states it
     /// leaves from that home (RFC 3261 §18.1.1).
     pub fn home_at(&self, host: &str, port: u16, transport: Transport) -> Option<u8> {
@@ -241,10 +268,10 @@ impl B2buaConfig {
             return Some(0);
         }
         let ip = address_of(host)?;
-        let place = self.homes.iter().position(|home| {
-            port == home.port && transport == home.transport && ip == home.ip.ip()
-        });
-        place.and_then(|place| u8::try_from(place).ok())
+        let is_at = |(place, home): &(u8, &Home)| {
+            port == home.port && transport == self.carrier_at(*place) && ip == home.ip.ip()
+        };
+        (0..=u8::MAX).zip(&self.homes).find(is_at).map(|(place, _)| place)
     }
 
     /// Each check [`Self::homes`] fails, `out` taking one line per finding:

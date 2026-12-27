@@ -198,6 +198,38 @@ fn a_home_behind_the_proxy_stands_for_one_of_its_outside_addresses() {
     assert_eq!(config.home_address(Some("outside-1")), ("192.0.2.10", 5060));
 }
 
+/// Its peers use TLS and its Via says TCP, what carries the proxy's link: each reader
+/// of a transport reads the one it is about.
+#[test]
+fn a_home_behind_the_proxy_states_what_carries_its_link_in_its_vias_alone() {
+    let config = behind_the_proxy(&[("sip1.example.com", 5061), ("sip2.example.com", 5061)]);
+    let second = Some("outside-1");
+    assert_eq!(config.home_transport(second), Transport::Tls);
+    assert_eq!(config.home_carrier(second), Transport::Tcp);
+    assert_eq!(config.home_carrier(None), Transport::Udp, "the first home's own");
+    let (linked, secured) = (Via::tcp("192.0.2.10", 5060), Via::tls("192.0.2.10", 5060));
+    assert!(config.is_home_stated_by(second, &linked));
+    assert!(!config.is_home_stated_by(second, &secured));
+    assert_eq!(config.home_stated_by(&linked), Some(1), "the first of those it states");
+    assert_eq!(config.home_stated_by(&secured), None);
+    assert!(config.may_dial(true, second));
+    assert!(!config.may_dial(true, None));
+    assert_eq!(config.home_over(Transport::Tls, None), Some(1));
+
+    let alone = B2buaConfig { front: Front::Standalone, ..config };
+    assert_eq!(alone.home_carrier(second), Transport::Tls);
+}
+
+/// A worker whose one home is over TLS has its connections with the proxy itself.
+#[test]
+fn the_first_home_behind_the_proxy_is_carried_by_its_own_transport() {
+    let mut config = behind_the_proxy(&[]);
+    config.sip_transport = Transport::Tls;
+    config.homes[0].transport = Transport::Tls;
+    assert_eq!(config.home_carrier(None), Transport::Tls);
+    assert_eq!(config.home_carrier(Some("inner")), Transport::Tls);
+}
+
 #[test]
 fn a_home_behind_the_proxy_that_stands_for_no_address_of_its_own_is_refused() {
     let refused = |config: B2buaConfig| config.validate_homes().expect_err("a finding");

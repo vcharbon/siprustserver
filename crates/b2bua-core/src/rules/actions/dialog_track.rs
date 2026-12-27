@@ -318,7 +318,7 @@ impl ActionExecutor<'_> {
             Ok(set) => set,
             Err(err) => {
                 let call_ref = &call.call_ref;
-                let over = self.config.home_transport(relay::leg_home(call, leg_id));
+                let over = self.config.home_carrier(relay::leg_home(call, leg_id));
                 let fallback = relay::outbound_proxy_route_set(self.config, over);
                 let route = fallback.first().map(String::as_str).unwrap_or("<none configured>");
                 tracing::warn!(

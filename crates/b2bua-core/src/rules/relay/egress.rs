@@ -119,7 +119,7 @@ fn outbound_proxy_route(
 /// not read: the one loose `Route` at the configured front proxy — the same
 /// entry [`apply_b_leg_egress`] preloads for a pre-confirmation b-leg — so
 /// in-dialog requests keep traversing the proxy instead of going pod-direct.
-/// `over` is the transport of the leg's home. Empty when no outbound proxy is
+/// `over` is what carries the messages of the leg's home. Empty when no outbound proxy is
 /// configured.
 pub fn outbound_proxy_route_set(config: &B2buaConfig, over: Transport) -> Vec<String> {
     outbound_proxy_route(config, over).map(|(route, _)| route.to_wire()).into_iter().collect()

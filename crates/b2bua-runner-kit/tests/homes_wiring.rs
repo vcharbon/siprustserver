@@ -580,7 +580,8 @@ async fn each_spawn_refusal_names_itself() {
     assert!(deps.replication.is_some());
     assert_eq!(
         base.spawn(deps, Vec::new(), ConfigCheck::new()).err().expect("refused"),
-        "2 homes on a replicated worker with no front proxy: a seed names no home"
+        "2 homes on a replicated worker with no front proxy: a message one worker hands to \
+         another names no home"
     );
 }
 

@@ -36,7 +36,7 @@ impl<'a> LocalAddress<'a> {
     /// The address of the home `home` names under `config`.
     pub fn of(config: &'a B2buaConfig, home: Option<&str>) -> Self {
         let (ip, port) = config.home_address(home);
-        Self { ip, port, transport: config.home_transport(home) }
+        Self { ip, port, transport: config.home_carrier(home) }
     }
 }
 
