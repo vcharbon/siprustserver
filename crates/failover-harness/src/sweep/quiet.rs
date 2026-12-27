@@ -37,6 +37,7 @@ use crate::cluster::ClusterRecipe;
 use crate::harness::connections::UNACKNOWLEDGED;
 use crate::turn_points::{Turn, TurnAt, TurnPoint};
 use crate::windows::Tier;
+use crate::FailoverHarness;
 
 /// How long before the message that ends a silence the incident strikes: as it
 /// leaves; while the backup still reads the primary's last frame as life; and
@@ -392,6 +393,19 @@ fn is_quiet(cell: &CellReport) -> bool {
 /// Whether a call silent for `silent_for` is quiet.
 pub(super) fn is_quiet_for(silent_for: Duration) -> bool {
     silent_for >= WritePath::default().sync_cap
+}
+
+/// A call of `shape` over connections with a message on its way within `silent_for` of the
+/// strike may lose one request with its worker, which nobody sends again: its parties may
+/// each miss that one.
+pub(super) fn excuse_what_dies_unread(
+    shape: &dyn SweepShape,
+    silent_for: Duration,
+    fh: &FailoverHarness,
+) {
+    if shape.connections().is_some() && !is_quiet_for(silent_for) {
+        fh.excuse_one_lost_request();
+    }
 }
 
 /// Whether the parties of the call of `cell` are promised nothing: `shape` is on

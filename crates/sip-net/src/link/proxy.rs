@@ -128,7 +128,7 @@ impl Shared {
         loop {
             let opened = Instant::now();
             let take = |message: Bytes| self.take(&line, message);
-            let counted = |stream: &Box<dyn CountedStream>| stream.unacknowledged();
+            let counted = |stream: &_| CountedStream::unacknowledged(AsRef::as_ref(stream));
             let ended = line.carry((stream, counted), limits, take, take_back).await;
             if ended.reason == CloseReason::Framing {
                 bump(&self.end.tally.misread);

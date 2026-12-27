@@ -325,9 +325,9 @@ fn a_scoped_out_worker_is_judged_by_the_rules_decided_at_one_node_alone() {
     assert_eq!(gating(&[WORKER]), [TIER_RULE]);
 }
 
+/// The table, not the strikes, orders the rows.
 #[test]
 fn the_first_row_in_table_order_takes_a_finding() {
-    // Struck in the other order: the table, not the strikes, orders them.
     let acceptance = opened(&["W-split-cseq", "W-split-two-byes"], 0);
     let capture = CaptureIndex::new(vec![
         entry(1, request("BYE", 4, "z9hG4bK-a")),
@@ -370,10 +370,10 @@ fn a_once_per_dialog_row_takes_the_first_request_of_a_dialog() {
     assert_eq!(take(3), None, "a second request of the dialog");
 }
 
+/// A stall's split row and its kill's row both take a CANCEL of an answered INVITE once
+/// per dialog: together, still once.
 #[test]
 fn two_once_per_dialog_rows_of_one_rule_take_one_request_of_a_dialog() {
-    // A stall's split row and its kill's row both take a CANCEL of an
-    // answered INVITE once per dialog: together, still once.
     let acceptance = opened(&["W-split-cancel-answered", "W-kill-cancel-answered"], 0);
     let answered = |cseq| {
         format!(

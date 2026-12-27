@@ -192,9 +192,7 @@ pub async fn run_cell(
                 silent_for = quiet::silent_for(&entries, now_ms(&cluster));
                 unaccepted =
                     !cut.incident.loses_no_worker() && !new_call::accepted(entries, alice);
-                if shape.connections().is_some() && !quiet::is_quiet_for(silent_for) {
-                    cluster.fh.excuse_one_lost_request();
-                }
+                quiet::excuse_what_dies_unread(shape, silent_for, &cluster.fh);
                 let strike = strike(&mut cluster, &placement, cut, held);
                 if goal_drop_row(strike, level).is_some() {
                     ctx.accept_clean_ends();
@@ -282,14 +280,10 @@ pub async fn run_cell(
         cell.silences = quiet::silences(&entries, placed_ms, primary_addr, turn_before);
         cell.windows = window::measure(&turn_points, &call_ref, &turns, &entries, primary);
     }
-    for fired in cluster.fh.fired_rows() {
-        cell.fire(fired.row);
-    }
+    cluster.fh.fired_rows().into_iter().for_each(|fired| cell.fire(fired.row));
     let promised_nothing = quiet::is_promised_nothing(shape, &cell);
-    let mut failures: Vec<String> = unanswered(&parties.given_up(), fails_fast)
-        .into_iter()
-        .filter(|_| !promised_nothing)
-        .collect();
+    let given_up = if promised_nothing { Vec::new() } else { parties.given_up() };
+    let mut failures: Vec<String> = unanswered(&given_up, fails_fast).into_iter().collect();
     match (cut, struck) {
         (Some(cut), Some(strike)) => {
             let dead = aftermath.dead_turns().unwrap_or(&turns);
