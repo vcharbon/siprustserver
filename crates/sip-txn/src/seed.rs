@@ -45,17 +45,21 @@ pub enum TxnSeed {
         bound_ms: Option<u64>,
         invite_left_ms: Option<u64>,
     },
-    /// A client INVITE this side sent toward `dest` that nothing answered by
-    /// its Timer B (RFC 3261 §17.1.1.2): keyed and attributed as
+    /// A client INVITE this side sent toward `dest`, 64·T1 ago or more, and sends
+    /// no more: Timer B ended it (RFC 3261 §17.1.1.2), or may have. Keyed and attributed as
     /// `ClientInvite` is, held for `bound_ms` from the seed, what is left of
     /// the give-up's hold. Nothing is sent for it and its end is not reported.
-    /// A late provisional releases `cancel` (§9.1); a late final is taken as on
-    /// the node that gave up.
+    /// A late provisional releases `cancel` (§9.1); a late non-2xx is ACKed.
+    /// `takes_2xx` says a late 2xx to a re-INVITE is handed up, for the consumer
+    /// to ACK (§13.2.2.4): the record does not rule out that its target rang,
+    /// and one who rang is under no Timer B. Else it is owed nothing (RFC 6026
+    /// §7.2). One to a dialling INVITE is always handed up.
     ClientGivenUp {
         invite: SipRequest,
         dest: SocketAddr,
         cancel: Option<Box<SipRequest>>,
         bound_ms: u64,
+        takes_2xx: bool,
     },
     /// A client INVITE this side sent toward `dest` that took a non-2xx
     /// final, its ACK not known to have left: `invite` as it left, keyed by

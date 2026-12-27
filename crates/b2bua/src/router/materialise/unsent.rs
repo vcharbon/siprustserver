@@ -86,5 +86,6 @@ fn cancelled_seed(mut seed: TxnSeed, leg: &Leg, now_ms: i64) -> TxnSeed {
         dest: *dest,
         cancel: cancel.take(),
         bound_ms: TIMER_B,
+        takes_2xx: false,
     }
 }

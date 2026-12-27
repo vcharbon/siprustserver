@@ -10,7 +10,7 @@ use crate::common;
 use call::TxnKind;
 use common::*;
 use sip_message::SipMessage;
-use sip_txn::TransactionEvent;
+use sip_txn::{TransactionEvent, TxnSeed};
 
 /// Past Timer B (64·T1).
 const PAST_TIMER_B_MS: u64 = 32_100;
@@ -111,4 +111,27 @@ async fn a_2xx_to_a_dialling_invite_past_its_timer_b_is_handed_up() {
     elapse_ms(20).await;
     assert_eq!(handed_up(&stack.drain_events(), 200), vec![true]);
     assert_eq!(stack.txn.metrics().late_2xx_dropped(), 0);
+}
+
+/// A re-INVITE another node gave up on: its late 2xx is handed up where the
+/// seed says a target who rang is not ruled out, else absorbed.
+#[tokio::test(start_paused = true)]
+async fn a_2xx_to_a_reinvite_seeded_as_given_up_is_handed_up_where_the_seed_takes_it() {
+    for takes_2xx in [true, false] {
+        let mut stack = Stack::build(5, 64, 64).await;
+        let branch = "z9hG4bK-reinvite-given-up";
+        let given_up = TxnSeed::ClientGivenUp {
+            invite: outbound_reinvite(branch),
+            dest: addr(PEER),
+            cancel: None,
+            bound_ms: 9_000,
+            takes_2xx,
+        };
+        stack.txn.seed("self|call-given-up", vec![given_up]).await.unwrap();
+        stack.inject(&reinvite_response(200, "OK", branch)).await;
+        elapse_ms(20).await;
+        let taken = if takes_2xx { vec![true] } else { vec![] };
+        assert_eq!(handed_up(&stack.drain_events(), 200), taken, "takes_2xx {takes_2xx}");
+        assert_eq!(stack.txn.metrics().late_2xx_dropped(), u64::from(!takes_2xx));
+    }
 }

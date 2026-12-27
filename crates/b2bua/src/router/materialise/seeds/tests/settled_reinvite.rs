@@ -109,3 +109,19 @@ fn a_copy_holds_the_cancel_of_a_settled_relay_sent_no_more_or_not() {
     assert!(!holds_cancel_on(&call, REINVITE_BRANCH, HELD_UNTIL_MS));
     assert!(!holds_cancel_on(&ended(), REINVITE_BRANCH, TIMER_B_AT_MS), "it was not CANCELled");
 }
+
+/// The record rules out a target who rang for this stack's own re-INVITE Timer B
+/// ended alone: the late 2xx of a settled relay's target is owed its ACK.
+#[test]
+fn a_late_2xx_is_taken_for_a_settled_relay_and_not_for_an_own_reinvite_timer_b_ended() {
+    let takes_2xx = |call: &Call| -> Vec<bool> {
+        let seeds = given_up_seeds(call, TIMER_B_AT_MS, &ImageReads::default());
+        let taken = seeds.iter().filter_map(|s| match s {
+            TxnSeed::ClientGivenUp { takes_2xx, .. } => Some(*takes_2xx),
+            _ => None,
+        });
+        taken.collect()
+    };
+    assert_eq!(takes_2xx(&relayed(true)), [true]);
+    assert_eq!(takes_2xx(&ended()), [false]);
+}

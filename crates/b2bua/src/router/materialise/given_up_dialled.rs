@@ -8,9 +8,11 @@
 //!   the CANCEL he is owed leaves on his next provisional, however late.
 //!
 //! Each waits for what its hop may still send: a provisional, which releases
-//! the CANCEL held on it (RFC 3261 §9.1), or a late final, a non-2xx ACKed
-//! (§17.1.1.3) and a 2xx owed nothing (RFC 6026 §7.2). None is in flight: it
-//! brings no takeover of its own.
+//! the CANCEL held on it (RFC 3261 §9.1), or a late final. A non-2xx is ACKed
+//! (§17.1.1.3). A 2xx to the settled relay is ACKed too (§13.2.2.4) and never
+//! relayed, its target having rung or not: its originator holds a final. One to
+//! this stack's own re-INVITE is owed nothing (RFC 6026 §7.2). None is in
+//! flight: it brings no takeover of its own.
 
 use call::{Call, Dialog, Leg, OutboundInvite};
 use sip_message::header::same_branch;
@@ -48,7 +50,7 @@ pub(in crate::router) fn holds_cancel_on(call: &Call, branch: &str, now_ms: i64)
 fn dialled(leg: &Leg, now_ms: i64, reads: &ImageReads) -> Option<TxnSeed> {
     let dialled = leg.outbound_invite().filter(|i| i.final_received.is_none())?;
     let bound_ms = left_past(dialled.timer_b_at_ms()?, now_ms)?;
-    given_up(dialled_seed(leg, dialled, leg.invite.as_ref()?, reads)?, bound_ms)
+    given_up(dialled_seed(leg, dialled, leg.invite.as_ref()?, reads)?, bound_ms, false)
 }
 
 /// The re-INVITE `dialog` last sent, held from the Timer B that ended it, its
@@ -56,7 +58,8 @@ fn dialled(leg: &Leg, now_ms: i64, reads: &ImageReads) -> Option<TxnSeed> {
 /// originator, until 64·T1 past its bound (module doc).
 fn reinvite(dialog: &Dialog, now_ms: i64, reads: &ImageReads) -> Option<TxnSeed> {
     let record = dialog.sent_invite.as_ref()?;
-    let bound_ms = if call::helpers::invite_round_ended(dialog, record.outbound_cseq) {
+    let ended = call::helpers::invite_round_ended(dialog, record.outbound_cseq);
+    let bound_ms = if ended {
         left_past(record.deadline_ms?, now_ms)?
     } else if call::helpers::invite_awaits_final(dialog) && settled_past_timer_b(record, now_ms) {
         let ends_at = record.deadline_ms?.saturating_add(OutboundInvite::TIMER_B_MS);
@@ -64,7 +67,7 @@ fn reinvite(dialog: &Dialog, now_ms: i64, reads: &ImageReads) -> Option<TxnSeed>
     } else {
         return None;
     };
-    given_up(reinvite_seed(record.sent.as_ref()?, record, reads)?, bound_ms)
+    given_up(reinvite_seed(record.sent.as_ref()?, record, reads)?, bound_ms, !ended)
 }
 
 /// What is left at `now_ms` of the hold that follows a Timer B fired at
@@ -74,10 +77,10 @@ fn left_past(timer_b_at: i64, now_ms: i64) -> Option<u64> {
     (timer_b_at <= now_ms).then(|| left_until(timer_b_at.saturating_add(hold), hold, now_ms))?
 }
 
-fn given_up(seed: TxnSeed, bound_ms: u64) -> Option<TxnSeed> {
+fn given_up(seed: TxnSeed, bound_ms: u64, takes_2xx: bool) -> Option<TxnSeed> {
     match seed {
         TxnSeed::ClientInvite { invite, dest, cancel, .. } => {
-            Some(TxnSeed::ClientGivenUp { invite, dest, cancel, bound_ms })
+            Some(TxnSeed::ClientGivenUp { invite, dest, cancel, bound_ms, takes_2xx })
         }
         _ => None,
     }

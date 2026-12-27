@@ -102,6 +102,7 @@ async fn a_seed_past_timer_b_sends_only_the_cancel_a_late_provisional_releases()
         dest: addr(PEER),
         cancel: cancel(),
         bound_ms: 9_000,
+        takes_2xx: false,
     };
     assert_eq!(stack.txn.seed(CALL_REF, vec![given_up]).await.unwrap(), 1);
     elapse_ms(8_000).await;
@@ -126,6 +127,7 @@ async fn a_late_200_to_a_seed_past_timer_b_goes_up_and_drops_its_cancel() {
         dest: addr(PEER),
         cancel: cancel(),
         bound_ms: 9_000,
+        takes_2xx: false,
     };
     stack.txn.seed(CALL_REF, vec![given_up]).await.unwrap();
     stack.inject(&response_bytes(200, "OK", "INVITE", BRANCH, CALL_ID, true)).await;
@@ -153,6 +155,7 @@ async fn a_seed_past_timer_b_is_gone_at_the_end_of_its_hold() {
         dest: addr(PEER),
         cancel: cancel(),
         bound_ms: 9_000,
+        takes_2xx: false,
     };
     stack.txn.seed(CALL_REF, vec![given_up]).await.unwrap();
     elapse_ms(9_100).await;

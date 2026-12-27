@@ -83,8 +83,9 @@ impl Owner {
                     }
                     went_in
                 }
-                TxnSeed::ClientGivenUp { invite, dest, cancel, bound_ms } => {
-                    self.seed_client_given_up(call_ref, invite, dest, cancel, bound_ms)
+                TxnSeed::ClientGivenUp { invite, dest, cancel, bound_ms, takes_2xx } => {
+                    let sent = (invite, dest);
+                    self.seed_client_given_up(call_ref, sent, cancel, bound_ms, takes_2xx)
                 }
                 TxnSeed::ClientRejected { invite, dest, bound_ms } => {
                     self.seed_client_rejected(call_ref, invite, dest, bound_ms)
@@ -422,18 +423,25 @@ impl Owner {
     /// A client INVITE Timer B ended on the node that sent it, keyed and
     /// attributed as [`seed_client_invite`](Self::seed_client_invite) does,
     /// held for `bound_ms` from now as that node's give-up holds it, `cancel`
-    /// awaiting a late provisional (RFC 3261 §9.1). `false` when the INVITE
-    /// names no branch or a client transaction holds it.
+    /// awaiting a late provisional (RFC 3261 §9.1). Where it `takes_2xx`, a late
+    /// one is handed up, as after a give-up in Proceeding
+    /// ([`Transaction::owes_2xx_nothing`](super::txn::Transaction::owes_2xx_nothing)).
+    /// `false` when the INVITE names no branch or a client transaction holds it.
     fn seed_client_given_up(
         &mut self,
         call_ref: &str,
-        invite: SipRequest,
-        dest: SocketAddr,
+        (invite, dest): (SipRequest, SocketAddr),
         cancel: Option<Box<SipRequest>>,
         bound_ms: u64,
+        takes_2xx: bool,
     ) -> bool {
         let Some(branch) = self.vacant_client_branch(&invite) else { return false };
-        self.open_txn(client_invite_head(call_ref, &branch, invite, dest, TxnState::Trying));
+        let head = client_invite_head(call_ref, &branch, invite, dest, TxnState::Trying);
+        self.open_txn_with(head, |txn| {
+            if takes_2xx {
+                txn.timeout_kind = TxnTimeoutKind::Transaction;
+            }
+        });
         self.hold_for(TxnRef::Client(&branch), Hold::GaveUp, ms(bound_ms));
         if let Some(cancel) = cancel {
             self.seed_held_cancel(&branch, *cancel, dest);
