@@ -335,8 +335,8 @@ async fn an_in_dialog_request_past_the_bound_is_forwarded() {
     let to = ack.raw_text(HeaderName::To).next().expect("a To").to_string();
     assert!("To: ".len() + to.len() > LINE_BOUND, "the tagged To is past the bound");
 
-    let bye =
-        generate_bye_for_2xx_from_invite(&initial, &ok, 2, "z9hG4bK-bound-bye").expect("a BYE");
+    let bye = generate_bye_for_2xx_from_invite(&initial, &ok, 2, "z9hG4bK-bound-bye", &[])
+        .expect("a BYE");
     rig.caller.send_to(bye.image(), addr(PROXY)).await.expect("sent");
     settle().await;
     let forward = rig.worker.try_recv().expect("the BYE is forwarded").raw.to_vec();

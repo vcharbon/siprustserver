@@ -1,11 +1,13 @@
 //! Where the transactions rebuilt from a call's record live and whom they are with
 //! ([`seed`]): on the home of their leg and with its peer (ADR-0080, ADR-0087), as the
-//! node that opened them had them. One that is of no leg here is not opened.
+//! node that opened them had them, and what the BYE of a late 2xx to one states. One that
+//! is of no leg here is not opened.
 
+use b2bua_core::rules::crossed_cancel;
 use call::{Call, Leg};
 use sip_net::stream::PeerName;
 use sip_net::PeerAt;
-use sip_txn::{HomeId, HomedSeed, ServerTxnKey, TxnSeed};
+use sip_txn::{HomeId, HomedSeed, SeededBye, ServerTxnKey, TxnSeed};
 
 use super::RouterCtx;
 use crate::config::B2buaConfig;
@@ -29,7 +31,7 @@ pub(super) async fn seed_over(
             tracing::warn!(call_ref = %call.call_ref,
                 "a transaction of the record is of no leg on a home served here: not rebuilt");
         }
-        placed
+        placed.map(|seed| HomedSeed { bye: seeded_bye(ctx, call, &seed.txn), ..seed })
     };
     let seeds: Vec<HomedSeed> = seeds.into_iter().filter_map(place).collect();
     ctx.txn.seed_over(&call.call_ref, seeds, over).await.ok()
@@ -47,7 +49,37 @@ fn placed(config: &B2buaConfig, call: &Call, txn: TxnSeed) -> Option<HomedSeed> 
         None => None,
         Some(peer) => Some(PeerAt { name: PeerName::new(&peer.name).ok()?, last_at: peer.last_at }),
     };
-    Some(HomedSeed { txn, home, peer })
+    Some(HomedSeed { txn, home, peer, bye: SeededBye::default() })
+}
+
+/// What the BYE of a dialog a late 2xx to `txn` opens states, `txn` the INVITE that
+/// dialled its leg of `call`: numbered above every request of this stack on that dialog
+/// the record holds (RFC 3261 §12.2.1.1) and, that INVITE cancelled, the lines of the BYE
+/// a turn of `call` ends it with. Any other transaction draws no such BYE.
+fn seeded_bye(ctx: &RouterCtx, call: &Call, txn: &TxnSeed) -> SeededBye {
+    let (TxnSeed::ClientInvite { invite, .. } | TxnSeed::ClientGivenUp { invite, .. }) = txn else {
+        return SeededBye::default();
+    };
+    let dialled = |leg: &&Leg| {
+        leg.dialled_sent().is_some_and(|sent| invite.top_via().branch() == Some(&sent.branch))
+    };
+    let Some(leg) = leg_of(call, txn).filter(dialled) else { return SeededBye::default() };
+    let dialled_cseq = i64::from(invite.cseq().seq());
+    let spent = leg
+        .dialogs
+        .iter()
+        .filter(|dialog| dialog.our_cseq > dialled_cseq)
+        .filter_map(|dialog| Some((dialog.peer_tag.clone(), u32::try_from(dialog.our_cseq).ok()?)))
+        .collect();
+    if !leg.outbound_invite().is_some_and(|dialled| dialled.cancel_sent) {
+        return SeededBye { spent, lines: Box::default() };
+    }
+    let (lines, skipped) = crossed_cancel::bye_lines(call, leg, &ctx.ending_config_of(call));
+    for refusal in skipped {
+        let detail = format!("stated header: {refusal}");
+        crate::model_invariants::stated_text_skipped(&ctx.metrics, call, &detail);
+    }
+    SeededBye { spent, lines: lines.into() }
 }
 
 /// The leg of `call` that `txn` is of: the one it names, else the one that holds its

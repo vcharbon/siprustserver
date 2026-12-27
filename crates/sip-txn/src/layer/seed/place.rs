@@ -10,13 +10,15 @@ use super::super::home::{HomeId, Homes};
 use super::super::next_hop::NextHop;
 use super::super::reliable::{Back, Toward};
 use super::super::txn::Transaction;
+use crate::seed::SeededBye;
 
-/// The home a seed names, among those served, and its peer
+/// The home a seed names, among those served, its peer and its BYE
 /// ([`HomedSeed`](crate::HomedSeed)).
 pub(in crate::layer) struct Place<'a> {
     pub(super) homes: &'a Homes,
     pub(super) home: HomeId,
     pub(super) peer: Option<PeerAt>,
+    pub(super) bye: SeededBye,
 }
 
 impl Place<'_> {

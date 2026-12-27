@@ -10,6 +10,7 @@
 pub mod actions;
 pub mod capabilities;
 pub mod charging;
+pub mod crossed_cancel;
 pub mod defaults;
 pub mod docgen;
 mod drawn_description;

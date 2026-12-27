@@ -343,7 +343,7 @@ impl ActionExecutor<'_> {
 /// that cause, else `own_release_reason`. `None` where a peer asked for it
 /// (its BYE or CANCEL is the turn's event), whose own `Reason` is the one
 /// relayed.
-pub(super) fn own_release_reason<'a>(
+fn own_release_reason<'a>(
     ctx: &RuleContext<'a>,
     ended_under: Option<TerminationCause>,
 ) -> Option<&'a str> {

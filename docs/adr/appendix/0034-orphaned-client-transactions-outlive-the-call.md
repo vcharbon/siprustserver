@@ -35,7 +35,7 @@ to. A 2xx to an initial INVITE created a dialog nothing holds: unless a
 BYE already ended it (the TU hung up before any ACK, or answered 2xx the
 peer's BYE, §15.1.2), the layer then
 sends its BYE (§15.1.1, `generate_bye_for_2xx_from_invite`), numbered
-above every request this layer sent on that dialog, to the same next hop,
+above every request this side sent on that dialog, to the same next hop,
 on an orphaned non-INVITE transaction of its own, whose final reaches no
 consumer. A
 transaction remembers 16 dialogs; a new one past them is ACKed each time

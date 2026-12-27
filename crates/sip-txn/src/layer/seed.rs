@@ -57,12 +57,12 @@ impl Owner {
     ) -> usize {
         use std::sync::atomic::Ordering::Relaxed;
         let mut seeded = 0usize;
-        for HomedSeed { txn, home, peer } in seeds {
+        for HomedSeed { txn, home, peer, bye } in seeds {
             if homes.get(home).is_none() {
                 self.metrics.txn_seed_skipped.fetch_add(1, Relaxed);
                 continue;
             }
-            let on = &Place { homes, home, peer };
+            let on = &Place { homes, home, peer, bye };
             let went_in = match txn {
                 TxnSeed::ClientInvite {
                     invite,
@@ -407,6 +407,7 @@ impl Owner {
             txn.seed_resend = resend;
             txn.dead_hop_reported = bound_ms.is_some();
             txn.invite_left = Some(invite_left);
+            txn.take_seeded_bye(&on.bye);
         });
         if let Some(cancel) = cancel {
             self.seed_held_cancel(&branch, *cancel, dest);
@@ -453,6 +454,7 @@ impl Owner {
         let head = client_invite_head((call_ref, on), &branch, invite, dest, TxnState::Trying);
         self.open_txn_with(head, |txn| {
             txn.peer = on.peer.clone();
+            txn.take_seeded_bye(&on.bye);
             if takes_2xx {
                 txn.timeout_kind = TxnTimeoutKind::Transaction;
             }

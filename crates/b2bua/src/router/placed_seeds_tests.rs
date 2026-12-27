@@ -1,7 +1,7 @@
 //! A transaction rebuilt from a record lives where its leg does, with that leg's peer.
 
 use call::testkit::dialled_leg;
-use call::LegPeer;
+use call::{Dialog, DialogState, LegPeer};
 use sip_message::parser::custom::CustomParser;
 use sip_message::{SipMessage, SipParser, SipRequest, Transport};
 
@@ -94,4 +94,47 @@ fn a_transaction_of_no_leg_or_of_no_home_here_is_not_rebuilt() {
     assert_eq!(place(&call, sent(bye("shared", ("x", "y"), ";lg=b-1"))), None);
     call.b_legs[1].peer = Some(Box::new(LegPeer::named("no name")));
     assert_eq!(place(&call, sent(bye("shared", ("x", "y"), ";lg=b-2"))), None);
+}
+
+/// RFC 3261 §12.2.1.1: the BYE of a late 2xx to the INVITE that dialled the leg is numbered
+/// above the requests sent on each fork's dialog, one with none left to the INVITE's own
+/// number; that INVITE not cancelled, no cause is stated. No other transaction draws one.
+#[tokio::test(start_paused = true)]
+async fn the_dialling_invites_seed_states_the_numbers_its_dialogs_spent() {
+    let tune = |config: &mut B2buaConfig| config.own_release_reason = Some("SIP;cause=200".into());
+    let node = crate::router::test_support::node_with("w0", tune).await;
+    let mut call = call();
+    let leg = &mut call.b_legs[0];
+    let image = invite("tag-b-1", "z9hG4bK-dialled").image().to_vec();
+    let branch = "z9hG4bK-dialled".to_string();
+    let destination = call::HostPort { host: "203.0.113.3".into(), port: 5061 };
+    call::testkit::dial_with(leg, call::SentRequest { branch, image, destination });
+    for (fork, our_cseq) in [("rang", 1), ("informed", 3), ("pracked", 2)] {
+        leg.dialogs.insert(Dialog::new("tag-b-1", fork, DialogState::Early, our_cseq));
+    }
+    let bye_of = |branch: &str| {
+        let dest = ([203, 0, 113, 3], 5061).into();
+        let invite = invite("tag-b-1", branch);
+        let given_up =
+            TxnSeed::ClientGivenUp { invite, dest, cancel: None, bound_ms: 1, takes_2xx: true };
+        seeded_bye(node.core.router_ctx(), &call, &given_up)
+    };
+    let bye = bye_of("z9hG4bK-dialled");
+    assert_eq!(bye.spent, [("informed".to_string(), 3), ("pracked".to_string(), 2)]);
+    assert!(bye.lines.is_empty(), "{:?}", bye.lines);
+    assert!(bye_of("z9hG4bK-another").spent.is_empty());
+}
+
+/// This stack's INVITE of `b-1`, tagged `from`, on `branch`.
+fn invite(from: &str, branch: &str) -> SipRequest {
+    let raw = format!(
+        "INVITE sip:carol@203.0.113.3 SIP/2.0\r\nVia: SIP/2.0/TLS 192.0.2.10;branch={branch};lg=b-1\
+         \r\nMax-Forwards: 70\r\nFrom: <sip:svc@192.0.2.10>;tag={from}\r\n\
+         To: <sip:carol@203.0.113.3>\r\nCall-ID: shared\r\nCSeq: 1 INVITE\r\n\
+         Contact: <sip:svc@192.0.2.10>\r\nContent-Length: 0\r\n\r\n"
+    );
+    let Ok(SipMessage::Request(request)) = CustomParser::new().parse(raw.as_bytes()) else {
+        unreachable!("a fixed INVITE parses")
+    };
+    request
 }

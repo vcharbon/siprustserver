@@ -4,7 +4,7 @@
 
 use std::net::SocketAddr;
 
-use sip_message::{SipRequest, SipResponse};
+use sip_message::{SipHeader, SipRequest, SipResponse};
 use sip_net::PeerAt;
 
 use crate::layer::via_marks::extract_via_custom_params;
@@ -21,12 +21,27 @@ pub struct HomedSeed {
     /// authenticated. On a home whose peers are, a transaction that names none is
     /// nobody's.
     pub peer: Option<PeerAt>,
+    /// On a client INVITE that dialled its leg: the BYE its late 2xx may draw.
+    pub bye: SeededBye,
+}
+
+/// What the BYE of a dialog that a 2xx to a seeded INVITE opens states, once the
+/// INVITE's call is released (RFC 3261 §15.1.1): what the node that sent the INVITE
+/// would have stated. Empty, the BYE is numbered from the INVITE and states no line
+/// past the dialog's own.
+#[derive(Debug, Clone, Default)]
+pub struct SeededBye {
+    /// By To-tag, the highest CSeq this side spent on each early dialog it sent a
+    /// request on (§12.2.1.1), at most 16 of them.
+    pub spent: Vec<(String, u32)>,
+    /// The header lines, `Reason` (RFC 3326 §2) among them.
+    pub lines: Box<[SipHeader]>,
 }
 
 impl From<TxnSeed> for HomedSeed {
-    /// On the first home, with no authenticated peer.
+    /// On the first home, with no authenticated peer, its BYE stated nothing.
     fn from(txn: TxnSeed) -> Self {
-        Self { txn, home: HomeId::FIRST, peer: None }
+        Self { txn, home: HomeId::FIRST, peer: None, bye: SeededBye::default() }
     }
 }
 

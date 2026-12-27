@@ -158,7 +158,8 @@ It cannot name a response to an ACK or to a CANCEL: the transaction layer answer
 The call engine applies the wider scope first. It applies each `by_kind` statement last, in the
 order of the list. The call engine never changes a header that it, the transaction or a
 negotiation owns. `100 Trying` and the messages that the transaction layer builds take no
-statement. A media leg takes none.
+statement. There is one exception: after the loss of a worker, the BYE that ends the dialog of
+a cancelled leg's late answer. A media leg takes none.
 
 **The limit on kinds.** A list by kind holds 16 entries at most, in each set. When the call
 engine takes the features of a decision into the call, it keeps the first 16 entries of each
