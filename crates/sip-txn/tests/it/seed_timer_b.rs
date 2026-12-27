@@ -1,7 +1,8 @@
 //! Client INVITE seeds and the bounds of a hop that says nothing (RFC 3261
 //! §17.1.1.2): a hop already reported dead, inside its first copy's Timer B and
 //! past it, and a hop nothing is known of. And the INVITE bound its first copy
-//! started, run on by the seed.
+//! started, run on by the seed, which leaves a callee who answered the time to
+//! repeat his 2xx, past that bound too.
 
 use crate::common;
 use call::TxnTimeoutKind;
@@ -256,10 +257,13 @@ async fn a_silent_hop_is_reported_dead_at_what_is_left_of_its_first_response_dea
 
 /// A hop that answered 2xx absorbs the seed's copy (RFC 6026 §7.1): it is
 /// reported dead once its own next copy of that 2xx, T2 apart at most and no
-/// further apart than its INVITE is old, is overdue (RFC 3261 §13.3.1.4).
+/// further apart than its INVITE is old, is overdue (RFC 3261 §13.3.1.4), its
+/// INVITE bound about to end or ended included.
 #[tokio::test(start_paused = true)]
 async fn a_hop_has_the_time_to_repeat_its_2xx_after_a_late_seed() {
-    for (invite_age, reported_at) in [(3_000, 3_500), (20_000, 4_500)] {
+    for (invite_age, reported_at) in
+        [(3_000, 3_500), (20_000, 4_500), (RINGING_MS - 1_000, 4_500), (RINGING_MS, 4_500)]
+    {
         let mut stack = first_response_stack().await;
         let seed = with_left(RINGING_MS - invite_age, false, None);
         stack.txn.seed(CALL_REF, vec![seed]).await.unwrap();
@@ -270,45 +274,59 @@ async fn a_hop_has_the_time_to_repeat_its_2xx_after_a_late_seed() {
     }
 }
 
+/// So has a hop whose provisional is on record, which is sent no copy.
 #[tokio::test(start_paused = true)]
-async fn a_silent_hops_seed_outlives_its_invite_bound_by_nothing() {
+async fn a_hop_that_rang_has_the_time_to_repeat_its_2xx_after_a_late_seed() {
+    for left in [1_000, 0] {
+        let mut stack = first_response_stack().await;
+        stack.txn.seed(CALL_REF, vec![with_left(left, true, None)]).await.unwrap();
+        elapse_ms(4_400).await;
+        assert_eq!(timeouts(&mut stack), [], "{left} ms left");
+        elapse_ms(200).await;
+        assert_eq!(timeouts(&mut stack), [TxnTimeoutKind::Transaction], "{left} ms left");
+        assert_eq!(requests(&stack.drain_peer()), [""; 0]);
+    }
+}
+
+/// And one whose answer to the copy is a 100: that 100 may cross its 2xx.
+#[tokio::test(start_paused = true)]
+async fn a_100_to_the_copy_of_a_seed_past_its_bound_cuts_nothing_of_what_it_was_left() {
     let mut stack = first_response_stack().await;
-    stack.txn.seed(CALL_REF, vec![with_left(1_000, false, None)]).await.unwrap();
-    elapse_ms(900).await;
+    stack.txn.seed(CALL_REF, vec![with_left(0, false, None)]).await.unwrap();
+    elapse_ms(20).await;
+    stack.inject(&response_bytes(100, "Trying", "INVITE", BRANCH, CALL_ID, false)).await;
+    elapse_ms(4_380).await;
     assert_eq!(timeouts(&mut stack), []);
     elapse_ms(200).await;
     assert_eq!(timeouts(&mut stack), [TxnTimeoutKind::Transaction]);
 }
 
-/// The bound of a hop that answered ended before the seed: its end is reported
-/// at once, its CANCEL leaves with no INVITE, and the 487 is ACKed (RFC 3261
-/// §9.1).
+/// The CANCEL of a hop that answered leaves at the seed, with no INVITE, and its
+/// 487 is ACKed (RFC 3261 §9.1).
 #[tokio::test(start_paused = true)]
-async fn a_seed_past_its_invite_bound_reports_it_and_sends_its_cancel_alone() {
-    let mut stack = first_response_stack().await;
+async fn a_seed_past_its_invite_bound_sends_its_cancel_alone() {
+    let stack = first_response_stack().await;
     stack.txn.seed(CALL_REF, vec![with_left(0, true, cancel())]).await.unwrap();
     elapse_ms(20).await;
-    assert_eq!(timeouts(&mut stack), [TxnTimeoutKind::Transaction]);
     assert_eq!(requests(&stack.drain_peer()), ["CANCEL"]);
     cancelled_hop_ends(stack).await;
 }
 
-/// With no provisional on record, the CANCEL waits for one as past any give-up
-/// (RFC 3261 §9.1), and nothing leaves at the seed.
+/// With no provisional on record, the INVITE leaves again, and the CANCEL waits
+/// for the provisional that copy draws (RFC 3261 §9.1).
 #[tokio::test(start_paused = true)]
 async fn a_seed_past_its_invite_bound_holds_its_cancel_for_a_provisional() {
-    let mut stack = first_response_stack().await;
+    let stack = first_response_stack().await;
     stack.txn.seed(CALL_REF, vec![with_left(0, false, cancel())]).await.unwrap();
-    elapse_ms(HOLD_MS / 2).await;
-    assert_eq!(timeouts(&mut stack), [TxnTimeoutKind::Transaction]);
-    assert_eq!(requests(&stack.drain_peer()), [""; 0], "neither INVITE nor CANCEL");
+    elapse_ms(400).await;
+    assert_eq!(requests(&stack.drain_peer()), ["INVITE"], "no CANCEL yet");
     stack.inject(&response_bytes(180, "Ringing", "INVITE", BRANCH, CALL_ID, true)).await;
     elapse_ms(20).await;
     assert_eq!(requests(&stack.drain_peer()), ["CANCEL"]);
     cancelled_hop_ends(stack).await;
 }
 
-/// The hop answers the CANCEL on the wire: its 487 is ACKed, no second end is
+/// The hop answers the CANCEL on the wire: its 487 is ACKed, no timeout is
 /// reported, and nothing is left.
 async fn cancelled_hop_ends(mut stack: Stack) {
     stack.inject(&response_bytes(200, "OK", "CANCEL", BRANCH, CALL_ID, true)).await;
@@ -316,6 +334,6 @@ async fn cancelled_hop_ends(mut stack: Stack) {
     elapse_ms(20).await;
     assert_eq!(requests(&stack.drain_peer()), ["ACK"]);
     elapse_ms(2 * HOLD_MS).await;
-    assert_eq!(timeouts(&mut stack), [], "reported once");
+    assert_eq!(timeouts(&mut stack), [], "its 487 ended it");
     assert_eq!(stack.txn.metrics().active_transactions(), 0);
 }

@@ -15,11 +15,11 @@
 //! so sending nothing more — the departure announced, on which the survivor
 //! takes over the call whose round is in flight (ADR-0047). A node that restarts
 //! in place takes its own round back. Whichever node serves it, the round's bound
-//! runs from the re-INVITE's first copy (ADR-0044 §4). A callee who answered
-//! while no node served the call keeps his dialog.
+//! runs from the re-INVITE's first copy (ADR-0044 §4), and leaves a callee who
+//! answered while no node served the call the time to repeat his 200: he keeps
+//! his dialog.
 //!
-//! Beyond the failover sweep: a re-INVITE the callee never answers, given up at its bound after a
-//! loss.
+//! Beyond the failover sweep: a re-INVITE's bound, reached after a loss.
 
 use std::time::Duration;
 
@@ -32,8 +32,9 @@ use sip_message::parser::custom::CustomParser;
 use sip_message::{Method, SipMessage, SipParser, SipRequest};
 
 use crate::departure_support::{
-    advance_repeating, bring_up_reactive, first_sent_at, kill_announced, only_probed,
-    restart_in_place, restart_in_place_past_an_answer,
+    advance_repeating, bring_up_reactive, first_sent_at, kill_announced,
+    kill_announced_past_an_answer, only_probed, restart_in_place, restart_in_place_past_an_answer,
+    LEFT_AT_LEAST,
 };
 use crate::inflight_resend::{
     assert_not_taken_over, assert_taken_over_once, bring_up, establish, kill_serving_node,
@@ -142,39 +143,62 @@ async fn a_round_that_rang_a_minute_at_its_nodes_restart_gives_up_at_its_bound()
     round.gives_up_at(invite_bound()).await;
 }
 
-/// The bound ends while no worker serves the call: the round ends as soon as
-/// its node is back, the INVITE not sent again. A re-INVITE's record holds no
-/// provisional, so its node sends no CANCEL (RFC 3261 §9.1): the BYE ends the
-/// round (§15.1.2).
+/// The bound ends while no worker serves the call: the INVITE leaves again once
+/// its node is back, the callee's 180 comes with it, and the round ends as at any
+/// bound.
 #[tokio::test(start_paused = true)]
-async fn a_round_whose_bound_ends_while_its_node_is_away_gives_up_at_its_return() {
+async fn a_round_whose_bound_ends_while_its_node_is_away_gives_up_soon_after_its_return() {
     let lost_at = invite_bound() - Duration::from_secs(10);
     let away = Duration::from_secs(20);
-    gives_up_at_the_return("reinvite-round-bound-past", Callee::Ringing, lost_at, away).await;
+    gives_up_after_the_return("reinvite-round-bound-past", Callee::Ringing, lost_at, away).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_silent_callee_whose_bound_ends_while_its_node_is_away_is_sent_no_cancel() {
     let (lost_at, away) = (Duration::from_secs(2), invite_bound());
-    gives_up_at_the_return("reinvite-round-silent-past", Callee::Silent, lost_at, away).await;
+    gives_up_after_the_return("reinvite-round-silent-past", Callee::Silent, lost_at, away).await;
 }
 
-async fn gives_up_at_the_return(name: &str, callee: Callee, lost_at: Duration, away: Duration) {
+async fn gives_up_after_the_return(name: &str, callee: Callee, lost_at: Duration, away: Duration) {
     let mut round = Round::start(name, callee).await;
     round.restarted_at(lost_at, away).await;
-    assert_eq!(round.copies_since(lost_at), 0, "the INVITE is not sent again");
-    round.gives_up_at(lost_at + away).await;
+    round.gives_up_at(lost_at + away + LEFT_AT_LEAST).await;
 }
 
-/// The callee rang, then answered while his node was away, past Timer B: the
-/// copy it sends once back draws nothing (RFC 6026 §7.1), and his next 200 is
-/// seconds away. The dialog lives, and the caller gets her 200.
+/// The node is lost at 40 s and back past Timer B.
 #[tokio::test(start_paused = true)]
 async fn a_round_answered_while_its_node_was_away_keeps_its_dialog() {
-    let mut round = Round::start("reinvite-round-answered-away", Callee::Ringing).await;
-    round.until(Duration::from_secs(40)).await;
-    round.answered_across_a_restart().await;
-    advance_repeating(&round.fh, &round.bob, Duration::from_secs(4)).await;
+    answered_while_no_node_served("reinvite-round-answered-away", A_WHILE, Next::Restarted).await;
+}
+
+/// The node is back with less of the bound left than the callee's 200s are
+/// apart.
+#[tokio::test(start_paused = true)]
+async fn a_round_answered_while_its_node_was_away_keeps_its_dialog_just_before_its_bound() {
+    let lost_at = invite_bound() - Duration::from_millis(8_200);
+    answered_while_no_node_served("reinvite-round-answered-late", lost_at, Next::Restarted).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_round_answered_while_its_node_was_away_keeps_its_dialog_past_its_bound() {
+    let lost_at = invite_bound() - Duration::from_secs(5);
+    answered_while_no_node_served("reinvite-round-answered-past", lost_at, Next::Restarted).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_round_answered_before_its_takeover_keeps_its_dialog_past_its_bound() {
+    let lost_at = invite_bound() - Duration::from_secs(5);
+    answered_while_no_node_served("reinvite-round-answered-taken", lost_at, Next::Backup).await;
+}
+
+/// The callee rang, then answered while no node served the call, lost `lost_at`
+/// past the re-INVITE: the copy `next` sends draws nothing (RFC 6026 §7.1), and
+/// his next 200 is seconds away. The dialog lives, and the caller gets her 200.
+async fn answered_while_no_node_served(name: &str, lost_at: Duration, next: Next) {
+    let mut round = Round::start(name, Callee::Ringing).await;
+    round.quiet_until(lost_at).await;
+    round.answered_across_the_loss(next).await;
+    advance_repeating(&round.fh, &round.bob, LEFT_AT_LEAST + Duration::from_millis(500)).await;
     let ended = first_sent_at(&round.fh, round.bob.addr(), &Method::Bye, |_| true);
     assert_eq!(ended, None, "he answered: his dialog lives");
     round.taken_by_the_caller().await;
@@ -204,7 +228,17 @@ async fn a_silent_round_whose_node_restarts_twice_gives_up_at_timer_b() {
     round.gives_up_at(SIXTY_FOUR_T1).await;
 }
 
+const A_WHILE: Duration = Duration::from_secs(40);
 const A_MINUTE: Duration = Duration::from_secs(60);
+
+/// What serves the call after its node is lost.
+#[derive(Clone, Copy)]
+enum Next {
+    /// The node itself, back in place.
+    Restarted,
+    /// Its backup, told of the death.
+    Backup,
+}
 
 /// What the callee answers to each copy of the re-INVITE.
 #[derive(Clone, Copy, PartialEq)]
@@ -227,8 +261,6 @@ struct Round {
     reinvite: ClientReinvite,
     at_bob: ServerTxn,
     callee: Callee,
-    /// The node that serves the call took a provisional of the callee's.
-    heard: bool,
     pri_ord: String,
     call_ref: String,
     primary_down: bool,
@@ -262,7 +294,6 @@ impl Round {
             reinvite,
             at_bob,
             callee,
-            heard: callee != Callee::Silent,
             pri_ord,
             call_ref,
             primary_down: false,
@@ -320,40 +351,51 @@ impl Round {
         let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
         let (ordinal, proxy) = (&self.pri_ord, &self.proxy);
         restart_in_place(&mut self.fh, primary, survivor, ordinal, proxy, &self.bob, away).await;
-        if away.is_zero() {
-            self.sent_again_after(lost_at).await;
-        } else {
-            self.heard = false;
+        self.sent_again_after(lost_at).await;
+    }
+
+    /// The serving node dies, the callee answers the re-INVITE 200, and `next`
+    /// serves the call.
+    async fn answered_across_the_loss(&mut self, next: Next) {
+        let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
+        let (fh, ordinal, proxy, bob) = (&mut self.fh, &self.pri_ord, &self.proxy, &self.bob);
+        let at_bob = &mut self.at_bob;
+        let answer = async { at_bob.respond(200, "OK").with_sdp(REANSWER).await };
+        match next {
+            Next::Restarted => {
+                restart_in_place_past_an_answer(fh, primary, survivor, ordinal, proxy, bob, answer)
+                    .await;
+            }
+            Next::Backup => {
+                let before = kill_announced_past_an_answer(
+                    fh, primary, survivor, ordinal, proxy, bob, answer,
+                )
+                .await;
+                assert_taken_over_once(survivor, before);
+                self.primary_down = true;
+            }
         }
     }
 
-    /// The serving node dies, the callee answers the re-INVITE 200, and the node
-    /// is back.
-    async fn answered_across_a_restart(&mut self) {
-        let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
-        let at_bob = &mut self.at_bob;
-        restart_in_place_past_an_answer(
-            &mut self.fh,
-            primary,
-            survivor,
-            &self.pri_ord,
-            &self.proxy,
-            &self.bob,
-            async { at_bob.respond(200, "OK").with_sdp(REANSWER).await },
-        )
-        .await;
+    /// The node lost for good is back, empty.
+    async fn lost_primary_back(&mut self) {
+        if self.primary_down {
+            let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
+            reboot_and_reclaim(&mut self.fh, primary, survivor, &self.pri_ord, &self.proxy).await;
+        }
     }
 
-    /// The caller takes the round's 200 and ACKs it, and hangs up.
+    /// The caller, who took the callee's 180 before the loss, takes the round's
+    /// 200 and ACKs it, and hangs up.
     async fn taken_by_the_caller(mut self) {
         only_probed(&self.bob).await;
-        self.reinvite.expect(180).await;
         let answered = self.reinvite.expect(200).await;
         self.dialog.ack_for(answered.cseq().seq(), None).await;
         only_probed(&self.alice).await;
         self.bob.receive_ack_of(self.at_bob.request().cseq().seq()).await;
         scenario_harness::callflow::hangup(&mut self.dialog, &self.bob).await;
         self.fh.advance(Duration::from_secs(70)).await;
+        self.lost_primary_back().await;
         let (peers, nodes) = ([&self.alice, &self.bob], [&self.w_b1, &self.w_b2]);
         settle_to_one_cdr(&self.fh, &peers, &nodes, &self.call_ref).await;
         self.fh.tear_down().await;
@@ -382,8 +424,8 @@ impl Round {
     }
 
     /// The round gives up `after` past its first copy: the dialog ends, its
-    /// pending re-INVITE answered 487, its callee CANCELled where the node heard
-    /// him (RFC 3261 §9.1).
+    /// pending re-INVITE answered 487, its callee CANCELled unless he never sent
+    /// a provisional (RFC 3261 §9.1).
     async fn gives_up_at(mut self, after: Duration) {
         let at = self.sent_at + after.as_millis() as u64;
         self.quiet_until(after).await;
@@ -393,25 +435,22 @@ impl Round {
         let window = at - WRITE_AHEAD_MS..at + 800;
         assert!(window.contains(&ended), "the round ends at {ended} ms, not in {window:?}");
         let cancelled = first_sent_at(&self.fh, self.bob.addr(), &Method::Cancel, |_| true);
-        assert_eq!(cancelled.is_some(), self.heard, "a CANCEL where a provisional came, alone");
+        let answered = self.callee != Callee::Silent;
+        assert_eq!(cancelled.is_some(), answered, "a CANCEL where a provisional came, alone");
 
-        let Self { mut fh, alice, bob, proxy, mut w_b1, mut w_b2, heard, .. } = self;
         let round_final = self.reinvite.expect(487).await;
         assert_eq!(round_final.status(), 487, "the pending re-INVITE ends with the dialog");
-        alice.receive("BYE").await.respond(200, "OK").await;
-        if heard {
-            bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
+        self.alice.receive("BYE").await.respond(200, "OK").await;
+        if answered {
+            self.bob.receive_absorbing("CANCEL", &["INVITE"]).await.respond(200, "OK").await;
         }
-        let mut bye = bob.receive_absorbing("BYE", &["INVITE"]).await;
+        let mut bye = self.bob.receive_absorbing("BYE", &["INVITE"]).await;
         bye.respond(200, "OK").await;
         self.at_bob.respond(487, "Request Terminated").await;
-        fh.advance(Duration::from_secs(60)).await;
-        if self.primary_down {
-            let (primary, survivor) = split_mut(&self.pri_ord, &mut w_b1, &mut w_b2);
-            reboot_and_reclaim(&mut fh, primary, survivor, &self.pri_ord, &proxy).await;
-        }
-        settle_to_one_cdr(&fh, &[&alice, &bob], &[&w_b1, &w_b2], &self.call_ref).await;
-        fh.tear_down().await;
-        drop(proxy);
+        self.fh.advance(Duration::from_secs(60)).await;
+        self.lost_primary_back().await;
+        let (peers, nodes) = ([&self.alice, &self.bob], [&self.w_b1, &self.w_b2]);
+        settle_to_one_cdr(&self.fh, &peers, &nodes, &self.call_ref).await;
+        self.fh.tear_down().await;
     }
 }

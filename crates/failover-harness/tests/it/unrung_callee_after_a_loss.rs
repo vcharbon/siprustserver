@@ -17,7 +17,8 @@
 //! death is announced at once and the backup takes the call over; the 180
 //! after the no-answer time counted from the INVITE has passed, or while the
 //! worker is down. One worker is lost, the sync level is `applied`, and no
-//! verdict here depends on in-order draining.
+//! verdict here depends on in-order draining. In one cell the worker is lost at
+//! 100 s and away past the INVITE's bound.
 //!
 //! Beyond the failover sweep: a callee who rings later than the no-answer time.
 
@@ -58,6 +59,11 @@ const SHORT_OF_MS: i64 = 500;
 
 /// The setup deadline, counted from alice's INVITE.
 const SETUP_MS: i64 = 150_000;
+
+/// A loss late in the INVITE's bound of 158 s, counted from the INVITE, and an
+/// absence that outlasts that bound.
+const LOST_LATE_MS: i64 = 100_000;
+const AWAY_PAST_THE_BOUND: Duration = Duration::from_secs(65);
 
 /// What serves the call after its worker is lost.
 #[derive(Clone, Copy, PartialEq)]
@@ -262,6 +268,23 @@ async fn a_ringing_lost_with_the_worker_costs_the_outage_and_no_more() {
         (no_answer_ms()..=no_answer_ms() + outage).contains(&rung),
         "given up on after {rung} ms, the outage {outage} ms"
     );
+    s.ends(name).await;
+}
+
+/// Bob rings while his worker is away, and it is back past his INVITE's bound:
+/// the copy of his INVITE draws the 180 again, and the CANCEL that gives him up
+/// leaves on it, not before (RFC 3261 §9.1).
+#[tokio::test(start_paused = true)]
+async fn a_callee_whose_ringing_was_lost_past_his_bound_is_cancelled_once_he_rings_again() {
+    let name = "unrung-callee-past-his-bound";
+    let mut s = Scene::trying(name).await;
+    s.bob_is_waited_for_until(s.dialled_at + LOST_LATE_MS).await;
+    s.worker_lost();
+    s.uas.respond(180, "Ringing").await;
+    s.fh.advance(AWAY_PAST_THE_BOUND).await;
+    s.served_again(Next::Restarted).await;
+    s.bob_absorbs_the_copies().await;
+    s.given_up(s.fh.now_ms(), 408).await;
     s.ends(name).await;
 }
 

@@ -208,9 +208,7 @@ pub(crate) async fn restart_in_place(
     back_in_place(fh, primary, survivor, pri_ord, proxy, callee).await;
 }
 
-/// [`restart_in_place`], `callee` sending `answer`, his 200, while the primary
-/// is away: it is back while his copies of that 200 are T2 apart (RFC 3261
-/// §13.3.1.4).
+/// [`restart_in_place`] of a primary [`lost_past_an_answer`].
 pub(crate) async fn restart_in_place_past_an_answer(
     fh: &mut FailoverHarness,
     primary: &mut ReplicatedB2buaSut,
@@ -220,12 +218,40 @@ pub(crate) async fn restart_in_place_past_an_answer(
     callee: &Agent,
     answer: impl Future<Output = ()>,
 ) {
+    lost_past_an_answer(fh, primary, pri_ord, callee, answer).await;
     fh.mark(pri_ord, None, "restart", "the serving node restarts empty");
+    back_in_place(fh, primary, survivor, pri_ord, proxy, callee).await;
+}
+
+/// [`kill_announced`] of a primary [`lost_past_an_answer`], its death told once
+/// the answer is lost.
+pub(crate) async fn kill_announced_past_an_answer(
+    fh: &mut FailoverHarness,
+    primary: &mut ReplicatedB2buaSut,
+    survivor: &ReplicatedB2buaSut,
+    pri_ord: &str,
+    proxy: &ProxySut,
+    callee: &Agent,
+    answer: impl Future<Output = ()>,
+) -> u64 {
+    lost_past_an_answer(fh, primary, pri_ord, callee, answer).await;
+    kill_announced(fh, primary, survivor, pri_ord, proxy).await
+}
+
+/// The primary dies and `callee` sends `answer`, his 200: no node serves the
+/// call until his copies of that 200 are T2 apart (RFC 3261 §13.3.1.4).
+async fn lost_past_an_answer(
+    fh: &mut FailoverHarness,
+    primary: &mut ReplicatedB2buaSut,
+    pri_ord: &str,
+    callee: &Agent,
+    answer: impl Future<Output = ()>,
+) {
+    fh.mark(pri_ord, None, "crash", "the serving node dies before its callee answers");
     primary.crash();
     fh.advance(Duration::from_millis(2_800)).await;
     answer.await;
     advance_repeating(fh, callee, Duration::from_millis(4_300)).await;
-    back_in_place(fh, primary, survivor, pri_ord, proxy, callee).await;
 }
 
 /// The crashed primary comes back empty and takes its own calls back.
@@ -258,6 +284,11 @@ pub(crate) async fn advance_repeating(fh: &FailoverHarness, party: &Agent, span:
         party.repeat_unacked_finals().await;
     }
 }
+
+/// The longest a worker leaves a callee whose INVITE is over T2 old, from the
+/// copy it sends once it serves his call: his next 2xx is due within T2, and T1
+/// more (ADR-0044 §4).
+pub(crate) const LEFT_AT_LEAST: Duration = Duration::from_millis(4_500);
 
 /// When the first `method` request `chosen` picks left for `to`, in ms on the
 /// recording's clock.

@@ -16,7 +16,7 @@ use failover_harness::FailoverHarness;
 use sip_message::Method;
 
 use crate::departure_support::{
-    bring_up_deciding, first_sent_at, only_probed, placed, restart_in_place,
+    bring_up_deciding, first_sent_at, only_probed, placed, restart_in_place, LEFT_AT_LEAST,
 };
 use crate::inflight_resend::{settle_to_one_cdr, split_mut};
 
@@ -41,7 +41,8 @@ async fn until(fh: &FailoverHarness, at_ms: u64) {
 }
 
 /// The worker dies `lost_ms` past bob's INVITE and is back after `away`: the
-/// call ends at the INVITE's bound, or at once where that passed meanwhile.
+/// call ends at the INVITE's bound, or [`LEFT_AT_LEAST`] past the return where
+/// that is later.
 async fn ends_at_the_bound(name: &str, lost_ms: u64, away: Duration) {
     let mut fh = FailoverHarness::new(name, &["b1", "b2"]);
     let alice = fh.agent("alice", "127.0.0.1:5060").await;
@@ -60,7 +61,8 @@ async fn ends_at_the_bound(name: &str, lost_ms: u64, away: Duration) {
     until(&fh, dialled + lost_ms).await;
     let (primary, survivor) = split_mut(&pri_ord, &mut w_b1, &mut w_b2);
     restart_in_place(&mut fh, primary, survivor, &pri_ord, &proxy, &bob, away).await;
-    let ends = (dialled + BOUND_MS).max(dialled + lost_ms + away.as_millis() as u64);
+    let left_at_least = (away + LEFT_AT_LEAST).as_millis() as u64;
+    let ends = (dialled + BOUND_MS).max(dialled + lost_ms + left_at_least);
     while (fh.now_ms() as u64) + 1_000 < ends {
         fh.advance(Duration::from_secs(1)).await;
         only_probed(&alice).await;
@@ -87,8 +89,7 @@ async fn a_restart_leaves_a_promoted_callee_the_bound_his_invite_started() {
     ends_at_the_bound("promoted-bound-restart", 60_000, Duration::ZERO).await;
 }
 
-/// Bob, who rang, is CANCELled as at the bound, and his INVITE is not sent again.
 #[tokio::test(start_paused = true)]
-async fn a_promoted_callee_whose_bound_ended_with_no_worker_is_cancelled_at_its_return() {
+async fn a_promoted_callee_whose_bound_ended_with_no_worker_is_cancelled_soon_after_its_return() {
     ends_at_the_bound("promoted-bound-past", BOUND_MS - 10_000, Duration::from_secs(20)).await;
 }

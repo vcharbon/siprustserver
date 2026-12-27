@@ -39,6 +39,9 @@ const BOB: &str = "127.0.0.1:5070";
 const NO_ANSWER: Duration = Duration::from_secs(10);
 /// The default first-response deadline (ADR-0044), from the INVITE's first copy.
 const FIRST_RESPONSE_MS: i64 = 5_000;
+/// How long the silent callee's INVITE is out when his node is lost: a deadline
+/// run from the backup's copy falls past [`DEADLINE_SLACK_MS`].
+const SILENT_AT_THE_LOSS_MS: i64 = 2_000;
 /// How late after its deadline the caller's final may arrive.
 const DEADLINE_SLACK_MS: i64 = 1_000;
 
@@ -290,7 +293,11 @@ async fn a_call_ringing_at_its_nodes_departure_ends_at_its_replicated_deadline()
 #[tokio::test(start_paused = true)]
 async fn a_call_whose_callee_is_silent_ends_at_the_first_response_deadline_of_its_first_copy() {
     let mut p = place("silent-callee-departure", Callee::Silent).await;
-    let deadline = replicated_invite_instant(&p).await + FIRST_RESPONSE_MS;
+    let dialled = replicated_invite_instant(&p).await;
+    let deadline = dialled + FIRST_RESPONSE_MS;
+    let wait = dialled + SILENT_AT_THE_LOSS_MS - p.fh.now_ms();
+    p.fh.advance(Duration::from_millis(u64::try_from(wait).expect("ahead"))).await;
+    p.bob.drain().await;
     taken_over_at_the_departure(&mut p).await;
     ring_until(&p, deadline).await;
     p.fh.advance(Duration::from_millis(600)).await;
