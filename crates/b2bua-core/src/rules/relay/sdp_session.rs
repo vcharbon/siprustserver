@@ -209,6 +209,30 @@ pub fn continue_on_leg(
     Leaving { body, ..leaving }
 }
 
+/// [`continue_on_leg`] for a response, riding `rides`, that `author`'s peer
+/// gives in a dialog another's answer retired, relayed back into `dialog`: the
+/// session `dialog` carries continues, whichever dialog of `leg_id` it is. What
+/// a retired dialog says reaches neither the call's media relay nor the
+/// exchanges its author's live dialogs hold.
+pub fn continue_from_retired(
+    call: &mut Call,
+    leg_id: &str,
+    dialog: &DialogId,
+    author: Author<'_>,
+    rides: Rides<'_>,
+    leaving: Leaving,
+    policy: &dyn SdpFormPolicy,
+) -> Leaving {
+    let Role { carried, answers } = role(rides, None);
+    let description =
+        description_in(&leaving.body, leaving.content_type.as_ref(), &leaving.headers);
+    let authored_on = authored_on(rides);
+    let crossing =
+        Crossing { dialog: Some(dialog), author, authored_on, wrote: None, carried, answers };
+    let body = continue_crossing(call, leg_id, crossing, leaving.body, description, policy);
+    Leaving { body, ..leaving }
+}
+
 /// `body`, holding its session description at `description` (`None`: it
 /// holds none), as it leaves on `leg_id` the way `crossing` says, with the
 /// crossed dialog's session state updated to what it says

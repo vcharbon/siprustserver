@@ -125,7 +125,9 @@ pub use sdp_dialogs::{
 };
 pub(crate) use sdp_role::offers_in;
 pub use sdp_role::{Carried, Rides};
-pub use sdp_session::{continue_on_leg, note_request, offer_crossed, opened, Author, Leaving};
+pub use sdp_session::{
+    continue_from_retired, continue_on_leg, note_request, offer_crossed, opened, Author, Leaving,
+};
 
 pub use stated_versions::note_stated;
 
