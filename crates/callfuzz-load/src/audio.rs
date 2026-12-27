@@ -91,8 +91,9 @@ pub struct Heard {
     /// Whether they talked no longer than a listener may miss: it cannot fail
     /// for what was missed.
     pub too_short: bool,
-    /// What the media rules charge to the system, `<rule>/<kind>`, with how many
-    /// packets, whether or not a finding is made of it.
+    /// What the media rules charge to a system judged by its packets,
+    /// `<rule>/<kind>`, with how many packets, whether or not a finding is made
+    /// of it.
     pub charged: BTreeMap<String, u64>,
     /// The words of what was drawn on it that came to pass.
     pub held: Vec<String>,
@@ -214,7 +215,10 @@ impl Ended {
         findings.extend(misdeeds(&charged));
         findings.extend(taken_on_itself(&refused));
         let too_short = u128::from(talked_ms) <= ListenerQuality::DEFAULT.fails_past.as_millis();
-        let system = report.findings.iter().filter(|kind| kind.gates && kind.charged == "system");
+        let by_packets = judging.by == JudgedBy::Packets;
+        let system =
+            |kind: &&report::KindCount| by_packets && kind.gates && kind.charged == "system";
+        let system = report.findings.iter().filter(system);
         let named = |kind: &report::KindCount| (format!("{}/{}", kind.rule, kind.kind), kind.count);
         let charged = system.map(named).collect();
         let report = Some(report);
