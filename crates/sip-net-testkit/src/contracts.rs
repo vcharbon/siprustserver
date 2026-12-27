@@ -55,8 +55,11 @@ use crate::types::{
 };
 
 mod recorded_endpoint;
+mod sip_watch;
 
 use recorded_endpoint::RecordedEndpoint;
+pub use sip_watch::SipSeen;
+use sip_watch::SipWatch;
 
 /// The `layer-harness` channel key for this layer. The `RunContext` uses the
 /// same string to decide whether a `unit-test-of-layer` targets us.
@@ -116,6 +119,7 @@ struct RecordingInner {
     judged: Mutex<Option<Arc<Judged>>>,
     /// Handed each `SendLost` once recorded ([`RecordingSignalingNetwork::watch_losses`]).
     loss_watch: Arc<Mutex<Option<LossWatch>>>,
+    sip_watch: SipWatch,
     /// The media binds and where the datagrams between them go instead of
     /// the SIP events.
     media: Arc<MediaPlane>,
@@ -185,6 +189,7 @@ impl RecordingSignalingNetwork {
             closed: AtomicBool::new(false),
             judged: Mutex::default(),
             loss_watch: Arc::default(),
+            sip_watch: SipWatch::default(),
             media,
             sip_over_streams: opts.sip_over_streams,
             undelivered: Mutex::default(),
@@ -487,6 +492,7 @@ impl RecordingSignalingNetwork {
         let repeat_tables = Arc::new(crate::repeat::RepeatTables::default());
         let tap_tables = repeat_tables.clone();
         let tap_media = media.clone();
+        let tap_watch = self.0.sip_watch.clone();
         let tapped = endpoint.install_recv_tap(Arc::new(move |pkt, disposition| {
             if let Some(media) = media_between(&tap_media, pkt.src) {
                 media.plane.arrived(pkt.src, local, &pkt.raw, disposition);
@@ -498,6 +504,9 @@ impl RecordingSignalingNetwork {
                 disposition,
                 wire: WireStamp::classify(&tap_tables, &pkt.raw, seq),
             });
+            if disposition == RecvDisposition::Delivered {
+                tap_watch.delivered(local, &pkt.raw);
+            }
         }));
         endpoint.install_send_tap(self.send_tap(bind_key.clone(), local, media.clone()));
         Box::new(RecordedEndpoint {
@@ -513,6 +522,7 @@ impl RecordingSignalingNetwork {
             should_audit: self.0.should_audit.clone(),
             tapped,
             repeat_tables,
+            sip_watch: self.0.sip_watch.clone(),
         })
     }
 }

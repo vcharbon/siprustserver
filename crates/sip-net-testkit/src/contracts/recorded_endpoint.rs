@@ -25,6 +25,7 @@ pub(super) struct RecordedEndpoint {
     /// arrival classifies against the same fresh images per key
     /// (ADR-0072 §4).
     pub(super) repeat_tables: Arc<crate::repeat::RepeatTables>,
+    pub(super) sip_watch: SipWatch,
 }
 
 impl RecordedEndpoint {
@@ -42,6 +43,7 @@ impl RecordedEndpoint {
                 disposition: RecvDisposition::Delivered,
                 wire: WireStamp::classify(&self.repeat_tables, &p.raw, seq),
             });
+            self.sip_watch.delivered(self.local, &p.raw);
         }
         self.channel.record(SignalingNetworkEvent::RecvConsumed {
             bind_key: self.bind_key.clone(),
@@ -77,6 +79,7 @@ impl RecordedEndpoint {
         dst: SocketAddr,
         send: impl std::future::Future<Output = Result<(), SendError>> + Send,
     ) -> Result<(), SendError> {
+        self.sip_watch.sent(self.local, buf);
         let bind_key = self.bind_key.clone();
         record_call(
             &self.channel,
