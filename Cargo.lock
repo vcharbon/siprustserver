@@ -884,6 +884,7 @@ dependencies = [
  "jemalloc-stats",
  "layer-harness",
  "loadgen",
+ "media-signalling",
  "pivot-interpreter",
  "pivot-replay",
  "pivot-schema",

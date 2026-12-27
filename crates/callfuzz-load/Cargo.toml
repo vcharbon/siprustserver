@@ -42,5 +42,6 @@ jemalloc-stats = { path = "../jemalloc-stats" }
 [dev-dependencies]
 b2bua-harness = { path = "../b2bua-harness" }
 layer-harness = { path = "../layer-harness" }
+media-signalling = { path = "../media-signalling" }
 sip-net-testkit = { path = "../sip-net-testkit" }
 tokio = { workspace = true, features = ["test-util"] }

@@ -14,7 +14,7 @@ use super::*;
 const SENDRECV: &str = "sendrecv";
 
 /// A call of `seed` on which nothing is drawn but `rates`.
-fn drawn(seed: u64, rates: &[(Dim, u64)]) -> Drawn {
+pub(super) fn drawn(seed: u64, rates: &[(Dim, u64)]) -> Drawn {
     let none = dims::TABLE.iter().fold(FuzzConfig::default(), |c, row| c.with(row.dim, 0));
     let config = rates.iter().fold(none, |config, (dim, pct)| config.with(*dim, *pct));
     Drawn::of(seed, &config, Admits { digits: true, acts: true })
@@ -24,7 +24,7 @@ async fn bound(h: &Harness) -> Result<Audio, String> {
     playing(h, drawn(1, &[])).await
 }
 
-async fn playing(h: &Harness, drawn: Drawn) -> Result<Audio, String> {
+pub(super) async fn playing(h: &Harness, drawn: Drawn) -> Result<Audio, String> {
     let ips = ("192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap());
     let clock = h.recorder().clock().clone();
     Audio::bind(h, drawn, ips, 40_000, clock, JudgedBy::Packets).await
@@ -91,8 +91,9 @@ async fn a_call_refused_owes_no_audio() {
 
 /// The caller's re-INVITE to its new port, answered `status` where it is
 /// answered, in a call that then goes on for 2 s, the system sending the
-/// callee's audio where the last description accepted states it.
-async fn moving(status: Option<u16>) -> Heard {
+/// callee's audio where the last description accepted states it. The answer is
+/// the callee's, or the system's own where the callee is never `asked`.
+async fn moving(status: Option<u16>, asked: bool) -> Heard {
     let h = Harness::new("audio-of-a-moved-call");
     let moves = |drawn: &Drawn| drawn.to_string() == "audio alice:move(same source)";
     let seed = (0..).map(|seed| drawn(seed, &[(Dim::Move, 100)])).find(moves);
@@ -109,10 +110,14 @@ async fn moving(status: Option<u16>) -> Heard {
     h.advance(Duration::from_secs(1)).await;
     let moved = sdp(to, SENDRECV);
     tap.datagram(CALLER, true, &reinvite(2, Some(&moved)));
-    tap.datagram(CALLEE, false, &reinvite(2, Some(&moved)));
+    if asked {
+        tap.datagram(CALLEE, false, &reinvite(2, Some(&moved)));
+    }
     if let Some(status) = status {
         let answered = (status == 200).then_some(answered.as_str());
-        tap.datagram(CALLEE, true, &drawing(status, 2, answered));
+        if asked {
+            tap.datagram(CALLEE, true, &drawing(status, 2, answered));
+        }
         tap.datagram(CALLER, false, &drawing(status, 2, answered));
     }
     h.advance(Duration::from_secs(2)).await;
@@ -127,10 +132,18 @@ async fn moving(status: Option<u16>) -> Heard {
 #[tokio::test(start_paused = true)]
 async fn a_move_is_judged_by_how_it_came_out() {
     for status in [200, 488] {
-        let heard = moving(Some(status)).await;
+        let heard = moving(Some(status), true).await;
         assert!(heard.findings.is_empty() && heard.held == ["move"], "{status}: {heard:?}");
     }
-    let heard = moving(None).await;
+    let heard = moving(None, true).await;
     assert_eq!(heard.findings.len(), 1, "{heard:?}");
     assert_eq!(heard.findings[0].clause, "media-lost");
+}
+
+/// The callee, drawn to refuse the move, is never asked.
+#[tokio::test(start_paused = true)]
+async fn a_move_the_system_refuses_itself_fails_its_call() {
+    let heard = moving(Some(488), false).await;
+    let clauses: Vec<_> = heard.findings.iter().map(|finding| finding.clause.as_str()).collect();
+    assert_eq!(clauses, ["refused-by-the-system"], "{heard:?}");
 }

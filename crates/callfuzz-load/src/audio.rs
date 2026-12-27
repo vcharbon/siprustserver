@@ -328,3 +328,11 @@ fn kind(failure: &Failure) -> String {
 #[cfg(test)]
 #[path = "audio_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "audio/system_tests.rs"]
+mod system_tests;
+
+#[cfg(test)]
+#[path = "audio/seeded_tests.rs"]
+mod seeded_tests;

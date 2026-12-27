@@ -216,3 +216,26 @@ async fn a_refused_transfer_is_sent_where_the_audio_plays() {
     assert!(asked.len() == 2 && asked.values().all(|calls| *calls > 20), "{asked:?}");
     h.finish().await;
 }
+
+/// A call whose parties are given no media address talks no longer than its
+/// cell states, whatever its audio would have been, and its draw states none.
+#[tokio::test(start_paused = true)]
+async fn a_call_no_party_talks_in_is_the_one_its_cell_states() {
+    let h = Harness::new("cells-silent");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let config = TABLE.iter().fold(FuzzConfig::default(), |c, row| c.with(row.dim, 0));
+    for n in 0..40 {
+        let config = FuzzConfig { call_seed: Some(n), ..config }.with(callfuzz::Dim::Silence, 100);
+        let filter = Filter::parse("xfer=none,talk=short,end=caller-bye").unwrap();
+        let cells = Cells::new(&filter, config, true).unwrap();
+        let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "silent");
+        let call = cells.build(&env).expect("the call builds");
+        let drawn = callfuzz::drawn().lock().unwrap().remove("silent").expect("the draw is kept");
+        assert!(!drawn.desc.contains("audio"), "{}", drawn.desc);
+        let goals = call.actors.iter().flat_map(|actor| &actor.goals);
+        let mut byes = goals.filter(|goal| matches!(goal.step, GoalStep::Bye));
+        assert!(byes.all(|bye| bye.delay <= generator::SHORT_TALK), "call {n}");
+    }
+    h.finish().await;
+}
