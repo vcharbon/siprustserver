@@ -93,9 +93,10 @@ fn cancelled_seed(mut seed: TxnSeed, leg: &Leg, now_ms: i64) -> TxnSeed {
 }
 
 /// The seed of the INVITE that dialled `leg`, sent and CANCELled by the other
-/// owner, which repeats both while it lives. A callee who rang on record was sent
-/// the CANCEL: his final alone is awaited. Another's CANCEL is held for the
-/// provisional that releases it, which comes here (RFC 3261 §9.1).
+/// owner, which repeats both until this worker's discharge of the call reaches it.
+/// A callee who rang on record was sent the CANCEL: his final alone is awaited.
+/// Another's CANCEL is held for the provisional that releases it, which comes here
+/// (RFC 3261 §9.1).
 fn awaited_seed(mut seed: TxnSeed, leg: &Leg) -> TxnSeed {
     match &mut seed {
         TxnSeed::ClientInvite { cancel, provisional, .. } if drew_provisional(leg) => {
