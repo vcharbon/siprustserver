@@ -81,7 +81,8 @@ pub const CANCEL_AFTER_LOSS: Duration = Duration::from_millis(1800);
 
 /// The caller CANCELs within 3 s of its first provisional (from
 /// [`CANCEL_AFTER_LOSS`] on a lossy network), unless the call is confirmed by
-/// then (RFC 3261 §9.1), named in `notes`.
+/// then (RFC 3261 §9.1), named in `notes`. Past it she asks nothing more on
+/// her early dialogs, which its 487 ends.
 pub(crate) fn cancel(
     rng: &mut Rng,
     call: &mut ActorCall,
@@ -100,8 +101,21 @@ pub(crate) fn cancel(
     )
     .after(at)
     .unless(Barrier::pred("fz_confirmed", confirmed));
-    actor.goals.insert(1.min(actor.goals.len()), cancel);
+    let place = 1.min(actor.goals.len());
+    actor.goals.insert(place, cancel);
+    for goal in actor.goals.iter_mut().skip(place).filter(|goal| is_early(&goal.step)) {
+        let cancelled = move |s: &StateInner| s.leg(caller).cancel_sent();
+        goal.until = Some(Barrier::pred("fz_cancelled", cancelled));
+    }
     notes.push(format!("cancel+{}ms", at.as_millis()));
+}
+
+/// Whether `step` asks something on a caller's early dialog.
+fn is_early(step: &GoalStep) -> bool {
+    matches!(
+        step,
+        GoalStep::EarlyRequest { .. } | GoalStep::EarlyInfo { .. } | GoalStep::UpdateEarly
+    )
 }
 
 /// Every INVITE of `call` offers `100rel` (RFC 3262 §3), so a reliable

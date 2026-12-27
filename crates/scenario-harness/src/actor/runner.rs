@@ -501,7 +501,7 @@ pub(super) async fn react_until_done(st: &mut ActorState<'_>) -> Result<(), Step
             // (a wait inside the body would starve the reactor: the documented
             // inline-pull hazard). Every consumable appears via this actor's
             // own loop body, so the gate is re-evaluated on each iteration.
-            ready = st.goals.next_ready(&st.obs, step_timeout, |s| s.caller_ended_cleanly() && s.leg_idle_or_ended(role)), if st.goals.has_pending() && goal_arm_enabled(st) => {
+            ready = st.goals.next_ready(&st.obs, step_timeout, |s| s.caller_ended_cleanly() && s.leg_idle_or_ended(role)), if st.goals.has_pending() && (goal_arm_enabled(st) || st.goals.next_is_past(&st.obs)) => {
                 if let Some(step) = ready?.map(Box::new) {
                     if matches!(*step, GoalStep::Invite { .. } | GoalStep::InviteTemplate { .. }) {
                         st.invite_goal = st.goals.pending();

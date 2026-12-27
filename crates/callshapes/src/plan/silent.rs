@@ -25,10 +25,13 @@ pub(super) fn caller_rang() -> Barrier {
 }
 
 /// The caller's own BYE ended her dialog: no BYE reached her first, so the
-/// system under test ended nothing on its own (RFC 3261 §15).
+/// system under test ended nothing on its own (RFC 3261 §15). One that
+/// follows a lost copy of hers is owed: she answers 481 on the dialog she
+/// ended (§12.2.1.2).
 pub(super) fn caller_hung_up() -> BarrierPhase {
     let hung_up = |s: &StateInner| {
-        s.leg_at_least("alice", LegPhase::Terminated) && !s.leg_received_method("alice", "BYE")
+        s.leg_at_least("alice", LegPhase::Terminated)
+            && (!s.leg_received_method("alice", "BYE") || s.leg("alice").lost_request("BYE"))
     };
     phase("caller_hung_up", hung_up)
 }

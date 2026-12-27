@@ -21,6 +21,12 @@ impl LegObservation {
         self.lost.iter()
     }
 
+    /// Whether the loss model dropped a copy of a `method` request this leg
+    /// sent.
+    pub fn lost_request(&self, method: &str) -> bool {
+        self.lost().any(|m| !m.inbound && m.method.as_deref() == Some(method))
+    }
+
     /// Whether the loss model dropped a 2xx to this leg's INVITE on its way
     /// to the leg, its sender having sent no final to the leg's CANCEL before
     /// it: none had arrived when it was dropped, and none was dropped before

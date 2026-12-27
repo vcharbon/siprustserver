@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use sip_message::generators::InDialogMethod;
 
+use super::testkit::{caller_spec, established_phase};
 use crate::actor::*;
 use crate::{Harness, ANSWER_SDP, OFFER_SDP};
 
@@ -429,5 +430,42 @@ async fn a_late_loser_s_200_waits_for_the_winner_s_ack() {
     let verdict = run_call(call, Duration::from_secs(10)).await;
     assert!(verdict.is_ok(), "the forked held call settles, got {verdict:?}");
     alice_task.await.expect("alice's side");
+    h.finish().await;
+}
+
+/// An act on the early dialog, timed past the answer, is dropped once the
+/// answer confirms the call: the caller goes on to her BYE.
+#[tokio::test(start_paused = true)]
+async fn an_early_act_the_answer_overtakes_is_dropped() {
+    let h = Harness::new("actor-early-act-overtaken").describe("bob answers before alice's INFO");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let confirmed = || Barrier::pred("confirmed", |s| s.leg("alice").was_confirmed());
+    let info = GoalStep::EarlyRequest { method: InDialogMethod::Info, fork: None };
+    let answer = GoalStep::Answer { winner: None, loser_late_200: None };
+    let call = plan(
+        vec![
+            caller_spec(
+                "alice",
+                &alice,
+                ("bob", bob.clone()),
+                vec![
+                    Goal::new(Barrier::None, GoalStep::Invite { callee: "bob", plan: None }),
+                    Goal::new(Barrier::None, info).after(Duration::from_secs(1)).until(confirmed()),
+                    Goal::new(confirmed(), GoalStep::Bye),
+                ],
+            ),
+            held_bob(
+                &bob,
+                vec![
+                    Goal::new(Barrier::None, GoalStep::Ring { forks: &[], reliable: false }),
+                    Goal::new(Barrier::None, answer).after(Duration::from_millis(300)),
+                ],
+            ),
+        ],
+        vec![established_phase()],
+    );
+    let verdict = run_call(call, Duration::from_secs(5)).await;
+    assert!(verdict.is_ok(), "the call settles without the INFO, got {verdict:?}");
     h.finish().await;
 }

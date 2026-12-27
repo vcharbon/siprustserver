@@ -393,16 +393,26 @@ pub struct Goal {
     /// took a branch where the step has no place (a transfer refused, so the
     /// target's leg never opens).
     pub unless: Option<Barrier>,
+    /// The goal is not owed once this holds before it fires, its dwell
+    /// included: the call left the state the step acts in.
+    pub until: Option<Barrier>,
 }
 
 impl Goal {
     pub fn new(guard: Barrier, step: GoalStep) -> Self {
-        Self { guard, delay: Duration::ZERO, step, deadline: None, unless: None }
+        Self { guard, delay: Duration::ZERO, step, deadline: None, unless: None, until: None }
     }
 
     /// Drop this goal when `branch` holds before its guard does.
     pub fn unless(mut self, branch: Barrier) -> Self {
         self.unless = Some(branch);
+        self
+    }
+
+    /// Drop this goal when `past` holds before it fires, during its dwell
+    /// too.
+    pub fn until(mut self, past: Barrier) -> Self {
+        self.until = Some(past);
         self
     }
 
@@ -473,6 +483,13 @@ impl GoalCursor {
         !self.goals.is_empty()
     }
 
+    /// Whether the next goal's [`until`](Goal::until) holds: it no longer
+    /// waits for what its step needs.
+    pub(super) fn next_is_past(&self, obs: &ObservedState) -> bool {
+        let past = self.goals.front().and_then(|g| g.until.as_ref());
+        past.is_some_and(|past| obs.with_snapshot(|s| past.holds(s)))
+    }
+
     /// The next un-fired goal's step, if any.
     pub(super) fn next_step(&self) -> Option<&GoalStep> {
         self.goals.front().map(|g| &g.step)
@@ -510,7 +527,8 @@ impl GoalCursor {
     /// Resolve once the next pending goal's guard holds (immediately for
     /// [`Barrier::None`]) and its post-guard dwell has elapsed, returning the
     /// step to drive, or `None` when its [`unless`](Goal::unless) branch held
-    /// first (the goal is not owed: the caller advances past it) or `moot`
+    /// first or its [`until`](Goal::until) before it fires (the goal is not
+    /// owed: the caller advances past it) or `moot`
     /// held (every remaining goal is dropped) — the guard
     /// wait is bounded by `timeout` so a genuinely stuck guard fails the actor
     /// rather than hanging. Parks forever if the cursor is exhausted (the
@@ -529,6 +547,10 @@ impl GoalCursor {
         // mutably (the guard is Arc-backed, the clone is cheap).
         let (guard, delay, bound) = (goal.guard.clone(), goal.delay, goal.deadline);
         let unless = goal.unless.clone();
+        if self.next_is_past(obs) {
+            self.pass_over(1);
+            return Ok(None);
+        }
         let since = *self.waiting_since.get_or_insert_with(Instant::now);
         let skipped = |s: &super::state::StateInner| unless.as_ref().is_some_and(|b| b.holds(s));
         let released = |s: &super::state::StateInner| guard.holds(s) || skipped(s) || moot(s);
@@ -550,6 +572,10 @@ impl GoalCursor {
             let at = *self.ready_at.get_or_insert(Instant::now() + delay);
             self.pacing.dwell_until(self.role, Dwell::Goal, at);
             tokio::time::sleep_until(at).await;
+        }
+        if self.next_is_past(obs) {
+            self.pass_over(1);
+            return Ok(None);
         }
         Ok(self.next_step().cloned())
     }
