@@ -32,6 +32,7 @@ mod anchored_session_gone_on_a_copy;
 mod anchored_setup_on_a_stopped_node;
 mod anchored_stuck_discharge;
 mod anchored_support;
+mod answer_crossing_a_cancel_after_a_loss;
 mod answer_lost;
 mod answer_lost_with_primary_no_answer;
 mod answer_through_a_misreading_proxy;
