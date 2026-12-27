@@ -79,6 +79,19 @@ impl Recorded {
         })
     }
 
+    /// The [`FAULTS`] the run states above 0, each `<word>=<rate>`, without
+    /// those `rates` takes away.
+    pub(super) fn faults(&self, rates: &[String]) -> Vec<String> {
+        let stated = |word: &str| {
+            let mut args = self.argv.iter().skip_while(|arg| flag_of(arg) != Some(word));
+            let typed = args.next()?.split_once('=').map(|(_, rate)| rate);
+            let rate = typed.or_else(|| args.next().map(String::as_str))?;
+            let kept = !rates.contains(&without(word)) && rate.parse::<f64>().ok()? > 0.0;
+            kept.then(|| format!("{word}={rate}"))
+        };
+        FAULTS.into_iter().filter_map(stated).collect()
+    }
+
     /// Whether the run's calls have seeds: the [`GENERATOR`] placed them.
     fn fuzzed(&self) -> bool {
         Path::new(&self.argv[0]).file_stem().is_some_and(|name| name == GENERATOR)
@@ -157,6 +170,11 @@ impl Recorded {
         );
         Ok(kept)
     }
+}
+
+/// The rate that takes `fault` away, one of [`FAULTS`] at whatever rate.
+pub(super) fn without(fault: &str) -> String {
+    format!("{}=0", word_of(fault))
 }
 
 /// Whether `rate` is one of [`FAULTS`] at 0.

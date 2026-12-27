@@ -14,20 +14,26 @@ use crate::dims::Dim;
 use crate::{FuzzConfig, Rng};
 
 /// The message the call of `seed` loses under `config`
-/// ([`Dim::LostMessage`]), if it loses one.
+/// ([`Dim::LostMessage`]), if it loses one and keeps it ([`crate::Only`]).
 pub fn lost_message(seed: u64, config: &FuzzConfig) -> Option<NamedLoss> {
     let mut rng = Rng::new(seed).fork(Dim::LostMessage.row().word);
     rng.chance(config.pct(Dim::LostMessage))
         .then(|| NamedLoss { message: *rng.pick(&Named::ALL), leg: *rng.pick(config.lost_legs) })
+        .filter(|lost| config.only.keeps(&word(lost.message)))
 }
 
-/// The note of `lost` on `call`: `lost(<message>@<leg>)`, `:unsent` in it
+/// The word that keeps the loss of `message`: `lost-message:<message>`.
+pub(crate) fn word(message: Named) -> String {
+    format!("{}:{}", Dim::LostMessage.row().word, message.word())
+}
+
+/// The note of `lost` on `call`: its [`word`] and `@<leg>`, `:unsent` after it
 /// where nothing in the call sends that message on that leg. Without it a call
 /// may still send none: a CANCEL and the answer it races are known only on the
 /// wire.
 pub(crate) fn note(lost: &NamedLoss, call: &ActorCall) -> String {
     let unsent = if sends(call, lost) { "" } else { ":unsent" };
-    format!("lost({}@{}{unsent})", lost.message.word(), lost.leg.unwrap_or("caller"))
+    format!("{}@{}{unsent}", word(lost.message), lost.leg.unwrap_or("caller"))
 }
 
 /// Whether `call` may send the message of `lost` on its leg: `false` only
@@ -122,6 +128,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::Only;
 
     /// One run draws every message on each leg, a call's own whatever else its
     /// run draws, and none at rate 0.
@@ -137,5 +144,20 @@ mod tests {
         assert_eq!(drawn.len(), Named::ALL.len() * config.lost_legs.len());
         let other = always.with(Dim::Cancel, 0);
         assert!((0..50).all(|seed| lost_message(seed, &always) == lost_message(seed, &other)));
+    }
+
+    /// A call that keeps the loss of one message loses that one where it drew
+    /// it, on the leg it drew, and nothing where it drew another.
+    #[test]
+    fn a_call_keeps_the_loss_named_and_no_other() {
+        let always = FuzzConfig::default().with(Dim::LostMessage, 100);
+        let only = Only::parse(&["lost-message:bye".to_string()]).unwrap();
+        let kept = FuzzConfig { only, ..always };
+        for seed in 0..200 {
+            let drawn = lost_message(seed, &always).filter(|lost| lost.message == Named::Bye);
+            assert_eq!(lost_message(seed, &kept), drawn);
+        }
+        let none = FuzzConfig { only: Only::parse(&["none".to_string()]).unwrap(), ..always };
+        assert!((0..50).all(|seed| lost_message(seed, &none).is_none()));
     }
 }

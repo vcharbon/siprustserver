@@ -15,18 +15,30 @@ struct Told {
 /// The call drawn as `cell` with the notes `drew`, reduced where it fails in
 /// `failing(what is left)` of 3.
 fn reduced(cell: &str, drew: &str, told: &[Word], failing: &dyn Fn(&str) -> usize) -> Told {
+    reduced_under(&[], cell, drew, told, failing)
+}
+
+/// [`reduced`], of a run that states `faults`.
+fn reduced_under(
+    faults: &[String],
+    cell: &str,
+    drew: &str,
+    told: &[Word],
+    failing: &dyn Fn(&str) -> usize,
+) -> Told {
     let (mut steps, mut lines) = (Vec::new(), Vec::new());
     let mut step = |_: usize, left: Option<&Left>| {
         let (cell, drew) = match left {
             Some(left) => (left.shape.unwrap().filter().replace(',', " "), left.drawn.join(" ")),
             None => (cell.to_string(), drew.to_string()),
         };
+        let faults = left.map_or(faults, |left| &left.faults);
         let draw = format!("{cell} | Wrap | generated_cell {drew}");
-        let needs = Left::of(&draw).needs().join(" ");
+        let needs = Left::of(&draw, faults).needs().join(" ");
         steps.push(needs.clone());
         Ok(Shown { failing: failing(&needs), calls: 3, behind: 0, draw })
     };
-    let reduced = reduce(&mut step, told, &mut |line| lines.push(line)).unwrap();
+    let reduced = reduce(&mut step, faults, told, &mut |line| lines.push(line)).unwrap();
     if let Some(reduced) = &reduced {
         assert_eq!(reduced.steps, steps.len());
     }
@@ -80,6 +92,31 @@ fn a_shared_word_counts_where_most_failing_calls_drew_it() {
     assert_eq!(second(&half), "head:tight");
     let most = [word("head:tight", 9, 9), word("head:fold", 5, 9)];
     assert_eq!(second(&most), "head:tight");
+}
+
+/// A fault rate of the network goes with all else the failure shows without,
+/// and is the cause where it does not.
+#[test]
+fn a_network_fault_is_taken_away_or_named() {
+    let faults = ["drop-rate=0.03".to_string(), "echo-rate=0.05".to_string()];
+    let reduced = |needed: &[&str]| {
+        reduced_under(&faults, TALKING, DREW, &[], &all_of(needed)).needs.unwrap()
+    };
+    assert_eq!(reduced(&["head:tight"]), ["head:tight"]);
+    assert_eq!(reduced(&["drop-rate=0.03"]), ["drop-rate=0.03"]);
+    assert_eq!(reduced(&["echo-rate=0.05", "1xx=reliable"]), ["echo-rate=0.05", "1xx=reliable"]);
+}
+
+/// The message a call loses is a piece as any other, told by its name.
+#[test]
+fn a_lost_message_is_taken_away_or_named() {
+    let drew = format!("{DREW} lost-message:prack-200@bob");
+    let needs = |needed: &[&str]| {
+        reduced(TALKING, &drew, &[word("lost-message", 9, 9)], &all_of(needed)).needs.unwrap()
+    };
+    assert_eq!(needs(&["then=renumber"]), ["then=renumber"]);
+    let lost = ["lost-message:prack-200", "1xx=reliable"];
+    assert_eq!(needs(&lost), lost);
 }
 
 /// A failure nothing drawn makes is left with its shape, and one the plainest

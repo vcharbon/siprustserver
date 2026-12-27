@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::command::{typed, Again, Recorded};
+use super::command::{typed, without, Again, Recorded};
 use super::place::{free, place, Original};
 use super::reduce::{reduce, Left, Reduced, Shown};
 use super::replay::Options;
@@ -16,12 +16,13 @@ use crate::out::{by_call, seed_text, shell_word, Finding, RunFiles, Word, FINDIN
 const TIMES: u32 = 3;
 
 /// What the call of `seed` of the run under `dir` needs to fail as it first
-/// did, or as the signature `options` names: the pieces it drew and the words
-/// of its shape are taken away in halves while the failure shows at least half
-/// as often as in the call as drawn. What is left is then placed once more; the
-/// line `needs:` states it, and the commands that place it follow, the
-/// generator's naming a directory not written yet. A failure the call does not
-/// show again, at the start or in what is left, is said instead.
+/// did, or as the signature `options` names: the network faults of the run, the
+/// pieces it drew and the words of its shape are taken away in halves while the
+/// failure shows at least half as often as in the call as drawn. What is left is
+/// then placed once more; the line `needs:` states it, and the commands that
+/// place it follow, the generator's naming a directory not written yet. A
+/// failure the call does not show again, at the start or in what is left, is
+/// said instead.
 pub fn minimise(
     generator: &Path,
     dir: &Path,
@@ -42,14 +43,20 @@ pub fn minimise(
         files.verdict.signatures.iter().find(|s| s.sig == held.sig).map_or(&[], |s| &s.words);
     let times = options.times.unwrap_or(TIMES);
     let into = free(dir.join(format!("minimise-{}", seed_text(seed))));
+    let faults = run.faults(&options.rates);
+    let stated = |left: &Left| {
+        let gone = faults.iter().filter(|fault| !left.faults.contains(fault));
+        let rates = options.rates.iter().cloned().chain(gone.map(|fault| without(fault)));
+        (rates.collect(), left.only(), left.shape.map(|shape| shape.filter()))
+    };
     let mut usual: BTreeSet<String> = shown.iter().map(|f| f.sig.clone()).collect();
     let mut step = |n: usize, left: Option<&Left>| {
-        let (only, cells) = match left {
+        let (rates, only, cells): (Vec<String>, _, _) = match left {
             Some(left) => stated(left),
-            None => (options.only.clone(), options.cells.clone()),
+            None => (options.rates.clone(), options.only.clone(), options.cells.clone()),
         };
-        let (rates, cells) = (&options.rates, cells.as_deref());
-        let call = Again { seed, shape: &original.shape, times, rates, only: &only, cells };
+        let (rates, only, cells) = (&rates, &only, cells.as_deref());
+        let call = Again { seed, shape: &original.shape, times, rates, only, cells };
         let placed = place(generator, &run, &original, &call, &into.join(n.to_string()))?;
         if left.is_none() {
             usual.extend(placed.findings.iter().map(|f| f.sig.clone()));
@@ -58,7 +65,7 @@ pub fn minimise(
         Ok(Shown { failing, behind, calls: placed.calls, draw: placed.draw })
     };
     say(format!("holding {}, {times} calls a step, each under {}", named(held), into.display()));
-    let Some(Reduced { left, first, steps }) = reduce(&mut step, told, say)? else {
+    let Some(Reduced { left, first, steps }) = reduce(&mut step, &faults, told, say)? else {
         say("not reduced: the call did not fail so again".into());
         return Ok(());
     };
@@ -76,10 +83,10 @@ pub fn minimise(
     }
     say(format!("needs: {needs}"));
     say("the shortest that still fails:".into());
-    let (only, cells) = stated(&left);
+    let (rates, only, cells) = stated(&left);
     let next = free(dir.join(format!("shortest-{}", seed_text(seed))));
-    let (rates, cells) = (&options.rates, cells.as_deref());
-    let call = Again { seed, shape: &original.shape, times, rates, only: &only, cells };
+    let (rates, only, cells) = (&rates, &only, cells.as_deref());
+    let call = Again { seed, shape: &original.shape, times, rates, only, cells };
     let args = run.again(&call, &next).map_err(Refused::Nothing)?;
     say(format!("  {}", replayed(dir, &call)));
     say(format!("  {}", typed(generator, &args, &next)));
@@ -97,11 +104,6 @@ pub(super) fn needs_of(left: &Left, draw: &str, shape: &str) -> String {
         (true, Some(_)) => "nothing it drew: the plainest call fails so".into(),
         (true, None) => format!("nothing it drew: {shape} fails so undrawn"),
     }
-}
-
-/// What the generator is told of `left`: the pieces to keep and the cells.
-fn stated(left: &Left) -> (Vec<String>, Option<String>) {
-    (left.only(), left.shape.map(|shape| shape.filter()))
 }
 
 /// The `callfuzz-out replay` of `call` of the run under `dir`.

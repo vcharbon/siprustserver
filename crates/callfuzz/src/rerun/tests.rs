@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use super::command::{typed, Again};
+use super::command::{typed, without, Again};
 use super::minimise::{held_of, needs_of};
 use super::place::{answered, Placed};
 use super::reduce::Left;
@@ -72,12 +72,15 @@ fn a_call_is_placed_again_under_the_run_s_command() {
     assert_eq!(typed, expected);
 }
 
-/// A network fault at rate 0 replaces the run's own flag, however it was typed.
+/// The network faults a run states are named, and one at rate 0 replaces the
+/// run's own flag, however it was typed.
 #[test]
 fn a_replay_takes_a_network_fault_of_the_run_away() {
     let faults = ["--drop-rate=0.03", "--late-rate", "0", "--echo-rate", "0.05"];
     let run = recorded("faults", &[&["callfuzz-loadgen"][..], &faults].concat()).unwrap();
-    let rates = ["echo-rate=0".to_string(), "drop-rate=0".to_string()];
+    assert_eq!(run.faults(&[]), ["drop-rate=0.03", "echo-rate=0.05"]);
+    assert_eq!(run.faults(&["drop-rate=0".to_string()]), ["echo-rate=0.05"]);
+    let rates = ["echo-rate=0.05", "drop-rate=0.03"].map(without);
     let call = Again { seed: 1, shape: "fz_cell", times: 1, rates: &rates, only: &[], cells: None };
     let args = run.again(&call, Path::new("r")).unwrap().join(" ");
     assert!(args.starts_with("--late-rate 0 --scenario"), "{args}");
@@ -138,11 +141,11 @@ fn the_failure_held_is_one_the_call_showed() {
     assert!(why.starts_with("the call did not show \"c\"; it showed\n  a"), "{why}");
 }
 
-/// The cause names a held callee and its train as not reduced, and is nothing
-/// the call drew only where it holds neither.
+/// The cause names a held callee, its train and the cell of a failover call as
+/// not reduced, and is nothing the call drew only where it holds none.
 #[test]
 fn the_cause_names_what_no_step_takes_away() {
-    let needs = |draw: &str| needs_of(&Left::of(draw), draw, "fz_basic_call");
+    let needs = |draw: &str| needs_of(&Left::of(draw, &[]), draw, "fz_basic_call");
     let held = "held(bob):forks=3 reliable=true winner=Some(Unrung) late200=None";
     let train = "train(bob)[2] 1:180R+~50 2:183 final=race";
     let draw = format!("Wrap | basic_call {held} jitter<50ms {train}");
@@ -152,6 +155,11 @@ fn the_cause_names_what_no_step_takes_away() {
                     xfer=none | Wrap | generated_cell";
     assert_eq!(needs(&format!("{plainest} {train}")), format!("{train} (not reduced)"));
     assert_eq!(needs(plainest), "nothing it drew: the plainest call fails so");
+    let cell = "1st=failover-503 before=ringing cross=none 2nd=answers then=bye by=caller";
+    let failover = |drew: &str| needs(&format!("{cell} | Wrap | fz_failover {drew}"));
+    assert_eq!(failover(""), format!("{cell} (not reduced)"));
+    let lost = failover("lost-message:2xx@bob2");
+    assert_eq!(lost, format!("lost-message:2xx@bob2, {cell} (not reduced)"));
     let undrawn = "nothing it drew: fz_basic_call fails so undrawn";
     assert_eq!(needs("Wrap | basic_call"), undrawn);
 }

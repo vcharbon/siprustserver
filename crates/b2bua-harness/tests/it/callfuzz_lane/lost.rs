@@ -62,7 +62,7 @@ fn a_call_recovers(lost: NamedLoss) {
         let sent = &judged.call.datagrams;
         let gone = |&at: &usize| sent[at].fault == Some(Fault::Dropped);
         let dropped: Vec<usize> = (0..sent.len()).filter(gone).collect();
-        if judged.draw.contains(":unsent)") {
+        if judged.draw.ends_with(":unsent") {
             assert!(dropped.is_empty(), "{seed:#018x} sends one: {}", judged.draw);
         }
         if let Some(&at) = dropped.first() {

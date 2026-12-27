@@ -1,6 +1,6 @@
-//! What a failing call needs, found by taking away what it drew and what its
-//! shape has beyond the plainest call, in halves, while the failure still
-//! shows about as often.
+//! What a failing call needs, found by taking away its network's faults, what it
+//! drew and what its shape has beyond the plainest call, in halves, while the
+//! failure still shows about as often.
 
 use super::shape::{is_talk, Shape};
 use super::{shared, Refused, Say};
@@ -10,6 +10,8 @@ use crate::out::Word;
 /// What is left of a call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Left {
+    /// The network faults of its run ([`super::command::Recorded::faults`]).
+    pub faults: Vec<String>,
     /// The pieces of its draw ([`pieces`]).
     pub drawn: Vec<String>,
     /// Its shape, where it is a generated cell.
@@ -17,8 +19,8 @@ pub(super) struct Left {
 }
 
 impl Left {
-    pub(super) fn of(draw: &str) -> Self {
-        Self { drawn: pieces(draw), shape: Shape::of(draw) }
+    pub(super) fn of(draw: &str, faults: &[String]) -> Self {
+        Self { faults: faults.to_vec(), drawn: pieces(draw), shape: Shape::of(draw) }
     }
 
     /// The words of its shape that are not plain.
@@ -26,26 +28,29 @@ impl Left {
         self.shape.iter().flat_map(Shape::odd).collect()
     }
 
-    /// The cause, a word each: the pieces drawn, then the shape's.
+    /// The cause, a word each: the network's faults, the pieces drawn, then the
+    /// shape's.
     pub(super) fn needs(&self) -> Vec<String> {
-        [self.drawn.clone(), self.odd()].concat()
+        [self.faults.clone(), self.drawn.clone(), self.odd()].concat()
     }
 
-    /// Everything that may be taken away: the talk, the pieces drawn, then the
-    /// rest of the shape.
+    /// Everything that may be taken away: the talk, the network's faults, the
+    /// pieces drawn, then the rest of the shape.
     fn held(&self) -> Vec<String> {
         let (talk, rest): (Vec<_>, Vec<_>) = self.odd().into_iter().partition(|w| is_talk(w));
-        [talk, self.drawn.clone(), rest].concat()
+        [talk, self.faults.clone(), self.drawn.clone(), rest].concat()
     }
 
     /// This call without `out`, `kept` staying; none where no legal call is so.
     fn without(&self, out: &[String], kept: &[String]) -> Option<Self> {
-        let drawn = self.drawn.iter().filter(|piece| !out.contains(piece)).cloned().collect();
+        let kept_of = |held: &[String]| -> Vec<String> {
+            held.iter().filter(|word| !out.contains(word)).cloned().collect()
+        };
         let shape = match &self.shape {
             Some(shape) => Some(shape.without(out, kept)?),
             None => None,
         };
-        Some(Self { drawn, shape })
+        Some(Self { faults: kept_of(&self.faults), drawn: kept_of(&self.drawn), shape })
     }
 
     /// What this call holds and `next` does not.
@@ -105,18 +110,19 @@ pub(super) struct Reduced {
     pub steps: usize,
 }
 
-/// What is left of a call once all it fails without is gone, each step told as
-/// it is known; none where the failure does not show at the start. What the
-/// words `told` of the failure do not name goes first, all of it at once. A
-/// word kept is tried again once less is left beside it: what stood beside it
-/// may have hidden the failure.
+/// What is left of a call of a run that states `faults` once all it fails
+/// without is gone, each step told as it is known; none where the failure does
+/// not show at the start. What the words `told` of the failure do not name goes
+/// first, all of it at once. A word kept is tried again once less is left
+/// beside it: what stood beside it may have hidden the failure.
 pub(super) fn reduce(
     step: &mut Step<'_>,
+    faults: &[String],
     told: &[Word],
     say: &mut Say<'_>,
 ) -> Result<Option<Reduced>, Refused> {
     let first = step(1, None)?;
-    let left = Left::of(&first.draw);
+    let left = Left::of(&first.draw, faults);
     say(format!("  1. {} as drawn: {}", first.told(), left.held().join(" ")));
     if first.failing == 0 {
         return Ok(None);

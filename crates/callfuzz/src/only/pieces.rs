@@ -4,9 +4,10 @@ use super::{covers, vocabulary};
 use crate::dims::{drawn_in, Dim};
 use crate::out::tokens;
 
-/// The notes a draw makes of no dimension, a callee held and its train, each
-/// by how it begins and how its last word does.
-const FIXED: [(&str, &str); 2] = [("held(", "late200="), ("train(", "final=")];
+/// The notes a draw makes of no dimension, a callee held, its train and the
+/// cell of a failover call ([`callshapes::failover::Cell`]), each by how it
+/// begins and how its last word does.
+const FIXED: [(&str, &str); 3] = [("held(", "late200="), ("train(", "final="), ("1st=", "by=")];
 
 /// What `draw` holds, in its order, each the smallest part that can be kept
 /// alone. A part no word names (a header name drawn from every character, a
@@ -50,7 +51,8 @@ pub(crate) fn as_drawn(piece: &str, draw: &str) -> String {
     told.join(" ")
 }
 
-/// The callees held and the trains of `draw`, which no word takes away.
+/// The callees held, the trains and the failover cell of `draw`, which no word
+/// takes away.
 pub(crate) fn not_reduced(draw: &str) -> Vec<String> {
     let mut words = draw.split(' ');
     let mut out = Vec::new();
@@ -84,6 +86,7 @@ fn of_note(dim: Dim, note: &str, known: impl Fn(&str) -> bool) -> Vec<String> {
         (Dim::Payload, _) => (vec![format!("{name}:{field}")], whole),
         (Dim::Offer, "offer") if value == "invite" => (Vec::new(), whole),
         (Dim::Offer, "offer") => (vec!["offer:delayed".to_string()], whole),
+        (Dim::LostMessage, _) => (note.split('@').take(1).map(str::to_string).collect(), whole),
         (Dim::Info, _) if !name.starts_with("info(") => (Vec::new(), whole),
         (Dim::Tel, _) => (vec![note.to_string()], whole),
         (

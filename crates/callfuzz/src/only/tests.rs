@@ -13,11 +13,12 @@ fn a_draw_reads_as_the_parts_that_can_be_kept_alone() {
                 addr:P-Asserted-Identity:markup/sql name:To=t head:fold+tight \
                 decor(alice):X-Fuzz-Percent,X-Fuzz-Long|none \
                 decor(bob):X-Fuzz-Lws|fold+cseq-tab|reason info-hdr:astral info(alice):empty \
-                contact(bob):>expires tel:ruri offer:invite frame(bob):alt-text";
+                contact(bob):>expires tel:ruri offer:invite frame(bob):alt-text \
+                lost-message:2xx@caller";
     let parts = "jitter hdr:emoji from-dn addr:P-Asserted-Identity name:To head:fold head:tight \
                  decor(alice):X-Fuzz-Percent decor(alice):X-Fuzz-Long decor(bob):X-Fuzz-Lws \
                  decor(bob):fold decor(bob):cseq-tab decor(bob):reason info(alice) contact(bob) \
-                 tel:ruri frame(bob)";
+                 tel:ruri frame(bob) lost-message:2xx";
     assert_eq!(pieces(draw).join(" "), parts);
     assert_eq!(pieces("offer:delayed decor(bob):X-Fz-!|fold"), ["offer:delayed", "decor(bob)"]);
     assert_eq!(pieces("text:X-Topic:markup jitter<50ms"), ["payload", "jitter"]);
@@ -26,15 +27,24 @@ fn a_draw_reads_as_the_parts_that_can_be_kept_alone() {
 #[test]
 fn a_piece_is_told_with_the_value_drawn() {
     let draw = "1xx=reliable | Wrap | generated_cell jitter<600ms decor(bob):|cseq-tab \
-                contact(bob):>expires stray-late(alice):BYE@ended-dialog+45s";
-    let told = ["jitter", "decor(bob):cseq-tab", "contact(bob)", "stray-late", "1xx=reliable"]
-        .map(|piece| as_drawn(piece, draw));
+                contact(bob):>expires stray-late(alice):BYE@ended-dialog+45s \
+                lost-message:cancel@bob:unsent";
+    let pieces = [
+        "jitter",
+        "decor(bob):cseq-tab",
+        "contact(bob)",
+        "stray-late",
+        "1xx=reliable",
+        "lost-message:cancel",
+    ];
+    let told = pieces.map(|piece| as_drawn(piece, draw));
     let expected = [
         "jitter<600ms",
         "decor(bob):cseq-tab",
         "contact(bob):>expires",
         "stray-late(alice):BYE@ended-dialog+45s",
         "1xx=reliable",
+        "lost-message:cancel@bob:unsent",
     ];
     assert_eq!(told, expected);
 }

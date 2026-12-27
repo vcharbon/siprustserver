@@ -61,7 +61,7 @@ fails only where the element does not recover.
 
 - `lost-message`: the first copy of one message is lost, on the caller's leg or a callee's:
   `invite`, `100`, `reliable-18x`, `prack`, `prack-200`, `2xx`, `ack-2xx`, `non-2xx`,
-  `ack-non-2xx`, `cancel`, `bye` or `re-invite`. The draw says which, `lost(2xx@caller)`;
+  `ack-non-2xx`, `cancel`, `bye` or `re-invite`. The draw says which, `lost-message:2xx@caller`;
   `:unsent` follows where nothing in the call sends it, and nothing is then lost. A call may
   lose nothing without saying so, a 2xx a CANCEL beat for one: `[DROPPED]` in the ladder is
   what was lost. Few calls send a `cancel` or a `non-2xx`: 1,500 calls lose each message on each
@@ -136,8 +136,8 @@ Both verbs place calls: the element is still running, the generator's run has en
 - `replay` says how many of the 5 calls failed, and how. Fewer than 5: the failure needs a race
   or a state the call alone does not make.
 - `minimise` names what the failure needs. It holds the failure the call showed first, or the one
-  `--sig <signature>` names among those the call showed, and takes away in halves the pieces of the
-  draw and the words of the shape (who hangs up, what is sent early), three calls a step.
+  `--sig <signature>` names among those the call showed, and takes away in halves the run's fault rates, the pieces
+  of the draw and the words of the shape (who hangs up, what is sent early), three calls a step.
 
 ```
   1. 3 of 3 as drawn: jitter head:fold decor(bob):cseq-tab then=hold 1xx=reliable
@@ -151,6 +151,8 @@ needs: decor(bob):cseq-tab, 1xx=reliable
 - `needs:` is the cause: here a tab in the CSeq of what bob sends, on a call whose ring is
   reliable. With shape words alone, the element fails a call written plainly. Write that call by
   hand, with the piece and without, before a report.
+- `drop-rate=0.03` there: the call fails only under that rate, and `[DROPPED]` in its ladder is what
+  was lost.
 - A piece goes while the failure shows at least half as often as in step 1. `behind another
   failure` counts calls that also showed one the call as drawn did not: not taken as the same cause.
 - `kept: no call is legal without it` is a word the shape requires, not one seen to matter.
@@ -163,10 +165,13 @@ needs: decor(bob):cseq-tab, 1xx=reliable
 
 What is left is stated by two flags, of the generator and of `replay`: `--fuzz-only <word>`,
 repeatable, keeps that piece of the draw as it was drawn (`jitter`, `contact(bob)`, `head:fold`,
-`hdr:emoji`, `decor(bob):cseq-tab`; `none` keeps no dimension), and `--fuzz-cells` pins the shape.
-Two draws depend on others: the jitter differs once a `cancel`, `refer` or `move` is taken
-out, the digits once a `source`, `leap`, `silence` or `marker` is. No flag takes away a callee held
-(`held(bob):…`) or its `--fuzz-train` train (`train(bob)[3] …`): `needs:` lists them `(not reduced)`.
+`hdr:emoji`, `decor(bob):cseq-tab`, `lost-message:bye`; `none` keeps no dimension), and
+`--fuzz-cells` pins the shape. `replay` takes a fault rate away by `--fuzz-rate drop-rate=0`.
+Three draws depend on others: the jitter differs once a `cancel`, `refer` or `move` is taken out,
+the digits once a `source`, `leap`, `silence` or `marker` is, the instant of a `cancel` or a
+`stray-late` once the call loses nothing any more. No flag takes away a callee held
+(`held(bob):…`), its `--fuzz-train` train (`train(bob)[3] …`) or the words of `fz_failover`
+(`1st=… by=…`): `needs:` lists them `(not reduced)`.
 
 ## Compare
 

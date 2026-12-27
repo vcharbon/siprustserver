@@ -50,14 +50,15 @@ USAGE
                                        failed, and how many each way. drop-rate=0, dup-rate=0,
                                        late-rate=0 and echo-rate=0 take that network fault away
   callfuzz-out minimise <run> <seed> [--sig <signature>] [and what replay takes]
-                                       what the call needs to fail as it first did, or as
-                                       <signature>, one it showed: the pieces of its draw and the
-                                       words of its shape taken away in halves, n calls (3) a step,
-                                       while the failure shows at least half as often as in the
-                                       call as drawn. A piece goes out by --fuzz-only, a word of
-                                       the shape by --fuzz-cells. Then what is left once more, the
-                                       line needs: that names it, and the shortest commands that
-                                       fail. Where it shows only sometimes, state more --times
+                                       what the call needs to fail as it first did, or as <signature>,
+                                       one it showed: the fault rates of the run, the pieces of its
+                                       draw and the words of its shape taken away in halves, n calls
+                                       (3) a step, while the failure shows at least half as often as
+                                       in the call as drawn. A rate goes out by --fuzz-rate, a piece
+                                       by --fuzz-only, a word of the shape by --fuzz-cells; the words
+                                       of fz_failover stay. Then what is left once more, the line
+                                       needs: that names it, and the shortest commands that fail.
+                                       Where it shows only sometimes, state more --times
                                        Both place calls at the address the run called: have the
                                        system under test running there, and run them where the run
                                        was started, its generator ended.

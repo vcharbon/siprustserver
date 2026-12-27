@@ -1,11 +1,12 @@
 //! The pieces of its draw a call keeps ([`Only`]), by the words a draw prints:
 //! a dimension (`jitter`), what one party drew of it (`contact(bob)`), or one
-//! piece of it (`decor(bob):cseq-tab`, `head:fold`, `hdr:emoji`).
+//! piece of it (`decor(bob):cseq-tab`, `head:fold`, `lost-message:bye`).
 
 use std::collections::BTreeSet;
 
 use scenario_harness::head_quirks::{HeadQuirk, HeadQuirks};
 use scenario_harness::quirk_set::Quirk as _;
+use sip_net_testkit::Named;
 
 use crate::dims::{drawn_in, Dim, TABLE};
 use crate::identity::STACK_HEADERS;
@@ -51,7 +52,8 @@ const PLAIN: [&str; 16] = [
 /// Each dimension makes its whole draw first and what no word names is then
 /// taken out, so the rest of the call is what it was, but for what is drawn over
 /// another's: the jitter differs once a `cancel`, `refer` or `move` is taken out,
-/// the digits once a `source`, `leap`, `silence` or `marker` is. The callees held
+/// the digits once a `source`, `leap`, `silence` or `marker` is, and the instant
+/// of a `cancel` or a `stray-late` once the call loses no message any more. The callees held
 /// ([`crate::hold_callees`]) and their trains ([`crate::draw_trains`]) are no
 /// dimension: they stay whatever the words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -110,9 +112,9 @@ fn dim_of(word: &str) -> Option<Dim> {
     })
 }
 
-/// Whether `word` is `text`, or what stands ahead of its value.
+/// Whether `word` is `text`, or what stands ahead of its value or its leg.
 pub(crate) fn covers(word: &str, text: &str) -> bool {
-    text.strip_prefix(word).is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '=']))
+    text.strip_prefix(word).is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '=', '@']))
 }
 
 /// Every word [`Only`] takes.
@@ -122,6 +124,7 @@ fn vocabulary() -> BTreeSet<String> {
     known.extend(STACK_HEADERS.iter().map(|(name, _)| format!("name:{name}")));
     known.extend(payload::HEADERS.iter().map(|(_, label)| format!("hdr:{label}")));
     known.extend(HeadQuirk::ALL.iter().map(|q| format!("head:{}", q.label())));
+    known.extend(Named::ALL.map(crate::lost::word));
     for party in PARTIES {
         known.extend(OF_A_PARTY.iter().map(|name| format!("{name}({party})")));
         let extensions = payload::HEADERS.iter().map(|(name, _)| *name);
