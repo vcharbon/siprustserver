@@ -22,14 +22,14 @@ pub enum TxnSeed {
     /// `invite_left_ms` is what is left, where `bound_ms` is none, of the INVITE
     /// bound the first copy started, its end reported; `None` where the record
     /// names no end, the whole bound then runs from the seed. The first-response
-    /// deadline and Timer B run from that first copy too, each leaving the
-    /// callee at least 4·T1 to answer the copy the seed sends. At 0 the bound
-    /// ended with no node serving the INVITE: the seed sends no INVITE, sends
-    /// `cancel`, and reports its end at once.
+    /// deadline and Timer B run from that first copy too, each leaving a
+    /// callee that answered 2xx the time to repeat it (§13.3.1.4). At 0 the
+    /// bound ended with no node serving the INVITE: the seed sends no INVITE and
+    /// reports its end at once.
     /// `provisional` says the record holds a provisional for it: the seed opens
     /// `Proceeding`, else `Trying`, where a CANCEL waits for one (RFC 3261
-    /// §9.1), and the INVITE is re-sent at the seed so the callee resends
-    /// its latest provisional (§17.2.1).
+    /// §9.1), and the INVITE, its bound still running, is re-sent at the seed so
+    /// the callee resends its latest provisional (§17.2.1).
     /// `cancel` is a CANCEL the record says this side sent for it: held until
     /// its first provisional (§9.1), so sent at the seed, with no INVITE, on
     /// one that opens `Proceeding`.

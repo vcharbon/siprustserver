@@ -30,14 +30,6 @@ pub fn invite_image<'a>(leg: &'a Leg, record: &'a RequestRecord) -> Option<&'a S
         .or_else(|| leg.dialled_sent().filter(|_| leg.dialled_cseq() == Some(record.outbound_cseq)))
 }
 
-/// When the bound of the INVITE `record` names on `leg` ends
-/// ([`RequestRecord::deadline_ms`]): its own, or the leg's dialling INVITE's for
-/// that INVITE on a dialog it created.
-pub fn invite_deadline(leg: &Leg, record: &RequestRecord) -> Option<i64> {
-    let dialling = || leg.dialled_cseq() == Some(record.outbound_cseq);
-    record.deadline_ms.or_else(|| leg.invite.as_ref().filter(|_| dialling())?.deadline_ms)
-}
-
 /// The INVITE `d`, a dialog of `leg`, last sent, as it left.
 pub fn sent_invite_image<'a>(leg: &'a Leg, d: &'a Dialog) -> Option<&'a SentRequest> {
     invite_image(leg, d.sent_invite.as_ref()?)

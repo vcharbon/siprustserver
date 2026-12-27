@@ -63,8 +63,7 @@ impl Owner {
                     bound_ms,
                     invite_left_ms,
                 } => {
-                    let provisional =
-                        provisional || bound_ms.is_none() && invite_left_ms == Some(0);
+                    let sent_again = !provisional && !bound_ended(bound_ms, invite_left_ms);
                     let call_id = invite.call_id().as_str().to_string();
                     let cancelled = cancel.as_ref().filter(|_| provisional);
                     let cancelled =
@@ -79,7 +78,7 @@ impl Owner {
                     if let Some(branch) = cancelled.filter(|_| went_in) {
                         self.flush_cancel_on_provisional(homes, &branch).await;
                     }
-                    if let Some((ack, to)) = ack_ahead.filter(|_| went_in && !provisional) {
+                    if let Some((ack, to)) = ack_ahead.filter(|_| went_in && sent_again) {
                         self.send_buffer((homes, HomeId::FIRST), &call_id, &ack, to).await;
                     }
                     went_in
@@ -353,7 +352,8 @@ impl Owner {
     /// what is left of its INVITE bound, once a provisional is known. A
     /// `Trying` seed that states no `bound_ms` runs Timer A, whose first rung is
     /// that copy, and what is left of Timer B and of the first-response
-    /// deadline (ADR-0044), a hop silent to that copy being a dead one.
+    /// deadline (ADR-0044), a hop silent past them being a dead one. One whose
+    /// INVITE bound ended ([`bound_ended`]) sends no INVITE and gives up at once.
     /// `cancel` is held on it ([`seed_held_cancel`](Self::seed_held_cancel)), and leaves at the seed
     /// of one in `Proceeding`. `false` when the INVITE
     /// names no branch or a client transaction holds it.
@@ -368,7 +368,8 @@ impl Owner {
         let Some(branch) = self.vacant_client_branch(&invite) else { return false };
         let full = self.invite_initial_timeout_ms;
         let invite_left = invite_left_ms.map_or(full, |left| left.min(full));
-        let unheard = !provisional && bound_ms.is_none();
+        let sent_again = !provisional && !bound_ended(bound_ms, invite_left_ms);
+        let unheard = sent_again && bound_ms.is_none();
         let (left, kind) = if unheard {
             self.unheard_give_up(&invite, invite_left)
         } else {
@@ -379,8 +380,8 @@ impl Owner {
             self.arm_first_response(&branch, &invite, left, full - invite_left);
         }
         let bound = self.arm(Timer::ClientTimeout(branch.clone()), ms(left));
-        let resend = (!provisional)
-            .then(|| bytes::Bytes::from(serialize(&SipMessage::Request(invite.clone()))));
+        let resend =
+            sent_again.then(|| bytes::Bytes::from(serialize(&SipMessage::Request(invite.clone()))));
         let state = if provisional { TxnState::Proceeding } else { TxnState::Trying };
         let head = client_invite_head(call_ref, &branch, invite, dest, state);
         self.open_txn_with(head, |txn| {
@@ -535,6 +536,12 @@ impl Owner {
             Reoffer::Unmatched
         }
     }
+}
+
+/// Whether the INVITE bound of a client INVITE seed ended with no node serving
+/// it: no copy of its INVITE leaves, and its end is reported at the seed.
+fn bound_ended(bound_ms: Option<u64>, invite_left_ms: Option<u64>) -> bool {
+    bound_ms.is_none() && invite_left_ms == Some(0)
 }
 
 /// The client transaction of the seeded `invite` on `branch`, attributed from

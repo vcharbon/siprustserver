@@ -7,7 +7,7 @@ use call::{TxnKind, TxnTimeoutKind};
 use sip_message::SipRequest;
 
 use crate::event::TransactionEvent;
-use crate::timers::{ms, T1, TIMER_B, TIMER_F};
+use crate::timers::{ms, T1, T2, TIMER_B, TIMER_F};
 
 use super::lifetime::Hold;
 use super::owner::Owner;
@@ -214,8 +214,16 @@ impl Owner {
 
 /// What is left of a deadline of `full_ms` that waits for an INVITE's first
 /// response, `age_ms` past the INVITE's first copy, where the INVITE is sent
-/// again now: at least 4·T1, in which a live callee answers that copy (RFC 3261
-/// §17.2.1), and never past `full_ms`.
+/// again now: at least [`next_2xx_within`] and T1 more, never past `full_ms`. A
+/// callee with no final yet answers that copy at once (RFC 3261 §17.2.1); one
+/// that sent his 2xx absorbs it (RFC 6026 §7.1) and is heard at his next 2xx.
 pub(super) fn left_past_a_repeat(full_ms: u64, age_ms: u64) -> u64 {
-    full_ms.saturating_sub(age_ms).max(4 * T1).min(full_ms)
+    full_ms.saturating_sub(age_ms).max(next_2xx_within(age_ms) + T1).min(full_ms)
+}
+
+/// The longest a callee whose INVITE left `age_ms` ago waits before he repeats
+/// his 2xx: his ladder doubles from T1 up to T2 (RFC 3261 §13.3.1.4) and is no
+/// older than the INVITE.
+fn next_2xx_within(age_ms: u64) -> u64 {
+    age_ms.min(T2)
 }

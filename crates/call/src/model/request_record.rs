@@ -99,9 +99,9 @@ pub struct RequestRecord {
     /// When the record's transaction ends with no final: the sent request's
     /// Timer F, the sent INVITE's bound, run from its first copy, or the held
     /// request's answer deadline ([`RequestRecord::HELD_ANSWER_MS`]). `None` for
-    /// a received INVITE and for an INVITE whose transaction the record never
-    /// held; a dialog's record of the dialling INVITE reads the leg's
-    /// ([`invite_deadline`](crate::helpers::invite_deadline)).
+    /// a received INVITE, for an INVITE whose transaction the record never held,
+    /// and on a dialog's record of the dialling INVITE, whose end the leg's
+    /// record holds.
     pub deadline_ms: Option<i64>,
     /// The CSeq number of the received request this side owes a final to; 0
     /// for an own record.
