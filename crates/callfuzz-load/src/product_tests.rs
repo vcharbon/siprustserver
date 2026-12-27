@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use callfuzz::dims::TABLE;
 use callfuzz::Dim;
 use e2e_model::EndpointConfig;
 use loadgen::app::parse_from;
@@ -9,7 +10,7 @@ use super::*;
 /// The flags the command line `args` states after the command's name.
 fn flags(args: &[&str]) -> FuzzFlags {
     let line = ["callfuzz-loadgen"].iter().chain(args);
-    parse_from(&Fuzzed, line).expect("the command line parses").0
+    parse_from(&Fuzzed::default(), line).expect("the command line parses").0
 }
 
 fn rated(rates: &[&str]) -> Result<FuzzConfig, String> {
@@ -37,6 +38,19 @@ fn all_states_every_rate_and_a_later_word_its_own() {
 }
 
 #[test]
+fn the_signalling_and_the_audio_are_each_rated_apart() {
+    let audio_rate = |config: &FuzzConfig| config.pct(Dim::Source);
+    let quiet = rated(&["signalling=0"]).unwrap();
+    assert_eq!(three(&quiet), [0, 0, 0]);
+    let default = FuzzConfig::default();
+    assert_eq!(audio_rate(&quiet), 0, "no audio is drawn where none is said");
+    let mut rates = default.rates;
+    rates.state("signalling=0").unwrap();
+    let said = FuzzConfig { rates, ..default };
+    assert_eq!((three(&said), audio_rate(&said)), ([0, 0, 0], audio_rate(&default)));
+}
+
+#[test]
 fn a_rate_that_states_no_known_dimension_or_no_percent_is_refused() {
     let refused = |rate| rated(&[rate]).unwrap_err();
     assert_eq!(refused("offer=101"), "\"offer=101\" is over 100 percent");
@@ -45,7 +59,10 @@ fn a_rate_that_states_no_known_dimension_or_no_percent_is_refused() {
     assert_eq!(refused("offer=-1"), "\"offer=-1\" states no percent");
     assert_eq!(refused("offer="), "\"offer=\" states no percent");
     let unknown = refused("dance=5");
-    assert!(unknown.starts_with("\"dance\" is none of all, cancel, "), "{unknown}");
+    assert!(
+        unknown.starts_with("\"dance\" is none of all, audio, signalling, cancel, "),
+        "{unknown}"
+    );
     assert!(unknown.contains(", bare-final, "), "{unknown}");
 }
 
@@ -58,7 +75,7 @@ fn the_seeds_are_read_in_decimal_and_in_hex() {
 #[test]
 fn the_command_line_is_refused_where_a_flag_states_nothing_it_may() {
     let refused = |flag, value| {
-        let parsed = parse_from(&Fuzzed, ["callfuzz-loadgen", flag, value]);
+        let parsed = parse_from(&Fuzzed::default(), ["callfuzz-loadgen", flag, value]);
         parsed.map(|_| ()).expect_err("the command line is refused").to_string()
     };
     assert!(refused("--fuzz-seed", "seven").contains("\"seven\" is no seed"));
@@ -82,7 +99,9 @@ pub(super) fn registry(args: &[&str]) -> ShapeRegistry {
         recv_timeout_ms: 1000,
         egress: None,
     };
-    Fuzzed.registry(&flags(args), &RunLayout { endpoint: &endpoint }).expect("the shapes")
+    Fuzzed::default()
+        .registry(&flags(args), &RunLayout { endpoint: &endpoint })
+        .expect("the shapes")
 }
 
 #[test]

@@ -98,6 +98,10 @@ pub struct CallEnv<'a> {
     /// resolve a role in this list first and fall back to the named fields, so
     /// a surface that leaves it empty (the functional gate) is unchanged.
     pub callees: Vec<(&'a str, &'a Agent)>,
+    /// Where each role that plays its media takes it, the originating role
+    /// included: a scenario that carries audio has the role's descriptions
+    /// state it. Empty on a call without audio.
+    pub media: Vec<(&'a str, SocketAddr)>,
     /// The address the initial INVITE routes *through* — the SUT (in-process
     /// b2bua addr, or the real front-proxy VIP).
     pub via: SocketAddr,
@@ -190,6 +194,7 @@ impl<'a> CallEnv<'a> {
             bob2: None,
             charlie,
             callees: Vec::new(),
+            media: Vec::new(),
             via,
             // The functional gate uses the plain relayed-header stamp
             // (value = the bare token).
@@ -240,6 +245,11 @@ impl<'a> CallEnv<'a> {
             "charlie" => self.charlie.expect("CallEnv: callee role \"charlie\" is not bound"),
             other => panic!("CallEnv has no agent for callee role {other:?}"),
         }
+    }
+
+    /// Where `role` takes its media, where it plays any.
+    pub fn media_at(&self, role: &str) -> Option<SocketAddr> {
+        self.media.iter().find(|(r, _)| *r == role).map(|(_, at)| *at)
     }
 
     /// Bind the second callee receiver (`bob2`) — the rerouting scenarios'

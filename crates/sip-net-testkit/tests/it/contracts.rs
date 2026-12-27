@@ -422,6 +422,43 @@ async fn the_loss_watch_is_handed_each_send_lost_once_recorded() {
     assert_eq!(*handed.lock().unwrap(), vec![(lost.clone(), Some(lost))]);
 }
 
+/// The SIP watch is handed each datagram as its sender's bind sends it and
+/// again as its taker's is delivered it; one lost on its way is only sent.
+#[tokio::test]
+async fn the_sip_watch_is_handed_each_send_and_each_delivery() {
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let fabric = SimulatedSignalingNetwork::new(0).with_send_fate(Arc::new(move |_, _, _| {
+        if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            Fate::Lose
+        } else {
+            Fate::Deliver
+        }
+    }));
+    let wrapped = with_all_contracts(
+        Arc::new(fabric),
+        Recorder::fake(),
+        RunContext::TestWithRecorder,
+        ScopedAuditOptions::default(),
+        true,
+    );
+    let handed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = handed.clone();
+    wrapped.recording.watch_sip(move |seen| {
+        sink.lock().unwrap().push((seen.at, seen.sent, seen.wire.to_vec()));
+    });
+    let net = wrapped.network.clone();
+    let a = net.bind_udp(opts("10.0.0.1:5060", 64)).await.unwrap();
+    let b = net.bind_udp(opts("10.0.0.2:5060", 64)).await.unwrap();
+    let bye = b"BYE sip:x SIP/2.0\r\n".to_vec();
+    a.send_to(&bye, b.local_addr()).await.unwrap();
+    a.send_to(&bye, b.local_addr()).await.unwrap();
+    net.await_in_flight(Duration::from_secs(1)).await;
+
+    let sent = (a.local_addr(), true, bye.clone());
+    let delivered = (b.local_addr(), false, bye);
+    assert_eq!(*handed.lock().unwrap(), vec![sent.clone(), sent, delivered]);
+}
+
 #[test]
 fn audit_view_hides_consumption_markers_and_modeled_loss() {
     use sip_net::{RecvDisposition, UdpPacket};

@@ -1,4 +1,4 @@
-use super::{DialogKey, SessionChange, Sessions};
+use super::{Codecs, DialogKey, SessionChange, Sessions, Video};
 
 const OWN: &str = "v=0\r\no=bob 7 1 IN IP4 192.0.2.2\r\ns=-\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0 8\r\n";
 
@@ -205,4 +205,45 @@ fn neither_a_repeated_answer_nor_an_offer_in_a_response_carries_a_break() {
     assert_eq!(version(&s.answer(d(), OWN, &offer("0 8"))), "1", "a repeat");
     assert_eq!(version(&s.offer(d(), OWN)), "1", "an offer in a response");
     assert_eq!(version(&s.reoffer(d(), OWN)), "0", "the party's own request");
+}
+
+#[test]
+fn a_party_at_an_address_states_it_in_every_description_whatever_else_it_states() {
+    let at = "198.51.100.7:40000".parse().unwrap();
+    let mut s = Sessions::new(Video { offers: true, accepts: true }, Codecs::Narrow).at(Some(at));
+    let d = || DialogKey::of("t1", "t2");
+    let offered = s.invite(OWN);
+    assert_eq!(
+        offered,
+        "v=0\r\no=bob 7 1 IN IP4 198.51.100.7\r\ns=-\r\nc=IN IP4 198.51.100.7\r\nt=0 0\r\nm=audio \
+         40000 RTP/AVP 0\r\nm=video 40010 RTP/AVP 31 34\r\na=rtpmap:31 H261/90000\r\n\
+         a=rtpmap:34 H263/90000\r\n"
+    );
+    assert_eq!(s.reoffer(d(), OWN), offered, "nothing changed, the version neither");
+    let answered = s.answer(d(), OWN, &offer("0 8"));
+    assert_eq!(version(&answered), "2");
+    assert!(answered.contains("c=IN IP4 198.51.100.7\r\nt=0 0\r\nm=audio 40000 "), "{answered}");
+}
+
+#[test]
+fn a_party_at_an_ipv6_address_states_its_family() {
+    let mut s = Sessions::default().at(Some("[2001:db8::7]:40000".parse().unwrap()));
+    let offered = s.invite(OWN);
+    assert!(offered.contains("o=bob 7 1 IN IP6 2001:db8::7\r\n"), "{offered}");
+    assert!(offered.contains("c=IN IP6 2001:db8::7\r\n"), "{offered}");
+}
+
+/// The move resumes a held session, under one identity.
+#[test]
+fn a_party_that_moves_states_its_new_address_and_is_on_hold_no_more() {
+    let at = |port| Some(std::net::SocketAddr::from(([198, 51, 100, 7], port)));
+    let mut s = Sessions::default().at(at(40_000));
+    let d = || DialogKey::of("t1", "t2");
+    s.reoffer(d(), OWN);
+    s.change(SessionChange::Hold(super::Stance::Inactive));
+    assert!(s.reoffer(d(), OWN).contains("a=inactive"));
+    s.change(SessionChange::Move(at(40_004).unwrap()));
+    let moved = s.reoffer(d(), OWN);
+    assert!(moved.contains("m=audio 40004 ") && !moved.contains("a=inactive"), "{moved}");
+    assert_eq!(origin(&moved), "bob 7 3 IN IP4 198.51.100.7");
 }

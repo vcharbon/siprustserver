@@ -315,7 +315,8 @@ impl<'c> ActorState<'c> {
             late_loser: None,
             sessions: Box::new(
                 super::session::Sessions::new(spec.media.video(), spec.media.codecs())
-                    .breaking(spec.media.origin_break()),
+                    .breaking(spec.media.origin_break())
+                    .at(spec.media.address()),
             ),
             early_dialogs: HashMap::new(),
             pracked_rseqs: HashSet::new(),

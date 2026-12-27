@@ -6,6 +6,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use media_harness::player::{Player, PlayerConfig};
+use rtp_player_core::Opening;
 use rtp_trace::PayloadHash;
 use sip_net::UdpEndpoint;
 
@@ -35,10 +36,13 @@ pub(super) struct Bound {
 /// An RTP socket and the RTCP one on the port above.
 type Pair = (Box<dyn UdpEndpoint>, Box<dyn UdpEndpoint>, SocketAddr);
 
-/// The seed of the path's draws for the socket `name` of `leg`, its own one
-/// where there is none: the same on every run, whatever port it binds.
-fn seed_of(leg: &str, name: Option<&str>) -> u64 {
-    PayloadHash::of(format!("{leg}/{}", name.unwrap_or_default()).as_bytes()).get()
+/// The seed of the draws for the socket `name` of `plan`, its own one where
+/// there is none, whatever port it binds: the plan's own, else the same on
+/// every run.
+fn seed_of(plan: &LegPlan, name: Option<&str>) -> u64 {
+    let of = format!("{}/{}", plan.leg, name.unwrap_or_default());
+    let of = plan.seed.map_or(of.clone(), |seed| format!("{seed:#x}/{of}"));
+    PayloadHash::of(of.as_bytes()).get()
 }
 
 /// A player for the socket `name` of `plan`, its own one where there is
@@ -61,7 +65,7 @@ pub(super) async fn bound(
         rtcp_then.push(rtcp);
         then.push(at);
     }
-    let seed = seed_of(&plan.leg, name);
+    let seed = seed_of(plan, name);
     let rtp = crossing.before(rtp, rtp_then, seed);
     let rtcp = crossing.before(rtcp, rtcp_then, seed.saturating_add(1));
     let player = Player::with_rtcp(rtp, rtcp, configured(local))
@@ -117,20 +121,39 @@ pub(super) async fn reserved(
     )))
 }
 
-/// The player of `plan` bound at `local`: the codec and packet time of its
-/// first played stream; where a played stream had RTCP, the first such
-/// one's reports, as many as its capture shows at most (none where it
+/// The player of the socket `name` of `plan`, its own one where there is none,
+/// bound at `local`: the codec and packet time of its first played stream; its
+/// numberings the plan's seed's where it has one, the first of its own socket
+/// opening where the plan states. Where a played stream had RTCP, the first
+/// such one's reports on its own socket, as many as its capture shows at most (none where it
 /// shows none), each its span over that count apart and never under
 /// [`MIN_REPORT_INTERVAL`]; its listener taping what it hears where
 /// `taping`.
-pub(super) fn config(plan: &LegPlan, local: SocketAddr, taping: bool) -> PlayerConfig {
+pub(super) fn config(
+    plan: &LegPlan,
+    name: Option<&str>,
+    local: SocketAddr,
+    taping: bool,
+) -> PlayerConfig {
     let mut config = PlayerConfig::for_address(local);
     config.listen.tape = taping;
     config.stream.codec = plan.codec();
+    config.stream.opening = plan.opening.filter(|_| name.is_none());
+    if plan.seed.is_some() {
+        config.seed = seed_of(plan, name).wrapping_add(2);
+        let opening = || Opening {
+            seq: u16::try_from(config.seed & 0xffff).unwrap_or_default(),
+            timestamp: u32::try_from(config.seed >> 32).unwrap_or_default(),
+        };
+        config.stream.opening = config.stream.opening.or_else(|| Some(opening()));
+    }
     config.stream.ptime_ms = plan.ptime_ms();
     config.stream.event_payload_number = EVENT_PAYLOAD_TYPE;
-    let reported =
-        plan.plays.iter().find_map(|played| played.stream.rtcp.map(|rtcp| (played, rtcp)));
+    let reported = plan
+        .plays
+        .iter()
+        .filter(|_| name.is_none())
+        .find_map(|played| played.stream.rtcp.map(|rtcp| (played, rtcp)));
     match reported {
         Some((played, rtcp)) if rtcp.packets > 0 => {
             let count = rtcp.packets;

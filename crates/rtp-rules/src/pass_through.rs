@@ -13,7 +13,7 @@ use rtp_wire::{Seq, Ssrc};
 
 use crate::copy_key::Key;
 use crate::elements::Elements;
-use crate::finding::{Facts, Findings};
+use crate::finding::{Facts, Findings, Original};
 use crate::kept::{FlowIn, KeptFlow, Orders, Outcome};
 use crate::losses;
 use crate::rule::Kind;
@@ -26,6 +26,7 @@ pub(crate) const LATE_HORIZON_MS: u64 = 2000;
 #[derive(Debug, Clone)]
 struct Waiting {
     stamp: u64,
+    sent_ms: u64,
     ready_ms: u64,
     /// The packet's source and the element's port it reached.
     hop: (SocketAddr, SocketAddr),
@@ -132,15 +133,19 @@ impl PassThrough {
     }
 
     /// `record` as it leaves: the packets in waiting past the horizon not
-    /// forwarded, then, out of an element, matched to a packet in. The
-    /// facts that packet in raised, when `record` is its faithful copy: the
-    /// rules raise none of them again on it.
-    pub(crate) fn leaving(&mut self, record: &MediaRecord, findings: &mut Findings) -> Facts {
+    /// forwarded, then, out of an element, matched to a packet in: that
+    /// packet, when `record` is its faithful copy.
+    pub(crate) fn leaving(
+        &mut self,
+        record: &MediaRecord,
+        findings: &mut Findings,
+    ) -> Option<Original> {
         self.expire(Some(record.at_ms), findings);
         if !self.elements.is_port(record.from) {
-            return Facts::new();
+            return None;
         }
-        self.out(record, findings).map(|w| w.raised).unwrap_or_default()
+        let packet_in = self.out(record, findings)?;
+        Some(Original { sent_ms: packet_in.sent_ms, raised: packet_in.raised })
     }
 
     /// `record` judged, the facts it `raised`: sent to an element, it waits
@@ -204,8 +209,17 @@ impl PassThrough {
         let owed = matches!(record.fate, Fate::Delivered { .. }) && owed(ready_ms, pair);
         let ssrc = key.ssrc();
         let place = self.orders.arrived((hop.0, hop.1, ssrc), ready_ms);
-        let waiting =
-            Waiting { stamp: record.stamp, ready_ms, hop, pair, raised, owed, ssrc, place };
+        let waiting = Waiting {
+            stamp: record.stamp,
+            sent_ms: record.at_ms,
+            ready_ms,
+            hop,
+            pair,
+            raised,
+            owed,
+            ssrc,
+            place,
+        };
         if let Some(held) = held_under(key, &waiting) {
             let n = self.held.entry(held.0).or_default().entry(held.1).or_default();
             *n = n.saturating_add(1);

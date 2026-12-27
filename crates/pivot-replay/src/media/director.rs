@@ -286,7 +286,7 @@ impl Director {
             let ip = *ip_of.get(public_of).ok_or_else(|| {
                 Failure::Refused(format!("leg {} carries media on no bound endpoint", plan.leg))
             })?;
-            let configured = |local| PlayerConfig { origin, ..config(&plan, local, taping) };
+            let configured = |local| PlayerConfig { origin, ..config(&plan, None, local, taping) };
             let own = bound(plane, &plan, (None, &crossing), (ip, next_port), configured).await?;
             let local = own.local;
             next_port = own.next_port;
@@ -313,15 +313,12 @@ impl Director {
             }
             let mut sockets = vec![Socket::of(None, false, own)];
             for socket in &plan.sockets {
-                let configured = |local| {
-                    let mut config = config(&plan, local, taping);
-                    config.stream.reports = None;
-                    PlayerConfig { origin, ..config }
-                };
+                let name = Some(socket.name.as_str());
+                let configured =
+                    |local| PlayerConfig { origin, ..config(&plan, name, local, taping) };
                 let crossed = if socket.stranger { &direct } else { &*crossing };
                 let further =
-                    bound(plane, &plan, (Some(&socket.name), crossed), (ip, next_port), configured)
-                        .await?;
+                    bound(plane, &plan, (name, crossed), (ip, next_port), configured).await?;
                 next_port = further.next_port;
                 sockets.push(Socket::of(Some(socket.name.clone()), socket.stranger, further));
             }
@@ -366,6 +363,17 @@ impl Director {
             })
         });
         booking.holding_only()
+    }
+
+    /// Where the endpoint of `leg` sends and takes its media.
+    pub fn local(&self, leg: &str) -> Option<SocketAddr> {
+        self.inner.legs.get(leg).map(|leg| leg.local)
+    }
+
+    /// Where the endpoint of `leg` sends and takes media on its socket `name`.
+    pub fn socket(&self, leg: &str, name: &str) -> Option<SocketAddr> {
+        let sockets = self.inner.legs.get(leg)?.sockets();
+        sockets.iter().find(|s| s.name.as_deref() == Some(name)).map(|s| s.local)
     }
 
     /// The tap the interpreter's recording tells.

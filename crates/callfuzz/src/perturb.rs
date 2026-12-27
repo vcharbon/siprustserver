@@ -22,9 +22,10 @@ use crate::{payload, FuzzConfig, Rng};
 /// INFOs one call carries, at most.
 const MAX_INFOS: u64 = 2;
 
-/// The dimensions a perturbation draws: every one but the CANCEL, which a
-/// wrapper whose shape states its endings draws ([`crate::FuzzWrap`]).
-const PERTURBED: [Dim; Dim::COUNT - 1] = [
+/// The dimensions a perturbation draws: every one that changes a message
+/// but the CANCEL, which a wrapper whose shape states its endings draws
+/// ([`crate::FuzzWrap`]).
+const PERTURBED: [Dim; 19] = [
     Dim::Reattempt,
     Dim::Jitter,
     Dim::Payload,

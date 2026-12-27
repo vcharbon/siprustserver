@@ -88,6 +88,8 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
         sockets: Vec::new(),
         clean_numbering: false,
         path: Default::default(),
+        opening: None,
+        seed: None,
     };
     let stated = |rtp: &str| vec![Stated { rtp: addr(rtp), rtcp: None, at_ms: 0 }];
     vec![
@@ -155,6 +157,20 @@ fn the_cut_is_what_was_sent_before_the_first_heard_and_the_loss_what_went_missin
     let bob = &figures.legs[1];
     assert_eq!((bob.sent, bob.heard, bob.heard_streams, bob.heard_foreign), (0, 7, 1, 0));
     assert_eq!(bob.stated, [addr(RELAY_B)]);
+}
+
+#[test]
+fn a_packet_sent_straight_to_its_listener_is_heard_where_it_was_delivered() {
+    let straight = trace(&(0..10).map(|seq| (ALICE, BOB, 0xA, seq, 20)).collect::<Vec<_>>());
+    let fated = |fate| {
+        let records = straight.records().iter().map(|r| MediaRecord { fate, ..*r });
+        let figures = figures_of(&MediaTrace::new(records.collect()), &runs(10_000));
+        (figures.streams[0].heard, figures.legs[1].heard)
+    };
+    assert_eq!(fated(Fate::Delivered { stamp: 99, at_ms: 21 }), (10, 10));
+    for fate in [Fate::InFlight, Fate::Lost, Fate::Refused, Fate::Released] {
+        assert_eq!(fated(fate), (0, 0), "{fate:?}");
+    }
 }
 
 #[test]

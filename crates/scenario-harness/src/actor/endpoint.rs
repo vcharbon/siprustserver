@@ -158,6 +158,8 @@ pub struct MediaState {
     bare_final: bool,
     /// The break of its own `o=` continuity the endpoint makes once.
     origin_break: Option<super::session::OriginBreak>,
+    /// Where the endpoint takes its media, in place of what its text states.
+    address: Option<SocketAddr>,
 }
 
 impl MediaState {
@@ -252,6 +254,17 @@ impl MediaState {
     /// The break of its own `o=` continuity the endpoint makes once.
     pub(super) fn origin_break(&self) -> Option<super::session::OriginBreak> {
         self.origin_break
+    }
+
+    /// The same endpoint taking its media at `address`: every description it
+    /// sends states that IP address, its first stream at that port.
+    pub fn with_address(self, address: SocketAddr) -> Self {
+        Self { address: Some(address), ..self }
+    }
+
+    /// Where the endpoint takes its media, where it is not what its text states.
+    pub(super) fn address(&self) -> Option<SocketAddr> {
+        self.address
     }
 
     /// Whether this endpoint negotiates a session: it has an offer or an answer.

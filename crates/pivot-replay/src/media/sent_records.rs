@@ -5,11 +5,30 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 
-use rtp_trace::{MediaRecord, MediaTrace};
+use rtp_trace::{Fate, MediaRecord, MediaTrace};
 
 use super::director::LegRun;
 use super::figures::numbered;
 use super::fold::Start;
+
+/// The records of `trace` that reached the address they were sent to: those
+/// delivered, and those in flight from an address no endpoint of `runs` is
+/// bound at, seen as they arrived.
+pub(crate) fn arrivals<'t>(
+    trace: &'t MediaTrace,
+    runs: &[LegRun],
+) -> impl Iterator<Item = &'t MediaRecord> {
+    let bound: BTreeSet<SocketAddr> = runs
+        .iter()
+        .flat_map(LegRun::bound_at)
+        .flat_map(|at| [at, SocketAddr::new(at.ip(), at.port().saturating_add(1))])
+        .collect();
+    trace.records().iter().filter(move |record| match record.fate {
+        Fate::Delivered { .. } => true,
+        Fate::InFlight => !bound.contains(&record.from),
+        Fate::Lost | Fate::Refused | Fate::Released => false,
+    })
+}
 
 /// The RTP packets `run`'s endpoint sent for each of its starts, in the
 /// starts' order: for a play, the records of its socket and of the source its

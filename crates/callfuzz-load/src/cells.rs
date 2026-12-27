@@ -1,18 +1,25 @@
 //! The fuzzed cell shape: the nth call of a run is the nth draw among the
 //! cells its [`Filter`] keeps.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use callfuzz::{call_seed, FuzzConfig, FuzzWrap, Policy, Rng};
-use callshapes::generator::{self, Cell};
+use callshapes::generator::{self, AfterAnswer, Cell, Ending, Talk};
+use callshapes::plan::{Script, Stage};
 use callshapes::shapes::default_binder;
-use scenario_harness::actor::{ActorCall, ActorScenario, Branch};
+use scenario_harness::actor::{ActorCall, ActorScenario, Branch, GoalStep};
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::StepError;
 
+use crate::audio::{binds_events, carried_by, Admits, Drawn};
+
 /// The shape's id.
 pub const CELL_ID: &str = "fz_cell";
+
+/// The REFER a party's peer refuses 405, as it does each one it takes.
+const REFERS: Script = Script::ReferRefused { refer_to: "<sip:15550100@example.com>" };
 
 /// The cells a run draws among: those of [`generator::compatible_cells`]
 /// whose every dimension the filter names holds a value it lists. The words
@@ -70,7 +77,15 @@ pub struct Cells {
     cells: Vec<Cell>,
     config: FuzzConfig,
     probed: bool,
-    placed: AtomicU64,
+    placed: Mutex<Placed>,
+}
+
+/// The calls placed so far.
+#[derive(Default)]
+struct Placed {
+    count: u64,
+    /// The place of each call asked for and not built yet, by its token.
+    waiting: HashMap<String, u64>,
 }
 
 impl Cells {
@@ -79,12 +94,45 @@ impl Cells {
     /// ([`generator::probed_plan`]), which an element answering an in-dialog
     /// request in the peer's place fails.
     pub fn new(filter: &Filter, config: FuzzConfig, probed: bool) -> Result<Self, String> {
-        Ok(Self { cells: filter.cells()?, config, probed, placed: AtomicU64::new(0) })
+        Ok(Self { cells: filter.cells()?, config, probed, placed: Mutex::default() })
     }
 
     /// The seed of the run's `nth` call, from 0.
     pub fn seed_at(&self, nth: u64) -> u64 {
         call_seed(self.config.run_seed, self.config.call_seed, &format!("cell-{nth}"))
+    }
+
+    /// The seed of the call `token`, which takes the run's next place the
+    /// first time it is asked for and leaves it once `built`.
+    fn seed_for(&self, token: &str, built: bool) -> u64 {
+        let mut placed = self.placed.lock().unwrap_or_else(PoisonError::into_inner);
+        let nth = placed.waiting.remove(token).unwrap_or_else(|| {
+            placed.count += 1;
+            placed.count - 1
+        });
+        if !built {
+            placed.waiting.insert(token.to_owned(), nth);
+        }
+        self.seed_at(nth)
+    }
+
+    /// The seed the call `token`, not built yet, will draw from.
+    pub fn coming(&self, token: &str) -> u64 {
+        self.seed_for(token, false)
+    }
+
+    /// What the parties of the call of `seed` say, where it carries audio.
+    pub fn audio_of(&self, seed: u64) -> Option<Drawn> {
+        let cell = self.cell_of(seed);
+        let changes_codecs = matches!(
+            cell.after,
+            AfterAnswer::Narrow | AfterAnswer::Renumber | AfterAnswer::TrimKept
+        );
+        let admits = Admits {
+            digits: !changes_codecs && binds_events(seed, &self.config),
+            acts: matches!(cell.ending, Ending::CallerBye | Ending::CalleeBye),
+        };
+        carried_by(&cell).then(|| Drawn::of(seed, &self.config, admits))
     }
 
     /// The cell the call of `seed` draws.
@@ -99,14 +147,31 @@ impl ActorScenario for Cells {
     }
 
     /// The next call: its cell's plan under every dimension of the
-    /// draw. A plan whose parties may refuse a renegotiation says so.
+    /// draw. A plan whose parties may refuse a renegotiation says so. Nothing is
+    /// drawn on the audio of a call whose environment gives no media address.
+    /// A party given one states it, and the BYE waits until what was drawn on
+    /// the call's audio came to pass. A REFER, then a move of it where the
+    /// environment says where to, are its last acts before the BYE.
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
-        let seed = self.seed_at(self.placed.fetch_add(1, Ordering::Relaxed));
+        let seed = self.seed_for(&env.token, true);
         let cell = self.cell_of(seed);
-        let plan = match self.probed {
+        let mut plan = match self.probed {
             true => generator::probed_plan(&cell, default_binder()),
             false => generator::plan(&cell, default_binder()),
         };
+        let audio = self.audio_of(seed).filter(|_| !env.media.is_empty());
+        let mut lasts_ms = audio.as_ref().map(Drawn::lasts_ms);
+        let moves = audio.as_ref().and_then(|audio| {
+            let moves = audio.moves?;
+            Some((moves, env.media_at(moves.roles()[1])?))
+        });
+        if let Some(party) = audio.as_ref().and_then(|audio| audio.refers) {
+            plan.stages.push([Stage::Script, Stage::Callee][party](REFERS));
+        }
+        if let Some((moves, to)) = moves {
+            let after = lasts_ms.replace(moves.lasts_ms()).unwrap_or(0);
+            plan.stages.push(moves.stage(to, Duration::from_millis(after)));
+        }
         let refuse = plan.refusable();
         let config = FuzzConfig { call_seed: Some(seed), refuse, ..self.config };
         let policy = Policy {
@@ -114,13 +179,36 @@ impl ActorScenario for Cells {
             callee_reliable: true,
             callee_roles: &["bob"],
         };
-        let call = FuzzWrap { id: CELL_ID, inner: Arc::new(plan), policy, config }.build(env)?;
+        let mut call =
+            FuzzWrap { id: CELL_ID, inner: Arc::new(plan), policy, config }.build(env)?;
+        if let Some(lasts_ms) = lasts_ms {
+            lengthened(&mut call, &cell, Duration::from_millis(lasts_ms));
+        }
+        for actor in &mut call.actors {
+            if let Some(at) = env.media_at(actor.role) {
+                actor.media = actor.media.with_address(at);
+            }
+        }
         let mut drawn = callfuzz::drawn().lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(draw) = drawn.get_mut(&env.token) {
-            draw.desc = format!("{cell} | {}", draw.desc);
+            draw.refusals.extend(audio.iter().flat_map(Drawn::refusals));
+            let audio = audio.map(|audio| format!("{audio} | ")).unwrap_or_default();
+            draw.desc = format!("{cell} | {audio}{}", draw.desc);
         }
         Ok(call)
     }
+}
+
+/// The BYE of `call`, of `cell`, sent late enough that its parties talk for
+/// `lasts` after the act before it.
+fn lengthened(call: &mut ActorCall, cell: &Cell, lasts: Duration) {
+    let talk = match cell.talk {
+        Talk::Short => generator::SHORT_TALK,
+        Talk::PastKeepalive => return,
+    };
+    let goals = call.actors.iter_mut().flat_map(|actor| &mut actor.goals);
+    let byes = goals.filter(|g| matches!(g.step, GoalStep::Bye | GoalStep::ByeWith { .. }));
+    byes.for_each(|bye| bye.delay += lasts.saturating_sub(talk));
 }
 
 #[cfg(test)]

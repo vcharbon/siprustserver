@@ -23,17 +23,19 @@ fn reporting(span_ms: u64, reports: u64, p50_ms: u64) -> LegPlan {
         sockets: Vec::new(),
         clean_numbering: false,
         path: Default::default(),
+        opening: None,
+        seed: None,
     }
 }
 
 fn interval_of(plan: &LegPlan) -> Option<Duration> {
     let local: SocketAddr = "127.0.0.2:40000".parse().unwrap();
-    config(plan, local, false).stream.reports.map(|reports| reports.interval)
+    config(plan, None, local, false).stream.reports.map(|reports| reports.interval)
 }
 
 fn limit_of(plan: &LegPlan) -> Option<u64> {
     let local: SocketAddr = "127.0.0.2:40000".parse().unwrap();
-    config(plan, local, false).stream.reports.and_then(|reports| reports.limit)
+    config(plan, None, local, false).stream.reports.and_then(|reports| reports.limit)
 }
 
 /// A director of one leg, A, whose endpoint is bound at `local` on `net`,
@@ -57,7 +59,7 @@ async fn director_of(
 ) -> Director {
     use sip_net::{BindUdpOpts, SignalingNetwork};
 
-    let config = config(&plan, local, taping);
+    let config = config(&plan, None, local, taping);
     let rtp = net.bind_udp(BindUdpOpts::new(local, 1024)).await.unwrap();
     let player = if config.stream.reports.is_some() {
         let above = SocketAddr::new(local.ip(), local.port() + 1);

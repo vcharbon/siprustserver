@@ -1,0 +1,154 @@
+//! A party's audio moved to another port of its host by a re-INVITE (RFC 3264
+//! §8.3.1), as [`Dim::Move`] draws it, and what each party then says and must
+//! hear. The move comes once everything else drawn on the call came to pass,
+//! so that nothing timed from the answer falls due after it.
+//!
+//! - Accepted, the party talks from the new port, and what the other says must
+//!   arrive there past [`SETTLES_MS`]. Its old port may talk on for a while,
+//!   heard or not: the peer may still be delivering what it sent before.
+//! - Refused, the session is as it was (RFC 3261 §14.1): the party talks on
+//!   where it was, and what the other says must arrive there.
+
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use callfuzz::{Refusal, Requester, Rng};
+use callshapes::plan::{Script, Stage};
+use pivot_schema::media::{Expect, Hears, LegSocket, MediaStream, StreamPlay, OWN_SOCKET};
+
+use super::drawn::{Drawn, Said};
+use super::section::{stream, CALLEE, CALLER, LEG_SSRCS, TALK_MS};
+use super::steps::{KEPT, MOVED};
+
+/// The name of the socket a party moves to.
+pub(super) const MOVED_TO: &str = "moved";
+
+/// The roles, for [`CallEnv::media`](scenario_harness::realcall::CallEnv::media),
+/// that name where the caller, then the callee, moves its media to.
+pub const MOVED_ROLES: [&str; 2] = ["alice-moved", "bob-moved"];
+
+/// How long after a move's answer what the other party says may still arrive
+/// on the port before it.
+const SETTLES_MS: u64 = 200;
+
+/// How long the parties talk after a move, at least.
+const TALK_AFTER_MS: u64 = SETTLES_MS + 1200;
+
+/// The source a party changes to as it moves, from its leg's base.
+const MOVED_SSRC: u32 = 92;
+
+/// The final a party refuses a move with (RFC 3261 §14.2).
+const NOT_ACCEPTABLE: u16 = 488;
+
+/// A move drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Move {
+    /// The party that moves: the caller, or the callee.
+    pub(super) party: usize,
+    /// Its session is held, then resumed by the move.
+    held: bool,
+    /// Its peer refuses it: never one that would resume a held session, which
+    /// a refusal leaves held.
+    refused: bool,
+    /// It talks from the new port under a source of its own.
+    another: bool,
+    /// How long its old port talks on beside the new one.
+    old_goes_on_ms: Option<u64>,
+}
+
+impl Move {
+    pub(super) fn drawn(rng: &mut Rng) -> Self {
+        let party = rng.below(2) as usize;
+        let (held, refused) = (rng.chance(25), rng.chance(25));
+        let refused = refused && !held;
+        let old_goes_on_ms = rng.chance(30).then(|| *rng.pick(&[100, 1000, 3000]));
+        let another = rng.chance(40) || old_goes_on_ms.is_some();
+        Self { party, held, refused, another, old_goes_on_ms }
+    }
+
+    pub(super) fn text(&self) -> String {
+        let mut words = Vec::new();
+        words.extend(self.held.then(|| "held first".to_owned()));
+        words.extend(self.refused.then(|| "refused".to_owned()));
+        words.push(if self.another { "new source" } else { "same source" }.to_owned());
+        words.extend(self.old_goes_on_ms.map(|ms| format!("old port on {ms}ms")));
+        words.join(",")
+    }
+
+    /// The final the call's draw asks for, where the move is refused.
+    pub(super) fn refusal(&self) -> Option<Refusal> {
+        let requester = [Requester::Caller, Requester::Callee][self.party];
+        self.refused.then_some((requester, "INVITE", NOT_ACCEPTABLE, None))
+    }
+
+    /// Whether the port it leaves may talk on.
+    pub(super) fn old_port_goes_on(&self) -> bool {
+        self.old_goes_on_ms.is_some()
+    }
+
+    /// The role that moves, and the one that names where to.
+    pub(crate) fn roles(&self) -> [&'static str; 2] {
+        [[CALLER, CALLEE][self.party], MOVED_ROLES[self.party]]
+    }
+
+    /// The re-INVITE to `to`, sent once the call talked for `after`.
+    pub(crate) fn stage(&self, to: SocketAddr, after: Duration) -> Stage {
+        let refused = self.refused.then_some(NOT_ACCEPTABLE);
+        let script = Script::Move { to, after, held: self.held, refused };
+        match self.party {
+            0 => Stage::Script(script),
+            _ => Stage::Callee(script),
+        }
+    }
+
+    /// How long the call goes on after it.
+    pub(crate) fn lasts_ms(&self) -> u64 {
+        TALK_AFTER_MS.max(self.old_goes_on_ms.unwrap_or(0))
+    }
+
+    /// The socket the leg of `party` holds for it.
+    pub(super) fn socket(&self, party: usize) -> Option<LegSocket> {
+        (party == self.party).then(|| LegSocket { name: MOVED_TO.into(), stranger: false })
+    }
+
+    /// What the parties of `drawn` say once it is answered, each party's
+    /// numbering going on in the last one it had.
+    pub(super) fn streams(&self, drawn: &Drawn) -> Vec<MediaStream> {
+        let (mover, other) = (self.party, 1 - self.party);
+        let heard = |heard, on: Option<&str>| Some(Expect { heard, on: on.map(str::to_owned) });
+        let goes_on = |expect| StreamPlay {
+            continues: Some(Default::default()),
+            expect,
+            ..StreamPlay::default()
+        };
+        let mut streams = Vec::new();
+        if let Some(ms) = self.old_goes_on_ms {
+            let play = StreamPlay { beside: true, ..goes_on(heard(Hears::Any, None)) };
+            streams.push(says(mover, last(drawn, mover), (MOVED, 0, ms), play));
+        }
+        let moved = StreamPlay {
+            socket: Some(MOVED_TO.into()),
+            beside: self.old_goes_on_ms.is_some(),
+            continues: (!self.another).then(Default::default),
+            ..StreamPlay::default()
+        };
+        let ssrc = if self.another { MOVED_SSRC } else { last(drawn, mover) };
+        streams.push(says(mover, ssrc, (MOVED, 0, TALK_MS), moved));
+        for (step, on) in [(MOVED, MOVED_TO), (KEPT, OWN_SOCKET)] {
+            let play = goes_on(heard(Hears::All, Some(on)));
+            streams.push(says(other, last(drawn, other), (step, SETTLES_MS, TALK_MS), play));
+        }
+        streams
+    }
+}
+
+/// The source of the last talk of `drawn`'s `party`, from its leg's base.
+fn last(drawn: &Drawn, party: usize) -> u32 {
+    let said: &Said = &drawn.parties[party];
+    said.talks.last().map_or(0, |talk| talk.source)
+}
+
+fn says(party: usize, source: u32, when: (&str, u64, u64), play: StreamPlay) -> MediaStream {
+    let base = party as u32 * LEG_SSRCS + 1;
+    stream([CALLER, CALLEE][party], base + source, when, &[], play)
+}

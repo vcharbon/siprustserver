@@ -140,6 +140,11 @@ pub(super) async fn drive_goal(st: &mut ActorState<'_>, step: GoalStep) -> Resul
             st.sessions.change(change);
             reoffer(st, by).await?;
         }
+        GoalStep::RefuseReinvites(status) => {
+            let answers = &mut st.holds.answers;
+            answers.reinvite.refuse = Some(status);
+            answers.refusals = None;
+        }
         // An in-dialog UPDATE (RFC 3311) carrying this leg's offer: send it, open
         // the Update obligation; its 200 closes it (no ACK) and stamps
         // `on_update_ok` (see `react_response`).

@@ -1,6 +1,6 @@
-//! The RTP packets a trace recorded lost or refused, and those that reached
-//! an element toward a closed direction: what explains a gap a later hop
-//! shows.
+//! The RTP packets a trace recorded lost or refused, those that reached an
+//! element toward a closed direction, and those a sender skipped toward an
+//! element: what explains a gap a later hop shows.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -12,8 +12,8 @@ use rtp_wire::{Seq, Ssrc};
 /// explains the same number a wrap later.
 const KEPT: u16 = 0x4000;
 
-/// Per source, the sequence numbers recorded lost or refused, or withheld
-/// by an element toward a closed direction, within [`KEPT`] of the latest
+/// Per source, the sequence numbers recorded lost or refused, withheld by an
+/// element toward a closed direction, or skipped on the way to an element, within [`KEPT`] of the latest
 /// one.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Losses {
@@ -42,8 +42,15 @@ impl Losses {
         numbers.insert(seq);
     }
 
+    /// The `skipped` numbers after `highest` of `ssrc`, skipped by its sender.
+    pub(crate) fn record_after(&mut self, ssrc: Ssrc, (highest, skipped): (Seq, u16)) {
+        for seq in after(highest, skipped).into_iter().flatten() {
+            self.record(ssrc, Seq::new(seq));
+        }
+    }
+
     /// Whether every one of the `skipped` numbers after `highest` was
-    /// recorded lost or refused for `ssrc`, or is one of `held`.
+    /// recorded for `ssrc`, or is one of `held`.
     pub(crate) fn explain(
         &self,
         ssrc: Ssrc,

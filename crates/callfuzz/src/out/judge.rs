@@ -10,10 +10,12 @@ use serde_json::Value;
 use super::finding::Section;
 use super::log::hand_over;
 use super::read::lines;
-use super::record::{join_findings, record_findings, ACCOUNTING, OUTCOME};
+use super::record::{heard_findings, join_findings, record_findings, ACCOUNTING, OUTCOME};
 use super::verdict::{Run, Verdict};
 use super::writer::{Commands, Keep, Output};
+use crate::carried;
 use crate::draws::{read_draws, DRAWS};
+use crate::heard::{Line, AUDIO, MEDIA};
 use crate::join::{join, FaultCosts, Joined};
 
 /// The run's outcome records, the name loadgen gives them under its
@@ -29,7 +31,9 @@ const LADDER: &str = "cargo run -q -p callfuzz --bin callfuzz-out -- ladder {dir
 
 /// Judge the run under `dir` and write its four files there: each record of
 /// [`RECORDS`] by its ending and its failures, joined to its draw where
-/// [`DRAWS`] is there, and the calls drawn and never recorded; the messages
+/// [`DRAWS`] is there, the calls drawn and never recorded, and where
+/// [`AUDIO`] is there what the parties of each call heard, with the system's
+/// own [`carried::RECORDS`] where they are there; the messages
 /// of each failing call from [`MESSAGE_LOG`]. A drawn bound on a call's final
 /// is held to with no allowance for the copies the run lost or held. An error
 /// names the file, and the line, it could not read.
@@ -50,8 +54,46 @@ pub fn judge(dir: &Path) -> Result<Verdict, String> {
         out.judged(Section::BlackBox, ACCOUNTING, draws.len() as u64);
         join_findings(&joined).into_iter().try_for_each(|f| out.finding(f))?;
     }
+    if dir.join(AUDIO).exists() {
+        let mut heard: Vec<Line> = lines(&text(dir, AUDIO)?, AUDIO)?;
+        if dir.join(carried::RECORDS).exists() {
+            recorded(&mut heard, &lines(&text(dir, carried::RECORDS)?, carried::RECORDS)?);
+        }
+        audio(&mut out, &joined, &heard)?;
+    }
     hand_over(&mut out, &dir.join(MESSAGE_LOG), &joined.seeds())?;
     out.write().map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// Adds to each call of `heard` what the system's `records` misstate of it.
+fn recorded(heard: &mut [Line], records: &[carried::Record]) {
+    for line in heard {
+        if let Some(parties) = &line.carried {
+            line.findings.extend(carried::findings(&line.call_id, parties, records));
+        }
+    }
+}
+
+/// The findings of `heard`, each call's audio, the calls that talked long
+/// enough to fail those judged. A line of a call the run did not record is refused.
+fn audio(out: &mut Output, joined: &Joined, heard: &[Line]) -> Result<(), String> {
+    let recorded: BTreeMap<&str, &Value> = joined
+        .lines
+        .iter()
+        .filter_map(|line| Some((line["record"]["call_id"].as_str()?, line)))
+        .collect();
+    out.judged(
+        Section::BlackBox,
+        MEDIA,
+        heard.iter().filter(|l| l.talked && !l.too_short).count() as u64,
+    );
+    for heard in heard {
+        let call = &heard.call_id;
+        let line =
+            recorded.get(call.as_str()).ok_or(format!("{AUDIO}: no record of call {call}"))?;
+        heard_findings(line, heard).into_iter().try_for_each(|f| out.finding(f))?;
+    }
+    Ok(())
 }
 
 /// What the run's files state of it: its lane the records' `source`, its

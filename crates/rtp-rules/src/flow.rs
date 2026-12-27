@@ -31,6 +31,8 @@ pub(crate) struct Context<'a> {
     pub tolerance: Tolerance,
     pub losses: &'a Losses,
     pub held: Option<&'a PassThrough>,
+    /// When the packet in of an element's faithful copy was sent to it.
+    pub sent_ms: Option<u64>,
 }
 
 impl Context<'_> {
@@ -50,6 +52,8 @@ struct Sample {
     seq: Seq,
     timestamp: Timestamp,
     at_ms: u64,
+    /// When the packet it is the faithful copy of was sent to the element.
+    original_ms: Option<u64>,
     clock_rate: Option<u32>,
 }
 
@@ -73,8 +77,9 @@ pub(crate) struct FlowState {
     packets: u64,
     /// Whether the packet before was silence: an event or comfort noise.
     after_silence: bool,
-    /// Whether numbers were missing just before the latest packet.
-    gap_before: bool,
+    /// The number the numbers missing just before the latest packet follow,
+    /// and how many they are.
+    gap_before: Option<(Seq, u16)>,
     audio: Option<Sample>,
     step: Option<i64>,
     event: Option<EventRun>,
@@ -91,7 +96,7 @@ impl FlowState {
             tracker: SeqTracker::start(rtp.seq, SeqLimits::RFC_3550),
             packets: 0,
             after_silence: false,
-            gap_before: false,
+            gap_before: None,
             audio: None,
             step: None,
             event: None,
@@ -102,6 +107,12 @@ impl FlowState {
     /// The flow's packets so far.
     pub(crate) const fn packets(&self) -> u64 {
         self.packets
+    }
+
+    /// The number the numbers its latest packet skipped follow, and how many
+    /// they are.
+    pub(crate) const fn skipped(&self) -> Option<(Seq, u16)> {
+        self.gap_before
     }
 
     /// The flow's audio packet time: the one most of its pairs of audio
@@ -141,6 +152,7 @@ impl FlowState {
             seq: rtp.seq,
             timestamp: rtp.timestamp,
             at_ms: record.at_ms,
+            original_ms: cx.sent_ms,
             clock_rate: format.map(|f: Format| f.clock_rate),
         };
         if !in_order {
@@ -176,17 +188,18 @@ impl FlowState {
         let highest = self.tracker.highest().seq();
         let seq = rtp.seq.get();
         let after = || format!("sequence {seq} after {}", highest.get());
-        self.gap_before = false;
+        self.gap_before = None;
         match self.tracker.observe(rtp.seq) {
             Arrival::InOrder { skipped: 0, .. } => true,
             Arrival::InOrder { skipped, .. } => {
-                let kind = if cx.explains(record, rtp.ssrc, highest, skipped) {
+                let inherited = findings.inherits(Kind::SequenceGap, &after());
+                let kind = if !inherited && cx.explains(record, rtp.ssrc, highest, skipped) {
                     Kind::SequenceLoss
                 } else {
                     Kind::SequenceGap
                 };
                 findings.note(kind, record, after);
-                self.gap_before = true;
+                self.gap_before = Some((highest, skipped));
                 true
             }
             Arrival::Duplicate { .. } => {
@@ -282,7 +295,7 @@ impl FlowState {
             findings.note(Kind::EventMarkerRepeated, record, || {
                 format!("marker on the segment at timestamp {at} of a longer event")
             });
-        } else if !segment && !rtp.marker && (first || self.gap_before) {
+        } else if !segment && !rtp.marker && (first || self.gap_before.is_some()) {
             findings.note(Kind::EventStartUnseen, record, || {
                 format!("the event at timestamp {at} is seen from a packet without the marker, its first perhaps unseen")
             });
@@ -336,7 +349,8 @@ fn packet_time_us(before: Sample, now: Sample) -> Option<u64> {
 /// Rule 2: the timestamp step from `before` to `now` against the time
 /// between their sends, at their clock rate. A trace's instants are whole
 /// milliseconds, so a step less than a millisecond's ticks past the
-/// tolerance is within it.
+/// tolerance is within it. Two faithful copies as far apart, within the
+/// same, as their packets in were step as their sender made them step.
 fn timing(
     record: &MediaRecord,
     before: Sample,
@@ -353,7 +367,10 @@ fn timing(
     let off = i128::from(step).saturating_mul(1000).saturating_sub(expected).saturating_abs();
     let slack =
         i128::from(tolerance.interval_ms.saturating_add(1)).saturating_mul(i128::from(rate));
-    if off >= slack {
+    let sent_apart_ms = before.original_ms.zip(now.original_ms).map(|(a, b)| b.saturating_sub(a));
+    let kept_apart =
+        sent_apart_ms.is_some_and(|sent_ms| sent_ms.abs_diff(elapsed_ms) <= tolerance.interval_ms);
+    if off >= slack && !kept_apart {
         let ticks = expected.checked_div(1000).unwrap_or_default();
         findings.note(Kind::TimestampStep, record, || {
             format!("timestamp step {step} over {elapsed_ms} ms at {rate} Hz, {ticks} expected")

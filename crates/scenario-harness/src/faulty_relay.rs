@@ -3,7 +3,9 @@
 //! reads and each it sends, and may keep it, send it elsewhere or change the
 //! source it is read from. The recorded network underneath still records
 //! what crossed the wire, so the media rules judge the relay by what the
-//! fault made it do.
+//! fault made it do. A whole harness built on such a network
+//! ([`Harness::with_network_and_clock`](crate::Harness::with_network_and_clock))
+//! has the fault in front of every endpoint, beneath its recorder.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -21,6 +23,11 @@ pub trait Fault: Send + Sync + 'static {
     /// or nowhere.
     fn send(&self, dst: SocketAddr) -> Option<SocketAddr> {
         Some(dst)
+    }
+
+    /// What the relay sends `dst` in place of `wire`; none leaves it as it is.
+    fn written(&self, _dst: SocketAddr, _wire: &[u8]) -> Option<Vec<u8>> {
+        None
     }
 
     /// The datagram the relay reads in place of `packet`, or none: the relay
@@ -85,6 +92,8 @@ struct FaultyEndpoint {
 #[async_trait]
 impl UdpEndpoint for FaultyEndpoint {
     async fn send_to(&self, buf: &[u8], dst: SocketAddr) -> Result<(), SendError> {
+        let written = self.fault.written(dst, buf);
+        let buf = written.as_deref().unwrap_or(buf);
         match self.fault.send(dst) {
             Some(dst) => self.inner.send_to(buf, dst).await,
             None => Ok(()),
@@ -144,6 +153,8 @@ impl UdpEndpoint for FaultyEndpoint {
         dst: SocketAddr,
         recipient: &Recipient,
     ) -> Result<(), SendError> {
+        let written = self.fault.written(dst, buf);
+        let buf = written.as_deref().unwrap_or(buf);
         match self.fault.send(dst) {
             Some(to) if to == dst => self.inner.send_on(buf, dst, recipient).await,
             Some(to) => self.inner.send_to(buf, to).await,

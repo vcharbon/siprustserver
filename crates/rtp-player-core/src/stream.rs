@@ -102,6 +102,9 @@ pub struct Stream {
     reports: Option<Reports>,
     stopped: bool,
     withheld: bool,
+    /// Its numbering opens as its configuration states, and no play said
+    /// anything yet.
+    unopened: bool,
     /// The marker stated for the next audio packet sent.
     marker: Option<bool>,
     /// Where the latest play's first packet stands, once it is known.
@@ -121,13 +124,16 @@ pub struct Began {
 }
 
 impl Stream {
-    /// A stream started at `start`, its first numbering drawn from `seed`,
-    /// with no play yet; its first report is due one interval after `start`.
+    /// A stream started at `start`, its first numbering drawn from `seed`
+    /// but for the opening `config` states, with no play yet; its first report is due one interval after `start`.
     pub fn new(config: StreamConfig, seed: u64, start: Duration) -> Result<Self, ConfigError> {
+        let opening = config.opening;
+        let unopened = opening.is_some();
         let settings = config.checked()?;
         let mut draws = Draws::new(seed);
         let tick = ticks_ceil(start);
-        let numbering = Numbering::drawn(&mut draws, tick, None);
+        let drawn = Numbering::drawn(&mut draws, tick, None);
+        let numbering = opening.into_iter().fold(drawn, Numbering::opening_at);
         let reports = settings
             .reports
             .clone()
@@ -146,6 +152,7 @@ impl Stream {
             reports,
             stopped: false,
             withheld: false,
+            unopened,
             marker: None,
             began: None,
             started: start,
@@ -197,6 +204,10 @@ impl Stream {
         self.began = None;
         self.started = now;
         self.next_tick = self.frame_end.max(ticks_ceil(now));
+        if self.unopened {
+            self.numbering.starts_at(self.next_tick);
+            self.unopened = self.verbs.is_empty();
+        }
         self.ends_at = ticks_floor(now);
         let ending_event = match &mut self.active {
             Active::Event(out) => out.cut(ticks_floor(now)),

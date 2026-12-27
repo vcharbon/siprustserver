@@ -53,6 +53,7 @@
 //! [`Agent`]: scenario_harness::Agent
 
 pub mod app;
+pub mod beside;
 mod call_rtt;
 mod call_task;
 pub mod case;
@@ -76,6 +77,7 @@ mod settlement;
 use mux::timers;
 pub mod waiver;
 
+pub use beside::{Beside, BesideCall, Starting};
 pub use case::{DwellOverrides, LoadCase, ResolvedCall};
 pub use catalogue::CATALOGUE;
 pub use class::{CallOutcome, Panicked, ResultClass};

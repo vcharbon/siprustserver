@@ -1,9 +1,16 @@
 //! What [`Cells`] builds: the nth call placed is the run seed's and n's
 //! alone, whatever token the environment gives it.
 
+use callfuzz::dims::{Draw, TABLE};
+use callfuzz::Requester;
+use scenario_harness::actor::{ActorSpec, Goal, SessionChange};
 use scenario_harness::Harness;
 
 use super::*;
+use crate::audio::{CALLEE, CALLER};
+
+/// Where a party's media is said to be.
+const MEDIA: &str = "192.0.2.1:40000";
 
 /// One call built: the seed and the draw recorded for it, then every party's
 /// goals, the environment's own token left out of their text.
@@ -79,5 +86,162 @@ async fn only_a_call_without_a_transfer_refuses_a_renegotiation() {
     };
     assert_eq!(refusing("xfer=blind"), 0);
     assert!(refusing("xfer=none") > 10);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_party_given_a_media_address_states_it() {
+    let h = Harness::new("cells-media");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), FuzzConfig::default(), true);
+    let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "cells-media");
+    env.media = vec![("bob", "192.0.2.2:40000".parse().unwrap())];
+    let call = cells.unwrap().build(&env).expect("the call builds");
+    let stating = |a: &&scenario_harness::actor::ActorSpec| {
+        format!("{:?}", a.media).contains("address: Some(192.0.2.2:40000)")
+    };
+    let stating: Vec<&str> = call.actors.iter().filter(stating).map(|a| a.role).collect();
+    assert_eq!(stating, ["bob"]);
+    h.finish().await;
+}
+
+/// What the audio draws moves the BYE of a call that talks and nothing else
+/// of what its parties do, and its parties dial only where the description
+/// each was given binds telephone events. A move alone is a message more.
+#[tokio::test(start_paused = true)]
+async fn the_audio_drawn_moves_the_bye_alone() {
+    let h = Harness::new("cells-built-audio");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let audio = TABLE.iter().filter(|row| matches!(row.draw, Draw::Audio));
+    let silent = audio.fold(FuzzConfig::default(), |config, row| config.with(row.dim, 0));
+    let of = |config: FuzzConfig, n: u64, token: &str| {
+        let config = config.with(callfuzz::Dim::Codecs, 60);
+        let config = FuzzConfig { call_seed: Some(n), replayed_call_id: true, ..config };
+        let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config, true).unwrap();
+        let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", token);
+        env.media = [CALLER, CALLEE].map(|role| (role, MEDIA.parse().unwrap())).to_vec();
+        (cells.build(&env).expect("the call builds"), cells.audio_of(n).unwrap())
+    };
+    let (mut moved, mut dialled) = (0, 0);
+    for n in 0..300 {
+        let still =
+            FuzzConfig::default().with(callfuzz::Dim::Move, 0).with(callfuzz::Dim::Refer, 0);
+        let (drawn, audio) = of(still, n, "t");
+        let (plain, _) = of(silent, n, "t");
+        for (one, other) in drawn.actors.iter().zip(&plain.actors) {
+            assert_eq!(format!("{:?}", one.media), format!("{:?}", other.media));
+            assert_eq!(one.goals.len(), other.goals.len());
+            for (one, other) in one.goals.iter().zip(&other.goals) {
+                assert_eq!(format!("{:?}", one.step), format!("{:?}", other.step), "call {n}");
+                let bye = matches!(one.step, GoalStep::Bye | GoalStep::ByeWith { .. });
+                assert!(one.delay == other.delay || bye, "call {n}: {:?}", one.step);
+                moved += u32::from(one.delay != other.delay);
+            }
+        }
+        if audio.to_string().contains(":digits(") {
+            let binds = |actor: &ActorSpec| format!("{:?}", actor.media).contains("Wide");
+            assert!(drawn.actors.iter().all(binds), "call {n}: {audio}");
+            dialled += 1;
+        }
+    }
+    assert!(moved > 50 && dialled > 30, "{moved} moved, {dialled} dialled");
+    h.finish().await;
+}
+
+/// A call given an address to move a party to re-INVITEs to it once, last of
+/// all but its BYE; the peer of a move drawn refused refuses from there on, no
+/// earlier, and the draw says so.
+#[tokio::test(start_paused = true)]
+async fn a_move_is_the_last_act_of_its_party_and_its_refusal_is_drawn() {
+    let h = Harness::new("cells-moves");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let to = "192.0.2.2:40004".parse().unwrap();
+    let config = TABLE.iter().fold(FuzzConfig::default(), |c, row| c.with(row.dim, 0));
+    let config = config.with(callfuzz::Dim::Move, 100);
+    let (mut refused, mut still) = (0, 0);
+    for n in 0..200 {
+        let config = FuzzConfig { call_seed: Some(n), ..config };
+        let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config, true).unwrap();
+        let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "moves");
+        env.media = crate::audio::MOVED_ROLES.map(|role| (role, to)).to_vec();
+        let call = cells.build(&env).expect("the call builds");
+        let drawn = callfuzz::drawn().lock().unwrap().remove("moves").expect("the draw is kept");
+        let is_move = |step: &GoalStep| matches!(step, GoalStep::Reoffer { change: SessionChange::Move(at), .. } if *at == to);
+        let ends = |step: &GoalStep| matches!(step, GoalStep::Bye | GoalStep::ByeWith { .. });
+        let mut moves = 0;
+        for actor in &call.actors {
+            if let Some(at) = actor.goals.iter().position(|goal| is_move(&goal.step)) {
+                assert!(actor.goals[at + 1..].iter().all(|goal| ends(&goal.step)), "call {n}");
+                moves += 1;
+            }
+            let refuses =
+                |goal: &&_| matches!(goal, Goal { step: GoalStep::RefuseReinvites(_), .. });
+            let refusing = actor.goals.iter().filter(refuses).count();
+            assert!(actor.answers.reinvite.refuse.is_none());
+            refused += refusing;
+            assert!(refusing == 0 || !drawn.refusals.is_empty(), "call {n}");
+        }
+        let drawn_move = cells.audio_of(n).unwrap().moves().is_some();
+        assert_eq!(moves, usize::from(drawn_move), "call {n}");
+        still += usize::from(!drawn_move);
+    }
+    assert!(refused > 10 && still > 10, "{refused} refused, {still} without a move");
+    h.finish().await;
+}
+
+/// The REFER drawn is one party's, its refusal drawn with it; a call whose
+/// audio no one plays sends none.
+#[tokio::test(start_paused = true)]
+async fn a_refused_transfer_is_sent_where_the_audio_plays() {
+    let h = Harness::new("cells-refers");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let config = TABLE.iter().fold(FuzzConfig::default(), |c, row| c.with(row.dim, 0));
+    let config = config.with(callfuzz::Dim::Refer, 100);
+    let mut asked = std::collections::BTreeMap::new();
+    for (n, plays) in (0..100).flat_map(|n| [(n, true), (n, false)]) {
+        let config = FuzzConfig { call_seed: Some(n), ..config };
+        let filter = Filter::parse("xfer=none,end=caller-bye").unwrap();
+        let cells = Cells::new(&filter, config, true).unwrap();
+        let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "refers");
+        env.media =
+            plays.then(|| (CALLER, "192.0.2.1:40000".parse().unwrap())).into_iter().collect();
+        let call = cells.build(&env).expect("the call builds");
+        let drawn = callfuzz::drawn().lock().unwrap().remove("refers").expect("the draw is kept");
+        let refers = |goal: &&_| matches!(goal, Goal { step: GoalStep::Refer { .. }, .. });
+        let senders = call.actors.iter().filter(|actor| actor.goals.iter().any(|g| refers(&g)));
+        let senders: Vec<_> = senders.map(|actor| actor.role == CALLER).collect();
+        let refusals = drawn.refusals.iter().filter(|(_, method, ..)| *method == "REFER");
+        let refusals: Vec<_> = refusals.map(|(by, ..)| *by == Requester::Caller).collect();
+        assert_eq!((senders.len(), &senders), (usize::from(plays), &refusals), "call {n}");
+        senders.into_iter().for_each(|caller| *asked.entry(caller).or_insert(0) += 1);
+    }
+    assert!(asked.len() == 2 && asked.values().all(|calls| *calls > 20), "{asked:?}");
+    h.finish().await;
+}
+
+/// A call whose parties are given no media address talks no longer than its
+/// cell states, whatever its audio would have been, and its draw states none.
+#[tokio::test(start_paused = true)]
+async fn a_call_no_party_talks_in_is_the_one_its_cell_states() {
+    let h = Harness::new("cells-silent");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let config = TABLE.iter().fold(FuzzConfig::default(), |c, row| c.with(row.dim, 0));
+    for n in 0..40 {
+        let config = FuzzConfig { call_seed: Some(n), ..config }.with(callfuzz::Dim::Silence, 100);
+        let filter = Filter::parse("xfer=none,talk=short,end=caller-bye").unwrap();
+        let cells = Cells::new(&filter, config, true).unwrap();
+        let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", "silent");
+        let call = cells.build(&env).expect("the call builds");
+        let drawn = callfuzz::drawn().lock().unwrap().remove("silent").expect("the draw is kept");
+        assert!(!drawn.desc.contains("audio"), "{}", drawn.desc);
+        let goals = call.actors.iter().flat_map(|actor| &actor.goals);
+        let mut byes = goals.filter(|goal| matches!(goal.step, GoalStep::Bye));
+        assert!(byes.all(|bye| bye.delay <= generator::SHORT_TALK), "call {n}");
+    }
     h.finish().await;
 }

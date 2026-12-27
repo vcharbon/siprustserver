@@ -19,6 +19,11 @@ USAGE
                                          message-log.jsonl    the --message-records-whole log
                                          draws.jsonl          what a fuzzer drew each call as
                                                               (callfuzz::write_draws), if any
+                                         audio.jsonl          what the parties of each call heard
+                                                              (callfuzz::heard), if any
+                                         media-records.jsonl  what the system under test
+                                                              recorded of the media of each
+                                                              call (callfuzz::carried), if any
                                          load-result.json     the target's address, if there
   callfuzz-out ladder <run> <call>     the text ladder of <call>
   callfuzz-out pcap <run> <call> [<file>]

@@ -52,8 +52,8 @@ use sip_net::{net, pre_ingress, queue, types};
 pub use contracts::{
     audit_visible_event, cross_audit_event, with_all_contracts, CrossMessageAuditRule,
     ParanoidSignalingNetwork, PeerAuditRule, PositionedFinding, RecordingSignalingNetwork,
-    ScopedAuditOptions, SendOutcome, SignalingAuditViolation, SignalingNetworkEvent, WireStamp,
-    WrappedNetwork, SIGNALING_TAG,
+    ScopedAuditOptions, SendOutcome, SignalingAuditViolation, SignalingNetworkEvent, SipSeen,
+    WireStamp, WrappedNetwork, SIGNALING_TAG,
 };
 pub use flood::Flood;
 pub use hold::holdable;

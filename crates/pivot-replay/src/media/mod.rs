@@ -24,6 +24,8 @@
 //! - `report`: the media rules over the trace, `media.json` in the bundle,
 //!   and the cell's media lines; `said` puts its figures in words, and
 //!   `summary` sums them up on the deciding line.
+//! - `system`: what the rules charge to the system of what it sent each party,
+//!   by how much audio it is; a lane of its own decides by it; pure.
 //! - `audio`: the audio model, where the lane asks for it: each stream
 //!   judged by the audio its listener played out (`listening`) against the
 //!   audio it sent, rebuilt from its script (`sent_audio`), into the packet
@@ -61,6 +63,7 @@ mod sent_audio;
 mod sent_records;
 pub mod sockets;
 pub mod summary;
+pub mod system;
 pub mod tape;
 pub mod voice;
 pub mod wave;

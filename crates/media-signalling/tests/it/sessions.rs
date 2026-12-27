@@ -188,3 +188,36 @@ fn messages_with_no_description_negotiate_nothing() {
     reading.feed(0, &Message { raw: &bye, at: at(0) });
     assert!(reading.finish().is_none());
 }
+
+/// A description beside another part of its body states its media as a bare
+/// one does (RFC 5621 §3.1).
+#[test]
+fn a_description_in_a_multipart_body_is_stated() {
+    let parts = format!(
+        "--b1\r\nContent-Type: application/isup\r\n\r\n\u{1}\r\n--b1\r\nContent-Type: \
+         application/sdp\r\n\r\n{}\r\n--b1--\r\n",
+        sdp(49170, "sendrecv")
+    );
+    let wire = message("INVITE sip:bob@example.com SIP/2.0", "1 INVITE", false, Some(parts));
+    let wire = String::from_utf8(wire).unwrap();
+    let mixed = wire.replacen("application/sdp", "multipart/mixed;boundary=b1", 1);
+    let stream = media_signalling::stated(mixed.as_bytes());
+    assert_eq!(stream.and_then(|stream| stream.rtp), addr(49170));
+}
+
+/// A BYE on the session's Call-ID under a tag no dialog of it holds matches
+/// no dialog (RFC 3261 §12.2.2): the session ends at its own BYE.
+#[test]
+fn a_bye_of_no_dialog_of_the_session_ends_nothing() {
+    let bye = message("BYE sip:bob@example.com SIP/2.0", "3 BYE", true, None);
+    let stray = String::from_utf8(bye).unwrap().replace(";tag=bob", ";tag=unknown");
+    let mut raws = call();
+    raws.insert(5, (stray.into_bytes(), at(1_500)));
+    let mut reading: Reading<u8> = Reading::new();
+    for (raw, at) in &raws {
+        reading.feed(0, &Message { raw, at: *at });
+    }
+    let (signalling, _) = reading.finish().unwrap();
+    let ended = signalling.sessions[0].ended.as_ref().expect("the BYE ends it");
+    assert_eq!(ended.at, at(2_000));
+}

@@ -10,7 +10,7 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 fn main() -> std::io::Result<()> {
     #[cfg(not(target_env = "msvc"))]
     jemalloc_stats::log_config();
-    loadgen::app::main(callfuzz_load::product::Fuzzed)?;
+    loadgen::app::main(callfuzz_load::product::Fuzzed::default())?;
     match std::env::var_os("CALLFUZZ_DRAWS") {
         Some(path) => callfuzz::write_draws(path.as_ref(), &callfuzz::take_drawn()),
         None => Ok(()),

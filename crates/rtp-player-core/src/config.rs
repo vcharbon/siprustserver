@@ -33,6 +33,16 @@ pub struct StreamConfig {
     pub event_payload_number: u8,
     pub reports: Option<ReportConfig>,
     pub ntp_base: NtpTime,
+    /// Where its first numbering starts; drawn from its seed where absent.
+    pub opening: Option<Opening>,
+}
+
+/// The sequence number and the timestamp of a stream's first packet, however
+/// long after its start the first play comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opening {
+    pub seq: u16,
+    pub timestamp: u32,
 }
 
 /// RTCP reports every `interval`, naming the stream by `cname`, at most 255
@@ -72,6 +82,7 @@ impl Default for StreamConfig {
             event_payload_number: EVENT_PAYLOAD_NUMBER,
             reports: None,
             ntp_base: NtpTime { seconds: 0, fraction: 0 },
+            opening: None,
         }
     }
 }

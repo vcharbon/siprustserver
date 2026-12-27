@@ -9,7 +9,7 @@ use std::sync::Arc;
 use rtp_rules::{Formats, Signalling};
 use rtp_trace::MediaTrace;
 use sip_net::{BindError, BindUdpOpts, SignalingNetwork, UdpEndpoint};
-use sip_net_testkit::ParanoidSignalingNetwork;
+use sip_net_testkit::{ParanoidSignalingNetwork, SipSeen};
 
 use super::AgentBinder;
 
@@ -29,6 +29,16 @@ impl AgentBinder {
                 view.bind_udp(opts).await
             }
             None => self.network.bind_udp(opts).await,
+        }
+    }
+
+    /// Hand `watch` each SIP datagram an agent sends or is delivered from now
+    /// on, as the recording tells it
+    /// ([`watch_sip`](sip_net_testkit::RecordingSignalingNetwork::watch_sip));
+    /// nothing on a binder that does not record.
+    pub fn watch_sip(&self, watch: impl Fn(SipSeen<'_>) + Send + Sync + 'static) {
+        if let Some(recording) = &self.recording {
+            recording.watch_sip(watch);
         }
     }
 

@@ -1,5 +1,8 @@
 //! The in-dialog sequences a party drives on its current dialog.
 
+use std::net::SocketAddr;
+use std::time::Duration;
+
 use scenario_harness::actor::{
     Barrier, CodecChange, Disposition, Feed, Goal, GoalStep, Reoffer, SessionChange, Stance,
     StateInner, SUBFLOW_EARLY,
@@ -52,6 +55,16 @@ pub enum Script {
     /// The party changes its audio codecs by `change` by `by` and keeps them
     /// for the rest of the call. Replaces the gate with `codecs-changed`.
     CodecsKept { change: CodecChange, by: Reoffer },
+    /// `after` a dwell the party re-INVITEs to take its media at `to` for the
+    /// rest of the call (RFC 3264 §8.3.1); where `held`, it puts the session on
+    /// hold first, every stream inactive, and the move resumes it. The peer
+    /// refuses the move, and no re-INVITE before it, with `refused`. Replaces
+    /// the gate with `moved`, which a refused move meets too.
+    Move { to: SocketAddr, after: Duration, held: bool, refused: Option<u16> },
+    /// The party asks its peer to call `refer_to` (RFC 3515), which the peer
+    /// refuses: the call goes on as it was. Replaces the gate with
+    /// `transfer-refused`.
+    ReferRefused { refer_to: &'static str },
     /// ONE in-dialog OPTIONS probe whose final the reactor observes: the
     /// peer's own 2xx, echoing the probe's mark
     /// ([`PROBE_HEADER`](scenario_harness::actor::PROBE_HEADER)), or the
@@ -159,6 +172,34 @@ impl ShapePlan {
                 let goal = Goal::new(b.gate.clone(), step).after(env.reinvite_gap);
                 b.goals_mut(role).push(goal);
                 b.gate = renegs_reached("codecs-changed", role, b.add_renegs(role, 1));
+            }
+            Script::Move { to, after, held, refused } => {
+                let by = Reoffer::Reinvite;
+                let step = GoalStep::Reoffer { change: SessionChange::Move(to), by };
+                let gate = b.gate.clone();
+                let gate = if held {
+                    let change = SessionChange::Hold(Stance::Inactive);
+                    let hold = Goal::new(gate, GoalStep::Reoffer { change, by }).after(after);
+                    b.goals_mut(role).push(hold);
+                    renegs_reached("held", role, b.add_renegs(role, 1))
+                } else {
+                    gate
+                };
+                if let Some(status) = refused {
+                    let peer = b.role(if caller { Party::Callee } else { Party::Caller });
+                    let refuse = Goal::new(gate.clone(), GoalStep::RefuseReinvites(status));
+                    b.goals_mut(peer).push(refuse);
+                }
+                let dwell = if held { env.reinvite_gap } else { after };
+                b.goals_mut(role).push(Goal::new(gate, step).after(dwell));
+                b.gate = renegs_reached("moved", role, b.add_renegs(role, 1));
+            }
+            Script::ReferRefused { refer_to } => {
+                let refer_to = refer_to.to_owned();
+                let step = GoalStep::Refer { refer_to, authorization: None, referred_by: None };
+                let goal = Goal::new(b.gate.clone(), step).after(env.reinvite_gap);
+                b.goals_mut(role).push(goal);
+                b.gate = finalled("transfer-refused", role, "REFER", 1);
             }
             Script::Ping => {
                 let n = b.add_ping(role);

@@ -15,12 +15,13 @@
 //! and the shipped `loadgen` bin is that caller with [`Shipped`].
 
 use std::ffi::OsString;
+use std::sync::Arc;
 
 use clap::{CommandFactory, FromArgMatches};
 use e2e_model::EndpointConfig;
 
 use super::{run, Args};
-use crate::ShapeRegistry;
+use crate::{Beside, ShapeRegistry};
 
 /// A load product: the shapes a load binary drives and the flags that select
 /// them.
@@ -58,6 +59,12 @@ pub trait Product {
         flags: &Self::Flags,
         layout: &RunLayout<'_>,
     ) -> Result<ShapeRegistry, String>;
+
+    /// What the product runs beside each call, asked once its
+    /// [`registry`](Self::registry) is built. `Err` fails the run.
+    fn beside(&self, _flags: &Self::Flags) -> Result<Option<Arc<dyn Beside>>, String> {
+        Ok(None)
+    }
 }
 
 /// The resolved endpoint layout a product builds its registry for.
