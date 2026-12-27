@@ -211,6 +211,7 @@ fn rfc_finding(finding: &Finding) -> RfcFinding {
         offending: None,
         charged: Some(charged.to_string()),
         counterpart: Some(counterpart.to_string()),
+        at_ms: None,
     }
 }
 

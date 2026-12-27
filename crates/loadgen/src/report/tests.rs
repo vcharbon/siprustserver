@@ -14,6 +14,7 @@ fn rfc_fail(rule: &str, detail: &str) -> CallOutcome {
         offending: None,
         charged: None,
         counterpart: None,
+        at_ms: None,
     }])
 }
 

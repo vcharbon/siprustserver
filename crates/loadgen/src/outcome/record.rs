@@ -45,8 +45,9 @@ pub const NEVER_RELEASED: &str = "never-released";
 /// The bound on a failure's `detail` text.
 const DETAIL_MAX: usize = 160;
 
-/// One `failures` entry, every key present: `method`, `code`, `leg`,
-/// `rule`, `step` and `detail` null until stated.
+/// One `failures` entry: `method`, `code`, `leg`, `rule`, `step` and
+/// `detail` null until stated; `wire_at_ms` there where an RFC check finding
+/// names the message at fault, its instant ([`audit_failures`]).
 fn failure(at_ms: i64, kind: &str, detail: Option<String>) -> Value {
     let detail = detail.map(|mut d| {
         if d.len() > DETAIL_MAX {
@@ -132,7 +133,7 @@ fn result_failures(outcome: &CallOutcome, at_ms: i64, stop: Stop) -> Vec<Value> 
 }
 
 /// At most 8 RFC findings as `protocol` failures naming their rule, each
-/// detail led by `lead`.
+/// detail led by `lead`, each seen at `at_ms`, the audit's instant.
 fn audit_failures(findings: &[sip_net_testkit::RfcFinding], at_ms: i64, lead: &str) -> Vec<Value> {
     findings
         .iter()
@@ -143,6 +144,9 @@ fn audit_failures(findings: &[sip_net_testkit::RfcFinding], at_ms: i64, lead: &s
                 format!("{lead}{} charged={charged} lane={} :: {}", f.rule, f.lane, f.detail);
             let mut v = failure(at_ms, "protocol", Some(detail));
             v["rule"] = json!(f.rule);
+            if let Some(at) = f.at_ms {
+                v["wire_at_ms"] = json!(at);
+            }
             v
         })
         .collect()

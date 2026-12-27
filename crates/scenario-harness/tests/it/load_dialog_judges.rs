@@ -39,10 +39,12 @@ impl LaneLosses for NoLoss {
 /// bob rings alice's call, sends her an INFO on the early dialog and refuses
 /// the call 487; alice answers the INFO 200. The binder is told the INFO
 /// reached the SUT ahead of bob's own 487 when `info_first`, else behind it.
-/// Returns the rules of the call's findings; bob's scripted expect of the
-/// 200 fails on a verdict.
-async fn findings_when(info_first: bool) -> Vec<String> {
-    let binder = AgentBinder::fake(1, Duration::from_secs(5), false);
+/// Returns the rule and the instant of each of the call's findings, read long
+/// after it on a recording begun at 0, and when bob read the 200; his scripted
+/// expect of it fails on a verdict.
+async fn findings_when(info_first: bool) -> (Vec<(String, Option<u64>)>, u64) {
+    let began = tokio::time::Instant::now();
+    let binder = AgentBinder::fake(1, Duration::from_secs(5), true);
     let ahead = AheadOfFinal::new(move |answer, end| {
         let own_487 = matches!(end.ending, Ending::Final { status: 487, .. }) && !end.by_peer;
         (own_487 && answer.cseq().method().as_str() == "INFO").then_some(info_first)
@@ -68,14 +70,19 @@ async fn findings_when(info_first: bool) -> Vec<String> {
     at_alice.respond(200, "OK").await;
     let answered = info.try_expect(200).await;
     assert_eq!(answered.is_ok(), info_first, "the scripted expect fails on the verdict");
-    binder.rfc_findings(&[]).findings.into_iter().map(|f| f.rule).collect()
+    let read_at = u64::try_from(began.elapsed().as_millis()).unwrap();
+    tokio::time::advance(Duration::from_secs(9)).await;
+    let findings = binder.rfc_findings(&[]).findings;
+    let of_dialogs = findings.into_iter().filter(|f| f.rule.starts_with("dialog-"));
+    (of_dialogs.map(|f| (f.rule, f.at_ms)).collect(), read_at)
 }
 
 /// The INFO reached the SUT before the 487: alice took it on the live dialog
 /// and her 200 is no finding. It reached it after: her 200 answers a dialog
-/// gone.
+/// gone, a finding dated as bob read it.
 #[tokio::test(start_paused = true)]
 async fn a_2xx_to_a_request_that_reached_the_sut_behind_the_uas_final_is_a_finding() {
-    assert!(findings_when(true).await.is_empty());
-    assert_eq!(findings_when(false).await, [DIALOG_ENDED_ANSWERED]);
+    assert!(findings_when(true).await.0.is_empty());
+    let (findings, read_at) = findings_when(false).await;
+    assert_eq!(findings, [(DIALOG_ENDED_ANSWERED.to_string(), Some(read_at))]);
 }

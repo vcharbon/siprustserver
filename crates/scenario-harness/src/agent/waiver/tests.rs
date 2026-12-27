@@ -25,6 +25,7 @@ fn finding(rule: &str, offending: usize) -> RfcFinding {
         offending: Some(offending),
         charged: None,
         counterpart: None,
+        at_ms: None,
     }
 }
 

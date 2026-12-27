@@ -215,15 +215,18 @@ fn an_audit_vote_on_a_released_call_is_no_cut() {
         lane: "10.0.0.1:5060".into(),
         detail: "in-dialog BYE omits Route header".into(),
         advisory: false,
-        offending: None,
+        offending: Some(4),
         charged: None,
         counterpart: None,
+        at_ms: Some(2_500),
     };
     let r = record(
         &WireFacts { bye_received: Some(Some(200)), ..answered() },
         &CallOutcome::RfcAuditFail(vec![finding]),
     );
     assert_eq!(r["ending"], "answered");
+    assert_eq!(r["failures"][0]["wire_at_ms"], 2_500, "the message at fault, seen at the end");
+    assert_eq!(r["failures"][0]["at_ms"], r["ended_at_ms"]);
     assert_eq!(
         r["failures"][0]["detail"],
         "mid-dialog-route charged=? lane=10.0.0.1:5060 :: in-dialog BYE omits Route header"
@@ -526,6 +529,7 @@ fn a_result_failure_names_its_rule_or_step() {
         offending: None,
         charged: None,
         counterpart: None,
+        at_ms: None,
     };
     let wire = WireFacts { bye: Some(Some(200)), ..answered() };
     let r = record(&wire, &CallOutcome::RfcAuditFail(vec![finding]));
@@ -594,6 +598,7 @@ fn a_failed_calls_audit_rides_its_record_after_the_failure() {
         offending: None,
         charged: Some("SUT".into()),
         counterpart: None,
+        at_ms: None,
     };
     let beside = [finding];
     let produced = Produced { beside: &beside, ..Produced::default() };

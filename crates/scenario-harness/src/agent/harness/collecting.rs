@@ -52,7 +52,7 @@ impl Harness {
         if let Some(line) = waived_sut_line(&gate.waived_sut) {
             eprintln!("[{}] {line}", self.name);
         }
-        let mut gating = as_findings(verdicts);
+        let mut gating = as_findings(verdicts, Some(&self.recorder.clock()));
         gating.extend(gate.gating.into_iter().map(|g| g.finding));
         let mut measured = Vec::new();
         let media = media.map(|m| {

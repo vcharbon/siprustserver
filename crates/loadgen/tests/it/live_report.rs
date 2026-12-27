@@ -32,6 +32,7 @@ async fn the_metrics_socket_serves_the_live_report() {
         offending: None,
         charged: None,
         counterpart: None,
+        at_ms: None,
     }]);
     let sample = loadgen::report::RenderedSample {
         html: Some(Arc::from("<html><body>the recorded flow</body></html>")),
