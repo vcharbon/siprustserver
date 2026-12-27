@@ -10,14 +10,14 @@
 //! replicated with the call: a node that takes the call over continues the
 //! version, never restarts it.
 
-use call::{Call, Dialog, DialogId, DialogSdpSession, Leg, LegState, OwnedSent};
+use call::{Call, Dialog, DialogId, DialogSdpSession, Leg, OwnedSent};
 use serde::{Deserialize, Serialize};
 use sip_message::header::Uri;
 use sip_message::origin_text::{apart_from_origin, under_origin_as_text};
 use sip_message::{owned_origin, parse_origin_value, Bytes, DescriptionAt, SipStr};
 
 use super::body::{request_description, spliced};
-use super::sdp_dialogs::early_dialog_mut;
+use super::sdp_dialogs::{early_dialog_mut, session_of};
 use super::sdp_session::{digest, leg_mut, leg_ref};
 use crate::config::{LegOrigin, OriginAddress};
 use crate::effects::{OutboundBody, OutboundSipEffect};
@@ -225,10 +225,8 @@ pub fn own_on_released_dialog(
 
 /// The `o=` value a description this stack composes once `call` is released
 /// states on `leg`'s dialog `dialog` (the answer to a 2xx no call holds any
-/// more, which no record keeps): the origin this stack owns there one up,
-/// else `None`.
+/// more, which no record keeps): the origin this stack owns there, by the
+/// session `dialog` carries ([`session_of`]), one up, else `None`.
 pub fn next_owned_origin_on(leg: &Leg, dialog: &Dialog) -> Option<String> {
-    let early = (leg.state() != LegState::Confirmed).then_some(dialog.sdp_session.as_ref());
-    let state = early.flatten().unwrap_or(&leg.sdp_session);
-    next_value(&state.owned.as_ref()?.origin)
+    next_value(&session_of(leg, dialog).owned.as_ref()?.origin)
 }

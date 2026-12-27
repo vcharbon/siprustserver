@@ -146,10 +146,15 @@ pub fn next_origin_in_dialog(leg: &Leg, remote_tag: &str) -> Option<String> {
 }
 
 /// [`next_origin_in_dialog`] for `dialog`, the dialog of `leg` a message
-/// names, on either side of the call: its own state where it carries one, the
-/// leg's otherwise.
+/// names, on either side of the call ([`session_of`]).
 pub fn next_origin_on(leg: &Leg, dialog: &Dialog) -> Option<String> {
-    next_version(dialog.sdp_session.as_ref().unwrap_or(&leg.sdp_session))
+    next_version(session_of(leg, dialog))
+}
+
+/// The session state `dialog` of `leg` carries, `leg` confirmed or not: its
+/// own where it holds one, the leg's otherwise.
+pub(super) fn session_of<'a>(leg: &'a Leg, dialog: &'a Dialog) -> &'a DialogSdpSession {
+    dialog.sdp_session.as_ref().unwrap_or(&leg.sdp_session)
 }
 
 /// For each re-INVITE `call` sent and holds on a dialog of its legs, the
