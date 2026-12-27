@@ -55,11 +55,9 @@ silence".
    starts at that copy, while the deadline, Timer B and the INVITE bound run
    from the first copy, whose bound's end the record holds
    (`RequestRecord::deadline_ms`). A hop that sent its 2xx absorbs the copy
-   (RFC 6026 §7.1) and is heard at the next rung of that 2xx: the deadline and
-   Timer B leave it the INVITE's age, T2 at most, plus T1. A bound that ended
-   with no node serving the call is reported at once as `"transaction"`: the
-   INVITE is not sent again, and a CANCEL leaves only where the record holds a
-   provisional (ADR-0058 X1).
+   (RFC 6026 §7.1) and is heard at the next rung of that 2xx: each of the three
+   leaves it the INVITE's age, T2 at most, plus T1, also where it ended with no
+   node serving the call.
 5. **Only the initial INVITE reads it.** An in-dialog INVITE and every
    non-INVITE keep Timer B / Timer F, and a provisional before the deadline
    swaps in the long `invite_txn_timeout_sec` bound as before.
