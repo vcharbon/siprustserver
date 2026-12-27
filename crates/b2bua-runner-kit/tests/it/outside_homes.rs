@@ -87,9 +87,19 @@ async fn a_worker_that_cannot_serve_its_outside_homes_does_not_boot() {
         (env(|env| env.outside_homes = vec![outside("0.0.0.0:5061")]), linked(), "a wildcard"),
         (env(|env| env.outside_homes = vec![outside("198.51.100.1:0")]), linked(), "port 0"),
         (
-            env(|env| env.outside_homes = vec![outside(OUTSIDE), outside(OUTSIDE)]),
+            env(|env| env.outside_homes.push(outside("198.51.100.1:5062"))),
             linked(),
             "home name \"trunks\" names two homes",
+        ),
+        (
+            env(|env| {
+                let host = Some("sip1.example".into());
+                let twin =
+                    OutsideHome { name: "named".into(), contact_host: host, ..outside(OUTSIDE) };
+                env.outside_homes.push(twin);
+            }),
+            linked(),
+            "homes \"trunks\" and \"named\" stand for one address",
         ),
         (
             env(|env| env.outside_homes[0].transport = Transport::Udp),
@@ -127,12 +137,13 @@ fn an_outside_home_states_the_address_of_the_proxy() {
     let mut v6 = OutsideHome::new("v6", "[2001:db8::1]:5061".parse().unwrap(), Transport::Tls);
     env.outside_homes.push(v6.clone());
     (v6.name, v6.contact_host) = ("named".into(), Some("sip1.example".into()));
+    v6.address.set_port(5062);
     env.outside_homes.push(v6);
     let config = env.worker_config().expect("a configuration");
     let contact = |name| config.home_contact(Some(name));
     assert_eq!(contact("trunks"), ("198.51.100.1", 5061));
     assert_eq!(contact("v6"), ("2001:db8::1", 5061));
-    assert_eq!(contact("named"), ("sip1.example", 5061));
+    assert_eq!(contact("named"), ("sip1.example", 5062));
     assert_eq!(config.home_address(Some("trunks")), ("192.0.2.10", 5070));
     assert_eq!(config.home_carrier(Some("trunks")), Transport::Tcp);
 }

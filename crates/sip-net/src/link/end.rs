@@ -21,6 +21,8 @@ use crate::types::{SendError, SendErrorKind, UdpPacket, UnreachedTap};
 pub struct LinkCounters {
     pub open: u64,
     pub opened: u64,
+    /// Tries to open one that failed.
+    pub unopened: u64,
     /// Messages dropped alone, that state no or no sound origin, and connections ended
     /// by this end, that no more split into messages.
     pub misread: u64,
@@ -36,6 +38,7 @@ pub struct LinkCounters {
 #[derive(Debug, Default)]
 pub(super) struct Tally {
     pub opened: AtomicU64,
+    pub unopened: AtomicU64,
     pub misread: AtomicU64,
     pub turned_away: AtomicU64,
     pub unserved: AtomicU64,
@@ -137,10 +140,10 @@ impl End {
         inlet.count(inlet.queue.offer_in_turn(UdpPacket { arrival_ms, ..packet }).await);
     }
 
-    /// Holds `line`; `false` past the most it may hold.
-    pub fn hold(&self, line: &Arc<Line>) -> bool {
+    /// Holds `line`; `false` past `most` of them.
+    pub fn hold(&self, line: &Arc<Line>, most: usize) -> bool {
         let mut lines = poison::link(&self.lines);
-        if lines.len() >= self.limits.max_lines {
+        if lines.len() >= most {
             return false;
         }
         lines.push(line.clone());
@@ -206,6 +209,7 @@ impl End {
         LinkCounters {
             open: u64::try_from(poison::link(&self.lines).len()).unwrap_or(u64::MAX),
             opened: read(&self.tally.opened),
+            unopened: read(&self.tally.unopened),
             misread: read(&self.tally.misread),
             turned_away: read(&self.tally.turned_away),
             unserved: read(&self.tally.unserved),

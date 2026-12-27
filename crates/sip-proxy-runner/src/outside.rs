@@ -115,6 +115,19 @@ impl Links {
     pub fn from(from: IpAddr) -> Self {
         Self { from, limits: LinkLimits::default(), tcp: TcpStreams::default() }
     }
+
+    /// `Err` where nothing leaves from its address, or not to a worker `registry` lists.
+    fn leave_from(&self, registry: &dyn WorkerRegistry) -> Result<(), String> {
+        let from = self.from.to_canonical();
+        let named = |why: String| format!("the links leave from {from}: {why}");
+        let workers = registry.probed();
+        let addresses = workers.iter().filter_map(|worker| worker.address.to_socket_addr());
+        let mut addresses = addresses.map(|at| at.ip().to_canonical());
+        if let Some(worker) = addresses.find(|worker| worker.is_ipv4() != from.is_ipv4()) {
+            return Err(named(format!("no worker at {worker} is reached from there")));
+        }
+        std::net::TcpListener::bind((from, 0)).map(drop).map_err(|e| named(e.to_string()))
+    }
 }
 
 /// Every address at which the proxy holds connections.
@@ -172,6 +185,7 @@ impl OutsideFaces {
         };
         let mut wrong: Vec<String> = Vec::new();
         wrong.extend(links.limits.validate().err());
+        wrong.extend(links.leave_from(registry).err());
         wrong.extend(self.faces.iter().filter_map(|face| face.check(&links.limits).err()));
         for (nth, face) in self.faces.iter().enumerate() {
             if self.faces.iter().take(nth).any(|earlier| earlier.address == face.address) {

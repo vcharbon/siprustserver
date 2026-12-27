@@ -209,10 +209,7 @@ impl ProxyCore {
             None
         };
 
-        let thawed = match face {
-            Face::External => req.thaw().remove(&HeaderName::from(X_SIPRUST_OUTSIDE)),
-            Face::Internal => req.thaw(),
-        };
+        let thawed = req.thaw().remove(&HeaderName::from(X_SIPRUST_OUTSIDE));
         let Some((mut draft, c)) = self.classify(msg, req, src, face, thawed) else {
             return self.unforwardable(req, arrival).await;
         };

@@ -101,7 +101,7 @@ impl Shared {
     async fn serve(&self, stream: ByteStream, worker: SocketAddr) {
         let serial = self.serials.fetch_add(1, Relaxed);
         let line = Arc::new(Line::new(serial, worker, &self.end.limits));
-        if !self.end.hold(&line) {
+        if !self.end.hold(&line, usize::MAX) {
             return;
         }
         let take_back = || self.take_back(&line);
@@ -182,10 +182,22 @@ async fn keep(shared: Arc<Shared>, mut workers: watch::Receiver<Arc<[SocketAddr]
 
 async fn keep_open(shared: Arc<Shared>, worker: SocketAddr) {
     let limits = shared.end.limits;
+    let mut is_told = false;
     loop {
         let opening = shared.streams.connect(shared.local, worker);
-        if let Ok(Ok(stream)) = timeout(limits.connect_within, opening).await {
-            shared.serve(stream, worker).await;
+        let opened = timeout(limits.connect_within, opening).await;
+        match opened.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into())) {
+            Ok(stream) => {
+                is_told = false;
+                shared.serve(stream, worker).await;
+            }
+            Err(error) => {
+                bump(&shared.end.tally.unopened);
+                if !std::mem::replace(&mut is_told, true) {
+                    tracing::warn!(%worker, from = %shared.local, %error,
+                        "no link opens to a worker: tried again until one does");
+                }
+            }
         }
         sleep(limits.reopened_after).await;
     }

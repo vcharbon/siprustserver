@@ -23,7 +23,7 @@ pub struct LinkLimits {
     pub connect_within: Duration,
     /// The pause before a connection that ended is opened again.
     pub reopened_after: Duration,
-    /// The most connections a worker holds.
+    /// The most connections a worker holds. A proxy holds one to each of its workers.
     pub max_lines: usize,
 }
 

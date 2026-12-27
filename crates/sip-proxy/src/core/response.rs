@@ -108,10 +108,7 @@ impl ProxyCore {
             },
         };
 
-        let thawed = match face {
-            Face::External => resp.thaw().remove(&HeaderName::from(X_SIPRUST_OUTSIDE)),
-            Face::Internal => resp.thaw(),
-        };
+        let thawed = resp.thaw().remove(&HeaderName::from(X_SIPRUST_OUTSIDE));
         let Ok(popped) = thawed.pop_top::<Via>() else {
             self.metrics.record_message(Direction::Outbound, MessageResult::Dropped);
             return;

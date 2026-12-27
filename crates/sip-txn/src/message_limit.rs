@@ -67,8 +67,17 @@ const RETRY_AFTER_S: u32 = 5;
 /// `Retry-After` (RFC 3261 §14.2). A 503 would have the peer send this side nothing for a
 /// while (§21.5.4), its BYE included.
 pub fn answer_later_in_dialog(req: &SipRequest) -> Result<SipResponse, GenerateError> {
+    answer_later(req, None)
+}
+
+/// [`answer_later_in_dialog`], under `to_tag` where `req` states none.
+pub fn answer_later(
+    req: &SipRequest,
+    to_tag: Option<String>,
+) -> Result<SipResponse, GenerateError> {
     let retry_after = ("Retry-After".to_string().into(), RETRY_AFTER_S.to_string().into());
     let opts = GenerateResponseOpts {
+        to_tag,
         extra_headers: vec![SipHeader { name: retry_after.0, value: retry_after.1 }],
         ..Default::default()
     };

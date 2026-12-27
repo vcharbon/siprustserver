@@ -14,6 +14,11 @@ const OPENED: Family = Family::counter(
     Labels::None,
     "Links opened since the start: more than its workers restarted, a link breaks and is opened again.",
 );
+const UNOPENED: Family = Family::counter(
+    "sip_net_link_unopened_total",
+    Labels::None,
+    "Tries of a proxy to open a link that failed. It climbs while a worker is out; with every worker up, the links leave from an address that reaches none.",
+);
 const MISREAD: Family = Family::counter(
     "sip_net_link_misread_total",
     Labels::None,
@@ -36,14 +41,15 @@ const UNSENT: Family = Family::counter(
 );
 
 /// The families of the links, in exposition order.
-pub const FAMILIES: &[Family] = &[OPEN, OPENED, MISREAD, TURNED_AWAY, UNSERVED, UNSENT];
+pub const FAMILIES: &[Family] = &[OPEN, OPENED, UNOPENED, MISREAD, TURNED_AWAY, UNSERVED, UNSENT];
 
 /// The exposition of [`FAMILIES`], all zero where this side holds no link.
 pub fn prometheus_text(counted: LinkCounters) -> String {
-    let LinkCounters { open, opened, misread, turned_away, unserved, unsent } = counted;
+    let LinkCounters { open, opened, unopened, misread, turned_away, unserved, unsent } = counted;
     let mut text = String::new();
     OPEN.render_value(&mut text, open);
     OPENED.render_value(&mut text, opened);
+    UNOPENED.render_value(&mut text, unopened);
     MISREAD.render_value(&mut text, misread);
     TURNED_AWAY.render_value(&mut text, turned_away);
     UNSERVED.render_value(&mut text, unserved);

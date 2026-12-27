@@ -50,6 +50,10 @@ Two silences stay: a supervision OPTIONS with no worker to serve (ADR-0069), on 
 sender reads it as this proxy being out; and what the parser refused, past the rate its 400s are
 held to, as on a worker that holds the connections.
 
+A worker handed a request of a call that another live worker holds, which a proxy misread as dead,
+refuses it 500 with a `Retry-After`: the call goes on. The relay between workers (ADR-0047 D1)
+carries datagrams alone, as its envelope names neither home nor peer.
+
 ### 5. A worker is told that nobody was reached
 
 A worker's request that no connection to its peer carried, or whose host name led to no address in
@@ -102,6 +106,10 @@ moves between proxies, the answers of a worker would come to the one that holds 
 
 - Over plain TCP no peer is told from another, as on a worker that holds the connections itself: a
   CANCEL is known by what it names (§9.2).
+- A worker does not hold a link to the share of its event queue that connections of its own have: one
+  peer's flood would stop every peer. A limit on the messages of each, at the proxy, is what holds it.
+- A worker keeps the name of each authenticated peer it heard for its life: as many as the
+  authorities it trusts have certified.
 - A caller nobody can connect to is reached by a request over TLS alone, by its name.
 
 ## Alternatives considered

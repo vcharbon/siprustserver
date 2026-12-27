@@ -251,7 +251,8 @@ Give each worker one home for each of these addresses (`outside_homes`, see
 
 The proxy refuses to start when an address is set twice, is a wildcard or has port 0, when a bound is
 0, when the link cannot carry the longest message of a peer, when the connections may need more files
-than the process may open, or when `PROXY_WORKERS` lists a worker by a name. If one address does not
+than the process may open, when the links cannot leave from their address, or when `PROXY_WORKERS`
+lists a worker by a name. If one address does not
 bind, the proxy does not start.
 
 The links are not encrypted, and a worker believes them. Keep them on the internal plane, and let only
@@ -281,6 +282,7 @@ stops can end calls of these peers.
 | `sip_proxy_rejects_total{reason="worker_not_linked"}` | Requests on a connection refused because the link to their worker was closed or had no room. |
 | `sip_proxy_rejects_total{reason="peer_unreached"}` | Requests of a worker that no connection to their peer carried. |
 | `sip_net_link_open` | The links open now. On a proxy, below the number of workers: the others get no new call from a TCP or TLS peer. On a worker: the proxies that reach it. |
+| `sip_net_link_unopened_total` | Tries of the proxy to open a link that failed. It climbs while a worker is out. If it climbs with all the workers up, the address the links leave from is wrong. |
 | `sip_net_link_misread_total`, `sip_net_link_unserved_total`, `sip_net_link_turned_away_total` | Always 0. If not, the proxy and the worker do not have the same addresses, or a connection came from an address that is not a proxy. |
 | `sip_net_link_unsent_total` | Messages that no link took: none open, or full. |
 | `sip_net_listener_*`, `sip_net_connections_open`, `sip_net_messages_total`, `sip_net_message_limit_total` | The connections and the messages of each peer, see [overload.md](overload.md). |

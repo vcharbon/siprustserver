@@ -390,7 +390,7 @@ listens on TCP at `B2BUA_ADVERTISE` for the links of the proxies. `may_be_proxy`
 addresses are proxies: the worker believes what a link says about a peer, so accept the node
 addresses of the proxies and no others, and write the same rule in your network policy. Certificates
 and message limits are set on the proxy, not here. The worker refuses to start when it has
-outside homes and no links, or links and no outside homes. See
+outside homes and no links, links and no outside homes, or two outside homes at one address. See
 [proxy-integration.md](proxy-integration.md#peers-on-tcp-and-tls).
 
 To anchor the media of each call on a media relay, turn on the kit's `media` feature. Then call

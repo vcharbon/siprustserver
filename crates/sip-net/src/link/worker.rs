@@ -128,7 +128,7 @@ impl Shared {
     async fn serve(&self, stream: ByteStream, proxy: SocketAddr) {
         let serial = self.serials.fetch_add(1, Relaxed);
         let line = Arc::new(Line::new(serial, proxy, &self.end.limits));
-        if !self.end.hold(&line) {
+        if !self.end.hold(&line, self.end.limits.max_lines) {
             return bump(&self.end.tally.turned_away);
         }
         let take_back = || {

@@ -31,7 +31,7 @@ fn at(address: &str) -> SocketAddr {
 }
 
 fn links() -> Links {
-    Links::from(at("192.0.2.20:0").ip())
+    Links::from(at("127.0.0.1:0").ip())
 }
 
 fn tcp() -> OutsideFace {
@@ -65,6 +65,8 @@ async fn faces_that_cannot_be_served_are_refused_each_by_its_name() {
             "tcp/198.51.100.1:5060: max_message of the link",
         ),
         (on(Links { limits: slow, ..links() }).with(tcp()), "write_within of the link"),
+        (on(Links::from(at("203.0.113.77:0").ip())).with(tcp()), "leave from 203.0.113.77"),
+        (on(Links::from(at("[::1]:0").ip())).with(tcp()), "no worker at 192.0.2.10"),
         (
             on(links()).with(tcp().with_limits(limits(|of| of.door.max_connections = usize::MAX))),
             "files open",

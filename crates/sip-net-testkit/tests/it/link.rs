@@ -496,3 +496,59 @@ async fn a_worker_stated_no_more_loses_its_link_and_no_end_outlives_its_endpoint
     advance_settled(Duration::from_millis(500)).await;
     assert_eq!(worker.links.counters().open, 0);
 }
+
+/// `max_lines` bounds what a worker accepts, never how many workers a proxy links to.
+#[tokio::test(start_paused = true)]
+async fn a_proxy_links_to_every_worker_and_counts_those_it_cannot_reach() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let one = LinkLimits { max_lines: 1, ..LinkLimits::DEFAULT };
+    let workers: Vec<SocketAddr> = (10..13).map(at).collect();
+    let mut kept = Vec::new();
+    for own in workers.iter().take(2) {
+        let opts = WorkerLinksOpts {
+            local: *own,
+            outsides: both(),
+            may_be_proxy: Arc::new(|_| true),
+            limits: one,
+            clock: Clock::test_at(0),
+        };
+        kept.push(WorkerLinks::listen(Arc::new(streams.clone()), opts).await.expect("listens"));
+    }
+    let (_told, stated) = watch::channel(Arc::from(workers.clone()));
+    let opts = ProxyLinksOpts {
+        local: at(PROXY),
+        outsides: both(),
+        workers: stated,
+        limits: one,
+        clock: Clock::test_at(0),
+    };
+    let links = ProxyLinks::open(Arc::new(streams.clone()), opts);
+    advance_settled(Duration::from_secs(1)).await;
+    let linked: Vec<bool> = workers.iter().map(|worker| links.serves(*worker)).collect();
+    assert_eq!(linked, [true, true, false]);
+    assert!(links.counters().unopened > 1, "{:?}", links.counters());
+}
+
+/// A worker that lost its link for not reading it is linked again as soon as it reads on.
+#[tokio::test(start_paused = true)]
+async fn a_worker_that_caught_up_is_linked_again_at_once() {
+    let streams = SimulatedStreams::new(TRANSIT);
+    let one_waits = LinkLimits { max_queued: 1, ..LinkLimits::DEFAULT };
+    let worker = worker_within(&streams, one_waits).await;
+    let proxy = proxy_within(&streams, LinkLimits::DEFAULT);
+    advance_settled(Duration::from_millis(20)).await;
+    for nth in 0..40 {
+        proxy.tcp.pass_on(&asks(8_000 + nth), at(WORKER), Origin::Nobody).await.expect("sends");
+    }
+    while proxy.links.serves(at(WORKER)) {
+        advance_settled(Duration::from_millis(100)).await;
+    }
+    let lost = tokio::time::Instant::now();
+    while !proxy.links.serves(at(WORKER)) && lost.elapsed() < Duration::from_secs(20) {
+        while worker.tcp.try_recv().is_some() {
+            advance_settled(Duration::from_millis(1)).await;
+        }
+        advance_settled(Duration::from_millis(100)).await;
+    }
+    assert!(lost.elapsed() < Duration::from_secs(1), "{:?}", lost.elapsed());
+}

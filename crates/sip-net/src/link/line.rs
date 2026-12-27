@@ -38,7 +38,8 @@ impl Line {
     /// Carries what `outbox` holds to the other end and hands `take` each message of
     /// it, the next being read once it is taken, until either ends. A write that fails ends
     /// no read: `write_failed` is told, and what the other end sent before is taken first,
-    /// for as long as a write may take.
+    /// for as long as a write may take. An end that did not read is told that no more comes,
+    /// so it ends the connection as soon as it reads on.
     pub async fn carry<T: Future<Output = ()>>(
         &self,
         stream: ByteStream,
@@ -69,7 +70,10 @@ async fn write(
         match timeout(within, writer.write_all(&message)).await {
             Ok(Ok(())) => outbox.written(message.len()),
             Ok(Err(_)) => return CloseReason::Broken,
-            Err(_) => return CloseReason::NotReading,
+            Err(_) => {
+                let _ = timeout(within, writer.shutdown()).await;
+                return CloseReason::NotReading;
+            }
         }
     }
     let _ = timeout(within, writer.shutdown()).await;

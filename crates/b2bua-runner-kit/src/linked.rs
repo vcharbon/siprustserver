@@ -124,7 +124,17 @@ pub(crate) fn refusal(env: &RunnerEnv) -> Option<String> {
              names its first home (RunnerEnv::first_home)"
         ));
     }
-    None
+    let same = |a: &OutsideHome, b: &OutsideHome| {
+        homes_env::canonical(a.address) == homes_env::canonical(b.address)
+    };
+    env.outside_homes.iter().enumerate().find_map(|(nth, home)| {
+        let twin = env.outside_homes.iter().take(nth).find(|earlier| same(earlier, home))?;
+        Some(format!(
+            "homes {:?} and {:?} stand for one address of the front proxy, {}: what comes to it \
+             is of one home",
+            twin.name, home.name, home.address
+        ))
+    })
 }
 
 /// The links of the worker `env` states, taken at its own address, and a home on them for

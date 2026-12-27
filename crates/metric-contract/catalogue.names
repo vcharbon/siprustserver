@@ -258,6 +258,7 @@ b2bua-runner sip_net_listener_unsent_total counter semi_open {listener}
 b2bua-runner sip_net_listener_accept_errors_total counter semi_open {listener}
 b2bua-runner sip_net_link_open gauge fixed {}
 b2bua-runner sip_net_link_opened_total counter fixed {}
+b2bua-runner sip_net_link_unopened_total counter fixed {}
 b2bua-runner sip_net_link_misread_total counter fixed {}
 b2bua-runner sip_net_link_turned_away_total counter fixed {}
 b2bua-runner sip_net_link_unserved_total counter fixed {}
@@ -442,6 +443,7 @@ sip-proxy-runner sip_net_listener_unsent_total counter semi_open {listener}
 sip-proxy-runner sip_net_listener_accept_errors_total counter semi_open {listener}
 sip-proxy-runner sip_net_link_open gauge fixed {}
 sip-proxy-runner sip_net_link_opened_total counter fixed {}
+sip-proxy-runner sip_net_link_unopened_total counter fixed {}
 sip-proxy-runner sip_net_link_misread_total counter fixed {}
 sip-proxy-runner sip_net_link_turned_away_total counter fixed {}
 sip-proxy-runner sip_net_link_unserved_total counter fixed {}

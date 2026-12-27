@@ -448,6 +448,42 @@ async fn a_request_at_the_other_address_acts_on_nothing() {
     }
 }
 
+/// The proxy reads the worker of a live call dead, and another worker hears it: that one
+/// tells alice to come back, which ends nothing, and once the proxy reads right her
+/// requests are served again.
+#[tokio::test(start_paused = true)]
+async fn a_worker_misread_as_dead_costs_a_live_call_one_request() {
+    for (transport, [alices, _], named) in OVER {
+        let name = format!("call-over-{named}-owner-misread");
+        let cluster = Cluster::start_over(transport, &name, &to(BOB, "udp"), &[alices]).await;
+        let alice = cluster.fh.agent("alice", alices).await;
+        let bob = cluster.fh.agent("bob", BOB).await;
+        let mut call = alice.invite(&bob).with_sdp(OFFER).through(at(OUTSIDE)).send().await;
+        let mut uas = bob.receive("INVITE").await;
+        let (owner, _) = failover_harness::worker_ordinals(uas.request());
+        uas.respond(200, "OK").with_sdp(ANSWER).await;
+        call.expect(200).await;
+        let mut dialog = call.ack().await;
+        bob.receive("ACK").await;
+        cluster.fh.advance(Duration::from_secs(2)).await;
+
+        cluster.proxy.set_health(&owner, WorkerHealth::Dead);
+        let mut info = dialog.request(InDialogMethod::Info, None).await;
+        let later = info.expect(500).await;
+        assert!(later.raw(HeaderName::RetryAfter).next().is_some(), "{named}");
+
+        cluster.proxy.set_health(&owner, WorkerHealth::Alive);
+        let mut info = dialog.request(InDialogMethod::Info, None).await;
+        bob.receive("INFO").await.respond(200, "OK").await;
+        info.expect(200).await;
+        let mut bye = dialog.bye().await;
+        bob.receive("BYE").await.respond(200, "OK").await;
+        bye.expect(200).await;
+        let call_ref = cluster.fh.turn_points().first_call().expect("a call").0;
+        ends_clean(cluster, &name, &call_ref, &[&alice, &bob]).await;
+    }
+}
+
 /// Alice and bob each write the header by which the proxy and a worker state whose a
 /// message is, in the name of somebody else: the call is theirs all the same, and
 /// neither reads it of the other.
@@ -460,6 +496,7 @@ async fn the_header_of_the_link_written_by_a_party_reaches_nobody() {
         ("tcp", OUTSIDE, &[ALICE, BOB], of_the_proxy),
         ("udp", OUTSIDE, &[ALICE], of_a_victim),
         ("tcp", PROXY, &[BOB], of_the_proxy),
+        ("udp", PROXY, &[], of_a_victim),
     ] {
         let name = format!("call-forged-origin-{over}-{}-{}", at(front).port(), &forged[..3]);
         let cluster = Cluster::start_over(Transport::Tcp, &name, &to(BOB, over), streams).await;
