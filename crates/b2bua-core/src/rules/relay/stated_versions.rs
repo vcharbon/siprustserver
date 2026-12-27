@@ -21,7 +21,7 @@ const MAX_SESSIONS: usize = 8;
 
 /// Note the version `message`, received from `leg_id`'s peer, states in a
 /// description that takes part in an offer/answer exchange: one in a method
-/// that negotiates, a response below 300 where it is one ([`Carried::of`]).
+/// that negotiates, a response below 300 where it is one (`Carried::of`).
 pub fn note_stated(call: &mut Call, leg_id: &str, message: &SipMessage) {
     let (method, status, sdp) = match message {
         SipMessage::Request(req) => (req.method(), None, req.sdp()),

@@ -226,7 +226,7 @@ pub fn own_on_released_dialog(
 /// The `o=` value a description this stack composes once `call` is released
 /// states on `leg`'s dialog `dialog` (the answer to a 2xx no call holds any
 /// more, which no record keeps): the origin this stack owns there, by the
-/// session `dialog` carries ([`session_of`]), one up, else `None`.
+/// session `dialog` carries (`session_of`), one up, else `None`.
 pub fn next_owned_origin_on(leg: &Leg, dialog: &Dialog) -> Option<String> {
     next_value(&session_of(leg, dialog).owned.as_ref()?.origin)
 }
