@@ -17,10 +17,11 @@
 //!
 //! The timing axes: the loss 500 ms after the refusal, its record replicated,
 //! or as the backup applied it and before the ACK left; the next copy of the
-//! final once the call is served again. No verdict depends on in-order
+//! final T1 after the call is served again. No verdict depends on in-order
 //! draining. The run's audit judges no worker, so a call one worker serves
 //! alone, its restart included, is held to the full suite as well.
 
+use scenario_harness::rfc_timers::T1;
 use sip_message::header::HeaderName;
 use sip_message::SipRequest;
 
@@ -123,6 +124,7 @@ async fn refused(name: &str, refuser: Refuser, missed: Missed, next: Next) {
         }
     }
     let before = s.workers_sent(Method::Ack, &held).len();
+    s.fh.advance(T1).await;
     assert!(target.repeat_unacked_finals().await, "he awaits his ACK");
     s.fh.advance(SETTLED).await;
     if missed == Missed::WithTheWorker {
@@ -151,8 +153,12 @@ async fn a_restarted_worker_first_acks_on_the_route_of_its_reinvite() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_backup_acks_on_the_route_of_the_reinvite() {
+async fn the_backup_acks_a_copy_on_the_route_of_the_reinvite() {
     refused("ack-route-backup", Refuser::Bob, Missed::OnItsWay, Next::Backup).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_backup_first_acks_on_the_route_of_the_reinvite() {
     refused("ack-route-backup-first", Refuser::Bob, Missed::WithTheWorker, Next::Backup).await;
 }
 
@@ -163,8 +169,13 @@ async fn the_backup_a_copy_brings_the_call_to_acks_on_the_route_of_the_reinvite(
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_ack_to_the_caller_takes_the_route_of_her_reinvite() {
-    let (alice, on_its_way) = (Refuser::Alice, Missed::OnItsWay);
-    refused("ack-route-caller-restart", alice, on_its_way, Next::Restarted).await;
-    refused("ack-route-caller-backup", alice, on_its_way, Next::Backup).await;
+async fn a_restarted_worker_acks_the_caller_on_the_route_of_her_reinvite() {
+    let name = "ack-route-caller-restart";
+    refused(name, Refuser::Alice, Missed::OnItsWay, Next::Restarted).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_backup_acks_the_caller_on_the_route_of_her_reinvite() {
+    let name = "ack-route-caller-backup";
+    refused(name, Refuser::Alice, Missed::OnItsWay, Next::Backup).await;
 }
