@@ -63,11 +63,12 @@ the first-response deadline and of Timer B; an INVITE whose hop was reported
 dead is re-sent once and ends at what is left of its Timer B (ADR-0044). Past it the seed sends nothing and holds the CANCEL for the 64·T1 of
 the give-up. A primary that takes back its own ended call seeds the same way.
 
-### X2 — The caller is answered at once
+### X2 — The caller is answered without waiting for the callee
 
-A caller's CANCEL of its own INVITE is answered by the server transaction in
-the turn it arrives (200 to the CANCEL, 487 to the INVITE); the b-leg CANCEL
-the call emits then follows X1.
+A caller's CANCEL of its own INVITE is answered by the server transaction (200
+to the CANCEL, 487 to the INVITE) once the call's turn that takes the CANCEL
+releases both, 200 ms after it arrived at the latest (ADR-0055 §3); the b-leg
+CANCEL the call emits then follows X1.
 
 ### X3 — `cancel-after-1xx` gates
 

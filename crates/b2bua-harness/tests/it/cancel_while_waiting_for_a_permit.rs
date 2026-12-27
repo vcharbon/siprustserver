@@ -2,10 +2,10 @@
 //! caller meanwhile: a waiting turn sends no 100 (ADR-0070), so the CANCEL is a
 //! caller's that breaks RFC 3261 §9.1. The transaction layer answers 200 to the
 //! CANCEL and 487 to the INVITE at its bound, no turn having released them, and
-//! the call's turn, once it gets its permit, ends the setup as cancelled. It asks the decision backend nothing,
-//! admits no limiter hold, and is counted as cancelled, not accepted nor on
-//! X-Overload `adm`; the call still writes the CDR of a setup cancelled before
-//! routing.
+//! the call's turn, once it gets its permit, ends the setup as cancelled. It
+//! asks the decision backend nothing, admits no limiter hold, and is counted as
+//! cancelled, not accepted nor on X-Overload `adm`; the call still writes the
+//! CDR of a setup cancelled before routing.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

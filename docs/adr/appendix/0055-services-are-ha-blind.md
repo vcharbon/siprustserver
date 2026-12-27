@@ -355,10 +355,11 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   leaves the caller's repeated CANCEL to the backup, which answers it on the
   transaction its takeover seeds and CANCELs the callee.
 - **A node with no replication holds both too**, for a fixed 200 ms at most,
-  behind the call's own turns alone: with none under way they leave as they
-  come. What an earlier turn sends on an early dialog (a PRACK the call owes, a
-  request it relays) then leaves ahead of the ACK or the 487 that ends that
-  dialog, unless that turn lasts past the bound.
+  behind the call's own turns and the handler permit its turn waits for: with
+  neither to wait for they leave as they come. What an earlier turn sends on
+  an early dialog (a PRACK the call owes, a request it relays) then leaves
+  ahead of the ACK or the 487 that ends that dialog, unless that turn lasts
+  past the bound.
 
 A graceful drain is transparent: it exits once the backup has caught up and
 every outbox is empty. A call a peer is not shown to hold keeps the drain

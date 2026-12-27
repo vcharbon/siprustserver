@@ -399,8 +399,8 @@ impl Owner {
 
     /// Delete the transaction `id` names, its timers with it, leaving its
     /// copy records (ADR-0063 §1) and, for a server INVITE transaction, the
-    /// To-tag it bound (Timer L): another request's, on a losing fork's early
-    /// dialog say, never takes its place. Whether it was there.
+    /// To-tag it bound (Timer L), where no later final's is remembered. No
+    /// other request's is. Whether it was there.
     pub(super) fn delete_txn(&mut self, id: TxnRef<'_>) -> bool {
         self.remove_txn(id, Trace::Records)
     }
@@ -427,7 +427,7 @@ impl Owner {
                 self.budgets.of(t.home).closed(&counted_as(&t.call_id, t.with_peer()));
                 if t.role() == TxnRole::Server && t.kind == TxnKind::Invite {
                     if let Some(tag) = t.bound_to_tag() {
-                        self.remember_uas_tag((&t.call_id, &t.from_tag), tag, t.home);
+                        self.keep_uas_tag((&t.call_id, &t.from_tag), tag, t.home);
                     }
                 }
                 if let Some(held) = t.unsent_cancel.take() {
