@@ -31,6 +31,8 @@ enum Misdeed {
     AnothersAudio,
     /// The same, from a port no description states.
     AnothersAudioFromElsewhere,
+    /// The two in turn.
+    AnothersAudioFromBoth,
     /// It sends the caller its own audio back.
     Echo,
     /// It sends the callee the caller's audio from the port it stated to the
@@ -125,6 +127,7 @@ impl Call {
             match self.misdeed {
                 Misdeed::AnothersAudio => self.send(1, &others(1), 1).await,
                 Misdeed::AnothersAudioFromElsewhere => self.send(2, &others(1), 1).await,
+                Misdeed::AnothersAudioFromBoth => self.send(1 + self.left % 2, &others(1), 1).await,
                 Misdeed::Echo => self.send(0, &packet.raw, 0).await,
                 _ => return,
             }
@@ -237,6 +240,33 @@ async fn no_misdeed_short_of_half_a_second_fails_its_call() {
         Misdeed::GoesOn,
     ] {
         assert_eq!(clauses(misdeed, FORGIVEN - 5).await, [""; 0], "{misdeed:?}");
+    }
+}
+
+/// 300 ms of audio no party sent and 300 ms from a port no one stated.
+#[tokio::test(start_paused = true)]
+async fn misdeeds_of_two_kinds_past_half_a_second_together_fail_their_call() {
+    let failed = clauses(Misdeed::AnothersAudioFromBoth, 30).await;
+    for kind in ["media-invented", "media-unstated"] {
+        assert!(failed.iter().any(|clause| clause == kind), "{failed:?}");
+    }
+}
+
+/// What a run prints as charged to a system though no call of it fails, a
+/// packet the hang-up crossed beside it.
+#[tokio::test(start_paused = true)]
+async fn a_misdeed_short_of_half_a_second_is_charged_by_its_kinds() {
+    for (misdeed, kinds) in [
+        (Misdeed::AnothersAudio, vec!["media-pass-through/invented"]),
+        (Misdeed::HidesTheHold, vec!["media-direction/closed"]),
+        (Misdeed::GoesOn, vec!["media-lifetime/after-end", "media-pass-through/invented"]),
+    ] {
+        let heard = Call::doing(misdeed, 20).await.runs().await;
+        for kind in kinds {
+            let packets = heard.charged.get(kind).copied().unwrap_or_default();
+            assert!((20..=21).contains(&packets), "{misdeed:?} {kind}: {:?}", heard.charged);
+        }
+        assert_eq!(heard.findings, [], "{misdeed:?}");
     }
 }
 
