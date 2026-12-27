@@ -172,8 +172,9 @@ pub struct Dialog {
     /// The session this early dialog carries where the stack has described
     /// something inside it before its leg is confirmed: each early dialog of a
     /// fork is its own offer/answer exchange (RFC 3261 §12.1.2, RFC 3264 §4),
-    /// and the one that confirms hands this state to its leg. `None` while the
-    /// dialog carries what the leg's opening INVITE stated. The leg's facts
+    /// and the one that confirms hands this state to its leg, the others keeping
+    /// theirs. `None` while nothing crossed the dialog, which then carries what
+    /// the leg's opening INVITE stated, and on the confirmed dialog. The leg's facts
     /// ([`LegSdpFacts`](super::sdp_session::LegSdpFacts)) stay the leg's.
     pub sdp_session: Option<DialogSdpSession>,
     /// The offer the dialog's responder made that this side still owes an

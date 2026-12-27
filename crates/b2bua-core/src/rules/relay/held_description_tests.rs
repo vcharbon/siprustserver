@@ -84,12 +84,11 @@ fn an_ack_answering_a_2xx_offer_leaves_its_sender_holding_that_offer() {
 fn before_the_answer_only_another_authors_final_to_an_offerless_invite_withholds() {
     let mut c = call();
     offered_to_a(&mut c);
-    let later = |c: &mut Call, by: &str, offerless: bool| {
-        later_response(c, "a", None, Author::Leg(by), None, offerless)
-    };
-    assert_eq!(later(&mut c, "b-1", true), None, "the offer's author");
-    assert_eq!(later(&mut c, "b-2", true), Some(LaterResponse::Withholds), "another author");
-    assert_eq!(later(&mut c, "b-2", false), None, "an INVITE that carried the offer");
+    let later =
+        |by: &str, offerless: bool| later_response(&c, "a", None, Author::Leg(by), offerless);
+    assert_eq!(later("b-1", true), None, "the offer's author");
+    assert_eq!(later("b-2", true), Some(LaterResponse::Withholds), "another author");
+    assert_eq!(later("b-2", false), None, "an INVITE that carried the offer");
 }
 
 /// `a`'s PRACK naming the reliable provisional of RSeq 1 shown to her
@@ -112,7 +111,7 @@ fn prack(body: &str) -> SipRequest {
 /// This stack's bare 200 to `a`'s PRACK naming the reliable provisional that
 /// carried its offer to her offerless INVITE takes her answer: she holds that
 /// offer (RFC 3262 §5). Naming one that carried no description, the PRACK
-/// carries an offer of hers, which reaches no other leg.
+/// carries an offer of hers, which completes no exchange.
 #[test]
 fn a_prack_answers_the_offer_its_provisional_carried_and_offers_otherwise() {
     for carried_offer in [true, false] {
@@ -127,13 +126,7 @@ fn a_prack_answers_the_offer_its_provisional_carried_and_offers_otherwise() {
         let rides = Rides::OwnResponse { request: &request, status: 200 };
         let bare = Leaving { body: Vec::new(), content_type: None, headers: Vec::new() };
         continue_on_leg(&mut c, "a", None, Author::Stack, rides, bare, &AsWritten);
-        let absorbed = c.a_leg.sdp_facts.absorbed_origin.clone();
-        if carried_offer {
-            assert_eq!(held_by_a(&c), Some(offer), "her answer completes the exchange");
-            assert_eq!(absorbed, None, "an answer is no offer");
-        } else {
-            assert_eq!(held_by_a(&c), None, "her offer completes nothing");
-            assert_eq!(absorbed.as_deref(), Some("alice 1 1 IN IP4 192.0.2.10"), "her offer");
-        }
+        let expected = carried_offer.then_some(offer);
+        assert_eq!(held_by_a(&c), expected, "the provisional carried an offer: {carried_offer}");
     }
 }

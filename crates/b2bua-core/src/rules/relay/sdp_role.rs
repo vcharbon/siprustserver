@@ -18,7 +18,7 @@ use sip_message::{Method, SipRequest};
 
 use super::dialog::shown_tag_of;
 use super::held_description::{later_response, note_offer_answered, LaterResponse};
-use super::sdp_session::{note_absorbed_offer, Author};
+use super::sdp_session::Author;
 
 /// The message a description rides, as its sender holds it: what the seam
 /// works out the description's role from.
@@ -131,8 +131,7 @@ struct Exchange {
     /// Its request carries an offer, which a 2xx relayed back for it answers.
     offers: bool,
     /// A response this stack gives to its request answers the offer the
-    /// request carries (RFC 3264 §6; a PRACK's, RFC 3262 §5), and the
-    /// request's description then reaches no other leg.
+    /// request carries (RFC 3264 §6; a PRACK's, RFC 3262 §5).
     answered_here: bool,
 }
 
@@ -216,7 +215,7 @@ pub(super) fn authored_on<'a>(rides: Rides<'a>) -> Option<&'a DialogId> {
     }
 }
 
-/// What a response riding `rides`, by `author` and stating `stated`, carries
+/// What a response riding `rides`, by `author`, carries
 /// toward `leg_id`'s peer on its dialog `dialog` once a reliable provisional
 /// shown there carried a description for the INVITE the response is to: the
 /// answer to the INVITE's offer, or, for an offerless INVITE, the offer the
@@ -231,12 +230,11 @@ pub(super) fn authored_on<'a>(rides: Rides<'a>) -> Option<&'a DialogId> {
 /// INVITE is shown in `dialog`; a relayed INVITE's in the dialog its
 /// originator named.
 pub(super) fn later(
-    call: &mut Call,
+    call: &Call,
     leg_id: &str,
     dialog: Option<&DialogId>,
     author: Author<'_>,
     rides: Rides<'_>,
-    stated: Option<&[u8]>,
 ) -> Option<LaterResponse> {
     let (shown, cseq, on, offerless, status) = match rides {
         Rides::CallerInviteResponse { invite, status } => {
@@ -258,7 +256,7 @@ pub(super) fn later(
     if !b2bua_sdk::open_offer::answer_shown(call, &shown, cseq) {
         return None;
     }
-    later_response(call, leg_id, on, author, stated, offerless)
+    later_response(call, leg_id, on, author, offerless)
 }
 
 /// Record what a message riding `rides`, by `author` toward `leg_id`'s peer
@@ -271,10 +269,7 @@ pub(super) fn later(
 /// describing the answer to the offer its 2xx made, on its sender's dialog,
 /// and a PRACK naming a reliable provisional shown on `dialog` that carried
 /// this stack's offer, where this stack gives it a 2xx (RFC 3262 §5, RFC 3264
-/// §4, [`note_offer_answered`]). Any other response this stack gives to a
-/// request it answers ([`Exchange::answered_here`]), a PRACK carrying an
-/// offer included, keeps that request's description from every other leg
-/// ([`note_absorbed_offer`]).
+/// §4, [`note_offer_answered`]).
 pub(super) fn note_answered(
     call: &mut Call,
     leg_id: &str,
@@ -302,11 +297,10 @@ pub(super) fn note_answered(
             }
         }
         Rides::OwnResponse { request, status } => {
-            let Some(sdp) = request.sdp() else { return };
-            if prack_answer_taken_here(call, leg_id, dialog, request, status) {
+            if request.sdp().is_some()
+                && prack_answer_taken_here(call, leg_id, dialog, request, status)
+            {
                 note_offer_answered(call, leg_id, dialog);
-            } else if exchange(request.method()).answered_here {
-                note_absorbed_offer(call, leg_id, sdp);
             }
         }
         Rides::CallerInviteResponse { .. } | Rides::Request { .. } | Rides::Ack { .. } => {}

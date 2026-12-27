@@ -20,11 +20,11 @@
 
 use call::helpers::RecordHolder;
 use call::{Call, DialogId, DialogSdpSession, RequestRecord, SentDescription, StreamLayout};
-use sip_message::{parse_origin, parse_origin_value, Method};
+use sip_message::Method;
 
 use super::sdp_dialogs::{dialog_session, dialog_session_mut};
 use super::sdp_role::offers_in;
-use super::sdp_session::{note_absorbed_offer, Author};
+use super::sdp_session::Author;
 
 /// What a later response to an INVITE whose offer the peer already holds the
 /// answer to carries toward that peer.
@@ -37,47 +37,34 @@ pub(super) enum LaterResponse {
     Withholds,
 }
 
-/// What a later response by `author`, stating `sdp`, carries toward `leg_id`'s
-/// peer on its dialog `dialog`, where a reliable provisional there already
+/// What a later response by `author` carries toward `leg_id`'s peer on its
+/// dialog `dialog`, where a reliable provisional there already
 /// carried a description for the INVITE the response is to, `offerless` or
 /// not: `None` where the peer holds no session there, or, for an INVITE that
 /// carried the offer, where the session it holds is not `author`'s. For an
 /// offerless INVITE a response by another author than that of the session the
 /// peer holds withholds, as does one by another author than that of the offer
 /// shown there while the peer holds none: no offer is left for it to make
-/// (RFC 3261 §13.2.1). `sdp`, where it states a version of the last description sent
-/// there above that one's, is a version `author`'s peer spent that the peer
-/// never receives ([`note_absorbed_offer`]).
+/// (RFC 3261 §13.2.1).
 pub(super) fn later_response(
-    call: &mut Call,
+    call: &Call,
     leg_id: &str,
     dialog: Option<&DialogId>,
     author: Author<'_>,
-    sdp: Option<&[u8]>,
     offerless: bool,
 ) -> Option<LaterResponse> {
     let state = dialog_session(call, leg_id, dialog)?;
     let by_author = |d: &SentDescription| d.author.as_deref() == author.leg();
     let sent = state.sent_description.as_deref();
-    let later = match state.held_description.as_deref() {
-        Some(held) if by_author(held) && sent == Some(held) => LaterResponse::Repeats,
-        Some(held) if by_author(held) => LaterResponse::Withholds,
-        Some(_) if offerless => LaterResponse::Withholds,
+    match state.held_description.as_deref() {
+        Some(held) if by_author(held) && sent == Some(held) => Some(LaterResponse::Repeats),
+        Some(held) if by_author(held) => Some(LaterResponse::Withholds),
+        Some(_) if offerless => Some(LaterResponse::Withholds),
         None if offerless && sent.is_some_and(|shown| !by_author(shown)) => {
-            LaterResponse::Withholds
+            Some(LaterResponse::Withholds)
         }
-        _ => return None,
-    };
-    let spent = match (sdp.and_then(parse_origin), state.sent_origin.as_deref()) {
-        (Some(now), Some(sent)) => parse_origin_value(sent).is_some_and(|was| {
-            now.identifies_same_session(&was) && now.session_version > was.session_version
-        }),
-        _ => false,
-    };
-    if let (true, Author::Leg(from), Some(sdp)) = (spent, author, sdp) {
-        note_absorbed_offer(call, from, sdp);
+        _ => None,
     }
-    Some(later)
 }
 
 /// Record `bytes`, written by `author`, as the last description sent on the

@@ -65,16 +65,17 @@ pub(super) fn arb_sdp_facts() -> impl Strategy<Value = LegSdpFacts> {
     (
         any::<u32>(),
         proptest::option::of(arb_peer_described()),
-        proptest::option::of("[a-z0-9 .]{1,40}"),
+        proptest::collection::vec(("[a-z0-9 .]{1,40}", any::<Option<u64>>()), 0..3),
         any::<bool>(),
     )
-        .prop_map(|(exchanges_opened, peer_described, absorbed_origin, has_restated)| {
-            LegSdpFacts {
-                exchanges_opened,
-                peer_described: peer_described.map(Box::new),
-                absorbed_origin,
-                has_restated,
-            }
+        .prop_map(|(exchanges_opened, peer_described, stated, has_restated)| LegSdpFacts {
+            exchanges_opened,
+            peer_described: peer_described.map(Box::new),
+            stated_versions: stated
+                .into_iter()
+                .map(|(last, before)| call::StatedVersions { last, before })
+                .collect(),
+            has_restated,
         })
 }
 

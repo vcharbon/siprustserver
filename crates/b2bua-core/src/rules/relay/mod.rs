@@ -59,6 +59,7 @@ mod sdp_role;
 mod sdp_session;
 mod session_timer;
 mod stated_text;
+mod stated_versions;
 mod unbuilt;
 
 #[cfg(test)]
@@ -124,9 +125,9 @@ pub use sdp_dialogs::{
 };
 pub(crate) use sdp_role::offers_in;
 pub use sdp_role::{Carried, Rides};
-pub use sdp_session::{
-    continue_on_leg, note_absorbed_offer, note_request, offer_crossed, opened, Author, Leaving,
-};
+pub use sdp_session::{continue_on_leg, note_request, offer_crossed, opened, Author, Leaving};
+
+pub(crate) use stated_versions::note_stated;
 
 // Wire routing for what those emit.
 pub use egress::{apply_b_leg_egress, leg_egress_dest, outbound_proxy_route_set, route_past_front};

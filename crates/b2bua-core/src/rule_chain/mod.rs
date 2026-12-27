@@ -261,6 +261,7 @@ fn chain_turn(
     // opens an exchange on that leg, counted once as it is received, before
     // the rules read it.
     if let CallEvent::Sip { message, .. } = event {
+        crate::rules::relay::note_stated(&mut call, source_leg_id, message);
         if let SipMessage::Request(req) = message.as_ref() {
             let source = resolved.dialog.as_ref();
             crate::rules::relay::note_request(&mut call, source_leg_id, req, source);

@@ -58,17 +58,16 @@
 //! author answers the INVITE's offer as a first one does; to an offerless
 //! INVITE it carries no description.
 //!
-//! What a peer receives continues what it last received: where the stack
-//! answered an offer of the author itself — refused it or answered it locally
-//! — or sent the peer what it holds in place of the author's description
-//! ([`note_absorbed_offer`]), the author's own next description, stating a
-//! version past that one's, is restated — a repeat of what the peer holds at
-//! that version, a change at the next. So is the author's own description that
-//! breaks what the peer holds (RFC 3264 §8), early dialog or confirmed: another
+//! What a peer receives continues what it last received: where the author
+//! stated a version this peer never received ([`super::stated_versions`]) —
+//! the stack took the description itself, or another dialog or leg did — the
+//! author's own next description, stating a version past that one, is
+//! restated — a repeat of what the peer holds at that version, a change at the
+//! next. So is the author's own description that breaks what the peer holds (RFC 3264 §8), early dialog or confirmed: another
 //! username, nettype, addrtype or address under the same sess-id, a version
 //! below the held one, or the held version over another description; the
-//! stack never refuses it. A version the author skipped on its own account
-//! leaves as written: the skip is the author's. Such a restatement, and the
+//! stack never refuses it. A version the author never stated is its own skip
+//! and leaves as written. Such a restatement, and the
 //! author's later ones while the stack restates nothing else there, change
 //! only its `o=` line: each stream keeps its own slot
 //! ([`sip_message::Placement::OwnSlots`]), and mending a break is no
@@ -128,6 +127,7 @@ use super::held_description::{note_sent, LaterResponse};
 use super::owned_origin::{self, Owner};
 use super::sdp_dialogs::{dialog_session, dialog_session_mut, start_early_session};
 use super::sdp_role::{authored_on, later, note_answered, role, Answers, Carried, Rides, Role};
+use super::stated_versions::passes_unseen;
 
 use crate::config::{SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::effects::{OutboundBody, OutboundSipEffect};
@@ -158,11 +158,9 @@ pub use super::leaving::{Author, Leaving};
 /// on the dialog it answered; so does a request describing a peer's answer
 /// (its PRACK's) for the dialog it came on, an ACK describing the answer to
 /// its 2xx's offer for its sender's, and this stack's 2xx to a PRACK naming a
-/// reliable provisional that carried this stack's offer, for `dialog`; any
-/// other response this stack gives to an INVITE, UPDATE or PRACK records the
-/// request's description as one no other leg received. An answer going back to its author's leg is put in that author's
-/// stream order as the stack laid the offer on the author's dialog it came
-/// on. While `leg_id` is unconfirmed, each of its early dialogs
+/// reliable provisional that carried this stack's offer, for `dialog`. An
+/// answer going back to its author's leg is put in that author's stream order
+/// as the stack laid the offer on the author's dialog it came on. While `leg_id` is unconfirmed, each of its early dialogs
 /// carries its own state: on a leg this stack dialled the opening INVITE's
 /// until something crosses it, told apart by the peer's tag; on the caller's
 /// leg none until a description crosses it, told apart by this stack's tag
@@ -194,7 +192,7 @@ pub fn continue_on_leg(
     let carried = role(rides, None).carried;
     let wrote = author.leg().and_then(|_| StatedSession::of(leaving.stated()?));
     let leaving = crate::anchor::anchor_on_leg(call, leg_id, dialog, author, carried, leaving);
-    let later = later(call, leg_id, dialog, author, rides, leaving.stated());
+    let later = later(call, leg_id, dialog, author, rides);
     let leaving = match later {
         Some(LaterResponse::Withholds) => leaving.without_description(),
         _ => leaving,
@@ -305,10 +303,7 @@ fn continue_session(
     }
     let reordered = reordered.map(|(sdp, _)| sdp);
     let written = reordered.as_deref().unwrap_or(sdp);
-    let absorbed = match author {
-        Author::Leg(from) => leg_ref(call, from).and_then(|l| l.sdp_facts.absorbed_origin.clone()),
-        Author::Stack => None,
-    };
+    let passes_unseen = passes_a_version_unseen(call, (leg_id, dialog), author, written);
     let Some(leg) = leg_ref(call, leg_id) else {
         return body;
     };
@@ -336,7 +331,7 @@ fn continue_session(
         && stated(state).is_some_and(|s| states_next_version(sdp, &s.origin));
     let authors = is_session_author(state, author, &session_id);
     let own = authors && !state.restated;
-    let skips = own && skips_absorbed(state, sdp, absorbed.as_deref());
+    let skips = own && passes_unseen;
     let breaks = own && breaks_what_was_held(state, sdp);
     let in_place = skips || breaks || (authors && state.restated && state.restated_in_place);
     let counts = !in_place || skips;
@@ -603,23 +598,25 @@ fn is_session_author(state: &DialogSdpSession, author: Author<'_>, session_id: &
     }
 }
 
-/// Whether `sdp`, its author's own continuation of the session `state`
-/// carries, states a version past `absorbed` — the `o=` value of the
-/// author's last version no other leg received — where that version
-/// lies above the one the peer holds: the peer never received it, so what it
-/// receives is restated to continue what it holds (RFC 3264 §8).
-fn skips_absorbed(state: &DialogSdpSession, sdp: &[u8], absorbed: Option<&str>) -> bool {
-    let (Some(now), Some(held), Some(absorbed)) = (
-        parse_origin(sdp),
-        state.sent_origin.as_deref().and_then(parse_origin_value),
-        absorbed.and_then(parse_origin_value),
-    ) else {
-        return false;
-    };
-    now.identifies_same_session(&held)
-        && absorbed.identifies_same_session(&held)
-        && held.session_version < absorbed.session_version
-        && absorbed.session_version < now.session_version
+/// Whether `sdp`, by `author`, passes a version its author stated above the one
+/// `leg_id`'s peer holds on its dialog `dialog`: that peer never received it,
+/// so the author's own continuation of the session it holds is restated to
+/// continue that one (RFC 3264 §8).
+fn passes_a_version_unseen(
+    call: &Call,
+    (leg_id, dialog): (&str, Option<&DialogId>),
+    author: Author<'_>,
+    sdp: &[u8],
+) -> bool {
+    let held = dialog_session(call, leg_id, dialog)
+        .and_then(|state| parse_origin_value(state.sent_origin.as_deref()?));
+    let author = author.leg().and_then(|from| leg_ref(call, from));
+    match (author, held, parse_origin(sdp)) {
+        (Some(author), Some(held), Some(now)) => {
+            passes_unseen(&author.sdp_facts.stated_versions, &held, &now)
+        }
+        _ => false,
+    }
 }
 
 /// Whether `sdp`, its author's own continuation of the session `state`
@@ -674,16 +671,6 @@ fn repeats_what_was_held(
 pub(super) fn digest(text: &str) -> u64 {
     text.bytes()
         .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
-}
-
-/// Record that no other leg received the version of `offer`, received from
-/// `leg_id`'s peer: the stack answered it itself — refused it or answered it
-/// locally — or sent the far party what it holds in its place
-/// ([`call::LegSdpFacts::absorbed_origin`]).
-pub fn note_absorbed_offer(call: &mut Call, leg_id: &str, offer: &[u8]) {
-    if let (Some(origin), Some(leg)) = (parse_origin(offer), leg_mut(call, leg_id)) {
-        leg.sdp_facts.absorbed_origin = Some(origin.value().to_string());
-    }
 }
 
 /// `sdp`, written by the peer of `from` on its dialog `on` (`None`: the leg's

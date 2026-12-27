@@ -243,7 +243,7 @@ fn a_skipped_versions_streams_keep_their_own_slots() {
     let opened = two_audio("bob 202 1 IN IP4 192.0.2.2", 0, 20000);
     assert_eq!(send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &opened), opened);
     let refused = two_audio("bob 202 2 IN IP4 192.0.2.2", 0, 20004);
-    super::super::note_absorbed_offer(&mut c, "b-1", refused.as_bytes());
+    super::super::super::stated_versions::note_version(&mut c, "b-1", refused.as_bytes());
     let after = two_audio("bob 202 3 IN IP4 192.0.2.2", 0, 20002);
     let out = send(&mut c, "a", Author::Leg("b-1"), Carried::InDialog, &after);
     assert_eq!(out, two_audio("bob 202 2 IN IP4 192.0.2.2", 0, 20002));

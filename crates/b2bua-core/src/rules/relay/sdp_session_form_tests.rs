@@ -321,7 +321,7 @@ fn a_repeat_restated_at_the_held_version_leaves_in_the_held_bytes() {
     let mut c = call();
     let held = peer_sdp("bob 1 1 IN IP4 192.0.2.2", 20000);
     send(&mut c, "a", Author::Leg("b-1"), Carried::Opening, &held);
-    super::super::note_absorbed_offer(
+    super::super::super::stated_versions::note_version(
         &mut c,
         "b-1",
         peer_sdp("bob 1 2 IN IP4 192.0.2.2", 20004).as_bytes(),

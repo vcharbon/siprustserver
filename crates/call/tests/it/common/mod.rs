@@ -200,7 +200,10 @@ fn representative_a_leg() -> Leg {
                 media: vec!["audio 10000 RTP/AVP 8".into(), "video 10002 RTP/AVP 96".into()],
                 order: vec![Some(0), None],
             })),
-            absorbed_origin: Some("bob 202 2 IN IP4 203.0.113.42".into()),
+            stated_versions: vec![call::StatedVersions {
+                last: "alice 101 4 IN IP4 198.51.100.7".into(),
+                before: Some(3),
+            }],
             has_restated: true,
         },
         home: None,
