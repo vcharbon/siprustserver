@@ -118,7 +118,7 @@ pub(super) async fn reserved(
 }
 
 /// The player of `plan` bound at `local`: the codec and packet time of its
-/// first played stream; where a played stream had RTCP, the first such
+/// first played stream, its numbering opening where the plan states; where a played stream had RTCP, the first such
 /// one's reports, as many as its capture shows at most (none where it
 /// shows none), each its span over that count apart and never under
 /// [`MIN_REPORT_INTERVAL`]; its listener taping what it hears where
@@ -127,6 +127,7 @@ pub(super) fn config(plan: &LegPlan, local: SocketAddr, taping: bool) -> PlayerC
     let mut config = PlayerConfig::for_address(local);
     config.listen.tape = taping;
     config.stream.codec = plan.codec();
+    config.stream.opening = plan.opening;
     config.stream.ptime_ms = plan.ptime_ms();
     config.stream.event_payload_number = EVENT_PAYLOAD_TYPE;
     let reported =

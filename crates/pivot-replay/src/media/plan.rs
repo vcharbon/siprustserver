@@ -11,6 +11,7 @@ use media_harness::player::Codec;
 use pivot_schema::media::{LegSocket, MediaStream};
 use pivot_schema::placement::Side;
 use pivot_schema::PivotV3;
+use rtp_player_core::Opening;
 
 use super::path::LegPath;
 
@@ -74,6 +75,9 @@ pub struct LegPlan {
     pub clean_numbering: bool,
     /// The network between the leg's party and the system.
     pub path: LegPath,
+    /// Where the numbering of the leg's own socket starts; its player's draw
+    /// where absent.
+    pub opening: Option<Opening>,
 }
 
 impl LegPlan {
@@ -144,6 +148,7 @@ fn empty(leg: &str) -> LegPlan {
         sockets: Vec::new(),
         clean_numbering: false,
         path: LegPath::default(),
+        opening: None,
     }
 }
 

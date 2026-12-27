@@ -316,6 +316,7 @@ impl Director {
                 let configured = |local| {
                     let mut config = config(&plan, local, taping);
                     config.stream.reports = None;
+                    config.stream.opening = None;
                     PlayerConfig { origin, ..config }
                 };
                 let crossed = if socket.stranger { &direct } else { &*crossing };

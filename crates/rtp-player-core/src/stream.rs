@@ -121,13 +121,15 @@ pub struct Began {
 }
 
 impl Stream {
-    /// A stream started at `start`, its first numbering drawn from `seed`,
-    /// with no play yet; its first report is due one interval after `start`.
+    /// A stream started at `start`, its first numbering drawn from `seed`
+    /// but for the opening `config` states, with no play yet; its first report is due one interval after `start`.
     pub fn new(config: StreamConfig, seed: u64, start: Duration) -> Result<Self, ConfigError> {
+        let opening = config.opening;
         let settings = config.checked()?;
         let mut draws = Draws::new(seed);
         let tick = ticks_ceil(start);
-        let numbering = Numbering::drawn(&mut draws, tick, None);
+        let drawn = Numbering::drawn(&mut draws, tick, None);
+        let numbering = opening.into_iter().fold(drawn, Numbering::opening_at);
         let reports = settings
             .reports
             .clone()

@@ -23,6 +23,7 @@ fn reporting(span_ms: u64, reports: u64, p50_ms: u64) -> LegPlan {
         sockets: Vec::new(),
         clean_numbering: false,
         path: Default::default(),
+        opening: None,
     }
 }
 

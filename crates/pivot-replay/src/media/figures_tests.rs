@@ -88,6 +88,7 @@ pub(crate) fn runs(bob_ended_ms: u64) -> Vec<LegRun> {
         sockets: Vec::new(),
         clean_numbering: false,
         path: Default::default(),
+        opening: None,
     };
     let stated = |rtp: &str| vec![Stated { rtp: addr(rtp), rtcp: None, at_ms: 0 }];
     vec![

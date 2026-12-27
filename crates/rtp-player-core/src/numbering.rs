@@ -6,6 +6,7 @@
 use rtp_wire::{Seq, Ssrc, Timestamp};
 
 use crate::bits::low32;
+use crate::config::Opening;
 use crate::draws::Draws;
 
 /// The SSRC draws a numbering makes before it keeps one equal to the SSRC it
@@ -45,6 +46,12 @@ impl Numbering {
             packets: 0,
             octets: 0,
         }
+    }
+
+    /// This numbering, nothing sent in it yet, starting at `opening`.
+    pub(crate) fn opening_at(self, opening: Opening) -> Self {
+        let Opening { seq, timestamp } = opening;
+        Self { next_seq: Seq::new(seq), first_timestamp: Timestamp::new(timestamp), ..self }
     }
 
     pub const fn ssrc(&self) -> Ssrc {

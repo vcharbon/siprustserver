@@ -65,8 +65,8 @@ mod tape;
 pub use clock::CLOCK_RATE;
 pub use codec::{Codec, G729_FRAME_OCTETS, G729_FRAME_SAMPLES};
 pub use config::{
-    ConfigError, ReportConfig, StreamConfig, EVENT_PAYLOAD_NUMBER, FRAME_SAMPLES, MAX_PTIME_MS,
-    PTIME, REPORT_INTERVAL,
+    ConfigError, Opening, ReportConfig, StreamConfig, EVENT_PAYLOAD_NUMBER, FRAME_SAMPLES,
+    MAX_PTIME_MS, PTIME, REPORT_INTERVAL,
 };
 pub use g711::{alaw_decode, alaw_encode, mulaw_decode, mulaw_encode};
 pub use heard::{Flow, Heard, HeardEvent, HeardRtcp, HeardStream, Limits, ListenConfig};
