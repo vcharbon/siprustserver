@@ -76,11 +76,11 @@ pub struct ReplicationSetup {
 
 impl ReplicationSetup {
     /// The dead verdict's bounds and the write path a node runs with,
-    /// `setup` checked ([`Self::check_bounds`]): with no replication, the
-    /// defaults and [`WritePath::unwired`](crate::repl::WritePath::unwired).
+    /// `setup` checked ([`Self::check_bounds`]): the defaults with no
+    /// replication.
     pub fn bounds_of(setup: Option<&Self>) -> (crate::repl::VerdictBounds, crate::repl::WritePath) {
         let Some(setup) = setup else {
-            return (Default::default(), crate::repl::WritePath::unwired());
+            return Default::default();
         };
         setup.check_bounds();
         (setup.verdict, setup.write_path)

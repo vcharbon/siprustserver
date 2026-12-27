@@ -23,8 +23,9 @@ use tokio::time::Instant;
 /// A message to the worker and its answer back, neither held anywhere.
 const ROUND_TRIP: Duration = Duration::from_millis(2 * SIMULATED_TRANSIT_DELAY_MS);
 
-/// The longest the transaction layer holds the ACK of a refusal for its turn.
-const ACK_BOUND: Duration = Duration::from_millis(200);
+/// The longest the transaction layer holds the ACK of a refusal, or the answers
+/// to a CANCEL, for its turn.
+const HELD_BOUND: Duration = Duration::from_millis(200);
 
 /// How long a setup lasts, or bob rings, before it is given up.
 const GIVEN_UP: Duration = Duration::from_secs(5);
@@ -189,7 +190,8 @@ async fn a_rejection_that_left_is_not_sent_twice() {
 }
 
 /// alice CANCELs, and the step that releases her answers panics: both leave
-/// at once all the same, and bob is CANCELled by that turn.
+/// at the layer's bound, ahead of her first repeat, and bob is CANCELled by
+/// that turn.
 #[tokio::test(start_paused = true)]
 async fn a_panic_on_the_answers_to_a_cancel_loses_no_message() {
     let (s, probe) = scene("panicked-cancel-step", GivenUp::Setup).await;
@@ -199,7 +201,7 @@ async fn a_panic_on_the_answers_to_a_cancel_loses_no_message() {
     let mut cancel = call.cancel().await;
     cancel.expect(200).await;
     call.expect(487).await;
-    assert!(cancelled.elapsed() <= ROUND_TRIP, "answered after {:?}", cancelled.elapsed());
+    assert_eq!(cancelled.elapsed(), ROUND_TRIP + HELD_BOUND, "answered at the bound");
     s.bob.receive("CANCEL").await.respond(200, "OK").await;
     uas.respond(487, "Request Terminated").await;
     uas.expect_ack().await;
@@ -219,7 +221,7 @@ async fn a_panic_on_the_ack_of_a_refusal_loses_no_message() {
     let refused = Instant::now();
     uas.respond(486, "Busy Here").await;
     uas.expect_ack().await;
-    assert_eq!(refused.elapsed(), ROUND_TRIP + ACK_BOUND, "ACKed at the bound");
+    assert_eq!(refused.elapsed(), ROUND_TRIP + HELD_BOUND, "ACKed at the bound");
     call.expect(486).await;
     assert_released(&s, 0).await;
     let alice = s.alice.addr();

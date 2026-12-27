@@ -354,9 +354,10 @@ ends the transaction with the CANCEL unsent (§9.1, §17.2.1).
   answers are held draws nothing; a node killed holding them
   leaves the caller's repeated CANCEL to the backup, which answers it on the
   transaction its takeover seeds and CANCELs the callee.
-- **A node with no replication holds the ACK alone**, for a fixed 200 ms at
-  most, and sends a CANCEL's answers at once. A PRACK that an earlier turn of
-  the call owes then leaves ahead of the ACK of the failure that ends its
+- **A node with no replication holds both too**, for a fixed 200 ms at most,
+  behind the call's own turns alone: with none under way they leave as they
+  come. What an earlier turn sends on an early dialog (a PRACK the call owes, a
+  request it relays) then leaves ahead of the ACK or the 487 that ends that
   dialog, unless that turn lasts past the bound.
 
 A graceful drain is transparent: it exits once the backup has caught up and

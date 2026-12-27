@@ -12,8 +12,11 @@ use std::time::Duration;
 
 use b2bua::decision::ScriptedDecisionEngine;
 use b2bua_harness::{settle_until, B2buaSut};
-use scenario_harness::Harness;
+use scenario_harness::{Harness, SIMULATED_TRANSIT_DELAY_MS};
+use tokio::time::Instant;
 
+/// A message to the B2BUA and its answer back.
+const ROUND_TRIP: Duration = Duration::from_millis(2 * SIMULATED_TRANSIT_DELAY_MS);
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 
 /// Caller CANCELs while the b-leg is response-less → the CANCEL is held; the
@@ -35,11 +38,11 @@ async fn b_leg_cancel_is_held_until_first_provisional() {
     let mut b_inv = bob.receive("INVITE").await;
 
     // ── alice hangs up before ANY b-leg response ──────────────────────────────
-    // The a-leg is answered by the transaction layer at once (200 to the
-    // CANCEL, 487 to the INVITE) — alice is released regardless of bob.
+    let cancelled = Instant::now();
     let mut cxl = call.cancel().await;
     cxl.expect(200).await;
     call.expect(487).await;
+    assert_eq!(cancelled.elapsed(), ROUND_TRIP, "answered in the instant of her CANCEL's arrival");
 
     // ── the b-leg CANCEL is HELD while the branch is response-less ───────────
     // Bob keeps seeing Timer-A INVITE retransmits only — no CANCEL yet.

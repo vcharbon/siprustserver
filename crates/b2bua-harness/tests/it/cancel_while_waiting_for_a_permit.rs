@@ -1,8 +1,8 @@
 //! An initial INVITE whose turn waits for a new-call permit, CANCELed by its
 //! caller meanwhile: a waiting turn sends no 100 (ADR-0070), so the CANCEL is a
 //! caller's that breaks RFC 3261 §9.1. The transaction layer answers 200 to the
-//! CANCEL and 487 to the INVITE at once, and the call's turn, once it gets its
-//! permit, ends the setup as cancelled. It asks the decision backend nothing,
+//! CANCEL and 487 to the INVITE at its bound, no turn having released them, and
+//! the call's turn, once it gets its permit, ends the setup as cancelled. It asks the decision backend nothing,
 //! admits no limiter hold, and is counted as cancelled, not accepted nor on
 //! X-Overload `adm`; the call still writes the CDR of a setup cancelled before
 //! routing.
@@ -20,8 +20,9 @@ use b2bua::decision::{
 use b2bua_harness::{settle_until, B2buaScene, B2buaSut};
 use call::{CdrEventType, TerminationCause};
 use scenario_harness::callflow::OFFER_SDP;
-use scenario_harness::{ClientInvite, WaiverScope};
+use scenario_harness::{ClientInvite, WaiverScope, SIMULATED_TRANSIT_DELAY_MS};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 /// The waiver of the caller under test.
 const CANCEL_UNPROVISIONED: &str = "erin CANCELs before any provisional (RFC 3261 §9.1): a \
@@ -32,6 +33,11 @@ const CONCURRENCY: usize = 4;
 const SHARE_PERCENT: u8 = 50;
 /// The callers whose decisions hold the new-call share.
 const HOLDERS: usize = 2;
+
+/// A message to the B2BUA and its answer back.
+const ROUND_TRIP: Duration = Duration::from_millis(2 * SIMULATED_TRANSIT_DELAY_MS);
+/// The longest the transaction layer holds the answers to a CANCEL for its turn.
+const HELD_BOUND: Duration = Duration::from_millis(200);
 
 /// Stalls every decision until the backend is released, then routes; records
 /// the From of each decision asked.
@@ -117,7 +123,9 @@ async fn an_invite_canceled_while_waiting_for_a_permit_skips_the_decision_and_th
 
     // Its caller gives up; then every holder's caller does, and the backend
     // answers.
+    let cancelled = Instant::now();
     cancel(&mut waiting).await;
+    assert_eq!(cancelled.elapsed(), ROUND_TRIP + HELD_BOUND, "answered at the bound");
     for invite in &mut holders {
         cancel(invite).await;
     }
