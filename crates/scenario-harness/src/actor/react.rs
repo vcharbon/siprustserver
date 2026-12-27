@@ -370,6 +370,7 @@ pub(super) async fn react_in_dialog_request(
                 st.obs.record(arrival, now);
                 return Ok(());
             }
+            super::held_acks::flush_held_acks(st).await?;
             super::answers::answer_bye(st, uas).await?;
             st.obs.record(arrival, now);
             // An in-dialog ack this leg still awaits (a re-INVITE it answered, a
