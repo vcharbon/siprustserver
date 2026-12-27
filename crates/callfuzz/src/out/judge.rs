@@ -74,15 +74,19 @@ fn recorded(heard: &mut [Line], records: &[carried::Record]) {
     }
 }
 
-/// The findings of `heard`, each call's audio, the calls that talked those
-/// judged. A line of a call the run did not record is refused.
+/// The findings of `heard`, each call's audio, the calls that talked long
+/// enough to fail those judged. A line of a call the run did not record is refused.
 fn audio(out: &mut Output, joined: &Joined, heard: &[Line]) -> Result<(), String> {
     let recorded: BTreeMap<&str, &Value> = joined
         .lines
         .iter()
         .filter_map(|line| Some((line["record"]["call_id"].as_str()?, line)))
         .collect();
-    out.judged(Section::BlackBox, MEDIA, heard.iter().filter(|l| l.talked).count() as u64);
+    out.judged(
+        Section::BlackBox,
+        MEDIA,
+        heard.iter().filter(|l| l.talked && !l.too_short).count() as u64,
+    );
     for heard in heard {
         let call = &heard.call_id;
         let line =

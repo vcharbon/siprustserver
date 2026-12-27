@@ -30,10 +30,19 @@ pub(super) const KEPT: &str = "kept";
 /// Met once a REFER was refused; no stream starts there.
 pub(super) const REFERRED: &str = "referred";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Party {
     Caller,
     Callee,
+}
+
+impl Party {
+    fn peer(self) -> Self {
+        match self {
+            Party::Caller => Party::Callee,
+            Party::Callee => Party::Caller,
+        }
+    }
 }
 
 /// What a datagram is to the call.
@@ -55,6 +64,27 @@ pub(super) struct Steps {
     answered: bool,
     moving: Option<Moving>,
     met: BTreeSet<&'static str>,
+    refusals: Refusals,
+}
+
+/// The refusals of the requests each party sent since the answer, by their
+/// method and final: those its peer gave, and those it was delivered.
+#[derive(Debug, Default)]
+struct Refusals {
+    given: BTreeSet<(Party, String, u16)>,
+    taken: BTreeSet<(Party, String, u16)>,
+}
+
+impl Refusals {
+    fn datagram(&mut self, party: Party, sent: bool, wire: &[u8]) {
+        let refusal = sniff::resp_status(wire).filter(|status| *status >= 300);
+        let Some((status, method)) = refusal.zip(sniff::cseq_method_token(wire)) else { return };
+        let (refusals, asked) = match sent {
+            true => (&mut self.given, party.peer()),
+            false => (&mut self.taken, party),
+        };
+        refusals.insert((asked, method, status));
+    }
 }
 
 /// The move of a party's audio to an address, and the CSeq of its latest
@@ -115,6 +145,13 @@ impl Steps {
         self.answered
     }
 
+    /// Whether `party` was delivered the final `status` to a request of
+    /// `method` of its own, which its peer never gave.
+    pub(super) fn refused_by_the_system(&self, party: Party, method: &str, status: u16) -> bool {
+        let refusal = (party, method.to_owned(), status);
+        self.refusals.taken.contains(&refusal) && !self.refusals.given.contains(&refusal)
+    }
+
     /// `party` sent `wire`, or was delivered it where not `sent`.
     pub(super) fn datagram(&mut self, party: Party, sent: bool, wire: &[u8]) -> Read {
         let read = self.read(party, sent, wire);
@@ -139,6 +176,9 @@ impl Steps {
         let answered = self.accepted && self.caller.described && self.callee.described;
         if answered && !std::mem::replace(&mut self.answered, answered) {
             return Read::Meets(ANSWERED);
+        }
+        if self.answered {
+            self.refusals.datagram(party, sent, wire);
         }
         let moving = self.moving.as_mut();
         if let Some(step) = moving.and_then(|moving| moving.datagram(party, sent, wire)) {

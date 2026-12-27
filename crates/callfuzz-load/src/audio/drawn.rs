@@ -5,7 +5,7 @@
 //! instants at least [`STRETCH_MS`] apart, so each stretch can be missed past
 //! the judgement's failing threshold. Pure.
 
-use callfuzz::{dims, Dim, FuzzConfig, Rng};
+use callfuzz::{dims, Dim, FuzzConfig, Refusal, Requester, Rng};
 use pivot_schema::media::{Continues, StreamStart};
 use pivot_schema::path::PathHop;
 use rtp_player_core::Opening;
@@ -44,6 +44,8 @@ pub struct Drawn {
     pub(crate) refers: Option<usize>,
     /// The move of one party's audio, past all else.
     pub(crate) moves: Option<Move>,
+    /// The call's: what its parties' numbers, paths and voices are drawn from.
+    pub(super) seed: u64,
     notes: Vec<Note>,
     lasts_ms: u64,
 }
@@ -230,13 +232,20 @@ impl Drawn {
         let moves = if admits.acts { draw.moves() } else { None };
         let Draw { mut notes, lasts_ms, .. } = draw;
         notes.sort_by_key(|note| (note.when, note.party));
-        Self { parties, before_answer, refers, moves, notes, lasts_ms }
+        Self { parties, before_answer, refers, moves, seed, notes, lasts_ms }
     }
 
     /// The party that moves its audio, by its role, and whether the port it
     /// leaves may talk on.
     pub fn moves(&self) -> Option<(&'static str, bool)> {
         self.moves.map(|moves| (moves.roles()[0], moves.old_port_goes_on()))
+    }
+
+    /// The refusals drawn of its parties' acts.
+    pub(crate) fn refusals(&self) -> impl Iterator<Item = Refusal> {
+        let refer =
+            |party: usize| ([Requester::Caller, Requester::Callee][party], "REFER", 405, None);
+        self.refers.map(refer).into_iter().chain(self.moves.and_then(|moves| moves.refusal()))
     }
 
     /// How long a call must go on after its answer for all of it but a move to

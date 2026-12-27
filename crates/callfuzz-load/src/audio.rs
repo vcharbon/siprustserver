@@ -18,12 +18,14 @@ use std::time::Duration;
 use callfuzz::carried::Carried;
 use callfuzz::heard::MEDIA;
 use callfuzz::out::Finding;
+use callfuzz::{Refusal, Requester};
 use callshapes::generator::{Cell, Transferred};
 use pivot_interpreter::{Dir, LegTap};
 use pivot_replay::media::director::{Director, LegRun};
 use pivot_replay::media::figures::Figures;
 use pivot_replay::media::fold::Start;
 use pivot_replay::media::report::{self, MediaReport};
+use pivot_replay::media::system;
 use pivot_replay::media::{plan, plane::MediaPlane};
 pub use pivot_replay::spec::JudgedBy;
 use pivot_replay::spec::{MediaJudging, MediaReplay};
@@ -32,6 +34,7 @@ use pivot_schema::media::{Expect, Hears};
 use pivot_schema::PivotV3;
 use rtp_rules::{Formats, Signalling};
 use rtp_trace::MediaTrace;
+use scenario_harness::ListenerQuality;
 use sip_clock::Clock;
 
 mod drawn;
@@ -46,6 +49,9 @@ pub use moves::MOVED_ROLES;
 use moves::MOVED_TO;
 pub use section::{CALLEE, CALLER};
 use steps::{Party, Read, Steps, ANNOUNCED, ANSWERED, KEPT, MOVED, REFERRED};
+
+/// The clause of a refusal a party was drawn to give, given in its place.
+const NOT_ITS_PEERS: &str = "refused-by-the-system";
 
 /// How long before a call's end what a party sends may still cross it.
 const CROSSING_MS: u64 = 200;
@@ -73,6 +79,7 @@ pub struct Ended {
     judging: MediaJudging,
     talked: bool,
     referred: bool,
+    refused: Vec<Refusal>,
 }
 
 /// What became of a call's audio.
@@ -81,6 +88,12 @@ pub struct Heard {
     /// Whether the call was answered: the parties talked. One that was not
     /// owes no audio.
     pub talked: bool,
+    /// Whether they talked no longer than a listener may miss: it cannot fail
+    /// for what was missed.
+    pub too_short: bool,
+    /// What the media rules charge to the system, `<rule>/<kind>`, with how many
+    /// packets, whether or not a finding is made of it.
+    pub charged: BTreeMap<String, u64>,
     /// The words of what was drawn on it that came to pass.
     pub held: Vec<String>,
     /// What the caller, then the callee, sent and took, of a call that talked.
@@ -111,6 +124,7 @@ impl Audio {
         let mut plans = plan::legs(&document);
         for (plan, said) in plans.iter_mut().zip(&drawn.parties) {
             plan.opening = Some(said.opening);
+            plan.seed = Some(drawn.seed);
         }
         let (booked, taping) = (BTreeMap::new(), !by.is_packets());
         let director = Director::bind(plane, plans, &ips, rtp_base, &booked, clock, taping).await;
@@ -151,8 +165,16 @@ impl Audio {
         let steps = tap.steps();
         let (talked, referred) = (steps.answered(), steps.met(REFERRED));
         owe_one_outcome(&mut document, &steps);
+        let not_its_peers = |(requester, method, status, _): &Refusal| {
+            let party = match requester {
+                Requester::Callee => Party::Callee,
+                Requester::Caller | Requester::Either => Party::Caller,
+            };
+            steps.refused_by_the_system(party, method, *status)
+        };
+        let refused = drawn.refusals().filter(not_its_peers).collect();
         drop(steps);
-        Ended { runs, drawn, document, judging, talked, referred }
+        Ended { runs, drawn, document, judging, talked, referred, refused }
     }
 
     /// [`stop`](Self::stop), and what the parties heard off `plane`.
@@ -165,14 +187,19 @@ impl Ended {
     /// What the call's parties heard, by the plane's media `trace` and what
     /// its SIP `negotiated`.
     pub fn judged(self, trace: &MediaTrace, negotiated: Option<(Signalling, Formats)>) -> Heard {
-        let Self { runs, drawn, document, judging, talked, referred } = self;
+        let Self { runs, drawn, document, judging, talked, referred, refused } = self;
         if !talked {
             return Heard::default();
         }
+        let charged = match judging.by {
+            JudgedBy::Packets => system::charged(trace, &runs, negotiated.clone(), &document),
+            JudgedBy::Audio => Vec::new(),
+        };
         let (report, mut failures) =
             report::judge(MediaReplay::Shape, judging, trace, &runs, negotiated, &document);
         failures.retain(|failure| !cut_off(failure, &runs, &document));
-        let held = drawn.held(talked_ms(&runs), |when| match when {
+        let talked_ms = talked_ms(&runs);
+        let held = drawn.held(talked_ms, |when| match when {
             When::Referred => referred,
             When::Moved => started(MOVED, &runs, &document) || started(KEPT, &runs, &document),
             _ => started(ANNOUNCED, &runs, &document),
@@ -183,8 +210,15 @@ impl Ended {
         });
         let unverified = unverified.collect();
         let carried = carried(&report.figures, trace, &runs);
-        let findings = findings(&failures);
-        Heard { talked, held, carried, findings, unverified, report: Some(report) }
+        let mut findings = findings(&failures);
+        findings.extend(misdeeds(&charged));
+        findings.extend(taken_on_itself(&refused));
+        let too_short = u128::from(talked_ms) <= ListenerQuality::DEFAULT.fails_past.as_millis();
+        let system = report.findings.iter().filter(|kind| kind.gates && kind.charged == "system");
+        let named = |kind: &report::KindCount| (format!("{}/{}", kind.rule, kind.kind), kind.count);
+        let charged = system.map(named).collect();
+        let report = Some(report);
+        Heard { talked, too_short, held, carried, charged, findings, unverified, report }
     }
 }
 
@@ -212,6 +246,16 @@ impl Tap {
         if let Read::Meets(step) = read {
             self.legs.step(role, step);
         }
+    }
+
+    /// Whether the call was answered.
+    pub fn answered(&self) -> bool {
+        self.steps().answered()
+    }
+
+    /// Whether the move of a party was accepted.
+    pub fn moved(&self) -> bool {
+        self.steps().met(MOVED)
     }
 
     fn steps(&self) -> std::sync::MutexGuard<'_, Steps> {
@@ -306,9 +350,38 @@ fn started(step: &str, runs: &[LegRun], document: &PivotV3) -> bool {
 
 /// One finding per kind among `failures`, stating each of that kind.
 fn findings(failures: &[Failure]) -> Vec<Finding> {
+    by_clause(failures.iter().map(|failure| (kind(failure), failure.to_string())))
+}
+
+/// One finding per kind of what is `charged` to the system past the listener's
+/// failing threshold toward a party.
+fn misdeeds(charged: &[system::Charged]) -> Vec<Finding> {
+    let fails_past = ListenerQuality::DEFAULT.fails_past.as_millis();
+    let failing = charged.iter().filter(|one| u128::from(one.audio_ms) > fails_past);
+    by_clause(failing.map(|one| {
+        let system::Charged { leg, kind, packets, audio_ms, first } = one;
+        (
+            format!("media-{kind}"),
+            format!("{packets} packets, {audio_ms} ms, at leg {leg}: {first}"),
+        )
+    }))
+}
+
+/// The finding of the refusals `refused` drawn of a party that was never asked.
+fn taken_on_itself(refused: &[Refusal]) -> Vec<Finding> {
+    let said = |(requester, method, status, _): &Refusal| {
+        let observed =
+            format!("{status} to the {method} of the {requester:?}, whose peer gave none");
+        (NOT_ITS_PEERS.to_owned(), observed)
+    };
+    by_clause(refused.iter().map(said))
+}
+
+/// One finding per clause among `observed`, stating each of that clause.
+fn by_clause(observed: impl Iterator<Item = (String, String)>) -> Vec<Finding> {
     let mut by_kind: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for failure in failures {
-        by_kind.entry(kind(failure)).or_default().push(failure.to_string());
+    for (clause, observed) in observed {
+        by_kind.entry(clause).or_default().push(observed);
     }
     let finding = |(clause, observed): (String, Vec<String>)| Finding {
         check: MEDIA.into(),

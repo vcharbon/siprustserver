@@ -4,7 +4,6 @@
 //! fabric from one to the other.
 
 use std::sync::atomic::AtomicUsize;
-use std::time::Duration;
 
 use b2bua_harness::{settle_until, B2buaSut};
 use layer_harness::TransportKind;

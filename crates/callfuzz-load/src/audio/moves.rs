@@ -76,7 +76,7 @@ impl Move {
     }
 
     /// The final the call's draw asks for, where the move is refused.
-    pub(crate) fn refusal(&self) -> Option<Refusal> {
+    pub(super) fn refusal(&self) -> Option<Refusal> {
         let requester = [Requester::Caller, Requester::Callee][self.party];
         self.refused.then_some((requester, "INVITE", NOT_ACCEPTABLE, None))
     }

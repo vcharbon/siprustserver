@@ -92,10 +92,13 @@ async fn a_call_refused_owes_no_audio() {
 /// The caller's re-INVITE to its new port, answered `status` where it is
 /// answered, in a call that then goes on for 2 s, the system sending the
 /// callee's audio where the last description accepted states it. The answer is
-/// the callee's, or the system's own where the callee is never `asked`.
+/// the callee's, or where it is never `asked` the system's own, of a move the
+/// callee was drawn to refuse.
 async fn moving(status: Option<u16>, asked: bool) -> Heard {
     let h = Harness::new("audio-of-a-moved-call");
-    let moves = |drawn: &Drawn| drawn.to_string() == "audio alice:move(same source)";
+    let refused = if asked { "" } else { "refused," };
+    let text = format!("audio alice:move({refused}same source)");
+    let moves = |drawn: &Drawn| drawn.to_string() == text;
     let seed = (0..).map(|seed| drawn(seed, &[(Dim::Move, 100)])).find(moves);
     let audio = playing(&h, seed.unwrap()).await.unwrap();
     let addresses = audio.addresses();

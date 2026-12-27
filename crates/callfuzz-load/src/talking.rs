@@ -11,6 +11,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use callfuzz::heard::{Line, AUDIO};
@@ -36,6 +37,10 @@ const FIRST_PORT: u16 = 10_000;
 const BLOCK: u16 = 20;
 /// The blocks, taken in turn: the calls that go on at once are fewer.
 const BLOCKS: u16 = 1_000;
+
+/// How long a call's parties listen on once an answered call ended, past what
+/// a listener may miss.
+const LISTENS_ON: Duration = Duration::from_millis(600);
 
 /// What runs the audio of a run's cell calls.
 pub struct Talking {
@@ -117,6 +122,9 @@ impl BesideCall for Talk {
 
     async fn ended(self: Box<Self>, binder: &AgentBinder) {
         let Self { token, audio, kept } = *self;
+        if audio.tap().answered() {
+            tokio::time::sleep(LISTENS_ON).await;
+        }
         let ended = audio.stop().await;
         let (trace, negotiated) = (binder.media_trace(), binder.negotiated_media());
         let judged = move || kept.write(&token, ended.judged(&trace, negotiated));
@@ -140,7 +148,8 @@ impl Kept {
             return Ok(());
         };
         drop(drawn);
-        let Heard { talked, held, carried, findings, unverified, report } = heard;
+        let Heard { talked, too_short, held, carried, charged, findings, unverified, report } =
+            heard;
         if let Some(report) = report.filter(|_| !(findings.is_empty() && unverified.is_empty())) {
             let reports = self.dir.join(REPORTS);
             std::fs::create_dir_all(&reports)?;
@@ -148,7 +157,8 @@ impl Kept {
             std::fs::write(reports.join(format!("{}.json", seed_text(seed))), text + "\n")?;
         }
         let line =
-            serde_json::to_string(&Line { call_id, talked, held, carried, unverified, findings })?;
+            Line { call_id, talked, too_short, held, carried, charged, unverified, findings };
+        let line = serde_json::to_string(&line)?;
         writeln!(self.lines.lock().unwrap_or_else(PoisonError::into_inner), "{line}")
     }
 }

@@ -2,10 +2,15 @@
 //! alone, whatever token the environment gives it.
 
 use callfuzz::dims::{Draw, TABLE};
+use callfuzz::Requester;
 use scenario_harness::actor::{ActorSpec, Goal, SessionChange};
 use scenario_harness::Harness;
 
 use super::*;
+use crate::audio::{CALLEE, CALLER};
+
+/// Where a party's media is said to be.
+const MEDIA: &str = "192.0.2.1:40000";
 
 /// One call built: the seed and the draw recorded for it, then every party's
 /// goals, the environment's own token left out of their text.
@@ -115,7 +120,8 @@ async fn the_audio_drawn_moves_the_bye_alone() {
         let config = config.with(callfuzz::Dim::Codecs, 60);
         let config = FuzzConfig { call_seed: Some(n), replayed_call_id: true, ..config };
         let cells = Cells::new(&Filter::parse("xfer=none").unwrap(), config, true).unwrap();
-        let env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", token);
+        let mut env = CallEnv::for_functional(&alice, &bob, None, bob.addr(), "X-Test", token);
+        env.media = [CALLER, CALLEE].map(|role| (role, MEDIA.parse().unwrap())).to_vec();
         (cells.build(&env).expect("the call builds"), cells.audio_of(n).unwrap())
     };
     let (mut moved, mut dialled) = (0, 0);

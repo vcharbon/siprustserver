@@ -2,6 +2,8 @@
 //! one line per call that carried audio, written as the call ends and read
 //! back by a judge that has the run's directory alone.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::carried::Carried;
@@ -20,6 +22,10 @@ pub struct Line {
     pub call_id: String,
     /// Whether the call was answered: its parties talked.
     pub talked: bool,
+    /// Whether they talked no longer than a listener may miss, so that nothing
+    /// missed can fail it.
+    #[serde(default)]
+    pub too_short: bool,
     /// The words of what its audio was drawn as that came to pass before its
     /// end, each once ([`crate::dims`]).
     pub held: Vec<String>,
@@ -27,6 +33,10 @@ pub struct Line {
     /// talked.
     #[serde(default)]
     pub carried: Option<[Carried; 2]>,
+    /// The packets the media rules charge to the system, by `<rule>/<kind>`: of
+    /// a kind no finding is made of, measured alone.
+    #[serde(default)]
+    pub charged: BTreeMap<String, u64>,
     /// Why each stream its judge could not verify was not judged.
     pub unverified: Vec<String>,
     /// Its findings of the check [`MEDIA`], one per clause; the call's own

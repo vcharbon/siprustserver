@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use callfuzz::{call_seed, FuzzConfig, FuzzWrap, Policy, Requester, Rng};
+use callfuzz::{call_seed, FuzzConfig, FuzzWrap, Policy, Rng};
 use callshapes::generator::{self, AfterAnswer, Cell, Ending, Talk};
 use callshapes::plan::{Script, Stage};
 use callshapes::shapes::default_binder;
@@ -13,7 +13,7 @@ use scenario_harness::actor::{ActorCall, ActorScenario, Branch, GoalStep};
 use scenario_harness::realcall::{CallEnv, ScenarioId};
 use scenario_harness::StepError;
 
-use crate::audio::{binds_events, carried_by, Admits, Drawn, CALLER};
+use crate::audio::{binds_events, carried_by, Admits, Drawn};
 
 /// The shape's id.
 pub const CELL_ID: &str = "fz_cell";
@@ -147,11 +147,11 @@ impl ActorScenario for Cells {
     }
 
     /// The next call: its cell's plan under every dimension of the
-    /// draw. A plan whose parties may refuse a renegotiation says so. A
-    /// party the environment gives a media address states it, and the BYE
-    /// waits until what was drawn on the call's audio came to pass. A REFER,
-    /// then a move of it where the environment says where to, are its last acts
-    /// before the BYE.
+    /// draw. A plan whose parties may refuse a renegotiation says so. Nothing is
+    /// drawn on the audio of a call whose environment gives no media address.
+    /// A party given one states it, and the BYE waits until what was drawn on
+    /// the call's audio came to pass. A REFER, then a move of it where the
+    /// environment says where to, are its last acts before the BYE.
     fn build(&self, env: &CallEnv<'_>) -> Result<ActorCall, StepError> {
         let seed = self.seed_for(&env.token, true);
         let cell = self.cell_of(seed);
@@ -159,15 +159,13 @@ impl ActorScenario for Cells {
             true => generator::probed_plan(&cell, default_binder()),
             false => generator::plan(&cell, default_binder()),
         };
-        let audio = self.audio_of(seed);
+        let audio = self.audio_of(seed).filter(|_| !env.media.is_empty());
         let mut lasts_ms = audio.as_ref().map(Drawn::lasts_ms);
         let moves = audio.as_ref().and_then(|audio| {
             let moves = audio.moves?;
             Some((moves, env.media_at(moves.roles()[1])?))
         });
-        let refers = audio.as_ref().filter(|_| env.media_at(CALLER).is_some());
-        let refers = refers.and_then(|audio| audio.refers);
-        if let Some(party) = refers {
+        if let Some(party) = audio.as_ref().and_then(|audio| audio.refers) {
             plan.stages.push([Stage::Script, Stage::Callee][party](REFERS));
         }
         if let Some((moves, to)) = moves {
@@ -193,11 +191,9 @@ impl ActorScenario for Cells {
         }
         let mut drawn = callfuzz::drawn().lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(draw) = drawn.get_mut(&env.token) {
+            draw.refusals.extend(audio.iter().flat_map(Drawn::refusals));
             let audio = audio.map(|audio| format!("{audio} | ")).unwrap_or_default();
             draw.desc = format!("{cell} | {audio}{}", draw.desc);
-            let requester = |party: usize| [Requester::Caller, Requester::Callee][party];
-            draw.refusals.extend(refers.map(|party| (requester(party), "REFER", 405, None)));
-            draw.refusals.extend(moves.and_then(|(moves, _)| moves.refusal()));
         }
         Ok(call)
     }
