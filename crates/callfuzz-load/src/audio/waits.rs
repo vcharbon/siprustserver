@@ -166,18 +166,15 @@ mod tests {
         assert_eq!(begun(&sent, 3060), [(1, 3001, true), (2, 1, true), (3, 1, true)]);
     }
 
-    /// A way closed twice for 100 ms, nothing heard of what was sent until it
-    /// opened for the third time.
+    /// A way open for 22 ms, then 5, nothing heard of what was sent until it opened
+    /// for the third time.
     #[test]
     fn a_wait_for_what_was_lost_stands_while_the_way_is_closed() {
-        let packet = |sent_ms, heard_ms| Packet { sent_ms, heard_ms, owed: true };
-        let packets = [(0, None), (20, None), (150, None), (290, Some(295))];
-        let waits = waits(
-            &packets.map(|(at, heard)| packet(at, heard)),
-            &[(0, 30), (140, 160), (280, 400)],
-        );
+        let packet = |(sent_ms, heard_ms)| Packet { sent_ms, heard_ms, owed: true };
+        let packets = [(0, None), (20, None), (143, None), (285, Some(290))].map(packet);
+        let waits = waits(&packets, &[(0, 22), (140, 145), (280, 400)]);
         let wait = |ms, begins| Some(Wait { ms, ended: true, begins });
-        assert_eq!(waits, [wait(65, true), wait(45, false), wait(25, false), wait(5, true)]);
+        assert_eq!(waits, [wait(37, true), wait(17, false), wait(12, false), wait(5, true)]);
     }
 
     /// Two packets swapped by their sender's path, each heard as it left.

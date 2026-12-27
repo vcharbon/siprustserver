@@ -47,3 +47,16 @@ fn a_leap_the_party_made_and_the_system_was_to_clean_is_the_systems() {
     let leapt: Vec<u16> = (1050..1110).collect();
     assert_eq!(fields(&leapt, &leapt), ["sequence", "timestamp"]);
 }
+
+/// Two packets 30 numbers apart, one numbered between them sent once: in their
+/// numbering, or in another its party leapt from.
+#[test]
+fn a_number_sent_at_another_time_of_the_stream_tells_no_order() {
+    let two = trace(&[(ALICE, RELAY_A, 0xA, 50, 0), (ALICE, RELAY_A, 0xA, 80, 0)]);
+    let [before, now] = two.records() else { panic!("{two:?}") };
+    for (timestamp, told) in [(160 * 60, true), (160 * 6000, false)] {
+        let numbers = BTreeSet::from([(0xA, 60, timestamp)]);
+        assert_eq!(super::out_of_order(before, now, &numbers), told, "{timestamp}");
+        assert_eq!(super::out_of_order(now, before, &numbers), told, "{timestamp}");
+    }
+}
