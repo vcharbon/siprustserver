@@ -24,6 +24,10 @@ const LAST_MS: u64 = 700;
 const MAX_CHANGES: usize = 3;
 const MAX_CHANGES_IN_A_ROW: u64 = 6;
 
+/// The least talk before and after a leap, in ms: a receiver follows one once
+/// two packets in a row are numbered after it (RFC 3550 §A.1).
+const BESIDE_A_LEAP_MS: u64 = 3 * PTIME_MS;
+
 /// The most talk on either side of a digit, in ms.
 const BESIDE_DIGITS_MS: u64 = 200;
 
@@ -498,7 +502,7 @@ impl Draw<'_> {
     }
 
     /// The talks `changes` make of `party`'s, each change placed. A talk holds
-    /// a packet, and its digits, whatever the gap.
+    /// a packet, its digits and what a leap beside it needs, whatever the gap.
     fn placed(&mut self, party: usize, changes: Changes) -> Vec<Talk> {
         let mut rng = self.seed.fork(["audio-caller", "audio-callee"][party]);
         let gap = self.config.change_gap;
@@ -514,7 +518,10 @@ impl Draw<'_> {
                 self.note(Dim::Digits, party, When::After(talk.from_ms + at_ms), text);
                 at_ms += lasts_ms + 100 + rng.below(200).min(gap.from_ms());
             }
-            let holds_ms = if talk.digits.is_empty() { PTIME_MS } else { at_ms + beside_ms };
+            let digits_ms = if talk.digits.is_empty() { PTIME_MS } else { at_ms + beside_ms };
+            let mut beside = changes.list.iter().skip(nth.saturating_sub(1)).take(1 + nth.min(1));
+            let leaps = beside.any(|change| change.dim() == Dim::Leap);
+            let holds_ms = digits_ms.max(if leaps { BESIDE_A_LEAP_MS } else { 0 });
             let until_ms = talk.from_ms + gap.draw(&mut rng).max(holds_ms);
             let Some(change) = changes.list.get(nth).copied() else {
                 self.lasts(until_ms.max(talk.from_ms + self.last_ms()));

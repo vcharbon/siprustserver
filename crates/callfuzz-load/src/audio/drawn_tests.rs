@@ -44,12 +44,13 @@ fn every(gap: &str) -> FuzzConfig {
 }
 
 /// No change comes sooner than the gap says nor under a packet after the one
-/// before it, one with no digit in its way comes no later than it says, and
-/// the last talk can be missed past the 500 ms the judgement fails on.
+/// before it, one with no digit in its way comes no later than it says, or than
+/// a leap needs, and the last talk can be missed past the 500 ms the judgement
+/// fails on.
 #[test]
 fn every_change_comes_its_gap_after_the_one_before() {
     for (gap, from_ms, below_ms, row) in
-        [("1200-2000", 1200, 2000, 3), ("300", 300, 301, 6), ("0", 20, 21, 6)]
+        [("1200-2000", 1200, 2000, 3), ("300", 300, 301, 6), ("0", 20, 61, 6)]
     {
         let config = every(gap);
         let mut most = 0;
