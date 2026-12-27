@@ -204,6 +204,7 @@ mod replication_hold;
 mod replication_round_trip;
 mod request_open_beside_a_keepalive;
 mod request_settled_by_the_copy;
+mod rerouted_callee_crossing_a_cancel;
 mod response_across_two_proxies;
 mod restart_ahead_support;
 mod restart_bound_of_a_quiet_call;
