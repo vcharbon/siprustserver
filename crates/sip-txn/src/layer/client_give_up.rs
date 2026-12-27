@@ -153,7 +153,7 @@ impl Owner {
     /// its provisional ends on it, not on Timer B.
     ///
     /// The bound is measured from the ORIGINAL SEND, on another node where the
-    /// transaction is a seed ([`Transaction::invite_left`]: its callee's time to
+    /// transaction is a seed (`Transaction::invite_left`: its callee's time to
     /// repeat a 2xx at least), so its configured ordering against the app's
     /// setup/no-answer deadline holds however late the provisional arrives. No-op for a non-INVITE, a txn already re-armed —
     /// a second provisional never extends the bound — a txn that gave up, and
