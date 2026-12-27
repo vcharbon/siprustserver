@@ -180,7 +180,8 @@ pub(super) async fn answer_initial_invite(
 }
 
 /// The losing fork's LATE 200 the answer left owed, once the winner's ACK
-/// arrived: under the losing fork's own tag on the same transaction, the
+/// arrived and unless a CANCEL took it back
+/// ([`cancel_pending_initial`](super::react::cancel_pending_initial)): under the losing fork's own tag on the same transaction, the
 /// txn's sticky tag staying the winner's (RFC 3261 §13.2.2.4).
 pub(super) async fn send_late_loser(st: &mut ActorState<'_>) -> Result<(), StepError> {
     let Some(late) = st.late_loser.take() else { return Ok(()) };

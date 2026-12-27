@@ -520,3 +520,43 @@ async fn a_callee_without_ring_on_cancel_sends_no_provisional_after_the_cancel()
     assert_eq!(sent[ok + 1], "SIP/2.0 487 Request Terminated", "bob sent {sent:?}");
     h.finish().await;
 }
+
+/// The statuses of `from`'s finals to its INVITE, each with its To-tag, in
+/// send order.
+fn invite_finals(h: &Harness, from: std::net::SocketAddr) -> Vec<(u16, String)> {
+    h.wire_entries()
+        .iter()
+        .filter(|e| e.from == from)
+        .filter_map(|e| {
+            let id = sip_message::sniff::identity(&e.raw);
+            let status = id.status.filter(|s| *s >= 200 && id.cseq_method == Some("INVITE"))?;
+            Some((status, id.to_tag.unwrap_or_default().to_string()))
+        })
+        .collect()
+}
+
+/// A forking callee owing a losing fork's late 200 takes the CANCEL between
+/// its winner's 200 and that 200's ACK: the INVITE is cancelled, so the losing
+/// fork sends no 2xx (RFC 3261 §9.2).
+#[tokio::test(start_paused = true)]
+async fn a_cancel_taken_after_the_winner_s_200_leaves_the_loser_without_its_own() {
+    let h = Harness::new("actor-cancel-before-late-loser");
+    let alice = h.agent("alice", "127.0.0.1:5060").await;
+    let bob = h.agent("bob", "127.0.0.1:5070").await;
+    let ring = Duration::from_millis(10);
+    let mut call = cancel_crossing_plan(&alice, &bob, ring, Duration::from_millis(9));
+    call.actors[1].disposition = Disposition::ForkingRing {
+        tags: &["f1", "f2"],
+        winner: ForkWinner::Tag("f2"),
+        ring,
+        reliable: false,
+        loser_late_200: Some("f1"),
+    };
+    let verdict = run_call(call, Duration::from_secs(5)).await;
+    assert!(verdict.is_ok(), "the 200-wins call must confirm and tear down OK, got {verdict:?}");
+    let sent = lines_from(&h, alice.addr());
+    let at = |method: &str| sent.iter().position(|l| l.starts_with(method));
+    assert!(at("CANCEL").is_some() && at("CANCEL") < at("ACK"), "alice sent {sent:?}");
+    assert_eq!(invite_finals(&h, bob.addr()), [(200, "f2".to_string())]);
+    h.finish().await;
+}

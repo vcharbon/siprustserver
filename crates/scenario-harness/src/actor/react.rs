@@ -27,7 +27,8 @@ use crate::{Inbound, ServerTxn, StepError};
 
 /// The CANCEL automatic's 487 half (RFC 3261 §9.2), shared by the live CANCEL
 /// arm (right after its 200) and the requeue of a stale parked CANCEL (whose
-/// 200 went out at park time): take the pending initial-INVITE target — a
+/// 200 went out at park time): drop the losing fork's late `200` still owed,
+/// since a cancelled INVITE draws no further 2xx, then take the pending initial-INVITE target — a
 /// disposition hold (timed / reliable / silent), the script-BOUND initial
 /// INVITE, or the parked initial — answer `487 Request Terminated` on it and
 /// terminate the leg. When the target was script-claimed (bound or parked),
@@ -41,6 +42,7 @@ pub(super) async fn cancel_pending_initial(
     now: Instant,
     record_stray: bool,
 ) -> Result<(), StepError> {
+    st.late_loser = None;
     let mut consumed: Option<&'static str> = None;
     let held = st
         .pending_answer
