@@ -54,12 +54,12 @@ pub struct Signature {
     pub findings: u64,
     /// The distinct calls among them.
     pub calls: u64,
-    /// The calls that showed it first ([`by_call`]), each counted under one
-    /// signature alone.
+    /// The calls that showed it first, by [`Finding::at_ms`], each counted
+    /// under one signature alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first: Option<u64>,
-    /// The words of the draw over-represented among those calls
-    /// ([`telling`]), where the lane states what its passing calls drew.
+    /// The words of the draw over-represented among those calls, where the
+    /// lane states what its passing calls drew.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<Word>,
 }
