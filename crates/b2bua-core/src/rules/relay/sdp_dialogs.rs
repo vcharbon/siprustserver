@@ -5,7 +5,7 @@
 //! stack composes inside a dialog continues the session the stack stated there,
 //! or opens the dialog's session where it stated none.
 
-use call::{Call, Dialog, DialogId, DialogSdpSession, Leg, LegState};
+use call::{Call, Dialog, DialogId, DialogSdpSession, Leg};
 use sip_message::Method;
 
 use super::owned_origin::next_owned_origin_on;
@@ -77,9 +77,9 @@ pub(super) fn dialog_session_mut<'a>(
 
 /// Gives dialog `id` of leg `leg_id` a session state of its own as a
 /// description first crosses it: a copy of the leg's own, the opening state
-/// while the leg is unconfirmed. So does a fork that lost, still sent the
-/// answer to an offer it made: that answer moves nothing on the confirmed
-/// dialog. Nothing for the confirmed dialog, whose state is the leg's, for no
+/// while the leg is unconfirmed. A fork that lost, still sent the answer to an
+/// offer it made, starts from the confirmed dialog's state as it stands, and
+/// that answer moves nothing on the confirmed dialog. Nothing for the confirmed dialog, whose state is the leg's, for no
 /// such dialog, or for one that holds a state already.
 pub(super) fn start_early_session(call: &mut Call, leg_id: &str, id: &DialogId) {
     let caller = call.a_leg.leg_id == leg_id;
@@ -130,11 +130,10 @@ pub fn next_origin_in_dialog(leg: &Leg, remote_tag: &str) -> Option<String> {
 }
 
 /// [`next_origin_in_dialog`] for `dialog`, the dialog of `leg` a message
-/// names, on either side of the call: its own state while `leg` is
-/// unconfirmed and it carries one, the leg's otherwise.
+/// names, on either side of the call: its own state where it carries one, the
+/// leg's otherwise.
 pub fn next_origin_on(leg: &Leg, dialog: &Dialog) -> Option<String> {
-    let early = (leg.state() != LegState::Confirmed).then_some(dialog.sdp_session.as_ref());
-    next_version(early.flatten().unwrap_or(&leg.sdp_session))
+    next_version(dialog.sdp_session.as_ref().unwrap_or(&leg.sdp_session))
 }
 
 /// For each re-INVITE `call` sent and holds on a dialog of its legs, the

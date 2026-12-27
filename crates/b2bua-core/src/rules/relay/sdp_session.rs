@@ -84,8 +84,8 @@
 //! composed as that session's author would) leaves as written and counts as a
 //! version the stack stated; the author's later descriptions in that dialog
 //! are then restated above it as on a confirmed one. Each early dialog of a
-//! leg keeps its own session state until one of them confirms (RFC 3261
-//! §12.1.2): a leg the stack dialled tells them apart by the peer's tag, the
+//! leg keeps its own session state, the confirming one handing its to the leg
+//! (RFC 3261 §12.1.2): a leg the stack dialled tells them apart by the peer's tag, the
 //! caller's leg by this stack's.
 //!
 //! Streams grouped under BUNDLE (RFC 8843) are out of scope, as for an answer
@@ -160,9 +160,9 @@ pub use super::leaving::{Author, Leaving};
 /// its 2xx's offer for its sender's, and this stack's 2xx to a PRACK naming a
 /// reliable provisional that carried this stack's offer, for `dialog`. An
 /// answer going back to its author's leg is put in that author's stream order
-/// as the stack laid the offer on the author's dialog it came on. While `leg_id` is unconfirmed, each of its early dialogs
-/// carries its own state: on a leg this stack dialled the opening INVITE's
-/// until something crosses it, told apart by the peer's tag; on the caller's
+/// as the stack laid the offer on the author's dialog it came on. Each dialog
+/// of `leg_id` but the confirmed one carries its own state: on a leg this
+/// stack dialled the opening INVITE's until something crosses it, told apart by the peer's tag; on the caller's
 /// leg none until a description crosses it, told apart by this stack's tag
 /// (RFC 3261 §12.1.2). The leg keeps the opening state, and
 /// [`adopt_confirmed_dialog`](super::adopt_confirmed_dialog) /
