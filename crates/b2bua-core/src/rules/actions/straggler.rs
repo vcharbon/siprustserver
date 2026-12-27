@@ -129,7 +129,7 @@ impl ActionExecutor<'_> {
         if released.is_some() {
             return;
         }
-        let reasons = Relayed::headers(crossed_cancel::reason_lines(ctx.call, leg, self.config));
+        let reasons = Relayed::headers(crossed_cancel::reason_lines(ctx.call, leg, ctx.config));
         let Some(bye) = self.bye_on_dialog(marks, leg, &straggler, None, reasons, None) else {
             return;
         };

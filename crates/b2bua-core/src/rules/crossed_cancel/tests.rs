@@ -66,7 +66,7 @@ fn the_calls_stated_headers_for_a_bye_apply() {
         every_message: [("X-Every".into(), HeaderUpdate::line("1"))].into(),
         by_kind: vec![
             kind("BYE", "reason", HeaderUpdate::line("SIP;cause=480")),
-            kind("INFO", "X-Info", HeaderUpdate::line("1")),
+            kind("INFO", "X-Other", HeaderUpdate::line("1")),
         ],
         ..Default::default()
     };

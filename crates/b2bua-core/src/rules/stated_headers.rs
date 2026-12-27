@@ -13,8 +13,8 @@
 //! and every message the transaction layer builds on its own (a CANCEL's
 //! `200`, the `487` answering the cancelled INVITE, the release-time answer to
 //! a pending INVITE) take none, save the BYE whose lines a seed hands that layer
-//! ([`on_bye_lines`]), nor does the ACK of a non-2xx final, whether
-//! that layer or a turn builds it ([`crate::effects::OutboundTxnMode::HopAck`]).
+//! (`on_bye_lines`), nor does the ACK of a non-2xx final, whether that layer or
+//! a turn builds it ([`crate::effects::OutboundTxnMode::HopAck`]).
 //!
 //! A `Reason` states the cause of a rejection someone decided (RFC 3326), so on
 //! a final this stack authors for the initial INVITE a stated one never replaces

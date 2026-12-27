@@ -33,7 +33,7 @@ pub(crate) fn reason_lines(call: RuleCall<'_>, leg: &Leg, config: &B2buaConfig) 
 }
 
 /// Every line past the dialog's own of that BYE on `leg`, a leg of `call`: its
-/// [`reason_lines`], then the call's stated headers ([`stated_headers`]), with the
+/// `Reason` lines (RFC 3326 §2), then the call's stated headers ([`stated_headers`]), with the
 /// statements skipped.
 pub fn bye_lines(
     call: &Call,
