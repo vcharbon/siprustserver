@@ -5,9 +5,10 @@
 //! §17.1.1.3, ADR-0055 §12). A final the layer matched draws no ACK of the
 //! turn's, nor does one whose extension does not verify.
 
+use b2bua_sdk::config::Front;
 use b2bua_sdk::event::CallEvent;
-use call::{Call, Direction, LegState};
-use sip_message::header::HeaderValue;
+use call::{Call, Dialog, DialogState, Direction, LegState};
+use sip_message::header::{HeaderName, HeaderValue};
 use sip_message::parser::custom::CustomParser;
 use sip_message::SipParser;
 
@@ -63,6 +64,17 @@ const REINVITE: u32 = 2;
 /// The callee's 487 to the INVITE sent on `c-1` from `sender` at `cseq`, the
 /// via-extension signed under `k`.
 fn refused(call: &Call, sender: (&str, u16), cseq: u32, k: &sip_ids::SigningKey) -> CallEvent {
+    refused_on(call, "c-1", sender, cseq, k)
+}
+
+/// [`refused`], the INVITE sent on `leg`.
+fn refused_on(
+    call: &Call,
+    leg: &str,
+    sender: (&str, u16),
+    cseq: u32,
+    k: &sip_ids::SigningKey,
+) -> CallEvent {
     let facts = RequestFacts { method: "INVITE", uri: CALLEE_URI, route: "", offer: true };
     let via = build_call_via(
         &StackIdentityOpts {
@@ -70,7 +82,7 @@ fn refused(call: &Call, sender: (&str, u16), cseq: u32, k: &sip_ids::SigningKey)
             local_ip: sender.0,
             local_port: sender.1,
             call_ref: &call.call_ref,
-            leg: "c-1",
+            leg,
             incarnation_mark: call.incarnation_mark(),
             is_emergency: false,
             backup: Some("w1"),
@@ -97,16 +109,27 @@ fn turn_on_the_487(call: Call, sender: (&str, u16), matched_client_txn: bool) ->
 
 /// The turn `call` takes on `event`, a final to `c-1`'s INVITE.
 fn turn_on(call: Call, event: &CallEvent, matched_client_txn: bool) -> HandlerResult {
-    let config = config();
+    turn_of(&config(), call, ("c-1", Direction::FromB), event, matched_client_txn)
+}
+
+/// The turn `call` takes under `config` on `event`, a final to an INVITE sent
+/// on `leg`.
+fn turn_of(
+    config: &B2buaConfig,
+    call: Call,
+    (leg, direction): (&str, Direction),
+    event: &CallEvent,
+    matched_client_txn: bool,
+) -> HandlerResult {
     let rules = default_rules();
     let obligations = ObligationSet::core();
-    let fw = Framework { config: &config, rules: &rules, obligations: &obligations };
+    let fw = Framework { config, rules: &rules, obligations: &obligations };
     let call_ref = call.call_ref.clone();
     let input = TurnInput {
         event,
         call_ref: &call_ref,
-        source_leg_id: "c-1",
-        direction: Direction::FromB,
+        source_leg_id: leg,
+        direction,
         resolved: Default::default(),
         matched_client_txn,
         now_ms: 1_000,
@@ -175,6 +198,103 @@ fn an_unmatched_non_2xx_no_worker_signed_draws_no_ack() {
         let event = refused(&call, sender, cseq, &forged);
         assert_eq!(acks_of(&turn_on(call, &event, false)), Vec::<String>::new());
     }
+}
+
+/// Where the front proxy is.
+const PROXY: (&str, u16) = ("192.0.2.80", 5080);
+/// The two routes the front proxy recorded.
+const BY_THE_PROXY: [&str; 2] =
+    ["<sip:192.0.2.80:5080;outbound;lr>", "<sip:192.0.2.80:5080;e=0;lr>"];
+/// Two loose routers past a node with no front proxy.
+const LOOSE: [&str; 2] = ["<sip:192.0.2.50:5062;lr>", "<sip:192.0.2.51;lr>"];
+
+/// [`call_with_an_ended_dial`], its leg `leg` holding the dialog the 487 names
+/// in `state`, routed by `routes`, its remote target moved since [`CALLEE_URI`].
+fn call_with_a_dialog(leg: &str, state: DialogState, routes: &[&str]) -> Call {
+    let mut call = call_with_an_ended_dial();
+    let mut dialog = Dialog::new("w1-tag", "caroltag", state, i64::from(REINVITE));
+    dialog.remote_target = "sip:carol@192.0.2.99".into();
+    dialog.route_set = routes.iter().map(|r| r.to_string()).collect();
+    call::helpers::update_leg(&mut call, leg, |l| l.dialogs.insert(dialog));
+    call
+}
+
+/// The Request-URI, the Route rows and the destination of the one unheld ACK a
+/// node behind `front` sends for the 487 to the INVITE numbered `cseq` that
+/// `sender` sent on `leg` of `call`.
+fn ack_path(
+    front: Front,
+    call: Call,
+    leg: (&str, Direction),
+    (sender, cseq): ((&str, u16), u32),
+) -> (String, Vec<String>, (String, u16)) {
+    let config = B2buaConfig { front, ..config() };
+    let event = refused_on(&call, leg.0, sender, cseq, &key());
+    let result = turn_of(&config, call, leg, &event, false);
+    let [answer] = result.effects.unheld.as_slice() else {
+        panic!("one unheld answer: {:?}", result.effects.unheld)
+    };
+    let OutboundBody::Request(ack) = &answer.ack.body else { panic!("a request") };
+    let routes = ack.raw(HeaderName::Route).map(str::to_string).collect();
+    (ack.request_uri().text().into_owned(), routes, answer.ack.destination.clone())
+}
+
+fn proxied() -> Front {
+    Front::single_face(PROXY.0, PROXY.1)
+}
+
+fn at((host, port): (&str, u16)) -> (String, u16) {
+    (host.to_string(), port)
+}
+
+/// The two legs a re-INVITE is sent on.
+const LEGS: [(&str, Direction); 2] = [("a", Direction::FromA), ("c-1", Direction::FromB)];
+
+/// The ACK of a refused re-INVITE states the Request-URI the INVITE had and
+/// its dialog's route set, one row per route, and goes to its next hop (RFC
+/// 3261 §17.1.1.2, §17.1.1.3), whichever node sent the INVITE and whichever
+/// leg it went on.
+#[test]
+fn a_reinvite_on_a_held_dialog_is_acked_on_its_route_set() {
+    for leg in LEGS {
+        for sender in [THIS, OTHER] {
+            let held = |routes| call_with_a_dialog(leg.0, DialogState::Confirmed, routes);
+            assert_eq!(
+                ack_path(proxied(), held(&BY_THE_PROXY), leg, (sender, REINVITE)),
+                (CALLEE_URI.into(), BY_THE_PROXY.map(String::from).to_vec(), at(PROXY)),
+                "behind the front proxy, on {leg:?} from {sender:?}"
+            );
+            assert_eq!(
+                ack_path(Front::Standalone, held(&LOOSE), leg, (sender, REINVITE)),
+                (CALLEE_URI.into(), LOOSE.map(String::from).to_vec(), at(("192.0.2.50", 5062))),
+                "with no front proxy, on {leg:?} from {sender:?}"
+            );
+        }
+    }
+}
+
+/// A strict first route is the Request-URI, and the remote target the INVITE
+/// had the last route (RFC 3261 §12.2.1.1).
+#[test]
+fn a_reinvite_on_a_strict_route_set_is_acked_as_it_left() {
+    let strict = ["<sip:192.0.2.60:5064>", "<sip:192.0.2.51;lr>"];
+    let call = call_with_a_dialog("c-1", DialogState::Confirmed, &strict);
+    let routes = vec![strict[1].to_string(), format!("<{CALLEE_URI}>")];
+    assert_eq!(
+        ack_path(Front::Standalone, call, LEGS[1], (THIS, REINVITE)),
+        ("sip:192.0.2.60:5064".into(), routes, at(("192.0.2.60", 5064)))
+    );
+}
+
+/// The INVITE that dialled the leg left before the dialog its 18x opened, and
+/// so without its route set: its 487 is ACKed from the extension.
+#[test]
+fn another_owners_dial_refused_on_an_early_dialog_is_acked_from_its_extension() {
+    let call = call_with_a_dialog("c-1", DialogState::Early, &BY_THE_PROXY);
+    assert_eq!(
+        ack_path(proxied(), call, LEGS[1], (OTHER, DIAL)),
+        (CALLEE_URI.into(), vec!["<sip:192.0.2.80:5080;lr>".to_string()], at(PROXY))
+    );
 }
 
 /// The second home of a node of two homes, its first `127.0.0.1:5091`.
