@@ -28,6 +28,11 @@ use crate::wire::WireView;
 /// undecidable. Where it came earlier, or behind the final, the PRACK is
 /// charged however close to the ACK.
 ///
+/// The call that needs it: a callee sends a reliable 183 and its 4xx within a
+/// millisecond, and a UAC under audit whose transaction layer ACKs on its own
+/// answers with the ACK, then the PRACK of the 183. That UAC is right, and a
+/// stack that holds the ACK for its user never meets the case.
+///
 /// A 2xx, and a re-INVITE's final, end no dialog: neither is an occasion.
 /// A PRACK the sender took and passed on is undecidable: a hop is not a UAC.
 ///
