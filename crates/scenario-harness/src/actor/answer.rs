@@ -24,8 +24,9 @@ use super::state::Observation;
 use crate::agent::top_via_branch;
 use crate::{ServerTxn, StepError};
 
-/// A ring/answer scheduled for `at` — held as its own interruptible arm so a CANCEL that lands
-/// before it fires answers `487` on the retained INVITE txn instead of racing an inline sleep.
+/// A ring/answer scheduled for `at` — held as its own interruptible arm so a
+/// CANCEL that lands before it fires answers `487` on the retained INVITE txn
+/// instead of racing an inline sleep.
 pub(super) struct TimedAnswer {
     pub(super) at: Instant,
     /// The pending UAS INVITE transaction — answered `200` when the timer fires
@@ -181,8 +182,9 @@ pub(super) async fn answer_initial_invite(
 
 /// The losing fork's LATE 200 the answer left owed, once the winner's ACK
 /// arrived and unless a CANCEL took it back
-/// ([`cancel_pending_initial`](super::react::cancel_pending_initial)): under the losing fork's own tag on the same transaction, the
-/// txn's sticky tag staying the winner's (RFC 3261 §13.2.2.4).
+/// ([`cancel_pending_initial`](super::react::cancel_pending_initial)): under
+/// the losing fork's own tag on the same transaction, the txn's sticky tag
+/// staying the winner's (RFC 3261 §13.2.2.4).
 pub(super) async fn send_late_loser(st: &mut ActorState<'_>) -> Result<(), StepError> {
     let Some(late) = st.late_loser.take() else { return Ok(()) };
     let (mut uas, loser) = *late;

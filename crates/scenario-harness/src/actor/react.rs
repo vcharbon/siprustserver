@@ -1,7 +1,7 @@
 //! The reactive answer policy — dispatch whatever arrives, whenever it
 //! arrives: the inbound-request answer table (re-INVITE→200+SDP, NOTIFY→200,
-//! REFER→405, BYE→200+terminate, CANCEL→200+487, ACK→absorb, a request on a dialog the
-//! party sent a BYE on→481) and the CANCEL automatic.
+//! REFER→405, BYE→200+terminate, CANCEL→200+487, ACK→absorb, a request on a
+//! dialog the party sent a BYE on→481) and the CANCEL automatic.
 //! Response folding does NOT live here — see [`super::response`]; the initial-
 //! INVITE disposition entry lives in [`super::answer`].
 
@@ -27,8 +27,7 @@ use crate::{Inbound, ServerTxn, StepError};
 
 /// The CANCEL automatic's 487 half (RFC 3261 §9.2), shared by the live CANCEL
 /// arm (right after its 200) and the requeue of a stale parked CANCEL (whose
-/// 200 went out at park time): drop the losing fork's late `200` still owed,
-/// since a cancelled INVITE draws no further 2xx, then take the pending initial-INVITE target — a
+/// 200 went out at park time): take the pending initial-INVITE target — a
 /// disposition hold (timed / reliable / silent), the script-BOUND initial
 /// INVITE, or the parked initial — answer `487 Request Terminated` on it and
 /// terminate the leg. When the target was script-claimed (bound or parked),
@@ -37,6 +36,7 @@ use crate::{Inbound, ServerTxn, StepError};
 /// late CANCEL "has no effect on the call", §9.2). `record_stray: false` on the
 /// accepted-delta path: the acceptance's own `AcceptedDelta` entry is the
 /// record (a blessed substitution must not double-book as divergence).
+/// A losing fork's late `200` still owed is never sent once the caller cancelled.
 pub(super) async fn cancel_pending_initial(
     st: &mut ActorState<'_>,
     now: Instant,

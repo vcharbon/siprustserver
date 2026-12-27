@@ -7,12 +7,13 @@
 //! peer's copies of one message up to the ladder's re-sends at any pace and
 //! past them at most one per T1 within 64·T1 (§13.3.1.4, §17.2.1, §17.2.2;
 //! ADR-0063 §1), so the echoes of one message stay under [`ECHO_CAP`]:
-//! reaching it is an overrun, the answerer looping with the peer. An INVITE a non-2xx final answered is echoed only within
-//! [`REFUSED_INVITE_WINDOW`] of that final: its answerer keeps the transaction
-//! only T4 past the ACK (§17.2.1, Timer I), and a copy after it is a new
-//! INVITE. A request a 481 answered is never echoed: its answerer holds
-//! nothing the request names (§12.2.2) and may answer each copy as a
-//! stateless UAS does (§8.2.7, ADR-0063 §1), one answer per copy.
+//! reaching it is an overrun, the answerer looping with the peer. An INVITE a
+//! non-2xx final answered is echoed only within [`REFUSED_INVITE_WINDOW`] of
+//! that final: its answerer keeps the transaction only T4 past the ACK
+//! (§17.2.1, Timer I), and a copy after it is a new INVITE. A request a 481
+//! answered is never echoed: its answerer holds nothing the request names
+//! (§12.2.2) and may answer each copy as a stateless UAS does (§8.2.7,
+//! ADR-0063 §1), one answer per copy.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;

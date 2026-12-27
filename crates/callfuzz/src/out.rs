@@ -15,10 +15,10 @@
 //! - `findings.jsonl`, one [`Finding`] per failed check, a call's or the
 //!   run's: `run`, `sig`, `check`, `clause`, `shape`, `phase`, `step`,
 //!   `rule`, `expected`, `observed`, `at_ms` (when the call showed it, on
-//!   the clock of `messages.jsonl`, absent where not known), `seed`, `call_id`, `draw`, `ladder`,
-//!   `replay`. `sig` ([`signature`]) hashes check, clause, rule and step
-//!   (a timeout's step left out), counters stripped: one failure mode is one
-//!   signature across calls and runs.
+//!   the clock of `messages.jsonl`, absent where not known), `seed`,
+//!   `call_id`, `draw`, `ladder`, `replay`. `sig` ([`signature`]) hashes
+//!   check, clause, rule and step (a timeout's step left out), counters
+//!   stripped: one failure mode is one signature across calls and runs.
 //! - `messages.jsonl`, one [`Message`] per datagram of the calls [`Keep`]
 //!   keeps (every failing call, or every call): `seed`, `call_id`, `t_ms`,
 //!   `leg`, `src`, `dst`, `fault` (`dup`, `late`, `dropped` or null),
@@ -37,7 +37,8 @@
 //! `callfuzz-out` binary judges a load generator's run from its records, its
 //! draws and its whole message log ([`judge`]) and reads a run back: a call's
 //! ladder, its pcapng, the signatures new against a baseline run, two runs of
-//! the same calls side by side ([`compare`]), `TRIAGE.md` again. It also feeds the writer from JSON lines ([`ingest`]).
+//! the same calls side by side ([`compare`]), `TRIAGE.md` again. It also feeds
+//! the writer from JSON lines ([`ingest`]).
 //!
 //! ```text
 //! # the failure modes of a round of runs, most frequent first
