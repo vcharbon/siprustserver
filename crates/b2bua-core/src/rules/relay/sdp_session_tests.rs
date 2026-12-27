@@ -11,7 +11,9 @@ use sip_message::{
 use super::{continue_crossing, continue_on_leg, Answers, Author, Carried, Crossing, Leaving};
 use crate::config::{AsWritten, B2buaConfig, SdpCrossing, SdpForm, SdpFormPolicy};
 use crate::initial_invite::build_initial_call;
-use crate::rules::relay::{adopt_confirmed_dialog, next_origin_in_dialog, Rides};
+use crate::rules::relay::{
+    adopt_confirmed_dialog, next_origin_in_dialog, next_origin_on, next_owned_origin_on, Rides,
+};
 use crate::test_call::{invite, src};
 
 /// A service policy that re-serializes a peer's description once the call has
@@ -649,6 +651,36 @@ fn each_early_dialog_keeps_its_own_session() {
         "o=alice 1 3 IN IP4 192.0.2.1",
         "above the stack's version in f1"
     );
+}
+
+/// Once `f2` confirmed and its session went on, a description composed on the
+/// retired `f1` is one above what `f1` holds, under the author's origin and
+/// under one this stack owns, and one composed on `f2` is above the leg's.
+#[test]
+fn a_retired_fork_continues_its_own_session_once_its_sibling_confirmed() {
+    let owned = |origin: &str| call::OwnedSent { origin: origin.into(), digest: 0 };
+    let mut c = forked();
+    answer_in_f1(&mut c, "alice 1 2 IN IP4 192.0.2.1");
+    let leg = &mut c.b_legs[0];
+    adopt_confirmed_dialog(leg, "f2");
+    call::testkit::stage_leg(leg, LegState::Confirmed);
+    leg.sdp_session.sent_origin = Some("alice 1 5 IN IP4 192.0.2.1".into());
+    leg.sdp_session.owned = Some(owned("- 9 5 IN IP4 198.51.100.1"));
+    for dialog in leg.dialogs.iter_mut() {
+        if let Some(own) = dialog.sdp_session.as_mut() {
+            own.owned = Some(owned("- 9 2 IN IP4 198.51.100.1"));
+        }
+    }
+    let next = |tag: &str| {
+        let dialog = call::helpers::callee_dialog(leg, tag).expect("the fork's dialog");
+        (next_origin_on(leg, dialog), next_owned_origin_on(leg, dialog))
+    };
+    let (retired, retired_owned) = next("f1");
+    assert_eq!(retired.as_deref(), Some("alice 1 3 IN IP4 192.0.2.1"));
+    assert_eq!(retired_owned.as_deref(), Some("- 9 3 IN IP4 198.51.100.1"));
+    let (confirmed, confirmed_owned) = next("f2");
+    assert_eq!(confirmed.as_deref(), Some("alice 1 6 IN IP4 192.0.2.1"));
+    assert_eq!(confirmed_owned.as_deref(), Some("- 9 6 IN IP4 198.51.100.1"));
 }
 
 /// A relayed early-dialog exchange keeps the dialog's state current: the
