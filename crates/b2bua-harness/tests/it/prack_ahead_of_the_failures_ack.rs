@@ -5,35 +5,16 @@
 //! dialog before the ACK of the 487 shows that dialog ended.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use b2bua::turn_probe::{Hold, TurnMark, TurnProbe};
 use b2bua::TurnProbes;
 use b2bua_harness::{settle_until, B2buaSut};
 use scenario_harness::Harness;
 
+use crate::slow_send::{NextSendIsSlow, SLOW_SEND};
+
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
-
-/// How long the provisional's turn is held at its send: past the 487's
-/// arrival, short of every SIP timer.
-const SLOW_SEND: Duration = Duration::from_millis(10);
-
-/// Once armed, holds the next message a turn sends for [`SLOW_SEND`].
-#[derive(Default)]
-struct NextSendIsSlow(AtomicBool);
-
-impl TurnProbe for NextSendIsSlow {
-    fn reached(&self, _mark: &TurnMark<'_>) -> Option<Hold> {
-        None
-    }
-
-    fn send_step(&self, _node: &str, _call_ref: &str) -> Option<Hold> {
-        let armed = self.0.swap(false, Ordering::SeqCst);
-        armed.then(|| Box::pin(tokio::time::sleep(SLOW_SEND)) as Hold)
-    }
-}
 
 /// The methods of the requests `from` sent `to`, in wire order.
 fn requests_sent(h: &Harness, from: SocketAddr, to: SocketAddr) -> Vec<String> {
@@ -73,11 +54,11 @@ async fn a_prack_overtaken_by_the_487_leaves_ahead_of_its_ack() {
     cxl.expect(200).await;
     call.expect(487).await;
 
-    slow.0.store(true, Ordering::SeqCst);
+    slow.arm();
     uas.respond(180, "Ringing").with_header("Require", "100rel").with_header("RSeq", "4711").await;
     bob.receive("CANCEL").await.respond(200, "OK").await;
     h.advance(Duration::from_millis(2)).await;
-    assert!(!slow.0.load(Ordering::SeqCst), "the 180's turn is held at its send");
+    assert!(slow.holds_a_send(), "the 180's turn is held at its send");
     uas.respond(487, "Request Terminated").await;
     h.advance(SLOW_SEND * 2).await;
     assert_eq!(
