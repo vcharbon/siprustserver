@@ -1127,7 +1127,8 @@ the re-anchor deadband of each other.
 ### 12. A request the worker originates names its leg
 
 The worker's own Via carries a via-extension (§20.42): the leg, the request's
-Request-URI, on an in-dialog INVITE its Route past the first hop, and whether it
+Request-URI (in a dialog the remote target, the two apart on a strict route,
+§12.2.1.1), on an in-dialog INVITE its Route past the first hop, and whether it
 carried a session offer, signed by the worker with
 the cluster key over the decoded `cr`, `lg` and `ci` of the Via, its branch and
 the request's method, bounded in size and encoded as a token, so any owner

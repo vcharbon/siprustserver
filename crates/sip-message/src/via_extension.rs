@@ -30,7 +30,9 @@ const SEPARATOR: char = '.';
 pub struct ViaExtension {
     /// The leg the request belongs to.
     pub leg: String,
-    /// The request's Request-URI, as sent.
+    /// The dialog's remote target on an in-dialog request, which is its
+    /// Request-URI unless the first route is strict (RFC 3261 §12.2.1.1); the
+    /// Request-URI on any other.
     pub request_uri: String,
     /// The request's Route past its first hop, as one header value; empty for
     /// none.

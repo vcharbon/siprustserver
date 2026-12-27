@@ -12,7 +12,8 @@
 //! A leg with a set of its own takes it in place of the call's. `100 Trying`
 //! and every message the transaction layer builds on its own (a CANCEL's
 //! `200`, the `487` answering the cancelled INVITE, the release-time answer to
-//! a pending INVITE, the ACK of a non-2xx final) take none.
+//! a pending INVITE) take none, nor does the ACK of a non-2xx final, whether
+//! that layer or a turn builds it ([`crate::effects::OutboundTxnMode::HopAck`]).
 //!
 //! A `Reason` states the cause of a rejection someone decided (RFC 3326), so on
 //! a final this stack authors for the initial INVITE a stated one never replaces
@@ -91,8 +92,8 @@ fn image(effect: &OutboundSipEffect) -> Option<Vec<u8>> {
 
 /// Stamp `effect` with what `call`'s stated headers state for it, handing
 /// back the statements skipped; a new request's lines meet `first_ingress`
-/// too. A retained datagram is left as it is: its bytes were stamped before
-/// they were retained.
+/// too. A retained datagram is left as it is, its bytes stamped before they
+/// were retained, and so is the ACK of a non-2xx final (the module doc).
 #[must_use]
 pub fn stamp(
     call: &Call,
@@ -100,7 +101,7 @@ pub fn stamp(
     first_ingress: &FirstIngressBound,
 ) -> Vec<WriteRefusal> {
     let mut skipped = Vec::new();
-    let Some(leg_id) = effect.leg_id.as_deref() else {
+    let Some(leg_id) = effect.leg_id.as_deref().filter(|_| !effect.is_hop_ack()) else {
         return skipped;
     };
     match &mut effect.body {

@@ -66,7 +66,7 @@ impl UnheldAnswer {
         Self {
             key: UnheldKey::of(resp),
             class: crate::copy_schedule::class_of(resp.status()),
-            ack: effect(ack, dest, OutboundTxnMode::Raw, "ACK (non-2xx, unheld)", leg),
+            ack: effect(ack, dest, OutboundTxnMode::HopAck, "ACK (non-2xx, unheld)", leg),
             bye: None,
         }
     }
@@ -129,7 +129,7 @@ pub fn answer_unheld_response_on(
 
 /// What this node owes `resp`, a non-2xx final to a re-INVITE sent on `leg`'s
 /// `dialog`, whichever node sent it: its ACK (RFC 3261 §17.1.1.3), on the
-/// Request-URI the via-extension states and the dialog's route set, to the next
+/// remote target the via-extension states and the dialog's route set, to the next
 /// hop these give the INVITE (§12.2.1.1). `None` when the extension does not
 /// verify.
 pub(crate) fn ack_on_dialog(
