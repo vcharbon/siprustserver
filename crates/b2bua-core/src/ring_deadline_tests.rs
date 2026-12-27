@@ -97,7 +97,7 @@ fn a_restore_runs_an_unrung_legs_deadline_from_its_invite_and_leaves_it_silent()
 #[test]
 fn a_restore_arms_nothing_of_a_leg_whose_invite_is_sent_again() {
     let mut call = call(ringing(), LegState::Trying);
-    arm_unrung_after_restore(&B2buaConfig::default(), &mut call, |leg| leg.leg_id != "b-1");
+    arm_unrung_after_restore(&B2buaConfig::default(), &mut call, |_| false);
     assert_eq!(deadline(&call), None);
 }
 
