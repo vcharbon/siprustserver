@@ -141,12 +141,6 @@ impl Product for Fuzzed {
         "The load generator, its calls drawn by the seeded call fuzzer"
     }
 
-    /// A held callee rings long enough for a CANCEL to be timed against its
-    /// answer ([`callshapes::plan::CancelAt`]).
-    fn flag_defaults(&self) -> &'static [(&'static str, &'static str)] {
-        &[("ring_delay_ms", "2000")]
-    }
-
     fn configure(&self, flags: &FuzzFlags, _: &mut Args) -> Result<(), String> {
         Cells::new(&Filter::parse(&flags.fuzz_cells)?, flags.config()?).map(|_| ())
     }

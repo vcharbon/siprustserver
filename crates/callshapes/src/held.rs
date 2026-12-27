@@ -184,6 +184,11 @@ pub(crate) fn ring_after(at: CancelAt) -> Duration {
     }
 }
 
+/// The shortest a callee under a CANCEL rings, whatever the run states: a
+/// CANCEL sent while it rings reaches it five transits past the gate, and its
+/// answer leaves a transit later ([`compile_cancel`]).
+const RINGS_UNDER_A_CANCEL: Duration = TRANSIT.saturating_mul(6);
+
 /// The caller's CANCEL at `at`, then her BYE should an answer cross it; the
 /// held callee answers on the same gate the CANCEL is timed from.
 ///
@@ -192,7 +197,7 @@ pub(crate) fn ring_after(at: CancelAt) -> Duration {
 /// reaches the SUT at G + d + T and the callee at G + d + 2T. Every CANCEL
 /// also waits for a provisional at the caller (§9.1).
 pub(crate) fn compile_cancel(env: &CallEnv<'_>, b: &mut Build, at: CancelAt) {
-    let ring = env.ring_delay;
+    let ring = env.ring_delay.max(RINGS_UNDER_A_CANCEL);
     let trying = Barrier::pred("trying", |s| s.leg("alice").heard_provisional());
     let gate = heard_and(b.gate.clone());
     // The SUT's 100 Trying reaches the caller at 2T, the callee's relayed
