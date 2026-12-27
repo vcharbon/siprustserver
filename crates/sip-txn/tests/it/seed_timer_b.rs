@@ -4,11 +4,17 @@
 //! started, run on by the seed, which leaves a callee who answered the time to
 //! repeat his 2xx, past that bound too.
 
+use std::sync::Arc;
+
 use crate::common;
 use call::TxnTimeoutKind;
 use common::*;
-use sip_message::{SipMessage, SipRequest};
-use sip_txn::{TransactionConfig, TransactionEvent, TxnSeed};
+use sip_message::{CustomParser, SipMessage, SipRequest, Transport};
+use sip_net::{BindStreamOpts, BindUdpOpts, SignalingNetwork};
+use sip_net_testkit::SimulatedSignalingNetwork;
+use sip_txn::{
+    Home, HomeId, HomedSeed, TransactionConfig, TransactionEvent, TransactionLayer, TxnSeed,
+};
 
 const CALL_REF: &str = "w0|seed-bound@10.0.0.9|atag";
 const CALL_ID: &str = "seed-bound";
@@ -339,4 +345,42 @@ async fn cancelled_hop_ends(mut stack: Stack) {
     elapse_ms(2 * HOLD_MS).await;
     assert_eq!(timeouts(&mut stack), [], "its 487 ended it");
     assert_eq!(stack.txn.metrics().active_transactions(), 0);
+}
+
+/// An INVITE rebuilt for a silent hop is repeated as its own home repeats, whatever the
+/// first home does: by datagrams on the schedule of Timer A, whose first rung is the copy
+/// at the seed, and never on a connection.
+#[tokio::test(start_paused = true)]
+async fn an_unheard_seed_is_repeated_as_its_home_repeats() {
+    for (first, second, copies) in
+        [(Transport::Udp, Transport::Tcp, 1), (Transport::Tcp, Transport::Udp, 3)]
+    {
+        let net = SimulatedSignalingNetwork::new(1);
+        let bound = async |over: Transport, at: &str| {
+            let bind = BindUdpOpts::new(addr(at), 64);
+            let endpoint = match over {
+                Transport::Udp => net.bind_udp(bind).await,
+                _ => net.bind_stream(BindStreamOpts::new(bind)).await,
+            };
+            endpoint.expect("binds")
+        };
+        let hop = bound(second, PEER).await;
+        let mut homes = Vec::new();
+        for over in [first, second] {
+            let endpoint = bound(over, B2BUA).await;
+            homes.push(Home { endpoint, advertised: None, peers_over: None });
+        }
+        let parser = Arc::new(CustomParser::new());
+        let (txn, _events) =
+            TransactionLayer::spawn_homed(homes, parser, config()).expect("the homes are served");
+        let seed = HomedSeed { home: HomeId::new(1), ..unheard().into() };
+        assert_eq!(txn.seed(CALL_REF, vec![seed]).await.expect("open"), 1);
+        elapse_ms(4_000).await;
+        let mut sent = 0;
+        while let Some(packet) = hop.try_recv() {
+            assert!(packet.raw.starts_with(b"INVITE "));
+            sent += 1;
+        }
+        assert_eq!(sent, copies, "{second} behind {first}");
+    }
 }

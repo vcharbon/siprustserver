@@ -97,6 +97,20 @@ async fn a_rebuilt_request_is_answered_by_its_peer_alone() {
     assert_eq!(layer.taken(), 1);
 }
 
+/// A rebuilt request is sent to its peer where it last wrote from, whoever is connected
+/// from the address the request goes to.
+#[tokio::test(start_paused = true)]
+async fn a_rebuilt_request_goes_to_its_peer_alone() {
+    let layer = Layer::new(config()).await;
+    let mut callee = layer.peer(HIS).await;
+    let mut other = layer.peer(THEIRS).await;
+    let request = request_of(&inbound_request("OPTIONS", "z9hG4bK-asked", "asked", None));
+    let seed = TxnSeed::ClientNonInvite { request, dest: THEIRS.parse().unwrap(), bound_ms: 2_000 };
+    assert_eq!(layer.txn.seed(CALL_REF, vec![his(seed)]).await.expect("open"), 1);
+    assert!(heard(&mut callee).await.starts_with("OPTIONS "));
+    assert_eq!(heard(&mut other).await, "");
+}
+
 /// What holds the identity of a rebuilt transaction takes its final when it is of the
 /// same peer, and nothing of it otherwise.
 #[tokio::test(start_paused = true)]

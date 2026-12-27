@@ -19,6 +19,7 @@ mod held;
 mod late;
 mod rare;
 mod retired;
+mod seeds;
 mod server;
 mod spawn;
 mod unserved;
@@ -151,9 +152,14 @@ impl Node {
     /// The one request handed up since the last call, which arrived on the
     /// second home.
     pub fn request_on_second(&mut self) -> SipRequest {
+        self.request_on(ON_SECOND)
+    }
+
+    /// The one request handed up since the last call, which arrived on `on`.
+    pub fn request_on(&mut self, on: HomeId) -> SipRequest {
         match self.handed_up().as_slice() {
             [(home, SipMessage::Request(req))] => {
-                assert_eq!(*home, ON_SECOND, "handed up with the home it arrived on");
+                assert_eq!(*home, on, "handed up with the home it arrived on");
                 req.clone()
             }
             other => panic!("one request handed up: {other:?}"),
