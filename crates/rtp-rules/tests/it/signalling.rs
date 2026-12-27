@@ -393,6 +393,33 @@ fn a_packet_sent_while_its_direction_was_open_under_a_grace_long_trips_no_rule()
     assert_eq!((only(&past).kind, only(&past).at_ms), (Kind::DirectionClosed, 500));
 }
 
+/// Alice takes payload type 0 from bob's answer at 300 to the one at 400 alone,
+/// within the grace of 200 ms before the packets he sent of it.
+#[test]
+fn a_payload_type_listed_for_less_than_the_grace_trips_no_rule_within_it() {
+    let listing = |payload_type, asked_ms, answered_ms| {
+        let offer = Description {
+            payload_types: vec![PayloadType::new(payload_type).unwrap()],
+            ..described(ALICE_END, ALICE, asked_ms, Direction::SendRecv)
+        };
+        answered(offer, described(BOB_END, BOB, answered_ms, Direction::SendRecv))
+    };
+    let mut signalling = call(None, vec![listing(0, 210, 300), listing(8, 310, 400)]);
+    signalling.sessions[0].exchanges[0] = listing(8, 0, 200);
+    let spoken = |packets| {
+        let options = Options {
+            formats: formats(),
+            signalling: Some(signalling.clone()),
+            tolerance: Tolerance { grace_ms: 200, ..Tolerance::EXACT },
+            ..Options::assert_exact()
+        };
+        check(&MediaTrace::new(records(spurt(BOB, ALICE, 0xb, 0, packets, 300))), options)
+    };
+    assert_eq!(kinds(&spoken(11)), [], "the last at 500");
+    let past = spoken(30);
+    assert_eq!((only(&past).kind, only(&past).at_ms), (Kind::PayloadTypeOutside, 600));
+}
+
 #[test]
 fn a_packet_a_millisecond_after_the_answer_that_closes_its_direction_fails_a_test() {
     let mut sent = spurt(ALICE, BOB, 0xa, 0, 250, 300);
