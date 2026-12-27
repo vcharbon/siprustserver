@@ -165,7 +165,7 @@ fn what_a_drop_lets_in_is_taken_away_with_it() {
         steps[1..3],
         ["no-cancel:cancel=0", "no-cancel-stray-stray-late:cancel=0,stray=0,stray-late=0"]
     );
-    assert!(lines[1].contains("lets in at 0 (stray=0 stray-late=0)"), "{lines:?}");
+    assert!(lines[1].contains("nor what that lets in (stray=0 stray-late=0)"), "{lines:?}");
     let (rates, steps, _) = reduced(drew, |off| if off("cancel") { 0 } else { 3 });
     assert_eq!(rates.unwrap(), ["jitter=0"]);
     assert_eq!(steps.last().unwrap(), "no-jitter:jitter=0");

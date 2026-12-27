@@ -114,7 +114,7 @@ pub(super) fn reduce(
         }
         let let_in = match rates[before + 1..].join(" ") {
             none if none.is_empty() => none,
-            rates => format!(", and with what that lets in at 0 ({rates})"),
+            rates => format!(", nor what that lets in ({rates})"),
         };
         say(format!("  {word} dropped: {told} without it{let_in}"));
     }
