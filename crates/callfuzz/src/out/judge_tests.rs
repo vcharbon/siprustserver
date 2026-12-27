@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::*;
+use crate::carried::Carried;
 use crate::out::{capture, seed_text, Finding, RunFiles, TRIAGE};
 use crate::stamp::Drawn;
 use crate::write_draws;
@@ -145,7 +146,7 @@ fn a_call_whose_audio_was_lost_fails() {
     };
     let heard = |call_id: &str, findings| {
         let call_id = call_id.to_string();
-        json!(Line { call_id, talked: true, held: Vec::new(), unverified: Vec::new(), findings })
+        json!(Line { call_id, talked: true, findings, ..Line::default() })
     };
     put(&dir, AUDIO, &[heard("c1", vec![]), heard("c2", vec![lost])]);
 
@@ -160,6 +161,36 @@ fn a_call_whose_audio_was_lost_fails() {
 
     put(&dir, AUDIO, &[heard("c9", vec![])]);
     assert!(judge(&dir).unwrap_err().contains("no record of call c9"));
+}
+
+/// A call whose parties heard each other fails on the record that miscounts
+/// it.
+#[test]
+fn a_call_the_system_misrecorded_fails() {
+    let dir = scratch("recorded");
+    put(&dir, RECORDS, &[record("c1", "ok:rejected"), record("c2", "ok:rejected")]);
+    put(&dir, MESSAGE_LOG, &[refused("c1"), refused("c2")].concat());
+    draws(&dir, &[(1, "c1"), (2, "c2")]);
+    let heard = |call_id: &str| {
+        let party = Carried { sent: 100, taken: 100, ptime_ms: 20, ..Carried::default() };
+        let carried = Some([party.clone(), party]);
+        json!(Line { call_id: call_id.into(), talked: true, carried, ..Line::default() })
+    };
+    put(&dir, AUDIO, &[heard("c1"), heard("c2")]);
+    let counted = |call_id: &str, packets: u64| {
+        let count = json!({"packets": packets, "bytes": 0});
+        let side = json!({"received": count, "sent": count});
+        let incarnation = format!("w0|{call_id}|t#1");
+        json!({"incarnation": incarnation, "end": "released", "caller": side, "callee": side})
+    };
+    put(&dir, crate::carried::RECORDS, &[counted("c1", 100), counted("c2", 200)]);
+    assert_eq!(judge(&dir).unwrap().failed, 1);
+    let files = RunFiles::load(&dir).unwrap();
+    let [found] = &files.findings[..] else { panic!("{:?}", files.findings) };
+    assert_eq!(
+        (found.clause.as_str(), found.call_id.as_deref()),
+        ("record-miscounted", Some("c2"))
+    );
 }
 
 /// A run without its message log is refused, the file named.

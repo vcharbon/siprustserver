@@ -7,6 +7,8 @@ use callfuzz::dims::{Draw as How, TABLE};
 use super::*;
 
 const SEEDS: std::ops::Range<u64> = 0..2_000;
+const ALL: Admits = Admits { digits: true, moves: true };
+const NO_DIGITS: Admits = Admits { digits: false, ..ALL };
 
 /// Every rate at 0 but `dim`'s at 100.
 fn only(dim: Dim) -> FuzzConfig {
@@ -26,12 +28,12 @@ fn turns(said: &Said) -> impl Iterator<Item = (&Talk, &Talk)> {
 fn a_word_drawn_alone_names_itself_alone_and_every_word_is_drawn() {
     for dim in audio_dims() {
         for seed in 0..50 {
-            let drawn = Drawn::of(seed, &only(dim), true);
-            assert_eq!(drawn.held(u64::MAX, true), [dim.row().word], "{seed}: {drawn}");
+            let drawn = Drawn::of(seed, &only(dim), ALL);
+            assert_eq!(drawn.held(u64::MAX, |_| true), [dim.row().word], "{seed}: {drawn}");
         }
     }
     let nothing = only(Dim::Cancel);
-    assert_eq!(Drawn::of(1, &nothing, true).to_string(), "audio plain");
+    assert_eq!(Drawn::of(1, &nothing, ALL).to_string(), "audio plain");
 }
 
 /// Past the 500 ms the judgement fails on, whatever comes together.
@@ -39,7 +41,7 @@ fn a_word_drawn_alone_names_itself_alone_and_every_word_is_drawn() {
 fn every_stretch_of_talk_is_long_enough_to_be_missed() {
     let every = audio_dims().fold(FuzzConfig::default(), |config, dim| config.with(dim, 100));
     for seed in SEEDS {
-        let drawn = Drawn::of(seed, &every, true);
+        let drawn = Drawn::of(seed, &every, ALL);
         for said in &drawn.parties {
             for (talk, next) in turns(said) {
                 let until_ms = talk.until_ms.expect("another follows");
@@ -59,7 +61,7 @@ fn a_digit_ends_inside_its_talk_and_apart_from_the_next() {
     let every = audio_dims().fold(FuzzConfig::default(), |config, dim| config.with(dim, 100));
     let (mut short, mut long) = (0, 0);
     for seed in SEEDS {
-        let drawn = Drawn::of(seed, &every, true);
+        let drawn = Drawn::of(seed, &every, ALL);
         for talk in drawn.parties.iter().flat_map(|said| &said.talks) {
             let until_ms = talk.until_ms.unwrap_or(drawn.lasts_ms()) - talk.from_ms;
             let ends = talk.digits.iter().map(|digit| digit.at_ms + digit.lasts_ms);
@@ -72,7 +74,7 @@ fn a_digit_ends_inside_its_talk_and_apart_from_the_next() {
         }
     }
     assert!(short > 100 && long > 100, "{short} short, {long} long");
-    let unbound = Drawn::of(1, &only(Dim::Digits), false);
+    let unbound = Drawn::of(1, &only(Dim::Digits), NO_DIGITS);
     assert_eq!(unbound.to_string(), "audio plain", "no party dials what the other does not bind");
 }
 
@@ -83,7 +85,7 @@ fn the_leaps_drawn_stand_on_both_sides_of_each_limit() {
     let mut leaps = Vec::new();
     let mut wraps = [0; 2];
     for seed in SEEDS {
-        for said in &Drawn::of(seed, &only(Dim::Leap), true).parties {
+        for said in &Drawn::of(seed, &only(Dim::Leap), ALL).parties {
             leaps.extend(said.talks.iter().filter_map(|talk| talk.continues));
             assert!(!said.numbers_cleanly());
             wraps[0] += usize::from(said.opening.seq > u16::MAX - 50);
@@ -104,7 +106,7 @@ fn the_leaps_drawn_stand_on_both_sides_of_each_limit() {
 fn only_a_leap_and_an_uncounted_silence_break_the_numbering() {
     for dim in audio_dims().filter(|dim| *dim != Dim::Leap) {
         for seed in 0..200 {
-            let drawn = Drawn::of(seed, &only(dim), true);
+            let drawn = Drawn::of(seed, &only(dim), ALL);
             let uncounted = drawn.to_string().contains("uncounted");
             let clean = drawn.parties.iter().all(Said::numbers_cleanly);
             assert_eq!(clean, !uncounted, "{seed}: {drawn}");
@@ -116,14 +118,33 @@ fn only_a_leap_and_an_uncounted_silence_break_the_numbering() {
 /// hold one to three.
 #[test]
 fn most_calls_hold_one_to_three_events_by_default() {
-    let held = |seed| Drawn::of(seed, &FuzzConfig::default(), false).held(u64::MAX, true).len();
+    let held =
+        |seed| Drawn::of(seed, &FuzzConfig::default(), NO_DIGITS).held(u64::MAX, |_| true).len();
     let calls = SEEDS.filter(|seed| (1..=3).contains(&held(*seed))).count();
     assert!(calls * 10 > SEEDS.count() * 6, "{calls}");
 }
 
 #[test]
 fn what_falls_after_the_end_is_not_held() {
-    let drawn = Drawn::of(3, &only(Dim::Silence), true);
-    assert!(drawn.held(1_000, false).is_empty(), "{drawn}");
-    assert_eq!(drawn.held(20_000, false), ["silence"]);
+    let drawn = Drawn::of(3, &only(Dim::Silence), ALL);
+    assert!(drawn.held(1_000, |_| false).is_empty(), "{drawn}");
+    assert_eq!(drawn.held(20_000, |_| false), ["silence"]);
+}
+
+/// Either party's, whatever each of its variants is drawn with; none on a call
+/// that admits none.
+#[test]
+fn every_kind_of_move_is_drawn() {
+    let config = only(Dim::Move);
+    let drawn: Vec<String> = SEEDS.map(|n| Drawn::of(n, &config, ALL).to_string()).collect();
+    let both = |word: &str| {
+        ["alice:move(", "bob:move("]
+            .iter()
+            .all(|who| drawn.iter().any(|text| text.contains(who) && text.contains(word)))
+    };
+    for word in ["held first", "refused", "same source", "new source", "old port on"] {
+        assert!(both(word), "{word}");
+    }
+    let none = Admits { moves: false, ..ALL };
+    assert_eq!(Drawn::of(1, &config, none).to_string(), "audio plain");
 }

@@ -45,10 +45,11 @@ pub enum Dim {
     Twice,
     Stranger,
     EarlyTalk,
+    Move,
 }
 
 impl Dim {
-    pub const COUNT: usize = 31;
+    pub const COUNT: usize = 32;
 
     /// The knob that states the dimension's rate under `prefix`: the word
     /// upper-cased, `-` read as `_` (`CALLFUZZ_` and `bare-final` name
@@ -90,8 +91,8 @@ impl Needs {
 }
 
 /// How a dimension draws: once on the call, or once on each party, or on
-/// what its parties say, which changes no message and which the lane that
-/// plays their audio draws.
+/// what its parties say, which the lane that plays their audio draws and which
+/// changes no message, but for [`Dim::Move`], whose move rides a re-offer.
 #[derive(Clone, Copy)]
 pub enum Draw {
     Call(fn(&mut Rng, &mut ActorCall, &FuzzConfig, &mut Vec<String>)),
@@ -169,6 +170,7 @@ pub const TABLE: [Row; Dim::COUNT] = [
     row(Dim::Twice, "twice", 6, NONE, Draw::Audio),
     row(Dim::Stranger, "stranger", 8, NONE, Draw::Audio),
     row(Dim::EarlyTalk, "early-talk", 25, NONE, Draw::Audio),
+    row(Dim::Move, "move", 15, NONE, Draw::Audio),
 ];
 
 /// Whether `dim`, whose draw takes nothing from its stream, falls on each of

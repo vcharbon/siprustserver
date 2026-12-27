@@ -37,6 +37,7 @@
 //! [`Branch::CANCEL_RACES`]: scenario_harness::actor::Branch::CANCEL_RACES
 
 mod budget;
+pub mod carried;
 pub mod chars;
 mod config;
 mod contact;

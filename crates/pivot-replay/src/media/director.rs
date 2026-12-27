@@ -374,6 +374,12 @@ impl Director {
         self.inner.legs.get(leg).map(|leg| leg.local)
     }
 
+    /// Where the endpoint of `leg` sends and takes media on its socket `name`.
+    pub fn socket(&self, leg: &str, name: &str) -> Option<SocketAddr> {
+        let sockets = self.inner.legs.get(leg)?.sockets();
+        sockets.iter().find(|s| s.name.as_deref() == Some(name)).map(|s| s.local)
+    }
+
     /// The tap the interpreter's recording tells.
     pub fn tap(&self) -> Arc<dyn LegTap> {
         Arc::new(Tap(self.inner.clone()))

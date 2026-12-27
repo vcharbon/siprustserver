@@ -15,31 +15,37 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use callfuzz::carried::Carried;
 use callfuzz::heard::MEDIA;
 use callfuzz::out::Finding;
 use callshapes::generator::{Cell, Transferred};
 use pivot_interpreter::{Dir, LegTap};
 use pivot_replay::media::director::{Director, LegRun};
+use pivot_replay::media::figures::Figures;
 use pivot_replay::media::fold::Start;
 use pivot_replay::media::report::{self, MediaReport};
 use pivot_replay::media::{plan, plane::MediaPlane};
 pub use pivot_replay::spec::JudgedBy;
 use pivot_replay::spec::{MediaJudging, MediaReplay};
 use pivot_schema::bundle::Failure;
+use pivot_schema::media::{Expect, Hears};
 use pivot_schema::PivotV3;
 use rtp_rules::{Formats, Signalling};
 use rtp_trace::MediaTrace;
 use sip_clock::Clock;
 
 mod drawn;
+mod moves;
 mod section;
 mod steps;
 
 pub(crate) use drawn::binds_events;
-pub use drawn::Drawn;
-use drawn::Said;
+pub use drawn::{Admits, Drawn};
+use drawn::{Said, When};
+pub use moves::MOVED_ROLES;
+use moves::MOVED_TO;
 pub use section::{CALLEE, CALLER};
-use steps::{Party, Read, Steps, ANNOUNCED, ANSWERED};
+use steps::{Party, Read, Steps, ANNOUNCED, ANSWERED, KEPT, MOVED};
 
 /// How long before a call's end what a party sends may still cross it.
 const CROSSING_MS: u64 = 200;
@@ -76,6 +82,8 @@ pub struct Heard {
     pub talked: bool,
     /// The words of what was drawn on it that came to pass.
     pub held: Vec<String>,
+    /// What the caller, then the callee, sent and took, of a call that talked.
+    pub carried: Option<[Carried; 2]>,
     /// Each kind of failure of the audio, once.
     pub findings: Vec<Finding>,
     /// Why each stream the judgement could not verify was not judged; it is
@@ -109,15 +117,25 @@ impl Audio {
         let mut judging = MediaJudging { by, ..MediaJudging::default() };
         let jitter_ms = drawn.parties.iter().map(Said::jitter_ms).max().unwrap_or(0);
         judging.playout_depth += Duration::from_millis(jitter_ms);
-        let tap = Tap { legs: director.tap(), steps: Arc::default() };
+        let moving = drawn.moves.and_then(|moves| {
+            let party = [Party::Caller, Party::Callee][moves.party];
+            Some((party, director.socket(moves.roles()[0], MOVED_TO)?))
+        });
+        let steps = Arc::new(Mutex::new(Steps::of(moving)));
+        let tap = Tap { legs: director.tap(), steps };
         Ok(Self { director, drawn, document, judging, tap })
     }
 
-    /// Where each role takes its media, for
+    /// Where each role takes its media, and one of [`MOVED_ROLES`] where the
+    /// party it names moves it to, for
     /// [`CallEnv::media`](scenario_harness::realcall::CallEnv::media).
     pub fn addresses(&self) -> Vec<(&'static str, SocketAddr)> {
         let at = |role| Some((role, self.director.local(role)?));
-        [CALLER, CALLEE].into_iter().filter_map(at).collect()
+        let moved = |leg: usize| {
+            Some((MOVED_ROLES[leg], self.director.socket([CALLER, CALLEE][leg], MOVED_TO)?))
+        };
+        let own = [CALLER, CALLEE].into_iter().filter_map(at);
+        own.chain((0..2).filter_map(moved)).collect()
     }
 
     /// What follows the call's signalling.
@@ -127,9 +145,12 @@ impl Audio {
 
     /// The call ended: its endpoints are gone, their sockets free.
     pub async fn stop(self) -> Ended {
-        let Self { director, drawn, document, judging, tap } = self;
+        let Self { director, drawn, mut document, judging, tap } = self;
         let runs = director.finish().await;
-        let talked = tap.steps().answered();
+        let steps = tap.steps();
+        let talked = steps.answered();
+        owe_one_outcome(&mut document, &steps);
+        drop(steps);
         Ended { runs, drawn, document, judging, talked }
     }
 
@@ -150,13 +171,18 @@ impl Ended {
         let (report, mut failures) =
             report::judge(MediaReplay::Shape, judging, trace, &runs, negotiated, &document);
         failures.retain(|failure| !cut_off(failure, &runs, &document));
-        let held = drawn.held(talked_ms(&runs), announced(&runs, &document));
+        let held = drawn.held(talked_ms(&runs), |when| match when {
+            When::Moved => started(MOVED, &runs, &document) || started(KEPT, &runs, &document),
+            _ => started(ANNOUNCED, &runs, &document),
+        });
         let streams = report.figures.streams.iter();
         let unverified = streams.filter_map(|stream| {
             Some(format!("from {}: {}", stream.from_leg, stream.unverified.as_ref()?))
         });
         let unverified = unverified.collect();
-        Heard { talked, held, findings: findings(&failures), unverified, report: Some(report) }
+        let carried = carried(&report.figures, trace, &runs);
+        let findings = findings(&failures);
+        Heard { talked, held, carried, findings, unverified, report: Some(report) }
     }
 }
 
@@ -191,6 +217,33 @@ impl Tap {
     }
 }
 
+/// What each party of `runs` took by `figures`, and by `trace` what it sent from
+/// its own ports, no stranger's, and of that what left from the one it had
+/// moved from once it talked from another.
+fn carried(figures: &Figures, trace: &MediaTrace, runs: &[LegRun]) -> Option<[Carried; 2]> {
+    let of = |role: &str| {
+        let leg = figures.legs.iter().find(|leg| leg.leg == role)?;
+        let run = runs.iter().find(|run| run.plan.leg == role)?;
+        let own = |at: SocketAddr, port: SocketAddr| {
+            at.ip() == port.ip() && [port.port(), port.port() + 1].contains(&at.port())
+        };
+        let (mut sent, mut left, mut moved) = (0, 0, false);
+        for from in trace.records().iter().map(|record| record.from) {
+            let elsewhere = leg.further.iter().any(|port| own(from, *port));
+            moved |= elsewhere;
+            sent += u64::from(elsewhere || own(from, leg.local));
+            left += u64::from(moved && own(from, leg.local));
+        }
+        Some(Carried {
+            sent,
+            optional: left,
+            taken: leg.heard + leg.rtcp_heard,
+            ptime_ms: run.plan.ptime_ms().into(),
+        })
+    };
+    Some([of(CALLER)?, of(CALLEE)?])
+}
+
 /// Whether `failure` is a digit due less than [`CROSSING_MS`] before a party
 /// of `runs` ended the call, or after it: no one is owed it.
 fn cut_off(failure: &Failure, runs: &[LegRun], document: &PivotV3) -> bool {
@@ -223,11 +276,27 @@ fn talked_ms(runs: &[LegRun]) -> u64 {
     answered_ms.map_or(0, |answered_ms| ended_ms(runs).saturating_sub(answered_ms))
 }
 
-/// Whether what `document` states before the answer was said.
-fn announced(runs: &[LegRun], document: &PivotV3) -> bool {
+/// What a party says of `document` once a move came out one way is owed no one
+/// where it came out the other. Of a move that met neither step both are owed:
+/// the call fails.
+fn owe_one_outcome(document: &mut PivotV3, steps: &Steps) {
+    let other = match (steps.met(MOVED), steps.met(KEPT)) {
+        (true, false) => KEPT,
+        (false, true) => MOVED,
+        _ => return,
+    };
+    let streams = document.media.iter_mut().flat_map(|media| &mut media.streams);
+    for stream in streams.filter(|stream| stream.start.step == other) {
+        let expect = Some(Expect { heard: Hears::Any, on: None });
+        stream.play.get_or_insert_default().expect = expect;
+    }
+}
+
+/// Whether what `document` states from `step` on was said.
+fn started(step: &str, runs: &[LegRun], document: &PivotV3) -> bool {
     let stated = |index: usize| {
         let stream = document.media.as_ref().and_then(|media| media.streams.get(index));
-        stream.is_some_and(|stream| stream.start.step == ANNOUNCED)
+        stream.is_some_and(|stream| stream.start.step == step)
     };
     let mut starts = runs.iter().flat_map(|run| &run.starts);
     starts.any(|start| matches!(start, Start::Played { .. }) && stated(start.index()))

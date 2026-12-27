@@ -126,6 +126,9 @@ fn placed(via: SocketAddr) -> DriverCfg {
     }
 }
 
+/// The callee's first port in the block of a call no party of which moves.
+const CALLEE_AT: u16 = 4;
+
 struct Sound;
 impl Fault for Sound {}
 

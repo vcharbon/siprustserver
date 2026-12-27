@@ -10,7 +10,9 @@
 //!   sent to it;
 //! - each digit, in its order ([`super::Ended`] says which are not owed);
 //! - no leap under one SSRC, where the party that talks made none (RFC 3550
-//!   §5.1): a leap it made may be relayed as it is.
+//!   §5.1): a leap it made may be relayed as it is;
+//! - once a party's audio moved, or its move was refused, what [`super::moves`]
+//!   says.
 
 use pivot_schema::call::{Attempt, Call, Callee};
 use pivot_schema::case::{Case, Origin, Variant};
@@ -32,19 +34,19 @@ pub const CALLER: &str = "alice";
 pub const CALLEE: &str = "bob";
 
 /// How long a party would talk: past the end of any call, which cuts it.
-const TALK_MS: u64 = 90_000;
+pub(super) const TALK_MS: u64 = 90_000;
 
 /// The payload type of what a party says: PCMU, which every list of codecs
 /// a party states holds.
 const PCMU: u8 = 0;
 
 /// The name of the socket each party's stranger sends from. Each leg holds
-/// one, whether it sends or not, so that no draw moves a party's port.
+/// one, whether it sends or not, so that only a move moves a party's port.
 const STRANGER: &str = "stranger";
 
 /// The document's sources of one leg are numbered from its base: its talks'
-/// first, then these two.
-const LEG_SSRCS: u32 = 100;
+/// first, then these two and the one it moves with ([`super::moves`]).
+pub(super) const LEG_SSRCS: u32 = 100;
 const ANNOUNCEMENT_SSRC: u32 = 90;
 const STRANGER_SSRC: u32 = 91;
 
@@ -52,10 +54,16 @@ const STRANGER_SSRC: u32 = 91;
 pub(super) fn document(drawn: &Drawn) -> PivotV3 {
     let leg = |id: &str, dir| Leg { id: id.into(), actor: id.into(), dir, media: None };
     let [caller, callee] = &drawn.parties;
-    let streams = [said(CALLER, 0, caller, None), said(CALLEE, 1, callee, drawn.before_answer)];
-    let hears = |id: &str, far: &Said| LegMedia {
+    let streams = [
+        said(CALLER, 0, caller, None),
+        said(CALLEE, 1, callee, drawn.before_answer),
+        drawn.moves.map(|moves| moves.streams(drawn)).unwrap_or_default(),
+    ];
+    let hears = |id: &str, nth: usize, far: &Said| LegMedia {
         leg: id.into(),
-        sockets: vec![LegSocket { name: STRANGER.into(), stranger: true }],
+        sockets: std::iter::once(LegSocket { name: STRANGER.into(), stranger: true })
+            .chain(drawn.moves.and_then(|moves| moves.socket(nth)))
+            .collect(),
         clean_numbering: far.numbers_cleanly(),
     };
     let path = |(id, said): (&str, &Said)| {
@@ -105,7 +113,7 @@ pub(super) fn document(drawn: &Drawn) -> PivotV3 {
         postconditions: None,
         media: Some(CaseMedia {
             streams: streams.into_iter().flatten().collect(),
-            legs: vec![hears(CALLER, callee), hears(CALLEE, caller)],
+            legs: vec![hears(CALLER, 0, callee), hears(CALLEE, 1, caller)],
         }),
         paths: [(CALLER, caller), (CALLEE, callee)].into_iter().filter_map(path).collect(),
         timing: Timing { expect_budget_ms: 0, settle_budget_ms: 0, capture_span_ms: None },
@@ -147,7 +155,7 @@ fn hears(heard: Hears) -> Option<Expect> {
 
 /// A stream of `leg` that starts so long after a step and lasts so long, in
 /// ms.
-fn stream(
+pub(super) fn stream(
     leg: &str,
     ssrc: u32,
     (step, after_ms, lasts_ms): (&str, u64, u64),

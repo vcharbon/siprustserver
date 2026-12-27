@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::carried::Carried;
 use crate::out::Finding;
 
 /// The file's name under a run's directory.
@@ -22,6 +23,10 @@ pub struct Line {
     /// The words of what its audio was drawn as that came to pass before its
     /// end, each once ([`crate::dims`]).
     pub held: Vec<String>,
+    /// What its caller, then its callee, carried; `None` where they never
+    /// talked.
+    #[serde(default)]
+    pub carried: Option<[Carried; 2]>,
     /// Why each stream its judge could not verify was not judged.
     pub unverified: Vec<String>,
     /// Its findings of the check [`MEDIA`], one per clause; the call's own

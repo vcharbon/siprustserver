@@ -30,13 +30,12 @@ pub const REPORTS: &str = "media";
 /// The first port of the calls' blocks, all of them below the host's
 /// ephemeral ports.
 const FIRST_PORT: u16 = 10_000;
-/// The ports of a call: the RTP and RTCP pair of each party and of the
-/// stranger beside it, and the video ports they state ten above.
-const BLOCK: u16 = 16;
-/// The callee's first port in its call's block.
-const CALLEE_AT: u16 = 4;
+/// The ports of a call: the RTP and RTCP pair of each party, of the stranger
+/// beside it and of the port one of them moves to, and the video ports they
+/// state ten above.
+const BLOCK: u16 = 20;
 /// The blocks, taken in turn: the calls that go on at once are fewer.
-const BLOCKS: u16 = 1_250;
+const BLOCKS: u16 = 1_000;
 
 /// What runs the audio of a run's cell calls.
 pub struct Talking {
@@ -88,8 +87,8 @@ impl Beside for Talking {
         let (ips, port) = ((caller.ip(), callee.ip()), self.next_block());
         let bound = Audio::bind(call.binder, drawn, ips, port, call.clock.clone(), self.by);
         let audio = bound.now_or_never().ok_or("its media sockets do not bind at once")??;
-        let ports: Vec<u16> = audio.addresses().iter().map(|(_, at)| at.port()).collect();
-        if ports != [port, port + CALLEE_AT] {
+        let ports: Vec<u16> = audio.addresses().iter().map(|(_, at)| at.port() - port).collect();
+        if !matches!(ports[..], [0, 4] | [0, 6, 4] | [0, 4, 8]) {
             return Err(format!("a port of its block {port} is taken: it got {ports:?}"));
         }
         let tap = audio.tap();
@@ -141,14 +140,15 @@ impl Kept {
             return Ok(());
         };
         drop(drawn);
-        let Heard { talked, held, findings, unverified, report } = heard;
+        let Heard { talked, held, carried, findings, unverified, report } = heard;
         if let Some(report) = report.filter(|_| !(findings.is_empty() && unverified.is_empty())) {
             let reports = self.dir.join(REPORTS);
             std::fs::create_dir_all(&reports)?;
             let text = serde_json::to_string_pretty(&report)?;
             std::fs::write(reports.join(format!("{}.json", seed_text(seed))), text + "\n")?;
         }
-        let line = serde_json::to_string(&Line { call_id, talked, held, unverified, findings })?;
+        let line =
+            serde_json::to_string(&Line { call_id, talked, held, carried, unverified, findings })?;
         writeln!(self.lines.lock().unwrap_or_else(PoisonError::into_inner), "{line}")
     }
 }

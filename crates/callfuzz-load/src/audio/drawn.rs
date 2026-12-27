@@ -10,6 +10,7 @@ use pivot_schema::media::{Continues, StreamStart};
 use pivot_schema::path::PathHop;
 use rtp_player_core::Opening;
 
+use super::moves::Move;
 use super::section::{CALLEE, CALLER};
 use super::steps::ANSWERED;
 
@@ -39,6 +40,8 @@ pub struct Drawn {
     /// Whether the callee talks from its first description on, before the
     /// answer.
     pub(super) before_answer: Option<Announced>,
+    /// The move of one party's audio, past all else.
+    pub(crate) moves: Option<Move>,
     notes: Vec<Note>,
     lasts_ms: u64,
 }
@@ -97,13 +100,33 @@ pub(super) struct Visit {
     pub(super) lasts_ms: u64,
 }
 
-/// One thing drawn, and when it comes to pass; `None` before the answer.
+/// One thing drawn, and when it comes to pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Note {
     dim: Dim,
     party: usize,
-    at_ms: Option<u64>,
+    when: When,
     text: String,
+}
+
+/// When a thing drawn comes to pass, the earlier first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum When {
+    BeforeAnswer,
+    /// So many ms after the answer.
+    After(u64),
+    /// Once the re-INVITE that moves a party is answered.
+    Moved,
+}
+
+/// What a call's signalling lets be drawn on its audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Admits {
+    /// The descriptions of both parties bind telephone events (RFC 3264
+    /// §5.1).
+    pub digits: bool,
+    /// A re-INVITE may be its last act before its BYE.
+    pub moves: bool,
 }
 
 /// A change of a party's talk.
@@ -179,15 +202,14 @@ struct Changes {
 }
 
 impl Drawn {
-    /// The audio of the call of `seed` at the rates of `config`, its parties
-    /// dialling only where the descriptions of both bind `events`
-    /// (RFC 3264 §5.1).
-    pub fn of(seed: u64, config: &FuzzConfig, events: bool) -> Self {
+    /// The audio of the call of `seed`, which `admits` some of it, at the
+    /// rates of `config`.
+    pub fn of(seed: u64, config: &FuzzConfig, admits: Admits) -> Self {
         let mut draw = Draw { seed: Rng::new(seed), config, notes: Vec::new(), lasts_ms: 0 };
         let mut changes: [Changes; 2] = Default::default();
         let before_answer = draw.early_talk(&mut changes);
         draw.changes(&mut changes);
-        if events {
+        if admits.digits {
             draw.digits(&mut changes);
         }
         let openings = draw.openings();
@@ -200,13 +222,20 @@ impl Drawn {
             let (((talks, opening), hops), stranger) = said.next().expect("two parties");
             Said { opening, talks, hops, stranger }
         });
+        let moves = if admits.moves { draw.moves() } else { None };
         let Draw { mut notes, lasts_ms, .. } = draw;
-        notes.sort_by_key(|note| (note.at_ms, note.party));
-        Self { parties, before_answer, notes, lasts_ms }
+        notes.sort_by_key(|note| (note.when, note.party));
+        Self { parties, before_answer, moves, notes, lasts_ms }
     }
 
-    /// How long a call must go on after its answer for all of it to come to
-    /// pass, each change with a stretch of talk after it.
+    /// The party that moves its audio, by its role, and whether the port it
+    /// leaves may talk on.
+    pub fn moves(&self) -> Option<(&'static str, bool)> {
+        self.moves.map(|moves| (moves.roles()[0], moves.old_port_goes_on()))
+    }
+
+    /// How long a call must go on after its answer for all of it but a move to
+    /// come to pass, each change with a stretch of talk after it.
     pub fn lasts_ms(&self) -> u64 {
         self.lasts_ms
     }
@@ -216,9 +245,13 @@ impl Drawn {
         self.notes.iter().map(|note| (NAMES[note.party], note.dim))
     }
 
-    /// The words of what came to pass before `ended_ms` after the answer.
-    pub(super) fn held(&self, ended_ms: u64, announced: bool) -> Vec<String> {
-        let held = |note: &&Note| note.at_ms.map_or(announced, |at_ms| at_ms < ended_ms);
+    /// The words of what came to pass before `ended_ms` after the answer, in a
+    /// call that `met` the steps before it and of a move.
+    pub(super) fn held(&self, ended_ms: u64, met: impl Fn(When) -> bool) -> Vec<String> {
+        let held = |note: &&Note| match note.when {
+            When::After(at_ms) => at_ms < ended_ms,
+            step => met(step),
+        };
         let mut words: Vec<_> = self.notes.iter().filter(held).map(|n| n.dim.row().word).collect();
         words.sort_unstable();
         words.dedup();
@@ -228,15 +261,16 @@ impl Drawn {
 
 impl std::fmt::Display for Drawn {
     /// Each thing drawn in the order it comes to pass, `<party>:<word>
-    /// (<values>)@<ms after the answer>`; `audio plain` where nothing is.
+    /// (<values>)@<ms after the answer>`, no instant for what the answer or a
+    /// re-INVITE times; `audio plain` where nothing is.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("audio")?;
         if self.notes.is_empty() {
             f.write_str(" plain")?;
         }
-        for Note { dim, party, at_ms, text } in &self.notes {
+        for Note { dim, party, when, text } in &self.notes {
             write!(f, " {}:{}({text})", NAMES[*party], dim.row().word)?;
-            if let Some(at_ms) = at_ms {
+            if let When::After(at_ms) = when {
                 write!(f, "@{at_ms}ms")?;
             }
         }
@@ -257,8 +291,8 @@ impl Draw<'_> {
         (self.seed.fork(dim.row().word), self.config.pct(dim))
     }
 
-    fn note(&mut self, dim: Dim, party: usize, at_ms: Option<u64>, text: String) {
-        self.notes.push(Note { dim, party, at_ms, text });
+    fn note(&mut self, dim: Dim, party: usize, when: When, text: String) {
+        self.notes.push(Note { dim, party, when, text });
     }
 
     /// The call lasts until `ms` after its answer, at least.
@@ -276,13 +310,13 @@ impl Draw<'_> {
         if rng.chance(50) {
             let announced = *rng.pick(&[Announced::Itself, Announced::Another]);
             let text = format!("before the answer,{announced:?}").to_lowercase();
-            self.note(Dim::EarlyTalk, SECOND, None, text);
+            self.note(Dim::EarlyTalk, SECOND, When::BeforeAnswer, text);
             return Some(announced);
         }
         let party = rng.below(2) as usize;
         let late_ms = *rng.pick(&[200, 600, 1000, 2500]);
         changes[party].starts_ms = late_ms;
-        self.note(Dim::EarlyTalk, party, Some(late_ms), format!("last+{late_ms}ms"));
+        self.note(Dim::EarlyTalk, party, When::After(late_ms), format!("last+{late_ms}ms"));
         None
     }
 
@@ -340,7 +374,7 @@ impl Draw<'_> {
                     opening.timestamp = u32::MAX - packets as u32 * 160;
                 }
                 let text = ["seq wraps", "ts wraps", "seq,ts wrap"][fields as usize];
-                self.note(Dim::Leap, party, Some(packets * PTIME_MS), text.to_owned());
+                self.note(Dim::Leap, party, When::After(packets * PTIME_MS), text.to_owned());
             }
             opening
         })
@@ -359,10 +393,17 @@ impl Draw<'_> {
                     self.lasts(at_ms + lasts_us / 1000 + STRETCH_MS);
                 }
                 hops.push(hop);
-                self.note(dim, party, Some(at_ms), text);
+                self.note(dim, party, When::After(at_ms), text);
             }
         }
         hops
+    }
+
+    fn moves(&mut self) -> Option<Move> {
+        let (mut rng, pct) = self.stream(Dim::Move);
+        let moves = rng.chance(pct).then(|| Move::drawn(&mut rng))?;
+        self.note(Dim::Move, moves.party, When::Moved, moves.text());
+        Some(moves)
     }
 
     fn strangers(&mut self) -> [Option<Visit>; 2] {
@@ -372,7 +413,12 @@ impl Draw<'_> {
                 let from_ms = *rng.pick(&[0, 20, 600, 1500]);
                 let visit = Visit { from_ms, lasts_ms: 800 + rng.below(1500) };
                 self.lasts(visit.from_ms + visit.lasts_ms + PTIME_MS);
-                self.note(Dim::Stranger, party, Some(from_ms), format!("{}ms", visit.lasts_ms));
+                self.note(
+                    Dim::Stranger,
+                    party,
+                    When::After(from_ms),
+                    format!("{}ms", visit.lasts_ms),
+                );
                 visit
             })
         })
@@ -389,7 +435,7 @@ impl Draw<'_> {
             for (_, code, lasts_ms) in changes.digits.iter().filter(|d| d.0 == nth as u64) {
                 talk.digits.push(Digit { at_ms, code: *code, lasts_ms: *lasts_ms });
                 let text = format!("{code},{lasts_ms}ms");
-                self.note(Dim::Digits, party, Some(talk.from_ms + at_ms), text);
+                self.note(Dim::Digits, party, When::After(talk.from_ms + at_ms), text);
                 at_ms += lasts_ms + 100 + rng.below(200);
             }
             let stretch_ms = (STRETCH_MS + rng.below(800)).max(at_ms + 200);
@@ -399,7 +445,7 @@ impl Draw<'_> {
                 break;
             };
             let next_ms = until_ms + change.gap_ms();
-            self.note(change.dim(), party, Some(next_ms), change.text());
+            self.note(change.dim(), party, When::After(next_ms), change.text());
             let next = opened(change, &talk, &mut sources, next_ms);
             talk.until_ms = Some(until_ms);
             talks.push(std::mem::replace(&mut talk, next));

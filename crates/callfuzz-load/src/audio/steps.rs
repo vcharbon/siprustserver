@@ -3,6 +3,10 @@
 //! test states of its media, which the audio judges: a system that answers
 //! without a description loses its parties' audio. Pure.
 
+use std::collections::BTreeSet;
+use std::net::SocketAddr;
+
+use sip_message::sdp_stream::first_audio_stream;
 use sip_message::sniff;
 
 /// The step at which the call is answered and its media agreed as far as its
@@ -14,6 +18,14 @@ pub(super) const ANSWERED: &str = "answered";
 /// The step at which the callee first describes its media before the answer,
 /// in a provisional response.
 pub(super) const ANNOUNCED: &str = "announced";
+
+/// The step at which the re-INVITE that moves a party's audio is accepted: that
+/// party was delivered its 2xx.
+pub(super) const MOVED: &str = "moved";
+
+/// The step at which it is refused, for another reason than a glare, after
+/// which it is sent again (RFC 3261 §14.1).
+pub(super) const KEPT: &str = "kept";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Party {
@@ -38,6 +50,41 @@ pub(super) struct Steps {
     callee: Side,
     accepted: bool,
     answered: bool,
+    moving: Option<Moving>,
+    met: BTreeSet<&'static str>,
+}
+
+/// The move of a party's audio to an address, and the CSeq of its latest
+/// re-INVITE that states it.
+#[derive(Debug, Clone, Copy)]
+struct Moving {
+    party: Party,
+    to: SocketAddr,
+    asked: Option<u32>,
+}
+
+impl Moving {
+    /// The step `wire`, sent by `party` or delivered to it, meets.
+    fn datagram(&mut self, party: Party, sent: bool, wire: &[u8]) -> Option<&'static str> {
+        if party != self.party || sniff::cseq_method_token(wire).as_deref() != Some("INVITE") {
+            return None;
+        }
+        let cseq = sniff::cseq_number(wire);
+        if sent {
+            let stated = sniff::session_description(wire).and_then(first_audio_stream);
+            let states = stated.is_some_and(|stream| stream.rtp == Some(self.to));
+            if states && sniff::req_method(wire).is_some() {
+                self.asked = cseq;
+            }
+            return None;
+        }
+        let status = sniff::resp_status(wire).filter(|_| cseq == self.asked)?;
+        match status {
+            200..300 => Some(MOVED),
+            300.. if status != 491 => Some(KEPT),
+            _ => None,
+        }
+    }
 }
 
 /// One party of the call.
@@ -48,6 +95,18 @@ struct Side {
 }
 
 impl Steps {
+    /// The steps of a call in which `moving`, where one does, moves its audio
+    /// to an address.
+    pub(super) fn of(moving: Option<(Party, SocketAddr)>) -> Self {
+        let moving = moving.map(|(party, to)| Moving { party, to, asked: None });
+        Self { moving, ..Self::default() }
+    }
+
+    /// Whether the call met `step`.
+    pub(super) fn met(&self, step: &str) -> bool {
+        self.met.contains(step)
+    }
+
     /// Whether the call was answered.
     pub(super) fn answered(&self) -> bool {
         self.answered
@@ -55,6 +114,14 @@ impl Steps {
 
     /// `party` sent `wire`, or was delivered it where not `sent`.
     pub(super) fn datagram(&mut self, party: Party, sent: bool, wire: &[u8]) -> Read {
+        let read = self.read(party, sent, wire);
+        if let Read::Meets(step) = read {
+            self.met.insert(step);
+        }
+        read
+    }
+
+    fn read(&mut self, party: Party, sent: bool, wire: &[u8]) -> Read {
         let side = match party {
             Party::Caller => &mut self.caller,
             Party::Callee => &mut self.callee,
@@ -69,6 +136,10 @@ impl Steps {
         let answered = self.accepted && self.caller.described && self.callee.described;
         if answered && !std::mem::replace(&mut self.answered, answered) {
             return Read::Meets(ANSWERED);
+        }
+        let moving = self.moving.as_mut();
+        if let Some(step) = moving.and_then(|moving| moving.datagram(party, sent, wire)) {
+            return Read::Meets(step);
         }
         let provisional = sniff::resp_status(wire).is_some_and(|status| status < 200);
         match first && party == Party::Callee && provisional && !self.answered {

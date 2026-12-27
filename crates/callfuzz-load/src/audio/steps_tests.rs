@@ -35,6 +35,15 @@ pub(crate) fn answer(status: u16, tag: &str, body: Option<&str>) -> Vec<u8> {
     message(&format!("SIP/2.0 {status} Reason"), tag, "1 INVITE", body)
 }
 
+/// The caller's re-INVITE number `cseq`, and the final it draws.
+pub(crate) fn reinvite(cseq: u32, body: Option<&str>) -> Vec<u8> {
+    message("INVITE sip:bob@example.com SIP/2.0", "b1", &format!("{cseq} INVITE"), body)
+}
+
+pub(crate) fn drawing(status: u16, cseq: u32, body: Option<&str>) -> Vec<u8> {
+    message(&format!("SIP/2.0 {status} Reason"), "b1", &format!("{cseq} INVITE"), body)
+}
+
 fn ack(body: Option<&str>) -> Vec<u8> {
     message("ACK sip:bob@example.com SIP/2.0", "b1", "1 ACK", body)
 }
@@ -96,4 +105,28 @@ fn a_request_beside_the_dialog_is_none_of_the_calls() {
     assert_eq!(steps.datagram(Caller, true, other.as_bytes()), Read::Beside);
     assert_eq!(steps.datagram(Caller, true, &bye("b1")), Read::Held);
     assert_eq!(steps.datagram(Callee, false, &bye("b1")), Read::Beside, "it has no dialog");
+}
+
+/// Only the final of the re-INVITE that states the new address says whether a
+/// party moved, and a glare says nothing.
+#[test]
+fn a_move_is_met_by_the_final_of_its_own_reinvite() {
+    let (old, to) = (described(), "192.0.2.1:40004".parse().unwrap());
+    let moved = sdp(to, "sendrecv");
+    for (status, step) in [(200, MOVED), (488, KEPT)] {
+        let mut steps = Steps::of(Some((Caller, to)));
+        steps.datagram(Caller, true, &invite(Some(&old)));
+        steps.datagram(Callee, false, &invite(Some(&old)));
+        steps.datagram(Callee, true, &answer(200, "b1", Some(&old)));
+        steps.datagram(Caller, false, &answer(200, "b1", Some(&old)));
+        steps.datagram(Caller, true, &reinvite(2, Some(&old)));
+        assert_eq!(steps.datagram(Caller, false, &drawing(200, 2, None)), Read::Held);
+        steps.datagram(Caller, true, &reinvite(3, Some(&moved)));
+        assert_eq!(steps.datagram(Caller, false, &drawing(491, 3, None)), Read::Held);
+        steps.datagram(Caller, true, &reinvite(4, Some(&moved)));
+        assert_eq!(steps.datagram(Caller, false, &drawing(100, 4, None)), Read::Held);
+        assert!(!steps.met(step));
+        assert_eq!(steps.datagram(Caller, false, &drawing(status, 4, None)), Read::Meets(step));
+        assert!(steps.met(step));
+    }
 }
