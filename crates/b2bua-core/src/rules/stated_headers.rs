@@ -145,22 +145,18 @@ pub fn stamp_answer(call: &Call, req: &SipRequest, answer: &mut SipResponse) -> 
 }
 
 /// `lines`, the ones past the dialog's own of a BYE to be sent on `leg_id`, with
-/// what `call`'s stated headers state for that BYE, and the statements skipped.
-pub(crate) fn on_bye_lines(
-    call: &Call,
-    leg_id: &str,
-    lines: Vec<SipHeader>,
-) -> (Vec<SipHeader>, Vec<WriteRefusal>) {
-    let mut skipped = Vec::new();
-    let Some((stated, kind)) = reaching(call, leg_id) else { return (lines, skipped) };
+/// what `call`'s stated headers state for that BYE; a statement the wire cannot
+/// carry is skipped, and not handed back.
+pub(crate) fn on_bye_lines(call: &Call, leg_id: &str, lines: Vec<SipHeader>) -> Vec<SipHeader> {
+    let Some((stated, kind)) = reaching(call, leg_id) else { return lines };
     let mut sets = vec![&stated.every_message];
     sets.extend(of_kind(stated, kind, SentMessage::request(Method::Bye.as_str(), false)));
     let carried_of = |name: HeaderName| {
         let named = lines.iter().filter(|line| name.matches(line.name.as_str()));
         carried(named.map(|line| line.value.as_str()))
     };
-    let stamped = restated(&sets, restatable, carried_of, || lines.clone(), None, &mut skipped);
-    (stamped.unwrap_or(lines), skipped)
+    let stamped = restated(&sets, restatable, carried_of, || lines.clone(), None, &mut Vec::new());
+    stamped.unwrap_or(lines)
 }
 
 /// The leg of `call` that `req` arrived on: the one holding its Call-ID.

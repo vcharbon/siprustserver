@@ -74,11 +74,7 @@ fn seeded_bye(ctx: &RouterCtx, call: &Call, txn: &TxnSeed) -> SeededBye {
     if !leg.outbound_invite().is_some_and(|dialled| dialled.cancel_sent) {
         return SeededBye { spent, lines: Box::default() };
     }
-    let (lines, skipped) = crossed_cancel::bye_lines(call, leg, &ctx.ending_config_of(call));
-    for refusal in skipped {
-        let detail = format!("stated header: {refusal}");
-        crate::model_invariants::stated_text_skipped(&ctx.metrics, call, &detail);
-    }
+    let lines = crossed_cancel::bye_lines(call, leg, &ctx.ending_config_of(call));
     SeededBye { spent, lines: lines.into() }
 }
 

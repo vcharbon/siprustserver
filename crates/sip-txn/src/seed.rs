@@ -32,7 +32,7 @@ pub struct HomedSeed {
 #[derive(Debug, Clone, Default)]
 pub struct SeededBye {
     /// By To-tag, the highest CSeq this side spent on each early dialog it sent a
-    /// request on (§12.2.1.1), at most 16 of them.
+    /// request on (§12.2.1.1).
     pub spent: Vec<(String, u32)>,
     /// The header lines, `Reason` (RFC 3326 §2) among them.
     pub lines: Box<[SipHeader]>,

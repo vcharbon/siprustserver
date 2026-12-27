@@ -382,7 +382,8 @@ impl Transaction {
         self.dialogs.last_mut()
     }
 
-    /// Take what this INVITE's seed states of the BYE its late 2xx may draw.
+    /// Take what this INVITE's seed states of the BYE its late 2xx may draw, a
+    /// dialog past [`MAX_DIALOGS`] left out.
     pub(super) fn take_seeded_bye(&mut self, seeded: &SeededBye) {
         for (to_tag, cseq) in &seeded.spent {
             if let Some(dialog) = self.dialog(Some(to_tag)) {

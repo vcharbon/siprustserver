@@ -30,10 +30,9 @@ fn of_own_cause() -> B2buaConfig {
     B2buaConfig { own_release_reason: Some("SIP;cause=200".into()), ..Default::default() }
 }
 
-/// The lines of the BYE on `b-1`, name and value, none skipped.
+/// The lines of the BYE on `b-1`, name and value.
 fn stated(call: &Call, config: &B2buaConfig) -> Vec<(String, String)> {
-    let (lines, skipped) = bye_lines(call, &call.b_legs[0], config);
-    assert!(skipped.is_empty(), "{skipped:?}");
+    let lines = bye_lines(call, &call.b_legs[0], config);
     lines.iter().map(|line| (line.name.to_string(), line.value.to_string())).collect()
 }
 

@@ -5,7 +5,6 @@
 use b2bua_sdk::rule_call::RuleCall;
 use call::{Call, Leg, LegKind};
 use sip_message::header::HeaderName;
-use sip_message::write_check::WriteRefusal;
 use sip_message::SipHeader;
 
 use super::stated_headers;
@@ -33,13 +32,8 @@ pub(crate) fn reason_lines(call: RuleCall<'_>, leg: &Leg, config: &B2buaConfig) 
 }
 
 /// Every line past the dialog's own of that BYE on `leg`, a leg of `call`: its
-/// `Reason` lines (RFC 3326 §2), then the call's stated headers ([`stated_headers`]), with the
-/// statements skipped.
-pub fn bye_lines(
-    call: &Call,
-    leg: &Leg,
-    config: &B2buaConfig,
-) -> (Vec<SipHeader>, Vec<WriteRefusal>) {
+/// `Reason` lines (RFC 3326 §2), then the call's stated headers ([`stated_headers`]).
+pub fn bye_lines(call: &Call, leg: &Leg, config: &B2buaConfig) -> Vec<SipHeader> {
     let reasons = reason_lines(RuleCall::new(call), leg, config);
     stated_headers::on_bye_lines(call, &leg.leg_id, reasons)
 }
