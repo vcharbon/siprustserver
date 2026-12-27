@@ -36,9 +36,9 @@ pub fn uncut_over(shape: &dyn SweepShape, transport: Transport) {
 }
 
 /// `shape`, its parties and its legs over `transport`.
-struct OnConnections<'a> {
-    shape: &'a dyn SweepShape,
-    transport: Transport,
+pub(super) struct OnConnections<'a> {
+    pub shape: &'a dyn SweepShape,
+    pub transport: Transport,
 }
 
 impl SweepShape for OnConnections<'_> {

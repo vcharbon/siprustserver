@@ -54,8 +54,10 @@ use crate::keepalive_shift::Shift;
 /// disagree on a live primary, whose backup relays to it what it is routed.
 pub fn serving_changes(incident: Incident) -> usize {
     match incident {
-        Incident::PrimaryKilled | Incident::PrimaryKilledUnannounced => 1,
-        Incident::PrimaryRebooted => 2,
+        Incident::PrimaryKilled
+        | Incident::PrimaryKilledUnannounced
+        | Incident::PrimaryVanished => 1,
+        Incident::PrimaryRebooted | Incident::PrimaryRestarted => 2,
         _ => 0,
     }
 }
@@ -64,8 +66,10 @@ pub fn serving_changes(incident: Incident) -> usize {
 /// as the keepalive reads it.
 pub fn keepalive_shift(incident: Incident) -> Shift {
     match incident {
-        Incident::PrimaryKilled | Incident::PrimaryKilledUnannounced => Shift::TakenOver,
-        Incident::PrimaryRebooted => Shift::Reclaimed,
+        Incident::PrimaryKilled
+        | Incident::PrimaryKilledUnannounced
+        | Incident::PrimaryVanished => Shift::TakenOver,
+        Incident::PrimaryRebooted | Incident::PrimaryRestarted => Shift::Reclaimed,
         _ => Shift::Unmoved,
     }
 }
@@ -83,7 +87,7 @@ pub fn differences(
     let expected = transcripts(uncut);
     let allowed = Allowed::by(incident, end_lost);
     let found = compare(&expected, &uncut.cdrs, cut, allowed);
-    if found.is_empty() || incident != Incident::PrimaryKilledUnannounced {
+    if found.is_empty() || !incident.is_unannounced() {
         return found;
     }
     let crossed = cancel_race::crossed(&expected, &uncut.cdrs);

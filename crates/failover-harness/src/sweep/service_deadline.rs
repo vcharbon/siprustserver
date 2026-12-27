@@ -101,7 +101,7 @@ pub struct ServiceDeadline {
 /// Whether `incident` may let a service deadline expire unserved: only an
 /// unannounced kill leaves the call on no node until its detection.
 pub(super) fn may_expire_in(incident: Incident) -> bool {
-    incident == Incident::PrimaryKilledUnannounced
+    incident.is_unannounced()
 }
 
 /// When the first of `shape`'s deadlines to fire in the takeover of the

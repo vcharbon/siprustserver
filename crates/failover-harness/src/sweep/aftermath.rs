@@ -39,6 +39,8 @@ const DEPARTS_AFTER: Duration = Duration::from_secs(300);
 /// How long the orchestrator takes to restart a killed primary
 /// ([`Incident::PrimaryRebooted`]).
 pub(super) const REBOOT_AFTER: Duration = Duration::from_secs(1);
+/// How long a process takes to start again in place ([`Incident::PrimaryRestarted`]).
+const RESTART_AFTER: Duration = Duration::from_millis(100);
 /// How often a restarted primary is looked at until it is ready.
 pub(super) const READY_POLL: Duration = Duration::from_millis(100);
 /// How long a restarted primary has to become ready.
@@ -54,6 +56,7 @@ enum Step {
     NotReady,
     Depart,
     Reboot,
+    Restart,
 }
 
 /// The steps an incident still owes the call, in the order they come.
@@ -84,7 +87,7 @@ impl Aftermath {
             Incident::SplitHealed => vec![(HEAL_AFTER, Step::Heal)],
             Incident::ReplicationCutHealed => vec![(HEAL_AFTER, Step::HealReplication)],
             Incident::StalledKilled => vec![(STALL_FOR, Step::KillAfterTheStall)],
-            Incident::PrimaryKilledUnannounced => {
+            Incident::PrimaryKilledUnannounced | Incident::PrimaryVanished => {
                 vec![
                     (probe_reads_dead_after(), Step::ProbeReadsDead),
                     (NOT_READY_AFTER, Step::NotReady),
@@ -92,12 +95,14 @@ impl Aftermath {
                 ]
             }
             Incident::PrimaryRebooted => vec![(REBOOT_AFTER, Step::Reboot)],
+            Incident::PrimaryRestarted => vec![(RESTART_AFTER, Step::Restart)],
             Incident::PrimaryKilled
             | Incident::BackupKilled
             | Incident::Split
             | Incident::UnbackedKilled
             | Incident::ReplicationCut
-            | Incident::ProxiesDisagree => vec![],
+            | Incident::ProxiesDisagree
+            | Incident::LinkReset => vec![],
         };
         Self {
             steps: steps.into_iter().map(|(after, s)| (now + after, s)).collect(),
@@ -151,6 +156,11 @@ impl Aftermath {
                 }
                 Step::NotReady => cluster.fh.flap_not_ready(primary),
                 Step::Depart => cluster.fh.depart(primary),
+                Step::Restart => {
+                    let taken = cluster.fh.turn_points().first_call().map(|(_, t)| t);
+                    self.dead_turns = Some(taken.unwrap_or_default());
+                    cluster.restart_in_place(primary).await;
+                }
                 Step::Reboot => {
                     let taken = cluster.fh.turn_points().first_call().map(|(_, t)| t);
                     self.dead_turns = Some(taken.unwrap_or_default());

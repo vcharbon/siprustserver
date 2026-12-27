@@ -46,10 +46,19 @@ pub enum Incident {
     /// replication stream still hears the primary. No worker is lost and
     /// nothing heals.
     ProxiesDisagree,
+    /// A [`PrimaryKilledUnannounced`](Self::PrimaryKilledUnannounced) whose process starts
+    /// again at once, empty, at the address it held. Nobody reads it dead.
+    PrimaryRestarted,
+    /// The primary's machine vanishes and nobody is told: what is sent to it is neither
+    /// answered nor refused. The probe and the endpoint follow as after a
+    /// [`PrimaryKilledUnannounced`](Self::PrimaryKilledUnannounced).
+    PrimaryVanished,
+    /// The connection between the proxy and the primary is reset, both alive.
+    LinkReset,
 }
 
 impl Incident {
-    /// Every incident, in lane order.
+    /// Every incident that a call over UDP alone meets, in lane order.
     pub const ALL: [Incident; 11] = [
         Incident::PrimaryKilled,
         Incident::PrimaryKilledUnannounced,
@@ -78,6 +87,9 @@ impl Incident {
             Incident::ReplicationCut => "replication-cut",
             Incident::ReplicationCutHealed => "replication-cut-healed",
             Incident::ProxiesDisagree => "proxies-disagree",
+            Incident::PrimaryRestarted => "primary-restarted",
+            Incident::PrimaryVanished => "primary-vanished",
+            Incident::LinkReset => "link-reset",
         }
     }
 
@@ -105,6 +117,18 @@ impl Incident {
             Incident::PrimaryKilled
                 | Incident::PrimaryKilledUnannounced
                 | Incident::PrimaryRebooted
+                | Incident::PrimaryRestarted
+                | Incident::PrimaryVanished
+        )
+    }
+
+    /// Whether the incident kills the primary and nobody is told.
+    pub fn is_unannounced(self) -> bool {
+        matches!(
+            self,
+            Incident::PrimaryKilledUnannounced
+                | Incident::PrimaryRestarted
+                | Incident::PrimaryVanished
         )
     }
 
@@ -134,7 +158,7 @@ impl Incident {
     /// heard anything is served as an accepted one, never held to failing
     /// fast (R6).
     pub fn loses_no_worker(self) -> bool {
-        self.spares_the_call() || self == Incident::ProxiesDisagree
+        self.spares_the_call() || matches!(self, Incident::ProxiesDisagree | Incident::LinkReset)
     }
 
     /// Whether the incident splits the call's two owners, healed or not: its

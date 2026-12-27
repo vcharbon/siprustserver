@@ -4,6 +4,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use b2bua_harness::ExternalProxyFace;
 use scenario_harness::Harness;
@@ -22,6 +23,9 @@ use super::{signalling, FailoverHarness, ProxySut, ReplicatedB2buaSut};
 
 /// The Via-branch seed of the core of the first outside address; the next ones count on.
 const FIRST_SEED: u64 = 0xC0FF_EE01;
+
+/// How long what is sent on a connection stays unacknowledged before it is dead.
+pub(crate) const UNACKNOWLEDGED: Duration = Duration::from_millis(500);
 
 /// The name of the lane, and of the workers' home, of `outside`.
 pub(crate) fn name_of(outside: &Outside) -> String {
@@ -101,6 +105,7 @@ impl FailoverHarness {
             address: at.parse().unwrap_or_else(|why| panic!("bad addr {at:?}: {why}")),
         };
         fh.outsides = outsides.iter().map(outside).collect();
+        fh.sip_net.streams().unacknowledged_within(UNACKNOWLEDGED);
         fh
     }
 
@@ -117,6 +122,18 @@ impl FailoverHarness {
         let streams = self.sip_net.streams();
         streams.set_dial(party, Dial::Refused);
         assert!(streams.reset(party, outside) > 0, "{party} had a connection to {outside}");
+    }
+
+    /// The link between `worker` and `proxy` is reset, and may be opened again.
+    pub fn reset_link(&self, worker: SocketAddr, proxy: SocketAddr) {
+        assert!(self.sip_net.streams().reset(worker, proxy) > 0, "{worker} had a link");
+    }
+
+    /// Every byte between `worker` and `proxy` is lost, and no connect to `worker` answered.
+    pub(super) fn silence_link(&self, worker: SocketAddr, proxy: SocketAddr) {
+        let streams = self.sip_net.streams();
+        streams.set_dial(worker, Dial::Unanswered);
+        streams.stall(worker, proxy);
     }
 
     /// Connections open to `party` again.

@@ -580,6 +580,20 @@ fn strike(
             cluster.kill_unannounced(&placement.primary);
             Some(placement.primary.as_str())
         }
+        Incident::PrimaryRestarted => {
+            cluster.kill_unannounced(&placement.primary);
+            Some(placement.primary.as_str())
+        }
+        Incident::PrimaryVanished => {
+            cluster.vanish(placement);
+            Some(placement.primary.as_str())
+        }
+        Incident::LinkReset => {
+            cluster
+                .fh
+                .reset_link(cluster.node(&placement.primary).sip_addr(), cluster.proxy.addr());
+            None
+        }
         Incident::StalledKilled => {
             cluster.fh.stall(&placement.primary, &placement.backup);
             None

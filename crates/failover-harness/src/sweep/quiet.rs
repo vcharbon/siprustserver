@@ -10,25 +10,31 @@
 //! uncut run as a turn-point cell is and, when it was quiet by its own record,
 //! to what its incident may delay (`late_by`); only then does it count as
 //! Guaranteed.
+//!
+//! A shape is cut again with its parties and its legs on connections
+//! ([`stream_quiet_sweep`]), its cells named `<shape>-over-<transport>/quiet/…`.
 
 use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use b2bua::cdr::CdrRecord;
-use b2bua::repl::{SyncLevel, WritePath};
+use b2bua::repl::{PullerConfig, SyncLevel, WritePath};
 use scenario_harness::actor::ActorScenario;
 use scenario_harness::realcall::CallEnv;
 use sip_message::Transport;
+use sip_net::link::LinkLimits;
 use sip_net_testkit::RecordedSipEntry;
 use sip_retransmit::{Class, Schedule};
 
 use super::aftermath::{probe_reads_dead_after, READY_POLL, REBOOT_AFTER};
 use super::at::{At, SilentAt};
+use super::on_connections::OnConnections;
 use super::uncut::{self, Late};
 use super::{in_cell, panic_text, run_cell, uncut_finding};
 use super::{Baseline, CellReport, Cut, Incident, Ran, Ratchet, ServiceDeadline, SweepShape};
 use crate::cluster::ClusterRecipe;
+use crate::harness::connections::UNACKNOWLEDGED;
 use crate::turn_points::{Turn, TurnAt, TurnPoint};
 use crate::windows::Tier;
 
@@ -175,6 +181,35 @@ fn late_by(incident: Incident, point: Point, answers_after: Duration) -> Duratio
     unnoticed + taken_back + answers_after.saturating_sub(sent) + HOPS
 }
 
+/// [`late_by`] for a shape on connections, where nobody sends a message twice.
+///
+/// - A party's message waits until the proxy gives the primary up, then until the backup
+///   confirms its death: at once where its machine refuses, else the longest silence of
+///   the replication and one connect nobody answers.
+/// - What the primary owed by itself waits for the probe's verdict, as over UDP, and
+///   leaves with the takeover.
+fn late_on_connections_by(incident: Incident, point: Point, answers_after: Duration) -> Duration {
+    let limits = LinkLimits::DEFAULT;
+    let reopened = limits.reopened_after + HOPS;
+    if !incident.kills_the_primary() {
+        return reopened;
+    }
+    if point.own {
+        let applied = matches!(point.at, At::Turn(TurnAt { point: TurnPoint::Applied, .. }));
+        let asked_again = if applied { Duration::ZERO } else { answers_after };
+        return probe_reads_dead_after() + asked_again + HOPS;
+    }
+    let confirmed = match incident {
+        Incident::PrimaryVanished => {
+            let replication = PullerConfig::default();
+            let silence = replication.idle_timeout_ms + replication.connect_timeout_ms;
+            UNACKNOWLEDGED.max(Duration::from_millis(silence))
+        }
+        _ => limits.connect_within,
+    };
+    confirmed + reopened
+}
+
 /// What `turns` turns of `shape` wait for its backup, one round trip of the
 /// replication fabric each: a survivor that has none left is that much faster.
 fn spared(shape: &dyn SweepShape, turns: usize) -> Duration {
@@ -272,7 +307,11 @@ fn run_point(
 ) -> Ran {
     let cut = Cut { at: point.at, incident };
     let name = format!("{}{}", prefix(shape, incident), cut.at.label());
-    let bound = late_by(incident, point, shape.service_answers_after());
+    let answers_after = shape.service_answers_after();
+    let bound = match shape.connections() {
+        Some(_) => late_on_connections_by(incident, point, answers_after),
+        None => late_by(incident, point, answers_after),
+    };
     let sink = Mutex::default();
     let outcome = in_cell(&name, || run_cell(shape, &name, Some(cut), LEVEL, report, None, &sink));
     let measured = sink.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -290,7 +329,9 @@ fn run_point(
 
 /// The prefix of the cells of one test.
 fn prefix(shape: &dyn SweepShape, incident: Incident) -> String {
-    format!("{}/quiet/{}/", shape.id(), incident.label())
+    let over = |over: Transport| format!("-over-{}", over.in_via().to_ascii_lowercase());
+    let over = shape.connections().map(over).unwrap_or_default();
+    format!("{}{over}/quiet/{}/", shape.id(), incident.label())
 }
 
 /// Cut `shape` by `incident` in every silence of its baseline and hold the
@@ -308,6 +349,21 @@ pub fn quiet_sweep(shape: &dyn SweepShape, incident: Incident, ratchet: &Ratchet
     eprintln!("{prefix}: {} cells, {guaranteed} quiet and guaranteed", ran.len());
     super::report::write(&prefix, &ran, 0);
     ratchet.hold(&prefix, &ran, guaranteed, &[]);
+}
+
+/// [`quiet_sweep`] of `shape`, its parties and its legs over `transport`.
+pub fn stream_quiet_sweep(
+    shape: &dyn SweepShape,
+    transport: Transport,
+    incident: Incident,
+    ratchet: &Ratchet,
+) {
+    quiet_sweep(&OnConnections { shape, transport }, incident, ratchet);
+}
+
+/// [`replay`] of a cell of [`stream_quiet_sweep`].
+pub fn replay_over(shape: &dyn SweepShape, transport: Transport, incident: Incident, cut: &str) {
+    replay(&OnConnections { shape, transport }, incident, cut);
 }
 
 /// Run the one quiet cell of `shape` whose name ends in `cut`, as `q2-700ms`,
@@ -377,6 +433,52 @@ macro_rules! quiet_sweep {
                     #[test]
                     fn over_tls() {
                         uncut_over(&$shape, Transport::Tls);
+                    }
+                }
+            )+
+        }
+    };
+}
+
+/// Expand shapes into the quiet sweep's tests over a stream transport, one per shape and
+/// incident, each holding its cells to the ratchet at `$ratchet` (a path):
+/// `<transport>_quiet_sweep::<shape>::<incident>`.
+#[macro_export]
+macro_rules! stream_quiet_sweep {
+    ($module:ident over $transport:ident, ratchet: $ratchet:expr;
+     $( $name:ident => $shape:expr ),+ $(,)?) => {
+        mod $module {
+            #[allow(unused_imports)]
+            use super::*;
+            $(
+                mod $name {
+                    #[allow(unused_imports)]
+                    use super::*;
+                    use $crate::sweep::{quiet::stream_quiet_sweep, Incident, Ratchet};
+
+                    fn run(incident: Incident) {
+                        let over = $crate::Transport::$transport;
+                        stream_quiet_sweep(&$shape, over, incident, &Ratchet::load($ratchet));
+                    }
+
+                    #[test]
+                    fn primary_killed() {
+                        run(Incident::PrimaryKilledUnannounced);
+                    }
+
+                    #[test]
+                    fn primary_restarted() {
+                        run(Incident::PrimaryRestarted);
+                    }
+
+                    #[test]
+                    fn primary_vanished() {
+                        run(Incident::PrimaryVanished);
+                    }
+
+                    #[test]
+                    fn link_reset() {
+                        run(Incident::LinkReset);
                     }
                 }
             )+
