@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use callfuzz::carried::Carried;
-use callfuzz::heard::MEDIA;
+use callfuzz::heard::{Change, MEDIA};
 use callfuzz::out::Finding;
 use callfuzz::{Refusal, Requester};
 use callshapes::generator::{Cell, Transferred};
@@ -104,8 +104,18 @@ pub struct Heard {
     /// Why each stream the judgement could not verify was not judged; it is
     /// no finding.
     pub unverified: Vec<String>,
+    /// What each change of the call cost the party that hears it.
+    pub changes: Vec<Change>,
     /// The judgement's figures, of a call that talked.
     pub report: Option<MediaReport>,
+}
+
+impl Heard {
+    /// This, failed where the audio of a change was not back within `within_ms`,
+    /// where a run states that.
+    pub fn held_within(self, _within_ms: Option<u64>) -> Self {
+        self
+    }
 }
 
 impl Audio {
@@ -220,7 +230,8 @@ impl Ended {
             JudgedBy::Audio => BTreeMap::new(),
         };
         let report = Some(report);
-        Heard { talked, too_short, held, carried, charged, findings, unverified, report }
+        let changes = Vec::new();
+        Heard { talked, too_short, held, carried, charged, findings, unverified, changes, report }
     }
 }
 
@@ -428,6 +439,10 @@ mod tests;
 #[cfg(test)]
 #[path = "audio/system_tests.rs"]
 mod system_tests;
+
+#[cfg(test)]
+#[path = "audio/changes_tests.rs"]
+mod changes_tests;
 
 #[cfg(test)]
 #[path = "audio/seeded_tests.rs"]

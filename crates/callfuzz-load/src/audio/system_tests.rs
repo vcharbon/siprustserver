@@ -25,7 +25,7 @@ const FORGIVEN: usize = 25;
 
 /// What the relay does beside relaying.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Misdeed {
+pub(super) enum Misdeed {
     None,
     /// It sends the callee another call's audio, from the port it stated.
     AnothersAudio,
@@ -44,6 +44,8 @@ enum Misdeed {
     HidesTheHold,
     /// It goes on sending the caller audio past the BYE.
     GoesOn,
+    /// It drops what each source it did not know says first.
+    TakesASourceLate,
 }
 
 /// A call through the stand-in relay, its parties alone recorded, as those of
@@ -54,10 +56,12 @@ pub(super) struct Call {
     pub(super) audio: Audio,
     ports: Vec<Box<dyn UdpEndpoint>>,
     own: [SocketAddr; 3],
-    parties: [SocketAddr; 2],
-    misdeed: Misdeed,
+    pub(super) parties: [SocketAddr; 2],
+    pub(super) misdeed: Misdeed,
     /// How many packets it does its misdeed on, at most.
-    left: usize,
+    pub(super) left: usize,
+    /// How many packets of each source it took.
+    took: BTreeMap<[u8; 4], usize>,
     signalled: Reading<usize>,
 }
 
@@ -83,7 +87,8 @@ impl Call {
             ports.push(fabric.bind_udp(BindUdpOpts::new(port, 64)).await.unwrap());
         }
         let (misdeed, left, signalled) = (Misdeed::None, 0, Reading::new());
-        Self { clock, binder, audio, ports, own: system(nth), parties, misdeed, left, signalled }
+        let (own, took) = (system(nth), BTreeMap::new());
+        Self { clock, binder, audio, ports, own, parties, misdeed, left, took, signalled }
     }
 
     async fn doing(misdeed: Misdeed, packets: usize) -> Self {
@@ -107,6 +112,12 @@ impl Call {
     /// `packet`, taken from the party `nth`, sent on, and the misdeed done.
     async fn relays(&mut self, nth: usize, packet: &UdpPacket) {
         let far = 1 - nth;
+        let took = packet.raw.get(8..12).and_then(|ssrc| <[u8; 4]>::try_from(ssrc).ok());
+        let (sources, took) = (self.took.len(), self.took.entry(took.unwrap()).or_default());
+        *took += 1;
+        if self.misdeed == Misdeed::TakesASourceLate && sources >= 2 && *took <= self.left {
+            return;
+        }
         let doing = self.left > 0 && nth == 0;
         let others = |mark: u8| {
             let mut wire = packet.raw.to_vec();
@@ -155,6 +166,20 @@ impl Call {
         self.signals(0, false, &answer(200, "b1", Some(&sdp(own[0], "sendrecv"))));
     }
 
+    /// The party `nth` re-offers its session as `direction` at `at`, by the
+    /// re-INVITE `cseq`, and its peer accepts it as `answers`.
+    pub(super) fn reoffers(
+        &mut self,
+        (nth, cseq): (usize, u32),
+        (at, direction, answers): (SocketAddr, &str, &str),
+    ) {
+        let (far, own) = (1 - nth, self.own);
+        self.signals(nth, true, &reinvite(cseq, Some(&sdp(at, direction))));
+        self.signals(far, false, &reinvite(cseq, Some(&sdp(own[far], direction))));
+        self.signals(far, true, &drawing(200, cseq, Some(&sdp(self.parties[far], answers))));
+        self.signals(nth, false, &drawing(200, cseq, Some(&sdp(own[nth], answers))));
+    }
+
     /// Its caller hangs up.
     pub(super) fn hangs_up(&mut self) {
         self.signals(0, true, &bye("b1"));
@@ -162,7 +187,7 @@ impl Call {
     }
 
     /// What its parties heard.
-    async fn heard(self) -> Heard {
+    pub(super) async fn heard(self) -> Heard {
         let Self { binder, audio, signalled, .. } = self;
         audio.stop().await.judged(&binder.media_trace(), signalled.finish())
     }

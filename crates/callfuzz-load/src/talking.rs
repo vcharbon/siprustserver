@@ -148,16 +148,34 @@ impl Kept {
             return Ok(());
         };
         drop(drawn);
-        let Heard { talked, too_short, held, carried, charged, findings, unverified, report } =
-            heard;
+        let Heard {
+            talked,
+            too_short,
+            held,
+            carried,
+            charged,
+            findings,
+            unverified,
+            changes,
+            report,
+        } = heard;
         if let Some(report) = report.filter(|_| !(findings.is_empty() && unverified.is_empty())) {
             let reports = self.dir.join(REPORTS);
             std::fs::create_dir_all(&reports)?;
             let text = serde_json::to_string_pretty(&report)?;
             std::fs::write(reports.join(format!("{}.json", seed_text(seed))), text + "\n")?;
         }
-        let line =
-            Line { call_id, talked, too_short, held, carried, charged, unverified, findings };
+        let line = Line {
+            call_id,
+            talked,
+            too_short,
+            held,
+            carried,
+            charged,
+            changes,
+            unverified,
+            findings,
+        };
         let line = serde_json::to_string(&line)?;
         writeln!(self.lines.lock().unwrap_or_else(PoisonError::into_inner), "{line}")
     }
