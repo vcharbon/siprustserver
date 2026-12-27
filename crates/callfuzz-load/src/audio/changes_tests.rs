@@ -305,3 +305,24 @@ async fn a_call_judged_by_its_audio_has_no_figure_of_a_change() {
         assert_eq!(!call.heard().await.changes.is_empty(), measured, "{by:?}");
     }
 }
+
+/// Four digits of a talk another follows at once, on a sound relay.
+#[tokio::test(start_paused = true)]
+async fn every_digit_of_a_talk_is_sent_before_the_next_talk() {
+    let none = callfuzz::dims::TABLE.iter().fold(FuzzConfig::default(), |c, r| c.with(r.dim, 0));
+    let none = FuzzConfig { change_gap: "0".parse().unwrap(), ..none };
+    let config = none.with(Dim::Digits, 100).with(Dim::Source, 100);
+    let four = |drawn: &Drawn| {
+        let mut talks = drawn.parties.iter().flat_map(|said| &said.talks);
+        talks.any(|talk| talk.until_ms.is_some() && talk.digits.len() == 4)
+    };
+    let of = |seed| Drawn::of(seed, &config, Admits { digits: true, acts: true });
+    for drawn in (1..).map(of).filter(four).take(5) {
+        let (lasts_ms, text) = (drawn.lasts_ms(), drawn.to_string());
+        let mut call = called(drawn).await;
+        call.is_answered();
+        call.goes_on_for(lasts_ms + 1000).await;
+        call.hangs_up();
+        assert_eq!(clauses(&call.heard().await), [""; 0], "{text}");
+    }
+}
