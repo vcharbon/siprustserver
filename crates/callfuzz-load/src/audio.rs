@@ -215,12 +215,10 @@ impl Ended {
         findings.extend(misdeeds(&charged));
         findings.extend(taken_on_itself(&refused));
         let too_short = u128::from(talked_ms) <= ListenerQuality::DEFAULT.fails_past.as_millis();
-        let by_packets = judging.by == JudgedBy::Packets;
-        let system =
-            |kind: &&report::KindCount| by_packets && kind.gates && kind.charged == "system";
-        let system = report.findings.iter().filter(system);
-        let named = |kind: &report::KindCount| (format!("{}/{}", kind.rule, kind.kind), kind.count);
-        let charged = system.map(named).collect();
+        let charged = match judging.by {
+            JudgedBy::Packets => by_kind(&report, &charged),
+            JudgedBy::Audio => BTreeMap::new(),
+        };
         let report = Some(report);
         Heard { talked, too_short, held, carried, charged, findings, unverified, report }
     }
@@ -359,17 +357,36 @@ fn findings(failures: &[Failure]) -> Vec<Finding> {
     by_clause(failures.iter().map(|failure| (kind(failure), failure.to_string())))
 }
 
-/// One finding per kind of what is `charged` to the system past the listener's
-/// failing threshold toward a party.
+/// How many packets each `<rule>/<kind>` charges to the system: those of the
+/// `report`, and those `charged` to it, a kind of both counted once.
+fn by_kind(report: &MediaReport, charged: &[system::Charged]) -> BTreeMap<String, u64> {
+    let system = report.findings.iter().filter(|kind| kind.gates && kind.charged == "system");
+    let counts = system.map(|kind| (format!("{}/{}", kind.rule, kind.kind), kind.count));
+    let mut counts: BTreeMap<String, u64> = counts.collect();
+    let mut misdeeds: BTreeMap<String, u64> = BTreeMap::new();
+    for one in charged.iter().flat_map(|charged| &charged.misdeeds) {
+        let kind = format!("{}/{}", one.kind.rule().token(), one.kind.name());
+        *misdeeds.entry(kind).or_default() += one.packets;
+    }
+    for (kind, packets) in misdeeds {
+        let count = counts.entry(kind).or_default();
+        *count = packets.max(*count);
+    }
+    counts
+}
+
+/// One finding per kind of what is `charged` to the system toward a party
+/// whose kinds hold together more than the listener's failing threshold.
 fn misdeeds(charged: &[system::Charged]) -> Vec<Finding> {
     let fails_past = ListenerQuality::DEFAULT.fails_past.as_millis();
-    let failing = charged.iter().filter(|one| u128::from(one.audio_ms) > fails_past);
-    by_clause(failing.map(|one| {
-        let system::Charged { leg, kind, packets, audio_ms, first } = one;
-        (
-            format!("media-{kind}"),
-            format!("{packets} packets, {audio_ms} ms, at leg {leg}: {first}"),
-        )
+    let failing = charged.iter().filter(|toward| u128::from(toward.audio_ms) > fails_past);
+    by_clause(failing.flat_map(|toward| {
+        let system::Charged { leg, packets: all, audio_ms, misdeeds } = toward;
+        misdeeds.iter().map(move |system::Misdeed { kind, packets, first }| {
+            let observed =
+                format!("{packets} of {all} packets, {audio_ms} ms, at leg {leg}: {first}");
+            (format!("media-{}", kind.name()), observed)
+        })
     }))
 }
 

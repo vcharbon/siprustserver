@@ -33,8 +33,8 @@ pub struct Line {
     /// talked.
     #[serde(default)]
     pub carried: Option<[Carried; 2]>,
-    /// The packets the media rules charge to the system, by `<rule>/<kind>`: of
-    /// a kind no finding is made of, measured alone.
+    /// The packets the media rules charge to the system, by `<rule>/<kind>`,
+    /// whether or not a finding is made of them.
     #[serde(default)]
     pub charged: BTreeMap<String, u64>,
     /// Why each stream its judge could not verify was not judged.

@@ -28,6 +28,8 @@ pub struct Finding {
     pub fact: String,
     /// The occurrences on this flow, the first included.
     pub count: u64,
+    /// The trace's stamps of the packets it was seen at, each once.
+    pub stamps: Vec<u64>,
 }
 
 impl Finding {
@@ -139,6 +141,9 @@ impl Findings {
         let key = (kind, from, to, ssrc);
         if let Some(found) = self.by_key.get(&key).and_then(|i| self.list.get_mut(*i)) {
             found.count = found.count.saturating_add(1);
+            if found.stamps.last() != Some(&stamp) {
+                found.stamps.push(stamp);
+            }
             return;
         }
         self.by_key.insert(key, self.list.len());
@@ -153,6 +158,7 @@ impl Findings {
             at_ms,
             fact: fact(),
             count: 1,
+            stamps: vec![stamp],
         });
     }
 
