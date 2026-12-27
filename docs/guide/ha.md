@@ -90,7 +90,8 @@ list.
 
 1. One more 100 Trying per change of the worker that serves the call.
 2. A lost unreliable provisional: a 180 or 183 sent without RFC 3262 that the dead worker held.
-3. An answer on the sender's retransmission, when the answer died with the worker.
+3. An answer on the sender's retransmission, when the answer died with the worker. A reliable
+   provisional may leave one more time (RFC 3262 §3).
 4. A request whose answer died with the worker, sent again, once. This holds for SIP peers and
    for outside services (the decision backend, the limiter): they must accept a repeat
    (ADR-0039). The ACK of a 2xx may be sent again by a worker that takes the call over, within
@@ -101,7 +102,8 @@ list.
    takeover they go out only with the call's messages, until the lost worker takes the call
    back. The reclaim restores the schedule, its first probe possibly brought earlier.
 7. A CANCEL that crosses the answer (RFC 3261 §9.1), seen from either side, in a window that an
-   unannounced kill widens by its detection time.
+   unannounced kill widens by its detection time, and a restart in place by its duration. A callee
+   who answers in that window, as a deadline of the attempt expires, gets the CANCEL.
 8. A request crossing a BYE may be answered 481 by either side; when the BYE was lost with the
    primary, the request may also be carried out before the call ends, and the BYE's
    retransmission may then draw 481.
@@ -115,6 +117,9 @@ list.
 11. A new call whose decision backend had not answered when its primary was lost is refused 503 if
    it is taken over past its start bound (4 s by default): the backup does not ask the backend
    again (ADR-0070 §4). An unannounced kill alone takes up to 3.6 s of it to notice.
+12. A worker restarted in place knows nothing of a call whose record was deleted before the restart.
+   It sends no CANCEL to a callee who rings only then, and no ACK or BYE for a late 2xx. A late
+   copy of a refused INVITE starts a new call.
 
 The price: every effect of a turn waits for the backup's apply, the 100 Trying included. The
 100 Trying of a new call waits up to one sync cap after the call's first write, 100 ms by
