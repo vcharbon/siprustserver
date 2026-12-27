@@ -173,6 +173,23 @@ fn an_offer_crossing_the_uass_own_draws_491() {
     }
 }
 
+/// alice's UPDATE reaches bob behind her higher-numbered INFO, a first copy
+/// lost: his 500 refuses it out of order (RFC 3261 §12.2.2), his own offer
+/// pending or not; a 200 to it still breaches §5.2.
+#[test]
+fn an_update_taken_behind_a_higher_cseq_may_draw_500_over_the_uass_own_offer() {
+    for (status, violated) in [(500, false), (491, false), (200, true)] {
+        let mut msgs = confirmed();
+        msgs.push(req(4, ALICE, BOB, "INFO", 3, Some("bt"), None));
+        msgs.push(update(5, BOB, ALICE, 1, Some(BOB_REOFFER)));
+        msgs.push(update(6, ALICE, BOB, 2, Some(ALICE_REOFFER)));
+        msgs.push(resp(7, BOB, ALICE, status, 2, "UPDATE", None));
+        let f = refusals(&msgs);
+        assert_eq!(f.len(), 1, "{status}: {f:?}");
+        assert_eq!(f[0].violated(), violated, "{status}: {:?}", f[0].decision);
+    }
+}
+
 /// An offer bob took in the INVITE and answered only in an unreliable 183 is
 /// unanswered: alice's early UPDATE offer draws 500, never 491.
 #[test]

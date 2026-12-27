@@ -70,7 +70,8 @@ impl Obligation for EarlyUpdateOfferAfterReliableAnswer {
 /// delivered or not: a copy of that UPDATE taken later is pending nothing.
 /// Only a 2xx, or the one of 491 and 500 §5.2 does not demand there, breaches it:
 /// any other status refuses the offer too, and a final where nothing was
-/// pending is compliant. `Retry-After` is not judged. A final of the same
+/// pending is compliant, as is the 500 to an UPDATE taken behind a higher CSeq
+/// of its dialog (RFC 3261 §12.2.2). `Retry-After` is not judged. A final of the same
 /// status the UAS took on another call before is a relayed one, undecided.
 pub struct UpdateOfferRefusedWhileOfferPending;
 
@@ -80,8 +81,9 @@ impl Obligation for UpdateOfferRefusedWhileOfferPending {
         let parties = wire.parties();
         let mut out = Vec::new();
         for f in &seen.update_finals {
+            let out_of_order = f.status == 500 && seen.update_takes[f.take].out_of_order;
             let decision = match owed(f) {
-                Some((owed, pending)) if breaches(f.status, owed) => {
+                Some((owed, pending)) if !out_of_order && breaches(f.status, owed) => {
                     if parties.passes_on_response(wire.msgs, f.msg) {
                         Decision::Undecidable("the UAS passed on a final it took on another call")
                     } else {
