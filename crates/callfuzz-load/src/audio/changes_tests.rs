@@ -256,3 +256,52 @@ async fn what_is_read_late_as_a_way_opens_again_is_not_heard_while_it_was_closed
     let [closing] = toward(&heard, CLOSING, CALLER)[..] else { panic!("{:?}", heard.changes) };
     assert!(closing.wait_ms <= 20, "{closing}");
 }
+
+/// The relay takes nothing while the caller's move waits for its answer.
+#[tokio::test(start_paused = true)]
+async fn what_is_said_while_a_move_waits_for_its_answer_is_owed_no_one() {
+    let (mut call, to) = about_to_move().await;
+    call.asks((0, 2), (to, "sendrecv", "sendrecv"));
+    call.does_for(Misdeed::Deaf, 300).await;
+    call.accepts((0, 2), "sendrecv");
+    call.parties[0] = to;
+    call.goes_on_for(1000).await;
+    call.hangs_up();
+    let heard = call.heard().await;
+    assert!(heard.changes.iter().all(|change| change.wait_ms <= 20), "{:?}", heard.changes);
+}
+
+/// The relay takes nothing between a re-offer and a hold: the audio of the
+/// resume is not what its listener waited for.
+#[tokio::test(start_paused = true)]
+async fn a_wait_ends_with_the_way_it_is_for() {
+    let mut call = called(tests::drawn(1, &[])).await;
+    let own = call.parties[0];
+    call.is_answered();
+    call.goes_on_for(1000).await;
+    call.reoffers((0, 2), (own, "sendrecv", "sendrecv"));
+    call.does_for(Misdeed::Deaf, 100).await;
+    call.reoffers((0, 3), (own, "inactive", "inactive"));
+    call.goes_on_for(300).await;
+    call.reoffers((0, 4), (own, "sendrecv", "sendrecv"));
+    call.goes_on_for(500).await;
+    call.hangs_up();
+    let heard = call.heard().await;
+    for leg in [CALLER, CALLEE] {
+        let outcomes = ["reoffer", "resume"].map(|kind| toward(&heard, kind, leg)[0].outcome);
+        assert_eq!(outcomes, [Outcome::NeverHeard, Outcome::Heard], "{:?}", heard.changes);
+    }
+}
+
+/// A system that writes its own audio hands on no packet its listener is owed.
+#[tokio::test(start_paused = true)]
+async fn a_call_judged_by_its_audio_has_no_figure_of_a_change() {
+    for (by, measured) in [(JudgedBy::Packets, true), (JudgedBy::Audio, false)] {
+        let fabric = Arc::new(SimulatedSignalingNetwork::new(1));
+        let mut call = Call::on(&fabric, 0, (tests::drawn(1, &[]), 40_000, by)).await;
+        call.is_answered();
+        call.goes_on_for(1000).await;
+        call.hangs_up();
+        assert_eq!(!call.heard().await.changes.is_empty(), measured, "{by:?}");
+    }
+}

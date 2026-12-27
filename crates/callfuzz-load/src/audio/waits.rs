@@ -140,6 +140,12 @@ mod tests {
         assert_eq!(begun(&sent, 195), [(5, 95, false)]);
     }
 
+    /// The second packet overtakes the first.
+    #[test]
+    fn a_wait_ends_at_the_first_arrival_of_any_sent_after() {
+        assert_eq!(begun(&[(0, Some(100)), (20, Some(20))], 40), [(0, 20, true)]);
+    }
+
     /// A packet lost 20 ms before its sender falls silent for 3 s.
     #[test]
     fn a_silence_of_the_sender_is_no_part_of_a_wait() {
