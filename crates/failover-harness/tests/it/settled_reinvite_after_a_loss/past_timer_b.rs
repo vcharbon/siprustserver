@@ -1,15 +1,19 @@
 //! **A re-INVITE whose sender is answered is sent no more past Timer B, and
-//! its target is served as with no loss.** 64·T1 past its first copy no node
-//! sends it again (RFC 3261 §17.1.1.2). What its target still sends draws what
-//! it draws where no worker is lost: his first provisional the CANCEL (§9.1),
-//! his 487 its ACK (§17.1.1.3), his 2xx nothing (RFC 6026 §7.2). A target who
-//! rang is under no Timer B, and no record tells him from a silent one: his
-//! CANCEL waits for his next provisional until 64·T1 past the INVITE's bound.
+//! its target is still served after a loss.** 64·T1 past its first copy no node
+//! sends it again (RFC 3261 §17.1.1.2). What its target still sends draws his
+//! CANCEL, on his first provisional (§9.1), or an ACK, on any final (§13.2.2.4,
+//! §17.1.1.3). A target who rang is under no Timer B, and no record tells him
+//! from a silent one. So his CANCEL waits for his next provisional until 64·T1
+//! past the INVITE's bound, and a silent target's late 2xx is ACKed too, which
+//! with no loss draws nothing until 64·T1 past Timer B (RFC 6026 §7.2).
 //!
 //! The timing axis: the loss 36, 40, 70 or 120 s past the first copy. Another
 //! module holds the losses before Timer B ([`super`]).
 
 use super::*;
+
+/// Past T1, when a callee repeats a 2xx whose ACK he has not read.
+const HIS_REPEAT: Duration = Duration::from_millis(500);
 
 /// The worker is lost and `lost` serves the call, or nothing is lost.
 async fn through(s: &mut Scene, lost: Option<Next>) {
@@ -61,18 +65,24 @@ async fn the_backup_120_s_after_it_left_sends_it_no_more() {
     sent_no_more("settled-no-more-backup-120", Some(Next::Backup), 120).await;
 }
 
-/// Bob, who hung up, accepts past Timer B: his 200 is owed nothing and alice
-/// hears nothing of it, a worker lost or not.
+/// Bob, silent since he hung up, accepts past Timer B: each copy of his 200
+/// draws one ACK where a worker was lost, none otherwise, and alice hears
+/// nothing of it.
 async fn he_accepts_late(name: &str, lost: Option<Next>) {
     let mut t = Transferred::away_from_bob(name, false).await;
     t.s.fh.advance(PAST_TIMER_B).await;
     through(&mut t.s, lost).await;
-    let heard = t.s.heard(&t.s.alice);
-    t.at_bob.respond(200, "OK").with_sdp(BOB_SECOND).await;
-    t.s.fh.advance(SETTLED).await;
-    let cseq = t.at_bob.request().cseq().seq();
-    assert_eq!(t.s.reached(&t.s.bob, "ACK ", cseq), 0, "his late 200 is owed nothing");
-    assert_eq!(t.s.heard(&t.s.alice), heard, "alice hears nothing more");
+    match lost {
+        Some(_) => t.s.target_accepts((&t.s.bob, &mut t.at_bob), &t.s.alice).await,
+        None => {
+            let heard = t.s.heard(&t.s.alice);
+            t.at_bob.respond(200, "OK").with_sdp(BOB_SECOND).await;
+            t.s.fh.advance(SETTLED).await;
+            let cseq = t.at_bob.request().cseq().seq();
+            assert_eq!(t.s.reached(&t.s.bob, "ACK ", cseq), 0, "his late 200 is owed nothing");
+            assert_eq!(t.s.heard(&t.s.alice), heard, "alice hears nothing more");
+        }
+    }
     t.alice_talks_to_charlie().await;
     t.charlie_hangs_up(name).await;
 }
@@ -83,12 +93,12 @@ async fn with_no_loss_a_200_past_timer_b_draws_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_200_past_timer_b_draws_nothing_from_the_restarted_worker() {
+async fn a_200_past_timer_b_is_acked_by_the_restarted_worker() {
     he_accepts_late("settled-late-200-restart", Some(Next::Restarted)).await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_200_past_timer_b_draws_nothing_from_the_backup() {
+async fn a_200_past_timer_b_is_acked_by_the_backup() {
     he_accepts_late("settled-late-200-backup", Some(Next::Backup)).await;
     he_accepts_late("settled-late-200-reactive", Some(Next::BackupOnAMessage)).await;
 }
@@ -125,20 +135,16 @@ async fn a_100_past_timer_b_draws_the_held_cancel_a_worker_lost_or_not() {
     he_ends_it_late("settled-late-100-reactive", Some(Next::BackupOnAMessage), true).await;
 }
 
-/// Bob rings for 70 s before the refusal, so its CANCEL is due at once: the
-/// worker is lost as the backup applied that turn, before any of it left. No
-/// copy of the re-INVITE reaches him, and the CANCEL leaves on his next 180.
-#[tokio::test(start_paused = true)]
-async fn a_cancel_never_sent_to_a_target_who_rang_70_s_leaves_on_his_next_180() {
-    let name = "settled-rang-70s";
+/// Bob rings for 70 s, then a service refuses alice's re-INVITE: the worker is
+/// lost as the backup applied that turn, before any of it left, so bob never
+/// saw the CANCEL. `next` serves the call and alice takes her answers there.
+async fn rang_70_s_and_refused(name: &str, next: Next) -> (Scene, ServerTxn) {
     let mut s = Scene::answered(name, refusing::services).await;
     let mut hers = s.alice_dialog.reinvite(Some(REOFFER)).await;
     let mut at_bob = s.bob.receive("INVITE").await;
     at_bob.respond(180, "Ringing").await;
     hers.expect(180).await;
     s.fh.advance(Duration::from_secs(70)).await;
-    let cseq = at_bob.request().cseq().seq();
-    let sent = s.reached(&s.bob, "INVITE ", cseq);
 
     let turn = s.fh.turn_points().turns(&s.call_ref).len() + 1;
     let applied = s.fh.turn_points().arm(TurnAt { turn, point: TurnPoint::Applied });
@@ -146,11 +152,65 @@ async fn a_cancel_never_sent_to_a_target_who_rang_70_s_leaves_on_his_next_180() 
     let held = applied.await.expect("the backup applies the refusal");
     s.worker_lost();
     held.release();
-    s.served_again(Next::Backup).await;
+    s.served_again(next).await;
     hers.expect(488).await;
     info.expect(200).await;
+    let cseq = at_bob.request().cseq().seq();
+    assert_eq!(s.reached(&s.bob, "INVITE ", cseq), 1, "sent no more past 64·T1");
+    (s, at_bob)
+}
 
+/// The CANCEL leaves on his next 180.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_never_sent_to_a_target_who_rang_70_s_leaves_on_his_next_180() {
+    let name = "settled-rang-70s";
+    let (s, mut at_bob) = rang_70_s_and_refused(name, Next::Backup).await;
     s.target_is_cancelled_on((&s.bob, &mut at_bob), (180, "Ringing"), &s.alice).await;
-    assert_eq!(s.reached(&s.bob, "INVITE ", cseq), sent, "sent no more past 64·T1");
     s.alice_hangs_up(name).await;
+}
+
+/// He picks up instead: his 200 is ACKed, and the call goes on past the 64·T1
+/// he would repeat it for and past the hold of the re-INVITE.
+async fn rang_70_s_and_accepts(name: &str, next: Next) {
+    let (mut s, mut at_bob) = rang_70_s_and_refused(name, next).await;
+    s.target_accepts((&s.bob, &mut at_bob), &s.alice).await;
+    s.fh.advance(Duration::from_secs(130)).await;
+    assert_eq!(s.reached_any(&s.alice, "BYE "), 0, "the call goes on");
+    let mut info = s.alice_dialog.request(InDialogMethod::Info, None).await;
+    s.bob.receive("INFO").await.respond(200, "OK").await;
+    info.expect(200).await;
+    s.alice_hangs_up(name).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_200_from_a_target_who_rang_70_s_is_acked_by_the_restarted_worker() {
+    rang_70_s_and_accepts("settled-rang-200-restart", Next::Restarted).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_200_from_a_target_who_rang_70_s_is_acked_by_the_backup() {
+    rang_70_s_and_accepts("settled-rang-200-backup", Next::Backup).await;
+}
+
+impl Scene {
+    /// `target` answers the re-INVITE `held` 200 and repeats it once before he
+    /// takes an ACK: each copy draws one ACK, no BYE and no CANCEL, and
+    /// `sender` hears nothing of it.
+    async fn target_accepts(&self, (target, held): (&Agent, &mut ServerTxn), sender: &Agent) {
+        let cseq = held.request().cseq().seq();
+        let heard = self.heard(sender);
+        held.respond(200, "OK").with_sdp(BOB_SECOND).await;
+        self.fh.advance(SETTLED).await;
+        assert_eq!(self.reached(target, "ACK ", cseq), 1, "his 200 is ACKed");
+        self.fh.advance(HIS_REPEAT).await;
+        assert!(target.repeat_unacked_finals().await, "he repeats it before he reads the ACK");
+        self.fh.advance(SETTLED).await;
+        assert_eq!(self.finals_sent(target, cseq), 2, "his 200 and one copy");
+        assert_eq!(self.reached(target, "ACK ", cseq), 2, "one ACK per copy");
+        target.sight_queued().await;
+        assert!(!target.repeat_unacked_finals().await, "he awaits no ACK");
+        assert_eq!(self.reached(target, "CANCEL ", cseq), 0, "no CANCEL past his final");
+        assert_eq!(self.reached_any(target, "BYE "), 0, "his 200 draws no BYE");
+        assert_eq!(self.heard(sender), heard, "its sender hears nothing more");
+    }
 }
