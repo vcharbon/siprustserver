@@ -172,10 +172,6 @@ pub struct InviteExchange {
     /// recorded that the transaction layer's autonomous 487 (its answer to the
     /// caller's CANCEL) pre-empted before it reached the wire (§9.2).
     pub answer_preempted: Option<u16>,
-    /// Sent, on a relayed INVITE: when the turn that sent its first copy ran,
-    /// in ms on the turn clock ([`Self::past_timer_b`]).
-    #[serde(default)]
-    pub sent_at_ms: Option<i64>,
     /// Sent, on an INVITE this stack originated on a dialog: its client
     /// transaction ended at Timer B with no response (§17.1.1.2), or the
     /// INVITE could not be sent and its transaction ended the same way. The
@@ -204,6 +200,10 @@ pub struct InviteExchange {
     /// ([`crate::Dialog::refused_invite`]) alone.
     #[serde(default)]
     pub due: bool,
+    /// Sent, on a relayed INVITE: when the turn that sent its first copy ran,
+    /// in ms on the turn clock ([`Self::past_timer_b`]).
+    #[serde(default)]
+    pub sent_at_ms: Option<i64>,
 }
 
 impl InviteExchange {
