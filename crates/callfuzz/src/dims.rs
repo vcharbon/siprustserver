@@ -7,6 +7,7 @@
 //! word ([`Rng::fork`]), so a rate changed on one leaves every other's draws
 //! as they were wherever the two do not meet on the call.
 
+use scenario_harness::actor::answers::Reply;
 use scenario_harness::actor::{ActorCall, ActorSpec};
 
 use crate::{FuzzConfig, Rng};
@@ -81,6 +82,9 @@ impl Needs {
     pub const NO_CANCEL: Needs = Needs(4);
     /// The call has a party beside its caller.
     pub const TWO_PARTIES: Needs = Needs(8);
+    /// Every party answers the PRACKs it takes: one left unanswered keeps its
+    /// sender awaiting a final past the caller's BYE.
+    pub const PRACKS_ANSWERED: Needs = Needs(16);
 
     pub const fn and(self, other: Needs) -> Needs {
         Needs(self.0 | other.0)
@@ -123,16 +127,18 @@ const fn claiming(dim: Dim, word: &'static str, pct: u64, needs: Needs, draw: Dr
 
 const LIVE: Needs = Needs::LIVE_DIALOG;
 const LIVE_CLEAN: Needs = Needs::LIVE_DIALOG.and(Needs::CLEAN_NET);
+const LIVE_UNCANCELLED: Needs = Needs::LIVE_DIALOG.and(Needs::NO_CANCEL);
+const LIVE_PRACKED: Needs = Needs::LIVE_DIALOG.and(Needs::PRACKS_ANSWERED);
 const NONE: Needs = Needs::NONE;
 
 /// Every dimension, in [`Dim`] order. The re-attempt goes first among the
 /// claims and before the dimensions that ride the call it may reshape.
 pub const TABLE: [Row; Dim::COUNT] = [
-    row(Dim::Cancel, "cancel", 25, LIVE, Draw::Call(crate::held::cancel)),
+    row(Dim::Cancel, "cancel", 25, LIVE_UNCANCELLED, Draw::Call(crate::held::cancel)),
     claiming(Dim::Reattempt, "reattempt", 0, LIVE_CLEAN, Draw::Call(crate::reattempt::draw)),
     row(Dim::Jitter, "jitter", 70, NONE, Draw::Call(crate::perturb::jitter)),
     row(Dim::Payload, "payload", 50, NONE, Draw::Call(crate::perturb::payload)),
-    row(Dim::Info, "info", 50, LIVE, Draw::Call(crate::perturb::infos)),
+    row(Dim::Info, "info", 50, LIVE_PRACKED, Draw::Call(crate::perturb::infos)),
     row(Dim::Decor, "decor", 50, NONE, Draw::Party(crate::perturb::decor)),
     row(Dim::Nat, "nat", 20, NONE, Draw::Party(crate::nat::draw)),
     row(Dim::Contact, "contact", 30, NONE, Draw::Party(crate::contact::draw)),
@@ -145,14 +151,14 @@ pub const TABLE: [Row; Dim::COUNT] = [
     row(Dim::AckHold, "ack-hold", 20, LIVE, Draw::Call(crate::holds::hold_ack)),
     row(Dim::Answers, "answers", 20, NONE, Draw::Call(crate::holds::hold_answers)),
     row(Dim::PrackHold, "prack-hold", 20, LIVE, Draw::Call(crate::holds::hold_prack)),
-    row(Dim::Stray, "stray", 10, LIVE.and(Needs::NO_CANCEL), Draw::Call(crate::stray::in_call)),
-    claiming(
-        Dim::StrayLate,
-        "stray-late",
+    row(
+        Dim::Stray,
+        "stray",
         10,
-        LIVE.and(Needs::NO_CANCEL),
-        Draw::Call(crate::stray::late),
+        LIVE_PRACKED.and(Needs::NO_CANCEL),
+        Draw::Call(crate::stray::in_call),
     ),
+    claiming(Dim::StrayLate, "stray-late", 10, LIVE_UNCANCELLED, Draw::Call(crate::stray::late)),
     claiming(
         Dim::Copy,
         "copy",
@@ -254,6 +260,7 @@ impl CallFacts {
         meet(!config.lossy && !config.echoes, Needs::CLEAN_NET);
         meet(!crate::wrap::caller_cancels(call), Needs::NO_CANCEL);
         meet(call.actors.len() >= 2, Needs::TWO_PARTIES);
+        meet(call.actors.iter().all(|a| a.answers.prack != Reply::Never), Needs::PRACKS_ANSWERED);
         let end_claimed = call
             .actors
             .iter()
