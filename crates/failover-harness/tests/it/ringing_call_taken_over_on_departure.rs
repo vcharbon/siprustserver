@@ -27,7 +27,7 @@ use scenario_harness::Inbound;
 use crate::departure_support::{
     bring_up_deciding, call_id_placed_on, kill_announced, CountedDecision,
 };
-use crate::inflight_resend::{reboot_and_reclaim, settle_to_one_cdr, KILL_SETTLE};
+use crate::inflight_resend::{reboot_and_reclaim, settle_to_one_cdr};
 
 pub(crate) const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
 pub(crate) const ANSWER: &str = "v=0\r\no=bob 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 20000 RTP/AVP 0\r\n";
@@ -37,7 +37,7 @@ const BOB: &str = "127.0.0.1:5070";
 
 /// The route's ring deadline.
 const NO_ANSWER: Duration = Duration::from_secs(10);
-/// The default first-response deadline (ADR-0044), from the INVITE the backup sends.
+/// The default first-response deadline (ADR-0044), from the INVITE's first copy.
 const FIRST_RESPONSE_MS: i64 = 5_000;
 /// How late after its deadline the caller's final may arrive.
 const DEADLINE_SLACK_MS: i64 = 1_000;
@@ -163,10 +163,20 @@ pub(crate) async fn place_on(cluster: Cluster, callee: Callee, offer: Option<&st
     Placed { fh, alice, bob, proxy, w_b1, w_b2, quiet, quiet_ref, ringing, at_bob, ringing_ref }
 }
 
+/// `b2`'s replica of the ringing call.
+async fn replica(p: &Placed) -> call::Call {
+    let body = p.w_b2.get(PartitionRole::Backup, "b1", &p.ringing_ref).await.expect("the replica");
+    envelope::decode(&MsgpackCodec::new(), &body).expect("the replica decodes").call
+}
+
+/// When the callee's INVITE first left, as `b2`'s replica states it.
+async fn replicated_invite_instant(p: &Placed) -> i64 {
+    replica(p).await.b_legs[0].outbound_invite().expect("the callee is dialled").sent_at_ms
+}
+
 /// The ring deadline `b2`'s replica of the ringing call carries.
 pub(crate) async fn replicated_deadline(p: &Placed) -> i64 {
-    let body = p.w_b2.get(PartitionRole::Backup, "b1", &p.ringing_ref).await.expect("the replica");
-    let call = envelope::decode(&MsgpackCodec::new(), &body).expect("the replica decodes").call;
+    let call = replica(p).await;
     let armed = call.timers.iter().find(|t| *t.timer_type() == TimerType::NoAnswer);
     armed.expect("the callee rang").fire_at
 }
@@ -278,10 +288,10 @@ async fn a_call_ringing_at_its_nodes_departure_ends_at_its_replicated_deadline()
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_call_whose_callee_is_silent_ends_at_the_backups_first_response_deadline() {
+async fn a_call_whose_callee_is_silent_ends_at_the_first_response_deadline_of_its_first_copy() {
     let mut p = place("silent-callee-departure", Callee::Silent).await;
+    let deadline = replicated_invite_instant(&p).await + FIRST_RESPONSE_MS;
     taken_over_at_the_departure(&mut p).await;
-    let deadline = p.fh.now_ms() - KILL_SETTLE.as_millis() as i64 + FIRST_RESPONSE_MS;
     ring_until(&p, deadline).await;
     p.fh.advance(Duration::from_millis(600)).await;
     final_at(&mut p, deadline).await;

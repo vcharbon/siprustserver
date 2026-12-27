@@ -3,6 +3,7 @@
 //! consult, the kill the peers are told of, and the call a node placed read
 //! back from its backup.
 
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,6 +16,9 @@ use b2bua::decision::{
 use b2bua::limiter::NoopLimiter;
 use failover_harness::{FailoverHarness, ProxySut, ReplicatedB2buaSut, WorkerHealth};
 
+use scenario_harness::agent::{Agent, Inbound};
+use sip_message::parser::custom::CustomParser;
+use sip_message::{Method, SipMessage, SipParser, SipRequest};
 use sip_proxy::strategies::rendezvous::{rendezvous_select, RendezvousCandidate};
 
 use crate::inflight_resend::{bring_up, KILL_SETTLE};
@@ -183,6 +187,65 @@ pub(crate) async fn kill_announced(
     survivor.simulate_peer_removed(pri_ord);
     fh.advance(KILL_SETTLE).await;
     hydrated_before
+}
+
+/// The primary dies and comes back empty after `away`, before the proxy or its
+/// peer reads it dead: its backup takes nothing over, and it takes its own calls
+/// back.
+pub(crate) async fn restart_in_place(
+    fh: &mut FailoverHarness,
+    primary: &mut ReplicatedB2buaSut,
+    survivor: &ReplicatedB2buaSut,
+    pri_ord: &str,
+    proxy: &ProxySut,
+    away: Duration,
+) {
+    fh.mark(pri_ord, None, "restart", "the serving node restarts empty");
+    primary.crash();
+    fh.advance(away).await;
+    let address = primary.reboot().await;
+    proxy.set_address(pri_ord, address);
+    fh.note_worker_rebound(pri_ord, address);
+    survivor.simulate_peer_added(pri_ord);
+    while !primary.is_ready() {
+        fh.advance(Duration::from_millis(100)).await;
+    }
+    proxy.set_health(pri_ord, WorkerHealth::Alive);
+}
+
+/// When the first `method` request `chosen` picks left for `to`, in ms on the
+/// recording's clock.
+pub(crate) fn first_sent_at(
+    fh: &FailoverHarness,
+    to: SocketAddr,
+    method: &Method,
+    chosen: impl Fn(&SipRequest) -> bool,
+) -> Option<u64> {
+    let parser = CustomParser::new();
+    fh.sip_entries()
+        .into_iter()
+        .filter(|e| e.to == to)
+        .find(|e| {
+            matches!(parser.parse(&e.raw),
+                Ok(SipMessage::Request(r)) if r.method() == method && chosen(&r))
+        })
+        .map(|e| e.sent_ms)
+}
+
+/// `party` holds nothing but provisionals, copies of the INVITE and keepalive
+/// probes, which it answers.
+pub(crate) async fn only_probed(party: &Agent) {
+    while let Some(inbound) = party.take_queued_inbound().await {
+        match inbound {
+            Inbound::Response(r) => assert!(r.status() < 200, "a {} before the bound", r.status()),
+            Inbound::Request(mut probe) if *probe.request().method() == Method::Options => {
+                probe.respond(200, "OK").await;
+            }
+            Inbound::Request(copy) => {
+                assert_eq!(*copy.request().method(), Method::Invite, "before the bound");
+            }
+        }
+    }
 }
 
 pub(crate) struct Worker(&'static str);

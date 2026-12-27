@@ -2,7 +2,8 @@
 //! worker that serves the call next sends the INVITE again: a live hop answers
 //! that copy with its latest provisional (RFC 3261 §17.2.1), and one that stays
 //! silent is reported dead at the first-response deadline (ADR-0044), counted
-//! from that copy, so the call goes on to its next route.
+//! from the first copy, so the call goes on to its next route when it would have
+//! with no loss. A deadline about to pass leaves the hop 4·T1 to answer the copy.
 //!
 //! Beyond the failover sweep: a hop that answers nothing.
 
@@ -11,12 +12,15 @@ use std::time::Duration;
 
 use b2bua::decision::test_adapter::route_to;
 use b2bua::decision::{CallDecisionEngine, CallTreatment, NewCallResponse, ScriptedDecisionEngine};
-use failover_harness::{FailoverHarness, ProxySut, ReplicatedB2buaSut, WorkerHealth};
+use failover_harness::{FailoverHarness, ProxySut, ReplicatedB2buaSut};
 use scenario_harness::agent::{Agent, ClientInvite, Dialog};
 use scenario_harness::ServerTxn;
+use sip_message::Method;
 
 use crate::dead_hop_leg_taken_over::ANSWER;
-use crate::departure_support::{bring_up_deciding, kill_announced, placed};
+use crate::departure_support::{
+    bring_up_deciding, first_sent_at, kill_announced, placed, restart_in_place,
+};
 use crate::inflight_resend::{settle_to_one_cdr, split_mut, REPLICATE};
 
 const OFFER: &str = "v=0\r\no=alice 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 10000 RTP/AVP 0\r\n";
@@ -80,29 +84,46 @@ impl Dialled {
     /// the call back.
     async fn restarted_in_place(&mut self) {
         let (primary, survivor) = split_mut(&self.pri_ord, &mut self.w_b1, &mut self.w_b2);
-        self.fh.mark(&self.pri_ord, None, "restart", "the serving node restarts empty");
-        primary.crash();
-        let address = primary.reboot().await;
-        self.proxy.set_address(&self.pri_ord, address);
-        self.fh.note_worker_rebound(&self.pri_ord, address);
-        survivor.simulate_peer_added(&self.pri_ord);
-        while !primary.is_ready() {
-            self.fh.advance(Duration::from_millis(100)).await;
-        }
-        self.proxy.set_health(&self.pri_ord, WorkerHealth::Alive);
+        let away = Duration::ZERO;
+        restart_in_place(&mut self.fh, primary, survivor, &self.pri_ord, &self.proxy, away).await;
     }
 
-    /// Bob's silence sends the call to carol, who answers it.
+    /// Run the clock to `after` past the INVITE's first copy.
+    async fn until_past_the_invite(&self, after: Duration) {
+        let at = self.dialled_at(&self.bob).expect("bob was dialled") + after.as_millis() as u64;
+        let left = at.saturating_sub(self.fh.now_ms() as u64);
+        self.fh.advance(Duration::from_millis(left)).await;
+    }
+
+    /// When the first INVITE left for `callee`.
+    fn dialled_at(&self, callee: &Agent) -> Option<u64> {
+        first_sent_at(&self.fh, callee.addr(), &Method::Invite, |_| true)
+    }
+
+    /// The INVITE left again for bob.
+    async fn bob_hears_a_copy(&self) {
+        assert!(self.bob.drain().await >= 1, "the INVITE leaves again");
+    }
+
+    /// Bob's silence sent the call to carol, who answers it.
     async fn goes_on_to_carol(mut self, name: &str) {
-        let copies = self.bob.drain().await;
-        assert!(copies >= 1, "the INVITE leaves again for a hop that said nothing");
-        self.fh.advance(DEAD_HOP).await;
         let mut uas = self.carol.receive("INVITE").await;
         uas.respond(200, "OK").with_sdp(ANSWER).await;
         self.call.expect(200).await;
         let dialog = self.call.ack().await;
         self.carol.receive("ACK").await;
         self.hung_up(dialog, name, true).await;
+    }
+
+    /// Bob, alive, rings and answers.
+    async fn rings_and_answers(mut self, name: &str) {
+        self.at_bob.respond(180, "Ringing").await;
+        self.call.expect(180).await;
+        self.at_bob.respond(200, "OK").with_sdp(ANSWER).await;
+        self.call.expect(200).await;
+        let dialog = self.call.ack().await;
+        self.bob.receive("ACK").await;
+        self.hung_up(dialog, name, false).await;
     }
 
     async fn hung_up(self, mut dialog: Dialog, name: &str, by_carol: bool) {
@@ -122,6 +143,8 @@ async fn a_silent_hop_is_left_for_the_next_route_by_the_survivor() {
     let name = "silent-hop-taken-over";
     let mut call = Dialled::start(name).await;
     call.taken_over().await;
+    call.bob_hears_a_copy().await;
+    call.fh.advance(DEAD_HOP).await;
     call.goes_on_to_carol(name).await;
 }
 
@@ -130,7 +153,42 @@ async fn a_silent_hop_is_left_for_the_next_route_by_a_primary_restarted_in_place
     let name = "silent-hop-restarted";
     let mut call = Dialled::start(name).await;
     call.restarted_in_place().await;
+    call.bob_hears_a_copy().await;
+    call.fh.advance(DEAD_HOP).await;
     call.goes_on_to_carol(name).await;
+}
+
+/// The deadline runs from the INVITE, whichever worker dialled it: a loss inside
+/// it gives the hop no longer.
+#[tokio::test(start_paused = true)]
+async fn a_silent_hop_is_given_up_on_at_the_deadline_its_first_copy_started() {
+    let name = "silent-hop-restarted-late";
+    let mut call = Dialled::start(name).await;
+    call.until_past_the_invite(Duration::from_secs(2)).await;
+    call.restarted_in_place().await;
+    call.bob_hears_a_copy().await;
+    call.until_past_the_invite(DEAD_HOP).await;
+    let given_up = call.dialled_at(&call.carol).expect("carol is dialled past the deadline");
+    let after = given_up - call.dialled_at(&call.bob).expect("bob was dialled");
+    assert!((5_000..5_300).contains(&after), "bob is given up on {after} ms after his INVITE");
+    call.goes_on_to_carol(name).await;
+}
+
+/// Bob's 100 died with the primary, which is back a second before the deadline.
+/// His answer to the copy it sends takes longer than that: the hop is alive, and
+/// keeps the call.
+#[tokio::test(start_paused = true)]
+async fn a_hop_has_the_time_to_answer_the_copy_sent_just_before_the_deadline() {
+    let name = "slow-hop-restarted";
+    let mut call = Dialled::start(name).await;
+    call.at_bob.respond(100, "Trying").await;
+    call.until_past_the_invite(Duration::from_secs(4)).await;
+    call.restarted_in_place().await;
+    call.until_past_the_invite(Duration::from_millis(5_200)).await;
+    call.bob_hears_a_copy().await;
+    call.at_bob.respond(100, "Trying").await;
+    call.fh.advance(DEAD_HOP).await;
+    call.rings_and_answers(name).await;
 }
 
 /// Bob's 100 to the first copy died with the primary. He answers the survivor's
@@ -144,11 +202,5 @@ async fn a_hop_that_answers_the_survivors_copy_keeps_the_call() {
     call.bob.drain().await;
     call.at_bob.respond(100, "Trying").await;
     call.fh.advance(DEAD_HOP + DEAD_HOP).await;
-    call.at_bob.respond(180, "Ringing").await;
-    call.call.expect(180).await;
-    call.at_bob.respond(200, "OK").with_sdp(ANSWER).await;
-    call.call.expect(200).await;
-    let dialog = call.call.ack().await;
-    call.bob.receive("ACK").await;
-    call.hung_up(dialog, name, false).await;
+    call.rings_and_answers(name).await;
 }

@@ -155,6 +155,7 @@ mod primary_dies_before_the_calls_turn;
 mod probe_lost_with_the_primary;
 mod probe_wildcard_sent_by;
 mod promoted_answer_takeover;
+mod promoted_bound_across_a_loss;
 mod queued_release_of_a_crashed_primary;
 mod quiet_call_keeps_its_limiter_set;
 mod r3_teardown;
