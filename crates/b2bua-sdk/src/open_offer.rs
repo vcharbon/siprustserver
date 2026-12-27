@@ -25,11 +25,12 @@ pub enum OpenOffer {
     /// and not yet PRACKed, or in a 2xx whose ACK has not brought its answer,
     /// or sent to the sender, or toward a peer, that has not answered it.
     Stack,
-    /// No offer is open on the callee's face, but the caller's face its
-    /// offer would be relayed onto is not ready for one (RFC 3311 §5.1): her
-    /// INVITE has no final, and no reliable provisional with a description
-    /// shown to her there has been PRACKed.
-    CallerUnready,
+    /// No offer is open on the sender's face, but the face its offer would be
+    /// relayed onto is not ready for one (RFC 3311 §5.1): the INVITE of the
+    /// party there, the caller's initial one or either party's re-INVITE that
+    /// made an offer, has no final, and no reliable provisional with a
+    /// description shown there for it has been PRACKed.
+    PeerUnready,
 }
 
 /// The offer open when `source_leg_id`'s peer sends a request on its dialog
@@ -42,9 +43,8 @@ pub enum OpenOffer {
 /// INVITE (the caller) or the INVITE this stack dialled it with (a callee). An
 /// offerless INVITE whose offer this stack showed in a reliable provisional is
 /// open until the PRACK; one whose offer a 2xx made is open until the ACK
-/// answering it. With none open, a callee's request meets
-/// [`OpenOffer::CallerUnready`] while the caller's face is not ready for an
-/// early offer.
+/// answering it. With none open, the request meets [`OpenOffer::PeerUnready`]
+/// while the face it would be relayed onto is not ready for an offer.
 pub fn open_offer(
     call: &Call,
     source_leg_id: &str,
@@ -82,12 +82,13 @@ pub fn open_offer(
     if taken_offer || own.is_some_and(|d| answered_with_offer(call, source_leg_id, d, peer)) {
         return Some(OpenOffer::Stack);
     }
-    if source_leg_id == call.a_leg.leg_id {
-        return initial(call, shown, peer);
-    }
-    let leg = call.b_legs.iter().find(|l| l.leg_id == source_leg_id)?;
-    dialled(call, leg, source.map_or("", |id| id.peer_tag.as_str()))
-        .or_else(|| caller_unready(call, peer).then_some(OpenOffer::CallerUnready))
+    let of_the_setup = if source_leg_id == call.a_leg.leg_id {
+        initial(call, shown, peer)
+    } else {
+        let leg = call.b_legs.iter().find(|l| l.leg_id == source_leg_id)?;
+        dialled(call, leg, source.map_or("", |id| id.peer_tag.as_str()))
+    };
+    of_the_setup.or_else(|| peer_unready(call, own, peer).then_some(OpenOffer::PeerUnready))
 }
 
 /// The dialog of `leg_id` that `id` names.
@@ -208,20 +209,26 @@ fn dialled(call: &Call, leg: &Leg, callee_tag: &str) -> Option<OpenOffer> {
     (!responder_answered(call, &leg.leg_id, callee_tag, Some(cseq))).then_some(OpenOffer::Stack)
 }
 
-/// The caller's face `peer`, the dialog a callee's request would be relayed
-/// onto, is not ready for an offer while her INVITE has no final (RFC 3311
-/// §5.1): no reliable provisional carrying a description, the answer to her
-/// offer or the offer her PRACK answers, was shown to her there and PRACKed.
-/// Relayed, the offer would reach her from a UAS that has not taken that
-/// PRACK.
-fn caller_unready(call: &Call, peer: Option<(&Leg, &Dialog)>) -> bool {
-    let Some((leg, face)) = peer.filter(|(leg, _)| leg.leg_id == call.a_leg.leg_id) else {
-        return false;
-    };
-    let cseq = i64::from(call.a_leg_invite.cseq);
-    matches!(leg.state(), LegState::Trying | LegState::Early)
-        && !shown_on(call, &face.our_tag, cseq)
+/// The face `peer`, the dialog a request received on `own` would be relayed
+/// onto, is not ready for an offer (RFC 3311 §5.1): an INVITE its party sent
+/// has no final, the re-INVITE relayed onto `own` that made an offer or the
+/// caller's initial one, and no reliable provisional carrying a description,
+/// the answer to the INVITE's offer or the offer its PRACK answers, was shown
+/// there for it and PRACKed. Relayed, the offer would reach that party from a
+/// UAS that has not taken that PRACK.
+fn peer_unready(call: &Call, own: Option<&Dialog>, peer: Option<(&Leg, &Dialog)>) -> bool {
+    let Some((leg, face)) = peer else { return false };
+    let reinvite = own
+        .and_then(pending_invite)
+        .filter(|r| r.offered && r.sent_on(leg, face))
+        .map(|r| r.inbound_cseq);
+    let setting_up = leg.leg_id == call.a_leg.leg_id
+        && matches!(leg.state(), LegState::Trying | LegState::Early);
+    let open = reinvite.or_else(|| setting_up.then(|| i64::from(call.a_leg_invite.cseq)));
+    open.is_some_and(|cseq| {
+        !shown_on(call, &face.our_tag, cseq)
             .any(|s| s.carried_sdp && s.ladder == Ladder::Acknowledged)
+    })
 }
 
 /// A reliable provisional shown in the `shown` dialog for the INVITE of CSeq
