@@ -308,3 +308,21 @@ async fn a_callee_whose_invite_is_not_sent_again_is_given_up_on_from_his_invite(
         s.ends(name).await;
     }
 }
+
+/// The same callee rings before that time: his first 18x starts it anew.
+#[tokio::test(start_paused = true)]
+async fn a_ringing_after_the_loss_replaces_the_time_run_from_his_invite() {
+    for (name, next) in
+        [("early-then-rings-restart", Next::Restarted), ("early-then-rings-takeover", Next::Backup)]
+    {
+        let mut s = Scene::answered(name, 150, "Working On It").await;
+        s.call.expect(150).await;
+        s.through_the_loss(next).await;
+        let late = i64::try_from(LATE.as_millis()).expect("a short time");
+        s.bob_is_waited_for_until(s.dialled_at + no_answer_ms() - late).await;
+        let rang_at = s.rings().await;
+        let due = rang_at + no_answer_ms();
+        assert_eq!(s.given_up(due, 480).await, due, "{name}");
+        s.ends(name).await;
+    }
+}

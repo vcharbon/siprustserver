@@ -182,7 +182,7 @@ not touched: it stays reactive, for the reason ADR-0014 D1 removed the eager tak
 over ends at its replicated no-answer deadline, as the dead node would have ended it,
 unless the node returns first (D7)
 (`failover-harness/tests/it/ringing_call_taken_over_on_departure.rs`); a callee with no
-18x on record keeps his whole ringing time, from the 18x his re-sent INVITE draws or the
+provisional on record keeps his whole ringing time, from the 18x his re-sent INVITE draws or the
 later one (`unrung_callee_after_a_loss.rs`);
 a replicated re-INVITE round gives up at its INVITE bound
 (`reinvite_round_gives_up_after_takeover.rs`, the departure cell), a round answered

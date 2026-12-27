@@ -8,8 +8,8 @@
 //! A call restored on a node may lack the turn that took a leg's first 18x.
 //! The restore sends that leg's INVITE again, and the callee repeats his
 //! latest provisional (RFC 3261 §17.2.1): his 18x arms the deadline as it would
-//! have, and a leg that never rings is the setup deadline's and the INVITE
-//! bound's to end. Where the INVITE is not sent again the deadline runs from it
+//! have, and a leg that draws none, a later 1xx repeated in its place included,
+//! is the setup deadline's and the INVITE bound's to end. Where the INVITE is not sent again the deadline runs from it
 //! ([`arm_unrung_after_restore`]).
 
 use call::{Call, Leg, LegState, TimerKey, TimerType};
